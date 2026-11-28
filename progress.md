@@ -8,3 +8,4 @@
 - item2/5 known-gaps + SPEC edits done; r3 amendment para added
 - tests: slice render-cycle-s483 r3 describes; chromium r3 describe
 - full probe set running: all3.sh (head, r2, base) -> res/
+- filed g-boot-bare-sibling-read-not-derived-s483 (h11 stale derived engine, base same)
