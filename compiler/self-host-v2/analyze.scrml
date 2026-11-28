@@ -32456,13 +32456,18 @@ ${
     // Is field `idx` of declaration `own` its own writable state — a field it may write (a `let`, a
     // sequence's edits, a `rule=` graph), or a derived field whose initializer reads one? A field that
     // is never written (an attribute set at the use site) is the same at every level of a star cycle.
+    // s483 r3 (#2139 r2 re-review HIGH-1): a child field's initializer is read WHATEVER its mode — the
+    // mode is set from the `@name` reads only (valueReads), so `<open:boolean=(o)/>`, a bare read of the
+    // sibling `let` cell `o`, is left Locked and was walked through. The mode is not changed here (the
+    // printer and the E-DERIVED checks read it). An attribute's value is the use site's, so only a
+    // derived attribute default is read, as before.
     fn ownField(t: Tables, own: int, idx: int, seen: int[]) -> boolean {
         for (const d of t.decls) {
             if (d.sym.id == own) {
                 if (idx < 0 || idx >= d.fields.length) return false;
                 const fi: FieldInfo = d.fields[idx];
                 if (grantsAny(fi.grants) || fi.graph is given) return true;
-                if (fi.mode == FieldMode.Derived && seen.indexOf(idx) < 0) {
+                if ((fi.mode == FieldMode.Derived || fi.role == FieldRole.Child) && seen.indexOf(idx) < 0) {
                     const ie: AExpr | not = valueExpr(fi.init);
                     if (ie is given) return ownReads(t, own, ie, seen.concat([idx]));
                 }
