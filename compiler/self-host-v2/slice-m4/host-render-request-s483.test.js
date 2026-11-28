@@ -329,6 +329,10 @@ describe("s483 fix r2 — the stall bound (RULED S483, ruling:user-voice-scrml.m
       expect(logged.length).toBe(1);
       expect(logged[0]).toContain(STALL_LOG);
       armed = false;
+      // s483 r6 (#2123 r5 review flake F/U): one more macrotask, so the runtime's own yield tick has run
+      // (a `setTimeout(0)` can run before it, landing the write in the stall's own watch — skipped, shown at
+      // the tick a few ms later; not lost, but not the "after the yield" this test means)
+      await macrotask();
       runs = 0;
       n.set(-1);                                     // after the yield: runs as usual
       expect(runs).toBe(1);
@@ -1054,6 +1058,66 @@ describe("s483 fix r5 — a stopped loop stays stopped across its drivers; the d
   });
 });
 
+describe("s483 fix r6 — the watch a delayed retry begins is a retry for every effect in it", () => {
+  async function withStall(stallMs, fn) {
+    const scope = rt.root.child();
+    const logged = [];
+    const savedErr = console.error;
+    console.error = (...a) => logged.push(a.join(" "));
+    globalThis.__scrml_render_stall_ms = stallMs;
+    try {
+      await fn(scope, logged);
+    } finally {
+      delete globalThis.__scrml_render_stall_ms;
+      console.error = savedErr;
+      scope.dispose();
+    }
+  }
+
+  test("HIGH-1 (#2123 r5 review, probe alt_gate): a ring gated by a stopped loop's value (open on every other lap) is stopped once — one freeze, one log; the page then answers", async () => {
+    // Effect A is a self-ring whose every lap also bumps g. Effect B rings through b only while g is odd.
+    // r4 / r5: in the delayed-retry lap where g turned even, B ran once without a skip and its stopped
+    // mark cleared; the next lap made g odd and B started its own ring with a fresh bound — a freeze of
+    // the bound in every two, a log each time, without end (r5 at the default bound: 50% frozen, 4 logs
+    // in 8 s). r3 and r6: one freeze, one log.
+    await withStall(50, async (scope, logged) => {
+      const a = rt.cell(0);
+      const b = rt.cell(0);
+      const g = rt.cell(0);
+      let ra = 0;
+      let rb = 0;
+      let armed = false;
+      rt.effect(scope, () => { ra++; a.get(); if (armed) Promise.resolve().then(() => { a.set(a.peek() + 1); g.set(g.peek() + 1); }); });
+      rt.effect(scope, () => { rb++; b.get(); const gv = g.get(); if (armed && gv % 2 === 1) Promise.resolve().then(() => b.set(b.peek() + 1)); });
+      await macrotask();
+      armed = true;
+      a.set(1);
+      await macrotask(20);                           // the stall (about the bound), the yield
+      expect(logged.length).toBe(1);
+      // the page answers: a 5 ms heartbeat over 16 bounds — r5 froze the bound in every two
+      const settled = ra + rb;
+      let last = performance.now();
+      let maxGap = 0;
+      await new Promise((done) => {
+        const t0 = last;
+        const beat = () => {
+          const t = performance.now();
+          maxGap = Math.max(maxGap, t - last);
+          last = t;
+          if (t - t0 < 800) setTimeout(beat, 5); else done(null);
+        };
+        setTimeout(beat, 5);
+      });
+      armed = false;
+      expect(maxGap).toBeLessThan(45);               // no further stall of the bound (50 ms)
+      expect(logged.length).toBe(1);                 // reported once (r5: a log every ~2 bounds)
+      const laps = ra + rb - settled;
+      expect(laps).toBeGreaterThanOrEqual(2);        // A still laps, about once per bound
+      expect(laps).toBeLessThanOrEqual(80);          // a ring let go would be thousands
+    });
+  }, 20000);
+});
+
 // ---------------------------------------------------------------------------
 // 4. Chromium (SCRML_BROWSER_TESTS=1; SCRML_CHROMIUM names the binary) — the COMPILED probes
 // ---------------------------------------------------------------------------
@@ -1084,6 +1148,16 @@ const COUPLED_META = `<program>\nlet <n:int=0/>\nlet <m:int=0/>\nlet <r:int=0/>\
   `<div>^{ meta.set("n", meta.get("r") + meta.get("s") - meta.get("s")); }</div>\n` +
   `<div>^{ meta.set("m", meta.get("s") + meta.get("r") - meta.get("r")); }</div>\n` +
   `<p id="o">\${@r + @s}</p>\n<p id="c">\${@n}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
+// s483 r6 — #2123 r5 review HIGH-1, probes N4_alt_gate / N4b_alt_gate_top: the M1 ring, and a second ring
+// through rq2 that is open only while @r is odd (every lap of the first flips @r's parity). `top` puts the
+// two `^{}` blocks at body top instead of in markup.
+const ALT_GATE = (top) => {
+  const blk = (b) => top ? `^{ ${b} }\n` : `<div>^{ ${b} }</div>\n`;
+  return `<program>\nlet <n:int=0/>\nlet <m:int=0/>\nlet <r:int=0/>\nlet <s:int=0/>\n` +
+    `<request id="rq1" deps=[@n]>\${ @r = @n + 1; }</>\n<request id="rq2" deps=[@m]>\${ @s = @m + 1; }</>\n` +
+    blk(`meta.set("n", meta.get("r"));`) + blk(`if (meta.get("r") % 2 == 1) { meta.set("m", meta.get("s")); }`) +
+    `<p id="o">\${@r + @s}</p>\n<p id="c">\${@n}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
+};
 const PROBES = {
   // probe F9 (p-R1_interp): an interpolation whose glue clicks a button whose handler writes the cell it reads
   f9: { src: P(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
@@ -1104,6 +1178,10 @@ const PROBES = {
   // the other's target — a loop with two drivers, no host code, 0 diagnostics. r4: ~1 s freezes back to back,
   // a log every second, a click not delivered for over 6 s
   n3: { src: COUPLED_META, glue: null },
+  // s483 r6 — #2123 r5 review HIGH-1, probes N4_alt_gate / N4b_alt_gate_top: a ring gated by a stopped loop's
+  // value — no host code, 0 diagnostics. r4 / r5: a ~1 s freeze in every ~2 s, a log each time, without end
+  n4: { src: ALT_GATE(false), glue: null },
+  n4b: { src: ALT_GATE(true), glue: null },
 };
 const STALL = "[scrml] render effects stopped: the page has gone 1000 ms without yielding to the browser";
 // s483 r4 — runtime-level Chromium pages (#2123 r3 review probes stream / taskwrite): the page imports the
@@ -1418,4 +1496,51 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     expect(r.logs).toBe(1);                            // r4: 11
     expect(r.runs[0]).toBeGreaterThan(0);
   }, 60000);
+
+  // s483 r6 — #2123 r5 review HIGH-1: load the probe, then sample the page every ~200 ms for `samples` rounds,
+  // clicking #b half-way; each sample's latency, the click's, and the errors logged
+  async function sampleProbe(name, samples) {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    page.on("pageerror", (e) => errors.push("pageerror " + e.message));
+    const answer = async () => {
+      const t = Date.now();
+      const v = await Promise.race([page.evaluate(() => document.querySelector("#o")?.textContent), new Promise((r) => setTimeout(() => r("TIMEOUT"), 6000))]);
+      return { ms: Date.now() - t, v };
+    };
+    try {
+      await page.goto(`http://127.0.0.1:${port}/${name}/`, { timeout: 15000 });   // base: never loads
+      await page.waitForSelector("#c", { timeout: 10000 });
+      const lat = [];
+      let clickMs = -1;
+      for (let i = 0; i < samples; i++) {
+        lat.push((await answer()).ms);
+        if (i === samples >> 1) {
+          const t = Date.now();
+          await Promise.race([page.click("#b"), new Promise((r) => setTimeout(r, 6000))]);
+          clickMs = Date.now() - t;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const last = (await answer()).v;
+      return { lat, clickMs, last, errors };
+    } finally {
+      page.close().catch(() => {});
+    }
+  }
+
+  for (const [name, form] of [["n4", "`^{}` blocks in markup"], ["n4b", "`^{}` blocks at body top"]]) {
+    test(`r6 HIGH-1 (#2123 r5 review, probe ${name === "n4" ? "N4_alt_gate" : "N4b_alt_gate_top"}, compiled, ${form} — a ring gated by a stopped loop's value): stopped once at load; the page then answers, logged once`, async () => {
+      // r4 / r5: the gated ring restarted on every other lap of the stopped one, with a fresh bound — a ~1 s
+      // freeze in every ~2 s, logged each time, without end (r5, 12 s: 14% of samples over 300 ms, 7 logs)
+      const { lat, clickMs, last, errors } = await sampleProbe(name, 30);   // ~6 s or more of samples
+      expect(Math.max(...lat)).toBeLessThan(300);
+      expect(clickMs).toBeGreaterThanOrEqual(0);
+      expect(clickMs).toBeLessThan(1000);
+      expect(last).not.toBe("TIMEOUT");
+      expect(errors.length).toBe(1);
+      expect(errors[0]).toContain(STALL);
+    }, 90000);
+  }
 });
