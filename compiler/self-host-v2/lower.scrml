@@ -33,7 +33,7 @@ ${
              GrantSet, TransitionGraph, Field, DeclKind, WiringAttr, Decl, Param, Fn, HostFn, CoreProgram, Validator, SurfaceProp, ValidityOf, Persist, Timing,
              ServerFn, SqlMode, Db, SqlQuery, SqlKind, SqlTables, SqlColumns, Failable, OkArm, ErrArm, VariantDef,
              LoopHead, EachHead, RangeHead, HostCall, CssUnit, CssDecl, CoreCss, CssVar, Gather, Lifted, GatherRow, PathStep,
-             CoreConst, CoreHead, CoreMeta, HeadTitle, ForeignSlice, TypeNote, OuterCell, block, litStr, mkSym, typeDefSym, readField, mountedInstances, declScopeKey } from "./core.scrml";
+             CoreConst, CoreHead, CoreMeta, HeadTitle, ForeignSlice, TypeNote, OuterCell, CoreChannel, block, litStr, mkSym, typeDefSym, readField, mountedInstances, declScopeKey } from "./core.scrml";
     import { partsText } from "./css.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, AParam, AFn,
              AAttrValue, AAttr, AElem, ANode, ANodeK, ADecl, AProgram, AItem, AItemK, AConst, FileAst, Diag, ASql, ASqlMode,
@@ -1080,7 +1080,7 @@ ${
         const k: AStmtK = s.k;
         return match k {
             .Eval(e: e) :> hoistStmtExpr(c, e).concat(evalStmt(c, e)),          // s451 (Ue): + the Attempt a handled value needs
-            .Local(name: n, mutable: m, init: i) :> hoistExpr(c, i).concat(attemptsFor(c, i)).concat(removalPre(c, i)).concat(letStmt(c, s, i)).concat(localRefineCheck(c, s, i)),
+            .Local(name: n, mutable: m, init: i) :> hoistExpr(c, i).concat(attemptsFor(c, i)).concat(removalPre(c, i)).concat(letStmt(c, s, i)).concat(localRefineCheck(c, s, i)).concat(localRowCheck(c, s, i)),
             .Return(e: e) :> hoistMaybe(c, e).concat(attemptsFor(c, e)).concat(removalPre(c, e)).concat([Stmt.Return(returnValue(c, e))]),
             .If(cond: x, thenB: t, elseB: el, form: fm) :> hoistExpr(c, x).concat(joinMark(c, s)).concat([Stmt.If(lowerExpr(c, x), lowerBlock(c, t), maybeBlock(c, el), txOfIf(c, s, fm))]),
             .Given(name: n, subject: sub, body: b) :> givenStmts(c, s, b),
@@ -1853,6 +1853,34 @@ ${
         return out;
     }
 
+    // s483 (Q21 lane 3) — §66.13.5 "Boundaries and bindings": "a channel frame adds the invariants to the §38
+    // receiver check (3), and a frame that fails is not applied". Each channel cell's whole-depth checks (its
+    // type's — a program cell holds no declaration invariant of its own), ArrayOf([]) for none: the receiver
+    // (runtime channelJudge) judges a relayed edit's candidate by them, and so does the relay's fold.
+    fn channelInvs(t: Tables, chs: CoreChannel[]) -> CoreChannel[] {
+        let out: CoreChannel[] = [];
+        for (const ch of chs) {
+            let invs: Expr[] = [];
+            for (const cs of ch.cells) {
+                let e: Expr = Expr.ArrayOf([]);
+                for (const d of t.decls) {
+                    if (d.kind == DeclKind.Program) {
+                        for (const f of d.fields) {
+                            if (f.sym.id == cs.id) {
+                                const cks: InvCheck[] = invDeepChecks(t, f.ty);
+                                if (cks.length > 0) e = invChecksExpr({ t: t, file: d.file, subst: not, snap: not, rows: [] }, cks);
+                            }
+                        }
+                    }
+                }
+                invs = invs.concat([e]);
+            }
+            out = out.concat([{ name: ch.name, topic: ch.topic, reconnect: ch.reconnect, cells: ch.cells, ops: ch.ops, open: ch.open, close: ch.close, error: ch.error, file: ch.file, watches: ch.watches,
+                                maxFrame: ch.maxFrame, rate: ch.rate, burst: ch.burst, maxSubs: ch.maxSubs, trustedProxies: ch.trustedProxies, invs: invs }]);
+        }
+        return out;
+    }
+
     // One write of a guarded group: `[field, path, op, value]`.
     fn invWriteOf(idx: int, path: string[], op: string, v: Expr) -> Expr {
         return Expr.ArrayOf([Expr.Lit(Literal.Int(idx)), invStrs(path), litStr(op), v]);
@@ -2530,7 +2558,10 @@ ${
     }
 
     fn useView(c: LC, e: AElem, d: Sym, a: Sym | not) -> View {
-        return View.Instance(d, constructAttrs(c, e.attrs), lowerNodes(c, e.kids), a);
+        // s483 (Q21 lane 3): the use site, for a declaration with invariants (its row check names it); "" otherwise
+        let at: string = "";
+        for (const di of c.t.decls) { if (di.sym.id == d.id && di.invs.length > 0) at = invLoc(c.t, c.file, e.span.start); }
+        return View.Instance(d, constructAttrs(c, e.attrs), lowerNodes(c, e.kids), a, at);
     }
 
     fn lowerNode(c: LC, n: ANode) -> View[] {
@@ -3070,7 +3101,7 @@ ${
             .AEachIn :> [],
             .AEachKey :> [],
             .AEachAs :> [],
-            .ABind(kind: bk, w: w, decl: d, idx: x, sink: sk, vattrs: vs) :> [bindAttr(c, bk, w, d, x, sk)].concat(validatorAttrs(vs))
+            .ABind(kind: bk, w: w, decl: d, idx: x, sink: sk, vattrs: vs) :> [bindAttr(c, bk, w, d, x, sk, a.span.start)].concat(validatorAttrs(vs))
         };
     }
 
@@ -3106,10 +3137,12 @@ ${
     // place (field `idx` of `decl` through the write's instance, then the
     // write's FieldAt path) and ONE write of the event-value local `sink`
     // (check.scrml C8 pins the pair to one place).
-    fn bindAttr(c: LC, k: BindKind, w: WriteFact, d: Sym, idx: int, sink: Sym) -> Attr {
+    // s483 (Q21 lane 3): the input's write is checked as any write is (invLone — a field an invariant reads:
+    // ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 3, "refused, the field keeps its prior value")
+    fn bindAttr(c: LC, k: BindKind, w: WriteFact, d: Sym, idx: int, sink: Sym, at: int) -> Attr {
         const inst: InstRef = instOf(c, w.inst);
         const read: Expr = cellRead(c, d, inst, [{ owner: d, idx: idx }].concat(editPath(w.edit)));
-        return Attr.Bind(k, read, sink, block([Stmt.Write(w.cap, inst, w.edit, Expr.Local(sink), w.check)]));
+        return Attr.Bind(k, read, sink, block([Stmt.Write(w.cap, inst, w.edit, invLone(c, w.cap, inst, w.edit, Expr.Local(sink), at), w.check)]));
     }
 
     fn editPath(k: EditKind) -> FieldRef[] {
@@ -3974,6 +4007,25 @@ ${
         return out;
     }
 
+    // s483 (Q21 lane 3) — §66.13.5 "Boundaries and bindings": "a server-function parameter of an
+    // invariant-bearing type is checked at entry (§53.9.4)" — after its refinement (§53.8.2 order, step 1).
+    // The argument arrived from outside the program (raw HTTP decoded against the §57 table), so nothing
+    // in it was ever checked: it is judged at its whole depth (its type's check function), the
+    // E-WRITE-INVARIANT-RT trap before the body runs. The route judges it first too (print.scrml
+    // routeEntryChecks → server-runtime `invariantEntry`, a 400 naming the parameter and the invariant).
+    fn paramInvChecks(c: LC, f: AFn, server: boolean) -> Stmt[] {
+        if (!server) return [];
+        let out: Stmt[] = [];
+        for (const p of f.params) {
+            const ps: Param[] = paramOf(bindFact(c.t.binds, p.nid));
+            if (ps.length == 1) {
+                const cks: InvCheck[] = invDeepChecks(c.t, ps[0].ty);
+                if (cks.length > 0) out = out.concat([Stmt.Eval(Expr.Prim(PrimOp.InvariantValue, [Expr.Lit(Literal.Absent), invStrs([]), litStr("set"), Expr.Local(ps[0].sym), invChecksExpr(c, cks), litStr(invLoc(c.t, c.file, p.span.start))]))]);
+            }
+        }
+        return out;
+    }
+
     fn withPrelude(pre: Stmt[], b: Block) -> Block {
         if (pre.length == 0) return b;
         return block(pre.concat(b.stmts));
@@ -3988,6 +4040,31 @@ ${
         const sym: Sym | not = letSym(bindFact(c.t.binds, s.nid));
         if (sym is not) return [];
         return refineEval(c, s.nid, top, Expr.Local(sym), "the local `" + sym.hint + "`");
+    }
+
+    // s483 (Q21 lane 3) — §66.13.5 "Boundaries and bindings": "a SQL row decoded into the type is checked". A
+    // `?{}` row (untyped without a `<schema>`; a row struct never width-subtypes into a user `:struct`, §14.8.8)
+    // bound to a local DECLARED of an invariant-bearing type (`const t: Range = ?{…}.get() !{ … }`) is a value
+    // from outside the program becoming that type: it is judged at its whole depth where it is bound — the
+    // E-WRITE-INVARIANT-RT trap on the server, before anything reads it.
+    fn localRowCheck(c: LC, s: AStmt, init: AExpr) -> Stmt[] {
+        if (!sqlInit(init)) return [];
+        const sym: Sym | not = letSym(bindFact(c.t.binds, s.nid));
+        if (sym is not) return [];
+        let ty: Type | not = not;
+        for (const a of c.t.annots) { if (a.sym.id == sym.id) ty = a.ty; }
+        if (ty is not) return [];
+        const cks: InvCheck[] = invDeepChecks(c.t, ty);
+        if (cks.length == 0) return [];
+        return [Stmt.Eval(Expr.Prim(PrimOp.InvariantValue, [Expr.Lit(Literal.Absent), invStrs([]), litStr("set"), Expr.Local(sym), invChecksExpr(c, cks), litStr(invLoc(c.t, c.file, s.span.start))]))];
+    }
+
+    // a `?{}` query, or a handling form over one
+    fn sqlInit(e: AExpr) -> boolean {
+        if (sqlOfExpr(e.k) is given) return true;
+        const h: AHandled | not = handledOfK(e.k);
+        if (h is not) return false;
+        return sqlOfExpr(h.subject.k) is given;
     }
 
     fn constTop(s: AStmt) -> RefineTop {
@@ -4021,7 +4098,7 @@ ${
                 // §12.2 Trigger 5) is printed as native `async` — a path that falls off simply
                 // ends the function, so it takes no Return tail
                 const waits: boolean = t.server.plan.waiting.indexOf(info.sym.id) >= 0;
-                let body: Block = withPrelude(paramRefineChecks(c, s.f), lowerBlock(c, s.f.body));
+                let body: Block = withPrelude(paramRefineChecks(c, s.f).concat(paramInvChecks(c, s.f, isServerPlaced(t, info.sym))), lowerBlock(c, s.f.body));
                 if (waits) {
                     if (!remoteCaller(t, info.sym.id)) {
                         body = cpsBody(body, []);
@@ -5182,9 +5259,37 @@ ${
         const h: HandledFact | not = handledFactOf(c.t, e.nid);
         if (h is given && (handledOfK(e.k) is given || sqlOfExpr(e.k) is given)) {
             if (inPlaceUnfailing(c, h)) return [sus].concat(unfailingStmts(c, e, h, Expr.Local(sa.bind)));
-            return [sus, attemptOf(c, e, h)];
+            return [sus, remoteReturnChecked(c, e, kd, attemptOf(c, e, h))];
         }
         return [sus];
+    }
+
+    // s483 (Q21 lane 3; #2128 r3 "STILL OWED", gap g-boot-invariant-boundaries-lints-s483) — a SERVER function's
+    // return, rows included, settles in the client continuation: it was built on the server and crossed the
+    // wire (decoded against the §57 table), so in the client it is a value the program did not construct
+    // (§66.13.5 "When it is checked"). Before r3 it was checked only at the cell write that publishes it, so
+    // a local (`const r: Range = load()`), a construction held in a local (`{ o: load() }`) or a value passed on
+    // was read unchecked. Now the success value is checked where the Attempt binds it (its ok arm, first),
+    // at its whole depth (its type's check function) — the E-WRITE-INVARIANT-RT trap (a trap, never the
+    // call's `!` failure: ruling:user-voice-scrml.md-S483-request-trap-not-error).
+    fn remoteReturnChecked(c: LC, e: AExpr, kd: SuspendK, s: Stmt) -> Stmt {
+        const f: Sym | not = match kd {
+            .SRemote(callee: x) :> x,
+            // no-default-arm: one question of a suspension — is it a client call of a server function
+            _ :> not
+        };
+        if (f is not) return s;
+        let rt: Type | not = not;
+        for (const fi of c.t.fns) { if (fi.sym.id == f.id) rt = fi.ret; }
+        if (rt is not) rt = retOf(c.t.server.plan, f.id);
+        if (rt is not) return s;
+        const cks: InvCheck[] = invDeepChecks(c.t, rt);
+        if (cks.length == 0) return s;
+        return match s {
+            .Attempt(result: r, call: cl, err: er, ok: ok, arms: arms) :> Stmt.Attempt(r, cl, er, { bind: ok.bind, body: block([Stmt.Eval(Expr.Prim(PrimOp.InvariantValue, [Expr.Lit(Literal.Absent), invStrs([]), litStr("set"), Expr.Local(ok.bind), invChecksExpr(c, cks), litStr(invLoc(c.t, c.file, e.span.start))]))].concat(ok.body.stmts)), value: ok.value }, arms),
+            // no-default-arm: one question of the handling form's statement — is it its Attempt
+            _ :> s
+        };
     }
 
     // s468 (U1c) — the query a `?{}` suspension point runs: the handling form's
@@ -5748,14 +5853,15 @@ ${
             }
         }
         fns = fns.concat(invTypeFns(t));   // s483 (Q21 lane 3, P1): the per-type invariant check functions
+        const channels: CoreChannel[] = channelInvs(t, t.server.channels);
         const dbs: Db[] = t.server.dbs;
         const reset: boolean = resetShips(tp.files, t);
         const css: CoreCss | not = coreCss(t, reset);
         const consts: CoreConst[] = coreConsts(t);
         const top: AProgram | not = topProgramOf(tp.files, t);
         const head: CoreHead = headOf(top);
-        const pre: CoreProgram = { program: t.program, decls: decls, types: types, fns: fns, server: server, dbs: dbs, reset: reset, sqlError: sqlError, serverCallError: serverCallError, css: css, consts: consts, loads: t.server.loads, envelopes: t.server.envelopes, head: head, tool: t.server.tool, endpoints: t.server.endpoints, channels: t.server.channels, typed: typedNotes(t), outer: outerCells(t) };
-        const core: CoreProgram = { program: t.program, decls: gateDecls(pre), types: types, fns: fns, server: server, dbs: dbs, reset: reset, sqlError: sqlError, serverCallError: serverCallError, css: css, consts: consts, loads: t.server.loads, envelopes: t.server.envelopes, head: head, tool: t.server.tool, endpoints: t.server.endpoints, channels: t.server.channels, typed: typedNotes(t), outer: outerCells(t) };
+        const pre: CoreProgram = { program: t.program, decls: decls, types: types, fns: fns, server: server, dbs: dbs, reset: reset, sqlError: sqlError, serverCallError: serverCallError, css: css, consts: consts, loads: t.server.loads, envelopes: t.server.envelopes, head: head, tool: t.server.tool, endpoints: t.server.endpoints, channels: channels, typed: typedNotes(t), outer: outerCells(t) };
+        const core: CoreProgram = { program: t.program, decls: gateDecls(pre), types: types, fns: fns, server: server, dbs: dbs, reset: reset, sqlError: sqlError, serverCallError: serverCallError, css: css, consts: consts, loads: t.server.loads, envelopes: t.server.envelopes, head: head, tool: t.server.tool, endpoints: t.server.endpoints, channels: channels, typed: typedNotes(t), outer: outerCells(t) };
         return { core: core, diags: tp.diags };
     }
 
@@ -5826,7 +5932,7 @@ ${
             .El(tag: tag, attrs: attrs, kids: ks) :> View.El(tag, gateAttrs(p, attrs, ks, ext), gateViews(p, ks, ext)),
             .Cond(arms: arms) :> View.Cond(gateArms(p, arms, ext)),
             .Each(src: s, bind: b, key: k, handles: hs, row: row) :> View.Each(s, b, k, hs, gateList(p, row, ext)),
-            .Instance(decl: d, attrs: a, slot: sl, alias: al) :> View.Instance(d, a, gateList(p, sl, ext), al),
+            .Instance(decl: d, attrs: a, slot: sl, alias: al, at: u) :> View.Instance(d, a, gateList(p, sl, ext), al, u),
             .Text(text: x) :> v,
             .RawText(text: x) :> v,
             .Dyn(e: x) :> v,

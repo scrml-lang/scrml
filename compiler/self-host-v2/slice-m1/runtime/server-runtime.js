@@ -95,13 +95,14 @@ export { refineCheck } from "./runtime.js";
 // s483 (Q21 lane 2) — a declaration invariant on a value server code builds or edits (a construction `{ … }`
 // of an invariant-bearing type, a local's part write — §66.13.5): the SAME functions
 export { invariantValue, invariantGuard } from "./runtime.js";
+// (invariantEntry — a routed parameter's invariant check — is defined below, beside refineEntry)
 // s478 (s478-ruled-stdlib-data): the §41.13 `parseVariant` intrinsic — "callable in both server-side and client-side contexts"
 export { parseVariant } from "./runtime.js";
 // S479 (#1962 ruling item 5): the §61.3 repeated-key detector moved to runtime.js, shared
 // with the standalone §41.13 `parseVariant`; the endpoint decode (handleEndpoint) uses it.
 export { jsonRepeatedKey } from "./runtime.js";
 import { jsonRepeatedKey as jsonRepeatedKeyRt } from "./runtime.js";
-import { refineCheck as refineCheckRt, ScrmlTrap as ScrmlTrapRt } from "./runtime.js";
+import { refineCheck as refineCheckRt, ScrmlTrap as ScrmlTrapRt, invariantValue as invariantValueRt } from "./runtime.js";
 
 // Review #1911 MED-1 — a ROUTED server function's parameter refinements, judged in its
 // route's entry before the function is called (print.scrml routeEntryChecks). A trap
@@ -118,6 +119,24 @@ export function refineEntry(v, base, spec, shown, what, at) {
     return refineCheckRt(v, base, spec, shown, what, at);
   } catch (e) {
     if (e instanceof ScrmlTrapRt) ENTRY_TRAPS.add(e);
+    throw e;
+  }
+}
+
+// s483 (Q21 lane 3) — §66.13.5 "Boundaries and bindings": "a server-function parameter of an
+// invariant-bearing type is checked at entry (§53.9.4)". A ROUTED server function's parameter of such a
+// type, judged in its route's entry against every invariant its type holds at any depth (the argument was
+// decoded from the request, so nothing in it was ever checked), after its refinement (§53.8.2). A trap here
+// is the route's own parameter check: a 400 naming the parameter and the invariant, never the value; nothing
+// of the body ran. The function's own entry check (lower paramInvChecks) judges a server→server call.
+export function invariantEntry(v, checks, loc, param) {
+  try {
+    return invariantValueRt(undefined, [], "set", v, checks, loc);
+  } catch (e) {
+    if (e instanceof ScrmlTrapRt) {
+      e.detail = { ...(e.detail || {}), parameter: param };
+      ENTRY_TRAPS.add(e);
+    }
     throw e;
   }
 }
@@ -2533,8 +2552,11 @@ async function handleEndpoint(host, ep, request) {
     // the arm's parameter check (refineEntry) — the request's payload, not the server, is at fault (§61.3: "decoded with §53 refinement enforcement")
     if (e !== null && typeof e === "object" && ENTRY_TRAPS.has(e)) {
       const dt = e.detail || {};
-      const at = arm.binds.indexOf(String(dt.what));
-      const field = at >= 0 && at < variant.fields.length ? variant.fields[at] : String(dt.what);
+      // s483 (Q21 lane 3): a payload field's declaration invariant (invariantEntry) — by the parameter's name
+      const inv = e.code === "E-WRITE-INVARIANT-RT";
+      const at = arm.binds.indexOf(String(inv ? dt.parameter : dt.what));
+      const field = at >= 0 && at < variant.fields.length ? variant.fields[at] : String(inv ? dt.parameter : dt.what);
+      if (inv) return decodeFailure(host, "InvalidPayload", `request payload field '${field}' of variant '${variant.name}' breaks the invariant ${String(dt.invariant)} of ${String(dt.owner)}`);
       return decodeFailure(host, "InvalidPayload", `request payload field '${field}' of variant '${variant.name}' violates its refinement ${String(dt.type)}`);
     }
     logLine(host, `scrml server: ${ep.method} ${ep.path} <${variant.name}> threw — ${messageOf(e)}`);
@@ -2586,6 +2608,8 @@ async function handle(host, r, request) {
     // the constraint and the parameter; never the value or the server source location
     if (e !== null && typeof e === "object" && ENTRY_TRAPS.has(e)) {
       const d = e.detail || {};
+      // s483 (Q21 lane 3): a parameter's declaration invariant (invariantEntry)
+      if (e.code === "E-WRITE-INVARIANT-RT") return jsonResponse(host, 400, { error: "E-WRITE-INVARIANT-RT: an argument breaks a declaration invariant.", invariant: String(d.invariant), owner: String(d.owner), parameter: String(d.parameter) });
       return jsonResponse(host, 400, { error: "E-CONTRACT-001-RT: Value constraint violated at runtime.", constraint: String(d.type), parameter: String(d.what) });
     }
     return jsonResponse(host, 500, FIXED[500]);

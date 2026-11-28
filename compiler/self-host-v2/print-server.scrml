@@ -52,7 +52,7 @@ ${
     import { Node, allNodes } from "./walk.scrml";
     import { JsExpr, JsStmt, JsProp, jid, jstr, jnum, jcall, jmember, jmcall, sexpr, printModule } from "./js.scrml";
     import { RouteOut, Ctx, coreRefusal, sliceName, serverCtx, serverFnJs, envelopedFnJs, symNameOf, routeJs, routeName, routePath, calledServerFnsWith, shakeProgram, outerRefusal, routeEntryChecks,
-             sqlTextName, dbVarName, hostImports, hostFnJs, constsReadIn, constStmts, serverInits, wireOrNull, channelRefusal, chOpsJs,
+             sqlTextName, dbVarName, hostImports, hostFnJs, constsReadIn, constStmts, serverInits, wireOrNull, channelRefusal, chOpsJs, chInvsProps,
              ChReset, chFoldWhy, chResets, chValueJs, chEdgesJs } from "./print.scrml";
 
     export type ServerOutput:struct = { js: string, refused: string[], routes: RouteOut[] }
@@ -582,7 +582,7 @@ ${
                     if (d.sym.id == p.program.id) {
                         for (const f of d.fields) {
                             if (f.sym.id == c.id) {
-                                let props: JsProp[] = [{ key: "key", value: jstr(c.hint) }, { key: "table", value: wireOrNull(p, f.ty) }, { key: "ops", value: chOpsJs(ch.ops, ci) }, { key: "edges", value: chEdgesJs(ctx, f) }];
+                                let props: JsProp[] = [{ key: "key", value: jstr(c.hint) }, { key: "table", value: wireOrNull(p, f.ty) }, { key: "ops", value: chOpsJs(ch.ops, ci) }, { key: "edges", value: chEdgesJs(ctx, f) }].concat(chInvsProps(ctx, ch, ci));
                                 const init: Expr | not = f.init;
                                 if (noFold == "" && init is given) props = props.concat([{ key: "init", value: chValueJs(ctx, init) }]);
                                 cells = cells.concat([JsExpr.JObject(props)]);
@@ -728,6 +728,18 @@ ${
         for (const sf of routed) {
             out = out.concat([sf.sym.id]);
             todo = todo.concat([sf.sym.id]);
+        }
+        // s483 (Q21 lane 3): the relay's fold judges a frame by the cell type's invariants (receiver check (3))
+        for (const ch of p.channels) {
+            for (const ie of ch.invs) {
+                for (const n of allNodes(Node.NExpr(ie))) {
+                    const c0: Sym | not = nodeCallee(n);
+                    if (c0 is given && findFn(p, c0) is given && out.indexOf(c0.id) < 0) {
+                        out = out.concat([c0.id]);
+                        todo = todo.concat([c0.id]);
+                    }
+                }
+            }
         }
         let more = true;
         for (; more; ) {

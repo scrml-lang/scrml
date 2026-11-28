@@ -285,11 +285,16 @@ export class Cell {
     // s478 (s478-boot-channel-ops): a §38 channel cell's op sink (`channel`) — called with the
     // §38.4.2 op of each committed write (`syncOp`, or null: a whole-value write) — null otherwise
     this.sync = null;
+    // s483 (Q21 lane 3): the `<each>` row pre-checks on this cell (a Set — `each`), null when none
+    this.pre = null;
   }
   get() { track(this); if (this.pending !== null) this.settle(); return this.value; }
   /** The current value without subscribing (used by writes). */
   peek() { if (this.pending !== null) this.settle(); return this.value; }
   set(v) {
+    // s483 (Q21 lane 3): an `<each>` this cell is the source of judges the rows the value would construct
+    // first — a refused write writes nothing (ruling:user-voice-scrml.md-S483-each-row-check-at-source)
+    if (this.pre !== null) for (const pre of this.pre) pre(v);
     if (resetGuard !== null && runningReset !== null && !resetGuard.cells.has(this)) { resetGuard.deferred.add(runningReset); return; }
     if (this.timing !== null) { timedWrite(this, v); return; }
     this.write(v);
@@ -6180,7 +6185,19 @@ export function bind(scope, el, prop, read, write, surface) {
     if (el[prop] !== shown) el[prop] = shown;
   }, () => { el[prop] = prop === "checked" ? false : ""; });
   on(scope, el, prop === "checked" ? "change" : "input", () => {
-    write(el[prop]);
+    try {
+      write(el[prop]);
+    } catch (e) {
+      // s483 (Q21 lane 3) — a REFUSED input write (a declaration invariant the field is read by, §66.13.5;
+      // ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 3, "refused, the field keeps its prior
+      // value (§53.7.2 parity)"): nothing was written, and the element shows the field's value again. The
+      // trap is still raised (reported as every trap is, §19.17).
+      if (e instanceof ScrmlTrap && e.code === "E-WRITE-INVARIANT-RT") {
+        const v = untrack(read);
+        el[prop] = prop === "checked" ? v === true : display(v);
+      }
+      throw e;
+    }
     if (surface) surface.touch();
   });
   if (surface) {
@@ -6442,8 +6459,21 @@ function moveRange(row, before) {
  * instances in it) and is MOVED; a removed row's scope is disposed, which
  * disposes its instances' effects, listeners and timers.
  */
-export function each(scope, anchor, src, key, render) {
+export function each(scope, anchor, src, key, render, pre) {
   let rows = [];
+  // s483 (Q21 lane 3) — `pre` ({ cell, check }, print.scrml eachRowCheck): every write of `cell` is judged
+  // first, for each item that would CONSTRUCT a row (a key no current row has, as `reconcile` decides), by
+  // `check(item)` — the use's construction checks, naming the use site; a trap writes nothing.
+  if (pre) {
+    const guard = (items) => {
+      if (!Array.isArray(items)) return;
+      const have = new Set(rows.map((r) => r.key));
+      items.forEach((item, i) => { if (!have.has(key ? key(item, i) : i)) pre.check(item); });
+    };
+    if (pre.cell.pre === null) pre.cell.pre = new Set();
+    pre.cell.pre.add(guard);
+    scope.own(() => { if (pre.cell.pre !== null) pre.cell.pre.delete(guard); });
+  }
   hole(scope, () => {
     const items = src();
     untrack(() => { rows = reconcile(scope, anchor, rows, items, key, render); });
@@ -7965,6 +7995,32 @@ export const CHANNEL_TAPE = Symbol.for("scrml.channel.foldTape");
  * both judge by it — one rule, never two copies.
  */
 export function channelJudge(c, cur, op, val) {
+  const why = channelJudge0(c, cur, op, val);
+  if (why !== null || !c.invs) return why;
+  return channelInvJudge(c, op, val);
+}
+
+// s483 (Q21 lane 3) — §66.13.5 "Boundaries and bindings": "a channel frame adds the invariants to the §38
+// receiver check (3), and a frame that fails is not applied". `c.invs`: the cell type's checks at its whole
+// depth (print.scrml chInvsJs). A program cell holds no declaration invariant of its own — its invariants
+// are its type's, and a tape cell's are its elements' — so a `replace` / `transition` judges the written
+// value, an `append` / `prepend` the added element (the rest were judged when they came), and a removal
+// cannot break one. Pure: the check reads the value only. The relay's fold judges by the same function.
+function channelInvJudge(c, op, val) {
+  let cand;
+  if (op === "replace" || op === "transition") cand = val;
+  else if (op === "append" || op === "prepend") cand = [val];
+  else return null;
+  try {
+    invariantValue(undefined, [], "set", cand, c.invs, "a channel frame of @" + c.key);
+  } catch (e) {
+    if (e instanceof ScrmlTrap && e.code === "E-WRITE-INVARIANT-RT") return `${/^[aeiou]/.test(op) ? "an" : "a"} \`${op}\` of @${c.key} that breaks an invariant (${e.message})`;
+    throw e;
+  }
+  return null;
+}
+
+function channelJudge0(c, cur, op, val) {
   if (op === "replace") return null;
   if (op === "transition") {
     try { checkEdge({ peek: () => cur }, c.edges, val); } catch (e) { return `a \`transition\` of @${c.key} its rule= graph forbids from the current variant (${e && e.message ? e.message : e})`; }

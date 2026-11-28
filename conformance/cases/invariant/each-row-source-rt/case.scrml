@@ -1,0 +1,25 @@
+// §66.13.5 (S483 each-row check-at-source) — a write to an `<each>` source is checked against the invariants of
+// every row it would construct, when the row's use-site values read only the binder and constants: `put([1, 2, 3, 20])`
+// would construct a `<seg start=20>` (end 10), so nothing is written — the rows and the handler's next statement stay
+// as they were. `put([1, 2, 3])` is written.
+<program>
+    <seg:struct>
+        let <start:int=0/>
+        let <end:int=10/>
+    </>
+    invariant (start <= end) [ordered]
+    renders <i>${start}</i>
+    <xs:int[replace]=([1, 2])/>
+    let <after:string="-"/>
+    function put(v: int[]) {
+        @xs = v;
+        @after = "ran";
+    }
+    <main>
+        <p id="n">${@xs.length}</p>
+        <p id="a">${@after}</p>
+        <div id="rows"><each in=(@xs) as=x><seg start=(x)/></each></div>
+        <button id="ok" onclick=put([1, 2, 3])>ok</button>
+        <button id="bad" onclick=put([1, 2, 3, 20])>bad</button>
+    </main>
+</program>

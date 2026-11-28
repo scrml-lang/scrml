@@ -11,7 +11,22 @@ Branch s483-invariant-3 from origin/main d2b415599 (contains #2128).
 - tests: slice-m4/invariant-lane3-s483.test.js (P1 block); invariant-r2 H4/H5 text pins updated.
 - gap text "capped at depth 16" corrected (known-gaps g-boot-invariant-boundaries-lints-s483 r3 para).
 
-## Next
+## Items 2-4 (+SPEC rows, item 6 note, item 7 nit) — committed together
+- 2: server param entry (lower paramInvChecks; print entryCheckPrim -> server-runtime invariantEntry, 400);
+  SQL row bound to a typed local (lower localRowCheck); server return in client continuation (lower remoteReturnChecked);
+  channel receiver check (3) + relay fold (CoreChannel.invs, runtime channelJudge -> channelInvJudge).
+- 3: bind refusal-with-keep: analyze W-BIND-INVARIANT-FIELD; lower bindAttr -> invLone; check.scrml C8 unguarded; runtime bind snap-back.
+- 4: W-INVARIANT-SPLIT-WRITE: analyze resolveBlockEnv splitWriteOf/splitWriteLint.
+- SPEC: §34 rows (2 W codes), §66.13.5 boundaries + status, §66.20 amendment, §66.21 engine note (item 6), nit (item 7). severity.scrml regenerated.
+- rt probes (108, r3 review rtall.list): 101 identical, 7 differ only as intended (owner label, server-side row trap).
+
+## Item 5 — each row check-at-source (same commit as 2-4; the commit-2 hook run was killed while queued on memory)
+- print.scrml eachRowCheck/eachUseCheck/rowConstOk; runtime each(pre) + Cell.pre/set; View.Instance.at (lower: only for decls with invs).
+- Chromium: invariant-boundaries-chromium-s483 (5 pass: bind snap-back, server return tampered, SQL row, param 400, each).
+- conformance: invariant/bind-keep-rt, split-write-warn, each-row-source-rt (impl#1 xfail signatures captured).
+- gap g-boot-invariant-each-row-construct-s483 narrowed (residue: call values, derived sources, render-time loc).
+
+## Next (old list)
 2 boundaries (server param entry, SQL row — unrepresentable today (§14.8.8 not built), channel receiver (3), server return in client continuation)
 3 bind refusal-with-keep + W-BIND-INVARIANT-FIELD
 4 W-INVARIANT-SPLIT-WRITE

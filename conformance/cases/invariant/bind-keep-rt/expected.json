@@ -1,0 +1,51 @@
+{
+  "id": "invariant-bind-keep-rt",
+  "description": "`bind:value=@person.name` under `invariant (name.length <= 4)`: compiles with W-BIND-INVARIANT-FIELD; typing `bob` is written, typing `roberta` is refused (E-WRITE-INVARIANT-RT before the write) and the field keeps `bob`.",
+  "language-version": "1.0",
+  "spec": "§66.13.5, §53.7.2",
+  "provenance": "ruling:user-voice-scrml.md-S483-struct-invariant-syntax (\"yes, your recommendations on all three plus the follow-up\") item 3: \"refused, the field keeps its prior value (§53.7.2 parity), plus W-BIND-INVARIANT-FIELD naming the draft-cell + §55.11 validator pattern\"",
+  "rationale": "§66.13.5 \"Boundaries and bindings\": a form input bound straight to a field an invariant reads is REFUSED and the field keeps its prior value (§53.7.2 parity), with W-BIND-INVARIANT-FIELD.",
+  "expect": {
+    "codes": [
+      "W-BIND-INVARIANT-FIELD"
+    ],
+    "notCodes": [
+      "E-BOOTSTRAP-UNSUPPORTED",
+      "E-WRITE-INVARIANT"
+    ],
+    "severity": {
+      "W-BIND-INVARIANT-FIELD": "warning"
+    },
+    "input": [
+      {
+        "input": "#i",
+        "value": "bob"
+      },
+      {
+        "input": "#i",
+        "value": "roberta"
+      }
+    ],
+    "domAnchored": [
+      {
+        "selector": "#s",
+        "text": "bob"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-decl-invariant-unimplemented-s483",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-SCOPE-001=4",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:W-BIND-INVARIANT-FIELD",
+          "severity:code 'W-BIND-INVARIANT-FIELD' did not fire (expected severity warning)"
+        ],
+        "runtime": "sha256:6a7bd15b29286996"
+      }
+    }
+  }
+}

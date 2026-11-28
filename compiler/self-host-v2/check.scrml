@@ -1921,7 +1921,9 @@ ${
 
     fn bindWrite(p: CoreProgram, read: Expr, sink: Sym, cap: Sym, inst: InstRef, edit: EditKind, v: Expr) -> string[] {
         let out: string[] = [];
-        if (!isLocalOf(v, sink)) out = out.concat(["C8: a bind's Write stores something other than its sink `" + sink.hint + "`"]);
+        // s483 (Q21 lane 3): the sink through the write's declaration-invariant check (an InvariantGuard whose one
+        // write stores the sink — §66.13.5 "Boundaries and bindings", the bind's refusal-with-keep)
+        if (!isLocalOf(unguarded(v), sink)) out = out.concat(["C8: a bind's Write stores something other than its sink `" + sink.hint + "`"]);
         const owner: CapOwner | not = capOwner(p, cap);
         if (owner is not) return out;                     // C2 reports it
         let want: FieldRef[] = [{ owner: owner.decl.sym, idx: owner.idx }];

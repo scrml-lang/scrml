@@ -21,7 +21,11 @@ import { compileSource } from "../../../scripts/scrml-boot.ts";
 import * as rt from "../slice-m1/runtime/runtime.js";
 
 let dir;
-beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "s483-invariant-lane3-")); });
+// the first compile builds (and caches) the bootstrap — done here, so the timed tests time only their compile
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "s483-invariant-lane3-"));
+  await result(`<program>\n<p>warm</p>\n</program>\n`);
+}, 300_000);
 afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 let k = 0;
@@ -131,5 +135,217 @@ describe("P1 run time — the per-type functions (runtime invDeep)", () => {
     const bad = { a: { lo: 9, hi: 1 }, b: { lo: 0, hi: 0 }, xs: [] };
     expect(() => rt.invariantValue(null, [], "set", bad, deep, "t:5")).toThrow();
     expect(() => rt.invariantValue(null, [], "set", bad, deep, "t:6")).toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Item 2 — boundaries: a value from outside the program is checked at entry (§66.13.5 "Boundaries and bindings")
+// ---------------------------------------------------------------------------------------------------------------
+describe("boundaries — server parameter, SQL row, server return, channel frame", () => {
+  test("a server function's parameter of an invariant-bearing type is checked at entry, and in its route (a 400)", async () => {
+    const r = await result(`<program db="./app.db">
+\${
+    type Range:struct = { lo: int, hi: int } invariant (lo <= hi) [rng]
+    function span(r: Range) -> int {
+        const t: Range = ?{\`SELECT lo, hi FROM rs WHERE id = 1\`}.get() !{ _ :> { return 0; } };
+        return r.hi - r.lo + t.lo * 0;
+    }
+}
+let <out:int=0/>
+<main><p id="s">\${@out}</p>
+<button id="go" onclick={ const v: int = span({ lo: 1, hi: 4 }) !{ .Transport(_) :> return }; @out = v; }>go</button></main>
+</program>
+`);
+    expect(codes(r)).toEqual([]);
+    const sjs = r.serverJs;
+    expect(sjs).toMatch(/rt\.invariantEntry\(args\$\[0\], \[\[\[\], \(lo, hi\) => lo <= hi, \["lo", "hi"\], "type Range", "\[rng\]"\]\], "main\.scrml:\d+", "r"\)/);
+    expect(sjs).toMatch(/rt\.invariantValue\(null, \[\], "set", r, \[\[\[\], \(lo, hi\) => lo <= hi/);
+  }, 60_000);
+
+  test("a SQL row bound to a local of an invariant-bearing type is checked server-side; the call's settled value is checked in the client", async () => {
+    const r = await result(`<program db="./app.db">
+\${
+    type Range:struct = { lo: int, hi: int } invariant (lo <= hi) [rng]
+    function one(a: int) -> Range {
+        const t: Range = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { const z: Range = { lo: 0, hi: 0 }; return z; } };
+        return t;
+    }
+}
+let <out:int=0/>
+<main><p id="s">\${@out}</p>
+<button id="go" onclick={ const x: Range = one(1) !{ .Transport(_) :> return }; @out = x.lo; }>go</button></main>
+</program>
+`);
+    expect(codes(r)).toEqual([]);
+    expect(r.serverJs).toMatch(/rt\.invariantValue\(null, \[\], "set", t, \[\[\[\], \(lo, hi\) => lo <= hi/);
+    // the client continuation: the settled value, before the handler reads it (#2128 r3 "STILL OWED")
+    expect(r.client.js).toMatch(/rt\.invariantValue\(null, \[\], "set", \w+, \[\[\[\], \(lo, hi\) => lo <= hi, \["lo", "hi"\], "type Range", "\[rng\]"\]\], "main\.scrml:\d+"\);/);
+  }, 60_000);
+
+  test("a channel cell's receiver check (3) carries its type's invariants (client and relay)", async () => {
+    const r = await result(`<program>
+\${
+    type Range:struct = { lo: int, hi: int } invariant (lo <= hi) [rng]
+}
+<channel name="room">
+  let <r:Range=({ lo: 1, hi: 2 })/>
+  function wide() { @r = { lo: 1, hi: 9 }; }
+</channel>
+<main><p id="s">\${@r.lo}</p><button id="b" onclick=wide()>b</button></main>
+</program>
+`);
+    expect(codes(r)).toEqual([]);
+    expect(r.client.js).toContain(`edges: null, invs: [[[], (lo, hi) => lo <= hi, ["lo", "hi"], "type Range", "[rng]"]] }`);
+    expect(r.serverJs).toContain(`edges: null, invs: [[[], (lo, hi) => lo <= hi, ["lo", "hi"], "type Range", "[rng]"]]`);
+  }, 60_000);
+
+  test("runtime channelJudge: a frame that breaks an invariant is refused (not applied); one that keeps it passes", () => {
+    const c = { key: "r", table: null, edges: null, invs: [[[], (lo, hi) => lo <= hi, ["lo", "hi"], "type Range", "[rng]"]] };
+    expect(rt.channelJudge(c, { lo: 1, hi: 2 }, "replace", { lo: 1, hi: 9 })).toBe(null);
+    expect(rt.channelJudge(c, { lo: 1, hi: 2 }, "replace", { lo: 9, hi: 1 })).toMatch(/a `replace` of @r that breaks an invariant .*\[rng\]/);
+    const t = { key: "rs", table: { defs: [], root: { k: "tape", elem: { k: "int" }, bound: { k: "free" } } }, edges: null, invs: [[["*"], (lo, hi) => lo <= hi, ["lo", "hi"], "type Range", "[rng]"]] };
+    expect(rt.channelJudge(t, [], "append", { lo: 0, hi: 1 })).toBe(null);
+    expect(rt.channelJudge(t, [], "append", { lo: 5, hi: 1 })).toMatch(/an `append` of @rs that breaks an invariant/);
+    // no invariants: unchanged
+    expect(rt.channelJudge({ key: "x", table: null, edges: null, invs: null }, 1, "replace", 2)).toBe(null);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Items 3, 4 — the bind refusal-with-keep and W-BIND-INVARIANT-FIELD; W-INVARIANT-SPLIT-WRITE
+// ---------------------------------------------------------------------------------------------------------------
+describe("bind refusal-with-keep (W-BIND-INVARIANT-FIELD) and W-INVARIANT-SPLIT-WRITE", () => {
+  test("bind:value to a field an invariant reads: compiles with W-BIND-INVARIANT-FIELD, the input's write is checked", async () => {
+    const r = await result(`<program>
+\${
+    type Name:struct = { first: string, last: string } invariant (first.length <= 3) [short]
+}
+let <nm:Name=({ first: "ab", last: "c" })/>
+<main><input id="i" bind:value=@nm.first/><p id="s">\${@nm.first}</p></main>
+</program>
+`);
+    expect(codes(r)).toEqual([]);
+    expect(warns(r)).toEqual(["W-BIND-INVARIANT-FIELD"]);
+    const w = r.diagnostics.find((d) => d.code === "W-BIND-INVARIANT-FIELD");
+    expect(w.message).toContain("draft cell");
+    expect(w.message).toContain("§55.11");
+    expect(r.client.js).toMatch(/rt\.bind\(scope\$, n\$\w+, "value", \(\) => inst\$\.fields\[0 \/\* nm \*\/\]\.get\(\)\.first, v => \{\n\s+rt\.setIn\(inst\$\.fields\[0 \/\* nm \*\/\], \["first"\], rt\.invariantGuard\(/);
+  }, 60_000);
+
+  test("a bind to a field no invariant reads: no warning, no check", async () => {
+    const r = await result(`<program>
+\${
+    type Name:struct = { first: string, last: string } invariant (first.length <= 3) [short]
+}
+let <nm:Name=({ first: "ab", last: "c" })/>
+<main><input id="i" bind:value=@nm.last/><p id="s">\${@nm.last}</p></main>
+</program>
+`);
+    expect(codes(r)).toEqual([]);
+    expect(warns(r)).toEqual([]);
+    expect(r.client.js).not.toContain("invariantGuard");
+  }, 60_000);
+
+  test("two consecutive field writes one invariant reads together: W-INVARIANT-SPLIT-WRITE at the second, with the spread", async () => {
+    const r = await result(`<program>
+\${
+    type Range:struct = { lo: int, hi: int } invariant (lo <= hi) [ordered]
+}
+let <r:Range=({ lo: 1, hi: 5 })/>
+function move(a: int, b: int) {
+    @r.lo = a;
+    @r.hi = b;
+}
+<main><button id="b" onclick=move(7, 9)>b</button><p id="s">\${@r.lo}</p></main>
+</program>
+`);
+    expect(codes(r)).toEqual([]);
+    expect(warns(r)).toEqual(["W-INVARIANT-SPLIT-WRITE"]);
+    const w = r.diagnostics.find((d) => d.code === "W-INVARIANT-SPLIT-WRITE");
+    expect(w.message).toContain("`@r.lo` and `@r.hi`");
+    expect(w.message).toContain("`@r = { ...@r, lo: …, hi: … };`");
+    expect(w.message).toContain("g-boot-invariant-flow-discharge-s483");
+  }, 60_000);
+
+  test("no split warning: one field written twice, fields no common invariant reads, or a statement between", async () => {
+    const r = await result(`<program>
+\${
+    type Range:struct = { lo: int, hi: int, tag: string } invariant (lo <= hi) [ordered]
+}
+let <r:Range=({ lo: 1, hi: 5, tag: "a" })/>
+let <k:int=0/>
+function a1(a: int) {
+    @r.lo = a;
+    @r.lo = a + 1;
+}
+function a2(a: int) {
+    @r.lo = a;
+    @r.tag = "b";
+}
+function a3(a: int, b: int) {
+    @r.lo = a;
+    @k = 1;
+    @r.hi = b;
+}
+<main><button id="b" onclick={ a1(1); a2(1); a3(1, 2); }>b</button><p id="s">\${@r.lo}\${@k}</p></main>
+</program>
+`);
+    expect(codes(r)).toEqual([]);
+    expect(warns(r)).toEqual([]);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Item 5 — an `<each>` row construction checked at the source write (ruling:user-voice-scrml.md-S483-each-row-check-at-source)
+// ---------------------------------------------------------------------------------------------------------------
+const EACH = (use, extra = "") => `<program>
+    <seg:struct>
+        let <start:int=0/>
+        let <end:int=10/>
+    </>
+    invariant (start <= end) [ordered]
+    renders <i>\${start}</i>
+    <xs:int[replace]=([1, 2])/>
+    let <k:int=0/>
+${extra}
+    <main><p id="n">\${@xs.length}\${@k}</p><div id="rows"><each in=(@xs) as=x>${use}</each></div>
+    <button id="b" onclick={ @xs = [1, 20]; }>b</button></main>
+</program>
+`;
+
+describe("`<each>` row check-at-source", () => {
+  test("a use whose values read only the binder and constants: the each is handed a pre-check naming the USE", async () => {
+    const r = await result(EACH(`<seg start=(x + 1)/>`));
+    expect(codes(r)).toEqual([]);
+    expect(r.client.js).toMatch(/\}, \{ cell: inst\$\.fields\[\d+ \/\* xs \*\/\], check: x\w* => \{\n/);
+    expect(r.client.js).toMatch(/rt\.invariantValue\(null, \[\], "set", \{ start: x\w* \+ 1, end: 10 \}, \[\[\[\], \(start, end\) => start <= end, \["start", "end"\], "<seg>", "\[ordered\]"\]\], "main\.scrml:11"\);/);
+  }, 60_000);
+
+  test("a use whose value reads a cell keeps the S479 behaviour (no pre-check)", async () => {
+    const r = await result(EACH(`<seg start=(x + @k)/>`));
+    expect(codes(r)).toEqual([]);
+    expect(r.client.js).not.toContain("check: ");
+  }, 60_000);
+
+  test("a use under `if=` inside the row keeps the S479 behaviour (not constructed every time)", async () => {
+    const r = await result(EACH(`<p if=(x > 1)><seg start=(x)/></p>`));
+    expect(codes(r)).toEqual([]);
+    expect(r.client.js).not.toContain("check: ");
+  }, 60_000);
+
+  test("runtime each: only items that would CONSTRUCT a row are judged; a refused write writes nothing", () => {
+    const { Cell } = rt;
+    const judged = [];
+    const cell = new Cell([1, 2]);
+    const pre = { cell, check: (x) => { judged.push(x); if (x > 10) throw new rt.ScrmlTrap("E-WRITE-INVARIANT-RT", "row " + x, {}); } };
+    // a cell with a registered pre-check: drive it as `each` registers one (no DOM needed for the guard itself)
+    const rows = [{ key: 0 }, { key: 1 }];
+    const guard = (items) => { const have = new Set(rows.map((r) => r.key)); items.forEach((it, i) => { if (!have.has(i)) pre.check(it); }); };
+    cell.pre = new Set([guard]);
+    cell.set([5, 6, 7]);                 // positions 0, 1 survive; 2 constructs
+    expect(judged).toEqual([7]);
+    expect(cell.peek()).toEqual([5, 6, 7]);
+    expect(() => cell.set([1, 2, 30])).toThrow(/row 30/);
+    expect(cell.peek()).toEqual([5, 6, 7]);   // nothing written
   });
 });
