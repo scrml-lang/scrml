@@ -7,3 +7,5 @@
 - merge commit landed (hook PASS 58848/0/265)
 - runtime+slice tests committed (hook PASS 58851/0/265), pushed a62b3f513
 - Chromium: new N3 (compiled) + chain2 (runtime page) tests; R10/X2/M1/M1c click expectations updated (the click no longer buys a second freeze + log); 46/46 with SCRML_BROWSER_TESTS=1; the r4 runtime fails 6 of 12 Chromium tests
+- measured r5 (probes under ~/.cache/scrml/review/s483-2123-r5/probes): tab-r5.out (30 probes; finite rows = r4; loop rows: click no longer re-freezes, one log fewer), batchA/B-r5.out (all SAME but lap counts), cbA/B/C-r5.out (SAME except hidden stream: end 1593-1631 vs r4 1958-1968, logs 1 vs 2), chain micro 1/2/3 19-20% 1 log, spurious3 8 runs, slow_rerun 1500/2500 4.5/7.5 s, XO iframes lag more / 1 log, P5 6x/20x/hidden equal, unref node/bun exit 84-185 ms
+- docs: SPEC §6.15 (body, normative, r5 provenance), known-gaps (a)(vii)/(viii)/(ix)/what-is-left/grade + P6 + M1 entries, runtime comments

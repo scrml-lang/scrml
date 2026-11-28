@@ -8465,10 +8465,13 @@ case reads the same in all three rules.
   and the stall SHALL be reported once. The page yields when the event loop runs another task or reaches a rendering
   opportunity (a frame); an implementation SHALL observe a rendering opportunity where the host has one, so a page that
   yields between tasks but runs behind a backlog of them is not taken for a stall. Once the page yields, every run so
-  skipped SHALL run once, so the display catches up with the cells; if that run sets the same loop going again, its
-  next re-run before the page next yields is skipped without a second report, and the effect SHALL run once more about
-  one bound later — so a write that arrives meanwhile is shown, never lost, and a loop that keeps restarting laps
-  about once per bound, the page answering in between. A render whose run
+  skipped SHALL run once, so the display catches up with the cells. An effect skipped in the last stretch it ran in
+  is still a stopped loop, whatever runs it next — that run on the yield, a write from a task, a click, or another
+  effect's lap: it runs once, its next re-run before the page next yields is skipped without a second report, and it
+  SHALL run once more about one bound later unless it has run again since; it is no longer stopped once it has run
+  through a stretch without being skipped. So a write that arrives meanwhile is shown, never lost, and a loop — with
+  one driver or several — is frozen once and reported once, then laps about once per bound, the page answering in
+  between. A render whose run
   leads back to itself through an awaited result (a `<request>`'s settle) runs each lap in a new update, so a bound
   per update alone never meets it; the time bound does. The time bound does not ask what caused a write: a loop whose
   writes come through a request's settle and a loop whose writes come from host code's own microtask are bounded the
@@ -8523,6 +8526,26 @@ case reads the same in all three rules.
   frozen 3.0 s with the lap run on the yield (r3: 4.0 / 5.0 s), 300 / 500 ms laps 1.5 / 2.5 s frozen (unchanged), 5 /
   50 / 200 ms laps about 1.0 / 1.05 / 1.2 s (unchanged) — so a loop is frozen at most about 2 s plus one lap; a real
   loop laps about once a second after its stall, the page answering.)*
+  *(S483 fix round r5, #2123 — a stopped loop stays stopped. Provenance: ruling:user-voice-scrml.md-S483-render-bound-time
+  and ruling:user-voice-scrml.md-S483-host-calls-render-request (Q15, *"so no shape can hang"*), as above — the r4
+  text did not meet Q15: a loop with two drivers (probe N3_coupled_meta: two `^{}` + `<request>` rings, each block
+  reading the other's target; 0 diagnostics, no host code) was handed a fresh bound on every delayed run, and froze the
+  page about one second at a time without end · supersedes the r4 text "if that run sets the same loop going again,
+  its next re-run … is skipped" (only a run the yield made was a retry; a run another effect's lap made was not), the
+  normative "a run so made whose next re-run is skipped again" and "Each stall SHALL be reported once" (r4 logged
+  every second), and the r4 provenance's "frozen at most about 2 s plus one lap", true only for laps up to 1 s: a
+  loop of laps L is frozen at most max(2 s, 2 L) plus one lap (1500 / 2500 ms laps: 4.5 / 7.5 s) · **Direction of
+  change:** runtime-only, nothing newly rejected; measured (Chromium and happy-dom): N3 and its body-top form answer
+  every 200 ms sample within 5 ms after the stall at load and take a click in 11–27 ms, one log (r4: 29–50% of
+  samples over 300 ms, a click not delivered in 6 s, 14 logs in 10 s); chains of 2 or 3 self-looping effects kicking
+  each other freeze once (r4: killed at 40 s); a click after a single-driver loop's stall runs it once without a second
+  freeze or log; the delayed run no longer re-runs an effect that has run since its skip (probe spurious3). Cost:
+  after a stall an effect's second run in its next stretch waits about one bound, once; where the page has no frames
+  (a hidden tab, or a cross-origin iframe the browser does not render) a task backlog longer than the bound is still
+  taken for a stall, and the display lags further behind in that unseen stretch (probe stream: 1593–1631 of 2000 at the
+  end, r4 1958–1968; 2000 after; one log, r4 two). Not bounded, as stated above: a single run that never returns, and
+  an `<effect>` ↔ `<request>` loop with no render effect or runtime block in it (runtime-level only — no compiled
+  program forms one); a ring that yields every lap through a posted message is not a stall.)*
 
 **Outside the analysis, stated.** As for effects (§6.7.4 rule 6): a value position that calls the server, whose
 server-side code later causes a push into a synced cell, is a later write by a different writer, not a write by the
@@ -8551,8 +8574,9 @@ declarations keep their own hydration rule. *(Provenance: ruling:user-voice-scrm
   rule 5); and across updates, once the page has gone about one second without yielding to the event loop (a task or
   a rendering opportunity), no further re-run of one that has re-run more than three times since the page last
   yielded — or, past about twice that, more than once — until the page yields, when each run so skipped SHALL run
-  once; a run so made whose next re-run is skipped again SHALL run once more about one bound later. Each stall SHALL
-  be reported once.
+  once; an effect so skipped stays stopped until it runs through a stretch without a skip: in each later stretch its
+  first run runs, and its next re-run is skipped and SHALL run once more about one bound later, unless it has run
+  since. A stall SHALL be reported once, however many effects keep it going.
 - Event-handler attribute values, `bind:` bindings, function bodies (judged at their call sites), lifecycle element
   bodies, engine `effect=` / `<onTransition>` bodies and body-top statement lists are not value positions.
 - E-VALUE-WRITES-STATE SHALL name the position, the written cell, the call chain and the fix by shape.

@@ -139,6 +139,14 @@ const effectQueue = new Set();
 // arrives in that watch from a task queued during the stall (a timer, a network answer, a message) is shown,
 // and a real loop laps about once a second, the page responsive in between. A loop's display may so stay one
 // value behind its cell for up to that second.
+// (s483 r5) A STOPPED LOOP STAYS STOPPED, WHATEVER RUNS IT. An effect skipped in the last watch it ran in
+// (`stallSkipAt`) is a retry in its next watch too, not only when the yield re-queued it: a write, a click, a
+// timer or another effect's lap runs it once, and its next re-run in that watch is skipped and deferred as
+// above. Without this a loop with two drivers never ended — each one's delayed retry re-ran the other with a
+// fresh bound, so the page froze about a second at a time, back to back, logging each time (#2123 r4 review,
+// probes N3_coupled_meta, chain_retry). The mark clears after a watch in which the effect ran without being
+// skipped. The cost: after a stall, an effect's second run in its next watch waits about the bound, once.
+// The delayed run is dropped if the effect has run since it was skipped (nothing is left to show).
 // An `<effect>` / `<request>` keeps the per-flush cap (s482). A finite chain of updates, however many laps,
 // completes if it finishes within the bound; the trip point depends on the machine's speed (accepted in the
 // ruling). A single run that never returns is not bounded.
@@ -306,7 +314,8 @@ function stallSkips(e) {
  * s483 r4 — a retry run's re-run was skipped (stallSkips): run the effect once more, as a retry, about
  * RENDER_STALL_MS later, on the `setTimeout` captured at load (`unref`ed; once per effect at a time). A write
  * that arrived in the retry's watch is so shown, never lost; a real loop it restarts laps about once a second
- * (the page responsive in between, nothing logged again) — not once a task, which would hold the CPU.
+ * (the page responsive in between, not logged again — s483 r5: with any number of drivers, see stallSkips) —
+ * not once a task, which would hold the CPU. Dropped if the effect has run since the skip (s483 r5).
  */
 function stallRetryLater(e) {
   if (e.stallLater || typeof yieldTimer !== "function") return;
