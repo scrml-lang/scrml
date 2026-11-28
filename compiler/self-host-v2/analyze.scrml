@@ -35827,7 +35827,11 @@ ${
     // computed from, dependencies first. The run-time check recomputes each on the candidate
     // (rt invEnsure) before it judges the clause, and a write to any field a derived field is
     // computed from touches the clause (invTouchSet). [] for a `type X:struct` (no derived fields).
-    export type InvCheck:struct = { at: string[], inv: InvInfo, owner: string, sym: Sym, decl: boolean, names: string[], derive: InvDerive[] }
+    // s483 (Q21 lane 3, #2128 r3 review P1): `deep` — a WHOLE-DEPTH check of the value at `at` against
+    // every invariant its type holds at any depth: the Sym id of that named type (its per-type check
+    // function — lower.scrml invTypeFns), or -1 for one clause (`inv`). A deep check's `inv` is a
+    // placeholder (invDeepInfo) and its `names` / `derive` are empty.
+    export type InvCheck:struct = { at: string[], inv: InvInfo, owner: string, sym: Sym, decl: boolean, names: string[], derive: InvDerive[], deep: int }
     // One derived field of a declaration: its index and name, and the sibling fields its
     // initializer reads (by name, in first-read order).
     export type InvDerive:struct = { idx: int, name: string, deps: string[] }
@@ -35962,7 +35966,7 @@ ${
         for (const iv of o.invs) {
             const hn: string[] = invHeadNames(iv, o.names);
             const dv: InvDerive[] = invDeriveFor(o, hn);
-            if (invTouches(invTouchSet(iv, dv), path)) out = out.concat([{ at: at, inv: iv, owner: o.name, sym: o.sym, decl: o.decl, names: hn, derive: dv }]);
+            if (invTouches(invTouchSet(iv, dv), path)) out = out.concat([{ at: at, inv: iv, owner: o.name, sym: o.sym, decl: o.decl, names: hn, derive: dv, deep: -1 }]);
         }
         return out;
     }
@@ -35998,7 +36002,7 @@ ${
     // r2 (#2128 r1 re-review H5): the deeper values' checks first, then the type's own clauses (as
     // invWalk orders them) — and the same walk judges a whole value WRITTEN (invWholeChecks).
     export fn invDeepChecks(t: Tables, ty: Type) -> InvCheck[] {
-        return invDeepAt(t.types, t.decls, invInvTypes(t.types, t.decls), ty, [], [], 0);
+        return invDeepAt(t.types, t.decls, invInvTypes(t.types, t.decls), ty, [], true);
     }
 
     // r3 (#2128 r2 re-review — compile-scaling-fn-count / shared-graph-walks-s480): the named types and
@@ -36062,16 +36066,32 @@ ${
         return [s.id];
     }
 
-    fn invDeepAt(ts: TypeInfo[], ds: DeclInfo[], live: int[], ty0: Type, at: string[], path: int[], depth: int) -> InvCheck[] {
-        if (depth > 16) return [];
+    // s483 (Q21 lane 3, #2128 r3 review P1) — the checks a value of type `ty0` at `at` passes at its
+    // whole depth. r2/r3 walked by PATH (each path one check), so a struct graph with sharing (`D0 { f0:
+    // D1, f1: D1 }` … `Dn { r: Range }`) emitted 2^n checks: n = 12 was a 595 KB client and 6 s, n = 14
+    // 2.57 MB and 101 s. Now the walk stops at the first named type below the root: a value of a type
+    // that holds an invariant at some depth (`live`, invInvTypes) gets ONE check, `deep` = that type —
+    // its per-type check function (invTypeChecks, printed once per type), which judges the value's own
+    // clauses and hands each value it holds to that value's type's function at run time. So the checks
+    // at one site are O(the root type's members), and the program's check functions O(types); a
+    // recursive type is one function that calls itself (its value is finite), so its invariants are
+    // checked at every depth (r1 stopped at the first repeat of the type). `root`: the root value itself
+    // is expanded — its members' deep checks, then its own clauses (invWalk's order: the deeper first) —
+    // so a whole write's own clauses dedupe against the write's instance checks (invWholeChecks).
+    fn invDeepAt(ts: TypeInfo[], ds: DeclInfo[], live: int[], ty0: Type, at: string[], root: boolean) -> InvCheck[] {
         const ty: Type = unMaybe(ty0);
         const el: Type | not = seqElem(ty);
-        if (el is given) return invDeepAt(ts, ds, live, el, at.concat(["*"]), path, depth + 1);
+        if (el is given) return invDeepAt(ts, ds, live, el, at.concat(["*"]), root);
         const s: Sym | not = namedSym(ty);
         if (s is not) return [];
-        if (path.indexOf(s.id) >= 0) return [];
         if (live.indexOf(s.id) < 0) return [];
-        const here: int[] = path.concat([s.id]);
+        if (!root) return [{ at: at, inv: invDeepInfo(), owner: s.hint, sym: s, decl: false, names: [], derive: [], deep: s.id }];
+        return invTypeChecksAt(ts, ds, live, s, ty, at);
+    }
+
+    // The checks a value of named type `s` (its Type `ty`) at `at` passes: each member's whole-depth
+    // check (a struct field's, an enum payload's), then the type's own clauses.
+    fn invTypeChecksAt(ts: TypeInfo[], ds: DeclInfo[], live: int[], s: Sym, ty: Type, at: string[]) -> InvCheck[] {
         let out: InvCheck[] = [];
         const ti: TypeInfo | not = typeInfoOf(ts, s);
         // r2 (#2128 r1 re-review H4): an ENUM's payloads are walked below — invOwnerOfType gives every
@@ -36084,12 +36104,12 @@ ${
         if (o is given) {
             let i: int = 0;
             for (const n of o.names) {
-                out = out.concat(invDeepAt(ts, ds, live, o.tys[i], at.concat([n]), here, depth + 1));
+                out = out.concat(invDeepAt(ts, ds, live, o.tys[i], at.concat([n]), false));
                 i = i + 1;
             }
             for (const iv of o.invs) {
                 const hn: string[] = invHeadNames(iv, o.names);
-                out = out.concat([{ at: at, inv: iv, owner: o.name, sym: o.sym, decl: o.decl, names: hn, derive: invDeriveFor(o, hn) }]);
+                out = out.concat([{ at: at, inv: iv, owner: o.name, sym: o.sym, decl: o.decl, names: hn, derive: invDeriveFor(o, hn), deep: -1 }]);
             }
             return out;
         }
@@ -36099,9 +36119,32 @@ ${
             for (const fd of vd.fields) {
                 // `#V.n.name`: the payload's position (a decoded or constructed value's `data` is positional,
                 // §57.8 decPayload) and its declared name (the wire's named `data` object) — runtime invEnsureAt
-                out = out.concat(invDeepAt(ts, ds, live, fd.ty, at.concat(["#" + vd.sym.hint + "." + j + "." + fd.sym.hint]), here, depth + 1));
+                out = out.concat(invDeepAt(ts, ds, live, fd.ty, at.concat(["#" + vd.sym.hint + "." + j + "." + fd.sym.hint]), false));
                 j = j + 1;
             }
+        }
+        return out;
+    }
+
+    // A deep check's placeholder clause (InvCheck.inv): no clause of its own — its type's function holds them.
+    fn invDeepInfo() -> InvInfo {
+        return { nid: -1, span: { start: 0, end: 0 }, label: "", text: "", e: { nid: -1, span: { start: 0, end: 0 }, k: AExprK.Recovered }, reads: [], heads: [] };
+    }
+
+    // s483 (Q21 lane 3, P1) — the per-type check functions: for each named type (or declaration) whose
+    // values hold an invariant at some depth, the checks its function runs on a value of it (`at` from the
+    // value itself). One entry per type — the program's whole-depth checking is O(types).
+    export type InvTypeCheck:struct = { sym: Sym, checks: InvCheck[] }
+    export fn invTypeChecks(t: Tables) -> InvTypeCheck[] {
+        const live: int[] = invInvTypes(t.types, t.decls);
+        let out: InvTypeCheck[] = [];
+        if (live.length == 0) return out;
+        for (const ti of t.types) {
+            const s: Sym = typeDefSym(ti.def);
+            if (live.indexOf(s.id) >= 0) out = out.concat([{ sym: s, checks: invTypeChecksAt(t.types, t.decls, live, s, Type.Named(s), []) }]);
+        }
+        for (const d of t.decls) {
+            if (d.kind == DeclKind.User && live.indexOf(d.sym.id) >= 0) out = out.concat([{ sym: d.sym, checks: invTypeChecksAt(t.types, t.decls, live, d.sym, Type.Named(d.sym), []) }]);
         }
         return out;
     }
@@ -36119,7 +36162,7 @@ ${
         const ty: Type | not = invTypeAt(t.types, t.decls, invOwnerOfDecl(d), names);
         if (ty is not) return base;
         let deep: InvCheck[] = [];
-        for (const ck of invDeepAt(t.types, t.decls, invInvTypes(t.types, t.decls), ty, names, [], 0)) {
+        for (const ck of invDeepAt(t.types, t.decls, invInvTypes(t.types, t.decls), ty, names, true)) {
             if (!invHasCheck(base, ck) && !invHasCheck(deep, ck)) deep = deep.concat([ck]);
         }
         return deep.concat(base);
@@ -36135,7 +36178,7 @@ ${
         const vt: Type | not = invTypeAt(t.types, t.decls, o, path);
         if (vt is not) return base;
         let deep: InvCheck[] = [];
-        for (const ck of invDeepAt(t.types, t.decls, invInvTypes(t.types, t.decls), vt, path, [], 0)) {
+        for (const ck of invDeepAt(t.types, t.decls, invInvTypes(t.types, t.decls), vt, path, true)) {
             if (!invHasCheck(base, ck) && !invHasCheck(deep, ck)) deep = deep.concat([ck]);
         }
         return deep.concat(base);
@@ -36224,7 +36267,7 @@ ${
                 const rest: string[] = invStepNames(env, ds, steps, k);
                 for (const iv of o.invs) {
                     const dv: InvDerive[] = invDeriveFor(o, invHeadNames(iv, o.names));
-                    if (invTouches(invTouchSet(iv, dv), rest)) return { at: [], inv: iv, owner: o.name, sym: o.sym, decl: o.decl, names: [], derive: dv };
+                    if (invTouches(invTouchSet(iv, dv), rest)) return { at: [], inv: iv, owner: o.name, sym: o.sym, decl: o.decl, names: [], derive: dv, deep: -1 };
                 }
             }
             ty = invStepType(env, ds, s, here);
@@ -36295,7 +36338,7 @@ ${
 
     fn invHasCheck(cs: InvCheck[], ck: InvCheck) -> boolean {
         for (const c of cs) {
-            if (c.inv.nid == ck.inv.nid && c.at.join(".") == ck.at.join(".")) return true;
+            if (c.inv.nid == ck.inv.nid && c.deep == ck.deep && c.at.join(".") == ck.at.join(".")) return true;
         }
         return false;
     }

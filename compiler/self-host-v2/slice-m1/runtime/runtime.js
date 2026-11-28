@@ -3366,7 +3366,11 @@ function invEnsure(cand, check, loc) {
 
 function invEnsureAt(val, at, i, check, loc) {
   if (val === null || val === undefined) return;
-  if (i === at.length) { invJudge(val, check, loc); return; }
+  if (i === at.length) {
+    if (check[4] === "deep") invDeep(check[1], val, loc);
+    else invJudge(val, check, loc);
+    return;
+  }
   const k = at[i];
   if (k === "*") {
     if (Array.isArray(val)) for (const x of val) invEnsureAt(x, at, i + 1, check, loc);
@@ -3381,6 +3385,30 @@ function invEnsureAt(val, at, i, check, loc) {
     return;
   }
   invEnsureAt(val[k], at, i + 1, check, loc);
+}
+
+// s483 (Q21 lane 3, #2128 r3 review P1) — a WHOLE-DEPTH check is one function PER TYPE (the
+// descriptor-per-struct shape of §21.3.3 rule 13): the compiler prints, once, a function
+// `invariantsOfT(v, loc)` for each type whose values hold an invariant at some depth; it checks
+// the value's own clauses and calls the functions of the values it holds (a field's, each tape
+// element's, a payload's). A check `[at, fn, [], owner, "deep"]` hands the value at `at` to `fn`.
+// The compile cost is O(types), not O(paths through a struct graph with sharing). At run time a
+// value reached twice by one check — a shared object in a decoded graph — is judged against one
+// type's function once (`invSeen`, the whole check's visited set), so a value with sharing costs its
+// distinct objects, and a recursive type ends where its finite value ends.
+let invSeen = null;
+function invDeep(fn, val, loc) {
+  const top = invSeen === null;
+  if (top) invSeen = new Map();
+  try {
+    let fns = invSeen.get(val);
+    if (fns === undefined) { fns = new Set(); invSeen.set(val, fns); }
+    if (fns.has(fn)) return;
+    fns.add(fn);
+    fn(val, loc);
+  } finally {
+    if (top) invSeen = null;
+  }
 }
 
 function invJudge(val0, check, loc) {

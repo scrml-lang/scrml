@@ -47,7 +47,7 @@ ${
              nameFact, valueFact, effectFact, bindFact, elemFact, attrFact, declInfo, presenceTest, sqlInfo, isServerPlaced,
              failFact, builtinFile, blockReference, suspendAtOf, tempOf, joinOf, retOf, remoteCaller, serverCallErrorName, typeInfoName, fieldInfoName, ServerFacts, SrvCopy, sideCallee,
              sqlParamRep, distinctSqlParams, CssFacts, CssInline, CssBridge, LStep, LocalEdit, BoundCheck, boundCheckAt, editBoundNid, RefineCheck, refineCheckAt, txAtOf, txPlainAt, rowOfSite,
-             InvInfo, InvCheck, InvCapField, invDeepChecks, invInstanceChecks, invWholeChecks, invValueWholeChecks, invValueChecks, invGroupChecks, invCapField, invRefNames, invLoc, invProven, invConstructDecided } from "./analyze.scrml";
+             InvInfo, InvCheck, InvCapField, InvTypeCheck, invTypeChecks, invDeepChecks, invInstanceChecks, invWholeChecks, invValueWholeChecks, invValueChecks, invGroupChecks, invCapField, invRefNames, invLoc, invProven, invConstructDecided } from "./analyze.scrml";
     import { RefineTop, refineTopOf, refineSpec, refineLitVerdict } from "./parse.scrml";
 
     // s451 — THE DIAGNOSTICS GATE. `core` is `not` whenever the analysis
@@ -1764,6 +1764,11 @@ ${
     fn invChecksExpr(c: LC, cks: InvCheck[]) -> Expr {
         let out: Expr[] = [];
         for (const ck of cks) {
+            // s483 (Q21 lane 3, P1): a whole-depth check names its type's check function (invTypeFns)
+            if (ck.deep >= 0) {
+                out = out.concat([Expr.ArrayOf([invStrs(ck.at), Expr.FnRef(invTypeFnSym(ck.sym)), invStrs([]), litStr(ck.owner), litStr("deep")])]);
+                continue;
+            }
             let parts: Expr[] = [invStrs(ck.at), invPredicate(c, ck), invStrs(ck.names), litStr(invOwnerAt(c, ck)), litStr(invWhat(ck.inv))];
             if (ck.derive.length > 0) parts = parts.concat([invDeriveExpr(c, ck)]);
             out = out.concat([Expr.ArrayOf(parts)]);
@@ -1817,6 +1822,35 @@ ${
             .NoValue :> not,
             .Braced(b: x) :> not
         };
+    }
+
+    // s483 (Q21 lane 3, #2128 r3 review P1) — THE PER-TYPE CHECK FUNCTIONS: one Fn per type whose values
+    // hold an invariant at some depth (analyze invTypeChecks), `invariantsOf<T>(v, loc)` — its body checks
+    // `v` against the type's own clauses and hands each value it holds to that value's type's function
+    // (a check `[at, fn, [], owner, "deep"]`, runtime invDeep). A whole-depth check anywhere — a persist
+    // restore, a whole write, a part write, a host or server return, a boundary — is a call of the
+    // function of the value's type, so the program carries one check function per type (O(types), the
+    // descriptor-per-struct shape of §21.3.3 rule 13) and never one check per path through a struct graph.
+    // The printers print only the functions their artifact's code reaches (a FnRef counts as called).
+    // Syms: a reserved negative id range keyed by the type's id (ids from the binder are non-negative).
+    fn invTypeFnSym(ty: Sym) -> Sym { return mkSym(0 - 1000000 - 4 * ty.id, "invariantsOf" + ty.hint); }
+    fn invTypeFnParam(ty: Sym, k: int, hint: string) -> Sym { return mkSym(0 - 1000000 - 4 * ty.id - k, hint); }
+
+    fn invTypeFns(t: Tables) -> Fn[] {
+        let out: Fn[] = [];
+        for (const tc of invTypeChecks(t)) {
+            const v: Sym = invTypeFnParam(tc.sym, 1, "v");
+            const loc: Sym = invTypeFnParam(tc.sym, 2, "loc");
+            let file: string = "";
+            for (const ti of t.types) { if (typeDefSym(ti.def).id == tc.sym.id) file = ti.file; }
+            for (const di of t.decls) { if (di.sym.id == tc.sym.id) file = di.file; }
+            // the owner a clause names carries its declaration's file:line when the trap is in another file
+            // (invOwnerAt) — a check function is shared by every site, so it always names it
+            const c: LC = { t: t, file: "", subst: not, snap: not, rows: [] };
+            const chk: Expr = Expr.Prim(PrimOp.InvariantValue, [Expr.Lit(Literal.Absent), invStrs([]), litStr("set"), Expr.Local(v), invChecksExpr(c, tc.checks), Expr.Local(loc)]);
+            out = out.concat([{ sym: invTypeFnSym(tc.sym), params: [{ sym: v, ty: Type.Named(tc.sym) }, { sym: loc, ty: Type.Str }], body: { stmts: [Stmt.Eval(chk)] }, pure: false, err: not, waits: false, host: not }]);
+        }
+        return out;
     }
 
     // One write of a guarded group: `[field, path, op, value]`.
@@ -5713,6 +5747,7 @@ ${
                 }
             }
         }
+        fns = fns.concat(invTypeFns(t));   // s483 (Q21 lane 3, P1): the per-type invariant check functions
         const dbs: Db[] = t.server.dbs;
         const reset: boolean = resetShips(tp.files, t);
         const css: CoreCss | not = coreCss(t, reset);
