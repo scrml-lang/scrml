@@ -177,7 +177,10 @@ let <out:int=0/>
 </program>
 `);
     expect(codes(r)).toEqual([]);
-    expect(r.serverJs).toMatch(/rt\.invariantValue\(null, \[\], "set", t, \[\[\[\], \(lo, hi\) => lo <= hi/);
+    // s483 r1 (#2143 review F3): judged where the row TAKES the type — the local's initializer (lower takeChecked)
+    expect(r.serverJs).toMatch(/const t = rt\.invariantValue\(null, \[\], "set", handled_\d+, \[\[\[\], \(lo, hi\) => lo <= hi/);
+    // and once: `return t` returns a Range (no second check)
+    expect(r.serverJs.split("rt.invariantValue(").length - 1).toBe(1);
     // the client continuation: the settled value, before the handler reads it (#2128 r3 "STILL OWED")
     expect(r.client.js).toMatch(/rt\.invariantValue\(null, \[\], "set", \w+, \[\[\[\], \(lo, hi\) => lo <= hi, \["lo", "hi"\], "type Range", "\[rng\]"\]\], "main\.scrml:\d+"\);/);
   }, 60_000);

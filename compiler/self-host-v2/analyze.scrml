@@ -506,7 +506,15 @@ ${
     // value is a `T | not` — a PRESENCE TEST (RULED S440, truthiness Q1: "a
     // bare `@x` of type `T | not` IS a presence test … the compiler emits an
     // absence check, never JS truthiness"). `lower` wraps each in `IsSome`.
-    export type Typing:struct = { exprs: ExprType[], at: int[], presence: int[], bounds: BoundCheck[], refines: RefineCheck[] }
+    export type Typing:struct = { exprs: ExprType[], at: int[], presence: int[], bounds: BoundCheck[], refines: RefineCheck[], takes: InvTake[] }
+    // s483 r1 (#2143 review F3) — §66.13.5 "Boundaries and bindings": node `nid`'s value TAKES the declared
+    // type `ty` (a return of a `-> T` function, an annotated local, an argument, a construction member, a
+    // payload, a tape element …) and the typer could not prove it already of that type (its type is not a
+    // KNOWN one that fits — a SQL row, an untyped local, a join with an unproven branch), and `ty` holds an
+    // invariant at some depth: the value is judged at its whole depth there (lower.scrml takeChecked — the
+    // per-type check functions), the E-WRITE-INVARIANT-RT trap. A value of a known invariant-bearing type
+    // was judged where it took that type, so it is not judged again.
+    export type InvTake:struct = { nid: int, ty: Type }
     // s477 (O36 RULED S477): node `nid`'s value is checked at run time against the
     // length bound `min..=max` of the tape type it flows into (the
     // E-WRITE-INVARIANT-RT trap; `loc` "file:line" names the write).
@@ -38497,6 +38505,73 @@ ${
         return out;
     }
 
+    // s483 r1 (#2143 review F3) — the typer's invariant takes (InvTake), one per node, kept only where the
+    // taken type holds an invariant at some depth (invInvTypes, computed once: linear in the types).
+    fn invTakes(t: Tables, xs: InvTake[]) -> InvTake[] {
+        if (xs.length == 0) return [];
+        const live: int[] = invInvTypes(t.types, t.decls);
+        if (live.length == 0) return [];
+        let out: InvTake[] = [];
+        let seen: int[] = [];
+        for (const x of xs) {
+            if (seen.indexOf(x.nid) < 0) {
+                seen = seen.concat([x.nid]);
+                if (invDeepAt(t.types, t.decls, live, x.ty, [], true).length > 0) out = out.concat([x]);
+            }
+        }
+        return out;
+    }
+
+    // s483 r1 — the type node `nid`'s value takes and is judged at (Typing.takes), else `not`.
+    export fn invTakeAt(t: Tables, nid: int) -> Type | not {
+        for (const x of t.typing.takes) {
+            if (x.nid == nid) return x.ty;
+        }
+        return not;
+    }
+
+    // s483 r1 (#2143 review F3) — record that `x`'s value takes the declared type `target`, unless the
+    // typer proved it already of that type (KNOWN and fits — nominal, §66.1; a value of a known type was
+    // judged where it took that type). A type with no named part (a primitive, a tape of one) holds no
+    // invariant and is not recorded; invTakes keeps only an invariant-bearing one.
+    fn recordTake(env: TEnv, x: AExpr, target: Type, ts: TypeState) -> TypeState {
+        if (!typeHasNamed(target)) return ts;
+        // a tape LITERAL is judged element by element — each element takes the element type, a spread
+        // operand the tape type — so a literal of judged elements (`[]`, `[{ lo: 1, hi: 2 }]`) stays a
+        // literal (a channel cell's fold, a constant default) and only an unproven element is checked
+        if (isArrayLit(x)) {
+            const el: Type | not = seqElem(unMaybe(target));
+            if (el is not) return ts;
+            let out: TypeState = ts;
+            for (const e of arrayElems(x)) {
+                const inner: AExpr | not = spreadInner(e);
+                if (inner is given) {
+                    out = recordTake(env, inner, target, out);
+                } else {
+                    out = recordTake(env, e, el, out);
+                }
+            }
+            return out;
+        }
+        const v: VType = exprType0(ts, x.nid);
+        const proven: boolean = match v {
+            .Known(t: k) :> fitsType(k, target) == Verdict.Fits,
+            .Absent :> true,
+            // no-default-arm: one question of a value's type — is it a known type that fits
+            _ :> false
+        };
+        if (proven) return ts;
+        return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines,
+                 takes: ts.takes.concat([{ nid: x.nid, ty: target }]) };
+    }
+
+    fn typeHasNamed(ty0: Type) -> boolean {
+        const ty: Type = unMaybe(ty0);
+        const el: Type | not = seqElem(ty);
+        if (el is given) return typeHasNamed(el);
+        return namedSym(ty) is given;
+    }
+
     // s478 — the boundary-zone check recorded for node `nid`, else `not`.
     export fn refineCheckAt(t: Tables, nid: int) -> RefineCheck | not {
         for (const r of t.typing.refines) {
@@ -38507,7 +38582,7 @@ ${
 
     fn recordRefine(ts: TypeState, nid: int, top: RefineTop, what: string, file: string, offset: int) -> TypeState {
         return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds,
-                 refines: ts.refines.concat([{ nid: nid, base: top.base, pred: top.pred, what: what, file: file, offset: offset }]) };
+                 refines: ts.refines.concat([{ nid: nid, base: top.base, pred: top.pred, what: what, file: file, offset: offset }]), takes: ts.takes };
     }
 
     fn fileLineOf(files: FileAst[], file: string, offset: int) -> int {
@@ -38530,7 +38605,7 @@ ${
 
     // The settled pass's types, indexed by NodeId (the first entry per node;
     // the same one-pass build as `nidIndex`, over the entries' own nids).
-    fn typingOf(exprs: ExprType[], presence: int[], bounds: BoundCheck[], refines: RefineCheck[]) -> Typing {
+    fn typingOf(exprs: ExprType[], presence: int[], bounds: BoundCheck[], refines: RefineCheck[], takes: InvTake[]) -> Typing {
         let top: int = -1;
         for (const x of exprs) {
             if (x.nid > top) top = x.nid;
@@ -38541,7 +38616,7 @@ ${
             if (exprs[i].nid >= 0) at[exprs[i].nid] = i;
             i = i - 1;
         }
-        return { exprs: exprs, at: at, presence: presence, bounds: bounds, refines: refines };
+        return { exprs: exprs, at: at, presence: presence, bounds: bounds, refines: refines, takes: takes };
     }
 
     // `contribs`: every value an UNANNOTATED `let` local is given — its
@@ -38572,7 +38647,7 @@ ${
         return exprChunks(cs, lo, mid).concat(exprChunks(cs, mid, hi));
     }
 
-    type TypeState:struct = { exprs: ExprLog, diags: Diag[], contribs: LocalT[], presence: int[], quiet: int[], bounds: BoundAt[], refines: RefineAt[] }
+    type TypeState:struct = { exprs: ExprLog, diags: Diag[], contribs: LocalT[], presence: int[], quiet: int[], bounds: BoundAt[], refines: RefineAt[], takes: InvTake[] }
     // s478 (s478-boot-refinement-runtime) — a boundary-zone refinement the typer met
     // (a parameter's, a `const` local's); `file` / `offset` locate it (refineChecks).
     type RefineAt:struct = { nid: int, base: string, pred: string, what: string, file: string, offset: int }
@@ -39535,7 +39610,7 @@ ${
     }
 
     fn record(ts: TypeState, nid: int, vt: VType) -> TypeState {
-        return { exprs: exprLogAdd(ts.exprs, { nid: nid, vt: vt }), diags: ts.diags, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines };
+        return { exprs: exprLogAdd(ts.exprs, { nid: nid, vt: vt }), diags: ts.diags, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines, takes: ts.takes };
     }
 
     // =========================================================================
@@ -39559,7 +39634,9 @@ ${
     // =========================================================================
     fn boundValue(env: TEnv, x: AExpr, target: Type, what: string, ts: TypeState) -> TypeState {
         if (isNotLit(x)) return ts;
-        let out: TypeState = literalInvs(env, x, target, what, ts);   // s483 (Q21 lane 1): a struct literal into a type with invariants (§66.13.5)
+        // s483 (Q21 lane 1): a struct literal into a type with invariants (§66.13.5); s483 r1 (#2143 review
+        // F3): every value that takes a declared type it is not proven of is recorded (recordTake)
+        let out: TypeState = literalInvs(env, x, target, what, recordTake(env, x, target, ts));
         if (innerBounded(target)) out = innerBoundValue(env, x, target, what, out);
         const b: BoundRange | not = boundOfType(target);
         if (b is not) return out;
@@ -39874,7 +39951,7 @@ ${
 
     fn recordBound(ts: TypeState, env: TEnv, x: AExpr, b: BoundRange) -> TypeState {
         return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet,
-                 bounds: ts.bounds.concat([{ nid: x.nid, min: b.min, max: b.max, file: env.file, offset: x.span.start }]), refines: ts.refines };
+                 bounds: ts.bounds.concat([{ nid: x.nid, min: b.min, max: b.max, file: env.file, offset: x.span.start }]), refines: ts.refines, takes: ts.takes };
     }
 
     // an array literal's length when every element is plain (no spread); -1 otherwise
@@ -40054,15 +40131,15 @@ ${
     }
 
     fn report(ts: TypeState, env: TEnv, span: ASpan, code: string, msg: string) -> TypeState {
-        return { exprs: ts.exprs, diags: ts.diags.concat([mkDiag(env.file, span, code, msg)]), contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines };
+        return { exprs: ts.exprs, diags: ts.diags.concat([mkDiag(env.file, span, code, msg)]), contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines, takes: ts.takes };
     }
 
     fn contribute(ts: TypeState, s: Sym, vt: VType) -> TypeState {
-        return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs.concat([{ id: s.id, vt: vt }]), presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines };
+        return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs.concat([{ id: s.id, vt: vt }]), presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines, takes: ts.takes };
     }
 
     fn markPresence(ts: TypeState, nid: int) -> TypeState {
-        return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs, presence: ts.presence.concat([nid]), quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines };
+        return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs, presence: ts.presence.concat([nid]), quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines, takes: ts.takes };
     }
 
     // ---- THE LIFECYCLE READ RULE (s475-boot-lifecycle-reads, slice S1) -----------
@@ -40088,7 +40165,7 @@ ${
     // (E-OPERAND-NOT-NARROWED, E-COND-NOT-BOOLEAN, …) follows for the same read.
     fn quietPlace(ts: TypeState, x: AExpr) -> TypeState {
         if (atName(x) == "") return ts;
-        return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet.concat([x.nid]), bounds: ts.bounds, refines: ts.refines };
+        return { exprs: ts.exprs, diags: ts.diags, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet.concat([x.nid]), bounds: ts.bounds, refines: ts.refines, takes: ts.takes };
     }
 
     // A whole condition `c` that is a bare place is a presence test — except a
@@ -44881,8 +44958,9 @@ ${
                 const grow: int = seqEditShapeKey(exprName(target), value);
                 const growShape: boolean = bareLocal && (grow == 1 || grow == 2);
                 if (la is given && bareLocal && !growShape) {
-                    // a write to an annotated local: checked like a cell write
-                    ts1 = checkLitFields(env, value, checkValue(env, r.vt, la, value.span, placeLabel(target), ts1));
+                    // a write to an annotated local: checked like a cell write (s483 r1: and an unproven
+                    // value judged by the annotation's invariants, recordTake)
+                    ts1 = recordTake(env, value, la, checkLitFields(env, value, checkValue(env, r.vt, la, value.span, placeLabel(target), ts1)));
                 } else if (la is not && bareLocal) {
                     ts1 = contribute(ts1, ls, r.vt);
                 }
@@ -46209,13 +46287,13 @@ ${
             const ts: TypeState = typePass(files, t, settled, prior, lk);
             const next: LocalT[] = joinContribs(ts.contribs);
             if (pass == 0) bound = 3 * next.length + 2;
-            if (sameLocals(next, settled)) return { typing: typingOf(exprLogAll(ts.exprs), ts.presence, boundChecks(files, ts.bounds), refineChecks(files, ts.refines)), diags: ts.diags };
+            if (sameLocals(next, settled)) return { typing: typingOf(exprLogAll(ts.exprs), ts.presence, boundChecks(files, ts.bounds), refineChecks(files, ts.refines), invTakes(t, ts.takes)), diags: ts.diags };
             prev = settled;
             settled = next;
             pass = pass + 1;
         }
         const last: TypeState = typePass(files, t, unknownWhereChanged(prev, settled), prior, lk);
-        return { typing: typingOf(exprLogAll(last.exprs), last.presence, boundChecks(files, last.bounds), refineChecks(files, last.refines)), diags: last.diags };
+        return { typing: typingOf(exprLogAll(last.exprs), last.presence, boundChecks(files, last.bounds), refineChecks(files, last.refines), invTakes(t, last.takes)), diags: last.diags };
     }
 
     fn unknownWhereChanged(prev: LocalT[], cur: LocalT[]) -> LocalT[] {
@@ -46234,7 +46312,7 @@ ${
     }
 
     fn typePass(files: FileAst[], t: Tables, settled: LocalT[], prior: Diag[], lk: Linkage) -> TypeState {
-        let ts: TypeState = { exprs: emptyExprLog(), diags: [], contribs: [], presence: [], quiet: [], bounds: [], refines: [] };
+        let ts: TypeState = { exprs: emptyExprLog(), diags: [], contribs: [], presence: [], quiet: [], bounds: [], refines: [], takes: [] };
         const fnw: FnW[] = fnWrites(files, lk);
         const fns: int[] = refusedReturns(files, t);
         for (const f of files) {
@@ -46413,7 +46491,7 @@ ${
             // s473: rule 10 (E-DECL-TYPE-UNPROVEN, originReport) is the initializer's one
             // report — what the typer now knows of an unproven callee's returns (a
             // `function`'s `int | string`, inferReturn) is not reported inside it again
-            if (f.annotated && f.trusted && isWrittenUnproven(f.origin)) ts = { exprs: ts.exprs, diags: before, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines };
+            if (f.annotated && f.trusted && isWrittenUnproven(f.origin)) ts = { exprs: ts.exprs, diags: before, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines, takes: ts.takes };
             // s473: an initializer whose value §66.3 rule 10 reports unproven
             // (E-DECL-TYPE-UNPROVEN, originReport) is not ALSO checked against
             // the annotation — the typer may know it as a choice (a `function`'s
@@ -60424,7 +60502,7 @@ ${
         st = { facts: st.facts, diags: st.diags, nextSym: st.nextSym, annots: st.annots, bad: st.bad, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: pendCallDeps(ra.g, fs.names, st.reqs), locs: st.locs };
         const bound: Tables = { program: ra.g.program, types: ra.g.types, decls: decls, fns: fns, handles: ra.g.handles,
                                 names: fs.names, values: fs.values, effects: fs.effects, binds: fs.binds, elems: fs.elems,
-                                attrs: fs.attrs, fails: fs.fails, annots: st.annots, unresolved: st.bad, typing: { exprs: [], at: [], presence: [], bounds: [], refines: [] },
+                                attrs: fs.attrs, fails: fs.fails, annots: st.annots, unresolved: st.bad, typing: { exprs: [], at: [], presence: [], bounds: [], refines: [], takes: [] },
                                 novalidate: [], resets: prr.infos, gated: [], persists: rp.infos, timings: rt.infos, server: noServerFacts(), css: css.facts, consts: ra.g.consts, requests: st.reqs, taliases: typeAliases(ra.g.te.link, ra.g.types), tscope: typeScopes(ra.g.te.link), waits: [], rows: ra.g.rows, lines: fileLinesOf(ra.g.files), invLive: [], invHost: [] };
         const scopeDiags: Diag[] = checkScopes(files, bound, ra.g.te.link);
         // s452 (dpa-066): THE EFFECT SUMMARY — once, over the bound tables —
@@ -60518,7 +60596,7 @@ ${
     }
 
     fn originPass(files: FileAst[], t: Tables, prior: Diag[]) -> Diag[] {
-        let ts: TypeState = { exprs: emptyExprLog(), diags: prior, contribs: [], presence: [], quiet: [], bounds: [], refines: [] };
+        let ts: TypeState = { exprs: emptyExprLog(), diags: prior, contribs: [], presence: [], quiet: [], bounds: [], refines: [], takes: [] };
         const fns: int[] = refusedReturns(files, t);
         for (const di of t.decls) {
             const blame: Blame = { spans: errorSpansIn(prior, di.file), syms: [], fns: fns };
