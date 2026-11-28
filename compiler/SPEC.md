@@ -8469,9 +8469,14 @@ case reads the same in all three rules.
   is still a stopped loop, whatever runs it next — that run on the yield, a write from a task, a click, or another
   effect's lap: it runs once, its next re-run before the page next yields is skipped without a second report, and it
   SHALL run once more about one bound later unless it has run again since; it is no longer stopped once it has run
-  through a stretch without being skipped. So a write that arrives meanwhile is shown, never lost, and a loop — with
-  one driver or several — is frozen once and reported once, then laps about once per bound, the page answering in
-  between. A render whose run
+  through a stretch without being skipped. A stretch that such a later run begins is a retry for every effect that
+  runs in it, not only for the one run again: what runs there runs downstream of a stopped loop's lap, so a ring that
+  lap re-opens (a second ring gated by the stopped loop's value) is a stopped loop too, not a new one. So a write
+  that arrives meanwhile is shown, never lost, and a loop — with one driver or several, or gated by another loop —
+  is frozen once and reported once, then laps about once per bound, the page answering in between. A loop that has
+  stopped lapping for a whole stretch and is then set going again — by a click that broke the ring, or by the page
+  itself, a timer or a message stream re-opening a closed ring — is a new stall: it is frozen and reported once per
+  such restart. A render whose run
   leads back to itself through an awaited result (a `<request>`'s settle) runs each lap in a new update, so a bound
   per update alone never meets it; the time bound does. The time bound does not ask what caused a write: a loop whose
   writes come through a request's settle and a loop whose writes come from host code's own microtask are bounded the
@@ -8526,7 +8531,9 @@ case reads the same in all three rules.
   frozen 3.0 s with the lap run on the yield (r3: 4.0 / 5.0 s), 300 / 500 ms laps 1.5 / 2.5 s frozen (unchanged), 5 /
   50 / 200 ms laps about 1.0 / 1.05 / 1.2 s (unchanged) — so a loop is frozen at most about 2 s plus one lap; a real
   loop laps about once a second after its stall, the page answering.)*
-  *(S483 fix round r5, #2123 — a stopped loop stays stopped. Provenance: ruling:user-voice-scrml.md-S483-render-bound-time
+  *(S483 fix round r5, #2123 — a stopped loop stays stopped (as amended in r6, below: not yet for a ring gated by
+  another stopped loop's value, and a loop the page itself re-opens after a whole stretch without a lap is a new
+  stall). Provenance: ruling:user-voice-scrml.md-S483-render-bound-time
   and ruling:user-voice-scrml.md-S483-host-calls-render-request (Q15, *"so no shape can hang"*), as above — the r4
   text did not meet Q15: a loop with two drivers (probe N3_coupled_meta: two `^{}` + `<request>` rings, each block
   reading the other's target; 0 diagnostics, no host code) was handed a fresh bound on every delayed run, and froze the
@@ -8546,6 +8553,21 @@ case reads the same in all three rules.
   end, r4 1958–1968; 2000 after; one log, r4 two). Not bounded, as stated above: a single run that never returns, and
   an `<effect>` ↔ `<request>` loop with no render effect or runtime block in it (runtime-level only — no compiled
   program forms one); a ring that yields every lap through a posted message is not a stall.)*
+  *(S483 fix round r6, #2123 — the stretch a delayed run begins is a retry for every effect in it. Provenance:
+  ruling:user-voice-scrml.md-S483-render-bound-time and ruling:user-voice-scrml.md-S483-host-calls-render-request
+  (Q15, *"so no shape can hang"*), as above — the r5 text "a loop — with one driver or several — is frozen once and
+  reported once" and the r5 provenance's "a stopped loop stays stopped" did not hold for a ring gated by a stopped
+  loop's value (probe N4_alt_gate: the M1 ring, and a second `^{}` + `<request>` ring open only while the first
+  ring's target is odd; 0 diagnostics, no host code): in the delayed-run stretch where the gate was closed the second
+  ring's block ran once without a skip, its mark cleared, and the next lap opened it with a fresh bound — about 1 s
+  frozen in every 2 s, a log each time, without end · supersedes the r5 normative text's limit to an effect's own
+  delayed run · **Direction of change:** runtime-only, nothing newly rejected; measured (Chromium and happy-dom):
+  N4 and its body-top form N4b — 0% of 200 ms samples over 300 ms over 12 s (max 3–4 ms), a click in 10–11 ms, one
+  log (r5: 14% of samples over 300 ms, max 1000 ms, 6 logs); the runtime-level shape (`alt_gate`, 8 s) one freeze
+  and one log (r5: 4 freezes of ~1 s, 50% frozen, 4 logs). Unchanged, stated: a loop the page itself re-opens after
+  a whole stretch without a lap is a new stall, frozen and reported once per re-opening (`gate_timer`: a ring whose
+  gate a page timer flips every 1.5 s — a ~1 s freeze and a log at each re-opening, 38% frozen over 8 s; r3, r4, r5
+  and r6 alike).)*
 
 **Outside the analysis, stated.** As for effects (§6.7.4 rule 6): a value position that calls the server, whose
 server-side code later causes a push into a synced cell, is a later write by a different writer, not a write by the
@@ -8576,7 +8598,10 @@ declarations keep their own hydration rule. *(Provenance: ruling:user-voice-scrm
   yielded — or, past about twice that, more than once — until the page yields, when each run so skipped SHALL run
   once; an effect so skipped stays stopped until it runs through a stretch without a skip: in each later stretch its
   first run runs, and its next re-run is skipped and SHALL run once more about one bound later, unless it has run
-  since. A stall SHALL be reported once, however many effects keep it going.
+  since; and in a stretch that such a later run begins, every effect that runs is treated so, as though it had been
+  skipped in the last stretch it ran in. A stall SHALL be reported once, however many effects keep it going; a loop
+  that has stopped lapping for a whole stretch and is set going again (a click, or the page's own timer or message
+  stream re-opening a closed ring) is a new stall, reported once per such restart.
 - Event-handler attribute values, `bind:` bindings, function bodies (judged at their call sites), lifecycle element
   bodies, engine `effect=` / `<onTransition>` bodies and body-top statement lists are not value positions.
 - E-VALUE-WRITES-STATE SHALL name the position, the written cell, the call chain and the fix by shape.
