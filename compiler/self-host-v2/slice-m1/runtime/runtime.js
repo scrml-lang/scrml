@@ -301,7 +301,9 @@ function stallSkips(e) {
     const stopped = e.stallSkipAt !== 0 && e.stallSkipAt === e.stall;
     e.stall = stallId;
     e.stallRuns = 0;
-    // s483 r6: an effect a delayed retry's lap runs is a retry too (a run downstream of a stopped loop) —
+    // s483 r6: an effect whose first run in a watch falls in a delayed retry's watch is a retry too — that
+    // watch holds the retry's lap and any task already queued when its timer fired (#2123 r6 review MED-1:
+    // such a task's effect run twice there shows its first value until its own delayed run, ~1 bound) —
     // else a ring gated by that loop's value (open on alternate laps) clears its mark in the watch where it
     // is closed and starts afresh, with a new bound and a new log, on every other lap (#2123 r5 review, N4)
     if (stopped || retryWatch === stallId) e.stallRetry = stallId;

@@ -8470,8 +8470,10 @@ case reads the same in all three rules.
   effect's lap: it runs once, its next re-run before the page next yields is skipped without a second report, and it
   SHALL run once more about one bound later unless it has run again since; it is no longer stopped once it has run
   through a stretch without being skipped. A stretch that such a later run begins is a retry for every effect that
-  runs in it, not only for the one run again: what runs there runs downstream of a stopped loop's lap, so a ring that
-  lap re-opens (a second ring gated by the stopped loop's value) is a stopped loop too, not a new one. So a write
+  runs in it, not only for the one run again, so a ring that the later run's lap re-opens (a second ring gated by the
+  stopped loop's value) is a stopped loop too, not a new one. That stretch also holds any task already queued when
+  the later run begins (under bun, a page timer due at the same moment): an effect such a task runs twice there shows
+  its first value until its own delayed run, about one bound later. So a write
   that arrives meanwhile is shown, never lost, and a loop — with one driver or several, or gated by another loop —
   is frozen once and reported once, then laps about once per bound, the page answering in between. A loop that has
   stopped lapping for a whole stretch and is then set going again — by a click that broke the ring, or by the page
@@ -8567,7 +8569,12 @@ case reads the same in all three rules.
   and one log (r5: 4 freezes of ~1 s, 50% frozen, 4 logs). Unchanged, stated: a loop the page itself re-opens after
   a whole stretch without a lap is a new stall, frozen and reported once per re-opening (`gate_timer`: a ring whose
   gate a page timer flips every 1.5 s — a ~1 s freeze and a log at each re-opening, 38% frozen over 8 s; r3, r4, r5
-  and r6 alike).)*
+  and r6 alike). Cost, stated (#2123 r6 review MED-1): the stretch a delayed run begins also holds any task already
+  queued then, so on a page that carries a stopped loop an effect such a task runs twice in that stretch shows its
+  first value until its own delayed run, about one bound later (probe `two_writes`, happy-dom under bun: a page
+  timer writing one cell twice per task every 1 ms beside a stopped self-ring — r6 stale 28.5–57% of checks in ~1 s
+  episodes, r5 0%; with no loop on the page 0%; Chromium `loopwrite` / `loopburst` not reproduced; the display is
+  right after the delayed run).)*
 
 **Outside the analysis, stated.** As for effects (§6.7.4 rule 6): a value position that calls the server, whose
 server-side code later causes a push into a synced cell, is a later write by a different writer, not a write by the
