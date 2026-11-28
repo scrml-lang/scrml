@@ -55698,15 +55698,28 @@ A refused write (at any step) writes nothing and notifies nothing. An invariant 
     *"if possible"*: a ruled, owed follow-up (S483 item 2 follow-up), **INTERIM** until built. Until then such
     writes are checked at run time, which is correct and only slower.
 
-**Boundaries and bindings** *(built S483, s483-invariant-3)*. A value that arrives from outside the program is
+**Boundaries and bindings** *(built S483, s483-invariant-3; r1)*. A value that arrives from outside the program is
 input, not a program write: a server-function parameter of an invariant-bearing type is checked at entry (§53.9.4)
-— after its refinement, before the body runs; a routed call that fails is answered `400`, naming the parameter
-and the invariant, never the value — a SQL row decoded into the type is checked, a channel frame adds the
-invariants to the §38 receiver check (3), and a frame that fails is not applied (the relay's fold judges it the
-same way, §38.4.2). A server function's return value, rows included, is checked in the client where the call
+— after its refinement, before the body runs; a routed call that fails is answered `400`, naming the parameter,
+the invariant and the type it belongs to, never the value or the server source location. A value of no proven
+type — a SQL row (untyped without a `<schema>`; a typed row struct is never width-subtyped into a user `:struct`,
+§14.8.8), or a local or join holding one — is checked wherever it TAKES an invariant-bearing type: the `return`
+of a function declared `-> T`, an annotated local's initializer or assignment, a construction member, an enum
+payload, a tape element, an argument. A value whose type is already known to be that type was checked where it
+took it and is not checked again. A channel frame adds the invariants to the §38 receiver check (3): the relay
+judges every frame by them as each receiver does — the written value of a `replace` / `transition`, the added
+element of an `append` / `prepend` (a removal cannot break an element's invariant) — on a channel with a fold and
+one without, and a frame that fails is relayed to no one and never applied; its sender is refused as for any
+other frame the fold refuses (§38.4.2: told `__refused` when a concurrent edit explains it, else closed `1008`; on
+a channel with no fold, closed `1008` — the judgement reads the frame alone, so no concurrent edit explains it).
+The relay's fold never holds a value that breaks an invariant (its starting values and `reset-on=` values are
+judged too), and a joiner judges the replay's `__base` by the same check — a base that breaks one is a broken
+stream (fail closed). A server function's return value, rows included, is checked in the client where the call
 settles — before the continuation reads it, so a value held in a local or built into a construction is checked
 too, not only one written to a cell. Each of these is judged at the value's whole depth (every invariant its type
-holds, at any depth — "When it is checked"). A form input bound straight to a field an invariant reads is
+holds, at any depth — "When it is checked"). A value nested deeper than the host's call stack lets the check
+walk (thousands of levels of a recursive type) cannot be judged and fails closed: a routed argument is answered
+`500` and the body does not run; a channel frame is refused. A form input bound straight to a field an invariant reads is
 REFUSED and the field keeps its prior value (§53.7.2 parity) — the input shows that value again — with
 `W-BIND-INVARIANT-FIELD` naming the draft-cell + §55.11 validator pattern; consecutive field writes that an
 invariant reads together get `W-INVARIANT-SPLIT-WRITE` with the spread fix-it (ruling S483 items 2 and 3). Until
@@ -55717,11 +55730,10 @@ is the filed owed capable form (not blocking).
 > offers the merge fix-it"*; *"refused, the field keeps its prior value (§53.7.2 parity), plus W-BIND-INVARIANT-FIELD
 > naming the draft-cell + §55.11 validator pattern"*); the server-return check in the client continuation closes
 > the r3 "still owed" half of #2128 re-review L9; a trap in a continuation stays a trap
-> (ruling:user-voice-scrml.md-S483-request-trap-not-error). In the bootstrap a SQL row becomes an
-> invariant-bearing value where it is bound to a local DECLARED of that type (`const t: Range = ?{…}.get() !{ … }` — a
-> row is untyped without a `<schema>`; a typed row struct is never width-subtyped into a user `:struct`, §14.8.8 is
-> not built), and that binding is checked; a row reaches such a type otherwise only through a construction `{ … }`,
-> which is checked where it is built.
+> (ruling:user-voice-scrml.md-S483-request-trap-not-error). In the bootstrap a SQL row, or any value the typer cannot
+> prove of the type, is checked at every position it takes an invariant-bearing type (s483-invariant-3 r1, #2143
+> review F3 — the first cut checked only an annotated local bound straight from a query, and a row returned from a
+> `-> T` function, held in an untyped local, or given as a construction member reached the type unchecked).
 
 **Whole-depth checks are one function per type** *(s483-invariant-3; #2128 r3 review P1)*. The whole-depth judgement
 of a value (a restore, a whole write, a part write, a host or server return, a boundary) is one check function per
@@ -55754,10 +55766,14 @@ field with a `{ … }` initializer, a use-site value given to a field the check 
 that is neither a constant nor a named call (`g-boot-invariant-derived-field-s483`); ~~and a `bind:` to a field an invariant reads, until the boundaries lane
 builds its refusal-with-keep~~ *(s483-invariant-3: built — the refusal-with-keep and `W-BIND-INVARIANT-FIELD`)*. A
 computed field or a use-site value that TRACKS a live value is `E-CONTRACT-003`, PERMANENT (rule 7b).
-The boundaries and the two lints are built (s483-invariant-3, `g-boot-invariant-boundaries-lints-s483` resolved):
-a server-function parameter at entry (the route's `400`), a server function's return in the client
-continuation, a channel frame in receiver check (3) and the relay's fold, the `bind:` refusal-with-keep,
-`W-BIND-INVARIANT-FIELD`, `W-INVARIANT-SPLIT-WRITE`, and the whole-depth checks as one function per type.
+The boundaries and the two lints are built (s483-invariant-3 and its r1, `g-boot-invariant-boundaries-lints-s483`
+resolved): a server-function parameter at entry (the route's `400`), a value of no proven type at every position
+it takes an invariant-bearing type (a SQL row returned, held, constructed into a member, passed on), a server
+function's return in the client continuation, a channel frame in receiver check (3) — every receiver, the relay
+(with a fold or without), the fold's starting values and a joiner's `__base` — the `bind:` refusal-with-keep,
+`W-BIND-INVARIANT-FIELD`, `W-INVARIANT-SPLIT-WRITE`, and the whole-depth checks as one function per type. An
+`<endpoint>` arm's payload field cannot hold an invariant-bearing type in the bootstrap (its decode refuses a
+struct or enum payload field, `E-BOOTSTRAP-UNSUPPORTED`), so that boundary is not reachable there yet.
 Flow-sensitive discharge is owed (`g-boot-invariant-flow-discharge-s483`).
 
 ### 66.14 Encapsulation — E2
