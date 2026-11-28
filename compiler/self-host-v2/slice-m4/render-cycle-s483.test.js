@@ -389,8 +389,9 @@ describe("item 1 (r2, #2139 r1 re-review HIGH-1): a guard on the new instance's 
     const { es, name } = await errors(PHB(``, `<i><*ph/></i>`));
     expect(es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
     expect(es[0].message).not.toContain("same field of the same instance");
-    expect(es[0].message).toContain(`the cycle comes back to \`<*ph/>\` (${name}:9:16), one field of one instance (the program's, or a shared instance's), at every level`);
-    expect(es[0].message).toContain("Each use on the way (`<card>`) mounts a new instance, but from the same values at every level");
+    expect(es[0].message).toContain(`the cycle comes back to \`<*ph/>\` (${name}:9:16), the same field of one instance (the program's, or a shared instance's), at every level`);
+    expect(es[0].message).toContain("Each use on the way (`<card>`) mounts a new instance, but no guard on the way ends the cycle");
+    expect(es[0].message).not.toContain("Rendering it never ends");
     expect(es[0].message).toContain("show the nested `<*ph/>` only under that instance's own state");
   }, 120000);
 
@@ -463,5 +464,87 @@ ${decls}
 <card d:int=3>
 </> renders <span><pa if=(d > 0)/><pb else/></span>
 <main id="o"><card/></main>`), ["o"])).toEqual(["a"]);
+  }, 120000);
+});
+
+// s483 r3 (#2139 r2 re-review HIGH-1) — a field whose initializer reads the new instance's own state
+// by its BARE name (`<open:boolean=(o)/>`) was left Locked (the mode reads only `@name`s), so the guard
+// on it was walked through and the program refused; base compiled and rendered it, one level per click
+// (Chromium: render-cycle-chromium-s483.browser.test.js). ownField now reads a child field's
+// initializer whatever its mode.
+describe("item 1 (r3, #2139 r2 re-review HIGH-1): a field derived from the new instance's own state by a bare read ends the walk", () => {
+  const BTN = (w) => `<button class="open" onclick=(@card.${w})>open</button>`;
+  test("u07 / u23 / u27: `if=` on a field derived from a `let`, an `<each>` over one, a field derived from a graph field — compile and render (base: the same)", async () => {
+    expect(await texts(PHB(`  let <o:boolean=false/>\n  <open:boolean=(o)/>`, `<span>${BTN("o = true")}<i if=(open)>[<*ph/>]</i></span>`), ["o"])).toEqual(["open"]);
+    expect(await texts(PHB(`  let <n:int=0/>\n  <xs:int[]=(n > 0 ? [1] : [])/>`, `<span>${BTN("n = 1")}<each in=(xs) as=(v)><i>[<*ph/>]</i></each>k</span>`), ["o"])).toEqual(["openk"]);
+    expect(await texts(PHB(`    <cs:Ph=.A>\n      <A rule=.B>${BTN("cs = .B")}</>\n      <B rule=.A><b>o</b></>\n    </>\n    <isB:boolean=(cs == Ph.B)/>`, `<span><*cs/><i if=(isB)>[<*ph/>]</i></span>`), ["o"])).toEqual(["open"]);
+  }, 360000);
+
+  test("a chain of such fields (bare and `@card.` spellings mixed) ends it too", async () => {
+    expect(await texts(PHB(`  let <o:boolean=false/>\n  <a:boolean=(o)/>\n  <open:boolean=(a)/>`, `<span>${BTN("o = true")}<i if=(open)>[<*ph/>]</i></span>`), ["o"])).toEqual(["open"]);
+    expect(await texts(PHB(`  let <o:boolean=false/>\n  <a:boolean=(@card.o)/>\n  <open:boolean=(a)/>`, `<span>${BTN("o = true")}<i if=(open)>[<*ph/>]</i></span>`), ["o"])).toEqual(["open"]);
+  }, 240000);
+
+  test("u08: a field derived from an attribute only (directly, or through another such field) — still refused", async () => {
+    const a = await errors(PHB(`  <open:boolean=(t == "q")/>`, `<span><i if=(open)>[<*ph/>]</i>k</span>`));
+    expect(a.es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+    const b = await errors(PHB(`  <a:boolean=(t == "q")/>\n  <open:boolean=(a)/>`, `<span><i if=(open)>[<*ph/>]</i>k</span>`));
+    expect(b.es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+  }, 240000);
+});
+
+// s483 r3 (#2139 r2 re-review LOW-2 / NIT-2) — the messages say what the rule says.
+describe("messages (r3, #2139 r2 re-review LOW-2 / NIT-2)", () => {
+  test("LOW-2: a cycle refused by the rule whose guard is false at every level (n08, u08, a locked own field) — never \"Rendering it never ends\"; the locked field is named as a guard that gives the same answer", async () => {
+    for (const [body, renders] of [
+      [``, `<i><span if=(t == "q")><*ph/></span></i>`],
+      [`  <open:boolean=(t == "q")/>`, `<span><i if=(open)>[<*ph/>]</i>k</span>`],
+      [`  <open:boolean=false/>`, `<span><i if=(open)>[<*ph/>]</i>k</span>`],
+    ]) {
+      const { es } = await errors(PHB(body, renders));
+      expect(es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+      expect(es[0].message).not.toContain("Rendering it never ends");
+      expect(es[0].message).toContain("It is refused (§66.6.2)");
+      expect(es[0].message).toContain("a guard on a constant, on the program's state, on a shared instance's, on an attribute, or on a locked field of the new instance (one it never writes, or one derived only from those) gives the same answer at every level");
+      expect(es[0].message).toContain("so if the render shows the nested `<*ph/>` once, it shows it at every level, and that never ends");
+    }
+  }, 360000);
+
+  test("LOW-2: the same-field cycle (no use on the way) says the same", async () => {
+    const { es } = await errors(P(`${PH}
+<ph:Ph=.A single>
+  <A rule=.B><b id="o">x</b></>
+  <B rule=.A><div if=(false)><*ph/></div></>
+</>
+<main><*ph/></main>`));
+    expect(es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+    expect(es[0].message).not.toContain("Rendering it never ends");
+    expect(es[0].message).toContain("so every guard on the way (an `if=`, the state arm holding it) gives the same answer at every level — if the render shows the nested `<*ph/>` once, it shows it at every level, and that never ends");
+  }, 120000);
+
+  test("NIT-1 (u12): every `<*ph/>` on a cycle gets its own report — four `<*ph/>` under nested every-branch own guards, four reports", async () => {
+    const { es, name } = await errors(PHB(`  let <open:boolean=false/>\n  let <o2:boolean=false/>`, `<span><div if=(open)><i if=(o2)>[<*ph/>]</i><b else>(<*ph/>)</b></div><div else><i if=(o2)>[<*ph/>]</i><b else>(<*ph/>)</b></div></span>`));
+    expect(es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR", "E-DECL-RENDER-CYCLE-STAR", "E-DECL-RENDER-CYCLE-STAR", "E-DECL-RENDER-CYCLE-STAR"]);
+    expect(new Set(es.map((d) => d.message.split(" stands inside")[0])).size).toBe(4);
+    expect(name).toBeTruthy();
+  }, 120000);
+
+  test("NIT-2 (v08 ring): the report at a branch's use names that use, and the declaration its render reaches", async () => {
+    const { es } = await errors(P(`<r1 t:string="x">
+</> renders <b><r2 if=(t == "x")/><r3 else/></b>
+<r2 t:string="x">
+</> renders <b><r4/></b>
+<r3 t:string="x">
+</> renders <b><r4/></b>
+<r4 t:string="x">
+</> renders <b><r5 if=(t == "x")/><r6 else/></b>
+<r5 t:string="x">
+</> renders <b><r1/></b>
+<r6 t:string="x">
+</> renders <b><r1/></b>
+<main><r1/></main>`));
+    expect(es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-USE", "E-DECL-RENDER-CYCLE-USE"]);
+    expect(es.some((d) => d.message.startsWith("this `<r2>` (whose render mounts `<r4>` on every path) mounts `<r1>` again inside `<r1>`'s own render"))).toBe(true);
+    expect(es.some((d) => d.message.startsWith("this `<r4>` mounts `<r1>`"))).toBe(false);
   }, 120000);
 });

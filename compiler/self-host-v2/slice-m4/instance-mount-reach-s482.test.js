@@ -487,7 +487,7 @@ describe("F1: a shared reference constructs the seeds, not an unread derived fie
 
 describe("F/U-2: a `<*f/>` inside the markup it renders is a named refusal (E-DECL-RENDER-CYCLE-STAR, S483), never a stack overflow", () => {
   const SELF = "stands inside the markup it renders";
-  const NEVER = "Rendering it never ends";
+  const NEVER = "It is refused (§66.6.2): each `<*f/>` on the cycle shows the same field of the same instance at every level";
   test("s08: a state-child body showing its own field", async () => {
     const es = await errors(P(`\${ type Ph:enum = { A, B } }
 <ph:Ph=.A single>

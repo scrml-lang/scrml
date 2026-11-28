@@ -31992,9 +31992,9 @@ ${
         if (uses.length == 0) {
             let sh: string = "";
             if (shared) sh = " (a shared instance's render on the way is that one instance's, at every level)";
-            return path + ". Rendering it never ends: each `<*f/>` on the cycle shows the same field of the same instance at every level" + sh + ", so any guard on the way (an `if=`, the state arm holding it) gives the same answer at every level, and every level renders the next (§66.6.2). Show a different field there, or make the nested part a component with a depth attribute — a plain use is a new instance, so its guard can end it: `<tree depth=(depth - 1) if=(depth > 0)/>`";
+            return path + ". It is refused (§66.6.2): each `<*f/>` on the cycle shows the same field of the same instance at every level" + sh + ", so every guard on the way (an `if=`, the state arm holding it) gives the same answer at every level — if the render shows the nested `<*" + e.tag + "/>` once, it shows it at every level, and that never ends. Show a different field there, or make the nested part a component with a depth attribute — a plain use is a new instance, so its guard can end it: `<tree depth=(depth - 1) if=(depth > 0)/>`";
         }
-        return path + ". Rendering it never ends: the cycle comes back to " + here + ", one field of one instance (the program's, or a shared instance's), at every level. Each use on the way (" + uses.join(", ") + ") mounts a new instance, but from the same values at every level, and no guard on the way ends it: a guard on the program's state, a shared instance's or an attribute gives the same answer at every level, and a guard on a new instance's own writable state (a `let` child, a graph field) is passed only where every branch of it leads back — so every level renders the next (§66.6.2). Show a different field there; or let the new instance end it — show the nested `<*" + e.tag + "/>` only under that instance's own state (a `let <open:bool=false/>` child and `if=(open)`: each new level starts closed); or recurse through the component itself with a depth attribute: `<tree depth=(depth - 1) if=(depth > 0)/>`";
+        return path + ". It is refused (§66.6.2): the cycle comes back to " + here + ", the same field of one instance (the program's, or a shared instance's), at every level. Each use on the way (" + uses.join(", ") + ") mounts a new instance, but no guard on the way ends the cycle: a guard on a constant, on the program's state, on a shared instance's, on an attribute, or on a locked field of the new instance (one it never writes, or one derived only from those) gives the same answer at every level, and a guard on a new instance's own writable state (a `let` child, a graph field, a field derived from one) is passed only where every branch of it leads back — so if the render shows the nested `<*" + e.tag + "/>` once, it shows it at every level, and that never ends. Show a different field there; or let the new instance end it — show the nested `<*" + e.tag + "/>` only under that instance's own state (a `let <open:bool=false/>` child and `if=(open)`: each new level starts closed); or recurse through the component itself with a depth attribute: `<tree depth=(depth - 1) if=(depth > 0)/>`";
     }
 
     fn selfStarDiag(st: AS, env: Env, e: AElem, cyc: CycStep[]) -> AS {
@@ -32998,7 +32998,11 @@ ${
             i = i + 1;
         }
         let head: string = "`<" + dname + ">` is used inside its own render";
-        if (cyc.length > 1) head = "this `<" + h0.tag + ">` mounts `<" + dname + ">` again inside `<" + dname + ">`'s own render";
+        // s483 r3 (#2139 r2 re-review NIT-2): the error stands at the branch's use `h0.use`; `h0.tag` is the
+        // declaration it reaches, which may be another one whose render mounts the next on every path
+        let at: string = "this `<" + h0.tag + ">`";
+        if (h0.use.tag != h0.tag) at = "this `<" + h0.use.tag + ">` (whose render mounts `<" + h0.tag + ">` on every path)";
+        if (cyc.length > 1) head = at + " mounts `<" + dname + ">` again inside `<" + dname + ">`'s own render";
         return newDiag("E-DECL-RENDER-CYCLE-USE", head + ": " + path + ". Every use on the way mounts on every path — it has no `if=` / `else-if=` / `else` on it or around it and stands in no `<each>` row, or every branch around it mounts it (each branch of an `if=` chain ending in `else`, each arm of a `<match>` that covers every variant, each state arm of a field) — and a plain use is a new instance whose render runs at its mount (§66.6.1, §66.7.6), so mounting one `<" + dname + ">` mounts another, without end (§66.6.2). Guard the nested use so that some path does not mount it, with something that changes per level: `<" + dname + " depth=(depth - 1) if=(depth > 0)/>`, or a `<match>` arm on a value that reaches a leaf", h0.file, h0.use.span);
     }
 

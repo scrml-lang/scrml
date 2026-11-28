@@ -220,3 +220,32 @@ describe("r2: a guard on the new instance's own state ends a `<*f/>` cycle throu
     }
   }, 120000);
 });
+
+// s483 r3 (#2139 r2 re-review HIGH-1): a field whose initializer reads the new instance's own state by its BARE
+// name (`<open:boolean=(o)/>`) is that instance's own state too — r2 refused these (E-DECL-RENDER-CYCLE-STAR);
+// base 679b8a8a7 rendered them, one level per click, exactly as below. A field derived from an attribute only
+// (u08) gives the same answer at every level and stays refused.
+describe("r3: a field derived from the new instance's own state by a bare read ends the cycle (Chromium)", () => {
+  test("u07 / u23 / u27: `if=` on `(o)`, `<each>` over a field derived from a `let`, `if=` on a field derived from a graph field — one level per click, no error", async () => {
+    if (skip()) return;
+    const shapes = [
+      ["u07", `  let <o:boolean=false/>\n  <open:boolean=(o)/>`, `<span><button class="open" onclick=(@card.o = true)>open</button><i if=(open)>[<*ph/>]</i></span>`],
+      ["u23", `  let <n:int=0/>\n  <xs:int[]=(n > 0 ? [1] : [])/>`, `<span><button class="open" onclick=(@card.n = 1)>open</button><each in=(xs) as=(v)><i>[<*ph/>]</i></each>k</span>`],
+      ["u27", `    <cs:Ph=.A>\n      <A rule=.B><button class="open" onclick=(@card.cs = .B)>open</button></>\n      <B rule=.A><b>o</b></>\n    </>\n    <isB:boolean=(cs == Ph.B)/>`, `<span><*cs/><i if=(isB)>[<*ph/>]</i></span>`],
+    ];
+    const want = {
+      u07: ["open", "open[open]", "open[open[open]]", "open[open[open[open]]]"],
+      u23: ["openk", "open[openk]k", "open[open[openk]k]k", "open[open[open[openk]k]k]k"],
+      u27: ["open", "o[open]", "o[o[open]]", "o[o[o[open]]]"],
+    };
+    for (const [id, body, renders] of shapes) {
+      const out = build(CARD_PROGRAM(body, renders));
+      expect([id, await clicks(out, 3)]).toEqual([id, { errors: [], seen: want[id] }]);
+    }
+  }, 360000);
+
+  test("u08: a field derived from an attribute only — E-DECL-RENDER-CYCLE-STAR, exit 1, and the message does not say the render never ends", () => {
+    const r = compile(CARD_PROGRAM(`  <open:boolean=(t == "q")/>`, `<span><i if=(open)>[<*ph/>]</i>k</span>`));
+    expect([r.exitCode, r.text.includes("E-DECL-RENDER-CYCLE-STAR"), r.text.includes("Rendering it never ends")]).toEqual([1, true, false]);
+  }, 120000);
+});

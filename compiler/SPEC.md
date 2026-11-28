@@ -31947,7 +31947,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-DECL-NEEDS-INITIALIZER | §6.2 | A `const`-derived cell with a type annotation and no RHS — `const <doubled>: int` or `const <items>: string[]` — has no expression to derive from. Shape 4's no-RHS canonical-empty default (§6.2 — `int`→0, `string`→"", `T[]`→[]) applies to PLAIN reactive cells ONLY; a derived (`const`) cell REQUIRES an initializer expression (§6.2 closing parenthetical, SPEC.md `A `const`-derived cell still requires an expression`). Resolution: `const <doubled>: int = @x * 2`, or drop `const` for a plain Shape-4 cell. The rule is UNCONDITIONAL over the annotation type — BOTH scalar and array const-derived forms fire (S260 ruling: the prior impl array-form exemption was removed). NOT retired (supersedes the older "RETIRED" note in the E-REFINEMENT-NO-DEFAULT row). Emitted at `compiler/src/ast-builder.js`. (S260 — uncatalogued-code backfill from the §34-vs-impl audit + the const-array ruling.) | Error |
 | E-FIXED-RETIRED | §15.7, §66.15.1 | A `fixed` attribute on an element. `fixed` is retired (S473 D26): a §66 use cannot override anything inside a declaration's `renders` (§66.6.9), so there is nothing to mark; the attribute is refused, never written to the DOM. **Provenance:** ruling:user-voice-scrml.md S473 D26 "your recs on all" — *"`fixed` is retired and refused with a named message."* Code name: PA reading, confirmed S475 (ruling:user-voice-scrml.md S475 "⭐ RULED — S475 owner questions, PA recs adopted wholesale" item 15, *"The older S473 veto-window readings are confirmed."*). **Nominal / not yet emitted** (`g-boot-fixed-attr-leaks-to-dom-s473`; impl#1 carries §15.7 for the legacy form). | Error |
 | E-DECL-ELEMENT-NAME-COLLIDES | §66.6.6 | A program cell whose name is an HTML element name, declared in a scope that also uses that name as a tag (`let <filter:string=""/>` and `<filter/>`): reported at the DECLARATION, naming the element and the tag use. The cell is legal when no tag use collides. **Provenance:** ruling:user-voice-scrml.md S473 "⭐ RULED — S473 review-surfaced decisions, all PA recs" ("your recs") item 3. Code name: PA reading, confirmed S475 (ruling:user-voice-scrml.md S475 "⭐ RULED — S475 owner questions, PA recs adopted wholesale" item 15, *"The older S473 veto-window readings are confirmed."*). (Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml`, PR #1678; Nominal on impl#1, which does not implement §66.) | Error |
-| E-DECL-RENDER-CYCLE-STAR | §66.6.2, §66.20 | §66 dialect: a `<*f/>` stands inside the markup it renders — a state-child body showing its own field, a child field's own `renders` holding its own `<*f/>`, or fields whose markup shows each other, directly or through a declaration's render (a use, a shared `<*x/>`; S483 r1) — guarded or not: the same field of the same instance at every level, so the render never ends; after a use on the way, a guard on that new instance's own writable state ends the cycle unless every branch of it leads back (S483 r2). The message names every hop on the cycle with its `file:line:col` and which markup holds the next and the capable forms (show a different field; a component with a depth attribute). **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error. Code name: PA reading (lane s483-self-render). **Nominal on impl#1** (impl#1 does not implement §66); emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`resolveStarField` → `starCycle` / `selfStarDiag`; through a declaration's render: `starThroughPass`). | Error |
+| E-DECL-RENDER-CYCLE-STAR | §66.6.2, §66.20 | §66 dialect: a `<*f/>` stands inside the markup it renders — a state-child body showing its own field, a child field's own `renders` holding its own `<*f/>`, or fields whose markup shows each other, directly or through a declaration's render (a use, a shared `<*x/>`; S483 r1) — guarded or not: the same field of the same instance at every level, so every guard on the way gives the same answer at every level (refused even where that answer is false — the message does not then claim the render never ends, S483 r3); after a use on the way, a guard on that new instance's own writable state (a `let` child, a graph field, a field derived from one by an `@card.x` or a bare `x` read — S483 r3) ends the cycle unless every branch of it leads back (S483 r2). The message names every hop on the cycle with its `file:line:col` and which markup holds the next and the capable forms (show a different field; a component with a depth attribute). **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error. Code name: PA reading (lane s483-self-render). **Nominal on impl#1** (impl#1 does not implement §66); emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`resolveStarField` → `starCycle` / `selfStarDiag`; through a declaration's render: `starThroughPass`). | Error |
 | E-DECL-RENDER-CYCLE-USE | §66.6.2, §66.20 | §66 dialect: a plain use of a declaration inside its own `renders` — directly, or through other declarations' renders — that is unconditional on every path (no `if=` / `else-if=` / `else` on it or around it and in no `<each>` row — or every branch around it mounts it: each branch of an `if=` chain ending in `else`, each arm of a `<match>` covering every variant, each state arm of a field with an arm per variant; S483 r1): each mount mounts another, without end. Reported at the use, naming each use on the cycle with its `file:line:col` and every hop that makes it mount on every path and the guarded form (`<tree depth=(depth - 1) if=(depth > 0)/>`). Guarded recursion is legal. **Provenance:** ruling:user-voice-scrml.md-S483-component-self-mount-error. Code name: PA reading (lane s483-self-render). **Nominal on impl#1** (impl#1 does not implement §66); emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`selfMountPass` / `selfMountDiag`). | Error |
 | E-DECL-SLOT-OUTSIDE-RENDERS | §66.15.2 | §66 dialect: a `<slot/>` outside a declaration's `renders` — it names no use, so it would render nothing. (Rules 1–2 of §66.15.2 reuse E-COMPONENT-021 / E-COMPONENT-020.) **Provenance:** ruling:user-voice-scrml.md S473 D11 "your recs on all". Code name: PA reading, confirmed S475 (ruling:user-voice-scrml.md S475 "⭐ RULED — S475 owner questions, PA recs adopted wholesale" item 15, *"The older S473 veto-window readings are confirmed."*). Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`resolveSlot`) (`g-boot-slot-count-unchecked-s473`, resolved by s473-boot-ruled-refusals); Nominal on impl#1, which does not implement §66. | Error |
 | E-DECL-INVARIANT-IN-OPENER | §66.13.5, §66.2.5, §66.20 | §66 dialect: an `invariant (expr)` clause written inside a declaration's opener (`<r:struct invariant (a <= b)>`). The message says the clause follows the closer (`/>` or `</>`), with the declaration's field names bare — the S447 rule that a word introducing what follows stands outside the opener (the `E-DECL-RENDERS-IN-OPENER` parallel). **Provenance:** ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 1 (*"`invariant (expr)` after the closer"*). Emitted by the bootstrap at `compiler/self-host-v2/parse.scrml` (`invariantInOpener`, `parseOpenerB`); Nominal on impl#1 (§34.0). Direction of change: newly-rejecting. | Error |
@@ -53731,7 +53731,9 @@ together).
    same instance at every level**, so any guard on the way — an `if=` around it, the state arm holding it — gives
    the same answer at every level, and each level renders the next: the render can never end. **A guard does not
    make it legal.** The message SHALL name every `<*f/>` on the cycle with its place (`file:line:col`), say why it
-   never ends, and give the capable forms: show a different field there, or make the nested part a component with
+   is refused (every guard on the way gives the same answer at every level, so a render that shows the nested
+   `<*f/>` once shows it at every level — S483 r3: a cycle whose guard is false at every level is refused by the
+   rule too, and the message does not claim that its render never ends), and give the capable forms: show a different field there, or make the nested part a component with
    a depth attribute (rule 2 — a use is a new instance, so its guard can end it). A nested `<*g/>` that does not
    lead back (`<*p/>`'s arm shows `<*q/>`, whose arms show plain markup) is unaffected. **The cycle may run through a
    declaration's render** (S483 r1): a program field's state arm that mounts `<card/>` — or shows the shared
@@ -53740,16 +53742,23 @@ together).
    attributes) comes back from that one instance, so a guard on the program's state, on a shared instance's state
    or on an attribute gives the same answer at every level and does not end it. **A guard on a new instance's own
    state does** (S483 r2; PA reading `pa-ruled:S483-star-cycle-same-instance`): once the cycle has crossed a use, a
-   guard that reads that new instance's own writable state — a `let` child, a graph field, a derived field that
-   reads one — is not the ruled shape, because each instance's state is its own and changes on its own (a click
+   guard that reads that new instance's own writable state — a `let` child, a graph field, a field whose
+   initializer reads one (by `@card.o` or by the bare name `o`, at any depth of such fields: S483 r3) — is not the
+   ruled shape, because each instance's state is its own and changes on its own (a click
    opens one level, and the new instance that level mounts starts again from its initial value), so the render can
    end and is legal. Such a guard is an `if=` / `else-if=` / `else` branch at or after a condition that reads it, a
    `<match on=>` that reads it, the state arms of that instance's own `<*cs/>`, an `<each>` or gather row over it,
    and a used declaration's `<slot/>` behind such a guard of its own. It ends the cycle unless every branch of it
    leads back — a chain ending in `else`, a `<match>` covering every variant, a state arm for every variant, each
    reaching a `<*f/>` of that same field — and then whichever its state, each level renders the next: still the
-   error. The state such a new instance starts in is still a guard: when its arm leads back, the program compiles
-   and overflows at its mount (⚑ OPEN, `g-boot-constant-guard-recursion-s483`). The error is at the `<*f/>` (or the
+   error. A guard on the new instance's own state ends the cycle whatever value it starts from: when the branch
+   its INITIAL value takes leads back — a `let` that starts `true` under `if=(open)` (or `false` under
+   `if=(!open)`, or initialized from an attribute that makes it so), a `let` that is never written, an `<each>` over
+   an own tape that is non-empty at mount, the state arm a graph field starts in — the program compiles and
+   overflows at its mount (⚑ OPEN, `g-boot-constant-guard-recursion-s483`, which lists every such shape). A guard
+   on a constant, an attribute or a locked own field (one never written, or derived only from attributes and
+   constants) gives the same answer at every level and is walked through: such a cycle is refused even where the
+   guard is false at every level and the render would end. The error is at the `<*f/>` (or the
    shared `<*card/>`) the cycle returns to, and the message names every hop — each `<*g/>`, each use whose render
    (or whose slot content) the cycle passes through, each guard on a new instance's state every branch of which
    leads back — and, for each, which markup holds the next (a state-child body named by its variant, a field's own
@@ -53843,10 +53852,27 @@ together).
 > same instance at every level, so any guard gives the same answer at every level"); PA reading
 > pa-ruled:S483-star-cycle-same-instance; ruling:user-voice-scrml.md-S483-component-self-mount-error ("directly or
 > through other declarations' renders"); PA reading pa-ruled:S483-every-path-mounts. **Direction of change:** rule 1
-> newly-accepting relative to r1 (never to base): q01, q02d, q02e, q23 compile and render as on base; one shape r1
-> refused now compiles and overflows at load as on base — a new instance whose initial state's arm leads back
-> (`g-boot-constant-guard-recursion-s483`). Rule 2 newly-rejecting: every branch mounting the declaration through
+> newly-accepting relative to r1 (never to base): q01, q02d, q02e, q23 compile and render as on base; the shapes
+> r1 refused whose new instance's INITIAL state takes the branch that leads back now compile and overflow at load
+> as on base (`g-boot-constant-guard-recursion-s483`) — *(corrected S483 r3, #2139 r2 re-review LOW-1: r2 named one,
+> initB)* review probes r/u01 (`let <open:boolean=true/>`, `if=(open)`), r/u02 (`let open=false`, `if=(!open)`),
+> r/u03 (a `let` initialized from an attribute to `true`), r/u05 (a `let` that is `true` and never written), r2/u09
+> (an `<each>` over the instance's own non-empty `[replace]` tape) and initB (the graph field's initial arm), and
+> r/u17 (`<i if=(open)><*ph/></i><b else><card/></b>`: the initial `else` mounts `<card>` again), whose compile
+> never returns on base, r2 and r3 alike (r1 refused it; `g-boot-printer-multi-self-use-hang-s483`). Rule 2 newly-rejecting: every branch mounting the declaration through
 > other renders (q04, q21, q24 — compiled and overflowed the stack at load on base and r1).
+>
+> **Amendment S483 r3 (#2139 r2 re-review HIGH-1 / LOW-1 / LOW-2):** rule 1 — a field whose initializer reads the
+> new instance's own writable state is that instance's own state whether the read is spelled `@card.o` or bare `o`
+> (r2 saw only the `@` spelling, and refused `<open:boolean=(o)/>` under `if=(open)`); a field derived only from
+> attributes and constants stays a guard that gives the same answer at every level. The message no longer says
+> "rendering it never ends" of a cycle refused by the rule whose render would end (a guard false at every level):
+> it says the cycle is refused because every guard on the way gives the same answer at every level, and names a
+> locked own field among those guards. **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error; PA
+> reading pa-ruled:S483-star-cycle-same-instance. **Direction of change:** rule 1 newly-accepting relative to r2
+> (never to base): the review's u07 (`if=` on `(o)`), u23 (`<each>` over a field derived from a `let`) and u27
+> (`if=` on a field derived from a graph field), and a chain of such fields, compile and render as on base, one
+> level per click; nothing newly rejected.
 
 #### 66.6.3 Self-reference inside `renders` (#8)
 
