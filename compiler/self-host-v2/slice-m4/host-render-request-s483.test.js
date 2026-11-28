@@ -1079,6 +1079,11 @@ const LOADING = `<program>\nfunction spin(k: int) -> int {\n  let s: int = 0;\n 
   `<request id="rq" deps=[@k]>\${ @big = @k; }</>\n<request id="rq2" deps=[@big]>\${ @done = @big; }</>\n` +
   `<p id="o">\${@done == @k ? "Done" : "Loading"}</p>\n<p id="c">\${@big > 0 ? spin(@big) : 0}</p>\n` +
   `<button id="b" onclick=\${() => { @k = @k + 1500000000; }}>b</button>\n</program>\n`;
+const COUPLED_META = `<program>\nlet <n:int=0/>\nlet <m:int=0/>\nlet <r:int=0/>\nlet <s:int=0/>\n` +
+  `<request id="rq1" deps=[@n]>\${ @r = @n + 1; }</>\n<request id="rq2" deps=[@m]>\${ @s = @m + 1; }</>\n` +
+  `<div>^{ meta.set("n", meta.get("r") + meta.get("s") - meta.get("s")); }</div>\n` +
+  `<div>^{ meta.set("m", meta.get("s") + meta.get("r") - meta.get("r")); }</div>\n` +
+  `<p id="o">\${@r + @s}</p>\n<p id="c">\${@n}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
 const PROBES = {
   // probe F9 (p-R1_interp): an interpolation whose glue clicks a button whose handler writes the cell it reads
   f9: { src: P(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
@@ -1095,6 +1100,10 @@ const PROBES = {
   // s483 r3 — review r2 MED-1, probe M2b: one slow update (a ~1.5 s render between two settles) that
   // re-runs the "Done" / "Loading" display once — r2 skipped that re-run and showed "Loading" for good
   m2b: { src: LOADING, glue: null },
+  // s483 r5 — #2123 r4 review HIGH-1, probe N3_coupled_meta: two `^{}` + `<request>` rings, each block reading
+  // the other's target — a loop with two drivers, no host code, 0 diagnostics. r4: ~1 s freezes back to back,
+  // a log every second, a click not delivered for over 6 s
+  n3: { src: COUPLED_META, glue: null },
 };
 const STALL = "[scrml] render effects stopped: the page has gone 1000 ms without yielding to the browser";
 // s483 r4 — runtime-level Chromium pages (#2123 r3 review probes stream / taskwrite): the page imports the
@@ -1125,6 +1134,20 @@ const RT_PAGES = {
   for (let i = 1; i <= 8; i++) { await Promise.resolve(); busy(200); x.set(i); if (i === 1) setTimeout(() => x.set(100), 0); }
   await sleep(1600);
   return { cell: x.peek(), after: shown };`),
+  // s483 r5 — #2123 r4 review HIGH-1, probe chain_retry K=2: two self-looping effects, each kicking the
+  // other through a settle; a 10 ms heartbeat over 6 s. r4: 92% frozen, a log every second
+  "chain2.html": `<script type="module" src="./chain2.js"></script>`,
+  "chain2.js": RT_SCEN(`const K = 2; const c = Array.from({ length: K }, () => rt.cell(0)); const runs = new Array(K).fill(0); let armed = false;
+  for (let i = 0; i < K; i++) rt.effect(scope, () => { runs[i]++; c[i].get(); if (armed) Promise.resolve().then(() => { c[i].set(c[i].peek() + 1); const j = (i + 1) % K; c[j].set(c[j].peek() + 1); }); });
+  await sleep(20); armed = true;
+  const gaps = []; let last = performance.now(); const t0 = last; let stop = false;
+  const hb = () => { const t = performance.now(); if (t - last > 150) gaps.push(Math.round(t - last)); last = t; if (!stop) setTimeout(hb, 10); };
+  setTimeout(hb, 10);
+  c[0].set(1);
+  await sleep(6000);
+  stop = true; armed = false;
+  const elapsed = performance.now() - t0;
+  return { elapsed, gaps, frozen: gaps.reduce((a, b) => a + b, 0), runs };`),
 };
 let browser, server, cdir, port;
 beforeAll(async () => {
@@ -1210,33 +1233,38 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     expect(errors[0]).toContain("[scrml] render effect exceeded 100 runs in one update");
   }, 60000);
 
-  test("probe R10 (p-R10_req_settle, compiled — the loop laps through a `<request>`'s settle): the page stays responsive, the loop reported once per stall", async () => {
+  test("probe R10 (p-R10_req_settle, compiled — the loop laps through a `<request>`'s settle): the page stays responsive, the loop reported once", async () => {
     const { before, atLoad, clicks, errors } = await clickProbe("r10", { loadLog: true });
     // The request's MOUNT settle re-runs the interpolation with the handler bound: a loop already, at
     // load. Each lap's flush meets the per-flush cap (the handler's read subscribes the interpolation to
     // `@n`), logged once; the request carries the loop into its settle's flush, lap after lap, until the
     // page has gone RENDER_STALL_MS without yielding — then the stall bound skips the render's re-run,
-    // not logged a second time. The click starts another. Before r1: PAGE UNRESPONSIVE, the cap logged on
+    // not logged a second time. Before r1: PAGE UNRESPONSIVE, the cap logged on
     // every lap; under the r1 lap cap it stopped at 100 laps (before = 100). How many laps fit in the
     // bound depends on the machine (the ruling accepts a timing-dependent trip point).
     expect(before).toBeGreaterThan(100);
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain("[scrml] render effect exceeded 100 runs in one update");
     expect(typeof clicks).toBe("number");
-    expect(clicks).toBeGreaterThan(101);
-    expect(errors.length).toBe(1);
-    expect(errors[0]).toContain("[scrml] render effect exceeded 100 runs in one update");
+    // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
+    // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
+    // logged again (r2–r4: the click bought it another full second, frozen and logged again)
+    expect(clicks).toBeGreaterThanOrEqual(1);
+    expect(clicks).toBeLessThan(100);                // r4: > 101, the per-flush cap met again
+    expect(errors).toEqual([]);
   }, 60000);
 
-  test("probe X2 (p-X2_glue_microtask, compiled — the glue writes from its own microtask): the page loads and stays responsive, one log per stall", async () => {
+  test("probe X2 (p-X2_glue_microtask, compiled — the glue writes from its own microtask): the page loads and stays responsive, the stall logged once", async () => {
     // on base and under the r1 lap cap the page never finished loading
     const { before, atLoad, clicks, errors } = await clickProbe("x2", { loadLog: true });
     expect(before).toBeGreaterThan(100);
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
-    expect(errors.length).toBe(1);
-    expect(errors[0]).toContain(STALL);
+    // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
+    // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
+    // logged again (r2–r4: the click bought it another full second, frozen and logged again)
+    expect(errors).toEqual([]);
   }, 60000);
 
   test("probe P5 (review r1 HIGH-1, compiled, no host code — a finite 299-step chain through `if=` arm remounts) completes, as on base: o=299, no log", async () => {
@@ -1268,7 +1296,7 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     }
   }, 60000);
 
-  test("probe M1 (review r2 HIGH-1, compiled, no host code — a `^{}` block and a `<request>` in a ring through `meta.set`): the page loads and stays responsive, one log per stall", async () => {
+  test("probe M1 (review r2 HIGH-1, compiled, no host code — a `^{}` block and a `<request>` in a ring through `meta.set`): the page loads and stays responsive, the stall logged once", async () => {
     // on base and r2 the page never finished loading: the block was outside the stall bound
     // (pa-ruled:S483-render-bound-covers-markup-meta — a runtime `^{}` block in markup is rendering work)
     const { before, atLoad, clicks, errors } = await clickProbe("m1", { loadLog: true });
@@ -1276,18 +1304,22 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
-    expect(errors.length).toBe(1);
-    expect(errors[0]).toContain(STALL);
+    // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
+    // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
+    // logged again (r2–r4: the click bought it another full second, frozen and logged again)
+    expect(errors).toEqual([]);
   }, 60000);
 
-  test("probe M1c (the same ring, no render effect reading `@r`): the page loads and stays responsive, one log per stall", async () => {
+  test("probe M1c (the same ring, no render effect reading `@r`): the page loads and stays responsive, the stall logged once", async () => {
     const { before, atLoad, clicks, errors } = await clickProbe("m1c", { loadLog: true });
     expect(before).toBeGreaterThan(100);
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);
     expect(typeof clicks).toBe("number");
-    expect(errors.length).toBe(1);
-    expect(errors[0]).toContain(STALL);
+    // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
+    // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
+    // logged again (r2–r4: the click bought it another full second, frozen and logged again)
+    expect(errors).toEqual([]);
   }, 60000);
 
   test("probe M2b (review r2 MED-1, compiled — one slow update re-runs the display once): it shows \"Done\", as on base, no log", async () => {
@@ -1339,5 +1371,51 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     expect(r.cell).toBe(100);
     expect(r.after).toBe(100);                       // r3: 8 for good
     expect(r.logs).toBe(1);                          // the finite slow chain trips: the ruled cost
+  }, 60000);
+
+  test("r5 HIGH-1 (#2123 r4 review, probe N3_coupled_meta, compiled — a loop with two drivers): stopped once at load; the page then answers and a click is delivered at once, logged once", async () => {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    page.on("pageerror", (e) => errors.push("pageerror " + e.message));
+    const answer = async () => {
+      const t = Date.now();
+      const v = await Promise.race([page.evaluate(() => document.querySelector("#o")?.textContent), new Promise((r) => setTimeout(() => r("TIMEOUT"), 6000))]);
+      return { ms: Date.now() - t, v };
+    };
+    try {
+      await page.goto(`http://127.0.0.1:${port}/n3/`, { timeout: 15000 });   // base: never loads
+      await page.waitForSelector("#c", { timeout: 10000 });
+      const lat = [];
+      let clickMs = -1;
+      for (let i = 0; i < 20; i++) {                 // ~4 s of samples (r4: a freeze of ~1 s each second)
+        lat.push((await answer()).ms);
+        if (i === 10) {
+          const t = Date.now();
+          await Promise.race([page.click("#b"), new Promise((r) => setTimeout(r, 6000))]);
+          clickMs = Date.now() - t;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      expect(Math.max(...lat)).toBeLessThan(300);
+      expect(clickMs).toBeGreaterThanOrEqual(0);
+      expect(clickMs).toBeLessThan(1000);            // r4: not delivered in 6 s
+      expect((await answer()).v).not.toBe("TIMEOUT");
+      expect(errors.length).toBe(1);                 // r4: 14 in 10 s
+      expect(errors[0]).toContain(STALL);
+    } finally {
+      page.close().catch(() => {});
+    }
+  }, 60000);
+
+  test("r5 HIGH-1 (#2123 r4 review, probe chain_retry K=2): two self-looping effects kicking each other freeze the page once, about the bound, logged once", async () => {
+    const r = await rtPage("chain2");
+    expect(r.errors).toEqual([]);
+    expect(r.gaps.length).toBeGreaterThanOrEqual(1);   // the one stall
+    expect(r.gaps[0]).toBeLessThan(2500);
+    expect(r.frozen).toBeLessThan(0.5 * r.elapsed);    // r4: 92% frozen; r3 / r5: ~17–20%
+    expect(r.gaps.slice(1).every((g) => g < 500)).toBe(true);
+    expect(r.logs).toBe(1);                            // r4: 11
+    expect(r.runs[0]).toBeGreaterThan(0);
   }, 60000);
 });
