@@ -53871,8 +53871,11 @@ together).
 > locked own field among those guards. **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error; PA
 > reading pa-ruled:S483-star-cycle-same-instance. **Direction of change:** rule 1 newly-accepting relative to r2
 > (never to base): the review's u07 (`if=` on `(o)`), u23 (`<each>` over a field derived from a `let`) and u27
-> (`if=` on a field derived from a graph field), and a chain of such fields, compile and render as on base, one
-> level per click; nothing newly rejected.
+> (`if=` on a field derived from a graph field), and the r3 hunt's shapes of the same class — a chain of such
+> fields in either spelling, a `<match on=>` over one, an `else-if=` on one, a field reading both the cell and an
+> attribute, a field reading `.length` of an own `[replace]` tape, a gather row over one — compile and render as on base,
+> one level per click; nothing newly rejected (bootstrap `compileSource` over the 3,025 corpus files common with
+> main: 0 newly rejected, 0 code changes, 0 output changes).
 
 #### 66.6.3 Self-reference inside `renders` (#8)
 

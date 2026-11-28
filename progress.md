@@ -9,3 +9,4 @@
 - tests: slice render-cycle-s483 r3 describes; chromium r3 describe
 - full probe set running: all3.sh (head, r2, base) -> res/
 - filed g-boot-bare-sibling-read-not-derived-s483 (h11 stale derived engine, base same)
+- gates so far: conf head 2036 PASS914 FAIL3 CRASH0 vs main 2021 PASS899 (only 15 render-cycle cases); corpus 3025 common 0/0/0/0 (343 ok); types-gate OK 182/115; s34 PASS 4 rows; retired OK; slice 75/0; chromium s482/s483 18 files 137/0; xfail 15/15; hgs 1/2 exit0 (2 throws), 2/2 exit0 (182 throws)
