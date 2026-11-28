@@ -505,7 +505,7 @@ describe("messages (r3, #2139 r2 re-review LOW-2 / NIT-2)", () => {
       expect(es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
       expect(es[0].message).not.toContain("Rendering it never ends");
       expect(es[0].message).toContain("It is refused (§66.6.2)");
-      expect(es[0].message).toContain("a guard on a constant, on the program's state, on a shared instance's, on an attribute, or on a locked field of the new instance (one it never writes, or one derived only from those) gives the same answer at every level");
+      expect(es[0].message).toContain("a guard on a constant, on the program's state, on a shared instance's, on an attribute (one the use on the way sets — the use site's value — or a default that reads none of the new instance's own state), or on a locked field of the new instance (one it never writes, or one derived only from those) gives the same answer at every level");
       expect(es[0].message).toContain("so if the render shows the nested `<*ph/>` once, it shows it at every level, and that never ends");
     }
   }, 360000);
@@ -547,4 +547,50 @@ describe("messages (r3, #2139 r2 re-review LOW-2 / NIT-2)", () => {
     expect(es.some((d) => d.message.startsWith("this `<r2>` (whose render mounts `<r4>` on every path) mounts `<r1>` again inside `<r1>`'s own render"))).toBe(true);
     expect(es.some((d) => d.message.startsWith("this `<r4>` mounts `<r1>`"))).toBe(false);
   }, 120000);
+});
+
+// s483 r4 (#2139 r3 re-review MED-1 / LOW-1) — an attribute's value at a new instance is the value of the use
+// that made it. An attribute the use leaves out has its default, own state when it reads the new instance's own
+// `let` — by the bare name too (r3 read an attribute default only when its mode was Derived, i.e. an `@card.o`
+// read, and refused a06, which base renders and opens one level per click). An attribute the use sets has the
+// use site's value, a guard on an attribute: walked through (r3 accepted a12, which overflows at load).
+const ATTR = (attrs, use, btn = true, more = "") => P(`${PH}
+<ph:Ph=.B single>
+  <A rule=.B><b>x</b></>
+  <B rule=.A><div>${use}</div></>
+</>
+<card t:string="c" ${attrs}>
+  let <o:boolean=false/>${more}
+</> renders <span>${btn ? `<button class="open" onclick=(@card.o = true)>open</button>` : ""}<i if=(sh)>[<*ph/>]</i>k</span>
+<main id="o"><*ph/></main>`);
+
+describe("item 1 (r4, #2139 r3 re-review MED-1 / LOW-1): an attribute default reads own state unless the use sets it", () => {
+  test("a06 / a07 / c03: `sh:boolean=(o)` or `(@card.o)`, mounted as `<card/>` — compile and render (base: the same)", async () => {
+    expect(await texts(ATTR(`sh:boolean=(o)`, `<card/>`), ["o"])).toEqual(["openk"]);
+    expect(await texts(ATTR(`sh:boolean=(@card.o)`, `<card/>`), ["o"])).toEqual(["openk"]);
+    expect(await texts(ATTR(`sh:boolean=(o)`, `<card/>`, false), ["o"])).toEqual(["k"]);
+  }, 360000);
+
+  test("a12 / a13: the use sets the attribute (`sh=(true)`, `sh=(false)`) — a guard on an attribute, refused by the rule", async () => {
+    for (const v of ["true", "false"]) {
+      for (const d of ["(o)", "(@card.o)"]) {
+        const r = await errors(ATTR(`sh:boolean=${d}`, `<card sh=(${v})/>`));
+        expect([v, d, r.es.map((x) => x.code)]).toEqual([v, d, ["E-DECL-RENDER-CYCLE-STAR"]]);
+        expect(r.es[0].message).toContain("on an attribute (one the use on the way sets — the use site's value — or a default that reads none of the new instance's own state)");
+      }
+    }
+  }, 360000);
+
+  test("two uses of the declaration on the way, one leaving the attribute out and one setting it — each is judged: refused", async () => {
+    const r = await errors(ATTR(`sh:boolean=(o)`, `<card/><card sh=(true)/>`));
+    expect(r.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+    const s = await errors(ATTR(`sh:boolean=(o)`, `<card sh=(true)/><card/>`));
+    expect(s.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+  }, 240000);
+
+  test("a child field derived from an attribute: from one the use sets, not own state; from one it leaves out (default on `o`), own state", async () => {
+    const a = await errors(ATTR(`sh0:boolean=(o)`, `<card sh0=(true)/>`, true, `\n  <sh:boolean=(sh0)/>`));
+    expect(a.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+    expect(await texts(ATTR(`sh0:boolean=(o)`, `<card/>`, true, `\n  <sh:boolean=(sh0)/>`), ["o"])).toEqual(["openk"]);
+  }, 240000);
 });

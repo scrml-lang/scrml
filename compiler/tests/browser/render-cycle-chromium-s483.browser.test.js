@@ -249,3 +249,27 @@ describe("r3: a field derived from the new instance's own state by a bare read e
     expect([r.exitCode, r.text.includes("E-DECL-RENDER-CYCLE-STAR"), r.text.includes("Rendering it never ends")]).toEqual([1, true, false]);
   }, 120000);
 });
+
+// s483 r4 (#2139 r3 re-review MED-1 / LOW-1): an attribute's value at a new instance is the use's. Left out by the
+// use, it has its default — own state when the default reads the instance's own `let`, by the bare name `(o)` as
+// by `(@card.o)`: r3 refused a06, which base 679b8a8a7 renders and opens one level per click exactly as below.
+// Set by the use (`sh=(true)` / `sh=(false)`), it is a guard on an attribute, walked through: refused by the rule
+// (r3 accepted both; a12 overflowed the stack at load on base and r3, a13 rendered "openend").
+const ATTR_PROGRAM = (attrs, use) => `<program>\n${PH}<ph:Ph=.B single>\n  <A rule=.B><b>x</b></>\n  <B rule=.A><div>${use}</div></>\n</>\n<card t:string="c" ${attrs}>\n  let <o:boolean=false/>\n</> renders <span><button class="open" onclick=(@card.o = true)>open</button><i if=(sh)>[<*ph/>]</i></span>\n<main id="o"><*ph/></main>\n<p id="z">end</p>\n</program>\n`;
+
+describe("r4: an attribute default on the new instance's own state ends the cycle unless the use sets it (Chromium)", () => {
+  test("a06 / a07: `sh:boolean=(o)` / `(@card.o)`, mounted as `<card/>` — one level per click, no error", async () => {
+    if (skip()) return;
+    for (const [id, attrs] of [["a06", `sh:boolean=(o)`], ["a07", `sh:boolean=(@card.o)`]]) {
+      const out = build(ATTR_PROGRAM(attrs, `<card/>`));
+      expect([id, await clicks(out, 3)]).toEqual([id, { errors: [], seen: ["open", "open[open]", "open[open[open]]", "open[open[open[open]]]"] }]);
+    }
+  }, 240000);
+
+  test("a12 / a13: `<card sh=(true)/>` / `<card sh=(false)/>` over `sh:boolean=(@card.o)` — E-DECL-RENDER-CYCLE-STAR, exit 1", () => {
+    for (const [id, v] of [["a12", "true"], ["a13", "false"]]) {
+      const r = compile(ATTR_PROGRAM(`sh:boolean=(@card.o)`, `<card sh=(${v})/>`));
+      expect([id, r.exitCode, r.text.includes("E-DECL-RENDER-CYCLE-STAR"), r.text.includes("Rendering it never ends")]).toEqual([id, 1, true, false]);
+    }
+  }, 120000);
+});
