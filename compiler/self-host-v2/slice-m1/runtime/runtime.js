@@ -8006,16 +8006,22 @@ export function channelJudge(c, cur, op, val) {
 // are its type's, and a tape cell's are its elements' — so a `replace` / `transition` judges the written
 // value, an `append` / `prepend` the added element (the rest were judged when they came), and a removal
 // cannot break one. Pure: the check reads the value only. The relay's fold judges by the same function.
-function channelInvJudge(c, op, val) {
+//   s483 r1 (#2143 review F2): exported — the relay judges by it on a channel with no fold too, and its
+// fold's starting values (server-runtime.js foldOf), and a joiner judges a replay's `__base` by it
+// (`channel` baseOf). `c.invs` absent or null: nothing to judge. Fail closed: a check that cannot finish
+// (a value deeper than the JS stack — RangeError) refuses the edit, never lets it through.
+export function channelInvJudge(c, op, val) {
+  if (!c.invs) return null;
   let cand;
   if (op === "replace" || op === "transition") cand = val;
   else if (op === "append" || op === "prepend") cand = [val];
   else return null;
+  const an = /^[aeiou]/.test(op) ? "an" : "a";
   try {
     invariantValue(undefined, [], "set", cand, c.invs, "a channel frame of @" + c.key);
   } catch (e) {
-    if (e instanceof ScrmlTrap && e.code === "E-WRITE-INVARIANT-RT") return `${/^[aeiou]/.test(op) ? "an" : "a"} \`${op}\` of @${c.key} that breaks an invariant (${e.message})`;
-    throw e;
+    if (e instanceof ScrmlTrap && e.code === "E-WRITE-INVARIANT-RT") return `${an} \`${op}\` of @${c.key} that breaks an invariant (${e.message})`;
+    return `${an} \`${op}\` of @${c.key} whose invariants could not be judged (${e && e.message ? e.message : e})`;
   }
   return null;
 }
@@ -8244,6 +8250,11 @@ export function channel(scope, desc) {
       if (!hasOwn(b.__cells, c.key)) return `a replay whose __base has no @${c.key}`;
       const d = decode(c.table, b.__cells[c.key], { canonicalOnly: true });
       if (!d.ok) return `a replay whose __base value of @${c.key} does not decode`;
+      // s483 r1 (#2143 review F2) — §66.13.5: the relay's compaction base is judged by the cell type's
+      // invariants as a received `replace` is (receiver check (3)) — fail closed: a base that breaks one
+      // is a broken stream, never a value this client holds
+      const inv = channelInvJudge(c, "replace", d.value);
+      if (inv !== null) return `a replay whose __base value of @${c.key} breaks an invariant: ${inv}`;
       cells.set(c, d.value);
     }
     return { seq: b.__seq, cells };

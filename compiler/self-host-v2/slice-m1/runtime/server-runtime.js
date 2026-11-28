@@ -34,7 +34,7 @@
 // =============================================================================
 
 import { writeSync } from "node:fs";
-import { encode, decode, channelJudge, CHANNEL_TAPE, failure, failed, unmatchedFailure, runDefers, eq, indexRead, atRead, writePath, CodecDefect, CSRF_COOKIE, CSRF_HEADER,
+import { encode, decode, channelJudge, channelInvJudge, CHANNEL_TAPE, failure, failed, unmatchedFailure, runDefers, eq, indexRead, atRead, writePath, CodecDefect, CSRF_COOKIE, CSRF_HEADER,
   strSlice, strCharAt, strSplit, strLength, strIncludes, strStartsWith, strEndsWith,
   strIndexOf, strLastIndexOf, strReplace, strReplaceAll, strPadStart, strPadEnd, strRepeat,
   parseIntText, parseNumText, parseBoolText, textOf,
@@ -129,6 +129,13 @@ export function refineEntry(v, base, spec, shown, what, at) {
 // decoded from the request, so nothing in it was ever checked), after its refinement (§53.8.2). A trap here
 // is the route's own parameter check: a 400 naming the parameter and the invariant, never the value; nothing
 // of the body ran. The function's own entry check (lower paramInvChecks) judges a server→server call.
+// s483 r1 (#2143 review L1) — an invariant trap's owner as a 400 body may carry it: `type Range`, never
+// the `(file:line)` a check function adds (the per-type checks always name it, lower invTypeFns) — the
+// route's rule is "the constraint and the parameter; never the value or the server source location".
+function ownerOnWire(o) {
+  return String(o).replace(/\s*\([^()]*:\d+\)$/, "");
+}
+
 export function invariantEntry(v, checks, loc, param) {
   try {
     return invariantValueRt(undefined, [], "set", v, checks, loc);
@@ -1805,7 +1812,10 @@ function channelBound(v, dflt) {
 
 export function channel(desc) {
   const cells = new Map();
-  for (const c of desc.cells) cells.set(c.key, { key: c.key, table: c.table, ops: Array.isArray(c.ops) ? c.ops : [], edges: c.edges ?? null });
+  // s483 r1 (#2143 review F2): `invs` — the cell type's invariant checks at its whole depth (§66.13.5,
+  // print.scrml chInvsProps), or null — kept, so the relay judges every frame by them (`channelJudge` →
+  // `channelInvJudge`, receiver check (3)), as each receiver does
+  for (const c of desc.cells) cells.set(c.key, { key: c.key, table: c.table, ops: Array.isArray(c.ops) ? c.ops : [], edges: c.edges ?? null, invs: Array.isArray(c.invs) && c.invs.length > 0 ? c.invs : null });
   const lim = desc.limits !== null && typeof desc.limits === "object" ? desc.limits : {};
   const maxSubs = channelBound(lim.maxSubscribers, CHANNEL_MAX_SUBSCRIBERS);
   const perAddr = Math.max(1, Math.floor(maxSubs / CHANNEL_ADDRESS_SHARE));
@@ -1860,12 +1870,16 @@ function foldOf(desc, cells) {
     if (!own(c, "init")) return { fold: null, why: `@${c.key} has no initial value in the channel's desc (a compiler defect)` };
     const d = canon(c.key, c.init);
     if (!d.ok) return { fold: null, why: `@${c.key}'s initial value does not encode against its type (a compiler defect)` };
+    // s483 r1 (#2143 review F2): the fold never holds a value that breaks an invariant — its starting
+    // values (and every reset value, below) are judged as a `replace` of the cell is
+    if (channelInvJudge(cells.get(c.key), "replace", d.value) !== null) return { fold: null, why: `@${c.key}'s initial value breaks an invariant of its type (a compiler defect)` };
     out.push({ key: c.key, init: d.value });
   }
   const resets = [];
   for (const r of Array.isArray(desc.resets) ? desc.resets : []) {
     const d = canon(r.cell, r.value);
-    if (!d.ok || !Array.isArray(r.on) || r.on.length === 0 || !r.on.every((k) => cells.has(k)) || !Number.isSafeInteger(r.rank)) {
+    if (!d.ok || !Array.isArray(r.on) || r.on.length === 0 || !r.on.every((k) => cells.has(k)) || !Number.isSafeInteger(r.rank)
+      || channelInvJudge(cells.get(r.cell), "replace", d.value) !== null) {
       return { fold: null, why: `the reset-on= rule of @${r.cell} is not one the relay can make (a compiler defect)` };
     }
     resets.push({ cell: r.cell, on: r.on, rank: r.rank, value: d.value });
@@ -2409,6 +2423,16 @@ function channelSockets(host, channels = [], limits = {}) {
           return;
         }
         foldApply(ch, r.fold, f.key, f.op, f.val);
+      } else {
+        // s483 r1 (#2143 review F2) — §66.13.5 "a channel frame adds the invariants to the §38 receiver
+        // check (3)": a channel with no fold still judges what the invariants judge — the written value
+        // (`replace` / `transition`) or the added element (`append` / `prepend`), which reads no current
+        // value — and a frame that breaks one is relayed to no one. No concurrent edit can explain it (it
+        // depends on the frame alone) and an honest client never sends one (its own write is checked
+        // before it is made, §66.13.5), so its sender is closed `1008`, as for any frame no honest client
+        // sends (§38.4.2, §38.4.3).
+        const s = channelInvJudge(ch.cells.get(f.key), f.op, f.val);
+        if (s !== null) return closeSocket(host, ws, 1008, `the relay refuses it: ${s}`);
       }
       r.seq += 1;
       r.text = null;
@@ -2552,11 +2576,14 @@ async function handleEndpoint(host, ep, request) {
     // the arm's parameter check (refineEntry) — the request's payload, not the server, is at fault (§61.3: "decoded with §53 refinement enforcement")
     if (e !== null && typeof e === "object" && ENTRY_TRAPS.has(e)) {
       const dt = e.detail || {};
-      // s483 (Q21 lane 3): a payload field's declaration invariant (invariantEntry) — by the parameter's name
+      // s483 (Q21 lane 3): a payload field's declaration invariant (invariantEntry) — by the parameter's name.
+      // s483 r1 (#2143 review INFO): not reachable today — the bootstrap's endpoint decode refuses a struct /
+      // enum payload field (E-BOOTSTRAP-UNSUPPORTED), and only such a field can hold an invariant; kept so
+      // the arm fails closed (a 400) the day it is admitted
       const inv = e.code === "E-WRITE-INVARIANT-RT";
       const at = arm.binds.indexOf(String(inv ? dt.parameter : dt.what));
       const field = at >= 0 && at < variant.fields.length ? variant.fields[at] : String(inv ? dt.parameter : dt.what);
-      if (inv) return decodeFailure(host, "InvalidPayload", `request payload field '${field}' of variant '${variant.name}' breaks the invariant ${String(dt.invariant)} of ${String(dt.owner)}`);
+      if (inv) return decodeFailure(host, "InvalidPayload", `request payload field '${field}' of variant '${variant.name}' breaks the invariant ${String(dt.invariant)} of ${ownerOnWire(dt.owner)}`);
       return decodeFailure(host, "InvalidPayload", `request payload field '${field}' of variant '${variant.name}' violates its refinement ${String(dt.type)}`);
     }
     logLine(host, `scrml server: ${ep.method} ${ep.path} <${variant.name}> threw — ${messageOf(e)}`);
@@ -2609,7 +2636,9 @@ async function handle(host, r, request) {
     if (e !== null && typeof e === "object" && ENTRY_TRAPS.has(e)) {
       const d = e.detail || {};
       // s483 (Q21 lane 3): a parameter's declaration invariant (invariantEntry)
-      if (e.code === "E-WRITE-INVARIANT-RT") return jsonResponse(host, 400, { error: "E-WRITE-INVARIANT-RT: an argument breaks a declaration invariant.", invariant: String(d.invariant), owner: String(d.owner), parameter: String(d.parameter) });
+      // s483 r1 (#2143 review L1): the owner without its declaration's file:line (ownerOnWire) — the
+      // server log line above keeps it
+      if (e.code === "E-WRITE-INVARIANT-RT") return jsonResponse(host, 400, { error: "E-WRITE-INVARIANT-RT: an argument breaks a declaration invariant.", invariant: String(d.invariant), owner: ownerOnWire(d.owner), parameter: String(d.parameter) });
       return jsonResponse(host, 400, { error: "E-CONTRACT-001-RT: Value constraint violated at runtime.", constraint: String(d.type), parameter: String(d.what) });
     }
     return jsonResponse(host, 500, FIXED[500]);
