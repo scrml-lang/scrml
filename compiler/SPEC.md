@@ -31947,7 +31947,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-DECL-NEEDS-INITIALIZER | §6.2 | A `const`-derived cell with a type annotation and no RHS — `const <doubled>: int` or `const <items>: string[]` — has no expression to derive from. Shape 4's no-RHS canonical-empty default (§6.2 — `int`→0, `string`→"", `T[]`→[]) applies to PLAIN reactive cells ONLY; a derived (`const`) cell REQUIRES an initializer expression (§6.2 closing parenthetical, SPEC.md `A `const`-derived cell still requires an expression`). Resolution: `const <doubled>: int = @x * 2`, or drop `const` for a plain Shape-4 cell. The rule is UNCONDITIONAL over the annotation type — BOTH scalar and array const-derived forms fire (S260 ruling: the prior impl array-form exemption was removed). NOT retired (supersedes the older "RETIRED" note in the E-REFINEMENT-NO-DEFAULT row). Emitted at `compiler/src/ast-builder.js`. (S260 — uncatalogued-code backfill from the §34-vs-impl audit + the const-array ruling.) | Error |
 | E-FIXED-RETIRED | §15.7, §66.15.1 | A `fixed` attribute on an element. `fixed` is retired (S473 D26): a §66 use cannot override anything inside a declaration's `renders` (§66.6.9), so there is nothing to mark; the attribute is refused, never written to the DOM. **Provenance:** ruling:user-voice-scrml.md S473 D26 "your recs on all" — *"`fixed` is retired and refused with a named message."* Code name: PA reading, confirmed S475 (ruling:user-voice-scrml.md S475 "⭐ RULED — S475 owner questions, PA recs adopted wholesale" item 15, *"The older S473 veto-window readings are confirmed."*). **Nominal / not yet emitted** (`g-boot-fixed-attr-leaks-to-dom-s473`; impl#1 carries §15.7 for the legacy form). | Error |
 | E-DECL-ELEMENT-NAME-COLLIDES | §66.6.6 | A program cell whose name is an HTML element name, declared in a scope that also uses that name as a tag (`let <filter:string=""/>` and `<filter/>`): reported at the DECLARATION, naming the element and the tag use. The cell is legal when no tag use collides. **Provenance:** ruling:user-voice-scrml.md S473 "⭐ RULED — S473 review-surfaced decisions, all PA recs" ("your recs") item 3. Code name: PA reading, confirmed S475 (ruling:user-voice-scrml.md S475 "⭐ RULED — S475 owner questions, PA recs adopted wholesale" item 15, *"The older S473 veto-window readings are confirmed."*). (Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml`, PR #1678; Nominal on impl#1, which does not implement §66.) | Error |
-| E-DECL-RENDER-CYCLE-STAR | §66.6.2, §66.20 | §66 dialect: a `<*f/>` stands inside the markup it renders — a state-child body showing its own field, a child field's own `renders` holding its own `<*f/>`, or fields whose markup shows each other, directly or through a declaration's render (a use, a shared `<*x/>`; S483 r1) — guarded or not: the same field of the same instance at every level, so every guard on the way gives the same answer at every level (refused even where that answer is false — the message does not then claim the render never ends, S483 r3); after a use on the way, a guard on that new instance's own writable state (a `let` child, a graph field, a field derived from one by an `@card.x` or a bare `x` read — S483 r3) ends the cycle unless every branch of it leads back (S483 r2). The message names every hop on the cycle with its `file:line:col` and which markup holds the next and the capable forms (show a different field; a component with a depth attribute). **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error. Code name: PA reading (lane s483-self-render). **Nominal on impl#1** (impl#1 does not implement §66); emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`resolveStarField` → `starCycle` / `selfStarDiag`; through a declaration's render: `starThroughPass`). | Error |
+| E-DECL-RENDER-CYCLE-STAR | §66.6.2, §66.20 | §66 dialect: a `<*f/>` stands inside the markup it renders — a state-child body showing its own field, a child field's own `renders` holding its own `<*f/>`, or fields whose markup shows each other, directly or through a declaration's render (a use, a shared `<*x/>`; S483 r1) — guarded or not: the same field of the same instance at every level, so every guard on the way gives the same answer at every level (refused even where that answer is false — the message does not then claim the render never ends, S483 r3); after a use on the way, a guard on that new instance's own writable state (a `let` child, a graph field, a field derived from one by an `@card.x` or a bare `x` read — S483 r3; an attribute the use on the way leaves out whose default reads one — S483 r4) ends the cycle unless every branch of it leads back (S483 r2). The message names every hop on the cycle with its `file:line:col` and which markup holds the next and the capable forms (show a different field; a component with a depth attribute). **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error. Code name: PA reading (lane s483-self-render). **Nominal on impl#1** (impl#1 does not implement §66); emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`resolveStarField` → `starCycle` / `selfStarDiag`; through a declaration's render: `starThroughPass`). | Error |
 | E-DECL-RENDER-CYCLE-USE | §66.6.2, §66.20 | §66 dialect: a plain use of a declaration inside its own `renders` — directly, or through other declarations' renders — that is unconditional on every path (no `if=` / `else-if=` / `else` on it or around it and in no `<each>` row — or every branch around it mounts it: each branch of an `if=` chain ending in `else`, each arm of a `<match>` covering every variant, each state arm of a field with an arm per variant; S483 r1): each mount mounts another, without end. Reported at the use, naming each use on the cycle with its `file:line:col` and every hop that makes it mount on every path and the guarded form (`<tree depth=(depth - 1) if=(depth > 0)/>`). Guarded recursion is legal. **Provenance:** ruling:user-voice-scrml.md-S483-component-self-mount-error. Code name: PA reading (lane s483-self-render). **Nominal on impl#1** (impl#1 does not implement §66); emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`selfMountPass` / `selfMountDiag`). | Error |
 | E-DECL-SLOT-OUTSIDE-RENDERS | §66.15.2 | §66 dialect: a `<slot/>` outside a declaration's `renders` — it names no use, so it would render nothing. (Rules 1–2 of §66.15.2 reuse E-COMPONENT-021 / E-COMPONENT-020.) **Provenance:** ruling:user-voice-scrml.md S473 D11 "your recs on all". Code name: PA reading, confirmed S475 (ruling:user-voice-scrml.md S475 "⭐ RULED — S475 owner questions, PA recs adopted wholesale" item 15, *"The older S473 veto-window readings are confirmed."*). Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`resolveSlot`) (`g-boot-slot-count-unchecked-s473`, resolved by s473-boot-ruled-refusals); Nominal on impl#1, which does not implement §66. | Error |
 | E-DECL-INVARIANT-IN-OPENER | §66.13.5, §66.2.5, §66.20 | §66 dialect: an `invariant (expr)` clause written inside a declaration's opener (`<r:struct invariant (a <= b)>`). The message says the clause follows the closer (`/>` or `</>`), with the declaration's field names bare — the S447 rule that a word introducing what follows stands outside the opener (the `E-DECL-RENDERS-IN-OPENER` parallel). **Provenance:** ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 1 (*"`invariant (expr)` after the closer"*). Emitted by the bootstrap at `compiler/self-host-v2/parse.scrml` (`invariantInOpener`, `parseOpenerB`); Nominal on impl#1 (§34.0). Direction of change: newly-rejecting. | Error |
@@ -53743,8 +53743,9 @@ together).
    or on an attribute gives the same answer at every level and does not end it. **A guard on a new instance's own
    state does** (S483 r2; PA reading `pa-ruled:S483-star-cycle-same-instance`): once the cycle has crossed a use, a
    guard that reads that new instance's own writable state — a `let` child, a graph field, a field whose
-   initializer reads one (by `@card.o` or by the bare name `o`, at any depth of such fields: S483 r3) — is not the
-   ruled shape, because each instance's state is its own and changes on its own (a click
+   initializer reads one (by `@card.o` or by the bare name `o`, at any depth of such fields: S483 r3), an attribute
+   the use on the way leaves out whose default reads one (`<card sh:boolean=(o)>` under `if=(sh)`, mounted as
+   `<card/>`: S483 r4) — is not the ruled shape, because each instance's state is its own and changes on its own (a click
    opens one level, and the new instance that level mounts starts again from its initial value), so the render can
    end and is legal. Such a guard is an `if=` / `else-if=` / `else` branch at or after a condition that reads it, a
    `<match on=>` that reads it, the state arms of that instance's own `<*cs/>`, an `<each>` or gather row over it,
@@ -53754,10 +53755,12 @@ together).
    error. A guard on the new instance's own state ends the cycle whatever value it starts from: when the branch
    its INITIAL value takes leads back — a `let` that starts `true` under `if=(open)` (or `false` under
    `if=(!open)`, or initialized from an attribute that makes it so), a `let` that is never written, an `<each>` over
-   an own tape that is non-empty at mount, the state arm a graph field starts in — the program compiles and
-   overflows at its mount (⚑ OPEN, `g-boot-constant-guard-recursion-s483`, which lists every such shape). A guard
-   on a constant, an attribute or a locked own field (one never written, or derived only from attributes and
-   constants) gives the same answer at every level and is walked through: such a cycle is refused even where the
+   an own tape that is non-empty at mount, the state arm a graph field starts in, and a field derived from such a
+   `let` or a graph field seeded from one — the program compiles and
+   overflows at its mount (⚑ OPEN, `g-boot-constant-guard-recursion-s483`, which lists every such shape measured). A guard
+   on a constant, an attribute (one the use on the way sets — its value is the use site's, written outside the new
+   instance — or one whose default reads no own state), or a locked own field (one never written, or derived only
+   from attributes and constants) gives the same answer at every level and is walked through: such a cycle is refused even where the
    guard is false at every level and the render would end. The error is at the `<*f/>` (or the
    shared `<*card/>`) the cycle returns to, and the message names every hop — each `<*g/>`, each use whose render
    (or whose slot content) the cycle passes through, each guard on a new instance's state every branch of which
@@ -53873,9 +53876,32 @@ together).
 > (never to base): the review's u07 (`if=` on `(o)`), u23 (`<each>` over a field derived from a `let`) and u27
 > (`if=` on a field derived from a graph field), and the r3 hunt's shapes of the same class — a chain of such
 > fields in either spelling, a `<match on=>` over one, an `else-if=` on one, a field reading both the cell and an
-> attribute, a field reading `.length` of an own `[replace]` tape, a gather row over one — compile and render as on base,
-> one level per click; nothing newly rejected (bootstrap `compileSource` over the 3,025 corpus files common with
-> main: 0 newly rejected, 0 code changes, 0 output changes).
+> attribute, a field reading `.length` of an own `[replace]` tape, a gather row over one — compile as on base; those
+> whose own state starts on the branch that does not lead back render and open one level per click, as on base
+> *(corrected S483 r4, #2139 r3 re-review LOW-2: r3 said every newly accepted shape renders as on base)*. Newly
+> accepted relative to r2 too, and overflowing the stack at load as on base: a field derived from an own `let`
+> whose INITIAL value takes the branch that leads back — r3 review probes p/a01 (`let <o:boolean=true/>` never
+> written, `<open:boolean=(o)/>`, `if=(open)`) and p/a02 (`let <o:boolean=false/>`, `<open:boolean=(!o)/>`); and,
+> accepted on base, r2 and r3 alike, p/a08 (a graph field seeded `(o ? Ph.B : Ph.A)` from a `let` that is `true`,
+> whose initial arm `<B>` leads back) — `g-boot-constant-guard-recursion-s483`. Nothing newly rejected (bootstrap
+> `compileSource` over the 3,025 corpus files common with main: 0 newly rejected, 0 code changes, 0 output changes).
+>
+> **Amendment S483 r4 (#2139 r3 re-review MED-1 / LOW-1):** rule 1 — an attribute's value at a new instance is
+> the value of the use that made it. An attribute that use sets has the use site's value, written outside the new
+> instance, so a guard on it is walked through as a guard on an attribute (r3 counted an attribute default that
+> read own state even where the use set the attribute: `<card sh=(true)/>` over `sh:boolean=(@card.o)` under
+> `if=(sh)` was accepted and overflowed at load, as on base). An attribute the use leaves out has its default,
+> which is own state when it reads the new instance's own writable state by `@card.o` or by the bare name `o`
+> (r3 saw only the `@` spelling for attributes, and refused `<card sh:boolean=(o)>` mounted as `<card/>`, which
+> base renders and opens one level per click). A declaration reached by uses that set different attributes is
+> judged once per set. **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error; PA reading
+> pa-ruled:S483-star-cycle-same-instance. **Direction of change:** rule 1 newly-accepting relative to r3 (never to
+> base): r3 review probes p/a06 (the bare default, with a button setting `@card.o = true`) and q2/c03 (the same,
+> no button) compile and render as on base ("openend", one level per click; "kend"). Newly-rejecting relative to
+> r3: q2/a12 (`<card sh=(true)/>` over an own-state default), which overflowed the stack at load on base and r3;
+> and, by the same rule, q2/a13 (`<card sh=(false)/>`; base and r3 render "openend") — a guard on an attribute the
+> use sets, false at every level, is walked through as every guard on an attribute is (§66.6.2 rule 1 above: such a
+> cycle is refused even where the guard is false at every level), the class of the r2 review's n08 / r/u14.
 
 #### 66.6.3 Self-reference inside `renders` (#8)
 
