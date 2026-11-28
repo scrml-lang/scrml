@@ -147,6 +147,13 @@ const effectQueue = new Set();
 // probes N3_coupled_meta, chain_retry). The mark clears after a watch in which the effect ran without being
 // skipped. The cost: after a stall, an effect's second run in its next watch waits about the bound, once.
 // The delayed run is dropped if the effect has run since it was skipped (nothing is left to show).
+// (s483 r6) The watch a delayed retry begins is a retry for every effect that runs in it, not only the
+// re-queued one: that watch holds only the timer task and what its lap causes, so only effects downstream of
+// a stopped loop are affected. Without this, a ring gated by a stopped loop's value (open on every other
+// lap) cleared its mark in the lap where it was closed and started afresh on the next, freezing about a
+// second in every two and logging each time (#2123 r5 review, probe N4_alt_gate). A loop the page itself
+// restarts (a timer or a stream re-opening a closed ring after a whole watch without a lap) is a new stall:
+// frozen and logged once per restart.
 // An `<effect>` / `<request>` keeps the per-flush cap (s482). A finite chain of updates, however many laps,
 // completes if it finishes within the bound; the trip point depends on the machine's speed (accepted in the
 // ruling). A single run that never returns is not bounded.
@@ -170,6 +177,9 @@ const stallSkipped = new Set();
 // whichever met it first: one report per stall (a loop lapping through a request meets the per-flush cap in
 // every lap's flush, and each effect in it meets it; reported once, not once a lap or once an effect)
 let loopReported = false;
+// s483 r6 — the watch a delayed retry (`stallRetryLater`) began: every effect that first runs in it is a retry
+// (stallSkips), not only the one the timer re-queued (0: none)
+let retryWatch = 0;
 const stallClock = (() => {
   const p = globalThis.performance;
   return p !== undefined && p !== null && typeof p.now === "function" ? p.now.bind(p) : Date.now;
@@ -291,7 +301,10 @@ function stallSkips(e) {
     const stopped = e.stallSkipAt !== 0 && e.stallSkipAt === e.stall;
     e.stall = stallId;
     e.stallRuns = 0;
-    if (stopped) e.stallRetry = stallId;
+    // s483 r6: an effect a delayed retry's lap runs is a retry too (a run downstream of a stopped loop) —
+    // else a ring gated by that loop's value (open on alternate laps) clears its mark in the watch where it
+    // is closed and starts afresh, with a new bound and a new log, on every other lap (#2123 r5 review, N4)
+    if (stopped || retryWatch === stallId) e.stallRetry = stallId;
     return false;
   }
   if (e.stallRetry === stallId) {                  // a retry, re-run again: stop it, and
@@ -329,6 +342,7 @@ function stallRetryLater(e) {
     // s483 r5: it has run since it was last skipped (a later write re-ran it): nothing is left to show
     if (e.stall !== e.stallSkipAt) return;
     watchYield();
+    retryWatch = stallId;                          // s483 r6: this watch is a retry for every effect in it
     e.stall = 0;
     e.stallRetry = stallId;
     queue.add(e);
