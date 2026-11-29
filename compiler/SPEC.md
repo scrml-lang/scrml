@@ -4131,7 +4131,7 @@ code generation begins.
   (`compiler/self-host-v2/analyze.scrml` `derivedCycles`) builds edges from a derived initializer's
   DIRECT `@` reads only, so a cycle that closes only through a function body compiles there — a
   divergence from this SHALL, filed as `g-bootstrap-derived-cycle-through-function-s462`; the SHALL
-  stands. Its graph also has no node for a component declaration's child field or attribute default, so a cycle among them compiles and overflows the stack at mount (S483, filed as `g-boot-derived-cycle-component-fields-s483`; the SHALL stands).
+  stands. ~~Its graph also has no node for a component declaration's child field or attribute default, so a cycle among them compiles and overflows the stack at mount (S483, filed as `g-boot-derived-cycle-component-fields-s483`; the SHALL stands).~~ *(resolved S483, s483-derived-cycle-component: each derived child field and each attribute whose default reads a cell is a node, once per declaration, with edges through bare and `@card.f` sibling reads; an attribute's edges are its default's reads, so a cycle through a default is reported at the declaration even where every use sets the attribute.)* Its graph does not follow a cycle that crosses instances through a use-site value and a handle (`<p:int=(@h.y)/>` in `<outer>`, whose renders hold `<card as=h x=(@outer.p)/>`, with `<y:int=(x + 1)/>` in `<card>`): that compiles and overflows the stack at mount (S483, filed as `g-boot-derived-cycle-cross-instance-s483`; the SHALL stands).
 - A cycle involving any `const <name>` declarations SHALL be a compile error
   (E-REACTIVE-005).
 - The error message SHALL identify all nodes in the cycle and the dependency edges that
