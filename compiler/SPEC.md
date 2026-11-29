@@ -53762,7 +53762,8 @@ together).
    `if=(!open)`, or initialized from an attribute that makes it so), a `let` that is never written, an `<each>` over
    an own tape that is non-empty at mount, the state arm a graph field starts in, and a field derived from such a
    `let`, a graph field seeded from one, an attribute default or a use-site attribute that reads one (S483 r5),
-   and a guard that reads such state alongside a constant (`if=(true || o)`) — the program compiles and
+   and a guard that reads such state alongside a constant, the program's state or a shared instance's
+   (`if=(true || o)`, `if=(o || @x)`) — the program compiles and
    overflows at its mount (⚑ OPEN, `g-boot-constant-guard-recursion-s483`, which lists every such shape measured). A guard
    on a constant, an attribute (one the use on the way sets to a value that reads no new instance's own state — a
    constant, the program's state, a shared instance's, an attribute of no own state — or one whose default reads
