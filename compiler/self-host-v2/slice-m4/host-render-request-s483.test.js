@@ -1233,6 +1233,8 @@ const ALT_GATE = (top) => {
 // whose glue is NOT in fact effect-free. So these probes declare the clicking glue `fn` — a false claim.
 const LYING_FN = `<host src="./glue.js">\n  fn clickB() -> int\n</host>\n`;
 const PL = (body) => P(body, "", LYING_FN);
+// s483 q15b r1: a component whose prop is shown, for the use-site probes
+const USE_CARD = `<card t:int=0>\n</> renders <b id="o">\${t}</b>\n`;
 const PROBES = {
   // probe F9 (p-R1_interp): an interpolation whose glue clicks a button whose handler writes the cell it reads
   f9: { src: PL(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
@@ -1240,6 +1242,9 @@ const PROBES = {
   r10: { src: PL(`let <r:int=0/>\n<request id="rq" deps=[@n]>\${ @r = @n + 1; }</>\n<p id="o">\${ck() + @r}</p>`), glue: GLUE },
   // probe X2 (p-X2_glue_microtask): the loop's writes come from the glue's own microtask
   x2: { src: PL(`<p id="o">\${ck() + @n}</p>`), glue: GLUE_X2 },
+  // s483 q15b r1 (#2150 review HIGH-1, probe use_site with X2=1): the X2 loop through a live use-site value —
+  // a derived formula (§66.9 rule 1) the compiler now judges; here over the lying `fn` binding (the backstop case)
+  x2use: { src: P(`<card t=(ck() + @n)/>`, "", LYING_FN + USE_CARD), glue: GLUE_X2 },
   p5: { src: IF_STEPS("s < 150 ? s + 1 : s", "@sa <= @sb && @sb < 150"), glue: null },
   p6: { src: IF_STEPS("s + 1", "@sa <= @sb"), glue: null },
   // s483 r3 — review r2 HIGH-1, probes M1 / M1c: a runtime `^{}` block and a `<request>` in a ring
@@ -1417,6 +1422,29 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
     // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
     // logged again (r2–r4: the click bought it another full second, frozen and logged again)
+    expect(errors).toEqual([]);
+  }, 60000);
+
+  test("s483 q15b r1 (#2150 review HIGH-1) — the X2 loop through a live use-site value: refused at compile over a binding NOT declared `fn`", async () => {
+    // on e6f5ee26e this compiled clean and, under X2's glue, looped ~390k times at load until the stall bound
+    const { compileFile } = await import("../../../scripts/scrml-boot.ts");
+    const d = join(cdir, "x2use-nonfn");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "scrml.toml"), "");
+    writeFileSync(join(d, "glue.js"), GLUE_X2);
+    writeFileSync(join(d, "app.scrml"), P(`<card t=(ck() + @n)/>`, "", HOST + USE_CARD));
+    const r = await compileFile(join(d, "app.scrml"), { outDir: join(d, "dist") });
+    const bad = r.diagnostics.filter((x) => x.severity === "error");
+    expect(bad.map((x) => x.code)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(bad[0].message).toContain("the use-site value `t=` of `<card>`: it calls `clickB()`, a `<host>`-backed function (§21.3.1), through `ck() → clickB()`");
+  }, 60000);
+
+  test("s483 q15b r1 — the same use-site X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
+    const { before, atLoad, clicks, errors } = await clickProbe("x2use", { loadLog: true });
+    expect(before).toBeGreaterThan(100);
+    expect(atLoad.length).toBe(1);
+    expect(atLoad[0]).toContain(STALL);
+    expect(typeof clicks).toBe("number");
     expect(errors).toEqual([]);
   }, 60000);
 
