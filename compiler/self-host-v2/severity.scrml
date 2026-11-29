@@ -60,6 +60,7 @@ ${
             // §34 Severity: Warning
             "E-DG-002" :> Severity.Warning,
             "W-ATTR-001" :> Severity.Warning,
+            "W-BIND-INVARIANT-FIELD" :> Severity.Warning,
             "W-CHANNEL-WATCHES-NO-CONSUMER" :> Severity.Warning,
             "W-CHANNEL-WATCHES-NO-PK" :> Severity.Warning,
             "W-DEPRECATED-SERVER-MODIFIER" :> Severity.Warning,
@@ -67,6 +68,7 @@ ${
             "W-FOREIGN-001" :> Severity.Warning,
             "W-HTML-001" :> Severity.Warning,
             "W-IMPORT-001" :> Severity.Warning,
+            "W-INVARIANT-SPLIT-WRITE" :> Severity.Warning,
             "W-KEY-001" :> Severity.Warning,
             "W-LIFECYCLE-010" :> Severity.Warning,
             "W-LIFECYCLE-011" :> Severity.Warning,

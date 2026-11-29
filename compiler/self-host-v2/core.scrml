@@ -914,7 +914,9 @@ ${
         Dyn(e: Expr),
         Cond(arms: CondArm[]),
         Each(src: Expr, bind: Sym, key: Expr | not, handles: Sym[], row: View[]),
-        Instance(decl: Sym, attrs: ConstructAttr[], slot: View[], alias: Sym | not),
+        // s483 (Q21 lane 3): `at` — the use site's `file:line` (an `<each>` row's construction check names it,
+        // ruling:user-voice-scrml.md-S483-each-row-check-at-source: "The trap names the use site")
+        Instance(decl: Sym, attrs: ConstructAttr[], slot: View[], alias: Sym | not, at: string),
         Slot,
         // s444 — `<*x/>` (§66.6.2): the EXISTING instance `inst` of `decl`,
         // rendered with decl's renders; constructs nothing (M1 D4 closed).
@@ -1301,8 +1303,11 @@ ${
     // else 1000). `trustedProxies` — S479 (s479-channel-follow), ruled §3.B item 6: the top-level
     // `<program trusted-proxies=N>` (§40.2; else 0), one program value printed on every channel's
     // server desc — the relay reads the forwarded headers by it (the Origin check, the per-address bounds).
+    // s483 (Q21 lane 3): `invs[i]` — the invariant checks of `cells[i]`'s type at its whole depth (an ArrayOf
+    // of checks as an InvariantValue takes them, ArrayOf([]) for none): §66.13.5 "a channel frame adds the
+    // invariants to the §38 receiver check (3)" — the receiver and the relay's fold judge an edit's candidate.
     export type CoreChannel:struct = { name: string, topic: string, reconnect: int, cells: Sym[], ops: string[], open: Sym | not, close: Sym | not, error: Sym | not, file: string, watches: string,
-                                       maxFrame: int, rate: int, burst: int, maxSubs: int, trustedProxies: int }
+                                       maxFrame: int, rate: int, burst: int, maxSubs: int, trustedProxies: int, invs: Expr[] }
 
     // s478 (s478-boot-endpoint) — one §61 `<endpoint>`: the author-stable `path` and
     // `method` it is mounted at (§61.7), the `accepts` enum its request body decodes

@@ -1,0 +1,24 @@
+// §66.13.5 "Boundaries and bindings" (S483 item 2) — two consecutive field writes one invariant reads together get
+// W-INVARIANT-SPLIT-WRITE (the spread fix-it). Each write is still checked on its own: `move(7, 9)` from 1..5 moves
+// `start` past the old `end` first, which traps, and the second write never runs; the spread `shift(7, 9)` is one
+// snapshot, checked once, and lands.
+<program>
+    <range:struct>
+        let <start:int=1/>
+        let <end:int=5/>
+    </>
+    invariant (start <= end) [ordered]
+    function move(a: int, b: int) {
+        @range.start = a;
+        @range.end = b;
+    }
+    function shift(a: int, b: int) {
+        @range = { ...@range, start: a, end: b };
+    }
+    <main>
+        <button id="m" onclick=move(7, 9)>move</button>
+        <button id="sh" onclick=shift(7, 9)>shift</button>
+        <p id="s">${@range.start}</p>
+        <p id="e">${@range.end}</p>
+    </main>
+</program>

@@ -1,0 +1,57 @@
+{
+  "id": "invariant-split-write-warn",
+  "description": "Two adjacent writes `@range.start = a; @range.end = b;` that `invariant (start <= end)` reads together get W-INVARIANT-SPLIT-WRITE; at run time `move(7, 9)` traps at the first write (start 7 > end 5) and nothing moves, while the spread `shift(7, 9)` lands (7, 9).",
+  "language-version": "1.0",
+  "spec": "§66.13.5, §66.11.3",
+  "provenance": "ruling:user-voice-scrml.md-S483-struct-invariant-syntax (\"yes, your recommendations on all three plus the follow-up\") item 2: \"The grouped write is the existing spread `@r = { ...@r, start: a, end: b }`: one snapshot, all or nothing, checked once. W-INVARIANT-SPLIT-WRITE offers the merge fix-it.\"",
+  "rationale": "§66.13.5: consecutive field writes that an invariant reads together get W-INVARIANT-SPLIT-WRITE with the spread fix-it; two separate field writes are each checked, and the second may never run if the first breaks the invariant.",
+  "expect": {
+    "codes": [
+      "W-INVARIANT-SPLIT-WRITE"
+    ],
+    "codeCounts": {
+      "W-INVARIANT-SPLIT-WRITE": 1
+    },
+    "severity": {
+      "W-INVARIANT-SPLIT-WRITE": "warning"
+    },
+    "notCodes": [
+      "E-WRITE-INVARIANT",
+      "E-BOOTSTRAP-UNSUPPORTED"
+    ],
+    "input": [
+      {
+        "click": "#m"
+      },
+      {
+        "click": "#sh"
+      }
+    ],
+    "domAnchored": [
+      {
+        "selector": "#s",
+        "text": "7"
+      },
+      {
+        "selector": "#e",
+        "text": "9"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-decl-invariant-unimplemented-s483",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'W-INVARIANT-SPLIT-WRITE' fired 0 time(s), expected exactly 1",
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-SCOPE-001=6",
+          "emitted:E-STATE-UNDECLARED=3",
+          "missing:W-INVARIANT-SPLIT-WRITE",
+          "severity:code 'W-INVARIANT-SPLIT-WRITE' did not fire (expected severity warning)"
+        ],
+        "runtime": "sha256:6a7bd15b29286996"
+      }
+    }
+  }
+}

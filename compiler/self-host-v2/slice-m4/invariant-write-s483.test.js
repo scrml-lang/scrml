@@ -365,13 +365,15 @@ describe("writes the run-time check does not name yet: refused, never unchecked 
     expect(errs(r)[0].message).toContain("g-boot-invariant-position-writes-s483");
   }, 120000);
 
-  test("a `bind:value` to a field an invariant reads (lane 3 builds the refusal-with-keep)", async () => {
+  // s483-invariant-3 (Q21 lane 3): BUILT — the refusal-with-keep and W-BIND-INVARIANT-FIELD (ruling S483 item 3);
+  // the run-time keep is pinned in invariant-lane3-s483.test.js and Chromium invariant-boundaries-chromium-s483
+  test("a `bind:value` to a field an invariant reads compiles, with W-BIND-INVARIANT-FIELD (was refused, lane 2)", async () => {
     const r = await result(prog(`    <person:struct>
         let <name:string="a"/>
     </>
     invariant (name != "")
     <main><input bind:value=@person.name/></main>`));
-    expect(codes(r)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(errs(r)[0].message).toContain("W-BIND-INVARIANT-FIELD");
+    expect(codes(r)).toEqual([]);
+    expect(r.diagnostics.filter((d) => d.severity === "warning").map((d) => d.code)).toContain("W-BIND-INVARIANT-FIELD");
   }, 120000);
 });

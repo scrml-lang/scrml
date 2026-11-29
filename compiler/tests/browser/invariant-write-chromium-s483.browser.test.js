@@ -398,9 +398,11 @@ let <r:Range=({ lo: 0, hi: 0 })/>
     db.close();
     const r = await loadServed(out, src, ["n", "r"], ["#go", "#one"]);
     expect(r.texts).toEqual([["0", "0/0"], ["0", "0/0"], ["0", "0/0"]]);
-    const traps = r.errors.filter((e) => e.includes("E-WRITE-INVARIANT-RT"));
-    expect(traps.length).toBe(2);
-    for (const e of traps) expect(e).toContain("lo = 9, hi = 3");
+    // s483-invariant-3 (Q21 lane 3, §66.13.5 "a SQL row decoded into the type is checked"): the rows now trap on the
+    // SERVER, where each is bound to its `Range` local (lower localRowCheck) — the call answers 500 and the client
+    // writes nothing; before lane 3 they reached the client and trapped at the cell write
+    expect(r.errors.filter((e) => e.includes("E-WRITE-INVARIANT-RT")).length).toBe(0);
+    expect(r.errors.filter((e) => e.includes("500")).length).toBe(2);
   }, 120000);
 });
 
