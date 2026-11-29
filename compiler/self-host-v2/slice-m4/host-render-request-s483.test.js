@@ -15,7 +15,9 @@
 //      at any depth, is E-VALUE-WRITE-UNPROVEN naming the position and the chain (analyze.scrml
 //      valueHostDiags, over hostChain). The allow-listed `scrml:math` stays proven; an initializer, a
 //      locked value that reads no cell, and an event handler are not judged. Red on base 2d40d8407:
-//      every refusal below compiled clean there (probe F9 hung the page);
+//      every refusal below compiled clean there (probe F9 hung the page). A `fn`-declared `<host>` binding
+//      is proven in these positions (ruling:user-voice-scrml.md-S483-q15b-pure-marker) — pinned in
+//      q15b-pure-marker-s483.test.js;
 //   2. Q14 — a `<request>` body reaching unproven host code is E-REQUEST-WRITE-UNPROVEN (analyze.scrml
 //      requestHostDiags) — probes F6 / F7 / G2 compiled on base and ran 100 times a click;
 //   3. Q15 (a), the runtime backstop (happy-dom, the bootstrap runtime module): a render effect taken
