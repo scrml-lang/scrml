@@ -14530,7 +14530,8 @@ ${
         let icells: BodyCell[] = [];
         for (const fi of di.fields) {
             const nm: string = fieldNameOf(d, fi.nid);
-            icells = icells.concat([{ sym: fi.sym.id, name: d.name + "." + nm, pos: -1, init: fi.init, derived: fi.wcap is not && lockedDerived(cx.g, cx.t, [], fi.init) }]);
+            // s483 (s483-bare-sibling-derived): a bare read of a sibling cell is a cell read (fieldSibRead)
+            icells = icells.concat([{ sym: fi.sym.id, name: d.name + "." + nm, pos: -1, init: fi.init, derived: fi.wcap is not && (fieldSibRead(fi) || lockedDerived(cx.g, cx.t, [], fi.init)) }]);
         }
         return icells;
     }
@@ -32790,11 +32791,13 @@ ${
     // s483 r3 (#2139 r2 re-review HIGH-1): a child field's initializer is read WHATEVER its mode — the
     // mode is set from the `@name` reads only (valueReads), so `<open:boolean=(o)/>`, a bare read of the
     // sibling `let` cell `o`, is left Locked and was walked through. The mode is not changed here (the
-    // printer and the E-DERIVED checks read it).
+    // printer and the E-DERIVED checks read it). (s483-bare-sibling-derived: such a read now makes the
+    // field Derived — sibCellReads — so the mode and this walk agree; the walk still reads the
+    // initializer whatever the mode, through the name table, which is what decides own state here.)
     // s483 r4 (#2139 r3 re-review MED-1 + LOW-1): an attribute's value is the use's. `set`: what the
     // use on the way (the one that made this instance) sets. An attribute it leaves out has its
     // default, read like a child field's initializer WHATEVER its mode — `sh:boolean=(o)`, a bare read
-    // of the own `let` `o`, is Locked by the mode but reads own state.
+    // of the own `let` `o`, is Locked by the mode but reads own state (Derived since s483-bare-sibling-derived).
     // s483 r5 (#2139 r4 re-review MED-1): an attribute the use sets has the use site's value, judged
     // where the use stands (useSetAt). A value that reads the ENCLOSING new instance's own state
     // (`<inner sh=(o)/>` in `<card>`'s render, `o` card's own `let`) is own state here too: the
@@ -49509,9 +49512,9 @@ ${
             const p: AProgram | not = ds.p;
             const d: ADecl | not = ds.d;
             if (p is given) {
-                for (const fd of fieldDecls(ds)) { out = out.concat(declInits(g, t, ps, fd, "@" + fd.name, ds.file, true, false)); }
+                for (const fd of fieldDecls(ds)) { out = out.concat(declInits(g, t, ps, fd, "@" + fd.name, ds.file, true, false, [])); }
             } else if (d is given) {
-                out = out.concat(declInits(g, t, ps, d, "@" + d.name, ds.file, false, true));
+                out = out.concat(declInits(g, t, ps, d, "@" + d.name, ds.file, false, true, ds.info.fields));
             }
             for (const n of declMarkup(ds)) { out = out.concat(nodePositions(t, n, ds.file)); }
         }
@@ -49527,14 +49530,30 @@ ${
     // `outside` (s475 S4 r1 L1): `d` is a file-scope declaration (a module's, or one
     // outside the `<program>` body) — a `(not to T)` one whose initializer waits would be
     // a pending cell the bootstrap does not build there (initPos `pendWhy`).
-    fn declInits(g: Globals, t: Tables, ps: PlaceFact[], d: ADecl, path: string, file: string, cell: boolean, outside: boolean) -> ValuePos[] {
+    // `fs` (s483-bare-sibling-derived): the user declaration's fields (userFields), [] for the program's —
+    // a field whose initializer reads a sibling cell by its bare name is derived by that read (sibReadOf).
+    fn declInits(g: Globals, t: Tables, ps: PlaceFact[], d: ADecl, path: string, file: string, cell: boolean, outside: boolean, fs: FieldInfo[]) -> ValuePos[] {
         let out: ValuePos[] = [];
-        if (computedValue(d.own)) out = out.concat([initPos(g, t, ps, d.isLet, d.own, path, d.span, file, (cell || outside) && d.body.length == 0 && presenceDecl(d), cell && d.body.length == 0, outside, false)]);
+        if (computedValue(d.own)) out = out.concat([initPos(g, t, ps, d.isLet, d.own, path, d.span, file, (cell || outside) && d.body.length == 0 && presenceDecl(d), cell && d.body.length == 0, outside, false, sibReadOf(fs, d.nid))]);
         for (const a of d.attrs) {
-            if (computedValue(a.dflt)) out = out.concat([initPos(g, t, ps, a.isLet, a.dflt, path + "." + a.name, a.span, file, false, false, false, true)]);
+            if (computedValue(a.dflt)) out = out.concat([initPos(g, t, ps, a.isLet, a.dflt, path + "." + a.name, a.span, file, false, false, false, true, sibReadOf(fs, a.nid))]);
         }
-        for (const c of childFields(d.body)) { out = out.concat(declInits(g, t, ps, c, path + "." + c.name, file, false, false)); }
+        for (const c of childFields(d.body)) { out = out.concat(declInits(g, t, ps, c, path + "." + c.name, file, false, false, fs)); }
         return out;
+    }
+
+    // s483 (g-boot-bare-sibling-read-not-derived-s483) — does the field `nid` of `fs` read a sibling
+    // cell by its bare name? fieldOf builds its reads as valueReads(init) and then those reads
+    // (sibTokens), so it does exactly when it holds more reads than its initializer's `@` reads.
+    fn sibReadOf(fs: FieldInfo[], nid: int) -> boolean {
+        for (const f of fs) {
+            if (f.nid == nid) return fieldSibRead(f);
+        }
+        return false;
+    }
+
+    fn fieldSibRead(f: FieldInfo) -> boolean {
+        return f.reads.length > valueReads(f.init).length;
     }
 
     // Q13 (derived iff it reads a cell): the locked initializer `v` reads a cell, directly or through
@@ -49588,9 +49607,12 @@ ${
     // known to be derived (Q13: derived iff it reads a cell), so its message names the position plainly:
     // "the default of prop `@cp.v`" / "the initializer of locked field `@card.v`" / "… locked cell `@c`"
     // — when neither it nor a function it calls (callReach, transitively) reads a cell.
-    fn initPos(g: Globals, t: Tables, ps: PlaceFact[], isLet: boolean, v: AAttrValue, path: string, span: ASpan, file: string, life: boolean, cell: boolean, outside: boolean, attr: boolean) -> ValuePos {
+    // s483 (s483-bare-sibling-derived): `sib` — the initializer reads a sibling cell by its bare name
+    // (sibReadOf): a cell read, so a locked one is a derived formula (§66.9 rule 3), as `@decl.name` makes it.
+    fn initPos(g: Globals, t: Tables, ps: PlaceFact[], isLet: boolean, v: AAttrValue, path: string, span: ASpan, file: string, life: boolean, cell: boolean, outside: boolean, attr: boolean, sib: boolean) -> ValuePos {
         const rc: CellReach = lifeReach(g, t, v, ps, life);
-        const derived: boolean = life ? lifeDerived(t, file, v, ps, rc) : valueReads(v).length > 0;
+        const derived: boolean = life ? lifeDerived(t, file, v, ps, rc) : valueReads(v).length > 0 || sib;
+        if (!isLet && derived && sib) return { what: "the formula of derived `" + path + "`", vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
         if (!isLet && derived) return { what: lockedWhat(g, t, ps, v, path, attr), vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: !lockedDerived(g, t, ps, v) };
         let why: string = "";
         let oc: string = "";
