@@ -116,6 +116,59 @@ describe("Q15 (b) — a `fn`-declared `<host>` binding is proven in a value posi
   });
 });
 
+// s483 q15b r1 (#2150 review HIGH-1): every derived formula the ruling covers is judged — a use-site VALUE that
+// reads a cell, a row binding or a forwarded field (§66.9 rule 1: "one that reads a cell is derived"; ValuePos
+// `reruns` in analyze.scrml attrPos), and a prop default / locked field reading a prop by its bare name
+// (hostLiveReads; lockedDerived counts only `@` reads, so these were `plainLocked` and unjudged). A constant
+// seed (reads nothing that changes) stays the initializer rule's, as the ruling says. Red on e6f5ee26e: every
+// refusal below compiled clean there (the Chromium controls showed each re-running on every `@n` change).
+const CARD = `<card t:int=0>\n</> renders <b id="o">\${t}</b>\n`;
+const C = (body, pre = "", decl = CARD) => `${HOST}${decl}<program>\n${pre}\nlet <n:int=0/>\n${body}\n<p id="c">\${@n}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
+const PROP_DFLT = (f) => `<card t:int=0 u:int=(${f})>\n</> renders <b id="o">\${u}</b>\n`;
+const LOCKED_FIELD = (f) => `<card t:int=0>\n    <v:int=(${f})/>\n</> renders <b id="o">\${v}\${t}</b>\n`;
+const OUTER = (v) => CARD + `<outer s:int=0>\n</> renders <card t=(${v})/>\n`;
+
+describe("Q15 (b) r1 — a live use-site value is judged (§66.9 rule 1), a constant seed is not", () => {
+  test("a use-site value reading a cell: refused, naming the use site", () => {
+    refused(C(`<card t=(clickB() + @n)/>`), "the use-site value `t=` of `<card>`: it calls `clickB()`", "is recomputed without end");
+  });
+
+  test("the `<each>` row form: a use-site value reading the row binding (and a cell), or the row binding alone", () => {
+    refused(C(`<ul><each in=([1, 2]) as r><card t=(clickB() + r + @n)/></each></ul>`), "the use-site value `t=` of `<card>`: it calls `clickB()`");
+    refused(C(`<ul><each in=([1, 2]) as r><card t=(clickB() + r)/></each></ul>`), "the use-site value `t=` of `<card>`: it calls `clickB()`");
+  });
+
+  test("a forwarded field (a use site inside a render reading the outer prop), and a cell read through a call", () => {
+    refused(C(`<outer s=(@n)/>`, "", OUTER("clickB() + s")), "the use-site value `t=` of `<card>`: it calls `clickB()`");
+    refused(C(`<card t=(ck())/>`, "function ck() -> int { return clickB() + @n; }"), "through `ck() → clickB()`");
+  });
+
+  test("accepted: a constant seed (reads nothing that changes, a lambda's own parameter included), and `fn` bindings in the same positions", () => {
+    clean(run(C(`<card t=(clickB())/>`)));
+    clean(run(C(`<card t=([1, 2].map(x => x + clickB()).length)/>`)));
+    clean(run(C(`<card t=(twice(@n))/>`)));
+    clean(run(C(`<ul><each in=([1, 2]) as r><card t=(twice(r) + @n)/></each></ul>`)));
+    clean(run(C(`<outer s=(@n)/>`, "", OUTER("twice(s)"))));
+  });
+});
+
+describe("Q15 (b) r1 — a prop default and a locked field reading a prop by its bare name are judged", () => {
+  test("a prop default reading a sibling prop: refused", () => {
+    refused(C(`<card t=(@n)/>`, "", PROP_DFLT("clickB() + t")), "the default of prop `@card.u`: it calls `clickB()`", "is recomputed without end");
+  });
+
+  test("a locked field reading the prop: refused", () => {
+    refused(C(`<card t=(@n)/>`, "", LOCKED_FIELD("clickB() + t")), "the initializer of locked field `@card.v`: it calls `clickB()`");
+  });
+
+  test("accepted: the same positions over a `fn` binding, and a locked value / prop default that reads no prop", () => {
+    clean(run(C(`<card t=(@n)/>`, "", PROP_DFLT("twice(t)"))));
+    clean(run(C(`<card t=(@n)/>`, "", LOCKED_FIELD("twice(t)"))));
+    clean(run(C(`<card t=(@n)/>`, "", LOCKED_FIELD("clickB()"))));
+    clean(run(C(`<card t=(@n)/>`, "", `<card t:int=0 u:int=(clickB() + 1)>\n</> renders <b id="o">\${u}\${t}</b>\n`)));
+  });
+});
+
 describe("rule 11 unchanged — the marker is checked where the SPEC checks it", () => {
   test("a `fn` binding rooted at `window` / `document` / `navigator`: E-HOST-TARGET-SHAPE", () => {
     for (const [line, root] of [["fn w(q: string) -> bool = window.confirm(q)", "window"], ["fn t() -> string = document.title", "document"], ["fn l() -> string = navigator.language", "navigator"]]) {
