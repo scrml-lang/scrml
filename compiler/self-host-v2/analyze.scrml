@@ -9249,18 +9249,45 @@ ${
     // files by named / aliased / namespace import, or through a program cell) is reported as a program
     // cell's is. Was: it compiled clean and overflowed the stack at mount (RangeError). An edge is a
     // direct `@x` read resolved as the binder resolves it (atNode, after resolveAtOf).
+    // s483-derived-cycle-component (g-boot-derived-cycle-component-fields-s483) — a component
+    // declaration's DERIVED child fields and attribute defaults are nodes too (derivedNodes), one node
+    // per declaration field (§6.6.10 is a static rule on the declared graph; the default belongs to the
+    // declaration). Their edges: a read of a sibling field — bare (`b`, as sibCellReads resolves it and
+    // fieldOf records it, `@card.b`) or spelled `@card.b` (fieldAtReads) — and a bare read of the field's
+    // own name (a one-node cycle; sibCellReads skips it). `@other.f` reads `<other>`'s shared instance's
+    // field (memberNode). An attribute's edges are its default's reads. NOT judged here: a cycle that
+    // crosses instances through a use-site value and a handle (`<p:int=(@h.y)/>` with `<card as=h
+    // x=(@outer.p)/>` in the renders) — the use-site value is the instance's, not the declaration's
+    // (g-boot-derived-cycle-cross-instance-s483); and a cycle through a function body (s462).
     fn derivedCycles(decls: DeclSrc[], files: FileAst[], lk: Linkage, hs: HandleInfo[], st0: AS) -> RCycles {
         let st: AS = st0;
-        const ns: DNode[] = derivedNodes(decls);
+        const ns: DNode[] = derivedNodes(decls, files);
         let es: DEdge[] = [];
         let u = 0;
         for (const n of ns) {
-            const f: FieldInfo = decls[n.di].info.fields[n.fi];
+            const ds: DeclSrc = decls[n.di];
+            const f: FieldInfo = ds.info.fields[n.fi];
             for (const r of f.reads) {
                 if (r.substring(0, 1) == "@") {
-                    const v: int = atNode(decls, ns, lk, hs, n, r.substring(1));
+                    const dot: int = r.indexOf(".");
+                    let v: int = -1;
+                    if (dot > 0 && !ds.isProgram && r.substring(1, dot) == ds.info.sym.hint) {
+                        // a bare sibling read, recorded as `@decl.name` (sibTokens); any other dotted
+                        // token is a namespace read `@m.x` (the parser's one name), atNode's
+                        v = memberNode(decls, ns, lk, hs, n, r.substring(1, dot), r.substring(dot + 1));
+                    } else {
+                        v = atNode(decls, ns, lk, hs, n, r.substring(1));
+                    }
                     if (v >= 0) es = es.concat([{ from: u, to: v }]);
                 }
+            }
+            for (const m of fieldAtReads(f.init)) {
+                const md: int = m.indexOf(".");
+                const v2: int = memberNode(decls, ns, lk, hs, n, m.substring(0, md), m.substring(md + 1));
+                if (v2 >= 0) es = es.concat([{ from: u, to: v2 }]);
+            }
+            if (!ds.isProgram && ownFieldOf(ds.info) < 0) {
+                if (readsOwnBare(f, files, ds.file)) es = es.concat([{ from: u, to: u }]);
             }
             u = u + 1;
         }
@@ -9274,7 +9301,7 @@ ${
                 let names: string[] = [];
                 for (const p of path) { names = names.concat([nodeLabel(decls, ns[p], at.file)]); }
                 names = names.concat([nodeLabel(decls, ns[k], at.file)]);
-                st = addDiag(st, at.file, fk.span, "E-DERIVED-CIRCULAR-DEP", "`@" + fk.sym.hint + "` is derived from itself: " + names.join(" → ") + " — a derived value (a locked declaration whose initializer reads cells) cannot depend on itself, it would recompute forever (§6.6.10); break the cycle");
+                st = addDiag(st, at.file, fk.span, "E-DERIVED-CIRCULAR-DEP", "`" + nodeLabel(decls, ns[k], at.file) + "` is derived from itself: " + names.join(" → ") + " — a derived value (a locked declaration whose initializer reads cells) cannot depend on itself, it would recompute forever (§6.6.10); break the cycle");
                 members = members.concat(path).concat([k]);
             }
             k = k + 1;
@@ -9307,21 +9334,126 @@ ${
         return { st: st, decls: out };
     }
 
-    // The graph's nodes, in source order: each DERIVED program cell, and each declaration's DERIVED own value.
-    fn derivedNodes(decls: DeclSrc[]) -> DNode[] {
+    // The graph's nodes, in source order: each DERIVED program cell, each declaration's DERIVED own value,
+    // and (s483-derived-cycle-component) each DERIVED field of a component declaration — a child field or
+    // an attribute whose default reads a cell. A seeded (`let`) field is no node: it reads once, so a
+    // cycle through it is not a derived cycle (it stops at run time, a cell read while it is computed).
+    //
+    // s483-derived-cycle-component r1 (#2155 review F1) — and each LOCKED (non-`let`) field of a component
+    // declaration whose initializer reads its OWN name bare (`<a:int=(a + 1)/>`, `x:int=(x + 1)`), as
+    // bareSibReads resolves it (a nearer binder or an `import:host` binding of that name is not the field):
+    // a one-node derived cycle, as `(@card.a + 1)` is. sibCellReads leaves a field's own name out of its
+    // sibling reads (the mode is not this check's), so a field whose only cell read is itself is LOCKED,
+    // not Derived; it recomputes on every read all the same and overflows the stack at mount. Its node
+    // carries the self-edge derivedCycles adds and nothing more (a locked field reads no cell).
+    fn derivedNodes(decls: DeclSrc[], files: FileAst[]) -> DNode[] {
         let out: DNode[] = [];
         let di = 0;
         for (const ds of decls) {
             let j = 0;
-            const oi: int = ownFieldOf(ds.info);
+            const comp: boolean = !ds.isProgram && ownFieldOf(ds.info) < 0;
             for (const f of ds.info.fields) {
                 const m: FieldMode = f.mode;
-                if (m == FieldMode.Derived && (ds.isProgram || j == oi)) out = out.concat([{ di: di, fi: j }]);
+                if (m == FieldMode.Derived) {
+                    out = out.concat([{ di: di, fi: j }]);
+                } else if (m == FieldMode.Locked && comp && readsOwnBare(f, files, ds.file)) {
+                    out = out.concat([{ di: di, fi: j }]);
+                }
                 j = j + 1;
             }
             di = di + 1;
         }
         return out;
+    }
+
+    // A component field's initializer reads the field's own name bare — a self-read (bareSibReads' scope).
+    fn readsOwnBare(f: FieldInfo, files: FileAst[], file: string) -> boolean {
+        return bareSibReads(f.init, [f.sym.hint], hostNamesOf(files, file)).length > 0;
+    }
+
+    // s483-derived-cycle-component — the `@obj.field` reads of an initializer, as "obj.field", at any
+    // depth (lambda bodies, a handling form's arm blocks). exprReads keeps only `@obj` of these.
+    fn fieldAtReads(v: AAttrValue) -> string[] {
+        const e: AExpr | not = valueExpr(v);
+        if (e is not) return [];
+        return exprAtMembers(e);
+    }
+
+    fn exprAtMembers(e: AExpr) -> string[] {
+        let out: string[] = [];
+        const m: string = atMemberName(e);
+        if (m != "") out = out.concat([m]);
+        for (const x of exprKids(e)) { out = out.concat(exprAtMembers(x)); }
+        out = out.concat(blocksAtMembers(exprBlocksIn(e)));
+        return out;
+    }
+
+    fn blocksAtMembers(bs: ABlock[]) -> string[] {
+        let out: string[] = [];
+        for (const b of bs) {
+            for (const s of b.stmts) {
+                for (const x of stmtExprs(s)) { out = out.concat(exprAtMembers(x)); }
+                out = out.concat(blocksAtMembers(stmtKidBlocks(s)));
+            }
+        }
+        return out;
+    }
+
+    // "obj.field" when `e` is `@obj.field`, else "".
+    fn atMemberName(e: AExpr) -> string {
+        const k: AExprK = e.k;
+        return match k {
+            .Member(obj: o, name: n) :> atHeadName(o, n),
+            // no-default-arm: one question of an expression — is it a member read
+            _ :> ""
+        };
+    }
+
+    fn atHeadName(o: AExpr, n: string) -> string {
+        const k: AExprK = o.k;
+        return match k {
+            .At(name: a) :> a + "." + n,
+            // no-default-arm: one question of an expression — is it an `@name` read
+            _ :> ""
+        };
+    }
+
+    // s483-derived-cycle-component — the node a read of field `fld` of `@obj` in node `n`'s initializer
+    // reaches, else -1. In the binder's order (resolveAtOf): the reader's own declaration name is the
+    // CURRENT instance (O54 (a)), so `@card.b` in a `<card>` field is the sibling `b`; a handle of the
+    // reader's scope names an instance (no edge — that is per instance, not per declaration); a program
+    // cell's member is part of the cell's value (atNode gives its edge); then the declaration `obj`
+    // denotes in the reader's file names its SHARED instance (§66.6.4), whose field `fld` is that
+    // declaration's field node. An own-valued declaration's `@x.f` is a member of its value (atNode).
+    fn memberNode(decls: DeclSrc[], ns: DNode[], lk: Linkage, hs: HandleInfo[], n: DNode, obj: string, fld: string) -> int {
+        const rd: DeclSrc = decls[n.di];
+        if (!rd.isProgram && rd.info.sym.hint == obj) {
+            if (ownFieldOf(rd.info) >= 0) return -1;
+            const j: int = fieldIndex(rd.info, fld);
+            if (j < 0) return -1;
+            return nodeIndex(ns, n.di, j);
+        }
+        for (const h of hs) {
+            if (h.name == obj && h.owner == rd.info.nid) return -1;
+        }
+        if (rd.isProgram && fieldIndex(rd.info, obj) >= 0) return -1;
+        for (const pd of decls) {
+            if (pd.isProgram && pd.file == rd.file && fieldIndex(pd.info, obj) >= 0) return -1;
+        }
+        const from: string = scopeFrom(lk, rd.file, NameKind.KDecl, obj);
+        if (from == "") return -1;
+        const orig: string = scopeOrig(lk, rd.file, NameKind.KDecl, obj);
+        let qi = 0;
+        for (const qd of decls) {
+            if (!qd.isProgram && qd.info.sym.hint == orig && qd.file == from) {
+                if (ownFieldOf(qd.info) >= 0) return -1;
+                const j2: int = fieldIndex(qd.info, fld);
+                if (j2 < 0) return -1;
+                return nodeIndex(ns, qi, j2);
+            }
+            qi = qi + 1;
+        }
+        return -1;
     }
 
     fn nodeIndex(ns: DNode[], di: int, fi: int) -> int {
@@ -9333,10 +9465,12 @@ ${
         return -1;
     }
 
-    // `@x` as the cycle path spells it — with its file when that is not the reported one.
+    // `@x` as the cycle path spells it — with its file when that is not the reported one. A component
+    // declaration's field is `@card.f` (s483-derived-cycle-component).
     fn nodeLabel(decls: DeclSrc[], n: DNode, file: string) -> string {
         const ds: DeclSrc = decls[n.di];
-        const l: string = "@" + ds.info.fields[n.fi].sym.hint;
+        let l: string = "@" + ds.info.fields[n.fi].sym.hint;
+        if (!ds.isProgram && ownFieldOf(ds.info) < 0) l = "@" + ds.info.sym.hint + "." + ds.info.fields[n.fi].sym.hint;
         if (ds.file == file) return l;
         return l + " (" + ds.file + ")";
     }
@@ -9353,7 +9487,11 @@ ${
             const j: int = fieldIndex(rd.info, name);
             if (j >= 0) return nodeIndex(ns, n.di, j);
         } else if (rd.info.sym.hint == name) {
-            return nodeIndex(ns, n.di, n.fi);
+            // the declaration's own value; in a component's field `@card` is the instance (memberNode
+            // follows `@card.f`), no node
+            const oi0: int = ownFieldOf(rd.info);
+            if (oi0 < 0) return -1;
+            return nodeIndex(ns, n.di, oi0);
         }
         for (const h of hs) {
             if (h.name == name && h.owner == rd.info.nid) return -1;
