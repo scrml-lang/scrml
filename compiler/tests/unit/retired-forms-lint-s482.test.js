@@ -21,6 +21,10 @@ const hits = (id, src) => lines(id, src).length;
 const wrap = (body) => `<program>\n\${\n  fn probe(x) {\n${body.split("\n").map((l) => "    " + l).join("\n")}\n  }\n}\n</program>\n`;
 const mk = (m) => `<program>\n<div>\n${m}\n</div>\n</program>\n`;
 
+// The two tree-wide walks read every .md the ledger covers, which grows with the docs; bun's
+// 5 s default timed them out in the merge queue (8.6 s on #2123's run). A wall-clock bound, not a speed claim.
+const TREE_WALK_MS = 60_000;
+
 describe("the ledger", () => {
   test("every row has id, tier, old, new, codes, spec, ruling, enforcedBy; ids are unique; tiers are HARD / SOFT", () => {
     const ids = new Set();
@@ -268,7 +272,7 @@ describe("markdown is read as CommonMark reads it — marked's lexer (#2101 r3 F
     }
     expect(files).toBeGreaterThan(40);
     expect(diffs).toEqual([]);
-  });
+  }, TREE_WALK_MS);
 });
 
 describe("each fence's line is commonmark.js's own sourcepos (#2101 r4 F1; S483 r1)", () => {
@@ -471,7 +475,7 @@ describe("each fence's line is commonmark.js's own sourcepos (#2101 r4 F1; S483 
     expect(files).toBeGreaterThan(40);
     expect(fences).toBeGreaterThan(1000);
     expect(bad).toEqual([]);
-  });
+  }, TREE_WALK_MS);
 });
 
 describe("no region is exempt (#2101 r4 F2)", () => {
