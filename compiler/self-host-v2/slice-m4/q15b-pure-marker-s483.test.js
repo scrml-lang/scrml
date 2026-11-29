@@ -154,11 +154,11 @@ describe("Q15 (b) r1 — a live use-site value is judged (§66.9 rule 1), a cons
 
 describe("Q15 (b) r1 — a prop default and a locked field reading a prop by its bare name are judged", () => {
   test("a prop default reading a sibling prop: refused", () => {
-    refused(C(`<card t=(@n)/>`, "", PROP_DFLT("clickB() + t")), "the default of prop `@card.u`: it calls `clickB()`", "is recomputed without end");
+    refused(C(`<card t=(@n)/>`, "", PROP_DFLT("clickB() + t")), "the formula of derived `@card.u`: it calls `clickB()`", "is recomputed without end");  // derived by its bare read of the attribute `t` (s483-bare-sibling-derived)
   });
 
   test("a locked field reading the prop: refused", () => {
-    refused(C(`<card t=(@n)/>`, "", LOCKED_FIELD("clickB() + t")), "the initializer of locked field `@card.v`: it calls `clickB()`");
+    refused(C(`<card t=(@n)/>`, "", LOCKED_FIELD("clickB() + t")), "the formula of derived `@card.v`: it calls `clickB()`");  // derived by its bare read of `t` (s483-bare-sibling-derived)
   });
 
   test("accepted: the same positions over a `fn` binding, and a locked value / prop default that reads no prop", () => {
