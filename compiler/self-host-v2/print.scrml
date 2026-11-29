@@ -8493,9 +8493,10 @@ ${
     // through the bindings it reads, is one the client artifact may not hold (`serverOnly`:
     // serverOnlyFns ∪ reachedOnlyByServer — one that calls a server function in place, or one
     // reached only from server functions, through the bindings they read included; NOT one reached
-    // only from the initializer of a server-run binding that no server function reads, which reaches
+    // only from the initializer of a server-run binding that no server function reaches (directly,
+    // through a function it calls, or through another binding's initializer), which reaches
     // nothing server-only of its own and which a kept value prints in the client — #2134 r1 review
-    // LOW-1, probe v04; #2148 review LOW-1, probe v04c), and no binding it
+    // LOW-1, probe v04; #2148 review LOW-1, probe v04c; r1 LOW-1, probes v04g / v04h), and no binding it
     // reaches — a file-scope binding, a cell, a component field (its own reads, a handle's, a
     // sibling default's), directly, through a function, or through another binding's initializer —
     // is server-only there: run by the server artifact, or read only by server code. "Server code"
