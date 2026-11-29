@@ -10,9 +10,12 @@
 //        like an `<effect>` body."
 //
 // Pinned here:
-//   1. Q15 (b), the compile refusal — ruled, NOT built in this lane: it newly rejects 34 of the bootstrap's
-//      own host tests (one-shot `<p>${f()}</p>` displays); queued as lane s483-q15b-pure-marker (gap
-//      g-boot-render-host-call-hang-s482), whose patch adds its tests here;
+//   1. Q15 (b), the compile — a render expression (an interpolation, a markup attribute value) or a
+//      derived formula reaching an UNPROVEN host-backed function, directly or through a scrml wrapper
+//      at any depth, is E-VALUE-WRITE-UNPROVEN naming the position and the chain (analyze.scrml
+//      valueHostDiags, over hostChain). The allow-listed `scrml:math` stays proven; an initializer, a
+//      locked value that reads no cell, and an event handler are not judged. Red on base 2d40d8407:
+//      every refusal below compiled clean there (probe F9 hung the page);
 //   2. Q14 — a `<request>` body reaching unproven host code is E-REQUEST-WRITE-UNPROVEN (analyze.scrml
 //      requestHostDiags) — probes F6 / F7 / G2 compiled on base and ran 100 times a click;
 //   3. Q15 (a), the runtime backstop (happy-dom, the bootstrap runtime module): a render effect taken
@@ -76,8 +79,72 @@ const clean = (r) => {
   return r;
 };
 
+// ---------------------------------------------------------------------------
+// 1. Q15 (b) — render expressions and derived formulas
+// ---------------------------------------------------------------------------
+describe("s483 Q15 (b) — a render expression or derived formula reaching unproven host code is E-VALUE-WRITE-UNPROVEN", () => {
+  test("probe F9: an interpolation through a wrapper is refused, naming the position, the chain and the fix", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o">\${ck() + @n}</p>`),
+      "the interpolation: it calls `clickB()`, a `<host>`-backed function (§21.3.1), through `ck() → clickB()`",
+      "a value position fails closed (§6.15)",
+      "Call the host function from an event handler and keep its result in a cell, or compute the value in scrml");
+  });
+
+  test("a direct call, and a wrapper at depth two", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o">\${clickB() + @n}</p>`), "the interpolation: it calls `clickB()`, a `<host>`-backed function (§21.3.1) —");
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o">\${ck2() + @n}</p>`, "function ck2() -> int { return ck(); }"), "through `ck2() → ck() → clickB()`");
+  });
+
+  test("an attribute expression (`title=`, `if=`) is refused", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o" title=\${ck() + @n}>t</p>`), "the `title=` value on `<p>`: it calls `clickB()`");
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o" if=(ck() == @n)>t</p>`), "the `if=` condition on `<p>`: it calls `clickB()`");
+  });
+
+  test("a derived formula is refused at its declaration, once — its readers are not reported again", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<d:int=(ck() + @n)/>\n<p id="o" title=\${@d}>\${@d}</p>`),
+      "the formula of derived `@d`: it calls `clickB()`", "is recomputed without end");
+  });
+
+  test("not judged (the ruling covers interpolations / attributes and derived formulas): a `let` seed, a locked value reading no cell, a handler", () => {
+    clean(run(P(`let <s:int=(ck())/>\n<p id="o">\${@s + @n}</p>`)));
+    clean(run(P(`<d:int=(ck())/>\n<p id="o">\${@d + @n}</p>`)));
+    clean(run(P(`<button id="h" onclick=\${() => { const z = ck(); @n = z; }}>h</button>`)));
+  });
+
+  test("an interpolation calling no host function still compiles", () => {
+    clean(run(P(`<p id="o">\${inc(@n)}</p>`, "function inc(x: int) -> int { return x + 1; }")));
+  });
+
+  test("a runtime `^{}` block with no single place is refused once, by the block rule (not again as a value position)", () => {
+    const r = run(P(`<div if=(@n > -1)>^{ const q = meta.get("n"); const z = ck(); meta.emit(\`<p>\${q}</p>\`); }</div>`));
+    expect(errs(r)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(errMsgs(r)[0]).toContain("this runtime `^{}` block calls `clickB()`");
+  });
+});
+
 const MATH = `import { floor } from "scrml:math";\n`;
 const stdRun = (src) => frontEndStdlib(mods, [{ path: "app.scrml", src }], "app.scrml");
+
+describe("s483 Q15 (b) — the allow-list (pureHostFile) is reused, not `f.host is given`", () => {
+  test("`scrml:math` floor in an interpolation, an attribute and a derived formula stays proven", () => {
+    const src = `${MATH}<program>\nlet <n:int=0/>\n<d:int=(floor(1.5) + @n)/>\n<p id="o" title=\${floor(2.5) + @n}>\${floor(2.5) + @n}:\${@d}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
+    const r = stdRun(src);
+    expect(errMsgs(r)).toEqual([]);
+    expect(r.stdlib.refused).toEqual([]);
+  });
+
+  test("a stdlib host module NOT on the list is refused in an interpolation, named by its module, never as a `<host>`", () => {
+    const STD = "scrml:hb/index.scrml";
+    const r = frontEnd(mods, [
+      { path: STD, src: 'import:host { hf } from "./h.js";\n${\n    export fn f(x: int) -> int {\n        return hf(x);\n    }\n}\n' },
+      { path: "app.scrml", src: `import { f } from "scrml:hb";\n<program>\nlet <n:int=0/>\n<p id="o">\${f(@n)}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n` },
+    ], "app.scrml", { stdlibPaths: [STD] });
+    expect(errs(r)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(errMsgs(r)[0]).toContain("the interpolation: it calls `f()`, a host-backed function of the stdlib module `scrml:hb`");
+    expect(errMsgs(r)[0]).toContain("joins the compiler's proven list");
+    expect(errMsgs(r)[0]).not.toContain("`<host>`");
+  });
+});
 
 // ---------------------------------------------------------------------------
 // 2. Q14 — `<request>` bodies

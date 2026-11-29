@@ -518,9 +518,11 @@ describe("F2 — a `<host src=>` result over a shared struct graph: the descript
     L.push(`    type D${depth}:struct = { ${leaf} }`);
     return L.join("\n");
   };
-  // glue: a w-wide value `depth` deep whose leaves count 0, 1, 2, … in field order; `bad` puts a string at leaf `bad`
-  const glue = (w, depth, bad = -1) => `let n = 0;\nfunction mk(d) {\n  if (d === ${depth}) { const v = n++; return { x: v === ${bad} ? "s" : v }; }\n  const o = {};\n  for (let j = 0; j < ${w}; j++) o["f" + j] = mk(d + 1);\n  return o;\n}\nexport function dg() { n = 0; return mk(0); }\n`;
-  const app = (w, depth, body, logic = "") => `<host src="./glue.js">\n  dg() -> D0\n</host>\n<program>\n\${\n${graph(w, depth)}\n${logic}\n}\n${body}\n</program>\n`;
+  // glue: a w-wide value `depth` deep whose leaves count 0, 1, 2, … in field order; `bad` puts a string at leaf `bad`.
+  // s483 (s483-q15b-pure-marker): the counter is local to the call (no module state), so `dg` is deterministic and
+  // effect-free and is declared `fn` (§21.3.3 rule 11) — proven in the `${r1()}` interpolations below (Q15 (b))
+  const glue = (w, depth, bad = -1) => `function mk(d, c) {\n  if (d === ${depth}) { const v = c.n++; return { x: v === ${bad} ? "s" : v }; }\n  const o = {};\n  for (let j = 0; j < ${w}; j++) o["f" + j] = mk(d + 1, c);\n  return o;\n}\nexport function dg() { return mk(0, { n: 0 }); }\n`;
+  const app = (w, depth, body, logic = "") => `<host src="./glue.js">\n  fn dg() -> D0\n</host>\n<program>\n\${\n${graph(w, depth)}\n${logic}\n}\n${body}\n</program>\n`;
   // a function reading the decoded value at `path` (a member access on a call result is not in the bootstrap)
   const reader = (name, path) => `    function ${name}() -> int {\n        const v: D0 = dg();\n        return v.${path}.x;\n    }`;
 
@@ -584,7 +586,7 @@ describe("F2 — a `<host src=>` result over a shared struct graph: the descript
   test("a descriptor WITHOUT sharing is printed inline, byte for byte as before", async () => {
     const d = project({
       "glue.js": "export function dg() { return null; }\n",
-      [ENTRY]: `<host src="./glue.js">\n  dg() -> A | not\n</host>\n<program>\n\${\n    type A:struct = { b: B, n: int[] }\n    type B:struct = { s: string, h: bool | not }\n    function none() -> bool {\n        const v: A | not = dg();\n        return v is not;\n    }\n}\n<p>\${none()}</p>\n</program>\n`,
+      [ENTRY]: `<host src="./glue.js">\n  fn dg() -> A | not\n</host>\n<program>\n\${\n    type A:struct = { b: B, n: int[] }\n    type B:struct = { s: string, h: bool | not }\n    function none() -> bool {\n        const v: A | not = dg();\n        return v is not;\n    }\n}\n<p>\${none()}</p>\n</program>\n`,
     });
     const r = await compileSource(join(d, ENTRY));
     expect(r.diagnostics.filter((x) => x.severity === "error")).toEqual([]);

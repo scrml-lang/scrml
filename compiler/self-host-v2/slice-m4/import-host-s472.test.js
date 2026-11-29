@@ -121,7 +121,9 @@ describe("§21.3.1 in a stdlib file", () => {
   });
 
   test("through the stdlib driver: a module whose host import is admitted and wrapped is supplied, not withdrawn (before s472-boot-math-port: withdrawn)", () => {
-    const r = frontEndStdlib(mods, [{ path: ENTRY, src: '<program>\n${ import { fl } from "scrml:hm"; }\n<p>${fl(2)}</p>\n</program>\n' }], ENTRY, { stdlibRoot: FIXTURE });
+    // s483 (s483-q15b-pure-marker): the scrml:hm stub is off the pureHostFile list (the `fn` marker covers user
+    // `<host>` bindings only), so its one-shot call is a `let` seed — in an interpolation it is Q15 (b)'s refusal
+    const r = frontEndStdlib(mods, [{ path: ENTRY, src: '<program>\n${ import { fl } from "scrml:hm"; }\nlet <v:int=(fl(2))/>\n<p>${@v}</p>\n</program>\n' }], ENTRY, { stdlibRoot: FIXTURE });
     expect(r.diags.map((d) => [d.code, d.file])).toEqual([]);
     expect(r.stdlib.refused).toEqual([]);
     expect(r.core.fns.filter((f) => f.host != null).map((f) => [f.sym.hint, f.host.module, f.host.file, f.host.name])).toEqual([["fl", "hm", "h.js", "floor"]]);

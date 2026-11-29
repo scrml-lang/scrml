@@ -48631,8 +48631,8 @@ ${
         let echoes: Diag[] = [];
         let i: int = 0;
         for (const p of ps) {
-            roots = roots.concat(valueDiags(p, scans[i], sum, true));
-            echoes = echoes.concat(valueDiags(p, scans[i], sum, false));
+            roots = roots.concat(valueDiags(t, p, scans[i], sum, true));
+            echoes = echoes.concat(valueDiags(t, p, scans[i], sum, false));
             i = i + 1;
         }
         const quiet: boolean = roots.length > 0;
@@ -49828,15 +49828,15 @@ ${
     // Every write / write chain / unresolvable call a position's scan reaches.
     // `rootsOnly`: leave out a chain through another value position (a
     // formula / a construction) — its echo (see effectPass).
-    fn valueDiags(p: ValuePos, scan: BodyScan, sum: Summary, rootsOnly: boolean) -> Diag[] {
+    fn valueDiags(t: Tables, p: ValuePos, scan: BodyScan, sum: Summary, rootsOnly: boolean) -> Diag[] {
         let out: Diag[] = [];
         for (const w of scan.writes) { out = out.concat([valueWrites(p, "writes `" + w.cell + "`", w.span, w.file)]); }
-        for (const r of scan.refs) { out = out.concat(valueRefDiags(p, r, sum, rootsOnly)); }
+        for (const r of scan.refs) { out = out.concat(valueRefDiags(t, p, r, sum, rootsOnly)); }
         for (const u of scan.unproven) { out = out.concat([valueUnproven(p, u.what, u.span, u.file)]); }
         return out;
     }
 
-    fn valueRefDiags(p: ValuePos, r: FnRef, s: Summary, rootsOnly: boolean) -> Diag[] {
+    fn valueRefDiags(t: Tables, p: ValuePos, r: FnRef, s: Summary, rootsOnly: boolean) -> Diag[] {
         const i: int = nodeIdx(s.nodes, r.sym);
         if (i < 0) return [valueUnproven(p, "it reaches `" + r.name + "`, which has no write summary", r.span, r.file)];
         const sw: Witness | not = writeWitness(s, i);
@@ -49853,7 +49853,50 @@ ${
             if (rootsOnly && throughValue(r, su.chain)) return [];
             return [valueUnproven(p, "it reaches a call the compiler cannot resolve, through `" + chainText(su.chain) + "`: " + su.site.what, r.span, r.file)];
         }
-        return [];
+        return valueHostDiags(t, p, r, s);
+    }
+
+    // s483 (s483-host-render-request; RULED S483, ruling:user-voice-scrml.md-S483-host-calls-render-request,
+    // Q15 (b): "a markup interpolation or derived formula that reaches unproven host code (hostChain, with
+    // the `pureHostFile` stdlib allow-list) is refused, as `<effect>` bodies already are") — a render
+    // expression (an interpolation, a markup attribute value, a Tier-0 `${ for … }` / `${ if … }`) or a
+    // derived formula RE-RUNS when a cell it read changes, and host code has no write summary: `<host src>`
+    // glue that fires a DOM event whose handler writes the cell the position read re-queued the render
+    // forever and hung the page (probe F9). So such a position reaching an UNPROVEN host-backed function —
+    // directly, through a scrml wrapper at any depth, or a wrapper handed on as a value — is
+    // E-VALUE-WRITE-UNPROVEN (§6.15, the fail-closed half), naming the position, the chain and the fix.
+    // Which host code is unproven is `hostChain`'s, allow-list and all (`scrml:math` / `scrml:random` stay
+    // proven), as hostDiags reads it for `<effect>`. NOT judged here, as the ruling does not reach them:
+    // an initializer (a `let` seed, a use-site construction value, a locked value that reads no cell —
+    // `plainLocked`, not derived by Q13): each runs at construction, a first read (memoized) or a reset,
+    // never again because a cell it read changed; a runtime `^{}` block with no single place
+    // (metaBlockHostDiags refuses its body, once); a READ of a derived cell or of a shared instance (a
+    // `formula of` / `construction of` reference) — a formula is judged at its own declaration, and an
+    // initializer is not judged. A `<host>` function itself named as a value is the binder's refusal
+    // (fnNameRef), not reported again.
+    fn valueHostDiags(t: Tables, p: ValuePos, r: FnRef, s: Summary) -> Diag[] {
+        if (!hostJudged(p) || isValueLabel(r.name)) return [];
+        const hr: HostReach = hostReachOf(s, t, r.sym, true);
+        const hc: string[] = hr.chain;
+        if (hc.length == 0 || (r.asValue && hc.length == 1)) return [];
+        let how: string = "it calls `" + hc[hc.length - 1] + "`, " + hr.what + ", through `" + chainText(hc) + "`";
+        if (hc.length == 1) how = "it calls `" + hc[0] + "`, " + hr.what;
+        if (r.asValue) how = "it hands `" + r.name.replace("()", "") + "` on as a function value, and it reaches `" + hc[hc.length - 1] + "`, " + hr.what + ", through `" + chainText(hc) + "`";
+        let again: string = "re-renders";
+        if (p.vk == ValueKind.FormulaKind) again = "is recomputed";
+        let fix: string = "Call the host function from an event handler and keep its result in a cell, or compute the value in scrml";
+        if (hr.what.indexOf("stdlib module") >= 0) fix = fix + " (a standard-library host file proven to touch no DOM and call back into no page code joins the compiler's proven list, as `scrml:math` has)";
+        const msg: string = p.what + ": " + how + " — host code is outside the analysis: it can write a reactive cell (e.g. by firing a DOM event whose handler writes the one this position reads, and the position " + again + " without end), so the compiler cannot prove it writes no reactive cell, and a value position fails closed (§6.15). " + fix + ".";
+        return [newDiag(valueUnprovenCode(), msg, r.file, r.span)];
+    }
+
+    // Does the S483 host-code judgement reach this value position? A render expression — but a runtime
+    // `^{}` block with no single place (metaPos; metaBlockHostDiags judges its body), told by its `what` —
+    // or a derived formula (not a locked value that only calls, `plainLocked`).
+    fn hostJudged(p: ValuePos) -> boolean {
+        if (p.vk == ValueKind.RenderKind) return p.what.indexOf("the runtime `^{ }` block ") != 0;
+        if (p.vk == ValueKind.FormulaKind) return !p.plainLocked;
+        return false;
     }
 
     // The fix by shape (§6.15, verbatim).
@@ -56554,11 +56597,20 @@ ${
     }
 
     // "" — `sym` is not an unproven host-backed function; else how the diagnostic names it.
-    fn unprovenHostWhat(t: Tables, sym: int) -> string {
+    // s483 (s483-q15b-pure-marker; RULED S483, ruling:user-voice-scrml.md-S483-q15b-pure-marker,
+    // "Ruled + pure marker (Recommended)"; prov=pa-ruled:S483-fn-host-binding-proven) — `fnProven`:
+    // a user `<host>` binding declared `fn` (§21.3.3 rule 11: "A binding declared `fn` is a claim
+    // that the call is deterministic and has no effect"; the parser keeps the prefix, AFn.pure →
+    // Fn.pure) is PROVEN. Only a §6.15 value position asks with `fnProven` (valueHostDiags): the
+    // claim is the author's and unchecked (foreign JS), so the Q15 (a) render cap stays the run-time
+    // backstop. `<effect>` (Q11), `<request>` (Q14) and a runtime `^{}` block ask without it — a
+    // `fn` binding is still unproven there (not ruled; held as an owner question).
+    fn unprovenHostWhat(t: Tables, sym: int, fnProven: boolean) -> string {
         for (const f of t.fns) {
             if (f.sym.id == sym) {
                 const h: HostFn | not = f.host;
                 if (h is not) return "";
+                if (h.bind is given && fnProven && f.pure) return "";
                 if (h.bind is given) return "a `<host>`-backed function (§21.3.1)";
                 if (h.module != "" && pureHostFile(h.module, h.file)) return "";
                 if (h.module != "") return "a host-backed function of the stdlib module `scrml:" + h.module + "` (its `import:host` file `" + h.file + "`, §21.3.1.1), which is not on the compiler's list of stdlib host files proven to call back into no page code";
@@ -56569,6 +56621,12 @@ ${
     }
 
     fn hostChain(s: Summary, t: Tables, from: int) -> HostReach {
+        return hostReachOf(s, t, from, false);
+    }
+
+    // hostChain with a `fn`-declared `<host>` binding proven (unprovenHostWhat `fnProven`) — asked
+    // by the §6.15 value-position rule (valueHostDiags) only.
+    fn hostReachOf(s: Summary, t: Tables, from: int, fnProven: boolean) -> HostReach {
         let seen: int[] = [];
         let todo: int[] = [from];
         let via: int[] = [-1];
@@ -56579,7 +56637,7 @@ ${
                 seen = seen.concat([id]);
                 const i: int = nodeIdx(s.nodes, id);
                 if (i >= 0) {
-                    const what: string = unprovenHostWhat(t, id);
+                    const what: string = unprovenHostWhat(t, id, fnProven);
                     if (what != "") {
                         let out: string[] = [];
                         let k: int = at;
