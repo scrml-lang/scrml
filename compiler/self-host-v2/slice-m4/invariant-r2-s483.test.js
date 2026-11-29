@@ -211,7 +211,9 @@ let <s:Slot=(.Empty) persist="local" key="app.s"/>
 `);
     expect(codes(r)).toEqual([]);
     const line = r.client.js.split("\n").find((l) => l.includes("rt.persisted("));
-    expect(line).toContain(`[["#Held.0.r"], (lo, hi) => lo <= hi`);
+    // s483 lane 3 (P1): a member's whole-depth check is a call of its type's check function
+    expect(line).toContain(`[["#Held.0.r"], invariantsOfRange, [], "Range", "deep"]`);
+    expect(r.client.js).toMatch(/function invariantsOfRange\(v, loc\) \{\n  rt\.invariantValue\(null, \[\], "set", v, \[\[\[\], \(lo, hi\) => lo <= hi/);
   }, 120000);
 
   test("H5: a whole-value write of a tape of Range / a struct holding a Range judges the elements / the field", async () => {
@@ -231,7 +233,8 @@ let <o:Outer=({ r: { lo: 1, hi: 2 }, n: 0 })/>
 `, { "glue.js": "export function mk() { return []; }\nexport function mk2() { return { r: { lo: 1, hi: 2 }, n: 1 }; }\n" });
     expect(codes(r)).toEqual([]);
     expect(r.client.js).toContain(`[[["rs", "*"], (lo, hi) => lo <= hi`);
-    expect(r.client.js).toContain(`[[["o", "r"], (lo, hi) => lo <= hi`);
+    expect(r.client.js).toContain(`[[["o", "r"], invariantsOfRange, [], "Range", "deep"]]`);
+    expect(r.client.js).toContain(`function invariantsOfRange(v, loc) {`);
   }, 120000);
 });
 

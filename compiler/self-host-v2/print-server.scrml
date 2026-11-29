@@ -52,7 +52,7 @@ ${
     import { Node, allNodes } from "./walk.scrml";
     import { JsExpr, JsStmt, JsProp, jid, jstr, jnum, jcall, jmember, jmcall, sexpr, printModule } from "./js.scrml";
     import { RouteOut, Ctx, coreRefusal, sliceName, serverCtx, serverFnJs, envelopedFnJs, symNameOf, routeJs, routeName, routePath, calledServerFnsWith, shakeProgram, outerRefusal, routeEntryChecks,
-             sqlTextName, dbVarName, hostImports, hostFnJs, constsReadIn, constStmts, serverInits, wireOrNull, channelRefusal, chOpsJs,
+             sqlTextName, dbVarName, hostImports, hostFnJs, constsReadIn, constStmts, serverInits, wireOrNull, channelRefusal, chOpsJs, chInvsProps,
              ChReset, chFoldWhy, chResets, chValueJs, chEdgesJs } from "./print.scrml";
 
     export type ServerOutput:struct = { js: string, refused: string[], routes: RouteOut[] }
@@ -165,11 +165,22 @@ ${
         // (§7.6 S478 rule (b)), before any createServer — so they are printed at module level,
         // not inside createServer. (analyze fileScopePass: none of them reaches a server-placed
         // function or client-only state, so none needs a connection.)
-        const initFns: int[] = initFnClosure(p, sconsts);
-        if (initFns.length > 0) body = body.concat([JsStmt.SBlank, JsStmt.SComment("the functions a file-scope initializer calls (§7.6) — module level: they run at module initialization")]);
+        const initOnly: int[] = initFnClosure(p, sconsts);
+        if (initOnly.length > 0) body = body.concat([JsStmt.SBlank, JsStmt.SComment("the functions a file-scope initializer calls (§7.6) — module level: they run at module initialization")]);
         for (const f3 of p.fns) {
-            if (initFns.indexOf(f3.sym.id) >= 0) body = body.concat([serverFnOf(ctx, p, f3)]);
+            if (initOnly.indexOf(f3.sym.id) >= 0) body = body.concat([serverFnOf(ctx, p, f3)]);
         }
+        // s483 r1 (#2143 review F1): a channel's desc is a MODULE constant (channelConsts), so the
+        // invariant checks it names — a per-type check function (invariantsOf<T>), a pure `fn` a
+        // clause calls, and everything they call — are printed at module level too, never inside
+        // createServer (where the desc could not see them: `import` threw a ReferenceError)
+        let chFns: int[] = [];
+        for (const id of channelInvFns(p)) { if (initOnly.indexOf(id) < 0) chFns = chFns.concat([id]); }
+        if (chFns.length > 0) body = body.concat([JsStmt.SBlank, JsStmt.SComment("the invariant checks a channel's desc names (§66.13.5, §38.4.2 receiver check (3)) — module level, beside the desc")]);
+        for (const f4 of p.fns) {
+            if (chFns.indexOf(f4.sym.id) >= 0) body = body.concat([serverFnOf(ctx, p, f4)]);
+        }
+        const initFns: int[] = initOnly.concat(chFns);
 
         // the SQL text of every query site the server reaches, frozen once at load (§8.1:
         // a query's text is the literal runs only; every value is a bound parameter)
@@ -582,7 +593,7 @@ ${
                     if (d.sym.id == p.program.id) {
                         for (const f of d.fields) {
                             if (f.sym.id == c.id) {
-                                let props: JsProp[] = [{ key: "key", value: jstr(c.hint) }, { key: "table", value: wireOrNull(p, f.ty) }, { key: "ops", value: chOpsJs(ch.ops, ci) }, { key: "edges", value: chEdgesJs(ctx, f) }];
+                                let props: JsProp[] = [{ key: "key", value: jstr(c.hint) }, { key: "table", value: wireOrNull(p, f.ty) }, { key: "ops", value: chOpsJs(ch.ops, ci) }, { key: "edges", value: chEdgesJs(ctx, f) }].concat(chInvsProps(ctx, ch, ci));
                                 const init: Expr | not = f.init;
                                 if (noFold == "" && init is given) props = props.concat([{ key: "init", value: chValueJs(ctx, init) }]);
                                 cells = cells.concat([JsExpr.JObject(props)]);
@@ -729,6 +740,18 @@ ${
             out = out.concat([sf.sym.id]);
             todo = todo.concat([sf.sym.id]);
         }
+        // s483 (Q21 lane 3): the relay's fold judges a frame by the cell type's invariants (receiver check (3))
+        for (const ch of p.channels) {
+            for (const ie of ch.invs) {
+                for (const n of allNodes(Node.NExpr(ie))) {
+                    const c0: Sym | not = nodeCallee(n);
+                    if (c0 is given && findFn(p, c0) is given && out.indexOf(c0.id) < 0) {
+                        out = out.concat([c0.id]);
+                        todo = todo.concat([c0.id]);
+                    }
+                }
+            }
+        }
         let more = true;
         for (; more; ) {
             out = reachClose(p, out, todo);
@@ -775,9 +798,24 @@ ${
 
     // s479 — the Fns the initializers of `ks` call, closed over the Fns they call.
     fn initFnClosure(p: CoreProgram, ks: CoreConst[]) -> int[] {
+        let roots: Expr[] = [];
+        for (const k of ks) { roots = roots.concat([k.init]); }
+        return fnClosureOf(p, roots);
+    }
+
+    // s483 r1 (#2143 review F1): the functions the channels' invariant checks name (a FnRef to a
+    // per-type check function counts as a call), and everything they call
+    fn channelInvFns(p: CoreProgram) -> int[] {
+        let roots: Expr[] = [];
+        for (const ch of p.channels) { roots = roots.concat(ch.invs); }
+        return fnClosureOf(p, roots);
+    }
+
+    // The scrml functions the expressions `roots` call, and everything those call (calleesOf).
+    fn fnClosureOf(p: CoreProgram, roots: Expr[]) -> int[] {
         let todo: int[] = [];
-        for (const k of ks) {
-            for (const n of allNodes(Node.NExpr(k.init))) {
+        for (const r of roots) {
+            for (const n of allNodes(Node.NExpr(r))) {
                 const c: Sym | not = nodeCallee(n);
                 if (c is given) {
                     if (findFn(p, c) is given && todo.indexOf(c.id) < 0) todo = todo.concat([c.id]);

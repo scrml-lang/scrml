@@ -1,0 +1,13 @@
+// §66.13.5 "Boundaries and bindings" (S483 item 3) — a `bind:value` to a field an invariant reads compiles, with
+// W-BIND-INVARIANT-FIELD; an input value that would break the invariant is refused: nothing is written and the
+// field keeps its prior value (§53.7.2 parity). A value that keeps it is written.
+<program>
+    <person:struct>
+        let <name:string="ann"/>
+    </>
+    invariant (name.length <= 4) [short]
+    <main>
+        <input id="i" bind:value=@person.name/>
+        <p id="s">${@person.name}</p>
+    </main>
+</program>

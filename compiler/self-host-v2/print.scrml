@@ -29,7 +29,7 @@ ${
     import { OuterCell, Sym, Type, DeclKind, TypeDef, FieldDef, VariantDef, TransitionGraph, FieldRef, InstRef, Place, Literal, PrimOp, Pattern, Expr, MatchArm,
              HostCall, SeqFn, BindKind,
              EditKind, Check, Stmt, Block, Attr, ConstructAttr, CondArm, View, EffectDep, RequestState, ReqClass, FieldRole, Field,
-             Decl, Fn, HostFn, HostBind, HostSrc, HostArg, HostProp, CoreProgram, CapOwner, SurfaceProp, ValidityOf, Validator, Persist, PersistStore, Timing, IdleWatch,
+             Decl, Fn, HostFn, HostBind, FieldMode, HostSrc, HostArg, HostProp, CoreProgram, CapOwner, SurfaceProp, ValidityOf, Validator, Persist, PersistStore, Timing, IdleWatch,
              Failable, OkArm, ErrArm, ServerFn, SqlQuery, SqlMode, Param, LoopHead, EachHead, RangeHead, CssUnit, CoreCss, CssVar,
              Gather, Lifted, GatherRow, PathStep, CoreConst, HeadTitle, CoreMeta, ForeignSlice, CoreChannel, DbLoad,
              findDecl, findTypeDef, typeDefSym, capOwner, findFn, findServerFn, mountedInstances, block, mkSym } from "./core.scrml";
@@ -1115,6 +1115,13 @@ ${
     }
 
     fn entryCheckPrim(ctx: Ctx, ps: Param[], o: PrimOp, a: Expr[]) -> JsStmt | not {
+        // s483 (Q21 lane 3): a parameter's invariant check (lower paramInvChecks) — judged in the route's
+        // entry as its refinement is: a 400 naming the parameter and the invariant (server-runtime invariantEntry)
+        if (o == PrimOp.InvariantValue && a.length == 6) {
+            const j: int = paramIndexOf(ps, a[3]);
+            if (j < 0) return not;
+            return JsStmt.SExpr(rtCall(ctx, "invariantEntry", [JsExpr.JIndex(jid("args$"), jnum(j)), exprJs(ctx, a[4]), exprJs(ctx, a[5]), jstr(ps[j].sym.hint)]));
+        }
         if (!isRefineCheckOp(o) || a.length != 6) return not;
         const i: int = paramIndexOf(ps, a[0]);
         if (i < 0) return not;
@@ -4379,6 +4386,130 @@ ${
         return { stmts: [sexpr(rtCall(ctx, "cond", [scopeVar(), node, JsExpr.JArray(objs)]))], templates: templates };
     }
 
+    // =========================================================================
+    // s483 (Q21 lane 3) — an `<each>` row's construction checked AT THE SOURCE WRITE
+    // (ruling:user-voice-scrml.md-S483-each-row-check-at-source: "a write to an `<each>` source is checked
+    // against the invariants of every row it would construct, when the rows' use-site values read only the
+    // binder and constants; if one fails nothing is written … Rows whose use-site values read anything else
+    // keep the S479 behaviour (the trap blanks the hole). The trap names the use site, not the declaration.").
+    // For an `<each in=(@cell)>` whose row holds a use of a declaration with invariants (outside any `if=` /
+    // nested `<each>` / `<match>` — a use the row constructs whenever it is built), and whose use-site values
+    // and the defaults of the fields it does not give read only the binder and constants (no call, no cell,
+    // no other local, nothing that can trap), the printer hands `rt.each` a pre-check: `{ cell, check }` —
+    // `check(item)` judges the candidate fields of that use against its declaration's construction checks
+    // (Decl.invs) and names the USE (`file:line`). runtime.js `each` runs it, on every write of `cell`, for
+    // each item that would CONSTRUCT a row (a key no current row has — a surviving row keeps its seeded
+    // fields), before anything is written (Cell.set). Any other row keeps the S479 behaviour.
+    // =========================================================================
+    type EachUse:struct = { decl: Sym, attrs: ConstructAttr[], at: string }
+
+    fn eachRowCheck(ctx: Ctx, src: Expr, bind: Sym, row: View[]) -> JsExpr | not {
+        const cellE: JsExpr | not = eachSrcCell(ctx, src);
+        if (cellE is not) return not;
+        let stmts: JsStmt[] = [];
+        for (const u of eachRowUses(row)) {
+            const j: JsStmt | not = eachUseCheck(ctx, bind, u);
+            if (j is given) stmts = stmts.concat([j]);
+        }
+        if (stmts.length == 0) return not;
+        return JsExpr.JObject([{ key: "cell", value: cellE }, { key: "check", value: JsExpr.JArrow([symName(ctx, bind)], stmts) }]);
+    }
+
+    // the cell an `<each>`'s source reads whole (`in=(@xs)`), else `not`
+    fn eachSrcCell(ctx: Ctx, src: Expr) -> JsExpr | not {
+        return match src {
+            .Read(place: p) :> eachSrcPlace(ctx, p),
+            // no-default-arm: one question of a source — is it a read of a place
+            _ :> not
+        };
+    }
+
+    fn eachSrcPlace(ctx: Ctx, pl: Place) -> JsExpr | not {
+        return match pl {
+            .Cell(decl: d, inst: i, path: p) :> eachSrcField(ctx, d, i, p),
+            .LocalPath(sym: x) :> not
+        };
+    }
+
+    fn eachSrcField(ctx: Ctx, d: Sym, i: InstRef, p: FieldRef[]) -> JsExpr | not {
+        if (p.length != 1 || p[0].owner.id != d.id) return not;
+        const dd: Decl | not = findDecl(ctx.p, d);
+        if (dd is not) return not;
+        return fieldCell(instJs(ctx, i), dd, p[0].idx);
+    }
+
+    // the uses a row always constructs: those under plain elements only
+    fn eachRowUses(vs: View[]) -> EachUse[] {
+        let out: EachUse[] = [];
+        for (const v0 of vs) {
+            const v: View = v0;
+            const u: EachUse[] = match v {
+                .El(kids: k) :> eachRowUses(k),
+                .Instance(decl: d, attrs: a, at: w) :> [{ decl: d, attrs: a, at: w }],
+                // no-default-arm: a conditional / nested / dynamic view constructs nothing every time the row is built
+                _ :> []
+            };
+            out = out.concat(u);
+        }
+        return out;
+    }
+
+    fn eachUseCheck(ctx: Ctx, bind: Sym, u: EachUse) -> JsStmt | not {
+        const dd: Decl | not = findDecl(ctx.p, u.decl);
+        if (dd is not) return not;
+        const inv: Expr | not = dd.invs;
+        if (inv is not) return not;
+        const ga: Expr[] | not = invGuardArgs(inv);
+        if (ga is not || ga.length != 4) return not;
+        for (const a of u.attrs) {
+            if (!rowConstOk(a.value, bind.id)) return not;
+        }
+        let props: JsProp[] = [];
+        let i: int = 0;
+        for (const f of dd.fields) {
+            if (f.mode != FieldMode.Derived) {
+                let gv: Expr | not = not;
+                for (const a2 of u.attrs) { if (a2.field == i) gv = a2.value; }
+                if (gv is given) {
+                    props = props.concat([{ key: f.sym.hint, value: exprJs(ctx, gv) }]);
+                } else {
+                    const init: Expr | not = f.init;
+                    if (init is not || !rowConstOk(init, -1)) return not;
+                    props = props.concat([{ key: f.sym.hint, value: exprJs(ctx, init) }]);
+                }
+            }
+            i = i + 1;
+        }
+        return JsStmt.SExpr(rtCall(ctx, "invariantValue", [JsExpr.JNull, JsExpr.JArray([]), jstr("set"), JsExpr.JObject(props), exprJs(ctx, ga[2]), jstr(u.at)]));
+    }
+
+    // reads only the binder `b` (its value, its members) and constants — and cannot trap
+    fn rowConstOk(e: Expr, b: int) -> boolean {
+        return match e {
+            .Lit(lit: x) :> true,
+            .Local(sym: s) :> s.id == b,
+            .Read(place: p) :> rowPlaceOk(p, b),
+            .Prim(op: o, args: a) :> !primTraps(o, a) && invChecksArg(o) < 0 && rowAllOk(a, b),
+            .ArrayOf(elems: es) :> rowAllOk(es, b),
+            .StructOf(ty: t, fields: fs) :> rowAllOk(fs, b),
+            .VariantOf(enumSym: x, idx: k, args: vs) :> rowAllOk(vs, b),
+            // no-default-arm: anything else (a call, a cell, a match, a host call, a function value) keeps S479
+            _ :> false
+        };
+    }
+
+    fn rowPlaceOk(p: Place, b: int) -> boolean {
+        return match p {
+            .LocalPath(sym: s) :> s.id == b,
+            .Cell(decl: x) :> false
+        };
+    }
+
+    fn rowAllOk(es: Expr[], b: int) -> boolean {
+        for (const e of es) { if (!rowConstOk(e, b)) return false; }
+        return true;
+    }
+
     fn eachJs(ctx: Ctx, src: Expr, bind: Sym, key: Expr | not, handles: Sym[], row: View[], node: JsExpr, tid: string) -> Rendered {
         const bindName: string = symName(ctx, bind);
         let rowHandles: HandleLoc[] = ctx.handles;
@@ -4394,8 +4525,11 @@ ${
         const r: Rendered = renderViews(rowCtx, row, tid);
         const keyFn: JsExpr = keyJs(ctx, bindName, key);
         const render: JsExpr = JsExpr.JArrow(["scope$", bindName, "anchor$"], decls.concat(r.stmts));
+        let args: JsExpr[] = [scopeVar(), node, jthunk(exprJs(ctx, src)), keyFn, render];
+        const pre: JsExpr | not = eachRowCheck(ctx, src, bind, row);
+        if (pre is given) args = args.concat([pre]);
         return {
-            stmts: [sexpr(rtCall(ctx, "each", [scopeVar(), node, jthunk(exprJs(ctx, src)), keyFn, render]))],
+            stmts: [sexpr(rtCall(ctx, "each", args))],
             templates: r.templates,
         };
     }
@@ -5997,6 +6131,14 @@ ${
         };
     }
 
+    // s483 (Q21 lane 3): a channel cell's invariant checks (CoreChannel.invs) as its desc's `invs` — none for a
+    // cell whose type holds no invariant (its desc is unchanged)
+    export fn chInvsProps(ctx: Ctx, ch: CoreChannel, ci: int) -> JsProp[] {
+        if (ci >= ch.invs.length) return [];
+        if (invElems(ch.invs[ci]).length == 0) return [];
+        return [{ key: "invs", value: exprJs(ctx, ch.invs[ci]) }];
+    }
+
     fn channelBoot(ctx: Ctx, p: CoreProgram, progLocal: string) -> JsStmt[] {
         if (p.channels.length == 0) return [];
         let pd: Decl | not = not;
@@ -6021,7 +6163,8 @@ ${
                         { key: "table", value: wireOrNull(p, fd.ty) },
                         { key: "ops", value: chOpsJs(ch.ops, ci) },
                         { key: "edges", value: edges },
-                    ])]);
+                    // s483 (Q21 lane 3): the cell type's invariants — receiver check (3) (runtime channelJudge)
+                    ].concat(chInvsProps(ctx, ch, ci)))]);
                 }
                 ci = ci + 1;
             }
@@ -7336,7 +7479,7 @@ ${
             .El(tag: t, attrs: a, kids: ks) :> View.El(t, runsNowAttrs(a), runsNowViews(ks)),
             .Cond(arms: arms) :> View.Cond(runsNowArms(arms)),
             .Each(src: s, bind: b, key: k, handles: h, row: r) :> View.Each(s, b, k, h, runsNowViews(r)),
-            .Instance(decl: d, attrs: a, slot: sl, alias: al) :> View.Instance(d, a, runsNowViews(sl), al),
+            .Instance(decl: d, attrs: a, slot: sl, alias: al, at: u) :> View.Instance(d, a, runsNowViews(sl), al, u),
             .Gather(g: g, rows: rows, key: k) :> View.Gather(g, runsNowRows(rows), k),
             .Request(target: t, deps: ds, body: b, mount: m, state: st, handle: h, cls: k) :> View.Request(t, ds, { stmts: [] }, m, st, h, k),   // s482: its body runs after the body (held)
             .Text :> v,
@@ -7767,6 +7910,7 @@ ${
     fn reachedOnlyByServer(p: CoreProgram) -> int[] {
         let croots: Node[] = [];
         for (const d of p.decls) { croots = croots.concat([Node.NDecl(d)]); }
+        for (const ch of p.channels) { for (const ie of ch.invs) { croots = croots.concat([Node.NExpr(ie)]); } }   // s483 (Q21 lane 3)
         const client: int[] = fnClosureThroughConsts(p, croots);
         let sroots: Node[] = [];
         for (const sf of p.server) { sroots = sroots.concat([Node.NServerFn(sf)]); }
@@ -7820,6 +7964,7 @@ ${
             for (const h of [ch.open, ch.close, ch.error]) {
                 if (h is given) roots = roots.concat([Node.NExpr(Expr.FnRef(h))]);
             }
+            for (const ie of ch.invs) { roots = roots.concat([Node.NExpr(ie)]); }      // s483 (Q21 lane 3): the receiver's invariant checks
         }
         const css: CoreCss | not = p.css;
         if (css is given) { for (const cv of css.vars) { roots = roots.concat([Node.NExpr(cv.read)]); } }
@@ -9328,7 +9473,7 @@ ${
             .El(tag: t, attrs: a, kids: ks) :> View.El(t, a, dropGivenViews(ks, dr)),
             .Cond(arms: arms) :> View.Cond(dropGivenArms(arms, dr)),
             .Each(src: s, bind: b, key: k, handles: hs, row: r) :> View.Each(s, b, k, hs, dropGivenViews(r, dr)),
-            .Instance(decl: d, attrs: attrs, slot: sl, alias: al) :> View.Instance(d, dropGivenAttrs(d, attrs, dr), dropGivenViews(sl, dr), al),
+            .Instance(decl: d, attrs: attrs, slot: sl, alias: al, at: u) :> View.Instance(d, dropGivenAttrs(d, attrs, dr), dropGivenViews(sl, dr), al, u),
             .Gather(g: g, rows: rows, key: k) :> View.Gather(g, dropGivenRows(rows, dr), k),
             .Text :> v,
             .RawText :> v,
@@ -10496,7 +10641,7 @@ ${
             .Dyn(e: e) :> View.Dyn(sivExpr(e)),
             .Cond(arms: arms) :> View.Cond(sivCondArms(arms)),
             .Each(src: s, bind: b, key: k, handles: hs, row: r) :> View.Each(sivExpr(s), b, sivMaybeExpr(k), hs, sivViews(r)),
-            .Instance(decl: d, attrs: attrs, slot: sl, alias: al) :> View.Instance(d, sivConstructAttrs(attrs), sivViews(sl), al),
+            .Instance(decl: d, attrs: attrs, slot: sl, alias: al, at: u) :> View.Instance(d, sivConstructAttrs(attrs), sivViews(sl), al, u),
             .Slot :> v,
             .Star :> v,
             .Effect(deps: ds, body: b) :> View.Effect(ds, sivBlock(b)),

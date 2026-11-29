@@ -277,13 +277,13 @@ ${
                 construct(LABEL, litStr("Country")),
                 construct(OPTIONS, strList(["US", "CA", "MX"])),
                 construct(VALUE, litStr("US")),
-            ], [], hCountry),
+            ], [], hCountry, ""),
             textView("   \n        "),
             View.Instance(sDropdown, [
                 construct(LABEL, litStr("Size")),
                 construct(OPTIONS, strList(["S", "M", "L"])),
                 construct(VALUE, litStr("M")),
-            ], [], not),
+            ], [], not, ""),
             textView("                     \n        "),
             View.Cond([{
                 test: readField(sProgram, here, SHOWCOLOR),
@@ -292,7 +292,7 @@ ${
                     View.Instance(sDropdown, [
                         construct(LABEL, litStr("Color")),
                         construct(OPTIONS, strList(["red", "blue"])),
-                    ], [], hColor),
+                    ], [], hColor, ""),
                     textView("                 \n        "),
                 ])],
             }]),
@@ -318,7 +318,7 @@ ${
                         construct(LABEL, readLocalField(sLineRow, sLine, LINE_NAME)),
                         construct(OPTIONS, strList(["1", "2", "3"])),
                         construct(VALUE, litStr("1")),
-                    ], [], hQty),
+                    ], [], hQty, ""),
                     textView("        \n            "),
                     el("span", [], [
                         dyn(readLocalField(sLineRow, sLine, LINE_NAME)),

@@ -567,11 +567,16 @@ export class Cell {
     // s478 (s478-boot-channel-ops): a §38 channel cell's op sink (`channel`) — called with the
     // §38.4.2 op of each committed write (`syncOp`, or null: a whole-value write) — null otherwise
     this.sync = null;
+    // s483 (Q21 lane 3): the `<each>` row pre-checks on this cell (a Set — `each`), null when none
+    this.pre = null;
   }
   get() { track(this); if (this.pending !== null) this.settle(); return this.value; }
   /** The current value without subscribing (used by writes). */
   peek() { if (this.pending !== null) this.settle(); return this.value; }
   set(v) {
+    // s483 (Q21 lane 3): an `<each>` this cell is the source of judges the rows the value would construct
+    // first — a refused write writes nothing (ruling:user-voice-scrml.md-S483-each-row-check-at-source)
+    if (this.pre !== null) for (const pre of this.pre) pre(v);
     if (resetGuard !== null && runningReset !== null && !resetGuard.cells.has(this)) { resetGuard.deferred.add(runningReset); return; }
     if (this.timing !== null) { timedWrite(this, v); return; }
     this.write(v);
@@ -3653,7 +3658,11 @@ function invEnsure(cand, check, loc) {
 
 function invEnsureAt(val, at, i, check, loc) {
   if (val === null || val === undefined) return;
-  if (i === at.length) { invJudge(val, check, loc); return; }
+  if (i === at.length) {
+    if (check[4] === "deep") invDeep(check[1], val, loc);
+    else invJudge(val, check, loc);
+    return;
+  }
   const k = at[i];
   if (k === "*") {
     if (Array.isArray(val)) for (const x of val) invEnsureAt(x, at, i + 1, check, loc);
@@ -3668,6 +3677,30 @@ function invEnsureAt(val, at, i, check, loc) {
     return;
   }
   invEnsureAt(val[k], at, i + 1, check, loc);
+}
+
+// s483 (Q21 lane 3, #2128 r3 review P1) — a WHOLE-DEPTH check is one function PER TYPE (the
+// descriptor-per-struct shape of §21.3.3 rule 13): the compiler prints, once, a function
+// `invariantsOfT(v, loc)` for each type whose values hold an invariant at some depth; it checks
+// the value's own clauses and calls the functions of the values it holds (a field's, each tape
+// element's, a payload's). A check `[at, fn, [], owner, "deep"]` hands the value at `at` to `fn`.
+// The compile cost is O(types), not O(paths through a struct graph with sharing). At run time a
+// value reached twice by one check — a shared object in a decoded graph — is judged against one
+// type's function once (`invSeen`, the whole check's visited set), so a value with sharing costs its
+// distinct objects, and a recursive type ends where its finite value ends.
+let invSeen = null;
+function invDeep(fn, val, loc) {
+  const top = invSeen === null;
+  if (top) invSeen = new Map();
+  try {
+    let fns = invSeen.get(val);
+    if (fns === undefined) { fns = new Set(); invSeen.set(val, fns); }
+    if (fns.has(fn)) return;
+    fns.add(fn);
+    fn(val, loc);
+  } finally {
+    if (top) invSeen = null;
+  }
 }
 
 function invJudge(val0, check, loc) {
@@ -6444,7 +6477,19 @@ export function bind(scope, el, prop, read, write, surface) {
     if (el[prop] !== shown) el[prop] = shown;
   }, () => { el[prop] = prop === "checked" ? false : ""; });
   on(scope, el, prop === "checked" ? "change" : "input", () => {
-    write(el[prop]);
+    try {
+      write(el[prop]);
+    } catch (e) {
+      // s483 (Q21 lane 3) — a REFUSED input write (a declaration invariant the field is read by, §66.13.5;
+      // ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 3, "refused, the field keeps its prior
+      // value (§53.7.2 parity)"): nothing was written, and the element shows the field's value again. The
+      // trap is still raised (reported as every trap is, §19.17).
+      if (e instanceof ScrmlTrap && e.code === "E-WRITE-INVARIANT-RT") {
+        const v = untrack(read);
+        el[prop] = prop === "checked" ? v === true : display(v);
+      }
+      throw e;
+    }
     if (surface) surface.touch();
   });
   if (surface) {
@@ -6706,8 +6751,21 @@ function moveRange(row, before) {
  * instances in it) and is MOVED; a removed row's scope is disposed, which
  * disposes its instances' effects, listeners and timers.
  */
-export function each(scope, anchor, src, key, render) {
+export function each(scope, anchor, src, key, render, pre) {
   let rows = [];
+  // s483 (Q21 lane 3) — `pre` ({ cell, check }, print.scrml eachRowCheck): every write of `cell` is judged
+  // first, for each item that would CONSTRUCT a row (a key no current row has, as `reconcile` decides), by
+  // `check(item)` — the use's construction checks, naming the use site; a trap writes nothing.
+  if (pre) {
+    const guard = (items) => {
+      if (!Array.isArray(items)) return;
+      const have = new Set(rows.map((r) => r.key));
+      items.forEach((item, i) => { if (!have.has(key ? key(item, i) : i)) pre.check(item); });
+    };
+    if (pre.cell.pre === null) pre.cell.pre = new Set();
+    pre.cell.pre.add(guard);
+    scope.own(() => { if (pre.cell.pre !== null) pre.cell.pre.delete(guard); });
+  }
   hole(scope, () => {
     const items = src();
     untrack(() => { rows = reconcile(scope, anchor, rows, items, key, render); });
@@ -8229,6 +8287,42 @@ export const CHANNEL_TAPE = Symbol.for("scrml.channel.foldTape");
  * both judge by it — one rule, never two copies.
  */
 export function channelJudge(c, cur, op, val) {
+  const why = channelJudge0(c, cur, op, val);
+  if (why !== null || !c.invs) return why;
+  return channelInvJudge(c, op, val);
+}
+
+// s483 (Q21 lane 3) — §66.13.5 "Boundaries and bindings": "a channel frame adds the invariants to the §38
+// receiver check (3), and a frame that fails is not applied". `c.invs`: the cell type's checks at its whole
+// depth (print.scrml chInvsJs). A program cell holds no declaration invariant of its own — its invariants
+// are its type's, and a tape cell's are its elements' — so a `replace` / `transition` judges the written
+// value, an `append` / `prepend` the added element (the rest were judged when they came), and a removal
+// cannot break one. Pure: the check reads the value only. The relay's fold judges by the same function.
+//   s483 r1 (#2143 review F2): exported — the relay judges by it on a channel with no fold too, and its
+// fold's starting values (server-runtime.js foldOf), and a joiner judges a replay's `__base` by it
+// (`channel` baseOf). `c.invs` absent or null: nothing to judge. Fail closed: a check that cannot finish
+// (a value deeper than the JS stack — RangeError) refuses the edit, never lets it through.
+export function channelInvJudge(c, op, val) {
+  if (!c.invs) return null;
+  let cand;
+  if (op === "replace" || op === "transition") cand = val;
+  else if (op === "append" || op === "prepend") cand = [val];
+  else return null;
+  const an = /^[aeiou]/.test(op) ? "an" : "a";
+  try {
+    invariantValue(undefined, [], "set", cand, c.invs, "a channel frame of @" + c.key);
+  } catch (e) {
+    if (e instanceof ScrmlTrap && e.code === "E-WRITE-INVARIANT-RT") return `${an} \`${op}\` of @${c.key} that breaks an invariant (${e.message})`;
+    return `${an} \`${op}\` of @${c.key} whose invariants could not be judged (${e && e.message ? e.message : e})`;
+  }
+  return null;
+}
+
+// s483 r2 (#2143 r1 review L1) — receiver check (3) WITHOUT the invariants: the judgement that reads the
+// cell's current value (a transition's edge, a tape's length bound). The relay's fold judges the
+// invariants first (channelInvJudge, which reads the frame alone, so no concurrent edit explains a
+// breach — closed 1008), then this, whose refusal a concurrent edit can explain (§38.4.2 `__refused`).
+export function channelJudge0(c, cur, op, val) {
   if (op === "replace") return null;
   if (op === "transition") {
     try { checkEdge({ peek: () => cur }, c.edges, val); } catch (e) { return `a \`transition\` of @${c.key} its rule= graph forbids from the current variant (${e && e.message ? e.message : e})`; }
@@ -8452,6 +8546,11 @@ export function channel(scope, desc) {
       if (!hasOwn(b.__cells, c.key)) return `a replay whose __base has no @${c.key}`;
       const d = decode(c.table, b.__cells[c.key], { canonicalOnly: true });
       if (!d.ok) return `a replay whose __base value of @${c.key} does not decode`;
+      // s483 r1 (#2143 review F2) — §66.13.5: the relay's compaction base is judged by the cell type's
+      // invariants as a received `replace` is (receiver check (3)) — fail closed: a base that breaks one
+      // is a broken stream, never a value this client holds
+      const inv = channelInvJudge(c, "replace", d.value);
+      if (inv !== null) return `a replay whose __base value of @${c.key} breaks an invariant: ${inv}`;
       cells.set(c, d.value);
     }
     return { seq: b.__seq, cells };

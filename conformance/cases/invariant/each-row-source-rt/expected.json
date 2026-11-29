@@ -1,0 +1,51 @@
+{
+  "id": "invariant-each-row-source-rt",
+  "description": "`<each in=(@xs) as=x><seg start=(x)/></each>` under `invariant (start <= end)` (end 10): `put([1, 2, 3])` is written (3 rows, after = ran); `put([1, 2, 3, 20])` would construct a row that breaks the invariant, so the write to `@xs` traps before anything is written — 3 rows stay and `@after` is not rewritten.",
+  "language-version": "1.0",
+  "spec": "§66.13.5, §19.17",
+  "provenance": "ruling:user-voice-scrml.md-S483-each-row-check-at-source (\"Check at the source (Recommended)\"): \"a write to an `<each>` source is checked against the invariants of every row it would construct, when the rows' use-site values read only the binder and constants; if one fails nothing is written\"",
+  "rationale": "The ruled check-at-source: the trap is raised at the source write, before it; S479's hole rule (the failing hole renders nothing) stays for rows whose use-site values read anything else.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-WRITE-INVARIANT",
+      "E-BOOTSTRAP-UNSUPPORTED"
+    ],
+    "input": [
+      {
+        "click": "#ok"
+      },
+      {
+        "click": "#bad"
+      }
+    ],
+    "domAnchored": [
+      {
+        "selector": "#n",
+        "text": "3"
+      },
+      {
+        "selector": "#a",
+        "text": "ran"
+      },
+      {
+        "selector": "#rows",
+        "text": "123"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-decl-invariant-unimplemented-s483",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=3",
+          "emitted:E-SCOPE-001=8",
+          "emitted:E-STATE-UNDECLARED=3",
+          "emitted:E-STMT-NO-EFFECT=1"
+        ],
+        "runtime": "sha256:6a7bd15b29286996"
+      }
+    }
+  }
+}
