@@ -8405,7 +8405,7 @@ static call graph, a fixed point; one summary shared by every rule that uses it)
   so a reactive display like `${fmt(@d)}` stays expressible"*); the marker is §21.3.3's existing `fn` prefix (`pure`
   is deprecated, §33), prov=pa-ruled:S483-fn-host-binding-proven · **Direction of change** with the exception
   (S483, head vs base dd8a7e59a, bootstrap): newly-rejecting, **0** of 3038 corpus files (`examples/`, `samples/`,
-  `benchmarks/`, `conformance/cases/`); the 34 bootstrap tests migrated (a `fn` binding where its stub is
+  `benchmarks/`, `conformance/cases/`); the 34 bootstrap tests, and 2 Chromium-only ones, migrated (a `fn` binding where its stub is
   deterministic and effect-free, else a `let` seed). **Built in the bootstrap** (S483, s483-q15b-pure-marker:
   `compiler/self-host-v2/analyze.scrml` `valueHostDiags`, over `hostReachOf` with `fn` bindings proven); impl#1 is
   frozen.)*

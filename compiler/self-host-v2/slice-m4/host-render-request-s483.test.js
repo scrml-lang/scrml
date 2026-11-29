@@ -1227,13 +1227,19 @@ const ALT_GATE = (top) => {
     blk(`meta.set("n", meta.get("r"));`) + blk(`if (meta.get("r") % 2 == 1) { meta.set("m", meta.get("s")); }`) +
     `<p id="o">\${@r + @s}</p>\n<p id="c">\${@n}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
 };
+// s483 (s483-q15b-pure-marker): since Q15 (b) is built, the F9 / R10 / X2 interpolations over a binding NOT declared
+// `fn` are refused at compile time (section 1). The run-time bound is the backstop for what the compiler cannot
+// see: a binding declared `fn` (proven in a value position on its author's unchecked claim, §21.3.3 rule 11)
+// whose glue is NOT in fact effect-free. So these probes declare the clicking glue `fn` — a false claim.
+const LYING_FN = `<host src="./glue.js">\n  fn clickB() -> int\n</host>\n`;
+const PL = (body) => P(body, "", LYING_FN);
 const PROBES = {
   // probe F9 (p-R1_interp): an interpolation whose glue clicks a button whose handler writes the cell it reads
-  f9: { src: P(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
+  f9: { src: PL(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
   // probe R10 (p-R10_req_settle): the same loop through a `<request>`'s settle — a new flush each lap
-  r10: { src: P(`let <r:int=0/>\n<request id="rq" deps=[@n]>\${ @r = @n + 1; }</>\n<p id="o">\${ck() + @r}</p>`), glue: GLUE },
+  r10: { src: PL(`let <r:int=0/>\n<request id="rq" deps=[@n]>\${ @r = @n + 1; }</>\n<p id="o">\${ck() + @r}</p>`), glue: GLUE },
   // probe X2 (p-X2_glue_microtask): the loop's writes come from the glue's own microtask
-  x2: { src: P(`<p id="o">\${ck() + @n}</p>`), glue: GLUE_X2 },
+  x2: { src: PL(`<p id="o">\${ck() + @n}</p>`), glue: GLUE_X2 },
   p5: { src: IF_STEPS("s < 150 ? s + 1 : s", "@sa <= @sb && @sb < 150"), glue: null },
   p6: { src: IF_STEPS("s + 1", "@sa <= @sb"), glue: null },
   // s483 r3 — review r2 HIGH-1, probes M1 / M1c: a runtime `^{}` block and a `<request>` in a ring
