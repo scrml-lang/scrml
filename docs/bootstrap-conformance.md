@@ -7,11 +7,11 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2036 of 2036 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2039 of 2039 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 914 | 44.9% |
+| PASS | 917 | 45.0% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 3 | 0.1% |
 | LEGACY | 0 | 0.0% |
@@ -20,9 +20,9 @@ Scope: **2036 of 2036 cases attempted** — every attempted case reached the pur
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 917; of those, 914 hold (99.7%). Runtime half executed on the bootstrap for 306 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 920; of those, 917 hold (99.7%). Runtime half executed on the bootstrap for 309 case(s).
 
-- **Vacuous** passes: 19 of 914 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **895**.
+- **Vacuous** passes: 19 of 917 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **898**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 3; the other 2 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -148,7 +148,7 @@ NOT-TWINNED by reason (628 cases; a case counts once per distinct reason):
 | forms | 66 | 15 | · | · | · | 49 | 2 | · | · |
 | hostmethod | 1 | 1 | · | · | · | · | · | · | · |
 | input | 2 | · | · | · | · | · | 2 | · | · |
-| invariant | 34 | 34 | · | · | · | · | · | · | · |
+| invariant | 37 | 37 | · | · | · | · | · | · | · |
 | lifecycle | 69 | 35 | · | · | · | 22 | 12 | · | · |
 | linear | 16 | 6 | · | · | · | · | 10 | · | · |
 | loop | 8 | 3 | · | 1 | · | 2 | 2 | · | · |
@@ -208,7 +208,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (914)
+### PASS / CODES-ONLY (917)
 
 - `attr-executable-sink/base-href-data-neg` — PASS · TWIN
 - `attr-executable-sink/base-href-static-pos` — PASS · TWIN
@@ -632,6 +632,7 @@ none
 - `invariant/accepted` — PASS
 - `invariant/at-read-neg` — PASS
 - `invariant/attr-server-only-neg` — PASS · TWIN (also emitted, unasserted: W-UNUSED-BINDING)
+- `invariant/bind-keep-rt` — PASS
 - `invariant/booking-accepted` — PASS
 - `invariant/captures-call-neg` — PASS
 - `invariant/const-client-read-accepted` — PASS · VACUOUS (also emitted, unasserted: W-UNUSED-BINDING)
@@ -641,6 +642,7 @@ none
 - `invariant/deep-write-trap-rt` — PASS · TWIN
 - `invariant/derived-cell-neg` — PASS
 - `invariant/derived-sibling-trap-rt` — PASS
+- `invariant/each-row-source-rt` — PASS
 - `invariant/field-write-trap-rt` — PASS
 - `invariant/fn-chain-cell-neg` — PASS · TWIN
 - `invariant/fn-chain-let-neg` — PASS
@@ -655,6 +657,7 @@ none
 - `invariant/server-const-chain-neg` — PASS (also emitted, unasserted: W-UNUSED-BINDING)
 - `invariant/server-const-via-call-neg` — PASS (also emitted, unasserted: W-UNUSED-BINDING)
 - `invariant/server-only-const-neg` — PASS
+- `invariant/split-write-warn` — PASS
 - `invariant/spread-all-or-nothing-rt` — PASS
 - `invariant/type-literal-neg` — PASS
 - `invariant/use-site-function-call-accepted` — PASS · TWIN · VACUOUS
