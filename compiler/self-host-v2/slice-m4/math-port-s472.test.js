@@ -53,7 +53,11 @@ let k = 0;
 
 // a stdlib file + an entry that imports it, as the stdlib driver supplies them (s472 F2)
 const STD = "scrml:hb/index.scrml";
-const std = (libSrc, use = "<p>${f(2)}</p>", entryImports = "f") =>
+// s483 (s483-q15b-pure-marker): the one-shot call of the scrml:hb stub is a `let` seed — an interpolation reaching
+// a stdlib host module off the pureHostFile list is E-VALUE-WRITE-UNPROVEN (Q15 (b); the `fn` marker covers user
+// `<host>` bindings only)
+const SEED_F2 = "let <fv:int=(f(2))/>\n<p>${@fv}</p>";
+const std = (libSrc, use = SEED_F2, entryImports = "f") =>
   frontEnd(mods(), [{ path: STD, src: libSrc }, { path: ENTRY, src: `<program>\n\${ import { ${entryImports} } from "scrml:hb"; }\n${use}\n</program>\n` }], ENTRY, { stdlibPaths: [STD] });
 const HEAD = 'import:host { hf } from "./h.js";\n';
 const lib = (body) => HEAD + "${\n" + body + "\n}\n";
@@ -297,7 +301,7 @@ describe("the S472 wrapper rule — a host binding is usable ONLY as the direct 
 
   test("refused: a second wrapper of the same binding (a host function has ONE type)", () => {
     const src = lib("    export fn f(x: int) -> int {\n        return hf(x);\n    }\n    export fn f2(x: int) -> int {\n        return hf(x);\n    }");
-    const r = std(src, "<p>${f(2)}</p>");
+    const r = std(src, SEED_F2);
     expect(errors(r).map((d) => [d.code, at(src, d)])).toEqual([["E-HOST-BINDING-USE", "hf"]]);
     expect(errors(r)[0].message).toContain("already wrapped");
   });
@@ -380,7 +384,7 @@ describe("the S472 output-location ruling — the host file stays inside its mod
     const dir = mkdtempSync(join(tmpdir(), "s472-mp-drv-"));
     try {
       const go = async (mod, name) => {
-        writeFileSync(join(dir, "app.scrml"), `<program>\n\${ import { ${name} } from "scrml:${mod}"; }\n<p>\${${name}(1)}</p>\n</program>\n`);
+        writeFileSync(join(dir, "app.scrml"), `<program>\n\${ import { ${name} } from "scrml:${mod}"; }\nlet <v:int=(${name}(1))/>\n<p>\${@v}</p>\n</program>\n`);
         return (await compileSource(join(dir, "app.scrml"), { stdlibRoot: FIXTURE })).diagnostics.map((d) => d.code);
       };
       expect(await go("missing", "f")).toEqual(["E-IMPORT-006"]);
@@ -392,7 +396,7 @@ describe("the S472 output-location ruling — the host file stays inside its mod
         writeFileSync(join(dir, "outside.js"), "export function hf(x) { return x; }\n");
         symlinkSync(join(dir, "outside.js"), join(root, "lnk", "h.js"));
         writeFileSync(join(root, "lnk", "index.scrml"), HEAD + "${\n    export fn f(x: int) -> int {\n        return hf(x);\n    }\n}\n");
-        writeFileSync(join(dir, "app.scrml"), '<program>\n${ import { f } from "scrml:lnk"; }\n<p>${f(1)}</p>\n</program>\n');
+        writeFileSync(join(dir, "app.scrml"), '<program>\n${ import { f } from "scrml:lnk"; }\nlet <v:int=(f(1))/>\n<p>${@v}</p>\n</program>\n');
         expect((await compileSource(join(dir, "app.scrml"), { stdlibRoot: root })).diagnostics.map((d) => d.code)).toEqual(["E-IMPORT-012"]);
       }
     } finally {
@@ -402,7 +406,7 @@ describe("the S472 output-location ruling — the host file stays inside its mod
 });
 
 describe("the return-point decode — a host file returning the wrong type is the E-HOST-VALUE-MISMATCH-RT trap", () => {
-  const SRC = `<program>\n\${ import { anInt, maybeInt, aString, aBool, aNumber } from "scrml:bad"; }\n<p id="ok">\${anInt(0)} \${aString(0)} \${aBool(0)} \${aNumber(0)}</p>\n</program>\n`;
+  const SRC = `<program>\n\${ import { anInt, maybeInt, aString, aBool, aNumber } from "scrml:bad"; }\nlet <a:int=(anInt(0))/>\nlet <s:string=(aString(0))/>\nlet <b:bool=(aBool(0))/>\nlet <n:number=(aNumber(0))/>\n<p id="ok">\${@a} \${@s} \${@b} \${@n}</p>\n</program>\n`;
   const trapOf = (f) => { try { f(); return "no trap"; } catch (e) { return e.code; } };
 
   test("compiled and run: a fitting value passes; every non-fitting one traps (no coercion, no null into a non-optional, no thenable, int range)", async () => {

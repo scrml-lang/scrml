@@ -10,9 +10,14 @@
 //        like an `<effect>` body."
 //
 // Pinned here:
-//   1. Q15 (b), the compile refusal — ruled, NOT built in this lane: it newly rejects 34 of the bootstrap's
-//      own host tests (one-shot `<p>${f()}</p>` displays); queued as lane s483-q15b-pure-marker (gap
-//      g-boot-render-host-call-hang-s482), whose patch adds its tests here;
+//   1. Q15 (b), the compile — a render expression (an interpolation, a markup attribute value) or a
+//      derived formula reaching an UNPROVEN host-backed function, directly or through a scrml wrapper
+//      at any depth, is E-VALUE-WRITE-UNPROVEN naming the position and the chain (analyze.scrml
+//      valueHostDiags, over hostChain). The allow-listed `scrml:math` stays proven; an initializer, a
+//      locked value that reads no cell, and an event handler are not judged. Red on base 2d40d8407:
+//      every refusal below compiled clean there (probe F9 hung the page). A `fn`-declared `<host>` binding
+//      is proven in these positions (ruling:user-voice-scrml.md-S483-q15b-pure-marker) — pinned in
+//      q15b-pure-marker-s483.test.js;
 //   2. Q14 — a `<request>` body reaching unproven host code is E-REQUEST-WRITE-UNPROVEN (analyze.scrml
 //      requestHostDiags) — probes F6 / F7 / G2 compiled on base and ran 100 times a click;
 //   3. Q15 (a), the runtime backstop (happy-dom, the bootstrap runtime module): a render effect taken
@@ -76,8 +81,72 @@ const clean = (r) => {
   return r;
 };
 
+// ---------------------------------------------------------------------------
+// 1. Q15 (b) — render expressions and derived formulas
+// ---------------------------------------------------------------------------
+describe("s483 Q15 (b) — a render expression or derived formula reaching unproven host code is E-VALUE-WRITE-UNPROVEN", () => {
+  test("probe F9: an interpolation through a wrapper is refused, naming the position, the chain and the fix", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o">\${ck() + @n}</p>`),
+      "the interpolation: it calls `clickB()`, a `<host>`-backed function (§21.3.1), through `ck() → clickB()`",
+      "a value position fails closed (§6.15)",
+      "Call the host function from an event handler and keep its result in a cell, or compute the value in scrml");
+  });
+
+  test("a direct call, and a wrapper at depth two", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o">\${clickB() + @n}</p>`), "the interpolation: it calls `clickB()`, a `<host>`-backed function (§21.3.1) —");
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o">\${ck2() + @n}</p>`, "function ck2() -> int { return ck(); }"), "through `ck2() → ck() → clickB()`");
+  });
+
+  test("an attribute expression (`title=`, `if=`) is refused", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o" title=\${ck() + @n}>t</p>`), "the `title=` value on `<p>`: it calls `clickB()`");
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<p id="o" if=(ck() == @n)>t</p>`), "the `if=` condition on `<p>`: it calls `clickB()`");
+  });
+
+  test("a derived formula is refused at its declaration, once — its readers are not reported again", () => {
+    refused("E-VALUE-WRITE-UNPROVEN", P(`<d:int=(ck() + @n)/>\n<p id="o" title=\${@d}>\${@d}</p>`),
+      "the formula of derived `@d`: it calls `clickB()`", "is recomputed without end");
+  });
+
+  test("not judged (the ruling covers interpolations / attributes and derived formulas): a `let` seed, a locked value reading no cell, a handler", () => {
+    clean(run(P(`let <s:int=(ck())/>\n<p id="o">\${@s + @n}</p>`)));
+    clean(run(P(`<d:int=(ck())/>\n<p id="o">\${@d + @n}</p>`)));
+    clean(run(P(`<button id="h" onclick=\${() => { const z = ck(); @n = z; }}>h</button>`)));
+  });
+
+  test("an interpolation calling no host function still compiles", () => {
+    clean(run(P(`<p id="o">\${inc(@n)}</p>`, "function inc(x: int) -> int { return x + 1; }")));
+  });
+
+  test("a runtime `^{}` block with no single place is refused once, by the block rule (not again as a value position)", () => {
+    const r = run(P(`<div if=(@n > -1)>^{ const q = meta.get("n"); const z = ck(); meta.emit(\`<p>\${q}</p>\`); }</div>`));
+    expect(errs(r)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(errMsgs(r)[0]).toContain("this runtime `^{}` block calls `clickB()`");
+  });
+});
+
 const MATH = `import { floor } from "scrml:math";\n`;
 const stdRun = (src) => frontEndStdlib(mods, [{ path: "app.scrml", src }], "app.scrml");
+
+describe("s483 Q15 (b) — the allow-list (pureHostFile) is reused, not `f.host is given`", () => {
+  test("`scrml:math` floor in an interpolation, an attribute and a derived formula stays proven", () => {
+    const src = `${MATH}<program>\nlet <n:int=0/>\n<d:int=(floor(1.5) + @n)/>\n<p id="o" title=\${floor(2.5) + @n}>\${floor(2.5) + @n}:\${@d}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
+    const r = stdRun(src);
+    expect(errMsgs(r)).toEqual([]);
+    expect(r.stdlib.refused).toEqual([]);
+  });
+
+  test("a stdlib host module NOT on the list is refused in an interpolation, named by its module, never as a `<host>`", () => {
+    const STD = "scrml:hb/index.scrml";
+    const r = frontEnd(mods, [
+      { path: STD, src: 'import:host { hf } from "./h.js";\n${\n    export fn f(x: int) -> int {\n        return hf(x);\n    }\n}\n' },
+      { path: "app.scrml", src: `import { f } from "scrml:hb";\n<program>\nlet <n:int=0/>\n<p id="o">\${f(@n)}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n` },
+    ], "app.scrml", { stdlibPaths: [STD] });
+    expect(errs(r)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(errMsgs(r)[0]).toContain("the interpolation: it calls `f()`, a host-backed function of the stdlib module `scrml:hb`");
+    expect(errMsgs(r)[0]).toContain("joins the compiler's proven list");
+    expect(errMsgs(r)[0]).not.toContain("`<host>`");
+  });
+});
 
 // ---------------------------------------------------------------------------
 // 2. Q14 — `<request>` bodies
@@ -1158,13 +1227,30 @@ const ALT_GATE = (top) => {
     blk(`meta.set("n", meta.get("r"));`) + blk(`if (meta.get("r") % 2 == 1) { meta.set("m", meta.get("s")); }`) +
     `<p id="o">\${@r + @s}</p>\n<p id="c">\${@n}</p>\n<button id="b" onclick=\${() => { @n = @n + 1; }}>b</button>\n</program>\n`;
 };
+// s483 (s483-q15b-pure-marker): since Q15 (b) is built, the F9 / R10 / X2 interpolations over a binding NOT declared
+// `fn` are refused at compile time (section 1). The run-time bound is the backstop for what the compiler cannot
+// see: a binding declared `fn` (proven in a value position on its author's unchecked claim, §21.3.3 rule 11)
+// whose glue is NOT in fact effect-free. So these probes declare the clicking glue `fn` — a false claim.
+const LYING_FN = `<host src="./glue.js">\n  fn clickB() -> int\n</host>\n`;
+const PL = (body) => P(body, "", LYING_FN);
+// s483 q15b r1: a component whose prop is shown, for the use-site probes
+const USE_CARD = `<card t:int=0>\n</> renders <b id="o">\${t}</b>\n`;
+// s483 q15b r3: a locked field reading a constant-default sibling, for the A1 probes
+const A1_CARD = `<card t:int=0>\n    <k:int=3/>\n    <v:int=(ck() + k)/>\n</> renders <b id="o">\${v}</b>\n`;
 const PROBES = {
   // probe F9 (p-R1_interp): an interpolation whose glue clicks a button whose handler writes the cell it reads
-  f9: { src: P(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
+  f9: { src: PL(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
   // probe R10 (p-R10_req_settle): the same loop through a `<request>`'s settle — a new flush each lap
-  r10: { src: P(`let <r:int=0/>\n<request id="rq" deps=[@n]>\${ @r = @n + 1; }</>\n<p id="o">\${ck() + @r}</p>`), glue: GLUE },
+  r10: { src: PL(`let <r:int=0/>\n<request id="rq" deps=[@n]>\${ @r = @n + 1; }</>\n<p id="o">\${ck() + @r}</p>`), glue: GLUE },
   // probe X2 (p-X2_glue_microtask): the loop's writes come from the glue's own microtask
-  x2: { src: P(`<p id="o">\${ck() + @n}</p>`), glue: GLUE_X2 },
+  x2: { src: PL(`<p id="o">\${ck() + @n}</p>`), glue: GLUE_X2 },
+  // s483 q15b r1 (#2150 review HIGH-1, probe use_site with X2=1): the X2 loop through a live use-site value —
+  // a derived formula (§66.9 rule 1) the compiler now judges; here over the lying `fn` binding (the backstop case)
+  x2use: { src: P(`<card t=(ck() + @n)/>`, "", LYING_FN + USE_CARD), glue: GLUE_X2 },
+  // s483 q15b r3 (#2150 r2 review HIGH-1, probe a1_host with X2=1): the X2 loop through a locked field reading a
+  // constant-default sibling (`<k:int=3/>`) that a use gives a live value (`<card k=(@n)/>`) — the field tracks
+  // it (§66.9 rule 8), so the formula re-runs; here over the lying `fn` binding (the backstop case)
+  x2a1: { src: P(`<card k=(@n)/>`, "", LYING_FN + A1_CARD), glue: GLUE_X2 },
   p5: { src: IF_STEPS("s < 150 ? s + 1 : s", "@sa <= @sb && @sb < 150"), glue: null },
   p6: { src: IF_STEPS("s + 1", "@sa <= @sb"), glue: null },
   // s483 r3 — review r2 HIGH-1, probes M1 / M1c: a runtime `^{}` block and a `<request>` in a ring
@@ -1342,6 +1428,54 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
     // s483 r5 (#2123 r4 review HIGH-1): the click runs the stopped loop's render again, and the loop it
     // restarts is still a stopped loop — stopped at its next re-run, lapping about once per bound, not
     // logged again (r2–r4: the click bought it another full second, frozen and logged again)
+    expect(errors).toEqual([]);
+  }, 60000);
+
+  test("s483 q15b r1 (#2150 review HIGH-1) — the X2 loop through a live use-site value: refused at compile over a binding NOT declared `fn`", async () => {
+    // on e6f5ee26e this compiled clean and, under X2's glue, looped ~390k times at load until the stall bound
+    const { compileFile } = await import("../../../scripts/scrml-boot.ts");
+    const d = join(cdir, "x2use-nonfn");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "scrml.toml"), "");
+    writeFileSync(join(d, "glue.js"), GLUE_X2);
+    writeFileSync(join(d, "app.scrml"), P(`<card t=(ck() + @n)/>`, "", HOST + USE_CARD));
+    const r = await compileFile(join(d, "app.scrml"), { outDir: join(d, "dist") });
+    const bad = r.diagnostics.filter((x) => x.severity === "error");
+    expect(bad.map((x) => x.code)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(bad[0].message).toContain("the use-site value `t=` of `<card>`: it calls `clickB()`, a `<host>`-backed function (§21.3.1), through `ck() → clickB()`");
+  }, 60000);
+
+  test("s483 q15b r1 — the same use-site X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
+    const { before, atLoad, clicks, errors } = await clickProbe("x2use", { loadLog: true });
+    expect(before).toBeGreaterThan(100);
+    expect(atLoad.length).toBe(1);
+    expect(atLoad[0]).toContain(STALL);
+    expect(typeof clicks).toBe("number");
+    expect(errors).toEqual([]);
+  }, 60000);
+
+  test("s483 q15b r3 (#2150 r2 review HIGH-1, probe a1_host) — the X2 loop through a locked field reading a sibling a use gives a live value: refused at compile over a binding NOT declared `fn`", async () => {
+    // on r2 76fefbbad this compiled clean and, under X2's glue, looped 397707 times at load until the stall bound
+    const { compileFile } = await import("../../../scripts/scrml-boot.ts");
+    const d = join(cdir, "x2a1-nonfn");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "scrml.toml"), "");
+    writeFileSync(join(d, "glue.js"), GLUE_X2);
+    writeFileSync(join(d, "app.scrml"), P(`<card k=(@n)/>`, "", HOST + A1_CARD));
+    const r = await compileFile(join(d, "app.scrml"), { outDir: join(d, "dist") });
+    const bad = r.diagnostics.filter((x) => x.severity === "error");
+    expect(bad.map((x) => x.code)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(bad[0].message).toContain("the initializer of locked field `@card.v`");
+    expect(bad[0].message).toContain("a use gives it a live value");
+    expect(bad[0].message).toContain("it calls `clickB()`, a `<host>`-backed function (§21.3.1), through `ck() → clickB()`");
+  }, 60000);
+
+  test("s483 q15b r3 — the same A1 X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
+    const { before, atLoad, clicks, errors } = await clickProbe("x2a1", { loadLog: true });
+    expect(before).toBeGreaterThan(100);
+    expect(atLoad.length).toBe(1);
+    expect(atLoad[0]).toContain(STALL);
+    expect(typeof clicks).toBe("number");
     expect(errors).toEqual([]);
   }, 60000);
 

@@ -69,7 +69,7 @@ describe("rule 3 — a binding without a target calls the export of its own name
   test("clean; the file is copied to _scrml_local/, imported through _scrml/host-src/0.js, and called at run time", async () => {
     const d = project({
       "glue.js": "export function add(a, b) { return a + b; }\n",
-      "app.scrml": app("  add(a: int, b: int) -> int", '<p id="o">${add(2, 3)}</p>'),
+      "app.scrml": app("  fn add(a: int, b: int) -> int", '<p id="o">${add(2, 3)}</p>'),
     });
     const { out, r } = await runPage(d);
     expect(r.written).toContain("_scrml_local/glue.js");
@@ -82,7 +82,7 @@ describe("rule 3 — a binding without a target calls the export of its own name
   test("a target rooted at an export (`= api.twice(x)`) and a bare export call (`= add(x, y)`): clean, and run", async () => {
     const d = project({
       "lib/glue.js": "export const api = { twice(x) { return x * 2; } };\nexport function add(a, b) { return a + b; }\n",
-      "app.scrml": app("  tw(x: int) -> int = api.twice(x)\n  plus(x: int, y: int) -> int = add(x, y)", '<p id="o">${tw(21)}/${plus(1, 2)}</p>', "./lib/glue.js"),
+      "app.scrml": app("  fn tw(x: int) -> int = api.twice(x)\n  fn plus(x: int, y: int) -> int = add(x, y)", '<p id="o">${tw(21)}/${plus(1, 2)}</p>', "./lib/glue.js"),
     });
     const { r } = await runPage(d);
     expect(r.written).toContain("_scrml_local/lib/glue.js");
@@ -92,7 +92,7 @@ describe("rule 3 — a binding without a target calls the export of its own name
   test("the result is still decoded (rule 13): an export returning a string where int is declared traps E-HOST-VALUE-MISMATCH-RT", async () => {
     const d = project({
       "glue.js": "export function n() { return 'x'; }\n",
-      "app.scrml": app("  n() -> int", '<p id="o">${n()}</p>'),
+      "app.scrml": app("  fn n() -> int", '<p id="o">${n()}</p>'),
     });
     // s480 (§19.17, S479 §3.B item 20): the trap ends its hole's effect, not the mount — the hole
     // renders nothing and the trap is reported once (to `reportError`, captured here)
@@ -112,7 +112,7 @@ describe("rule 3 — a binding without a target calls the export of its own name
   test("rule 8.7 — a src= export declared `-> DOMRect` is emitted with the brand-check descriptor, and a real DOMRect passes it", async () => {
     const host = "  real() -> DOMRect\n  w(r: DOMRect) -> number = r.width";
     const glue = "export function real() { return document.body.getBoundingClientRect(); }\n";
-    const { out } = await runPage(project({ "glue.js": glue, "app.scrml": app(host, '<p id="o">${w(real())}</p>') }));
+    const { out } = await runPage(project({ "glue.js": glue, "app.scrml": app(host, 'let <rw:number=(w(real()))/>\n<p id="o">${@rw}</p>') }));
     expect(readFileSync(join(out, "program.client.js"), "utf8")).toContain('{ k: "iface", name: "DOMRect" }');
     expect(document.getElementById("o").textContent).toBe("0");
   }, 60000);
@@ -122,7 +122,7 @@ describe("rule 3 — exports are read statically, NEVER by loading the file", ()
   test("a src file whose top level would run code compiles clean, and nothing in it ran at build time", async () => {
     const d = project({
       "glue.js": "globalThis.__hostSrcEvaluated = 1;\nthrow new Error('evaluated at build time');\nexport function f() { return 1; }\n",
-      "app.scrml": app("  f() -> int", "<p>${f()}</p>"),
+      "app.scrml": app("  fn f() -> int", "<p>${f()}</p>"),
     });
     const r = await check(d);
     expect(errCodes(r)).toEqual([]);
@@ -144,7 +144,7 @@ describe("rule 3 — exports are read statically, NEVER by loading the file", ()
       "b.js": "export function r9() { return 9; }\n",
       "c.js": "export function s10() { return 10; }\n",
       "app.scrml": app([
-        "  f1() -> int", "  k3a() -> int = k3.valueOf()", "  f8() -> int", "  r9() -> int", "  s10() -> int",
+        "  fn f1() -> int", "  k3a() -> int = k3.valueOf()", "  fn f8() -> int", "  fn r9() -> int", "  fn s10() -> int",
         "  ns(x: int) -> int = ns11.s10(x)",
       ].join("\n"), '<p id="o">${f1()} ${f8()} ${r9()} ${s10()}</p>'),
     });
@@ -219,7 +219,7 @@ describe("rule 3 — exports are read statically, NEVER by loading the file", ()
       "a.js": "export * from './b.js';\nexport function fa() { return 1; }\n",
       "b.js": "export * from './a.js';\nexport function fb() { return 2; }\n",
     };
-    const two = (first, second) => `<host src="./${first[0]}">\n  ${first[1]}() -> int\n</host>\n<host src="./${second[0]}">\n  ${second[1]}() -> int\n</host>\n<program>\n<p id="o">\${${first[1]}()}\${${second[1]}()}</p>\n</program>\n`;
+    const two = (first, second) => `<host src="./${first[0]}">\n  fn ${first[1]}() -> int\n</host>\n<host src="./${second[0]}">\n  fn ${second[1]}() -> int\n</host>\n<program>\n<p id="o">\${${first[1]}()}\${${second[1]}()}</p>\n</program>\n`;
     for (const [x, y] of [[["a.js", "fb"], ["b.js", "fa"]], [["b.js", "fa"], ["a.js", "fb"]], [["a.js", "fa"], ["b.js", "fb"]]]) {
       const d = project({ ...files, "app.scrml": two(x, y) });
       expect([x, y, errCodes(await check(d))]).toEqual([x, y, []]);
@@ -230,7 +230,7 @@ describe("rule 3 — exports are read statically, NEVER by loading the file", ()
     const d = project({
       "glue.js": "export * from './b.js';\nexport function f() { return 1; }\n",
       "b.js": "export * from './glue.js';\nexport function g() { return 2; }\n",
-      "app.scrml": app("  f() -> int\n  g() -> int", "<p>${f()}${g()}</p>"),
+      "app.scrml": app("  fn f() -> int\n  fn g() -> int", "<p>${f()}${g()}</p>"),
     });
     expect(errCodes(await check(d))).toEqual([]);
   }, 60000);
@@ -254,7 +254,7 @@ describe("rule 3 — the file checks and the §21.3 copy closure", () => {
   test("a src= above the source root but INSIDE the project root is admitted (copied under the project-root path)", async () => {
     const d = project({
       "shared/glue.js": "export function f() { return 7; }\n",
-      "web/app.scrml": app("  f() -> int", '<p id="o">${f()}</p>', "../shared/glue.js"),
+      "web/app.scrml": app("  fn f() -> int", '<p id="o">${f()}</p>', "../shared/glue.js"),
     });
     const { r } = await runPage(d, "web/app.scrml");
     expect(r.written).toContain("_scrml_local/shared/glue.js");
@@ -278,7 +278,7 @@ describe("rule 3 — the file checks and the §21.3 copy closure", () => {
     const d = project({
       "glue.js": "import { h } from './helper.mjs';\nexport function f() { return h(); }\n",
       "helper.mjs": "export function h() { return 11; }\n",
-      "app.scrml": app("  f() -> int", '<p id="o">${f()}</p>'),
+      "app.scrml": app("  fn f() -> int", '<p id="o">${f()}</p>'),
     });
     const { r } = await runPage(d);
     expect(r.written).toEqual(expect.arrayContaining(["_scrml_local/glue.js", "_scrml_local/helper.mjs"]));
@@ -300,7 +300,7 @@ describe("rule 3 — the file checks and the §21.3 copy closure", () => {
     const weird = 'w"q\nn%2e%2e#h?q*/c';
     const d = project({
       [weird + "/glue.js"]: "export function f() { return 41; }\n",
-      "app.scrml": app("  f() -> int", '<p id="o">${f()}</p>', "./link.js"),
+      "app.scrml": app("  fn f() -> int", '<p id="o">${f()}</p>', "./link.js"),
     });
     symlinkSync(join(d, weird, "glue.js"), join(d, "link.js"));
     // (resolved as the BROWSER resolves a module specifier — a URL relative to the shim's URL; bun's own
@@ -324,7 +324,7 @@ describe("rule 3 — the file checks and the §21.3 copy closure", () => {
     const d2 = project({
       "%2e%2e/glue.js": "export function f() { return 42; }\n",
       "glue.js": "export function f() { return 666; }\n",
-      "app.scrml": app("  f() -> int", '<p id="o">${f()}</p>', "./%2e%2e/glue.js"),
+      "app.scrml": app("  fn f() -> int", '<p id="o">${f()}</p>', "./%2e%2e/glue.js"),
     });
     const out2 = join(d2, "dist");
     expect(errCodes(await compileFile(join(d2, "app.scrml"), { outDir: out2 }))).toEqual([]);

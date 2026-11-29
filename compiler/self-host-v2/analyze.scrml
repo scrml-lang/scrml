@@ -4464,13 +4464,48 @@ ${
         return out;
     }
 
-    // A block: its own `let` / `const`, nested functions and bound loops are in scope over the whole
-    // block (a read before the declaration is the binder's E-SCOPE-001, not a field read).
+    // A block, in the binder's order (resolveBlockEnv): its nested functions are in scope over the whole
+    // block (hoisted, §48.6.4 — bindLocalFns); a `let` / `const` and a loop bound as a value bind their
+    // name AFTER their statement (resolveLocal resolves the initializer first; resolveForStmt binds the
+    // value form's name after the loop, §49.6). s483 q15b r3 (#2150 r2 review HIGH-2): a read BEFORE the
+    // declaration is no E-SCOPE-001 — the binder resolves it to the OUTER name (a sibling field, which
+    // the emitted code reads: `inst$.fields[…]`), so it is a sibling read here too (r2 bound the name
+    // over the whole block, and a read before it was taken as bound).
     fn bareBlockSibs(b: ABlock, sibs: string[], bound: string[]) -> string[] {
-        const inner: string[] = bound.concat(blockBindNames(b));
+        let inner: string[] = bound.concat(blockFnNames(b));
         let out: string[] = [];
-        for (const s of b.stmts) { out = out.concat(bareStmtSibs(s, sibs, inner)); }
+        for (const s of b.stmts) {
+            out = out.concat(bareStmtSibs(s, sibs, inner));
+            inner = inner.concat(stmtBindNames(s));
+        }
         return out;
+    }
+
+    // The nested functions a block binds (hoisted over the whole block).
+    fn blockFnNames(b: ABlock) -> string[] {
+        let out: string[] = [];
+        for (const s of b.stmts) {
+            const k: AStmtK = s.k;
+            const ns: string[] = match k {
+                .LocalFn(f: f) :> [f.name],
+                // no-default-arm: only a nested function is hoisted over its block
+                _ :> []
+            };
+            out = out.concat(ns);
+        }
+        return out;
+    }
+
+    // The name a statement binds in its block from the NEXT statement on: a `let` / `const`, a loop
+    // bound as a value.
+    fn stmtBindNames(s: AStmt) -> string[] {
+        const k: AStmtK = s.k;
+        return match k {
+            .Local(name: n) :> [n],
+            .For(f: lf) :> forBoundName(lf),
+            // no-default-arm: only these statements bind a name in their block after them
+            _ :> []
+        };
     }
 
     fn blockBindNames(b: ABlock) -> string[] {
@@ -4495,35 +4530,42 @@ ${
         return [];
     }
 
-    // A `for`'s own binders: the iteration binder, or a counted head's `let`s (over the head and the body).
-    fn forBindNames(f: AFor) -> string[] {
-        const h: AForHead = f.head;
-        return match h {
-            .HIter(bind: b) :> [b.name],
-            .HCounted(init: i) :> blockBindNames(forInitBlock(f)),
-            .HForever :> [],
-            .HCond(cond: c) :> []
+    // s483 q15b r3 (#2150 r2 review LOW-1): in the binder's scopes — a `given`'s subject and a `for`'s
+    // iterable / range bounds / condition are read in the ENCLOSING scope (resolveGiven,
+    // resolveIterSrc); only the body (and an iteration's header `key`) sees the binder, and a counted
+    // head's `let`s are in scope for its condition, steps and body (resolveCounted). r2 bound the
+    // binder over the head too, so `for (const s of [s])` read no `s`.
+    fn bareStmtSibs(s: AStmt, sibs: string[], bound: string[]) -> string[] {
+        const k: AStmtK = s.k;
+        return match k {
+            .Given(name: n, subject: x, body: gb) :> bareExprSibs(x, sibs, bound).concat(bareBlockSibs(gb, sibs, bound.concat([n]))),
+            .For(f: lf) :> bareForSibs(lf, sibs, bound),
+            .LocalFn(f: f) :> bareBlockSibs(f.body, sibs, bound.concat(paramNames(f.params))),
+            // no-default-arm: every other statement binds nothing over its own expressions / blocks
+            _ :> bareStmtPlainSibs(s, sibs, bound)
         };
     }
 
-    fn bareStmtSibs(s: AStmt, sibs: string[], bound: string[]) -> string[] {
-        const k: AStmtK = s.k;
-        const own: string[] = match k {
-            .Given(name: n) :> [n],
-            .For(f: lf) :> forBindNames(lf),
-            // no-default-arm: only `given` and `for` bind a name over their own head / blocks
-            _ :> []
+    fn bareStmtPlainSibs(s: AStmt, sibs: string[], bound: string[]) -> string[] {
+        let out: string[] = bareListSibs(stmtExprs(s), sibs, bound);
+        for (const kb of stmtKidBlocks(s)) { out = out.concat(bareBlockSibs(kb, sibs, bound)); }
+        return out;
+    }
+
+    fn bareForSibs(f: AFor, sibs: string[], bound: string[]) -> string[] {
+        const h: AForHead = f.head;
+        return match h {
+            .HForever :> bareBlockSibs(f.body, sibs, bound),
+            .HCond(cond: c) :> bareExprSibs(c, sibs, bound).concat(bareBlockSibs(f.body, sibs, bound)),
+            .HCounted(init: i, cond: c, step: sp) :> bareCountedSibs(f, i, c, sp, sibs, bound),
+            .HIter(bind: b, src: src, key: ky) :> bareListSibs(iterSrcExprs(src), sibs, bound).concat(bareListSibs(maybeExprList(ky), sibs, bound.concat([b.name]))).concat(bareBlockSibs(f.body, sibs, bound.concat([b.name])))
         };
-        const inner: string[] = bound.concat(own);
-        let out: string[] = bareListSibs(stmtExprs(s), sibs, inner);
-        for (const kb of stmtKidBlocks(s)) { out = out.concat(bareBlockSibs(kb, sibs, inner)); }
-        const fk: AStmtK = s.k;
-        const fnBody: string[] = match fk {
-            .LocalFn(f: f) :> bareBlockSibs(f.body, sibs, inner.concat(paramNames(f.params))),
-            // no-default-arm: a nested function is the one statement whose body stmtKidBlocks leaves out
-            _ :> []
-        };
-        return out.concat(fnBody);
+    }
+
+    fn bareCountedSibs(f: AFor, init: AStmt[], cond: AExpr | not, step: AExpr[], sibs: string[], bound: string[]) -> string[] {
+        const ib: ABlock = forInitBlock(f);
+        const inner: string[] = bound.concat(blockBindNames(ib));
+        return bareBlockSibs(ib, sibs, bound).concat(bareListSibs(maybeExprList(cond), sibs, inner)).concat(bareListSibs(step, sibs, inner)).concat(bareBlockSibs(f.body, sibs, inner));
     }
 
     // An own-value type from its literal when no annotation is written (§66.3 rule 3).
@@ -12417,7 +12459,7 @@ ${
                         if (where != "") {
                             let kw: string = "const";
                             if (c.mutable) kw = "let";
-                            out = out.concat([{ what: "the initializer of `" + kw + " " + c.name + "`, written inside " + where + " (it has no single place in the body's run, so it computes a value, §7.6 R3),", vk: ValueKind.InitKind, v: AAttrValue.Bare(c.init), span: c.span, file: f.path, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false }]);
+                            out = out.concat([{ what: "the initializer of `" + kw + " " + c.name + "`, written inside " + where + " (it has no single place in the body's run, so it computes a value, §7.6 R3),", vk: ValueKind.InitKind, v: AAttrValue.Bare(c.init), span: c.span, file: f.path, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false }]);
                         }
                     }
                 }
@@ -12467,7 +12509,7 @@ ${
         const b: ABlock | not = runOfNode(m);
         let bl: ABlock = { nid: -1, span: m.span, stmts: [] };
         if (b is given) bl = b;
-        return { what: "the runtime `^{ }` block " + where + " (it has no single place in the body's run, so it is a value position — the Q5 rider, §22.5),", vk: ValueKind.RenderKind, v: AAttrValue.Braced(bl, ""), span: m.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
+        return { what: "the runtime `^{ }` block " + where + " (it has no single place in the body's run, so it is a value position — the Q5 rider, §22.5),", vk: ValueKind.RenderKind, v: AAttrValue.Braced(bl, ""), span: m.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false };
     }
 
     // The runtime `^{ }` blocks (a `Run` node with a meta marker) in `n`, at any depth.
@@ -12611,9 +12653,10 @@ ${
         ws = ws.concat(spineInitWriters(cx));
         if (ws.length == 0) return [];
         let out: Diag[] = [];
+        const lv: string[] = liveFields(g, t, []);
         for (const ds of g.decls) {
             for (const n of declMarkup(ds)) {
-                for (const p of nodePositions(t, n, ds.file)) {
+                for (const p of nodePositions(g, t, [], lv, n, ds.file)) {
                     if (p.vk == ValueKind.RenderKind) out = out.concat(displayDiags(cx, ws, reads, p));
                 }
             }
@@ -49221,8 +49264,8 @@ ${
         let echoes: Diag[] = [];
         let i: int = 0;
         for (const p of ps) {
-            roots = roots.concat(valueDiags(p, scans[i], sum, true));
-            echoes = echoes.concat(valueDiags(p, scans[i], sum, false));
+            roots = roots.concat(valueDiags(t, p, scans[i], sum, true));
+            echoes = echoes.concat(valueDiags(t, p, scans[i], sum, false));
             i = i + 1;
         }
         const quiet: boolean = roots.length > 0;
@@ -49882,22 +49925,32 @@ ${
     // is a FormulaKind position only because it CALLS something (valueReads counts a call) while neither
     // it nor any function it calls reads a cell (lockedDerived) — not derived (Q13: "the
     // derived-iff-reads-a-cell half stands"), so A3 (derivedUntrackedDiags) does not apply to it.
-    type ValuePos:struct = { what: string, vk: ValueKind, v: AAttrValue, span: ASpan, file: string, pending: boolean, cellInit: boolean, pendWhy: string, pendCall: string, pendSelf: string, plainLocked: boolean }
+    // `reruns` (s483 q15b r1, #2150 review HIGH-1; r2 merged with s483-bare-sibling-derived): an
+    // initializer / formula position that RE-RUNS when something it reads changes — the S483 host
+    // judgement's (hostJudged) test for a non-render position. For a declaration's initializer it is the
+    // field classification itself (initPos): a derived formula — not `plainLocked`, and every locked
+    // initializer or prop default that reads a sibling cell or an attribute by its bare name (`sib`,
+    // sibCellReads) — plus one reading state the field model does not see (hostStateReads: a request's
+    // state, a validity surface, an instance). For a use-site construction value it is useLiveReads or a
+    // call that reaches a cell (§66.9 rule 1: "one that reads a cell is derived"). A constant seed (a
+    // use-site value or locked value that reads nothing that changes) is not.
+    type ValuePos:struct = { what: string, vk: ValueKind, v: AAttrValue, span: ASpan, file: string, pending: boolean, cellInit: boolean, pendWhy: string, pendCall: string, pendSelf: string, plainLocked: boolean, reruns: boolean }
 
     // `ps`: the placement, when known (valueServerDiags) — it tells a server call from any
     // other call in a `(not to T)` cell's initializer (initPos); [] where it is not known
     // yet (placement itself, effectPass), and then every call counts as a read.
     fn valuePositions(g: Globals, t: Tables, ps: PlaceFact[]) -> ValuePos[] {
         let out: ValuePos[] = [];
+        const lv: string[] = liveFields(g, t, ps);   // s483 q15b r3: the fields that can change (HIGH-1)
         for (const ds of g.decls) {
             const p: AProgram | not = ds.p;
             const d: ADecl | not = ds.d;
             if (p is given) {
-                for (const fd of fieldDecls(ds)) { out = out.concat(declInits(g, t, ps, fd, "@" + fd.name, ds.file, true, false, [])); }
+                for (const fd of fieldDecls(ds)) { out = out.concat(declInits(g, t, ps, lv, fd, "@" + fd.name, ds.file, true, false, [])); }
             } else if (d is given) {
-                out = out.concat(declInits(g, t, ps, d, "@" + d.name, ds.file, false, true, ds.info.fields));
+                out = out.concat(declInits(g, t, ps, lv, d, "@" + d.name, ds.file, false, true, ds.info.fields));
             }
-            for (const n of declMarkup(ds)) { out = out.concat(nodePositions(t, n, ds.file)); }
+            for (const n of declMarkup(ds)) { out = out.concat(nodePositions(g, t, ps, lv, n, ds.file)); }
         }
         return out;
     }
@@ -49913,13 +49966,13 @@ ${
     // a pending cell the bootstrap does not build there (initPos `pendWhy`).
     // `fs` (s483-bare-sibling-derived): the user declaration's fields (userFields), [] for the program's —
     // a field whose initializer reads a sibling cell by its bare name is derived by that read (sibReadOf).
-    fn declInits(g: Globals, t: Tables, ps: PlaceFact[], d: ADecl, path: string, file: string, cell: boolean, outside: boolean, fs: FieldInfo[]) -> ValuePos[] {
+    fn declInits(g: Globals, t: Tables, ps: PlaceFact[], lv: string[], d: ADecl, path: string, file: string, cell: boolean, outside: boolean, fs: FieldInfo[]) -> ValuePos[] {
         let out: ValuePos[] = [];
-        if (computedValue(d.own)) out = out.concat([initPos(g, t, ps, d.isLet, d.own, path, d.span, file, (cell || outside) && d.body.length == 0 && presenceDecl(d), cell && d.body.length == 0, outside, false, sibReadOf(fs, d.nid))]);
+        if (computedValue(d.own)) out = out.concat([initPos(g, t, ps, d.isLet, d.own, path, d.span, file, (cell || outside) && d.body.length == 0 && presenceDecl(d), cell && d.body.length == 0, outside, false, sibReadOf(fs, d.nid), lv)]);
         for (const a of d.attrs) {
-            if (computedValue(a.dflt)) out = out.concat([initPos(g, t, ps, a.isLet, a.dflt, path + "." + a.name, a.span, file, false, false, false, true, sibReadOf(fs, a.nid))]);
+            if (computedValue(a.dflt)) out = out.concat([initPos(g, t, ps, a.isLet, a.dflt, path + "." + a.name, a.span, file, false, false, false, true, sibReadOf(fs, a.nid), lv)]);
         }
-        for (const c of childFields(d.body)) { out = out.concat(declInits(g, t, ps, c, path + "." + c.name, file, false, false, fs)); }
+        for (const c of childFields(d.body)) { out = out.concat(declInits(g, t, ps, lv, c, path + "." + c.name, file, false, false, fs)); }
         return out;
     }
 
@@ -49990,11 +50043,22 @@ ${
     // — when neither it nor a function it calls (callReach, transitively) reads a cell.
     // s483 (s483-bare-sibling-derived): `sib` — the initializer reads a sibling cell by its bare name
     // (sibReadOf): a cell read, so a locked one is a derived formula (§66.9 rule 3), as `@decl.name` makes it.
-    fn initPos(g: Globals, t: Tables, ps: PlaceFact[], isLet: boolean, v: AAttrValue, path: string, span: ASpan, file: string, life: boolean, cell: boolean, outside: boolean, attr: boolean, sib: boolean) -> ValuePos {
+    fn initPos(g: Globals, t: Tables, ps: PlaceFact[], isLet: boolean, v: AAttrValue, path: string, span: ASpan, file: string, life: boolean, cell: boolean, outside: boolean, attr: boolean, sib: boolean, lv: string[]) -> ValuePos {
         const rc: CellReach = lifeReach(g, t, v, ps, life);
         const derived: boolean = life ? lifeDerived(t, file, v, ps, rc) : valueReads(v).length > 0 || sib;
-        if (!isLet && derived && sib) return { what: "the formula of derived `" + path + "`", vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
-        if (!isLet && derived) return { what: lockedWhat(g, t, ps, v, path, attr), vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: !lockedDerived(g, t, ps, v) };
+        if (!isLet && derived && sib) return { what: "the formula of derived `" + path + "`", vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: true };
+        if (!isLet && derived) {
+            const pl: boolean = !lockedDerived(g, t, ps, v);
+            // s483 q15b r2: re-runs exactly when derived (#2149's `sib` above, or `!pl`), or when it reads
+            // state outside the field model (hostStateReads). r3 (#2150 r2 review HIGH-1 / HIGH-2): or when
+            // it reads a LIVE field the binder resolved the read to (readsLiveField — a locked sibling some
+            // use gives a live value, or a cell read before a block-local of its name); a sibling every
+            // use leaves constant leaves it a seed
+            const rl: boolean = pl && readsLiveField(g, t, lv, v);
+            let what: string = lockedWhat(g, t, ps, v, path, attr);
+            if (rl) what = what + " (it re-runs: a field it reads by its bare name can change — a use gives it a live value, directly or through a field computed from it, and a locked field given a live value tracks it, §66.9 rule 8)";
+            return { what: what, vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: pl, reruns: !pl || hostStateReads(t, valueExprsDeep(v)) || rl };
+        }
         let why: string = "";
         let oc: string = "";
         let self: string = "";
@@ -50008,7 +50072,7 @@ ${
             // r3 (cosmetic): the waiting call may BE the opaque one (a client `!` carrier, `pick(@id)`)
             self = pendOpaqueWhy(path, "it calls `" + oc + "`", rc.open);
         }
-        return { what: "the initializer of `" + path + "`", vk: ValueKind.InitKind, v: v, span: span, file: file, pending: life, cellInit: cell, pendWhy: why, pendCall: oc, pendSelf: self, plainLocked: false };
+        return { what: "the initializer of `" + path + "`", vk: ValueKind.InitKind, v: v, span: span, file: file, pending: life, cellInit: cell, pendWhy: why, pendCall: oc, pendSelf: self, plainLocked: false, reruns: false };
     }
 
     // s475 S4 r1 (F1) — a `(not to T)` cell's initializer is derived when locked and it reads a
@@ -50342,10 +50406,10 @@ ${
         return false;
     }
 
-    fn nodePositions(t: Tables, n: ANode, file: string) -> ValuePos[] {
+    fn nodePositions(g: Globals, t: Tables, ps: PlaceFact[], lv: string[], n: ANode, file: string) -> ValuePos[] {
         const k: ANodeK = n.k;
         return match k {
-            .Elem(e: e) :> elemPositions(t, e, file),
+            .Elem(e: e) :> elemPositions(g, t, ps, lv, e, file),
             .Interp(e: x) :> [interpPos(x, n.span, file)],
             .Text(text: s) :> [],
             .DeclNode(d: d) :> [],          // refused where it stands
@@ -50353,32 +50417,32 @@ ${
             .Effect(w: w) :> [],            // a lifecycle body — the effect rule's (§6.7.4), not a value position
             .Run(b: rb0) :> [],            // s478: body-top statements — a statement list, not a value position (§40.8)
             .Request(r: r) :> [],            // a lifecycle body — the request rule's (§6.7.7), not a value position
-            .Gather(f: lf) :> tier0Positions(t, lf, n.span, file)
+            .Gather(f: lf) :> tier0Positions(g, t, ps, lv, lf, n.span, file)
         };
     }
 
     // s469 — a Tier-0 `${ for … lift … }` is a render expression (§6.15 item 3:
     // "including … a Tier-0 `${ for … lift … }` block (§17.4)"): its loop —
     // head, body and lifted values — and every render position of its rows.
-    fn tier0Positions(t: Tables, f: AFor, span: ASpan, file: string) -> ValuePos[] {
+    fn tier0Positions(g: Globals, t: Tables, ps: PlaceFact[], lv: string[], f: AFor, span: ASpan, file: string) -> ValuePos[] {
         const loop: ABlock = { nid: -1, span: f.span, stmts: [forAsStmt(f)] };
         let what: string = "the `" + "$" + "{ for … }` loop";
         if (isTier0If(f)) what = "the `" + "$" + "{ if … }`";
-        let out: ValuePos[] = [{ what: what, vk: ValueKind.RenderKind, v: AAttrValue.Braced(loop, ""), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false }];
-        for (const r of gatherRows(f)) { out = out.concat(nodePositions(t, r, file)); }
+        let out: ValuePos[] = [{ what: what, vk: ValueKind.RenderKind, v: AAttrValue.Braced(loop, ""), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false }];
+        for (const r of gatherRows(f)) { out = out.concat(nodePositions(g, t, ps, lv, r, file)); }
         return out;
     }
 
     fn interpPos(x: AExpr, span: ASpan, file: string) -> ValuePos {
-        return { what: "the interpolation", vk: ValueKind.RenderKind, v: AAttrValue.Bare(x), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
+        return { what: "the interpolation", vk: ValueKind.RenderKind, v: AAttrValue.Bare(x), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false };
     }
 
-    fn elemPositions(t: Tables, e: AElem, file: string) -> ValuePos[] {
+    fn elemPositions(g: Globals, t: Tables, ps: PlaceFact[], lv: string[], e: AElem, file: string) -> ValuePos[] {
         let out: ValuePos[] = [];
         for (const a of e.attrs) {
-            if (isValueAttr(a.name) && computedValue(a.value)) out = out.concat([attrPos(attrFact(t.attrs, a.nid), e.tag, a, file)]);
+            if (isValueAttr(a.name) && computedValue(a.value)) out = out.concat([attrPos(g, t, ps, lv, attrFact(t.attrs, a.nid), e.tag, a, file)]);
         }
-        for (const k of e.kids) { out = out.concat(nodePositions(t, k, file)); }
+        for (const k of e.kids) { out = out.concat(nodePositions(g, t, ps, lv, k, file)); }
         return out;
     }
 
@@ -50392,7 +50456,7 @@ ${
         return name != "as";
     }
 
-    fn attrPos(k: AttrKind | not, tag: string, a: AAttr, file: string) -> ValuePos {
+    fn attrPos(g: Globals, t: Tables, ps: PlaceFact[], lv: string[], k: AttrKind | not, tag: string, a: AAttr, file: string) -> ValuePos {
         const named: string = "the `" + a.name + "=` value on `<" + tag + ">`";
         const what: string = match k {
             .AIf :> "the `if=` condition on `<" + tag + ">`",
@@ -50411,9 +50475,16 @@ ${
         };
         // a use-site construction value is an initializer of the instance's
         // field (§6.15 list item 1, §66.9 rule 8)
+        // s483 q15b r1 (#2150 review HIGH-1): one that reads a cell, a row binding or a forwarded
+        // field cell — directly (useLiveReads) or through a call (lockedDerived's callReach) — is derived
+        // (§66.9 rule 1) and re-runs when what it reads changes (`reruns`); a constant seed does not.
         let vk: ValueKind = ValueKind.RenderKind;
-        if (isConstructAttr(k)) vk = ValueKind.InitKind;
-        return { what: what, vk: vk, v: a.value, span: a.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
+        let reruns: boolean = false;
+        if (isConstructAttr(k)) {
+            vk = ValueKind.InitKind;
+            reruns = useLiveReads(g, t, lv, a.value) || lockedDerived(g, t, ps, a.value);
+        }
+        return { what: what, vk: vk, v: a.value, span: a.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: reruns };
     }
 
     fn isConstructAttr(k: AttrKind | not) -> boolean {
@@ -50437,15 +50508,15 @@ ${
     // Every write / write chain / unresolvable call a position's scan reaches.
     // `rootsOnly`: leave out a chain through another value position (a
     // formula / a construction) — its echo (see effectPass).
-    fn valueDiags(p: ValuePos, scan: BodyScan, sum: Summary, rootsOnly: boolean) -> Diag[] {
+    fn valueDiags(t: Tables, p: ValuePos, scan: BodyScan, sum: Summary, rootsOnly: boolean) -> Diag[] {
         let out: Diag[] = [];
         for (const w of scan.writes) { out = out.concat([valueWrites(p, "writes `" + w.cell + "`", w.span, w.file)]); }
-        for (const r of scan.refs) { out = out.concat(valueRefDiags(p, r, sum, rootsOnly)); }
+        for (const r of scan.refs) { out = out.concat(valueRefDiags(t, p, r, sum, rootsOnly)); }
         for (const u of scan.unproven) { out = out.concat([valueUnproven(p, u.what, u.span, u.file)]); }
         return out;
     }
 
-    fn valueRefDiags(p: ValuePos, r: FnRef, s: Summary, rootsOnly: boolean) -> Diag[] {
+    fn valueRefDiags(t: Tables, p: ValuePos, r: FnRef, s: Summary, rootsOnly: boolean) -> Diag[] {
         const i: int = nodeIdx(s.nodes, r.sym);
         if (i < 0) return [valueUnproven(p, "it reaches `" + r.name + "`, which has no write summary", r.span, r.file)];
         const sw: Witness | not = writeWitness(s, i);
@@ -50462,7 +50533,277 @@ ${
             if (rootsOnly && throughValue(r, su.chain)) return [];
             return [valueUnproven(p, "it reaches a call the compiler cannot resolve, through `" + chainText(su.chain) + "`: " + su.site.what, r.span, r.file)];
         }
-        return [];
+        return valueHostDiags(t, p, r, s);
+    }
+
+    // s483 (s483-host-render-request; RULED S483, ruling:user-voice-scrml.md-S483-host-calls-render-request,
+    // Q15 (b): "a markup interpolation or derived formula that reaches unproven host code (hostChain, with
+    // the `pureHostFile` stdlib allow-list) is refused, as `<effect>` bodies already are") — a render
+    // expression (an interpolation, a markup attribute value, a Tier-0 `${ for … }` / `${ if … }`) or a
+    // derived formula RE-RUNS when a cell it read changes, and host code has no write summary: `<host src>`
+    // glue that fires a DOM event whose handler writes the cell the position read re-queued the render
+    // forever and hung the page (probe F9). So such a position reaching an UNPROVEN host-backed function —
+    // directly, through a scrml wrapper at any depth, or a wrapper handed on as a value — is
+    // E-VALUE-WRITE-UNPROVEN (§6.15, the fail-closed half), naming the position, the chain and the fix.
+    // Which host code is unproven is `hostChain`'s, allow-list and all (`scrml:math` / `scrml:random` stay
+    // proven), as hostDiags reads it for `<effect>`. s483 q15b r1 (#2150 review HIGH-1): every derived
+    // formula the ruling covers is judged, as is every position that re-runs when what it reads changes
+    // (ValuePos `reruns`): a use-site construction value that reads a cell, a row binding or a forwarded
+    // field cell, directly or through a call (§66.9 rule 1: "one that reads a cell is derived"), and a
+    // locked field / prop default that reads a sibling cell or an attribute by its bare name (derived since
+    // s483-bare-sibling-derived), or a request's state / a validity surface. NOT judged here, as the
+    // ruling does not reach them: an initializer that does not re-run (a `let` seed; a use-site value or
+    // a locked value that reads nothing that changes — a constant seed): each runs at construction, a
+    // first read (memoized) or a reset, never again; a runtime `^{}` block with no single place
+    // (metaBlockHostDiags refuses its body, once); a READ of a derived cell or of a shared instance (a
+    // `formula of` / `construction of` reference) — a formula is judged at its own declaration, and an
+    // initializer is not judged. A `<host>` function itself named as a value is the binder's refusal
+    // (fnNameRef), not reported again.
+    fn valueHostDiags(t: Tables, p: ValuePos, r: FnRef, s: Summary) -> Diag[] {
+        if (!hostJudged(p) || isValueLabel(r.name)) return [];
+        const hr: HostReach = hostReachOf(s, t, r.sym, true);
+        const hc: string[] = hr.chain;
+        if (hc.length == 0 || (r.asValue && hc.length == 1)) return [];
+        let how: string = "it calls `" + hc[hc.length - 1] + "`, " + hr.what + ", through `" + chainText(hc) + "`";
+        if (hc.length == 1) how = "it calls `" + hc[0] + "`, " + hr.what;
+        if (r.asValue) how = "it hands `" + r.name.replace("()", "") + "` on as a function value, and it reaches `" + hc[hc.length - 1] + "`, " + hr.what + ", through `" + chainText(hc) + "`";
+        let again: string = "re-renders";
+        if (p.vk != ValueKind.RenderKind) again = "is recomputed";
+        let fix: string = "Call the host function from an event handler and keep its result in a cell, or compute the value in scrml";
+        if (hr.what.indexOf("stdlib module") >= 0) fix = fix + " (a standard-library host file proven to touch no DOM and call back into no page code joins the compiler's proven list, as `scrml:math` has)";
+        const msg: string = p.what + ": " + how + " — host code is outside the analysis: it can write a reactive cell (e.g. by firing a DOM event whose handler writes the one this position reads, and the position " + again + " without end), so the compiler cannot prove it writes no reactive cell, and a value position fails closed (§6.15). " + fix + ".";
+        return [newDiag(valueUnprovenCode(), msg, r.file, r.span)];
+    }
+
+    // Does the S483 host-code judgement reach this value position? A render expression — but a runtime
+    // `^{}` block with no single place (metaPos; metaBlockHostDiags judges its body), told by its `what` —
+    // or a position that re-runs when what it reads changes (`reruns`): a derived formula (not a locked
+    // value that only calls, `plainLocked` — a locked value / prop default reading a sibling cell or an
+    // attribute by its bare name is one, s483-bare-sibling-derived), a use-site value that reads a cell, a
+    // row binding or a forwarded field cell (r1).
+    fn hostJudged(p: ValuePos) -> boolean {
+        if (p.vk == ValueKind.RenderKind) return p.what.indexOf("the runtime `^{ }` block ") != 0;
+        return p.reruns;
+    }
+
+    // s483 q15b r1 (#2150 review HIGH-1), r2 (merged with s483-bare-sibling-derived, one source of truth),
+    // r3 (#2150 r2 review HIGH-1 / HIGH-2) — does a USE-SITE construction value read something that can
+    // change? A cell (`@x`, `@.`), state the field model does not see (hostStateReads), a field the
+    // binder resolved the read to (NField — what the emitted code reads, so it is free by construction,
+    // whatever block-local of the same name follows it) that is LIVE (liveFields: a cell by the merged
+    // field classification, or a locked field some use gives a live value), or a local the binder
+    // resolved it to that is bound OUTSIDE the value (a row binding, `<each … as r>`) — a name read free
+    // in the value by bareSibReads, the order-sensitive walk s483-bare-sibling-derived resolves a bare
+    // sibling read with (a lambda parameter, a block's local from its declaration on, a `for` / `given`
+    // / match-arm binder over its body). A declaration's own initializers are judged by initPos.
+    fn useLiveReads(g: Globals, t: Tables, lv: string[], v: AAttrValue) -> boolean {
+        const xs: AExpr[] = valueExprsDeep(v);
+        if (hostStateReads(t, xs)) return true;
+        let cands: string[] = [];
+        for (const x of xs) {
+            const tag: string = exprTag(x);
+            if (tag == "At" || tag == "AtItem") return true;
+            if (tag == "Name") {
+                const f: NameFact | not = nameFact(t.names, x.nid);
+                if (liveFieldFact(g, lv, f)) return true;
+                const c: boolean = match f {
+                    .NLocal(sym: s) :> true,
+                    .NField(decl: d) :> false,
+                    .NInst(decl: d) :> false,
+                    .NSurface(of: o) :> false,
+                    .NReq(id: r) :> false,
+                    .NConst(sym: s) :> false,
+                    .NStruct(owner: o) :> false,
+                    .NFn(sym: s) :> false,
+                    .NLength :> false,
+                    not :> false
+                };
+                const n: string = bareNameOf(x);
+                if (c && n != "" && cands.indexOf(n) < 0) cands = cands.concat([n]);
+            }
+        }
+        if (cands.length == 0) return false;
+        return bareSibReads(v, cands, []).length > 0;
+    }
+
+    // A name the binder resolved to a LIVE field (NField; fieldCellAt)?
+    fn liveFieldFact(g: Globals, lv: string[], f: NameFact | not) -> boolean {
+        return match f {
+            .NField(decl: d, inst: i, idx: k) :> fieldCellAt(g, lv, d, k),
+            .NLocal(sym: s) :> false,
+            .NInst(decl: d) :> false,
+            .NSurface(of: o) :> false,
+            .NReq(id: r) :> false,
+            .NConst(sym: s) :> false,
+            .NStruct(owner: o) :> false,
+            .NFn(sym: s) :> false,
+            .NLength :> false,
+            not :> false
+        };
+    }
+
+    // s483 q15b r3 (#2150 r2 review HIGH-1 / HIGH-2) — does a declaration's initializer (a child field's,
+    // a prop default) read a LIVE field by its bare name, as the binder resolved it (NField; liveFields)?
+    // A locked field that some use gives a live value (`<card k=(@n)/>`) TRACKS it (§66.9 rule 8; the
+    // Q21 pass's E-CONTRACT-003: "a locked field given a live value TRACKS it"), so a formula reading it
+    // re-runs on every change though the field model calls it a constant. The binder's resolution is the
+    // truth for "free": a read before a block-local of the same name reads the field.
+    fn readsLiveField(g: Globals, t: Tables, lv: string[], v: AAttrValue) -> boolean {
+        for (const x of valueExprsDeep(v)) {
+            if (exprTag(x) == "Name" && liveFieldFact(g, lv, nameFact(t.names, x.nid))) return true;
+        }
+        return false;
+    }
+
+    // s483 q15b r2 — the reads a value makes of state the field classification (fieldOf / sibCellReads)
+    // does not model: a request's state (`<#id>.data`), a validity surface, an instance. Each can change,
+    // so a value reading one re-runs (fail closed, as r1 judged it).
+    fn hostStateReads(t: Tables, xs: AExpr[]) -> boolean {
+        for (const x of xs) {
+            const f: NameFact | not = nameFact(t.names, x.nid);
+            const live: boolean = match f {
+                .NInst(decl: d) :> true,
+                .NSurface(of: o) :> true,
+                .NReq(id: r) :> true,
+                .NLocal(sym: s) :> false,
+                .NField(decl: d) :> false,
+                .NConst(sym: s) :> false,
+                .NStruct(owner: o) :> false,
+                .NFn(sym: s) :> false,
+                .NLength :> false,
+                not :> false
+            };
+            if (live) return true;
+        }
+        return false;
+    }
+
+    fn valueExprsDeep(v: AAttrValue) -> AExpr[] {
+        const e: AExpr | not = valueExpr(v);
+        if (e is not) return [];
+        return invExprsDeep(e);
+    }
+
+    // Is field `k` of declaration `d` LIVE (liveFields)? Unknown: yes (fail closed).
+    fn fieldCellAt(g: Globals, lv: string[], d: Sym, k: int) -> boolean {
+        const ds: DeclSrc | not = findDeclSrc(g, d);
+        if (ds is not) return true;
+        if (k < 0 || k >= ds.info.fields.length) return true;
+        return lv.indexOf(liveKey(d.id, k)) >= 0;
+    }
+
+    fn liveKey(d: int, k: int) -> string {
+        return "" + d + ":" + k;
+    }
+
+    // s483 q15b r3 (#2150 r2 review HIGH-1; PA correction S483: "A field declared with a constant default
+    // can be given a LIVE value at a use site (`<card k=(@n)/>`), and a locked field reading it then
+    // re-runs. Only match-arm / lambda binders are true constant seeds.") — the fields that can CHANGE for
+    // some instance, as `declId:idx` keys (liveKey), to a fixed point:
+    //   1. a CELL by the merged field classification (fieldIsCell: an attribute, a grant, a graph, a
+    //      derived or seeded field — s483-bare-sibling-derived's own source of truth);
+    //   2. a locked field some USE gives a value that is not a compile-time constant: the use-site value
+    //      re-runs by the test a use-site value position is judged with (useLiveReads over this set, or a
+    //      call that reaches a cell, lockedDerived — fail closed on a call it cannot follow). This is the
+    //      per-use detection the Q21 invariant pass makes (useInvs, E-CONTRACT-003: "a locked field this
+    //      use gives a value that is not a compile-time constant … TRACKS it"), applied to every field;
+    //   3. a locked field whose initializer reads a live sibling by its bare name (readsLiveField: `j` in
+    //      `<j:int=(k * 2)/>` with `k` live) or state outside the field model (hostStateReads).
+    // A use is found where the value positions are (declMarkup of every declaration and of the program);
+    // a construction the binder recorded (an AConstruct attribute fact) that this walk does not meet is a
+    // use it cannot see, and fails closed: every field is then live. A field every use gives a constant
+    // (or nothing) stays a constant seed (`<card k=(5)/>` and `<card/>`).
+    fn liveFields(g: Globals, t: Tables, ps: PlaceFact[]) -> string[] {
+        let lv: string[] = [];
+        let inits: LiveVal[] = [];
+        let all: string[] = [];
+        for (const ds of g.decls) {
+            let i: int = 0;
+            for (const f of ds.info.fields) {
+                const key: string = liveKey(ds.info.sym.id, i);
+                all = all.concat([key]);
+                if (fieldIsCell(f)) {
+                    lv = lv.concat([key]);
+                } else {
+                    inits = inits.concat([{ key: key, v: f.init }]);
+                }
+                i = i + 1;
+            }
+        }
+        let gives: LiveVal[] = [];
+        for (const ds2 of g.decls) {
+            for (const n of declMarkup(ds2)) { gives = gives.concat(nodeGives(t, n)); }
+        }
+        if (constructCount(t) > gives.length) return all;
+        let changed: boolean = true;
+        for (; changed; ) {
+            changed = false;
+            for (const u of gives) {
+                if (lv.indexOf(u.key) < 0 && (useLiveReads(g, t, lv, u.v) || lockedDerived(g, t, ps, u.v))) {
+                    lv = lv.concat([u.key]);
+                    changed = true;
+                }
+            }
+            for (const fi of inits) {
+                if (lv.indexOf(fi.key) < 0 && (readsLiveField(g, t, lv, fi.v) || hostStateReads(t, valueExprsDeep(fi.v)))) {
+                    lv = lv.concat([fi.key]);
+                    changed = true;
+                }
+            }
+        }
+        return lv;
+    }
+
+    // A locked, non-cell field's initializer (liveFields step 3), or the value a use gives a field (step 2).
+    type LiveVal:struct = { key: string, v: AAttrValue }
+
+    // The construction values the uses under `n` give (an AConstruct attribute of an MUse element),
+    // walked as nodePositions walks the value positions. A use whose declaration the binder did not
+    // record gives its value to key "?" (never a field: counted, not judged — its value position is).
+    fn nodeGives(t: Tables, n: ANode) -> LiveVal[] {
+        const k: ANodeK = n.k;
+        return match k {
+            .Elem(e: e) :> elemGives(t, e),
+            .Gather(f: lf) :> rowsGives(t, gatherRows(lf)),
+            // no-default-arm: no other node holds markup the value positions reach (nodePositions)
+            _ :> []
+        };
+    }
+
+    fn rowsGives(t: Tables, rows: ANode[]) -> LiveVal[] {
+        let out: LiveVal[] = [];
+        for (const r of rows) { out = out.concat(nodeGives(t, r)); }
+        return out;
+    }
+
+    fn elemGives(t: Tables, e: AElem) -> LiveVal[] {
+        let out: LiveVal[] = [];
+        const ef: ElemFact | not = elemFact(t.elems, e.nid);
+        const dsym: int = match ef {
+            .MUse(decl: d) :> d.id,
+            // no-default-arm: only a use constructs an instance
+            _ :> -1
+        };
+        for (const a of e.attrs) {
+            const i: int = constructIndex(attrFact(t.attrs, a.nid));
+            if (i >= 0) {
+                let key: string = "?";
+                if (dsym >= 0) key = liveKey(dsym, i);
+                out = out.concat([{ key: key, v: a.value }]);
+            }
+        }
+        for (const kid of e.kids) { out = out.concat(nodeGives(t, kid)); }
+        return out;
+    }
+
+    // How many construction attributes the binder recorded (AConstruct facts) — one liveFields' walk
+    // does not meet is a use it cannot see.
+    fn constructCount(t: Tables) -> int {
+        let n: int = 0;
+        for (const f of t.attrs.facts) {
+            if (constructIndex(f) >= 0) n = n + 1;
+        }
+        return n;
     }
 
     // The fix by shape (§6.15, verbatim).
@@ -57163,11 +57504,20 @@ ${
     }
 
     // "" — `sym` is not an unproven host-backed function; else how the diagnostic names it.
-    fn unprovenHostWhat(t: Tables, sym: int) -> string {
+    // s483 (s483-q15b-pure-marker; RULED S483, ruling:user-voice-scrml.md-S483-q15b-pure-marker,
+    // "Ruled + pure marker (Recommended)"; prov=pa-ruled:S483-fn-host-binding-proven) — `fnProven`:
+    // a user `<host>` binding declared `fn` (§21.3.3 rule 11: "A binding declared `fn` is a claim
+    // that the call is deterministic and has no effect"; the parser keeps the prefix, AFn.pure →
+    // Fn.pure) is PROVEN. Only a §6.15 value position asks with `fnProven` (valueHostDiags): the
+    // claim is the author's and unchecked (foreign JS), so the Q15 (a) render cap stays the run-time
+    // backstop. `<effect>` (Q11), `<request>` (Q14) and a runtime `^{}` block ask without it — a
+    // `fn` binding is still unproven there (not ruled; held as an owner question).
+    fn unprovenHostWhat(t: Tables, sym: int, fnProven: boolean) -> string {
         for (const f of t.fns) {
             if (f.sym.id == sym) {
                 const h: HostFn | not = f.host;
                 if (h is not) return "";
+                if (h.bind is given && fnProven && f.pure) return "";
                 if (h.bind is given) return "a `<host>`-backed function (§21.3.1)";
                 if (h.module != "" && pureHostFile(h.module, h.file)) return "";
                 if (h.module != "") return "a host-backed function of the stdlib module `scrml:" + h.module + "` (its `import:host` file `" + h.file + "`, §21.3.1.1), which is not on the compiler's list of stdlib host files proven to call back into no page code";
@@ -57178,6 +57528,12 @@ ${
     }
 
     fn hostChain(s: Summary, t: Tables, from: int) -> HostReach {
+        return hostReachOf(s, t, from, false);
+    }
+
+    // hostChain with a `fn`-declared `<host>` binding proven (unprovenHostWhat `fnProven`) — asked
+    // by the §6.15 value-position rule (valueHostDiags) only.
+    fn hostReachOf(s: Summary, t: Tables, from: int, fnProven: boolean) -> HostReach {
         let seen: int[] = [];
         let todo: int[] = [from];
         let via: int[] = [-1];
@@ -57188,7 +57544,7 @@ ${
                 seen = seen.concat([id]);
                 const i: int = nodeIdx(s.nodes, id);
                 if (i >= 0) {
-                    const what: string = unprovenHostWhat(t, id);
+                    const what: string = unprovenHostWhat(t, id, fnProven);
                     if (what != "") {
                         let out: string[] = [];
                         let k: int = at;

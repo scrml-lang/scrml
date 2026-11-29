@@ -53,12 +53,12 @@ const trapOf = (f) => { try { f(); return "no trap"; } catch (e) { return e && e
 // =============================================================================
 describe("rule 1 — `<host>` at file top level or as a direct child of `<program>`", () => {
   test("at file top: clean, and it emits no HTML", () => {
-    const r = clean(P("title() -> string = document.title", "<p id=\"t\">${title()}</p>"));
+    const r = clean(P("title() -> string = document.title", "let <tt:string=(title())/>\n<p id=\"t\">${@tt}</p>"));
     expect(r.core).not.toBe(null);
   });
 
   test("as a direct child of `<program>`: clean", () => {
-    clean("<program>\n<host>\n  title() -> string = document.title\n</host>\n<p>${title()}</p>\n</program>\n");
+    clean("<program>\n<host>\n  title() -> string = document.title\n</host>\nlet <tt:string=(title())/>\n<p>${@tt}</p>\n</program>\n");
   });
 
   test("nested inside an element: E-HOST-BINDING-PLACEMENT, the body never read as markup (before s473: it compiled as an HTML element with page text)", () => {
@@ -77,7 +77,7 @@ describe("rule 1 — `<host>` at file top level or as a direct child of `<progra
 // =============================================================================
 describe("rule 2 — each body line is blank, a `//` comment, `type Name:host`, a binding, or an `=` continuation", () => {
   test("blank lines, comments and a continuation line: clean", () => {
-    clean(P("\n  // the clipboard\n\n  lang() -> string\n      = navigator.language\n", "<p>${lang()}</p>"));
+    clean(P("\n  // the clipboard\n\n  lang() -> string\n      = navigator.language\n", "let <lg:string=(lang())/>\n<p>${@lg}</p>"));
   });
 
   test("prose: E-HOST-BINDING-MALFORMED", () => {
@@ -92,12 +92,12 @@ describe("rule 2 — each body line is blank, a `//` comment, `type Name:host`, 
     expect(codes("<host>\n  t() -> string = document.title  u() -> string = document.title\n</host>\n<program>\n<p>x</p>\n</program>\n")).toContain("E-HOST-BINDING-MALFORMED");
     expect(codes("<host>\n  t() -> string = document.title\r  u() -> string = document.title\n</host>\n<program>\n<p>x</p>\n</program>\n")).toContain("E-HOST-BINDING-MALFORMED");
     // a normal CRLF line is fine
-    clean("<host>\r\n  t() -> string = document.title\r\n</host>\r\n<program>\r\n<p>${t()}</p>\r\n</program>\r\n");
+    clean("<host>\r\n  t() -> string = document.title\r\n</host>\r\n<program>\r\nlet <tv:string=(t())/>\r\n<p>${@tv}</p>\r\n</program>\r\n");
   });
 
   test("L2 — `type Name:host` naming a built-in type (string, int, Object) is refused (E-SCOPE-010)", () => {
     for (const n of ["string", "int", "number", "bool", "Object", "Array", "Function", "void"]) {
-      expect([n, codes(P("  type " + n + ":host\n  f() -> string = document.title", "<p>${f()}</p>"))]).toEqual([n, ["E-SCOPE-010"]]);
+      expect([n, codes(P("  type " + n + ":host\n  f() -> string = document.title", "let <fv:string=(f())/>\n<p>${@fv}</p>"))]).toEqual([n, ["E-SCOPE-010"]]);
     }
   });
 
@@ -108,7 +108,7 @@ describe("rule 2 — each body line is blank, a `//` comment, `type Name:host`, 
   });
 
   test("a parameter list left open does not run into the next line or past `</host>`", () => {
-    const src = "<host>\n  f(x: int\n  g() -> string = document.title\n</host>\n<program>\n<p>${g()}</p>\n</program>\n";
+    const src = "<host>\n  f(x: int\n  g() -> string = document.title\n</host>\n<program>\nlet <gv:string=(g())/>\n<p>${@gv}</p>\n</program>\n";
     expect(codes(src)).toEqual(["E-HOST-BINDING-MALFORMED"]);
   });
 });
@@ -432,8 +432,8 @@ describe("rules 4 / 5 / 6 / 8 / 11 — the target's shape, roots, parameters and
 // =============================================================================
 describe("rule 9 — a binding is a file-scope function", () => {
   test("wrong arity: E-CALL-ARITY; a wrong argument type: E-TYPE-031", () => {
-    expect(codes(P("  vibrate(ms: int) -> bool = navigator.vibrate(ms)", "<p>${vibrate(1, 2)}</p>"))).toEqual(["E-CALL-ARITY"]);
-    expect(codes(P("  vibrate(ms: int) -> bool = navigator.vibrate(ms)", "<p>${vibrate(\"x\")}</p>"))).toEqual(["E-TYPE-031"]);
+    expect(codes(P("  vibrate(ms: int) -> bool = navigator.vibrate(ms)", "let <vb:bool=(vibrate(1, 2))/>\n<p>${@vb}</p>"))).toEqual(["E-CALL-ARITY"]);
+    expect(codes(P("  vibrate(ms: int) -> bool = navigator.vibrate(ms)", "let <vb:bool=(vibrate(\"x\"))/>\n<p>${@vb}</p>"))).toEqual(["E-TYPE-031"]);
   });
 
   test("a binding name bound twice, or also a function: E-SCOPE-010 (E-HOST-DUPLICATE folded in, round 2 item 8)", () => {
@@ -505,10 +505,10 @@ describe("rule 15 — handles are closed (a non-DOM Appendix H interface; `type 
   });
 
   test("a member read / method call on a non-DOM interface value: E-HOST-HANDLE-MEMBER (naming the binding to declare)", () => {
-    const src = P(H, "<p>${f()}</p>", "    function f() -> bool {\n        const m: MediaQueryList = mq(\"(min-width: 1px)\");\n        return m.matches;\n    }");
+    const src = P(H, "let <fb:bool=(f())/>\n<p>${@fb}</p>", "    function f() -> bool {\n        const m: MediaQueryList = mq(\"(min-width: 1px)\");\n        return m.matches;\n    }");
     expect(codes(src)).toEqual(["E-HOST-HANDLE-MEMBER"]);
     expect(errs(run(src))[0].message).toContain("<host>");
-    const src2 = P(H, "<p>${f()}</p>", "    function f() -> bool {\n        const m: MediaQueryList = mq(\"x\");\n        return m.addListener();\n    }");
+    const src2 = P(H, "let <fb:bool=(f())/>\n<p>${@fb}</p>", "    function f() -> bool {\n        const m: MediaQueryList = mq(\"x\");\n        return m.addListener();\n    }");
     expect(codes(src2)).toEqual(["E-HOST-HANDLE-MEMBER"]);
   });
 
@@ -532,16 +532,17 @@ describe("rule 15 — handles are closed (a non-DOM Appendix H interface; `type 
   });
 
   test("a handle is nominal and cannot be forged: `{}` is not a `MediaQueryList`, a `DOMRect` is not one, a string is not one", () => {
-    expect(codes(P(H, "<p>${f()}</p>", "    function f() -> bool {\n        const m: MediaQueryList = {};\n        return matches(m);\n    }"))).toEqual(["E-TYPE-STRUCT-CONTEXT"]);
+    expect(codes(P(H, "let <fb:bool=(f())/>\n<p>${@fb}</p>", "    function f() -> bool {\n        const m: MediaQueryList = {};\n        return matches(m);\n    }"))).toEqual(["E-TYPE-STRUCT-CONTEXT"]);
     expect(codes(P(H, "<p>x</p>", "    function f(e: Element) -> bool {\n        const r: DOMRect = rect(e);\n        return matches(r);\n    }"))).toEqual(["E-TYPE-031"]);
-    expect(codes(P(H, "<p>${matches(\"x\")}</p>"))).toEqual(["E-TYPE-031"]);
+    expect(codes(P(H, "let <mb:bool=(matches(\"x\"))/>\n<p>${@mb}</p>"))).toEqual(["E-TYPE-031"]);
   });
 
   test("a handle has no text: displayed, templated or joined, it is refused (no host toString runs)", () => {
-    expect(codes(P(H, "<p>${mq(\"x\")}</p>"))).toEqual(["E-TEXT-NON-PRIMITIVE"]);
-    expect(codes(P(H, "<p>${f()}</p>", "    function f() -> string {\n        const m: MediaQueryList = mq(\"x\");\n        return `v=${m}`;\n    }"))).toEqual(["E-TEXT-NON-PRIMITIVE"]);
-    expect(codes(P(H, "<p>${f()}</p>", "    function f() -> string {\n        const xs: MediaQueryList[] = [mq(\"x\")];\n        return xs.join(\",\");\n    }"))).toEqual(["E-TYPE-031"]);
-    expect(codes(P(H, "<p>${f()}</p>", "    function f() -> bool {\n        const m: MediaQueryList = mq(\"x\");\n        if (m) {\n            return true;\n        }\n        return false;\n    }"))).toEqual(["E-COND-NOT-BOOLEAN"]);
+    // s483 (s483-q15b-pure-marker): `mq` reads `window` (not a `fn` binding), so the display is also the Q15 (b) refusal
+    expect(codes(P(H, "<p>${mq(\"x\")}</p>"))).toEqual(["E-TEXT-NON-PRIMITIVE", "E-VALUE-WRITE-UNPROVEN"]);
+    expect(codes(P(H, "let <fs:string=(f())/>\n<p>${@fs}</p>", "    function f() -> string {\n        const m: MediaQueryList = mq(\"x\");\n        return `v=${m}`;\n    }"))).toEqual(["E-TEXT-NON-PRIMITIVE"]);
+    expect(codes(P(H, "let <fs:string=(f())/>\n<p>${@fs}</p>", "    function f() -> string {\n        const xs: MediaQueryList[] = [mq(\"x\")];\n        return xs.join(\",\");\n    }"))).toEqual(["E-TYPE-031"]);
+    expect(codes(P(H, "let <fb:bool=(f())/>\n<p>${@fb}</p>", "    function f() -> bool {\n        const m: MediaQueryList = mq(\"x\");\n        if (m) {\n            return true;\n        }\n        return false;\n    }"))).toEqual(["E-COND-NOT-BOOLEAN"]);
   });
 
   test("a cell holding a handle: refused by name (E-BOOTSTRAP-UNSUPPORTED)", () => {
@@ -572,7 +573,7 @@ const HOSTS = [
   "  setAttr(e: Element, s: string) = e.setAttribute(\"title\", s)",
 ].join("\n");
 const EXPOSE = ["title", "setTitle", "lang", "langs", "mq", "matches", "byId", "idOf", "byIdH", "anchor", "setText", "go", "setAttr"];
-const PROG = P(HOSTS, "<p id=\"t\">${title()}</p>");
+const PROG = P(HOSTS, "let <tt:string=(title())/>\n<p id=\"t\">${@tt}</p>");
 
 describe("emission — the target as literal JavaScript, the result checked (rules 7, 13, 18)", () => {
   let program;

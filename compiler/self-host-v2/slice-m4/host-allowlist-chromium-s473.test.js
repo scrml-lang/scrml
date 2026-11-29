@@ -299,7 +299,9 @@ suite("rule 8.7 — a compiled `src=` binding brand-checks an interface result (
     const d = mkdtempSync(join(tmpdir(), "s473-host-brand-"));
     writeFileSync(join(d, "scrml.toml"), "");
     writeFileSync(join(d, "glue.js"), glue);
-    writeFileSync(join(d, "app.scrml"), '<host src="./glue.js">\n  real() -> DOMRect\n  fake() -> DOMRect\n  w(r: DOMRect) -> number = r.width\n</host>\n<program>\n<p id="o">${w(' + call + '())}</p>\n</program>\n');
+    // s483 (s483-q15b-pure-marker): `real` reads layout (not deterministic, so not a `fn` binding), and in an
+    // interpolation it is Q15 (b)'s E-VALUE-WRITE-UNPROVEN — the one-shot read is a `let` seed, for both arms
+    writeFileSync(join(d, "app.scrml"), '<host src="./glue.js">\n  real() -> DOMRect\n  fake() -> DOMRect\n  w(r: DOMRect) -> number = r.width\n</host>\n<program>\nlet <wv:number=(w(' + call + '()))/>\n<p id="o">${@wv}</p>\n</program>\n');
     const out = join(d, "dist");
     const r = await compileFile(join(d, "app.scrml"), { outDir: out });
     expect(r.diagnostics.filter((x) => x.severity === "error").map((x) => x.code)).toEqual([]);

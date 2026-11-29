@@ -488,10 +488,10 @@ function drainQueues() {
       // s483 — the render queue's backstop (RULED S483, ruling:user-voice-scrml.md-S483-host-calls-render-request,
       // Q15 (a): "a run cap on the render queue now, matching the S482 effect cap, so no shape can hang").
       // A render / structure effect (an `Effect`: an interpolation, an attribute, an `if=` / `<each>`)
-      // writes no cell (§6.15). Refusing the host code it reaches at compile time (E-VALUE-WRITE-UNPROVEN)
-      // is NOT built: ruled (Q15 b), queued: lane s483-q15b-pure-marker. Today host glue that fires a DOM event whose
-      // handler writes the cell an interpolation reads re-queues that render (probe F9), forever in one
-      // flush before this cap. So one runs at most metaMaxRuns() times per flush; past that the cycle is
+      // writes no cell (§6.15). The host code it reaches is refused at compile time (E-VALUE-WRITE-UNPROVEN,
+      // Q15 b, built in s483-q15b-pure-marker) — except a `fn`-declared `<host>` binding, proven on its author's
+      // unchecked claim (§21.3.3 rule 11). Such glue that fires a DOM event whose handler writes the cell an
+      // interpolation reads re-queues that render (probe F9), forever in one flush without this cap. So one runs at most metaMaxRuns() times per flush; past that the cycle is
       // logged (once until the page next yields, `loopReported`) and the run skipped. A runtime
       // `^{}` block keeps its own cap. The stall bound below (s483 r2, RENDER_STALL_MS) bounds the same
       // loop when it laps through an awaited value (a new flush each lap, probe R10).
