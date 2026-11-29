@@ -41784,6 +41784,17 @@ ${
                 } else {
                     ts = checkValue(env, vt, sig[i], a.span, what + " (a `" + typeName(sig[i]) + "`)", ts);
                 }
+                // s483 r2 (#2143 r1 review N1): `.concat`'s result is typed from its RECEIVER
+                // (methodResult), so each element a tape LITERAL argument contributes TAKES the
+                // receiver's element type, typed literal or not (`[t]` is unproven; `[{ r: t, n: 1 }]`
+                // is a known `Outer[]` whose member `t` is unproven) — judged by the one rule every
+                // other written value takes (boundValue: recordTake walks the literal's elements and
+                // spreads, so an unproven element is judged at its whole depth, E-WRITE-INVARIANT-RT;
+                // checkLitFields judges a struct literal element's fields; innerBoundValue an
+                // element's own length bound). The parameter's own length is free (`ungranted`), so
+                // no length bound is asked of the argument. A non-literal argument is a value of a
+                // known type that fits (else refused above), judged where it took that type.
+                if (isArrayLit(a) && op == PrimOp.TapeConcat) ts = boundValue(env, a, sig[i], what, checkLitFields(env, a, ts));
             }
             i = i + 1;
         }
