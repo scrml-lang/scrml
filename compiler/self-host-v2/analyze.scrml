@@ -4405,6 +4405,119 @@ ${
         return out;
     }
 
+    // ---- bare sibling reads (s483-bare-sibling-derived) ----------------------------
+    // g-boot-bare-sibling-read-not-derived-s483 — §66.5.2: inside a declaration its attributes and
+    // child fields are bare read-only names of the current instance, so `<cs:Ph=(o ? Ph.B : Ph.A)/>`
+    // reads the sibling `o` exactly as `(@card.o ? …)` does. valueReads collects `@name` reads only;
+    // these walks give the SIBLING names an initializer reads bare, resolved as the binder resolves a
+    // bare name (resolveNameOf): a name bound nearer — a lambda / function parameter, a block's
+    // `let` / `const` / nested function, a `for` binder, a `given` name, a match / `!{}` arm's binder
+    // (`bound`), or an `import:host` binding of the file (the caller's `bound`) — is not the field.
+    // Whether the sibling is a CELL (so that the read makes the field derived, §66.9 rule 3) is the
+    // caller's (userFields).
+    fn bareSibReads(v: AAttrValue, sibs: string[], bound: string[]) -> string[] {
+        const e: AExpr | not = valueExpr(v);
+        if (e is not) return [];
+        return bareExprSibs(e, sibs, bound);
+    }
+
+    fn bareExprSibs(e: AExpr, sibs: string[], bound: string[]) -> string[] {
+        const k: AExprK = e.k;
+        return match k {
+            .Name(name: n) :> bareNameSib(n, sibs, bound),
+            .Lambda(params: ps, body: b, typed: tp) :> bareExprSibs(b, sibs, bound.concat(ps).concat(paramNames(tp))),
+            .BlockLambda(params: ps, body: b) :> bareBlockSibs(b, sibs, bound.concat(ps)),
+            .Handled(h: h) :> bareHandledSibs(h, sibs, bound),
+            // no-default-arm: every other form binds nothing — its sub-expressions are read in the same scope
+            _ :> bareListSibs(exprKids(e), sibs, bound)
+        };
+    }
+
+    fn bareNameSib(n: string, sibs: string[], bound: string[]) -> string[] {
+        if (sibs.indexOf(n) >= 0 && bound.indexOf(n) < 0) return [n];
+        return [];
+    }
+
+    fn bareListSibs(es: AExpr[], sibs: string[], bound: string[]) -> string[] {
+        let out: string[] = [];
+        for (const x of es) { out = out.concat(bareExprSibs(x, sibs, bound)); }
+        return out;
+    }
+
+    // A handling form: its subject in the enclosing scope; each arm's body with the arm's binders.
+    fn bareHandledSibs(h: AHandled, sibs: string[], bound: string[]) -> string[] {
+        let out: string[] = bareExprSibs(h.subject, sibs, bound);
+        for (const a of handledArms(h)) {
+            const inner: string[] = bound.concat(armBindNames(a.pat));
+            const b: AArmBody = a.body;
+            out = out.concat(bareListSibs(armExprOf(b), sibs, inner));
+            for (const blk of armBlockOf(b)) { out = out.concat(bareBlockSibs(blk, sibs, inner)); }
+        }
+        return out;
+    }
+
+    // A block: its own `let` / `const`, nested functions and bound loops are in scope over the whole
+    // block (a read before the declaration is the binder's E-SCOPE-001, not a field read).
+    fn bareBlockSibs(b: ABlock, sibs: string[], bound: string[]) -> string[] {
+        const inner: string[] = bound.concat(blockBindNames(b));
+        let out: string[] = [];
+        for (const s of b.stmts) { out = out.concat(bareStmtSibs(s, sibs, inner)); }
+        return out;
+    }
+
+    fn blockBindNames(b: ABlock) -> string[] {
+        let out: string[] = [];
+        for (const s of b.stmts) {
+            const k: AStmtK = s.k;
+            const ns: string[] = match k {
+                .Local(name: n) :> [n],
+                .LocalFn(f: f) :> [f.name],
+                .For(f: lf) :> forBoundName(lf),
+                // no-default-arm: only these statements bind a name in their block
+                _ :> []
+            };
+            out = out.concat(ns);
+        }
+        return out;
+    }
+
+    fn forBoundName(f: AFor) -> string[] {
+        const fb: AForBound | not = f.bound;
+        if (fb is given) return [fb.name];
+        return [];
+    }
+
+    // A `for`'s own binders: the iteration binder, or a counted head's `let`s (over the head and the body).
+    fn forBindNames(f: AFor) -> string[] {
+        const h: AForHead = f.head;
+        return match h {
+            .HIter(bind: b) :> [b.name],
+            .HCounted(init: i) :> blockBindNames(forInitBlock(f)),
+            .HForever :> [],
+            .HCond(cond: c) :> []
+        };
+    }
+
+    fn bareStmtSibs(s: AStmt, sibs: string[], bound: string[]) -> string[] {
+        const k: AStmtK = s.k;
+        const own: string[] = match k {
+            .Given(name: n) :> [n],
+            .For(f: lf) :> forBindNames(lf),
+            // no-default-arm: only `given` and `for` bind a name over their own head / blocks
+            _ :> []
+        };
+        const inner: string[] = bound.concat(own);
+        let out: string[] = bareListSibs(stmtExprs(s), sibs, inner);
+        for (const kb of stmtKidBlocks(s)) { out = out.concat(bareBlockSibs(kb, sibs, inner)); }
+        const fk: AStmtK = s.k;
+        const fnBody: string[] = match fk {
+            .LocalFn(f: f) :> bareBlockSibs(f.body, sibs, inner.concat(paramNames(f.params))),
+            // no-default-arm: a nested function is the one statement whose body stmtKidBlocks leaves out
+            _ :> []
+        };
+        return out.concat(fnBody);
+    }
+
     // An own-value type from its literal when no annotation is written (§66.3 rule 3).
     type RMaybeType:struct = { t: Type | not, st: AS }
 
@@ -5532,7 +5645,7 @@ ${
     // compile (boundaryOf: "persist" / "server" / "export", or "").
     fn fieldOf(te: TypeEnv, g: TypeInfo[], nid: int, span: ASpan, name: string, isLet: boolean, exported: boolean,
                aty: AType | not, init: AAttrValue, body: ADeclChild[], role: FieldRole, vals: AValidator[], where: int,
-               ix: InferCx, tab: OwnT[], bnd: string, pend: boolean, st0: AS) -> RField {
+               ix: InferCx, tab: OwnT[], bnd: string, pend: boolean, bare: string[], st0: AS) -> RField {
         let st: AS = st0;
         const rs: RSym = mint(reservedName(st, te.file, span, name), name);
         st = rs.st;
@@ -5573,7 +5686,10 @@ ${
         }
         const rg: RGraph = graphOf(te, g, ty, body, name, span, st);
         st = rg.st;
-        const reads: string[] = valueReads(init);
+        // s483 (g-boot-bare-sibling-read-not-derived-s483): `bare` — the sibling CELLS the initializer
+        // reads by their bare names (userFields), as `@decl.name` tokens: a read like any `@` read, so
+        // a locked field is DERIVED and a `let` one SEEDED (§66.9 rules 3–4), as `(@card.o)` makes it
+        const reads: string[] = valueReads(init).concat(bare);
         // s478 (s478-boot-pending-tape-grants) — a PENDING tape's edit grants are its post-type's
         // (§13.9.1 rule 4, RULED S478: "needs `replace` in the tape's grants (`(not to S[replace])`)
         // like any other tape"): `(not to S[g])` resolves to `S[g] | not`, and the edits are read
@@ -5613,7 +5729,7 @@ ${
             // E-DERIVED-ENGINE-NO-RULES ("Transitions are determined by the
             // source, not authored"); `let` is the seeded, writable form.
             mode = FieldMode.Derived;
-            if (rg.graph is given) st = derivedRules(te.file, body, cellReads(init), st);
+            if (rg.graph is given) st = derivedRules(te.file, body, cellReads(init) || bare.length > 0, st);
         }
         // s475 (s475-boot-lifecycle-type): which DECLARATION may carry the lifecycle type it was given
         // (a lifecycle other than `(not to T)` was refused where it was read: no second report)
@@ -6489,13 +6605,18 @@ ${
 
     // A user declaration's fields (L17): attributes in opener order, then child
     // fields in body order.
-    fn userFields(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], st0: AS) -> RFields {
+    // `hostNames` (s483-bare-sibling-derived): the file's `import:host` bindings — a bare name the
+    // binder resolves to one of them before a field (resolveNameOf), so it is no sibling read.
+    fn userFields(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], hostNames: string[], st0: AS) -> RFields {
         let st: AS = st0;
         let out: FieldInfo[] = [];
+        const bare: SibReads[] = sibCellReads(te, g, d, ix, tab, hostNames, st);
+        let bi: int = 0;
         for (const a of d.attrs) {
-            const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, st);
+            const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, sibTokens(d.name, bare, bi), st);
             out = out.concat([r.f]);
             st = r.st;
+            bi = bi + 1;
         }
         for (const c of childFields(d.body)) {
             if (hasFlag(c.mods, "single")) {
@@ -6503,9 +6624,10 @@ ${
                 // inside N instances cannot be one instance.
                 st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + d.name + ">` — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
             }
-            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, st);
+            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
             out = out.concat([r2.f]);
             st = r2.st;
+            bi = bi + 1;
         }
         // s475-boot-file-scope-own-value — a declaration with an OWN VALUE (`let <count:int=7/>` written
         // outside `<program>`, the shape a library exports): §66.7.1 "`@x` … reads … the SHARED instance
@@ -6516,11 +6638,121 @@ ${
         // table, no surface-name check). `@count` reads it (resolveAtOf), a write in the defining file
         // writes it (placeAt, §66.14 rule 2); another file's write stays refused (⚑ O2 / O39).
         if (ownValued(te, d)) {
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
         }
         return { fs: out, st: st };
+    }
+
+    // s483 (g-boot-bare-sibling-read-not-derived-s483) — §66.9 rule 3: "A locked declaration whose
+    // initializer reads cells is DERIVED"; §66.5.2: inside a declaration its attributes and child fields
+    // are bare names of the current instance. So a bare read of a sibling CELL makes a field derived
+    // (a `let` one seeded), as the `@decl.name` spelling does. `SibReads`: per field of `d` (attributes
+    // in opener order, then child fields — userFields' order), the sibling cells its initializer (an
+    // attribute's default, a child field's initializer) reads bare.
+    type SibReads:struct = { names: string[] }
+
+    // A sibling is a CELL when it can change: it carries a grant (`let`, a sequence's edits, a `rule=`
+    // graph) or it is derived — it reads a cell itself, by `@`, a call (valueReads), or a bare sibling
+    // read (to a fixed point). A CONSTANT sibling (locked, no grant, reading no cell) is not one, so
+    // reading it bare leaves the field locked (§66.9 rule 1). An attribute is a cell only by its default
+    // in this sense; what a use sets it to is that instance's (§66.9 rule 8). A field's read of itself is
+    // not a sibling read. To learn which siblings are cells the fields are built once with no bare reads;
+    // that pass's state is discarded (AS is a value — no report, no minted symbol of it is kept).
+    fn sibCellReads(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], hostNames: string[], st: AS) -> SibReads[] {
+        const kids: ADecl[] = childFields(d.body);
+        let sibs: string[] = [];
+        for (const a of d.attrs) { sibs = sibs.concat([a.name]); }
+        for (const c of kids) { sibs = sibs.concat([c.name]); }
+        let raw: SibReads[] = [];
+        let anyBare = false;
+        for (const a of d.attrs) {
+            const ns: string[] = bareSibReads(a.dflt, sibsBut(sibs, a.name), hostNames);
+            if (ns.length > 0) anyBare = true;
+            raw = raw.concat([{ names: ns }]);
+        }
+        for (const c of kids) {
+            const ns2: string[] = bareSibReads(c.own, sibsBut(sibs, c.name), hostNames);
+            if (ns2.length > 0) anyBare = true;
+            raw = raw.concat([{ names: ns2 }]);
+        }
+        if (!anyBare) return raw;
+        let cells: int[] = [];
+        let i: int = 0;
+        for (const a of d.attrs) {
+            const ra: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, [], st);
+            if (fieldIsCell(ra.f)) cells = cells.concat([i]);
+            i = i + 1;
+        }
+        for (const c of kids) {
+            const rc: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, [], st);
+            if (fieldIsCell(rc.f)) cells = cells.concat([i]);
+            i = i + 1;
+        }
+        let changed = true;
+        for (; changed; ) {
+            changed = false;
+            let j: int = 0;
+            for (const r of raw) {
+                if (cells.indexOf(j) < 0 && readsSibCell(r.names, sibs, cells)) {
+                    cells = cells.concat([j]);
+                    changed = true;
+                }
+                j = j + 1;
+            }
+        }
+        let out: SibReads[] = [];
+        for (const r2 of raw) {
+            let keep: string[] = [];
+            for (const n of r2.names) {
+                if (cells.indexOf(sibs.indexOf(n)) >= 0 && keep.indexOf(n) < 0) keep = keep.concat([n]);
+            }
+            out = out.concat([{ names: keep }]);
+        }
+        return out;
+    }
+
+    fn fieldIsCell(f: FieldInfo) -> boolean {
+        return grantsAny(f.grants) || f.graph is given || f.mode == FieldMode.Derived || f.mode == FieldMode.Seeded;
+    }
+
+    fn readsSibCell(names: string[], sibs: string[], cells: int[]) -> boolean {
+        for (const n of names) {
+            if (cells.indexOf(sibs.indexOf(n)) >= 0) return true;
+        }
+        return false;
+    }
+
+    // The sibling names other than the field's own.
+    fn sibsBut(sibs: string[], own: string) -> string[] {
+        let out: string[] = [];
+        for (const n of sibs) {
+            if (n != own) out = out.concat([n]);
+        }
+        return out;
+    }
+
+    // Field `i`'s bare sibling-cell reads as read tokens, `@decl.name` (the author's `@` spelling of
+    // the same read: readsPhrase names it, cellReads counts it, derivedCycles finds no program node).
+    fn sibTokens(dname: string, bare: SibReads[], i: int) -> string[] {
+        if (i < 0 || i >= bare.length) return [];
+        let out: string[] = [];
+        for (const n of bare[i].names) { out = out.concat(["@" + dname + "." + n]); }
+        return out;
+    }
+
+    // The `import:host` bindings of `file` — names nearer than a declaration's fields (resolveNameOf).
+    fn hostNamesOf(files: FileAst[], file: string) -> string[] {
+        let out: string[] = [];
+        for (const f of files) {
+            if (f.path == file) {
+                for (const h of hostImportsOfItems(f.items)) {
+                    for (const n of h.names) { out = out.concat([n.name]); }
+                }
+            }
+        }
+        return out;
     }
 
     // s475-boot-file-scope-own-value — the declarations whose own value is built as their instance's value:
@@ -6570,7 +6802,7 @@ ${
                     for (const iv of d.invs) {
                         st = addDiag(st, te.file, iv.span, "E-BOOTSTRAP-UNSUPPORTED", "`invariant (" + iv.text + ")` on the program cell `" + d.name + "` is not judged by the bootstrap — an invariant stands on a declaration that defines fields (`<" + d.name + ":struct> … </> invariant (…)`) or on a `type X:struct` (§66.13.5; INTERIM, g-boot-invariant-nested-field-s483)");
                     }
-                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, st);
+                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, [], st);
                     out = out.concat([r.f]);
                     st = r.st;
                 }
@@ -8921,7 +9153,7 @@ ${
                 st = r.st;
                 single = true;
             } else if (d is given) {
-                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, st);
+                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, hostNamesOf(files, ds.file), st);
                 fields = r2.fs;
                 st = r2.st;
                 single = hasFlag(d.mods, "single");
