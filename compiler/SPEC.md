@@ -8572,8 +8572,8 @@ case reads the same in all three rules.
   and r6 alike). Cost, stated (#2123 r6 review MED-1): the stretch a delayed run begins also holds any task already
   queued then, so on a page that carries a stopped loop an effect such a task runs twice in that stretch shows its
   first value until its own delayed run, about one bound later (probe `two_writes`, happy-dom under bun: a page
-  timer writing one cell twice per task every 1 ms beside a stopped self-ring — r6 stale 28.5–57% of checks in ~1 s
-  episodes, r5 0%; with no loop on the page 0%; Chromium `loopwrite` / `loopburst` not reproduced; the display is
+  timer writing one cell twice per task every 1–16 ms beside a stopped self-ring — r6 stale in 7 of 12 runs, up to
+  57% of checks (1 ms), in ~1 s episodes; r5 0%; with no loop on the page 0%; Chromium `loopwrite` / `loopburst` not reproduced; the display is
   right after the delayed run).)*
 
 **Outside the analysis, stated.** As for effects (§6.7.4 rule 6): a value position that calls the server, whose

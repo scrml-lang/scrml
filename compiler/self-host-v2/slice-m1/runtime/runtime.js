@@ -145,11 +145,13 @@ const effectQueue = new Set();
 // above. Without this a loop with two drivers never ended — each one's delayed retry re-ran the other with a
 // fresh bound, so the page froze about a second at a time, back to back, logging each time (#2123 r4 review,
 // probes N3_coupled_meta, chain_retry). The mark clears after a watch in which the effect ran without being
-// skipped. The cost: after a stall, an effect's second run in its next watch waits about the bound, once.
+// skipped. The cost: after a stall, an effect's second run in its next watch waits about the bound, once;
+// since r6, likewise an effect run twice by a task already queued when a delayed retry fires (below).
 // The delayed run is dropped if the effect has run since it was skipped (nothing is left to show).
 // (s483 r6) The watch a delayed retry begins is a retry for every effect that runs in it, not only the
-// re-queued one: that watch holds only the timer task and what its lap causes, so only effects downstream of
-// a stopped loop are affected. Without this, a ring gated by a stopped loop's value (open on every other
+// re-queued one. That watch also holds any task already queued when the timer fires (under bun, a page timer
+// due at the same moment): an effect such a task runs twice there shows its first value until its own delayed
+// run, about one bound later (#2123 r6 review MED-1, probe two_writes). Without this, a ring gated by a stopped loop's value (open on every other
 // lap) cleared its mark in the lap where it was closed and started afresh on the next, freezing about a
 // second in every two and logging each time (#2123 r5 review, probe N4_alt_gate). A loop the page itself
 // restarts (a timer or a stream re-opening a closed ring after a whole watch without a lap) is a new stall:
