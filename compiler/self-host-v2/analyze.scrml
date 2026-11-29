@@ -12044,7 +12044,7 @@ ${
                         if (where != "") {
                             let kw: string = "const";
                             if (c.mutable) kw = "let";
-                            out = out.concat([{ what: "the initializer of `" + kw + " " + c.name + "`, written inside " + where + " (it has no single place in the body's run, so it computes a value, §7.6 R3),", vk: ValueKind.InitKind, v: AAttrValue.Bare(c.init), span: c.span, file: f.path, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false }]);
+                            out = out.concat([{ what: "the initializer of `" + kw + " " + c.name + "`, written inside " + where + " (it has no single place in the body's run, so it computes a value, §7.6 R3),", vk: ValueKind.InitKind, v: AAttrValue.Bare(c.init), span: c.span, file: f.path, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false }]);
                         }
                     }
                 }
@@ -12094,7 +12094,7 @@ ${
         const b: ABlock | not = runOfNode(m);
         let bl: ABlock = { nid: -1, span: m.span, stmts: [] };
         if (b is given) bl = b;
-        return { what: "the runtime `^{ }` block " + where + " (it has no single place in the body's run, so it is a value position — the Q5 rider, §22.5),", vk: ValueKind.RenderKind, v: AAttrValue.Braced(bl, ""), span: m.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
+        return { what: "the runtime `^{ }` block " + where + " (it has no single place in the body's run, so it is a value position — the Q5 rider, §22.5),", vk: ValueKind.RenderKind, v: AAttrValue.Braced(bl, ""), span: m.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false };
     }
 
     // The runtime `^{ }` blocks (a `Run` node with a meta marker) in `n`, at any depth.
@@ -12240,7 +12240,7 @@ ${
         let out: Diag[] = [];
         for (const ds of g.decls) {
             for (const n of declMarkup(ds)) {
-                for (const p of nodePositions(t, n, ds.file)) {
+                for (const p of nodePositions(g, t, [], n, ds.file)) {
                     if (p.vk == ValueKind.RenderKind) out = out.concat(displayDiags(cx, ws, reads, p));
                 }
             }
@@ -49506,7 +49506,15 @@ ${
     // is a FormulaKind position only because it CALLS something (valueReads counts a call) while neither
     // it nor any function it calls reads a cell (lockedDerived) — not derived (Q13: "the
     // derived-iff-reads-a-cell half stands"), so A3 (derivedUntrackedDiags) does not apply to it.
-    type ValuePos:struct = { what: string, vk: ValueKind, v: AAttrValue, span: ASpan, file: string, pending: boolean, cellInit: boolean, pendWhy: string, pendCall: string, pendSelf: string, plainLocked: boolean }
+    // `reruns` (s483 q15b r1, #2150 review HIGH-1): an initializer / formula position that RE-RUNS when
+    // something it reads changes — the S483 host judgement's (hostJudged) test for a non-render position:
+    // a derived formula (not `plainLocked`), a locked initializer or prop default that reads a sibling
+    // field or prop by its bare name (hostLiveReads — lockedDerived counts only `@` reads, so it is
+    // `plainLocked` though it tracks the prop), and a use-site construction value that reads a cell, a
+    // row binding or a forwarded field, directly or through a call (§66.9 rule 1: "one that reads a cell
+    // is derived"). A constant seed (a use-site value or locked value that reads nothing that changes)
+    // is not.
+    type ValuePos:struct = { what: string, vk: ValueKind, v: AAttrValue, span: ASpan, file: string, pending: boolean, cellInit: boolean, pendWhy: string, pendCall: string, pendSelf: string, plainLocked: boolean, reruns: boolean }
 
     // `ps`: the placement, when known (valueServerDiags) — it tells a server call from any
     // other call in a `(not to T)` cell's initializer (initPos); [] where it is not known
@@ -49521,7 +49529,7 @@ ${
             } else if (d is given) {
                 out = out.concat(declInits(g, t, ps, d, "@" + d.name, ds.file, false, true));
             }
-            for (const n of declMarkup(ds)) { out = out.concat(nodePositions(t, n, ds.file)); }
+            for (const n of declMarkup(ds)) { out = out.concat(nodePositions(g, t, ps, n, ds.file)); }
         }
         return out;
     }
@@ -49599,7 +49607,10 @@ ${
     fn initPos(g: Globals, t: Tables, ps: PlaceFact[], isLet: boolean, v: AAttrValue, path: string, span: ASpan, file: string, life: boolean, cell: boolean, outside: boolean, attr: boolean) -> ValuePos {
         const rc: CellReach = lifeReach(g, t, v, ps, life);
         const derived: boolean = life ? lifeDerived(t, file, v, ps, rc) : valueReads(v).length > 0;
-        if (!isLet && derived) return { what: lockedWhat(g, t, ps, v, path, attr), vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: !lockedDerived(g, t, ps, v) };
+        if (!isLet && derived) {
+            const pl: boolean = !lockedDerived(g, t, ps, v);
+            return { what: lockedWhat(g, t, ps, v, path, attr), vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: pl, reruns: !pl || hostLiveReads(t, v) };
+        }
         let why: string = "";
         let oc: string = "";
         let self: string = "";
@@ -49613,7 +49624,7 @@ ${
             // r3 (cosmetic): the waiting call may BE the opaque one (a client `!` carrier, `pick(@id)`)
             self = pendOpaqueWhy(path, "it calls `" + oc + "`", rc.open);
         }
-        return { what: "the initializer of `" + path + "`", vk: ValueKind.InitKind, v: v, span: span, file: file, pending: life, cellInit: cell, pendWhy: why, pendCall: oc, pendSelf: self, plainLocked: false };
+        return { what: "the initializer of `" + path + "`", vk: ValueKind.InitKind, v: v, span: span, file: file, pending: life, cellInit: cell, pendWhy: why, pendCall: oc, pendSelf: self, plainLocked: false, reruns: false };
     }
 
     // s475 S4 r1 (F1) — a `(not to T)` cell's initializer is derived when locked and it reads a
@@ -49947,10 +49958,10 @@ ${
         return false;
     }
 
-    fn nodePositions(t: Tables, n: ANode, file: string) -> ValuePos[] {
+    fn nodePositions(g: Globals, t: Tables, ps: PlaceFact[], n: ANode, file: string) -> ValuePos[] {
         const k: ANodeK = n.k;
         return match k {
-            .Elem(e: e) :> elemPositions(t, e, file),
+            .Elem(e: e) :> elemPositions(g, t, ps, e, file),
             .Interp(e: x) :> [interpPos(x, n.span, file)],
             .Text(text: s) :> [],
             .DeclNode(d: d) :> [],          // refused where it stands
@@ -49958,32 +49969,32 @@ ${
             .Effect(w: w) :> [],            // a lifecycle body — the effect rule's (§6.7.4), not a value position
             .Run(b: rb0) :> [],            // s478: body-top statements — a statement list, not a value position (§40.8)
             .Request(r: r) :> [],            // a lifecycle body — the request rule's (§6.7.7), not a value position
-            .Gather(f: lf) :> tier0Positions(t, lf, n.span, file)
+            .Gather(f: lf) :> tier0Positions(g, t, ps, lf, n.span, file)
         };
     }
 
     // s469 — a Tier-0 `${ for … lift … }` is a render expression (§6.15 item 3:
     // "including … a Tier-0 `${ for … lift … }` block (§17.4)"): its loop —
     // head, body and lifted values — and every render position of its rows.
-    fn tier0Positions(t: Tables, f: AFor, span: ASpan, file: string) -> ValuePos[] {
+    fn tier0Positions(g: Globals, t: Tables, ps: PlaceFact[], f: AFor, span: ASpan, file: string) -> ValuePos[] {
         const loop: ABlock = { nid: -1, span: f.span, stmts: [forAsStmt(f)] };
         let what: string = "the `" + "$" + "{ for … }` loop";
         if (isTier0If(f)) what = "the `" + "$" + "{ if … }`";
-        let out: ValuePos[] = [{ what: what, vk: ValueKind.RenderKind, v: AAttrValue.Braced(loop, ""), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false }];
-        for (const r of gatherRows(f)) { out = out.concat(nodePositions(t, r, file)); }
+        let out: ValuePos[] = [{ what: what, vk: ValueKind.RenderKind, v: AAttrValue.Braced(loop, ""), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false }];
+        for (const r of gatherRows(f)) { out = out.concat(nodePositions(g, t, ps, r, file)); }
         return out;
     }
 
     fn interpPos(x: AExpr, span: ASpan, file: string) -> ValuePos {
-        return { what: "the interpolation", vk: ValueKind.RenderKind, v: AAttrValue.Bare(x), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
+        return { what: "the interpolation", vk: ValueKind.RenderKind, v: AAttrValue.Bare(x), span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false };
     }
 
-    fn elemPositions(t: Tables, e: AElem, file: string) -> ValuePos[] {
+    fn elemPositions(g: Globals, t: Tables, ps: PlaceFact[], e: AElem, file: string) -> ValuePos[] {
         let out: ValuePos[] = [];
         for (const a of e.attrs) {
-            if (isValueAttr(a.name) && computedValue(a.value)) out = out.concat([attrPos(attrFact(t.attrs, a.nid), e.tag, a, file)]);
+            if (isValueAttr(a.name) && computedValue(a.value)) out = out.concat([attrPos(g, t, ps, attrFact(t.attrs, a.nid), e.tag, a, file)]);
         }
-        for (const k of e.kids) { out = out.concat(nodePositions(t, k, file)); }
+        for (const k of e.kids) { out = out.concat(nodePositions(g, t, ps, k, file)); }
         return out;
     }
 
@@ -49997,7 +50008,7 @@ ${
         return name != "as";
     }
 
-    fn attrPos(k: AttrKind | not, tag: string, a: AAttr, file: string) -> ValuePos {
+    fn attrPos(g: Globals, t: Tables, ps: PlaceFact[], k: AttrKind | not, tag: string, a: AAttr, file: string) -> ValuePos {
         const named: string = "the `" + a.name + "=` value on `<" + tag + ">`";
         const what: string = match k {
             .AIf :> "the `if=` condition on `<" + tag + ">`",
@@ -50016,9 +50027,16 @@ ${
         };
         // a use-site construction value is an initializer of the instance's
         // field (§6.15 list item 1, §66.9 rule 8)
+        // s483 q15b r1 (#2150 review HIGH-1): one that reads a cell, a row binding or a forwarded
+        // field — directly (hostLiveReads) or through a call (lockedDerived's callReach) — is derived
+        // (§66.9 rule 1) and re-runs when what it reads changes (`reruns`); a constant seed does not.
         let vk: ValueKind = ValueKind.RenderKind;
-        if (isConstructAttr(k)) vk = ValueKind.InitKind;
-        return { what: what, vk: vk, v: a.value, span: a.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false };
+        let reruns: boolean = false;
+        if (isConstructAttr(k)) {
+            vk = ValueKind.InitKind;
+            reruns = hostLiveReads(t, a.value) || lockedDerived(g, t, ps, a.value);
+        }
+        return { what: what, vk: vk, v: a.value, span: a.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: reruns };
     }
 
     fn isConstructAttr(k: AttrKind | not) -> boolean {
@@ -50080,10 +50098,14 @@ ${
     // directly, through a scrml wrapper at any depth, or a wrapper handed on as a value — is
     // E-VALUE-WRITE-UNPROVEN (§6.15, the fail-closed half), naming the position, the chain and the fix.
     // Which host code is unproven is `hostChain`'s, allow-list and all (`scrml:math` / `scrml:random` stay
-    // proven), as hostDiags reads it for `<effect>`. NOT judged here, as the ruling does not reach them:
-    // an initializer (a `let` seed, a use-site construction value, a locked value that reads no cell —
-    // `plainLocked`, not derived by Q13): each runs at construction, a first read (memoized) or a reset,
-    // never again because a cell it read changed; a runtime `^{}` block with no single place
+    // proven), as hostDiags reads it for `<effect>`. s483 q15b r1 (#2150 review HIGH-1): every derived
+    // formula the ruling covers is judged, as is every position that re-runs when what it reads changes
+    // (ValuePos `reruns`): a use-site construction value that reads a cell, a row binding or a forwarded
+    // field, directly or through a call (§66.9 rule 1: "one that reads a cell is derived"), and a locked
+    // field / prop default that reads a sibling field or prop by its bare name. NOT judged here, as the
+    // ruling does not reach them: an initializer that does not re-run (a `let` seed; a use-site value or
+    // a locked value that reads nothing that changes — a constant seed): each runs at construction, a
+    // first read (memoized) or a reset, never again; a runtime `^{}` block with no single place
     // (metaBlockHostDiags refuses its body, once); a READ of a derived cell or of a shared instance (a
     // `formula of` / `construction of` reference) — a formula is judged at its own declaration, and an
     // initializer is not judged. A `<host>` function itself named as a value is the binder's refusal
@@ -50097,7 +50119,7 @@ ${
         if (hc.length == 1) how = "it calls `" + hc[0] + "`, " + hr.what;
         if (r.asValue) how = "it hands `" + r.name.replace("()", "") + "` on as a function value, and it reaches `" + hc[hc.length - 1] + "`, " + hr.what + ", through `" + chainText(hc) + "`";
         let again: string = "re-renders";
-        if (p.vk == ValueKind.FormulaKind) again = "is recomputed";
+        if (p.vk != ValueKind.RenderKind) again = "is recomputed";
         let fix: string = "Call the host function from an event handler and keep its result in a cell, or compute the value in scrml";
         if (hr.what.indexOf("stdlib module") >= 0) fix = fix + " (a standard-library host file proven to touch no DOM and call back into no page code joins the compiler's proven list, as `scrml:math` has)";
         const msg: string = p.what + ": " + how + " — host code is outside the analysis: it can write a reactive cell (e.g. by firing a DOM event whose handler writes the one this position reads, and the position " + again + " without end), so the compiler cannot prove it writes no reactive cell, and a value position fails closed (§6.15). " + fix + ".";
@@ -50106,10 +50128,50 @@ ${
 
     // Does the S483 host-code judgement reach this value position? A render expression — but a runtime
     // `^{}` block with no single place (metaPos; metaBlockHostDiags judges its body), told by its `what` —
-    // or a derived formula (not a locked value that only calls, `plainLocked`).
+    // or a position that re-runs when what it reads changes (`reruns`): a derived formula (not a locked
+    // value that only calls, `plainLocked`), a locked value / prop default reading a sibling field or prop
+    // by its bare name, a use-site value that reads a cell, a row binding or a forwarded field (r1).
     fn hostJudged(p: ValuePos) -> boolean {
         if (p.vk == ValueKind.RenderKind) return p.what.indexOf("the runtime `^{ }` block ") != 0;
-        if (p.vk == ValueKind.FormulaKind) return !p.plainLocked;
+        return p.reruns;
+    }
+
+    // s483 q15b r1 (#2150 review HIGH-1) — does the value read something that can change, by name: a cell
+    // (`@x`, `@.`), a declaration field or prop by its bare name (a sibling field / prop in a locked
+    // initializer or prop default; a forwarded field in a use-site value inside a render), an instance, a
+    // validity surface, a request's state, or a local that the value does not bind itself (a row binding,
+    // `<each … as r>`). A lambda's / block lambda's own parameters are not (they are bound in the value);
+    // a constant, a function name, a struct step, `.length` are not. lockedDerived counts only `@` reads
+    // (cellReads), so a bare prop read `u:int=(h() + t)` left the formula `plainLocked` although it re-runs
+    // on `t` (the Chromium controls) and the write rule names it derived. This is the host judgement's
+    // classifier only; the field-mode classification of a bare sibling read (fieldOf) is lane
+    // s483-bare-sibling-derived's (g-boot-bare-sibling-read-not-derived-s483).
+    fn hostLiveReads(t: Tables, v: AAttrValue) -> boolean {
+        const e: AExpr | not = valueExpr(v);
+        if (e is not) return false;
+        const xs: AExpr[] = invExprsDeep(e);
+        let bound: int[] = [];
+        for (const x of xs) {
+            for (const s of lambdaSyms(valueFact(t.values, x.nid))) { bound = bound.concat([s.id]); }
+        }
+        for (const x of xs) {
+            const tag: string = exprTag(x);
+            if (tag == "At" || tag == "AtItem") return true;
+            const f: NameFact | not = nameFact(t.names, x.nid);
+            const live: boolean = match f {
+                .NLocal(sym: s) :> bound.indexOf(s.id) < 0,
+                .NField(decl: d) :> true,
+                .NInst(decl: d) :> true,
+                .NSurface(of: o) :> true,
+                .NReq(id: r) :> true,
+                .NConst(sym: s) :> false,
+                .NStruct(owner: o) :> false,
+                .NFn(sym: s) :> false,
+                .NLength :> false,
+                not :> false
+            };
+            if (live) return true;
+        }
         return false;
     }
 
