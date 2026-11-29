@@ -18,6 +18,16 @@
 //      invariant-bearing type: a `-> Range` function's return, a construction member, an annotated local, an
 //      argument. RED ON 1c44d9f36: s01 / s02 / s04 answer 200 and run their INSERT with `lo = 9, hi = 3`.
 //   L1 (LOW) — a route's 400 names the invariant's owner without the declaration's file:line.
+//
+// s483 fix r2 (#2143 r1 re-review):
+//   N1 (MED, pre-existing) — a tape-literal argument of `.concat` (`e.concat([t])`, `[...rows]`, a ternary
+//      element, a struct-literal element with a row member) put an unproven value into a known `Range[]`
+//      unchecked, and the result read as proven everywhere after. RED ON 1da625511: those F3 rows answer 200
+//      and run their INSERT with `lo = 9, hi = 3`.
+//   L1 (LOW) — on a channel WITH a fold, a frame that breaks an invariant took the "a concurrent edit can
+//      explain it" path (`__refused`, the forger kept open). The invariant judgement reads the frame alone, so
+//      it now runs first and closes 1008 on both branches. RED ON 1da625511: the interleaving forger gets
+//      `__refused` and is never closed.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -197,7 +207,9 @@ describe("F2 — the relay judges every frame by the cell type's invariants (§3
         evil.ws.send(frame(...bads[i]));
         expect(await until(() => evil.closed() !== null)).toBe(true);
         expect(evil.closed().code).toBe(1008);
-        expect(evil.closed().reason).toContain("the relay's fold refuses it");
+        // r2 (L1): the invariants are judged before the fold's explanation rule — the frame alone breaks one
+        expect(evil.closed().reason).toContain("the relay refuses it");
+        expect(evil.closed().reason).toContain("breaks an invariant");
       }
       expect(obs.got.length).toBe(goods.length);
       const J = await w.raw();
@@ -207,6 +219,31 @@ describe("F2 — the relay judges every frame by the cell type's invariants (§3
       expect(holdsBad(rep.__base)).toBe(false);
       expect(holdsBad(rep.__frames)).toBe(false);
       expect(rep.__base.__cells.r).toEqual(good);
+    } finally { w.done(); }
+  });
+
+  test("r2 L1 — on a channel WITH a fold, a forger interleaving with an honest peer is closed 1008, never `__refused`: no concurrent edit explains an invariant breach", async () => {
+    expect(compile(FOLD).server.js).toContain(`noFold: ""`);
+    const w = await world(FOLD);
+    try {
+      const obs = await w.raw();
+      const L = await w.raw();
+      const F = await w.raw();
+      await tick(150);
+      const fseen0 = F.ws.seen();
+      // the honest peer's frame first; the forger claims (by `__seen`) it had not applied it — the shape a
+      // structural refusal (a length bound, a transition edge) answers `__refused`
+      L.ws.send(frame("r", "replace", { lo: 1, hi: 5 }));
+      expect(await until(() => obs.got.length === 1)).toBe(true);
+      F.ws.send(JSON.stringify({ __type: "__sync", __key: "r", __op: "replace", __val: bad, __seen: fseen0 }));
+      expect(await until(() => F.closed() !== null)).toBe(true);
+      expect(F.closed().code).toBe(1008);
+      expect(F.closed().reason).toContain("breaks an invariant");
+      expect(F.refusals).toEqual([]);
+      await tick(150);
+      expect(obs.got.length).toBe(1);
+      expect(holdsBad(obs.got)).toBe(false);
+      expect(L.closed()).toBe(null);
     } finally { w.done(); }
   });
 
@@ -357,6 +394,98 @@ const SHAPES = [
     }`],
 ];
 
+// s483 r2 (#2143 r1 re-review N1) — `.concat`'s result is typed from its receiver; every element a tape-literal
+// argument contributes takes the receiver's element type (the review's g03b / g06 / g07 / g11 / g12 / g14 / g15,
+// and the round's own hunt: an index read straight off the result, a struct-literal element with a row member)
+const CONCAT = [
+  ["N1 g03b — `xs = xs.concat([t])` into a `let` tape, then an element read as `Range`", `
+    function top(a: int) -> int {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return 0; } };
+        let xs: Range[free, append, prepend, replace] = [];
+        xs = xs.concat([t]);
+        const r: Range = xs[0];
+        ?{\`INSERT INTO log (n) VALUES (\${r.lo})\`}.run() !{ _ :> { return 0; } };
+        return r.lo;
+    }`],
+  ["N1 g06 — `const ys: Range[] = e.concat([t])`", `
+    function top(a: int) -> int {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return 0; } };
+        const e: Range[] = [];
+        const ys: Range[] = e.concat([t]);
+        const z0 = ys[0];
+        ?{\`INSERT INTO log (n) VALUES (\${z0.lo})\`}.run() !{ _ :> { return 0; } };
+        return z0.lo;
+    }`],
+  ["N1 g07 — `return e.concat([t])` from a `-> Range[]` function, consumed server→server", `
+    function rowsVia(a: int) -> Range[] {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return []; } };
+        const e: Range[] = [];
+        return e.concat([t]);
+    }
+    function top(a: int) -> int {
+        const ys: Range[] = rowsVia(a);
+        const z0 = ys[0];
+        ?{\`INSERT INTO log (n) VALUES (\${z0.lo})\`}.run() !{ _ :> { return 0; } };
+        return z0.lo;
+    }`],
+  ["N1 g11 — `{ rows: e.concat([t]) }` as a construction member", `
+    type G:struct = { rows: Range[free, append, prepend, replace] }
+    function top(a: int) -> int {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return 0; } };
+        const e: Range[] = [];
+        const g: G = { rows: e.concat([t]) };
+        const gr = g.rows;
+        const z0 = gr[0];
+        ?{\`INSERT INTO log (n) VALUES (\${z0.lo})\`}.run() !{ _ :> { return 0; } };
+        return z0.lo;
+    }`],
+  ["N1 g12 — `firstLo(e.concat([t]))`, a pure `fn` argument", `
+    fn firstLo(xs: Range[]) -> int { const x = xs[0]; return x.lo; }
+    function top(a: int) -> int {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return 0; } };
+        const e: Range[] = [];
+        const w: int = firstLo(e.concat([t]));
+        ?{\`INSERT INTO log (n) VALUES (\${w})\`}.run() !{ _ :> { return 0; } };
+        return w;
+    }`],
+  ["a row tape spread into a `.concat` literal (N1 g14, `e.concat([...rows])`)", `
+    function top(a: int) -> int {
+        const ts = ?{\`SELECT lo, hi FROM rs\`}.all() !{ _ :> { return 0; } };
+        const e: Range[] = [];
+        const ys: Range[] = e.concat([...ts]);
+        ?{\`INSERT INTO log (n) VALUES (\${ys.length})\`}.run() !{ _ :> { return 0; } };
+        return ys.length;
+    }`],
+  ["N1 g15 — a ternary element, `e.concat([a > 0 ? t : g0])`", `
+    function top(a: int) -> int {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return 0; } };
+        const e: Range[] = [];
+        const g0: Range = { lo: 1, hi: 2 };
+        const ys: Range[] = e.concat([a > 0 ? t : g0]);
+        const z0 = ys[0];
+        ?{\`INSERT INTO log (n) VALUES (\${z0.lo})\`}.run() !{ _ :> { return 0; } };
+        return z0.lo;
+    }`],
+  ["N1 hunt — an index read straight off the result, `e.concat([t])[0]`", `
+    function top(a: int) -> int {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return 0; } };
+        const e: Range[] = [];
+        const z0 = e.concat([t])[0];
+        ?{\`INSERT INTO log (n) VALUES (\${z0.lo})\`}.run() !{ _ :> { return 0; } };
+        return z0.lo;
+    }`],
+  ["N1 hunt — a struct-literal element whose member is a row, `e.concat([{ r: t, n: 1 }])` into `Outer[]`", `
+    function top(a: int) -> int {
+        const t = ?{\`SELECT lo, hi FROM rs WHERE id = \${a}\`}.get() !{ _ :> { return 0; } };
+        const e: Outer[] = [];
+        const ys: Outer[] = e.concat([{ r: t, n: 1 }]);
+        const z0 = ys[0];
+        ?{\`INSERT INTO log (n) VALUES (\${z0.n})\`}.run() !{ _ :> { return 0; } };
+        return z0.n;
+    }`],
+];
+SHAPES.push(...CONCAT);
+
 describe("F3 — an untyped value (a SQL row) taking an invariant-bearing type is judged there, server-side", () => {
   for (const [what, body] of SHAPES) {
     test(`${what}: the breaking row traps (500), its body stops before the INSERT; a keeping row runs`, async () => {
@@ -376,6 +505,18 @@ describe("F3 — an untyped value (a SQL row) taking an invariant-bearing type i
       }
     }, 60_000);
   }
+
+  test("r2 N1 — a `.concat` literal element that PROVABLY breaks an invariant is a compile error (E-WRITE-INVARIANT), as at every other position", () => {
+    const r = frontEnd(mods(), [{ path: "app.scrml", src: PROG(`
+    function top(a: int) -> int {
+        const e: Outer[] = [];
+        const ys: Outer[] = e.concat([{ r: { lo: 9, hi: 3 }, n: 1 }]);
+        ?{\`INSERT INTO log (n) VALUES (\${a})\`}.run() !{ _ :> { return 0; } };
+        return ys.length;
+    }`) }], "app.scrml");
+    const errs = r.diags.filter((d) => d.severity === "Error");
+    expect(errs.map((d) => d.code)).toEqual(["E-WRITE-INVARIANT"]);
+  });
 
   test("a value of a KNOWN invariant-bearing type is not judged again (no second check where it is passed on)", () => {
     const { server } = compile(PROG(`
