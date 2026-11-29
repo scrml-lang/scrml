@@ -4131,7 +4131,7 @@ code generation begins.
   (`compiler/self-host-v2/analyze.scrml` `derivedCycles`) builds edges from a derived initializer's
   DIRECT `@` reads only, so a cycle that closes only through a function body compiles there — a
   divergence from this SHALL, filed as `g-bootstrap-derived-cycle-through-function-s462`; the SHALL
-  stands.
+  stands. Its graph also has no node for a component declaration's child field or attribute default, so a cycle among them compiles and overflows the stack at mount (S483, filed as `g-boot-derived-cycle-component-fields-s483`; the SHALL stands).
 - A cycle involving any `const <name>` declarations SHALL be a compile error
   (E-REACTIVE-005).
 - The error message SHALL identify all nodes in the cycle and the dependency edges that
@@ -54560,7 +54560,7 @@ library is therefore **declarations + named instances — no new construct** (§
    derived.)* An `<each>` row item (`as it`) and a `<match>` arm payload are a cell's element: a use-site value that reads one reads
    a cell, and is derived — it follows the row *(S482 r2, #2105 r1 review HIGH-A: r1 seeded it once and it went stale while the row's
    own text updated, e.g. `<each in=@items as it><i>${it}</i><leaf k=it/>` after `@items[0] = 7` showed `7` and `L1`; base and now
-   `L7`)*. One in a row that reads no row item is a constant seeded at that row's mount. Built on the bootstrap (s482-seed-timing); impl#1 not changed (S471).)*
+   `L7`)*. One in a row that reads no row item is a constant seeded at that row's mount. Built on the bootstrap (s482-seed-timing); impl#1 not changed (S471).)* ⚑ **INTERIM (bootstrap, `g-boot-attr-always-cell-over-refusal-s483`, S483):** the bootstrap decides a field's mode once per declaration and counts every attribute as a cell (pa-ruled:S483-attr-always-cell). So a locked field that reads an attribute is derived at every instance, even when the default and every use's value are non-live, which this rule makes a constant. Such a field's `rule=` graph is then refused (E-DERIVED-ENGINE-NO-RULES). This rule stands.
 2. **`let` makes a scalar writable.** `let <count:int=0/>` is writable. `let` is written **BEFORE the `<`**
    (§66.2.5, S447) — after `export` when both are present, in the JavaScript order (`export let <value:string=""/>`),
    and only where declarations are items. On a scalar, `let` IS the **`replace` grant** of §66.11. Because it
