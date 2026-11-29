@@ -49744,14 +49744,15 @@ ${
     // is a FormulaKind position only because it CALLS something (valueReads counts a call) while neither
     // it nor any function it calls reads a cell (lockedDerived) — not derived (Q13: "the
     // derived-iff-reads-a-cell half stands"), so A3 (derivedUntrackedDiags) does not apply to it.
-    // `reruns` (s483 q15b r1, #2150 review HIGH-1): an initializer / formula position that RE-RUNS when
-    // something it reads changes — the S483 host judgement's (hostJudged) test for a non-render position:
-    // a derived formula (not `plainLocked`), a locked initializer or prop default that reads a sibling
-    // field or prop by its bare name (hostLiveReads — lockedDerived counts only `@` reads, so it is
-    // `plainLocked` though it tracks the prop), and a use-site construction value that reads a cell, a
-    // row binding or a forwarded field, directly or through a call (§66.9 rule 1: "one that reads a cell
-    // is derived"). A constant seed (a use-site value or locked value that reads nothing that changes)
-    // is not.
+    // `reruns` (s483 q15b r1, #2150 review HIGH-1; r2 merged with s483-bare-sibling-derived): an
+    // initializer / formula position that RE-RUNS when something it reads changes — the S483 host
+    // judgement's (hostJudged) test for a non-render position. For a declaration's initializer it is the
+    // field classification itself (initPos): a derived formula — not `plainLocked`, and every locked
+    // initializer or prop default that reads a sibling cell or an attribute by its bare name (`sib`,
+    // sibCellReads) — plus one reading state the field model does not see (hostStateReads: a request's
+    // state, a validity surface, an instance). For a use-site construction value it is useLiveReads or a
+    // call that reaches a cell (§66.9 rule 1: "one that reads a cell is derived"). A constant seed (a
+    // use-site value or locked value that reads nothing that changes) is not.
     type ValuePos:struct = { what: string, vk: ValueKind, v: AAttrValue, span: ASpan, file: string, pending: boolean, cellInit: boolean, pendWhy: string, pendCall: string, pendSelf: string, plainLocked: boolean, reruns: boolean }
 
     // `ps`: the placement, when known (valueServerDiags) — it tells a server call from any
@@ -49866,7 +49867,9 @@ ${
         if (!isLet && derived && sib) return { what: "the formula of derived `" + path + "`", vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: true };
         if (!isLet && derived) {
             const pl: boolean = !lockedDerived(g, t, ps, v);
-            return { what: lockedWhat(g, t, ps, v, path, attr), vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: pl, reruns: !pl || hostLiveReads(t, v) };
+            // s483 q15b r2: re-runs exactly when derived (#2149's `sib` above, or `!pl`), or when it reads
+            // state outside the field model (hostStateReads); a constant sibling read leaves it a seed
+            return { what: lockedWhat(g, t, ps, v, path, attr), vk: ValueKind.FormulaKind, v: v, span: span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: pl, reruns: !pl || hostStateReads(t, valueExprsDeep(v)) };
         }
         let why: string = "";
         let oc: string = "";
@@ -50285,13 +50288,13 @@ ${
         // a use-site construction value is an initializer of the instance's
         // field (§6.15 list item 1, §66.9 rule 8)
         // s483 q15b r1 (#2150 review HIGH-1): one that reads a cell, a row binding or a forwarded
-        // field — directly (hostLiveReads) or through a call (lockedDerived's callReach) — is derived
+        // field cell — directly (useLiveReads) or through a call (lockedDerived's callReach) — is derived
         // (§66.9 rule 1) and re-runs when what it reads changes (`reruns`); a constant seed does not.
         let vk: ValueKind = ValueKind.RenderKind;
         let reruns: boolean = false;
         if (isConstructAttr(k)) {
             vk = ValueKind.InitKind;
-            reruns = hostLiveReads(t, a.value) || lockedDerived(g, t, ps, a.value);
+            reruns = useLiveReads(g, t, a.value) || lockedDerived(g, t, ps, a.value);
         }
         return { what: what, vk: vk, v: a.value, span: a.span, file: file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: reruns };
     }
@@ -50358,8 +50361,9 @@ ${
     // proven), as hostDiags reads it for `<effect>`. s483 q15b r1 (#2150 review HIGH-1): every derived
     // formula the ruling covers is judged, as is every position that re-runs when what it reads changes
     // (ValuePos `reruns`): a use-site construction value that reads a cell, a row binding or a forwarded
-    // field, directly or through a call (§66.9 rule 1: "one that reads a cell is derived"), and a locked
-    // field / prop default that reads a sibling field or prop by its bare name. NOT judged here, as the
+    // field cell, directly or through a call (§66.9 rule 1: "one that reads a cell is derived"), and a
+    // locked field / prop default that reads a sibling cell or an attribute by its bare name (derived since
+    // s483-bare-sibling-derived), or a request's state / a validity surface. NOT judged here, as the
     // ruling does not reach them: an initializer that does not re-run (a `let` seed; a use-site value or
     // a locked value that reads nothing that changes — a constant seed): each runs at construction, a
     // first read (memoized) or a reset, never again; a runtime `^{}` block with no single place
@@ -50386,41 +50390,64 @@ ${
     // Does the S483 host-code judgement reach this value position? A render expression — but a runtime
     // `^{}` block with no single place (metaPos; metaBlockHostDiags judges its body), told by its `what` —
     // or a position that re-runs when what it reads changes (`reruns`): a derived formula (not a locked
-    // value that only calls, `plainLocked`), a locked value / prop default reading a sibling field or prop
-    // by its bare name, a use-site value that reads a cell, a row binding or a forwarded field (r1).
+    // value that only calls, `plainLocked` — a locked value / prop default reading a sibling cell or an
+    // attribute by its bare name is one, s483-bare-sibling-derived), a use-site value that reads a cell, a
+    // row binding or a forwarded field cell (r1).
     fn hostJudged(p: ValuePos) -> boolean {
         if (p.vk == ValueKind.RenderKind) return p.what.indexOf("the runtime `^{ }` block ") != 0;
         return p.reruns;
     }
 
-    // s483 q15b r1 (#2150 review HIGH-1) — does the value read something that can change, by name: a cell
-    // (`@x`, `@.`), a declaration field or prop by its bare name (a sibling field / prop in a locked
-    // initializer or prop default; a forwarded field in a use-site value inside a render), an instance, a
-    // validity surface, a request's state, or a local that the value does not bind itself (a row binding,
-    // `<each … as r>`). A lambda's / block lambda's own parameters are not (they are bound in the value);
-    // a constant, a function name, a struct step, `.length` are not. lockedDerived counts only `@` reads
-    // (cellReads), so a bare prop read `u:int=(h() + t)` left the formula `plainLocked` although it re-runs
-    // on `t` (the Chromium controls) and the write rule names it derived. This is the host judgement's
-    // classifier only; the field-mode classification of a bare sibling read (fieldOf) is lane
-    // s483-bare-sibling-derived's (g-boot-bare-sibling-read-not-derived-s483).
-    fn hostLiveReads(t: Tables, v: AAttrValue) -> boolean {
-        const e: AExpr | not = valueExpr(v);
-        if (e is not) return false;
-        const xs: AExpr[] = invExprsDeep(e);
-        let bound: int[] = [];
-        for (const x of xs) {
-            for (const s of lambdaSyms(valueFact(t.values, x.nid))) { bound = bound.concat([s.id]); }
-        }
+    // s483 q15b r1 (#2150 review HIGH-1), r2 (merged with s483-bare-sibling-derived, one source of truth) —
+    // does a USE-SITE construction value read something that can change? A cell (`@x`, `@.`), state the
+    // field model does not see (hostStateReads), or a name read FREE in the value (not bound inside it —
+    // a lambda parameter, a block's local, a `for` / `given` / match-arm binder: bareSibReads, the walk
+    // s483-bare-sibling-derived resolves a bare sibling read with) that is a local from outside the value
+    // (a row binding, `<each … as r>`) or a field of the enclosing declaration that is a CELL by the
+    // merged field classification (fieldIsCell: an attribute, a grant, a graph, a derived or seeded
+    // field — a forwarded prop or `let` field; not a locked constant). A declaration's own initializers
+    // are not judged here: their re-running is their field classification (initPos `sib` / `plainLocked`).
+    fn useLiveReads(g: Globals, t: Tables, v: AAttrValue) -> boolean {
+        const xs: AExpr[] = valueExprsDeep(v);
+        if (hostStateReads(t, xs)) return true;
+        let cands: string[] = [];
         for (const x of xs) {
             const tag: string = exprTag(x);
             if (tag == "At" || tag == "AtItem") return true;
+            if (tag == "Name") {
+                const f: NameFact | not = nameFact(t.names, x.nid);
+                const c: boolean = match f {
+                    .NLocal(sym: s) :> true,
+                    .NField(decl: d, inst: i, idx: k) :> fieldCellAt(g, d, k),
+                    .NInst(decl: d) :> false,
+                    .NSurface(of: o) :> false,
+                    .NReq(id: r) :> false,
+                    .NConst(sym: s) :> false,
+                    .NStruct(owner: o) :> false,
+                    .NFn(sym: s) :> false,
+                    .NLength :> false,
+                    not :> false
+                };
+                const n: string = bareNameOf(x);
+                if (c && n != "" && cands.indexOf(n) < 0) cands = cands.concat([n]);
+            }
+        }
+        if (cands.length == 0) return false;
+        return bareSibReads(v, cands, []).length > 0;
+    }
+
+    // s483 q15b r2 — the reads a value makes of state the field classification (fieldOf / sibCellReads)
+    // does not model: a request's state (`<#id>.data`), a validity surface, an instance. Each can change,
+    // so a value reading one re-runs (fail closed, as r1 judged it).
+    fn hostStateReads(t: Tables, xs: AExpr[]) -> boolean {
+        for (const x of xs) {
             const f: NameFact | not = nameFact(t.names, x.nid);
             const live: boolean = match f {
-                .NLocal(sym: s) :> bound.indexOf(s.id) < 0,
-                .NField(decl: d) :> true,
                 .NInst(decl: d) :> true,
                 .NSurface(of: o) :> true,
                 .NReq(id: r) :> true,
+                .NLocal(sym: s) :> false,
+                .NField(decl: d) :> false,
                 .NConst(sym: s) :> false,
                 .NStruct(owner: o) :> false,
                 .NFn(sym: s) :> false,
@@ -50430,6 +50457,20 @@ ${
             if (live) return true;
         }
         return false;
+    }
+
+    fn valueExprsDeep(v: AAttrValue) -> AExpr[] {
+        const e: AExpr | not = valueExpr(v);
+        if (e is not) return [];
+        return invExprsDeep(e);
+    }
+
+    // Is field `k` of declaration `d` a cell by the merged classification (fieldIsCell)? Unknown: yes (fail closed).
+    fn fieldCellAt(g: Globals, d: Sym, k: int) -> boolean {
+        const ds: DeclSrc | not = findDeclSrc(g, d);
+        if (ds is not) return true;
+        if (k < 0 || k >= ds.info.fields.length) return true;
+        return fieldIsCell(ds.info.fields[k]);
     }
 
     // The fix by shape (§6.15, verbatim).

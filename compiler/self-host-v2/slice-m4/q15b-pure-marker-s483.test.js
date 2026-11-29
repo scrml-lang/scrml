@@ -169,6 +169,35 @@ describe("Q15 (b) r1 — a prop default and a locked field reading a prop by its
   });
 });
 
+// r2 (#2150 merged with #2149 s483-bare-sibling-derived): one source of truth. A declaration's initializer
+// re-runs exactly when the merged field classification makes it derived (initPos `sib` / `plainLocked`);
+// a use-site value's free names are resolved with the same walk (bareSibReads) and a field it reads is
+// live only when it is a cell (fieldIsCell). r1's own classifier judged a constant sibling read and a
+// match-arm binder as live (constant seeds, over-refused); these pin the corrected split.
+const KIDS = (kids, f) => `<card t:int=0>\n${kids}    <v:int=(${f})/>\n</> renders <b id="o">\${v}\${t}</b>\n`;
+const OPT = `type O:enum = { Some(v: int), None }\nfunction pick() -> O { return O.None; }`;
+const OUTER_KIDS = (kids, v) => CARD + `<outer:struct>\n${kids}</> renders <card t=(${v})/>\n`;
+
+describe("Q15 (b) r2 — an initializer re-runs exactly when the merged field classification makes it derived", () => {
+  test("a locked field reading a sibling CELL by its bare name — a `let`, a derived field, a call-derived field, a chain — is judged", () => {
+    refused(C(`<card t=(@n)/>`, "", KIDS("    let <k:int=3/>\n", "clickB() + k")), "the formula of derived `@card.v`: it calls `clickB()`");
+    refused(C(`<card t=(@n)/>`, "", KIDS("    <k:int=(t + 1)/>\n", "clickB() + k")), "the formula of derived `@card.v`: it calls `clickB()`");
+    refused(C(`<card t=(@n)/>`, "", KIDS("    <k:int=(twice(1))/>\n", "clickB() + k")), "the formula of derived `@card.v`: it calls `clickB()`");
+    refused(C(`<card t=(@n)/>`, "", KIDS("    <k:int=(j + 1)/>\n    <j:int=(t)/>\n", "clickB() + k")), "the formula of derived `@card.v`: it calls `clickB()`");
+  });
+
+  test("accepted (constant seeds): a locked field reading a constant sibling, or only a match arm's own binder", () => {
+    clean(run(C(`<card t=(@n)/>`, "", KIDS("    <k:int=3/>\n", "clickB() + k"))));
+    clean(run(C(`<card t=(@n)/>`, OPT, KIDS("", "clickB() + match (pick()) { .Some(w) => w, .None => 0 }"))));
+  });
+
+  test("a use-site value reading a `let` field of the enclosing declaration is judged; a constant field or an arm binder is a constant seed", () => {
+    refused(C(`<outer/>`, "", OUTER_KIDS("    let <k:int=3/>\n", "clickB() + k")), "the use-site value `t=` of `<card>`: it calls `clickB()`");
+    clean(run(C(`<outer/>`, "", OUTER_KIDS("    <k:int=3/>\n", "clickB() + k"))));
+    clean(run(C(`<card t=(clickB() + match (pick()) { .Some(v) => v, .None => 0 })/>`, OPT)));
+  });
+});
+
 describe("rule 11 unchanged — the marker is checked where the SPEC checks it", () => {
   test("a `fn` binding rooted at `window` / `document` / `navigator`: E-HOST-TARGET-SHAPE", () => {
     for (const [line, root] of [["fn w(q: string) -> bool = window.confirm(q)", "window"], ["fn t() -> string = document.title", "document"], ["fn l() -> string = navigator.language", "navigator"]]) {
