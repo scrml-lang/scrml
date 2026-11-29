@@ -31867,13 +31867,13 @@ ${
     type CycStep:struct = { e: AElem, file: string, what: string, decl: boolean, fresh: boolean }
     // Markup a step renders: `what` names it (for the message), `file` is where it is written.
     type RGroup:struct = { what: string, nodes: ANode[], file: string, decl: boolean }
-    type StarHop:struct = { n: ANode, file: string, first: RGroup, via: CycStep[], own: int, oset: AAttr[] }
+    type StarHop:struct = { n: ANode, file: string, first: RGroup, via: CycStep[], own: int, oset: UseSet }
 
     fn starCycle(g: Globals, st: AS, start: AElem, groups: RGroup[]) -> CycStep[] {
         let sn: int[] = [];
         let todo: StarHop[] = [];
         for (const gr of groups) {
-            for (const n0 of gr.nodes) { todo = todo.concat([{ n: n0, file: gr.file, first: gr, via: [], own: -1, oset: [] }]); }
+            for (const n0 of gr.nodes) { todo = todo.concat([{ n: n0, file: gr.file, first: gr, via: [], own: -1, oset: noUseSet() }]); }
         }
         for (; todo.length > 0; ) {
             let next: StarHop[] = [];
@@ -31886,7 +31886,7 @@ ${
                     // no-default-arm: only an element's children and a gather's rows hold markup the render walks
                     _ :> []
                 };
-                for (const m of more) { next = next.concat([{ n: m, file: h.file, first: h.first, via: h.via, own: -1, oset: [] }]); }
+                for (const m of more) { next = next.concat([{ n: m, file: h.file, first: h.first, via: h.via, own: -1, oset: noUseSet() }]); }
                 const ne: AElem | not = nodeElem(n);
                 if (ne is given && ne.star) {
                     if (ne.nid == start.nid) return cycleSteps(h, ne);
@@ -31894,7 +31894,7 @@ ${
                         sn = sn.concat([ne.nid]);
                         for (const gr of starGroups(g, elemFactNow(st, ne.nid), h.file, false)) {
                             const via2: CycStep[] = h.via.concat([{ e: ne, file: h.file, what: gr.what, decl: gr.decl, fresh: false }]);
-                            for (const m2 of gr.nodes) { next = next.concat([{ n: m2, file: gr.file, first: h.first, via: via2, own: -1, oset: [] }]); }
+                            for (const m2 of gr.nodes) { next = next.concat([{ n: m2, file: gr.file, first: h.first, via: via2, own: -1, oset: noUseSet() }]); }
                         }
                     }
                 }
@@ -32108,9 +32108,9 @@ ${
     fn throughCycle(g: Globals, t: Tables, start: int, groups: RGroup[]) -> CycStep[] {
         let todo: StarHop[] = [];
         for (const gr of groups) {
-            for (const n0 of gr.nodes) { todo = todo.concat([{ n: n0, file: gr.file, first: gr, via: [], own: -1, oset: [] }]); }
+            for (const n0 of gr.nodes) { todo = todo.concat([{ n: n0, file: gr.file, first: gr, via: [], own: -1, oset: noUseSet() }]); }
         }
-        return throughSearch(g, t, { nid: start, key: starKey(elemFact(t.elems, start)) }, todo, []);
+        return throughSearch(g, t, { nid: start, key: starKey(elemFact(t.elems, start)) }, todo, [], newRCtx()).steps;
     }
 
     // The `<*f/>` a walk returns to: `nid` the element; `key` — the one instance's field it shows
@@ -32133,12 +32133,61 @@ ${
         return "i" + iv.nodes[0].nid;
     }
 
+    // The answers of everyReach already judged in one throughCycle (the walk to one start). s483 r5
+    // (#2139 r4 re-review LOW-2): without them, each closed `if=` chain on the way judged every chain
+    // after it once per branch, and again under every set of guards being judged on the way — a walk
+    // exponential in the number of chains (w/chainuN). The answer for a guard, a new instance and
+    // what its use sets is a function of the guards being judged (`gs`) ONLY through the guards the
+    // judgment tested against them (`e`: "is this guard being judged?" — a guard met again is not
+    // walked through): an answer is reused under any `gs` that holds the same ones of `e` (`s`).
+    type ReachMemo:struct = { k: string, e: int[], s: int[], ok: boolean }
+    // `memo`: the answers so far; `tested`: the guards the judgment in progress has tested against `gs`.
+    type RCtx:struct = { memo: ReachMemo[], tested: int[] }
+    type SearchR:struct = { steps: CycStep[], rc: RCtx }
+    type HopsR:struct = { hops: StarHop[], rc: RCtx }
+    type ReachR:struct = { ok: boolean, rc: RCtx }
+
+    fn newRCtx() -> RCtx {
+        return { memo: [], tested: [] };
+    }
+
+    fn testedGuard(rc: RCtx, x: int) -> RCtx {
+        if (rc.tested.indexOf(x) >= 0) return rc;
+        return { memo: rc.memo, tested: rc.tested.concat([x]) };
+    }
+
+    // The members of `xs` that are in `gs`, in `xs`'s order.
+    fn guardsIn(xs: int[], gs: int[]) -> int[] {
+        let out: int[] = [];
+        for (const x of xs) {
+            if (gs.indexOf(x) >= 0) out = out.concat([x]);
+        }
+        return out;
+    }
+
+    fn sameGuards(a: int[], b: int[]) -> boolean {
+        if (a.length != b.length) return false;
+        for (const x of a) {
+            if (b.indexOf(x) < 0) return false;
+        }
+        return true;
+    }
+
+    fn reachUnion(a: int[], b: int[]) -> int[] {
+        let out: int[] = a;
+        for (const x of b) {
+            if (out.indexOf(x) < 0) out = out.concat([x]);
+        }
+        return out;
+    }
+
     // The walk from the hops `todo0` back to the `<*f/>` `start` (its cycle; [] none). `gs`: the
     // guards (by nid) whose every branch is being judged on the way here — met again, a guard is not
-    // walked through (the walk ends).
-    fn throughSearch(g: Globals, t: Tables, start: StarGoal, todo0: StarHop[], gs: int[]) -> CycStep[] {
+    // walked through (the walk ends). `rc0`: everyReach's answers so far (RCtx; returned grown).
+    fn throughSearch(g: Globals, t: Tables, start: StarGoal, todo0: StarHop[], gs: int[], rc0: RCtx) -> SearchR {
         let sn: int[] = [];
         let sd: string[] = [];
+        let rc: RCtx = rc0;
         let todo: StarHop[] = todo0;
         for (; todo.length > 0; ) {
             let next: StarHop[] = [];
@@ -32149,57 +32198,73 @@ ${
                 let f: ElemFact | not = not;
                 if (ne is given) f = elemFact(t.elems, ne.nid);
                 const u: Sym | not = useDecl(f);
-                if (ne is given && ne.star && (ne.nid == start.nid || (gs.length > 0 && start.key != "" && starKey(f) == start.key))) return cycleSteps(h, ne);
+                if (ne is given && ne.star && (ne.nid == start.nid || (gs.length > 0 && start.key != "" && starKey(f) == start.key))) return { steps: cycleSteps(h, ne), rc: rc };
+                let us: UseSet = noUseSet();
+                if (ne is given && u is given) us = useSetAt(t, h, ne.attrs);
                 if (ne is given && u is given) {
                     // a use: a new instance, whose render runs at its mount; its children are slot
                     // content, rendered where the render's `<slot/>` stands
-                    if (ne.kids.length > 0 && declShowsSlot(g, t, u, ne.attrs)) {
+                    if (ne.kids.length > 0 && declShowsSlot(g, t, u, us)) {
                         const vk: CycStep[] = h.via.concat([{ e: ne, file: h.file, what: "slot content", decl: true, fresh: true }]);
-                        next = next.concat(starHops(g, t, start, ne.kids, h.file, h.first, vk, h.own, h.oset, gs));
+                        const r0: HopsR = starHops(g, t, start, ne.kids, h.file, h.first, vk, h.own, h.oset, gs, rc);
+                        rc = r0.rc;
+                        next = next.concat(r0.hops);
                     }
                 } else if (ne is given) {
-                    next = next.concat(elemKids(g, t, start, h, ne, f, gs));
+                    const r1: HopsR = elemKids(g, t, start, h, ne, f, gs, rc);
+                    rc = r1.rc;
+                    next = next.concat(r1.hops);
                 } else {
                     const more: ANode[] = match k {
                         .Gather(f: gf) :> gatherOwnRows(t, gf, h.own, h.oset),
                         // no-default-arm: only an element's children and a gather's rows hold markup the render walks
                         _ :> []
                     };
-                    next = next.concat(starHops(g, t, start, more, h.file, h.first, h.via, h.own, h.oset, gs));
+                    const r2: HopsR = starHops(g, t, start, more, h.file, h.first, h.via, h.own, h.oset, gs, rc);
+                    rc = r2.rc;
+                    next = next.concat(r2.hops);
                 }
                 if (ne is given) {
                     let walk = false;
                     let own2: int = -1;
-                    let set2: AAttr[] = [];
+                    let set2: UseSet = noUseSet();
                     if (u is given) {
-                        // walked once per declaration and the attributes the use sets: an attribute a
-                        // use sets is that use's value, one it leaves out is its default (ownField)
-                        const uk: string = useWalkKey(u.id, ne.attrs);
+                        // walked once per declaration and what the use sets: an attribute a use sets
+                        // is that use's value — own state of the new instance when that value reads the
+                        // enclosing new instance's own state (useSetAt) — one it leaves out is its
+                        // default (ownField)
+                        const uk: string = useWalkKey(u.id, us);
                         if (sd.indexOf(uk) < 0) {
                             sd = sd.concat([uk]);
                             walk = true;
                             own2 = u.id;
-                            set2 = ne.attrs;
+                            set2 = us;
                         }
-                    } else if (ne.star && sn.indexOf(ne.nid) < 0 && starOpen(g, t, start, h, ne, f, gs)) {
-                        // a guard on the new instance's own state not walked through is not marked
-                        // walked: the same `<*g/>` reached another way may be walked
-                        sn = sn.concat([ne.nid]);
-                        walk = true;
-                        own2 = starOwn(f, h.own);
-                        set2 = h.oset;
+                    } else if (ne.star && sn.indexOf(ne.nid) < 0) {
+                        const ro: ReachR = starOpen(g, t, start, h, ne, f, gs, rc);
+                        rc = ro.rc;
+                        if (ro.ok) {
+                            // a guard on the new instance's own state not walked through is not marked
+                            // walked: the same `<*g/>` reached another way may be walked
+                            sn = sn.concat([ne.nid]);
+                            walk = true;
+                            own2 = starOwn(f, h.own);
+                            set2 = h.oset;
+                        }
                     }
                     if (walk) {
                         for (const gr of starGroups(g, f, h.file, true)) {
                             const via2: CycStep[] = h.via.concat([{ e: ne, file: h.file, what: gr.what, decl: gr.decl, fresh: u is given }]);
-                            next = next.concat(starHops(g, t, start, gr.nodes, gr.file, h.first, via2, own2, set2, gs));
+                            const r3: HopsR = starHops(g, t, start, gr.nodes, gr.file, h.first, via2, own2, set2, gs, rc);
+                            rc = r3.rc;
+                            next = next.concat(r3.hops);
                         }
                     }
                 }
             }
             todo = next;
         }
-        return [];
+        return { steps: [], rc: rc };
     }
 
     // The new instance the markup a `<*g/>` renders belongs to: its own field's state arms and its
@@ -32231,16 +32296,16 @@ ${
     // Is a `<*g/>`'s markup walked: always, but for `<*cs/>` of the new instance's own graph field —
     // its state arms are a guard on that instance's own state — which is walked only when every variant
     // has an arm and every arm leads back to the start.
-    fn starOpen(g: Globals, t: Tables, start: StarGoal, h: StarHop, ne: AElem, f: ElemFact | not, gs: int[]) -> boolean {
-        if (h.own < 0) return true;
+    fn starOpen(g: Globals, t: Tables, start: StarGoal, h: StarHop, ne: AElem, f: ElemFact | not, gs: int[], rc: RCtx) -> ReachR {
+        if (h.own < 0) return { ok: true, rc: rc };
         const sv: StateView | not = stateViewOf(f);
-        if (sv is not) return true;
-        if (sv.decl.id != h.own || !lexicalInst(sv.inst) || !ownField(t, h.own, h.oset, sv.idx, [])) return true;
-        if (gs.indexOf(ne.nid) >= 0) return false;
+        if (sv is not) return { ok: true, rc: rc };
+        if (sv.decl.id != h.own || !lexicalInst(sv.inst) || !ownField(t, h.own, h.oset, sv.idx, [])) return { ok: true, rc: rc };
+        if (gs.indexOf(ne.nid) >= 0) return { ok: false, rc: testedGuard(rc, ne.nid) };
         let vs: int[] = [];
         for (const a of sv.arms) { vs = vs.concat([a.variant]); }
-        if (!coversAll(vs, enumVariantsOf(g, sv.enumSym).length)) return false;
-        return everyReach(g, t, start, stateGroups(g, sv, h.file), h.first, h.own, h.oset, gs.concat([ne.nid]), false);
+        if (!coversAll(vs, enumVariantsOf(g, sv.enumSym).length)) return { ok: false, rc: rc };
+        return everyReach(g, t, start, stateGroups(g, sv, h.file), h.first, h.own, h.oset, gs.concat([ne.nid]), false, testedGuard(rc, ne.nid));
     }
 
     fn stateViewOf(f: ElemFact | not) -> StateView | not {
@@ -32269,47 +32334,71 @@ ${
 
     // Does each of the markup groups `grs` lead back to the start (`raw`: each group is one branch
     // element of an `if=` chain — its own condition is the guard being judged, not read again)?
-    fn everyReach(g: Globals, t: Tables, start: StarGoal, grs: RGroup[], first: RGroup, own: int, set: AAttr[], gs: int[], raw: boolean) -> boolean {
-        if (grs.length == 0) return false;
-        for (const gr of grs) {
-            let hs: StarHop[] = [];
-            if (raw) {
-                for (const n0 of gr.nodes) { hs = hs.concat([{ n: n0, file: gr.file, first: first, via: [], own: own, oset: set }]); }
-            } else {
-                hs = starHops(g, t, start, gr.nodes, gr.file, first, [], own, set, gs);
-            }
-            if (throughSearch(g, t, start, hs, gs).length == 0) return false;
+    // `gs` ends in the guard being judged. The answer is memoised (ReachMemo) by that guard, the new
+    // instance and what its use sets, and the guards of `gs` it tested.
+    fn everyReach(g: Globals, t: Tables, start: StarGoal, grs: RGroup[], first: RGroup, own: int, set: UseSet, gs: int[], raw: boolean, rc0: RCtx) -> ReachR {
+        if (grs.length == 0) return { ok: false, rc: rc0 };
+        const mk: string = reachKey(own, set, gs, raw);
+        for (const m of rc0.memo) {
+            if (m.k == mk && sameGuards(guardsIn(m.e, gs), m.s)) return { ok: m.ok, rc: { memo: rc0.memo, tested: reachUnion(rc0.tested, m.e) } };
         }
-        return true;
+        let rc: RCtx = { memo: rc0.memo, tested: [] };
+        let ok = true;
+        for (const gr of grs) {
+            if (ok) {
+                let hs: StarHop[] = [];
+                if (raw) {
+                    for (const n0 of gr.nodes) { hs = hs.concat([{ n: n0, file: gr.file, first: first, via: [], own: own, oset: set }]); }
+                } else {
+                    const rh: HopsR = starHops(g, t, start, gr.nodes, gr.file, first, [], own, set, gs, rc);
+                    rc = rh.rc;
+                    hs = rh.hops;
+                }
+                const rs: SearchR = throughSearch(g, t, start, hs, gs, rc);
+                rc = rs.rc;
+                if (rs.steps.length == 0) ok = false;
+            }
+        }
+        const e: int[] = rc.tested;
+        return { ok: ok, rc: { memo: rc.memo.concat([{ k: mk, e: e, s: guardsIn(e, gs), ok: ok }]), tested: reachUnion(rc0.tested, e) } };
+    }
+
+    // everyReach's memo key: the guard judged now (the last of `gs` — it picks the branches), the new
+    // instance and what its use sets (useWalkKey), and the branch form.
+    fn reachKey(own: int, set: UseSet, gs: int[], raw: boolean) -> string {
+        let k: string = useWalkKey(own, set) + " | " + gs[gs.length - 1];
+        if (raw) k = k + " r";
+        return k;
     }
 
     // An element's children, as hops — on the new instance's own state, a `<match>`'s arms only when
     // every variant has one and every arm leads back, an `<each>`'s rows never.
-    fn elemKids(g: Globals, t: Tables, start: StarGoal, h: StarHop, ne: AElem, f: ElemFact | not, gs: int[]) -> StarHop[] {
+    fn elemKids(g: Globals, t: Tables, start: StarGoal, h: StarHop, ne: AElem, f: ElemFact | not, gs: int[], rc: RCtx) -> HopsR {
         if (h.own >= 0) {
             const mb: MatchBlock | not = matchOf(f);
             if (mb is given && ownReads(t, h.own, h.oset, mb.on, [])) {
-                if (gs.indexOf(ne.nid) >= 0) return [];
+                if (gs.indexOf(ne.nid) >= 0) return { hops: [], rc: testedGuard(rc, ne.nid) };
                 let grs: RGroup[] = [];
                 let vs: int[] = [];
                 for (const a of mb.arms) {
                     grs = grs.concat([{ what: "", nodes: a.elem.kids, file: h.file, decl: false }]);
                     vs = vs.concat([a.variant]);
                 }
-                if (!coversAll(vs, enumVariantsOf(g, mb.es).length)) return [];
-                if (!everyReach(g, t, start, grs, h.first, h.own, h.oset, gs.concat([ne.nid]), false)) return [];
+                if (!coversAll(vs, enumVariantsOf(g, mb.es).length)) return { hops: [], rc: rc };
+                const re: ReachR = everyReach(g, t, start, grs, h.first, h.own, h.oset, gs.concat([ne.nid]), false, testedGuard(rc, ne.nid));
+                if (!re.ok) return { hops: [], rc: re.rc };
                 const vm: CycStep[] = h.via.concat([{ e: ne, file: h.file, what: "arms (on the new instance's own state, and every arm leads back — whichever arm it takes)", decl: false, fresh: false }]);
-                return starHops(g, t, start, ne.kids, h.file, h.first, vm, h.own, h.oset, gs);
+                return starHops(g, t, start, ne.kids, h.file, h.first, vm, h.own, h.oset, gs, re.rc);
             }
             if (isEachFact(f)) {
                 const ia: AAttr | not = attrNamed(ne.attrs, "in");
                 if (ia is given) {
                     const ix: AExpr | not = valueExpr(ia.value);
-                    if (ix is given && ownReads(t, h.own, h.oset, ix, [])) return [];
+                    if (ix is given && ownReads(t, h.own, h.oset, ix, [])) return { hops: [], rc: rc };
                 }
             }
         }
-        return starHops(g, t, start, ne.kids, h.file, h.first, h.via, h.own, h.oset, gs);
+        return starHops(g, t, start, ne.kids, h.file, h.first, h.via, h.own, h.oset, gs, rc);
     }
 
     // An `if=` chain at `nodes[i]`: its branch elements and nodes (`else-if=` / `else` siblings, blank
@@ -32352,7 +32441,8 @@ ${
     // The nodes `nodes` (in `file`) as hops. In a new instance's markup (`own` ≥ 0), an `if=` chain's
     // branch at or after a condition that reads that instance's own state is a hop only when the chain
     // ends in `else` and every branch leads back to the start.
-    fn starHops(g: Globals, t: Tables, start: StarGoal, nodes: ANode[], file: string, first: RGroup, via: CycStep[], own: int, set: AAttr[], gs: int[]) -> StarHop[] {
+    fn starHops(g: Globals, t: Tables, start: StarGoal, nodes: ANode[], file: string, first: RGroup, via: CycStep[], own: int, set: UseSet, gs: int[], rc0: RCtx) -> HopsR {
+        let rc: RCtx = rc0;
         let out: StarHop[] = [];
         let i: int = 0;
         for (; i < nodes.length; ) {
@@ -32370,10 +32460,13 @@ ${
                     if (acc) any = true;
                 }
                 let all = false;
+                if (any && ch.closed) rc = testedGuard(rc, e.nid);
                 if (any && ch.closed && gs.indexOf(e.nid) < 0) {
                     let grs: RGroup[] = [];
                     for (const bn of ch.ns) { grs = grs.concat([{ what: "", nodes: [bn], file: file, decl: false }]); }
-                    all = everyReach(g, t, start, grs, first, own, set, gs.concat([e.nid]), true);
+                    const ra: ReachR = everyReach(g, t, start, grs, first, own, set, gs.concat([e.nid]), true, rc);
+                    rc = ra.rc;
+                    all = ra.ok;
                 }
                 let vb: CycStep[] = via;
                 if (all) vb = via.concat([{ e: e, file: file, what: "`if=` chain (on the new instance's own state, and every branch of it leads back — whichever branch it takes)", decl: false, fresh: false }]);
@@ -32387,12 +32480,12 @@ ${
             }
             i = i + step;
         }
-        return out;
+        return { hops: out, rc: rc };
     }
 
     // Does a chain branch's own condition (`if=` / `else-if=`; `else` has none) read the new instance
     // `own`'s own state?
-    fn condReadsOwn(t: Tables, own: int, set: AAttr[], b: AElem) -> boolean {
+    fn condReadsOwn(t: Tables, own: int, set: UseSet, b: AElem) -> boolean {
         let c: AAttr | not = attrNamed(b.attrs, "if");
         if (c is not) c = attrNamed(b.attrs, "else-if");
         if (c is not) return false;
@@ -32403,7 +32496,7 @@ ${
 
     // A gather's rows (§17.1 Tier 0) — in a new instance's markup, none when the loop's head reads its
     // own state, and none of a conditional's rows whose condition does (or a `given` whose subject does).
-    fn gatherOwnRows(t: Tables, f: AFor, own: int, set: AAttr[]) -> ANode[] {
+    fn gatherOwnRows(t: Tables, f: AFor, own: int, set: UseSet) -> ANode[] {
         if (own < 0) return gatherRows(f);
         for (const x of forExprs(f)) {
             if (ownReads(t, own, set, x, [])) return [];
@@ -32411,7 +32504,7 @@ ${
         return ownRowsOfBlock(t, f.body, own, set);
     }
 
-    fn ownRowsOfBlock(t: Tables, b: ABlock, own: int, set: AAttr[]) -> ANode[] {
+    fn ownRowsOfBlock(t: Tables, b: ABlock, own: int, set: UseSet) -> ANode[] {
         let out: ANode[] = [];
         for (const s of b.stmts) {
             const k: AStmtK = s.k;
@@ -32428,21 +32521,21 @@ ${
         return out;
     }
 
-    fn ownIfRows(t: Tables, c: AExpr, tb: ABlock, el: ABlock | not, own: int, set: AAttr[]) -> ANode[] {
+    fn ownIfRows(t: Tables, c: AExpr, tb: ABlock, el: ABlock | not, own: int, set: UseSet) -> ANode[] {
         if (ownReads(t, own, set, c, [])) return [];
         let out: ANode[] = ownRowsOfBlock(t, tb, own, set);
         if (el is given) out = out.concat(ownRowsOfBlock(t, el, own, set));
         return out;
     }
 
-    fn ownGivenRows(t: Tables, sj: AExpr, gb: ABlock, own: int, set: AAttr[]) -> ANode[] {
+    fn ownGivenRows(t: Tables, sj: AExpr, gb: ABlock, own: int, set: UseSet) -> ANode[] {
         if (ownReads(t, own, set, sj, [])) return [];
         return ownRowsOfBlock(t, gb, own, set);
     }
 
     // Does `e` read the new instance `own`'s own state (ownField)? `seen`: the derived fields whose
     // initializer is being read (a derived cycle is the derived pass's).
-    fn ownReads(t: Tables, own: int, set: AAttr[], e: AExpr, seen: int[]) -> boolean {
+    fn ownReads(t: Tables, own: int, set: UseSet, e: AExpr, seen: int[]) -> boolean {
         const nf: NameFact | not = nameFact(t.names, e.nid);
         if (nf is given && ownNameRead(t, own, set, nf, seen)) return true;
         for (const x of exprKids(e)) {
@@ -32451,7 +32544,7 @@ ${
         return false;
     }
 
-    fn ownNameRead(t: Tables, own: int, set: AAttr[], nf: NameFact, seen: int[]) -> boolean {
+    fn ownNameRead(t: Tables, own: int, set: UseSet, nf: NameFact, seen: int[]) -> boolean {
         return match nf {
             .NField(decl: d, inst: i, idx: x) :> d.id == own && lexicalInst(i) && ownField(t, own, set, x, seen),
             // no-default-arm: only a field read of the lexical instance reads its state
@@ -32466,19 +32559,23 @@ ${
     // mode is set from the `@name` reads only (valueReads), so `<open:boolean=(o)/>`, a bare read of the
     // sibling `let` cell `o`, is left Locked and was walked through. The mode is not changed here (the
     // printer and the E-DERIVED checks read it).
-    // s483 r4 (#2139 r3 re-review MED-1 + LOW-1): an attribute's value is the use's. `set`: the
-    // attributes the use on the way (the one that made this instance) sets. An attribute that use sets
-    // has the use site's value — written outside the new instance (a constant, an attribute, program
-    // state, an outer instance's state), the same at every level: walked through. An attribute it leaves
-    // out has its default, read like a child field's initializer WHATEVER its mode — `sh:boolean=(o)`,
-    // a bare read of the own `let` `o`, is Locked by the mode but reads own state.
-    fn ownField(t: Tables, own: int, set: AAttr[], idx: int, seen: int[]) -> boolean {
+    // s483 r4 (#2139 r3 re-review MED-1 + LOW-1): an attribute's value is the use's. `set`: what the
+    // use on the way (the one that made this instance) sets. An attribute it leaves out has its
+    // default, read like a child field's initializer WHATEVER its mode — `sh:boolean=(o)`, a bare read
+    // of the own `let` `o`, is Locked by the mode but reads own state.
+    // s483 r5 (#2139 r4 re-review MED-1): an attribute the use sets has the use site's value, judged
+    // where the use stands (useSetAt). A value that reads the ENCLOSING new instance's own state
+    // (`<inner sh=(o)/>` in `<card>`'s render, `o` card's own `let`) is own state here too: the
+    // enclosing instance is new at every level, so each level's value starts from that instance's
+    // initial value and changes with it alone. Any other value (a constant, an attribute of no own
+    // state, program state, a shared instance's) is the same at every level: walked through.
+    fn ownField(t: Tables, own: int, set: UseSet, idx: int, seen: int[]) -> boolean {
         for (const d of t.decls) {
             if (d.sym.id == own) {
                 if (idx < 0 || idx >= d.fields.length) return false;
                 const fi: FieldInfo = d.fields[idx];
                 if (grantsAny(fi.grants) || fi.graph is given) return true;
-                if (isAttributeRole(fi.role) && useSets(set, fi.sym.hint)) return false;
+                if (isAttributeRole(fi.role) && useSets(set.attrs, fi.sym.hint)) return set.own.indexOf(fi.sym.hint) >= 0;
                 if (seen.indexOf(idx) < 0) {
                     const ie: AExpr | not = valueExpr(fi.init);
                     if (ie is given) return ownReads(t, own, set, ie, seen.concat([idx]));
@@ -32489,10 +32586,36 @@ ${
         return false;
     }
 
-    // The key a use is walked once by: its declaration and the names of the attributes it sets.
-    fn useWalkKey(id: int, attrs: AAttr[]) -> string {
+    // What a use on the walk's way sets, for the new instance it makes: `attrs`, its attributes;
+    // `own`, the names of those whose value reads the enclosing new instance's own state (ownField).
+    type UseSet:struct = { attrs: AAttr[], own: string[] }
+
+    fn noUseSet() -> UseSet {
+        return { attrs: [], own: [] };
+    }
+
+    // The use `attrs` (its attributes) met at the hop `h`: each value judged in `h`'s instance — one
+    // that reads that new instance's own state (ownReads, under what ITS use set — transitively, an
+    // attribute passed down through several uses) is own state of the instance the use makes.
+    fn useSetAt(t: Tables, h: StarHop, attrs: AAttr[]) -> UseSet {
+        let own: string[] = [];
+        if (h.own >= 0) {
+            for (const a of attrs) {
+                const x: AExpr | not = valueExpr(a.value);
+                if (x is given && ownReads(t, h.own, h.oset, x, [])) own = own.concat([a.name]);
+            }
+        }
+        return { attrs: attrs, own: own };
+    }
+
+    // The key a use is walked once by: its declaration and the names of the attributes it sets (`*`:
+    // one whose value is the enclosing new instance's own state).
+    fn useWalkKey(id: int, set: UseSet) -> string {
         let k: string = "" + id;
-        for (const a of attrs) { k = k + " " + a.name; }
+        for (const a of set.attrs) {
+            k = k + " " + a.name;
+            if (set.own.indexOf(a.name) >= 0) k = k + "*";
+        }
         return k;
     }
 
@@ -32500,7 +32623,7 @@ ${
     // state (a new instance's, at every use: an `if=` chain's branch at or after a condition reading
     // it, unless every branch shows it; a `<match on=>` reading it, unless every arm does; an `<each>`
     // over it)? Every other guard on the way gives the same answer at every level of a star cycle.
-    fn declShowsSlot(g: Globals, t: Tables, s: Sym, set: AAttr[]) -> boolean {
+    fn declShowsSlot(g: Globals, t: Tables, s: Sym, set: UseSet) -> boolean {
         const ds: DeclSrc | not = findDeclSrc(g, s);
         if (ds is not) return false;
         const d: ADecl | not = ds.d;
@@ -32508,7 +32631,7 @@ ${
         return showsSlot(g, t, s.id, set, rendersOf(d));
     }
 
-    fn showsSlot(g: Globals, t: Tables, own: int, set: AAttr[], nodes: ANode[]) -> boolean {
+    fn showsSlot(g: Globals, t: Tables, own: int, set: UseSet, nodes: ANode[]) -> boolean {
         let i: int = 0;
         for (; i < nodes.length; ) {
             const e: AElem | not = nodeElem(nodes[i]);
@@ -32534,7 +32657,7 @@ ${
         return false;
     }
 
-    fn slotElemShows(g: Globals, t: Tables, own: int, set: AAttr[], e: AElem) -> boolean {
+    fn slotElemShows(g: Globals, t: Tables, own: int, set: UseSet, e: AElem) -> boolean {
         if (!e.star && e.tag == "slot") return true;
         const f: ElemFact | not = elemFact(t.elems, e.nid);
         const mb: MatchBlock | not = matchOf(f);
