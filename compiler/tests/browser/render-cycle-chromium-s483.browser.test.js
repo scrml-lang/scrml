@@ -273,3 +273,31 @@ describe("r4: an attribute default on the new instance's own state ends the cycl
     }
   }, 120000);
 });
+
+// s483 r5 (#2139 r4 re-review MED-1): an attribute a use sets from the enclosing new instance's own state is own
+// state of the instance it makes — `<inner sh=(o)/>` in `<card>`'s render (`o` card's own `let`), by `(@card.o)`,
+// and passed through (`<card sh:boolean=(o)>` rendering `<inner sh=(sh)/>`). r3 and r4 refused all three; base
+// 679b8a8a7 renders them and opens one level per click exactly as below. `sh=(true)` stays refused.
+const TWO_PROGRAM = (innerUse, cardAttrs = "", outerUse = "<card/>") => `<program>\n${PH}<ph:Ph=.B single>\n  <A rule=.B><b>x</b></>\n  <B rule=.A><div>${outerUse}</div></>\n</>\n<inner sh:boolean>\n</> renders <i if=(sh)>[<*ph/>]</i>\n<card t:string="c"${cardAttrs}>\n  let <o:boolean=false/>\n</> renders <span><button class="open" onclick=(@card.o = true)>open</button>${innerUse}k</span>\n<main id="o"><*ph/></main>\n<p id="z">end</p>\n</program>\n`;
+
+describe("r5: an attribute a use sets from the enclosing new instance's own state ends the cycle (Chromium)", () => {
+  test("e01 / e02 / e07: `sh=(o)`, `sh=(@card.o)`, the pass-through `sh=(sh)` — one level per click, no error", async () => {
+    if (skip()) return;
+    const shapes = [
+      ["e01", `<inner sh=(o)/>`, ""],
+      ["e02", `<inner sh=(@card.o)/>`, ""],
+      ["e07", `<inner sh=(sh)/>`, ` sh:boolean=(o)`],
+    ];
+    for (const [id, use, attrs] of shapes) {
+      const out = build(TWO_PROGRAM(use, attrs));
+      expect([id, await clicks(out, 3)]).toEqual([id, { errors: [], seen: ["openk", "open[openk]k", "open[open[openk]k]k", "open[open[open[openk]k]k]k"] }]);
+    }
+  }, 360000);
+
+  test("e03 / e08: `<inner sh=(true)/>`, and `<card sh=(true)/>` passed through — E-DECL-RENDER-CYCLE-STAR, exit 1", () => {
+    for (const [id, use, attrs, outer] of [["e03", `<inner sh=(true)/>`, "", "<card/>"], ["e08", `<inner sh=(sh)/>`, ` sh:boolean=(o)`, "<card sh=(true)/>"]]) {
+      const r = compile(TWO_PROGRAM(use, attrs, outer));
+      expect([id, r.exitCode, r.text.includes("E-DECL-RENDER-CYCLE-STAR")]).toEqual([id, 1, true]);
+    }
+  }, 120000);
+});

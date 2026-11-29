@@ -53738,14 +53738,19 @@ together).
    lead back (`<*p/>`'s arm shows `<*q/>`, whose arms show plain markup) is unaffected. **The cycle may run through a
    declaration's render** (S483 r1): a program field's state arm that mounts `<card/>` — or shows the shared
    instance `<*card/>` — whose render shows that same program field's `<*f/>` is a cycle too. The program's field
-   and a shared instance are one instance at every level, and every value a use on the way is mounted from (its
-   attributes) comes back from that one instance, so a guard on the program's state, on a shared instance's state
-   or on an attribute gives the same answer at every level and does not end it. **A guard on a new instance's own
+   and a shared instance are one instance at every level, so a guard on the program's state, on a shared
+   instance's state, or on an attribute whose value comes from those or from a constant gives the same answer at
+   every level and does not end it *(corrected S483 r5, #2139 r4 re-review MED-1: r1 said every value a use on the
+   way is mounted from comes back from that one instance — an attribute a use sets from a new instance's own state
+   does not)*. **A guard on a new instance's own
    state does** (S483 r2; PA reading `pa-ruled:S483-star-cycle-same-instance`): once the cycle has crossed a use, a
    guard that reads that new instance's own writable state — a `let` child, a graph field, a field whose
    initializer reads one (by `@card.o` or by the bare name `o`, at any depth of such fields: S483 r3), an attribute
    the use on the way leaves out whose default reads one (`<card sh:boolean=(o)>` under `if=(sh)`, mounted as
-   `<card/>`: S483 r4) — is not the ruled shape, because each instance's state is its own and changes on its own (a click
+   `<card/>`: S483 r4), an attribute the use on the way SETS to a value that reads the enclosing new instance's own
+   state (`<inner sh=(o)/>` in `<card>`'s render, `o` card's own `let`, under `if=(sh)` in `<inner>`'s render —
+   passed down through further uses as well, `<card sh:boolean=(o)>` rendering `<inner sh=(sh)/>`: S483 r5) — is
+   not the ruled shape, because each instance's state is its own and changes on its own (a click
    opens one level, and the new instance that level mounts starts again from its initial value), so the render can
    end and is legal. Such a guard is an `if=` / `else-if=` / `else` branch at or after a condition that reads it, a
    `<match on=>` that reads it, the state arms of that instance's own `<*cs/>`, an `<each>` or gather row over it,
@@ -53756,11 +53761,13 @@ together).
    its INITIAL value takes leads back — a `let` that starts `true` under `if=(open)` (or `false` under
    `if=(!open)`, or initialized from an attribute that makes it so), a `let` that is never written, an `<each>` over
    an own tape that is non-empty at mount, the state arm a graph field starts in, and a field derived from such a
-   `let` or a graph field seeded from one — the program compiles and
+   `let`, a graph field seeded from one, an attribute default or a use-site attribute that reads one (S483 r5),
+   and a guard that reads such state alongside a constant (`if=(true || o)`) — the program compiles and
    overflows at its mount (⚑ OPEN, `g-boot-constant-guard-recursion-s483`, which lists every such shape measured). A guard
-   on a constant, an attribute (one the use on the way sets — its value is the use site's, written outside the new
-   instance — or one whose default reads no own state), or a locked own field (one never written, or derived only
-   from attributes and constants) gives the same answer at every level and is walked through: such a cycle is refused even where the
+   on a constant, an attribute (one the use on the way sets to a value that reads no new instance's own state — a
+   constant, the program's state, a shared instance's, an attribute of no own state — or one whose default reads
+   no own state), or a locked own field (one never written, or derived only from attributes and constants) gives
+   the same answer at every level and is walked through: such a cycle is refused even where the
    guard is false at every level and the render would end. The error is at the `<*f/>` (or the
    shared `<*card/>`) the cycle returns to, and the message names every hop — each `<*g/>`, each use whose render
    (or whose slot content) the cycle passes through, each guard on a new instance's state every branch of which
@@ -53887,8 +53894,10 @@ together).
 > `compileSource` over the 3,025 corpus files common with main: 0 newly rejected, 0 code changes, 0 output changes).
 >
 > **Amendment S483 r4 (#2139 r3 re-review MED-1 / LOW-1):** rule 1 — an attribute's value at a new instance is
-> the value of the use that made it. An attribute that use sets has the use site's value, written outside the new
-> instance, so a guard on it is walked through as a guard on an attribute (r3 counted an attribute default that
+> the value of the use that made it. An attribute that use sets has the use site's value, so a guard on it is
+> walked through as a guard on an attribute *(corrected S483 r5, #2139 r4 re-review MED-1: r4 said that value is
+> "written outside the new instance" and the same at every level — a value that reads the enclosing new instance's
+> own state is neither; see the r5 amendment)* (r3 counted an attribute default that
 > read own state even where the use set the attribute: `<card sh=(true)/>` over `sh:boolean=(@card.o)` under
 > `if=(sh)` was accepted and overflowed at load, as on base). An attribute the use leaves out has its default,
 > which is own state when it reads the new instance's own writable state by `@card.o` or by the bare name `o`
@@ -53897,11 +53906,35 @@ together).
 > judged once per set. **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error; PA reading
 > pa-ruled:S483-star-cycle-same-instance. **Direction of change:** rule 1 newly-accepting relative to r3 (never to
 > base): r3 review probes p/a06 (the bare default, with a button setting `@card.o = true`) and q2/c03 (the same,
-> no button) compile and render as on base ("openend", one level per click; "kend"). Newly-rejecting relative to
+> no button) compile and render as on base ("openend", one level per click; "kend"). *(Added S483 r5, #2139 r4
+> re-review LOW-1:)* also newly accepted relative to r3, and overflowing the stack at load as on base: r4 review
+> probes u/d01 (`sh:boolean=(o)`, `let <o:boolean=true/>` never written, `if=(sh)`, `<card/>`) and u/d03
+> (`sh:boolean=(!o)`, `let <o:boolean=false/>`) — an attribute default on an own `let` whose initial value takes
+> the branch that leads back (`g-boot-constant-guard-recursion-s483`). Newly-rejecting relative to
 > r3: q2/a12 (`<card sh=(true)/>` over an own-state default), which overflowed the stack at load on base and r3;
 > and, by the same rule, q2/a13 (`<card sh=(false)/>`; base and r3 render "openend") — a guard on an attribute the
 > use sets, false at every level, is walked through as every guard on an attribute is (§66.6.2 rule 1 above: such a
 > cycle is refused even where the guard is false at every level), the class of the r2 review's n08 / r/u14.
+>
+> **Amendment S483 r5 (#2139 r4 re-review MED-1 / LOW-1 / LOW-2):** rule 1 — an attribute a use on the way sets
+> is judged where the use stands: when its value reads the enclosing new instance's own writable state
+> (`<inner sh=(o)/>` written in `<card>`'s render, `o` card's own `let`), it is own state of the instance the use
+> makes, and a guard on it ends the cycle as a guard on that state does — the enclosing instance is new at every
+> level, so each level's value starts from that instance's initial value and changes with it alone. Transitively
+> so: `<card sh:boolean=(o)>`, mounted as `<card/>`, passing `<inner sh=(sh)/>` (r4 walked such a guard through as
+> "the use site's value, written outside the new instance", and refused both, which base renders and opens one
+> level per click). A value that reads no new instance's own state (`<inner sh=(true)/>`, the program's state, a
+> shared instance's) is still the same at every level and walked through. The walk's answer for a guard every
+> branch of which is judged is reused for the same guard, new instance and use set (the guards being judged on the
+> way enter only as far as the judgment tested them); r4 judged it again once per branch of every guard before it,
+> exponential in the number of such guards in a chain (r4 review w/chainu14: 52.9 s → 0.07 s; w/chainu16 killed at
+> 120 s → 0.07 s; r3 5.2 s / 51.6 s). **Provenance:** ruling:user-voice-scrml.md-S483-star-self-render-error; PA
+> reading pa-ruled:S483-star-cycle-same-instance. **Direction of change:** rule 1 newly-accepting relative to r4
+> (never to base): r4 review probes v/e01 (`<inner sh=(o)/>`), v/e02 (`<inner sh=(@card.o)/>`) and v/e07 (the
+> pass-through `sh=(sh)`) compile and render as on base ("openkend", one level per click). Newly accepted relative
+> to r4 too, and overflowing the stack at load as on base: v/e04 (e01 with `let <o:boolean=true/>`, the initial
+> value taking the branch that leads back — `g-boot-constant-guard-recursion-s483`). Still refused: v/e03, v/e06,
+> v/e08 (the attribute set to `true`, overflowing on base). Nothing newly rejected.
 
 #### 66.6.3 Self-reference inside `renders` (#8)
 

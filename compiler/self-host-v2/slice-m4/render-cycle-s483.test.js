@@ -505,7 +505,7 @@ describe("messages (r3, #2139 r2 re-review LOW-2 / NIT-2)", () => {
       expect(es.map((d) => d.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
       expect(es[0].message).not.toContain("Rendering it never ends");
       expect(es[0].message).toContain("It is refused (§66.6.2)");
-      expect(es[0].message).toContain("a guard on a constant, on the program's state, on a shared instance's, on an attribute (one the use on the way sets — the use site's value — or a default that reads none of the new instance's own state), or on a locked field of the new instance (one it never writes, or one derived only from those) gives the same answer at every level");
+      expect(es[0].message).toContain("a guard on a constant, on the program's state, on a shared instance's, on an attribute (one the use on the way sets to a value that reads no new instance's own state — a constant, the program's state, a shared instance's — or a default that reads none), or on a locked field of the new instance (one it never writes, or one derived only from those) gives the same answer at every level");
       expect(es[0].message).toContain("so if the render shows the nested `<*ph/>` once, it shows it at every level, and that never ends");
     }
   }, 360000);
@@ -576,7 +576,7 @@ describe("item 1 (r4, #2139 r3 re-review MED-1 / LOW-1): an attribute default re
       for (const d of ["(o)", "(@card.o)"]) {
         const r = await errors(ATTR(`sh:boolean=${d}`, `<card sh=(${v})/>`));
         expect([v, d, r.es.map((x) => x.code)]).toEqual([v, d, ["E-DECL-RENDER-CYCLE-STAR"]]);
-        expect(r.es[0].message).toContain("on an attribute (one the use on the way sets — the use site's value — or a default that reads none of the new instance's own state)");
+        expect(r.es[0].message).toContain("on an attribute (one the use on the way sets to a value that reads no new instance's own state — a constant, the program's state, a shared instance's — or a default that reads none)");
       }
     }
   }, 360000);
@@ -593,4 +593,76 @@ describe("item 1 (r4, #2139 r3 re-review MED-1 / LOW-1): an attribute default re
     expect(a.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
     expect(await texts(ATTR(`sh0:boolean=(o)`, `<card/>`, true, `\n  <sh:boolean=(sh0)/>`), ["o"])).toEqual(["openk"]);
   }, 240000);
+});
+
+// s483 r5 (#2139 r4 re-review MED-1) — an attribute a use sets is judged where the use stands. `<inner sh=(o)/>`
+// written in `<card>`'s render, `o` card's own `let`: the value reads the enclosing new instance's own state, so it
+// is own state of the `<inner>` the use makes — each level's card starts with `o` false and a click opens one level
+// (base 679b8a8a7 renders these and opens one level per click; r3 and r4 refused them). A value of no own state
+// (`sh=(true)`) is the same at every level: walked through, refused (it overflows on base).
+const TWO = (innerUse, cardAttrs = "") => P(`${PH}
+<ph:Ph=.B single>
+  <A rule=.B><b>x</b></>
+  <B rule=.A><div><card/></div></>
+</>
+<inner sh:boolean>
+</> renders <i if=(sh)>[<*ph/>]</i>
+<card t:string="c"${cardAttrs}>
+  let <o:boolean=false/>
+</> renders <span><button class="open" onclick=(@card.o = true)>open</button>${innerUse}k</span>
+<main id="o"><*ph/></main>`);
+
+describe("item 1 (r5, #2139 r4 re-review MED-1): an attribute a use sets from the enclosing new instance's own state is own state", () => {
+  test("e01 / e02 / e07: `<inner sh=(o)/>`, `<inner sh=(@card.o)/>`, the pass-through `sh=(sh)` over `sh:boolean=(o)` — compile and render (base: the same)", async () => {
+    expect(await texts(TWO(`<inner sh=(o)/>`), ["o"])).toEqual(["openk"]);
+    expect(await texts(TWO(`<inner sh=(@card.o)/>`), ["o"])).toEqual(["openk"]);
+    expect(await texts(TWO(`<inner sh=(sh)/>`, ` sh:boolean=(o)`), ["o"])).toEqual(["openk"]);
+  }, 360000);
+
+  test("e03 / e08: the attribute set to a value of no own state (`sh=(true)`; the outer use `<card sh=(true)/>` passed through) — refused", async () => {
+    const a = await errors(TWO(`<inner sh=(true)/>`));
+    expect(a.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+    expect(a.es[0].message).toContain("on an attribute (one the use on the way sets to a value that reads no new instance's own state — a constant, the program's state, a shared instance's — or a default that reads none)");
+    const b = await errors(TWO(`<inner sh=(sh)/>`, ` sh:boolean=(o)`).replace(`<div><card/></div>`, `<div><card sh=(true)/></div>`));
+    expect(b.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+  }, 240000);
+
+  test("e06: `<inner sh:boolean=(q)>` with its own `let q`, set to `true` by `<card>` — refused", async () => {
+    const src = P(`${PH}
+<ph:Ph=.B single>
+  <A rule=.B><b>x</b></>
+  <B rule=.A><div><card/></div></>
+</>
+<inner sh:boolean=(q)>
+  let <q:boolean=false/>
+</> renders <span><button class="open" onclick=(@inner.q = true)>open</button><i if=(sh)>[<*ph/>]</i></span>
+<card t:string="c">
+</> renders <span><inner sh=(true)/>k</span>
+<main id="o"><*ph/></main>`);
+    const r = await errors(src);
+    expect(r.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+  }, 240000);
+});
+
+// s483 r5 (#2139 r4 re-review LOW-2) — a chain of declarations, each rendering `<i if=(o)><next/></i><b else><next
+// a=(true)/></b>`: every branch leads back, refused. r4 judged each chain again once per branch of every chain
+// before it (w/chainu14 52.9 s, chainu16 killed at 120 s); the answer is reused now (well under a second).
+describe("item 3 (r5, #2139 r4 re-review LOW-2): a chain of every-branch guards is judged once per guard", () => {
+  test("w/chainu16: sixteen declarations, every branch leading back — refused, quickly", async () => {
+    const N = 16;
+    let decls = "";
+    for (let i = 1; i <= N; i++) {
+      const nx = i < N ? `<span><i if=(o)><c${i + 1}/></i><b else><c${i + 1} a=(true)/></b></span>` : `<i>[<*ph/>]</i>`;
+      decls += `<c${i} a:boolean=(o) b:boolean=(o)>\n  let <o:boolean=false/>\n</> renders ${nx}\n`;
+    }
+    const t0 = performance.now();
+    const r = await errors(P(`${PH}
+<ph:Ph=.B single>
+  <A rule=.B><b>x</b></>
+  <B rule=.A><div><c1/></div></>
+</>
+${decls}<main id="o"><*ph/></main>`));
+    expect(r.es.map((x) => x.code)).toEqual(["E-DECL-RENDER-CYCLE-STAR"]);
+    expect(performance.now() - t0).toBeLessThan(60000);
+  }, 120000);
 });
