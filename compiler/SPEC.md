@@ -52343,7 +52343,11 @@ exactly this (S482, #2101 r1–r5):**
   `caseIdPattern`; a fence with `<!-- retired-neg: <row-id> — <reason> -->` on the line(s) directly above it, in the
   same container — each marker its own one-line HTML block that is the fence's preceding sibling as CommonMark reads
   the file (consecutive marker lines stack), so a marker inside a larger HTML block, in another container, or above
-  a blank line marks nothing (S483: by position in the parse, never by matching text); a `retired-ok: <row-id> — <reason>` inside a comment on the hit's line or the line
+  a blank line marks nothing (S483: by position in the parse, never by matching text). So a marker on a list item's
+  bullet line (`- <!-- retired-neg: … -->`, `1. <!-- … -->`, `> - <!-- … -->`) is that item's first block and marks
+  a fence that opens on the item's next line; a marker on the line directly above `- ```scrml` is outside that item
+  and marks nothing in it; and a marker line that closes an earlier multi-line `<!--` is the last line of that
+  larger HTML block and marks nothing (S483, #2140 r1 re-review F/U-2); a `retired-ok: <row-id> — <reason>` inside a comment on the hit's line or the line
   before. No section or region of any file is exempt — not §63, not §66.21 (#2101 r4): a negative example anywhere,
   this section included, is a fence marked `retired-neg`. A code named in prose or in a comment allows nothing.
 - *What fails:* any (row, file) count that differs from the baseline (`scripts/retired-forms-baseline.json`):
