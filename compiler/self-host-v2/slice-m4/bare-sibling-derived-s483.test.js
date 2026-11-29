@@ -13,8 +13,9 @@
 // Built (analyze.scrml sibCellReads / bareSibReads): a bare name read in a field's initializer (an
 // attribute's default, a child field's initializer) that the binder resolves to a SIBLING field — not to a
 // nearer lambda / block / arm / loop / `given` binder or an `import:host` binding — counts as a cell read
-// when that sibling is a cell (a grant, a graph, derived, seeded; to a fixed point). A sibling CONSTANT is
-// not a cell: reading it leaves the field locked. Every case runs on the shipping path (scripts/scrml-boot.ts
+// when that sibling is a cell (an attribute — its value is the use's, live or not, §66.9 rule 8 — a grant,
+// a graph, derived, seeded; to a fixed point). A child-field CONSTANT is not a cell: reading it leaves the
+// field locked. Every case runs on the shipping path (scripts/scrml-boot.ts
 // compileSource; values through the conformance runner's runBootstrapArtifact, happy-dom). Chromium:
 // compiler/tests/browser/bare-sibling-derived-chromium-s483.browser.test.js.
 
@@ -163,6 +164,37 @@ describe("an attribute default reading a sibling cell bare is derived, as `(@car
   test("a graph field reading such an attribute follows the cell, both spellings (base: stale \"wa\" for both)", async () => {
     expect(await steps(ATTR("o"), "#w", 1)).toEqual(["wa", "wb"]);
     expect(await steps(ATTR("@card.o"), "#w", 1)).toEqual(["wa", "wb"]);
+  }, 240000);
+});
+
+// us01: an attribute with a constant default, given a LIVE value at the use (§66.9 rule 8: derived for
+// that instance); a graph field reads it bare or as `@card.sh`
+const USE_LIVE = (read) => P(`let <flag:boolean=false/>
+<card t:string="c" sh:boolean=false>
+  <cs:Ph=(${read} ? Ph.B : Ph.A)>
+    <A><b>a</b></>
+    <B><b>b</b></>
+  </>
+</> renders <span><*cs/></span>
+<main id="o"><button id="w" onclick=(@flag = true)>w</button><card sh=(@flag)/></main>`);
+
+describe("an attribute is a cell to the fields that read it — the use may give it a live value", () => {
+  test("us01: a graph field reading `sh` bare follows `<card sh=(@flag)/>`, as `@card.sh` does (base bare: stale \"wa\")", async () => {
+    expect(await steps(USE_LIVE("sh"), "#w", 1)).toEqual(["wa", "wb"]);
+    expect(await steps(USE_LIVE("@card.sh"), "#w", 1)).toEqual(["wa", "wb"]);
+  }, 240000);
+
+  test("so a `rule=` under a graph reading an attribute is E-DERIVED-ENGINE-NO-RULES, both spellings (base bare: accepted)", async () => {
+    const src = (read) => P(`<card t:string="c" sh:boolean=false>
+  <cs:Ph=(${read} ? Ph.B : Ph.A)>
+    <A rule=.B><b>a</b></>
+    <B rule=.A><b>b</b></>
+  </>
+</> renders <span><*cs/></span>
+<main id="o"><card/></main>`);
+    for (const r of ["sh", "@card.sh"]) {
+      expect([r, await codes(src(r))]).toEqual([r, ["E-DERIVED-ENGINE-NO-RULES", "E-DERIVED-ENGINE-NO-RULES"]]);
+    }
   }, 240000);
 });
 

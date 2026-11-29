@@ -107,4 +107,12 @@ describe("a graph field initialized from a sibling cell follows it (Chromium)", 
       expect([read, await clicks(build(ATTR(read)), 1)]).toEqual([read, { errors: [], seen: ["wa", "wb"] }]);
     }
   }, 240000);
+
+  test("us01: an attribute given a live value at the use (`<card sh=(@flag)/>`), a graph field reading it bare or `@card.sh`: follows (base bare: \"wa\" after the click)", async () => {
+    if (skip()) return;
+    for (const read of ["sh", "@card.sh"]) {
+      const src = `<program>\n${PH}let <flag:boolean=false/>\n<card t:string="c" sh:boolean=false>\n  <cs:Ph=(${read} ? Ph.B : Ph.A)>\n    <A><b>a</b></>\n    <B><b>b</b></>\n  </>\n</> renders <span><*cs/></span>\n<main id="o"><button class="open" onclick=(@flag = true)>w</button><card sh=(@flag)/></main>\n<p id="z">end</p>\n</program>\n`;
+      expect([read, await clicks(build(src), 1)]).toEqual([read, { errors: [], seen: ["wa", "wb"] }]);
+    }
+  }, 240000);
 });

@@ -6655,11 +6655,14 @@ ${
 
     // A sibling is a CELL when it can change: it carries a grant (`let`, a sequence's edits, a `rule=`
     // graph) or it is derived — it reads a cell itself, by `@`, a call (valueReads), or a bare sibling
-    // read (to a fixed point). A CONSTANT sibling (locked, no grant, reading no cell) is not one, so
-    // reading it bare leaves the field locked (§66.9 rule 1). An attribute is a cell only by its default
-    // in this sense; what a use sets it to is that instance's (§66.9 rule 8). A field's read of itself is
-    // not a sibling read. To learn which siblings are cells the fields are built once with no bare reads;
-    // that pass's state is discarded (AS is a value — no report, no minted symbol of it is kept).
+    // read (to a fixed point). An ATTRIBUTE is one too: its value is the use's initializer for that
+    // instance (§66.9 rule 8), DERIVED when the use gives a live one (`<card sh=(@flag)/>`), and the mode
+    // here is the declaration's, for every use — so a field reading it follows it, as one reading
+    // `@card.sh` does (probe us01: a graph field reading `sh` bare stayed on its first value). A CONSTANT
+    // child sibling (locked, no grant, reading no cell) is not one, so reading it bare leaves the field
+    // locked (§66.9 rule 1). A field's read of itself is not a sibling read. To learn which siblings are
+    // cells the fields are built once with no bare reads; that pass's state is discarded (AS is a value —
+    // no report, no minted symbol of it is kept).
     fn sibCellReads(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], hostNames: string[], st: AS) -> SibReads[] {
         const kids: ADecl[] = childFields(d.body);
         let sibs: string[] = [];
@@ -6714,7 +6717,7 @@ ${
     }
 
     fn fieldIsCell(f: FieldInfo) -> boolean {
-        return grantsAny(f.grants) || f.graph is given || f.mode == FieldMode.Derived || f.mode == FieldMode.Seeded;
+        return isAttributeRole(f.role) || grantsAny(f.grants) || f.graph is given || f.mode == FieldMode.Derived || f.mode == FieldMode.Seeded;
     }
 
     fn readsSibCell(names: string[], sibs: string[], cells: int[]) -> boolean {
