@@ -1235,6 +1235,8 @@ const LYING_FN = `<host src="./glue.js">\n  fn clickB() -> int\n</host>\n`;
 const PL = (body) => P(body, "", LYING_FN);
 // s483 q15b r1: a component whose prop is shown, for the use-site probes
 const USE_CARD = `<card t:int=0>\n</> renders <b id="o">\${t}</b>\n`;
+// s483 q15b r3: a locked field reading a constant-default sibling, for the A1 probes
+const A1_CARD = `<card t:int=0>\n    <k:int=3/>\n    <v:int=(ck() + k)/>\n</> renders <b id="o">\${v}</b>\n`;
 const PROBES = {
   // probe F9 (p-R1_interp): an interpolation whose glue clicks a button whose handler writes the cell it reads
   f9: { src: PL(`<p id="o">\${ck() + @n}</p>`), glue: GLUE },
@@ -1245,6 +1247,10 @@ const PROBES = {
   // s483 q15b r1 (#2150 review HIGH-1, probe use_site with X2=1): the X2 loop through a live use-site value —
   // a derived formula (§66.9 rule 1) the compiler now judges; here over the lying `fn` binding (the backstop case)
   x2use: { src: P(`<card t=(ck() + @n)/>`, "", LYING_FN + USE_CARD), glue: GLUE_X2 },
+  // s483 q15b r3 (#2150 r2 review HIGH-1, probe a1_host with X2=1): the X2 loop through a locked field reading a
+  // constant-default sibling (`<k:int=3/>`) that a use gives a live value (`<card k=(@n)/>`) — the field tracks
+  // it (§66.9 rule 8), so the formula re-runs; here over the lying `fn` binding (the backstop case)
+  x2a1: { src: P(`<card k=(@n)/>`, "", LYING_FN + A1_CARD), glue: GLUE_X2 },
   p5: { src: IF_STEPS("s < 150 ? s + 1 : s", "@sa <= @sb && @sb < 150"), glue: null },
   p6: { src: IF_STEPS("s + 1", "@sa <= @sb"), glue: null },
   // s483 r3 — review r2 HIGH-1, probes M1 / M1c: a runtime `^{}` block and a `<request>` in a ring
@@ -1441,6 +1447,31 @@ suite("s483 host-render-request — Chromium, the compiled probes", () => {
 
   test("s483 q15b r1 — the same use-site X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
     const { before, atLoad, clicks, errors } = await clickProbe("x2use", { loadLog: true });
+    expect(before).toBeGreaterThan(100);
+    expect(atLoad.length).toBe(1);
+    expect(atLoad[0]).toContain(STALL);
+    expect(typeof clicks).toBe("number");
+    expect(errors).toEqual([]);
+  }, 60000);
+
+  test("s483 q15b r3 (#2150 r2 review HIGH-1, probe a1_host) — the X2 loop through a locked field reading a sibling a use gives a live value: refused at compile over a binding NOT declared `fn`", async () => {
+    // on r2 76fefbbad this compiled clean and, under X2's glue, looped 397707 times at load until the stall bound
+    const { compileFile } = await import("../../../scripts/scrml-boot.ts");
+    const d = join(cdir, "x2a1-nonfn");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "scrml.toml"), "");
+    writeFileSync(join(d, "glue.js"), GLUE_X2);
+    writeFileSync(join(d, "app.scrml"), P(`<card k=(@n)/>`, "", HOST + A1_CARD));
+    const r = await compileFile(join(d, "app.scrml"), { outDir: join(d, "dist") });
+    const bad = r.diagnostics.filter((x) => x.severity === "error");
+    expect(bad.map((x) => x.code)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(bad[0].message).toContain("the initializer of locked field `@card.v`");
+    expect(bad[0].message).toContain("a use gives it a live value");
+    expect(bad[0].message).toContain("it calls `clickB()`, a `<host>`-backed function (§21.3.1), through `ck() → clickB()`");
+  }, 60000);
+
+  test("s483 q15b r3 — the same A1 X2 loop over a binding declared `fn` (a false claim, the backstop case): the page loads and stays responsive, the stall logged once", async () => {
+    const { before, atLoad, clicks, errors } = await clickProbe("x2a1", { loadLog: true });
     expect(before).toBeGreaterThan(100);
     expect(atLoad.length).toBe(1);
     expect(atLoad[0]).toContain(STALL);

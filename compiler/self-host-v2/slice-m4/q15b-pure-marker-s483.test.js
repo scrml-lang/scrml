@@ -199,6 +199,82 @@ describe("Q15 (b) r2 — an initializer re-runs exactly when the merged field cl
   });
 });
 
+// r3 (#2150 r2 review HIGH-1 / HIGH-2 / LOW-1; PA correction S483: "A field declared with a constant default can
+// be given a LIVE value at a use site (`<card k=(@n)/>`), and a locked field reading it then re-runs. Only
+// match-arm / lambda binders are true constant seeds."). analyze.scrml liveFields: a field is live when it is a
+// cell, when some use gives it a value that re-runs (the use-site test, to a fixed point), or when its initializer
+// reads a live field; a bare name is the field the binder RESOLVED it to (nameFact), and the scope walk binds a
+// block's `let` / `const` only from its declaration on (a read before it reads the outer field — what the emitted
+// code reads) and a `for` binder over its body, not its iterable. Red on r2 76fefbbad: every refusal below
+// compiled clean there (Chromium X2: a1_host looped 397707 times, b1 407679, c12 395842, l1 396677, s7c 387565,
+// s7i 430317, each stopped only by the run-time stall bound); S4 was masked by the INTERIM loop refusal alone.
+const KCARD = (kids, f) => `<card t:int=0>\n${kids}    <v:int=(${f})/>\n</> renders <b id="o">\${v}\${t}</b>\n`;
+const K3 = "    <k:int=3/>\n";
+const OUTK = (inner) => CARD + `<outer:struct>\n${K3}</> renders ${inner}\n`;
+const OPTK = `type O:enum = { Some(v: int), None }`;
+const C12 = (f) => `<card t:int=0>\n    <k:O=(O.None)/>\n    <v:int=(${f} + match (k) { .Some(w) => w, .None => 0 })/>\n</> renders <b id="o">\${v}</b>\n`;
+const L6 = (f) => CARD + `<mid:struct>\n    <m:int=1/>\n</> renders <card t=(${f}(m))/>\n<outer:struct>\n${K3}</> renders <mid m=(k)/>\n`;
+const S7C = (f) => CARD + `<outer s:int=0>\n</> renders <card t=([5].map(x => { const y = s; const s = 2; return y + ${f}; })[0])/>\n`;
+const S7I = (f) => `<card t:int=0>\n    <v:int=([5].map(x => { const y = t; const t = 2; return y + ${f}; })[0])/>\n</> renders <b id="o">\${v}</b>\n`;
+// `clickB` takes no argument: a one-argument non-`fn` stand-in, and its `fn` twin `twice`
+const HOST2 = `<host src="./glue.js">\n  clickB() -> int\n  bump(x: int) -> int\n  fn twice(x: int) -> int\n</host>\n`;
+const C2 = (body, pre = "", decl = CARD) => C(body, pre, decl).replace(HOST, HOST2);
+
+describe("Q15 (b) r3 — a locked field some use gives a live value is live (HIGH-1)", () => {
+  test("a locked field reading a constant-default sibling that a use gives a live value: refused (A1)", () => {
+    refused(C(`<card k=(@n)/>`, "", KCARD(K3, "clickB() + k")), "the initializer of locked field `@card.v`", "a use gives it a live value", "it calls `clickB()`");
+  });
+
+  test("a use-site value reading an enclosing field a use gives a live value: refused (B1); a row-given one too", () => {
+    refused(C(`<outer k=(@n)/>`, "", OUTK(`<card t=(clickB() + k)/>`)), "the use-site value `t=` of `<card>`: it calls `clickB()`");
+    refused(C(`<ul><each in=([1, 2]) as r><card k=(r)/></each></ul>`, "", KCARD(K3, "clickB() + k")), "it calls `clickB()`");
+  });
+
+  test("a match over a sibling a use gives a live value (C12), a prop default (L1), through a computed field (L2), forwarded twice (L6): refused", () => {
+    refused(C(`<card k=(@n > 0 ? O.Some(@n) : O.None)/>`, OPTK, C12("clickB()")), "it calls `clickB()`");
+    refused(C(`<card k=(@n)/>`, "", `<card t:int=0 u:int=(clickB() + k)>\n${K3}</> renders <b id="o">\${u}</b>\n`), "the default of prop `@card.u`", "it calls `clickB()`");
+    refused(C(`<card k=(@n)/>`, "", KCARD(K3 + "    <j:int=(k * 2)/>\n", "clickB() + j")), "the initializer of locked field `@card.v`", "it calls `clickB()`");
+    refused(C2(`<outer k=(@n)/>`, "", L6("bump")), "the use-site value `t=` of `<card>`: it calls `bump()`");
+  });
+
+  test("accepted: every use gives a constant or nothing (L4), an arm or lambda binder, and the `fn` twins of every refusal", () => {
+    clean(run(C(`<card k=(5)/>\n<card/>`, "", KCARD(K3, "clickB() + k"))));
+    clean(run(C(`<outer k=(7)/>\n<outer/>`, "", OUTK(`<card t=(clickB() + k)/>`))));
+    clean(run(C(`<card/>`, OPTK, C12("clickB()"))));
+    clean(run(C(`<card t=(clickB() + match (pick()) { .Some(v) => v, .None => 0 })/>`, OPT)));
+    clean(run(C(`<outer s=(@n)/>`, "", OUTER("[1].map(s => s + clickB())[0]"))));
+    clean(run(C(`<card k=(@n)/>`, "", KCARD(K3, "twice(k)"))));
+    clean(run(C(`<outer k=(@n)/>`, "", OUTK(`<card t=(twice(k))/>`))));
+    clean(run(C(`<card k=(@n > 0 ? O.Some(@n) : O.None)/>`, OPTK, C12("twice(1)"))));
+    clean(run(C(`<card k=(@n)/>`, "", `<card t:int=0 u:int=(twice(k))>\n${K3}</> renders <b id="o">\${u}</b>\n`)));
+    clean(run(C(`<card k=(@n)/>`, "", KCARD(K3 + "    <j:int=(k * 2)/>\n", "twice(j)"))));
+    clean(run(C2(`<outer k=(@n)/>`, "", L6("twice"))));
+  });
+});
+
+describe("Q15 (b) r3 — a bare name is the field the binder resolved it to (HIGH-2), a `for` iterable is outside its binder (LOW-1)", () => {
+  test("a read before a block-local of the same name reads the field: use-site (S7c) and initializer (S7i) refused", () => {
+    refused(C2(`<outer s=(@n)/>`, "", S7C("clickB()")), "the use-site value `t=` of `<card>`: it calls `clickB()`");
+    refused(C2(`<card t=(@n)/>`, "", S7I("clickB()")), "the formula of derived `@card.v`: it calls `clickB()`");
+  });
+
+  test("accepted: the local declared before the read, and the `fn` twins", () => {
+    clean(run(C2(`<outer s=(@n)/>`, "", CARD + `<outer s:int=0>\n</> renders <card t=([5].map(x => { const s = 2; const y = s; return y + clickB(); })[0])/>\n`)));
+    clean(run(C2(`<outer s=(@n)/>`, "", S7C("twice(1)"))));
+    clean(run(C2(`<card t=(@n)/>`, "", S7I("twice(1)"))));
+  });
+
+  test("a `for` head reading the outer name (S4) is judged by the host rule, independent of the INTERIM loop refusal", () => {
+    const loop = (f) => CARD + `<outer s:int=0>\n</> renders <card t=([5].map(x => { let q = 0; for (const s of [s]) { q = q + s; } return q + ${f}; })[0])/>\n`;
+    const host = errs(run(C2(`<outer s=(@n)/>`, "", loop("clickB()"))));
+    expect(host).toContain("E-VALUE-WRITE-UNPROVEN");
+    expect(host).toContain("E-BOOTSTRAP-UNSUPPORTED");
+    const fnTwin = errs(run(C2(`<outer s=(@n)/>`, "", loop("twice(1)"))));
+    expect(fnTwin).toContain("E-BOOTSTRAP-UNSUPPORTED");
+    expect(fnTwin).not.toContain("E-VALUE-WRITE-UNPROVEN");
+  });
+});
+
 describe("rule 11 unchanged — the marker is checked where the SPEC checks it", () => {
   test("a `fn` binding rooted at `window` / `document` / `navigator`: E-HOST-TARGET-SHAPE", () => {
     for (const [line, root] of [["fn w(q: string) -> bool = window.confirm(q)", "window"], ["fn t() -> string = document.title", "document"], ["fn l() -> string = navigator.language", "navigator"]]) {
