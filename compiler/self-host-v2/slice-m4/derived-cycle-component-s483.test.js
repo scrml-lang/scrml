@@ -12,6 +12,8 @@
 // component declaration — a child field, or an attribute whose default reads a cell — is a node, one per
 // declaration field. Edges: a bare sibling read (as sibCellReads resolves it), a `@card.f` read, a bare
 // read of the field's own name, and `@other.f` (the other declaration's shared instance's field). A
+// locked (non-`let`) field whose initializer reads its own name bare is a node too, with that self-edge
+// (r1, #2155 review F1: its only read is itself, so it is not derived; a shadowed name is no read). A
 // SEEDED (`let`) field is no node — it reads once, so a cycle through it is no derived cycle and still
 // stops at run time with the runtime's "reads itself … while it is being computed" (cy04 / cy05 / the
 // self-referencing `let`, unchanged). Every case runs on the shipping path (scripts/scrml-boot.ts
@@ -121,6 +123,30 @@ describe("a derived cycle among a component declaration's fields is E-DERIVED-CI
       expect(m).toContain("`@card.a` is derived from itself: @card.a → @card.a");
     }
   }, 240000);
+  // r1 (#2155 review F1): a field whose ONLY read is its own name reads no sibling cell (sibCellReads
+  // leaves the own name out), so it is locked, not derived — on dfaa980b6 these compiled and every run
+  // threw "Maximum call stack size exceeded" (probes g01 / f14 / g03), while the `@card.f` spelling was
+  // refused. A locked field reading its own name bare is now a node with a self-edge (derivedNodes).
+  test("a locked child field whose only read is its own name is a one-node cycle, both spellings (g01 / g04)", async () => {
+    for (const r of ["a + 1", "@card.a + 1"]) {
+      const m = await cycle(P(`<card t:string="c">
+  <a:int=(${r})/>
+</> renders <span>\${a}</span>
+<main id="o"><card/></main>`));
+      expect(m).toContain("`@card.a` is derived from itself: @card.a → @card.a");
+    }
+  }, 240000);
+  test("an attribute default whose only read is its own name is a one-node cycle, both spellings, whether the use takes or sets it (f14 / g03)", async () => {
+    for (const r of ["x + 1", "@card.x + 1"]) {
+      for (const [kid, use] of [["let <z:int=0/>", "<card/>"], ["<y:int=(x * 2)/>", "<card/>"], ["<y:int=(x * 2)/>", "<card x=(4)/>"]]) {
+        const m = await cycle(P(`<card t:string="c" x:int=(${r})>
+  ${kid}
+</> renders <span>\${x}</span>
+<main id="o">${use}</main>`));
+        expect(m).toContain("`@card.x` is derived from itself: @card.x → @card.x");
+      }
+    }
+  }, 240000);
   test("two attribute defaults that read each other", async () => {
     const m = await cycle(P(`<card t:string="c" x:int=(w + z) w:int=(x + 1)>
   let <z:int=0/>
@@ -182,6 +208,16 @@ describe("controls: no false cycle", () => {
 </> renders <span>\${a}</span>
 <main id="o"><card/></main>`);
       expect(await mountThrow(src)).toContain("reads itself, directly or through another cell's initializer, while it is being computed");
+    }
+  }, 240000);
+  test("a field whose own name is shadowed by a match arm's binder does not read itself: no cycle, it renders (locked and derived)", async () => {
+    for (const k of ["", "let "]) {
+      expect(await steps(P(`\${ type R:enum = { P(n: int), Q } }
+<card t:string="c">
+  ${k}<k:R=(R.P(2))/>
+  <a:int=(match k { .P(a) :> a + 1, .Q :> 0 })/>
+</> renders <span>\${a}</span>
+<main id="o"><card/></main>`), 0)).toEqual(["3"]);
     }
   }, 240000);
   test("a cycle broken by a `let` field (cy04 / cy05) is no derived cycle: it compiles and stops at run time", async () => {

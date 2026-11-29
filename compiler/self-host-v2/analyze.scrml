@@ -9261,7 +9261,7 @@ ${
     // (g-boot-derived-cycle-cross-instance-s483); and a cycle through a function body (s462).
     fn derivedCycles(decls: DeclSrc[], files: FileAst[], lk: Linkage, hs: HandleInfo[], st0: AS) -> RCycles {
         let st: AS = st0;
-        const ns: DNode[] = derivedNodes(decls);
+        const ns: DNode[] = derivedNodes(decls, files);
         let es: DEdge[] = [];
         let u = 0;
         for (const n of ns) {
@@ -9287,7 +9287,7 @@ ${
                 if (v2 >= 0) es = es.concat([{ from: u, to: v2 }]);
             }
             if (!ds.isProgram && ownFieldOf(ds.info) < 0) {
-                if (bareSibReads(f.init, [f.sym.hint], hostNamesOf(files, ds.file)).length > 0) es = es.concat([{ from: u, to: u }]);
+                if (readsOwnBare(f, files, ds.file)) es = es.concat([{ from: u, to: u }]);
             }
             u = u + 1;
         }
@@ -9338,19 +9338,37 @@ ${
     // and (s483-derived-cycle-component) each DERIVED field of a component declaration — a child field or
     // an attribute whose default reads a cell. A seeded (`let`) field is no node: it reads once, so a
     // cycle through it is not a derived cycle (it stops at run time, a cell read while it is computed).
-    fn derivedNodes(decls: DeclSrc[]) -> DNode[] {
+    //
+    // s483-derived-cycle-component r1 (#2155 review F1) — and each LOCKED (non-`let`) field of a component
+    // declaration whose initializer reads its OWN name bare (`<a:int=(a + 1)/>`, `x:int=(x + 1)`), as
+    // bareSibReads resolves it (a nearer binder or an `import:host` binding of that name is not the field):
+    // a one-node derived cycle, as `(@card.a + 1)` is. sibCellReads leaves a field's own name out of its
+    // sibling reads (the mode is not this check's), so a field whose only cell read is itself is LOCKED,
+    // not Derived; it recomputes on every read all the same and overflows the stack at mount. Its node
+    // carries the self-edge derivedCycles adds and nothing more (a locked field reads no cell).
+    fn derivedNodes(decls: DeclSrc[], files: FileAst[]) -> DNode[] {
         let out: DNode[] = [];
         let di = 0;
         for (const ds of decls) {
             let j = 0;
+            const comp: boolean = !ds.isProgram && ownFieldOf(ds.info) < 0;
             for (const f of ds.info.fields) {
                 const m: FieldMode = f.mode;
-                if (m == FieldMode.Derived) out = out.concat([{ di: di, fi: j }]);
+                if (m == FieldMode.Derived) {
+                    out = out.concat([{ di: di, fi: j }]);
+                } else if (m == FieldMode.Locked && comp && readsOwnBare(f, files, ds.file)) {
+                    out = out.concat([{ di: di, fi: j }]);
+                }
                 j = j + 1;
             }
             di = di + 1;
         }
         return out;
+    }
+
+    // A component field's initializer reads the field's own name bare — a self-read (bareSibReads' scope).
+    fn readsOwnBare(f: FieldInfo, files: FileAst[], file: string) -> boolean {
+        return bareSibReads(f.init, [f.sym.hint], hostNamesOf(files, file)).length > 0;
     }
 
     // s483-derived-cycle-component — the `@obj.field` reads of an initializer, as "obj.field", at any
