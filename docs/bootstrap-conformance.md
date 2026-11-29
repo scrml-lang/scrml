@@ -7,22 +7,22 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2021 of 2021 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2036 of 2036 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 899 | 44.5% |
+| PASS | 914 | 44.9% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 3 | 0.1% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 628 | 31.1% |
-| UNSUPPORTED | 491 | 24.3% |
+| NOT-TWINNED | 628 | 30.8% |
+| UNSUPPORTED | 491 | 24.1% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 902; of those, 899 hold (99.7%). Runtime half executed on the bootstrap for 302 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 917; of those, 914 hold (99.7%). Runtime half executed on the bootstrap for 306 case(s).
 
-- **Vacuous** passes: 19 of 899 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **880**.
+- **Vacuous** passes: 19 of 914 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **895**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 3; the other 2 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -30,7 +30,7 @@ UNSUPPORTED by reason: bootstrap-unsupported 491.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **916** — PASS 544 · FAIL 3 · UNSUPPORTED 369. Twin holds 544 (non-vacuous 530). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **924** — PASS 552 · FAIL 3 · UNSUPPORTED 369. Twin holds 552 (non-vacuous 538). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 7 replace a twin's expectations · 14 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -128,7 +128,7 @@ NOT-TWINNED by reason (628 cases; a case counts once per distinct reason):
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 11 | · | · | · | 37 | 1 | · | · |
 | codegen | 4 | 2 | · | · | · | 1 | 1 | · | · |
-| components | 72 | 5 | · | · | · | 65 | 2 | · | · |
+| components | 87 | 20 | · | · | · | 65 | 2 | · | · |
 | condition | 37 | 26 | · | · | · | 2 | 9 | · | · |
 | control-flow | 77 | 45 | · | 1 | · | 22 | 9 | · | · |
 | defer | 51 | 27 | · | 1 | · | 1 | 22 | · | · |
@@ -208,7 +208,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (899)
+### PASS / CODES-ONLY (914)
 
 - `attr-executable-sink/base-href-data-neg` — PASS · TWIN
 - `attr-executable-sink/base-href-static-pos` — PASS · TWIN
@@ -314,6 +314,21 @@ none
 - `components/name-collides-reserved-cell-pos` — PASS
 - `components/name-collides-reserved-db-neg` — PASS
 - `components/post-ce-residual-component-reject` — PASS
+- `components/render-cycle-star-direct-neg` — PASS · TWIN
+- `components/render-cycle-star-field-renders-neg` — PASS
+- `components/render-cycle-star-guarded-neg` — PASS · TWIN
+- `components/render-cycle-star-mutual-neg` — PASS · TWIN
+- `components/render-cycle-star-nested-pos` — PASS · TWIN
+- `components/render-cycle-star-through-use-neg` — PASS · TWIN
+- `components/render-cycle-star-through-use-own-guard-pos` — PASS · TWIN
+- `components/render-cycle-use-direct-neg` — PASS
+- `components/render-cycle-use-every-branch-neg` — PASS
+- `components/render-cycle-use-every-branch-through-render-neg` — PASS
+- `components/render-cycle-use-guarded-pos` — PASS · TWIN
+- `components/render-cycle-use-match-every-neg` — PASS · TWIN
+- `components/render-cycle-use-mutual-neg` — PASS
+- `components/render-cycle-use-one-branch-pos` — PASS
+- `components/render-cycle-use-slot-neg` — PASS
 - `condition/bang-on-optional-neg` — PASS
 - `condition/bool-condition-pos` — PASS
 - `condition/bool-or-not-bare-neg` — PASS
