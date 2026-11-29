@@ -34,7 +34,7 @@
 // =============================================================================
 
 import { writeSync } from "node:fs";
-import { encode, decode, channelJudge, channelInvJudge, CHANNEL_TAPE, failure, failed, unmatchedFailure, runDefers, eq, indexRead, atRead, writePath, CodecDefect, CSRF_COOKIE, CSRF_HEADER,
+import { encode, decode, channelJudge, channelJudge0, channelInvJudge, CHANNEL_TAPE, failure, failed, unmatchedFailure, runDefers, eq, indexRead, atRead, writePath, CodecDefect, CSRF_COOKIE, CSRF_HEADER,
   strSlice, strCharAt, strSplit, strLength, strIncludes, strStartsWith, strEndsWith,
   strIndexOf, strLastIndexOf, strReplace, strReplaceAll, strPadStart, strPadEnd, strRepeat,
   parseIntText, parseNumText, parseBoolText, textOf,
@@ -132,8 +132,12 @@ export function refineEntry(v, base, spec, shown, what, at) {
 // s483 r1 (#2143 review L1) — an invariant trap's owner as a 400 body may carry it: `type Range`, never
 // the `(file:line)` a check function adds (the per-type checks always name it, lower invTypeFns) — the
 // route's rule is "the constraint and the parameter; never the value or the server source location".
+// s483 r2 (#2143 r1 re-review INFO): an owner (lower invOwnerAt: `type Range`, `<Range>` — no " (" of its own)
+// is cut at its FIRST " (", so a location whose file path holds parentheses (`src/a(1).scrml:3`) goes too.
 function ownerOnWire(o) {
-  return String(o).replace(/\s*\([^()]*:\d+\)$/, "");
+  const s = String(o);
+  const m = /^(.*?)\s\(.*:\d+\)$/s.exec(s);
+  return m === null ? s : m[1];
 }
 
 export function invariantEntry(v, checks, loc, param) {
@@ -2409,9 +2413,17 @@ function channelSockets(host, channels = [], limits = {}) {
       // the frames up to `__seen`, and its own frames relayed since, which it applied first as pending
       // edits by the same check — so no honest client could have made the edit.
       if (r.fold !== null) {
-        // s479 fix r1 (MED-1): judged by the receivers' own rule (runtime.js `channelJudge`), then
+        // s483 r2 (#2143 r1 review L1) — the invariants first: `channelInvJudge` reads the frame alone
+        // (the written value / the added element; a clause reads the value only — §66.13 purity), so
+        // no concurrent edit can explain a frame that breaks one, and an honest client never sends one
+        // (its own write is checked before it is made, §66.13.5): its sender is closed `1008`, as on a
+        // channel with no fold below — never `__refused`.
+        const si = channelInvJudge(ch.cells.get(f.key), f.op, f.val);
+        if (si !== null) return closeSocket(host, ws, 1008, `the relay refuses it: ${si}`);
+        // s479 fix r1 (MED-1): judged by the receivers' own rule (runtime.js `channelJudge` — here its
+        // part that reads the current value, `channelJudge0`; the invariants were judged above), then
         // applied to the fold in place (`foldApply`) — no copy of the cell's value per frame
-        const s = channelJudge(ch.cells.get(f.key), r.fold.get(f.key), f.op, f.val);
+        const s = channelJudge0(ch.cells.get(f.key), r.fold.get(f.key), f.op, f.val);
         if (s !== null) {
           const other = r.last.who !== ws.data ? r.last.seq : r.other;
           const refusedAt = ws.data.scrmlRefusedAt ?? -1;

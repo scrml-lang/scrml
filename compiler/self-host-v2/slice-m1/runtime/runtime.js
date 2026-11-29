@@ -8026,7 +8026,11 @@ export function channelInvJudge(c, op, val) {
   return null;
 }
 
-function channelJudge0(c, cur, op, val) {
+// s483 r2 (#2143 r1 review L1) — receiver check (3) WITHOUT the invariants: the judgement that reads the
+// cell's current value (a transition's edge, a tape's length bound). The relay's fold judges the
+// invariants first (channelInvJudge, which reads the frame alone, so no concurrent edit explains a
+// breach — closed 1008), then this, whose refusal a concurrent edit can explain (§38.4.2 `__refused`).
+export function channelJudge0(c, cur, op, val) {
   if (op === "replace") return null;
   if (op === "transition") {
     try { checkEdge({ peek: () => cur }, c.edges, val); } catch (e) { return `a \`transition\` of @${c.key} its rule= graph forbids from the current variant (${e && e.message ? e.message : e})`; }
