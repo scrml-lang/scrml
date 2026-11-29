@@ -8396,15 +8396,17 @@ static call graph, a fixed point; one summary shared by every rule that uses it)
   host result that is not deterministic (a `document` / `window` / `navigator` read cannot be a `fn` binding, rule
   11) is shown by keeping it in a cell — a `let` seed, `let <t:string=(title())/>` then `${@t}` — or by calling it
   from an event handler. A **derived formula** here is every position §66.9 makes derived — it re-runs when what it
-  reads changes: a locked cell's, field's or prop default's initializer that reads a cell (rule 3), a sibling field or
-  prop by its bare name included (`<card t:int=0 u:int=(f() + t)>`, `<v:int=(f() + t)/>` re-run on every new `t`),
-  and a use-site value (rule 8) that reads a cell, a row binding or a forwarded field, directly or through a function
-  it calls (`<card t=(f() + @n)/>`, `<each in=(@xs) as r><card t=(f() + r)/></each>`; rule 1: one that reads a cell is
-  derived) *(S483 q15b r1, #2150 review HIGH-1; newly-rejecting, measured head vs main f3a51da0d: 0 of 3043 corpus
-  files changed, artifacts byte-identical)*. An initializer that does not re-run is outside this clause (the
-  ruling covers interpolations and derived formulas): a `let` seed, and a constant seed — a locked value or use-site
-  value that reads nothing that changes (`<card t=(f())/>`); a read of a derived cell is judged at the cell's
-  formula, once. *(Provenance:
+  reads changes: a locked cell's, field's or prop default's initializer that reads a cell (rule 3), a sibling cell or
+  a prop read by its bare name included (§66.5.2; `<card t:int=0 u:int=(f() + t)>`, `<v:int=(f() + t)/>` re-run on
+  every new `t`), and a use-site value (rule 8) that reads a cell, a row binding or a forwarded field that is a cell,
+  directly or through a function it calls (`<card t=(f() + @n)/>`, `<each in=(@xs) as r><card t=(f() + r)/></each>`;
+  rule 1: one that reads a cell is derived) *(S483 q15b r1, #2150 review HIGH-1; newly-rejecting, measured head vs
+  main f3a51da0d: 0 of 3043 corpus files changed, artifacts byte-identical. r2: the same classification as the
+  field's mode — a sibling is a cell when it can change, an attribute always is; merged head vs main 1c6de1eaf: 0 of
+  3043 changed)*. An initializer that does not re-run is outside this clause (the ruling covers interpolations and
+  derived formulas): a `let` seed, and a constant seed — a locked value or use-site value that reads nothing that
+  changes (`<card t=(f())/>`; a constant sibling `<k:int=3/>` read bare; a name a `match` arm or a lambda binds
+  inside the value); a read of a derived cell is judged at the cell's formula, once. *(Provenance:
   ruling:user-voice-scrml.md-S483-host-calls-render-request — Q15, rec *"(b) the compile-time refusal: a markup
   interpolation or derived formula that reaches unproven host code (hostChain, with the `pureHostFile` stdlib
   allow-list) is refused, as `<effect>` bodies already are. (b) is newly-rejecting; corpus measured before it
@@ -8629,7 +8631,8 @@ declarations keep their own hydration rule. *(Provenance: ruling:user-voice-scrm
 - *(S483.)* A derived formula or a render expression that reaches an unproven host-backed function (§21.3.1),
   directly, through a scrml function or as a value, SHALL be rejected (E-VALUE-WRITE-UNPROVEN), the message naming
   the position and the call chain. A derived formula is every position §66.9 makes derived (a use-site value reading a
-  cell, a row binding or a forwarded field; a locked initializer or prop default reading a prop by its bare name). A
+  cell, a row binding or a forwarded field that is a cell; a locked initializer or prop default reading a sibling cell
+  or a prop by its bare name). A
   user `<host>` binding declared `fn` (§21.3.3 rule 11) is not unproven for this statement; it is for an `<effect>`
   body, a `<request>` body and a runtime `^{}` block (ruling:user-voice-scrml.md-S483-q15b-marker-is-fn). An implementation's runtime SHALL bound the runs of one render effect, and of every
   runtime `^{}` block (in markup or at body top), rather than hang: within one update, a fixed number of runs (§6.7.4

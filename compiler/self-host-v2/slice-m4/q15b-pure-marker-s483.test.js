@@ -119,7 +119,8 @@ describe("Q15 (b) — a `fn`-declared `<host>` binding is proven in a value posi
 // s483 q15b r1 (#2150 review HIGH-1): every derived formula the ruling covers is judged — a use-site VALUE that
 // reads a cell, a row binding or a forwarded field (§66.9 rule 1: "one that reads a cell is derived"; ValuePos
 // `reruns` in analyze.scrml attrPos), and a prop default / locked field reading a prop by its bare name
-// (hostLiveReads; lockedDerived counts only `@` reads, so these were `plainLocked` and unjudged). A constant
+// (r1's hostLiveReads; lockedDerived counts only `@` reads, so these were `plainLocked` and unjudged — since
+// s483-bare-sibling-derived the field classification makes them derived itself, and r2 judges that). A constant
 // seed (reads nothing that changes) stays the initializer rule's, as the ruling says. Red on e6f5ee26e: every
 // refusal below compiled clean there (the Chromium controls showed each re-running on every `@n` change).
 const CARD = `<card t:int=0>\n</> renders <b id="o">\${t}</b>\n`;
