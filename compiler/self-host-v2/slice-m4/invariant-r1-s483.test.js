@@ -206,6 +206,10 @@ describe("H3 — derived fields: built from siblings, refused when they track", 
       expect(codes(r)).toEqual(["E-CONTRACT-003"]);
       expect(errs(r)[0].message).toContain("TRACKS");
       expect(errs(r)[0].message).toContain("PERMANENT");
+      // s483-fu3 (#2161 review check 4): the message names what makes the value track (invUseTracks), not
+      // "not a compile-time constant … a call" — a named call of constants that reads nothing live is admitted
+      expect(errs(r)[0].message).toContain("a value that can change (it reads a cell `@x` or the `<each>` item `@.`, a local such as a row binder or a parameter");
+      expect(errs(r)[0].message).not.toContain("not a compile-time constant");
     }, 120000);
   }
 

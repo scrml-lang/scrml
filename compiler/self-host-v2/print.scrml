@@ -4794,6 +4794,15 @@ ${
     }
 
     fn printIx(p: CoreProgram) -> PrintIx {
+        return printIxWith(p, slotNsTable(p));
+    }
+
+    // s483-fu3 (#2160 r1 review NIT): the server context (serverCtx) prints no
+    // markup — the `<slot/>` table is read only where an instance's slot content
+    // is rendered (instanceJs) and where the client program is printed
+    // (printProgramExposing, declNsUses) — so it gets an empty table (slotNsOf
+    // answers `ns` from one) instead of the slotNsTable walks.
+    fn printIxWith(p: CoreProgram, sn: SlotNs) -> PrintIx {
         let constructed: string[] = [];
         let reinits: string[] = [];
         let gseeds: string[] = [];
@@ -4803,7 +4812,7 @@ ${
             if (!inlineInitOf(p, n)) reinits = reinits.concat(nodeInitOfs(n));
             gseeds = gseeds.concat(nodeGivenSeeds(p, n));
         }
-        return { constructed: constructed, reinits: reinits, reg: [], gseeds: gseeds, slotNs: slotNsTable(p) };
+        return { constructed: constructed, reinits: reinits, reg: [], gseeds: gseeds, slotNs: sn };
     }
 
     // s482 r1 (#2105 review LOW-1; §66.7.6 rule 5 — a use-site value is a seed computed at the
@@ -5839,7 +5848,8 @@ ${
     export fn serverCtx(p: CoreProgram) -> Ctx {
         let names: NameTable = planNames(p);
         for (const sf of p.server) { names = mint(names, NameKey.OfSym(sf.sym.id), sf.sym.hint); }
-        return { p: p, pix: printIx(p), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, prebuilt: false, ret: "", server: true, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
+        const noSlots: SlotNs = { ids: [], at: [] };
+        return { p: p, pix: printIxWith(p, noSlots), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, prebuilt: false, ret: "", server: true, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
     }
 
     export fn serverFnJs(ctx: Ctx, sym: Sym, params: Param[], body: Block, waits: boolean) -> JsStmt {
