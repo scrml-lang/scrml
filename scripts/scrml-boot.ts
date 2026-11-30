@@ -60,7 +60,8 @@
  * `$SCRML_BOOT_CACHE_DIR` at a shared or world-writable directory (S474 backfill C4,
  * g-boot-bundle-cache-executes-as-code-s474). A cache directory or entry that is not the current user's,
  * or is group/world-writable, is refused (the build runs uncached), and an entry whose payload digest
- * does not match is rebuilt.
+ * does not match is rebuilt. SCRML_BUNDLE_CACHE=0 (alias SCRML_TEST_BUNDLE_CACHE=0) switches the cache off:
+ * every run builds, nothing is read or written.
  */
 
 import { Database } from "bun:sqlite";
@@ -92,9 +93,21 @@ export function cacheDir(): string {
   return bc.cacheDir();
 }
 
-/** The cache key: a content hash of everything the built bundle is a function of (bundle-cache.js keyFiles). */
-export function bundleKey(inputFiles: string[]): string {
-  return bc.bundleKey(inputFiles);
+/** The slice-m2 bundle scrml-boot loads: its entry, its modules and its key inputs. */
+async function bootBundle() {
+  const h1 = await import("../compiler/self-host-v2/slice-m1/harness.js");
+  const h2 = await import("../compiler/self-host-v2/slice-m2/harness.js");
+  const bundle = join(SHV2, "slice-m2", "bundle.scrml");
+  return { h1, bundle, modules: h2.M2_MODULES as string[], inputFiles: h1.bundleInputFiles(bundle, h2.M2_MODULES) as string[] };
+}
+
+/**
+ * The cache key loadBoot uses for the bootstrap bundle, from the current inputs (= `loadBoot().key` and the
+ * `<key>.json` it stores; bundle-cache.js bundleKey over keyFiles + the bundle identity).
+ */
+export async function bootKey(): Promise<string> {
+  const b = await bootBundle();
+  return bc.bundleKey(b.inputFiles, bc.bundleIdentity(b.bundle, b.modules));
 }
 
 type Chunk = { name: string | null; deps: string[]; src: string };
@@ -106,15 +119,13 @@ let loadedBoot: Boot | null = null;
 export async function loadBoot(opts: { rebuild?: boolean; log?: (s: string) => void } = {}): Promise<Boot> {
   if (loadedBoot && !opts.rebuild) return loadedBoot;
   const t0 = performance.now();
-  const h1 = await import("../compiler/self-host-v2/slice-m1/harness.js");
-  const h2 = await import("../compiler/self-host-v2/slice-m2/harness.js");
-  const bundle = join(SHV2, "slice-m2", "bundle.scrml");
+  const { h1, bundle, modules, inputFiles } = await bootBundle();
   const log = opts.log ? (s: string) => opts.log!(s.replace(/^bundle cache: /, "scrml-boot: ")) : undefined;
   const r = bc.cachedBundleChunks({
     bundle,
-    modules: h2.M2_MODULES,
-    inputFiles: h1.bundleInputFiles(bundle, h2.M2_MODULES),
-    build: () => h1.buildBundleChunks(bundle, h2.M2_MODULES),
+    modules,
+    inputFiles,
+    build: () => h1.buildBundleChunks(bundle, modules),
     rebuild: opts.rebuild,
     log,
   });

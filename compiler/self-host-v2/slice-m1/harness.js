@@ -10,12 +10,15 @@
 // The pure bootstrap code references exactly one impl#1 runtime helper,
 // `_scrml_structural_eq` (emitted for `==`), supplied here.
 
+// s484-test-bundle-cache-r1: bundle-cache.js FIRST — it snapshots a hash of the compiler / build code when
+// it is evaluated, and its store guard refuses to cache a build made by code that has changed on disk since
+// (bundle-cache.js THE STORE GUARDS); evaluated before impl#1, the snapshot predates the compiler it guards.
+import { cachedBundleChunks } from "./bundle-cache.js";
 import { compileScrml } from "../../src/api.js";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { lintFiles } from "../../../scripts/lint-duplicate-fn.js";
-import { cachedBundleChunks } from "./bundle-cache.js";
 
 export const SELF_HOST_V2 = join(import.meta.dir, "..");
 
@@ -138,14 +141,14 @@ export function loadBundle(bundle, modules) {
 
 /**
  * s484-test-bundle-cache — `buildBundleChunks` through the content-keyed disk
- * cache (bundle-cache.js: the key, the lock, the trust check). A process whose
- * inputs match a stored build evaluates it instead of rebuilding with impl#1.
- * SCRML_TEST_BUNDLE_CACHE=0 builds every time (the pre-cache behavior);
+ * cache (bundle-cache.js: the key, the store guards, the lock, the trust
+ * check). A process whose inputs match a stored build evaluates it instead of
+ * rebuilding with impl#1. SCRML_BUNDLE_CACHE=0 (alias SCRML_TEST_BUNDLE_CACHE=0)
+ * builds every time and touches no cache, here and in scrml-boot / lsp-boot;
  * SCRML_TEST_BUNDLE_CACHE_VERBOSE=1 reports builds and waits on stderr (cache
  * problems are always reported).
  */
 export function bundleChunks(bundle, modules) {
-  if (process.env.SCRML_TEST_BUNDLE_CACHE === "0") return buildBundleChunks(bundle, modules);
   const say = (s) => process.stderr.write(s + "\n");
   return cachedBundleChunks({
     bundle,
