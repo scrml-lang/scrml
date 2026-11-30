@@ -4434,7 +4434,7 @@ ${
         return match k {
             .Name(name: n) :> bareNameSib(n, sibs, bound),
             .Lambda(params: ps, body: b, typed: tp) :> bareExprSibs(b, sibs, bound.concat(ps).concat(paramNames(tp))),
-            .BlockLambda(params: ps, body: b) :> bareBlockSibs(b, sibs, bound.concat(ps)),
+            .BlockLambda(params: ps, body: b) :> bareBlockSibs(b, sibs, bound.concat(paramNames(ps))),   // s483: its params are AParams (ast.scrml)
             .Handled(h: h) :> bareHandledSibs(h, sibs, bound),
             // no-default-arm: every other form binds nothing — its sub-expressions are read in the same scope
             _ :> bareListSibs(exprKids(e), sibs, bound)
@@ -50705,8 +50705,12 @@ ${
     //   2. a locked field some USE gives a value that RE-RUNS — one that reads something that can change,
     //      directly or through a call — by the test a use-site value position is judged with (useLiveReads
     //      over this set, or a call that reaches a cell, lockedDerived — fail closed on a call it cannot
-    //      follow). This is the per-use detection the Q21 invariant pass makes (useInvs, E-CONTRACT-003),
-    //      applied to every field; a use value that reads nothing that changes is a seed, evaluated once
+    //      follow). The Q21 invariant pass (useInvs) judges a use of a field an invariant reads by a
+    //      STRICTER test: it admits a value only when it folds to a compile-time constant (invUseConst) or
+    //      is a call of a named function of constants whose chain reads nothing live (invUsePureCall /
+    //      invUseLiveCall), refusing one that tracks (E-CONTRACT-003, PERMANENT) and any other
+    //      (E-BOOTSTRAP-UNSUPPORTED, INTERIM). Here only re-running counts: a use value that reads nothing
+    //      that changes is a seed, evaluated once
     //      when the instance is built, though it is no compile-time constant (`<card k=(g())/>` with `g`
     //      reading no cell, `<card k=(clickB())/>` — #2150 r3 review LOW-2);
     //   3. a locked field whose initializer reads a live sibling by its bare name (readsLiveField: `j` in
