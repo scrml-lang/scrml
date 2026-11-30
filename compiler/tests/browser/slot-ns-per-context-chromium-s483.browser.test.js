@@ -146,4 +146,25 @@ describe("slot content is built in the namespace of each place it lands (Chromiu
     // the outer <mi> of each <math>, then the slot content's
     expect(await run(mt, "mi", 0)).toEqual({ errors: [], seen: [ok(["MathML", "xhtml", "MathML"])] });
   }, 240000);
+
+  // #2167 review F1: a keyed fill printed its slot content once per context with the nested uses inside
+  // every copy — n18 (a two-context component nested 18 deep) did not compile in 120 s; main compiled it
+  // (and rendered it correctly) in 0.3 s. Each nested fill is now printed once (print.scrml fillFrame).
+  test("n18 — a two-context component nested 18 deep in its own slot content, flipped at run time", async () => {
+    if (skip()) return;
+    const W = `<w t:string="c">\n</> renders <svg><g if=(@fl)><slot/></g><foreignObject else><slot/></foreignObject></svg>`;
+    const t0 = performance.now();
+    const out = build(P(`let <fl:boolean=true/>\n${W}\n<main id="o"><button class="flip" onclick=(@fl = !@fl)>f</button>${"<w>".repeat(18)}<circle r="1"/>${"</w>".repeat(18)}</main>`));
+    expect(performance.now() - t0).toBeLessThan(30000);
+    // fl: the innermost content lands under `<g>` (svg), then under `<foreignObject>` (html), then svg again
+    expect(await run(out, "circle", 2)).toEqual({ errors: [], seen: [ok(["svg"]), ok(["xhtml"]), ok(["svg"])] });
+  }, 240000);
+
+  test("nested keyed content through `<each>` rows — the hoisted fills read the row bindings", async () => {
+    if (skip()) return;
+    const W = `<w t:string="c">\n</> renders <svg><g if=(@fl)><slot/></g><foreignObject else><slot/></foreignObject></svg>`;
+    const out = build(`type Row:struct = { id: int }\n` + P(`<rows:Row[]=([{ id: 1 }, { id: 2 }])/>\nlet <fl:boolean=true/>\n${W}\n` +
+      `<main id="o"><button class="flip" onclick=(@fl = !@fl)>f</button><w><each in=@rows key=@.id as row><w><w><circle r=(row.id)/></w></w></each></w></main>`));
+    expect(await run(out, "circle", 2)).toEqual({ errors: [], seen: [ok(["svg", "svg"]), ok(["xhtml", "xhtml"]), ok(["svg", "svg"])] });
+  }, 240000);
 });

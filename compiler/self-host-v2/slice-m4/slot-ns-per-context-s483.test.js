@@ -141,3 +141,67 @@ describe("namespaces at run time (happy-dom): the content is built for the place
     expect(await nsOf(P(`${W_FO_G}\n<main id="o"><w b=(false)><w><a>i</a></w><a>o</a></w></main>`), "a")).toEqual([XHTML, SVG]);
   }, 120000);
 });
+
+// #2167 review F1 (HIGH): a keyed fill prints its slot content once per context, and a use nested in that
+// content was printed inside every copy — N nested uses of a two-context component printed 2^N copies
+// (n12: 3.2 MB of client.js; n18 did not compile in 120 s, where main compiled it in 0.3 s). Now the keyed
+// use is a fill FRAME: each nested use's fill is printed once per context, as a const before the use
+// renders, and every copy refers to it by name (print.scrml slotFillOf / fillFrame / fillPlans).
+describe("nested keyed slot content: printed size and compile time linear in nesting depth", () => {
+  const nest = (k, inner) => `${"<w>".repeat(k)}${inner}${"</w>".repeat(k)}`;
+  const nSeries = (k) => P(`${W_G_FO}\n<main id="o">${nest(k, `<circle r="1"/>`)}</main>`);
+  // k levels of `<w><each … as rK>`: each nested fill reads every row binding above it
+  const eachSeries = (k) => {
+    let o = "";
+    for (let i = 1; i <= k; i++) o += `<w><each in=@one key=@.id as r${i}>`;
+    return `type Row:struct = { id: int }\n` +
+      P(`<one:Row[]=([{ id: 7 }])/>\n${W_G_FO}\n<main id="o">${o}<circle r=(r${k}.id)/><a>\${r1.id}</a>${"</each></w>".repeat(k)}</main>`);
+  };
+
+  test("each nested use's fill is printed once per context, as a const every copy names", async () => {
+    const c = await client(nSeries(4));
+    // 3 nested uses × 2 contexts; the outer use's two copies name them
+    expect((c.js.match(/const fill\$0_0\$\d+ = \(scope\$, anchor\$\) => \{/g) ?? []).length).toBe(6);
+    expect(c.js).toMatch(/\{ html: fill\$0_0\$\d+, svg: fill\$0_0\$\d+ \}/);
+    // a nested fill's template is named by its use's path, without the contexts of the copies it sits in
+    expect(c.html).toContain(`<template id="scrml:program/0_0.slot/0.slot/0.slot/0.slot@svg"`);
+    expect(c.html).not.toMatch(/id="[^"]*\.slot@[a-z-]+\/[^"]*"/);
+    expect(await nsOf(nSeries(4), "circle")).toEqual([SVG]);
+  }, 120000);
+
+  test("n24 compiles in under 10 s, and its client.js is linear in the depth (size(n24) < 4 × size(n12))", async () => {
+    const n12 = await client(nSeries(12));
+    const t0 = performance.now();
+    const n24 = await client(nSeries(24));
+    const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(10000);
+    expect(n24.js.length).toBeLessThan(4 * n12.js.length);
+    expect(n24.html.length).toBeLessThan(4 * n12.html.length);
+    const run = await runBootstrapArtifact(n24.html, n24.js, [], {}, [], undefined);
+    expect([...run.body.querySelectorAll("#o circle")].map((e) => e.namespaceURI)).toEqual([SVG]);
+  }, 240000);
+
+  test("through `<each>` rows: the hoisted fill takes the row bindings as parameters; still linear", async () => {
+    const c = await client(eachSeries(3));
+    expect(c.js).toMatch(/const fill\$0_0\$\d+ = \(r1, r2\) => \(scope\$, anchor\$\) => \{/);
+    expect(c.js).toMatch(/html: fill\$0_0\$\d+\(r1\), svg: fill\$0_0\$\d+\(r1\)/);
+    const run = await runBootstrapArtifact(c.html, c.js, [], {}, [], undefined);
+    expect([...run.body.querySelectorAll("#o circle")].map((e) => [e.namespaceURI, e.getAttribute("r")])).toEqual([[SVG, "7"]]);
+    expect(run.body.querySelector("#o a")?.textContent).toBe("7");
+    const e12 = await client(eachSeries(12));
+    const e24 = await client(eachSeries(24));
+    expect(e24.js.length).toBeLessThan(4 * e12.js.length);
+  }, 240000);
+
+  test("content whose body-top statements declare locals, and Tier-0 rows, are printed where they stand", async () => {
+    // `k` is a local of the content's own statements: the fills below it are not hoisted out of its reach
+    const run1 = await client(P(`${W_G_FO}\n<main id="o"><w>\${ const k: int = 3; }<w><w><circle r=(k)/><a>\${k}</a></w></w></w></main>`));
+    const r1 = await runBootstrapArtifact(run1.html, run1.js, [], {}, [], undefined);
+    expect([...r1.body.querySelectorAll("#o circle")].map((e) => e.getAttribute("r"))).toEqual(["3"]);
+    expect(r1.body.querySelector("#o a")?.textContent).toBe("3");
+    // a `${ for … lift }` row reads the loop's locals
+    const run2 = await client(P(`${W_G_FO}\n<main id="o"><w>\${ for (i of [1, 2]) { lift <w><w><circle r=(i)/><a>\${i}</a></w></w>; } }</w></main>`));
+    const r2 = await runBootstrapArtifact(run2.html, run2.js, [], {}, [], undefined);
+    expect([...r2.body.querySelectorAll("#o circle")].map((e) => [e.namespaceURI, e.getAttribute("r")])).toEqual([[SVG, "1"], [SVG, "2"]]);
+  }, 240000);
+});
