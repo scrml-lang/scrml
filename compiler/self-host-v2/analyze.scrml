@@ -30578,16 +30578,30 @@ ${
                          inSel: boolean, root: boolean, tmode: boolean, selT: string, carry: boolean }
     type MkFault:struct = { nid: int, file: string, span: ASpan, code: string, msg: string }
     // s483 (g-boot-analyze-markup-use-fanout-hang-s483) — the walk's memo of mkAtUse. What a template
-    // inserted at a use has as a fault in the use's FOREIGN / `<select>` context and not alone is a
-    // function of the template's nodes (`dfile` + their nids), that context's `ns` and place
-    // (`mkPlaceOf`) and the depth (the walk's cap, 16, is counted in it) — never of the use. So it is
+    // inserted at a use has as a fault in the use's FOREIGN / `<select>` context and not alone is
     // computed once per key (`d`: the faults of the inner walk that the walk alone does not have,
     // before mkRelabel names the use), and the walk threads the table through (MkOut). Without it a
     // recursive render with self-uses inside `<svg>` / `<math>` is unfolded again at every use, and an
     // `if=` self-use twice more (its own template and where it stands, mkSoft): k^16 walks.
-    // The same table holds the `<slot/>` lookups (`s`: mkSlotNs / mkSlotPlace, keyed by declaration,
-    // `ns`, place and depth): a self-use nested in another self-use's slot content would look its
-    // declaration up again at every holder — a tree of lookups, not a chain.
+    // The same table holds the `<slot/>` lookups (`s`: mkSlotNs / mkSlotPlace): a self-use nested in
+    // another self-use's slot content would look its declaration up again at every holder — a tree of
+    // lookups, not a chain.
+    // THE KEY (mkMemoKey) is every input of the memoized walks, and nothing of the use:
+    //   - the walk (`use|`: mkNodes inner + alone; `slot-ns|`: mkSlotIn; `slot-place|`: mkSlotPlIn);
+    //   - the file the nodes are walked as (`dfile` / `d.file`: declNamed resolves tags there);
+    //   - the nodes walked, by the identity of each (mkMemoNid: an element node by its element's
+    //     NodeId — rendersNodes / userSyntax wrap a declaration's renders in a node of nid -1, so the
+    //     wrapper's nid names nothing — any other node by its own). NodeIds are the parser's, dense
+    //     per file from the `firstId` the driver passes and disjoint across the files of one linked
+    //     program (parse.scrml OUTPUT; a meta splice continues the count, meta.scrml spliceOut), and
+    //     one NodeId names one node (elemFactNow relies on it program-wide). A node with no parsed
+    //     identity (nid < 0: a parser stand-in) has no key — that walk is not memoized (mkMemoKey "");
+    //   - the context's `ns`, its place (`mkPlaceOf`: the walks build their roots from ns, place and
+    //     depth alone — mkRootAt / mkRoot) and the depth (the walk's cap, 16, is counted in it);
+    // and two inputs constant for the pass: `g`, and `sa` (markupParseDiags passes st0 to every walk).
+    // The table read inside a walk holds only entries computed by this rule, so a hit there gives
+    // what the walk would. The use's file, element, attributes and wording are applied after, in
+    // mkRelabel.
     type MkMemo:struct = { k: string, d: MkFault[], s: string }
     type MkOut:struct = { fs: MkFault[], m: MkMemo[] }
     type MkS:struct = { s: string, m: MkMemo[] }
@@ -31236,11 +31250,11 @@ ${
     // The faults `nodes` (from `dfile`) have as their OWN template in the use's
     // FOREIGN / `<select>` context and not alone (walked in HTML, where they are
     // judged at their own site), reported at the use `e`.
-    // s483: memoized (MkMemo) — the inner and alone walks run once per (`dfile` + `nodes`, `c.ns`,
-    // `mkPlaceOf(c)`, `c.depth`), the whole of what they read of the use's context.
+    // s483: memoized (MkMemo, THE KEY) — the inner and alone walks run once per (`dfile`, the
+    // identity of `nodes`, `c.ns`, `mkPlaceOf(c)`, `c.depth`), the whole of what they read.
     fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string, m0: MkMemo[]) -> MkOut {
         const place: string = mkPlaceOf(c);
-        const key: string = mkMemoKey(dfile, nodes, c.ns, place, c.depth);
+        const key: string = mkMemoKey("use", dfile, nodes, c.ns, place, c.depth);
         let m: MkMemo[] = m0;
         let diff: MkFault[] = [];
         const hit: MkMemo | not = mkMemoOf(m0, key);
@@ -31250,22 +31264,51 @@ ${
             const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, place), m0);
             const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
             diff = mkFaultsNotIn(inner.fs, alone.fs);
-            m = alone.m.concat([{ k: key, d: diff, s: "" }]);
+            m = mkMemoAdd(alone.m, key, diff, "");
         }
         let where: string = "a `<select>`";
         if (isForeignNs(c.ns)) where = nsWords(c.ns);
         return { fs: mkRelabel(file, e, diff, [], what + " inside " + where + ", where its renders do not hold: "), m: m };
     }
 
-    fn mkMemoKey(dfile: string, nodes: ANode[], ns: string, place: string, depth: int) -> string {
-        let k: string = ns + "|" + place + "|" + depth + "|" + dfile + "|";
-        for (const n of nodes) { k = k + n.nid + ","; }
+    // The memo key of a walk (`what`) of `nodes` as `dfile` in context (`ns`, `place`, `depth`); ""
+    // when a node has no parsed identity (no memo). See MkMemo, THE KEY.
+    fn mkMemoKey(what: string, dfile: string, nodes: ANode[], ns: string, place: string, depth: int) -> string {
+        let k: string = what + "|" + ns + "|" + place + "|" + depth + "|" + dfile + "|";
+        for (const n of nodes) {
+            const id: int = mkMemoNid(n);
+            if (id < 0) return "";
+            k = k + id + ",";
+        }
         return k;
     }
 
+    // The identity of a walked node: an element node's element (the declaration wrapper's nid is -1).
+    fn mkMemoNid(n: ANode) -> int {
+        const k: ANodeK = n.k;
+        return match k {
+            .Elem(e: e) :> e.nid,
+            .Text(text: t) :> n.nid,
+            .Interp(e: x) :> n.nid,
+            .DeclNode(d: x) :> n.nid,
+            .Effect(w: x) :> n.nid,
+            .Run(b: rb0) :> n.nid,
+            .Request(r: x) :> n.nid,
+            .Css(c: x) :> n.nid,
+            .Gather(f: lf) :> n.nid
+        };
+    }
+
     fn mkMemoOf(m: MkMemo[], key: string) -> MkMemo | not {
+        if (key == "") return not;
         for (const x of m) { if (x.k == key) return x; }
         return not;
+    }
+
+    // `m` with the entry (`key`: `d`, `s`); unchanged for no key (mkMemoKey "").
+    fn mkMemoAdd(m: MkMemo[], key: string, d: MkFault[], sv: string) -> MkMemo[] {
+        if (key == "") return m;
+        return m.concat([{ k: key, d: d, s: sv }]);
     }
 
     // The faults of `inner` that `alone` does not have (by node and code), in `inner`'s order.
@@ -31362,16 +31405,16 @@ ${
     }
 
     /** The context `d`'s `<slot/>` sits in when its renders are in context `ns` (`ns` when it has none). */
-    // s483: memoized per (`d`, `ns`, depth) in the walk's table (MkMemo `s`) — a use nested in another
+    // s483: memoized per (`d`'s renders by identity, `ns`, depth) in the walk's table (MkMemo `s`, THE KEY) — a use nested in another
     // use's slot content looks the same declaration up again, a tree of lookups without it
     fn mkSlotNs(g: Globals, d: DeclSrc, ns: string, depth: int, m0: MkMemo[]) -> MkS {
-        const key: string = "slot-ns|" + mkMemoKey(d.file, rendersNodes(d), ns, "", depth);
+        const key: string = mkMemoKey("slot-ns", d.file, rendersNodes(d), ns, "", depth);
         const hit: MkMemo | not = mkMemoOf(m0, key);
         if (hit is given) return { s: hit.s, m: m0 };
         const r: MkS = mkSlotIn(g, d.file, rendersNodes(d), ns, depth, m0);
         let s: string = r.s;
         if (s == "") s = ns;
-        return { s: s, m: r.m.concat([{ k: key, d: [], s: s }]) };
+        return { s: s, m: mkMemoAdd(r.m, key, [], s) };
     }
 
     fn mkSOf(s: string, m: MkMemo[]) -> MkS {
@@ -31402,16 +31445,16 @@ ${
 
     // s475-boot-optgroup-narrow r1: where `d`'s `<slot/>` is placed (`mkPlaceOf` there, "" when no `<select>`
     // holds it) when `d` is used at context `c` — the slot content's `selT`.
-    // s483: memoized per (`d`, `c.ns`, `mkPlaceOf(c)`, depth) — all it reads of `c`.
+    // s483: memoized per (`d`'s renders by identity, `c.ns`, `mkPlaceOf(c)`, depth) — all it reads (MkMemo, THE KEY).
     fn mkSlotPlace(g: Globals, d: DeclSrc, c: MkCx, depth: int, m0: MkMemo[]) -> MkS {
         const place: string = mkPlaceOf(c);
-        const key: string = "slot-place|" + mkMemoKey(d.file, rendersNodes(d), c.ns, place, depth);
+        const key: string = mkMemoKey("slot-place", d.file, rendersNodes(d), c.ns, place, depth);
         const hit: MkMemo | not = mkMemoOf(m0, key);
         if (hit is given) return { s: hit.s, m: m0 };
         const r: MkS = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, depth, place), depth, m0);
         let s: string = r.s;
         if (s == "?") s = "";
-        return { s: s, m: r.m.concat([{ k: key, d: [], s: s }]) };
+        return { s: s, m: mkMemoAdd(r.m, key, [], s) };
     }
 
     // "?" = no `<slot/>` in `nodes`.
