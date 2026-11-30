@@ -75,6 +75,16 @@ ${
         shared: SharedLoc[],
         rows: int[],
         slot: JsExpr,
+        // S483 (g-boot-printer-slot-ns-depth-cut-s483): the render being printed
+        // can insert its slot content in more than one context (slotNsSet), so
+        // `slot` holds one fill per context, keyed by context, and each `<slot/>`
+        // site takes the one for its own (slotFillJs).
+        slotKeyed: boolean,
+        // S483 r1 (#2167 review F1): inside the slot content of a use whose slot
+        // reaches more than one context — printed once per context — the fills
+        // of the uses nested in it, each printed ONCE at that use (fillFrame);
+        // `root` "" everywhere else.
+        fills: FillTab,
         prebuilt: boolean,
         // s454 (U1b): "" — ordinary code; else the name of the RESOLVE function a
         // waiting function's body returns through (`return ret$(v)`, below).
@@ -115,6 +125,16 @@ ${
     type CycleJs:struct = { label: int, exit: JsExpr, next: JsExpr }
 
     type Rendered:struct = { stmts: JsStmt[], templates: Template[] }
+    // S483 r1 (#2167 review F1): one hoisted fill — the slot content of the use
+    // `key` (its template path, without the contexts of the copies it sits in;
+    // `decl` / `at` the use's) printed in context `ns`, as the const `name`; a
+    // function of `params` (the row bindings between the frame and the use)
+    // when there are any.
+    type FillUnit:struct = { key: string, decl: int, at: string, ns: string, name: string, params: string[] }
+    // `root`: the template id of the frame's slot content (fillFrame); "" — no frame.
+    type FillTab:struct = { root: string, units: FillUnit[] }
+    // A unit with what its body is printed from: the context at the use, and the content.
+    type FillPlan:struct = { unit: FillUnit, ctx: Ctx, slot: View[] }
     // s474: `ns` — the parse context at the hole (the context its parent element's children parse in)
     type Hole:struct = { path: int[], v: View, ns: string }
     type Built:struct = { nodes: HNode[], holes: Hole[] }
@@ -1582,7 +1602,7 @@ ${
 
     fn withCycle(ctx: Ctx, c: CycleJs) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0,
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0,
                  cycles: ctx.cycles.concat([c]), ns: ctx.ns, owned: ctx.owned };
     }
 
@@ -1916,12 +1936,28 @@ ${
 
     fn withTier0(ctx: Ctx, t: Tier0Rows | not) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: t, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: t, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+    }
+
+    fn withSlotKeyed(ctx: Ctx, keyed: boolean) -> Ctx {
+        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: keyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+    }
+
+    // S483 (g-boot-printer-slot-ns-depth-cut-s483): the fill a `<slot/>` site
+    // inserts — the render's `slot$`, or, when that holds one fill per context
+    // (ctx.slotKeyed), the one for the site's own context: `slot$ && slot$.svg`
+    // (`slot$` is null when the use gave no content).
+    fn slotFillJs(ctx: Ctx) -> JsExpr {
+        if (!ctx.slotKeyed) return ctx.slot;
+        let pick: JsExpr = JsExpr.JIndex(ctx.slot, jstr(ctx.ns));
+        if (ctx.ns.indexOf("-") < 0) pick = jmember(ctx.slot, ctx.ns);
+        return JsExpr.JBin(JsOp.And, ctx.slot, pick);
     }
 
     fn withNs(ctx: Ctx, ns: string) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ns, owned: ctx.owned };
     }
 
     // -------------------------------------------------------------------------
@@ -2135,7 +2171,7 @@ ${
                 const views: View[] | not = d.renders;
                 if (views is given) {
                     for (const ns of nsOfDecl(uses, d.sym.id)) {
-                        for (const site of nsSites(p, sn, views, ns, 0)) {
+                        for (const site of nsSites(p, sn, views, [ns])) {
                             if (site.decl >= 0) {
                                 const next: DeclNs[] = addUse(uses, site.decl, site.ns);
                                 if (next.length != uses.length || nsOfDecl(next, site.decl).length != nsOfDecl(uses, site.decl).length) changed = true;
@@ -2156,26 +2192,34 @@ ${
         return ns;
     }
 
-    // The use / Star / `<slot/>` sites of `views` walked in context `ns` — the
-    // same descent buildNodes makes (an element's children in `childNs`; a
-    // Cond arm, an `<each>` row, a Tier-0 row in the hole's own context), and a
-    // use's slot content in the context of the used declaration's `<slot/>`.
-    // `depth` bounds the slot descent through declarations that pass a slot on.
-    fn nsSites(p: CoreProgram, sn: SlotNs, views: View[], ns: string, depth: int) -> NsSite[] {
+    // The use / Star / `<slot/>` sites of `views` walked in each context of
+    // `nss` — the same descent buildNodes makes (an element's children in
+    // `childNs`; a Cond arm, an `<each>` row, a Tier-0 row in the hole's own
+    // context), and a use's slot content in EVERY context the used
+    // declaration's `<slot/>` sites can insert it in (slotNsSet: instanceJs
+    // prints it once per context). Nothing here walks another declaration's
+    // renders. The walk takes a SET of contexts (S483 r1, #2167 review F1): the
+    // sites of a list walked in a set are the sites of it walked in each one
+    // (each step maps contexts one by one), so slot content is walked once
+    // with the union of its contexts — walked once per context instead, a use
+    // nested N deep in the content of uses whose slots reach two contexts was
+    // walked 2^N times. So the walk is the views' own size.
+    fn nsSites(p: CoreProgram, sn: SlotNs, views: View[], nss: string[]) -> NsSite[] {
         let out: NsSite[] = [];
-        for (const v of views) { out = out.concat(nsSitesOf(p, sn, v, ns, depth)); }
+        if (nss.length == 0) return out;
+        for (const v of views) { out = out.concat(nsSitesOf(p, sn, v, nss)); }
         return out;
     }
 
-    fn nsSitesOf(p: CoreProgram, sn: SlotNs, v: View, ns: string, depth: int) -> NsSite[] {
+    fn nsSitesOf(p: CoreProgram, sn: SlotNs, v: View, nss: string[]) -> NsSite[] {
         return match v {
-            .El(tag: tag, attrs: attrs, kids: ks) :> nsSites(p, sn, ks, elChildNs(ns, tag, attrs), depth),
-            .Cond(arms: arms) :> nsSitesArms(p, sn, arms, ns, depth),
-            .Each(row: row) :> nsSites(p, sn, row, ns, depth),
-            .Gather(rows: rows) :> nsSitesRows(p, sn, rows, ns, depth),
-            .Instance(decl: d, slot: slot) :> [{ decl: d.id, ns: ns }].concat(nsSlotSites(p, sn, d, slot, ns, depth)),
-            .Star(decl: d) :> [{ decl: d.id, ns: ns }],
-            .Slot :> [{ decl: -1, ns: ns }],
+            .El(tag: tag, attrs: attrs, kids: ks) :> nsSites(p, sn, ks, slotChildNs(nss, tag, attrs)),
+            .Cond(arms: arms) :> nsSitesArms(p, sn, arms, nss),
+            .Each(row: row) :> nsSites(p, sn, row, nss),
+            .Gather(rows: rows) :> nsSitesRows(p, sn, rows, nss),
+            .Instance(decl: d, slot: slot) :> nsSiteList(d.id, nss).concat(nsSlotSites(p, sn, d, slot, nss)),
+            .Star(decl: d) :> nsSiteList(d.id, nss),
+            .Slot :> nsSiteList(-1, nss),
             .Text :> [],
             .RawText :> [],
             .Dyn :> [],
@@ -2189,60 +2233,78 @@ ${
         };
     }
 
-    fn nsSitesArms(p: CoreProgram, sn: SlotNs, arms: CondArm[], ns: string, depth: int) -> NsSite[] {
+    // One site of declaration `id` per context of `nss` (-1: a `<slot/>` site).
+    fn nsSiteList(id: int, nss: string[]) -> NsSite[] {
         let out: NsSite[] = [];
-        for (const a of arms) { out = out.concat(nsSites(p, sn, a.body, ns, depth)); }
+        for (const ns of nss) { out = out.concat([{ decl: id, ns: ns }]); }
         return out;
     }
 
-    fn nsSitesRows(p: CoreProgram, sn: SlotNs, rows: GatherRow[], ns: string, depth: int) -> NsSite[] {
+    fn nsSitesArms(p: CoreProgram, sn: SlotNs, arms: CondArm[], nss: string[]) -> NsSite[] {
         let out: NsSite[] = [];
-        for (const r of rows) { out = out.concat(nsSites(p, sn, r.views, ns, depth)); }
+        for (const a of arms) { out = out.concat(nsSites(p, sn, a.body, nss)); }
         return out;
     }
 
-    // S483 (g-boot-printer-multi-self-use-hang-s483): the sites of a use's slot
-    // content. An empty slot has none, so the used declaration's `<slot/>`
-    // context is not looked up for it — before, every use looked it up, and
-    // that lookup walked the used declaration's renders, whose uses looked it
-    // up again: a render with k uses of declarations reaching it again (two
-    // `<tree/>` in `<tree>`'s renders) cost k^33 walks before `depth` cut it,
-    // and the compile never returned.
-    fn nsSlotSites(p: CoreProgram, sn: SlotNs, d: Sym, slot: View[], ns: string, depth: int) -> NsSite[] {
+    fn nsSitesRows(p: CoreProgram, sn: SlotNs, rows: GatherRow[], nss: string[]) -> NsSite[] {
+        let out: NsSite[] = [];
+        for (const r of rows) { out = out.concat(nsSites(p, sn, r.views, nss)); }
+        return out;
+    }
+
+    // The sites of a use's slot content, walked once in every context it is
+    // printed in (slotNsSet) for any context of `nss`. An empty slot has none
+    // (S483, g-boot-printer-multi-self-use-hang-s483: no lookup for it).
+    fn nsSlotSites(p: CoreProgram, sn: SlotNs, d: Sym, slot: View[], nss: string[]) -> NsSite[] {
         if (slot.length == 0) return [];
-        return nsSites(p, sn, slot, slotNsOf(sn, d, ns, depth + 1), depth + 1);
+        let at: string[] = [];
+        for (const ns of nss) { at = nsUnion(at, slotNsSet(sn, d, ns)); }
+        return nsSites(p, sn, slot, at);
     }
 
-    // S483 r1 (g-boot-printer-multi-self-use-hang-s483; #2160 review MED-1):
-    // the context a declaration's `<slot/>` sits in, as a TABLE built once
-    // per print (printIx). The answer for (declaration d, context ns, depth)
-    // is a function of those three alone — of `depth` only through its cut
-    // (past 32 it is `ns`) — and the walk of d's renders that computes it at
-    // depth k reads it only at depths past k: a use whose slot content holds
-    // a `<slot/>` is looked up at k+1, and that content is walked at k+1, so
-    // a use nested j deep in passed-on content is looked up at k+j+1. So the
-    // table is filled from depth 32 down to 0, each entry by ONE walk of one
-    // declaration's renders reading entries already filled: (declarations
-    // holding a `<slot/>`) × 5 contexts × 33 depths walks. Recomputed at
-    // every lookup instead, the walk made one walk per path through nested
-    // pass-on uses — a tree, not a chain: a render nesting two uses that
-    // pass a `<slot/>` on and reach back cost Fibonacci(33) walks, three
-    // tribonacci(33), and the compile never returned. The entries are the
-    // values that recursion returned, its cut included: a cycle's answer is
-    // the one its depth-33 cut gave, and a pass-on chain longer than 32 stops
-    // where it stopped (a table keyed on (declaration, context) alone could
-    // not give that answer).
+    // S483 (g-boot-printer-slot-ns-depth-cut-s483; §24.5 — content is built in
+    // the namespace of the place it is inserted): the contexts a declaration's
+    // `<slot/>` sites can insert slot content in, as a TABLE built once per
+    // print (printIx). The entry for (declaration d, context ns) is the SET of
+    // the contexts of every `<slot/>` site of d's renders walked in ns — each
+    // `if=` / `else` arm's, each row's, not only the first — and, where d's
+    // renders pass the slot on (`<x><slot/></x>`), of the `<slot/>` sites in
+    // that passed-on content walked in each context x's entry lists. A least
+    // fixed point: the sets only grow, by at most the five contexts, so it
+    // terminates; around a render cycle that changes context (svg ↔ html
+    // through `foreignObject`, MathML `annotation-xml`) the set holds every
+    // context the cycle reaches — no depth cut picks one. The slot content is
+    // printed once per context in the set, and each `<slot/>` site takes its
+    // own (instanceJs / slotFillJs): a site's context is static in each
+    // printed render (one render per context, renderName), so at run time
+    // every level of a recursion inserts the content built for the place it
+    // lands, whatever the recursion's value. This replaces the r1 table of ONE
+    // context per (declaration, context, depth) — the first site's, with the
+    // depth cut at 32 deciding a cycle — which built the content for one place
+    // wherever it landed.
     //
     // Only a declaration whose renders hold a `<slot/>` (viewsHoldSlot, the
     // walk's own descent) has an entry: the walk of any other finds no site,
-    // so its answer is `ns` at every depth — as is one with no renders, and a
-    // symbol no declaration has. The contexts are childNs's five
-    // (elements.scrml): every context the printer walks in is one of them.
-    // `at[32 - depth][row * 5 + context]`; `ids[row]` the declaration.
+    // so its set is [ns] — as is one with no renders, a symbol no declaration
+    // has, and an entry whose walk finds no site (its content is never
+    // inserted; printed in `ns`, as before). The contexts are childNs's five
+    // (elements.scrml), and a set lists them in slotNsList's order.
+    // `at[row * 5 + context]`; `ids[row]` the declaration.
     type SlotNs:struct = { ids: int[], at: string[][] }
 
     fn slotNsList() -> string[] {
         return [htmlNs(), "svg", "math", "math-text", "annot"];
+    }
+
+    /** The contexts of `a` and `b` together, in slotNsList's order. */
+    fn nsUnion(a: string[], b: string[]) -> string[] {
+        if (b.length == 0) return a;
+        if (a.length == 0) return b;
+        let out: string[] = [];
+        for (const ns of slotNsList()) {
+            if (a.indexOf(ns) >= 0 || b.indexOf(ns) >= 0) out = out.concat([ns]);
+        }
+        return out;
     }
 
     fn slotNsTable(p: CoreProgram) -> SlotNs {
@@ -2262,100 +2324,189 @@ ${
                 }
             }
         }
-        let sn: SlotNs = { ids: ids, at: [] };
-        if (ids.length == 0) return sn;
-        let depth = 32;
-        for (; depth >= 0; ) {
-            let row: string[] = [];
-            for (const views of holders) {
-                for (const ns of slotNsList()) {
-                    const at: string = slotSiteNs(sn, views, ns, depth);
-                    if (at != "") {
-                        row = row.concat([at]);
-                    } else {
-                        row = row.concat([ns]);
+        let none: string[][] = [];
+        for (const views of holders) {
+            for (const ns of slotNsList()) { none = none.concat([[]]); }
+        }
+        // A worklist over the rows: row r's walk reads the entries of the rows its
+        // renders pass a `<slot/>` on to (passOnIds), so when a row's entries grow,
+        // only the rows that read it (`readers`) are walked again. Each entry grows
+        // at most five times, so a row is walked again at most 5 × (rows it reads)
+        // times — a pass-on chain of n declarations costs O(n) walks in any order.
+        let readers: int[][] = [];
+        for (const views of holders) { readers = readers.concat([[]]); }
+        let r = 0;
+        for (const views of holders) {
+            for (const id of passOnIds(views)) {
+                const k: int = ids.indexOf(id);
+                if (k >= 0 && !hasInt(readers[k], r)) readers[k] = readers[k].concat([r]);
+            }
+            r = r + 1;
+        }
+        let at: string[][] = none;
+        let sn: SlotNs = { ids: ids, at: at };
+        let work: int[] = [];
+        let queued: boolean[] = [];
+        r = 0;
+        for (const views of holders) {
+            work = work.concat([r]);
+            queued = queued.concat([true]);
+            r = r + 1;
+        }
+        let head = 0;
+        for (; head < work.length; ) {
+            const row: int = work[head];
+            head = head + 1;
+            queued[row] = false;
+            let grew = false;
+            let k = 0;
+            for (const ns of slotNsList()) {
+                const s: string[] = slotSiteNs(sn, holders[row], [ns]);
+                if (s.length != at[row * 5 + k].length) {
+                    at[row * 5 + k] = s;
+                    sn = { ids: ids, at: at };
+                    grew = true;
+                }
+                k = k + 1;
+            }
+            if (grew) {
+                for (const u of readers[row]) {
+                    if (!queued[u]) {
+                        work = work.concat([u]);
+                        queued[u] = true;
                     }
                 }
             }
-            sn = { ids: ids, at: sn.at.concat([row]) };
-            depth = depth - 1;
         }
         return sn;
     }
 
-    /** The context `d`'s `<slot/>` sits in when `d`'s renders are in context `ns` (`ns` when it has none). */
-    fn slotNsOf(sn: SlotNs, dsym: Sym, ns: string, depth: int) -> string {
-        if (depth > 32) return ns;
-        const j: int = 32 - depth;
-        // no declaration holds a `<slot/>` (the table is filled before it is read)
-        if (j >= sn.at.length) return ns;
-        const k: int = slotNsList().indexOf(ns);
-        if (k < 0) return ns;
-        let r = 0;
-        for (const id of sn.ids) {
-            if (id == dsym.id) return sn.at[j][r * 5 + k];
-            r = r + 1;
-        }
-        return ns;
+    // The declarations `views` pass slot content holding a `<slot/>` on to —
+    // the uses whose entries slotSiteNs reads (in passed-on content too).
+    fn passOnIds(views: View[]) -> int[] {
+        let out: int[] = [];
+        for (const v of views) { out = out.concat(passOnIdsOf(v)); }
+        return out;
     }
 
-    // The context of the FIRST `<slot/>` site of `views` walked in context
-    // `ns` — the first `decl == -1` site nsSites lists — or "" when there is
-    // none (a context is never ""). It stops at that site and builds no use
-    // site, and it enters a use's slot content only when that content holds a
-    // `<slot/>` (viewsHoldSlot — slot content passed on): only there can the
-    // site be. A use there reads the table (slotNsOf) at depth + 1; nothing
-    // here walks another declaration's renders (S483,
-    // g-boot-printer-multi-self-use-hang-s483).
-    fn slotSiteNs(sn: SlotNs, views: View[], ns: string, depth: int) -> string {
-        for (const v of views) {
-            const at: string = slotSiteNsOf(sn, v, ns, depth);
-            if (at != "") return at;
-        }
-        return "";
-    }
-
-    fn slotSiteNsOf(sn: SlotNs, v: View, ns: string, depth: int) -> string {
+    fn passOnIdsOf(v: View) -> int[] {
         return match v {
-            .El(tag: tag, attrs: attrs, kids: ks) :> slotSiteNs(sn, ks, elChildNs(ns, tag, attrs), depth),
-            .Cond(arms: arms) :> slotSiteNsArms(sn, arms, ns, depth),
-            .Each(row: row) :> slotSiteNs(sn, row, ns, depth),
-            .Gather(rows: rows) :> slotSiteNsRows(sn, rows, ns, depth),
-            .Instance(decl: d, slot: slot) :> slotSiteNsSlot(sn, d, slot, ns, depth),
-            .Star :> "",
-            .Slot :> ns,
-            .Text :> "",
-            .RawText :> "",
-            .Dyn :> "",
-            .Effect :> "",
-            .Run :> "",
-            .Init :> "",
-            .Request :> "",
-            .ResetOn :> "",
-            .Errors :> "",
-            .Reach :> ""
+            .El(kids: ks) :> passOnIds(ks),
+            .Cond(arms: arms) :> passOnIdsArms(arms),
+            .Each(row: row) :> passOnIds(row),
+            .Gather(rows: rows) :> passOnIdsRows(rows),
+            .Instance(decl: d, slot: slot) :> passOnIdsUse(d, slot),
+            .Star :> [],
+            .Slot :> [],
+            .Text :> [],
+            .RawText :> [],
+            .Dyn :> [],
+            .Effect :> [],
+            .Run :> [],
+            .Init :> [],
+            .Request :> [],
+            .ResetOn :> [],
+            .Errors :> [],
+            .Reach :> []
         };
     }
 
-    fn slotSiteNsArms(sn: SlotNs, arms: CondArm[], ns: string, depth: int) -> string {
-        for (const a of arms) {
-            const at: string = slotSiteNs(sn, a.body, ns, depth);
-            if (at != "") return at;
-        }
-        return "";
+    fn passOnIdsUse(d: Sym, slot: View[]) -> int[] {
+        if (!viewsHoldSlot(slot)) return [];
+        return [d.id].concat(passOnIds(slot));
     }
 
-    fn slotSiteNsRows(sn: SlotNs, rows: GatherRow[], ns: string, depth: int) -> string {
-        for (const r of rows) {
-            const at: string = slotSiteNs(sn, r.views, ns, depth);
-            if (at != "") return at;
-        }
-        return "";
+    fn passOnIdsArms(arms: CondArm[]) -> int[] {
+        let out: int[] = [];
+        for (const a of arms) { out = out.concat(passOnIds(a.body)); }
+        return out;
     }
 
-    fn slotSiteNsSlot(sn: SlotNs, d: Sym, slot: View[], ns: string, depth: int) -> string {
-        if (!viewsHoldSlot(slot)) return "";
-        return slotSiteNs(sn, slot, slotNsOf(sn, d, ns, depth + 1), depth + 1);
+    fn passOnIdsRows(rows: GatherRow[]) -> int[] {
+        let out: int[] = [];
+        for (const g of rows) { out = out.concat(passOnIds(g.views)); }
+        return out;
+    }
+
+    /** The entry for (`dsym`, `ns`) as the table holds it now; [ns] for a declaration with none. */
+    fn slotNsEntry(sn: SlotNs, dsym: Sym, ns: string) -> string[] {
+        const k: int = slotNsList().indexOf(ns);
+        if (k < 0) return [ns];
+        let r = 0;
+        for (const id of sn.ids) {
+            if (id == dsym.id) return sn.at[r * 5 + k];
+            r = r + 1;
+        }
+        return [ns];
+    }
+
+    /** The contexts `d`'s `<slot/>` sites insert slot content in when `d`'s renders are in context `ns` (never empty). */
+    fn slotNsSet(sn: SlotNs, dsym: Sym, ns: string) -> string[] {
+        const s: string[] = slotNsEntry(sn, dsym, ns);
+        if (s.length == 0) return [ns];
+        return s;
+    }
+
+    // The contexts of the `<slot/>` sites of `views` walked in each context of
+    // `nss` (one walk for the set: the walk is distributive). It enters a
+    // use's slot content only when that content holds a `<slot/>`
+    // (viewsHoldSlot — slot content passed on): only there can a site be, and
+    // it walks that content in every context the used declaration's entry
+    // lists now. Nothing here walks another declaration's renders (S483,
+    // g-boot-printer-multi-self-use-hang-s483).
+    fn slotSiteNs(sn: SlotNs, views: View[], nss: string[]) -> string[] {
+        let out: string[] = [];
+        if (nss.length == 0) return out;
+        for (const v of views) { out = nsUnion(out, slotSiteNsOf(sn, v, nss)); }
+        return out;
+    }
+
+    fn slotSiteNsOf(sn: SlotNs, v: View, nss: string[]) -> string[] {
+        return match v {
+            .El(tag: tag, attrs: attrs, kids: ks) :> slotSiteNs(sn, ks, slotChildNs(nss, tag, attrs)),
+            .Cond(arms: arms) :> slotSiteNsArms(sn, arms, nss),
+            .Each(row: row) :> slotSiteNs(sn, row, nss),
+            .Gather(rows: rows) :> slotSiteNsRows(sn, rows, nss),
+            .Instance(decl: d, slot: slot) :> slotSiteNsSlot(sn, d, slot, nss),
+            .Star :> [],
+            .Slot :> nss,
+            .Text :> [],
+            .RawText :> [],
+            .Dyn :> [],
+            .Effect :> [],
+            .Run :> [],
+            .Init :> [],
+            .Request :> [],
+            .ResetOn :> [],
+            .Errors :> [],
+            .Reach :> []
+        };
+    }
+
+    // An element's children's contexts, for each context of `nss`.
+    fn slotChildNs(nss: string[], tag: string, attrs: Attr[]) -> string[] {
+        let out: string[] = [];
+        for (const ns of nss) { out = nsUnion(out, [elChildNs(ns, tag, attrs)]); }
+        return out;
+    }
+
+    fn slotSiteNsArms(sn: SlotNs, arms: CondArm[], nss: string[]) -> string[] {
+        let out: string[] = [];
+        for (const a of arms) { out = nsUnion(out, slotSiteNs(sn, a.body, nss)); }
+        return out;
+    }
+
+    fn slotSiteNsRows(sn: SlotNs, rows: GatherRow[], nss: string[]) -> string[] {
+        let out: string[] = [];
+        for (const r of rows) { out = nsUnion(out, slotSiteNs(sn, r.views, nss)); }
+        return out;
+    }
+
+    fn slotSiteNsSlot(sn: SlotNs, d: Sym, slot: View[], nss: string[]) -> string[] {
+        if (!viewsHoldSlot(slot)) return [];
+        let at: string[] = [];
+        for (const ns of nss) { at = nsUnion(at, slotNsEntry(sn, d, ns)); }
+        return slotSiteNs(sn, slot, at);
     }
 
     // Whether `views` hold a `<slot/>` site, by the descent nsSites makes
@@ -2975,7 +3126,7 @@ ${
 
     fn withOwned(ctx: Ctx, owned: OwnedLocal[]) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: owned };
     }
 
     fn pathStepJs(ctx: Ctx, st: PathStep) -> JsExpr {
@@ -3875,7 +4026,10 @@ ${
     fn metaVar() -> string { return "meta$"; }
 
     // s474: the template is the content of `ctx.ns` — the context it is inserted in.
-    fn renderViews(ctx: Ctx, views: View[], tid: string) -> Rendered {
+    fn renderViews(c: Ctx, views: View[], tid: string) -> Rendered {
+        // S483 r1: a list whose body-top statements declare locals is printed outside any fill frame (fillPlans; defensive)
+        let ctx: Ctx = c;
+        if (c.fills.root != "" && viewsHoistLocals(views)) ctx = withFills(c, noFills());
         const built: Built = buildNodes(ctx, views, [], ctx.ns);
         let stmts: JsStmt[] = [JsStmt.SConst("root$", rtCall(ctx, "template", [jstr(tid)]))];
         for (const h of built.holes) {
@@ -3906,7 +4060,7 @@ ${
     // its instances when it mounts: those are the conditional ones (§66.7.5).
     fn nested(ctx: Ctx) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, prebuilt: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // F16: one arm binds a field (a match over an imported payload enum).
@@ -3968,8 +4122,8 @@ ${
             .Dyn(e: e) :> only([sexpr(rtCall(ctx, "text", [scopeVar(), node, jthunk(exprJs(ctx, e))]))]),
             .Cond(arms: arms) :> condJs(nested(ctx), arms, node, tid + "/" + pathText(h.path)),
             .Each(src: src, bind: bind, key: key, handles: hs, row: row) :> eachJs(ctx, src, bind, key, hs, row, node, tid + "/" + pathText(h.path)),
-            .Instance(decl: d, attrs: attrs, slot: slot, alias: alias) :> instanceJs(ctx, d, attrs, slot, alias, node, h.path, tid, kid),
-            .Slot :> only([sexpr(rtCall(ctx, "slot", [scopeVar(), node, ctx.slot]))]),
+            .Instance(decl: d, attrs: attrs, slot: slot, alias: alias, at: at) :> instanceJs(ctx, d, attrs, slot, alias, at, node, h.path, tid, kid),
+            .Slot :> only([sexpr(rtCall(ctx, "slot", [scopeVar(), node, slotFillJs(ctx)]))]),
             .Star(decl: d, inst: i) :> starJs(ctx, d, i, node),
             .Effect(deps: ds, body: b) :> effectJs(ctx, ds, b),
             .Run(body: b, hoist: hs, meta: mt) :> runOrMetaJs(ctx, b, hs, mt, node),
@@ -4004,6 +4158,9 @@ ${
     // for elements whose key persists"). A value Lift appends `rt.keyTextRow(key, v)`.
     fn gatherJs(ctx: Ctx, g: Gather, rows: GatherRow[], key: Sym | not, node: JsExpr, tid: string) -> Rendered {
         const local: Sym[] = boundSyms(Node.NStmt(Stmt.Gather(g)));
+        // S483 r2 (#2167 re-review R1-F1): the rows stay in the fill frame — a use in a row
+        // refers to its hoisted fill, which takes the row's snapshot locals as parameters
+        // (fillPlansRows), as a fill hoisted out of an `<each>` row takes the row's binding.
         let thunks: JsExpr[] = [];
         let templates: Template[] = [];
         let keyName: string = "";
@@ -4016,20 +4173,19 @@ ${
         for (const row of rows) {
             const snapSyms: Sym[] = rowSnapshotSyms(ctx, local, row.views);
             let snap: string[] = [];
-            let snapIds: int[] = [];
             let args: JsExpr[] = [];
             for (const sy of snapSyms) {
                 snap = snap.concat([symName(ctx, sy)]);
-                snapIds = snapIds.concat([sy.id]);
                 args = args.concat([jid(symName(ctx, sy))]);
             }
+            const rowCtx: Ctx = gatherRowCtx(ctx, key, snapSyms);
             if (keyName != "") {
-                const kr: Rendered = renderViews(withRowCells(withTier0(nested(ctx), not), snapIds), row.views, tid + "." + k);
+                const kr: Rendered = renderViews(rowCtx, row.views, tid + "." + k);
                 const krender: JsExpr = JsExpr.JArrow(["scope$", "anchor$"].concat(snap), kr.stmts);
                 thunks = thunks.concat([rtCall(ctx, "keyRow", [jid(keyName), jnum(k), JsExpr.JArray(args), krender])]);
                 templates = templates.concat(kr.templates);
             } else {
-                const r: Rendered = renderViews(withTier0(nested(ctx), not), row.views, tid + "." + k);
+                const r: Rendered = renderViews(rowCtx, row.views, tid + "." + k);
                 const render: JsExpr = JsExpr.JArrow(["scope$", "anchor$"], r.stmts);
                 thunks = thunks.concat([jcall(JsExpr.JArrowE(snap, render), args)]);
                 templates = templates.concat(r.templates);
@@ -4047,10 +4203,20 @@ ${
         return { stmts: [sexpr(rtCall(ctx, entry, [scopeVar(), node, JsExpr.JArrow([], body)]))], templates: templates };
     }
 
+    // The context a Tier-0 row is printed in (gatherJs, fillPlansRows): no
+    // enclosing loop's lift target; a keyed row reads its snapshot locals as cells.
+    fn gatherRowCtx(ctx: Ctx, key: Sym | not, snapSyms: Sym[]) -> Ctx {
+        const rctx: Ctx = withTier0(nested(ctx), not);
+        if (key is not) return rctx;
+        let ids: int[] = [];
+        for (const sy of snapSyms) { ids = ids.concat([sy.id]); }
+        return withRowCells(rctx, ids);
+    }
+
     // s474 — a keyed row's snapshot locals are CELLS in its markup (`x.get()`).
     fn withRowCells(ctx: Ctx, ids: int[]) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows.concat(ids), slot: ctx.slot, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows.concat(ids), slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // The loop's locals (`local`: the Syms the Gather binds, at any depth of
@@ -4694,19 +4860,31 @@ ${
         return true;
     }
 
+    // The context an `<each>` row is printed in: its binding a row cell, its handles bound.
+    fn eachRowCtx(ctx: Ctx, bind: Sym, handles: Sym[]) -> Ctx {
+        let rowHandles: HandleLoc[] = ctx.handles;
+        for (const h of handles) { rowHandles = rowHandles.concat([{ sym: h.id, js: jid(symName(ctx, h)) }]); }
+        return {
+            p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: rowHandles,
+            shared: ctx.shared, rows: ctx.rows.concat([bind.id]), slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: [],
+        };
+    }
+
+    // The names an `<each>` row binds: its binding, then its handles (S483 r1: a fill
+    // hoisted out of the row takes them as parameters, fillPlans).
+    fn eachRowParams(ctx: Ctx, bind: Sym, handles: Sym[]) -> string[] {
+        let out: string[] = [symName(ctx, bind)];
+        for (const h of handles) { out = out.concat([symName(ctx, h)]); }
+        return out;
+    }
+
     fn eachJs(ctx: Ctx, src: Expr, bind: Sym, key: Expr | not, handles: Sym[], row: View[], node: JsExpr, tid: string) -> Rendered {
         const bindName: string = symName(ctx, bind);
-        let rowHandles: HandleLoc[] = ctx.handles;
         let decls: JsStmt[] = [];
         for (const h of handles) {
-            rowHandles = rowHandles.concat([{ sym: h.id, js: jid(symName(ctx, h)) }]);
             decls = decls.concat([JsStmt.SConst(symName(ctx, h), rtCall(ctx, "handle", []))]);
         }
-        const rowCtx: Ctx = {
-            p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: rowHandles,
-            shared: ctx.shared, rows: ctx.rows.concat([bind.id]), slot: ctx.slot, prebuilt: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: [],
-        };
-        const r: Rendered = renderViews(rowCtx, row, tid);
+        const r: Rendered = renderViews(eachRowCtx(ctx, bind, handles), row, tid);
         const keyFn: JsExpr = keyJs(ctx, bindName, key);
         const render: JsExpr = JsExpr.JArrow(["scope$", bindName, "anchor$"], decls.concat(r.stmts));
         let args: JsExpr[] = [scopeVar(), node, jthunk(exprJs(ctx, src)), keyFn, render];
@@ -4800,7 +4978,7 @@ ${
     // s483-fu3 (#2160 r1 review NIT): the server context (serverCtx) prints no
     // markup — the `<slot/>` table is read only where an instance's slot content
     // is rendered (instanceJs) and where the client program is printed
-    // (printProgramExposing, declNsUses) — so it gets an empty table (slotNsOf
+    // (printProgramExposing, declNsUses) — so it gets an empty table (slotNsSet
     // answers `ns` from one) instead of the slotNsTable walks.
     fn printIxWith(p: CoreProgram, sn: SlotNs) -> PrintIx {
         let constructed: string[] = [];
@@ -4996,7 +5174,7 @@ ${
     // An instance hole. In a declaration's own renders (ctx.prebuilt) the
     // instance was created with the record (L12 (b)) and is only MOUNTED here;
     // in a nested region it is created now, as the region mounts.
-    fn instanceJs(ctx: Ctx, dsym: Sym, attrs: ConstructAttr[], slot: View[], alias: Sym | not, node: JsExpr, path: int[], tid: string, kid: int) -> Rendered {
+    fn instanceJs(ctx: Ctx, dsym: Sym, attrs: ConstructAttr[], slot: View[], alias: Sym | not, at: string, node: JsExpr, path: int[], tid: string, kid: int) -> Rendered {
         const d: Decl | not = findDecl(ctx.p, dsym);
         if (d is not) return only([sexpr(jid("unboundDecl$" + dsym.id))]);
         const iv: string = "i$" + pathText(path);
@@ -5022,10 +5200,10 @@ ${
         if (d.renders is given) {
             let slotFn: JsExpr = JsExpr.JNull;
             if (slot.length > 0) {
-                // s474: slot content is inserted at the declaration's `<slot/>` — its context
-                const r: Rendered = renderViews(withNs(nested(ctx), slotNsOf(ctx.pix.slotNs, dsym, ctx.ns, 0)), slot, tid + "/" + pathText(path) + ".slot");
-                slotFn = JsExpr.JArrow(["scope$", "anchor$"], r.stmts);
-                templates = r.templates;
+                const f: SlotFill = slotFillOf(ctx, dsym, slot, at, path, tid);
+                slotFn = f.fill;
+                stmts = stmts.concat(f.stmts);
+                templates = f.templates;
             }
             stmts = stmts.concat([sexpr(jcall(jid(renderName(ctx, dsym, ctx.ns)),
                 [jid(iv), renderScope, node, slotFn]))]);
@@ -5033,11 +5211,253 @@ ${
         return { stmts: stmts, templates: templates };
     }
 
+    // A use's slot content as the fill it passes (`fill`), the statements that
+    // must run before the use renders (`stmts`: hoisted fills), and the
+    // templates printed for it.
+    type SlotFill:struct = { fill: JsExpr, stmts: JsStmt[], templates: Template[] }
+
+    // s474: slot content is inserted at the declaration's `<slot/>` — its context.
+    // S483 (g-boot-printer-slot-ns-depth-cut-s483): every context its `<slot/>`
+    // sites can insert it in (slotNsSet) — one fill when there is one; else one
+    // per context, keyed by context, and each site takes its own (slotFillJs).
+    //
+    // S483 r1 (#2167 review F1): a keyed fill prints the slot content once per
+    // context, so a use nested in that content was printed inside every copy —
+    // N such uses nested in each other printed 2^N copies (a two-context
+    // component nested 12 deep printed 3 MB; 18 deep never finished). The fill
+    // of a nested use does not depend on the copy it sits in, so the keyed use
+    // is a FRAME (fillFrame): the fills of the uses nested in its content are
+    // each printed ONCE, as a const before the use renders
+    // (`const fill$0_1$0 = (scope$, anchor$) => { … }`, its template named by
+    // the use's path without the copies' contexts), and every copy refers to
+    // them by name (fillRefs). A use the frame did not collect (fillPlans) is
+    // printed where it stands, as before.
+    fn slotFillOf(ctx: Ctx, dsym: Sym, slot: View[], at: string, path: int[], tid: string) -> SlotFill {
+        const nss: string[] = slotNsSet(ctx.pix.slotNs, dsym, ctx.ns);
+        let c: Ctx = ctx;
+        if (ctx.fills.root != "") {
+            const refs: JsExpr | not = fillRefs(ctx, dsym, at, nss, fillKey(ctx.fills, tid, path));
+            if (refs is given) return { fill: refs, stmts: [], templates: [] };
+            c = withFills(ctx, noFills());
+        }
+        const stid: string = tid + "/" + pathText(path) + ".slot";
+        if (nss.length == 1) {
+            const r: Rendered = renderViews(withNs(nested(c), nss[0]), slot, stid);
+            return { fill: JsExpr.JArrow(["scope$", "anchor$"], r.stmts), stmts: [], templates: r.templates };
+        }
+        return fillFrame(c, nss, slot, path, stid);
+    }
+
+    fn fillFrame(ctx: Ctx, nss: string[], slot: View[], path: int[], stid: string) -> SlotFill {
+        let plans: FillPlan[] = [];
+        for (const ns of nss) {
+            plans = fillPlans(withNs(nested(ctx), ns), slot, stid, [], "fill$" + pathText(path) + "$", plans);
+        }
+        let units: FillUnit[] = [];
+        for (const pl of plans) { units = units.concat([pl.unit]); }
+        let tab: FillTab = noFills();
+        if (units.length > 0) tab = { root: stid, units: units };
+        const fctx: Ctx = withFills(ctx, tab);
+        let fills: JsProp[] = [];
+        let templates: Template[] = [];
+        for (const ns of nss) {
+            const r: Rendered = renderViews(withNs(nested(fctx), ns), slot, nsTid(stid, ns));
+            fills = fills.concat([{ key: ns, value: JsExpr.JArrow(["scope$", "anchor$"], r.stmts) }]);
+            templates = templates.concat(r.templates);
+        }
+        let stmts: JsStmt[] = [];
+        for (const pl of plans) {
+            const u: FillUnit = pl.unit;
+            const r: Rendered = renderViews(withFills(pl.ctx, tab), pl.slot, nsTid(u.key, u.ns));
+            let unitFn: JsExpr = JsExpr.JArrow(["scope$", "anchor$"], r.stmts);
+            if (u.params.length > 0) unitFn = JsExpr.JArrowE(u.params, unitFn);
+            stmts = stmts.concat([JsStmt.SConst(u.name, unitFn)]);
+            templates = templates.concat(r.templates);
+        }
+        return { fill: JsExpr.JObject(fills), stmts: stmts, templates: templates };
+    }
+
+    /** `tid` for context `ns`: itself in html, `tid@ns` in any other. */
+    fn nsTid(tid: string, ns: string) -> string {
+        if (ns == htmlNs()) return tid;
+        return tid + "@" + ns;
+    }
+
+    fn noFills() -> FillTab { return { root: "", units: [] }; }
+
+    fn withFills(ctx: Ctx, t: FillTab) -> Ctx {
+        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: t, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+    }
+
+    // The key of the use at `path` in template `tid`, inside frame `t`: its
+    // template path with the contexts of the copies it sits in left out
+    // (`…/0_1.slot@svg/0.slot` → `…/0_1.slot/0.slot`) — the same in every
+    // copy. "" when `tid` is not in the frame.
+    fn fillKey(t: FillTab, tid: string, path: int[]) -> string {
+        if (tid.indexOf(t.root) != 0) return "";
+        let segs: string[] = [];
+        for (const seg of tid.slice(t.root.length).split("/")) { segs = segs.concat([seg.split("@")[0]]); }
+        return t.root + segs.join("/") + "/" + pathText(path) + ".slot";
+    }
+
+    fn findUnit(units: FillUnit[], key: string, ns: string) -> FillUnit | not {
+        for (const u of units) { if (u.key == key && u.ns == ns) return u; }
+        return not;
+    }
+
+    // The fill a use in a frame passes — its hoisted fill by name, or one per
+    // context keyed by context — or `not` when the frame did not collect it.
+    fn fillRefs(ctx: Ctx, dsym: Sym, at: string, nss: string[], key: string) -> JsExpr | not {
+        if (key == "") return not;
+        let props: JsProp[] = [];
+        for (const ns of nss) {
+            const u: FillUnit | not = findUnit(ctx.fills.units, key, ns);
+            if (u is not) return not;
+            if (u.decl != dsym.id || u.at != at) return not;
+            let ref: JsExpr = jid(u.name);
+            if (u.params.length > 0) {
+                let args: JsExpr[] = [];
+                for (const a of u.params) { args = args.concat([jid(a)]); }
+                ref = jcall(ref, args);
+            }
+            props = props.concat([{ key: ns, value: ref }]);
+        }
+        if (props.length == 1) return props[0].value;
+        return JsExpr.JObject(props);
+    }
+
+    // The fills a frame hoists: every (use, context) whose slot content is
+    // printed in `views` walked in ctx.ns — the walk renderViews makes (its
+    // holes, a Cond arm, an `<each>` row — whose bindings become the fill's
+    // parameters) — each once, in walk order. `base`: the key of `views`'
+    // template; `params`: the row bindings so far (an `<each>` row's binding
+    // and handles; a Tier-0 row's snapshot locals, fillPlansRows). It does not
+    // enter a list whose body-top statements declare locals (runJs `hoist`: a
+    // later view may read them, and a hoisted fill would not see them);
+    // renderViews prints such a list outside the frame. That exclusion is
+    // defensive: markup `${ let/const }` declarations are file-scope (and
+    // refused in a declaration's renders), so no such list reaches a frame.
+    fn fillPlans(ctx: Ctx, views: View[], base: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+        if (viewsHoistLocals(views)) return acc;
+        const built: Built = buildNodes(ctx, views, [], ctx.ns);
+        let out: FillPlan[] = acc;
+        for (const h of built.holes) { out = fillPlansHole(withNs(ctx, h.ns), h, base, params, prefix, out); }
+        return out;
+    }
+
+    fn fillPlansHole(ctx: Ctx, h: Hole, base: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+        const v: View = h.v;
+        const here: string = base + "/" + pathText(h.path);
+        return match v {
+            .Cond(arms: arms) :> fillPlansArms(nested(ctx), arms, here, params, prefix, acc),
+            .Each(bind: bind, handles: hs, row: row) :> fillPlans(eachRowCtx(ctx, bind, hs), row, here, params.concat(eachRowParams(ctx, bind, hs)), prefix, acc),
+            .Instance(decl: d, slot: slot, at: at) :> fillPlansUse(ctx, d, slot, at, here + ".slot", params, prefix, acc),
+            .El :> acc,
+            .Text :> acc,
+            .RawText :> acc,
+            .Dyn :> acc,
+            .Gather(g: g, rows: rows, key: gk) :> fillPlansRows(ctx, g, rows, gk, here, params, prefix, acc),
+            .Slot :> acc,
+            .Star :> acc,
+            .Effect :> acc,
+            .Run :> acc,
+            .Init :> acc,
+            .Request :> acc,
+            .ResetOn :> acc,
+            .Errors :> acc,
+            .Reach :> acc
+        };
+    }
+
+    // S483 r2 (#2167 re-review R1-F1): a Tier-0 `${ for … lift }` row is walked
+    // in the context gatherJs prints it in (gatherRowCtx); a fill hoisted out
+    // of it takes the row's snapshot locals — the names its thunk closes over
+    // (`((x, i) => (scope$, anchor$) => …)(x, i)`, or a keyed row's render
+    // parameters, then cells) — as parameters, called `fill$…(x, i)` in the row.
+    fn fillPlansRows(ctx: Ctx, g: Gather, rows: GatherRow[], key: Sym | not, here: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+        const local: Sym[] = boundSyms(Node.NStmt(Stmt.Gather(g)));
+        let out: FillPlan[] = acc;
+        let k = 0;
+        for (const row of rows) {
+            const snapSyms: Sym[] = rowSnapshotSyms(ctx, local, row.views);
+            out = fillPlans(gatherRowCtx(ctx, key, snapSyms), row.views, here + "." + k, params.concat(symNames(ctx, snapSyms)), prefix, out);
+            k = k + 1;
+        }
+        return out;
+    }
+
+    fn fillPlansArms(ctx: Ctx, arms: CondArm[], here: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+        let out: FillPlan[] = acc;
+        let k = 0;
+        for (const a of arms) {
+            out = fillPlans(ctx, a.body, here + "." + k, params, prefix, out);
+            k = k + 1;
+        }
+        return out;
+    }
+
+    // A use's fills, one per context its slot content is printed in, each new
+    // one walked in turn (the uses nested in it). A key another use already
+    // took (two uses at one template path in different copies) is left out:
+    // that use's fill is printed where it stands (fillRefs checks decl and `at`).
+    fn fillPlansUse(ctx: Ctx, dsym: Sym, slot: View[], at: string, key: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+        if (slot.length == 0) return acc;
+        const d: Decl | not = findDecl(ctx.p, dsym);
+        if (d is not) return acc;
+        if (d.renders is not) return acc;
+        let out: FillPlan[] = acc;
+        for (const ns of slotNsSet(ctx.pix.slotNs, dsym, ctx.ns)) {
+            if (!planHas(out, key, ns)) {
+                const uctx: Ctx = withNs(nested(ctx), ns);
+                const u: FillUnit = { key: key, decl: dsym.id, at: at, ns: ns, name: prefix + out.length, params: params };
+                out = fillPlans(uctx, slot, key, params, prefix, out.concat([{ unit: u, ctx: uctx, slot: slot }]));
+            }
+        }
+        return out;
+    }
+
+    fn planHas(plans: FillPlan[], key: string, ns: string) -> boolean {
+        for (const pl of plans) { if (pl.unit.key == key && pl.unit.ns == ns) return true; }
+        return false;
+    }
+
+    // Whether `views` hold a body-top statement block that declares locals (runJs `hoist`).
+    fn viewsHoistLocals(views: View[]) -> boolean {
+        for (const v of views) {
+            const hs: Sym[] = runHoist(v);
+            if (hs.length > 0) return true;
+        }
+        return false;
+    }
+
+    fn runHoist(v: View) -> Sym[] {
+        return match v {
+            .Run(hoist: hs) :> hs,
+            .El :> [],
+            .Text :> [],
+            .RawText :> [],
+            .Dyn :> [],
+            .Cond :> [],
+            .Each :> [],
+            .Instance :> [],
+            .Slot :> [],
+            .Star :> [],
+            .Effect :> [],
+            .Init :> [],
+            .Request :> [],
+            .ResetOn :> [],
+            .Errors :> [],
+            .Reach :> [],
+            .Gather :> []
+        };
+    }
+
     // -------------------------------------------------------------------------
     // Declarations (§5.2).
     // -------------------------------------------------------------------------
     fn baseCtx(p: CoreProgram, names: NameTable) -> Ctx {
-        return { p: p, pix: printIx(p), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, prebuilt: false, ret: "", server: false, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
+        return { p: p, pix: printIx(p), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, ret: "", server: false, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
     }
 
     fn instCtx(ctx: Ctx, d: Decl) -> Ctx {
@@ -5047,7 +5467,7 @@ ${
             hs = hs.concat([{ sym: h.id, js: handleSlot(jid("inst$"), k, h.hint) }]);
             k = k + 1;
         }
-        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [jid("inst$")], handles: hs, shared: [], rows: [], slot: jid("slot$"), prebuilt: true, ret: "", server: false, tier0: not, cycles: [], ns: ctx.ns, owned: [] };
+        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [jid("inst$")], handles: hs, shared: [], rows: [], slot: jid("slot$"), slotKeyed: false, fills: noFills(), prebuilt: true, ret: "", server: false, tier0: not, cycles: [], ns: ctx.ns, owned: [] };
     }
 
     // s474: `uses` — the contexts each declaration is used in (declNsUses); its
@@ -5069,7 +5489,8 @@ ${
             for (const ns of declNsList(uses, d)) {
                 let tid: string = "scrml:" + d.key;
                 if (ns != htmlNs()) tid = tid + "@" + ns;
-                const r: Rendered = renderViews(withNs(instCtx(ctx, d), ns), views, tid);
+                const keyed: boolean = slotNsSet(ctx.pix.slotNs, d.sym, ns).length > 1;
+                const r: Rendered = renderViews(withSlotKeyed(withNs(instCtx(ctx, d), ns), keyed), views, tid);
                 stmts = stmts.concat([JsStmt.SFunc(renderName(ctx, d.sym, ns),
                     ["inst$", "scope$", "anchor$", "slot$"], r.stmts)]);
                 templates = templates.concat(r.templates);
@@ -5795,11 +6216,11 @@ ${
     // `return`s of the lambda (never a waiting function's `ret$` continuation), and the
     // locals it owns are its own.
     fn lambdaCtx(ctx: Ctx, b: Block) -> Ctx {
-        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(b) };
+        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(b) };
     }
 
     fn localFnJs(ctx: Ctx, f: Fn) -> JsStmt {
-        const fctx: Ctx = { p: ctx.p, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(f.body) };
+        const fctx: Ctx = { p: ctx.p, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(f.body) };
         let params: string[] = [];
         for (const p of f.params) { params = params.concat([symName(ctx, p.sym)]); }
         return JsStmt.SFunc(symName(ctx, f.sym), params, blockJs(fctx, f.body));
@@ -5822,7 +6243,7 @@ ${
         // locals' edits are made in place; a waiting one's body is continuations (copies, as before)
         let owned: OwnedLocal[] = [];
         if (!f.waits) owned = ownedLocals(f.body);
-        const fctx: Ctx = { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [], handles: [], shared: shared, rows: [], slot: JsExpr.JNull, prebuilt: false, ret: ret, server: false, tier0: not, cycles: [], ns: ctx.ns, owned: owned };
+        const fctx: Ctx = { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [], handles: [], shared: shared, rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, ret: ret, server: false, tier0: not, cycles: [], ns: ctx.ns, owned: owned };
         let params: string[] = [];
         for (const p of f.params) { params = params.concat([symName(ctx, p.sym)]); }
         if (!f.waits) return JsStmt.SFunc(symName(ctx, f.sym), params, prologue.concat(blockJs(fctx, f.body)));
@@ -5849,7 +6270,7 @@ ${
         let names: NameTable = planNames(p);
         for (const sf of p.server) { names = mint(names, NameKey.OfSym(sf.sym.id), sf.sym.hint); }
         const noSlots: SlotNs = { ids: [], at: [] };
-        return { p: p, pix: printIxWith(p, noSlots), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, prebuilt: false, ret: "", server: true, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
+        return { p: p, pix: printIxWith(p, noSlots), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, ret: "", server: true, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
     }
 
     export fn serverFnJs(ctx: Ctx, sym: Sym, params: Param[], body: Block, waits: boolean) -> JsStmt {
@@ -8562,7 +8983,7 @@ ${
     fn withReg(ctx: Ctx, reg: int[]) -> Ctx {
         const ix: PrintIx = { constructed: ctx.pix.constructed, reinits: ctx.pix.reinits, reg: reg, gseeds: ctx.pix.gseeds, slotNs: ctx.pix.slotNs };
         return { p: ctx.p, pix: ix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // =========================================================================
