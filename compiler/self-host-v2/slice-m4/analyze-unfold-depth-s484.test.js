@@ -7,11 +7,16 @@
 // reached, so the analyzer judges them there through ANY number of nested uses. Before, analyze.scrml mkUse / mkStar unfolded renders only while the walk's depth
 // was below 16: a declaration reached in a foreign / `<select>` context only through 16 or more
 // nested uses of other declarations was never judged there, and the page threw at load (blank).
-// Now the walk has no depth: its memo is keyed (template, ns, place), a render cycle reads its own
-// entry as it stands and the pass is run again until every such read is the entry it ended with
-// (mkWipOf / mkSettled, a least fixed point). Every refusal below compiled on main f9ece3ebe; every
-// control compiles on both. Probes: ~/.cache/scrml/review/s484-analyze-unfold/p/ and the gap's
-// ~/.cache/scrml/review/s483-analyze-slot-ctx-r1/pd/.
+// Now the walk has no depth: its memo is keyed (template, ns, place); a render cycle (a strongly
+// connected set of keyed walks, found as the walk runs) is walked again on its own — as the unfold
+// itself, in rounds from nothing, a monotone ascent in a finite lattice, and in stages where a
+// subtracted `alone` read grows under it (analyze.scrml mkOpen .. mkRounds, #2175 r1). Every refusal
+// in the first block compiled on main f9ece3ebe; every control compiles on both. Probes:
+// ~/.cache/scrml/review/s484-analyze-unfold/p/, the gap's ~/.cache/scrml/review/s483-analyze-slot-ctx-r1/pd/,
+// and the #2175 review's ~/.cache/scrml/review/s484-2175rev/p/ (m1, m2, twopass, bcN) and fz/.
+// The last block (#2175 review MED-1) pins what only the cycle machinery gets right; its mutants
+// (no re-walk of a cycle, an entry's change seen by its length only, no stages, stages only, a depth
+// cut at 32) each fail a test here: ~/.cache/scrml/review/s484-analyze-unfold-r1/mut-summary.txt.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -160,4 +165,113 @@ describe("cost: no depth, no blow-up (#2166 review HIGH-1: dense recursion must 
       expect(r.ms).toBeLessThan(2000);
     }, 60000);
   }
+});
+
+// #2175 review MED-1 / HIGH-1 / HIGH-2 — the render-cycle machinery itself (mkOpen .. mkRounds). Each
+// case compiles to exactly main's diagnostics (main's depth-16 unfold is exact on all of them: their
+// cycles are under 6 uses long), in well under 2 s.
+describe("render cycles: settled per cycle, as the unfold (#2175 review)", () => {
+  // the review's backchain: q_i uses q_(i+1) (tree) and q_(i-1) (a back edge); the fault in q0
+  function backchain(n, fault) {
+    const ls = [];
+    for (let i = 0; i <= n; i++) {
+      let kids = (i == 0 && fault) ? "<b>x</b>" : "";
+      if (i < n) kids += `<q${i + 1} d=(d - 1) if=(d > 0)/>`;
+      if (i > 0) kids += `<q${i - 1} d=(d - 1) if=(d > 0)/>`;
+      ls.push(`<q${i} d:int=3>\n</> renders <g>${kids}</g>`);
+    }
+    return P(...ls, `<main id="o"><svg><g><q0/></g></svg></main>`);
+  }
+  // f267 (review fz), reduced: main 2x E-COMPONENT-021 and the `<b>` once; r0 never returned
+  const M1 = P(`<a0 d:int=3>\n</> renders <g></g>`,
+    `<a1 d:int=3>\n</> renders <g><a1 d=(d - 1) if=(d > 0)><math><a0 d=(d - 1) if=(d > 0)/><a1 d=(d - 1) if=(d > 0)><b>x</b></a1></math></a1></g>`,
+    `<main id="o"></main>`);
+  // f136 (review fz), reduced: four declarations, an empty `<main>`; r0 never returned (capped, a phantom)
+  const M2 = P(`<a0 d:int=3>\n</> renders <g><a3 d=(d - 1) if=(d > 0)><a1 d=(d - 1) if=(d > 0)/></a3><annotation-xml encoding="text/html"><a3 d=(d - 1) if=(d > 0)/></annotation-xml></g>`,
+    `<a1 d:int=3>\n</> renders <g><tspan><a0 d=(d - 1) if=(d > 0)/></tspan></g>`,
+    `<a2 d:int=3>\n</> renders <g></g>`,
+    `<a3 d:int=3>\n</> renders <g><foreignObject><a0 d=(d - 1) if=(d > 0)/><select><a1 d=(d - 1) if=(d > 0)/></select><a3 d=(d - 1) if=(d > 0)/></foreignObject><a3 d=(d - 1) if=(d > 0)/><span><math><slot/></math><a3 d=(d - 1) if=(d > 0)><a2 d=(d - 1) if=(d > 0)/><a0 d=(d - 1) if=(d > 0)/></a3><mtext><a0 d=(d - 1) if=(d > 0)/></mtext></span></g>`,
+    `<main id="o"></main>`);
+
+  test("two uses of one cycle: the second reads the entry the first settled (review p/twopass)", async () => {
+    const e = await errs(P(`<a d:int=3>\n</> renders <g><b2 d=(d - 1) if=(d > 0)/><b>x</b></g>`,
+      `<b2 d:int=3>\n</> renders <g><a d=(d - 1) if=(d > 0)/></g>`,
+      `<main id="o"><svg><a/></svg><svg><b2/></svg></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK]);
+    expect(e[0][1]).toStartWith("`<a>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child");
+    expect(e[1][1]).toStartWith("`<b2>` is used inside SVG content, where its renders do not hold: `<a>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child");
+  }, 60000);
+
+  test("a back-edge chain of 20: one report at the use, the cycle walked as one (review bcN)", async () => {
+    const r = await frontEnd(backchain(20, true));
+    expect(r.got).toEqual([BRK]);
+    expect(r.ms).toBeLessThan(2000);
+    const ok = await frontEnd(backchain(20, false));
+    expect(ok.got).toEqual("printer");
+  }, 60000);
+
+  test("a cycle whose `alone` walk reads the cycle ends, as main answers (review HIGH-2 p/m1)", async () => {
+    const r = await frontEnd(M1);
+    expect(r.got).toEqual(["E-COMPONENT-021", "E-COMPONENT-021", BRK]);
+    expect(r.ms).toBeLessThan(2000);
+  }, 60000);
+
+  test("four declarations in one cycle through slot content and a `<select>` end, as main answers (review HIGH-2 p/m2)", async () => {
+    const r = await frontEnd(M2);
+    expect(r.got).toEqual([BRK, BRK]);
+    expect(r.ms).toBeLessThan(2000);
+    const e = await errs(M2);
+    expect(e[0][1]).toStartWith("`<a1>` is used inside MathML content, where its renders do not hold: `<a0>` is used inside MathML content, where its renders do not hold: `<a3>` is used inside MathML content, where its renders do not hold: `<span>` cannot be a child");
+    expect(e[1][1]).toStartWith("`<a0>` is used inside MathML content, where its renders do not hold: `<a3>` is used inside MathML content, where its renders do not hold: `<span>` cannot be a child");
+  }, 60000);
+
+  test("one fault on two equally shallow paths: the first in walk order, though the other settles first", async () => {
+    // a reaches z's `<b>` through x (via w's slot content: one round more) and through y, both two
+    // uses deep: a round settles the y path first, then the entry changes to the x path at the same
+    // length — the report names x, as main's unfold does
+    const e = await errs(P(`<w t:string="c">\n</> renders <g><slot/></g>`,
+      `<a d:int=3>\n</> renders <g><x d=(d - 1) if=(d > 0)/><y d=(d - 1) if=(d > 0)/></g>`,
+      `<x d:int=3>\n</> renders <g><w><z d=(d - 1) if=(d > 0)/></w></g>`,
+      `<y d:int=3>\n</> renders <g><z d=(d - 1) if=(d > 0)/></g>`,
+      `<z d:int=3>\n</> renders <g><a d=(d - 1) if=(d > 0)/><b>x</b></g>`,
+      `<main id="o"><svg><a/></svg></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK]);
+    expect(e[0][1]).toStartWith("`<a>` is used inside SVG content, where its renders do not hold: `<x>` is used inside SVG content, where its renders do not hold: `<z>` is used inside SVG content");
+  }, 60000);
+
+  test("a subtracted read that grows under the cycle: walked in stages, as main answers", async () => {
+    // q's `alone` walk reads y in MathML (q's `<math>` is SVG's own element in q's SVG walk), and y's
+    // `<p>` breaks out of SVG but not out of MathML's `<mi>`: the unfold first keeps y's `<p>` at q,
+    // then drops it when y-in-MathML gains q's `<b>` a round later — not an ascent
+    const e = await errs(P(`<q d:int=3>\n</> renders <g><math><y d=(d - 1) if=(d > 0)/></math><svg><q d=(d - 1) if=(d > 0)/></svg><b>x</b></g>`,
+      `<y d:int=3>\n</> renders <g><mrow><q d=(d - 1) if=(d > 0)/></mrow><mi><p>y</p></mi></g>`,
+      `<main id="o"><svg><q/></svg><math><q/></math><svg><y/></svg><math><y/></math></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK, BRK, BRK, BRK, BRK]);
+  }, 60000);
+
+  test("a cycle the unfold settles though stages alone would alternate (review fz f1246): the unfold's answer", async () => {
+    const src = P(`type Phase:enum = { Idle, Done }`, `<items:int[replace, write]=([1, 2])/>`,
+      `<x0 t:string="c">\n    <phase:Phase=.Idle>\n        <Idle rule=.Done><mi>m</mi></>\n        <Done rule=.Idle><text>d</text></>\n    </>\n</> renders <g><*phase/></g>`,
+      `<a0 d:int=3>\n</> renders <g><semantics><a1 d=(d - 1) if=(d > 0)><semantics><a2 d=(d - 1) if=(d > 0)/></semantics><a2 d=(d - 1) if=(d > 0)/></a1><each in=@items as it><text>t</text><mtext if=(d > 1)><a1 d=(d - 1) if=(d > 0)/><a2 d=(d - 1) if=(d > 0)/><a0 d=(d - 1) if=(d > 0)/></mtext><select><a3 d=(d - 1) if=(d > 0)/><b>x</b><mi>i</mi></select></each></semantics><a2 d=(d - 1) if=(d > 0)><semantics><a2 d=(d - 1) if=(d > 0)/><g><text>t</text></g></semantics><a0 d=(d - 1) if=(d > 0)><annotation-xml encoding="text/html"><optgroup label="a"><option>x</option></optgroup><tspan>t</tspan></annotation-xml><a0 d=(d - 1) if=(d > 0)><tspan>t</tspan><text>t</text></a0><a2 d=(d - 1) if=(d > 0)><optgroup label="a"><option>x</option></optgroup><a3 d=(d - 1) if=(d > 0)/></a2></a0><a2 d=(d - 1) if=(d > 0)/></a2><a1 d=(d - 1) if=(d > 0)/></g>`,
+      `<a1 d:int=3>\n</> renders <g><a3 d=(d - 1) if=(d > 0)><svg><a4 d=(d - 1) if=(d > 0)/><x0/></svg></a3><a1 d=(d - 1) if=(d > 0)/></g>`,
+      `<a2 d:int=3>\n</> renders <g><a3 d=(d - 1) if=(d > 0)/></g>`,
+      `<a3 d:int=3>\n</> renders <g><a0 d=(d - 1) if=(d > 0)><a2 d=(d - 1) if=(d > 0)/></a0></g>`,
+      `<a4 d:int=3>\n</> renders <g><select if=(d > 1)><text>t</text><a1 d=(d - 1) if=(d > 0)/></select><math><semantics><option>o</option><a0 d=(d - 1) if=(d > 0)><option>o</option><optgroup label="a"><option>x</option></optgroup></a0><a1 d=(d - 1) if=(d > 0)/></semantics><svg><a3 d=(d - 1) if=(d > 0)/><mrow><mi>i</mi><optgroup label="a"><option>x</option></optgroup></mrow><x0/></svg><slot/></math><foreignObject><a3 d=(d - 1) if=(d > 0)/><option>o</option><a3 d=(d - 1) if=(d > 0)/></foreignObject></g>`,
+      `<main id="o"><select><a3/></select><div><a2/></div></main>`);
+    const r = await frontEnd(src);
+    expect(r.got.filter((c) => c == BRK).length).toBe(4);
+    expect(r.got.filter((c) => c == "E-COMPONENT-021").length).toBe(8);
+    expect(r.got.length).toBe(12);
+    expect(r.ms).toBeLessThan(2000);
+  }, 60000);
+
+  test("a `${ for … lift }` row inside a recursive render's slot content: judged, and the cycle ends", async () => {
+    // the lifted row's nodes are walked in the use's context; a parser stand-in (nid < 0) would be
+    // named in the memo key by its span and text (mkMemoKey) — lifted markup rows carry parsed nodes
+    const e = await errs(P(`<items:int[replace, write]=([1, 2])/>`, `<w t:string="c">\n</> renders <g><slot/></g>`,
+      `<q d:int=3>\n</> renders <g><w>\${ for (it of @items) { lift <q d=(d - 1) if=(d > 0)/>; } }<b>x</b></w></g>`,
+      `<main id="o"><svg><q/></svg></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK]);
+    expect(e[0][1]).toStartWith("`<q>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child");
+  }, 60000);
 });
