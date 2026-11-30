@@ -37445,8 +37445,13 @@ ${
         return "`invariant (" + iv.text + ")` on " + what + " reads `" + field + "` (directly, or through a field computed from it), a locked field this use gives a call of " + first + via + ", which " + lv.hit.what + " — a `fn` may READ outer bindings too (§48), so the value TRACKS what it reads: it changes with no write to check, and a declaration's invariant reads only the value's own fields (§66.13.5 rule 6, §66.9 rule 8; ruling:user-voice-scrml.md-S483-invariant-derived-split: a field that tracks a cell or a live use-site value stays refused, PERMANENT). Pass what the `fn` reads in as an argument that is a compile-time constant, make the field a `let` field (seeded once from the use site's value, then checked on every write), or write a derived check (e.g. `<over=(…)/>`) and use it where the value changes";
     }
 
-    // a use-site value that reads what can change: a cell, a row value, a local (a row binder), a
-    // declared value, a field, a validity surface, a request's state
+    // a use-site value that reads what can change: a cell (`@x`), the current `<each>` item (`@.`), a
+    // local (a row binder, a parameter), a declared value's field or instance, a validity surface, a
+    // request's state — or a `{…}` block (valueExpr gives none: fail closed). invUseLiveMsg names
+    // exactly this list (s483-fu3, #2161 review check 4): being a call does not make a value track —
+    // useInvs admits a named call of constants whose chain reads nothing live (invUsePureCall) and
+    // refuses a live chain with invUseLiveCallMsg before this is asked; any other call reaches the
+    // message only when it reads one of these, and else is E-BOOTSTRAP-UNSUPPORTED
     fn invUseTracks(t: Tables, v: AAttrValue) -> boolean {
         const e: AExpr | not = valueExpr(v);
         if (e is not) return true;
@@ -37472,7 +37477,7 @@ ${
     }
 
     fn invUseLiveMsg(iv: InvInfo, what: string, field: string) -> string {
-        return "`invariant (" + iv.text + ")` on " + what + " reads `" + field + "` (directly, or through a field computed from it), a locked field this use gives a value that is not a compile-time constant (a cell, a row binder, a local, a call) — a locked field given a live value TRACKS it, so the invariant would read that value by another route, and a declaration's invariant reads only the value's own fields (§66.13.5 rule 6, §66.9 rule 8; ruling:user-voice-scrml.md-S483-invariant-derived-split: a field that tracks a cell or a live use-site value stays refused, PERMANENT). Make it a `let` field (seeded once from the use site's value, then checked on every write), give it a constant here, or write a derived check (e.g. `<over=(…)/>`) and use it where the value changes";
+        return "`invariant (" + iv.text + ")` on " + what + " reads `" + field + "` (directly, or through a field computed from it), a locked field this use gives a value that can change (it reads a cell `@x` or the `<each>` item `@.`, a local such as a row binder or a parameter, a declared value's field or the instance itself, a validity surface or a `<request>`'s state; or it is a `{…}` block, which is not judged and so is taken as live) — a locked field given a live value TRACKS it, so the invariant would read that value by another route, and a declaration's invariant reads only the value's own fields (§66.13.5 rule 6, §66.9 rule 8; ruling:user-voice-scrml.md-S483-invariant-derived-split: a field that tracks a cell or a live use-site value stays refused, PERMANENT). Make it a `let` field (seeded once from the use site's value, then checked on every write), give it a constant here, or write a derived check (e.g. `<over=(…)/>`) and use it where the value changes";
     }
 
     // The field names an invariant's paths are read against: the heads of its reads.
