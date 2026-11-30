@@ -155,6 +155,51 @@ describe("a bound `annotation-xml` encoding builds the children in the context i
     expect(r.seen.map((s) => s.txt)).toEqual([["0"], ["1"], ["2"], ["2"], ["3"], ["3"]]);
   }, 240000);
 
+  // S484 r1 (#2176 review F2; §7.6 rule (b), S482: "each seed is computed at its place in the sequence"):
+  // the bound form computes what its static twin does — the second card's seed runs after `setN()`, at
+  // its place in the arm (before r1 every seed in the children ran before the choice: `2 | 2`).
+  test("seed order: a statement between two instances runs between their seeds, as with a static encoding", async () => {
+    if (skip()) return;
+    const SO = `\${ let n: int = 1; }\n\${ function rn() -> int { return n; } }\n\${ function setN() -> int { n = 10; return 0; } }\n` +
+      `let <enc:string="text/html"/>\n<card t:string="x">\n    <v:int=(rn() + 1)/>\n</> renders <mi class="v">\${v}</mi>\n`;
+    const kids = `<card/>\${ const q: int = setN(); }<card/>`;
+    const dyn = await run(build(P(`${SO}<main id="o"><math><annotation-xml encoding=(@enc)>${kids}</annotation-xml></math></main>`)), ".v", []);
+    const stat = await run(build(P(`${SO}<main id="o"><math><annotation-xml encoding="text/html">${kids}</annotation-xml></math></main>`)), ".v", []);
+    expect(dyn.errors).toEqual([]);
+    expect(stat.errors).toEqual([]);
+    expect(stat.seen[0].txt).toEqual(["2", "11"]);
+    expect(dyn.seen[0].txt).toEqual(["2", "11"]);
+    expect(dyn.seen[0].ns).toEqual(["xhtml", "xhtml"]);
+  }, 240000);
+
+  // S484 r1 (#2176 review F1): a nested choice's arms are printed once and referred to from both outer
+  // arms — the shared arms build the right context at every level, at load and across changes.
+  test("nested choices (3 deep, each re-entering <math>): every level in the value's context, across changes", async () => {
+    if (skip()) return;
+    let body = `<a>c</a><circle r="1"/>`;
+    for (const t of ["b", "a0"]) body = `<a>${t}</a><math><annotation-xml encoding=(@enc)>${body}</annotation-xml></math>`;
+    const out = build(P(`let <enc:string="text/html"/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)>${body}</annotation-xml></math></main>`));
+    const r = await run(out, "a, circle", [".x", ".h", ".x", ".k"]);
+    expect(r.errors).toEqual([]);
+    expect(r.seen.map((s) => s.bad)).toEqual([[], [], [], [], []]);
+    const H = ["xhtml", "xhtml", "xhtml", "xhtml"], M = ["MathML", "MathML", "MathML", "MathML"];
+    expect(r.seen.map((s) => s.ns)).toEqual([H, M, H, M, H]);
+    expect(r.seen.map((s) => s.txt)).toEqual(Array(5).fill(["a0", "b", "c", ""]));
+  }, 240000);
+
+  test("instances in a nested choice of a declaration's renders mount the record's own kids, state kept across changes", async () => {
+    if (skip()) return;
+    const KA = `<ka t:string="c">\n  let <c:int=0/>\n</> renders <a class="ka" onclick=(@ka.c = c + 1)>\${c}</a>`;
+    const KB = `<kb t:string="c">\n  let <c:int=0/>\n</> renders <a class="kb" onclick=(@kb.c = c + 1)>\${c}</a>`;
+    const W = `<w t:string="c">\n</> renders <math><annotation-xml encoding=(@enc)><ka/><math><annotation-xml encoding=(@enc)><kb/></annotation-xml></math></annotation-xml></math>`;
+    const out = build(P(`let <enc:string="text/html"/>\n${KA}\n${KB}\n${W}\n<main id="o">${BTN}<w/></main>`));
+    const r = await run(out, "a.ka, a.kb", ["a.kb", "a.kb", ".x", "a.ka", "a.kb", ".h"]);
+    expect(r.errors).toEqual([]);
+    expect(r.seen.map((s) => s.bad)).toEqual([[], [], [], [], [], [], []]);
+    expect(r.seen.map((s) => s.txt)).toEqual([["0", "0"], ["0", "1"], ["0", "2"], ["0", "2"], ["1", "2"], ["1", "3"], ["1", "3"]]);
+    expect(r.seen.map((s) => s.ns[1])).toEqual(["xhtml", "xhtml", "xhtml", "MathML", "MathML", "MathML", "xhtml"]);
+  }, 240000);
+
   test("a STATIC encoding is unchanged: `encoding=\"text/html\"` HTML, none MathML", async () => {
     if (skip()) return;
     const out = build(P(`<main id="o"><math><annotation-xml encoding="text/html"><a>t</a></annotation-xml><annotation-xml><circle r="1"/></annotation-xml></math></main>`));
