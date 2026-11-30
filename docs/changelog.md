@@ -37,7 +37,7 @@ Tooling and docs:
 - #2140 — marked 18; commonmark.js is the retired-forms gate's primary fence reader, marked the cross-check.
 - #2126 — `.claude/maps` refreshed. #2118 — S482 wrap.
 
-- Queued at wrap: #2168 (lower gate reach memoized) and #2170 (slot content judged in every context its `<slot/>` sites reach), both final-round LAND.
+- #2168 — lower gate reach memoized (3000-seed fuzz + shadow differential exact). #2170 — slot content judged in every context its `<slot/>` sites reach (newly rejecting under §24.5, corpus 0).
 
 ## S482 — 2026-11-21 → 11-26 (bryan · theRog) — run-order model (c), the retired-forms ledger + gate, `^{}` phases 0–3 in the bootstrap, Q6 body hold, seed timing, `::` deprecated, `/}` retired; 41 PRs + bot regens; conformance PASS 767 → 851 (FAIL 3, CRASH 0)
 
