@@ -17,7 +17,7 @@
 // printer: this file pins the ANALYZER's share, whatever the printer does.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileSource, loadBoot } from "../../../scripts/scrml-boot.ts";
@@ -175,4 +175,78 @@ describe("controls — the diagnostics and the page are as before", () => {
 <main id="o"><select><opts/></select></main>`));
     expect(d.map((x) => x[1])).toContain("E-HTML-OPTGROUP-NESTED");
   }, 60000);
+});
+
+// #2162 r1 (HIGH-1): the memo keyed every declaration of a file alike (the renders wrapper's nid, -1), so
+// the first declaration walked in a context answered for the others — a fault in a second component
+// was missed (six programs accepted that §24.5 refuses) or reported on the wrong one. Several
+// declarations per foreign / `<select>` context, each program in both declaration orders; the
+// diagnostics are base's (main 3f8d479ba, the walk without the memo), to the text, position and order.
+describe("several declarations in one context — the diagnostics of base, in both declaration orders", () => {
+  const P2 = (body) => `<program>\n${body}\n<p id="z">end</p>\n</program>\n`;
+  const decl = (name, renders) => `<${name} t:string="c">\n</> renders ${renders}`;
+  const GOOD = decl("good", `<g><circle r="2"/></g>`);
+  const BAD = decl("bad", `<g><p>bad</p></g>`);
+  const PIC = decl("pic", `<svg><g><slot/></g></svg>`);
+  const BOX = decl("box", `<div><slot/></div>`);
+  const MTH = decl("mth", `<math><mrow><slot/></mrow></math>`);
+  const FINE = `<fine d:int=1>\n</> renders <optgroup label="a"><option>\${d}</option></optgroup>`;
+  const OPTS = `<opts d:int=2>\n</> renders <optgroup label="g"><option>\${d}</option><opts d=(d - 1) if=(d > 0)/></optgroup>`;
+  const OUTER = decl("outer", `<g><good/><bad/><good/></g>`);
+  const LIB_GOOD = `export <good t:string="c"/>\nrenders <g><circle r="2"/></g>\n`;
+  const LIB_BAD = `export <bad t:string="c"/>\nrenders <g><p>bad</p></g>\n`;
+
+  const breakout = (tag, where, inG) => "`<" + tag + ">` cannot be a child of " + where + (inG ? " (inside `<g>`)" : "") + ": the HTML parser ends the foreign content at a `<" + tag + ">` start tag and builds it — and the markup after it — outside the `<svg>` / `<math>` (HTML §13.2.6.5, \"breakout\" start tags), so it never renders there (SPEC §24.5). Put HTML inside `<foreignObject>` (SVG) or `<mtext>` (MathML), or use an SVG / MathML element (`<text>`, `<tspan>`, `<g>`, `<mrow>`)";
+  const usedIn = (tag, where) => "`<" + tag + ">` is used inside " + where + ", where its renders do not hold: ";
+  const SVG = "SVG content", MATH = "MathML content", SEL = "a `<select>`";
+  const NESTED = "an `<optgroup>` directly inside an `<optgroup>`, placed inside a `<select>` (by an `if=` arm, an `<each>` / `for … lift` row, a component's renders or a `<slot/>`): option groups do not nest in a `<select>` — the inner group's options are not in the `<select>`'s option list, so they cannot be chosen (SPEC §24.5) — write the inner `<optgroup>` after the outer one";
+  const BREAK = "E-HTML-FOREIGN-BREAKOUT";
+  const BAD_IN_SVG = usedIn("bad", SVG) + breakout("p", SVG, true);
+
+  // [name, declarations, main, expected [code, line, col, message] — base's], lib (x2: [in order, reversed])
+  const cases = [
+    ["c1: <good/> then <bad/> in <svg> (bad's renders hold a <p>)", [GOOD, BAD], `<main id="o"><svg><good/><bad/></svg></main>`,
+      [[BREAK, 6, 26, BAD_IN_SVG]]],
+    ["c2: <bad/> then <good/> in <svg> — no false breakout on <good>", [GOOD, BAD], `<main id="o"><svg><bad/><good/></svg></main>`,
+      [[BREAK, 6, 19, BAD_IN_SVG]]],
+    ["c3: <box> (slot in a div) used before <pic> (slot in svg); pic's slot content holds a <div>", [PIC, BOX],
+      `<main id="o"><div><box><span>a</span></box><pic><circle r="3"/><div>no</div></pic><box><circle r="3"/></box></div></main>`,
+      [[BREAK, 6, 64, breakout("div", SVG, false)]]],
+    ["c4: the slot-namespace lookup of <pic> after <box>", [BOX, PIC],
+      `<main id="o"><div><box><div>ok</div></box><pic><circle r="3"/><div>no</div></pic></div></main>`,
+      [[BREAK, 6, 63, breakout("div", SVG, false)]]],
+    ["x1: <fine/> and a recursive <opts/> (nested optgroup) in <select>, both use orders", [FINE, OPTS],
+      `<main id="o"><select><fine/><opts/></select><select><opts/><fine/></select></main>`,
+      [["E-HTML-OPTGROUP-NESTED", 6, 29, usedIn("opts", SEL).repeat(2) + NESTED], ["E-HTML-OPTGROUP-NESTED", 6, 53, usedIn("opts", SEL).repeat(2) + NESTED]]],
+    ["x2: two IMPORTED declarations, used in <svg> and <math>", null,
+      `import { good, bad } from './lib.scrml';\n<main id="o"><svg><good/><bad/></svg><math><bad/></math></main>`,
+      [[BREAK, 3, 26, BAD_IN_SVG], [BREAK, 3, 44, usedIn("bad", MATH) + breakout("p", MATH, true)]],
+      [LIB_GOOD + LIB_BAD, LIB_BAD + LIB_GOOD]],
+    ["x3: <outer> using good / bad / good, and a <bad> in a nested <g>", [GOOD, BAD, OUTER],
+      `<main id="o"><svg><outer/></svg><svg><g><bad/></g></svg><math><good/></math></main>`,
+      [[BREAK, 8, 19, usedIn("outer", SVG) + BAD_IN_SVG], [BREAK, 8, 41, BAD_IN_SVG]]],
+    ["x4: three slot holders (div / math / svg), breakouts in the math and svg slot content", [PIC, MTH, BOX],
+      `<main id="o"><box><div>a</div></box><mth><mi>x</mi><div>no</div></mth><pic><circle r="3"/><div>no</div></pic><box><circle r="3"/></box></main>`,
+      [[BREAK, 8, 52, breakout("div", MATH, false)], [BREAK, 8, 91, breakout("div", SVG, false)]]],
+  ];
+
+  let k = 0;
+  async function diagsOf(app, lib) {
+    const sub = join(dir, `multi${k++}`);
+    mkdirSync(sub);
+    writeFileSync(join(sub, "app.scrml"), app);
+    if (lib !== undefined) writeFileSync(join(sub, "lib.scrml"), lib);
+    const res = await compileSource(join(sub, "app.scrml"));
+    return res.diagnostics.map((d) => [d.severity, d.code, d.line, d.col, d.message]);
+  }
+
+  for (const [name, decls, main, want, lib] of cases) {
+    for (const [order, ix] of [["declared in order", 0], ["declared in reverse", 1]]) {
+      test(`${name} (${order})`, async () => {
+        const app = decls === null ? P2(main) : P2((ix === 0 ? decls : [...decls].reverse()).join("\n") + "\n" + main);
+        const got = await diagsOf(app, lib === undefined ? undefined : lib[ix]);
+        expect(got).toEqual(want.map(([code, line, col, msg]) => ["error", code, line, col, msg]));
+      }, 60000);
+    }
+  }
 });
