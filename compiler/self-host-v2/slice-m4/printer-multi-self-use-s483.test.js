@@ -8,6 +8,10 @@
 // whose uses looked it up again — k uses reaching the render again cost k^33 walks before the depth
 // cap (32) ended it. Now an empty slot has no sites (no lookup), and `slotNsOf` finds the first
 // `<slot/>` site directly, entering a use's slot content only when that content holds a `<slot/>`.
+// S483 r1 (#2160 review MED-1): that lookup was still a tree when uses that pass a `<slot/>` on are
+// NESTED in a render that reaches them again (a16: `<x><x><slot/></x></x>` in `<x>`'s render —
+// Fibonacci to the cut; three nested, tribonacci, killed at 120 s on 34cd799eb); now `slotNsOf` reads
+// a table filled once per print over (declaration, context, depth), each entry one walk.
 //
 // Every case runs on the SHIPPING path (scripts/scrml-boot.ts compileSource; values through the
 // conformance runner's runBootstrapArtifact, happy-dom). Chromium:
@@ -43,6 +47,8 @@ async function texts(src, ids) {
 const P = (body) => `<program>\n${body}\n<p id="z">end</p>\n</program>\n`;
 const PH = `\${ type Ph:enum = { A, B } }`;
 const tree = (d, kids) => P(`<tree d:int=${d}>\n</> renders <div>\${d}${kids}</div>\n<main id="o"><tree/></main>`);
+// S483 r1: each level renders `d`, then k nested uses of the level below around the slot content (a16 shape)
+const nest = (k) => P(`<x d:int=3>\n</> renders <div>\${d}<div if=(d > 0)>${"<x d=(d - 1)>".repeat(k)}<slot/>${"</x>".repeat(k)}</div><div else><slot/></div></div>\n<main id="o"><x><b>s</b></x></main>`);
 
 describe("guarded recursion with two or more self-uses compiles and renders the finite tree", () => {
   test("o14: two `<tree d=(d - 1) if=(d > 0)/>` uses — a binary tree", async () => {
@@ -70,12 +76,15 @@ describe("guarded recursion with two or more self-uses compiles and renders the 
 <main id="o"><*ph/></main>`), ["o", "z"])).toEqual(["openleaf", "end"]);
   }, 120000);
 
-  test("two self-uses in the slot content of a wrapper whose `<slot/>` sits in one branch", async () => {
-    expect(await texts(P(`<wrap t:string="w">
-</> renders <div><b if=(t == "q")><slot/></b><i else>none</i></div>
-<card t:string="x">
-</> renders <wrap><card/><card/></wrap>
-<main id="o"><card/></main>`), ["o"])).toEqual(["none"]);
+  // S483 r1 (#2160 review MED-1): nested uses that pass the declaration's own `<slot/>` on —
+  // a16 ran 33.4 s on base 21bb90ded and 14.1 s on 34cd799eb; a16k3 / a16k4 killed at 120 s on both.
+  test("a16: two nested self-uses passing the `<slot/>` on", async () => {
+    expect(await texts(nest(2), ["o", "z"])).toEqual(["321001002100100s", "end"]);
+  }, 120000);
+
+  test("a16k3 / a16k4: three and four nested self-uses passing the `<slot/>` on", async () => {
+    expect(await texts(nest(3), ["o"])).toEqual(["3" + ("2" + "1000".repeat(3)).repeat(3) + "s"]);
+    expect(await texts(nest(4), ["o"])).toEqual(["3" + ("2" + "10000".repeat(4)).repeat(4) + "s"]);
   }, 120000);
 
   test("two self-uses carrying slot content (no `<slot/>` in it), with the declaration's own `<slot/>` after them", async () => {
@@ -83,8 +92,8 @@ describe("guarded recursion with two or more self-uses compiles and renders the 
   }, 120000);
 });
 
-describe("compile time is polynomial in the program, not exponential in the uses (timing guard)", () => {
-  test("a binary and a ternary self-recursion, and a 14-level chain of own-guarded uses — each well under 10 s", async () => {
+describe("the printer's `<slot/>`-context lookup is a per-print table, not an unfold per use: these shapes compile in seconds (timing guard)", () => {
+  test("a binary and a ternary self-recursion, a 14-level chain of own-guarded uses, and two / three / four nested self-uses passing the `<slot/>` on — each well under 10 s", async () => {
     const chain = (k) => {
       let s = `${PH}\n<ph:Ph=.B single>\n  <A rule=.B><b>x</b></>\n  <B rule=.A><div><lv1/></div></>\n</>\n`;
       for (let i = 1; i < k; i++) s += `<lv${i} t:string="c">\n  let <open:boolean=false/>\n</> renders <span><button class="open" onclick=(@lv${i}.open = true)>o</button><i if=(open)><lv${i + 1}/><*ph/></i><b else><lv${i + 1}/></b></span>\n`;
@@ -95,6 +104,9 @@ describe("compile time is polynomial in the program, not exponential in the uses
       tree(6, `<tree d=(d - 1) if=(d > 0)/><tree d=(d - 1) if=(d > 0)/>`),
       tree(6, `<tree d=(d - 1) if=(d > 0)/><tree d=(d - 1) if=(d > 0)/><tree d=(d - 1) if=(d > 0)/>`),
       chain(14),
+      nest(2),
+      nest(3),
+      nest(4),
     ]) {
       const t0 = performance.now();
       const res = await result(src);
@@ -106,6 +118,15 @@ describe("compile time is polynomial in the program, not exponential in the uses
 });
 
 describe("controls", () => {
+  // #2160 review LOW-1: a control, not a hang pin — it compiled in under 1 s on base too.
+  test("control: two self-uses in the slot content of a wrapper whose `<slot/>` sits in one branch", async () => {
+    expect(await texts(P(`<wrap t:string="w">
+</> renders <div><b if=(t == "q")><slot/></b><i else>none</i></div>
+<card t:string="x">
+</> renders <wrap><card/><card/></wrap>
+<main id="o"><card/></main>`), ["o"])).toEqual(["none"]);
+  }, 120000);
+
   test("a single self-use renders as before", async () => {
     expect(await texts(tree(3, `<tree d=(d - 1) if=(d > 0)/>`), ["o"])).toEqual(["3210"]);
   }, 120000);
