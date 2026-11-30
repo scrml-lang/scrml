@@ -8405,8 +8405,8 @@ static call graph, a fixed point; one summary shared by every rule that uses it)
   field's mode — a sibling is a cell when it can change, an attribute always is; merged head vs main 1c6de1eaf: 0 of
   3043 changed)*. A field that CAN CHANGE is a cell (a grant, a graph, a derived field, an attribute) or a locked
   field that some use gives a value that re-runs — one that reads something that can change, directly or through a
-  call (`<k:int=3/>` with `<card k=(@n)/>`: the field tracks that value, rule 8) — that field, or a field computed
-  from it (`<j:int=(k * 2)/>`) or a value forwarded to a nested use (`<mid m=(k)/>`); a formula, prop default or use-site value reading one re-runs
+  call (`<k:int=3/>` with `<card k=(@n)/>`: the field tracks that value, rule 8) — that field, a field computed
+  from it (`<j:int=(k * 2)/>`), or a field a nested use is given it through (`<mid m=(k)/>`); a formula, prop default or use-site value reading one re-runs
   (`<v:int=(f() + k)/>`). A bare name is the field the binder resolves it to: a read before a block-local of the
   same name (`{ const y = k; const k = 2; … }`) reads the field *(r3, #2150 r2 review HIGH-1 / HIGH-2)*. An
   initializer that does not re-run is outside this clause (the ruling covers interpolations and derived formulas): a
