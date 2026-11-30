@@ -165,8 +165,8 @@ describe("controls — the diagnostics and the page are as before", () => {
   test("a fault in a recursively used declaration inside <svg> (one self-use): reported once at the use", async () => {
     // s483-fault-once (g-boot-analyze-recursive-fault-repeats-s483, prov=pa-ruled S483-fault-once-per-use):
     // base reported it 16 times, once per level of the unfold, each one "is used inside" deeper; the
-    // self-use is now cut (THE CUT, analyze.scrml MkMemo), so the use reports the fault once, with the
-    // first (shallowest) copy's text. analyze-recursive-fault-once-s483.test.js pins the rest.
+    // repeats are now deduped (mkFaultsOnce, analyze.scrml MkMemo: one report per fault, the
+    // shallowest), so the use reports the fault once, with the first (shallowest) copy's text. analyze-recursive-fault-once-s483.test.js pins the rest.
     const d = await diags(P(`<tree d:int=2>
 </> renders <g>\${d}<div>x</div><tree d=(d - 1) if=(d > 0)/></g>
 <main id="o"><svg><tree/></svg></main>`));

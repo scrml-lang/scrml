@@ -254,9 +254,12 @@ describe("Tier-0 rows inside nested keyed slot content: linear, values read at d
 
   test("keyed `for … of xs key e`: the hoisted fill takes the row's cells; a re-run keeps the rows and updates their values", async () => {
     const decls = `type It:struct = { id: int, v: int }\n<xs:It[replace]=([{ id: 1, v: 5 }, { id: 2, v: 6 }])/>\n`;
-    const inner = `<a>\${x0.id}:\${x0.v}/\${x1.id}:\${x1.v}</a><input class="k"/>`;
+    const inner = `<a>\${x0.id}:\${x0.v}/\${x1.id}:\${x1.v}</a><foreignObject><input class="k"/></foreignObject>`;
     const body = tier0(2, "@xs", inner).replace(/for \(i(\d) of @xs\)/g, "for (x$1 of @xs key x$1.id)");
-    // (W_FO_G: the content lands in `<foreignObject>` — html — so the `<input>` is an HTML input)
+    // (W_FO_G: the content lands in `<foreignObject>` — html — so the `<input>` is an HTML input.
+    // s483-analyze-slot-ctx: the `<g else>` site inserts the same content in svg, where a bare `<input>`
+    // breaks out — E-HTML-FOREIGN-BREAKOUT, judged for every site statically (§24.5 item 1); held in its
+    // own `<foreignObject>` it is an HTML input in either context)
     const src = decls + P(`${W_FO_G}\n<main id="o"><button id="r" onclick={ @xs = [{ id: 2, v: 9 }, { id: 1, v: 8 }]; }>r</button>${body}</main>`);
     const c = await client(src);
     expect(c.js).toContain("rt.gatherKeyed(");
