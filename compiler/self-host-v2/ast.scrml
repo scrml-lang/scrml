@@ -94,8 +94,14 @@ ${
         // JavaScript that is valid in a Bun execution context is valid inside `${ }`,
         // except the constructs §7.2.1 excludes" — neither is excluded. The body's
         // `return`s are the function's own. Where one may stand, and what its body may
-        // hold, is analyze's (resolveLambda).
-        BlockLambda(params: string[], body: ABlock, viaFunction: boolean),
+        // hold, is analyze's (resolveLambda). s483 (s483-blocklambda-params): `params` are
+        // AParams — the parser always built them so (parseLambda's bareParams, parseTypedLambda
+        // and parseFnExpr's parseParamList: each its own node id, a written type when there is
+        // one), and analyze / meta / parse read them so (lambdaAParams, blockParams,
+        // aparamNames); this declaration said `string[]`, and a walk that took it at its word
+        // (bareExprSibs, `bound.concat(ps)`) bound records, not names. A walk that wants the
+        // names takes paramNames(ps).
+        BlockLambda(params: AParam[], body: ABlock, viaFunction: boolean),
         // s451 (U1a) — a `?{ `…` }` SQL context (§8.1, §44.8), its call chain
         // absorbed (ASql). Placement, the database, the failable rule and the
         // query's facts are analyze's.
