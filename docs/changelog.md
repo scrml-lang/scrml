@@ -2,6 +2,43 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S483 — 2026-11-26 → 11-30 (bryan · theRog) — declaration invariants (Q21) built end to end, the render time bound (Q15a/Q14) and Q15b `fn` marker, §7.6(b) for component cells and attributes, self-render named errors, front-end hangs closed; 29 PRs + bot regens; conformance PASS 851 → 917 (FAIL 3, CRASH 0)
+
+Rulings: user-voice §S483 (13 entries; Q21 syntax, Q14/Q15, Q15b marker = `fn`, three batches). PA-ruled readings labelled prov=pa-ruled and listed for owner veto in the hand-off. Every code PR took an S239 adversarial review on a frozen tree; every fix round a fresh agent and a fresh re-review.
+
+Declaration invariants (§66.13.5, Q21):
+- #2120 — lane 1: `invariant (expr) [label]` parsed, scoped and statically checked; a `fn` chain reading a cell or an outer binding is refused.
+- #2128 — lane 2: every write checked (E-WRITE-INVARIANT / -RT); compile-time consts and folds readable; derived field split (sibling = check at source; cell-tracking E-CONTRACT-003); four security rounds.
+- #2143 — lane 3: per-type checks; server parameters, SQL rows, channel frames and client continuations checked; `bind:` refusal + W-BIND-INVARIANT-FIELD; W-INVARIANT-SPLIT-WRITE; closed main's depth-16 no-check cap.
+
+Render path and host calls (Q14 / Q15):
+- ⭐ #2123 — render time bound (~1000 ms without yielding) over render effects, markup `^{}` and request settles; Q14 `<request>` host-chain refusal (eight rounds).
+- #2150 — Q15b: unproven host calls refused in value positions; a `fn` `<host>` binding is proven.
+- #2144 — the two tree-wide retired-forms-lint tests get an explicit 60 s bound.
+
+Server-only secrets (§7.6 rule (b)) and Q8:
+- #2116 — a shared instance is constructed at its first body reference (R4); self-rendering `<*f/>` named (S482 lane).
+- #2121 — a program-body cell judged like a file-scope binding (Q20). #2125 — a component-body cell. #2130 — an unread component attribute.
+- #2134 — a dropped secret-free attribute or cell value still runs for its trap.
+- #2129 — an initializer inside a construct that can trap is refused (Q8 INTERIM). #2133 — literal repeat / pad counts can trap; `%` by a number does not. #2136 — `replaceAll` can trap; `number % int` accepted.
+
+Self-render and derived cycles:
+- ⭐ #2139 — E-DECL-RENDER-CYCLE-STAR (a `<*f/>` inside what it renders, always) and E-DECL-RENDER-CYCLE-USE (a component mounting itself on every path) (six rounds).
+- #2146, #2148 — §66.6.2 guard wording, §7.6(b) server-only fn wording, §63 marker rule.
+- #2149 — a bare read of a sibling cell makes a locked field derived (§66.9 rule 3). #2153 — follow-up gaps and build record.
+- #2155 — E-DERIVED-CIRCULAR-DEP among a component's fields (§6.6.10). #2158 — #2150 / #2155 wording follow-ups.
+- #2161 — block-lambda parameters bind their names. #2164 — E-CONTRACT-003 use-site wording; own-source type gap.
+
+Front-end hangs and namespace contexts:
+- #2160 — a multi-self-use recursion no longer hangs the printer. #2162 — the analyzer's markup walk memoized per use.
+- #2166 — a recursive template's markup fault reported once per use. #2167 — slot content built per reachable namespace context.
+
+Tooling and docs:
+- #2140 — marked 18; commonmark.js is the retired-forms gate's primary fence reader, marked the cross-check.
+- #2126 — `.claude/maps` refreshed. #2118 — S482 wrap.
+
+- #2168 — lower gate reach memoized (3000-seed fuzz + shadow differential exact). #2170 — slot content judged in every context its `<slot/>` sites reach (newly rejecting under §24.5, corpus 0).
+
 ## S482 — 2026-11-21 → 11-26 (bryan · theRog) — run-order model (c), the retired-forms ledger + gate, `^{}` phases 0–3 in the bootstrap, Q6 body hold, seed timing, `::` deprecated, `/}` retired; 41 PRs + bot regens; conformance PASS 767 → 851 (FAIL 3, CRASH 0)
 
 Rulings: user-voice §S482 (about 30 entries; ⭐⭐ S482-runorder-model-c; Q1–Q22, R1–R5; PA-ruled readings labelled prov=pa-ruled). Every code PR took an S239 adversarial review on a frozen tree; every fix round a fresh agent and a fresh re-review.
