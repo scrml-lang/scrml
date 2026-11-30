@@ -5897,7 +5897,7 @@ ${
             if (rs is given) {
                 let gated: View[] = gateViews(p, r, rs, ext);
                 if (!isProgramKind(d.kind)) {
-                    const o: FieldsOut = namedFields(p, r, rs, not, [d.sym.id], m);
+                    const o: FieldsOut = namedFields(p, r, rs, not, [d.sym.id], nextRoot(m));
                     m = o.m;
                     gated = reachList(o.fs, gated);
                 }
@@ -6022,23 +6022,118 @@ ${
     // A declaration that is not in `p.decls` has no declReach entry: the key is "" and the walk is
     // not memoized (rendersFields gives [] for it at once). A declaration with useMemoCap() entries
     // is `full`: no more keys are built for it (dense render cycles — see useMemoCap).
-    type DeclReach:struct = { id: int, reach: int[] }
+    //
+    // s484 (lane s484-lower-dense, gap g-boot-lower-dense-mutual-recursion-slow-s483): inside a group of
+    // mutually recursive declarations (each using several of the group) nearly every path is a key of
+    // its own, so the memo above has nothing to reuse and the walk visits the group once per simple
+    // path. Where it is exact, a use already walked in this root's walk is NOT walked again (`done`):
+    // one walk per root, O(declarations + uses) instead of once per path.
+    //
+    // Why it is exact, and where. Call one entry into a declaration's renders a NODE: a use's node
+    // (useFields, not live) is fixed by the declaration alone (its Sub is); a Star's or a kid's node
+    // (live) by the declaration AND the instance. The walk is a depth-first walk that cuts a node whose
+    // DECLARATION is on the path (`seen`), and the list it returns keeps each field's first occurrence,
+    // so walking a node again changes the list only if that walk reaches a field not named yet.
+    // Take a use node X of declaration d whose walk has finished, reached again off the path. Every
+    // node Y the second walk would reach lies on a path X … Y of use nodes (see `starFree` below).
+    // Follow that path in X's FIRST walk: either it reached Y, or it was cut at some Yj whose
+    // declaration was on the path above X then (not on the part below X: the second walk did not cut
+    // Yj). What held that declaration on the path was
+    //   - Yj itself: Yj was walked, and has finished (the second walk reached it, so it is off the
+    //     path now); the same argument from Yj — a shorter path — shows Y was reached before; or
+    //   - a live node of Yj's declaration (a Star's or a kid's): that walk is a superset of Yj's — the
+    //     same views, every instance a use's renders names is named the same in a live one (nameable),
+    //     the same uses, and kids besides — and has finished too, so the argument goes on from it; or
+    //   - gateDecls' root declaration, which is on the path for the whole walk: the second walk cuts
+    //     Yj as well (it cannot reach Y through it).
+    // So nothing new is named, and skipping the second walk gives the same list. This needs the path
+    // X … Y to be use nodes only, which holds when no declaration d reaches holds a Star whose instance
+    // a use's renders can name (`starFree`; a use's renders is not live, so it has no kids, and a Star
+    // naming `.Lexical(0)` or the declaration's own handle names nothing there). It does NOT hold for
+    // Star and kid nodes: a Star's node cut because another node of its declaration is on the path was
+    // never walked, and its instance's fields may be named on no other path — a skip keyed by the
+    // declaration would drop them (fail open). Star and kid nodes keep the path check alone.
+    //
+    // `done` is per root (gateDecls resets it; gateList / gateAttr start from noMemo()). A memo hit
+    // counts as a walk of X: its list is the one the walk would give at that `seen`. A walk that
+    // skipped something (`skips` rose) is NOT stored in the memo: its list is right only for this
+    // root, where the skipped fields were named before, and the memo is shared across roots.
+    type DeclReach:struct = { id: int, reach: int[], starFree: boolean }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
-    type UseMemo:struct = { es: FieldMemo[], full: int[] }
+    type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], skips: int }
     type FieldsOut:struct = { fs: ValidityOf[], m: UseMemo }
 
-    // declReach for every declaration of p: d's id first, then the ids it reaches, each once.
+    // declReach for every declaration of p: d's id first, then the ids it reaches, each once; and
+    // whether none of those declarations' renders holds a `.Star` a use's renders names an instance
+    // through (anywhere in it — more than the walk enters).
     fn declReaches(p: CoreProgram) -> DeclReach[] {
         let direct: DeclReach[] = [];
+        let starred: int[] = [];
         for (const x of p.decls) {
             const rs: View[] | not = x.renders;
             let ds: int[] = [];
-            if (rs is given) ds = viewRefs(rs, []);
-            direct = direct.concat([{ id: x.sym.id, reach: ds }]);
+            if (rs is given) {
+                ds = viewRefs(rs, []);
+                const sub: Sub = { decl: x.sym, inst: InstRef.Lexical(0), live: false };
+                if (hasLiveStar(p, rs, sub)) starred = starred.concat([x.sym.id]);
+            }
+            direct = direct.concat([{ id: x.sym.id, reach: ds, starFree: true }]);
         }
         let out: DeclReach[] = [];
-        for (const x of direct) { out = out.concat([{ id: x.id, reach: closeReach(direct, x.id) }]); }
+        for (const x of direct) {
+            const reach: int[] = closeReach(direct, x.id);
+            let free = true;
+            for (const y of reach) {
+                if (starred.indexOf(y) >= 0) free = false;
+            }
+            out = out.concat([{ id: x.id, reach: reach, starFree: free }]);
+        }
         return out;
+    }
+
+    // Whether `vs`, a use's renders (`sub`), holds a `.Star` whose instance it names — starFields would
+    // walk it live — through every nested view list (as viewRefs walks them).
+    fn hasLiveStar(p: CoreProgram, vs: View[], sub: Sub) -> boolean {
+        for (const v of vs) {
+            if (viewHasLiveStar(p, v, sub)) return true;
+        }
+        return false;
+    }
+
+    fn viewHasLiveStar(p: CoreProgram, v: View, sub: Sub) -> boolean {
+        return match v {
+            .El(kids: ks) :> hasLiveStar(p, ks, sub),
+            .Cond(arms: arms) :> armsHaveLiveStar(p, arms, sub),
+            .Each(row: row) :> hasLiveStar(p, row, sub),
+            .Instance(slot: sl) :> hasLiveStar(p, sl, sub),
+            .Star(inst: i) :> nameable(p, i, sub) is given,
+            .Gather(rows: rs) :> rowsHaveLiveStar(p, rs, sub),
+            .Text :> false,
+            .RawText :> false,
+            .Dyn :> false,
+            .Slot :> false,
+            .Effect :> false,
+            .Run :> false,
+            .Init :> false,
+            .Request :> false,
+            .ResetOn :> false,
+            .Errors :> false,
+            .Reach :> false
+        };
+    }
+
+    fn armsHaveLiveStar(p: CoreProgram, arms: CondArm[], sub: Sub) -> boolean {
+        for (const a of arms) {
+            if (hasLiveStar(p, a.body, sub)) return true;
+        }
+        return false;
+    }
+
+    fn rowsHaveLiveStar(p: CoreProgram, rs: GatherRow[], sub: Sub) -> boolean {
+        for (const w of rs) {
+            if (hasLiveStar(p, w.views, sub)) return true;
+        }
+        return false;
     }
 
     fn closeReach(direct: DeclReach[], id: int) -> int[] {
@@ -6210,7 +6305,27 @@ ${
     // so on) in the not-yet-created mode — `.Lexical(0)` / its own handles /
     // its kids name nothing; a shared value bound there is named.
     // s483 (lane s483-lower-gate-memo): memoized — the key and why it is exact: FieldMemo above.
+    // s484 (lane s484-lower-dense): a use node already walked in this root's walk is skipped where
+    // that is exact (`once`) — why, and where: DeclReach above.
     fn useFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> FieldsOut {
+        const once: boolean = seen.indexOf(d.id) < 0 && starFree(r, d);
+        if (once && m.done.indexOf(d.id) >= 0) return { fs: [], m: skipped(m) };
+        const o: FieldsOut = memoFields(p, r, d, seen, m);
+        if (once) return { fs: o.fs, m: walked(o.m, d) };
+        return o;
+    }
+
+    // Whether a walk of d's use node, finished in this root's walk, makes a later one name nothing new:
+    // no declaration d reaches holds a Star a use's renders names (DeclReach above).
+    fn starFree(r: DeclReach[], d: Sym) -> boolean {
+        for (const x of r) {
+            if (x.id == d.id) return x.starFree;
+        }
+        return false;
+    }
+
+    // useFields' walk through the memo (s483).
+    fn memoFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> FieldsOut {
         const sub: Sub = { decl: d, inst: InstRef.Lexical(0), live: false };
         if (m.full.indexOf(d.id) >= 0) return rendersFields(p, r, d, sub, seen, m);
         const k: string = useKey(r, d, seen);
@@ -6224,13 +6339,32 @@ ${
         }
         const o: FieldsOut = rendersFields(p, r, d, sub, seen, m);
         if (o.m.full.indexOf(d.id) >= 0) return o;
+        if (o.m.skips != m.skips) return o;
         const es: FieldMemo[] = o.m.es.concat([{ id: d.id, k: k, fs: o.fs }]);
-        if (held + 1 >= useMemoCap()) return { fs: o.fs, m: { es: es, full: o.m.full.concat([d.id]) } };
-        return { fs: o.fs, m: { es: es, full: o.m.full } };
+        if (held + 1 >= useMemoCap()) return { fs: o.fs, m: memoWith(o.m, es, o.m.full.concat([d.id])) };
+        return { fs: o.fs, m: memoWith(o.m, es, o.m.full) };
     }
 
     fn noMemo() -> UseMemo {
-        return { es: [], full: [] };
+        return { es: [], full: [], done: [], skips: 0 };
+    }
+
+    // The same walk state for the next root (gateDecls): the memo is kept, `done` starts empty.
+    fn nextRoot(m: UseMemo) -> UseMemo {
+        return { es: m.es, full: m.full, done: [], skips: m.skips };
+    }
+
+    fn memoWith(m: UseMemo, es: FieldMemo[], full: int[]) -> UseMemo {
+        return { es: es, full: full, done: m.done, skips: m.skips };
+    }
+
+    fn skipped(m: UseMemo) -> UseMemo {
+        return { es: m.es, full: m.full, done: m.done, skips: m.skips + 1 };
+    }
+
+    fn walked(m: UseMemo, d: Sym) -> UseMemo {
+        if (m.done.indexOf(d.id) >= 0) return m;
+        return { es: m.es, full: m.full, done: m.done.concat([d.id]), skips: m.skips };
     }
 
     // At most this many keys per declaration are tried. Inside a dense render cycle (a ring of
