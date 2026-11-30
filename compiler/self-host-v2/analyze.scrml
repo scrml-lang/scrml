@@ -4434,7 +4434,7 @@ ${
         return match k {
             .Name(name: n) :> bareNameSib(n, sibs, bound),
             .Lambda(params: ps, body: b, typed: tp) :> bareExprSibs(b, sibs, bound.concat(ps).concat(paramNames(tp))),
-            .BlockLambda(params: ps, body: b) :> bareBlockSibs(b, sibs, bound.concat(ps)),
+            .BlockLambda(params: ps, body: b) :> bareBlockSibs(b, sibs, bound.concat(paramNames(ps))),   // s483: its params are AParams (ast.scrml)
             .Handled(h: h) :> bareHandledSibs(h, sibs, bound),
             // no-default-arm: every other form binds nothing — its sub-expressions are read in the same scope
             _ :> bareListSibs(exprKids(e), sibs, bound)
