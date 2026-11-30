@@ -6055,12 +6055,28 @@ ${
     // declaration would drop them (fail open). Star and kid nodes keep the path check alone.
     //
     // `done` is per root (gateDecls resets it; gateList / gateAttr start from noMemo()). A memo hit
-    // counts as a walk of X: its list is the one the walk would give at that `seen`. A walk that
-    // skipped something (`skips` rose) is NOT stored in the memo: its list is right only for this
-    // root, where the skipped fields were named before, and the memo is shared across roots.
+    // counts as a walk of X: its list is the one the walk would give at that `seen` (it adds nothing
+    // to `done`, which only makes later skips rarer).
+    //
+    // What the memo may store (s484 r1, review s484-2178rev F-1). `done` lists use nodes in the order
+    // their walks FINISHED; a skip of X records X's index there, and `lo` keeps the least index any
+    // skip has hit since the open walk W began (memoFields sets it to `done.length` at W's start and
+    // folds W's back into the caller's when W ends). W is stored only if `lo` did not drop below
+    // W's start — every node W skipped finished INSIDE W. Why that list is exact for W's key (d and
+    // the members of `seen` inside declReach(d)): a node that finished before W began was never
+    // skipped inside W, so W's walk is step for step the walk a fresh root at W would make — `done`
+    // empty at W's start, the same memo (every hit is exact on its own). And a fresh root's walk is
+    // the unskipped one by the argument above, with the declarations on `seen` at W's start in the
+    // place of gateDecls' root declaration: they are on the path for the whole of W, so they cut a
+    // re-walk exactly as they cut the first. A walk that skipped a node finished BEFORE it is not
+    // stored: its list leaves out fields named earlier in this root only, and the memo is shared
+    // across roots. (Storing no skipping walk at all is exact too, but in a chain where each
+    // declaration uses the next k times every walk skips — uses 2..k — so nothing below a root was
+    // ever stored and every root re-walked its whole tail: fan400x2 lower 64 → 346 ms.)
+    // `lo` is a running min, so the test costs O(1) per walk.
     type DeclReach:struct = { id: int, reach: int[], starFree: boolean }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
-    type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], skips: int }
+    type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int }
     type FieldsOut:struct = { fs: ValidityOf[], m: UseMemo }
 
     // declReach for every declaration of p: d's id first, then the ids it reaches, each once; and
@@ -6309,7 +6325,10 @@ ${
     // that is exact (`once`) — why, and where: DeclReach above.
     fn useFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> FieldsOut {
         const once: boolean = seen.indexOf(d.id) < 0 && starFree(r, d);
-        if (once && m.done.indexOf(d.id) >= 0) return { fs: [], m: skipped(m) };
+        if (once) {
+            const at: int = m.done.indexOf(d.id);
+            if (at >= 0) return { fs: [], m: skipped(m, at) };
+        }
         const o: FieldsOut = memoFields(p, r, d, seen, m);
         if (once) return { fs: o.fs, m: walked(o.m, d) };
         return o;
@@ -6337,34 +6356,42 @@ ${
                 held = held + 1;
             }
         }
-        const o: FieldsOut = rendersFields(p, r, d, sub, seen, m);
-        if (o.m.full.indexOf(d.id) >= 0) return o;
-        if (o.m.skips != m.skips) return o;
-        const es: FieldMemo[] = o.m.es.concat([{ id: d.id, k: k, fs: o.fs }]);
-        if (held + 1 >= useMemoCap()) return { fs: o.fs, m: memoWith(o.m, es, o.m.full.concat([d.id])) };
-        return { fs: o.fs, m: memoWith(o.m, es, o.m.full) };
+        const start: int = m.done.length;
+        const o: FieldsOut = rendersFields(p, r, d, sub, seen, lowAt(m, start));
+        const back: UseMemo = skipped(o.m, m.lo);
+        if (back.full.indexOf(d.id) >= 0) return { fs: o.fs, m: back };
+        if (o.m.lo < start) return { fs: o.fs, m: back };
+        const es: FieldMemo[] = back.es.concat([{ id: d.id, k: k, fs: o.fs }]);
+        if (held + 1 >= useMemoCap()) return { fs: o.fs, m: memoWith(back, es, back.full.concat([d.id])) };
+        return { fs: o.fs, m: memoWith(back, es, back.full) };
     }
 
     fn noMemo() -> UseMemo {
-        return { es: [], full: [], done: [], skips: 0 };
+        return { es: [], full: [], done: [], lo: 0 };
     }
 
     // The same walk state for the next root (gateDecls): the memo is kept, `done` starts empty.
     fn nextRoot(m: UseMemo) -> UseMemo {
-        return { es: m.es, full: m.full, done: [], skips: m.skips };
+        return { es: m.es, full: m.full, done: [], lo: 0 };
     }
 
     fn memoWith(m: UseMemo, es: FieldMemo[], full: int[]) -> UseMemo {
-        return { es: es, full: full, done: m.done, skips: m.skips };
+        return { es: es, full: full, done: m.done, lo: m.lo };
     }
 
-    fn skipped(m: UseMemo) -> UseMemo {
-        return { es: m.es, full: m.full, done: m.done, skips: m.skips + 1 };
+    // A skip of the use node finished `at`-th in this root's walk: `lo` keeps the least such index.
+    fn skipped(m: UseMemo, at: int) -> UseMemo {
+        if (at < m.lo) return lowAt(m, at);
+        return m;
+    }
+
+    fn lowAt(m: UseMemo, lo: int) -> UseMemo {
+        return { es: m.es, full: m.full, done: m.done, lo: lo };
     }
 
     fn walked(m: UseMemo, d: Sym) -> UseMemo {
         if (m.done.indexOf(d.id) >= 0) return m;
-        return { es: m.es, full: m.full, done: m.done.concat([d.id]), skips: m.skips };
+        return { es: m.es, full: m.full, done: m.done.concat([d.id]), lo: m.lo };
     }
 
     // At most this many keys per declaration are tried. Inside a dense render cycle (a ring of
