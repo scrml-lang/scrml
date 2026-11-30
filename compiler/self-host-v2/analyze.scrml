@@ -30577,6 +30577,20 @@ ${
                          inButton: boolean, inNobr: boolean, tbl: string, depth: int, raw: string,
                          inSel: boolean, root: boolean, tmode: boolean, selT: string, carry: boolean }
     type MkFault:struct = { nid: int, file: string, span: ASpan, code: string, msg: string }
+    // s483 (g-boot-analyze-markup-use-fanout-hang-s483) — the walk's memo of mkAtUse. What a template
+    // inserted at a use has as a fault in the use's FOREIGN / `<select>` context and not alone is a
+    // function of the template's nodes (`dfile` + their nids), that context's `ns` and place
+    // (`mkPlaceOf`) and the depth (the walk's cap, 16, is counted in it) — never of the use. So it is
+    // computed once per key (`d`: the faults of the inner walk that the walk alone does not have,
+    // before mkRelabel names the use), and the walk threads the table through (MkOut). Without it a
+    // recursive render with self-uses inside `<svg>` / `<math>` is unfolded again at every use, and an
+    // `if=` self-use twice more (its own template and where it stands, mkSoft): k^16 walks.
+    // The same table holds the `<slot/>` lookups (`s`: mkSlotNs / mkSlotPlace, keyed by declaration,
+    // `ns`, place and depth): a self-use nested in another self-use's slot content would look its
+    // declaration up again at every holder — a tree of lookups, not a chain.
+    type MkMemo:struct = { k: string, d: MkFault[], s: string }
+    type MkOut:struct = { fs: MkFault[], m: MkMemo[] }
+    type MkS:struct = { s: string, m: MkMemo[] }
 
     fn mkRoot(ns: string, depth: int) -> MkCx {
         return mkRootAt(ns, depth, "");
@@ -30599,19 +30613,34 @@ ${
 
     fn markupParseDiags(g: Globals, st0: AS) -> AS {
         let st: AS = st0;
+        let m: MkMemo[] = [];
         for (const ds of g.decls) {
           // s474 r2 (re-review R4): a file that already fails to parse is not judged — its misparsed nesting
           // is the parse error's cascade, not a nesting the author wrote
           if (fileErrs(g.files, ds.file).length == 0) {
-            let faults: MkFault[] = mkNodes(g, st0, ds.file, rendersNodes(ds), mkRoot(htmlNs(), 0));
-            for (const sb of stateBodyLists(ds)) { faults = faults.concat(mkNodes(g, st0, ds.file, sb, mkRoot(htmlNs(), 0))); }
+            const r0: MkOut = mkNodes(g, st0, ds.file, rendersNodes(ds), mkRoot(htmlNs(), 0), m);
+            let faults: MkFault[] = r0.fs;
+            m = r0.m;
+            for (const sb of stateBodyLists(ds)) {
+                const r1: MkOut = mkNodes(g, st0, ds.file, sb, mkRoot(htmlNs(), 0), m);
+                faults = faults.concat(r1.fs);
+                m = r1.m;
+            }
             if (ds.p is not) {
-                for (const fd of fieldDecls(ds)) { faults = faults.concat(mkNodes(g, st0, ds.file, rendersOf(fd), mkRoot(htmlNs(), 0))); }
+                for (const fd of fieldDecls(ds)) {
+                    const r2: MkOut = mkNodes(g, st0, ds.file, rendersOf(fd), mkRoot(htmlNs(), 0), m);
+                    faults = faults.concat(r2.fs);
+                    m = r2.m;
+                }
             }
             for (const f of faults) { st = addDiag(st, f.file, f.span, f.code, f.msg); }
           }
         }
         return st;
+    }
+
+    fn mkOutOf(fs: MkFault[], m: MkMemo[]) -> MkOut {
+        return { fs: fs, m: m };
     }
 
     fn hasNul(t: string) -> boolean {
@@ -30643,11 +30672,16 @@ ${
         return head + ": the HTML parser reads the content of `<" + raw + ">` as raw text (HTML §13.2.6.4.7), so the element and every hole in it never reach the page (SPEC §24.5) — move it out of the `<" + raw + ">` (an interpolated value inside one is fine)";
     }
 
-    fn mkNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx) -> MkFault[] {
-        if (c.root && isHtmlInNs(c.ns, "div")) return mkRootNodes(g, sa, file, nodes, c);
+    fn mkNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkMemo[]) -> MkOut {
+        if (c.root && isHtmlInNs(c.ns, "div")) return mkRootNodes(g, sa, file, nodes, c, m0);
         let out: MkFault[] = [];
-        for (const n of nodes) { out = out.concat(mkNode(g, sa, file, n, c)); }
-        return out;
+        let m: MkMemo[] = m0;
+        for (const n of nodes) {
+            const r: MkOut = mkNode(g, sa, file, n, c, m);
+            out = out.concat(r.fs);
+            m = r.m;
+        }
+        return { fs: out, m: m };
     }
 
     // s475 — a template's ROOT in an HTML context. The template's content is
@@ -30660,8 +30694,9 @@ ${
     // inserted around the `<td>`; `<div>` then `<td>`: the tag is dropped).
     // After a `col`, the column-group mode drops every other element and text.
     // Measured in Chromium 152 (s475 probe).
-    fn mkRootNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx) -> MkFault[] {
+    fn mkRootNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkMemo[]) -> MkOut {
         let out: MkFault[] = [];
+        let m: MkMemo[] = m0;
         let mode = "-";                       // "-": no element yet; "": in body; else tableModeOfRoot
         for (const n of nodes) {
             let cn: MkCx = c;
@@ -30687,9 +30722,11 @@ ${
                                                            msg: "text after a `<col>` at the start of a template is dropped by the HTML parser (HTML §13.2.6.4.12 \"in column group\") — put the `<col>`s in a `<colgroup>` (SPEC §24.5)" }]);
                 }
             }
-            out = out.concat(mkNode(g, sa, file, n, cn));
+            const r: MkOut = mkNode(g, sa, file, n, cn, m);
+            out = out.concat(r.fs);
+            m = r.m;
         }
-        return out;
+        return { fs: out, m: m };
     }
 
     // The element a node puts in its template: an element, or a runtime `^{}` block's placeholder
@@ -30755,19 +30792,19 @@ ${
         return tg + " at the root of a template that starts with " + first + " is dropped or wrapped by the HTML parser (HTML §13.2.6.4.18: a template's first element sets how the rest of it is parsed) — give the table parts a template of their own that holds only that kind (an `if=` / `<each>` of `<tr>`s), or write them inside their `<table>` / `<tbody>` / `<tr>`";
     }
 
-    fn mkNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx) -> MkFault[] {
+    fn mkNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx, m: MkMemo[]) -> MkOut {
         const k: ANodeK = n.k;
-        if (c.raw != "") return mkRawNode(g, sa, file, n, c);
+        if (c.raw != "") return mkRawNode(g, sa, file, n, c, m);
         return match k {
-            .Elem(e: e) :> mkElem(g, sa, file, e, c),
-            .Text(text: t) :> mkText(file, n, t, c),
-            .Interp(e: x) :> mkLitText(file, n, x, c),
-            .DeclNode(d: x) :> [],
-            .Effect(w: x) :> [],
-            .Run(b: rb0, meta: mt) :> mkMetaRun(g, sa, file, n, mt, c),
-            .Request(r: x) :> [],
-            .Css(c: x) :> [],
-            .Gather(f: lf) :> mkBranch(g, sa, file, rowsOfBlock(lf.body), c)
+            .Elem(e: e) :> mkElem(g, sa, file, e, c, m),
+            .Text(text: t) :> mkOutOf(mkText(file, n, t, c), m),
+            .Interp(e: x) :> mkOutOf(mkLitText(file, n, x, c), m),
+            .DeclNode(d: x) :> mkOutOf([], m),
+            .Effect(w: x) :> mkOutOf([], m),
+            .Run(b: rb0, meta: mt) :> mkMetaRun(g, sa, file, n, mt, c, m),
+            .Request(r: x) :> mkOutOf([], m),
+            .Css(c: x) :> mkOutOf([], m),
+            .Gather(f: lf) :> mkBranch(g, sa, file, rowsOfBlock(lf.body), c, m)
         };
     }
 
@@ -30782,14 +30819,15 @@ ${
         return { nid: n.nid, span: n.span, star: false, tag: "span", attrs: [], kids: [], binds: [], parens: false };
     }
 
-    fn mkMetaRun(g: Globals, sa: AS, file: string, n: ANode, mt: string, c: MkCx) -> MkFault[] {
+    fn mkMetaRun(g: Globals, sa: AS, file: string, n: ANode, mt: string, c: MkCx, m: MkMemo[]) -> MkOut {
         const e: AElem | not = mkMetaPlace(n, mt);
-        if (e is not) return [];
+        if (e is not) return mkOutOf([], m);
         let out: MkFault[] = [];
-        for (const f of mkElem(g, sa, file, e, c)) {
+        const r: MkOut = mkElem(g, sa, file, e, c, m);
+        for (const f of r.fs) {
             out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: mkMetaMsg(f.msg) }]);
         }
-        return out;
+        return { fs: out, m: r.m };
     }
 
     // Every runtime `^{}` block in an HTML `<template>`'s content `nodes` (at any depth) a fault of
@@ -30832,18 +30870,18 @@ ${
     //  - a `${ for … lift }` / a `${ if … }` lowered to one — rawGather: markup rows are elements there
     //    (E-HTML-PARSER-REPAIR, §24.5); a text-only one could be one more part of the value, but it is not
     //    built (INTERIM, E-BOOTSTRAP-UNSUPPORTED, g-boot-rcdata-text-lift-s482).
-    fn mkRawNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx) -> MkFault[] {
+    fn mkRawNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx, m: MkMemo[]) -> MkOut {
         const k: ANodeK = n.k;
         return match k {
-            .Elem(e: e) :> mkElem(g, sa, file, e, c),
-            .Text(text: t) :> mkText(file, n, t, c),
-            .Interp(e: x) :> mkLitText(file, n, x, c),
-            .DeclNode(d: x) :> [],
-            .Css(c: x) :> [],
-            .Run(b: rb0, meta: mt) :> mkMetaRun(g, sa, file, n, mt, c),   // s482 r1 (MED-1): a runtime block's placeholder span is text here — refused
-            .Effect(w: x) :> [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("effect", c.raw) }],
-            .Request(r: x) :> [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("request", c.raw) }],
-            .Gather(f: lf) :> rawGather(file, n, lf, c.raw)
+            .Elem(e: e) :> mkElem(g, sa, file, e, c, m),
+            .Text(text: t) :> mkOutOf(mkText(file, n, t, c), m),
+            .Interp(e: x) :> mkOutOf(mkLitText(file, n, x, c), m),
+            .DeclNode(d: x) :> mkOutOf([], m),
+            .Css(c: x) :> mkOutOf([], m),
+            .Run(b: rb0, meta: mt) :> mkMetaRun(g, sa, file, n, mt, c, m),   // s482 r1 (MED-1): a runtime block's placeholder span is text here — refused
+            .Effect(w: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("effect", c.raw) }], m),
+            .Request(r: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("request", c.raw) }], m),
+            .Gather(f: lf) :> mkOutOf(rawGather(file, n, lf, c.raw), m)
         };
     }
 
@@ -30933,16 +30971,18 @@ ${
         return attrNamed(e.attrs, "if") is given || attrNamed(e.attrs, "else-if") is given || attrNamed(e.attrs, "else") is given;
     }
 
-    fn mkElem(g: Globals, sa: AS, file: string, e: AElem, c0: MkCx) -> MkFault[] {
+    fn mkElem(g: Globals, sa: AS, file: string, e: AElem, c0: MkCx, m: MkMemo[]) -> MkOut {
         // s474 r2 (re-review R2): inside an HTML raw-text / RCDATA element the parser builds TEXT, never an
         // element — an element written there (a `show=` / `if=` hole, a use, an `<each>`) is not on the page
-        if (c0.raw != "") return [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg(e.tag, c0.raw) }];
+        if (c0.raw != "") return mkOutOf([{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg(e.tag, c0.raw) }], m);
         // an `if=` / `else-if=` / `else` element is its arm's own template
         if (isArmElem(e)) {
-            if (c0.carry) return mkElemAt(g, sa, file, e, mkCarryRoot(c0));
-            return mkSoft(mkElemAt(g, sa, file, e, mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0))), mkElemAt(g, sa, file, e, mkCarryRoot(c0)));
+            if (c0.carry) return mkElemAt(g, sa, file, e, mkCarryRoot(c0), m);
+            const own: MkOut = mkElemAt(g, sa, file, e, mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0)), m);
+            const placed: MkOut = mkElemAt(g, sa, file, e, mkCarryRoot(c0), own.m);
+            return { fs: mkSoft(own.fs, placed.fs), m: placed.m };
         }
-        return mkElemAt(g, sa, file, e, c0);
+        return mkElemAt(g, sa, file, e, c0, m);
     }
 
     // fix round 1 of #1945 (review MED-2) — a BRANCH's content (a `<match>` arm, an `if=` branch,
@@ -30957,9 +30997,11 @@ ${
     // finds is the nesting the page holds as written — W-HTML-001. INTERIM: the nesting rules judged are
     // §24.5 item 2's (`<div>` in `<p>`, text / a non-row in a table part, `a > a`, `button > button`, …);
     // the full content-model table is g-boot-html-content-model-unchecked-s473.
-    fn mkBranch(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx) -> MkFault[] {
-        if (c.carry) return mkNodes(g, sa, file, nodes, mkCarryRoot(c));
-        return mkSoft(mkNodes(g, sa, file, nodes, mkRootAt(c.ns, c.depth, mkPlaceOf(c))), mkNodes(g, sa, file, nodes, mkCarryRoot(c)));
+    fn mkBranch(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m: MkMemo[]) -> MkOut {
+        if (c.carry) return mkNodes(g, sa, file, nodes, mkCarryRoot(c), m);
+        const own: MkOut = mkNodes(g, sa, file, nodes, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), m);
+        const placed: MkOut = mkNodes(g, sa, file, nodes, mkCarryRoot(c), own.m);
+        return { fs: mkSoft(own.fs, placed.fs), m: placed.m };
     }
 
     // The root of a branch template judged where it stands: the parent's context, carried.
@@ -30991,15 +31033,15 @@ ${
         return "content-model violation (§24.2; W-HTML-001 under the default `html-content-model = warn`, §28.1): this is a branch's content — a `<match>` arm, an `if=` branch or an `<each>` row — which renders where the branch stands, inside an element whose content model does not allow it. Written there directly, " + w + ". Inserted by the branch, the page holds the nesting as written, which no HTML parser would build — restructure it so the parent can hold it";
     }
 
-    fn mkElemAt(g: Globals, sa: AS, file: string, e: AElem, c: MkCx) -> MkFault[] {
-        if (e.star) return mkStar(g, sa, file, e, c);
-        if (e.tag == "each") return mkBranch(g, sa, file, e.kids, c);
-        if (e.tag == "match") return mkMatch(g, sa, file, e, c);
-        if (e.tag == "slot" || e.tag == "errors" || e.tag == "db") return [];
+    fn mkElemAt(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m: MkMemo[]) -> MkOut {
+        if (e.star) return mkStar(g, sa, file, e, c, m);
+        if (e.tag == "each") return mkBranch(g, sa, file, e.kids, c, m);
+        if (e.tag == "match") return mkMatch(g, sa, file, e, c, m);
+        if (e.tag == "slot" || e.tag == "errors" || e.tag == "db") return mkOutOf([], m);
         const d: DeclSrc | not = declNamed(g, file, e.tag);
-        if (d is given) return mkUse(g, sa, file, e, d, c);
+        if (d is given) return mkUse(g, sa, file, e, d, c, m);
         // a tag that is no element (a field, a refused or unknown name) has its own diagnostic
-        if (!isKnownElementName(e.tag)) return mkNodes(g, sa, file, e.kids, c);
+        if (!isKnownElementName(e.tag)) return mkNodes(g, sa, file, e.kids, c, m);
         const t: string = e.tag.toLowerCase();
         let out: MkFault[] = [];
         // s474 r2 (re-review R3): HTML attribute names are ASCII case-insensitive (`<font COLOR=…>` breaks out too)
@@ -31023,12 +31065,16 @@ ${
         if (out.length > 0) kc = mkRoot(ns, c.depth);
         if (t == "textarea" && isHtmlInNs(c.ns, t)) out = out.concat(mkBindContent(file, e));
         // s475: `<plaintext>` is one fault — what it holds is its text either way (one report, no cascade)
-        if (t == "plaintext" && out.length > 0) return out;
+        if (t == "plaintext" && out.length > 0) return mkOutOf(out, m);
         // s475: an HTML `<template>`'s content is parsed apart, "in template" — a root of its own
         // s482 r1 (MED-1): it is also INERT — the page never runs or shows it (its content is a
         // DocumentFragment, HTML §4.12.3), so a runtime `^{}` block there has no place in the page
-        if (t == "template" && isHtmlInNs(c.ns, t)) return mkInertMeta(file, e.kids, out.concat(mkNodes(g, sa, file, e.kids, mkRoot(htmlNs(), c.depth))));
-        return out.concat(mkNodes(g, sa, file, e.kids, mkKid(ns, t, mkQuoted(e.attrs, "encoding"), kc)));
+        if (t == "template" && isHtmlInNs(c.ns, t)) {
+            const rt: MkOut = mkNodes(g, sa, file, e.kids, mkRoot(htmlNs(), c.depth), m);
+            return { fs: mkInertMeta(file, e.kids, out.concat(rt.fs)), m: rt.m };
+        }
+        const rk: MkOut = mkNodes(g, sa, file, e.kids, mkKid(ns, t, mkQuoted(e.attrs, "encoding"), kc), m);
+        return { fs: out.concat(rk.fs), m: rk.m };
     }
 
     // S478 open-Qs ruling item 13 — §18.0.1 (amended S478): a `<match>` has no
@@ -31036,13 +31082,18 @@ ${
     // `<match>`"), so each arm's content is judged where the `<match>` stands, as
     // the template of a branch there (an `if=` arm's, an `<each>` row's) — mkBranch:
     // its own template's §24.5 errors, and the parent's content model (W-HTML-001).
-    fn mkMatch(g: Globals, sa: AS, file: string, e: AElem, c: MkCx) -> MkFault[] {
+    fn mkMatch(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m0: MkMemo[]) -> MkOut {
         let out: MkFault[] = [];
+        let m: MkMemo[] = m0;
         for (const k of e.kids) {
             const arm: AElem | not = elemOfANode(k);
-            if (arm is given) out = out.concat(mkBranch(g, sa, file, arm.kids, c));
+            if (arm is given) {
+                const r: MkOut = mkBranch(g, sa, file, arm.kids, c, m);
+                out = out.concat(r.fs);
+                m = r.m;
+            }
         }
-        return out;
+        return { fs: out, m: m };
     }
 
     fn voidInForeignMsg(tag: string, ns: string) -> string {
@@ -31157,13 +31208,22 @@ ${
     // declaration's `<slot/>`; and in a FOREIGN context the declaration's renders
     // are printed in that context's wrapper, so what is a fault only there is
     // reported here, at the use.
-    fn mkUse(g: Globals, sa: AS, file: string, e: AElem, d: DeclSrc, c: MkCx) -> MkFault[] {
+    fn mkUse(g: Globals, sa: AS, file: string, e: AElem, d: DeclSrc, c: MkCx, m0: MkMemo[]) -> MkOut {
         let out: MkFault[] = [];
-        if (mkPlacedApart(c) && c.depth < 16) out = mkAtUse(g, sa, file, e, d.file, rendersNodes(d), c, "`<" + e.tag + ">` is used");
-        if (e.kids.length > 0 && c.depth < 16) {
-            out = out.concat(mkNodes(g, sa, file, e.kids, mkRootAt(mkSlotNs(g, d, c.ns, c.depth + 1), c.depth + 1, mkSlotPlace(g, d, c, c.depth + 1))));
+        let m: MkMemo[] = m0;
+        if (mkPlacedApart(c) && c.depth < 16) {
+            const ra: MkOut = mkAtUse(g, sa, file, e, d.file, rendersNodes(d), c, "`<" + e.tag + ">` is used", m);
+            out = ra.fs;
+            m = ra.m;
         }
-        return out;
+        if (e.kids.length > 0 && c.depth < 16) {
+            const sn: MkS = mkSlotNs(g, d, c.ns, c.depth + 1, m);
+            const sp: MkS = mkSlotPlace(g, d, c, c.depth + 1, sn.m);
+            const rk: MkOut = mkNodes(g, sa, file, e.kids, mkRootAt(sn.s, c.depth + 1, sp.s), sp.m);
+            out = out.concat(rk.fs);
+            m = rk.m;
+        }
+        return { fs: out, m: m };
     }
 
     // A template inserted here is judged in this context, not only alone: a FOREIGN context (the parser
@@ -31176,12 +31236,43 @@ ${
     // The faults `nodes` (from `dfile`) have as their OWN template in the use's
     // FOREIGN / `<select>` context and not alone (walked in HTML, where they are
     // judged at their own site), reported at the use `e`.
-    fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string) -> MkFault[] {
-        const inner: MkFault[] = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, mkPlaceOf(c)));
-        const alone: MkFault[] = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs(), c.depth + 1));
+    // s483: memoized (MkMemo) — the inner and alone walks run once per (`dfile` + `nodes`, `c.ns`,
+    // `mkPlaceOf(c)`, `c.depth`), the whole of what they read of the use's context.
+    fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string, m0: MkMemo[]) -> MkOut {
+        const place: string = mkPlaceOf(c);
+        const key: string = mkMemoKey(dfile, nodes, c.ns, place, c.depth);
+        let m: MkMemo[] = m0;
+        let diff: MkFault[] = [];
+        const hit: MkMemo | not = mkMemoOf(m0, key);
+        if (hit is given) {
+            diff = hit.d;
+        } else {
+            const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, place), m0);
+            const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
+            diff = mkFaultsNotIn(inner.fs, alone.fs);
+            m = alone.m.concat([{ k: key, d: diff, s: "" }]);
+        }
         let where: string = "a `<select>`";
         if (isForeignNs(c.ns)) where = nsWords(c.ns);
-        return mkRelabel(file, e, inner, alone, what + " inside " + where + ", where its renders do not hold: ");
+        return { fs: mkRelabel(file, e, diff, [], what + " inside " + where + ", where its renders do not hold: "), m: m };
+    }
+
+    fn mkMemoKey(dfile: string, nodes: ANode[], ns: string, place: string, depth: int) -> string {
+        let k: string = ns + "|" + place + "|" + depth + "|" + dfile + "|";
+        for (const n of nodes) { k = k + n.nid + ","; }
+        return k;
+    }
+
+    fn mkMemoOf(m: MkMemo[], key: string) -> MkMemo | not {
+        for (const x of m) { if (x.k == key) return x; }
+        return not;
+    }
+
+    // The faults of `inner` that `alone` does not have (by node and code), in `inner`'s order.
+    fn mkFaultsNotIn(inner: MkFault[], alone: MkFault[]) -> MkFault[] {
+        let out: MkFault[] = [];
+        for (const f of inner) { if (!mkFaultIn(alone, f)) out = out.concat([f]); }
+        return out;
     }
 
     fn mkRelabel(file: string, e: AElem, inner: MkFault[], alone: MkFault[], head: string) -> MkFault[] {
@@ -31204,42 +31295,54 @@ ${
     //               context, so an HTML repair counts here too.
     // The faults the markup has on its own (walked in HTML at its declaration)
     // are reported there; what holds only at this site is reported here.
-    fn mkStar(g: Globals, sa: AS, file: string, e: AElem, c: MkCx) -> MkFault[] {
-        if (c.depth >= 16) return [];
+    fn mkStar(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m: MkMemo[]) -> MkOut {
+        if (c.depth >= 16) return mkOutOf([], m);
         const f0: ElemFact | not = elemFactNow(sa, e.nid);
-        if (f0 is not) return [];
-        return mkStarFact(g, sa, file, e, f0, c);
+        if (f0 is not) return mkOutOf([], m);
+        return mkStarFact(g, sa, file, e, f0, c, m);
     }
 
-    fn mkStarFact(g: Globals, sa: AS, file: string, e: AElem, f: ElemFact, c: MkCx) -> MkFault[] {
+    fn mkStarFact(g: Globals, sa: AS, file: string, e: AElem, f: ElemFact, c: MkCx, m: MkMemo[]) -> MkOut {
         const w: string = "`<*" + e.tag + "/>` is rendered";
         return match f {
-            .MStar(decl: ds) :> mkStarShared(g, sa, file, e, ds, c, w),
-            .MStateView(v: v) :> mkStarArms(g, sa, file, e, v, c, w),
-            .MInline(v: v) :> mkRelabel(file, e, mkNodes(g, sa, file, v.nodes, mkKidOf(c)), mkNodes(g, sa, file, v.nodes, mkRoot(htmlNs(), c.depth + 1)), w + " here, where its markup does not hold: "),
-            .MHtml :> [],
-            .MUse(decl: x) :> [],
-            .MEach(bind: x) :> [],
-            .MSlot :> [],
-            .MErrors(of: x) :> [],
-            .MDb :> [],
-            .MMatch(m: mm0) :> [],
-            .MSchema :> []
+            .MStar(decl: ds) :> mkStarShared(g, sa, file, e, ds, c, w, m),
+            .MStateView(v: v) :> mkStarArms(g, sa, file, e, v, c, w, m),
+            .MInline(v: v) :> mkStarInline(g, sa, file, e, v.nodes, c, w, m),
+            .MHtml :> mkOutOf([], m),
+            .MUse(decl: x) :> mkOutOf([], m),
+            .MEach(bind: x) :> mkOutOf([], m),
+            .MSlot :> mkOutOf([], m),
+            .MErrors(of: x) :> mkOutOf([], m),
+            .MDb :> mkOutOf([], m),
+            .MMatch(m: mm0) :> mkOutOf([], m),
+            .MSchema :> mkOutOf([], m)
         };
     }
 
-    fn mkStarShared(g: Globals, sa: AS, file: string, e: AElem, s: Sym, c: MkCx, w: string) -> MkFault[] {
-        if (!mkPlacedApart(c)) return [];
-        const d: DeclSrc | not = findDeclSrc(g, s);
-        if (d is not) return [];
-        return mkAtUse(g, sa, file, e, d.file, rendersNodes(d), c, w);
+    // MInline: the child field's renders judged in place (`mkKidOf(c)`, the whole context) and alone.
+    fn mkStarInline(g: Globals, sa: AS, file: string, e: AElem, nodes: ANode[], c: MkCx, w: string, m: MkMemo[]) -> MkOut {
+        const inner: MkOut = mkNodes(g, sa, file, nodes, mkKidOf(c), m);
+        const alone: MkOut = mkNodes(g, sa, file, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
+        return { fs: mkRelabel(file, e, inner.fs, alone.fs, w + " here, where its markup does not hold: "), m: alone.m };
     }
 
-    fn mkStarArms(g: Globals, sa: AS, file: string, e: AElem, v: StateView, c: MkCx, w: string) -> MkFault[] {
-        if (!mkPlacedApart(c)) return [];
+    fn mkStarShared(g: Globals, sa: AS, file: string, e: AElem, s: Sym, c: MkCx, w: string, m: MkMemo[]) -> MkOut {
+        if (!mkPlacedApart(c)) return mkOutOf([], m);
+        const d: DeclSrc | not = findDeclSrc(g, s);
+        if (d is not) return mkOutOf([], m);
+        return mkAtUse(g, sa, file, e, d.file, rendersNodes(d), c, w, m);
+    }
+
+    fn mkStarArms(g: Globals, sa: AS, file: string, e: AElem, v: StateView, c: MkCx, w: string, m0: MkMemo[]) -> MkOut {
+        if (!mkPlacedApart(c)) return mkOutOf([], m0);
         let out: MkFault[] = [];
-        for (const a of v.arms) { out = out.concat(mkAtUse(g, sa, file, e, file, a.body, c, w)); }
-        return out;
+        let m: MkMemo[] = m0;
+        for (const a of v.arms) {
+            const r: MkOut = mkAtUse(g, sa, file, e, file, a.body, c, w, m);
+            out = out.concat(r.fs);
+            m = r.m;
+        }
+        return { fs: out, m: m };
     }
 
     // `c` one level deeper (the inlined markup stands where the `<*x/>` does).
@@ -31259,81 +31362,129 @@ ${
     }
 
     /** The context `d`'s `<slot/>` sits in when its renders are in context `ns` (`ns` when it has none). */
-    fn mkSlotNs(g: Globals, d: DeclSrc, ns: string, depth: int) -> string {
-        const s: string = mkSlotIn(g, d.file, rendersNodes(d), ns, depth);
-        if (s == "") return ns;
-        return s;
+    // s483: memoized per (`d`, `ns`, depth) in the walk's table (MkMemo `s`) — a use nested in another
+    // use's slot content looks the same declaration up again, a tree of lookups without it
+    fn mkSlotNs(g: Globals, d: DeclSrc, ns: string, depth: int, m0: MkMemo[]) -> MkS {
+        const key: string = "slot-ns|" + mkMemoKey(d.file, rendersNodes(d), ns, "", depth);
+        const hit: MkMemo | not = mkMemoOf(m0, key);
+        if (hit is given) return { s: hit.s, m: m0 };
+        const r: MkS = mkSlotIn(g, d.file, rendersNodes(d), ns, depth, m0);
+        let s: string = r.s;
+        if (s == "") s = ns;
+        return { s: s, m: r.m.concat([{ k: key, d: [], s: s }]) };
     }
 
-    fn mkSlotIn(g: Globals, file: string, nodes: ANode[], ns: string, depth: int) -> string {
-        if (depth > 16) return "";
+    fn mkSOf(s: string, m: MkMemo[]) -> MkS {
+        return { s: s, m: m };
+    }
+
+    fn mkSlotIn(g: Globals, file: string, nodes: ANode[], ns: string, depth: int, m0: MkMemo[]) -> MkS {
+        if (depth > 16) return mkSOf("", m0);
+        let m: MkMemo[] = m0;
         for (const n of nodes) {
             const k: ANodeK = n.k;
-            const s: string = match k {
-                .Elem(e: e) :> mkSlotElem(g, file, e, ns, depth),
-                .Text(text: t) :> "",
-                .Interp(e: x) :> "",
-                .DeclNode(d: x) :> "",
-                .Effect(w: x) :> "",
-                .Run(b: rb0) :> "",
-                .Request(r: x) :> "",
-                .Css(c: x) :> "",
-                .Gather(f: lf) :> mkSlotIn(g, file, rowsOfBlock(lf.body), ns, depth)
+            const r: MkS = match k {
+                .Elem(e: e) :> mkSlotElem(g, file, e, ns, depth, m),
+                .Text(text: t) :> mkSOf("", m),
+                .Interp(e: x) :> mkSOf("", m),
+                .DeclNode(d: x) :> mkSOf("", m),
+                .Effect(w: x) :> mkSOf("", m),
+                .Run(b: rb0) :> mkSOf("", m),
+                .Request(r: x) :> mkSOf("", m),
+                .Css(c: x) :> mkSOf("", m),
+                .Gather(f: lf) :> mkSlotIn(g, file, rowsOfBlock(lf.body), ns, depth, m)
             };
-            if (s != "") return s;
+            m = r.m;
+            if (r.s != "") return mkSOf(r.s, m);
         }
-        return "";
+        return mkSOf("", m);
     }
 
     // s475-boot-optgroup-narrow r1: where `d`'s `<slot/>` is placed (`mkPlaceOf` there, "" when no `<select>`
     // holds it) when `d` is used at context `c` — the slot content's `selT`.
-    fn mkSlotPlace(g: Globals, d: DeclSrc, c: MkCx, depth: int) -> string {
-        const s: string = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, depth, mkPlaceOf(c)), depth);
-        if (s == "?") return "";
-        return s;
+    // s483: memoized per (`d`, `c.ns`, `mkPlaceOf(c)`, depth) — all it reads of `c`.
+    fn mkSlotPlace(g: Globals, d: DeclSrc, c: MkCx, depth: int, m0: MkMemo[]) -> MkS {
+        const place: string = mkPlaceOf(c);
+        const key: string = "slot-place|" + mkMemoKey(d.file, rendersNodes(d), c.ns, place, depth);
+        const hit: MkMemo | not = mkMemoOf(m0, key);
+        if (hit is given) return { s: hit.s, m: m0 };
+        const r: MkS = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, depth, place), depth, m0);
+        let s: string = r.s;
+        if (s == "?") s = "";
+        return { s: s, m: r.m.concat([{ k: key, d: [], s: s }]) };
     }
 
     // "?" = no `<slot/>` in `nodes`.
-    fn mkSlotPlIn(g: Globals, file: string, nodes: ANode[], c: MkCx, depth: int) -> string {
-        if (depth > 16) return "?";
+    fn mkSlotPlIn(g: Globals, file: string, nodes: ANode[], c: MkCx, depth: int, m0: MkMemo[]) -> MkS {
+        if (depth > 16) return mkSOf("?", m0);
+        let m: MkMemo[] = m0;
         for (const n of nodes) {
             const k: ANodeK = n.k;
-            const s: string = match k {
-                .Elem(e: e) :> mkSlotPlElem(g, file, e, c, depth),
-                .Text(text: t) :> "?",
-                .Interp(e: x) :> "?",
-                .DeclNode(d: x) :> "?",
-                .Effect(w: x) :> "?",
-                .Run(b: rb0) :> "?",
-                .Request(r: x) :> "?",
-                .Css(c: x) :> "?",
-                .Gather(f: lf) :> mkSlotPlIn(g, file, rowsOfBlock(lf.body), mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth)
+            const r: MkS = match k {
+                .Elem(e: e) :> mkSlotPlElem(g, file, e, c, depth, m),
+                .Text(text: t) :> mkSOf("?", m),
+                .Interp(e: x) :> mkSOf("?", m),
+                .DeclNode(d: x) :> mkSOf("?", m),
+                .Effect(w: x) :> mkSOf("?", m),
+                .Run(b: rb0) :> mkSOf("?", m),
+                .Request(r: x) :> mkSOf("?", m),
+                .Css(c: x) :> mkSOf("?", m),
+                .Gather(f: lf) :> mkSlotPlIn(g, file, rowsOfBlock(lf.body), mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, m)
             };
-            if (s != "?") return s;
+            m = r.m;
+            if (r.s != "?") return mkSOf(r.s, m);
         }
-        return "?";
+        return mkSOf("?", m);
     }
 
-    fn mkSlotPlElem(g: Globals, file: string, e: AElem, c0: MkCx, depth: int) -> string {
-        if (e.star) return "?";
+    fn mkSlotPlElem(g: Globals, file: string, e: AElem, c0: MkCx, depth: int, m: MkMemo[]) -> MkS {
+        if (e.star) return mkSOf("?", m);
         let c: MkCx = c0;
         if (isArmElem(e)) c = mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0));
-        if (e.tag == "slot") return mkPlaceOf(c);
-        if (e.tag == "each") return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth);
+        if (e.tag == "slot") return mkSOf(mkPlaceOf(c), m);
+        if (e.tag == "each") return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, m);
         const d: DeclSrc | not = declNamed(g, file, e.tag);
-        if (d is given) return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, mkSlotPlace(g, d, c, depth + 1)), depth + 1);
-        if (!isKnownElementName(e.tag)) return mkSlotPlIn(g, file, e.kids, c, depth);
-        return mkSlotPlIn(g, file, e.kids, mkKid(c.ns, e.tag.toLowerCase(), mkQuoted(e.attrs, "encoding"), c), depth);
+        // s483: a use's slot content holds the `<slot/>` sought only if one is written in it (mkHoldsSlot);
+        // only then is the used declaration's own `<slot/>` place looked up (memoized, mkSlotPlace)
+        if (d is given && !mkHoldsSlot(e.kids)) return mkSOf("?", m);
+        if (d is given) {
+            const p: MkS = mkSlotPlace(g, d, c, depth + 1, m);
+            return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, p.s), depth + 1, p.m);
+        }
+        if (!isKnownElementName(e.tag)) return mkSlotPlIn(g, file, e.kids, c, depth, m);
+        return mkSlotPlIn(g, file, e.kids, mkKid(c.ns, e.tag.toLowerCase(), mkQuoted(e.attrs, "encoding"), c), depth, m);
     }
 
-    fn mkSlotElem(g: Globals, file: string, e: AElem, ns: string, depth: int) -> string {
-        if (e.star) return "";
-        if (e.tag == "slot") return ns;
-        if (e.tag == "each") return mkSlotIn(g, file, e.kids, ns, depth);
+    fn mkSlotElem(g: Globals, file: string, e: AElem, ns: string, depth: int, m: MkMemo[]) -> MkS {
+        if (e.star) return mkSOf("", m);
+        if (e.tag == "slot") return mkSOf(ns, m);
+        if (e.tag == "each") return mkSlotIn(g, file, e.kids, ns, depth, m);
         const d: DeclSrc | not = declNamed(g, file, e.tag);
-        if (d is given) return mkSlotIn(g, file, e.kids, mkSlotNs(g, d, ns, depth + 1), depth + 1);
-        if (!isKnownElementName(e.tag)) return mkSlotIn(g, file, e.kids, ns, depth);
-        return mkSlotIn(g, file, e.kids, childNs(ns, e.tag, mkQuoted(e.attrs, "encoding")), depth);
+        // s483: as mkSlotPlElem — the used declaration's `<slot/>` context only for slot content that holds one
+        if (d is given && !mkHoldsSlot(e.kids)) return mkSOf("", m);
+        if (d is given) {
+            const sn: MkS = mkSlotNs(g, d, ns, depth + 1, m);
+            return mkSlotIn(g, file, e.kids, sn.s, depth + 1, sn.m);
+        }
+        if (!isKnownElementName(e.tag)) return mkSlotIn(g, file, e.kids, ns, depth, m);
+        return mkSlotIn(g, file, e.kids, childNs(ns, e.tag, mkQuoted(e.attrs, "encoding")), depth, m);
+    }
+
+    // s483 (g-boot-analyze-markup-use-fanout-hang-s483) — a `<slot/>` is written in `nodes`, where
+    // mkSlotIn / mkSlotPlIn look for one (an element's content, not a `<*x/>`'s; a `${ for … lift }`
+    // row). Syntactic: without one they find none, whatever context they would walk it in.
+    fn mkHoldsSlot(nodes: ANode[]) -> boolean {
+        for (const n of nodes) {
+            const k: ANodeK = n.k;
+            const h: boolean = match k {
+                .Elem(e: e) :> !e.star && (e.tag == "slot" || mkHoldsSlot(e.kids)),
+                .Gather(f: lf) :> mkHoldsSlot(rowsOfBlock(lf.body)),
+                // no-default-arm: one question of a node — can a `<slot/>` be found in it
+                _ :> false
+            };
+            if (h) return true;
+        }
+        return false;
     }
 
     // s473 — an element attribute that is a scrml directive the bootstrap does
