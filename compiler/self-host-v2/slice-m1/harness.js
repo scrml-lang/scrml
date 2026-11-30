@@ -15,6 +15,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmS
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { lintFiles } from "../../../scripts/lint-duplicate-fn.js";
+import { cachedBundleChunks } from "./bundle-cache.js";
 
 export const SELF_HOST_V2 = join(import.meta.dir, "..");
 
@@ -124,14 +125,36 @@ export function loadBootstrap() {
 /**
  * Compile a `<program>` bundle entry + `modules` (paths relative to
  * compiler/self-host-v2/) with impl#1 and load every emitted chunk (used by
- * slice-m1 and slice-m2). Cached per bundle.
+ * slice-m1 and slice-m2). Cached per bundle in the process, and the build is
+ * cached on disk across processes (bundleChunks).
  */
 export function loadBundle(bundle, modules) {
   if (cache.has(bundle)) return cache.get(bundle);
-  const built = buildBundleChunks(bundle, modules);
+  const built = bundleChunks(bundle, modules);
   const loaded = { mods: evaluateChunks(built.chunks), warnings: built.warnings };
   cache.set(bundle, loaded);
   return loaded;
+}
+
+/**
+ * s484-test-bundle-cache — `buildBundleChunks` through the content-keyed disk
+ * cache (bundle-cache.js: the key, the lock, the trust check). A process whose
+ * inputs match a stored build evaluates it instead of rebuilding with impl#1.
+ * SCRML_TEST_BUNDLE_CACHE=0 builds every time (the pre-cache behavior);
+ * SCRML_TEST_BUNDLE_CACHE_VERBOSE=1 reports builds and waits on stderr (cache
+ * problems are always reported).
+ */
+export function bundleChunks(bundle, modules) {
+  if (process.env.SCRML_TEST_BUNDLE_CACHE === "0") return buildBundleChunks(bundle, modules);
+  const say = (s) => process.stderr.write(s + "\n");
+  return cachedBundleChunks({
+    bundle,
+    modules,
+    inputFiles: bundleInputFiles(bundle, modules),
+    build: () => buildBundleChunks(bundle, modules),
+    log: process.env.SCRML_TEST_BUNDLE_CACHE_VERBOSE === "1" ? say : undefined,
+    warn: say,
+  });
 }
 
 /** The impl#1 input files of a bundle: the `<program>` entry + every module that exists. */

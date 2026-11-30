@@ -290,8 +290,10 @@ describe("C — §40.2 the development server checks Host (DNS rebinding)", () =
     const tmp = mkdtempSync(join(tmpdir(), "scrml-boot-host-"));
     const file = join(tmp, "app.scrml");
     await Bun.write(file, src());
+    // s484-test-bundle-cache: the user's (shared, content-keyed) bundle cache, not a fresh one — a fresh one
+    // cost a cold slice-m2 build (~55 s, ~2.2 GB) in this test alone; the cold path is scrml-boot.test.js's
     const p = Bun.spawn(["bun", CLI, "dev", file, "--port", "0", "--allow-host", "myapp.test"], {
-      cwd: ROOT, env: { ...process.env, SCRML_BOOT_CACHE_DIR: join(tmp, "cache"), NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+      cwd: ROOT, env: { ...process.env, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
     });
     const reader = p.stderr.getReader();
     let log = "";
