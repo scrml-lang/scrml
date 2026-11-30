@@ -2124,7 +2124,7 @@ ${
         return out;
     }
 
-    export fn declNsUses(p: CoreProgram) -> DeclNs[] {
+    export fn declNsUses(p: CoreProgram, sn: SlotNs) -> DeclNs[] {
         let uses: DeclNs[] = [{ decl: p.program.id, ns: [htmlNs()] }];
         let changed = true;
         let rounds = 0;
@@ -2135,7 +2135,7 @@ ${
                 const views: View[] | not = d.renders;
                 if (views is given) {
                     for (const ns of nsOfDecl(uses, d.sym.id)) {
-                        for (const site of nsSites(p, views, ns, 0)) {
+                        for (const site of nsSites(p, sn, views, ns, 0)) {
                             if (site.decl >= 0) {
                                 const next: DeclNs[] = addUse(uses, site.decl, site.ns);
                                 if (next.length != uses.length || nsOfDecl(next, site.decl).length != nsOfDecl(uses, site.decl).length) changed = true;
@@ -2161,19 +2161,19 @@ ${
     // Cond arm, an `<each>` row, a Tier-0 row in the hole's own context), and a
     // use's slot content in the context of the used declaration's `<slot/>`.
     // `depth` bounds the slot descent through declarations that pass a slot on.
-    fn nsSites(p: CoreProgram, views: View[], ns: string, depth: int) -> NsSite[] {
+    fn nsSites(p: CoreProgram, sn: SlotNs, views: View[], ns: string, depth: int) -> NsSite[] {
         let out: NsSite[] = [];
-        for (const v of views) { out = out.concat(nsSitesOf(p, v, ns, depth)); }
+        for (const v of views) { out = out.concat(nsSitesOf(p, sn, v, ns, depth)); }
         return out;
     }
 
-    fn nsSitesOf(p: CoreProgram, v: View, ns: string, depth: int) -> NsSite[] {
+    fn nsSitesOf(p: CoreProgram, sn: SlotNs, v: View, ns: string, depth: int) -> NsSite[] {
         return match v {
-            .El(tag: tag, attrs: attrs, kids: ks) :> nsSites(p, ks, elChildNs(ns, tag, attrs), depth),
-            .Cond(arms: arms) :> nsSitesArms(p, arms, ns, depth),
-            .Each(row: row) :> nsSites(p, row, ns, depth),
-            .Gather(rows: rows) :> nsSitesRows(p, rows, ns, depth),
-            .Instance(decl: d, slot: slot) :> [{ decl: d.id, ns: ns }].concat(nsSites(p, slot, slotNsOf(p, d, ns, depth + 1), depth + 1)),
+            .El(tag: tag, attrs: attrs, kids: ks) :> nsSites(p, sn, ks, elChildNs(ns, tag, attrs), depth),
+            .Cond(arms: arms) :> nsSitesArms(p, sn, arms, ns, depth),
+            .Each(row: row) :> nsSites(p, sn, row, ns, depth),
+            .Gather(rows: rows) :> nsSitesRows(p, sn, rows, ns, depth),
+            .Instance(decl: d, slot: slot) :> [{ decl: d.id, ns: ns }].concat(nsSlotSites(p, sn, d, slot, ns, depth)),
             .Star(decl: d) :> [{ decl: d.id, ns: ns }],
             .Slot :> [{ decl: -1, ns: ns }],
             .Text :> [],
@@ -2189,29 +2189,213 @@ ${
         };
     }
 
-    fn nsSitesArms(p: CoreProgram, arms: CondArm[], ns: string, depth: int) -> NsSite[] {
+    fn nsSitesArms(p: CoreProgram, sn: SlotNs, arms: CondArm[], ns: string, depth: int) -> NsSite[] {
         let out: NsSite[] = [];
-        for (const a of arms) { out = out.concat(nsSites(p, a.body, ns, depth)); }
+        for (const a of arms) { out = out.concat(nsSites(p, sn, a.body, ns, depth)); }
         return out;
     }
 
-    fn nsSitesRows(p: CoreProgram, rows: GatherRow[], ns: string, depth: int) -> NsSite[] {
+    fn nsSitesRows(p: CoreProgram, sn: SlotNs, rows: GatherRow[], ns: string, depth: int) -> NsSite[] {
         let out: NsSite[] = [];
-        for (const r of rows) { out = out.concat(nsSites(p, r.views, ns, depth)); }
+        for (const r of rows) { out = out.concat(nsSites(p, sn, r.views, ns, depth)); }
         return out;
+    }
+
+    // S483 (g-boot-printer-multi-self-use-hang-s483): the sites of a use's slot
+    // content. An empty slot has none, so the used declaration's `<slot/>`
+    // context is not looked up for it — before, every use looked it up, and
+    // that lookup walked the used declaration's renders, whose uses looked it
+    // up again: a render with k uses of declarations reaching it again (two
+    // `<tree/>` in `<tree>`'s renders) cost k^33 walks before `depth` cut it,
+    // and the compile never returned.
+    fn nsSlotSites(p: CoreProgram, sn: SlotNs, d: Sym, slot: View[], ns: string, depth: int) -> NsSite[] {
+        if (slot.length == 0) return [];
+        return nsSites(p, sn, slot, slotNsOf(sn, d, ns, depth + 1), depth + 1);
+    }
+
+    // S483 r1 (g-boot-printer-multi-self-use-hang-s483; #2160 review MED-1):
+    // the context a declaration's `<slot/>` sits in, as a TABLE built once
+    // per print (printIx). The answer for (declaration d, context ns, depth)
+    // is a function of those three alone — of `depth` only through its cut
+    // (past 32 it is `ns`) — and the walk of d's renders that computes it at
+    // depth k reads it only at depths past k: a use whose slot content holds
+    // a `<slot/>` is looked up at k+1, and that content is walked at k+1, so
+    // a use nested j deep in passed-on content is looked up at k+j+1. So the
+    // table is filled from depth 32 down to 0, each entry by ONE walk of one
+    // declaration's renders reading entries already filled: (declarations
+    // holding a `<slot/>`) × 5 contexts × 33 depths walks. Recomputed at
+    // every lookup instead, the walk made one walk per path through nested
+    // pass-on uses — a tree, not a chain: a render nesting two uses that
+    // pass a `<slot/>` on and reach back cost Fibonacci(33) walks, three
+    // tribonacci(33), and the compile never returned. The entries are the
+    // values that recursion returned, its cut included: a cycle's answer is
+    // the one its depth-33 cut gave, and a pass-on chain longer than 32 stops
+    // where it stopped (a table keyed on (declaration, context) alone could
+    // not give that answer).
+    //
+    // Only a declaration whose renders hold a `<slot/>` (viewsHoldSlot, the
+    // walk's own descent) has an entry: the walk of any other finds no site,
+    // so its answer is `ns` at every depth — as is one with no renders, and a
+    // symbol no declaration has. The contexts are childNs's five
+    // (elements.scrml): every context the printer walks in is one of them.
+    // `at[32 - depth][row * 5 + context]`; `ids[row]` the declaration.
+    type SlotNs:struct = { ids: int[], at: string[][] }
+
+    fn slotNsList() -> string[] {
+        return [htmlNs(), "svg", "math", "math-text", "annot"];
+    }
+
+    fn slotNsTable(p: CoreProgram) -> SlotNs {
+        let ids: int[] = [];
+        let seen: int[] = [];
+        let holders: View[][] = [];
+        for (const d of p.decls) {
+            // the first declaration with the symbol, as findDecl
+            if (!hasInt(seen, d.sym.id)) {
+                seen = seen.concat([d.sym.id]);
+                const views: View[] | not = d.renders;
+                if (views is given) {
+                    if (viewsHoldSlot(views)) {
+                        ids = ids.concat([d.sym.id]);
+                        holders = holders.concat([views]);
+                    }
+                }
+            }
+        }
+        let sn: SlotNs = { ids: ids, at: [] };
+        if (ids.length == 0) return sn;
+        let depth = 32;
+        for (; depth >= 0; ) {
+            let row: string[] = [];
+            for (const views of holders) {
+                for (const ns of slotNsList()) {
+                    const at: string = slotSiteNs(sn, views, ns, depth);
+                    if (at != "") {
+                        row = row.concat([at]);
+                    } else {
+                        row = row.concat([ns]);
+                    }
+                }
+            }
+            sn = { ids: ids, at: sn.at.concat([row]) };
+            depth = depth - 1;
+        }
+        return sn;
     }
 
     /** The context `d`'s `<slot/>` sits in when `d`'s renders are in context `ns` (`ns` when it has none). */
-    fn slotNsOf(p: CoreProgram, dsym: Sym, ns: string, depth: int) -> string {
+    fn slotNsOf(sn: SlotNs, dsym: Sym, ns: string, depth: int) -> string {
         if (depth > 32) return ns;
-        const d: Decl | not = findDecl(p, dsym);
-        if (d is not) return ns;
-        const views: View[] | not = d.renders;
-        if (views is not) return ns;
-        for (const site of nsSites(p, views, ns, depth)) {
-            if (site.decl == -1) return site.ns;
+        const j: int = 32 - depth;
+        // no declaration holds a `<slot/>` (the table is filled before it is read)
+        if (j >= sn.at.length) return ns;
+        const k: int = slotNsList().indexOf(ns);
+        if (k < 0) return ns;
+        let r = 0;
+        for (const id of sn.ids) {
+            if (id == dsym.id) return sn.at[j][r * 5 + k];
+            r = r + 1;
         }
         return ns;
+    }
+
+    // The context of the FIRST `<slot/>` site of `views` walked in context
+    // `ns` — the first `decl == -1` site nsSites lists — or "" when there is
+    // none (a context is never ""). It stops at that site and builds no use
+    // site, and it enters a use's slot content only when that content holds a
+    // `<slot/>` (viewsHoldSlot — slot content passed on): only there can the
+    // site be. A use there reads the table (slotNsOf) at depth + 1; nothing
+    // here walks another declaration's renders (S483,
+    // g-boot-printer-multi-self-use-hang-s483).
+    fn slotSiteNs(sn: SlotNs, views: View[], ns: string, depth: int) -> string {
+        for (const v of views) {
+            const at: string = slotSiteNsOf(sn, v, ns, depth);
+            if (at != "") return at;
+        }
+        return "";
+    }
+
+    fn slotSiteNsOf(sn: SlotNs, v: View, ns: string, depth: int) -> string {
+        return match v {
+            .El(tag: tag, attrs: attrs, kids: ks) :> slotSiteNs(sn, ks, elChildNs(ns, tag, attrs), depth),
+            .Cond(arms: arms) :> slotSiteNsArms(sn, arms, ns, depth),
+            .Each(row: row) :> slotSiteNs(sn, row, ns, depth),
+            .Gather(rows: rows) :> slotSiteNsRows(sn, rows, ns, depth),
+            .Instance(decl: d, slot: slot) :> slotSiteNsSlot(sn, d, slot, ns, depth),
+            .Star :> "",
+            .Slot :> ns,
+            .Text :> "",
+            .RawText :> "",
+            .Dyn :> "",
+            .Effect :> "",
+            .Run :> "",
+            .Init :> "",
+            .Request :> "",
+            .ResetOn :> "",
+            .Errors :> "",
+            .Reach :> ""
+        };
+    }
+
+    fn slotSiteNsArms(sn: SlotNs, arms: CondArm[], ns: string, depth: int) -> string {
+        for (const a of arms) {
+            const at: string = slotSiteNs(sn, a.body, ns, depth);
+            if (at != "") return at;
+        }
+        return "";
+    }
+
+    fn slotSiteNsRows(sn: SlotNs, rows: GatherRow[], ns: string, depth: int) -> string {
+        for (const r of rows) {
+            const at: string = slotSiteNs(sn, r.views, ns, depth);
+            if (at != "") return at;
+        }
+        return "";
+    }
+
+    fn slotSiteNsSlot(sn: SlotNs, d: Sym, slot: View[], ns: string, depth: int) -> string {
+        if (!viewsHoldSlot(slot)) return "";
+        return slotSiteNs(sn, slot, slotNsOf(sn, d, ns, depth + 1), depth + 1);
+    }
+
+    // Whether `views` hold a `<slot/>` site, by the descent nsSites makes
+    // (element children, Cond arms, `<each>` rows, Tier-0 rows, a use's slot
+    // content) — the views alone, no declaration's renders.
+    fn viewsHoldSlot(views: View[]) -> boolean {
+        for (const v of views) { if (viewHoldsSlot(v)) return true; }
+        return false;
+    }
+
+    fn viewHoldsSlot(v: View) -> boolean {
+        return match v {
+            .El(kids: ks) :> viewsHoldSlot(ks),
+            .Cond(arms: arms) :> armsHoldSlot(arms),
+            .Each(row: row) :> viewsHoldSlot(row),
+            .Gather(rows: rows) :> rowsHoldSlot(rows),
+            .Instance(slot: slot) :> viewsHoldSlot(slot),
+            .Star :> false,
+            .Slot :> true,
+            .Text :> false,
+            .RawText :> false,
+            .Dyn :> false,
+            .Effect :> false,
+            .Run :> false,
+            .Init :> false,
+            .Request :> false,
+            .ResetOn :> false,
+            .Errors :> false,
+            .Reach :> false
+        };
+    }
+
+    fn armsHoldSlot(arms: CondArm[]) -> boolean {
+        for (const a of arms) { if (viewsHoldSlot(a.body)) return true; }
+        return false;
+    }
+
+    fn rowsHoldSlot(rows: GatherRow[]) -> boolean {
+        for (const r of rows) { if (viewsHoldSlot(r.views)) return true; }
+        return false;
     }
 
     // `into.push(v)`; in a Tier-0 loop a value is a text row (`rt.textRow(v)`)
@@ -4603,7 +4787,7 @@ ${
     // s482 r1 (#2105 review LOW-1): `gseeds` — the field of every LOCKED attribute some use site gives
     // a CONSTANT seed (givenSeedExpr) — §66.7.6 rule 5: a use-site value is a seed computed at the
     // instance's mount (fieldCtorGiven, createJs).
-    type PrintIx:struct = { constructed: string[], reinits: string[], reg: int[], gseeds: string[] }
+    type PrintIx:struct = { constructed: string[], reinits: string[], reg: int[], gseeds: string[], slotNs: SlotNs }
 
     fn fieldKey(d: Sym, idx: int) -> string {
         return d.id + ":" + idx;
@@ -4619,7 +4803,7 @@ ${
             if (!inlineInitOf(p, n)) reinits = reinits.concat(nodeInitOfs(n));
             gseeds = gseeds.concat(nodeGivenSeeds(p, n));
         }
-        return { constructed: constructed, reinits: reinits, reg: [], gseeds: gseeds };
+        return { constructed: constructed, reinits: reinits, reg: [], gseeds: gseeds, slotNs: slotNsTable(p) };
     }
 
     // s482 r1 (#2105 review LOW-1; §66.7.6 rule 5 — a use-site value is a seed computed at the
@@ -4830,7 +5014,7 @@ ${
             let slotFn: JsExpr = JsExpr.JNull;
             if (slot.length > 0) {
                 // s474: slot content is inserted at the declaration's `<slot/>` — its context
-                const r: Rendered = renderViews(withNs(nested(ctx), slotNsOf(ctx.p, dsym, ctx.ns, 0)), slot, tid + "/" + pathText(path) + ".slot");
+                const r: Rendered = renderViews(withNs(nested(ctx), slotNsOf(ctx.pix.slotNs, dsym, ctx.ns, 0)), slot, tid + "/" + pathText(path) + ".slot");
                 slotFn = JsExpr.JArrow(["scope$", "anchor$"], r.stmts);
                 templates = r.templates;
             }
@@ -7658,7 +7842,7 @@ ${
         let regRoots: Node[] = clientRoots;
         for (const k0 of cconsts) { regRoots = regRoots.concat([Node.NExpr(k0.init)]); }
         const ctx: Ctx = withReg(ctx0, clientRegistryIds(p, regRoots, calledServerFnsWith(p, keep, si)));
-        const uses: DeclNs[] = declNsUses(p);
+        const uses: DeclNs[] = declNsUses(p, ctx.pix.slotNs);
         body = body.concat(constsWithOuter(ctx, cconsts, plan.seq, outs, sharedUsed, uses));
         body = body.concat(requestSlotStmts(ctx, p));          // s475 (S3b)
         for (const d of p.decls) {
@@ -8366,7 +8550,7 @@ ${
     }
 
     fn withReg(ctx: Ctx, reg: int[]) -> Ctx {
-        const ix: PrintIx = { constructed: ctx.pix.constructed, reinits: ctx.pix.reinits, reg: reg, gseeds: ctx.pix.gseeds };
+        const ix: PrintIx = { constructed: ctx.pix.constructed, reinits: ctx.pix.reinits, reg: reg, gseeds: ctx.pix.gseeds, slotNs: ctx.pix.slotNs };
         return { p: ctx.p, pix: ix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
                  rows: ctx.rows, slot: ctx.slot, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
