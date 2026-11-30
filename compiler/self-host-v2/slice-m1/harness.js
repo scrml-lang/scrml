@@ -143,12 +143,14 @@ export function loadBundle(bundle, modules) {
  * s484-test-bundle-cache — `buildBundleChunks` through the content-keyed disk
  * cache (bundle-cache.js: the key, the store guards, the lock, the trust
  * check). A process whose inputs match a stored build evaluates it instead of
- * rebuilding with impl#1. SCRML_BUNDLE_CACHE=0 (alias SCRML_TEST_BUNDLE_CACHE=0)
- * builds every time and touches no cache, here and in scrml-boot / lsp-boot;
+ * rebuilding with impl#1. SCRML_TEST_BUNDLE_CACHE=0 builds these bundles in every
+ * process (the pre-cache behavior; scrml-boot keeps its cache); SCRML_BUNDLE_CACHE=0
+ * switches the cache off for every caller (bundle-cache.js THE OFF SWITCHES);
  * SCRML_TEST_BUNDLE_CACHE_VERBOSE=1 reports builds and waits on stderr (cache
  * problems are always reported).
  */
 export function bundleChunks(bundle, modules) {
+  if (process.env.SCRML_TEST_BUNDLE_CACHE === "0") return { ...buildBundleChunks(bundle, modules), cached: false };
   const say = (s) => process.stderr.write(s + "\n");
   return cachedBundleChunks({
     bundle,

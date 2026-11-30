@@ -60,8 +60,8 @@
  * `$SCRML_BOOT_CACHE_DIR` at a shared or world-writable directory (S474 backfill C4,
  * g-boot-bundle-cache-executes-as-code-s474). A cache directory or entry that is not the current user's,
  * or is group/world-writable, is refused (the build runs uncached), and an entry whose payload digest
- * does not match is rebuilt. SCRML_BUNDLE_CACHE=0 (alias SCRML_TEST_BUNDLE_CACHE=0) switches the cache off:
- * every run builds, nothing is read or written.
+ * does not match is rebuilt. SCRML_BUNDLE_CACHE=0 switches the cache off: every run builds, nothing is
+ * read or written (SCRML_TEST_BUNDLE_CACHE=0 is the test harness's own switch and does not reach here).
  */
 
 import { Database } from "bun:sqlite";

@@ -67,9 +67,15 @@
 // directory is never chmod-ed: the warning names the exact `chmod`.
 // Disk growth is bounded: the KEEP most recently used entries are kept (a hit refreshes the mtime).
 //
-// THE OFF SWITCH — SCRML_BUNDLE_CACHE=0 (or its alias SCRML_TEST_BUNDLE_CACHE=0) makes cachedBundleChunks
-// build every time and never read, write or create anything on disk, for every caller: the test harness,
-// scrml-boot, lsp-boot and every loadBoot caller.
+// THE OFF SWITCHES — SCRML_BUNDLE_CACHE=0 makes cachedBundleChunks build every time and never read, write
+// or create anything on disk, for EVERY caller: the test harness, scrml-boot, lsp-boot and every loadBoot
+// caller (no cached entry is executed anywhere). It is for a targeted run (one slice dir, one file, a CLI
+// call): over the whole suite every process that compiles through scrml-boot builds the slice-m2 bundle
+// itself (~55 s, ~2.2 GB each) — measured S484 r1, 8 shards: four shards hit the 1200 s shard timeout.
+// SCRML_TEST_BUNDLE_CACHE=0 (read by harness.js) is the narrower, suite-sized switch: the test harness's
+// bundles (loadBundle / bundleChunks) are built in every process as before the cache; scrml-boot keeps its
+// cache (as it did before S484). To rule out a stale entry for the whole suite, point
+// SCRML_BOOT_CACHE_DIR at an empty directory instead: every key is built once, by the current code.
 
 import { createHash } from "node:crypto";
 import {
@@ -92,9 +98,9 @@ function envInt(name, dflt) {
   return Number.isFinite(v) && v > 0 ? v : dflt;
 }
 
-/** False when the cache is switched off (SCRML_BUNDLE_CACHE=0, or its alias SCRML_TEST_BUNDLE_CACHE=0). */
+/** False when the cache is switched off for every caller (SCRML_BUNDLE_CACHE=0; see THE OFF SWITCHES). */
 export function cacheEnabled() {
-  return process.env.SCRML_BUNDLE_CACHE !== "0" && process.env.SCRML_TEST_BUNDLE_CACHE !== "0";
+  return process.env.SCRML_BUNDLE_CACHE !== "0";
 }
 
 function defaultCacheDir() {

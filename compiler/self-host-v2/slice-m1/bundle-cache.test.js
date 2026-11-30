@@ -35,6 +35,11 @@ const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k
 
 let tmp;
 const savedEnv = {};
+/** Run `f` under the run's own cache variables (the ones this file removed for its duration). */
+function withRunEnv(f) {
+  for (const [k, v] of Object.entries(savedEnv)) process.env[k] = v;
+  try { return f(); } finally { for (const k of Object.keys(savedEnv)) delete process.env[k]; }
+}
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), "bundle-cache-test-"));
   // (SCRML_BOOT_CACHE_DIR stays: the real-build cases below use the run's cache, private or the user's)
@@ -169,7 +174,8 @@ describe("the key holds every input (a mutation of each input class changes it)"
 
   test("the REAL slice-m1 build emits no chunk for a source outside the key (the store guard passes)", () => {
     const bundle = join(SELF_HOST_V2, "slice-m1", "bundle.scrml");
-    const { chunks } = bundleChunks(bundle, MODULES);
+    // the run's own cache setting (an exported off switch is honoured here: this case is not about the cache)
+    const { chunks } = withRunEnv(() => bundleChunks(bundle, MODULES));
     expect(chunks.length).toBeGreaterThan(10);
     expect(uncoveredChunks(chunks, bundleInputFiles(bundle, MODULES))).toEqual([]);
   }, { timeout: 120000 });
@@ -562,6 +568,12 @@ describe("through the harness: the off switch and the store guard (a real impl#1
     expect(b.out.cached).toBe(false); // built, never read
     expect(b.out.n).toBe(a.out.n);
     expect(existsSync(join(off, "cache"))).toBe(false);
+    // SCRML_BUNDLE_CACHE=0 (the full switch) through the harness: the same
+    const off2 = scratch("tiny-off2");
+    writeFileSync(join(off2, "bundle.scrml"), readFileSync(join(on, "bundle.scrml")));
+    const c2 = child(off2, { SCRML_BUNDLE_CACHE: "0" });
+    expect([c2.code, c2.out.cached, c2.out.n]).toEqual([0, false, a.out.n]);
+    expect(existsSync(join(off2, "cache"))).toBe(false);
   }, { timeout: 120000 });
 
   test("a build that pulls in a source outside the key (an import the module list does not name) is used but NOT stored", () => {
@@ -643,8 +655,8 @@ describe("HIGH-1 (the #2179 review): a build that may not match its key is USED 
   });
 });
 
-describe("LOW-2: ONE off switch, inside cachedBundleChunks (the harness, scrml-boot, lsp-boot and every loadBoot caller)", () => {
-  for (const name of ["SCRML_BUNDLE_CACHE", "SCRML_TEST_BUNDLE_CACHE"]) {
+describe("LOW-2: one full off switch, inside cachedBundleChunks (the harness, scrml-boot, lsp-boot and every loadBoot caller)", () => {
+  for (const name of ["SCRML_BUNDLE_CACHE"]) {
     test(`${name}=0: every call builds; nothing is read, written or created`, () => {
       const r = fakeRepo();
       const dir = scratch("cache");
@@ -665,6 +677,20 @@ describe("LOW-2: ONE off switch, inside cachedBundleChunks (the harness, scrml-b
       expect(get().cached).toBe(true);
     });
   }
+
+  test("SCRML_TEST_BUNDLE_CACHE=0 is the harness's own switch: cachedBundleChunks itself (scrml-boot's path) still caches", () => {
+    const r = fakeRepo();
+    const dir = scratch("cache");
+    const c = counter();
+    const get = () => cachedBundleChunks({ bundle: r.bundle, modules: r.modules, inputFiles: r.inputFiles, dir, root: r.root, build: c.build });
+    process.env.SCRML_TEST_BUNDLE_CACHE = "0";
+    try {
+      expect(get().cached).toBe(false);
+      expect(get().cached).toBe(true);
+    } finally {
+      delete process.env.SCRML_TEST_BUNDLE_CACHE;
+    }
+  });
 });
 
 describe("NIT-1: the key's environment, the repo-root scrml.toml, and symlinked files", () => {
