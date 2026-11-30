@@ -31242,7 +31242,7 @@ ${
     // "gated (`if=`, an arm, an `<each>` row) or not"): the printer builds the slot content once per
     // context in its `<slot/>` table (print.scrml slotNsTable) — so is it judged here, statically:
     // a site that a value keeps closed at run time still counts. A fault the content has in several
-    // of those contexts is reported once (mkFaultsOnce). The slot content is the use's own markup,
+    // of those contexts is reported once at its site (mkFaultsOnceAt). The slot content is the use's own markup,
     // nested in the source, not an unfold of a declaration: it is walked at the use's depth, with no
     // cut (the depth bounds mkAtUse / mkStar, which unfold renders), and memoized (mkSlotKids).
     fn mkUse(g: Globals, sa: AS, file: string, e: AElem, d: DeclSrc, c: MkCx, m0: MkMemo[]) -> MkOut {
@@ -31263,7 +31263,7 @@ ${
                 ks = ks.concat(rk.fs);
                 m = rk.m;
             }
-            if (at.length > 1) ks = mkFaultsOnce(ks);
+            if (at.length > 1) ks = mkFaultsOnceAt(ks);
             out = out.concat(ks);
         }
         return { fs: out, m: m };
@@ -31366,9 +31366,14 @@ ${
     // of those on a tie, where it stands in `fs`. Two faults with one text that stand for two (two
     // `<div>`s) stay two.
     fn mkFaultsOnce(fs: MkFault[]) -> MkFault[] {
-        let out: MkFault[] = [];
         let ids: string[] = [];
         for (const f of fs) { ids = ids.concat([mkFaultId(f)]); }
+        return mkFaultsOnceBy(fs, ids);
+    }
+
+    // `fs` with one fault per key (`ids[i]` stands for `fs[i]`): the fewest relabels (`lv`), the first on a tie.
+    fn mkFaultsOnceBy(fs: MkFault[], ids: string[]) -> MkFault[] {
+        let out: MkFault[] = [];
         let i: int = 0;
         for (; i < fs.length; ) {
             let keep: boolean = true;
@@ -31381,6 +31386,19 @@ ${
             i = i + 1;
         }
         return out;
+    }
+
+    // r1 (review MED-1): the per-context dedupe of a use's slot content (mkUse) — one report per
+    // (report site, fault): mkFaultsOnce keyed on the site (`file`, `nid`) as well as the origin. The
+    // walks of one slot content in several contexts reach the SAME fault at the same site once per
+    // context; two uses in it (`<w><x/><x/></w>`) are two sites, two reports — as on a one-context set.
+    // A fault that differs by context (svg and MathML break-out of the same content: another parser
+    // behaviour, another fix) is another fault, so it stays (prov=pa-ruled S483-fault-once-per-use
+    // (reading: per foreign context)).
+    fn mkFaultsOnceAt(fs: MkFault[]) -> MkFault[] {
+        let ids: string[] = [];
+        for (const f of fs) { ids = ids.concat([f.file + "#" + f.nid + "|" + mkFaultId(f)]); }
+        return mkFaultsOnceBy(fs, ids);
     }
 
     // The faults of `inner` that `alone` does not have (by node and code), in `inner`'s order.
@@ -31635,6 +31653,19 @@ ${
         if (e.star) return [];
         if (e.tag == "slot") return nss;
         if (e.tag == "each") return mkSiteNs(g, t, file, e.kids, nss);
+        // s483-analyze-slot-ctx r1 (review HIGH-1): a `<match>`'s arms, as mkMatch walks them — each
+        // arm's content in the hole's own context. An arm is a VARIANT name (`<Title>`, `<Desc>`,
+        // `<Mi>`, `<Svg>`), never the element isKnownElementName (case-insensitive) would take it for:
+        // the generic path below switched the context on it (`<svg><match><Title><slot/>` read as
+        // svg `<title>`, html-integration — slot content judged in html, built by the printer in svg).
+        if (e.tag == "match") {
+            let am: string[] = [];
+            for (const k of e.kids) {
+                const arm: AElem | not = elemOfANode(k);
+                if (arm is given) am = mkNsUnion(am, mkSiteNs(g, t, file, arm.kids, nss));
+            }
+            return am;
+        }
         const d: DeclSrc | not = declNamed(g, file, e.tag);
         if (d is given && !mkHoldsSlot(e.kids)) return [];
         if (d is given) {
@@ -31672,6 +31703,15 @@ ${
 
     fn mkPassOnElem(g: Globals, file: string, e: AElem) -> int[] {
         if (e.star || e.tag == "slot") return [];
+        // r1 (review HIGH-1): a `<match>` arm is a variant name, never a use of a declaration so named
+        if (e.tag == "match") {
+            let am: int[] = [];
+            for (const k of e.kids) {
+                const arm: AElem | not = elemOfANode(k);
+                if (arm is given) am = am.concat(mkPassOn(g, file, arm.kids));
+            }
+            return am;
+        }
         const d: DeclSrc | not = declNamed(g, file, e.tag);
         if (d is given && !mkHoldsSlot(e.kids)) return [];
         if (d is given) return [d.info.sym.id].concat(mkPassOn(g, file, e.kids));
@@ -31725,6 +31765,20 @@ ${
         if (isArmElem(e)) c = mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0));
         if (e.tag == "slot") return mkSOf(mkPlaceOf(c), m);
         if (e.tag == "each") return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, m);
+        // r1 (review HIGH-1): a `<match>`'s arms in the hole's own context (mkMatch), never the element
+        // an arm's variant name spells (`<select><match><Optgroup><slot/>` holds no `<optgroup>`)
+        if (e.tag == "match") {
+            let am: MkMemo[] = m;
+            for (const k of e.kids) {
+                const arm: AElem | not = elemOfANode(k);
+                if (arm is given) {
+                    const r: MkS = mkSlotPlIn(g, file, arm.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, am);
+                    am = r.m;
+                    if (r.s != "?") return mkSOf(r.s, am);
+                }
+            }
+            return mkSOf("?", am);
+        }
         const d: DeclSrc | not = declNamed(g, file, e.tag);
         // s483: a use's slot content holds the `<slot/>` sought only if one is written in it (mkHoldsSlot);
         // only then is the used declaration's own `<slot/>` place looked up (memoized, mkSlotPlace)
