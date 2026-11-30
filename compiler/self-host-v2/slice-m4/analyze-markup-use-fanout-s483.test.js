@@ -8,8 +8,9 @@
 // terminates at run time) was unfolded again at every use to the depth cap (16): k self-uses, each an
 // `if=` arm judged twice (its own template and where it stands, mkSoft), cost (2k)^16 walks; self-uses
 // nested in each other's slot content looked the declaration up again at every holder. Now the walk
-// threads a memo (MkMemo) keyed by everything those walks read — the template's nodes, the context's
-// namespace and place, and the depth — so each is computed once; the diagnostics are the same, to the
+// threads a memo (MkMemo) keyed by everything those walks read — the file, each walked node by its parsed
+// identity (a declaration's renders by its element's NodeId, not the -1 wrapper's: #2162 r1), the
+// context's namespace and place, and the depth — so each is computed once; the diagnostics are the same, to the
 // text and order (the depth is part of the key, so the cap cuts where it did).
 //
 // Probes ~/.cache/scrml/review/s483-analyze-fanout/w/. The printer had the same unfold
