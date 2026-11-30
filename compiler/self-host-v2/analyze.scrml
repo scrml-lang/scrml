@@ -30574,7 +30574,7 @@ ${
     //          form is a general content-model check across composition (every
     //          template judged in the element it is inserted into).
     type MkCx:struct = { ns: string, parent: string, inP: boolean, inA: boolean, inLi: boolean, inDd: boolean,
-                         inButton: boolean, inNobr: boolean, tbl: string, depth: int, raw: string,
+                         inButton: boolean, inNobr: boolean, tbl: string, raw: string,
                          inSel: boolean, root: boolean, tmode: boolean, selT: string, carry: boolean }
     // `org` (s483-fault-once): the fault a relabeled report stands for — mkFaultId of the fault mkRelabel
     // named the use for ("" for a fault found at its own site, which is its own origin); `lv`: how many
@@ -30593,25 +30593,34 @@ ${
     // s483-analyze-slot-ctx): computed before the walk, for the whole program, not a memo of a walk.
     // THE KEY (mkMemoKey) is every input of the memoized walks, and nothing of the use:
     //   - the walk (`use|`: mkNodes inner + alone; `slot|`: a use's slot content, mkSlotKids;
-    //     `slot-place|`: mkSlotPlIn);
+    //     `slot-place@<n>|`: mkSlotPlIn, `n` the levels of passed-on content its own lookup has
+    //     followed — g-boot-analyze-slot-place-first-site-s483);
     //   - the file the nodes are walked as (`dfile` / `d.file`: declNamed resolves tags there);
     //   - the nodes walked, by the identity of each (mkMemoNid: an element node by its element's
     //     NodeId — rendersNodes / userSyntax wrap a declaration's renders in a node of nid -1, so the
     //     wrapper's nid names nothing — any other node by its own). NodeIds are the parser's, dense
     //     per file from the `firstId` the driver passes and disjoint across the files of one linked
-    //     program (parse.scrml OUTPUT; a meta splice continues the count, meta.scrml spliceOut), and
+    //     program (parse.scrml OUTPUT) — except a meta splice's, which continue the count after the
+    //     last file (meta.scrml spliceOut: unique, but outside the range of the file they land in;
+    //     `dfile` is in the key, so nothing here relies on the range — #2162 r1 review INFO-1), and
     //     one NodeId names one node (elemFactNow relies on it program-wide). A node with no parsed
-    //     identity (nid < 0: a parser stand-in) has no key — that walk is not memoized (mkMemoKey "");
-    //   - the context's `ns`, its place (`mkPlaceOf`: the walks build their roots from ns, place and
-    //     depth alone — mkRootAt / mkRoot) and the depth (the walk's cap, 16, is counted in it);
+    //     identity (nid < 0: a parser stand-in) is named by its span and text (mkMemoKey);
+    //   - the context's `ns` and its place (`mkPlaceOf`: the walks build their roots from ns and
+    //     place alone — mkRootAt / mkRoot);
     // and two inputs constant for the pass: `g`, and `sa` (markupParseDiags passes st0 to every walk).
     // The table read inside a walk holds only entries computed by this rule, so a hit there gives
-    // what the walk would. The use's file, element, attributes and wording are applied after, in
-    // mkRelabel.
+    // what the walk would — once the passes settle (s484-analyze-unfold, at mkWipAdd: a walk that
+    // reaches its own key in progress reads the entry as it stands, and the pass is run again until
+    // every such read equals the entry). The use's file, element, attributes and wording are applied
+    // after, in mkRelabel.
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483): the key held the depth, and the walk
+    // stopped unfolding renders at 16 — a declaration reached in a foreign / `<select>` context only
+    // through more nested uses was never judged there. No depth now: one entry per (template, ns,
+    // place), whatever the chain's length.
     // s483-fault-once (g-boot-analyze-recursive-fault-repeats-s483; prov=pa-ruled S483-fault-once-per-use,
     // SPEC §24.5 item 1 "That fault is reported at the use": each distinct fault once per use) — no cut
-    // on recursion. The key above already bounds the walk to one computation per (template, ns, place,
-    // depth); what grew on a recursive template was the SIZE of each entry's `d` (a copy of each inner
+    // on recursion. The key above already bounds the walk to one computation per (template, ns, place)
+    // per pass; what grew on a recursive template was the SIZE of each entry's `d` (a copy of each inner
     // fault per self-use per level, k^16). mkAtUse keeps one fault per origin in `d` (mkFaultsOnce,
     // MkFault `org` / `lv`), so each entry holds at most one report per fault it stands for. (A cut of
     // the uses reached while the same template is being walked, with entries valid only under the cuts
@@ -30621,13 +30630,13 @@ ${
     type MkOut:struct = { fs: MkFault[], m: MkMemo[] }
     type MkS:struct = { s: string, m: MkMemo[] }
 
-    fn mkRoot(ns: string, depth: int) -> MkCx {
-        return mkRootAt(ns, depth, "");
+    fn mkRoot(ns: string) -> MkCx {
+        return mkRootAt(ns, "");
     }
 
     // A template's root context, placed at `place` (`mkPlaceOf` of where it is inserted).
-    fn mkRootAt(ns: string, depth: int, place: string) -> MkCx {
-        return { ns: ns, parent: "", inP: false, inA: false, inLi: false, inDd: false, inButton: false, inNobr: false, tbl: "", depth: depth, raw: "",
+    fn mkRootAt(ns: string, place: string) -> MkCx {
+        return { ns: ns, parent: "", inP: false, inA: false, inLi: false, inDd: false, inButton: false, inNobr: false, tbl: "", raw: "",
                  inSel: false, root: true, tmode: false, selT: place, carry: false };
     }
 
@@ -30641,32 +30650,45 @@ ${
     }
 
     fn markupParseDiags(g: Globals, st0: AS) -> AS {
-        let st: AS = st0;
         // s483-analyze-slot-ctx: the `<slot/>` table first (mkSlotTable; its `slot-set|` entries are not walks)
-        let m: MkMemo[] = mkSlotTable(g);
+        const tab: MkMemo[] = mkSlotTable(g);
+        // s484-analyze-unfold: the pass again while a render cycle read an entry that its pass then
+        // changed (mkWipOf, mkSettled) — the least fixed point; a program whose cycles reach no fault, once
+        let r: MkOut = mkPass(g, st0, tab);
+        for (; !mkSettled(r.m); ) {
+            r = mkPass(g, st0, tab.concat(mkPrevOf(r.m)));
+        }
+        let st: AS = st0;
+        for (const f of r.fs) { st = addDiag(st, f.file, f.span, f.code, f.msg); }
+        return st;
+    }
+
+    // One walk of every declaration's markup from the table `m0`: the faults, in report order.
+    fn mkPass(g: Globals, st0: AS, m0: MkMemo[]) -> MkOut {
+        let m: MkMemo[] = m0;
+        let faults: MkFault[] = [];
         for (const ds of g.decls) {
           // s474 r2 (re-review R4): a file that already fails to parse is not judged — its misparsed nesting
           // is the parse error's cascade, not a nesting the author wrote
           if (fileErrs(g.files, ds.file).length == 0) {
-            const r0: MkOut = mkNodes(g, st0, ds.file, rendersNodes(ds), mkRoot(htmlNs(), 0), m);
-            let faults: MkFault[] = r0.fs;
+            const r0: MkOut = mkNodes(g, st0, ds.file, rendersNodes(ds), mkRoot(htmlNs()), m);
+            faults = faults.concat(r0.fs);
             m = r0.m;
             for (const sb of stateBodyLists(ds)) {
-                const r1: MkOut = mkNodes(g, st0, ds.file, sb, mkRoot(htmlNs(), 0), m);
+                const r1: MkOut = mkNodes(g, st0, ds.file, sb, mkRoot(htmlNs()), m);
                 faults = faults.concat(r1.fs);
                 m = r1.m;
             }
             if (ds.p is not) {
                 for (const fd of fieldDecls(ds)) {
-                    const r2: MkOut = mkNodes(g, st0, ds.file, rendersOf(fd), mkRoot(htmlNs(), 0), m);
+                    const r2: MkOut = mkNodes(g, st0, ds.file, rendersOf(fd), mkRoot(htmlNs()), m);
                     faults = faults.concat(r2.fs);
                     m = r2.m;
                 }
             }
-            for (const f of faults) { st = addDiag(st, f.file, f.span, f.code, f.msg); }
           }
         }
-        return st;
+        return { fs: faults, m: m };
     }
 
     fn mkOutOf(fs: MkFault[], m: MkMemo[]) -> MkOut {
@@ -30743,7 +30765,7 @@ ${
                         out = out.concat(mkRepairFault(file, e, rootTableMsg(e.tag, mode)));
                     }
                     cn = { ns: c.ns, parent: c.parent, inP: c.inP, inA: c.inA, inLi: c.inLi, inDd: c.inDd, inButton: c.inButton, inNobr: c.inNobr,
-                           tbl: c.tbl, depth: c.depth, raw: c.raw, inSel: c.inSel, root: true, tmode: mode != "" && mode != "-", selT: c.selT, carry: c.carry };
+                           tbl: c.tbl, raw: c.raw, inSel: c.inSel, root: true, tmode: mode != "" && mode != "-", selT: c.selT, carry: c.carry };
                 }
             } else if (mode == "col") {
                 const tx: string | not = mkTextOf(k);
@@ -31008,7 +31030,7 @@ ${
         // an `if=` / `else-if=` / `else` element is its arm's own template
         if (isArmElem(e)) {
             if (c0.carry) return mkElemAt(g, sa, file, e, mkCarryRoot(c0), m);
-            const own: MkOut = mkElemAt(g, sa, file, e, mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0)), m);
+            const own: MkOut = mkElemAt(g, sa, file, e, mkRootAt(c0.ns, mkPlaceOf(c0)), m);
             const placed: MkOut = mkElemAt(g, sa, file, e, mkCarryRoot(c0), own.m);
             return { fs: mkSoft(own.fs, placed.fs), m: placed.m };
         }
@@ -31029,7 +31051,7 @@ ${
     // the full content-model table is g-boot-html-content-model-unchecked-s473.
     fn mkBranch(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m: MkMemo[]) -> MkOut {
         if (c.carry) return mkNodes(g, sa, file, nodes, mkCarryRoot(c), m);
-        const own: MkOut = mkNodes(g, sa, file, nodes, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), m);
+        const own: MkOut = mkNodes(g, sa, file, nodes, mkRootAt(c.ns, mkPlaceOf(c)), m);
         const placed: MkOut = mkNodes(g, sa, file, nodes, mkCarryRoot(c), own.m);
         return { fs: mkSoft(own.fs, placed.fs), m: placed.m };
     }
@@ -31037,7 +31059,7 @@ ${
     // The root of a branch template judged where it stands: the parent's context, carried.
     fn mkCarryRoot(c: MkCx) -> MkCx {
         return { ns: c.ns, parent: c.parent, inP: c.inP, inA: c.inA, inLi: c.inLi, inDd: c.inDd, inButton: c.inButton, inNobr: c.inNobr,
-                 tbl: c.tbl, depth: c.depth, raw: "", inSel: c.inSel, root: true, tmode: c.tmode, selT: mkPlaceOf(c), carry: true };
+                 tbl: c.tbl, raw: "", inSel: c.inSel, root: true, tmode: c.tmode, selT: mkPlaceOf(c), carry: true };
     }
 
     // `own` (the branch judged as its own template) plus each repair fault of `placed` (judged where
@@ -31092,7 +31114,7 @@ ${
         // after a fault the parser has already left the written nesting: its children are judged
         // afresh (one report per fault, never a cascade down the subtree)
         let kc: MkCx = c;
-        if (out.length > 0) kc = mkRoot(ns, c.depth);
+        if (out.length > 0) kc = mkRoot(ns);
         if (t == "textarea" && isHtmlInNs(c.ns, t)) out = out.concat(mkBindContent(file, e));
         // s475: `<plaintext>` is one fault — what it holds is its text either way (one report, no cascade)
         if (t == "plaintext" && out.length > 0) return mkOutOf(out, m);
@@ -31100,7 +31122,7 @@ ${
         // s482 r1 (MED-1): it is also INERT — the page never runs or shows it (its content is a
         // DocumentFragment, HTML §4.12.3), so a runtime `^{}` block there has no place in the page
         if (t == "template" && isHtmlInNs(c.ns, t)) {
-            const rt: MkOut = mkNodes(g, sa, file, e.kids, mkRoot(htmlNs(), c.depth), m);
+            const rt: MkOut = mkNodes(g, sa, file, e.kids, mkRoot(htmlNs()), m);
             return { fs: mkInertMeta(file, e.kids, out.concat(rt.fs)), m: rt.m };
         }
         const rk: MkOut = mkNodes(g, sa, file, e.kids, mkKid(ns, t, mkQuoted(e.attrs, "encoding"), kc), m);
@@ -31146,7 +31168,7 @@ ${
             // an SVG / MathML element: a scope boundary (foreignObject, mi, …) ends the HTML scopes
             const bound: boolean = boundsScope(ns, t);
             return { ns: kns, parent: t, inP: c.inP && !bound, inA: c.inA, inLi: c.inLi && !bound, inDd: c.inDd && !bound,
-                     inButton: c.inButton && !bound, inNobr: c.inNobr && !bound, tbl: "", depth: c.depth, raw: "",
+                     inButton: c.inButton && !bound, inNobr: c.inNobr && !bound, tbl: "", raw: "",
                      inSel: c.inSel && !bound, root: false, tmode: c.tmode, selT: bound ? "" : c.selT, carry: c.carry };
         }
         const bound: boolean = boundsScope(htmlNs(), t);
@@ -31158,7 +31180,7 @@ ${
                  inDd: t == "dd" || t == "dt" || (c.inDd && !special),
                  inButton: t == "button" || (c.inButton && !bound),
                  inNobr: t == "nobr" || (c.inNobr && !bound),
-                 tbl: tableMode(t), depth: c.depth, raw: rawTextTag(t),
+                 tbl: tableMode(t), raw: rawTextTag(t),
                  // s475: a `<select>` is in scope until a scope boundary; a cell / caption parses its content "in body"
                  inSel: t == "select" || (c.inSel && !bound),
                  root: false,
@@ -31243,23 +31265,26 @@ ${
     // context in its `<slot/>` table (print.scrml slotNsTable) — so is it judged here, statically:
     // a site that a value keeps closed at run time still counts. A fault the content has in several
     // of those contexts is reported once at its site (mkFaultsOnceAt). The slot content is the use's own markup,
-    // nested in the source, not an unfold of a declaration: it is walked at the use's depth, with no
-    // cut (the depth bounds mkAtUse / mkStar, which unfold renders), and memoized (mkSlotKids).
+    // nested in the source, not an unfold of a declaration; it is memoized (mkSlotKids).
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483): no depth cut on either walk — the
+    // renders are judged at the use however many nested uses of other declarations lead to it (a
+    // chain of 40 is judged as a chain of 2), and a render cycle is a least fixed point (mkAtUse,
+    // markupParseDiags), not an unfold to a depth.
     fn mkUse(g: Globals, sa: AS, file: string, e: AElem, d: DeclSrc, c: MkCx, m0: MkMemo[]) -> MkOut {
         let out: MkFault[] = [];
         let m: MkMemo[] = m0;
-        if (mkPlacedApart(c) && c.depth < 16) {
+        if (mkPlacedApart(c)) {
             const ra: MkOut = mkAtUse(g, sa, file, e, d.file, rendersNodes(d), c, "`<" + e.tag + ">` is used", m);
             out = ra.fs;
             m = ra.m;
         }
         if (e.kids.length > 0) {
-            const sp: MkS = mkSlotPlace(g, d, c, c.depth + 1, m);
+            const sp: MkS = mkSlotPlace(g, d, c, 1, m);
             m = sp.m;
             const at: string[] = mkSlotSet(m, d, c.ns);
             let ks: MkFault[] = [];
             for (const ns of at) {
-                const rk: MkOut = mkSlotKids(g, sa, file, e.kids, mkRootAt(ns, c.depth, sp.s), m);
+                const rk: MkOut = mkSlotKids(g, sa, file, e.kids, mkRootAt(ns, sp.s), m);
                 ks = ks.concat(rk.fs);
                 m = rk.m;
             }
@@ -31272,11 +31297,16 @@ ${
     // A use's slot content walked in the template root `c`: memoized (MkMemo, THE KEY: `slot|`), as
     // the content of one use is walked once per context of its `<slot/>` set, and a use nested in it
     // is reached again from each — 2^n walks for n nested uses of a two-context declaration without it.
+    // s484-analyze-unfold: slot content can be reached again while it is walked (`<q>` renders
+    // `<svg><w><q/></w></svg>`: the content `<q/>` of `<w>` unfolds `<q>`, which holds the same
+    // content) — that walk reads the entry as it stands (mkWipOf), as mkAtUse does.
     fn mkSlotKids(g: Globals, sa: AS, file: string, kids: ANode[], c: MkCx, m0: MkMemo[]) -> MkOut {
-        const key: string = mkMemoKey("slot", file, kids, c.ns, c.selT, c.depth);
+        const key: string = mkMemoKey("slot", file, kids, c.ns, c.selT);
         const hit: MkMemo | not = mkMemoOf(m0, key);
         if (hit is given) return { fs: hit.d, m: m0 };
-        const r: MkOut = mkNodes(g, sa, file, kids, c, m0);
+        const wip: MkOut | not = mkWipOf(m0, key);
+        if (wip is given) return wip;
+        const r: MkOut = mkNodes(g, sa, file, kids, c, mkWipAdd(m0, key));
         return { fs: r.fs, m: mkMemoAdd(r.m, key, r.fs, "") };
     }
 
@@ -31291,38 +31321,119 @@ ${
     // FOREIGN / `<select>` context and not alone (walked in HTML, where they are
     // judged at their own site), reported at the use `e`.
     // s483: memoized (MkMemo, THE KEY) — the inner and alone walks run once per (`dfile`, the
-    // identity of `nodes`, `c.ns`, `mkPlaceOf(c)`, `c.depth`), the whole of what they read.
+    // identity of `nodes`, `c.ns`, `mkPlaceOf(c)`), the whole of what they read.
     // s483-fault-once (at MkMemo): a fault the inner walk reaches more than once — through sibling
     // self-uses, or one level deeper in a recursion — is kept once, the shallowest (mkFaultsOnce).
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483; SPEC §24.5): no depth. A use reached
+    // while its own entry is being walked (a render cycle) reads the entry as it stands (mkWipOf: the
+    // previous pass's value, none in the first), and markupParseDiags walks again until every such
+    // read equals the entry the pass ends with — a least fixed point, so every declaration a foreign /
+    // `<select>` context reaches is judged there, through any number of nested uses.
     fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string, m0: MkMemo[]) -> MkOut {
         const place: string = mkPlaceOf(c);
-        const key: string = mkMemoKey("use", dfile, nodes, c.ns, place, c.depth);
+        const key: string = mkMemoKey("use", dfile, nodes, c.ns, place);
         let m: MkMemo[] = m0;
         let diff: MkFault[] = [];
         const hit: MkMemo | not = mkMemoOf(m0, key);
         if (hit is given) {
             diff = hit.d;
         } else {
-            const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, place), m0);
-            const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
-            diff = mkFaultsOnce(mkFaultsNotIn(inner.fs, alone.fs));
-            m = mkMemoAdd(alone.m, key, diff, "");
+            const wip: MkOut | not = mkWipOf(m0, key);
+            if (wip is given) {
+                diff = wip.fs;
+                m = wip.m;
+            } else {
+                const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, place), mkWipAdd(m0, key));
+                const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs()), inner.m);
+                diff = mkFaultsOnce(mkFaultsNotIn(inner.fs, alone.fs));
+                m = mkMemoAdd(alone.m, key, diff, "");
+            }
         }
         let where: string = "a `<select>`";
         if (isForeignNs(c.ns)) where = nsWords(c.ns);
         return { fs: mkRelabel(file, e, diff, [], what + " inside " + where + ", where its renders do not hold: "), m: m };
     }
 
-    // The memo key of a walk (`what`) of `nodes` as `dfile` in context (`ns`, `place`, `depth`); ""
-    // when a node has no parsed identity (no memo). See MkMemo, THE KEY.
-    fn mkMemoKey(what: string, dfile: string, nodes: ANode[], ns: string, place: string, depth: int) -> string {
-        let k: string = what + "|" + ns + "|" + place + "|" + depth + "|" + dfile + "|";
+    // The memo key of a walk (`what`) of `nodes` as `dfile` in context (`ns`, `place`). See MkMemo, THE KEY.
+    // s484-analyze-unfold: a node with no parsed identity (nid < 0: a parser stand-in, the TEXT node
+    // parse.scrml puts where it recovered from an error) is named by what the walk reads of it — its
+    // span and text — so every walk has a key: with no depth, the key is what ends a render cycle.
+    fn mkMemoKey(what: string, dfile: string, nodes: ANode[], ns: string, place: string) -> string {
+        let k: string = what + "|" + ns + "|" + place + "|" + dfile + "|";
         for (const n of nodes) {
             const id: int = mkMemoNid(n);
-            if (id < 0) return "";
-            k = k + id + ",";
+            if (id >= 0) {
+                k = k + id + ",";
+            } else {
+                let tx: string = "";
+                const t: string | not = mkTextOf(n.k);
+                if (t is given) tx = t;
+                k = k + "@" + n.span.start + "-" + n.span.end + ":" + JSON.stringify(tx) + ",";
+            }
         }
         return k;
+    }
+
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483) — a render cycle without a depth.
+    // A walk keyed `key` (mkAtUse `use|`, mkSlotKids `slot|`) is marked in progress (`wip|<key>`)
+    // while it runs; the entry itself is added when it ends, and a lookup finds the entry first, so
+    // the marker is never removed. A walk that reaches `key` again in that time — through a use of a
+    // declaration whose renders lead back to it, in the same context and place — does not unfold it
+    // again: it takes the entry as it stands, the previous pass's (`prev|<key>`, none in the first
+    // pass), and notes what it read (`read|<key>`). markupParseDiags runs the pass again, seeded with
+    // the entries read so, until each read equals the entry its pass ended with (mkSettled). The walk
+    // reaches the same keys in the same order in every pass (it branches on nodes and contexts, never
+    // on faults), and an entry is a set of faults, one per origin (mkFaultsOnce), that only grows
+    // with what it reads: so the passes end, at the least fixed point — what an unfold to any depth
+    // would report. A program whose cycles have no fault reads none, and is walked once.
+    fn mkWipAdd(m: MkMemo[], key: string) -> MkMemo[] {
+        return mkMemoAdd(m, "wip|" + key, [], "");
+    }
+
+    fn mkWipOf(m: MkMemo[], key: string) -> MkOut | not {
+        if (mkMemoOf(m, "wip|" + key) is not) return not;
+        let v: MkFault[] = [];
+        const p: MkMemo | not = mkMemoOf(m, "prev|" + key);
+        if (p is given) v = p.d;
+        if (mkMemoOf(m, "read|" + key) is given) return { fs: v, m: m };
+        return { fs: v, m: mkMemoAdd(m, "read|" + key, v, "") };
+    }
+
+    // Every entry a pass read while it was in progress equals the entry the pass ended with.
+    fn mkSettled(m: MkMemo[]) -> boolean {
+        for (const x of m) {
+            if (x.k.startsWith("read|")) {
+                const f: MkMemo | not = mkMemoOf(m, x.k.substring(5));
+                if (f is not) return false;
+                if (!mkSameFaults(x.d, f.d)) return false;
+            }
+        }
+        return true;
+    }
+
+    // The next pass's seed: each entry read in progress, as this pass ended it.
+    fn mkPrevOf(m: MkMemo[]) -> MkMemo[] {
+        let out: MkMemo[] = [];
+        for (const x of m) {
+            if (x.k.startsWith("read|")) {
+                const f: MkMemo | not = mkMemoOf(m, x.k.substring(5));
+                if (f is given) out = out.concat([{ k: "prev|" + f.k, d: f.d, s: "" }]);
+            }
+        }
+        return out;
+    }
+
+    fn mkSameFaults(a: MkFault[], b: MkFault[]) -> boolean {
+        if (a.length != b.length) return false;
+        let i: int = 0;
+        for (; i < a.length; ) {
+            const x: MkFault = a[i];
+            const y: MkFault = b[i];
+            if (x.nid != y.nid || x.file != y.file || x.code != y.code || x.msg != y.msg || x.org != y.org || x.lv != y.lv) return false;
+            if (x.span.start != y.span.start || x.span.end != y.span.end) return false;
+            i = i + 1;
+        }
+        return true;
     }
 
     // The identity of a walked node: an element node's element (the declaration wrapper's nid is -1).
@@ -31429,7 +31540,6 @@ ${
     // The faults the markup has on its own (walked in HTML at its declaration)
     // are reported there; what holds only at this site is reported here.
     fn mkStar(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m: MkMemo[]) -> MkOut {
-        if (c.depth >= 16) return mkOutOf([], m);
         const f0: ElemFact | not = elemFactNow(sa, e.nid);
         if (f0 is not) return mkOutOf([], m);
         return mkStarFact(g, sa, file, e, f0, c, m);
@@ -31452,10 +31562,11 @@ ${
         };
     }
 
-    // MInline: the child field's renders judged in place (`mkKidOf(c)`, the whole context) and alone.
+    // MInline: the child field's renders judged in place (`c`, the whole context) and alone. An inline
+    // that reaches itself is refused before this walk (resolveStarField, starCycle), so it ends.
     fn mkStarInline(g: Globals, sa: AS, file: string, e: AElem, nodes: ANode[], c: MkCx, w: string, m: MkMemo[]) -> MkOut {
-        const inner: MkOut = mkNodes(g, sa, file, nodes, mkKidOf(c), m);
-        const alone: MkOut = mkNodes(g, sa, file, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
+        const inner: MkOut = mkNodes(g, sa, file, nodes, c, m);
+        const alone: MkOut = mkNodes(g, sa, file, nodes, mkRoot(htmlNs()), inner.m);
         return { fs: mkRelabel(file, e, inner.fs, alone.fs, w + " here, where its markup does not hold: "), m: alone.m };
     }
 
@@ -31476,12 +31587,6 @@ ${
             m = r.m;
         }
         return { fs: out, m: m };
-    }
-
-    // `c` one level deeper (the inlined markup stands where the `<*x/>` does).
-    fn mkKidOf(c: MkCx) -> MkCx {
-        return { ns: c.ns, parent: c.parent, inP: c.inP, inA: c.inA, inLi: c.inLi, inDd: c.inDd, inButton: c.inButton, inNobr: c.inNobr,
-                 tbl: c.tbl, depth: c.depth + 1, raw: c.raw, inSel: c.inSel, root: c.root, tmode: c.tmode, selT: c.selT, carry: c.carry };
     }
 
     fn nsWords(ns: string) -> string {
@@ -31725,12 +31830,15 @@ ${
     // s475-boot-optgroup-narrow r1: where `d`'s `<slot/>` is placed (`mkPlaceOf` there, "" when no `<select>`
     // holds it) when `d` is used at context `c` — the slot content's `selT`.
     // s483: memoized per (`d`'s renders by identity, `c.ns`, `mkPlaceOf(c)`, depth) — all it reads (MkMemo, THE KEY).
+    // s484-analyze-unfold: `depth` counts the levels of passed-on content THIS lookup has followed
+    // (mkUse starts it at 1), not the walk's unfold, which has no depth; its cut at 16 and the first-site
+    // answer are g-boot-analyze-slot-place-first-site-s483's.
     fn mkSlotPlace(g: Globals, d: DeclSrc, c: MkCx, depth: int, m0: MkMemo[]) -> MkS {
         const place: string = mkPlaceOf(c);
-        const key: string = mkMemoKey("slot-place", d.file, rendersNodes(d), c.ns, place, depth);
+        const key: string = mkMemoKey("slot-place@" + depth, d.file, rendersNodes(d), c.ns, place);
         const hit: MkMemo | not = mkMemoOf(m0, key);
         if (hit is given) return { s: hit.s, m: m0 };
-        const r: MkS = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, depth, place), depth, m0);
+        const r: MkS = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, place), depth, m0);
         let s: string = r.s;
         if (s == "?") s = "";
         return { s: s, m: mkMemoAdd(r.m, key, [], s) };
@@ -31751,7 +31859,7 @@ ${
                 .Run(b: rb0) :> mkSOf("?", m),
                 .Request(r: x) :> mkSOf("?", m),
                 .Css(c: x) :> mkSOf("?", m),
-                .Gather(f: lf) :> mkSlotPlIn(g, file, rowsOfBlock(lf.body), mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, m)
+                .Gather(f: lf) :> mkSlotPlIn(g, file, rowsOfBlock(lf.body), mkRootAt(c.ns, mkPlaceOf(c)), depth, m)
             };
             m = r.m;
             if (r.s != "?") return mkSOf(r.s, m);
@@ -31762,9 +31870,9 @@ ${
     fn mkSlotPlElem(g: Globals, file: string, e: AElem, c0: MkCx, depth: int, m: MkMemo[]) -> MkS {
         if (e.star) return mkSOf("?", m);
         let c: MkCx = c0;
-        if (isArmElem(e)) c = mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0));
+        if (isArmElem(e)) c = mkRootAt(c0.ns, mkPlaceOf(c0));
         if (e.tag == "slot") return mkSOf(mkPlaceOf(c), m);
-        if (e.tag == "each") return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, m);
+        if (e.tag == "each") return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, mkPlaceOf(c)), depth, m);
         // r1 (review HIGH-1): a `<match>`'s arms in the hole's own context (mkMatch), never the element
         // an arm's variant name spells (`<select><match><Optgroup><slot/>` holds no `<optgroup>`)
         if (e.tag == "match") {
@@ -31772,7 +31880,7 @@ ${
             for (const k of e.kids) {
                 const arm: AElem | not = elemOfANode(k);
                 if (arm is given) {
-                    const r: MkS = mkSlotPlIn(g, file, arm.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, am);
+                    const r: MkS = mkSlotPlIn(g, file, arm.kids, mkRootAt(c.ns, mkPlaceOf(c)), depth, am);
                     am = r.m;
                     if (r.s != "?") return mkSOf(r.s, am);
                 }
@@ -31785,7 +31893,7 @@ ${
         if (d is given && !mkHoldsSlot(e.kids)) return mkSOf("?", m);
         if (d is given) {
             const p: MkS = mkSlotPlace(g, d, c, depth + 1, m);
-            return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, p.s), depth + 1, p.m);
+            return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, p.s), depth + 1, p.m);
         }
         if (!isKnownElementName(e.tag)) return mkSlotPlIn(g, file, e.kids, c, depth, m);
         return mkSlotPlIn(g, file, e.kids, mkKid(c.ns, e.tag.toLowerCase(), mkQuoted(e.attrs, "encoding"), c), depth, m);
