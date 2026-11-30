@@ -152,7 +152,8 @@ const fe = (src) => frontEnd(mods, [{ path: "app.scrml", src }]).diags.filter((d
 
 describe("a use-site value over a non-`fn` `<host>` binding: a block-lambda parameter is the lambda's own (§6.15, #2150 r3)", () => {
   test("accepted — a constant seed, as the expression form: the parameter alone, and a parameter shadowing a live field / row binding", () => {
-    for (const lam of ["x => x + clickB()", "x => { return x + clickB(); }", "(x) => { return x + clickB(); }", "(x: int) => { return x + clickB(); }", "function (x: int) { return x + clickB(); }"]) {
+    for (const lam of ["x => x + clickB()", "x => { return x + clickB(); }", "x => { const y = x; return y + clickB(); }",
+      "x => { const s = 2; return s + x + clickB(); }", "(x) => { return x + clickB(); }", "(x: int) => { return x + clickB(); }", "function (x: int) { return x + clickB(); }"]) {
       expect(fe(C(`<card t=([5].map(${lam})[0])/>`))).toEqual([]);
       expect(fe(C(`<outer s=(@n)/>`, "", OUTER(`[5].map(${lam})[0]`)))).toEqual([]);
     }
