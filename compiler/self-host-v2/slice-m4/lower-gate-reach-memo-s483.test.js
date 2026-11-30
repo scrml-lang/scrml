@@ -202,6 +202,100 @@ function gring(n, k) {
   return s + FORM("<k1/>");
 }
 
+// ---- cycles closing through slot content, a Star's kid, an <each> row (#2168 review F2) -------------
+const decl3 = (name, body, extra = "") =>
+  `    <${name} note:string="n">\n        let <o:bool=false/>\n${extra}    </>\n    renders ${body}\n`;
+const shared = (n) => "<program>\n    let <calls:int=0/>\n" + Array.from({ length: n }, (_, i) => `    let <e${i + 1}:string="" req/>\n`).join("");
+
+// s552: the #2168 review's fuzz seed 552 — c2 renders <c4 t="y"><b>t</b><c3 t="x"/></c4>, c3 uses c4, c4
+// uses c2 (under `if=`): the cycle c4 → c2 → c4 closes only through the slot content <c3/> of c2's use
+// of c4. A declReach that leaves slot content out keys c4's walk without c3, reuses a walk made off c3's
+// path on c3's path, and c4's Reach comes out in another order.
+const S552 = `<program>
+    let <calls:int=0/>
+    let <e1:string="" req/>
+    let <e2:string="" req/>
+    let <e3:string="" req/>
+    <c1 t:string="c">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        renders <span><input bind:value=@v/><i if=(o)><b>t</b><b>t</b></i><b else><b>t</b><b>t</b></b><each in=(["a", "b"]) as=_it><c4 t="x"/><b>t</b></each></span>
+        let <w:string="" req/>
+    </>
+    renders <div><input bind:value=@e3/><span><each in=(["a", "b"]) as=_it><input bind:value=@e1/><form onsubmit=save()><button type="submit">go</button></form></each><b>t</b></span><span><each in=(["a", "b"]) as=_it><span><b>t</b></span></each><span></span></span></div>
+    <c2 t:string="c">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        renders <span><input bind:value=@v/></span>
+        let <w:string="" req/>
+    </>
+    renders <div><form onsubmit=save()><b>t</b><span><c4 t="y"><b>t</b><c3 t="x"/></c4></span><button type="submit">go</button></form><span></span></div>
+    <c3 t:string="c">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        renders <span><input bind:value=@v/><c4 t="y"><b>t</b></c4></span>
+        let <w:string="" req/>
+    </>
+    renders <div><span><c4 t="x"/><*v/><c4 t="x"/></span><span><input bind:value=@e3/><c4 t="y"></c4></span></div>
+    <c4 t:string="c">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        renders <span><input bind:value=@v/><b>t</b><form onsubmit=save()><button type="submit">go</button></form></span>
+        let <w:string="" req/>
+    </>
+    renders <div><i if=(o)><i if=(o)><c2 t="x"/><c2 t="x"/></i><b else><b>t</b><*v/></b><form onsubmit=save()><button type="submit">go</button></form></i><b else><input bind:value=@e1/><c4 t="y"></c4></b><span><span><span><input bind:value=@e3/><input bind:value=@e3/></span><input bind:value=@e1/></span></span><slot/></div>
+    function save() { @calls = @calls + 1; }
+    <main>
+        <form onsubmit=save()><form onsubmit=save()><span><b>t</b><b>t</b></span><each in=(["a", "b"]) as=_it><b>t</b><input bind:value=@e2/></each><button type="submit">go</button></form><button type="submit">go</button></form>
+        <p class="calls">\${@calls}\${@e1}\${@e2}\${@e3}</p>
+    </main>
+</program>
+`;
+
+// slotA (s552 reduced): c2 renders <c4><c3/></c4>, c3 uses c4, c4 uses c2 and shows <slot/>. Without slot
+// content in declReach, c4's Reach loses e3.
+const SLOTA = shared(3)
+  + decl3("c2", `<span><input bind:value=@e2/><c4><c3/></c4></span>`)
+  + decl3("c3", `<span><input bind:value=@e3/><i if=o><c4/></i></span>`)
+  + decl3("c4", `<div><input bind:value=@e1/><i if=o><c2/></i><slot/></div>`)
+  + FORM("<c3/><c2/>");
+
+// starA: a cycle through a Star's kid — c1's child field v renders a use of c2, c1 shows <*v/>, c2 and
+// c3 use c1 back (under `if=`)
+const STARA = shared(3)
+  + decl3("c1", `<div><input bind:value=@e1/><*v/></div>`, `        let <v:string="" req/>\n        renders <span><input bind:value=@v/><c2/></span>\n`)
+  + decl3("c2", `<span><input bind:value=@e2/><i if=o><c1/></i><c3/></span>`)
+  + decl3("c3", `<span><i if=o><c1/></i><input bind:value=@e3/></span>`)
+  + FORM("<c3/><c1/><c2/>");
+
+// starC: the live walk around a cycle — a closed <*g/> mounts c1; c1 and c2 use each other (c2 → c1 under
+// `if=`), each binding its own field, seen as `.Kid` of the Star's instance
+const STARC = `<program>
+    let <calls:int=0/>
+    let <e:string="" req/>
+    <g note:string="n" single>
+        let <w:string="" req/>
+    </>
+    renders <div><input bind:value=@g.w/><c1/></div>
+    <c1 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+    </>
+    renders <span><input bind:value=@c1.v/><c2/><i if=o><c1/></i></span>
+    <c2 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+    </>
+    renders <span><i if=o><c1/></i><input bind:value=@c2.v/><input bind:value=@e/></span>
+` + FORM(`<div if=(@calls == 1)><*g/></div>`);
+
+// eachA: cycles closing through <each> rows (c1 ↔ c2 in rows, c3 → c1 in a row, c3 → c2 under `if=`)
+const EACHA = shared(3)
+  + decl3("c1", `<div><input bind:value=@e1/><each in=(["a", "b"]) as=_it><c2/></each><c3/></div>`)
+  + decl3("c2", `<span><input bind:value=@e2/><each in=(["a", "b"]) as=_it><c1/><input bind:value=@e3/></each></span>`)
+  + decl3("c3", `<span><i if=o><c2/></i><each in=(["a", "b"]) as=_it><c1/></each><input bind:value=@e3/></span>`)
+  + FORM("<c3/><c2/><c1/>");
+
 // ---- timing guards ---------------------------------------------------------------------------------
 describe("the gate's reach through uses is polynomial (timing guard: `lower` well under 10 s)", () => {
   // base 7c812309c, front end alone: manyattr12 8.3 s, manyattr16 killed at 120 s; fan k=4 14 deep 42.6 s;
@@ -267,6 +361,31 @@ describe("the Reach and Gate lists are base's, to the field and the order", () =
     const r = run(gring(8, 3));
     expect(r.diags.map((d) => d.code)).toEqual([]);
     expect(reaches(r.core)).toEqual(BASE.gring8);
+  });
+  test("s552 — a cycle that closes through slot content (the #2168 review's fuzz seed): declReach covers slot content", () => {
+    const r = run(S552);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.s552);
+  });
+  test("slotA — s552 reduced: c2 renders <c4><c3/></c4>, c3 uses c4, c4 uses c2", () => {
+    const r = run(SLOTA);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.slotA);
+  });
+  test("starA — a cycle through a Star's kid (`<*v/>` whose renders mounts a use that uses back)", () => {
+    const r = run(STARA);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.starA);
+  });
+  test("starC — a closed `<*g/>` mounting a guarded cycle: the live `.Kid` fields around it", () => {
+    const r = run(STARC);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.starC);
+  });
+  test("eachA — cycles that close through `<each>` rows", () => {
+    const r = run(EACHA);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.eachA);
   });
 });
 
@@ -334,5 +453,47 @@ const BASE = {
     "k6 Reach program.e5@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program) program.e8@S(program) program.e7@S(program) program.e6@S(program)",
     "k7 Reach program.e6@S(program) program.e5@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program) program.e8@S(program) program.e7@S(program)",
     "k8 Reach program.e7@S(program) program.e6@S(program) program.e5@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program) program.e8@S(program)",
+  ],
+  // #2168 review F2 — base 7c812309c, the same reaches(); the slot-drop mutant (declReach without slot
+  // content) differs on s552 and slotA (c4 Reach: order / e3 dropped)
+  s552: [
+    "program Gate ",
+    "program Gate ",
+    "program Reach program.e2@L0",
+    "c1 Reach program.e3@S(program)",
+    "c1 Reach program.e1@S(program)",
+    "c2 Reach program.e1@S(program) program.e3@S(program)",
+    "c2 Gate program.e1@S(program) program.e3@S(program)",
+    "c2 Reach program.e1@S(program) program.e3@S(program)",
+    "c3 Reach program.e1@S(program) program.e3@S(program) c3.v@L0",
+    "c4 Reach program.e3@S(program) c4.v@L0 program.e1@S(program)",
+  ],
+  slotA: [
+    "program Gate program.e3@S(program) program.e1@S(program) program.e2@S(program)",
+    "c2 Reach program.e2@S(program) program.e3@S(program) program.e1@S(program)",
+    "c2 Reach program.e3@S(program) program.e1@S(program) program.e2@S(program)",
+    "c3 Reach program.e3@S(program) program.e1@S(program) program.e2@S(program)",
+    "c4 Reach program.e1@S(program) program.e2@S(program) program.e3@S(program)",
+  ],
+  starA: [
+    "program Gate program.e1@S(program) program.e2@S(program) program.e3@S(program)",
+    "c1 Reach program.e1@S(program) c1.v@L0 program.e2@S(program) program.e3@S(program)",
+    "c2 Reach program.e2@S(program) program.e1@S(program) program.e3@S(program)",
+    "c3 Reach program.e1@S(program) program.e2@S(program) program.e3@S(program)",
+  ],
+  starC: [
+    "program Gate g.w@S(g) program.e@S(program) c1.v@K(S(g),0) c2.v@K(K(S(g),0),0)",
+    "g Reach g.w@L0 program.e@S(program)",
+    "c1 Reach c1.v@L0 program.e@S(program)",
+    "c2 Reach c2.v@L0 program.e@S(program)",
+  ],
+  eachA: [
+    "program Gate program.e2@S(program) program.e3@S(program) program.e1@S(program)",
+    "c1 Reach program.e1@S(program) program.e2@S(program) program.e3@S(program)",
+    "c1 Reach program.e2@S(program)",
+    "c2 Reach program.e2@S(program)",
+    "c2 Reach program.e1@S(program) program.e2@S(program) program.e3@S(program)",
+    "c3 Reach program.e2@S(program) program.e3@S(program)",
+    "c3 Reach program.e1@S(program) program.e2@S(program) program.e3@S(program)",
   ],
 };
