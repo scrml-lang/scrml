@@ -50702,17 +50702,19 @@ ${
     // some instance, as `declId:idx` keys (liveKey), to a fixed point:
     //   1. a CELL by the merged field classification (fieldIsCell: an attribute, a grant, a graph, a
     //      derived or seeded field — s483-bare-sibling-derived's own source of truth);
-    //   2. a locked field some USE gives a value that is not a compile-time constant: the use-site value
-    //      re-runs by the test a use-site value position is judged with (useLiveReads over this set, or a
-    //      call that reaches a cell, lockedDerived — fail closed on a call it cannot follow). This is the
-    //      per-use detection the Q21 invariant pass makes (useInvs, E-CONTRACT-003: "a locked field this
-    //      use gives a value that is not a compile-time constant … TRACKS it"), applied to every field;
+    //   2. a locked field some USE gives a value that RE-RUNS — one that reads something that can change,
+    //      directly or through a call — by the test a use-site value position is judged with (useLiveReads
+    //      over this set, or a call that reaches a cell, lockedDerived — fail closed on a call it cannot
+    //      follow). This is the per-use detection the Q21 invariant pass makes (useInvs, E-CONTRACT-003),
+    //      applied to every field; a use value that reads nothing that changes is a seed, evaluated once
+    //      when the instance is built, though it is no compile-time constant (`<card k=(g())/>` with `g`
+    //      reading no cell, `<card k=(clickB())/>` — #2150 r3 review LOW-2);
     //   3. a locked field whose initializer reads a live sibling by its bare name (readsLiveField: `j` in
     //      `<j:int=(k * 2)/>` with `k` live) or state outside the field model (hostStateReads).
     // A use is found where the value positions are (declMarkup of every declaration and of the program);
     // a construction the binder recorded (an AConstruct attribute fact) that this walk does not meet is a
-    // use it cannot see, and fails closed: every field is then live. A field every use gives a constant
-    // (or nothing) stays a constant seed (`<card k=(5)/>` and `<card/>`).
+    // use it cannot see, and fails closed: every field is then live. A field every use gives nothing or a
+    // value that does not re-run stays a constant seed (`<card/>`, `<card k=(5)/>`, `<card k=(g())/>`).
     fn liveFields(g: Globals, t: Tables, ps: PlaceFact[]) -> string[] {
         let lv: string[] = [];
         let inits: LiveVal[] = [];
