@@ -5890,11 +5890,17 @@ ${
     fn gateDecls(p: CoreProgram) -> Decl[] {
         let out: Decl[] = [];
         const ext: ExtField[] = programExt(p);
+        const r: DeclReach[] = declReaches(p);
+        let m: UseMemo = noMemo();
         for (const d of p.decls) {
             const rs: View[] | not = d.renders;
             if (rs is given) {
-                let gated: View[] = gateViews(p, rs, ext);
-                if (!isProgramKind(d.kind)) gated = reachList(namedFields(p, rs, not, [d.sym.id]), gated);
+                let gated: View[] = gateViews(p, r, rs, ext);
+                if (!isProgramKind(d.kind)) {
+                    const o: FieldsOut = namedFields(p, r, rs, not, [d.sym.id], m);
+                    m = o.m;
+                    gated = reachList(o.fs, gated);
+                }
                 out = out.concat([{ sym: d.sym, key: d.key, kind: d.kind, single: d.single, fields: d.fields, renders: gated,
                                     wiring: d.wiring, handles: d.handles, invs: d.invs, invReads: d.invReads }]);
             } else {
@@ -5910,22 +5916,22 @@ ${
         return [View.Reach(fs)].concat(vs);
     }
 
-    fn gateList(p: CoreProgram, vs: View[], ext: ExtField[]) -> View[] {
-        return reachList(namedFields(p, vs, not, []), gateViews(p, vs, ext));
+    fn gateList(p: CoreProgram, r: DeclReach[], vs: View[], ext: ExtField[]) -> View[] {
+        return reachList(namedFields(p, r, vs, not, [], noMemo()).fs, gateViews(p, r, vs, ext));
     }
 
-    fn gateViews(p: CoreProgram, vs: View[], ext: ExtField[]) -> View[] {
+    fn gateViews(p: CoreProgram, r: DeclReach[], vs: View[], ext: ExtField[]) -> View[] {
         let out: View[] = [];
-        for (const v of vs) { out = out.concat([gateView(p, v, ext)]); }
+        for (const v of vs) { out = out.concat([gateView(p, r, v, ext)]); }
         return out;
     }
 
-    fn gateView(p: CoreProgram, v: View, ext: ExtField[]) -> View {
+    fn gateView(p: CoreProgram, r: DeclReach[], v: View, ext: ExtField[]) -> View {
         return match v {
-            .El(tag: tag, attrs: attrs, kids: ks) :> View.El(tag, gateAttrs(p, attrs, ks, ext), gateViews(p, ks, ext)),
-            .Cond(arms: arms) :> View.Cond(gateArms(p, arms, ext)),
-            .Each(src: s, bind: b, key: k, handles: hs, row: row) :> View.Each(s, b, k, hs, gateList(p, row, ext)),
-            .Instance(decl: d, attrs: a, slot: sl, alias: al, at: u) :> View.Instance(d, a, gateList(p, sl, ext), al, u),
+            .El(tag: tag, attrs: attrs, kids: ks) :> View.El(tag, gateAttrs(p, r, attrs, ks, ext), gateViews(p, r, ks, ext)),
+            .Cond(arms: arms) :> View.Cond(gateArms(p, r, arms, ext)),
+            .Each(src: s, bind: b, key: k, handles: hs, row: row) :> View.Each(s, b, k, hs, gateList(p, r, row, ext)),
+            .Instance(decl: d, attrs: a, slot: sl, alias: al, at: u) :> View.Instance(d, a, gateList(p, r, sl, ext), al, u),
             .Text(text: x) :> v,
             .RawText(text: x) :> v,
             .Dyn(e: x) :> v,
@@ -5938,35 +5944,35 @@ ${
             .ResetOn(triggers: x) :> v,
             .Errors(of: x) :> v,
             .Reach(fields: fs) :> v,
-            .Gather(g: g, rows: rs, key: gk) :> View.Gather(g, gateRows(p, rs, ext), gk)
+            .Gather(g: g, rows: rs, key: gk) :> View.Gather(g, gateRows(p, r, rs, ext), gk)
         };
     }
 
-    fn gateRows(p: CoreProgram, rs: GatherRow[], ext: ExtField[]) -> GatherRow[] {
+    fn gateRows(p: CoreProgram, r: DeclReach[], rs: GatherRow[], ext: ExtField[]) -> GatherRow[] {
         let out: GatherRow[] = [];
-        for (const r of rs) { out = out.concat([{ views: gateList(p, r.views, ext) }]); }
+        for (const w of rs) { out = out.concat([{ views: gateList(p, r, w.views, ext) }]); }
         return out;
     }
 
-    fn gateArms(p: CoreProgram, arms: CondArm[], ext: ExtField[]) -> CondArm[] {
+    fn gateArms(p: CoreProgram, r: DeclReach[], arms: CondArm[], ext: ExtField[]) -> CondArm[] {
         let out: CondArm[] = [];
-        for (const a of arms) { out = out.concat([{ test: a.test, body: gateViews(p, a.body, ext) }]); }
+        for (const a of arms) { out = out.concat([{ test: a.test, body: gateViews(p, r, a.body, ext) }]); }
         return out;
     }
 
-    fn gateAttrs(p: CoreProgram, attrs: Attr[], ks: View[], ext: ExtField[]) -> Attr[] {
+    fn gateAttrs(p: CoreProgram, r: DeclReach[], attrs: Attr[], ks: View[], ext: ExtField[]) -> Attr[] {
         let out: Attr[] = [];
         const own: string = staticNamed(attrs, "id");
-        for (const a of attrs) { out = out.concat([gateAttr(p, a, ks, extFor(ext, own))]); }
+        for (const a of attrs) { out = out.concat([gateAttr(p, r, a, ks, extFor(ext, own))]); }
         return out;
     }
 
     // s472 — the form's gate: the fields its composed subtree names, and
     // (RULED S472, §55.17.3 "The HTML form owner") those of the controls
     // outside it that name it with `form="id"` (`more`).
-    fn gateAttr(p: CoreProgram, a: Attr, ks: View[], more: ValidityOf[]) -> Attr {
+    fn gateAttr(p: CoreProgram, r: DeclReach[], a: Attr, ks: View[], more: ValidityOf[]) -> Attr {
         return match a {
-            .Gate(values: vs) :> Attr.Gate(vs, addFields(namedFields(p, ks, not, []), more)),
+            .Gate(values: vs) :> Attr.Gate(vs, addFields(namedFields(p, r, ks, not, [], noMemo()).fs, more)),
             .Static(name: x) :> a,
             .Bound(name: x) :> a,
             .Show(test: x) :> a,
@@ -5990,10 +5996,141 @@ ${
     // fields gate through its renders' Reach once it exists.
     type Sub:struct = { decl: Sym, inst: InstRef, live: boolean }
 
-    fn namedFields(p: CoreProgram, vs: View[], subst: Sub | not, seen: int[]) -> ValidityOf[] {
-        let out: ValidityOf[] = [];
-        for (const v of vs) { out = addFields(out, viewFields(p, v, subst, seen)); }
+    // s483 (lane s483-lower-gate-memo, gap g-boot-lower-gate-reach-use-fanout-exponential-s483):
+    // the reach THROUGH A USE (useFields) is memoized. Without it a declaration used k times was walked
+    // k times, and k multiplied at every level of a chain of declarations each using the next (6
+    // attributes and 4 uses per level: 12 deep 8.2 s, 16 deep over 120 s).
+    //
+    // The memo key holds every input useFields' walk reads; a hit returns what the walk would:
+    //   - `p`: constant for one table — a table is made in gateDecls (one `p`, shared over its loop),
+    //     gateList and gateAttr (one fresh table per call, the same `p`), and never leaves them;
+    //   - `d` (its id): the walk is d's renders (rendersFields → declOf(p, d) → x.renders);
+    //   - the Sub: useFields' Sub is `{ decl: d, inst: .Lexical(0), live: false }` — a function of
+    //     `d` alone, so the id covers it;
+    //   - `seen`: the walk reads it ONLY by membership (`seen.indexOf(id) >= 0`, in rendersFields and
+    //     starFields), and only of ids it reaches: d itself, then the declarations named by an
+    //     `.Instance` / `.Star` inside the renders it walks (and theirs, adding each to seen on the
+    //     way down). Those ids are all in `declReach(d)` — d and every declaration an `.Instance` or
+    //     `.Star` names anywhere in the renders reachable from d's, through every view list
+    //     (element kids, arms, slot content, rows and gather rows — more than the walk enters, so
+    //     the set is a superset). So the walk gives the same answer for every `seen` with the same
+    //     members inside declReach(d), and the key holds exactly those members (in declReach order:
+    //     one spelling per set). On an acyclic use graph that part is empty — one walk per
+    //     declaration.
+    //   - nothing else: the walk reads no other state (ownFields / attrFields / nameable /
+    //     handleThrough read `p`, the views and the Sub).
+    // A declaration that is not in `p.decls` has no declReach entry: the key is "" and the walk is
+    // not memoized (rendersFields gives [] for it at once). A declaration with useMemoCap() entries
+    // is `full`: no more keys are built for it (dense render cycles — see useMemoCap).
+    type DeclReach:struct = { id: int, reach: int[] }
+    type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
+    type UseMemo:struct = { es: FieldMemo[], full: int[] }
+    type FieldsOut:struct = { fs: ValidityOf[], m: UseMemo }
+
+    // declReach for every declaration of p: d's id first, then the ids it reaches, each once.
+    fn declReaches(p: CoreProgram) -> DeclReach[] {
+        let direct: DeclReach[] = [];
+        for (const x of p.decls) {
+            const rs: View[] | not = x.renders;
+            let ds: int[] = [];
+            if (rs is given) ds = viewRefs(rs, []);
+            direct = direct.concat([{ id: x.sym.id, reach: ds }]);
+        }
+        let out: DeclReach[] = [];
+        for (const x of direct) { out = out.concat([{ id: x.id, reach: closeReach(direct, x.id) }]); }
         return out;
+    }
+
+    fn closeReach(direct: DeclReach[], id: int) -> int[] {
+        let acc: int[] = [id];
+        let i: int = 0;
+        for (; i < acc.length; ) {
+            const at: int = acc[i];
+            for (const e of direct) {
+                if (e.id == at) {
+                    for (const y of e.reach) {
+                        if (acc.indexOf(y) < 0) acc = acc.concat([y]);
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        return acc;
+    }
+
+    // Every declaration an `.Instance` or `.Star` names in `vs`, through every nested view list.
+    fn viewRefs(vs: View[], acc0: int[]) -> int[] {
+        let acc: int[] = acc0;
+        for (const v of vs) { acc = viewRef(v, acc); }
+        return acc;
+    }
+
+    fn viewRef(v: View, acc: int[]) -> int[] {
+        return match v {
+            .El(kids: ks) :> viewRefs(ks, acc),
+            .Cond(arms: arms) :> armRefs(arms, acc),
+            .Each(row: row) :> viewRefs(row, acc),
+            .Instance(decl: d, slot: sl) :> viewRefs(sl, addRef(acc, d.id)),
+            .Star(decl: d) :> addRef(acc, d.id),
+            .Gather(rows: rs) :> rowRefs(rs, acc),
+            .Text :> acc,
+            .RawText :> acc,
+            .Dyn :> acc,
+            .Slot :> acc,
+            .Effect :> acc,
+            .Run :> acc,
+            .Init :> acc,
+            .Request :> acc,
+            .ResetOn :> acc,
+            .Errors :> acc,
+            .Reach :> acc
+        };
+    }
+
+    fn armRefs(arms: CondArm[], acc0: int[]) -> int[] {
+        let acc: int[] = acc0;
+        for (const a of arms) { acc = viewRefs(a.body, acc); }
+        return acc;
+    }
+
+    fn rowRefs(rs: GatherRow[], acc0: int[]) -> int[] {
+        let acc: int[] = acc0;
+        for (const w of rs) { acc = viewRefs(w.views, acc); }
+        return acc;
+    }
+
+    fn addRef(acc: int[], id: int) -> int[] {
+        if (acc.indexOf(id) >= 0) return acc;
+        return acc.concat([id]);
+    }
+
+    // The memo key of useFields(d, seen) — "" (not memoized) when d is not a declaration of p.
+    fn useKey(r: DeclReach[], d: Sym, seen: int[]) -> string {
+        for (const x of r) {
+            if (x.id == d.id) {
+                let k: string = d.id + ":";
+                for (const y of x.reach) {
+                    if (seen.indexOf(y) >= 0) k = k + y + ",";
+                }
+                return k;
+            }
+        }
+        return "";
+    }
+
+    fn fieldsOut(fs: ValidityOf[], m: UseMemo) -> FieldsOut {
+        return { fs: fs, m: m };
+    }
+
+    fn namedFields(p: CoreProgram, r: DeclReach[], vs: View[], subst: Sub | not, seen: int[], m0: UseMemo) -> FieldsOut {
+        let out: ValidityOf[] = [];
+        let m: UseMemo = m0;
+        for (const v of vs) {
+            const o: FieldsOut = viewFields(p, r, v, subst, seen, m);
+            out = addFields(out, o.fs);
+            m = o.m;
+        }
+        return { fs: out, m: m };
     }
 
     fn addFields(xs: ValidityOf[], ys: ValidityOf[]) -> ValidityOf[] {
@@ -6015,46 +6152,94 @@ ${
         };
     }
 
-    fn viewFields(p: CoreProgram, v: View, subst: Sub | not, seen: int[]) -> ValidityOf[] {
+    fn viewFields(p: CoreProgram, r: DeclReach[], v: View, subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
         return match v {
-            .El(attrs: attrs, kids: ks) :> addFields(ownFields(p, attrs, subst), namedFields(p, ks, subst, seen)),
-            .Cond(arms: arms) :> armFields(p, arms, subst, seen),
-            .Instance(decl: d, slot: sl) :> addFields(namedFields(p, sl, subst, seen), useFields(p, d, seen)),
-            .Star(decl: d, inst: i) :> starFields(p, d, i, subst, seen),
-            .Each(src: x) :> [],
-            .Text(text: x) :> [],
-            .RawText(text: x) :> [],
-            .Dyn(e: x) :> [],
-            .Slot :> [],
-            .Effect(deps: x) :> [],
-            .Run(body: x) :> [],
-            .Init(k: x) :> [],
-            .Request(deps: x) :> [],
-            .ResetOn(triggers: x) :> [],
-            .Errors(of: x) :> [],
-            .Reach(fields: fs) :> [],
-            .Gather(g: x) :> []
+            .El(attrs: attrs, kids: ks) :> elFields(p, r, attrs, ks, subst, seen, m),
+            .Cond(arms: arms) :> armFields(p, r, arms, subst, seen, m),
+            .Instance(decl: d, slot: sl) :> instFields(p, r, d, sl, subst, seen, m),
+            .Star(decl: d, inst: i) :> starFields(p, r, d, i, subst, seen, m),
+            .Each(src: x) :> fieldsOut([], m),
+            .Text(text: x) :> fieldsOut([], m),
+            .RawText(text: x) :> fieldsOut([], m),
+            .Dyn(e: x) :> fieldsOut([], m),
+            .Slot :> fieldsOut([], m),
+            .Effect(deps: x) :> fieldsOut([], m),
+            .Run(body: x) :> fieldsOut([], m),
+            .Init(k: x) :> fieldsOut([], m),
+            .Request(deps: x) :> fieldsOut([], m),
+            .ResetOn(triggers: x) :> fieldsOut([], m),
+            .Errors(of: x) :> fieldsOut([], m),
+            .Reach(fields: fs) :> fieldsOut([], m),
+            .Gather(g: x) :> fieldsOut([], m)
         };
     }
 
-    fn armFields(p: CoreProgram, arms: CondArm[], subst: Sub | not, seen: int[]) -> ValidityOf[] {
-        let out: ValidityOf[] = [];
-        for (const a of arms) { out = addFields(out, namedFields(p, a.body, subst, seen)); }
-        return out;
+    // An element: its own binds, then its kids'.
+    fn elFields(p: CoreProgram, r: DeclReach[], attrs: Attr[], ks: View[], subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
+        const own: ValidityOf[] = ownFields(p, attrs, subst);
+        const o: FieldsOut = namedFields(p, r, ks, subst, seen, m);
+        return { fs: addFields(own, o.fs), m: o.m };
     }
 
-    fn starFields(p: CoreProgram, d: Sym, i: InstRef, subst: Sub | not, seen: int[]) -> ValidityOf[] {
-        if (seen.indexOf(d.id) >= 0) return [];
+    // A use: the slot content written at it (in this context), then the reach through it.
+    fn instFields(p: CoreProgram, r: DeclReach[], d: Sym, sl: View[], subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
+        const o1: FieldsOut = namedFields(p, r, sl, subst, seen, m);
+        const o2: FieldsOut = useFields(p, r, d, seen, o1.m);
+        return { fs: addFields(o1.fs, o2.fs), m: o2.m };
+    }
+
+    fn armFields(p: CoreProgram, r: DeclReach[], arms: CondArm[], subst: Sub | not, seen: int[], m0: UseMemo) -> FieldsOut {
+        let out: ValidityOf[] = [];
+        let m: UseMemo = m0;
+        for (const a of arms) {
+            const o: FieldsOut = namedFields(p, r, a.body, subst, seen, m);
+            out = addFields(out, o.fs);
+            m = o.m;
+        }
+        return { fs: out, m: m };
+    }
+
+    fn starFields(p: CoreProgram, r: DeclReach[], d: Sym, i: InstRef, subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
+        if (seen.indexOf(d.id) >= 0) return fieldsOut([], m);
         const inner: InstRef | not = nameable(p, i, subst);
-        if (inner is not) return [];
-        return rendersFields(p, d, { decl: d, inst: inner, live: true }, seen);
+        if (inner is not) return fieldsOut([], m);
+        return rendersFields(p, r, d, { decl: d, inst: inner, live: true }, seen, m);
     }
 
     // s472 r1 (F1) — through a USE: its renders (and the uses it mounts, and
     // so on) in the not-yet-created mode — `.Lexical(0)` / its own handles /
     // its kids name nothing; a shared value bound there is named.
-    fn useFields(p: CoreProgram, d: Sym, seen: int[]) -> ValidityOf[] {
-        return rendersFields(p, d, { decl: d, inst: InstRef.Lexical(0), live: false }, seen);
+    // s483 (lane s483-lower-gate-memo): memoized — the key and why it is exact: FieldMemo above.
+    fn useFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> FieldsOut {
+        const sub: Sub = { decl: d, inst: InstRef.Lexical(0), live: false };
+        if (m.full.indexOf(d.id) >= 0) return rendersFields(p, r, d, sub, seen, m);
+        const k: string = useKey(r, d, seen);
+        if (k == "") return rendersFields(p, r, d, sub, seen, m);
+        let held: int = 0;
+        for (const e of m.es) {
+            if (e.id == d.id) {
+                if (e.k == k) return fieldsOut(e.fs, m);
+                held = held + 1;
+            }
+        }
+        const o: FieldsOut = rendersFields(p, r, d, sub, seen, m);
+        if (o.m.full.indexOf(d.id) >= 0) return o;
+        const es: FieldMemo[] = o.m.es.concat([{ id: d.id, k: k, fs: o.fs }]);
+        if (held + 1 >= useMemoCap()) return { fs: o.fs, m: { es: es, full: o.m.full.concat([d.id]) } };
+        return { fs: o.fs, m: { es: es, full: o.m.full } };
+    }
+
+    fn noMemo() -> UseMemo {
+        return { es: [], full: [] };
+    }
+
+    // At most this many keys per declaration are tried. Inside a dense render cycle (a ring of
+    // declarations each using the next few; every declaration using every other) almost every path
+    // gives a key of its own: the table would grow with the walk, and each lookup with it. A
+    // declaration that has this many entries is `full` — its walks are then made as before,
+    // unmemoized, with no key built. Not using an entry never changes a result.
+    fn useMemoCap() -> int {
+        return 32;
     }
 
     // s472 — the fields declaration d's renders names for instance `inner`,
@@ -6064,14 +6249,16 @@ ${
     // A use in a nested region (an arm, a row, a slot) has no instance until
     // it mounts: its own fields are not named (viewFields `.Instance` names
     // what it binds that does not depend on it).
-    fn rendersFields(p: CoreProgram, d: Sym, sub: Sub, seen: int[]) -> ValidityOf[] {
-        if (seen.indexOf(d.id) >= 0) return [];
+    fn rendersFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m0: UseMemo) -> FieldsOut {
+        if (seen.indexOf(d.id) >= 0) return fieldsOut([], m0);
         const x: Decl | not = declOf(p, d);
-        if (x is not) return [];
+        if (x is not) return fieldsOut([], m0);
         const rs: View[] | not = x.renders;
-        if (rs is not) return [];
+        if (rs is not) return fieldsOut([], m0);
         const seen2: int[] = seen.concat([d.id]);
-        let out: ValidityOf[] = namedFields(p, rs, sub, seen2);
+        const o: FieldsOut = namedFields(p, r, rs, sub, seen2, m0);
+        let out: ValidityOf[] = o.fs;
+        let m: UseMemo = o.m;
         // s483 (lane s483-attr-trap; #2130 review INFO-1, gap g-boot-attr-forward-compile-exponential-s483):
         // a kid of a not-yet-created instance is itself a use — kidSub gives it the use's Sub, so
         // kidFields would make exactly the call namedFields made already (viewFields `.Instance` →
@@ -6079,34 +6266,36 @@ ${
         // addFields keeps the first. Making it again doubled the work at every level: a chain of
         // components each rendering the next took time exponential in its depth (25 deep: 11 s; 30: over
         // 300 s).
-        if (!sub.live) return out;
+        if (!sub.live) return { fs: out, m: m };
         let k = 0;
         for (const v of mountedInstances(rs)) {
-            out = addFields(out, kidFields(p, v, sub, k, seen2));
+            const ko: FieldsOut = kidFields(p, r, v, sub, k, seen2, m);
+            out = addFields(out, ko.fs);
+            m = ko.m;
             k = k + 1;
         }
-        return out;
+        return { fs: out, m: m };
     }
 
-    fn kidFields(p: CoreProgram, v: View, sub: Sub, k: int, seen: int[]) -> ValidityOf[] {
+    fn kidFields(p: CoreProgram, r: DeclReach[], v: View, sub: Sub, k: int, seen: int[], m: UseMemo) -> FieldsOut {
         return match v {
-            .Instance(decl: kd) :> rendersFields(p, kd, kidSub(sub, k, kd), seen),
-            .El :> [],
-            .Text :> [],
-            .RawText :> [],
-            .Dyn :> [],
-            .Cond :> [],
-            .Each :> [],
-            .Slot :> [],
-            .Star :> [],
-            .Effect :> [],
-            .Run :> [],
-            .Init :> [],
-            .Request :> [],
-            .ResetOn :> [],
-            .Errors :> [],
-            .Reach :> [],
-            .Gather :> []
+            .Instance(decl: kd) :> rendersFields(p, r, kd, kidSub(sub, k, kd), seen, m),
+            .El :> fieldsOut([], m),
+            .Text :> fieldsOut([], m),
+            .RawText :> fieldsOut([], m),
+            .Dyn :> fieldsOut([], m),
+            .Cond :> fieldsOut([], m),
+            .Each :> fieldsOut([], m),
+            .Slot :> fieldsOut([], m),
+            .Star :> fieldsOut([], m),
+            .Effect :> fieldsOut([], m),
+            .Run :> fieldsOut([], m),
+            .Init :> fieldsOut([], m),
+            .Request :> fieldsOut([], m),
+            .ResetOn :> fieldsOut([], m),
+            .Errors :> fieldsOut([], m),
+            .Reach :> fieldsOut([], m),
+            .Gather :> fieldsOut([], m)
         };
     }
 
