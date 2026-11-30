@@ -7,11 +7,14 @@
 // nested copies with one self-use, 2^16 - 1 = 65535 with two (f2: 9 s), and f7 (three uses of f2's
 // declaration) never finished.
 //
-// analyze.scrml mkAtUse (THE CUT, at MkMemo): a use of a template reached while that template is already
-// being walked in the same (namespace, place) reports nothing — a copy of a fault the walk in progress
-// reports anyway; an entry computed under a cut holds only while the cut walk is in progress (`dep`),
-// so mutual recursion entered from a different declaration is walked again (mr1 below). mkFaultsOnce
-// keeps one report per fault (MkFault.org) at each use, the shallowest.
+// analyze.scrml mkAtUse (at MkMemo): the #2162 memo (keyed by template, namespace, place and depth) already
+// computes each use's walk once; what grew was each entry's SIZE, a copy of every inner fault per self-use
+// per level. mkFaultsOnce keeps one report per fault (MkFault.org) at each use, the shallowest (MkFault.lv),
+// so each entry holds one report per fault. There is no cut on recursion: an earlier revision of this lane
+// cut a use reached while its template was being walked, with entries valid only under the cuts they
+// relied on; it dropped only copies mkFaultsOnce drops anyway, and made the walk exponential on accepted
+// dense mutual recursion (ke11 0.3 s on main -> 80 s; ke12 and rc16-3 never finished). The speed pins
+// at the end hold that.
 //
 // Only programs that are already refused change: no program changes from refused to accepted or
 // back, and the codes are the same; only the count of repeated reports of one fault, and the depth of
@@ -116,9 +119,10 @@ describe("a fault in a recursively used declaration is reported once per use", (
   }, 60000);
 });
 
-describe("an entry computed under a cut is not reused outside it (mutual recursion, both orders)", () => {
-  // <wrap>'s <mb> (depth 1) has the same memo key as the <mb> walked inside <ma>'s walk, where <mb>'s
-  // own <ma> is cut: reusing that entry would drop wrap's report of ma's <p> (seen with the dep check off)
+describe("mutual recursion entered from two declarations keeps each use's report (both orders)", () => {
+  // <wrap>'s <mb> (depth 1) has the same memo key as the <mb> walked inside <ma>'s walk, so one of the
+  // two reuses the other's entry: wrap must still report ma's <p> through mb (a cut on recursion, with
+  // its entry reused outside the cut, dropped it).
   const decls = `<ma d:int=3>
 </> renders <g><p>x</p><mb d=(d - 1) if=(d > 0)/></g>
 <mb d:int=3>
@@ -186,5 +190,29 @@ describe("one fault per use, not one report per program", () => {
     expect(res.ok).toBe(true);
     expect(res.diagnostics.map((d) => [d.severity, d.code, d.line, d.col, d.message])).toEqual([["warning", "W-HTML-001", 3, 39,
       "content-model violation (§24.2; W-HTML-001 under the default `html-content-model = warn`, §28.1): this is a branch's content — a `<match>` arm, an `if=` branch or an `<each>` row — which renders where the branch stands, inside an element whose content model does not allow it. Written there directly, `<div>` inside an open `<p>` CLOSES the `<p>` first (HTML §13.2.6.4.7 \"close a p element\"): it becomes the `<p>`'s next sibling. Use a `<div>` for the outer element, or a phrasing element (`<span>`) for the inner one. Inserted by the branch, the page holds the nesting as written, which no HTML parser would build — restructure it so the parent can hold it"]]);
+  }, 60000);
+});
+
+describe("accepted dense mutual recursion stays fast (no fault; the output is main's)", () => {
+  // Accepted programs: the walk finds no fault, and the diagnostics are main's word for word. Each took
+  // 0.3–0.6 s on main and on this lane's final walk; the cut revision was killed at 120 s on both.
+  const UNUSED = (line) => ["warning", "W-UNUSED-BINDING", line, 35,
+    "`it` is bound by this `<each>`'s `as it`, but nothing in the row reads it (§7.3.5). Read it, remove `as it` (the row's value is still `@.`), or name it `_it` if it is deliberately unread"];
+
+  test("ke12: 12 declarations, each using all 12 in an <each> row, in <svg> — under 2 s", async () => {
+    const ks = Array.from({ length: 12 }, (_, i) => `<k${i + 1}/>`).join("");
+    const decls = Array.from({ length: 12 }, (_, i) => `<k${i + 1} t:string="c">\n</> renders <g><each in=@items as it>${ks}</each></g>`).join("\n");
+    const { res, ms } = await compile(P(`<items:int[replace, write]=([1, 2])/>\n${decls}\n<main id="o"><svg><k1/></svg></main>`));
+    expect(res.ok).toBe(true);
+    expect(res.diagnostics.map((d) => [d.severity, d.code, d.line, d.col, d.message])).toEqual(Array.from({ length: 12 }, (_, i) => UNUSED(4 + 2 * i)));
+    expect(ms).toBeLessThan(2000);
+  }, 60000);
+
+  test("rc16-3: a ring of 16 declarations, each using the next 3 (`d=(d - 1) if=(d > 0)`), in <svg> — under 2 s", async () => {
+    const decls = Array.from({ length: 16 }, (_, i) => `<k${i + 1} d:int=3>\n</> renders <g>${[1, 2, 3].map((j) => `<k${((i + j) % 16) + 1} d=(d - 1) if=(d > 0)/>`).join("")}</g>`).join("\n");
+    const { res, ms } = await compile(P(`${decls}\n<main id="o"><svg><k1/></svg></main>`));
+    expect(res.ok).toBe(true);
+    expect(res.diagnostics).toEqual([]);
+    expect(ms).toBeLessThan(2000);
   }, 60000);
 });

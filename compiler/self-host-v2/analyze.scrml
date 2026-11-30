@@ -30607,18 +30607,15 @@ ${
     // what the walk would. The use's file, element, attributes and wording are applied after, in
     // mkRelabel.
     // s483-fault-once (g-boot-analyze-recursive-fault-repeats-s483; prov=pa-ruled S483-fault-once-per-use,
-    // SPEC §24.5 item 1 "That fault is reported at the use": each distinct fault once per use) — THE CUT.
-    // A template's faults in a context are the same wherever in its own unfold it is used again in that
-    // context (the walk reads only nodes, ns, place and depth, and deeper only cuts sooner), so a use of
-    // a template reached WHILE that template is being walked in the same (`dfile`, nodes, `ns`, place)
-    // (mkCutKey: the key without the depth) contributes nothing: what it would report is a copy, one
-    // "is used inside" deeper, of a fault the walk in progress already reports. The walks in progress
-    // are marker entries of the table (`k` = the cut key, pushed by mkAtUse for its inner and alone
-    // walks, popped after). An entry computed under a cut is exact only while the cut walk is still in
-    // progress (mutual recursion: `mb` walked inside `ma` leaves out what `mb` reaches through `ma`), so
-    // each entry carries `dep`, the cut keys it relied on (mkNoteDeps), and a hit needs every one of them
-    // in progress (mkMemoOf). Without a cut there is no dep, and the entries are as before.
-    type MkMemo:struct = { k: string, d: MkFault[], s: string, dep: string[] }
+    // SPEC §24.5 item 1 "That fault is reported at the use": each distinct fault once per use) — no cut
+    // on recursion. The key above already bounds the walk to one computation per (template, ns, place,
+    // depth); what grew on a recursive template was the SIZE of each entry's `d` (a copy of each inner
+    // fault per self-use per level, k^16). mkAtUse keeps one fault per origin in `d` (mkFaultsOnce,
+    // MkFault `org` / `lv`), so each entry holds at most one report per fault it stands for. (A cut of
+    // the uses reached while the same template is being walked, with entries valid only under the cuts
+    // they relied on, dropped only copies mkFaultsOnce drops anyway, and made the walk exponential on
+    // dense mutual recursion: an entry was reusable only under the same set of walks in progress.)
+    type MkMemo:struct = { k: string, d: MkFault[], s: string }
     type MkOut:struct = { fs: MkFault[], m: MkMemo[] }
     type MkS:struct = { s: string, m: MkMemo[] }
 
@@ -31268,26 +31265,21 @@ ${
     // judged at their own site), reported at the use `e`.
     // s483: memoized (MkMemo, THE KEY) — the inner and alone walks run once per (`dfile`, the
     // identity of `nodes`, `c.ns`, `mkPlaceOf(c)`, `c.depth`), the whole of what they read.
-    // s483-fault-once (THE CUT, at MkMemo): a use of `nodes` reached while `nodes` is already being
-    // walked in this (`ns`, place) reports nothing; and a repeat of a fault is
-    // not reported again here (mkFaultsOnce).
+    // s483-fault-once (at MkMemo): a fault the inner walk reaches more than once — through sibling
+    // self-uses, or one level deeper in a recursion — is kept once, the shallowest (mkFaultsOnce).
     fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string, m0: MkMemo[]) -> MkOut {
         const place: string = mkPlaceOf(c);
-        const ck: string = mkCutKey(dfile, nodes, c.ns, place);
-        if (ck != "" && mkAllIn(m0, [ck])) return mkOutOf([], mkNoteDeps(m0, [ck]));
         const key: string = mkMemoKey("use", dfile, nodes, c.ns, place, c.depth);
         let m: MkMemo[] = m0;
         let diff: MkFault[] = [];
         const hit: MkMemo | not = mkMemoOf(m0, key);
         if (hit is given) {
             diff = hit.d;
-            m = mkNoteDeps(m0, hit.dep);
         } else {
-            const m1: MkMemo[] = mkMemoAdd(m0, ck, [], "", []);
-            const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, place), m1);
+            const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, place), m0);
             const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
             diff = mkFaultsOnce(mkFaultsNotIn(inner.fs, alone.fs));
-            m = mkMemoAdd(mkMemoDrop(alone.m, ck), key, diff, "", mkDepsOf(alone.m, ck));
+            m = mkMemoAdd(alone.m, key, diff, "");
         }
         let where: string = "a `<select>`";
         if (isForeignNs(c.ns)) where = nsWords(c.ns);
@@ -31297,17 +31289,7 @@ ${
     // The memo key of a walk (`what`) of `nodes` as `dfile` in context (`ns`, `place`, `depth`); ""
     // when a node has no parsed identity (no memo). See MkMemo, THE KEY.
     fn mkMemoKey(what: string, dfile: string, nodes: ANode[], ns: string, place: string, depth: int) -> string {
-        return mkMemoKeyAt(what + "|" + ns + "|" + place + "|" + depth + "|" + dfile + "|", nodes);
-    }
-
-    // The cut key of a mkAtUse walk of `nodes` (THE CUT, at MkMemo): its memo key without the depth.
-    fn mkCutKey(dfile: string, nodes: ANode[], ns: string, place: string) -> string {
-        return mkMemoKeyAt("cut|" + ns + "|" + place + "|" + dfile + "|", nodes);
-    }
-
-    // `head` followed by the identity of each node of `nodes`; "" when one has none.
-    fn mkMemoKeyAt(head: string, nodes: ANode[]) -> string {
-        let k: string = head;
+        let k: string = what + "|" + ns + "|" + place + "|" + depth + "|" + dfile + "|";
         for (const n of nodes) {
             const id: int = mkMemoNid(n);
             if (id < 0) return "";
@@ -31332,69 +31314,16 @@ ${
         };
     }
 
-    // The entry for `key` that holds here: the first one each of whose cut keys (`dep`) is a walk still
-    // in progress in `m` (a marker entry; THE CUT, at MkMemo); not, for no key (mkMemoKey "").
     fn mkMemoOf(m: MkMemo[], key: string) -> MkMemo | not {
         if (key == "") return not;
-        for (const x of m) { if (x.k == key && mkAllIn(m, x.dep)) return x; }
+        for (const x of m) { if (x.k == key) return x; }
         return not;
     }
 
-    // Every key of `ks` has an entry in `m` (for cut keys: each is a walk in progress).
-    fn mkAllIn(m: MkMemo[], ks: string[]) -> boolean {
-        for (const k of ks) {
-            let found: boolean = false;
-            for (const x of m) { if (x.k == k) found = true; }
-            if (!found) return false;
-        }
-        return true;
-    }
-
-    // `m` with the entry (`key`: `d`, `s`, `dep`); unchanged for no key (mkMemoKey "").
-    fn mkMemoAdd(m: MkMemo[], key: string, d: MkFault[], sv: string, dep: string[]) -> MkMemo[] {
+    // `m` with the entry (`key`: `d`, `s`); unchanged for no key (mkMemoKey "").
+    fn mkMemoAdd(m: MkMemo[], key: string, d: MkFault[], sv: string) -> MkMemo[] {
         if (key == "") return m;
-        return m.concat([{ k: key, d: d, s: sv, dep: dep }]);
-    }
-
-    // `m` without the entry of `key` (a walk's marker, when the walk ends; one per key — THE CUT).
-    fn mkMemoDrop(m: MkMemo[], key: string) -> MkMemo[] {
-        const i: int = mkMemoAt(m, key);
-        if (key == "" || i < 0) return m;
-        return m.slice(0, i).concat(m.slice(i + 1));
-    }
-
-    // The index of the entry of `key` in `m`, -1 when none.
-    fn mkMemoAt(m: MkMemo[], key: string) -> int {
-        let i: int = 0;
-        for (; i < m.length; ) {
-            if (m[i].k == key) return i;
-            i = i + 1;
-        }
-        return -1;
-    }
-
-    // The cut keys the walk of marker `ck` relied on (the marker's `dep`); none for no key.
-    fn mkDepsOf(m: MkMemo[], ck: string) -> string[] {
-        if (ck == "") return [];
-        for (const x of m) { if (x.k == ck) return x.dep; }
-        return [];
-    }
-
-    // `m` once the walk in progress has relied on the cut walks `ks`: each marker pushed after the
-    // marker of a cut key `k` (a walk inside the cut one) records `k` in its `dep`.
-    fn mkNoteDeps(m: MkMemo[], ks: string[]) -> MkMemo[] {
-        let out: MkMemo[] = m;
-        for (const k of ks) {
-            let j: int = mkMemoAt(out, k) + 1;
-            for (; j > 0 && j < out.length; ) {
-                const x: MkMemo = out[j];
-                if (x.k.startsWith("cut|") && x.dep.indexOf(k) < 0) {
-                    out = out.slice(0, j).concat([{ k: x.k, d: x.d, s: x.s, dep: x.dep.concat([k]) }]).concat(out.slice(j + 1));
-                }
-                j = j + 1;
-            }
-        }
-        return out;
+        return m.concat([{ k: key, d: d, s: sv }]);
     }
 
     // What a fault reported at a use stands for: its origin (`org`), or, found at its own site, itself.
@@ -31530,7 +31459,7 @@ ${
         const r: MkS = mkSlotIn(g, d.file, rendersNodes(d), ns, depth, m0);
         let s: string = r.s;
         if (s == "") s = ns;
-        return { s: s, m: mkMemoAdd(r.m, key, [], s, []) };
+        return { s: s, m: mkMemoAdd(r.m, key, [], s) };
     }
 
     fn mkSOf(s: string, m: MkMemo[]) -> MkS {
@@ -31570,7 +31499,7 @@ ${
         const r: MkS = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, depth, place), depth, m0);
         let s: string = r.s;
         if (s == "?") s = "";
-        return { s: s, m: mkMemoAdd(r.m, key, [], s, []) };
+        return { s: s, m: mkMemoAdd(r.m, key, [], s) };
     }
 
     // "?" = no `<slot/>` in `nodes`.
