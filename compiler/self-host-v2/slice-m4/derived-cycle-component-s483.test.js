@@ -127,7 +127,7 @@ describe("a derived cycle among a component declaration's fields is E-DERIVED-CI
   // leaves the own name out), so it is locked, not derived — on dfaa980b6 these compiled and every run
   // threw "Maximum call stack size exceeded" (probes g01 / f14 / g03), while the `@card.f` spelling was
   // refused. A locked field reading its own name bare is now a node with a self-edge (derivedNodes).
-  test("a locked child field whose only read is its own name is a one-node cycle, both spellings (g01 / g04)", async () => {
+  test("a non-`let` child field whose only read is its own name is a one-node cycle, both spellings: locked as `a + 1`, derived as `@card.a + 1` (g01 / g04)", async () => {
     for (const r of ["a + 1", "@card.a + 1"]) {
       const m = await cycle(P(`<card t:string="c">
   <a:int=(${r})/>
