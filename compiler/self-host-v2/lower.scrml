@@ -6356,6 +6356,8 @@ ${
                 held = held + 1;
             }
         }
+        // `lo` from `start`: did this walk skip a node finished before it began? Then fold the caller's
+        // `lo` back in (the least of the two), so the caller's own test still sees its earlier skips.
         const start: int = m.done.length;
         const o: FieldsOut = rendersFields(p, r, d, sub, seen, lowAt(m, start));
         const back: UseMemo = skipped(o.m, m.lo);

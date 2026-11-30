@@ -12,6 +12,14 @@
 // drop the second kid's fields (fail open), and a dense group walked under the Star's live nodes.
 //
 // The lists are base's (main f9ece3ebe, before this change), to the field and the order.
+//
+// r1 (review s484-2178rev F-1 / F-2): a walk that skipped a use is stored in the s483 memo when every node
+// it skipped finished inside it (lower.scrml DeclReach, "What the memo may store"). r0 stored no skipping
+// walk; in a fan chain (each declaration using the next k times) every walk skips, so every root re-walked
+// its whole tail — one factor of the depth slower than main (fan400x2 `lower` 64 → 346 ms). The fan guard
+// below holds fan400x4 to the unskipped chain of the same depth, measured in the same run; skipfold (built
+// by hand) and gen23 (the review's gen2 seed 23) fail if a walk that skipped a node finished BEFORE it is
+// stored.
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2 } from "./harness.js";
@@ -81,6 +89,16 @@ function ring(n, k) {
     s += `<k${i} d:int=3>\n</> renders <g>${uses}</g>\n`;
   }
   return s + `<main><svg><k1/></svg></main>\n</program>\n`;
+}
+
+// fan (the s483 memo test's `fan`): cI renders k uses of cI+1, n deep; fan(n, 1) is the plain chain
+function fan(n, k) {
+  let s = "<program>\n";
+  for (let i = 1; i <= n; i++) {
+    const kids = i < n ? Array.from({ length: k }, () => `<c${i + 1}/>`).join("") : "<u>t</u>";
+    s += `<c${i} t:string="c">\n</> renders <span>${kids}</span>\n`;
+  }
+  return s + "<main><c1/></main>\n</program>\n";
 }
 
 // gkn: N declarations, each binding its own shared validated value between uses of all N under `if=`
@@ -153,6 +171,25 @@ describe("a dense group of mutually recursive declarations is walked once per ro
   }
 });
 
+describe("a fan chain is as fast as the plain chain of its depth (s484 r1; review s484-2178rev F-1)", () => {
+  // In-process `lower` medians (ms), fan400x1 / fan400x4: main f9ece3ebe 69 / 70, r0 82 / 454, r1 79 / 65.
+  // Both are measured here, the best of two runs each, so a loaded machine slows both alike.
+  test("fan400x4 `lower` under 2.5× fan400x1's (r0: 5.5×)", () => {
+    const best = (src) => {
+      let ms = Infinity;
+      for (let i = 0; i < 2; i++) {
+        const r = run(src);
+        expect(r.diags.map((d) => d.code)).toEqual([]);
+        ms = Math.min(ms, r.ms.lower);
+      }
+      return ms;
+    };
+    const chain = best(fan(400, 1));
+    const wide = best(fan(400, 4));
+    expect(wide).toBeLessThan(2.5 * chain + 20);
+  }, 120000);
+});
+
 // ---- the same lists as base ------------------------------------------------------------------------
 describe("the Reach and Gate lists are base's, to the field and the order", () => {
   test("gkn7 — a dense group with binds: every use walk after the first is skipped", () => {
@@ -170,7 +207,106 @@ describe("the Reach and Gate lists are base's, to the field and the order", () =
     expect(r.diags.map((d) => d.code)).toEqual([]);
     expect(reaches(r.core)).toEqual(BASE.livekidB);
   });
+  test("skipfold — a walk that skipped a node finished before it began is not stored, though a later walk inside it was", () => {
+    const r = run(SKIPFOLD);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.skipfold);
+  });
+  test("gen23 — the review's fuzz seed that catches storing every walk", () => {
+    const r = run(GEN23);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.gen23);
+  });
 });
+
+// skipfold: the first root, r1, walks <p1/> (it finishes first), then <a1/>: a1's walk skips its own <p1/>
+// (finished BEFORE a1's walk began), then walks <b1/> (stored: it skipped nothing). a1's list lacks e1
+// (p1's), so a1's walk must not be stored — the memo is shared, and r2's root, where p1 was not walked,
+// would take it: r2's Reach would leave out e1 (a gate that does not wait for a field — fail open).
+// Killed by storing every walk, and by losing a1's skip when b1's walk opens (`lo` not folded back).
+const SKIPFOLD = `<program>
+    let <calls:int=0/>
+    let <e1:string="" req/>
+    let <e2:string="" req/>
+    <r1 note:string="n">
+    </>
+    renders <span><p1/><a1/></span>
+    <r2 note:string="n">
+    </>
+    renders <span><a1/></span>
+    <a1 note:string="n">
+    </>
+    renders <span><p1/><b1/></span>
+    <b1 note:string="n">
+    </>
+    renders <span><input bind:value=@e2/></span>
+    <p1 note:string="n">
+    </>
+    renders <span><input bind:value=@e1/></span>
+    function save() { @calls = @calls + 1; }
+    <main>
+        <form onsubmit=save()><r1/><r2/><button type="submit">go</button></form>
+        <p class="calls">\${@calls}</p>
+    </main>
+</program>
+`;
+
+// gen2 seed 23 (review s484-2178rev, tools/gen2.mjs): a dense group k1..k6 with slots, `as=` handles,
+// rows, nested forms and a `single` shown by `<*g1/>`. Storing every walk (r0's guard, or r1's, dropped) changes
+// the order of k3's Reach (killed in the review's fuzz on 12 of 500 seeds; this file pins one).
+const GEN23 = `<program>
+    let <calls:int=0/>
+    let <e1:string="" req/>
+    let <e2:string="" req/>
+    let <e3:string="" req/>
+    <g1 note:string="n" single>
+        let <o:bool=false/>
+        let <w:string="" req/>
+    </>
+    renders <div><b>t</b><input bind:value=@g1.w/></div>
+    <k1 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        let <w:string="" req/>
+    </>
+    renders <span><i if=o><k1/></i><i if=o><k2/></i><i if=o><k3/></i><input bind:value=@e1/><i if=o><k4/></i><i if=o><k5/></i><slot/></span>
+    <k2 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        let <w:string="" req/>
+    </>
+    renders <span><i if=o><i if=o><i if=o><k6/><b>t</b><i if=o><k2/></i></i><b else><b>t</b><i if=o><k5/></i><input bind:value=@e3/></b><i if=o><input bind:value=@k2.v/><input bind:value=@k2.v/><b>t</b></i><b else><i if=o><k2/></i><b>t</b></b><i if=o><k1/></i></i><b else><i if=o><k4/></i><k6/></b><k3/><i if=o><k5/></i></i><b else><k4/><k1/><i if=o><input bind:value=@e2/></i><b else><k5/><input bind:value=@e3/></b></b><input bind:value=@k2.v/><input bind:value=@e2/><i if=o><k3/></i><i if=o><k5/></i><slot/></span>
+    <k3 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        let <w:string="" req/>
+    </>
+    renders <span><i if=o><k1/></i><i if=o><k2/></i><span><b>t</b><k4/><k4/></span><i if=o><k3/></i><i if=o><k5/></i><i if=o><k6/></i></span>
+    <k4 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        let <w:string="" req/>
+    </>
+    renders <span><i if=o><k2/></i><each in=(["a", "b"]) as=_it><i if=o><i if=o><k6/></i><input bind:value=@k4.v/></i><b else><i if=o><k3/></i><i if=o><b>t</b></i><b else><i if=o><k4/></i><i if=o><k3/></i><b>t</b></b></b></each><k5/><input bind:value=@k4.v/><input bind:value=@e3/><i if=o><k4/></i><slot/></span>
+    <k5 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        let <w:string="" req/>
+    </>
+    renders <span><i if=o><form onsubmit=save()><k6/><i if=o><k6/></i><i if=o><k2/></i><i if=o><k4/></i><button type="submit">go</button></form><i if=o><input bind:value=@e1/><b>t</b><each in=(["a", "b"]) as=_it><b>t</b><input bind:value=@e2/></each></i><b else><i if=o><k4/></i><i if=o><b>t</b></i><b else><b>t</b><k2/><b>t</b></b></b><i if=o><k4/></i></i><b else><k5><k1><b>t</b><input bind:value=@e3/></k1><b>t</b><input bind:value=@e3/></k5><form onsubmit=save()><k4/><i if=o><k1/></i><k1><b>t</b></k1><button type="submit">go</button></form></b><k6/><k6 as=h0/><input bind:value=@h0.w/><i if=o><k3/></i><i if=o><k4/></i><i if=o><k6/></i><slot/></span>
+    <k6 note:string="n">
+        let <o:bool=false/>
+        let <v:string="" req/>
+        let <w:string="" req/>
+    </>
+    renders <span><input bind:value=@k6.v/><i if=o><k2/></i><i if=o><k3/></i><i if=o><k5/></i></span>
+    function save() { @calls = @calls + 1; }
+    <main>
+        <form onsubmit=save()><div if=(@calls == 0)><*g1/></div><span><span></span></span><k5/><i if=(@calls == 2)><b>t</b><k4/><input bind:value=@e1/></i><b else><k5/><i if=(@calls == 1)><k3/></i></b><k5><span><k5/><i if=(@calls == 1)><k3/></i></span></k5><div if=(@calls == 4)><*g1/></div><button type="submit">go</button></form>
+        <p class="calls">\${@calls}\${@e1}\${@e2}\${@e3}</p>
+    </main>
+</program>
+`;
 
 // Computed on main f9ece3ebe (before this change) with `reaches` above.
 const BASE = {
@@ -184,12 +320,37 @@ const BASE = {
     "k6 Reach program.e7@S(program) program.e5@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program) program.e6@S(program)",
     "k7 Reach program.e7@S(program) program.e6@S(program) program.e5@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program)",
   ],
+  skipfold: [
+    "program Gate program.e1@S(program) program.e2@S(program)",
+    "r1 Reach program.e1@S(program) program.e2@S(program)",
+    "r2 Reach program.e1@S(program) program.e2@S(program)",
+    "a1 Reach program.e1@S(program) program.e2@S(program)",
+    "b1 Reach program.e2@S(program)",
+    "p1 Reach program.e1@S(program)",
+  ],
   livekidA: [
     "program Gate program.e1@S(program) program.e3@S(program) program.e2@S(program) g.w@S(g) c1.v@K(S(g),0) c1.v@K(S(g),1)",
     "g Reach g.w@L0 program.e3@S(program) program.e2@S(program) program.e1@S(program)",
     "c1 Reach c1.v@L0 program.e3@S(program) program.e2@S(program) program.e1@S(program)",
     "c2 Reach program.e1@S(program) program.e3@S(program) c2.v@L0 program.e2@S(program)",
     "c3 Reach program.e2@S(program) program.e1@S(program) program.e3@S(program) c3.v@L0",
+  ],
+  gen23: [
+    "program Gate g1.w@S(g1) program.e3@S(program) program.e1@S(program) program.e2@S(program) program.e1@L0",
+    "program Reach program.e3@S(program) program.e1@S(program) program.e2@S(program)",
+    "g1 Reach g1.w@L0",
+    "k1 Reach program.e1@S(program) program.e3@S(program) program.e2@S(program)",
+    "k2 Reach program.e1@S(program) program.e3@S(program) k2.v@L0 program.e2@S(program)",
+    "k3 Reach program.e3@S(program) program.e1@S(program) program.e2@S(program)",
+    "k4 Reach program.e1@S(program) program.e3@S(program) program.e2@S(program) k4.v@L0",
+    "k4 Reach program.e3@S(program) program.e1@S(program) program.e2@S(program) k4.v@L0",
+    "k5 Reach program.e3@S(program) program.e1@S(program) program.e2@S(program) k6.w@A(h0)",
+    "k5 Gate program.e3@S(program) program.e1@S(program) program.e2@S(program)",
+    "k5 Reach program.e2@S(program)",
+    "k5 Reach program.e3@S(program) program.e1@S(program) program.e2@S(program)",
+    "k5 Reach program.e3@S(program)",
+    "k5 Gate program.e1@S(program) program.e3@S(program) program.e2@S(program)",
+    "k6 Reach k6.v@L0 program.e3@S(program) program.e1@S(program) program.e2@S(program)",
   ],
   livekidB: [
     "program Gate g.w@S(g) program.e3@S(program) program.e2@S(program) program.e1@S(program) c1.v@K(S(g),0) c1.v@K(S(g),1)",
