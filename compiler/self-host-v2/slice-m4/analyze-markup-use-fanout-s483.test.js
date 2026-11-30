@@ -11,7 +11,9 @@
 // threads a memo (MkMemo) keyed by everything those walks read — the file, each walked node by its parsed
 // identity (a declaration's renders by its element's NodeId, not the -1 wrapper's: #2162 r1), the
 // context's namespace and place, and the depth — so each is computed once; the diagnostics are the same, to the
-// text and order (the depth is part of the key, so the cap cuts where it did).
+// text and order (the depth is part of the key, so the cap cuts where it did). Since s483-fault-once a
+// recursively used declaration with a fault reports it once per use, not once per level of the unfold
+// (analyze-recursive-fault-once-s483.test.js).
 //
 // Probes ~/.cache/scrml/review/s483-analyze-fanout/w/. The printer had the same unfold
 // (g-boot-printer-multi-self-use-hang-s483, #2160), so the "reaches the printer" cases stub the
@@ -160,14 +162,15 @@ describe("controls — the diagnostics and the page are as before", () => {
     expect(d[0][2]).toStartWith("`<b>` directly inside `<table>` is moved or wrapped by the HTML parser");
   }, 60000);
 
-  test("a fault in a recursively used declaration inside <svg> (one self-use): the reports of base, to the text and order", async () => {
-    // INTERIM, as on base: the walk unfolds the self-use to the depth cap, so the use reports the fault
-    // once per level, each one level of "is used inside" deeper (g-boot-analyze-recursive-fault-repeats-s483)
+  test("a fault in a recursively used declaration inside <svg> (one self-use): reported once at the use", async () => {
+    // s483-fault-once (g-boot-analyze-recursive-fault-repeats-s483, prov=pa-ruled S483-fault-once-per-use):
+    // base reported it 16 times, once per level of the unfold, each one "is used inside" deeper; the
+    // self-use is now cut (THE CUT, analyze.scrml MkMemo), so the use reports the fault once, with the
+    // first (shallowest) copy's text. analyze-recursive-fault-once-s483.test.js pins the rest.
     const d = await diags(P(`<tree d:int=2>
 </> renders <g>\${d}<div>x</div><tree d=(d - 1) if=(d > 0)/></g>
 <main id="o"><svg><tree/></svg></main>`));
-    expect(d.length).toBe(16);
-    for (let i = 0; i < 16; i++) expect(d[i]).toEqual(["error", "E-HTML-FOREIGN-BREAKOUT", USED.repeat(i + 1) + BREAKOUT]);
+    expect(d).toEqual([["error", "E-HTML-FOREIGN-BREAKOUT", USED + BREAKOUT]]);
   }, 60000);
 
   test("a recursive <optgroup> placed in a <select> is still E-HTML-OPTGROUP-NESTED", async () => {

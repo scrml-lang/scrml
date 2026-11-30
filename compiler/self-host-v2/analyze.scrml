@@ -30576,7 +30576,11 @@ ${
     type MkCx:struct = { ns: string, parent: string, inP: boolean, inA: boolean, inLi: boolean, inDd: boolean,
                          inButton: boolean, inNobr: boolean, tbl: string, depth: int, raw: string,
                          inSel: boolean, root: boolean, tmode: boolean, selT: string, carry: boolean }
-    type MkFault:struct = { nid: int, file: string, span: ASpan, code: string, msg: string }
+    // `org` (s483-fault-once): the fault a relabeled report stands for — mkFaultId of the fault mkRelabel
+    // named the use for ("" for a fault found at its own site, which is its own origin); `lv`: how many
+    // uses it has been relabeled at (the depth of its "is used inside" chain). mkAtUse keeps one
+    // report per origin (mkFaultsOnce).
+    type MkFault:struct = { nid: int, file: string, span: ASpan, code: string, msg: string, org: string, lv: int }
     // s483 (g-boot-analyze-markup-use-fanout-hang-s483) — the walk's memo of mkAtUse. What a template
     // inserted at a use has as a fault in the use's FOREIGN / `<select>` context and not alone is
     // computed once per key (`d`: the faults of the inner walk that the walk alone does not have,
@@ -30602,6 +30606,15 @@ ${
     // The table read inside a walk holds only entries computed by this rule, so a hit there gives
     // what the walk would. The use's file, element, attributes and wording are applied after, in
     // mkRelabel.
+    // s483-fault-once (g-boot-analyze-recursive-fault-repeats-s483; prov=pa-ruled S483-fault-once-per-use,
+    // SPEC §24.5 item 1 "That fault is reported at the use": each distinct fault once per use) — no cut
+    // on recursion. The key above already bounds the walk to one computation per (template, ns, place,
+    // depth); what grew on a recursive template was the SIZE of each entry's `d` (a copy of each inner
+    // fault per self-use per level, k^16). mkAtUse keeps one fault per origin in `d` (mkFaultsOnce,
+    // MkFault `org` / `lv`), so each entry holds at most one report per fault it stands for. (A cut of
+    // the uses reached while the same template is being walked, with entries valid only under the cuts
+    // they relied on, dropped only copies mkFaultsOnce drops anyway, and made the walk exponential on
+    // dense mutual recursion: an entry was reusable only under the same set of walks in progress.)
     type MkMemo:struct = { k: string, d: MkFault[], s: string }
     type MkOut:struct = { fs: MkFault[], m: MkMemo[] }
     type MkS:struct = { s: string, m: MkMemo[] }
@@ -30733,7 +30746,7 @@ ${
                 const tx: string | not = mkTextOf(k);
                 if (tx is given) {
                     if (tx.trim() != "") out = out.concat([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR",
-                                                           msg: "text after a `<col>` at the start of a template is dropped by the HTML parser (HTML §13.2.6.4.12 \"in column group\") — put the `<col>`s in a `<colgroup>` (SPEC §24.5)" }]);
+                                                           msg: "text after a `<col>` at the start of a template is dropped by the HTML parser (HTML §13.2.6.4.12 \"in column group\") — put the `<col>`s in a `<colgroup>` (SPEC §24.5)", org: "", lv: 0 }]);
                 }
             }
             const r: MkOut = mkNode(g, sa, file, n, cn, m);
@@ -30839,7 +30852,7 @@ ${
         let out: MkFault[] = [];
         const r: MkOut = mkElem(g, sa, file, e, c, m);
         for (const f of r.fs) {
-            out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: mkMetaMsg(f.msg) }]);
+            out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: mkMetaMsg(f.msg), org: f.org, lv: f.lv }]);
         }
         return { fs: out, m: r.m };
     }
@@ -30860,7 +30873,7 @@ ${
                 let seen: boolean = false;
                 for (const x of out) { if (x.nid == n.nid) seen = true; }
                 if (!seen) out = out.concat([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR",
-                                               msg: mkMetaMsg("inside an HTML `<template>` it is inert content, never in the page (HTML §4.12.3), so the gate would not find it (§22.12)") }]);
+                                               msg: mkMetaMsg("inside an HTML `<template>` it is inert content, never in the page (HTML §4.12.3), so the gate would not find it (§22.12)"), org: "", lv: 0 }]);
             }
             const e: AElem | not = elemOfANode(n);
             if (e is given) out = mkInertMeta(file, e.kids, out);
@@ -30893,8 +30906,8 @@ ${
             .DeclNode(d: x) :> mkOutOf([], m),
             .Css(c: x) :> mkOutOf([], m),
             .Run(b: rb0, meta: mt) :> mkMetaRun(g, sa, file, n, mt, c, m),   // s482 r1 (MED-1): a runtime block's placeholder span is text here — refused
-            .Effect(w: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("effect", c.raw) }], m),
-            .Request(r: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("request", c.raw) }], m),
+            .Effect(w: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("effect", c.raw), org: "", lv: 0 }], m),
+            .Request(r: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("request", c.raw), org: "", lv: 0 }], m),
             .Gather(f: lf) :> mkOutOf(rawGather(file, n, lf, c.raw), m)
         };
     }
@@ -30908,9 +30921,9 @@ ${
     fn rawGather(file: string, n: ANode, lf: AFor, raw: string) -> MkFault[] {
         const what: string = isTier0If(lf) ? "a `${ if … }`" : "a `${ for … lift }`";
         if (gatherRows(lf).length > 0) {
-            return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawRowMsg(what, raw) }];
+            return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawRowMsg(what, raw), org: "", lv: 0 }];
         }
-        return [{ nid: n.nid, file: file, span: n.span, code: "E-BOOTSTRAP-UNSUPPORTED", msg: rawGatherMsg(what, raw) }];
+        return [{ nid: n.nid, file: file, span: n.span, code: "E-BOOTSTRAP-UNSUPPORTED", msg: rawGatherMsg(what, raw), org: "", lv: 0 }];
     }
 
     fn rawRowMsg(what: string, raw: string) -> string {
@@ -30932,7 +30945,7 @@ ${
             };
             if (interp) {
                 return [{ nid: n.nid, file: file, span: n.span, code: "W-RCDATA-BIND-VALUE-CONTENT-CONFLICT",
-                          msg: "`<textarea>` has BOTH `bind:value` and a `${…}` in its content: two writers of its value. `bind:value` (the two-way binding, §5.4) wins and the content is dropped (§34 W-RCDATA-BIND-VALUE-CONTENT-CONFLICT) — keep `bind:value` and remove the content, or remove `bind:value` and keep the content (a one-way value)" }];
+                          msg: "`<textarea>` has BOTH `bind:value` and a `${…}` in its content: two writers of its value. `bind:value` (the two-way binding, §5.4) wins and the content is dropped (§34 W-RCDATA-BIND-VALUE-CONTENT-CONFLICT) — keep `bind:value` and remove the content, or remove `bind:value` and keep the content (a one-way value)", org: "", lv: 0 }];
             }
         }
         return [];
@@ -30961,10 +30974,10 @@ ${
     fn mkText(file: string, n: ANode, t: string, c: MkCx) -> MkFault[] {
         // s474 r2 (re-review R1): a raw U+0000 in markup text is dropped ("in body") or replaced by the parser;
         // a text node of NULs alone disappears, which shifts every hole path after it
-        if (hasNul(t)) return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: nulMsg() }];
+        if (hasNul(t)) return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: nulMsg(), org: "", lv: 0 }];
         if (c.tbl == "" || t.trim() == "") return [];
         return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR",
-                  msg: "text directly inside `<" + c.parent + ">` is moved out of the table by the HTML parser (\"foster parenting\", HTML §13.2.6.4.10), so the page would not hold the tree written here (SPEC §24.5) — put it in a cell: `<td>…</td>`" }];
+                  msg: "text directly inside `<" + c.parent + ">` is moved out of the table by the HTML parser (\"foster parenting\", HTML §13.2.6.4.10), so the page would not hold the tree written here (SPEC §24.5) — put it in a cell: `<td>…</td>`", org: "", lv: 0 }];
     }
 
     fn mkQuoted(attrs: AAttr[], name: string) -> string {
@@ -30988,7 +31001,7 @@ ${
     fn mkElem(g: Globals, sa: AS, file: string, e: AElem, c0: MkCx, m: MkMemo[]) -> MkOut {
         // s474 r2 (re-review R2): inside an HTML raw-text / RCDATA element the parser builds TEXT, never an
         // element — an element written there (a `show=` / `if=` hole, a use, an `<each>`) is not on the page
-        if (c0.raw != "") return mkOutOf([{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg(e.tag, c0.raw) }], m);
+        if (c0.raw != "") return mkOutOf([{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg(e.tag, c0.raw), org: "", lv: 0 }], m);
         // an `if=` / `else-if=` / `else` element is its arm's own template
         if (isArmElem(e)) {
             if (c0.carry) return mkElemAt(g, sa, file, e, mkCarryRoot(c0), m);
@@ -31033,7 +31046,7 @@ ${
             for (const x of own) { if (x.nid == f.nid) seen = true; }
             for (const x of out) { if (x.nid == f.nid) seen = true; }
             if (!seen && f.code == "E-HTML-PARSER-REPAIR") {
-                out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: "W-HTML-001", msg: mkSoftMsg(f.msg) }]);
+                out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: "W-HTML-001", msg: mkSoftMsg(f.msg), org: "", lv: 0 }]);
             }
         }
         return out;
@@ -31062,12 +31075,12 @@ ${
         const fontAttr: boolean = hasAttrCI(e.attrs, "color") || hasAttrCI(e.attrs, "face") || hasAttrCI(e.attrs, "size");
         const breakout: boolean = isForeignNs(c.ns) && isForeignBreakout(t, fontAttr);
         if (breakout) {
-            out = [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-FOREIGN-BREAKOUT", msg: breakoutMsg(e.tag, c) }];
+            out = [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-FOREIGN-BREAKOUT", msg: breakoutMsg(e.tag, c), org: "", lv: 0 }];
         } else if (isForeignNs(c.ns) && ["area", "base", "col", "input", "link", "source", "track", "wbr"].indexOf(t) >= 0) {
             // an HTML void element name has no SVG / MathML meaning; written there it is a foreign element
             // the page cannot close (it is printed without an end tag, as HTML), so it swallows its siblings
             out = [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-FOREIGN-BREAKOUT",
-                     msg: voidInForeignMsg(e.tag, c.ns) }];
+                     msg: voidInForeignMsg(e.tag, c.ns), org: "", lv: 0 }];
         } else if (isHtmlInNs(c.ns, t)) {
             out = mkRepair(file, e, t, c);
         }
@@ -31152,7 +31165,7 @@ ${
 
     fn mkRepairFault(file: string, e: AElem, why: string) -> MkFault[] {
         return [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR",
-                  msg: why + " — the page would not hold the tree written here, so a hole after it (a `show=`, an `if=`, a `${}`) would address the wrong node (SPEC §24.5)" }];
+                  msg: why + " — the page would not hold the tree written here, so a hole after it (a `show=`, an `if=`, a `${}`) would address the wrong node (SPEC §24.5)", org: "", lv: 0 }];
     }
 
     // One report per element: the first HTML tree-construction rule it trips.
@@ -31196,7 +31209,7 @@ ${
         // `select.options` skips them; `select.value` cannot be set to one). INTERIM (see MkCx `selT`).
         if (t == "optgroup" && !c.inSel && c.selT != "" && (c.parent == "optgroup" || (c.parent == "" && c.selT == "optgroup"))) {
             return [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-OPTGROUP-NESTED",
-                      msg: "an `<optgroup>` directly inside an `<optgroup>`, placed inside a `<select>` (by an `if=` arm, an `<each>` / `for … lift` row, a component's renders or a `<slot/>`): option groups do not nest in a `<select>` — the inner group's options are not in the `<select>`'s option list, so they cannot be chosen (SPEC §24.5) — write the inner `<optgroup>` after the outer one" }];
+                      msg: "an `<optgroup>` directly inside an `<optgroup>`, placed inside a `<select>` (by an `if=` arm, an `<each>` / `for … lift` row, a component's renders or a `<slot/>`): option groups do not nest in a `<select>` — the inner group's options are not in the `<select>`'s option list, so they cannot be chosen (SPEC §24.5) — write the inner `<optgroup>` after the outer one", org: "", lv: 0 }];
         }
         return [];
     }
@@ -31252,6 +31265,8 @@ ${
     // judged at their own site), reported at the use `e`.
     // s483: memoized (MkMemo, THE KEY) — the inner and alone walks run once per (`dfile`, the
     // identity of `nodes`, `c.ns`, `mkPlaceOf(c)`, `c.depth`), the whole of what they read.
+    // s483-fault-once (at MkMemo): a fault the inner walk reaches more than once — through sibling
+    // self-uses, or one level deeper in a recursion — is kept once, the shallowest (mkFaultsOnce).
     fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string, m0: MkMemo[]) -> MkOut {
         const place: string = mkPlaceOf(c);
         const key: string = mkMemoKey("use", dfile, nodes, c.ns, place, c.depth);
@@ -31263,7 +31278,7 @@ ${
         } else {
             const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, place), m0);
             const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
-            diff = mkFaultsNotIn(inner.fs, alone.fs);
+            diff = mkFaultsOnce(mkFaultsNotIn(inner.fs, alone.fs));
             m = mkMemoAdd(alone.m, key, diff, "");
         }
         let where: string = "a `<select>`";
@@ -31311,6 +31326,36 @@ ${
         return m.concat([{ k: key, d: d, s: sv }]);
     }
 
+    // What a fault reported at a use stands for: its origin (`org`), or, found at its own site, itself.
+    fn mkFaultId(f: MkFault) -> string {
+        if (f.org != "") return f.org;
+        return f.file + "#" + f.nid + "#" + f.code + "#" + f.msg;
+    }
+
+    // s483-fault-once (prov=pa-ruled S483-fault-once-per-use: each distinct fault ONCE per use, with the
+    // shallowest "is used inside" chain): `fs` with one fault per origin (mkFaultId) — of the faults that
+    // stand for one fault (sibling self-uses of a recursive `<optgroup>`, a declaration used twice inside
+    // the used one, one fault reached on two paths), the one with the fewest relabels (`lv`), the first
+    // of those on a tie, where it stands in `fs`. Two faults with one text that stand for two (two
+    // `<div>`s) stay two.
+    fn mkFaultsOnce(fs: MkFault[]) -> MkFault[] {
+        let out: MkFault[] = [];
+        let ids: string[] = [];
+        for (const f of fs) { ids = ids.concat([mkFaultId(f)]); }
+        let i: int = 0;
+        for (; i < fs.length; ) {
+            let keep: boolean = true;
+            let j: int = 0;
+            for (; j < fs.length; ) {
+                if (j != i && ids[j] == ids[i] && (fs[j].lv < fs[i].lv || (fs[j].lv == fs[i].lv && j < i))) keep = false;
+                j = j + 1;
+            }
+            if (keep) out = out.concat([fs[i]]);
+            i = i + 1;
+        }
+        return out;
+    }
+
     // The faults of `inner` that `alone` does not have (by node and code), in `inner`'s order.
     fn mkFaultsNotIn(inner: MkFault[], alone: MkFault[]) -> MkFault[] {
         let out: MkFault[] = [];
@@ -31321,7 +31366,7 @@ ${
     fn mkRelabel(file: string, e: AElem, inner: MkFault[], alone: MkFault[], head: string) -> MkFault[] {
         let out: MkFault[] = [];
         for (const f of inner) {
-            if (!mkFaultIn(alone, f)) out = out.concat([{ nid: e.nid, file: file, span: e.span, code: f.code, msg: head + f.msg }]);
+            if (!mkFaultIn(alone, f)) out = out.concat([{ nid: e.nid, file: file, span: e.span, code: f.code, msg: head + f.msg, org: mkFaultId(f), lv: f.lv + 1 }]);
         }
         return out;
     }
