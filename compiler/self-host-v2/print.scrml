@@ -136,7 +136,9 @@ ${
     // A unit with what its body is printed from: the context at the use, and the content.
     type FillPlan:struct = { unit: FillUnit, ctx: Ctx, slot: View[] }
     // s474: `ns` — the parse context at the hole (the context its parent element's children parse in)
-    type Hole:struct = { path: int[], v: View, ns: string }
+    // `choice` (S484): the hole is the children of an `annotation-xml` with a bound `encoding` (`v` the
+    // element, `path` its comment child) — wired as a choice between the two contexts (encChoiceJs)
+    type Hole:struct = { path: int[], v: View, ns: string, choice: boolean }
     type Built:struct = { nodes: HNode[], holes: Hole[] }
 
     // -------------------------------------------------------------------------
@@ -1985,6 +1987,54 @@ ${
         return childNs(ns, tag, staticAttrValue(attrs, "encoding"));
     }
 
+    // S484 (g-boot-printer-annotation-xml-dynamic-encoding-ns-s483; ruling S484-annotation-xml-both-contexts,
+    // user-voice-scrml.md §S484 item 4: "build both contexts and choose by the value at run time"). The HTML
+    // parser makes a MathML `annotation-xml` an HTML integration point when its start tag's `encoding` is an
+    // ASCII case-insensitive match for `text/html` or `application/xhtml+xml` — so its children are HTML —
+    // and otherwise builds them as MathML ("annot"). A BOUND `encoding` is set after the parse, so the
+    // template cannot carry the answer: the element is printed with ONE hole for its children (a choice
+    // hole, buildEl), and the children are printed twice, once in each context, as the two arms of an
+    // `rt.cond` whose test is the encoding's value read at run time (`rt.htmlEncoding`, the parser's rule).
+    // The children are rebuilt only when the value crosses between an HTML encoding and any other value:
+    // the namespace of an element is fixed when it is created, so content built in one context cannot be
+    // moved into the other — it is torn down and built anew, as an `if=` arm is when its test changes. A
+    // change that stays on one side keeps the children (rt.cond re-renders only on a change of arm).
+    // Component instances in the children keep the lifetime they have where the element stands: in a
+    // declaration's renders they are created with the record (mountedInstances still lists them) and only
+    // MOUNTED by the arm, so their state survives a flip; in a nested region they are created per mount.
+    // A static `encoding` (or none) is decided by elChildNs as before.
+
+    /** The `encoding` value of an `annotation-xml` in MathML context that is bound with no static one, else `not`. */
+    fn dynEncoding(ns: string, tag: string, attrs: Attr[]) -> Expr | not {
+        if (ns != "math" && ns != "annot") return not;
+        if (tag.toLowerCase() != "annotation-xml") return not;
+        if (staticAttrValue(attrs, "encoding") != "") return not;
+        for (const a of attrs) {
+            const e: Expr | not = boundValueIf(a, "encoding");
+            if (e is given) return e;
+        }
+        return not;
+    }
+
+    fn boundValueIf(a: Attr, name: string) -> Expr | not {
+        return match a {
+            .Bound(name: n, e: e) :> boundValueNamed(n, e, name),
+            // no-default-arm: one question of an attribute — is it a bound `name`
+            _ :> not
+        };
+    }
+
+    fn boundValueNamed(n: string, e: Expr, name: string) -> Expr | not {
+        if (n.toLowerCase() == name) return e;
+        return not;
+    }
+
+    /** The contexts the children of `<tag attrs>` in context `ns` can parse in: two for a bound `annotation-xml` encoding. */
+    fn elChildNsSet(ns: string, tag: string, attrs: Attr[]) -> string[] {
+        if (dynEncoding(ns, tag, attrs) is given) return [htmlNs(), "annot"];
+        return [elChildNs(ns, tag, attrs)];
+    }
+
     fn staticAttrValue(attrs: Attr[], name: string) -> string {
         for (const a of attrs) {
             const v: string = staticValueIf(a, name);
@@ -2486,7 +2536,7 @@ ${
     // An element's children's contexts, for each context of `nss`.
     fn slotChildNs(nss: string[], tag: string, attrs: Attr[]) -> string[] {
         let out: string[] = [];
-        for (const ns of nss) { out = nsUnion(out, [elChildNs(ns, tag, attrs)]); }
+        for (const ns of nss) { out = nsUnion(out, elChildNsSet(ns, tag, attrs)); }
         return out;
     }
 
@@ -3803,7 +3853,7 @@ ${
     }
 
     fn hole(n: HNode, path: int[], v: View, ns: string) -> Built {
-        return { nodes: [n], holes: [{ path: path, v: v, ns: ns }] };
+        return { nodes: [n], holes: [{ path: path, v: v, ns: ns, choice: false }] };
     }
 
     fn textBuilt(t: string) -> Built { return { nodes: [HNode.HText(t)], holes: [] }; }
@@ -3849,13 +3899,19 @@ ${
         // s482: the content of a raw-text / RCDATA element holding a `${}` is one text value, set on the
         // element itself (wireHole → textContentJs): the element is printed empty and is its own hole
         if (textContentKids(ns, tag, ks) is given) {
-            return { nodes: [HNode.HElem(tag, staticAttrs(attrs), [])], holes: [{ path: path, v: v, ns: ns }] };
+            return { nodes: [HNode.HElem(tag, staticAttrs(attrs), [])], holes: [{ path: path, v: v, ns: ns, choice: false }] };
+        }
+        // S484: an `annotation-xml` with a bound `encoding` holds one choice hole (dynEncoding); its own
+        // hole (the bound attribute) comes first, as for any wired element
+        if (dynEncoding(ns, tag, attrs) is given) {
+            const shell: HNode = HNode.HElem(tag, staticAttrs(attrs), [HNode.HComment("encoding")]);
+            return { nodes: [shell], holes: [{ path: path, v: v, ns: ns, choice: false }, { path: path.concat([0]), v: v, ns: ns, choice: true }] };
         }
         let kids: View[] = ks;
         if (isHtmlInNs(ns, tag.toLowerCase()) && dropsLeadingLf(tag)) kids = cutLeadingNewline(ks);
         const inner: Built = buildNodes(ctx, kids, path, elChildNs(ns, tag, attrs));
         const node: HNode = HNode.HElem(tag, staticAttrs(attrs), inner.nodes);
-        if (hasWiredAttr(attrs)) return { nodes: [node], holes: [{ path: path, v: v, ns: ns }].concat(inner.holes) };
+        if (hasWiredAttr(attrs)) return { nodes: [node], holes: [{ path: path, v: v, ns: ns, choice: false }].concat(inner.holes) };
         return { nodes: [node], holes: inner.holes };
     }
 
@@ -4027,6 +4083,13 @@ ${
 
     // s474: the template is the content of `ctx.ns` — the context it is inserted in.
     fn renderViews(c: Ctx, views: View[], tid: string) -> Rendered {
+        return renderViewsAt(c, views, tid, 0);
+    }
+
+    // `kid0` (S484): the number of the first instance hole of `views` among its declaration's
+    // mounted instances — 0, except for an arm of an `annotation-xml` choice (encChoiceJs), whose
+    // instances are numbered where the element stands
+    fn renderViewsAt(c: Ctx, views: View[], tid: string, kid0: int) -> Rendered {
         // S483 r1: a list whose body-top statements declare locals is printed outside any fill frame (fillPlans; defensive)
         let ctx: Ctx = c;
         if (c.fills.root != "" && viewsHoistLocals(views)) ctx = withFills(c, noFills());
@@ -4043,10 +4106,11 @@ ${
         // Instance holes are numbered in document order — the order in which
         // the factory created them (mountedInstances) when this is a
         // declaration's own renders (ctx.prebuilt, L12 (b)).
-        let kid = 0;
+        let kid = kid0;
         for (const h of built.holes) {
             const w: Rendered = wireHole(withNs(ctx, h.ns), h, tid, kid);
             if (isInstanceView(h.v)) kid = kid + 1;
+            if (h.choice) kid = kid + choiceKidCount(h.v);
             stmts = stmts.concat(w.stmts);
             templates = templates.concat(w.templates);
         }
@@ -4115,6 +4179,7 @@ ${
     fn wireHole(ctx: Ctx, h: Hole, tid: string, kid: int) -> Rendered {
         const node: JsExpr = jid(nodeVar(h.path));
         const v: View = h.v;
+        if (h.choice) return encChoiceJs(ctx, v, node, tid + "/" + pathText(h.path), tid, kid);
         return match v {
             .El(tag: t, attrs: attrs, kids: ks) :> only(attrsJs(ctx, attrs, node).concat(textContentJs(ctx, t, attrs, ks, node))),
             .Text :> only([]),
@@ -4717,6 +4782,61 @@ ${
         return match k {
             .Value :> "value",
             .Checked :> "checked"
+        };
+    }
+
+    // S484 (ruling S484-annotation-xml-both-contexts; see dynEncoding) — the children of an
+    // `annotation-xml` whose `encoding` is bound, printed in both contexts the parser can build them in,
+    // and chosen by the value at run time: `rt.cond(scope$, node, [{ test: () => rt.htmlEncoding(enc),
+    // render: <the children as HTML> }, { test: () => true, render: <the children as MathML> }])`. The arms
+    // keep the render's ctx (not `nested`): in a declaration's own renders the instances in the children
+    // were created with the record (mountedInstances lists them) and the arm only mounts them, numbered
+    // from `kid` — so their state survives a change of context. Their seeds, in the program's own body,
+    // run once here, before the choice (instanceJs seeds a kid only at the program's top template).
+    fn encChoiceJs(ctx: Ctx, v: View, node: JsExpr, at: string, tid: string, kid: int) -> Rendered {
+        return match v {
+            .El(tag: t, attrs: attrs, kids: ks) :> encChoiceElJs(ctx, t, attrs, ks, node, at, tid, kid),
+            // no-default-arm: buildEl makes a choice hole of an element only
+            _ :> only([])
+        };
+    }
+
+    fn encChoiceElJs(ctx: Ctx, tag: string, attrs: Attr[], kids: View[], node: JsExpr, at: string, tid: string, kid: int) -> Rendered {
+        const enc: Expr | not = dynEncoding(ctx.ns, tag, attrs);
+        if (enc is not) return only([]);
+        const html: Rendered = renderViewsAt(withNs(ctx, htmlNs()), kids, at + ".0", kid);
+        const annot: Rendered = renderViewsAt(withNs(ctx, "annot"), kids, at + ".1", kid);
+        let stmts: JsStmt[] = [];
+        if (ctx.prebuilt && isProgramTid(ctx.p, tid)) {
+            let k: int = kid;
+            for (const iv of mountedInstances(kids)) {
+                const kd: Decl | not = kidDeclOf(ctx.p, iv);
+                if (kd is given && liveSeedDecl(ctx.p, ctx.pix, kd)) {
+                    stmts = stmts.concat([sexpr(rtCall(ctx, "seedAll", [kidSlot(ctx, k, kd.sym.hint)]))]);
+                }
+                k = k + 1;
+            }
+        }
+        const arms: JsExpr[] = [
+            JsExpr.JObject([
+                { key: "test", value: jthunk(rtCall(ctx, "htmlEncoding", [exprJs(ctx, enc)])) },
+                { key: "render", value: JsExpr.JArrow(["scope$", "anchor$"], html.stmts) },
+            ]),
+            JsExpr.JObject([
+                { key: "test", value: jthunk(JsExpr.JBool(true)) },
+                { key: "render", value: JsExpr.JArrow(["scope$", "anchor$"], annot.stmts) },
+            ])
+        ];
+        stmts = stmts.concat([sexpr(rtCall(ctx, "cond", [scopeVar(), node, JsExpr.JArray(arms)]))]);
+        return { stmts: stmts, templates: html.templates.concat(annot.templates) };
+    }
+
+    // the instances an `annotation-xml` choice hole's children mount (numbered as the declaration's kids)
+    fn choiceKidCount(v: View) -> int {
+        return match v {
+            .El(kids: ks) :> mountedInstances(ks).length,
+            // no-default-arm: buildEl makes a choice hole of an element only
+            _ :> 0
         };
     }
 
@@ -5353,7 +5473,7 @@ ${
             .Cond(arms: arms) :> fillPlansArms(nested(ctx), arms, here, params, prefix, acc),
             .Each(bind: bind, handles: hs, row: row) :> fillPlans(eachRowCtx(ctx, bind, hs), row, here, params.concat(eachRowParams(ctx, bind, hs)), prefix, acc),
             .Instance(decl: d, slot: slot, at: at) :> fillPlansUse(ctx, d, slot, at, here + ".slot", params, prefix, acc),
-            .El :> acc,
+            .El(kids: ks) :> fillPlansChoice(ctx, h.choice, ks, here, params, prefix, acc),
             .Text :> acc,
             .RawText :> acc,
             .Dyn :> acc,
@@ -5385,6 +5505,13 @@ ${
             k = k + 1;
         }
         return out;
+    }
+
+    // S484: an `annotation-xml` choice hole's children, walked in each context encChoiceJs prints them in
+    fn fillPlansChoice(ctx: Ctx, choice: boolean, kids: View[], here: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+        if (!choice) return acc;
+        const out: FillPlan[] = fillPlans(withNs(ctx, htmlNs()), kids, here + ".0", params, prefix, acc);
+        return fillPlans(withNs(ctx, "annot"), kids, here + ".1", params, prefix, out);
     }
 
     fn fillPlansArms(ctx: Ctx, arms: CondArm[], here: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
