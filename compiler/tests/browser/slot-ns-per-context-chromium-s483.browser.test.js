@@ -61,7 +61,7 @@ function build(src) {
 // serve `out`, load it; after load and after each click of `button.flip`: the `ns:localName` of every
 // element under #o whose namespace differs from the HTML parser's re-parse of #o's markup, and the
 // namespaces of the elements matching `sel`
-async function run(out, sel, clicks) {
+async function run(out, sel, clicks, withText = false) {
   const srv = Bun.serve({ port: 0, fetch(req) {
     const p = new URL(req.url).pathname;
     return new Response(Bun.file(join(out, p === "/" ? "index.html" : p)), { headers: { "content-type": p.endsWith(".js") ? "text/javascript" : "text/html" } });
@@ -73,7 +73,7 @@ async function run(out, sel, clicks) {
   try {
     await page.goto(`http://localhost:${srv.port}/`);
     await page.waitForFunction(() => document.getElementById("z") !== null, null, { timeout: 5000 }).catch(() => {});
-    const look = () => page.evaluate((sel) => {
+    const look = () => page.evaluate(([sel, withText]) => {
       const o = document.getElementById("o");
       if (!o) return null;
       const sig = (root) => [...root.querySelectorAll("*")].map((e) => (e.namespaceURI ?? "").split("/").pop() + ":" + e.localName);
@@ -83,8 +83,10 @@ async function run(out, sel, clicks) {
       const re = sig(t.content.firstElementChild);
       const bad = [];
       for (let i = 0; i < Math.max(live.length, re.length); i++) if (live[i] !== re[i]) bad.push(`${live[i]}≠${re[i]}`);
-      return { bad, ns: [...o.querySelectorAll(sel)].map((e) => (e.namespaceURI ?? "").split("/").pop()) };
-    }, sel);
+      const ns = [...o.querySelectorAll(sel)].map((e) => (e.namespaceURI ?? "").split("/").pop());
+      if (!withText) return { bad, ns };
+      return { bad, ns, txt: [...o.querySelectorAll("a")].map((e) => e.textContent) };
+    }, [sel, withText]);
     const seen = [await look()];
     for (let i = 0; i < clicks; i++) {
       await page.locator("button.flip").first().click();
@@ -166,5 +168,39 @@ describe("slot content is built in the namespace of each place it lands (Chromiu
     const out = build(`type Row:struct = { id: int }\n` + P(`<rows:Row[]=([{ id: 1 }, { id: 2 }])/>\nlet <fl:boolean=true/>\n${W}\n` +
       `<main id="o"><button class="flip" onclick=(@fl = !@fl)>f</button><w><each in=@rows key=@.id as row><w><w><circle r=(row.id)/></w></w></each></w></main>`));
     expect(await run(out, "circle", 2)).toEqual({ errors: [], seen: [ok(["svg", "svg"]), ok(["xhtml", "xhtml"]), ok(["svg", "svg"])] });
+  }, 240000);
+
+  // #2167 re-review R1-F1: the frame was reset at every Tier-0 `${ for … lift }` row, so a chain crossing a
+  // row at every level grew by |set| per level (gt14 84 MB; gt16 did not compile in 120 s). A Tier-0 row now
+  // stays in the frame; a fill hoisted out of it takes the row's snapshot locals (print.scrml fillPlansRows).
+  const W = `<w t:string="c">\n</> renders <svg><g if=(@fl)><slot/></g><foreignObject else><slot/></foreignObject></svg>`;
+  const tier0 = (k, head, inner) => {
+    let s = inner;
+    for (let i = k - 1; i >= 0; i--) s = `<w>\${ for (${head(i)}) { lift <g>${s}</g>; } }</w>`;
+    return s;
+  };
+  const okT = (ns, txt) => ({ bad: [], ns, txt });
+
+  test("gt4 — Tier-0 rows at every level of a two-context nesting; the rows read every level's local, flipped", async () => {
+    if (skip()) return;
+    const inner = `<circle r=(i0)/><a>\${i0}\${i1}\${i2}\${i3}</a>`;
+    const out = build(P(`let <fl:boolean=true/>\n${W}\n<main id="o"><button class="flip" onclick=(@fl = !@fl)>f</button>${tier0(4, (i) => `i${i} of [1, 2]`, inner)}</main>`));
+    const txt = [];
+    for (const a of [1, 2]) for (const b of [1, 2]) for (const c of [1, 2]) for (const d of [1, 2]) txt.push(`${a}${b}${c}${d}`);
+    const svg = txt.map(() => "svg"), html = txt.map(() => "xhtml");
+    expect(await run(out, "circle", 2, true)).toEqual({ errors: [], seen: [okT(svg, txt), okT(html, txt), okT(svg, txt)] });
+  }, 240000);
+
+  test("keyed `for (x of @xs key x.id)` rows at two levels — a re-run reorders and updates the values", async () => {
+    if (skip()) return;
+    const inner = `<circle r=(x0.v)/><a>\${x0.id}:\${x0.v}/\${x1.id}:\${x1.v}</a>`;
+    const out = build(`type It:struct = { id: int, v: int }\n` + P(`<xs:It[replace]=([{ id: 1, v: 5 }, { id: 2, v: 6 }])/>\nlet <fl:boolean=true/>\nlet <n:int=0/>\n${W}\n` +
+      `<main id="o"><button class="flip" onclick={ @fl = !@fl; @n = @n + 1; @xs = [{ id: 2, v: @n + 10 }, { id: 1, v: @n + 20 }]; }>f</button>` +
+      `${tier0(2, (i) => `x${i} of @xs key x${i}.id`, inner)}</main>`));
+    expect(await run(out, "circle", 2, true)).toEqual({ errors: [], seen: [
+      okT(["svg", "svg", "svg", "svg"], ["1:5/1:5", "1:5/2:6", "2:6/1:5", "2:6/2:6"]),
+      okT(["xhtml", "xhtml", "xhtml", "xhtml"], ["2:11/2:11", "2:11/1:21", "1:21/2:11", "1:21/1:21"]),
+      okT(["svg", "svg", "svg", "svg"], ["2:12/2:12", "2:12/1:22", "1:22/2:12", "1:22/1:22"]),
+    ] });
   }, 240000);
 });

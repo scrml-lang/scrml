@@ -193,8 +193,10 @@ describe("nested keyed slot content: printed size and compile time linear in nes
     expect(e24.js.length).toBeLessThan(4 * e12.js.length);
   }, 240000);
 
-  test("content whose body-top statements declare locals, and Tier-0 rows, are printed where they stand", async () => {
-    // `k` is a local of the content's own statements: the fills below it are not hoisted out of its reach
+  test("a markup `${ const }` in the content, and Tier-0 rows, render their values", async () => {
+    // a markup `${ const k }` is file-scope (declared at module top, run in render_program), so it is not
+    // a local of the content and the frame is not cut there; this guards the values only. (The printer's
+    // body-top-locals exclusion — viewsHoistLocals — is defensive: no source reaches it today.)
     const run1 = await client(P(`${W_G_FO}\n<main id="o"><w>\${ const k: int = 3; }<w><w><circle r=(k)/><a>\${k}</a></w></w></w></main>`));
     const r1 = await runBootstrapArtifact(run1.html, run1.js, [], {}, [], undefined);
     expect([...r1.body.querySelectorAll("#o circle")].map((e) => e.getAttribute("r"))).toEqual(["3"]);
@@ -203,5 +205,71 @@ describe("nested keyed slot content: printed size and compile time linear in nes
     const run2 = await client(P(`${W_G_FO}\n<main id="o"><w>\${ for (i of [1, 2]) { lift <w><w><circle r=(i)/><a>\${i}</a></w></w>; } }</w></main>`));
     const r2 = await runBootstrapArtifact(run2.html, run2.js, [], {}, [], undefined);
     expect([...r2.body.querySelectorAll("#o circle")].map((e) => [e.namespaceURI, e.getAttribute("r")])).toEqual([[SVG, "1"], [SVG, "2"]]);
+  }, 240000);
+});
+
+// #2167 re-review R1-F1 (HIGH): the fill frame was reset at every Tier-0 `${ for … lift }` row (gatherJs),
+// so a keyed use inside a lifted row was printed in place inside every copy of the enclosing frame — a
+// chain crossing a Tier-0 row at every level grew by |set| per level (gt14 84 MB; gt16 did not compile in
+// 120 s, main 4.9 s). Now a Tier-0 row stays in the frame, as an `<each>` row does: a fill hoisted out of
+// it takes the row's snapshot locals as parameters (print.scrml fillPlansRows / gatherRowCtx).
+describe("Tier-0 rows inside nested keyed slot content: linear, values read at depth", () => {
+  // k levels of `<w>${ for (iK of xs) { lift <g> … </g>; } }</w>`, innermost `inner`
+  const tier0 = (k, xs, inner) => {
+    let s = inner;
+    for (let i = k - 1; i >= 0; i--) s = `<w>\${ for (i${i} of ${xs}) { lift <g>${s}</g>; } }</w>`;
+    return s;
+  };
+  const gtSeries = (k) => P(`${W_G_FO}\n<main id="o">${tier0(k, "[1]", `<circle r=(i0)/>`)}</main>`);
+
+  test("gt12 compiles in under 10 s, and its client.js is linear in the depth (size(gt12) < 4 × size(gt6))", async () => {
+    const gt6 = await client(gtSeries(6));
+    const t0 = performance.now();
+    const gt12 = await client(gtSeries(12));
+    const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(10000);
+    expect(gt12.js.length).toBeLessThan(4 * gt6.js.length);
+    expect(gt12.html.length).toBeLessThan(4 * gt6.html.length);
+    const run = await runBootstrapArtifact(gt12.html, gt12.js, [], {}, [], undefined);
+    expect([...run.body.querySelectorAll("#o circle")].map((e) => [e.namespaceURI, e.getAttribute("r")])).toEqual([[SVG, "1"]]);
+  }, 240000);
+
+  test("a fill hoisted out of a row takes the row's snapshot locals; the rows read every level's local at depth", async () => {
+    const src = P(`${W_G_FO}\n<main id="o">${tier0(3, "[1, 2]", `<circle r=(i0)/><a>\${i0}\${i1}\${i2}</a>`)}</main>`);
+    const c = await client(src);
+    // the fills below the first row take `i0`, the ones below the second `i0, i1`; the row thunks close
+    // over their own loop's snapshot only, and call the fills with the names in scope
+    expect(c.js).toMatch(/const fill\$0_0\$\d+ = i0 => \(scope\$, anchor\$\) => \{/);
+    expect(c.js).toMatch(/const fill\$0_0\$\d+ = \(i0, i1\) => \(scope\$, anchor\$\) => \{/);
+    expect(c.js).toMatch(/rows\.push\(\(i0 => \(scope\$, anchor\$\) => \{/);
+    expect(c.js).toMatch(/\{ html: fill\$0_0\$\d+\(i0\), svg: fill\$0_0\$\d+\(i0\) \}/);
+    expect(c.js).toMatch(/\{ html: fill\$0_0\$\d+\(i0, i1\), svg: fill\$0_0\$\d+\(i0, i1\) \}/);
+    const run = await runBootstrapArtifact(c.html, c.js, [], {}, [], undefined);
+    const want = [];
+    for (const a of [1, 2]) for (const b of [1, 2]) for (const d of [1, 2]) want.push(`${a}${b}${d}`);
+    expect([...run.body.querySelectorAll("#o a")].map((e) => e.textContent)).toEqual(want);
+    expect([...run.body.querySelectorAll("#o circle")].map((e) => [e.namespaceURI, e.getAttribute("r")]))
+      .toEqual(want.map((t) => [SVG, t[0]]));
+  }, 240000);
+
+  test("keyed `for … of xs key e`: the hoisted fill takes the row's cells; a re-run keeps the rows and updates their values", async () => {
+    const decls = `type It:struct = { id: int, v: int }\n<xs:It[replace]=([{ id: 1, v: 5 }, { id: 2, v: 6 }])/>\n`;
+    const inner = `<a>\${x0.id}:\${x0.v}/\${x1.id}:\${x1.v}</a><input class="k"/>`;
+    const body = tier0(2, "@xs", inner).replace(/for \(i(\d) of @xs\)/g, "for (x$1 of @xs key x$1.id)");
+    // (W_FO_G: the content lands in `<foreignObject>` — html — so the `<input>` is an HTML input)
+    const src = decls + P(`${W_FO_G}\n<main id="o"><button id="r" onclick={ @xs = [{ id: 2, v: 9 }, { id: 1, v: 8 }]; }>r</button>${body}</main>`);
+    const c = await client(src);
+    expect(c.js).toContain("rt.gatherKeyed(");
+    expect(c.js).toMatch(/const fill\$0_1\$\d+ = x0 => \(scope\$, anchor\$\) => \{/);
+    expect(c.js).toMatch(/\{ html: fill\$0_1\$\d+\(x0\), svg: fill\$0_1\$\d+\(x0\) \}/);
+    const texts = (run) => [...run.body.querySelectorAll("#o a")].map((e) => e.textContent);
+    const run0 = await runBootstrapArtifact(c.html, c.js, [], {}, [], undefined);
+    expect(texts(run0)).toEqual(["1:5/1:5", "1:5/2:6", "2:6/1:5", "2:6/2:6"]);
+    // type into the first row's input (x0 = 1, x1 = 1), then reorder and change every value: the row with
+    // that key pair keeps its DOM (the typed text), now last, and shows its items' new values
+    const run1 = await runBootstrapArtifact(c.html, c.js,
+      [{ input: "#o input.k", value: "-" }, { click: "#r" }, { wait: "settle" }], {}, [], undefined);
+    expect(texts(run1)).toEqual(["2:9/2:9", "2:9/1:8", "1:8/2:9", "1:8/1:8"]);
+    expect([...run1.body.querySelectorAll("#o input.k")].map((e) => e.value)).toEqual(["", "", "", "-"]);
   }, 240000);
 });
