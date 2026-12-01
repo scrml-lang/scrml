@@ -460,3 +460,85 @@ describe("the dedupe settled apart from the walk (#2175 r2 review)", () => {
     expect(e.filter((x) => x[1].startsWith("`<x>`" + H + MA + "`<b>` cannot be a child of MathML content (inside `<foreignobject>`)")).length).toBe(1);
   }, 60000);
 });
+
+// #2175 r3 review HIGH-1 / HIGH-2 (r4) — a rescued report's site was the first in WALK order
+// (declaration order, `<main>` child order), and a marked cycle climbed both values from nothing
+// (ringm ~N^2, densem ~N^3, slower than main). r4: the tie is broken by what order does not move
+// (mkRscBefore); `t` is seeded against anything, `d` climbed from it, and a rescue the reported walk
+// covers is not carried (mkAlternate, mkSubtract `pr`).
+describe("one answer whatever the order; marked cycles linear (#2175 r3 review)", () => {
+  const G = "d=(d - 1) if=(d > 0)";
+  // the review's g6p h200008: a0 and a2 both hold `<svg><math><a2/></math></svg>` (one entry); the two
+  // rescued origins went to whichever declaration came first. v1 = the declarations reversed.
+  const DECLS = [
+    `<a0 d:int=3>\n</> renders <g><math><svg><a1 ${G}/></svg></math><svg><math><a2 ${G}/></math></svg><annotation-xml encoding="text/html"><a2 ${G}/></annotation-xml><mtext><div>t</div></mtext></g>`,
+    `<a1 d:int=3>\n</> renders <g><g if=(d > 1)><a0 ${G}/><b>q</b></g><mi><a2 ${G}/></mi></g>`,
+    `<a2 d:int=3>\n</> renders <g><svg><math><a2 ${G}/></math></svg><b>z</b><math><svg><a1 ${G}/></svg></math><mtext><div>t</div></mtext></g>`,
+    `<a3 d:int=3>\n</> renders <g><mi><b>y</b></mi><annotation-xml encoding="text/html"><a2 ${G}/></annotation-xml><mtext><div>t</div></mtext></g>`,
+  ];
+  const MAINU = `<main id="o"><svg><g><a3/></g></svg></main>`;
+  const byKey = (a, b) => (a.join("\u0001") < b.join("\u0001") ? -1 : 1);
+  // each error as (the declaration whose renders hold it — "main" for the program's markup —, column, code, words), sorted
+  async function bySite(src) {
+    const res = await compileSource(write(src));
+    const ls = src.split("\n");
+    return res.diagnostics.filter((d) => d.severity === "error").map((d) => {
+      const m = /^<(a\d+) d:int=3>$/.exec(ls[d.line - 2] ?? "");
+      if (!m) return ["main", 0, d.code, d.message];
+      return [m[1], d.col, d.code, d.message];
+    }).sort(byKey);
+  }
+
+  test("a rescued origin is reported at the same use whatever the declaration order (review g6p h200008 v0 / v1)", async () => {
+    const v0 = await bySite(P(...DECLS, MAINU));
+    const v1 = await bySite(P(...[...DECLS].reverse(), MAINU));
+    expect(v0.length).toBe(13);
+    expect(v1).toEqual(v0);
+    // the tie (one level, one use's words) goes to the declaration that sorts first: a0, not a2
+    const sh = (x) => x[3].startsWith("`<a1>` is used inside MathML content, where its renders do not hold: `<a0>`");
+    expect(v0.filter(sh).map((x) => x[0])).toEqual(["a0"]);
+  }, 60000);
+
+  // the review's g6p h200299: `<main>`'s two children swapped — `<a1/>` lost both its reports to `<a0/>`
+  test("the same through `<main>` child order (review g6p h200299): the reports do not move", async () => {
+    const d = [`<a0 d:int=3>\n</> renders <g><mi><a2 ${G}/></mi><b>z</b><svg><a2 ${G}/></svg></g>`,
+      `<a1 d:int=3>\n</> renders <g><svg><a2 ${G}/></svg><desc><a1 ${G}/></desc></g>`,
+      `<a2 d:int=3>\n</> renders <g><annotation-xml encoding="text/html"><a0 ${G}/></annotation-xml><g if=(d > 1)><a2 ${G}/><b>q</b></g><desc><b>w</b></desc><mi><b>y</b></mi></g>`];
+    const main = (x, y) => `<main id="o"><math><${x}/></math><math><${y}/></math></main>`;
+    // a report at `<main>` keyed by the use that carries it (its first words), not its column
+    const site = (xs) => xs.map((x) => (x[0] == "main" ? ["main", x[3].split(" is used ")[0], x[2], x[3]] : x)).sort(byKey);
+    const a = site(await bySite(P(...d, main("a1", "a0"))));
+    const b = site(await bySite(P(...d, main("a0", "a1"))));
+    expect(a.length).toBeGreaterThan(0);
+    expect(b).toEqual(a);
+  }, 60000);
+
+  // ANCHORED timing guard (as lower-dense-reach-s484.test.js): ringm(200) — a ring whose every use is
+  // both in MathML and (through `annotation-xml`) in SVG, so its dedupe reads the cycle (a MARKED cycle,
+  // mkAlternate) — against ringf(200), the same ring unmarked (it never reaches mkAlternate), least of
+  // 9 interleaved rounds each. In-process ms (least of 9), lane runs: head ringm 348–355 / ringf
+  // 241–261 (0.55 of the limit); r3's from-nothing alternation (no seed, `d` from nothing) 1132 / 240,
+  // the seed alone off 1193 / 249, the rescue prune off 1013 / 227 — each at least 1.6× over it.
+  test("ringm200 (a marked ring) under 2.5 × ringf200 (the same ring unmarked) + 20 ms (r3's from-nothing alternation: 1.8× over)", async () => {
+    const ringm = (n) => {
+      const ls = [];
+      for (let i = 0; i < n; i++) ls.push(`<r${i} d:int=3>\n</> renders <g><b>x${i}</b><math><r${(i + 1) % n} ${G}/></math><annotation-xml><svg><r${(i + 1) % n} ${G}/></svg></annotation-xml></g>`);
+      return P(...ls, `<main id="o"><svg><r0/></svg></main>`);
+    };
+    const ringf = (n) => {
+      const ls = [];
+      for (let i = 0; i < n; i++) ls.push(`<r${i} d:int=3>\n</> renders <g><r${(i + 1) % n} ${G}/><b>x${i}</b></g>`);
+      return P(...ls, `<main id="o"><svg><r0/></svg></main>`);
+    };
+    const srcs = [ringm(200), ringf(200)];
+    const ms = [Infinity, Infinity];
+    for (let round = 0; round < 9; round++) {
+      for (let i = 0; i < 2; i++) {
+        const r = await frontEnd(srcs[i]);
+        expect(r.got.length).toBe(i == 0 ? 401 : 200);
+        ms[i] = Math.min(ms[i], r.ms);
+      }
+    }
+    expect(ms[0]).toBeLessThan(2.5 * ms[1] + 20);
+  }, 240000);
+});

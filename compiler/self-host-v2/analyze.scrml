@@ -30673,6 +30673,10 @@ ${
     // `<node>#<key>` (mkUseBody).
     type MkTab:struct = { b: MkRow[], n: int, nk: int, cur: string, stk: string, errs: MkFault[], md: int, sn: boolean, tr: string[], ton: boolean }
     type MkOut:struct = { fs: MkFault[], m: MkTab }
+    // r4: mkPass's faults, each with the declaration whose walk reported it (`ow`: its file and name),
+    // where in that declaration (`oo`: the report's offset from the declaration's start) and, for a
+    // rescue, the element it is reported at as order does not change it (`sk`, mkSiteKey).
+    type MkPassOut:struct = { fs: MkFault[], m: MkTab, ow: string[], oo: int[], sk: string[] }
     type MkS:struct = { s: string, m: MkTab }
 
     fn mkRoot(ns: string) -> MkCx {
@@ -30703,12 +30707,12 @@ ${
             if (fileErrs(g.files, ds.file).length == 0) tab = mkPutS(tab, mkMemoKey("decl", ds.file, rendersNodes(ds), htmlNs(), ""), "1");
         }
         // s484-analyze-unfold r1: one walk; each render cycle is settled where it closes (mkSettle)
-        const r: MkOut = mkPass(g, st0, tab);
+        const r: MkPassOut = mkPass(g, st0, tab);
         let st: AS = st0;
         // r2: a report's text is put together from the settled table (mkMsgOf)
         // r3: a fault the dedupe left out (MkFault `rsc`, mkSubtract) is reported only when nothing
         // reported stands for its origin — once, at its shallowest (mkRescued)
-        const keep: int[] = mkRescued(r.fs);
+        const keep: int[] = mkRescued(r.m, r.fs, r.ow, r.oo, r.sk);
         let lost: boolean = false;
         let i: int = 0;
         for (const f of r.fs) {
@@ -30736,7 +30740,10 @@ ${
     // code are reported at the template's own site; by its node and code, not its origin, so the origin
     // can be another's there (#2175 r2 review INFO-1: main reported such a fault only through its cut,
     // with a chain exactly as long; nothing else stood for it).
-    fn mkRescued(fs: MkFault[]) -> int[] {
+    // r4 (#2175 r3 review HIGH-1): "first on a tie" was the first in WALK order — declaration order,
+    // `<main>` child order — so reordering declarations moved a rescued report to another use with
+    // nothing on the page changed. The tie is broken by what does not move with order (mkRscBefore).
+    fn mkRescued(m: MkTab, fs: MkFault[], ow: string[], oo: int[], sk: string[]) -> int[] {
         let keep: int[] = mkFilledI(fs.length, 1);
         let rs: string[] = mkFilledS(fs.length);
         let ns: int = 0;
@@ -30764,7 +30771,7 @@ ${
         for (const f of fs) {
             if (f.rsc && mkIdxFind(xs, shown, rs[i]) < 0) {
                 const f0: int = xr.first[i];
-                if (best[f0] < 0 || f.lv < fs[best[f0]].lv) best[f0] = i;
+                if (best[f0] < 0 || mkRscBefore(m, fs, ow, oo, sk, i, best[f0])) best[f0] = i;
             }
             i = i + 1;
         }
@@ -30776,11 +30783,69 @@ ${
         return keep;
     }
 
-    // A walk of every declaration's markup from the table `m0`: the faults, in report order.
-    fn mkPass(g: Globals, st0: AS, m0: MkTab) -> MkOut {
+    // Of two rescues `i`, `j` of one origin (mkRescued), `i` is reported rather than `j`: the shallower;
+    // on a tie, by a key no declaration order or child order changes — the words of the use that
+    // carries it (`msg`: "`<x>` is used inside SVG content, …"), the file and name of the declaration
+    // whose walk reports it (`ow`), the element it is reported at by the tags above it and the tags of
+    // its content (`sk`, mkSiteKey — not by its offset: `<main>`'s children reordered move it), its
+    // whole text; only then its offset inside the declaration (`oo`) — two uses alike in all of that are
+    // the same element with the same content at the same place, alike up to order.
+    fn mkRscBefore(m: MkTab, fs: MkFault[], ow: string[], oo: int[], sk: string[], i: int, j: int) -> boolean {
+        const a: MkFault = fs[i];
+        const b: MkFault = fs[j];
+        if (a.lv != b.lv) return a.lv < b.lv;
+        if (a.msg != b.msg) return a.msg < b.msg;
+        if (ow[i] != ow[j]) return ow[i] < ow[j];
+        if (sk[i] != sk[j]) return sk[i] < sk[j];
+        const ta: string = mkMsgOf(m, a, 0).s;
+        const tb: string = mkMsgOf(m, b, 0).s;
+        if (ta != tb) return ta < tb;
+        return oo[i] < oo[j];
+    }
+
+    // r4: the element `nid` among `lists` (a declaration's walked templates), named so that no order of
+    // siblings changes it: the tags of the elements above it, then its own tag and content's tags
+    // (mkShape); "" when it is not there.
+    fn mkSiteKey(lists: ANode[][], nid: int) -> string {
+        for (const ns of lists) {
+            const r: string = mkPathTo(ns, nid, "");
+            if (r != "") return r;
+        }
+        return "";
+    }
+
+    fn mkPathTo(nodes: ANode[], nid: int, pre: string) -> string {
+        for (const n of nodes) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given) {
+                if (e.nid == nid) return pre + "/" + mkShape(e.kids, e.tag);
+                const r: string = mkPathTo(e.kids, nid, pre + "/" + e.tag);
+                if (r != "") return r;
+            }
+        }
+        return "";
+    }
+
+    // `tag(` its content's element shapes, sorted `)` — no sibling order in it.
+    fn mkShape(kids: ANode[], tag: string) -> string {
+        let ks: string[] = [];
+        for (const n of kids) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given) ks = ks.concat([mkShape(e.kids, e.tag)]);
+        }
+        return tag + "(" + ks.sort().join(",") + ")";
+    }
+
+    // A walk of every declaration's markup from the table `m0`: the faults, in report order, each
+    // with the declaration that reports it (MkPassOut).
+    fn mkPass(g: Globals, st0: AS, m0: MkTab) -> MkPassOut {
         let m: MkTab = m0;
         let faults: MkFault[] = [];
+        let ow: string[] = [];
+        let oo: int[] = [];
+        let sk: string[] = [];
         for (const ds of g.decls) {
+          const n0: int = faults.length;
           // s474 r2 (re-review R4): a file that already fails to parse is not judged — its misparsed nesting
           // is the parse error's cascade, not a nesting the author wrote
           if (fileErrs(g.files, ds.file).length == 0) {
@@ -30800,8 +30865,54 @@ ${
                 }
             }
           }
+          if (faults.length > n0) {
+              const on: string = mkOwnerName(ds);
+              const at: int = mkOwnerAt(ds);
+              let wo: string[] = mkFilledS(faults.length - n0);
+              let wi: int[] = mkFilledI(faults.length - n0, 0);
+              let ws: string[] = mkFilledS(faults.length - n0);
+              let lists: ANode[][] = [];
+              let i: int = n0;
+              for (; i < faults.length; ) {
+                  wo[i - n0] = on;
+                  wi[i - n0] = faults[i].span.start - at;
+                  if (faults[i].rsc) {
+                      if (lists.length == 0) lists = mkWalkedLists(ds);
+                      ws[i - n0] = mkSiteKey(lists, faults[i].nid);
+                  }
+                  i = i + 1;
+              }
+              ow = ow.concat(wo);
+              oo = oo.concat(wi);
+              sk = sk.concat(ws);
+          }
         }
-        return { fs: faults, m: m };
+        return { fs: faults, m: m, ow: ow, oo: oo, sk: sk };
+    }
+
+    // The templates mkPass walks for `ds`.
+    fn mkWalkedLists(ds: DeclStub) -> ANode[][] {
+        let out: ANode[][] = [rendersNodes(ds)];
+        out = out.concat(stateBodyLists(ds));
+        if (ds.p is not) {
+            for (const fd of fieldDecls(ds)) { out = out.concat([rendersOf(fd)]); }
+        }
+        return out;
+    }
+
+    // r4: a declaration by its file and name (the program: `<program>`), and where it starts (mkRscBefore).
+    fn mkOwnerName(ds: DeclStub) -> string {
+        const d: ADecl | not = ds.d;
+        if (d is given) return ds.file + "|" + d.name;
+        return ds.file + "|<program>";
+    }
+
+    fn mkOwnerAt(ds: DeclStub) -> int {
+        const d: ADecl | not = ds.d;
+        if (d is given) return d.span.start;
+        const p: AProgram | not = ds.p;
+        if (p is given) return p.span.start;
+        return 0;
     }
 
     fn mkOutOf(fs: MkFault[], m: MkTab) -> MkOut {
