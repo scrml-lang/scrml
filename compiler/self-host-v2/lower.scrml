@@ -6074,6 +6074,30 @@ ${
     // declaration uses the next k times every walk skips — uses 2..k — so nothing below a root was
     // ever stored and every root re-walked its whole tail: fan400x2 lower 64 → 346 ms.)
     // `lo` is a running min, so the test costs O(1) per walk.
+    //
+    // A memo hit at a skip (s484 r2, review s484-2178-r1rev H-1). The rule above still refused too
+    // much: when each level of a chain uses a shared declaration p BEFORE descending (`cI` renders
+    // `<p/>` then uses of `cI+1`), p finishes first in the root's walk (index 0), every walk below
+    // the root skips its own `<p/>` at an index below its start, so none is stored and every root
+    // re-walks its whole tail again (pfan400x1 `lower` 62 → 333 ms). So a skip of X that would lower
+    // `lo` (at < lo) first looks X up in the memo at the current key; on a hit it returns the stored
+    // list in place of [] and leaves `lo` alone. Why that is exact:
+    //   - the root's list: the stored list L is the list X's unskipped walk gives at this `seen`
+    //     (every stored list is — s483, and the store rule above). By the skip argument above every
+    //     field of that walk was already named earlier in this root's walk, and every merge on the way
+    //     up (namedFields, elFields, instFields, armFields, rendersFields) is addFields, which keeps a
+    //     field's first occurrence: the root's list is that of the field sequence in walk order, and L
+    //     only repeats fields that sequence already holds earlier. So the root's list is the same as
+    //     with the skip — and the same as main's, which walks X there and emits those fields again.
+    //   - the open walks' lists: an open walk W above the skip now gets X's unskipped list in place of
+    //     [] — the list a fresh root at W gets there (it walks X, or hits the same entry). W's other
+    //     skips are judged as before: one of a node finished before W began still lowers `lo` (unless
+    //     it hits too), so W is stored only if every such skip was replaced by its exact list, and
+    //     then W's list is its unskipped one by the argument above.
+    //   - a hit adds nothing to `done` and leaves `lo` as it was: X is in `done` already.
+    // The lookup runs only on skips that would lower `lo`; the common skip (of a node finished inside
+    // the open walk) stays O(1). A miss — X's key here differs from every stored one, e.g. X reaches
+    // back into the path — lowers `lo` as before.
     type DeclReach:struct = { id: int, reach: int[], starFree: boolean }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
     type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int }
@@ -6327,7 +6351,15 @@ ${
         const once: boolean = seen.indexOf(d.id) < 0 && starFree(r, d);
         if (once) {
             const at: int = m.done.indexOf(d.id);
-            if (at >= 0) return { fs: [], m: skipped(m, at) };
+            if (at >= 0) {
+                // A skip that would lower `lo` refuses every open walk above it a store (s484 r2): try
+                // the memo first ("A memo hit at a skip", DeclReach above).
+                if (at < m.lo) {
+                    const h: ValidityOf[] | not = memoHit(r, d, seen, m);
+                    if (h is given) return { fs: h, m: m };
+                }
+                return { fs: [], m: skipped(m, at) };
+            }
         }
         const o: FieldsOut = memoFields(p, r, d, seen, m);
         if (once) return { fs: o.fs, m: walked(o.m, d) };
@@ -6341,6 +6373,18 @@ ${
             if (x.id == d.id) return x.starFree;
         }
         return false;
+    }
+
+    // The memo's list for d's use node at this `seen`, if it holds one (memoFields' lookup, without
+    // the walk): not when d is `full` or not a declaration of p.
+    fn memoHit(r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> ValidityOf[] | not {
+        if (m.full.indexOf(d.id) >= 0) return not;
+        const k: string = useKey(r, d, seen);
+        if (k == "") return not;
+        for (const e of m.es) {
+            if (e.id == d.id && e.k == k) return e.fs;
+        }
+        return not;
     }
 
     // useFields' walk through the memo (s483).
