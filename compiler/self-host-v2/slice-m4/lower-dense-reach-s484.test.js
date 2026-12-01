@@ -20,6 +20,12 @@
 // below holds fan400x4 to the unskipped chain of the same depth, measured in the same run; skipfold (built
 // by hand) and gen23 (the review's gen2 seed 23) fail if a walk that skipped a node finished BEFORE it is
 // stored.
+//
+// r2 (review s484-2178-r1rev H-1 / M-1): a skip that would refuse the open walks a store first takes the
+// use's memo entry at that point (lower.scrml "A memo hit at a skip"): in pfan (each level uses a shared
+// leaf before descending) r1 stored nothing below a root, as r0 did on the fan. The fan guard is now also
+// anchored on a walk the memo does not touch (wide800), so a regression that slows the chain as well (the
+// memo off) no longer moves its limit.
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2 } from "./harness.js";
@@ -101,6 +107,27 @@ function fan(n, k) {
   return s + "<main><c1/></main>\n</program>\n";
 }
 
+// pfan (review s484-2178-r1rev H-1): a leaf p; cI renders a use of p BEFORE k uses of cI+1 — p finishes first in
+// the root's walk, so every walk below the root skips its own <p/> at an index below its start
+function pfan(n, k) {
+  let s = "<program>\n<p t:string=\"c\">\n</> renders <span><u>p</u></span>\n";
+  for (let i = 1; i <= n; i++) {
+    const kids = i < n ? Array.from({ length: k }, () => `<c${i + 1}/>`).join("") : "<u>t</u>";
+    s += `<c${i} t:string="c">\n</> renders <span><p/>${kids}</span>\n`;
+  }
+  return s + "<main><c1/></main>\n</program>\n";
+}
+
+// wide: n declarations, each used once from <main> with slot content — a walk the memo and the skip do not
+// touch (one use per declaration), so its `lower` time is the guard's anchor
+function wide(n) {
+  let s = "<program>\n";
+  for (let i = 0; i < n; i++) s += `<w${i} t:string="c">\n</> renders <div><b>${i}</b><svg><g><slot/></g></svg></div>\n`;
+  s += '<main id="o">';
+  for (let i = 0; i < n; i++) s += `<w${i}><circle r="1"/></w${i}>`;
+  return s + '</main>\n<p id="z">end</p>\n</program>\n';
+}
+
 // gkn: N declarations, each binding its own shared validated value between uses of all N under `if=`
 // (the bind sits at a different place in each list, so the order of each list depends on where its walk
 // is cut). `site` holds the program's uses of the group.
@@ -171,23 +198,53 @@ describe("a dense group of mutually recursive declarations is walked once per ro
   }
 });
 
-describe("a fan chain is as fast as the plain chain of its depth (s484 r1; review s484-2178rev F-1)", () => {
-  // In-process `lower` medians (ms), fan400x1 / fan400x4: main f9ece3ebe 69 / 70, r0 82 / 454, r1 79 / 65.
-  // Both are measured here, the best of two runs each, so a loaded machine slows both alike.
-  test("fan400x4 `lower` under 2.5× fan400x1's (r0: 5.5×)", () => {
-    const best = (src) => {
-      let ms = Infinity;
-      for (let i = 0; i < 2; i++) {
-        const r = run(src);
-        expect(r.diags.map((d) => d.code)).toEqual([]);
-        ms = Math.min(ms, r.ms.lower);
-      }
-      return ms;
-    };
-    const chain = best(fan(400, 1));
-    const wide = best(fan(400, 4));
-    expect(wide).toBeLessThan(2.5 * chain + 20);
-  }, 120000);
+describe("a fan chain is as fast as the plain chain of its depth (s484 r1/r2; reviews s484-2178rev F-1, s484-2178-r1rev H-1/M-1)", () => {
+  // `lower` alone, timed here: each program is parsed and analyzed ONCE, then lowered again and again (lower
+  // makes its memo tables afresh per call, so the runs are independent). The probes are lowered in turn, five
+  // rounds, and each keeps its least time: a load spike in one run is dropped, and a load that comes and goes
+  // falls on every probe alike.
+  const analyzed = (src) => {
+    const files = [{ path: "app.scrml", src }];
+    const linked = mods.link.parseProgram(files, "app.scrml");
+    const tp = mods.analyze.analyzeSources(linked.files, files, "app.scrml", "", "", linked.nextId);
+    expect(tp.diags.map((d) => d.code)).toEqual([]);
+    return tp;
+  };
+  const lowerMs = (tps, times) => {
+    const ms = tps.map(() => Infinity);
+    for (let round = 0; round < 5; round++) {
+      tps.forEach((tp, i) => {
+        const t = performance.now();
+        for (let j = 0; j < times[i]; j++) mods.lower.lower(tp);
+        ms[i] = Math.min(ms[i], performance.now() - t);
+      });
+    }
+    return ms;
+  };
+  // ANCHORED (review s484-2178-r1rev M-1): a limit relative to the plain chain moves with anything that also
+  // slows the chain — the memo lost or weakened (the mutant `o.m.lo <= start` stores no walk at all) slowed
+  // fan400x1 as much as fan400x4 and passed. So the limit is measured on wide800 (800 declarations, each used
+  // once from <main>), which neither the s483 memo nor the s484 skip touches, lowered 3 times in a row per
+  // sample so that it runs about as long as a probe. In-process ms over 8 rounds of exactly this
+  // measurement, main f9ece3ebe / r1 48c29be4d / memo off / r2:
+  //   wide800 ×3  45–61 / 84–104 / 56–96 / 73–99
+  //   fan400x1    53–59 / 74–83 / 308–424 / 73–81
+  //   fan400x4    60–65 / 79–89 / 402–509 / 76–94
+  //   pfan400x2   56–64 / 448–556 / 361–491 / 77–96
+  // Against the limit, 2.5 × the anchor + 20 ms: main at most 0.47 of it, r2 0.40, r1 at least 1.74×
+  // (pfan400x2), memo off at least 1.86× (every probe). Under 48 CPU burners on 32 cores, r2's worst sample of
+  // 15 was 0.83 of the limit (0 fails).
+  test("fan400x1, fan400x4 and pfan400x2 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms (r1: pfan400x2 over it 1.7×; memo off: every probe 1.9×)", () => {
+    const tps = [wide(800), fan(400, 1), fan(400, 4), pfan(400, 2)].map(analyzed);
+    const [anchor, chain, wide4, pfan2] = lowerMs(tps, [3, 1, 1, 1]);
+    const limit = 2.5 * anchor + 20;
+    expect(chain).toBeLessThan(limit);
+    expect(wide4).toBeLessThan(limit);
+    expect(pfan2).toBeLessThan(limit);
+    // RELATIVE (r1): fan400x4 against the unskipped chain of the same depth (r0: 5.5×; r2 at most 0.6 of it
+    // under the same load).
+    expect(wide4).toBeLessThan(2.5 * chain + 20);
+  }, 240000);
 });
 
 // ---- the same lists as base ------------------------------------------------------------------------
