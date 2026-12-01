@@ -140,38 +140,120 @@ describe("state.ts §3 — heading/marker status drift is detected (not silent)"
     expect(r.noMarker).toBe(0);
   });
 
-  test("a marker sandwiched between two headings goes to the heading whose id it carries", () => {
+  // S484 r1 (review S1): each test in this group FAILS on origin/main's forward-only scan — a fixture
+  // the old scan also gets right does not pin the fix.
+  test("two markers sandwiched between two headings: each goes to the heading whose id it carries", () => {
     const text = [
       "### g-after — marker below the heading — `NEW S1; LOW; open`",
       "",
       "<!-- @gap id=g-after sev=LOW status=open -->",
-      "### g-next — a heading with no marker of its own — `NEW S1; LOW; resolved`",
+      "<!-- @gap id=g-next sev=LOW status=resolved -->",
+      "### g-next — marker above the heading — `NEW S1; LOW; resolved`",
     ].join("\n");
     const r = headingMarkerDrift(text);
-    expect(r.drift).toEqual([]); // the marker is g-after's by id, not g-next's by position
-    expect(r.inspected).toBe(1);
-    expect(r.noMarker).toBe(1); // g-next owns nothing — reported as such, not paired with a neighbour
+    expect(r.drift).toEqual([]);
+    expect(r.inspected).toBe(2); // pre-fix: g-next scanned forward, found nothing → noMarker 1
+    expect(r.noMarker).toBe(0);
   });
 
-  test("an upper-cased heading meets its lower-case marker, wherever the marker sits", () => {
+  test("an upper-cased heading meets its lower-case marker across another entry (G-FAR)", () => {
     const text = [
       "### G-FAR — heading split from its marker by a merge — `NEW S1; MED; open`",
       "",
-      "<!-- @gap id=g-between sev=MED status=resolved -->",
-      "### g-between — x — `NEW S1; MED; resolved`",
+      "<!-- @gap id=g-between sev=MED status=open -->",
+      "### g-between — x — `NEW S1; MED; open`",
       "",
       "<!-- @gap id=g-far sev=MED status=resolved -->",
     ].join("\n");
     const { drift } = headingMarkerDrift(text);
+    // pre-fix: G-FAR took g-between's (agreeing) `open` and its real drift went unreported
     expect(drift.map((d) => [d.id, d.heading, d.marker])).toEqual([["G-FAR", "open", "resolved"]]);
   });
+});
 
-  test("a marker no heading claims by id still pairs by position (renamed id)", () => {
+// S484 r1 (review M1) — the pairing reads a marker's id through the SAME first-wins attribute parse
+// the counts use. A prov= quoting markup with its own ` id=` must not rename the marker.
+describe("state.ts §3c — a ` id=` inside a marker's prov does not rename the marker", () => {
+  test("the FIRST id= wins (S469): a prov quoting `<pre id=...>` does not hand the marker to that heading", () => {
     const text = [
-      "### g-renamed-heading — x — `NEW S1; LOW; open`",
-      "<!-- @gap id=g-renamed-marker sev=LOW status=resolved -->",
+      "### g-decoy — an entry whose id the prov happens to quote — `NEW S1; LOW; open`",
+      "<!-- @gap id=g-decoy sev=LOW status=open -->",
+      "",
+      "<!-- @gap id=g-real sev=LOW status=resolved prov=empirical:repro(head html `<pre id=g-decoy>a</pre>`) -->",
+      "### g-real — the marker above is this entry's — `NEW S1; LOW; open`",
     ].join("\n");
-    expect(headingMarkerDrift(text).drift.map((d) => d.id)).toEqual(["g-renamed-heading"]);
+    const r = headingMarkerDrift(text);
+    // greedy `(?:[^>]*\s)?id=` read the marker as id `g-decoy`: g-decoy drifted against g-real's
+    // status and g-real owned nothing.
+    expect(r.drift.map((d) => [d.id, d.heading, d.marker])).toEqual([["g-real", "open", "resolved"]]);
+    expect(r.inspected).toBe(2);
+    expect(r.noMarker).toBe(0);
+  });
+});
+
+// S484 r1 (review M2) — "directly above heading B" is B's marker only when B has none of its own.
+// These pin regressions of 349314ceb (the first id-first cut), modeled on the two live witnesses.
+// origin/main's forward scan paired these correctly; the id-first cut must not do worse.
+describe("state.ts §3d — a marker at the end of the previous entry's body is not the next heading's", () => {
+  test("renamed-id markers at each entry's END stay with their own entries (G-EXPORT-LET / G-FORMFOR)", () => {
+    const text = [
+      "### G-EXPORT-LET-POSITION — the heading token is not the marker id — `NEW S1; MED; open`",
+      "",
+      "Body prose.",
+      "<!-- @gap id=g-export-let-position-renamed sev=MED status=open -->",
+      "",
+      "### G-FORMFOR-PE-FALLBACK — likewise renamed — `NEW S1; HIGH; open`",
+      "",
+      "Body prose.",
+      "<!-- @gap id=g-formfor-pe-fallback-renamed sev=HIGH status=resolved -->",
+    ].join("\n");
+    const r = headingMarkerDrift(text);
+    // 349314ceb: the export-let marker (directly above G-FORMFOR) went to G-FORMFOR, G-FORMFOR's own
+    // marker was skipped as taken — its real drift was HIDDEN behind the neighbour's `open`, and
+    // G-EXPORT-LET was counted as owning no marker.
+    expect(r.drift.map((d) => [d.id, d.heading, d.marker])).toEqual([["G-FORMFOR-PE-FALLBACK", "open", "resolved"]]);
+    expect(r.inspected).toBe(2);
+    expect(r.noMarker).toBe(0);
+  });
+
+  test("a marker directly above an id-paired heading belongs to the entry it sits in", () => {
+    const text = [
+      "### G-DESTRUCTURED-PARAM — renamed id — `NEW S1; MED; open`",
+      "",
+      "Body prose.",
+      "<!-- @gap id=g-destructured-param-renamed sev=MED status=resolved -->",
+      "### g-soft-nav — owns its marker by id, below it — `NEW S1; LOW; open`",
+      "<!-- @gap id=g-soft-nav sev=LOW status=open -->",
+    ].join("\n");
+    const r = headingMarkerDrift(text);
+    // 349314ceb skipped the marker (its "owner" g-soft-nav was id-paired) and G-DESTRUCTURED-PARAM
+    // owned nothing.
+    expect(r.drift.map((d) => d.id)).toEqual(["G-DESTRUCTURED-PARAM"]);
+    expect(r.noMarker).toBe(0);
+  });
+
+  test("a headless §0-only marker block never pairs by position (s169 §0 → Bug 74)", () => {
+    const fixture = (bugMarker) => [
+      "### g-prev — x — `NEW S1; LOW; open`",
+      "<!-- @gap id=g-prev sev=LOW status=open -->",
+      "",
+      "<!-- §0-only LOW entries (no `### ` header; tracked in the §0 LOW Closed-this-arc cell) -->",
+      "<!-- @gap id=s0-map-inline-insert sev=LOW status=open -->",
+      "<!-- @gap id=s0-ordered-build sev=LOW status=open -->",
+      "",
+      "",
+      "### Bug 9 — a prose-token heading — `S1; LOW; resolved`",
+      ...(bugMarker ? ["<!-- @gap id=bug-9 sev=LOW status=resolved -->"] : []),
+    ].join("\n");
+    // With its own marker: 349314ceb gave Bug 9 the §0 block's last marker (`open`) and skipped
+    // bug-9 as taken — a phantom drift, and Bug 9's real status never read.
+    const own = headingMarkerDrift(fixture(true));
+    expect(own.drift).toEqual([]);
+    expect(own.inspected).toBe(2);
+    // Without one: the §0 markers are nobody's, so Bug 9 owns nothing (not a neighbour's status).
+    const none = headingMarkerDrift(fixture(false));
+    expect(none.drift).toEqual([]);
+    expect(none.noMarker).toBe(1);
   });
 });
 
