@@ -8,15 +8,16 @@
 // was below 16: a declaration reached in a foreign / `<select>` context only through 16 or more
 // nested uses of other declarations was never judged there, and the page threw at load (blank).
 // Now the walk has no depth: its memo is keyed (template, ns, place); a render cycle (a strongly
-// connected set of keyed walks, found as the walk runs) is walked again on its own — as the unfold
-// itself, in rounds from nothing, a monotone ascent in a finite lattice, and in stages where a
-// subtracted `alone` read grows under it (analyze.scrml mkOpen .. mkRounds, #2175 r1). Every refusal
-// in the first block compiled on main f9ece3ebe; every control compiles on both. Probes:
-// ~/.cache/scrml/review/s484-analyze-unfold/p/, the gap's ~/.cache/scrml/review/s483-analyze-slot-ctx-r1/pd/,
-// and the #2175 review's ~/.cache/scrml/review/s484-2175rev/p/ (m1, m2, twopass, bcN) and fz/.
-// The last block (#2175 review MED-1) pins what only the cycle machinery gets right; its mutants
-// (no re-walk of a cycle, an entry's change seen by its length only, no stages, stages only, a depth
-// cut at 32) each fail a test here: ~/.cache/scrml/review/s484-analyze-unfold-r1/mut-summary.txt.
+// connected set of keyed walks, found as the walk runs) is walked again on its own (analyze.scrml
+// mkOpen .. mkLevels, #2175 r2): climbed from its first walk where it only grows, else unfolded in
+// rounds from nothing until the faults its entries hold repeat a round's, then given the shortest
+// chain of uses for each — a fault with none (it holds at every depth only because the cut is empty)
+// is not reported. Every refusal in the first block compiled on main f9ece3ebe; every control compiles
+// on both. Probes: ~/.cache/scrml/review/s484-analyze-unfold/p/, the gap's
+// ~/.cache/scrml/review/s483-analyze-slot-ctx-r1/pd/, the #2175 reviews' ~/.cache/scrml/review/s484-2175rev/p/
+// (m1, m2, twopass, bcN), s484-2175-r1rev/p/ (h1-h3, h399) and pc/ (ringf), and fz4/.
+// The last blocks (#2175 reviews MED-1) pin what only the cycle machinery gets right; its mutants
+// each fail a test here: ~/.cache/scrml/review/s484-analyze-unfold-r2/mut-summary.txt.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -167,9 +168,9 @@ describe("cost: no depth, no blow-up (#2166 review HIGH-1: dense recursion must 
   }
 });
 
-// #2175 review MED-1 / HIGH-1 / HIGH-2 — the render-cycle machinery itself (mkOpen .. mkRounds). Each
-// case compiles to exactly main's diagnostics (main's depth-16 unfold is exact on all of them: their
-// cycles are under 6 uses long), in well under 2 s.
+// #2175 review MED-1 / HIGH-1 / HIGH-2 — the render-cycle machinery itself (mkOpen .. mkLevels). Each
+// case compiles to exactly the diagnostics of main's depth-16 unfold, and of the same unfold cut at 47
+// and at 48 (checked on those builds), in well under 2 s.
 describe("render cycles: settled per cycle, as the unfold (#2175 review)", () => {
   // the review's backchain: q_i uses q_(i+1) (tree) and q_(i-1) (a back edge); the fault in q0
   function backchain(n, fault) {
@@ -239,7 +240,7 @@ describe("render cycles: settled per cycle, as the unfold (#2175 review)", () =>
     expect(e[0][1]).toStartWith("`<a>` is used inside SVG content, where its renders do not hold: `<x>` is used inside SVG content, where its renders do not hold: `<z>` is used inside SVG content");
   }, 60000);
 
-  test("a subtracted read that grows under the cycle: walked in stages, as main answers", async () => {
+  test("a subtracted read that grows under the cycle: unfolded in rounds, as main answers", async () => {
     // q's `alone` walk reads y in MathML (q's `<math>` is SVG's own element in q's SVG walk), and y's
     // `<p>` breaks out of SVG but not out of MathML's `<mi>`: the unfold first keeps y's `<p>` at q,
     // then drops it when y-in-MathML gains q's `<b>` a round later — not an ascent
@@ -249,7 +250,7 @@ describe("render cycles: settled per cycle, as the unfold (#2175 review)", () =>
     expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK, BRK, BRK, BRK, BRK]);
   }, 60000);
 
-  test("a cycle the unfold settles though stages alone would alternate (review fz f1246): the unfold's answer", async () => {
+  test("a cycle the unfold settles though r1's stages alone would alternate (review fz f1246): the unfold's answer", async () => {
     const src = P(`type Phase:enum = { Idle, Done }`, `<items:int[replace, write]=([1, 2])/>`,
       `<x0 t:string="c">\n    <phase:Phase=.Idle>\n        <Idle rule=.Done><mi>m</mi></>\n        <Done rule=.Idle><text>d</text></>\n    </>\n</> renders <g><*phase/></g>`,
       `<a0 d:int=3>\n</> renders <g><semantics><a1 d=(d - 1) if=(d > 0)><semantics><a2 d=(d - 1) if=(d > 0)/></semantics><a2 d=(d - 1) if=(d > 0)/></a1><each in=@items as it><text>t</text><mtext if=(d > 1)><a1 d=(d - 1) if=(d > 0)/><a2 d=(d - 1) if=(d > 0)/><a0 d=(d - 1) if=(d > 0)/></mtext><select><a3 d=(d - 1) if=(d > 0)/><b>x</b><mi>i</mi></select></each></semantics><a2 d=(d - 1) if=(d > 0)><semantics><a2 d=(d - 1) if=(d > 0)/><g><text>t</text></g></semantics><a0 d=(d - 1) if=(d > 0)><annotation-xml encoding="text/html"><optgroup label="a"><option>x</option></optgroup><tspan>t</tspan></annotation-xml><a0 d=(d - 1) if=(d > 0)><tspan>t</tspan><text>t</text></a0><a2 d=(d - 1) if=(d > 0)><optgroup label="a"><option>x</option></optgroup><a3 d=(d - 1) if=(d > 0)/></a2></a0><a2 d=(d - 1) if=(d > 0)/></a2><a1 d=(d - 1) if=(d > 0)/></g>`,
@@ -275,3 +276,79 @@ describe("render cycles: settled per cycle, as the unfold (#2175 review)", () =>
     expect(e[0][1]).toStartWith("`<q>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child");
   }, 60000);
 });
+
+// #2175 r1 review HIGH-1 / MED-1 / HIGH-2 — the unfold of a cycle whose subtracted `alone` walk reads
+// the cycle is not an ascent: an entry loses a fault in a round and the rounds still settle (h2), or a
+// fault holds at every depth only through the cut (h1099). r1 walked both in "stages", which invented
+// an alternation on h2 (an internal error where main, main47 and main48 all give 2 reports) and, with
+// the stages removed, looped on h1099. And a ring of n declarations with a fault each built n entries
+// of n report texts n uses long (n^3, out of memory at n = 400).
+describe("render cycles whose unfold is not an ascent; report text built once (#2175 r1 review)", () => {
+  const G = "d=(d - 1) if=(d > 0)";
+  // p/h2 (review fz4 h399, reduced): every use guarded, an empty `<main>` — the declarations' own walks
+  // reach the cycle; the unfold loses `<a1>`'s `<b>` at `<a0>` in a round, and settles
+  const H2 = [`<a0 d:int=3>\n</> renders <select><annotation-xml encoding="text/html"><div>v</div></annotation-xml><a1 ${G}/></select>`,
+    `<a1 d:int=3>\n</> renders <g><b>x</b><math><a3 ${G}/><a4 ${G}/></math></g>`,
+    `<a2 d:int=3>\n</> renders <g><a1 ${G}/></g>`,
+    `<a3 d:int=3>\n</> renders <g><a0 ${G}/></g>`,
+    `<a4 d:int=3>\n</> renders <svg><a2 ${G}/></svg>`];
+  const A3 = "`<a3>` is used inside MathML content, where its renders do not hold: `<a0>` is used inside MathML content, where its renders do not hold: `<a1>` is used inside MathML content, where its renders do not hold: `<b>` cannot be a child of MathML content";
+  const A2 = "`<a2>` is used inside SVG content, where its renders do not hold: `<a1>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child of SVG content";
+
+  test("an unfold that loses a fault in a round and settles: its answer, no internal error (review p/h2)", async () => {
+    const r = await frontEnd(P(...H2, `<main id="o"></main>`));
+    expect(r.got).toEqual([BRK, BRK]);
+    expect(r.ms).toBeLessThan(2000);
+    const e = await errs(P(...H2, `<main id="o"></main>`));
+    expect(e.filter((x) => x[1].startsWith(A2)).length).toBe(1);
+    expect(e.filter((x) => x[1].startsWith(A3)).length).toBe(1);
+  }, 60000);
+
+  test("the same cycle used once more from `<main>` (review p/h3): three reports", async () => {
+    const e = await errs(P(...H2, `<main id="o"><svg><a2/></svg><p>ok</p></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK]);
+    expect(e.filter((x) => x[1].startsWith(A2)).length).toBe(2);
+    expect(e.filter((x) => x[1].startsWith(A3)).length).toBe(1);
+  }, 60000);
+
+  // fz4 h1099, reduced (and guarded): `<a1>`'s `<hr>` in SVG reaches `<a4>` round the cycle a4 → a0 →
+  // a3 → a4 → a1, and at every depth `alone` (`<a1>` in HTML) cancels it — except at the cut, where
+  // the entry it would be cancelled by is empty. main reports it with a chain exactly as long as its
+  // cut (14 "is used inside" on main, 47 on main48): no finite chain holds it, so it is not reported.
+  // r1 with its stages removed never ended here (the fault's level rose with every round).
+  const H1099 = [`<a0 d:int=3>\n</> renders <a3 ${G}/>`,
+    `<a1 d:int=3>\n</> renders <g><mi><hr/></mi><a4 ${G}/><svg><a4 ${G}/></svg></g>`,
+    `<a3 d:int=3>\n</> renders <g><a4 ${G}/><b>x</b></g>`,
+    `<a4 d:int=3>\n</> renders <a0 ${G}><math><a1 ${G}/></math></a0>`];
+
+  test("a fault that holds only through the unfold's cut is not reported, and the cycle ends (review fz4 h1099)", async () => {
+    const r = await frontEnd(P(...H1099, `<main id="o"></main>`));
+    expect(r.got).toEqual(["E-COMPONENT-021", BRK, BRK]);
+    expect(r.ms).toBeLessThan(2000);
+    const e = await errs(P(...H1099, `<main id="o"></main>`));
+    expect(e.some((x) => x[1].includes("`<hr>` cannot be a child"))).toBe(false);
+    expect(e.filter((x) => x[1].startsWith("`<a4>` is used inside SVG content, where its renders do not hold: `<a0>` is used inside SVG content, where its renders do not hold: `<a3>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child")).length).toBe(1);
+    expect(Math.max(...e.map((x) => x[1].split("is used inside").length - 1))).toBe(4);
+  }, 60000);
+
+  // a ring of n declarations, `<b>` in each, used once in `<svg>` (review pc/ringfN): n reports at the
+  // use, the i-th with a chain i uses long
+  function ringf(n) {
+    const ls = [];
+    for (let i = 0; i < n; i++) ls.push(`<r${i} d:int=3>\n</> renders <g><r${(i + 1) % n} ${G}/><b>x${i}</b></g>`);
+    return P(...ls, `<main id="o"><svg><r0/></svg></main>`);
+  }
+
+  test("a ring of 200 with a fault in each: 200 reports, each fault once, chains up to 200 long — under 4 s", async () => {
+    const r = await frontEnd(ringf(200));
+    expect(r.got.length).toBe(200);
+    expect(r.got.every((c) => c == BRK)).toBe(true);
+    expect(r.ms).toBeLessThan(4000);
+    const e = await errs(ringf(12));
+    expect(e.length).toBe(12);
+    const longest = e.map((x) => x[1].split("is used inside").length - 1).sort((a, b) => b - a)[0];
+    expect(longest).toBe(12);
+    expect(e.some((x) => x[1].startsWith("`<r0>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child"))).toBe(true);
+  }, 60000);
+});
+
