@@ -6098,7 +6098,7 @@ ${
     // The lookup runs only on skips that would lower `lo`; the common skip (of a node finished inside
     // the open walk) stays O(1). A miss — X's key here differs from every stored one, e.g. X reaches
     // back into the path — lowers `lo` as before.
-    type DeclReach:struct = { id: int, reach: int[], starFree: boolean, mounts: int[] }
+    type DeclReach:struct = { id: int, reach: int[], starFree: boolean, mountFree: boolean }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
     type KidMemo:struct = { id: int, k: string, inst: InstRef, fs: ValidityOf[] }
     type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int, ks: KidMemo[], kfull: int[] }
@@ -6121,9 +6121,10 @@ ${
                 const sub: Sub = { decl: x.sym, inst: InstRef.Lexical(0), live: false };
                 if (hasLiveStar(p, rs, sub)) starred = starred.concat([x.sym.id]);
             }
-            direct = direct.concat([{ id: x.sym.id, reach: ds, starFree: true, mounts: [] }]);
-            mounted = mounted.concat([{ id: x.sym.id, reach: ms, starFree: true, mounts: [] }]);
+            direct = direct.concat([{ id: x.sym.id, reach: ds, starFree: true, mountFree: true }]);
+            mounted = mounted.concat([{ id: x.sym.id, reach: ms, starFree: true, mountFree: true }]);
         }
+        const peeled: int[] = mountPeeled(mounted);
         let out: DeclReach[] = [];
         for (const x of direct) {
             const reach: int[] = closeReach(direct, x.id);
@@ -6131,7 +6132,7 @@ ${
             for (const y of reach) {
                 if (starred.indexOf(y) >= 0) free = false;
             }
-            out = out.concat([{ id: x.id, reach: reach, starFree: free, mounts: closeReach(mounted, x.id) }]);
+            out = out.concat([{ id: x.id, reach: reach, starFree: free, mountFree: peeled.indexOf(x.id) >= 0 }]);
         }
         return out;
     }
@@ -6206,6 +6207,39 @@ ${
             };
         }
         return acc;
+    }
+
+    // The declarations on no cycle of unconditional mounts and below none (`ms`: each declaration's
+    // mountRefs as its `reach`): Kahn's peel — a declaration no unpeeled one mounts is peeled, until
+    // none is left. O(declarations × mount edges) through indexOf; one pass per program.
+    fn mountPeeled(ms: DeclReach[]) -> int[] {
+        const n: int = ms.length;
+        const ids: int[] = ms.map(x => x.id);
+        let indeg: int[] = ids.map(x => 0);
+        for (const x of ms) {
+            for (const y of x.reach) {
+                const j: int = ids.indexOf(y);
+                if (j >= 0) indeg[j] = indeg[j] + 1;
+            }
+        }
+        let queue: int[] = [];
+        let i: int = 0;
+        for (; i < n; ) {
+            if (indeg[i] == 0) queue = queue.concat([i]);
+            i = i + 1;
+        }
+        let h: int = 0;
+        for (; h < queue.length; ) {
+            for (const y of ms[queue[h]].reach) {
+                const j: int = ids.indexOf(y);
+                if (j >= 0) {
+                    indeg[j] = indeg[j] - 1;
+                    if (indeg[j] == 0) queue = queue.concat([j]);
+                }
+            }
+            h = h + 1;
+        }
+        return queue.map(k => ids[k]);
     }
 
     fn closeReach(direct: DeclReach[], id: int) -> int[] {
@@ -6603,9 +6637,8 @@ ${
     // cI mounting cI+1 twice — `lower` 1.3 s on main 5c6e6b694, ×~4 per two levels; 50 deep never
     // finished. Now 50 deep takes 5 ms and 800 deep 1.3 s, the order of the same chain under a plain
     // use: 1.0 s).
-    // s484 (lane s484-lower-kid-linkonly; review s484-2185rev F1/F2): the key is the DECLARATION (with
-    // the members of `seen` it mounts — none in a program analyze accepts, below), and the table
-    // holds only the walk's LINKED fields. #2185 keyed a kid by `seen` as a use is (useKey) and stored
+    // s484 (lane s484-lower-kid-linkonly; review s484-2185rev F1/F2): the key is the DECLARATION, and the
+    // table holds only the walk's LINKED fields. #2185 keyed a kid by `seen` as a use is (useKey) and stored
     // its whole list from a fresh root (`done` empty). Where keys never repeat that table never hit:
     // a live diamond ladder with guarded back-edges (rdia — a_i and b_i each mount a_{i+1} and
     // b_{i+1}, each holds `<i if=o><a1/></i>`, so every path to a_i has its own `seen`) stayed
@@ -6634,12 +6667,15 @@ ${
     // its own binds through I, its handles, the slot content written in it — and, in turn, from its
     // mounted kids' linked fields; never from a use walk (its Sub is not live: it builds no I-rooted
     // ref), so not from `done`, the use memo or any skip. And from `seen` only where a mounted kid's
-    // walk is cut because its declaration is on `seen` (rendersFields' first test): a declaration d
-    // mounts, through its kids and theirs (`mounts`, DeclReach above) — the key holds those. A live
-    // walk's `seen` is the Star's declaration and the chain of kids down to d, each mounting the
-    // next, so such a declaration closes a cycle of unconditional mounts, which analyze rejects
-    // (E-DECL-RENDER-CYCLE-USE): in an accepted program the key is the declaration alone, and the
-    // table is right in every root (gateDecls keeps it across roots).
+    // walk is cut because its declaration is on `seen` (rendersFields' first test) — a declaration d
+    // mounts, through its kids and theirs. None is: a live walk's `seen` is its root's (empty for
+    // gateList / gateAttr; a gateDecls root's declaration, which d cannot mount — that declaration's
+    // renders holds the Star, so d would not be `starFree`), then the Star's declaration and the
+    // chain of kids down to d, each mounting the next — so such a declaration would close a cycle of
+    // unconditional mounts through d, and the memo is used only for a d on no such cycle and below
+    // none (`mountFree`, Kahn's peel in declReaches; analyze rejects every such cycle anyway,
+    // E-DECL-RENDER-CYCLE-USE). So the table is right at every `seen` and in every root (gateDecls
+    // keeps it across roots).
     // So the stored list, renamed, is the linked part of the list a walk here would give; and the
     // renaming (`rebased`) is exact: every linked ref in the list is I wrapped in some links (the only
     // builders of `.Kid` / `.HandleOf` in the compiler are kidSub and handleThrough, both on a live
@@ -6653,15 +6689,16 @@ ${
     // only its linked part is stored, and that part does not depend on skips, so no store rule (the
     // s484 r1 `lo`) is needed and the walk costs what it cost before: the table only removes walks.
     // It has its own cap (useMemoCap per declaration, `kfull`; one key per declaration in an accepted
-    // program, so it is not reached); a capped, keyless or not-`starFree` kid is walked as before. A
+    // program, so it is not reached); a capped, keyless, not-`starFree` or not-`mountFree` kid is
+    // walked as before. A
     // Star's own node (starFields) is not memoized: its instance may have no links, and it is walked
     // once per `<*x/>`.
     fn liveKidFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m: UseMemo) -> FieldsOut {
         const n: int = links(sub.inst);
-        if (!sub.live || n == 0 || seen.indexOf(d.id) >= 0 || m.kfull.indexOf(d.id) >= 0 || !starFree(r, d)) {
+        if (!sub.live || n == 0 || seen.indexOf(d.id) >= 0 || m.kfull.indexOf(d.id) >= 0 || !starFree(r, d) || !mountFree(r, d)) {
             return rendersFields(p, r, d, sub, seen, m);
         }
-        const k: string = kidKey(r, d, seen);
+        const k: string = kidKey(r, d);
         if (k == "") return rendersFields(p, r, d, sub, seen, m);
         let held: int = 0;
         for (const e of m.ks) {
@@ -6678,20 +6715,21 @@ ${
         return { fs: o.fs, m: kidMemoWith(o.m, ks, kfull) };
     }
 
-    // The kid memo's key for a live walk of d at `seen`: d and the members of `seen` d mounts,
-    // through its renders' unconditional uses and theirs (`mounts`) — "" when d is not a
-    // declaration of p. In a program analyze accepts the second part is empty (liveKidFields above).
-    fn kidKey(r: DeclReach[], d: Sym, seen: int[]) -> string {
+    // The kid memo's key for a live walk of d: the declaration alone (liveKidFields above) — "" when d
+    // is not a declaration of p.
+    fn kidKey(r: DeclReach[], d: Sym) -> string {
         for (const x of r) {
-            if (x.id == d.id) {
-                let k: string = d.id + ":";
-                for (const y of seen) {
-                    if (x.mounts.indexOf(y) >= 0) k = k + y + ",";
-                }
-                return k;
-            }
+            if (x.id == d.id) return d.id + ":";
         }
         return "";
+    }
+
+    // Whether d is on no cycle of unconditional mounts and below none (`mountPeeled`).
+    fn mountFree(r: DeclReach[], d: Sym) -> boolean {
+        for (const x of r) {
+            if (x.id == d.id) return x.mountFree;
+        }
+        return false;
     }
 
     fn kidMemoWith(m: UseMemo, ks: KidMemo[], kfull: int[]) -> UseMemo {
