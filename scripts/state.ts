@@ -420,6 +420,11 @@ export function headingMarkerDrift(srcText?: string): {
     // Their markers belong to no heading, so they never take part in POSITIONAL pairing — otherwise the
     // run's last marker sits "directly above" the next real heading and is handed to it (s169 §0 marker
     // → `### Bug 74`, whose own `bug-74` marker was then skipped as taken).
+    // ⚠ The BLANK LINE (or a `### ` heading) ending a §0-only block is LOAD-BEARING: it is the only
+    // thing that closes the run. A real marker written on the line right after the block's last
+    // marker, with no blank line between, is read as headless too and never pairs by position — a
+    // renamed marker directly above the next heading would then leave that heading with no marker
+    // (its drift hidden). Both live blocks end in a blank line (#2181 r1 review N2); keep it so.
     const headless = new Set<number>();
     let inHeadless = false;
     for (let j = 0; j < lines.length; j++) {
