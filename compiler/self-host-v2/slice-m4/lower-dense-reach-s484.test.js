@@ -200,7 +200,7 @@ describe("a dense group of mutually recursive declarations is walked once per ro
 
 describe("a fan chain is as fast as the plain chain of its depth (s484 r1/r2; reviews s484-2178rev F-1, s484-2178-r1rev H-1/M-1)", () => {
   // `lower` alone, timed here: each program is parsed and analyzed ONCE, then lowered again and again (lower
-  // makes its memo tables afresh per call, so the runs are independent). The probes are lowered in turn, five
+  // makes its memo tables afresh per call, so the runs are independent). The probes are lowered in turn, nine
   // rounds, and each keeps its least time: a load spike in one run is dropped, and a load that comes and goes
   // falls on every probe alike.
   const analyzed = (src) => {
@@ -212,7 +212,7 @@ describe("a fan chain is as fast as the plain chain of its depth (s484 r1/r2; re
   };
   const lowerMs = (tps, times) => {
     const ms = tps.map(() => Infinity);
-    for (let round = 0; round < 5; round++) {
+    for (let round = 0; round < 9; round++) {
       tps.forEach((tp, i) => {
         const t = performance.now();
         for (let j = 0; j < times[i]; j++) mods.lower.lower(tp);
@@ -225,16 +225,17 @@ describe("a fan chain is as fast as the plain chain of its depth (s484 r1/r2; re
   // slows the chain — the memo lost or weakened (the mutant `o.m.lo <= start` stores no walk at all) slowed
   // fan400x1 as much as fan400x4 and passed. So the limit is measured on wide800 (800 declarations, each used
   // once from <main>), which neither the s483 memo nor the s484 skip touches, lowered 3 times in a row per
-  // sample so that it runs about as long as a probe. In-process ms over 8 rounds of exactly this
-  // measurement, main f9ece3ebe / r1 48c29be4d / memo off / r2:
-  //   wide800 ×3  45–61 / 84–104 / 56–96 / 73–99
-  //   fan400x1    53–59 / 74–83 / 308–424 / 73–81
-  //   fan400x4    60–65 / 79–89 / 402–509 / 76–94
-  //   pfan400x2   56–64 / 448–556 / 361–491 / 77–96
-  // Against the limit, 2.5 × the anchor + 20 ms: main at most 0.47 of it, r2 0.40, r1 at least 1.74×
-  // (pfan400x2), memo off at least 1.86× (every probe). Under 48 CPU burners on 32 cores, r2's worst sample of
-  // 15 was 0.83 of the limit (0 fails).
-  test("fan400x1, fan400x4 and pfan400x2 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms (r1: pfan400x2 over it 1.7×; memo off: every probe 1.9×)", () => {
+  // sample so that it runs about as long as a probe. In-process ms, 8 samples of exactly this measurement
+  // (nine rounds each; review s484-2178-r2rev L-1), main f9ece3ebe / r1 48c29be4d / memo off (on r2) / r2:
+  //   wide800 ×3  40–42 / 43–45 / 41–45 / 43–47
+  //   fan400x1    49–51 / 54–55 / 260–271 / 52–54
+  //   fan400x4    54–56 / 56–58 / 340–356 / 55–57
+  //   pfan400x2   52–53 / 314–320 / 308–317 / 55–58
+  // Against the limit, 2.5 × the anchor + 20 ms: main at most 0.45 of it, r2 0.45, r1 at least 2.39×
+  // (pfan400x2), memo off at least 2.65× (every probe). Under 48 CPU burners on 32 cores: r2 40 samples,
+  // 0 fails, median 0.54, worst 0.78 of the limit; r1 at least 2.28× over, memo off at least 2.04× (8 each).
+  // With five rounds (r2) the load worst was 0.83 (lane) and 0.91 (review).
+  test("fan400x1, fan400x4 and pfan400x2 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms (r1: pfan400x2 over it 2.3×; memo off: every probe 2×)", () => {
     const tps = [wide(800), fan(400, 1), fan(400, 4), pfan(400, 2)].map(analyzed);
     const [anchor, chain, wide4, pfan2] = lowerMs(tps, [3, 1, 1, 1]);
     const limit = 2.5 * anchor + 20;
