@@ -6098,7 +6098,7 @@ ${
     // The lookup runs only on skips that would lower `lo`; the common skip (of a node finished inside
     // the open walk) stays O(1). A miss — X's key here differs from every stored one, e.g. X reaches
     // back into the path — lowers `lo` as before.
-    type DeclReach:struct = { id: int, reach: int[], starFree: boolean }
+    type DeclReach:struct = { id: int, reach: int[], starFree: boolean, mounts: int[] }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
     type KidMemo:struct = { id: int, k: string, inst: InstRef, fs: ValidityOf[] }
     type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int, ks: KidMemo[], kfull: int[] }
@@ -6109,16 +6109,20 @@ ${
     // through (anywhere in it — more than the walk enters).
     fn declReaches(p: CoreProgram) -> DeclReach[] {
         let direct: DeclReach[] = [];
+        let mounted: DeclReach[] = [];
         let starred: int[] = [];
         for (const x of p.decls) {
             const rs: View[] | not = x.renders;
             let ds: int[] = [];
+            let ms: int[] = [];
             if (rs is given) {
                 ds = viewRefs(rs, []);
+                ms = mountRefs(rs);
                 const sub: Sub = { decl: x.sym, inst: InstRef.Lexical(0), live: false };
                 if (hasLiveStar(p, rs, sub)) starred = starred.concat([x.sym.id]);
             }
-            direct = direct.concat([{ id: x.sym.id, reach: ds, starFree: true }]);
+            direct = direct.concat([{ id: x.sym.id, reach: ds, starFree: true, mounts: [] }]);
+            mounted = mounted.concat([{ id: x.sym.id, reach: ms, starFree: true, mounts: [] }]);
         }
         let out: DeclReach[] = [];
         for (const x of direct) {
@@ -6127,7 +6131,7 @@ ${
             for (const y of reach) {
                 if (starred.indexOf(y) >= 0) free = false;
             }
-            out = out.concat([{ id: x.id, reach: reach, starFree: free }]);
+            out = out.concat([{ id: x.id, reach: reach, starFree: free, mounts: closeReach(mounted, x.id) }]);
         }
         return out;
     }
@@ -6175,6 +6179,33 @@ ${
             if (hasLiveStar(p, w.views, sub)) return true;
         }
         return false;
+    }
+
+    // The declarations `vs` mounts unconditionally (mountedInstances — a live walk's kids), each once.
+    fn mountRefs(vs: View[]) -> int[] {
+        let acc: int[] = [];
+        for (const v of mountedInstances(vs)) {
+            acc = match v {
+                .Instance(decl: d) :> addRef(acc, d.id),
+                .El :> acc,
+                .Text :> acc,
+                .RawText :> acc,
+                .Dyn :> acc,
+                .Cond :> acc,
+                .Each :> acc,
+                .Slot :> acc,
+                .Star :> acc,
+                .Effect :> acc,
+                .Run :> acc,
+                .Init :> acc,
+                .Request :> acc,
+                .ResetOn :> acc,
+                .Errors :> acc,
+                .Reach :> acc,
+                .Gather :> acc
+            };
+        }
+        return acc;
     }
 
     fn closeReach(direct: DeclReach[], id: int) -> int[] {
@@ -6489,7 +6520,7 @@ ${
         // Star its views name an instance through (hasLiveStar with this Sub), the linked refs namedFields
         // gave above are d's own: `I` itself and `.HandleOf(I, h)` — never `.Kid(I, …)`-rooted. So a linked
         // field of kid k is new here. Its list is deduped already (addFields built it, or it is a stored
-        // one renamed one-to-one), so only its link-free fields (`.Shared`, another declaration's
+        // one, filtered and renamed one-to-one), so only its link-free fields (`.Shared`, another declaration's
         // `.Alias`) are tested, against the link-free keys so far. The same list as addFields, without
         // building and searching the long keys of the kids' fields (a chain of 400 Star kids each binding
         // its own field: `lower` 2.3 s with addFields here). Otherwise addFields, as before.
@@ -6565,73 +6596,72 @@ ${
     }
 
     // s484 (lane s484-lower-star-fans; gap g-boot-shared-graph-walk-residue-s480 item 5, review
-    // s484-2178-r1rev O-2): a LIVE kid's walk is memoized too, keyed by the declaration and `seen`
-    // as a use's is, and given for another instance by renaming the instance it was walked for.
-    // Without it a Star whose declaration renders a fan (each declaration mounting the next k times)
-    // walked the live kid tree — k^depth nodes — even when the instances name nothing of their own
-    // (rfanb20x2 — `<*g/>` in a row, g rendering <c1/>, cI mounting cI+1 twice — `lower` 1.3 s on
-    // main 5c6e6b694, ×~4 per two levels; 50 deep never finished. Now 50 deep takes 5 ms and 800 deep
-    // 1.3 s, the order of the same chain under a plain use: 1.0 s). That holds where kid keys
-    // repeat (chains and fans); where they never repeat the walk is still per instance — see "Not
-    // closed" at the end of this comment.
+    // s484-2178-r1rev O-2): a LIVE kid's walk is memoized too, and given for another instance by
+    // renaming the instance it was walked for. Without it a Star whose declaration renders a fan
+    // (each declaration mounting the next k times) walked the live kid tree — k^depth nodes — even
+    // when the instances name nothing of their own (rfanb20x2 — `<*g/>` in a row, g rendering <c1/>,
+    // cI mounting cI+1 twice — `lower` 1.3 s on main 5c6e6b694, ×~4 per two levels; 50 deep never
+    // finished. Now 50 deep takes 5 ms and 800 deep 1.3 s, the order of the same chain under a plain
+    // use: 1.0 s).
+    // s484 (lane s484-lower-kid-linkonly; review s484-2185rev F1/F2): the key is the DECLARATION (with
+    // the members of `seen` it mounts — none in a program analyze accepts, below), and the table
+    // holds only the walk's LINKED fields. #2185 keyed a kid by `seen` as a use is (useKey) and stored
+    // its whole list from a fresh root (`done` empty). Where keys never repeat that table never hit:
+    // a live diamond ladder with guarded back-edges (rdia — a_i and b_i each mount a_{i+1} and
+    // b_{i+1}, each holds `<i if=o><a1/></i>`, so every path to a_i has its own `seen`) stayed
+    // exponential in depth, and each fresh root re-walked use nodes `done` had skipped (rdia 12 / 16
+    // / 20 deep: `lower` 27 / 203 / 2522 ms; rbig100x100 — 100 kids under one Star, each with a
+    // guarded use into a chain whose members use every kid — 720 ms, 431 on 5c6e6b694). Now 4.0 /
+    // 9.5 / 11.6 ms (40 / 80 deep: 42 / 187; the same ladder under a plain use: 40 / 198) and
+    // rbig100x100 469 (its non-Star twin: 474 — the rest is outside the kid walk).
     //
-    // Why it is exact. A kid's walk (rendersFields with a live Sub of instance I = `.Kid(…)`) reads
-    // the same inputs as a use's walk (FieldMemo above: `p`, the declaration, the members of `seen`
-    // inside declReach(d), and `done` / the memo only through skips and hits) plus I — and it reads
-    // I only to BUILD instance refs: `.Lexical(0)` names I (lexicalThrough), its own `as=` handle
-    // names `.HandleOf(I, h)` (handleThrough), its kids are `.Kid(I, k, kd)` (kidSub). Nothing
-    // tests I. So the walk for instance J is the walk for I with I renamed J where the walk put it.
-    // Those places are exactly the refs with LINKS (`.Kid` / `.HandleOf`, `links` below): the only
+    // Why a hit is exact. A kid's walk (rendersFields with a live Sub of instance I = `.Kid(…)`)
+    // reads `p`, the declaration, `seen`, `done` and the memo (only through skips and hits) and I —
+    // and it reads I only to BUILD instance refs: `.Lexical(0)` names I (lexicalThrough), its own
+    // `as=` handle names `.HandleOf(I, h)` (handleThrough), its kids are `.Kid(I, k, kd)` (kidSub).
+    // Nothing tests I. Split its list into LINKED fields (`.Kid` / `.HandleOf`, `links` below) and
+    // LINK-FREE ones (`.Shared`, another declaration's `.Alias`).
+    // (i) The link-free fields are never needed. The parent's views walk the same `<kd/>` as a USE at
+    // the same `seen` first (rendersFields: namedFields, then the kids), and that walk names every
+    // link-free field the kid's walk names — the same binds through a not-live Sub name the same
+    // link-free refs, its uses are the same uses, its mounted kids are walked as uses there (s483).
+    // So in the unskipped walk each link-free field of a kid's list occurs earlier, and addFields
+    // keeps first occurrences: dropping them changes no root's list (where that use node was
+    // skipped or hit, it named them earlier in this root — the s484 skip argument, DeclReach
+    // above). No other list holds a kid's: a live walk is never inside a use walk (Stars are
+    // program-level, `starFree`), so the use memo never stores one.
+    // (ii) The linked fields depend on nothing but the declaration. They come from d's renders —
+    // its own binds through I, its handles, the slot content written in it — and, in turn, from its
+    // mounted kids' linked fields; never from a use walk (its Sub is not live: it builds no I-rooted
+    // ref), so not from `done`, the use memo or any skip. And from `seen` only where a mounted kid's
+    // walk is cut because its declaration is on `seen` (rendersFields' first test): a declaration d
+    // mounts, through its kids and theirs (`mounts`, DeclReach above) — the key holds those. A live
+    // walk's `seen` is the Star's declaration and the chain of kids down to d, each mounting the
+    // next, so such a declaration closes a cycle of unconditional mounts, which analyze rejects
+    // (E-DECL-RENDER-CYCLE-USE): in an accepted program the key is the declaration alone, and the
+    // table is right in every root (gateDecls keeps it across roots).
+    // So the stored list, renamed, is the linked part of the list a walk here would give; and the
+    // renaming (`rebased`) is exact: every linked ref in the list is I wrapped in some links (the only
     // builders of `.Kid` / `.HandleOf` in the compiler are kidSub and handleThrough, both on a live
-    // Sub's instance, so every linked ref in the list is I wrapped in some links; every other ref
-    // (`.Shared`, another declaration's `.Alias`) has no links and names the same thing from every
-    // instance. Because I has links (it is a `.Kid`), a link-free ref is never I itself, so the
-    // renaming (`rebased`) is the same map on refs whatever I was, one-to-one on the list (two
-    // refs equal after it were equal before, so addFields' first-occurrence dedupe keeps the same
-    // fields in the same order: no second dedupe). This needs every Star a reached declaration's
-    // renders holds to name an instance built from the walk's own (a Star naming a `.Shared` /
-    // `.Alias` instance would start a linked chain from a link-free root, which may equal I) —
-    // `starFree` (DeclReach above), the same condition the s484 skip needs; today it always holds.
-    //
-    // A missed kid is walked as a FRESH ROOT: `done` empty, so it skips only use nodes that finished
-    // inside it, and is always stored. Under the s484 r1 rule (`lo`) it often would not be: a kid's
-    // renders uses the very declarations its use node (walked just before, in the parent's views)
-    // already walked, so a kid walk skips nodes finished before it, and where the use memo has no
-    // entry at that key (the use reaches back into the path, or its use node was itself skipped) the
-    // walk is refused — gen3 seed 816 stored none of its 1430 kid walks, and a back-edge chain used
-    // plainly before its Star (the test's rpre) stays exponential. Why the fresh walk is exact — one
-    // invariant (review s484-2185rev A1). Split a kid's list into its LINK-FREE fields (`.Shared`,
-    // another declaration's `.Alias`) and its LINKED ones (I-rooted `.Kid` / `.HandleOf`). (i) The
-    // link-free fields are always named first by the parent's use walk of the same `<kd/>` at the
-    // same `seen` (walked just before, in the parent's views; where that use node was skipped or
-    // hit, it named them earlier in this root), so at the parent they are redundant whatever the
-    // kid walk returns; a skip inside a kid walk can only drop link-free fields. (ii) The linked
-    // fields never come from a use walk — only from the kid's own binds, slot content, handles and
-    // mounted kids — so they do not depend on `done` or on any skip. So a fresh root and a
-    // shared-`done` walk give every list above the same fields in the same order (addFields keeps
-    // first occurrences), and the stored list is right for every later hit at the key. It skips
-    // nothing finished before it, so it leaves every open walk's `lo` alone. The use nodes it finished join `done` after the
-    // root's (they finished last; one already there keeps its place), so later skips see them as
-    // before. A hit adds nothing to `done` (as a use's hit). The table has its own cap (useMemoCap
-    // per declaration, `kfull`); a capped, keyless or not-`starFree` kid is walked as before. A
+    // Sub's instance); a link-free ref has no links, so it is never I (a `.Kid`) — the renaming is
+    // the same map whatever I was, one-to-one on the list, so addFields' first-occurrence dedupe
+    // keeps the same fields in the same order (no second dedupe). This needs every Star a reached
+    // declaration's renders holds to name an instance built from the walk's own (a Star naming a
+    // `.Shared` / `.Alias` instance would start a linked chain from a link-free root, which may equal
+    // I) — `starFree`, the condition the s484 skip needs; today it always holds.
+    // A miss is walked as main walks it — the same `done` and memo — and its whole list returned;
+    // only its linked part is stored, and that part does not depend on skips, so no store rule (the
+    // s484 r1 `lo`) is needed and the walk costs what it cost before: the table only removes walks.
+    // It has its own cap (useMemoCap per declaration, `kfull`; one key per declaration in an accepted
+    // program, so it is not reached); a capped, keyless or not-`starFree` kid is walked as before. A
     // Star's own node (starFields) is not memoized: its instance may have no links, and it is walked
     // once per `<*x/>`.
-    //
-    // Not closed (gap item 5; review s484-2185rev F1/F2). Where kid keys never repeat the table
-    // never hits, fills to the cap, and the walk stays per instance: a live diamond ladder with
-    // guarded back-edges (rdia — every path to a_i has its own `seen`, so every key differs) is
-    // exponential in depth here as on main, and slower by a constant (×1.5–2.3; ×1.4–1.7 on rbig,
-    // W distinct kids under one Star), because each fresh root re-walks use nodes main skipped by
-    // `done`, whose use-memo keys hold the kid on the path and miss. Outputs are equal. Candidate
-    // follow-up: key a kid by its declaration alone and store only its linked fields — (i) makes
-    // the rest redundant, (ii) makes them independent of skips, and E-DECL-RENDER-CYCLE-USE makes
-    // them independent of the key; linear on rdia in the review's probe.
     fn liveKidFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m: UseMemo) -> FieldsOut {
         const n: int = links(sub.inst);
         if (!sub.live || n == 0 || seen.indexOf(d.id) >= 0 || m.kfull.indexOf(d.id) >= 0 || !starFree(r, d)) {
             return rendersFields(p, r, d, sub, seen, m);
         }
-        const k: string = useKey(r, d, seen);
+        const k: string = kidKey(r, d, seen);
         if (k == "") return rendersFields(p, r, d, sub, seen, m);
         let held: int = 0;
         for (const e of m.ks) {
@@ -6640,24 +6670,28 @@ ${
                 held = held + 1;
             }
         }
-        // A fresh root at this node: `done` empty (see the comment above).
-        const o: FieldsOut = rendersFields(p, r, d, sub, seen, { es: m.es, full: m.full, done: [], lo: 0, ks: m.ks, kfull: m.kfull });
-        const back: UseMemo = { es: o.m.es, full: o.m.full, done: doneAfter(m.done, o.m.done), lo: m.lo, ks: o.m.ks, kfull: o.m.kfull };
-        if (back.kfull.indexOf(d.id) >= 0) return { fs: o.fs, m: back };
-        const ks: KidMemo[] = back.ks.concat([{ id: d.id, k: k, inst: sub.inst, fs: o.fs }]);
-        let kfull: int[] = back.kfull;
+        const o: FieldsOut = rendersFields(p, r, d, sub, seen, m);
+        if (o.m.kfull.indexOf(d.id) >= 0) return o;
+        const ks: KidMemo[] = o.m.ks.concat([{ id: d.id, k: k, inst: sub.inst, fs: o.fs.filter(f => linkedField(f)) }]);
+        let kfull: int[] = o.m.kfull;
         if (held + 1 >= useMemoCap()) kfull = kfull.concat([d.id]);
-        return { fs: o.fs, m: kidMemoWith(back, ks, kfull) };
+        return { fs: o.fs, m: kidMemoWith(o.m, ks, kfull) };
     }
 
-    // The root's `done` after a kid walked as a fresh root: the use nodes that walk finished, after
-    // the root's own (they finished last), each once.
-    fn doneAfter(done: int[], more: int[]) -> int[] {
-        let out: int[] = done;
-        for (const x of more) {
-            if (out.indexOf(x) < 0) out = out.concat([x]);
+    // The kid memo's key for a live walk of d at `seen`: d and the members of `seen` d mounts,
+    // through its renders' unconditional uses and theirs (`mounts`) — "" when d is not a
+    // declaration of p. In a program analyze accepts the second part is empty (liveKidFields above).
+    fn kidKey(r: DeclReach[], d: Sym, seen: int[]) -> string {
+        for (const x of r) {
+            if (x.id == d.id) {
+                let k: string = d.id + ":";
+                for (const y of seen) {
+                    if (x.mounts.indexOf(y) >= 0) k = k + y + ",";
+                }
+                return k;
+            }
         }
-        return out;
+        return "";
     }
 
     fn kidMemoWith(m: UseMemo, ks: KidMemo[], kfull: int[]) -> UseMemo {
