@@ -34,14 +34,19 @@
 // THE STORE GUARDS — a build is still USED, but is not STORED, and its failure is not RECORDED (it runs
 // uncached, with a warning), when:
 //   - (child) the key the child hashed before loading impl#1 is not the key this process locked, or the
-//     child's key after the build differs from it, or a key file's mtime is at or after the child's first
-//     hash (an edit during the build, even one reverted before it ended);
+//     child's key after the build differs from it, or a key file's stat (mtime, ctime, size) after the build
+//     differs from the child's snapshot taken before its first hash — an edit during the build, even one
+//     reverted before it ended with its old mtime put back (`touch -r`, `cp -p`, `rsync -t`: the kernel-set
+//     ctime still moved; NIT-F of the #2179 r2 review). Equality with the snapshot, not "newer than the
+//     start": a key file with a future mtime does not refuse every build. Residual: an edit + revert whose
+//     final ctime lands in the same kernel timestamp tick as the snapshot's (see bundle-build-child.js);
 //   - (in-process) the code part of the key (codeHash: impl#1, native-parser, runtime, the build/load/lint
 //     code, package.json, bun.lock, KEY_ENV) on disk differs from the snapshot taken when this module was
-//     first evaluated, or — for the real repo — a code file was modified after this process started
-//     (performance.timeOrigin: whatever it loaded, it loaded after it started), or the key recomputed after
-//     the build differs from the key computed before it. Residual (in-process only): a mtime-preserving
-//     copy (cp -p, rsync -t, touch -d) over a file loaded before this module evaluated;
+//     first evaluated, or — for the real repo — a code file's CTIME is at or after this process's start
+//     (performance.timeOrigin: whatever it loaded, it loaded after it started; the ctime, because a
+//     mtime-preserving copy — cp -p, rsync -t, touch -r/-d — cannot put it back, and a future mtime cannot
+//     refuse every build), or the key recomputed after the build differs from the key computed before it.
+//     Residual (in-process only): a write within the kernel timestamp tick of the process start;
 //   - it emitted a chunk for a source file the key does not cover (a new import outside the keyed set).
 //     This one is DETERMINISTIC (the same inputs refuse the same way), so it is recorded too: a
 //     `<key>.nocache` marker (under the guards above) for FAIL_TTL lets waiters and later processes build
@@ -62,7 +67,9 @@
 //     rename their own lock over it — never an instant with no lock); a holder removes the lock only
 //     while it still holds its own token. A waiter that waits past the wait bound builds itself. Never a
 //     deadlock, never an unbounded hang;
-//   - a build that THROWS leaves `<key>.fail` (the error text) for FAIL_TTL; a waiter, or a later process,
+//   - a build that THROWS leaves `<key>.fail` (the error text — for a child build, with the child's stack:
+//     the error re-thrown here carries it in its message and `cause`, and the child's output is forwarded
+//     to stderr; LOW-A of the #2179 r2 review) for FAIL_TTL; a waiter, or a later process,
 //     re-throws it instead of repeating the failed build (N processes would otherwise fail one after the
 //     other, each behind the lock). The marker passes the store guards first (MED-A of the #2179 r1
 //     review): a failure by code or of sources the key does not name — an old compiler, a half-saved
@@ -107,6 +114,7 @@ export const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 export const KEY_ENV = ["SCRML_STRICT_BOUNDARY"];
 
 const LOCK_STALE_MS = 30 * 60 * 1000;
+const MAX_REKEYS = 3;
 const POLL_MS = 200;
 
 function envInt(name, dflt) {
@@ -209,11 +217,19 @@ export function codeHash(root = REPO_ROOT) {
 // build of the real bundles runs in a child (THE CHILD BUILD) and does not rely on it.
 const LOADED_CODE = codeHash(REPO_ROOT);
 
-/** A code file modified at or after this process started (it may differ from what the process loaded), or null. */
-function codeModifiedSinceStart(root) {
-  const start = performance.timeOrigin;
+/**
+ * A code file written at or after `start` (this process's start: it may differ from what the process
+ * loaded) as { file, why }, or null. Judged by the CTIME, which the kernel sets on every write and
+ * `touch -r` / `cp -p` / `rsync -t` cannot put back — not the mtime, which they can, and which a skewed
+ * clock or `touch -d` can put in the future, refusing every build (NIT-F of the #2179 r2 review).
+ */
+function codeModifiedSinceStart(root, start = performance.timeOrigin) {
+  const now = Date.now();
   for (const f of codeFiles(root)) {
-    try { if (statSync(f).mtimeMs >= start) return f; } catch { return f; }
+    let st;
+    try { st = statSync(f); } catch { return { file: f, why: "it disappeared" }; }
+    if (st.ctimeMs > now + 1000) return { file: f, why: `its change time ${new Date(st.ctimeMs).toISOString()} is in the future (now ${new Date(now).toISOString()}: the clock moved back?) — every in-process build is refused until it is rewritten after that time` };
+    if (st.ctimeMs >= start) return { file: f, why: `it was written at ${new Date(st.ctimeMs).toISOString()}, after this process started at ${new Date(start).toISOString()}` };
   }
   return null;
 }
@@ -454,10 +470,41 @@ const sleep = (ms) => Bun.sleepSync(ms);
 
 /** Internals for the lock tests (bundle-cache.test.js). */
 export const __lock = { tryLock, staleLock, takeOverLock, releaseLock };
+/** Internals for the store-guard tests (bundle-cache.test.js). */
+export const __guards = { codeModifiedSinceStart };
 
 // ── the child build (THE CHILD BUILD in the header) ───────────────────────────────────────────────────
 
 const CHILD_JS = join(import.meta.dir, "bundle-build-child.js");
+
+/**
+ * The child's stdout and stderr (impl#1's debug logging, a crash report) on this process's STDERR, when
+ * there is any (LOW-A of the #2179 r2 review). Never on stdout: scrml-boot / lsp-boot's stdout is their
+ * product (lsp-boot speaks LSP on it).
+ */
+function forwardChildOutput(p) {
+  const out = (p.stdout?.toString() ?? "") + (p.stderr?.toString() ?? "");
+  if (out.trim() === "") return;
+  try { process.stderr.write(`bundle cache: output of the build process:\n${out.endsWith("\n") ? out : out + "\n"}`); } catch { /* best-effort */ }
+}
+
+/**
+ * The child's build failure as an Error in this process (LOW-A of the #2179 r2 review): its name, its
+ * message, and its STACK — the frame inside impl#1 that threw — both in the message (so it is in the
+ * `.fail` marker and every re-throw of it) and as `cause` (an Error whose `stack` is the child's).
+ */
+function childError(r) {
+  const message = typeof r.message === "string" ? r.message : String(r.message);
+  const stack = typeof r.stack === "string" && r.stack ? r.stack : message;
+  const cause = new Error(message);
+  cause.name = typeof r.name === "string" ? r.name : "Error";
+  cause.stack = stack;
+  // (a stack that does not already lead with the message gets it, so the text reads as one report)
+  const report = stack.includes(message) ? stack : `${cause.name}: ${message}\n${stack}`;
+  const e = new Error(`${message}\n(in the build process: ${report})`, { cause });
+  e.name = cause.name;
+  return e;
+}
 
 /**
  * Run `child` ({ module, fn, args }: `module`'s export `fn` called with `args` builds the bundle) in a
@@ -470,7 +517,8 @@ function childBuild(child, { key, identity, inputFiles, root, scratch }) {
   const outFile = base + ".out.tmp";
   try {
     writeFileSync(reqFile, JSON.stringify({ root, identity, inputFiles, module: child.module, fn: child.fn, args: child.args, out: outFile }), { mode: 0o600, flag: "wx" });
-    const p = Bun.spawnSync([process.execPath, CHILD_JS, reqFile], { cwd: root, env: process.env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const p = Bun.spawnSync([process.execPath, CHILD_JS, reqFile], { cwd: root, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    forwardChildOutput(p);
     const got = readTrusted(outFile, "build result");
     if (!got) {
       const tail = p.stderr.toString().trim().split("\n").slice(-20).join("\n");
@@ -481,8 +529,11 @@ function childBuild(child, { key, identity, inputFiles, root, scratch }) {
     let refusal = null;
     if (r.pre !== key) refusal = "the inputs on disk changed between this process computing the key and the build starting, so the build does not match the key";
     else if (r.post !== r.pre) refusal = "an input changed while the build ran, so the build may not match the key computed before it";
-    else if (r.modified) refusal = `${relative(root, r.modified)} was modified while the build ran (perhaps reverted since), so the build may not match the key`;
-    if (!r.ok) return { error: new Error(r.message), refusal };
+    else if (r.modified) {
+      const m = typeof r.modified === "string" ? { file: r.modified, why: "" } : r.modified;
+      refusal = `${relative(root, m.file)} was modified while the build ran${m.why ? ` (${m.why})` : ""} — perhaps reverted since, so the build may not match the key`;
+    }
+    if (!r.ok) return { error: childError(r), refusal };
     return { built: { chunks: r.chunks, warnings: r.warnings }, refusal };
   } finally {
     rmSync(reqFile, { force: true });
@@ -503,8 +554,16 @@ function childBuild(child, { key, identity, inputFiles, root, scratch }) {
  * $SCRML_BUNDLE_LOCK_WAIT_S or 900 s), root (repo root; a test passes a fake tree), codeSnapshot (in-process
  * builds: the codeHash of the code the build runs; default: this module's load-time snapshot for the real
  * repo, the current hash for another root).
+ * RE-KEY (NIT-G of the #2179 r2 review): the lock's holder hashes the key again before it builds. When the
+ * inputs moved while it waited (an edit during a hook run: the previous holder's build was refused, not
+ * stored), a build under the old key would be refused too — and every waiter would repeat it, one after the
+ * other. So it releases the old key's lock and starts over under the new key, where the waiters converge on
+ * ONE stored build. (The alternative — storing a refused build under the child's `pre` key when
+ * pre == post and nothing was modified — stores the new inputs' build, but the waiters poll the OLD key's
+ * entry and would still each take its lock and build; re-keying fixes the waiters, and costs one hash.)
+ * Bounded (MAX_REKEYS): inputs that change on every hash are built, refused and used, as before.
  */
-export function cachedBundleChunks({ bundle, modules, inputFiles, build, child, dir = cacheDir(), rebuild = false, log, warn = log, keep, waitMs, root = REPO_ROOT, codeSnapshot }) {
+export function cachedBundleChunks({ bundle, modules, inputFiles, build, child, dir = cacheDir(), rebuild = false, log, warn = log, keep, waitMs, root = REPO_ROOT, codeSnapshot, rekeys = 0 }) {
   keep ??= envInt("SCRML_BUNDLE_CACHE_KEEP", 24);
   waitMs ??= envInt("SCRML_BUNDLE_LOCK_WAIT_S", 900) * 1000;
   codeSnapshot ??= root === REPO_ROOT ? LOADED_CODE : codeHash(root);
@@ -554,7 +613,7 @@ export function cachedBundleChunks({ bundle, modules, inputFiles, build, child, 
     if (codeHash(root) !== codeSnapshot) return "the compiler / build code on disk changed after this process loaded it, so this build (by the loaded code) does not match the key (hashed from disk)";
     if (root === REPO_ROOT) {
       const m = codeModifiedSinceStart(root);
-      if (m) return `${relative(root, m)} was modified after this process started, so the code it loaded may not be the code the key names`;
+      if (m) return `${relative(root, m.file)} was modified after this process started (${m.why}), so the code it loaded may not be the code the key names`;
     }
     if (bundleKey(inputFiles, identity, root) !== key) return "an input changed while the build ran, so the build may not match the key computed before it";
     return null;
@@ -599,6 +658,12 @@ export function cachedBundleChunks({ bundle, modules, inputFiles, build, child, 
   if (u0) return u0;
   const deadline = Date.now() + waitMs;
   let waited = false;
+  const REKEY = Symbol("rekey");
+  const restart = () => cachedBundleChunks({ bundle, modules, inputFiles, build, child, dir, rebuild, log, warn, keep, waitMs, root, codeSnapshot, rekeys: rekeys + 1 });
+  const holder = (token) => {
+    const r = asHolder(token);
+    return r === REKEY ? restart() : r;
+  };
   const asHolder = (token) => {
     try {
       const h = hit(); // published while we raced for the lock
@@ -607,6 +672,11 @@ export function cachedBundleChunks({ bundle, modules, inputFiles, build, child, 
       if (f) throw f;
       const u = uncacheable(); // or was found uncacheable
       if (u) return u;
+      // (only after waiting: a holder that took the lock at once hashed the key a moment ago)
+      if (waited && rekeys < MAX_REKEYS && bundleKey(inputFiles, identity, root) !== key) {
+        log?.("bundle cache: the inputs changed while waiting for the lock; starting over under the new key…");
+        return REKEY; // released by the finally below, before the restart takes the new key's lock
+      }
       if (!waited) log?.("bundle cache: building the bootstrap bundle with impl#1 (stored for later processes)…");
       return buildAndStore();
     } finally {
@@ -619,12 +689,12 @@ export function cachedBundleChunks({ bundle, modules, inputFiles, build, child, 
       warn?.(`bundle cache: cannot lock (${e.message}); building unlocked`);
       return buildAndStore();
     }
-    if (token) return asHolder(token);
+    if (token) return holder(token);
     if (!waited) { waited = true; log?.("bundle cache: another process is building this bundle; waiting for it…"); }
     const judged = staleLock(lock);
     if (judged !== null) {
       const t = takeOverLock(lock, judged);
-      if (t) return asHolder(t);
+      if (t) return holder(t);
       // another breaker holds `.break` (or the lock changed): poll, never spin (NIT-C)
       sleep(POLL_MS);
       continue;

@@ -10,6 +10,9 @@
 // (LOW-3), the key's env / scrml.toml / symlinks (NIT-1) and the lock takeover (NIT-2). s484 r2 (the r1
 // review): the child build (R1-HIGH-1: impl#1 loaded into the shared bun-test registry before this module),
 // the guarded failure marker (MED-A), no busy spin on a dead breaker (NIT-C), the uncacheable marker (NIT-D).
+// s484-bundle-cache-followup (the r2 review): a child's stack and output reach the parent (LOW-A); the
+// child's stat snapshot — ctime: an mtime-preserving edit + revert, a future mtime (NIT-F); waiters re-key
+// when the inputs move (NIT-G).
 //
 // This file tests the cache ITSELF, so the cache variables a run may export (an off switch, a verbose
 // flag, a directory) are removed for its duration and from every child it spawns (MED-1).
@@ -750,6 +753,8 @@ function fakeImpl1Repo(label = "OLD") {
   // (absent before r2: the r1 code then builds in-process, which is what the "fails on 8f3a09cb1" check runs)
   if (existsSync(CHILD_BUILD_JS)) copyFileSync(CHILD_BUILD_JS, join(sm1, "bundle-build-child.js"));
   writeFileSync(join(r.root, r.files.impl1), `export const label = ${JSON.stringify(label)};\n`);
+  // a package.json bun can parse: the build process runs in this tree, and its stderr now reaches ours (LOW-A)
+  writeFileSync(join(r.root, r.files.pkg), `{ "name": "fake-repo" }\n`);
   writeFileSync(join(sm1, "harness.js"), `
     import { cachedBundleChunks } from "./bundle-cache.js";
     import { label } from "../../src/api.js";
@@ -884,7 +889,8 @@ describe("R1-HIGH-1 (the #2179 r1 review): impl#1 loaded BEFORE bundle-cache.js 
     expect(freshLoad(r, dir)).toEqual({ cached: true, src: "/* impl#1 NEW */" });
     const b = fakeImpl1Repo("BUGGY");
     const bdir = scratch("cache");
-    expect(freshLoad(b, bdir).threw).toBe("E-IMPL1-BUG (the old compiler)");
+    // LOW-A: the message leads with the error's own text, then the build process's stack
+    expect(freshLoad(b, bdir).threw.split("\n")[0]).toBe("E-IMPL1-BUG (the old compiler)");
     expect(freshLoad(b, bdir).threw).toContain("the failure is reused");
   }, { timeout: 60000 });
 });
@@ -983,4 +989,167 @@ describe("NIT-C / NIT-D (the #2179 r1 review)", () => {
     expect(get({ rebuild: true }).cached).toBe(false);
     expect(builds).toBe(3);
   });
+});
+
+// ── s484-bundle-cache-followup (the #2179 r2 review) ──────────────────────────────────────────────────
+
+describe("LOW-A (the #2179 r2 review): an impl#1 crash in the child keeps its stack and output", () => {
+  test("probe boom: a throw inside the fake impl#1 reaches the parent with the compiler's frame (message, `cause`, the .fail marker) and the child's output", () => {
+    const r = fakeImpl1Repo("NEW");
+    const dir = scratch("cache");
+    // the probe's injected crash: a TypeError at the top of compileScrml, after some debug logging
+    writeFileSync(r.impl1, `
+      export const label = "NEW";
+      export function compileScrml() {
+        console.error("IMPL1-DEBUG: compiling (stderr)");
+        console.log("IMPL1-DEBUG: compiling (stdout)");
+        null.boomField;
+        return { chunks: [], warnings: [] };
+      }
+    `);
+    const script = join(tmp, `boom-${n++}.mjs`);
+    writeFileSync(script, `
+      import { cachedBundleChunks } from ${JSON.stringify(CACHE_JS)};
+      const [root, impl1, dir, bundle, inputFiles, modules] = process.argv.slice(2);
+      try {
+        cachedBundleChunks({ bundle, modules: JSON.parse(modules), inputFiles: JSON.parse(inputFiles), dir, root, warn: () => {},
+          child: { module: impl1, fn: "compileScrml", args: [] } });
+        console.log(JSON.stringify({ ok: true }));
+      } catch (e) {
+        console.log(JSON.stringify({ name: e.name, message: e.message, cause: e.cause ? { name: e.cause.name, stack: e.cause.stack } : null }));
+      }
+    `);
+    const run = () => {
+      const p = Bun.spawnSync(["bun", script, r.root, r.impl1, dir, r.bundle, JSON.stringify(r.inputFiles), JSON.stringify(r.modules)], { env: cleanEnv(), stdout: "pipe", stderr: "pipe" });
+      expect(p.exitCode).toBe(0);
+      return { out: JSON.parse(p.stdout.toString().trim()), stderr: p.stderr.toString() };
+    };
+    const a = run();
+    // the class, the text, and the frame inside the compiler (on 0de49118c: Error, frames of childBuild only)
+    expect(a.out.name).toBe("TypeError");
+    expect(a.out.message.split("\n")[0]).toContain("boomField");
+    expect(a.out.message).toContain("in the build process:");
+    expect(a.out.message).toMatch(/compileScrml .*compiler\/src\/api\.js:\d+/);
+    expect(a.out.cause.name).toBe("TypeError");
+    expect(a.out.cause.stack).toMatch(/compileScrml .*compiler\/src\/api\.js:\d+/);
+    // the child's output reached the parent's stderr (both of its streams; never the parent's stdout)
+    expect(a.stderr).toContain("bundle cache: output of the build process:");
+    expect(a.stderr).toContain("IMPL1-DEBUG: compiling (stderr)");
+    expect(a.stderr).toContain("IMPL1-DEBUG: compiling (stdout)");
+    // the .fail marker keeps the full text: a later process's re-throw still names the frame
+    const marker = readdirSync(dir).filter((f) => f.endsWith(".fail"));
+    expect(marker.length).toBe(1);
+    expect(JSON.parse(readFileSync(join(dir, marker[0]), "utf8")).message).toMatch(/compiler\/src\/api\.js:\d+/);
+    const b = run();
+    expect(b.out.message).toContain("the failure is reused");
+    expect(b.out.message).toMatch(/compileScrml .*compiler\/src\/api\.js:\d+/);
+    expect(b.stderr).toBe(""); // no build ran
+  }, { timeout: 60000 });
+});
+
+describe("NIT-F (the #2179 r2 review): the child compares a per-file stat snapshot (ctime too), not mtime >= start", () => {
+  test("probe cache-revert-p: an edit + revert during the build with the old mtime put back (cp -p, touch -r) is NOT stored", () => {
+    const r = fakeImpl1Repo("NEW");
+    const dir = scratch("cache");
+    const mod = join(r.root, r.files.module);
+    const ref = join(tmp, `revert-p-ref-${n++}`);
+    const before = statSync(mod);
+    const builder = join(r.root, "compiler/self-host-v2/slice-m1/builder-p.js");
+    writeFileSync(builder, `
+      import { readFileSync, writeFileSync } from "node:fs";
+      export function revertP(mod, ref) {
+        const ok = (p) => { if (p.exitCode !== 0) throw new Error(p.stderr.toString()); };
+        ok(Bun.spawnSync(["cp", "-p", mod, ref]));             // the original, mtime kept
+        const t = readFileSync(mod, "utf8");
+        writeFileSync(mod, "// half-saved\\n");                // an edit impl#1 may read…
+        writeFileSync(mod, t);                                  // …reverted
+        ok(Bun.spawnSync(["touch", "-r", ref, mod]));          // with its old mtime put back
+        return { chunks: [{ name: "core.client.js", deps: [], src: "/* read mid-edit */" }], warnings: [] };
+      }
+    `);
+    const warns = [];
+    const got = cachedBundleChunks({ bundle: r.bundle, modules: r.modules, inputFiles: r.inputFiles, dir, root: r.root, warn: (s) => warns.push(s),
+      child: { module: builder, fn: "revertP", args: [mod, ref] } });
+    expect([got.cached, got.chunks[0].src]).toEqual([false, "/* read mid-edit */"]);
+    // the probe's shape held: content, size and mtime are back as they were (on 0de49118c this was stored)
+    const after = statSync(mod);
+    expect([after.mtimeMs, after.size]).toEqual([before.mtimeMs, before.size]);
+    expect(warns.join("\n")).toContain("compiler/self-host-v2/core.scrml was modified while the build ran");
+    expect(warns.join("\n")).toContain("ctime");
+    expect(readdirSync(dir).filter((f) => f.endsWith(".json"))).toEqual([]);
+  }, { timeout: 60000 });
+
+  test("a key file with a FUTURE mtime (a skewed clock, touch -d) does not refuse every build: stored, then hit", () => {
+    const r = fakeImpl1Repo("NEW");
+    const dir = scratch("cache");
+    const future = new Date(Date.now() + 24 * 3600 * 1000);
+    utimesSync(r.impl1, future, future);
+    const warns = [];
+    const get = () => cachedBundleChunks({ bundle: r.bundle, modules: r.modules, inputFiles: r.inputFiles, dir, root: r.root, warn: (s) => warns.push(s),
+      child: { module: r.harness, fn: "buildBundleChunks", args: [r.bundle, r.modules] } });
+    expect(get().cached).toBe(false);
+    expect(warns).toEqual([]); // on 0de49118c: "compiler/src/api.js was modified while the build ran", every time
+    expect(get().cached).toBe(true);
+  }, { timeout: 60000 });
+
+  test("in-process guard (codeModifiedSinceStart): judged by ctime — a future mtime is not a write, an mtime put back is; it names the file and why", () => {
+    const r = fakeRepo();
+    const impl1 = join(r.root, r.files.impl1);
+    const guard = bc.__guards.codeModifiedSinceStart;
+    const future = new Date(Date.now() + 24 * 3600 * 1000);
+    utimesSync(impl1, future, future); // (this sets the ctime to now: judge from just after it)
+    Bun.sleepSync(20);
+    expect(guard(r.root, Date.now())).toBeNull();
+    const start = Date.now();
+    Bun.sleepSync(20);
+    const old = statSync(impl1);
+    writeFileSync(impl1, "// edited\n");
+    utimesSync(impl1, old.atime, old.mtime); // an mtime-preserving write
+    const m = guard(r.root, start);
+    expect(m.file).toBe(impl1);
+    expect(m.why).toContain("after this process started");
+  });
+});
+
+describe("NIT-G (the #2179 r2 review): waiters on a key whose inputs moved re-key instead of each repeating a refused build", () => {
+  test("N waiters, a source edited during the first build: at most one refused build, then the new key is built ONCE and the rest hit", async () => {
+    const r = fakeRepo();
+    const dir = scratch("cache");
+    const log = join(tmp, `rekey-builds-${n++}.log`);
+    const script = join(tmp, `rekey-racer-${n++}.mjs`);
+    writeFileSync(script, `
+      import { appendFileSync, readFileSync } from "node:fs";
+      import { cachedBundleChunks } from ${JSON.stringify(CACHE_JS)};
+      const [root, dir, log, bundle, mod, ...rest] = process.argv.slice(2);
+      const warns = [];
+      const got = cachedBundleChunks({ bundle, modules: JSON.parse(rest[1]), inputFiles: JSON.parse(rest[0]), dir, root, warn: (s) => warns.push(s), build: () => {
+        appendFileSync(log, process.pid + "\\n");
+        const src = readFileSync(mod, "utf8");
+        Bun.sleepSync(2500); // a slow build: the source is edited while the first one runs
+        return { chunks: [{ name: "core.client.js", deps: [], src: "/* " + src.trim() + " */" }], warnings: [] };
+      } });
+      console.log(JSON.stringify({ cached: got.cached, key: got.key, src: got.chunks[0].src, refused: warns.filter((w) => w.includes("not storing")).length }));
+    `);
+    const mod = join(r.root, r.files.module);
+    const oldKey = keyOf(r);
+    const N = 5;
+    const procs = Array.from({ length: N }, () => Bun.spawn(["bun", script, r.root, dir, log, r.bundle, mod, JSON.stringify(r.inputFiles), JSON.stringify(r.modules)], { env: cleanEnv(), stdout: "pipe", stderr: "pipe" }));
+    // the first build has started (the other racers are waiting on the old key's lock by now): edit the source
+    for (let i = 0; i < 400 && !(existsSync(log) && readFileSync(log, "utf8").trim() !== ""); i++) await Bun.sleep(25);
+    await Bun.sleep(500);
+    writeFileSync(mod, "// EDITED during the build\n");
+    const newKey = keyOf(r);
+    const outs = await Promise.all(procs.map(async (p) => { await p.exited; return JSON.parse((await new Response(p.stdout).text()).trim()); }));
+    const builds = readFileSync(log, "utf8").trim().split("\n").length;
+    expect(oldKey).not.toBe(newKey);
+    // on 0de49118c: N builds, one after the other, every one refused, nothing stored
+    expect(builds).toBe(2);
+    expect(outs.reduce((a, o) => a + o.refused, 0)).toBeLessThanOrEqual(1);
+    expect(readdirSync(dir).filter((f) => f.endsWith(".json"))).toEqual([`${newKey}.json`]);
+    // every racer but the first got the new key's build: one built it, the rest hit
+    const moved = outs.filter((o) => o.key === newKey);
+    expect(moved.length).toBe(N - 1);
+    for (const o of moved) expect(o.src).toBe("/* // EDITED during the build */");
+    expect(moved.filter((o) => !o.cached).length).toBe(1);
+  }, { timeout: 90000 });
 });
