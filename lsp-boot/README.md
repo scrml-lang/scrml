@@ -40,9 +40,10 @@ bun run lsp-boot/server.ts --stdio        # or: bun run lsp:boot
 | hang | a current compile running past `SCRML_BOOT_LSP_TIMEOUT_MS` (default 10000) → one Error, `scrml-boot crashed: the compile did not finish …`; the worker is restarted |
 | crash | a bootstrap exception, a worker death, or a bundle that will not load → one Error on line 1, `scrml-boot crashed: …` (code `scrml-boot-crash`). A buffer is never silently clean |
 
-The bootstrap bundle loads once, at `initialize`, from the disk cache (`~/.cache/scrml/boot-bundle`;
-see `scripts/scrml-boot.ts`). If the bootstrap or impl#1 sources changed since the last build, the
-first start builds it with impl#1 (~10–15 s); diagnostics appear when it is done. **Restart the
+The bootstrap bundle loads once, at `initialize`, from the disk cache (`$SCRML_BOOT_CACHE_DIR`, else
+`$XDG_CACHE_HOME/scrml/boot-bundle`, else `~/.cache/scrml/boot-bundle`; `SCRML_BUNDLE_CACHE=0` turns it
+off — every start builds; see `scripts/scrml-boot.ts`). If the bootstrap or impl#1 sources changed since
+the last build, the first start builds it with impl#1 (~55 s); diagnostics appear when it is done. **Restart the
 server** (`:LspRestart`) after pulling compiler changes. Server logs go to `window/logMessage`
 (`:LspLog` in nvim).
 
