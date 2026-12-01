@@ -257,6 +257,62 @@ describe("state.ts §3d — a marker at the end of the previous entry's body is 
   });
 });
 
+// S484 follow-up (SF1 of the #2181 r1 review). Under the marker-ABOVE convention, entry B's marker
+// sits at the end of entry A's body. The "A owns a body marker" test was computed flat, so B's marker
+// counted as A's — and A's own marker (directly above A) was then pushed UP to the heading above A.
+// The test is now computed bottom-up: a body marker that the directly-above rule hands to the NEXT
+// heading is not owned by the current one. All three fail on 6f46a42bb's state.ts.
+describe("state.ts §3e — consecutive marker-ABOVE entries keep their own markers (bottom-up ownership)", () => {
+  const twoAbove = (aStatus, bStatus) => [
+    "### g-p — id-paired, marker below — `NEW S1; LOW; open`",
+    "<!-- @gap id=g-p sev=LOW status=open -->",
+    "",
+    `<!-- @gap id=a-renamed sev=LOW status=${aStatus} -->`,
+    "### A-HEAD — renamed, marker above — `NEW S1; LOW; open`",
+    "body",
+    `<!-- @gap id=b-renamed sev=LOW status=${bStatus} -->`,
+    "### B-HEAD — renamed, marker above — `NEW S1; LOW; open`",
+    "body",
+  ].join("\n");
+
+  test("two consecutive renamed marker-above entries: B's drift is B's, A still owns its marker", () => {
+    const r = headingMarkerDrift(twoAbove("open", "resolved"));
+    // 6f46a42bb: A "owned" B's marker, so A's own marker went up to id-paired g-p (dropped) and A
+    // read as noMarker — inspected 2, noMarker 1.
+    expect(r.drift.map((d) => [d.id, d.heading, d.marker])).toEqual([["B-HEAD", "open", "resolved"]]);
+    expect(r.inspected).toBe(3);
+    expect(r.noMarker).toBe(0);
+  });
+
+  test("two consecutive renamed marker-above entries: A's own drift is not hidden", () => {
+    const r = headingMarkerDrift(twoAbove("resolved", "open"));
+    // 6f46a42bb: A had no marker, so its real drift was HIDDEN (drift []).
+    expect(r.drift.map((d) => [d.id, d.heading, d.marker])).toEqual([["A-HEAD", "open", "resolved"]]);
+    expect(r.inspected).toBe(3);
+    expect(r.noMarker).toBe(0);
+  });
+
+  test("three renamed marker-above entries in a chain: no shift-by-one", () => {
+    const text = [
+      "<!-- @gap id=p-renamed sev=LOW status=open -->",
+      "### P-HEAD — x — `NEW S1; LOW; open`",
+      "body",
+      "<!-- @gap id=a-renamed sev=LOW status=resolved -->",
+      "### A-HEAD — x — `NEW S1; LOW; resolved`",
+      "body",
+      "<!-- @gap id=b-renamed sev=LOW status=open -->",
+      "### B-HEAD — x — `NEW S1; LOW; open`",
+      "body",
+    ].join("\n");
+    const r = headingMarkerDrift(text);
+    // 6f46a42bb: P and A both "owned" the next entry's marker, so P was paired with A's marker
+    // (a false drift on P) and A with nothing.
+    expect(r.drift).toEqual([]);
+    expect(r.inspected).toBe(3);
+    expect(r.noMarker).toBe(0);
+  });
+});
+
 describe("state.ts §4 — the malformed cross-check is attribute-ORDER-independent (g-state-malformed-crosscheck-assumes-id-first)", () => {
   test("a well-formed marker with sev=/status= BEFORE id= parses (does not trip a false 'dropped marker' throw)", () => {
     const text = [
