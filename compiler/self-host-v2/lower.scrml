@@ -6100,7 +6100,8 @@ ${
     // back into the path — lowers `lo` as before.
     type DeclReach:struct = { id: int, reach: int[], starFree: boolean }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
-    type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int }
+    type KidMemo:struct = { id: int, k: string, inst: InstRef, fs: ValidityOf[] }
+    type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int, ks: KidMemo[], kfull: int[] }
     type FieldsOut:struct = { fs: ValidityOf[], m: UseMemo }
 
     // declReach for every declaration of p: d's id first, then the ids it reaches, each once; and
@@ -6268,14 +6269,22 @@ ${
         return { fs: out, m: m };
     }
 
+    // s484 (lane s484-lower-star-fans): each field's key is built once per call, and the keys seen so
+    // far are kept in one "|"-separated string (a key holds no "|"), so the test for a duplicate is
+    // one string search in place of one pair of key builds per field already in the list (a Star's
+    // list of 300 fields took 3.6 million key builds in gen3 seed 816). The same fields, in the same
+    // order: a field is added when no field before it (in `xs` or added from `ys`) has its key.
     fn addFields(xs: ValidityOf[], ys: ValidityOf[]) -> ValidityOf[] {
+        if (ys.length == 0) return xs;
         let out: ValidityOf[] = xs;
+        let keys: string = "|";
+        for (const x of xs) { keys = keys + fieldKey(x) + "|"; }
         for (const y of ys) {
-            let dup = false;
-            for (const x of out) {
-                if (fieldKey(x) == fieldKey(y)) dup = true;
+            const k: string = fieldKey(y) + "|";
+            if (keys.indexOf("|" + k) < 0) {
+                out = out.concat([y]);
+                keys = keys + k;
             }
-            if (!dup) out = out.concat([y]);
         }
         return out;
     }
@@ -6413,16 +6422,16 @@ ${
     }
 
     fn noMemo() -> UseMemo {
-        return { es: [], full: [], done: [], lo: 0 };
+        return { es: [], full: [], done: [], lo: 0, ks: [], kfull: [] };
     }
 
     // The same walk state for the next root (gateDecls): the memo is kept, `done` starts empty.
     fn nextRoot(m: UseMemo) -> UseMemo {
-        return { es: m.es, full: m.full, done: [], lo: 0 };
+        return { es: m.es, full: m.full, done: [], lo: 0, ks: m.ks, kfull: m.kfull };
     }
 
     fn memoWith(m: UseMemo, es: FieldMemo[], full: int[]) -> UseMemo {
-        return { es: es, full: full, done: m.done, lo: m.lo };
+        return { es: es, full: full, done: m.done, lo: m.lo, ks: m.ks, kfull: m.kfull };
     }
 
     // A skip of the use node finished `at`-th in this root's walk: `lo` keeps the least such index.
@@ -6432,12 +6441,12 @@ ${
     }
 
     fn lowAt(m: UseMemo, lo: int) -> UseMemo {
-        return { es: m.es, full: m.full, done: m.done, lo: lo };
+        return { es: m.es, full: m.full, done: m.done, lo: lo, ks: m.ks, kfull: m.kfull };
     }
 
     fn walked(m: UseMemo, d: Sym) -> UseMemo {
         if (m.done.indexOf(d.id) >= 0) return m;
-        return { es: m.es, full: m.full, done: m.done.concat([d.id]), lo: m.lo };
+        return { es: m.es, full: m.full, done: m.done.concat([d.id]), lo: m.lo, ks: m.ks, kfull: m.kfull };
     }
 
     // At most this many keys per declaration are tried. Inside a dense render cycle (a ring of
@@ -6486,7 +6495,7 @@ ${
 
     fn kidFields(p: CoreProgram, r: DeclReach[], v: View, sub: Sub, k: int, seen: int[], m: UseMemo) -> FieldsOut {
         return match v {
-            .Instance(decl: kd) :> rendersFields(p, r, kd, kidSub(sub, k, kd), seen, m),
+            .Instance(decl: kd) :> liveKidFields(p, r, kd, kidSub(sub, k, kd), seen, m),
             .El :> fieldsOut([], m),
             .Text :> fieldsOut([], m),
             .RawText :> fieldsOut([], m),
@@ -6510,6 +6519,134 @@ ${
     fn kidSub(sub: Sub, k: int, kd: Sym) -> Sub {
         if (sub.live) return { decl: kd, inst: InstRef.Kid(sub.inst, k, kd), live: true };
         return { decl: kd, inst: InstRef.Lexical(0), live: false };
+    }
+
+    // s484 (lane s484-lower-star-fans; gap g-boot-shared-graph-walk-residue-s480 item 5, review
+    // s484-2178-r1rev O-2): a LIVE kid's walk is memoized too, keyed by the declaration and `seen`
+    // as a use's is, and given for another instance by renaming the instance it was walked for.
+    // Without it a Star whose declaration renders a fan (each declaration mounting the next k times)
+    // walked the live kid tree — k^depth nodes — even when the instances name nothing of their own
+    // (sfanb20x2 `lower` 0.9 s, 4× per two levels; the same chain under a plain use is linear).
+    //
+    // Why it is exact. A kid's walk (rendersFields with a live Sub of instance I = `.Kid(…)`) reads
+    // the same inputs as a use's walk (FieldMemo above: `p`, the declaration, the members of `seen`
+    // inside declReach(d), and `done` / the memo only through skips and hits) plus I — and it reads
+    // I only to BUILD instance refs: `.Lexical(0)` names I (lexicalThrough), its own `as=` handle
+    // names `.HandleOf(I, h)` (handleThrough), its kids are `.Kid(I, k, kd)` (kidSub). Nothing
+    // tests I. So the walk for instance J is the walk for I with I renamed J where the walk put it.
+    // Those places are exactly the refs with LINKS (`.Kid` / `.HandleOf`, `links` below): the only
+    // builders of `.Kid` / `.HandleOf` in the compiler are kidSub and handleThrough, both on a live
+    // Sub's instance, so every linked ref in the list is I wrapped in some links; every other ref
+    // (`.Shared`, another declaration's `.Alias`) has no links and names the same thing from every
+    // instance. Because I has links (it is a `.Kid`), a link-free ref is never I itself, so the
+    // renaming (`rebased`) is the same map on refs whatever I was, one-to-one on the list (two
+    // refs equal after it were equal before, so addFields' first-occurrence dedupe keeps the same
+    // fields in the same order: no second dedupe). This needs every Star a reached declaration's
+    // renders holds to name an instance built from the walk's own (a Star naming a `.Shared` /
+    // `.Alias` instance would start a linked chain from a link-free root, which may equal I) —
+    // `starFree` (DeclReach above), the same condition the s484 skip needs; today it always holds.
+    //
+    // A missed kid is walked as a FRESH ROOT: `done` empty, so it skips only use nodes that finished
+    // inside it, and is always stored. Under the s484 r1 rule (`lo`) it would almost never be: a
+    // kid's renders uses the very declarations its use node (walked just before, in the parent's
+    // views) already walked, so every kid walk skipped a node finished before it (gen3 seed 816:
+    // 1430 live walks, none stored). Why the fresh walk is exact: its list is the unskipped list at
+    // this key (the r1 argument — a fresh root at W — with the declarations on `seen` at W's start
+    // in the root declaration's place); the list a shared-`done` walk would give differs from it
+    // only by fields of skipped nodes, which the s484 skip argument shows were named earlier in this
+    // root, and in every open walk above W that a fresh root at it would name before W — so with
+    // addFields keeping first occurrences no list above changes. It skips nothing finished before
+    // it, so it leaves every open walk's `lo` alone. The use nodes it finished join `done` after the
+    // root's (they finished last; one already there keeps its place), so later skips see them as
+    // before. A hit adds nothing to `done` (as a use's hit). The table has its own cap (useMemoCap
+    // per declaration, `kfull`); a capped, keyless or not-`starFree` kid is walked as before. A
+    // Star's own node (starFields) is not memoized: its instance may have no links, and it is walked
+    // once per `<*x/>`.
+    fn liveKidFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m: UseMemo) -> FieldsOut {
+        const n: int = links(sub.inst);
+        if (!sub.live || n == 0 || seen.indexOf(d.id) >= 0 || m.kfull.indexOf(d.id) >= 0 || !starFree(r, d)) {
+            return rendersFields(p, r, d, sub, seen, m);
+        }
+        const k: string = useKey(r, d, seen);
+        if (k == "") return rendersFields(p, r, d, sub, seen, m);
+        let held: int = 0;
+        for (const e of m.ks) {
+            if (e.id == d.id) {
+                if (e.k == k) return fieldsOut(rebasedFields(e.fs, links(e.inst), sub.inst), m);
+                held = held + 1;
+            }
+        }
+        // A fresh root at this node: `done` empty (see the comment above).
+        const o: FieldsOut = rendersFields(p, r, d, sub, seen, { es: m.es, full: m.full, done: [], lo: 0, ks: m.ks, kfull: m.kfull });
+        const back: UseMemo = { es: o.m.es, full: o.m.full, done: doneAfter(m.done, o.m.done), lo: m.lo, ks: o.m.ks, kfull: o.m.kfull };
+        if (back.kfull.indexOf(d.id) >= 0) return { fs: o.fs, m: back };
+        const ks: KidMemo[] = back.ks.concat([{ id: d.id, k: k, inst: sub.inst, fs: o.fs }]);
+        let kfull: int[] = back.kfull;
+        if (held + 1 >= useMemoCap()) kfull = kfull.concat([d.id]);
+        return { fs: o.fs, m: kidMemoWith(back, ks, kfull) };
+    }
+
+    // The root's `done` after a kid walked as a fresh root: the use nodes that walk finished, after
+    // the root's own (they finished last), each once.
+    fn doneAfter(done: int[], more: int[]) -> int[] {
+        let out: int[] = done;
+        for (const x of more) {
+            if (out.indexOf(x) < 0) out = out.concat([x]);
+        }
+        return out;
+    }
+
+    fn kidMemoWith(m: UseMemo, ks: KidMemo[], kfull: int[]) -> UseMemo {
+        return { es: m.es, full: m.full, done: m.done, lo: m.lo, ks: ks, kfull: kfull };
+    }
+
+    // How many `.Kid` / `.HandleOf` links wrap the root of `i`.
+    fn links(i: InstRef) -> int {
+        return match i {
+            .Kid(of: o) :> 1 + links(o),
+            .HandleOf(of: o) :> 1 + links(o),
+            .Shared :> 0,
+            .Lexical :> 0,
+            .Alias :> 0,
+            .Narrowed :> 0
+        };
+    }
+
+    // A kid walk's list for instance `to`, from the one walked for an instance with `n` links: each
+    // linked ref is that instance wrapped in links (liveKidFields above) — keep its outer links, put
+    // `to` in place of its innermost `n`; a link-free ref is kept.
+    fn rebasedFields(fs: ValidityOf[], n: int, to: InstRef) -> ValidityOf[] {
+        let out: ValidityOf[] = [];
+        for (const f of fs) {
+            out = out.concat([rebasedField(f, n, to)]);
+        }
+        return out;
+    }
+
+    fn rebasedField(f: ValidityOf, n: int, to: InstRef) -> ValidityOf {
+        return match f {
+            .OfField(decl: d, inst: i, idx: x) :> ValidityOf.OfField(d, rebased(i, n, to), x),
+            .OfDecl(decl: d, inst: i) :> ValidityOf.OfDecl(d, rebased(i, n, to))
+        };
+    }
+
+    fn rebased(i: InstRef, n: int, to: InstRef) -> InstRef {
+        const c: int = links(i);
+        if (c == 0 || c < n) return i;
+        return outerOn(i, c - n, to);
+    }
+
+    // `i` with its innermost part below its `keep` outer links replaced by `to`.
+    fn outerOn(i: InstRef, keep: int, to: InstRef) -> InstRef {
+        if (keep == 0) return to;
+        return match i {
+            .Kid(of: o, idx: k, decl: kd) :> InstRef.Kid(outerOn(o, keep - 1, to), k, kd),
+            .HandleOf(of: o, sym: s) :> InstRef.HandleOf(outerOn(o, keep - 1, to), s),
+            .Shared :> i,
+            .Lexical :> i,
+            .Alias :> i,
+            .Narrowed :> i
+        };
     }
 
     fn declOf(p: CoreProgram, d: Sym) -> Decl | not {
