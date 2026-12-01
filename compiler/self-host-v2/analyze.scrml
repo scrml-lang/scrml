@@ -30574,13 +30574,27 @@ ${
     //          form is a general content-model check across composition (every
     //          template judged in the element it is inserted into).
     type MkCx:struct = { ns: string, parent: string, inP: boolean, inA: boolean, inLi: boolean, inDd: boolean,
-                         inButton: boolean, inNobr: boolean, tbl: string, depth: int, raw: string,
+                         inButton: boolean, inNobr: boolean, tbl: string, raw: string,
                          inSel: boolean, root: boolean, tmode: boolean, selT: string, carry: boolean }
     // `org` (s483-fault-once): the fault a relabeled report stands for — mkFaultId of the fault mkRelabel
     // named the use for ("" for a fault found at its own site, which is its own origin); `lv`: how many
     // uses it has been relabeled at (the depth of its "is used inside" chain). mkAtUse keeps one
     // report per origin (mkFaultsOnce).
-    type MkFault:struct = { nid: int, file: string, span: ASpan, code: string, msg: string, org: string, lv: int }
+    // s484-analyze-unfold r2 (#2175 r1 review HIGH-2) — the report's TEXT is not built while the walk
+    // runs: a fault relabeled at a use holds its own words (`msg`, the "is used inside" head) and where
+    // the rest is — the fault `ho` (r3: its mkPtrKey), at index `hi` of the keyed walk `hk`'s entry it was
+    // read from — and its text is put together once, for a fault reported, from the settled table
+    // (mkMsgOf): `msg` + the text of that fault (cut at its "the page would not hold" tail when `trim`,
+    // a branch's W-HTML-001, mkSoft) + `tl`. A fault found at its own site has its whole text in `msg`
+    // (`hk` ""). Built at every relabel, a chain's text was copied into every entry it passed through:
+    // a ring of n declarations with a fault each held n entries of n reports of n-long chains (n^3).
+    // r3: every fault an entry holds has a finite chain of uses (its values are least fixed points, see
+    // above mkOpen); `lv` is the length of the shortest. `rsc` (r3): a RESCUE — a fault the dedupe left
+    // out (mkSubtract), carried along so that one whose origin nothing reported stands for is reported
+    // after all (mkRescued); not a fault of the walk otherwise (never subtracted, never a branch warning,
+    // never a reason to leave one out).
+    type MkFault:struct = { nid: int, file: string, span: ASpan, code: string, msg: string, org: string, lv: int,
+                            hk: string, ho: string, hi: int, tl: string, trim: boolean, rsc: boolean }
     // s483 (g-boot-analyze-markup-use-fanout-hang-s483) — the walk's memo of mkAtUse. What a template
     // inserted at a use has as a fault in the use's FOREIGN / `<select>` context and not alone is
     // computed once per key (`d`: the faults of the inner walk that the walk alone does not have,
@@ -30593,41 +30607,85 @@ ${
     // s483-analyze-slot-ctx): computed before the walk, for the whole program, not a memo of a walk.
     // THE KEY (mkMemoKey) is every input of the memoized walks, and nothing of the use:
     //   - the walk (`use|`: mkNodes inner + alone; `slot|`: a use's slot content, mkSlotKids;
-    //     `slot-place|`: mkSlotPlIn);
+    //     `slot-place@<n>|`: mkSlotPlIn, `n` the levels of passed-on content its own lookup has
+    //     followed — g-boot-analyze-slot-place-first-site-s483);
     //   - the file the nodes are walked as (`dfile` / `d.file`: declNamed resolves tags there);
     //   - the nodes walked, by the identity of each (mkMemoNid: an element node by its element's
     //     NodeId — rendersNodes / userSyntax wrap a declaration's renders in a node of nid -1, so the
     //     wrapper's nid names nothing — any other node by its own). NodeIds are the parser's, dense
     //     per file from the `firstId` the driver passes and disjoint across the files of one linked
-    //     program (parse.scrml OUTPUT; a meta splice continues the count, meta.scrml spliceOut), and
+    //     program (parse.scrml OUTPUT) — except a meta splice's, which continue the count after the
+    //     last file (meta.scrml spliceOut: unique, but outside the range of the file they land in;
+    //     `dfile` is in the key, so nothing here relies on the range — #2162 r1 review INFO-1), and
     //     one NodeId names one node (elemFactNow relies on it program-wide). A node with no parsed
-    //     identity (nid < 0: a parser stand-in) has no key — that walk is not memoized (mkMemoKey "");
-    //   - the context's `ns`, its place (`mkPlaceOf`: the walks build their roots from ns, place and
-    //     depth alone — mkRootAt / mkRoot) and the depth (the walk's cap, 16, is counted in it);
+    //     identity (nid < 0: a parser stand-in) is named by its span and text (mkMemoKey);
+    //   - the context's `ns` and its place (`mkPlaceOf`: the walks build their roots from ns and
+    //     place alone — mkRootAt / mkRoot);
     // and two inputs constant for the pass: `g`, and `sa` (markupParseDiags passes st0 to every walk).
-    // The table read inside a walk holds only entries computed by this rule, so a hit there gives
-    // what the walk would. The use's file, element, attributes and wording are applied after, in
-    // mkRelabel.
+    // The table read inside a walk holds only entries computed by this rule, so a settled entry gives
+    // what the walk would; an entry still open (a render cycle — s484-analyze-unfold, see mkOpen) is
+    // read as it stands, and its cycle is walked again until it settles (mkSettle). The use's file,
+    // element, attributes and wording are applied after, in mkRelabel.
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483): the key held the depth, and the walk
+    // stopped unfolding renders at 16 — a declaration reached in a foreign / `<select>` context only
+    // through more nested uses was never judged there. No depth now: one entry per (template, ns,
+    // place), whatever the chain's length.
     // s483-fault-once (g-boot-analyze-recursive-fault-repeats-s483; prov=pa-ruled S483-fault-once-per-use,
     // SPEC §24.5 item 1 "That fault is reported at the use": each distinct fault once per use) — no cut
-    // on recursion. The key above already bounds the walk to one computation per (template, ns, place,
-    // depth); what grew on a recursive template was the SIZE of each entry's `d` (a copy of each inner
+    // on recursion. The key above already bounds the walk to one computation per (template, ns, place)
+    // outside a render cycle (inside one, mkSettle bounds it); what grew on a recursive template was the SIZE of each entry's `d` (a copy of each inner
     // fault per self-use per level, k^16). mkAtUse keeps one fault per origin in `d` (mkFaultsOnce,
     // MkFault `org` / `lv`), so each entry holds at most one report per fault it stands for. (A cut of
     // the uses reached while the same template is being walked, with entries valid only under the cuts
     // they relied on, dropped only copies mkFaultsOnce drops anyway, and made the walk exponential on
     // dense mutual recursion: an entry was reusable only under the same set of walks in progress.)
+    // The `<slot/>` table's entries (mkSlotTable), written into the walk's table (MkTab) before the walk.
     type MkMemo:struct = { k: string, d: MkFault[], s: string }
-    type MkOut:struct = { fs: MkFault[], m: MkMemo[] }
-    type MkS:struct = { s: string, m: MkMemo[] }
+    // s484-analyze-unfold r1 (#2175 review HIGH-1) — the walk's table: every entry (MkEnt) by its key,
+    // in 4096 buckets by a hash of the key (mkHash: 64 rows of 64), so a lookup is one bucket's scan
+    // and a write two 64-slot copies and the bucket, not a scan and a copy of the whole table (r0's
+    // list, with a pass per back edge, made a back-edge chain of n uses cost ~n^2.5).
+    // An entry of a keyed walk (`w`: "use", mkAtUse; "slot", mkSlotKids) keeps what it needs to be
+    // walked again (`file`, `nodes`, `ns`, `place`), its value `d`, and its place in a render cycle:
+    // `st` (0 settled, 1 open — on the stack of mkOpen, 2 its cycle is settling, mkSettle), `idx` /
+    // `low` (its DFS index, and the least index of an open walk it reaches — Tarjan's lowlink),
+    // `up` (the walk that opened it), `under` (the open walk below it on the stack), `ver` (how often
+    // `d` changed while open), `rd` / `rv` (the open entries its walk read, at which `ver`), `by`
+    // (the walks that read it while open), `qr` (the round of mkSettle it is queued for; mkClimb:
+    // 1 queued); `lab`, `sfile`, `sspan` name it, and the use that opened it, in the report of a cycle
+    // that does not settle (mkFail); `ki` its index in its cycle while the cycle settles. r3 (see above
+    // mkOpen): `d` is the entry's POSSIBLE faults (the ones reported), `t` its DEFINITE ones (`t` ⊆ `d`);
+    // `und` they differ; `ng` its walk read an entry of a cycle still being walked NEGATIVELY (an
+    // `alone` walk, mkSubtract; a branch's own walk where it keeps a warning out, mkSoft); `ux` its walk
+    // read a settled entry with `und`. A `slot-set|` / `slot-place@<n>|` entry is its answer `s`,
+    // settled when written.
+    type MkEnt:struct = { k: string, d: MkFault[], s: string, st: int, idx: int, low: int, up: string, under: string,
+                          ver: int, rd: string[], rv: int[], by: string[], qr: int,
+                          w: string, file: string, nodes: ANode[], ns: string, place: string,
+                          lab: string, sfile: string, sspan: ASpan, ng: boolean, ki: int,
+                          t: MkFault[], und: boolean, ux: boolean }
+    type MkRow:struct = { bs: MkEnt[][] }
+    // `n`: the next DFS index; `nk`: the keyed walks opened; `cur`: the keyed walk running ("" — a
+    // declaration's own walk, mkPass); `stk`: the top of the stack of open walks; `errs`: the render
+    // cycles that did not settle (mkFail). r3: `md` the mode the walk reads entries in (0: their `d`,
+    // 1: their `t` — a negative read flips it, see above mkOpen); `sn` the walk read an entry whose two
+    // values may differ (mkBranch); `tr` (recorded when `ton`) the uses the walk read a keyed entry at,
+    // `<node>#<key>` (mkUseBody).
+    type MkTab:struct = { b: MkRow[], n: int, nk: int, cur: string, stk: string, errs: MkFault[], md: int, sn: boolean, tr: string[], ton: boolean }
+    type MkOut:struct = { fs: MkFault[], m: MkTab }
+    // r4: mkPass's faults, each with the declaration whose walk reported it (`ow`: its file and name),
+    // where in that declaration (`oo`: the report's offset from the declaration's start) and, for a
+    // rescue, the element it is reported at as order does not change it (`sk`, mkSiteKey).
+    type MkPassOut:struct = { fs: MkFault[], m: MkTab, ow: string[], oo: int[], sk: string[] }
+    type MkS:struct = { s: string, m: MkTab }
 
-    fn mkRoot(ns: string, depth: int) -> MkCx {
-        return mkRootAt(ns, depth, "");
+    fn mkRoot(ns: string) -> MkCx {
+        return mkRootAt(ns, "");
     }
 
     // A template's root context, placed at `place` (`mkPlaceOf` of where it is inserted).
-    fn mkRootAt(ns: string, depth: int, place: string) -> MkCx {
-        return { ns: ns, parent: "", inP: false, inA: false, inLi: false, inDd: false, inButton: false, inNobr: false, tbl: "", depth: depth, raw: "",
+    fn mkRootAt(ns: string, place: string) -> MkCx {
+        return { ns: ns, parent: "", inP: false, inA: false, inLi: false, inDd: false, inButton: false, inNobr: false, tbl: "", raw: "",
                  inSel: false, root: true, tmode: false, selT: place, carry: false };
     }
 
@@ -30641,35 +30699,240 @@ ${
     }
 
     fn markupParseDiags(g: Globals, st0: AS) -> AS {
-        let st: AS = st0;
         // s483-analyze-slot-ctx: the `<slot/>` table first (mkSlotTable; its `slot-set|` entries are not walks)
-        let m: MkMemo[] = mkSlotTable(g);
+        let tab: MkTab = mkTabNew();
+        for (const x of mkSlotTable(g)) { tab = mkPutS(tab, x.k, x.s); }
+        // r4: the declaration walks mkPass reports (mkDeclWalked)
         for (const ds of g.decls) {
+            if (fileErrs(g.files, ds.file).length == 0) tab = mkPutS(tab, mkMemoKey("decl", ds.file, rendersNodes(ds), htmlNs(), ""), "1");
+        }
+        // s484-analyze-unfold r1: one walk; each render cycle is settled where it closes (mkSettle)
+        const r: MkPassOut = mkPass(g, st0, tab);
+        let st: AS = st0;
+        // r2: a report's text is put together from the settled table (mkMsgOf)
+        // r3: a fault the dedupe left out (MkFault `rsc`, mkSubtract) is reported only when nothing
+        // reported stands for its origin — at its shallowest (mkRescued; r5: at each use tied there)
+        const keep: int[] = mkRescued(r.m, r.fs, r.ow, r.oo, r.sk);
+        let lost: boolean = false;
+        let i: int = 0;
+        for (const f of r.fs) {
+            if (keep[i] == 1) {
+                const t: MkTxt = mkMsgOf(r.m, f, 0);
+                if (!t.ok) lost = true;
+                st = addDiag(st, f.file, f.span, f.code, t.s);
+            }
+            i = i + 1;
+        }
+        // a chain whose next step is not where its fault says (a defect of the walk): the build stops
+        if (lost && r.fs.length > 0) {
+            const f0: MkFault = r.fs[0];
+            st = addDiag(st, f0.file, f0.span, "E-BOOTSTRAP-UNSUPPORTED", "internal: the nesting check could not put together the text of a report from the walk's table — an \"is used inside\" step is missing (SPEC §24.5). The build is stopped rather than give a report it cannot explain (a bootstrap defect — please report it)");
+        }
+        // a render cycle that did not settle stops the build (mkFail)
+        for (const f of r.m.errs) { st = addDiag(st, f.file, f.span, f.code, f.msg); }
+        return st;
+    }
+
+    // r3 (#2175 r2 review HIGH-1 — "never zero"): which of the walk's faults `fs` are reported. Every
+    // fault the dedupe did not leave out; and of those it did (`rsc`, mkSubtract — kept along, through
+    // every relabel, as a fault of their own), one per origin (mkFaultId), the shallowest — the first
+    // on a tie — when no fault reported stands for that origin. The dedupe drops a fault whose node and
+    // code are reported at the template's own site; by its node and code, not its origin, so the origin
+    // can be another's there (#2175 r2 review INFO-1: main reported such a fault only through its cut,
+    // with a chain exactly as long; nothing else stood for it).
+    // r4 (#2175 r3 review HIGH-1): "first on a tie" was the first in WALK order — declaration order,
+    // `<main>` child order — so reordering declarations moved a rescued report to another use with
+    // nothing on the page changed. The tie is broken by what does not move with order (mkRscCmp).
+    // r5 (#2175 r4 review HIGH-1'): and what that key cannot tell apart is not broken at all — the
+    // origin is reported at every tied use (once per place).
+    fn mkRescued(m: MkTab, fs: MkFault[], ow: string[], oo: int[], sk: string[]) -> int[] {
+        let keep: int[] = mkFilledI(fs.length, 1);
+        let rs: string[] = mkFilledS(fs.length);
+        let ns: int = 0;
+        let i: int = 0;
+        for (const f of fs) {
+            rs[i] = mkFaultId(f);
+            if (!f.rsc) ns = ns + 1;
+            if (f.rsc) keep[i] = 0;
+            i = i + 1;
+        }
+        let shown: string[] = mkFilledS(ns);
+        ns = 0;
+        i = 0;
+        for (const f of fs) {
+            if (!f.rsc) {
+                shown[ns] = rs[i];
+                ns = ns + 1;
+            }
+            i = i + 1;
+        }
+        const xs: MkIdx = mkIndex(shown);
+        const xr: MkIdx = mkIndex(rs);
+        let best: int[] = mkFilledI(fs.length, -1);
+        i = 0;
+        for (const f of fs) {
+            if (f.rsc && mkIdxFind(xs, shown, rs[i]) < 0) {
+                const f0: int = xr.first[i];
+                if (best[f0] < 0 || mkRscCmp(m, fs, ow, sk, i, best[f0]) < 0) best[f0] = i;
+            }
+            i = i + 1;
+        }
+        // r5: every rescue tied with the best is kept — one per place in its declaration (`oo`): two
+        // rescues of one origin at one offset of one declaration are one report
+        let at: string[] = mkFilledS(fs.length);
+        i = 0;
+        for (const f of fs) {
+            const b: int = best[xr.first[i]];
+            if (f.rsc && b >= 0 && (b == i || mkRscCmp(m, fs, ow, sk, i, b) == 0)) {
+                keep[i] = 1;
+                at[i] = rs[i] + "@" + ow[i] + "@" + oo[i];
+            }
+            i = i + 1;
+        }
+        const xa: MkIdx = mkIndex(at);
+        i = 0;
+        for (const f of fs) {
+            if (keep[i] == 1 && f.rsc && xa.first[i] != i) keep[i] = 0;
+            i = i + 1;
+        }
+        return keep;
+    }
+
+    // Of two rescues `i`, `j` of one origin (mkRescued): < 0 when `i` is reported rather than `j`, 0 when
+    // both are. The shallower; on a tie, by a key no declaration order or child order changes — the
+    // words of the use that carries it (`msg`: "`<x>` is used inside SVG content, …"), the file and name
+    // of the declaration whose walk reports it (`ow`), the element it is reported at by the tags above
+    // it and the tags of its content (`sk`, mkSiteKey — not by its offset: `<main>`'s children reordered
+    // move it), its whole text. r5 (#2175 r4 review HIGH-1'): the key sees element tags only — not
+    // attributes or props, text, or the other children of the elements above — so two uses that differ
+    // only there tie on all of it, and r4's last step (the offset) was sibling order again. No offset:
+    // a tie is reported at every tied use.
+    fn mkRscCmp(m: MkTab, fs: MkFault[], ow: string[], sk: string[], i: int, j: int) -> int {
+        const a: MkFault = fs[i];
+        const b: MkFault = fs[j];
+        if (a.lv != b.lv) return a.lv < b.lv ? -1 : 1;
+        if (a.msg != b.msg) return a.msg < b.msg ? -1 : 1;
+        if (ow[i] != ow[j]) return ow[i] < ow[j] ? -1 : 1;
+        if (sk[i] != sk[j]) return sk[i] < sk[j] ? -1 : 1;
+        const ta: string = mkMsgOf(m, a, 0).s;
+        const tb: string = mkMsgOf(m, b, 0).s;
+        if (ta != tb) return ta < tb ? -1 : 1;
+        return 0;
+    }
+
+    // r4: the element `nid` among `lists` (a declaration's walked templates), named so that no order of
+    // siblings changes it: the tags of the elements above it, then its own tag and content's tags
+    // (mkShape); "" when it is not there.
+    fn mkSiteKey(lists: ANode[][], nid: int) -> string {
+        for (const ns of lists) {
+            const r: string = mkPathTo(ns, nid, "");
+            if (r != "") return r;
+        }
+        return "";
+    }
+
+    fn mkPathTo(nodes: ANode[], nid: int, pre: string) -> string {
+        for (const n of nodes) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given) {
+                if (e.nid == nid) return pre + "/" + mkShape(e.kids, e.tag);
+                const r: string = mkPathTo(e.kids, nid, pre + "/" + e.tag);
+                if (r != "") return r;
+            }
+        }
+        return "";
+    }
+
+    // `tag(` its content's element shapes, sorted `)` — no sibling order in it.
+    fn mkShape(kids: ANode[], tag: string) -> string {
+        let ks: string[] = [];
+        for (const n of kids) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given) ks = ks.concat([mkShape(e.kids, e.tag)]);
+        }
+        return tag + "(" + ks.sort().join(",") + ")";
+    }
+
+    // A walk of every declaration's markup from the table `m0`: the faults, in report order, each
+    // with the declaration that reports it (MkPassOut).
+    fn mkPass(g: Globals, st0: AS, m0: MkTab) -> MkPassOut {
+        let m: MkTab = m0;
+        let faults: MkFault[] = [];
+        let ow: string[] = [];
+        let oo: int[] = [];
+        let sk: string[] = [];
+        for (const ds of g.decls) {
+          const n0: int = faults.length;
           // s474 r2 (re-review R4): a file that already fails to parse is not judged — its misparsed nesting
           // is the parse error's cascade, not a nesting the author wrote
           if (fileErrs(g.files, ds.file).length == 0) {
-            const r0: MkOut = mkNodes(g, st0, ds.file, rendersNodes(ds), mkRoot(htmlNs(), 0), m);
-            let faults: MkFault[] = r0.fs;
+            const r0: MkOut = mkNodes(g, st0, ds.file, rendersNodes(ds), mkRoot(htmlNs()), m);
+            faults = faults.concat(r0.fs);
             m = r0.m;
             for (const sb of stateBodyLists(ds)) {
-                const r1: MkOut = mkNodes(g, st0, ds.file, sb, mkRoot(htmlNs(), 0), m);
+                const r1: MkOut = mkNodes(g, st0, ds.file, sb, mkRoot(htmlNs()), m);
                 faults = faults.concat(r1.fs);
                 m = r1.m;
             }
             if (ds.p is not) {
                 for (const fd of fieldDecls(ds)) {
-                    const r2: MkOut = mkNodes(g, st0, ds.file, rendersOf(fd), mkRoot(htmlNs(), 0), m);
+                    const r2: MkOut = mkNodes(g, st0, ds.file, rendersOf(fd), mkRoot(htmlNs()), m);
                     faults = faults.concat(r2.fs);
                     m = r2.m;
                 }
             }
-            for (const f of faults) { st = addDiag(st, f.file, f.span, f.code, f.msg); }
+          }
+          if (faults.length > n0) {
+              const on: string = mkOwnerName(ds);
+              const at: int = mkOwnerAt(ds);
+              let wo: string[] = mkFilledS(faults.length - n0);
+              let wi: int[] = mkFilledI(faults.length - n0, 0);
+              let ws: string[] = mkFilledS(faults.length - n0);
+              let lists: ANode[][] = [];
+              let i: int = n0;
+              for (; i < faults.length; ) {
+                  wo[i - n0] = on;
+                  wi[i - n0] = faults[i].span.start - at;
+                  if (faults[i].rsc) {
+                      if (lists.length == 0) lists = mkWalkedLists(ds);
+                      ws[i - n0] = mkSiteKey(lists, faults[i].nid);
+                  }
+                  i = i + 1;
+              }
+              ow = ow.concat(wo);
+              oo = oo.concat(wi);
+              sk = sk.concat(ws);
           }
         }
-        return st;
+        return { fs: faults, m: m, ow: ow, oo: oo, sk: sk };
     }
 
-    fn mkOutOf(fs: MkFault[], m: MkMemo[]) -> MkOut {
+    // The templates mkPass walks for `ds`.
+    fn mkWalkedLists(ds: DeclStub) -> ANode[][] {
+        let out: ANode[][] = [rendersNodes(ds)];
+        out = out.concat(stateBodyLists(ds));
+        if (ds.p is not) {
+            for (const fd of fieldDecls(ds)) { out = out.concat([rendersOf(fd)]); }
+        }
+        return out;
+    }
+
+    // r4: a declaration by its file and name (the program: `<program>`), and where it starts (mkRscCmp).
+    fn mkOwnerName(ds: DeclStub) -> string {
+        const d: ADecl | not = ds.d;
+        if (d is given) return ds.file + "|" + d.name;
+        return ds.file + "|<program>";
+    }
+
+    fn mkOwnerAt(ds: DeclStub) -> int {
+        const d: ADecl | not = ds.d;
+        if (d is given) return d.span.start;
+        const p: AProgram | not = ds.p;
+        if (p is given) return p.span.start;
+        return 0;
+    }
+
+    fn mkOutOf(fs: MkFault[], m: MkTab) -> MkOut {
         return { fs: fs, m: m };
     }
 
@@ -30702,10 +30965,10 @@ ${
         return head + ": the HTML parser reads the content of `<" + raw + ">` as raw text (HTML §13.2.6.4.7), so the element and every hole in it never reach the page (SPEC §24.5) — move it out of the `<" + raw + ">` (an interpolated value inside one is fine)";
     }
 
-    fn mkNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkMemo[]) -> MkOut {
+    fn mkNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkTab) -> MkOut {
         if (c.root && isHtmlInNs(c.ns, "div")) return mkRootNodes(g, sa, file, nodes, c, m0);
         let out: MkFault[] = [];
-        let m: MkMemo[] = m0;
+        let m: MkTab = m0;
         for (const n of nodes) {
             const r: MkOut = mkNode(g, sa, file, n, c, m);
             out = out.concat(r.fs);
@@ -30724,9 +30987,9 @@ ${
     // inserted around the `<td>`; `<div>` then `<td>`: the tag is dropped).
     // After a `col`, the column-group mode drops every other element and text.
     // Measured in Chromium 152 (s475 probe).
-    fn mkRootNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkMemo[]) -> MkOut {
+    fn mkRootNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkTab) -> MkOut {
         let out: MkFault[] = [];
-        let m: MkMemo[] = m0;
+        let m: MkTab = m0;
         let mode = "-";                       // "-": no element yet; "": in body; else tableModeOfRoot
         for (const n of nodes) {
             let cn: MkCx = c;
@@ -30743,13 +31006,13 @@ ${
                         out = out.concat(mkRepairFault(file, e, rootTableMsg(e.tag, mode)));
                     }
                     cn = { ns: c.ns, parent: c.parent, inP: c.inP, inA: c.inA, inLi: c.inLi, inDd: c.inDd, inButton: c.inButton, inNobr: c.inNobr,
-                           tbl: c.tbl, depth: c.depth, raw: c.raw, inSel: c.inSel, root: true, tmode: mode != "" && mode != "-", selT: c.selT, carry: c.carry };
+                           tbl: c.tbl, raw: c.raw, inSel: c.inSel, root: true, tmode: mode != "" && mode != "-", selT: c.selT, carry: c.carry };
                 }
             } else if (mode == "col") {
                 const tx: string | not = mkTextOf(k);
                 if (tx is given) {
                     if (tx.trim() != "") out = out.concat([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR",
-                                                           msg: "text after a `<col>` at the start of a template is dropped by the HTML parser (HTML §13.2.6.4.12 \"in column group\") — put the `<col>`s in a `<colgroup>` (SPEC §24.5)", org: "", lv: 0 }]);
+                                                           msg: "text after a `<col>` at the start of a template is dropped by the HTML parser (HTML §13.2.6.4.12 \"in column group\") — put the `<col>`s in a `<colgroup>` (SPEC §24.5)", org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }]);
                 }
             }
             const r: MkOut = mkNode(g, sa, file, n, cn, m);
@@ -30822,7 +31085,7 @@ ${
         return tg + " at the root of a template that starts with " + first + " is dropped or wrapped by the HTML parser (HTML §13.2.6.4.18: a template's first element sets how the rest of it is parsed) — give the table parts a template of their own that holds only that kind (an `if=` / `<each>` of `<tr>`s), or write them inside their `<table>` / `<tbody>` / `<tr>`";
     }
 
-    fn mkNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx, m: MkMemo[]) -> MkOut {
+    fn mkNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx, m: MkTab) -> MkOut {
         const k: ANodeK = n.k;
         if (c.raw != "") return mkRawNode(g, sa, file, n, c, m);
         return match k {
@@ -30849,13 +31112,20 @@ ${
         return { nid: n.nid, span: n.span, star: false, tag: "span", attrs: [], kids: [], binds: [], parens: false };
     }
 
-    fn mkMetaRun(g: Globals, sa: AS, file: string, n: ANode, mt: string, c: MkCx, m: MkMemo[]) -> MkOut {
+    fn mkMetaRun(g: Globals, sa: AS, file: string, n: ANode, mt: string, c: MkCx, m: MkTab) -> MkOut {
         const e: AElem | not = mkMetaPlace(n, mt);
         if (e is not) return mkOutOf([], m);
         let out: MkFault[] = [];
         const r: MkOut = mkElem(g, sa, file, e, c, m);
         for (const f of r.fs) {
-            out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: mkMetaMsg(f.msg), org: f.org, lv: f.lv }]);
+            // r2: a fault whose text is put together later (MkFault `hk`) keeps its chain; the words go around it
+            if (f.hk == "") {
+                out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: mkMetaMsg(f.msg + f.tl), org: f.org, lv: f.lv,
+                                    hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: f.rsc }]);
+            } else {
+                out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: mkMetaPre() + f.msg, org: f.org, lv: f.lv,
+                                    hk: f.hk, ho: f.ho, hi: f.hi, tl: f.tl + mkMetaSuf(), trim: f.trim, rsc: f.rsc }]);
+            }
         }
         return { fs: out, m: r.m };
     }
@@ -30876,7 +31146,7 @@ ${
                 let seen: boolean = false;
                 for (const x of out) { if (x.nid == n.nid) seen = true; }
                 if (!seen) out = out.concat([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR",
-                                               msg: mkMetaMsg("inside an HTML `<template>` it is inert content, never in the page (HTML §4.12.3), so the gate would not find it (§22.12)"), org: "", lv: 0 }]);
+                                               msg: mkMetaMsg("inside an HTML `<template>` it is inert content, never in the page (HTML §4.12.3), so the gate would not find it (§22.12)"), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }]);
             }
             const e: AElem | not = elemOfANode(n);
             if (e is given) out = mkInertMeta(file, e.kids, out);
@@ -30885,7 +31155,15 @@ ${
     }
 
     fn mkMetaMsg(why: string) -> string {
-        return "a runtime `^{}` block renders a placeholder `<span data-scrml-meta>` where it stands — the place its `meta.emit` output goes (§22.12) — and that span is judged as one written here: " + why + ". Move the block where a `<span>` may stand (inside a `<td>`, a `<div>`, a `<p>`)";
+        return mkMetaPre() + why + mkMetaSuf();
+    }
+
+    fn mkMetaPre() -> string {
+        return "a runtime `^{}` block renders a placeholder `<span data-scrml-meta>` where it stands — the place its `meta.emit` output goes (§22.12) — and that span is judged as one written here: ";
+    }
+
+    fn mkMetaSuf() -> string {
+        return ". Move the block where a `<span>` may stand (inside a `<td>`, a `<div>`, a `<p>`)";
     }
 
     // s482 (g-boot-rcdata-hole-anchor-s482) — a child of an HTML raw-text / RCDATA element (`c.raw`:
@@ -30900,7 +31178,7 @@ ${
     //  - a `${ for … lift }` / a `${ if … }` lowered to one — rawGather: markup rows are elements there
     //    (E-HTML-PARSER-REPAIR, §24.5); a text-only one could be one more part of the value, but it is not
     //    built (INTERIM, E-BOOTSTRAP-UNSUPPORTED, g-boot-rcdata-text-lift-s482).
-    fn mkRawNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx, m: MkMemo[]) -> MkOut {
+    fn mkRawNode(g: Globals, sa: AS, file: string, n: ANode, c: MkCx, m: MkTab) -> MkOut {
         const k: ANodeK = n.k;
         return match k {
             .Elem(e: e) :> mkElem(g, sa, file, e, c, m),
@@ -30909,8 +31187,8 @@ ${
             .DeclNode(d: x) :> mkOutOf([], m),
             .Css(c: x) :> mkOutOf([], m),
             .Run(b: rb0, meta: mt) :> mkMetaRun(g, sa, file, n, mt, c, m),   // s482 r1 (MED-1): a runtime block's placeholder span is text here — refused
-            .Effect(w: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("effect", c.raw), org: "", lv: 0 }], m),
-            .Request(r: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("request", c.raw), org: "", lv: 0 }], m),
+            .Effect(w: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("effect", c.raw), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }], m),
+            .Request(r: x) :> mkOutOf([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg("request", c.raw), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }], m),
             .Gather(f: lf) :> mkOutOf(rawGather(file, n, lf, c.raw), m)
         };
     }
@@ -30924,9 +31202,9 @@ ${
     fn rawGather(file: string, n: ANode, lf: AFor, raw: string) -> MkFault[] {
         const what: string = isTier0If(lf) ? "a `${ if … }`" : "a `${ for … lift }`";
         if (gatherRows(lf).length > 0) {
-            return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawRowMsg(what, raw), org: "", lv: 0 }];
+            return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: rawRowMsg(what, raw), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
         }
-        return [{ nid: n.nid, file: file, span: n.span, code: "E-BOOTSTRAP-UNSUPPORTED", msg: rawGatherMsg(what, raw), org: "", lv: 0 }];
+        return [{ nid: n.nid, file: file, span: n.span, code: "E-BOOTSTRAP-UNSUPPORTED", msg: rawGatherMsg(what, raw), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
     }
 
     fn rawRowMsg(what: string, raw: string) -> string {
@@ -30948,7 +31226,7 @@ ${
             };
             if (interp) {
                 return [{ nid: n.nid, file: file, span: n.span, code: "W-RCDATA-BIND-VALUE-CONTENT-CONFLICT",
-                          msg: "`<textarea>` has BOTH `bind:value` and a `${…}` in its content: two writers of its value. `bind:value` (the two-way binding, §5.4) wins and the content is dropped (§34 W-RCDATA-BIND-VALUE-CONTENT-CONFLICT) — keep `bind:value` and remove the content, or remove `bind:value` and keep the content (a one-way value)", org: "", lv: 0 }];
+                          msg: "`<textarea>` has BOTH `bind:value` and a `${…}` in its content: two writers of its value. `bind:value` (the two-way binding, §5.4) wins and the content is dropped (§34 W-RCDATA-BIND-VALUE-CONTENT-CONFLICT) — keep `bind:value` and remove the content, or remove `bind:value` and keep the content (a one-way value)", org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
             }
         }
         return [];
@@ -30977,10 +31255,10 @@ ${
     fn mkText(file: string, n: ANode, t: string, c: MkCx) -> MkFault[] {
         // s474 r2 (re-review R1): a raw U+0000 in markup text is dropped ("in body") or replaced by the parser;
         // a text node of NULs alone disappears, which shifts every hole path after it
-        if (hasNul(t)) return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: nulMsg(), org: "", lv: 0 }];
+        if (hasNul(t)) return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR", msg: nulMsg(), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
         if (c.tbl == "" || t.trim() == "") return [];
         return [{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR",
-                  msg: "text directly inside `<" + c.parent + ">` is moved out of the table by the HTML parser (\"foster parenting\", HTML §13.2.6.4.10), so the page would not hold the tree written here (SPEC §24.5) — put it in a cell: `<td>…</td>`", org: "", lv: 0 }];
+                  msg: "text directly inside `<" + c.parent + ">` is moved out of the table by the HTML parser (\"foster parenting\", HTML §13.2.6.4.10), so the page would not hold the tree written here (SPEC §24.5) — put it in a cell: `<td>…</td>`", org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
     }
 
     fn mkQuoted(attrs: AAttr[], name: string) -> string {
@@ -31001,16 +31279,27 @@ ${
         return attrNamed(e.attrs, "if") is given || attrNamed(e.attrs, "else-if") is given || attrNamed(e.attrs, "else") is given;
     }
 
-    fn mkElem(g: Globals, sa: AS, file: string, e: AElem, c0: MkCx, m: MkMemo[]) -> MkOut {
+    fn mkElem(g: Globals, sa: AS, file: string, e: AElem, c0: MkCx, m: MkTab) -> MkOut {
         // s474 r2 (re-review R2): inside an HTML raw-text / RCDATA element the parser builds TEXT, never an
         // element — an element written there (a `show=` / `if=` hole, a use, an `<each>`) is not on the page
-        if (c0.raw != "") return mkOutOf([{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg(e.tag, c0.raw), org: "", lv: 0 }], m);
+        if (c0.raw != "") return mkOutOf([{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR", msg: rawTextMsg(e.tag, c0.raw), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }], m);
         // an `if=` / `else-if=` / `else` element is its arm's own template
         if (isArmElem(e)) {
             if (c0.carry) return mkElemAt(g, sa, file, e, mkCarryRoot(c0), m);
-            const own: MkOut = mkElemAt(g, sa, file, e, mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0)), m);
-            const placed: MkOut = mkElemAt(g, sa, file, e, mkCarryRoot(c0), own.m);
-            return { fs: mkSoft(own.fs, placed.fs), m: placed.m };
+            // r3: as mkBranch
+            const own: MkOut = mkElemAt(g, sa, file, e, mkRootAt(c0.ns, mkPlaceOf(c0)), mkTrOf(mkSnOf(m, false), [], true));
+            const sn: boolean = own.m.sn;
+            const ownTr: string[] = own.m.tr;
+            const placed: MkOut = mkElemAt(g, sa, file, e, mkCarryRoot(c0), mkTrOf(own.m, [], true));
+            const cov: string[] = mkSameReads(ownTr, placed.m.tr);
+            let m1: MkTab = mkTrOf(placed.m, mkTrJoin(m, ownTr), m.ton);
+            let sup: MkFault[] = own.fs;
+            if (sn && mkSoftOpen(placed.fs, placed.m.tr, cov)) {
+                const neg: MkOut = mkElemAt(g, sa, file, e, mkRootAt(c0.ns, mkPlaceOf(c0)), mkTrOf(mkMdOf(m1, 1 - m.md), [], false));
+                sup = neg.fs;
+                m1 = mkTrOf(mkMdOf(neg.m, m.md), m1.tr, m1.ton);
+            }
+            return { fs: mkSoft(own.fs, sup, placed.fs, cov), m: mkSnOf(m1, m.sn || m1.sn) };
         }
         return mkElemAt(g, sa, file, e, c0, m);
     }
@@ -31027,43 +31316,127 @@ ${
     // finds is the nesting the page holds as written — W-HTML-001. INTERIM: the nesting rules judged are
     // §24.5 item 2's (`<div>` in `<p>`, text / a non-row in a table part, `a > a`, `button > button`, …);
     // the full content-model table is g-boot-html-content-model-unchecked-s473.
-    fn mkBranch(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m: MkMemo[]) -> MkOut {
-        if (c.carry) return mkNodes(g, sa, file, nodes, mkCarryRoot(c), m);
-        const own: MkOut = mkNodes(g, sa, file, nodes, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), m);
-        const placed: MkOut = mkNodes(g, sa, file, nodes, mkCarryRoot(c), own.m);
-        return { fs: mkSoft(own.fs, placed.fs), m: placed.m };
+    // r3: the own walk's faults are the branch's (read positively), and they keep a warning out (read
+    // negatively, mkSoft). A repair `placed` has at a use where the own walk read the SAME entry (`cov`,
+    // MkTab `tr`) is kept out in every consistent answer (the own walk holds what that entry holds
+    // there); any other repair — one found at its own site, or at a use the own walk reads another
+    // entry at (mkSoftOpen: known from the nodes and contexts, never from values) — needs the own walk's
+    // faults in the other mode, so when the own walk read an entry whose two values may differ (MkTab
+    // `sn`) it is walked again in that mode (see above mkOpen). The placed walk's reads are not traced
+    // into the walk's own (its faults are not the branch's — only a warning made of one is).
+    fn mkBranch(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkTab) -> MkOut {
+        if (c.carry) return mkNodes(g, sa, file, nodes, mkCarryRoot(c), m0);
+        const own: MkOut = mkNodes(g, sa, file, nodes, mkRootAt(c.ns, mkPlaceOf(c)), mkTrOf(mkSnOf(m0, false), [], true));
+        const sn: boolean = own.m.sn;
+        const ownTr: string[] = own.m.tr;
+        const placed: MkOut = mkNodes(g, sa, file, nodes, mkCarryRoot(c), mkTrOf(own.m, [], true));
+        const cov: string[] = mkSameReads(ownTr, placed.m.tr);
+        let m: MkTab = mkTrOf(placed.m, mkTrJoin(m0, ownTr), m0.ton);
+        let sup: MkFault[] = own.fs;
+        if (sn && mkSoftOpen(placed.fs, placed.m.tr, cov)) {
+            const neg: MkOut = mkNodes(g, sa, file, nodes, mkRootAt(c.ns, mkPlaceOf(c)), mkTrOf(mkMdOf(m, 1 - m0.md), [], false));
+            sup = neg.fs;
+            m = mkTrOf(mkMdOf(neg.m, m0.md), m.tr, m.ton);
+        }
+        return { fs: mkSoft(own.fs, sup, placed.fs, cov), m: mkSnOf(m, m0.sn || m.sn) };
+    }
+
+    // The trace of `m` with `tr` added, when `m` records (MkTab `ton`).
+    fn mkTrJoin(m: MkTab, tr: string[]) -> string[] {
+        if (!m.ton || tr.length == 0) return m.tr;
+        return m.tr.concat(tr);
+    }
+
+    // A repair the placed walk can have that `cov` does not keep out: one at its own site in `placed`
+    // (a fault at its own site depends on the nodes and the context alone), or a use the placed walk
+    // read (`ptr`) where the own walk read another entry.
+    fn mkSoftOpen(placed: MkFault[], ptr: string[], cov: string[]) -> boolean {
+        for (const f of placed) { if (mkIsRepair(f) && !f.rsc && f.hk == "") return true; }
+        return ptr.length > cov.length;
     }
 
     // The root of a branch template judged where it stands: the parent's context, carried.
     fn mkCarryRoot(c: MkCx) -> MkCx {
         return { ns: c.ns, parent: c.parent, inP: c.inP, inA: c.inA, inLi: c.inLi, inDd: c.inDd, inButton: c.inButton, inNobr: c.inNobr,
-                 tbl: c.tbl, depth: c.depth, raw: "", inSel: c.inSel, root: true, tmode: c.tmode, selT: mkPlaceOf(c), carry: true };
+                 tbl: c.tbl, raw: "", inSel: c.inSel, root: true, tmode: c.tmode, selT: mkPlaceOf(c), carry: true };
     }
 
     // `own` (the branch judged as its own template) plus each repair fault of `placed` (judged where
-    // it stands) at a node `own` does not fault — reported as the content-model warning.
-    fn mkSoft(own: MkFault[], placed: MkFault[]) -> MkFault[] {
-        let out: MkFault[] = own;
+    // it stands) at a node `sup` (`own` in the other mode — mkBranch) does not fault, relabeled from no
+    // entry the own walk read at that use too (`cov`) — reported as the content-model warning; the first
+    // repair at a node makes it. Nodes looked up in a list of
+    // node ids, not a scan of `sup` per repair.
+    fn mkSoft(own: MkFault[], sup: MkFault[], placed: MkFault[], cov: string[]) -> MkFault[] {
+        let rep: int = 0;
+        for (const f of placed) { if (mkIsRepair(f) && !f.rsc) rep = rep + 1; }
+        if (rep == 0) return own;
+        const ownAt: int[] = mkNidsOf(mkNoRsc(sup));
+        // r4: the seed's negative side holds a fault anywhere (mkTop)
+        if (ownAt.indexOf(-7) >= 0) return own;
+        let made: MkFault[] = [];
+        let madeAt: int[] = [];
         for (const f of placed) {
-            let seen: boolean = false;
-            for (const x of own) { if (x.nid == f.nid) seen = true; }
-            for (const x of out) { if (x.nid == f.nid) seen = true; }
-            if (!seen && f.code == "E-HTML-PARSER-REPAIR") {
-                out = out.concat([{ nid: f.nid, file: f.file, span: f.span, code: "W-HTML-001", msg: mkSoftMsg(f.msg), org: "", lv: 0 }]);
+            if (mkIsRepair(f) && !f.rsc && ownAt.indexOf(f.nid) < 0 && madeAt.indexOf(f.nid) < 0
+                && (f.hk == "" || cov.indexOf(f.nid + "#" + f.hk) < 0)) {
+                // s484-analyze-unfold r1: its origin is the repair it stands for at this node — not its
+                // text, which holds `f`'s "is used inside" chain (r3: in a cycle's sets, its node alone,
+                // mkSetId).
+                const org: string = "soft|" + f.nid + "#" + f.file + "|" + mkFaultId(f);
+                let w: MkFault = { nid: f.nid, file: f.file, span: f.span, code: "W-HTML-001", msg: mkSoftMsg(f.msg + f.tl), org: org, lv: 0,
+                                   hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false };
+                // a repair whose text is put together later (MkFault `hk`): the warning's words go
+                // around its chain, cut at the repair's own tail (`trim`, mkMsgOf). A repair's `tl` is
+                // "" — a `tl` is only a meta span's (an own-site fault there, whole in `msg`) or a
+                // W-HTML-001's.
+                if (f.hk != "") w = { nid: f.nid, file: f.file, span: f.span, code: "W-HTML-001", msg: mkSoftPre() + f.msg, org: org, lv: 0,
+                                      hk: f.hk, ho: f.ho, hi: f.hi, tl: mkSoftSuf(), trim: true, rsc: false };
+                // r4: made of the seed's anything (mkTop), it is anything too
+                if (f.code == "*") w = { nid: f.nid, file: f.file, span: f.span, code: "*", msg: "", org: org, lv: 0,
+                                         hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false };
+                made = made.concat([w]);
+                madeAt = madeAt.concat([f.nid]);
             }
+        }
+        return own.concat(made);
+    }
+
+    // A repair a branch's warning can be made of: E-HTML-PARSER-REPAIR, or (r4) the seed's anything (mkTop).
+    fn mkIsRepair(f: MkFault) -> boolean {
+        return f.code == "E-HTML-PARSER-REPAIR" || f.code == "*";
+    }
+
+    fn mkSoftMsg(why: string) -> string {
+        return mkSoftPre() + mkSoftWhy(why) + mkSoftSuf();
+    }
+
+    // `why` without its "the page would not hold the tree written here" tail.
+    fn mkSoftWhy(why: string) -> string {
+        const tail: string = " — the page would not hold the tree written here, so a hole after it (a `show=`, an `if=`, a `${}`) would address the wrong node (SPEC §24.5)";
+        const i: int = why.indexOf(tail);
+        if (i >= 0) return why.substring(0, i);
+        return why;
+    }
+
+    fn mkSoftPre() -> string {
+        return "content-model violation (§24.2; W-HTML-001 under the default `html-content-model = warn`, §28.1): this is a branch's content — a `<match>` arm, an `if=` branch or an `<each>` row — which renders where the branch stands, inside an element whose content model does not allow it. Written there directly, ";
+    }
+
+    fn mkSoftSuf() -> string {
+        return ". Inserted by the branch, the page holds the nesting as written, which no HTML parser would build — restructure it so the parent can hold it";
+    }
+
+    // The node ids of `fs`, in order.
+    fn mkNidsOf(fs: MkFault[]) -> int[] {
+        let out: int[] = mkFilledI(fs.length, -1);
+        let i: int = 0;
+        for (const f of fs) {
+            out[i] = f.nid;
+            i = i + 1;
         }
         return out;
     }
 
-    fn mkSoftMsg(why: string) -> string {
-        const tail: string = " — the page would not hold the tree written here, so a hole after it (a `show=`, an `if=`, a `${}`) would address the wrong node (SPEC §24.5)";
-        let w: string = why;
-        const i: int = w.indexOf(tail);
-        if (i >= 0) w = w.substring(0, i);
-        return "content-model violation (§24.2; W-HTML-001 under the default `html-content-model = warn`, §28.1): this is a branch's content — a `<match>` arm, an `if=` branch or an `<each>` row — which renders where the branch stands, inside an element whose content model does not allow it. Written there directly, " + w + ". Inserted by the branch, the page holds the nesting as written, which no HTML parser would build — restructure it so the parent can hold it";
-    }
-
-    fn mkElemAt(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m: MkMemo[]) -> MkOut {
+    fn mkElemAt(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m: MkTab) -> MkOut {
         if (e.star) return mkStar(g, sa, file, e, c, m);
         if (e.tag == "each") return mkBranch(g, sa, file, e.kids, c, m);
         if (e.tag == "match") return mkMatch(g, sa, file, e, c, m);
@@ -31078,12 +31451,12 @@ ${
         const fontAttr: boolean = hasAttrCI(e.attrs, "color") || hasAttrCI(e.attrs, "face") || hasAttrCI(e.attrs, "size");
         const breakout: boolean = isForeignNs(c.ns) && isForeignBreakout(t, fontAttr);
         if (breakout) {
-            out = [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-FOREIGN-BREAKOUT", msg: breakoutMsg(e.tag, c), org: "", lv: 0 }];
+            out = [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-FOREIGN-BREAKOUT", msg: breakoutMsg(e.tag, c), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
         } else if (isForeignNs(c.ns) && ["area", "base", "col", "input", "link", "source", "track", "wbr"].indexOf(t) >= 0) {
             // an HTML void element name has no SVG / MathML meaning; written there it is a foreign element
             // the page cannot close (it is printed without an end tag, as HTML), so it swallows its siblings
             out = [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-FOREIGN-BREAKOUT",
-                     msg: voidInForeignMsg(e.tag, c.ns), org: "", lv: 0 }];
+                     msg: voidInForeignMsg(e.tag, c.ns), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
         } else if (isHtmlInNs(c.ns, t)) {
             out = mkRepair(file, e, t, c);
         }
@@ -31092,7 +31465,7 @@ ${
         // after a fault the parser has already left the written nesting: its children are judged
         // afresh (one report per fault, never a cascade down the subtree)
         let kc: MkCx = c;
-        if (out.length > 0) kc = mkRoot(ns, c.depth);
+        if (out.length > 0) kc = mkRoot(ns);
         if (t == "textarea" && isHtmlInNs(c.ns, t)) out = out.concat(mkBindContent(file, e));
         // s475: `<plaintext>` is one fault — what it holds is its text either way (one report, no cascade)
         if (t == "plaintext" && out.length > 0) return mkOutOf(out, m);
@@ -31100,7 +31473,7 @@ ${
         // s482 r1 (MED-1): it is also INERT — the page never runs or shows it (its content is a
         // DocumentFragment, HTML §4.12.3), so a runtime `^{}` block there has no place in the page
         if (t == "template" && isHtmlInNs(c.ns, t)) {
-            const rt: MkOut = mkNodes(g, sa, file, e.kids, mkRoot(htmlNs(), c.depth), m);
+            const rt: MkOut = mkNodes(g, sa, file, e.kids, mkRoot(htmlNs()), m);
             return { fs: mkInertMeta(file, e.kids, out.concat(rt.fs)), m: rt.m };
         }
         const rk: MkOut = mkNodes(g, sa, file, e.kids, mkKid(ns, t, mkQuoted(e.attrs, "encoding"), kc), m);
@@ -31112,9 +31485,9 @@ ${
     // `<match>`"), so each arm's content is judged where the `<match>` stands, as
     // the template of a branch there (an `if=` arm's, an `<each>` row's) — mkBranch:
     // its own template's §24.5 errors, and the parent's content model (W-HTML-001).
-    fn mkMatch(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m0: MkMemo[]) -> MkOut {
+    fn mkMatch(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m0: MkTab) -> MkOut {
         let out: MkFault[] = [];
-        let m: MkMemo[] = m0;
+        let m: MkTab = m0;
         for (const k of e.kids) {
             const arm: AElem | not = elemOfANode(k);
             if (arm is given) {
@@ -31146,7 +31519,7 @@ ${
             // an SVG / MathML element: a scope boundary (foreignObject, mi, …) ends the HTML scopes
             const bound: boolean = boundsScope(ns, t);
             return { ns: kns, parent: t, inP: c.inP && !bound, inA: c.inA, inLi: c.inLi && !bound, inDd: c.inDd && !bound,
-                     inButton: c.inButton && !bound, inNobr: c.inNobr && !bound, tbl: "", depth: c.depth, raw: "",
+                     inButton: c.inButton && !bound, inNobr: c.inNobr && !bound, tbl: "", raw: "",
                      inSel: c.inSel && !bound, root: false, tmode: c.tmode, selT: bound ? "" : c.selT, carry: c.carry };
         }
         const bound: boolean = boundsScope(htmlNs(), t);
@@ -31158,7 +31531,7 @@ ${
                  inDd: t == "dd" || t == "dt" || (c.inDd && !special),
                  inButton: t == "button" || (c.inButton && !bound),
                  inNobr: t == "nobr" || (c.inNobr && !bound),
-                 tbl: tableMode(t), depth: c.depth, raw: rawTextTag(t),
+                 tbl: tableMode(t), raw: rawTextTag(t),
                  // s475: a `<select>` is in scope until a scope boundary; a cell / caption parses its content "in body"
                  inSel: t == "select" || (c.inSel && !bound),
                  root: false,
@@ -31168,7 +31541,7 @@ ${
 
     fn mkRepairFault(file: string, e: AElem, why: string) -> MkFault[] {
         return [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-PARSER-REPAIR",
-                  msg: why + " — the page would not hold the tree written here, so a hole after it (a `show=`, an `if=`, a `${}`) would address the wrong node (SPEC §24.5)", org: "", lv: 0 }];
+                  msg: why + " — the page would not hold the tree written here, so a hole after it (a `show=`, an `if=`, a `${}`) would address the wrong node (SPEC §24.5)", org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
     }
 
     // One report per element: the first HTML tree-construction rule it trips.
@@ -31212,7 +31585,7 @@ ${
         // `select.options` skips them; `select.value` cannot be set to one). INTERIM (see MkCx `selT`).
         if (t == "optgroup" && !c.inSel && c.selT != "" && (c.parent == "optgroup" || (c.parent == "" && c.selT == "optgroup"))) {
             return [{ nid: e.nid, file: file, span: e.span, code: "E-HTML-OPTGROUP-NESTED",
-                      msg: "an `<optgroup>` directly inside an `<optgroup>`, placed inside a `<select>` (by an `if=` arm, an `<each>` / `for … lift` row, a component's renders or a `<slot/>`): option groups do not nest in a `<select>` — the inner group's options are not in the `<select>`'s option list, so they cannot be chosen (SPEC §24.5) — write the inner `<optgroup>` after the outer one", org: "", lv: 0 }];
+                      msg: "an `<optgroup>` directly inside an `<optgroup>`, placed inside a `<select>` (by an `if=` arm, an `<each>` / `for … lift` row, a component's renders or a `<slot/>`): option groups do not nest in a `<select>` — the inner group's options are not in the `<select>`'s option list, so they cannot be chosen (SPEC §24.5) — write the inner `<optgroup>` after the outer one", org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
         }
         return [];
     }
@@ -31243,23 +31616,26 @@ ${
     // context in its `<slot/>` table (print.scrml slotNsTable) — so is it judged here, statically:
     // a site that a value keeps closed at run time still counts. A fault the content has in several
     // of those contexts is reported once at its site (mkFaultsOnceAt). The slot content is the use's own markup,
-    // nested in the source, not an unfold of a declaration: it is walked at the use's depth, with no
-    // cut (the depth bounds mkAtUse / mkStar, which unfold renders), and memoized (mkSlotKids).
-    fn mkUse(g: Globals, sa: AS, file: string, e: AElem, d: DeclSrc, c: MkCx, m0: MkMemo[]) -> MkOut {
+    // nested in the source, not an unfold of a declaration; it is memoized (mkSlotKids).
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483): no depth cut on either walk — the
+    // renders are judged at the use however many nested uses of other declarations lead to it (a
+    // chain of 40 is judged as a chain of 2), and a render cycle is given the unfold's answer at any
+    // depth (mkSettle, above mkOpen), not the unfold cut at one.
+    fn mkUse(g: Globals, sa: AS, file: string, e: AElem, d: DeclSrc, c: MkCx, m0: MkTab) -> MkOut {
         let out: MkFault[] = [];
-        let m: MkMemo[] = m0;
-        if (mkPlacedApart(c) && c.depth < 16) {
+        let m: MkTab = m0;
+        if (mkPlacedApart(c)) {
             const ra: MkOut = mkAtUse(g, sa, file, e, d.file, rendersNodes(d), c, "`<" + e.tag + ">` is used", m);
             out = ra.fs;
             m = ra.m;
         }
         if (e.kids.length > 0) {
-            const sp: MkS = mkSlotPlace(g, d, c, c.depth + 1, m);
+            const sp: MkS = mkSlotPlace(g, d, c, 1, m);
             m = sp.m;
             const at: string[] = mkSlotSet(m, d, c.ns);
             let ks: MkFault[] = [];
             for (const ns of at) {
-                const rk: MkOut = mkSlotKids(g, sa, file, e.kids, mkRootAt(ns, c.depth, sp.s), m);
+                const rk: MkOut = mkSlotKids(g, sa, file, e, mkRootAt(ns, sp.s), m);
                 ks = ks.concat(rk.fs);
                 m = rk.m;
             }
@@ -31272,12 +31648,16 @@ ${
     // A use's slot content walked in the template root `c`: memoized (MkMemo, THE KEY: `slot|`), as
     // the content of one use is walked once per context of its `<slot/>` set, and a use nested in it
     // is reached again from each — 2^n walks for n nested uses of a two-context declaration without it.
-    fn mkSlotKids(g: Globals, sa: AS, file: string, kids: ANode[], c: MkCx, m0: MkMemo[]) -> MkOut {
-        const key: string = mkMemoKey("slot", file, kids, c.ns, c.selT, c.depth);
-        const hit: MkMemo | not = mkMemoOf(m0, key);
-        if (hit is given) return { fs: hit.d, m: m0 };
-        const r: MkOut = mkNodes(g, sa, file, kids, c, m0);
-        return { fs: r.fs, m: mkMemoAdd(r.m, key, r.fs, "") };
+    // s484-analyze-unfold: slot content can be reached again while it is walked (`<q>` renders
+    // `<svg><w><q/></w></svg>`: the content `<q/>` of `<w>` unfolds `<q>`, which holds the same
+    // content) — a render cycle, as at mkAtUse (mkOpen).
+    fn mkSlotKids(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m0: MkTab) -> MkOut {
+        const key: string = mkMemoKey("slot", file, e.kids, c.ns, c.selT);
+        const q: MkQ = mkOpen(m0, key, "slot", file, e.kids, c.ns, c.selT, "the content of `<" + e.tag + ">`", file, e.span);
+        if (q.hit) return { fs: q.d, m: q.m };
+        const r: MkOut = mkNodes(g, sa, file, e.kids, c, q.m);
+        const m: MkTab = mkAfter(g, sa, r.m, key, r.fs, m0);
+        return { fs: mkValIn(m, key, m0.md), m: m };
     }
 
     // A template inserted here is judged in this context, not only alone: a FOREIGN context (the parser
@@ -31291,38 +31671,833 @@ ${
     // FOREIGN / `<select>` context and not alone (walked in HTML, where they are
     // judged at their own site), reported at the use `e`.
     // s483: memoized (MkMemo, THE KEY) — the inner and alone walks run once per (`dfile`, the
-    // identity of `nodes`, `c.ns`, `mkPlaceOf(c)`, `c.depth`), the whole of what they read.
+    // identity of `nodes`, `c.ns`, `mkPlaceOf(c)`), the whole of what they read.
     // s483-fault-once (at MkMemo): a fault the inner walk reaches more than once — through sibling
     // self-uses, or one level deeper in a recursion — is kept once, the shallowest (mkFaultsOnce).
-    fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string, m0: MkMemo[]) -> MkOut {
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483; SPEC §24.5): no depth. A use reached
+    // while its own entry is being walked (a render cycle) reads the entry as it stands, and the
+    // cycle is walked again until it settles (mkOpen, mkSettle) — so every declaration a foreign /
+    // `<select>` context reaches is judged there, through any number of nested uses.
+    fn mkAtUse(g: Globals, sa: AS, file: string, e: AElem, dfile: string, nodes: ANode[], c: MkCx, what: string, m0: MkTab) -> MkOut {
         const place: string = mkPlaceOf(c);
-        const key: string = mkMemoKey("use", dfile, nodes, c.ns, place, c.depth);
-        let m: MkMemo[] = m0;
-        let diff: MkFault[] = [];
-        const hit: MkMemo | not = mkMemoOf(m0, key);
-        if (hit is given) {
-            diff = hit.d;
-        } else {
-            const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(c.ns, c.depth + 1, place), m0);
-            const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
-            diff = mkFaultsOnce(mkFaultsNotIn(inner.fs, alone.fs));
-            m = mkMemoAdd(alone.m, key, diff, "");
-        }
+        const key: string = mkMemoKey("use", dfile, nodes, c.ns, place);
         let where: string = "a `<select>`";
         if (isForeignNs(c.ns)) where = nsWords(c.ns);
-        return { fs: mkRelabel(file, e, diff, [], what + " inside " + where + ", where its renders do not hold: "), m: m };
+        const q: MkQ = mkOpen(m0, key, "use", dfile, nodes, c.ns, place, "`<" + e.tag + ">` in " + where, file, e.span);
+        let diff: MkFault[] = q.d;
+        let m: MkTab = q.m;
+        if (!q.hit) {
+            const r: MkOut = mkUseBody(g, sa, dfile, nodes, c.ns, place, m);
+            m = mkAfter(g, sa, r.m, key, r.fs, m0);
+            diff = mkValIn(m, key, m0.md);
+        }
+        if (m.ton) m = mkTrOf(m, m.tr.concat([e.nid + "#" + key]), true);
+        return { fs: mkRelabelAt(file, e, diff, key, what + " inside " + where + ", where its renders do not hold: "), m: m };
     }
 
-    // The memo key of a walk (`what`) of `nodes` as `dfile` in context (`ns`, `place`, `depth`); ""
-    // when a node has no parsed identity (no memo). See MkMemo, THE KEY.
-    fn mkMemoKey(what: string, dfile: string, nodes: ANode[], ns: string, place: string, depth: int) -> string {
-        let k: string = what + "|" + ns + "|" + place + "|" + depth + "|" + dfile + "|";
+    // The walk of a `use|` entry: `nodes` (from `dfile`) as their own template in (`ns`, `place`)
+    // and alone (in HTML, where they are judged at their own site) — what holds only in the first,
+    // one report per origin (mkFaultsOnce), before mkRelabel names the use.
+    // r3: `alone` is read NEGATIVELY — walked in the other mode (MkTab `md`, see above mkOpen).
+    // A use where both walks read ONE entry (`tr`) holds the same faults in both, whatever the entry
+    // holds: they are dropped by the rule above in every consistent answer, so they are dropped here
+    // whatever the modes read (mkSubtract `same`) — read in two modes, an entry with `und` would keep them.
+    fn mkUseBody(g: Globals, sa: AS, dfile: string, nodes: ANode[], ns: string, place: string, m0: MkTab) -> MkOut {
+        const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(ns, place), mkTrOf(m0, [], true));
+        const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs()), mkTrOf(mkMdOf(inner.m, 1 - m0.md), [], true));
+        const d: MkFault[] = mkSubtract(inner.fs, alone.fs, mkSameReads(inner.m.tr, alone.m.tr), m0.md, mkDeclWalked(m0, dfile, nodes));
+        return { fs: mkFaultsOnce(d), m: mkTrOf(mkMdOf(alone.m, m0.md), m0.tr, m0.ton) };
+    }
+
+    // r4: `nodes` (from `dfile`) are a declaration's renders that mkPass walks and reports — so the
+    // `alone` walk of a use of them is that walk, read in the other mode (mkSubtract `pr`).
+    fn mkDeclWalked(m: MkTab, dfile: string, nodes: ANode[]) -> boolean {
+        const x: MkEnt | not = mkGet(m, mkMemoKey("decl", dfile, nodes, htmlNs(), ""));
+        if (x is given) return true;
+        return false;
+    }
+
+    // The reads (`<node>#<key>`, MkTab `tr`) in both `a` and `b`.
+    fn mkSameReads(a: string[], b: string[]) -> string[] {
+        if (a.length == 0 || b.length == 0) return [];
+        const x: MkIdx = mkIndex(b);
+        let out: string[] = [];
+        for (const r of a) { if (mkIdxFind(x, b, r) >= 0) out = out.concat([r]); }
+        return out;
+    }
+
+    // The memo key of a walk (`what`) of `nodes` as `dfile` in context (`ns`, `place`). See MkMemo, THE KEY.
+    // s484-analyze-unfold: a node with no parsed identity (nid < 0: a parser stand-in, the TEXT node
+    // parse.scrml puts where it recovered from an error) is named by what the walk reads of it — its
+    // span and text — so every walk has a key: with no depth, the key is what ends a render cycle.
+    fn mkMemoKey(what: string, dfile: string, nodes: ANode[], ns: string, place: string) -> string {
+        let k: string = what + "|" + ns + "|" + place + "|" + dfile + "|";
         for (const n of nodes) {
             const id: int = mkMemoNid(n);
-            if (id < 0) return "";
-            k = k + id + ",";
+            if (id >= 0) {
+                k = k + id + ",";
+            } else {
+                let tx: string = "";
+                const t: string | not = mkTextOf(n.k);
+                if (t is given) tx = t;
+                k = k + "@" + n.span.start + "-" + n.span.end + ":" + JSON.stringify(tx) + ",";
+            }
         }
         return k;
+    }
+
+    // s484-analyze-unfold (g-boot-analyze-unfold-depth-cut-s483; #2175 r0 review HIGH-1 / HIGH-2, r1
+    // review HIGH-1 / HIGH-2, r2 review HIGH-1 / HIGH-2 / HIGH-3) — a render cycle without a depth.
+    // The keyed walks (mkAtUse `use|`, mkSlotKids `slot|`) are a system of equations: an entry's value
+    // is its walk (mkEval) over the entries that walk reads. The walk reads the same keys whatever
+    // their values (it branches on nodes and contexts, never on faults), so the system's cycles are
+    // fixed before any value is known. They are found as the walk runs (Tarjan): mkOpen opens a key
+    // (`st` 1, on the stack), and a walk that reaches an open key does not unfold it again — it reads
+    // the entry as it stands (mkRead) and records the read (`rd`/`rv`, and itself in the entry's `by`).
+    // mkClose ends a walk; the walk whose DFS index is its own lowlink closes a strongly connected set
+    // of keys — a cycle — and only that set is walked again (mkSettle), never the program.
+    // THE ANSWER (r3). A walk uses the entries it reads in two ways. POSITIVELY: what a template holds
+    // in a context is reported at a use of it (mkRelabelAt), and a branch's own faults are its faults
+    // (mkSoft). NEGATIVELY: a use reports only what the template does not hold ALONE (mkSubtract — the
+    // `alone` walk is the declaration's own walk, mkPass, whose faults are reported at the template's
+    // own site), and a branch's content-model warning stands only where its own template has no fault
+    // (mkSoft). The negative uses are a DEDUPE against faults reported elsewhere, by node and code —
+    // but what the `alone` walk holds is itself the system's answer, so the dedupe's premise ("the
+    // other site reports it") refers to the answer being computed. Evaluated inside the iteration (r2,
+    // main's unfold) that is non-monotone: a cycle can have two answers (#2175 r2 review p/alt2: x holds
+    // a fault exactly when y does not, and y when x does not), the unfold's depth and the arrival order
+    // of the entries outside the cycle pick one (p/x9989 vs p/x9989i: one program, two answers), and a
+    // fault that holds only because the unfold's cut is empty can cancel a real one and then be dropped
+    // itself, so the real fault is reported nowhere (p/na1).
+    // So every entry holds TWO values, each settled by a MONOTONE walk: `t` (the faults that hold
+    // whatever the dedupe decides — DEFINITE) and `d` (every fault some consistent answer holds —
+    // POSSIBLE, the one reported). A walk runs in a mode (MkTab `md`: 0 for `d`, 1 for `t`): its
+    // positive reads read the entries' value of that mode, its negative reads (the `alone` walk, a
+    // branch's own faults where they suppress a warning) the OTHER value, which is held fixed while the
+    // walk's own mode climbs. With the negative side fixed every walk only grows (a read holding more
+    // faults, or shallower ones, gives a value holding more, or shallower), so each value is a LEAST
+    // fixed point, climbed from below it (from nothing, or — r4 — from a value every derivation of
+    // which holds there too) — every fault in it has a finite chain of uses (no fault that holds only
+    // through a cut), at its shortest. The two are the alternating fixed point of the well-founded
+    // semantics (Van Gelder 1989): from `t` = what holds against ANY negative side (r4: the seed,
+    // mkTop; r3: nothing), `d` := the least fixed point with the negative side read from `t`; `t` :=
+    // the least fixed point with it read from `d`; until `t` stops growing (`t` only grows, `d` only
+    // shrinks, a finite set: it ends, mkAlternate). Then:
+    //   - a fault in `t` holds in every consistent answer; `t` ⊆ `d` (checked, mkCheckTD);
+    //   - `d` is reported. A fault left out of `d` by the dedupe was left out because its node and code
+    //     are in `t` of the `alone` walk — so in `d` of it, and reported at the template's own site
+    //     (never a fault dropped by one that is itself reported nowhere: p/na1);
+    //   - a fault in `d` and not in `t` is one the dedupe cannot decide (a cycle through it: p/alt2,
+    //     p/x9989): some consistent answer holds it, so it is reported — never an internal error, never
+    //     an answer chosen by a depth or an order.
+    // A cycle without that ambiguity has `t` = `d`, the one answer; on such a program the answer is
+    // main's depth-16 unfold's wherever that unfold has an answer, less the faults that hold only through
+    // the cut (main reports those with a chain exactly as long as its cut; here their node and code are
+    // reported at the template's own site, where the dedupe sees them).
+    // mkSettle gives a closed cycle its two values by the cheapest walk that gives them:
+    //   - one key, no read of an open entry: its first walk (mode 0) is `d`; `t` is the same unless the
+    //     walk read an entry whose two values differ (`ux`), when it is walked again in mode 1;
+    //   - a cycle no walk of which read a cycle entry NEGATIVELY (`ng`): the negative side is outside
+    //     the cycle, so `d` and `t` are each one least fixed point: `d` climbed from the first walk (a
+    //     climb from nothing: below the least fixed point) — as it stands when no read was stale —
+    //     and `t` = `d`, or (`ux`) climbed in mode 1 from nothing;
+    //   - a cycle read negatively whose first walk read only final values, all empty: nothing holds;
+    //   - any other: mkAlternate.
+    // The bounds of the climbs and of mkAlternate are fixed when the cycle closes, from its size — a
+    // net, not part of the argument (each climb rises in a finite set, levels only falling; `t` grows
+    // in each round of mkAlternate): past one the build stops with an internal error naming the cycle
+    // (mkFail), never a report from an unsettled walk.
+    type MkQ:struct = { hit: boolean, d: MkFault[], m: MkTab }
+
+    // Look the keyed walk `key` up: a settled entry (`hit`, its value in the walk's mode); an open one,
+    // read as it stands (mkRead); else the walk is opened — `hit` false: run it (from `nodes` of `file`
+    // in (`ns`, `place`)), in mode 0, and close it (mkAfter).
+    fn mkOpen(m: MkTab, key: string, w: string, file: string, nodes: ANode[], ns: string, place: string,
+              lab: string, sfile: string, sspan: ASpan) -> MkQ {
+        const x: MkEnt | not = mkGet(m, key);
+        if (x is given) {
+            let d: MkFault[] = x.d;
+            if (m.md >= 1) d = x.t;
+            if (x.st == 0) {
+                if (!x.und) return { hit: true, d: d, m: m };
+                return { hit: true, d: d, m: mkMarkUx(mkSnOf(m, true)) };
+            }
+            let m0: MkTab = mkSnOf(m, true);
+            if (m.md == 1) m0 = mkMarkNg(m0);
+            // r4 (#2175 r3 review HIGH-2): a first walk's negative read of an entry still open reads
+            // its `d` as it stands (its `t` is not computed yet: nothing). The read marks the cycle
+            // (`ng`), and mkAlternate computes both values afresh, reading neither — so this only
+            // keeps the first walk small (read as nothing, every fault of a ring was carried round it
+            // once more per declaration); when the first walk read only final values, all empty (the
+            // shortcut of mkSettle), `d` read here was nothing, as `t` would have been.
+            if (m.md == 1 && x.st == 1) d = x.d;
+            // r4: the seed's negative side (mode -1, mkAlternate): an entry of the settling cycle
+            // holds anything (mkTop)
+            if (m.md == -1) d = mkTop(x);
+            return { hit: true, d: d, m: mkRead(m0, x, x.idx) };
+        }
+        let m1: MkTab = m;
+        // a cycle walked again reaches only the keys its first walk did (they are settled or in it)
+        const p: MkEnt | not = mkGet(m, m.cur);
+        if (p is given && p.st == 2) m1 = mkFail(m, [p.k], "a walk of it reached a template its first walk did not");
+        const e: MkEnt = { k: key, d: [], s: "", st: 1, idx: m1.n, low: m1.n, up: m1.cur, under: m1.stk, ver: 0, rd: [], rv: [], by: [], qr: 0,
+                           w: w, file: file, nodes: nodes, ns: ns, place: place, lab: lab, sfile: sfile, sspan: sspan, ng: false, ki: -1,
+                           t: [], und: false, ux: false };
+        const m2: MkTab = mkPut(m1, e);
+        return { hit: false, d: [], m: { b: m2.b, n: m2.n + 1, nk: m2.nk + 1, cur: key, stk: key, errs: m2.errs, md: 0, sn: false, tr: [], ton: false } };
+    }
+
+    // The walk of `key` (opened by mkOpen from the table `m0`) ended with `fs`, in the table `m`: closed
+    // (mkClose), and the reader's mode back. The reader read the entry: an open one in a negative read
+    // marks it (`ng`), a settled one whose two values differ marks it `ux`; either makes a branch's own
+    // walk read in the other mode too (MkTab `sn`, mkBranch).
+    fn mkAfter(g: Globals, sa: AS, m: MkTab, key: string, fs: MkFault[], m0: MkTab) -> MkTab {
+        const m1: MkTab = mkTrOf(mkMdOf(mkClose(g, sa, m, key, fs), m0.md), m0.tr, m0.ton);
+        const x: MkEnt | not = mkGet(m1, key);
+        if (x is not) return mkSnOf(m1, m0.sn);
+        if (x.st != 0) {
+            if (m0.md == 1) return mkSnOf(mkMarkNg(m1), true);
+            return mkSnOf(m1, true);
+        }
+        if (x.und) return mkSnOf(mkMarkUx(m1), true);
+        return mkSnOf(m1, m0.sn);
+    }
+
+    // The value of the keyed walk `key` in mode `md` (MkTab `md`).
+    fn mkValIn(m: MkTab, key: string, md: int) -> MkFault[] {
+        const x: MkEnt | not = mkGet(m, key);
+        if (x is not) return [];
+        if (md >= 1) return x.t;
+        return x.d;
+    }
+
+    // The running walk (`m.cur`) reads the open entry `y`: its lowlink takes `lw` (`y`'s index; `y`'s
+    // lowlink when `y` is a walk it opened, mkClose), and the read is recorded on both (mkSettle).
+    fn mkRead(m: MkTab, y: MkEnt, lw: int) -> MkTab {
+        const r: MkEnt | not = mkGet(m, m.cur);
+        if (r is not) return mkFail(m, [y.k], "a declaration's own walk read a template still being walked");
+        // a settling cycle reads its own entries; who reads whom is known from its first walk
+        if (r.st == 2 && y.st == 2) return m;
+        if (r.st != 1 || y.st != 1) return mkFail(m, [r.k, y.k], "a template outside it read one inside it");
+        let low: int = r.low;
+        if (lw < low) low = lw;
+        let rd: string[] = r.rd;
+        let rv: int[] = r.rv;
+        if (rd.indexOf(y.k) < 0) {
+            rd = rd.concat([y.k]);
+            rv = rv.concat([y.ver]);
+        }
+        let m1: MkTab = mkPut(m, mkEntOf(r, r.d, r.st, low, r.ver, rd, rv, r.by, r.qr, r.ng, r.ki));
+        const y1: MkEnt | not = mkGet(m1, y.k);
+        if (y1 is given && y1.by.indexOf(r.k) < 0) m1 = mkPut(m1, mkEntOf(y1, y1.d, y1.st, y1.low, y1.ver, y1.rd, y1.rv, y1.by.concat([r.k]), y1.qr, y1.ng, y1.ki));
+        return m1;
+    }
+
+    // The walk of `key` ended with `fs`: its entry takes the value, the walk that opened it runs again,
+    // and a walk that closes its cycle (its lowlink is its own index) pops the cycle off the stack and
+    // settles it (mkSettle). An entry inside a cycle stays open, read by the walk that opened it.
+    fn mkClose(g: Globals, sa: AS, m: MkTab, key: string, fs: MkFault[]) -> MkTab {
+        const x0: MkEnt | not = mkGet(m, key);
+        if (x0 is not) return m;
+        let ver: int = x0.ver;
+        if (!mkSameFaults(x0.d, fs)) ver = ver + 1;
+        const x: MkEnt = mkEntVal(x0, fs, ver);
+        const m1: MkTab = mkPut(m, x);
+        const m2: MkTab = mkCurOf(m1, x.up);
+        if (x.low < x.idx) return mkRead(m2, x, x.low);
+        let ks: string[] = [];
+        let k: string = m2.stk;
+        for (;;) {
+            if (k == "") break;
+            ks = ks.concat([k]);
+            if (k == key) break;
+            const e: MkEnt | not = mkGet(m2, k);
+            if (e is not) break;
+            k = e.under;
+        }
+        return mkSettle(g, sa, { b: m2.b, n: m2.n, nk: m2.nk, cur: m2.cur, stk: x.under, errs: m2.errs, md: m2.md, sn: m2.sn, tr: m2.tr, ton: m2.ton }, ks);
+    }
+
+    // A closed cycle `ks`, settled (`st` 0): its two values (`d`, `t`) by the cheapest walk that gives
+    // them (see above mkOpen), `t` ⊆ `d` checked and `und` (they differ) set.
+    // `ok` false: a net was passed (the build is stopped, mkFail); `ch`: a value changed; `ng`: a climb
+    // from the first walk read the cycle negatively (mkClimb).
+    type MkRun:struct = { m: MkTab, ok: boolean, ch: boolean, ng: boolean }
+
+    fn mkSettle(g: Globals, sa: AS, m0: MkTab, ks: string[]) -> MkTab {
+        let m: MkTab = mkSetSt(m0, ks, 2);
+        const x0: MkEnt | not = mkGet(m, ks[0]);
+        let check: boolean = false;
+        if (ks.length == 1 && x0 is given && x0.rd.length == 0) {
+            if (x0.ux) {
+                const cur0: string = m.cur;
+                const md0: int = m.md;
+                const r: MkOut = mkEval(g, sa, x0, mkMdOf(mkCurOf(m, x0.k), 1));
+                m = mkMdOf(mkCurOf(r.m, cur0), md0);
+                const y: MkEnt | not = mkGet(m, x0.k);
+                if (y is given) m = mkPut(m, mkEntT(y, r.fs));
+                check = true;
+            } else {
+                m = mkTIsD(m, ks);
+            }
+        } else if (!mkMarked(m, ks)) {
+            let c: MkRun = { m: m, ok: true, ch: false, ng: false };
+            if (mkStale(m, ks)) c = mkClimb(g, sa, m, ks, 0, false);
+            m = c.m;
+            if (c.ng) {
+                // a climb read the cycle negatively where its first walk did not (a net: the walk
+                // reads the same entries whatever their values)
+                m = mkAlternate(g, sa, m, ks);
+                check = true;
+            } else if (c.ok && mkAnyUx(m, ks)) {
+                const t: MkRun = mkClimb(g, sa, mkSetT(m, ks), ks, 1, true);
+                m = t.m;
+                check = true;
+            } else if (c.ok) {
+                m = mkTIsD(m, ks);
+            }
+        } else if (!mkStale(m, ks) && mkAllEmpty(m, ks)) {
+            m = mkTIsD(m, ks);
+        } else {
+            m = mkAlternate(g, sa, m, ks);
+            check = true;
+        }
+        if (check) m = mkCheckTD(m, ks);
+        return mkSetSt(m, ks, 0);
+    }
+
+    // A walk of the cycle `ks` read an entry of a cycle negatively (MkEnt `ng`).
+    fn mkMarked(m: MkTab, ks: string[]) -> boolean {
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given && x.ng) return true;
+        }
+        return false;
+    }
+
+    // A walk of `ks` read a settled entry whose two values differ (MkEnt `ux`).
+    fn mkAnyUx(m: MkTab, ks: string[]) -> boolean {
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given && x.ux) return true;
+        }
+        return false;
+    }
+
+    // Every entry of `ks` holds nothing.
+    fn mkAllEmpty(m: MkTab, ks: string[]) -> boolean {
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given && x.d.length > 0) return false;
+        }
+        return true;
+    }
+
+    // The running walk (`m.cur`) read an open entry negatively.
+    fn mkMarkNg(m: MkTab) -> MkTab {
+        const x: MkEnt | not = mkGet(m, m.cur);
+        if (x is not) return m;
+        if (x.ng || x.st == 0) return m;
+        return mkPut(m, mkEntOf(x, x.d, x.st, x.low, x.ver, x.rd, x.rv, x.by, x.qr, true, x.ki));
+    }
+
+    // The running walk (`m.cur`) read a settled entry whose two values differ.
+    fn mkMarkUx(m: MkTab) -> MkTab {
+        const x: MkEnt | not = mkGet(m, m.cur);
+        if (x is not) return m;
+        if (x.ux || x.st == 0) return m;
+        return mkPut(m, mkEntFlags(x, x.und, true));
+    }
+
+    // The cycle `ks` climbed in mode `md` (0: each entry's `d`, 1: its `t`; the other value is held
+    // fixed): a worklist — every entry (`all`), else (mode 0, from the first walk) those whose first
+    // walk read a value that then changed (mkStaleAt) — each walked from the entries as they stand, an
+    // entry that changes queueing its readers (`by`), until none changes. With the other value fixed
+    // the walks are monotone, so a value only rises (mode 0: no fault lost, none deeper, mkAscends;
+    // mode 1: no fault lost) — checked: a fall stops the build (mkFail), as does passing the net.
+    fn mkClimb(g: Globals, sa: AS, m0: MkTab, ks: string[], md: int, all: boolean) -> MkRun {
+        const cur0: string = m0.cur;
+        const md0: int = m0.md;
+        let m: MkTab = m0;
+        let q: string[] = mkFilledS(ks.length + 1);
+        let qh: int = 0;
+        let qt: int = 0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given && (all || mkStaleAt(m, x))) {
+                m = mkPut(m, mkEntQr(x, 1));
+                q[qt] = k;
+                qt = qt + 1;
+            }
+        }
+        const cap: int = 4096 + 64 * ks.length * (ks.length + 2);
+        let evals: int = 0;
+        let ch: boolean = false;
+        for (; qh < qt; ) {
+            const k: string = q[qh];
+            qh = qh + 1;
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) {
+                evals = evals + 1;
+                if (evals > cap) return { m: mkFailClear(mkMdOf(mkCurOf(m, cur0), md0), ks, "a climb of it did not settle within " + cap + " walks"), ok: false, ch: ch, ng: false };
+                const r: MkOut = mkEval(g, sa, x, mkMdOf(mkCurOf(mkPut(m, mkEntQr(x, 0)), k), md));
+                m = mkMdOf(mkCurOf(r.m, cur0), md0);
+                const y: MkEnt | not = mkGet(m, k);
+                if (y is given && !all && y.ng) return { m: m, ok: false, ch: ch, ng: true };
+                if (y is given) {
+                    let up: boolean = false;
+                    // mode 0: a value that only moved — the same faults at the same levels in another
+                    // order, or another of two equally short chains — is stored, but its readers are not
+                    // walked again: an order follows the levels of the reports read, and walked again on
+                    // it a cycle could go round for good (a reader's step into it is found by its key,
+                    // mkMsgOf — at a level no deeper than when it was read)
+                    if (md == 0 && !mkSameFaults(y.d, r.fs)) {
+                        if (!mkAscends(y.w, y.d, r.fs)) return { m: mkFailClear(m, ks, "a walk of it lost a fault, or deepened one, with what it reads negatively held fixed"), ok: false, ch: ch, ng: false };
+                        if (mkAscends(y.w, r.fs, y.d)) {
+                            m = mkPut(m, mkEntVal(y, r.fs, y.ver));
+                        } else {
+                            m = mkPut(m, mkEntVal(y, r.fs, y.ver + 1));
+                            up = true;
+                        }
+                    } else if (md >= 1 && !mkSameSet(y.w, mkNoRsc(y.t), mkNoRsc(r.fs))) {
+                        if (!mkSubsetOf(y.w, mkNoRsc(y.t), r.fs)) return { m: mkFailClear(m, ks, "a walk of it lost a definite fault, with what it reads negatively held fixed"), ok: false, ch: ch, ng: false };
+                        m = mkPut(m, mkEntT(y, r.fs));
+                        up = true;
+                    }
+                    if (up) {
+                        ch = true;
+                        for (const u of y.by) {
+                            const ue: MkEnt | not = mkGet(m, u);
+                            if (ue is given && ue.st == 2 && ue.qr == 0) {
+                                m = mkPut(m, mkEntQr(ue, 1));
+                                if (qt >= q.length) q = q.concat(q);
+                                q[qt] = u;
+                                qt = qt + 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return { m: m, ok: true, ch: ch, ng: false };
+    }
+
+    // The cycle `ks` read itself negatively (mkSettle): the alternating fixed point (see above mkOpen).
+    // r4 (#2175 r3 review HIGH-2): `t` is SEEDED, not started from nothing — climbed in mode 2 (its
+    // mode 1 with the negative side read as ANYTHING: an entry of the cycle read negatively holds a
+    // fault of every code at every node, mkTop). What holds against anything holds against every
+    // value the negative side takes, so the seed is in every `t` the rounds reach (`t0` ⊆ Γ(x) for all
+    // x, Γ the climb read against x): a valid start, and the first `d` — read against it — is near its
+    // final size instead of every fault of the cycle with nothing left out (a ring of n foreign
+    // declarations: n entries of n faults, climbed n times). Then each round `d` is climbed from the
+    // `t` it is read against (`t_k` ⊆ Γ(t_k) = `d_{k+1}`: a fault definite against `d_k` is possible
+    // against the smaller `t_k`, by the same chain, so the climb starts below its least fixed point and
+    // reaches it — levels only fall), then `t` from where it stands with the negative side read from
+    // that `d` — until `t` does not grow. `t` grows in every round but the last, inside the first
+    // round's `d`: the rounds are at most that many (a net past it stops the build).
+    fn mkAlternate(g: Globals, sa: AS, m0: MkTab, ks: string[]) -> MkTab {
+        const s: MkRun = mkClimb(g, sa, mkSetT(m0, ks), ks, 2, true);
+        let m: MkTab = s.m;
+        if (!s.ok) return m;
+        let round: int = 0;
+        let cap: int = 0;
+        for (;;) {
+            const o: MkRun = mkClimb(g, sa, mkSetDT(m, ks), ks, 0, true);
+            m = o.m;
+            if (!o.ok) return m;
+            if (round == 0) cap = mkSizeOf(m, ks) + 2;
+            const t: MkRun = mkClimb(g, sa, m, ks, 1, true);
+            m = t.m;
+            if (!t.ok || !t.ch) return m;
+            // `t` reached `d`: the next `d` (read from this `t`) holds the faults of the `t` just climbed
+            // (read from this `d`) — settled; it is climbed once more for its chains (this `d` was read
+            // from the `t` before: a fault's shortest chain there may run through a use this `t` drops),
+            // and the `t` after it would be this one
+            if (mkTDSame(m, ks)) {
+                const o2: MkRun = mkClimb(g, sa, mkSetDT(m, ks), ks, 0, true);
+                return o2.m;
+            }
+            round = round + 1;
+            if (round > cap) return mkFailClear(m, ks, "its definite faults did not settle within " + cap + " rounds");
+        }
+        return m;
+    }
+
+    // r4: what an entry `x` of the settling cycle holds when read negatively by the seed of mkAlternate
+    // (mode -1): ANYTHING — one fault of code "*" at node -7, which the dedupe matches at every node and
+    // code (mkSubtract), a branch's warning reads as a fault at every node (mkSoft) and as a repair
+    // (mkIsRepair) that makes a warning of code "*". Every walk is monotone in what it reads, so a walk
+    // read against it holds at least what it holds against any value. Never in a value: a negative
+    // read's faults only take faults out.
+    fn mkTop(x: MkEnt) -> MkFault[] {
+        return [{ nid: -7, file: x.sfile, span: x.sspan, code: "*", msg: "", org: "top|" + x.k, lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
+    }
+
+    // Every entry of `ks` holds the same faults in `t` as in `d` (rescues aside).
+    fn mkTDSame(m: MkTab, ks: string[]) -> boolean {
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given && !mkSameSet(x.w, mkNoRsc(x.t), mkNoRsc(x.d))) return false;
+        }
+        return true;
+    }
+
+    // How many faults the entries of `ks` hold (their `d`).
+    fn mkSizeOf(m: MkTab, ks: string[]) -> int {
+        let n: int = 0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) n = n + x.d.length;
+        }
+        return n;
+    }
+
+    // Each entry of `ks` with `d` its `t`, rescues aside (where a climb of `d` starts, mkAlternate).
+    fn mkSetDT(m0: MkTab, ks: string[]) -> MkTab {
+        let m: MkTab = m0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) m = mkPut(m, mkEntVal(x, mkNoRsc(x.t), x.ver + 1));
+        }
+        return m;
+    }
+
+    // Each entry of `ks` with `t` emptied.
+    fn mkSetT(m0: MkTab, ks: string[]) -> MkTab {
+        let m: MkTab = m0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) m = mkPut(m, mkEntT(x, []));
+        }
+        return m;
+    }
+
+    // Each entry of `ks` with `t` = `d` (its two values one).
+    fn mkTIsD(m0: MkTab, ks: string[]) -> MkTab {
+        let m: MkTab = m0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) m = mkPut(m, mkEntT(x, x.d));
+        }
+        return m;
+    }
+
+    // Each entry of `ks`: `t` ⊆ `d` (the definite faults are possible ones — the reason a fault the
+    // dedupe drops is reported at the template's own site; see above mkOpen), checked — else the build
+    // is stopped — and `und` set when the two differ.
+    fn mkCheckTD(m0: MkTab, ks: string[]) -> MkTab {
+        let m: MkTab = m0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) {
+                const t: MkFault[] = mkNoRsc(x.t);
+                const d: MkFault[] = mkNoRsc(x.d);
+                if (!mkSubsetOf(x.w, t, d)) return mkFailClear(m, ks, "a definite fault of it is not among its possible ones");
+                m = mkPut(m, mkEntFlags(x, !mkSameSet(x.w, t, d), x.ux));
+            }
+        }
+        return m;
+    }
+
+    // An entry's walk (mkOpen's inputs).
+    fn mkEval(g: Globals, sa: AS, x: MkEnt, m: MkTab) -> MkOut {
+        if (x.w == "slot") return mkNodes(g, sa, x.file, x.nodes, mkRootAt(x.ns, x.place), m);
+        return mkUseBody(g, sa, x.file, x.nodes, x.ns, x.place, m);
+    }
+
+    // What an entry's fault stands for: its origin (a `use|` entry holds one per origin, mkFaultsOnce);
+    // in a `slot|` entry, at its report site (as mkFaultsOnceAt keys it).
+    // r3: a branch's W-HTML-001 is named by its node alone here (mkSetId) — of two repair faults at
+    // one node, the first in walk order makes the warning (mkSoft), and an entry's order follows the
+    // levels of its reports, which fall as a climb goes; by its node the warning only comes, never
+    // trades places with another, so the climbs rise (mkAscends, mkSubsetOf).
+    fn mkEntryId(w: string, f: MkFault) -> string {
+        let r: string = "";
+        if (f.rsc) r = "rsc|";
+        if (w == "use") return r + mkSetId(f);
+        return r + f.nid + "#" + f.file + "|" + mkSetId(f);
+    }
+
+    // mkFaultId, a branch's warning (`soft|<node>|<repair>`, mkSoft) cut to `soft|<node>`.
+    fn mkSetId(f: MkFault) -> string {
+        const id: string = mkFaultId(f);
+        if (!id.startsWith("soft|")) return id;
+        const j: int = id.indexOf("|", 5);
+        if (j < 0) return id;
+        return id.substring(0, j);
+    }
+
+    fn mkIdsOf(w: string, fs: MkFault[]) -> string[] {
+        let out: string[] = mkFilledS(fs.length);
+        let i: int = 0;
+        for (const f of fs) {
+            out[i] = mkEntryId(w, f);
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // An entry's value went from `old` to `nw` by only growing: every origin `old` held is in `nw`,
+    // at a level no deeper (mkClimb).
+    fn mkAscends(w: string, old: MkFault[], nw: MkFault[]) -> boolean {
+        const ib: string[] = mkIdsOf(w, nw);
+        const ix: MkIdx = mkIndex(ib);
+        let lo: int[] = mkFilledI(nw.length, -1);
+        let i: int = 0;
+        for (; i < nw.length; ) {
+            const f0: int = ix.first[i];
+            if (lo[f0] < 0 || nw[i].lv < lo[f0]) lo[f0] = nw[i].lv;
+            i = i + 1;
+        }
+        for (const o of old) {
+            const j: int = mkIdxFind(ix, ib, mkEntryId(w, o));
+            if (j < 0) return false;
+            if (lo[j] > o.lv) return false;
+        }
+        return true;
+    }
+
+    // `a` and `b` hold the same origins (mkEntryId of `w`), as sets.
+    fn mkSameSet(w: string, a: MkFault[], b: MkFault[]) -> boolean {
+        const ia: string[] = mkIdsOf(w, a);
+        const ib: string[] = mkIdsOf(w, b);
+        const xa: MkIdx = mkIndex(ia);
+        const xb: MkIdx = mkIndex(ib);
+        if (xa.n != xb.n) return false;
+        for (const id of ib) { if (mkIdxFind(xa, ia, id) < 0) return false; }
+        return true;
+    }
+
+    // Every origin `a` holds (mkEntryId of `w`) is in `b`.
+    fn mkSubsetOf(w: string, a: MkFault[], b: MkFault[]) -> boolean {
+        if (a.length == 0) return true;
+        const ib: string[] = mkIdsOf(w, b);
+        const xb: MkIdx = mkIndex(ib);
+        for (const f of a) { if (mkIdxFind(xb, ib, mkEntryId(w, f)) < 0) return false; }
+        return true;
+    }
+
+    // A hash of `s` (multiplier `mul`, below 1024; 0 … 1048572): its length, its first 32 characters
+    // (an id's node and code, mkFaultId) and at most 16 more spread over the rest — an id holds a
+    // report's words, hundreds of characters, and is hashed at every walk of a cycle. Two ids with one
+    // hash are told apart by their text (mkIndex, mkSameSet).
+    fn mkStrHash(s: string, mul: int) -> int {
+        const n: int = s.length;
+        let h: int = n % 1048573;
+        let i: int = 0;
+        let step: int = 1;
+        for (; i < n; ) {
+            h = (h * mul + s.charCodeAt(i)) % 1048573;
+            if (i == 31 && n > 48) step = Math.floor((n - 32) / 16);
+            i = i + step;
+        }
+        return h;
+    }
+
+    // An index of the strings `ids` (r2, #2175 r1 review HIGH-2: the dedupes keyed, not all-pairs):
+    // `first[i]` the first index holding `ids[i]`; `n` how many distinct; looked up by mkIdxFind.
+    type MkIdx:struct = { nb: int, heads: int[], nxt: int[], first: int[], n: int }
+
+    fn mkIndex(ids: string[]) -> MkIdx {
+        const len: int = ids.length;
+        let nb: int = 8;
+        for (; nb < len + len; ) { nb = nb + nb; }
+        let heads: int[] = mkFilledI(nb, -1);
+        let nxt: int[] = mkFilledI(len, -1);
+        let first: int[] = mkFilledI(len, -1);
+        let n: int = 0;
+        let i: int = 0;
+        for (; i < len; ) {
+            const b: int = mkStrHash(ids[i], 31) % nb;
+            let j: int = heads[b];
+            let f: int = -1;
+            for (; j >= 0 && f < 0; ) {
+                if (ids[j] == ids[i]) f = j;
+                j = nxt[j];
+            }
+            if (f < 0) {
+                nxt[i] = heads[b];
+                heads[b] = i;
+                first[i] = i;
+                n = n + 1;
+            } else {
+                first[i] = f;
+            }
+            i = i + 1;
+        }
+        return { nb: nb, heads: heads, nxt: nxt, first: first, n: n };
+    }
+
+    // The first index of `id` in the strings `ids` indexed by `x` (-1: none).
+    fn mkIdxFind(x: MkIdx, ids: string[], id: string) -> int {
+        let j: int = x.heads[mkStrHash(id, 31) % x.nb];
+        for (; j >= 0; ) {
+            if (ids[j] == id) return j;
+            j = x.nxt[j];
+        }
+        return -1;
+    }
+
+    fn mkFilledI(n: int, v: int) -> int[] {
+        if (n <= 0) return [];
+        let out: int[] = [v];
+        for (; out.length + out.length <= n; ) { out = out.concat(out); }
+        return out.concat(mkFilledI(n - out.length, v));
+    }
+
+    fn mkFilledS(n: int) -> string[] {
+        if (n <= 0) return [];
+        let out: string[] = [""];
+        for (; out.length + out.length <= n; ) { out = out.concat(out); }
+        return out.concat(mkFilledS(n - out.length));
+    }
+
+    // The cycle `ks` did not settle: its entries are emptied (no report from an unsettled walk) and
+    // the build is stopped with an internal error at the use that opened it, naming it.
+    fn mkFailClear(m0: MkTab, ks: string[], why: string) -> MkTab {
+        let m: MkTab = m0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) m = mkPut(m, mkEntT(mkEntVal(x, [], x.ver), []));
+        }
+        return mkFail(m, ks, why);
+    }
+
+    fn mkFail(m: MkTab, ks: string[], why: string) -> MkTab {
+        let labs: string[] = [];
+        let at: MkEnt | not = not;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) {
+                if (labs.indexOf(x.lab) < 0) labs = labs.concat([x.lab]);
+                at = x;
+            }
+        }
+        if (at is not) return m;
+        const msg: string = "internal: the nesting check's walk of the render cycle through " + labs.join(", ") + " did not settle — " + why + " (SPEC §24.5). The build is stopped rather than report a nesting fault from an unsettled walk (a bootstrap defect — please report it)";
+        const f: MkFault = { nid: -1, file: at.sfile, span: at.sspan, code: "E-BOOTSTRAP-UNSUPPORTED", msg: msg, org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false };
+        return { b: m.b, n: m.n, nk: m.nk, cur: m.cur, stk: m.stk, errs: m.errs.concat([f]), md: m.md, sn: m.sn, tr: m.tr, ton: m.ton };
+    }
+
+    // Each entry of `ks` with state `st`, its index in `ks` (`ki`), and queued for nothing (`qr` 0).
+    fn mkSetSt(m0: MkTab, ks: string[], st: int) -> MkTab {
+        let m: MkTab = m0;
+        let i: int = 0;
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given) m = mkPut(m, mkEntOf(x, x.d, st, x.low, x.ver, x.rd, x.rv, x.by, 0, x.ng, i));
+            i = i + 1;
+        }
+        return m;
+    }
+
+    // Some entry of `ks` read an entry whose value then changed (its first walk is stale).
+    fn mkStale(m: MkTab, ks: string[]) -> boolean {
+        for (const k of ks) {
+            const x: MkEnt | not = mkGet(m, k);
+            if (x is given && mkStaleAt(m, x)) return true;
+        }
+        return false;
+    }
+
+    fn mkStaleAt(m: MkTab, x: MkEnt) -> boolean {
+        let i: int = 0;
+        for (const rk of x.rd) {
+            const y: MkEnt | not = mkGet(m, rk);
+            if (y is given && y.ver != x.rv[i]) return true;
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // `x` with the fields named here given.
+    fn mkEntOf(x: MkEnt, d: MkFault[], st: int, low: int, ver: int, rd: string[], rv: int[], by: string[], qr: int, ng: boolean, ki: int) -> MkEnt {
+        return { k: x.k, d: d, s: x.s, st: st, idx: x.idx, low: low, up: x.up, under: x.under, ver: ver, rd: rd, rv: rv, by: by, qr: qr,
+                 w: x.w, file: x.file, nodes: x.nodes, ns: x.ns, place: x.place, lab: x.lab, sfile: x.sfile, sspan: x.sspan, ng: ng, ki: ki,
+                 t: x.t, und: x.und, ux: x.ux };
+    }
+
+    // `x` with its definite faults `t` (r3, see above mkOpen).
+    fn mkEntT(x: MkEnt, t: MkFault[]) -> MkEnt {
+        return { k: x.k, d: x.d, s: x.s, st: x.st, idx: x.idx, low: x.low, up: x.up, under: x.under, ver: x.ver, rd: x.rd, rv: x.rv, by: x.by, qr: x.qr,
+                 w: x.w, file: x.file, nodes: x.nodes, ns: x.ns, place: x.place, lab: x.lab, sfile: x.sfile, sspan: x.sspan, ng: x.ng, ki: x.ki,
+                 t: t, und: x.und, ux: x.ux };
+    }
+
+    // `x` with `und` (its two values differ) and `ux` (its walk read an entry whose two values differ).
+    fn mkEntFlags(x: MkEnt, und: boolean, ux: boolean) -> MkEnt {
+        return { k: x.k, d: x.d, s: x.s, st: x.st, idx: x.idx, low: x.low, up: x.up, under: x.under, ver: x.ver, rd: x.rd, rv: x.rv, by: x.by, qr: x.qr,
+                 w: x.w, file: x.file, nodes: x.nodes, ns: x.ns, place: x.place, lab: x.lab, sfile: x.sfile, sspan: x.sspan, ng: x.ng, ki: x.ki,
+                 t: x.t, und: und, ux: ux };
+    }
+
+    fn mkEntVal(x: MkEnt, d: MkFault[], ver: int) -> MkEnt {
+        return mkEntOf(x, d, x.st, x.low, ver, x.rd, x.rv, x.by, x.qr, x.ng, x.ki);
+    }
+
+    fn mkEntQr(x: MkEnt, qr: int) -> MkEnt {
+        return mkEntOf(x, x.d, x.st, x.low, x.ver, x.rd, x.rv, x.by, qr, x.ng, x.ki);
+    }
+
+    fn mkCurOf(m: MkTab, cur: string) -> MkTab {
+        return { b: m.b, n: m.n, nk: m.nk, cur: cur, stk: m.stk, errs: m.errs, md: m.md, sn: m.sn, tr: m.tr, ton: m.ton };
+    }
+
+    // `m` walking in mode `md` (MkTab).
+    fn mkMdOf(m: MkTab, md: int) -> MkTab {
+        if (m.md == md) return m;
+        return { b: m.b, n: m.n, nk: m.nk, cur: m.cur, stk: m.stk, errs: m.errs, md: md, sn: m.sn, tr: m.tr, ton: m.ton };
+    }
+
+    // `m` with `sn` (MkTab).
+    fn mkSnOf(m: MkTab, sn: boolean) -> MkTab {
+        if (m.sn == sn) return m;
+        return { b: m.b, n: m.n, nk: m.nk, cur: m.cur, stk: m.stk, errs: m.errs, md: m.md, sn: sn, tr: m.tr, ton: m.ton };
+    }
+
+    // `m` with the trace `tr`, recording or not (`ton`) (MkTab).
+    fn mkTrOf(m: MkTab, tr: string[], ton: boolean) -> MkTab {
+        return { b: m.b, n: m.n, nk: m.nk, cur: m.cur, stk: m.stk, errs: m.errs, md: m.md, sn: m.sn, tr: tr, ton: ton };
+    }
+
+    fn mkSameFaults(a: MkFault[], b: MkFault[]) -> boolean {
+        if (a.length != b.length) return false;
+        let i: int = 0;
+        for (; i < a.length; ) {
+            const x: MkFault = a[i];
+            const y: MkFault = b[i];
+            if (x.nid != y.nid || x.file != y.file || x.code != y.code || x.msg != y.msg || x.org != y.org || x.lv != y.lv) return false;
+            if (x.hk != y.hk || x.ho != y.ho || x.hi != y.hi || x.tl != y.tl || x.trim != y.trim) return false;
+            if (x.span.start != y.span.start || x.span.end != y.span.end) return false;
+            i = i + 1;
+        }
+        return true;
+    }
+
+    // The text of a report (MkFault `hk`): its words, the text of the fault it was relabeled from — at
+    // `hi` of the entry `hk` in the settled table `m`, named `ho` — and its tail. `ok` false: the step
+    // is not there (a defect of the walk; markupParseDiags stops the build).
+    type MkTxt:struct = { s: string, ok: boolean }
+
+    fn mkMsgOf(m: MkTab, f: MkFault, n: int) -> MkTxt {
+        if (f.hk == "") return { s: f.msg + f.tl, ok: true };
+        const x: MkEnt | not = mkGet(m, f.hk);
+        if (x is not) return { s: f.msg + f.tl, ok: false };
+        if (n > 1000000) return { s: f.msg + f.tl, ok: false };
+        let at: int = -1;
+        if (f.hi >= 0 && f.hi < x.d.length && mkPtrKey(x.d[f.hi]) == f.ho) at = f.hi;
+        // r3: an entry whose faults moved after it was read (a climb's later walk, the same faults
+        // in another order — mkClimb) is searched for the step by its key
+        let i: int = 0;
+        for (; at < 0 && i < x.d.length; ) {
+            if (mkPtrKey(x.d[i]) == f.ho) at = i;
+            i = i + 1;
+        }
+        if (at < 0) return { s: f.msg + f.tl, ok: false };
+        const r: MkTxt = mkMsgOf(m, x.d[at], n + 1);
+        let s: string = r.s;
+        if (f.trim) s = mkSoftWhy(s);
+        return { s: f.msg + s + f.tl, ok: r.ok };
     }
 
     // The identity of a walked node: an element node's element (the declaration wrapper's nid is -1).
@@ -31341,22 +32516,75 @@ ${
         };
     }
 
-    fn mkMemoOf(m: MkMemo[], key: string) -> MkMemo | not {
+    // An empty table (MkTab).
+    fn mkTabNew() -> MkTab {
+        const none: MkEnt[] = [];
+        let row: MkEnt[][] = [];
+        let i: int = 0;
+        for (; i < 64; ) {
+            row = row.concat([none]);
+            i = i + 1;
+        }
+        let b: MkRow[] = [];
+        i = 0;
+        for (; i < 64; ) {
+            b = b.concat([{ bs: row }]);
+            i = i + 1;
+        }
+        return { b: b, n: 0, nk: 0, cur: "", stk: "", errs: [], md: 0, sn: false, tr: [], ton: false };
+    }
+
+    // The bucket of `key` (0 … 4095).
+    fn mkHash(key: string) -> int {
+        let h: int = 0;
+        let i: int = 0;
+        for (; i < key.length; ) {
+            h = (h * 31 + key.charCodeAt(i)) % 1000003;
+            i = i + 1;
+        }
+        return h % 4096;
+    }
+
+    fn mkGet(m: MkTab, key: string) -> MkEnt | not {
         if (key == "") return not;
-        for (const x of m) { if (x.k == key) return x; }
+        const h: int = mkHash(key);
+        for (const x of m.b[Math.floor(h / 64)].bs[h % 64]) { if (x.k == key) return x; }
         return not;
     }
 
-    // `m` with the entry (`key`: `d`, `s`); unchanged for no key (mkMemoKey "").
-    fn mkMemoAdd(m: MkMemo[], key: string, d: MkFault[], sv: string) -> MkMemo[] {
-        if (key == "") return m;
-        return m.concat([{ k: key, d: d, s: sv }]);
+    // `m` with `e` in place of the entry of its key (added when there is none).
+    fn mkPut(m: MkTab, e: MkEnt) -> MkTab {
+        const h: int = mkHash(e.k);
+        const r: int = Math.floor(h / 64);
+        const c: int = h % 64;
+        let nb: MkEnt[] = [];
+        let found: boolean = false;
+        for (const x of m.b[r].bs[c]) {
+            if (x.k == e.k) {
+                nb = nb.concat([e]);
+                found = true;
+            } else {
+                nb = nb.concat([x]);
+            }
+        }
+        if (!found) nb = nb.concat([e]);
+        const row: MkEnt[][] = m.b[r].bs.slice(0, c).concat([nb]).concat(m.b[r].bs.slice(c + 1));
+        const nr: MkRow[] = [{ bs: row }];
+        return { b: m.b.slice(0, r).concat(nr).concat(m.b.slice(r + 1)), n: m.n, nk: m.nk, cur: m.cur, stk: m.stk, errs: m.errs, md: m.md, sn: m.sn, tr: m.tr, ton: m.ton };
     }
 
-    // What a fault reported at a use stands for: its origin (`org`), or, found at its own site, itself.
+    // `m` with the settled answer `s` at `key` (a `slot-set|` / `slot-place@<n>|` entry).
+    fn mkPutS(m: MkTab, key: string, s: string) -> MkTab {
+        return mkPut(m, { k: key, d: [], s: s, st: 0, idx: -1, low: -1, up: "", under: "", ver: 0, rd: [], rv: [], by: [], qr: 0,
+                          w: "", file: "", nodes: [], ns: "", place: "", lab: "", sfile: "", sspan: { start: 0, end: 0 }, ng: false, ki: -1,
+                          t: [], und: false, ux: false });
+    }
+
+    // What a fault reported at a use stands for: its origin (`org`), or, found at its own site, itself
+    // (r2: the node first — mkStrHash reads an id's start in full).
     fn mkFaultId(f: MkFault) -> string {
         if (f.org != "") return f.org;
-        return f.file + "#" + f.nid + "#" + f.code + "#" + f.msg;
+        return f.nid + "#" + f.code + "#" + f.file + "#" + f.msg;
     }
 
     // s483-fault-once (prov=pa-ruled S483-fault-once-per-use: each distinct fault ONCE per use, with the
@@ -31366,23 +32594,39 @@ ${
     // of those on a tie, where it stands in `fs`. Two faults with one text that stand for two (two
     // `<div>`s) stay two.
     fn mkFaultsOnce(fs: MkFault[]) -> MkFault[] {
-        let ids: string[] = [];
-        for (const f of fs) { ids = ids.concat([mkFaultId(f)]); }
+        if (fs.length < 2) return fs;
+        let ids: string[] = mkFilledS(fs.length);
+        let i: int = 0;
+        for (const f of fs) {
+            ids[i] = mkFaultId(f);
+            if (f.rsc) ids[i] = "rsc|" + ids[i];
+            i = i + 1;
+        }
         return mkFaultsOnceBy(fs, ids);
     }
 
-    // `fs` with one fault per key (`ids[i]` stands for `fs[i]`): the fewest relabels (`lv`), the first on a tie.
+    // `fs` with one fault per key (`ids[i]` stands for `fs[i]`): the fewest relabels (`lv`), the first on
+    // a tie. r2 (#2175 r1 review HIGH-2): keyed (mkIndex), not all-pairs.
     fn mkFaultsOnceBy(fs: MkFault[], ids: string[]) -> MkFault[] {
-        let out: MkFault[] = [];
+        const len: int = fs.length;
+        if (len < 2) return fs;
+        const ix: MkIdx = mkIndex(ids);
+        if (ix.n == len) return fs;
+        let best: int[] = mkFilledI(len, -1);
         let i: int = 0;
-        for (; i < fs.length; ) {
-            let keep: boolean = true;
-            let j: int = 0;
-            for (; j < fs.length; ) {
-                if (j != i && ids[j] == ids[i] && (fs[j].lv < fs[i].lv || (fs[j].lv == fs[i].lv && j < i))) keep = false;
-                j = j + 1;
+        for (; i < len; ) {
+            const f0: int = ix.first[i];
+            if (best[f0] < 0 || fs[i].lv < fs[best[f0]].lv) best[f0] = i;
+            i = i + 1;
+        }
+        let out: MkFault[] = fs.slice(0, ix.n);
+        let k: int = 0;
+        i = 0;
+        for (; i < len; ) {
+            if (best[ix.first[i]] == i) {
+                out[k] = fs[i];
+                k = k + 1;
             }
-            if (keep) out = out.concat([fs[i]]);
             i = i + 1;
         }
         return out;
@@ -31396,22 +32640,107 @@ ${
     // behaviour, another fix) is another fault, so it stays (prov=pa-ruled S483-fault-once-per-use
     // (reading: per foreign context)).
     fn mkFaultsOnceAt(fs: MkFault[]) -> MkFault[] {
-        let ids: string[] = [];
-        for (const f of fs) { ids = ids.concat([f.file + "#" + f.nid + "|" + mkFaultId(f)]); }
+        if (fs.length < 2) return fs;
+        let ids: string[] = mkFilledS(fs.length);
+        let i: int = 0;
+        for (const f of fs) {
+            ids[i] = f.nid + "#" + f.file + "|" + mkFaultId(f);
+            if (f.rsc) ids[i] = "rsc|" + ids[i];
+            i = i + 1;
+        }
         return mkFaultsOnceBy(fs, ids);
     }
 
-    // The faults of `inner` that `alone` does not have (by node and code), in `inner`'s order.
-    fn mkFaultsNotIn(inner: MkFault[], alone: MkFault[]) -> MkFault[] {
+    // The faults of `inner` that `alone` does not have (by node and code, mkFaultIn), in `inner`'s
+    // order. r3: `alone` is the walk read negatively (the other mode; see above mkOpen); a fault
+    // relabeled at a use from an entry both walks read there (`same`, mkUseBody) is left out too.
+    // r3: in mode 0 (`md`) a fault left out is kept along as a RESCUE (MkFault `rsc`): not a fault of
+    // the walk — never subtracted, never a branch warning, never a reason to leave one out — but carried
+    // through every relabel, so that one whose origin nothing reported stands for is reported after all
+    // (mkRescued). A rescue in `inner` passes through.
+    // r4 (#2175 r3 review HIGH-2): no rescue is kept of a fault whose origin `alone` holds (not as a
+    // rescue, and not a warning — a warning's origin names the repair that made it, which can differ
+    // between the modes) when `alone` is a declaration's walk that mkPass reports (`pr`, mkDeclWalked):
+    // that walk, in mode 0, holds the origin too (it reads `d` ⊇ `t` where `alone` reads `t`, and `t`
+    // ⊆ `d` where `alone` reads `d` — monotone in each), so the origin is reported and mkRescued would
+    // keep no rescue of it. Carried, those rescues made each entry of a ring of n foreign declarations
+    // hold a rescue of every fault after it (n^2 faults, each hashed at every climb).
+    fn mkSubtract(inner: MkFault[], alone: MkFault[], same: string[], md: int, pr: boolean) -> MkFault[] {
+        if (inner.length == 0) return inner;
+        if (alone.length == 0 && same.length == 0) return inner;
+        const an: int[] = mkNidsOf(mkNoRsc(alone));
+        let out: MkFault[] = inner.slice(0);
+        let k: int = 0;
+        let dropped: MkFault[] = [];
+        for (const f of inner) {
+            let hit: boolean = false;
+            if (!f.rsc) {
+                if (same.length > 0 && f.hk != "" && f.code != "W-HTML-001" && f.code != "*" && same.indexOf(f.nid + "#" + f.hk) >= 0) hit = true;
+                if (!hit && (an.indexOf(f.nid) >= 0 || an.indexOf(-7) >= 0)) {
+                    for (const x of alone) {
+                        if (!x.rsc && (x.nid == f.nid || x.nid == -7) && (x.code == f.code || x.code == "*")) hit = true;
+                    }
+                }
+            }
+            if (!hit) {
+                out[k] = f;
+                k = k + 1;
+            } else if (md == 0 && !(pr && f.code != "W-HTML-001" && mkHasOrigin(alone, mkFaultId(f)))) {
+                dropped = dropped.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: f.msg, org: mkFaultId(f), lv: f.lv,
+                                            hk: f.hk, ho: f.ho, hi: f.hi, tl: f.tl, trim: f.trim, rsc: true }]);
+            }
+        }
+        return out.slice(0, k).concat(dropped);
+    }
+
+    // `fs` holds a fault (not a rescue) that stands for the origin `o` (mkFaultId).
+    fn mkHasOrigin(fs: MkFault[], o: string) -> boolean {
+        for (const x of fs) { if (!x.rsc && mkFaultId(x) == o) return true; }
+        return false;
+    }
+
+    // `fs` without its rescues (mkSubtract).
+    fn mkNoRsc(fs: MkFault[]) -> MkFault[] {
+        let n: int = 0;
+        for (const f of fs) { if (f.rsc) n = n + 1; }
+        if (n == 0) return fs;
         let out: MkFault[] = [];
-        for (const f of inner) { if (!mkFaultIn(alone, f)) out = out.concat([f]); }
+        for (const f of fs) { if (!f.rsc) out = out.concat([f]); }
         return out;
     }
 
-    fn mkRelabel(file: string, e: AElem, inner: MkFault[], alone: MkFault[], head: string) -> MkFault[] {
-        let out: MkFault[] = [];
-        for (const f of inner) {
-            if (!mkFaultIn(alone, f)) out = out.concat([{ nid: e.nid, file: file, span: e.span, code: f.code, msg: head + f.msg, org: mkFaultId(f), lv: f.lv + 1 }]);
+    // The faults `d` of the keyed walk `key` reported at the use `e` (its words `head`): each stands for
+    // the fault it relabels (`org`), one use deeper, its text the rest of the chain (MkFault `hk`).
+    fn mkRelabelAt(file: string, e: AElem, d: MkFault[], key: string, head: string) -> MkFault[] {
+        if (d.length == 0) return d;
+        let out: MkFault[] = d.slice(0);
+        let i: int = 0;
+        for (const f of d) {
+            out[i] = { nid: e.nid, file: file, span: e.span, code: f.code, msg: head, org: mkFaultId(f), lv: f.lv + 1,
+                       hk: key, ho: mkPtrKey(f), hi: i, tl: "", trim: false, rsc: f.rsc };
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // r3: what names a fault in its `use|` entry (the only kind a relabel reads), for a step of a
+    // report's chain (MkFault `ho`, mkMsgOf): its origin and whether it is a rescue (mkEntryId — a
+    // branch's warning by its node, mkSetId: which repair makes it can move as a climb goes; the copy
+    // mkFaultsOnce keeps of an origin can move to another site at the same level). One fault per key
+    // in a `use|` entry, or warnings at one node, which give one text.
+    fn mkPtrKey(f: MkFault) -> string {
+        return mkEntryId("use", f);
+    }
+
+    // The faults `fs` of a walk in place (mkStarInline) reported at `e`: `head` before each one's words.
+    fn mkRelabelIn(file: string, e: AElem, fs: MkFault[], head: string) -> MkFault[] {
+        if (fs.length == 0) return fs;
+        let out: MkFault[] = fs.slice(0);
+        let i: int = 0;
+        for (const f of fs) {
+            out[i] = { nid: e.nid, file: file, span: e.span, code: f.code, msg: head + f.msg, org: mkFaultId(f), lv: f.lv + 1,
+                       hk: f.hk, ho: f.ho, hi: f.hi, tl: f.tl, trim: f.trim, rsc: f.rsc };
+            i = i + 1;
         }
         return out;
     }
@@ -31428,14 +32757,13 @@ ${
     //               context, so an HTML repair counts here too.
     // The faults the markup has on its own (walked in HTML at its declaration)
     // are reported there; what holds only at this site is reported here.
-    fn mkStar(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m: MkMemo[]) -> MkOut {
-        if (c.depth >= 16) return mkOutOf([], m);
+    fn mkStar(g: Globals, sa: AS, file: string, e: AElem, c: MkCx, m: MkTab) -> MkOut {
         const f0: ElemFact | not = elemFactNow(sa, e.nid);
         if (f0 is not) return mkOutOf([], m);
         return mkStarFact(g, sa, file, e, f0, c, m);
     }
 
-    fn mkStarFact(g: Globals, sa: AS, file: string, e: AElem, f: ElemFact, c: MkCx, m: MkMemo[]) -> MkOut {
+    fn mkStarFact(g: Globals, sa: AS, file: string, e: AElem, f: ElemFact, c: MkCx, m: MkTab) -> MkOut {
         const w: string = "`<*" + e.tag + "/>` is rendered";
         return match f {
             .MStar(decl: ds) :> mkStarShared(g, sa, file, e, ds, c, w, m),
@@ -31452,36 +32780,35 @@ ${
         };
     }
 
-    // MInline: the child field's renders judged in place (`mkKidOf(c)`, the whole context) and alone.
-    fn mkStarInline(g: Globals, sa: AS, file: string, e: AElem, nodes: ANode[], c: MkCx, w: string, m: MkMemo[]) -> MkOut {
-        const inner: MkOut = mkNodes(g, sa, file, nodes, mkKidOf(c), m);
-        const alone: MkOut = mkNodes(g, sa, file, nodes, mkRoot(htmlNs(), c.depth + 1), inner.m);
-        return { fs: mkRelabel(file, e, inner.fs, alone.fs, w + " here, where its markup does not hold: "), m: alone.m };
+    // MInline: the child field's renders judged in place (`c`, the whole context) and alone. An inline
+    // that reaches itself is refused before this walk (resolveStarField, starCycle), so it ends.
+    fn mkStarInline(g: Globals, sa: AS, file: string, e: AElem, nodes: ANode[], c: MkCx, w: string, m: MkTab) -> MkOut {
+        const inner: MkOut = mkNodes(g, sa, file, nodes, c, mkTrOf(m, [], true));
+        const alone: MkOut = mkNodes(g, sa, file, nodes, mkRoot(htmlNs()), mkTrOf(mkMdOf(inner.m, 1 - m.md), [], true));
+        const d: MkFault[] = mkSubtract(inner.fs, alone.fs, mkSameReads(inner.m.tr, alone.m.tr), m.md, false);
+        // the walk in place is part of the walk it stands in: its reads are that walk's too
+        let tr: string[] = m.tr;
+        if (m.ton) tr = tr.concat(inner.m.tr);
+        return { fs: mkRelabelIn(file, e, d, w + " here, where its markup does not hold: "), m: mkTrOf(mkMdOf(alone.m, m.md), tr, m.ton) };
     }
 
-    fn mkStarShared(g: Globals, sa: AS, file: string, e: AElem, s: Sym, c: MkCx, w: string, m: MkMemo[]) -> MkOut {
+    fn mkStarShared(g: Globals, sa: AS, file: string, e: AElem, s: Sym, c: MkCx, w: string, m: MkTab) -> MkOut {
         if (!mkPlacedApart(c)) return mkOutOf([], m);
         const d: DeclSrc | not = findDeclSrc(g, s);
         if (d is not) return mkOutOf([], m);
         return mkAtUse(g, sa, file, e, d.file, rendersNodes(d), c, w, m);
     }
 
-    fn mkStarArms(g: Globals, sa: AS, file: string, e: AElem, v: StateView, c: MkCx, w: string, m0: MkMemo[]) -> MkOut {
+    fn mkStarArms(g: Globals, sa: AS, file: string, e: AElem, v: StateView, c: MkCx, w: string, m0: MkTab) -> MkOut {
         if (!mkPlacedApart(c)) return mkOutOf([], m0);
         let out: MkFault[] = [];
-        let m: MkMemo[] = m0;
+        let m: MkTab = m0;
         for (const a of v.arms) {
             const r: MkOut = mkAtUse(g, sa, file, e, file, a.body, c, w, m);
             out = out.concat(r.fs);
             m = r.m;
         }
         return { fs: out, m: m };
-    }
-
-    // `c` one level deeper (the inlined markup stands where the `<*x/>` does).
-    fn mkKidOf(c: MkCx) -> MkCx {
-        return { ns: c.ns, parent: c.parent, inP: c.inP, inA: c.inA, inLi: c.inLi, inDd: c.inDd, inButton: c.inButton, inNobr: c.inNobr,
-                 tbl: c.tbl, depth: c.depth + 1, raw: c.raw, inSel: c.inSel, root: c.root, tmode: c.tmode, selT: c.selT, carry: c.carry };
     }
 
     fn nsWords(ns: string) -> string {
@@ -31607,8 +32934,8 @@ ${
     }
 
     /** The contexts `d`'s `<slot/>` sites insert slot content in when `d`'s renders are in context `ns` (never empty). */
-    fn mkSlotSet(m: MkMemo[], d: DeclSrc, ns: string) -> string[] {
-        const hit: MkMemo | not = mkMemoOf(m, "slot-set|" + d.info.sym.id + "|" + ns);
+    fn mkSlotSet(m: MkTab, d: DeclSrc, ns: string) -> string[] {
+        const hit: MkEnt | not = mkGet(m, "slot-set|" + d.info.sym.id + "|" + ns);
         if (hit is not) return [ns];
         if (hit.s == "") return [ns];
         return hit.s.split(",");
@@ -31718,28 +33045,31 @@ ${
         return mkPassOn(g, file, e.kids);
     }
 
-    fn mkSOf(s: string, m: MkMemo[]) -> MkS {
+    fn mkSOf(s: string, m: MkTab) -> MkS {
         return { s: s, m: m };
     }
 
     // s475-boot-optgroup-narrow r1: where `d`'s `<slot/>` is placed (`mkPlaceOf` there, "" when no `<select>`
     // holds it) when `d` is used at context `c` — the slot content's `selT`.
     // s483: memoized per (`d`'s renders by identity, `c.ns`, `mkPlaceOf(c)`, depth) — all it reads (MkMemo, THE KEY).
-    fn mkSlotPlace(g: Globals, d: DeclSrc, c: MkCx, depth: int, m0: MkMemo[]) -> MkS {
+    // s484-analyze-unfold: `depth` counts the levels of passed-on content THIS lookup has followed
+    // (mkUse starts it at 1), not the walk's unfold, which has no depth; its cut at 16 and the first-site
+    // answer are g-boot-analyze-slot-place-first-site-s483's.
+    fn mkSlotPlace(g: Globals, d: DeclSrc, c: MkCx, depth: int, m0: MkTab) -> MkS {
         const place: string = mkPlaceOf(c);
-        const key: string = mkMemoKey("slot-place", d.file, rendersNodes(d), c.ns, place, depth);
-        const hit: MkMemo | not = mkMemoOf(m0, key);
+        const key: string = mkMemoKey("slot-place@" + depth, d.file, rendersNodes(d), c.ns, place);
+        const hit: MkEnt | not = mkGet(m0, key);
         if (hit is given) return { s: hit.s, m: m0 };
-        const r: MkS = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, depth, place), depth, m0);
+        const r: MkS = mkSlotPlIn(g, d.file, rendersNodes(d), mkRootAt(c.ns, place), depth, m0);
         let s: string = r.s;
         if (s == "?") s = "";
-        return { s: s, m: mkMemoAdd(r.m, key, [], s) };
+        return { s: s, m: mkPutS(r.m, key, s) };
     }
 
     // "?" = no `<slot/>` in `nodes`.
-    fn mkSlotPlIn(g: Globals, file: string, nodes: ANode[], c: MkCx, depth: int, m0: MkMemo[]) -> MkS {
+    fn mkSlotPlIn(g: Globals, file: string, nodes: ANode[], c: MkCx, depth: int, m0: MkTab) -> MkS {
         if (depth > 16) return mkSOf("?", m0);
-        let m: MkMemo[] = m0;
+        let m: MkTab = m0;
         for (const n of nodes) {
             const k: ANodeK = n.k;
             const r: MkS = match k {
@@ -31751,7 +33081,7 @@ ${
                 .Run(b: rb0) :> mkSOf("?", m),
                 .Request(r: x) :> mkSOf("?", m),
                 .Css(c: x) :> mkSOf("?", m),
-                .Gather(f: lf) :> mkSlotPlIn(g, file, rowsOfBlock(lf.body), mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, m)
+                .Gather(f: lf) :> mkSlotPlIn(g, file, rowsOfBlock(lf.body), mkRootAt(c.ns, mkPlaceOf(c)), depth, m)
             };
             m = r.m;
             if (r.s != "?") return mkSOf(r.s, m);
@@ -31759,20 +33089,20 @@ ${
         return mkSOf("?", m);
     }
 
-    fn mkSlotPlElem(g: Globals, file: string, e: AElem, c0: MkCx, depth: int, m: MkMemo[]) -> MkS {
+    fn mkSlotPlElem(g: Globals, file: string, e: AElem, c0: MkCx, depth: int, m: MkTab) -> MkS {
         if (e.star) return mkSOf("?", m);
         let c: MkCx = c0;
-        if (isArmElem(e)) c = mkRootAt(c0.ns, c0.depth, mkPlaceOf(c0));
+        if (isArmElem(e)) c = mkRootAt(c0.ns, mkPlaceOf(c0));
         if (e.tag == "slot") return mkSOf(mkPlaceOf(c), m);
-        if (e.tag == "each") return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, m);
+        if (e.tag == "each") return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, mkPlaceOf(c)), depth, m);
         // r1 (review HIGH-1): a `<match>`'s arms in the hole's own context (mkMatch), never the element
         // an arm's variant name spells (`<select><match><Optgroup><slot/>` holds no `<optgroup>`)
         if (e.tag == "match") {
-            let am: MkMemo[] = m;
+            let am: MkTab = m;
             for (const k of e.kids) {
                 const arm: AElem | not = elemOfANode(k);
                 if (arm is given) {
-                    const r: MkS = mkSlotPlIn(g, file, arm.kids, mkRootAt(c.ns, c.depth, mkPlaceOf(c)), depth, am);
+                    const r: MkS = mkSlotPlIn(g, file, arm.kids, mkRootAt(c.ns, mkPlaceOf(c)), depth, am);
                     am = r.m;
                     if (r.s != "?") return mkSOf(r.s, am);
                 }
@@ -31785,7 +33115,7 @@ ${
         if (d is given && !mkHoldsSlot(e.kids)) return mkSOf("?", m);
         if (d is given) {
             const p: MkS = mkSlotPlace(g, d, c, depth + 1, m);
-            return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, c.depth, p.s), depth + 1, p.m);
+            return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, p.s), depth + 1, p.m);
         }
         if (!isKnownElementName(e.tag)) return mkSlotPlIn(g, file, e.kids, c, depth, m);
         return mkSlotPlIn(g, file, e.kids, mkKid(c.ns, e.tag.toLowerCase(), mkQuoted(e.attrs, "encoding"), c), depth, m);
