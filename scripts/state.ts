@@ -355,7 +355,68 @@ export function headingMarkerDrift(srcText?: string): {
   let headings = 0;
   let inspected = 0;
   let noTail = 0;    // heading carries no classifiable status word
-  let noMarker = 0;  // heading HAS a status, but no @gap marker before the next heading
+  let noMarker = 0;  // heading HAS a status, but owns no @gap marker (by id, or by position — see markerOf)
+  // ⛑ S484 — THE SCAN WAS ONE ENTRY OFF WHEREVER THE MARKER PRECEDES ITS HEADING.
+  // The ledger carries both layouts: the marker on the line(s) after its `### ` heading (older
+  // entries) and the marker directly ABOVE its heading (newer entries — ~1170 of them). The old scan
+  // went forward only, from the heading to the next `### `: from a marker-above heading it skipped its
+  // own marker and took the NEXT entry's (which sits just above the next heading, inside the window).
+  // Every such heading was compared against its neighbour's status — e.g. the resolved
+  // `g-boot-printer-slot-ns-depth-cut-s483` reported as drift against the open entry after it (#2167 r1
+  // review N2) — and the drift count was mostly neighbour noise. Ownership is now decided ONCE per marker:
+  //   1. BY ID — a heading whose leading token equals a marker's `id=` (case-insensitively: older
+  //      headings are upper-cased) owns that marker, wherever it sits. A marker between two headings
+  //      (after one, directly above the other) is ambiguous by position alone; the id settles it, and a
+  //      heading separated from its marker by a merge still meets it.
+  //   2. BY POSITION, for a marker no heading claims by id (a renamed id, a prose heading): directly
+  //      above a heading (blank lines aside) → that heading; else → the nearest heading above it.
+  //      A heading takes at most one positional marker (the first), and none if it has an id match.
+  // The `[^>]` in the status match is the frozen marker regex the S420 note below protects.
+  const markerOf = new Map<number, string>(); // heading line → its marker's status
+  {
+    const markerStatus = (s: string) => {
+      const mm = s.match(/<!--\s*@gap\s+[^>]*status=([a-z-]+)/i);
+      return mm ? mm[1].toLowerCase() : null;
+    };
+    const markerId = (s: string) => {
+      const mm = s.match(/<!--\s*@gap\s+(?:[^>]*\s)?id=([^\s>]+)/i);
+      return mm ? mm[1].toLowerCase() : null;
+    };
+    const headingLines: number[] = [];
+    const markerLines: number[] = [];
+    for (let j = 0; j < lines.length; j++) {
+      if (/^### /.test(lines[j])) headingLines.push(j);
+      else if (/<!--\s*@gap\s/.test(lines[j])) markerLines.push(j);
+    }
+    const headingByIdLc = new Map<string, number[]>();
+    for (const h of headingLines) {
+      const id = ((lines[h].match(/^###\s+(\S+)/) ?? [])[1] ?? "").toLowerCase();
+      if (!id) continue;
+      const at = headingByIdLc.get(id);
+      if (at) at.push(h); else headingByIdLc.set(id, [h]);
+    }
+    const claimed = new Set<number>(); // marker lines paired by id
+    for (const m of markerLines) {
+      const id = markerId(lines[m]);
+      const owners = id === null ? undefined : headingByIdLc.get(id);
+      if (!owners) continue;
+      claimed.add(m);
+      const st = markerStatus(lines[m]);
+      if (st) for (const h of owners) markerOf.set(h, st);
+    }
+    const idPaired = new Set(markerOf.keys());
+    let hi = -1; // index into headingLines of the nearest heading above the current marker
+    for (const m of markerLines) {
+      while (hi + 1 < headingLines.length && headingLines[hi + 1] < m) hi++;
+      if (claimed.has(m)) continue;
+      let n = m + 1;
+      while (n < lines.length && lines[n].trim() === "") n++;
+      const owner = n < lines.length && /^### /.test(lines[n]) ? n : hi >= 0 ? headingLines[hi] : -1;
+      if (owner < 0 || idPaired.has(owner) || markerOf.has(owner)) continue;
+      const st = markerStatus(lines[m]);
+      if (st) markerOf.set(owner, st);
+    }
+  }
   for (let i = 0; i < lines.length; i++) {
     if (!/^### /.test(lines[i])) continue;
     headings++;
@@ -379,7 +440,8 @@ export function headingMarkerDrift(srcText?: string): {
     const hCls = cls(hStatus);
     if (!hCls) { noTail++; continue; }
     let mStatus: string | null = null;
-    // ⛑ S420 ROUND 2 — THE `i + 8` CAP WAS A SECOND, UNDISCLOSED TRUNCATION AND IS GONE.
+    // ⛑ S420 ROUND 2 — THE `i + 8` CAP WAS A SECOND, UNDISCLOSED TRUNCATION AND IS GONE. (The forward
+    // scan this note describes was itself replaced at S484 — `markerOf` above; the lesson stands.)
     // The loop already breaks at the next `### `, so the cap bought nothing except a silent miss:
     // measured on the live ledger it discarded 68 heading/marker pairs that DO exist, 19 of them real
     // drift (27 reported against a true 46). Worse, `inspected` is only incremented once BOTH sides
@@ -387,11 +449,10 @@ export function headingMarkerDrift(srcText?: string): {
     // the CORPUS for the instrument's own cap. Nearest witness was off by ONE line:
     // `g-slot-fill-unknown-slot-name-unchecked`, marker at +8, body reads "RESOLVED S313-bryan".
     // The heading break is the real bound; a numeric window over a variable-length entry never was.
-    for (let j = i + 1; j < lines.length; j++) {
-      const mm = lines[j].match(/<!--\s*@gap\s+[^>]*status=([a-z-]+)/i);
-      if (mm) { mStatus = mm[1].toLowerCase(); break; }
-      if (/^### /.test(lines[j])) break;
-    }
+    // ⛑ S484 — the marker is no longer scanned for here; it is looked up from `markerOf` (built above
+    // the loop), which pairs by id first. See the note there.
+    const owned = markerOf.get(i);
+    if (owned !== undefined) mStatus = owned;
     if (!mStatus) { noMarker++; continue; }
     const mCls = cls(mStatus);
     if (!mCls) { noMarker++; continue; }

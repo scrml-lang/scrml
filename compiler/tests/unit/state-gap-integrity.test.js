@@ -121,6 +121,58 @@ describe("state.ts §3 — heading/marker status drift is detected (not silent)"
     ].join("\n");
     expect(headingMarkerDrift(text).drift).toHaveLength(1);
   });
+
+  // S484 — the forward-only scan was one entry off for every marker-ABOVE heading: it skipped the
+  // heading's own marker and took the next entry's (#2167 r1 review N2, g-boot-printer-slot-ns-depth-cut-s483).
+  test("a marker directly ABOVE its heading is that heading's — never the previous heading's", () => {
+    const text = [
+      "<!-- @gap id=g-first sev=HIGH status=resolved -->",
+      "### g-first — a resolved entry — `NEW S1; HIGH; resolved`",
+      "",
+      "> RESOLVED — body paragraphs between this heading and the next entry's marker.",
+      "",
+      "<!-- @gap id=g-second sev=MED status=open -->",
+      "### g-second — an open entry — `NEW S1; MED; open`",
+    ].join("\n");
+    const r = headingMarkerDrift(text);
+    expect(r.drift).toEqual([]); // pre-fix: g-first reported heading=resolved marker=open (g-second's)
+    expect(r.inspected).toBe(2);
+    expect(r.noMarker).toBe(0);
+  });
+
+  test("a marker sandwiched between two headings goes to the heading whose id it carries", () => {
+    const text = [
+      "### g-after — marker below the heading — `NEW S1; LOW; open`",
+      "",
+      "<!-- @gap id=g-after sev=LOW status=open -->",
+      "### g-next — a heading with no marker of its own — `NEW S1; LOW; resolved`",
+    ].join("\n");
+    const r = headingMarkerDrift(text);
+    expect(r.drift).toEqual([]); // the marker is g-after's by id, not g-next's by position
+    expect(r.inspected).toBe(1);
+    expect(r.noMarker).toBe(1); // g-next owns nothing — reported as such, not paired with a neighbour
+  });
+
+  test("an upper-cased heading meets its lower-case marker, wherever the marker sits", () => {
+    const text = [
+      "### G-FAR — heading split from its marker by a merge — `NEW S1; MED; open`",
+      "",
+      "<!-- @gap id=g-between sev=MED status=resolved -->",
+      "### g-between — x — `NEW S1; MED; resolved`",
+      "",
+      "<!-- @gap id=g-far sev=MED status=resolved -->",
+    ].join("\n");
+    const { drift } = headingMarkerDrift(text);
+    expect(drift.map((d) => [d.id, d.heading, d.marker])).toEqual([["G-FAR", "open", "resolved"]]);
+  });
+
+  test("a marker no heading claims by id still pairs by position (renamed id)", () => {
+    const text = [
+      "### g-renamed-heading — x — `NEW S1; LOW; open`",
+      "<!-- @gap id=g-renamed-marker sev=LOW status=resolved -->",
+    ].join("\n");
+    expect(headingMarkerDrift(text).drift.map((d) => d.id)).toEqual(["g-renamed-heading"]);
+  });
 });
 
 describe("state.ts §4 — the malformed cross-check is attribute-ORDER-independent (g-state-malformed-crosscheck-assumes-id-first)", () => {
