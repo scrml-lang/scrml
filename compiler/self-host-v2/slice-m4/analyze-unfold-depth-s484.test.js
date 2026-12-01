@@ -513,6 +513,43 @@ describe("one answer whatever the order; marked cycles linear (#2175 r3 review)"
     expect(b).toEqual(a);
   }, 60000);
 
+  // #2175 r4 review HIGH-1' (r5): r4's key sees element TAGS only, so two uses of one component that
+  // differ only by a prop, a text sibling or an ancestor's attribute tied on all of it but the offset —
+  // sibling order — and the rescued report went to whichever twin came first. r5: a tie is reported at
+  // every tied use. Each error of a0 is named by the ELEMENT that carries it (the nearest `<g…>` above
+  // it, the text just before it, its own open tag), not by its column or its first words.
+  const twin = (x, y) => `<a0 d:int=3>\n</> renders <g>${x}${y}<svg><math><a2 ${G}/></math></svg><annotation-xml encoding="text/html"><a2 ${G}/></annotation-xml><mtext><div>t</div></mtext></g>`;
+  async function byElement(src) {
+    const res = await compileSource(write(src));
+    const ls = src.split("\n");
+    return res.diagnostics.filter((d) => d.severity === "error").map((d) => {
+      const line = ls[d.line - 1] ?? "";
+      if (!/^<a0 d:int=3>$/.test(ls[d.line - 2] ?? "")) return [String(d.line), d.col, d.code, d.message];
+      const pre = line.slice(0, d.col - 1);
+      const gs = [];
+      for (const t of pre.match(/<g(?:\s[^>]*)?>|<\/g>/g) ?? []) { if (t == "</g>") gs.pop(); else gs.push(t); }
+      const own = line.slice(d.col - 1, line.indexOf("/>", d.col - 1) + 2);
+      return [gs[gs.length - 1] + "|" + pre.slice(pre.lastIndexOf(">") + 1) + "|" + own, 0, d.code, d.message];
+    }).sort(byKey);
+  }
+  const CHAIN = "`<a1>` is used inside MathML content, where its renders do not hold: `<a0>` is used inside MathML content, where its renders do not hold: `<a2>`";
+  for (const [name, x, y, sites] of [
+    ["prop twins (review p/tw4 / tw5): `d - 1` vs `d - 2`", `<math><svg><a1 ${G}/></svg></math>`, `<math><svg><a1 d=(d - 2) if=(d > 0)/></svg></math>`,
+      [`<g>||<a1 d=(d - 2) if=(d > 0)/>`, `<g>||<a1 ${G}/>`]],
+    ["a text sibling (review p/tw2 / tw3)", `<math><svg><a1 ${G}/></svg></math>`, `<math><svg>hi<a1 ${G}/></svg></math>`,
+      [`<g>|hi|<a1 ${G}/>`, `<g>||<a1 ${G}/>`]],
+    ["an ancestor's attribute and other children (review p/tw6 / tw7)", `<g class="p"><math><svg><a1 ${G}/></svg></math></g>`, `<g><math><svg><a1 ${G}/></svg></math><b>x</b></g>`,
+      [`<g class="p">||<a1 ${G}/>`, `<g>||<a1 ${G}/>`]],
+  ]) {
+    test(`a rescued origin tied on every order-free key is reported at every tied use: ${name}`, async () => {
+      const v0 = await byElement(P(twin(x, y), ...DECLS.slice(1), MAINU));
+      const v1 = await byElement(P(twin(y, x), ...DECLS.slice(1), MAINU));
+      expect(v1).toEqual(v0);
+      // the rescued a1 → a0 → a2 → `<b>` chain is at BOTH twins, not at whichever is first
+      expect(v0.filter((e) => e[3].startsWith(CHAIN)).map((e) => e[0]).sort()).toEqual([...sites].sort());
+    }, 60000);
+  }
+
   // ANCHORED timing guard (as lower-dense-reach-s484.test.js): ringm(200) — a ring whose every use is
   // both in MathML and (through `annotation-xml`) in SVG, so its dedupe reads the cycle (a MARKED cycle,
   // mkAlternate) — against ringf(200), the same ring unmarked (it never reaches mkAlternate), least of

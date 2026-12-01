@@ -30711,7 +30711,7 @@ ${
         let st: AS = st0;
         // r2: a report's text is put together from the settled table (mkMsgOf)
         // r3: a fault the dedupe left out (MkFault `rsc`, mkSubtract) is reported only when nothing
-        // reported stands for its origin — once, at its shallowest (mkRescued)
+        // reported stands for its origin — at its shallowest (mkRescued; r5: at each use tied there)
         const keep: int[] = mkRescued(r.m, r.fs, r.ow, r.oo, r.sk);
         let lost: boolean = false;
         let i: int = 0;
@@ -30742,7 +30742,9 @@ ${
     // with a chain exactly as long; nothing else stood for it).
     // r4 (#2175 r3 review HIGH-1): "first on a tie" was the first in WALK order — declaration order,
     // `<main>` child order — so reordering declarations moved a rescued report to another use with
-    // nothing on the page changed. The tie is broken by what does not move with order (mkRscBefore).
+    // nothing on the page changed. The tie is broken by what does not move with order (mkRscCmp).
+    // r5 (#2175 r4 review HIGH-1'): and what that key cannot tell apart is not broken at all — the
+    // origin is reported at every tied use (once per place).
     fn mkRescued(m: MkTab, fs: MkFault[], ow: string[], oo: int[], sk: string[]) -> int[] {
         let keep: int[] = mkFilledI(fs.length, 1);
         let rs: string[] = mkFilledS(fs.length);
@@ -30771,36 +30773,51 @@ ${
         for (const f of fs) {
             if (f.rsc && mkIdxFind(xs, shown, rs[i]) < 0) {
                 const f0: int = xr.first[i];
-                if (best[f0] < 0 || mkRscBefore(m, fs, ow, oo, sk, i, best[f0])) best[f0] = i;
+                if (best[f0] < 0 || mkRscCmp(m, fs, ow, sk, i, best[f0]) < 0) best[f0] = i;
             }
             i = i + 1;
         }
+        // r5: every rescue tied with the best is kept — one per place in its declaration (`oo`): two
+        // rescues of one origin at one offset of one declaration are one report
+        let at: string[] = mkFilledS(fs.length);
         i = 0;
         for (const f of fs) {
-            if (f.rsc && best[xr.first[i]] == i) keep[i] = 1;
+            const b: int = best[xr.first[i]];
+            if (f.rsc && b >= 0 && (b == i || mkRscCmp(m, fs, ow, sk, i, b) == 0)) {
+                keep[i] = 1;
+                at[i] = rs[i] + "@" + ow[i] + "@" + oo[i];
+            }
+            i = i + 1;
+        }
+        const xa: MkIdx = mkIndex(at);
+        i = 0;
+        for (const f of fs) {
+            if (keep[i] == 1 && f.rsc && xa.first[i] != i) keep[i] = 0;
             i = i + 1;
         }
         return keep;
     }
 
-    // Of two rescues `i`, `j` of one origin (mkRescued), `i` is reported rather than `j`: the shallower;
-    // on a tie, by a key no declaration order or child order changes — the words of the use that
-    // carries it (`msg`: "`<x>` is used inside SVG content, …"), the file and name of the declaration
-    // whose walk reports it (`ow`), the element it is reported at by the tags above it and the tags of
-    // its content (`sk`, mkSiteKey — not by its offset: `<main>`'s children reordered move it), its
-    // whole text; only then its offset inside the declaration (`oo`) — two uses alike in all of that are
-    // the same element with the same content at the same place, alike up to order.
-    fn mkRscBefore(m: MkTab, fs: MkFault[], ow: string[], oo: int[], sk: string[], i: int, j: int) -> boolean {
+    // Of two rescues `i`, `j` of one origin (mkRescued): < 0 when `i` is reported rather than `j`, 0 when
+    // both are. The shallower; on a tie, by a key no declaration order or child order changes — the
+    // words of the use that carries it (`msg`: "`<x>` is used inside SVG content, …"), the file and name
+    // of the declaration whose walk reports it (`ow`), the element it is reported at by the tags above
+    // it and the tags of its content (`sk`, mkSiteKey — not by its offset: `<main>`'s children reordered
+    // move it), its whole text. r5 (#2175 r4 review HIGH-1'): the key sees element tags only — not
+    // attributes or props, text, or the other children of the elements above — so two uses that differ
+    // only there tie on all of it, and r4's last step (the offset) was sibling order again. No offset:
+    // a tie is reported at every tied use.
+    fn mkRscCmp(m: MkTab, fs: MkFault[], ow: string[], sk: string[], i: int, j: int) -> int {
         const a: MkFault = fs[i];
         const b: MkFault = fs[j];
-        if (a.lv != b.lv) return a.lv < b.lv;
-        if (a.msg != b.msg) return a.msg < b.msg;
-        if (ow[i] != ow[j]) return ow[i] < ow[j];
-        if (sk[i] != sk[j]) return sk[i] < sk[j];
+        if (a.lv != b.lv) return a.lv < b.lv ? -1 : 1;
+        if (a.msg != b.msg) return a.msg < b.msg ? -1 : 1;
+        if (ow[i] != ow[j]) return ow[i] < ow[j] ? -1 : 1;
+        if (sk[i] != sk[j]) return sk[i] < sk[j] ? -1 : 1;
         const ta: string = mkMsgOf(m, a, 0).s;
         const tb: string = mkMsgOf(m, b, 0).s;
-        if (ta != tb) return ta < tb;
-        return oo[i] < oo[j];
+        if (ta != tb) return ta < tb ? -1 : 1;
+        return 0;
     }
 
     // r4: the element `nid` among `lists` (a declaration's walked templates), named so that no order of
@@ -30900,7 +30917,7 @@ ${
         return out;
     }
 
-    // r4: a declaration by its file and name (the program: `<program>`), and where it starts (mkRscBefore).
+    // r4: a declaration by its file and name (the program: `<program>`), and where it starts (mkRscCmp).
     fn mkOwnerName(ds: DeclStub) -> string {
         const d: ADecl | not = ds.d;
         if (d is given) return ds.file + "|" + d.name;
