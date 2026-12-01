@@ -31759,11 +31759,13 @@ ${
     // branch's own faults where they suppress a warning) the OTHER value, which is held fixed while the
     // walk's own mode climbs. With the negative side fixed every walk only grows (a read holding more
     // faults, or shallower ones, gives a value holding more, or shallower), so each value is a LEAST
-    // fixed point, climbed from nothing — every fault in it has a finite chain of uses (no fault that
-    // holds only through a cut), at its shortest. The two are the alternating fixed point of the
-    // well-founded semantics (Van Gelder 1989): from `t` = nothing, `d` := the least fixed point with
-    // the negative side read from `t`; `t` := the least fixed point with it read from `d`; until `t`
-    // stops growing (`t` only grows, `d` only shrinks, a finite set: it ends, mkAlternate). Then:
+    // fixed point, climbed from below it (from nothing, or — r4 — from a value every derivation of
+    // which holds there too) — every fault in it has a finite chain of uses (no fault that holds only
+    // through a cut), at its shortest. The two are the alternating fixed point of the well-founded
+    // semantics (Van Gelder 1989): from `t` = what holds against ANY negative side (r4: the seed,
+    // mkTop; r3: nothing), `d` := the least fixed point with the negative side read from `t`; `t` :=
+    // the least fixed point with it read from `d`; until `t` stops growing (`t` only grows, `d` only
+    // shrinks, a finite set: it ends, mkAlternate). Then:
     //   - a fault in `t` holds in every consistent answer; `t` ⊆ `d` (checked, mkCheckTD);
     //   - `d` is reported. A fault left out of `d` by the dedupe was left out because its node and code
     //     are in `t` of the `alone` walk — so in `d` of it, and reported at the template's own site
