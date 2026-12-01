@@ -17,11 +17,27 @@
 // argv[2]: a request file (JSON { root, identity, inputFiles, module, fn, args, out }); the result is
 // written to `out` (JSON { pre, post, modified, ok, chunks, warnings } or { …, ok: false, message }).
 
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { bundleKey, keyFiles } from "./bundle-cache.js";
 
 const req = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const started = Date.now();
+// `started` is compared with file mtimes, which the kernel stamps from its COARSE clock — it can read up to a
+// clock tick behind Date.now(). A key file written right after this line could then carry an mtime BELOW a
+// Date.now() taken here, and the edit would go unseen (s484: the revert case failed under the pre-commit
+// hook's load — the whole build ran inside one millisecond). So the start is taken from the file clock too:
+// a stamp written now carries the mtime any later write will be at or after; the earlier of the two wins.
+const started = (() => {
+  const now = Date.now();
+  const stamp = req.out + ".start.tmp";
+  try {
+    writeFileSync(stamp, "", { mode: 0o600, flag: "wx" });
+    return Math.min(now, statSync(stamp).mtimeMs);
+  } catch {
+    return now;
+  } finally {
+    rmSync(stamp, { force: true });
+  }
+})();
 const pre = bundleKey(req.inputFiles, req.identity, req.root);
 
 let result;
