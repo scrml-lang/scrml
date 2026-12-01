@@ -252,6 +252,30 @@ describe("@gap (windows-ratchet.gapStatuses) — converged onto parseGapMarkers 
     expect(() => gapStatuses(`<!-- @gap id=g-m sev=MED locus=a -->`)).toThrow(/did not parse/);
   });
 
+  // ⛑ S484 (PA ruling on #2183) — "open" is decided by state.ts's classifyGapStatus, not by the one
+  // word `resolved`. Every status it classifies CLOSED is refused, `carried` (impl#1 will not be fixed
+  // for it; the defect is live) is accepted, and so is every OPEN-class status.
+  test("a closed-class gap (fixed, deferred) cannot excuse a failing test; carried and open-class can", () => {
+    const md = [
+      ["g-fixed", "fixed"], ["g-deferred", "deferred"], ["g-carried", "carried"], ["g-narrowed", "narrowed"],
+    ].map(([id, st]) => `<!-- @gap id=${id} sev=MED status=${st} -->`).join("\n");
+    const gaps = gapStatuses(md);
+    const check = (gap) => validateBaseline({ entries: [{ file: "a.test.js", test: "t", gap, reason: "why" }] }, gaps, () => true);
+    // DISCRIMINATE: the `=== "resolved"` check accepted both.
+    expect(check("g-fixed").join("\n")).toContain("g-fixed is FIXED");
+    expect(check("g-deferred").join("\n")).toContain("g-deferred is DEFERRED");
+    // Controls: accepted before and after.
+    expect(check("g-carried")).toEqual([]);
+    expect(check("g-narrowed")).toEqual([]);
+  });
+
+  test("a status classifyGapStatus does not know is refused, not read as open", () => {
+    // DISCRIMINATES: anything but `resolved` used to pass.
+    const gaps = gapStatuses(`<!-- @gap id=g-odd sev=MED status=mystery -->`);
+    const errs = validateBaseline({ entries: [{ file: "a.test.js", test: "t", gap: "g-odd", reason: "why" }] }, gaps, () => true);
+    expect(errs.join("\n")).toContain("unclassified status");
+  });
+
   test("the doc's format template is not an entry (control)", () => {
     expect(gapStatuses(`<!-- @gap id=<stable-id> sev=<HIGH|MED|LOW|NOMINAL> status=<status> -->`).size).toBe(0);
   });

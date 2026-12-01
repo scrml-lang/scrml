@@ -48,7 +48,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync, appendFileSync } from "fs";
 import { join, relative, resolve } from "path";
-import { parseGapMarkers } from "./state.ts";
+import { parseGapMarkers, classifyGapStatus } from "./state.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 export const DEFAULT_BASELINE = ".github/windows-baseline.json";
@@ -166,7 +166,15 @@ export function validateBaseline(json: unknown, gaps: Map<string, string>, fileE
     if (typeof e.gap === "string" && e.gap) {
       const st = gaps.get(e.gap);
       if (st === undefined) errs.push(`${where}: gap id ${e.gap} is not in docs/known-gaps.md`);
-      else if (st === "resolved") errs.push(`${where}: gap ${e.gap} is RESOLVED — a resolved gap cannot excuse a failing test`);
+      else {
+        // ⛑ S484 (PA ruling on #2183) — "open" is whatever state.ts's classifyGapStatus does not call
+        // closed, not the one word `resolved`: `fixed`/`deferred`/`non-gap`/… used to pass. `carried`
+        // still excuses a failure (a live impl#1 defect it will not be fixed for), as does every
+        // open-class status. A status the classifier does not know is refused, fail-closed.
+        const cls = classifyGapStatus(st);
+        if (cls === "closed") errs.push(`${where}: gap ${e.gap} is ${st.toUpperCase()} — a closed gap cannot excuse a failing test`);
+        else if (cls === null) errs.push(`${where}: gap ${e.gap} has an unclassified status (${st}) — state.ts's classifyGapStatus must name it before it can excuse a failing test`);
+      }
     }
   });
   return errs;
