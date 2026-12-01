@@ -9,15 +9,17 @@
 // nested uses of other declarations was never judged there, and the page threw at load (blank).
 // Now the walk has no depth: its memo is keyed (template, ns, place); a render cycle (a strongly
 // connected set of keyed walks, found as the walk runs) is walked again on its own (analyze.scrml
-// mkOpen .. mkLevels, #2175 r2): climbed from its first walk where it only grows, else unfolded in
-// rounds from nothing until the faults its entries hold repeat a round's, then given the shortest
-// chain of uses for each — a fault with none (it holds at every depth only because the cut is empty)
-// is not reported. Every refusal in the first block compiled on main f9ece3ebe; every control compiles
-// on both. Probes: ~/.cache/scrml/review/s484-analyze-unfold/p/, the gap's
+// mkOpen .. mkAlternate, #2175 r3): each entry holds its DEFINITE faults and its POSSIBLE ones (the
+// reported ones), each a least fixed point climbed with the dedupe's side held fixed (the
+// well-founded semantics' alternating fixed point) — no depth, no order and no round count picks an
+// answer, every fault has a finite chain, and a fault the dedupe drops whose origin nothing reported
+// stands for is reported after all. Every refusal in the first block compiled on main f9ece3ebe; every
+// control compiles on both. Probes: ~/.cache/scrml/review/s484-analyze-unfold/p/, the gap's
 // ~/.cache/scrml/review/s483-analyze-slot-ctx-r1/pd/, the #2175 reviews' ~/.cache/scrml/review/s484-2175rev/p/
-// (m1, m2, twopass, bcN), s484-2175-r1rev/p/ (h1-h3, h399) and pc/ (ringf), and fz4/.
+// (m1, m2, twopass, bcN), s484-2175-r1rev/p/ (h1-h3, h399) and pc/ (ringf), s484-2175-r2rev/p/
+// (na1, alt2m, nr1, nr3, x9989, x9989i), and fz4/.
 // The last blocks (#2175 reviews MED-1) pin what only the cycle machinery gets right; its mutants
-// each fail a test here: ~/.cache/scrml/review/s484-analyze-unfold-r2/mut-summary.txt.
+// each fail a test here: ~/.cache/scrml/review/s484-analyze-unfold-r3/mut-summary.txt.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -250,7 +252,10 @@ describe("render cycles: settled per cycle, as the unfold (#2175 review)", () =>
     expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK, BRK, BRK, BRK, BRK]);
   }, 60000);
 
-  test("a cycle the unfold settles though r1's stages alone would alternate (review fz f1246): the unfold's answer", async () => {
+  // r3: main's 4 reports (13:46, 19:119, 19:216, 19:259), and 3 more where an `<a1>` / `<a3>` is used
+  // inside a `<select>` (20:22, 11:280, 19:49): faults whose dedupe the cycle cannot decide (held in
+  // some consistent answer — main's unfold settled the other) are reported, never chosen between
+  test("a cycle the unfold settles though r1's stages alone would alternate (review fz f1246): every fault some answer holds", async () => {
     const src = P(`type Phase:enum = { Idle, Done }`, `<items:int[replace, write]=([1, 2])/>`,
       `<x0 t:string="c">\n    <phase:Phase=.Idle>\n        <Idle rule=.Done><mi>m</mi></>\n        <Done rule=.Idle><text>d</text></>\n    </>\n</> renders <g><*phase/></g>`,
       `<a0 d:int=3>\n</> renders <g><semantics><a1 d=(d - 1) if=(d > 0)><semantics><a2 d=(d - 1) if=(d > 0)/></semantics><a2 d=(d - 1) if=(d > 0)/></a1><each in=@items as it><text>t</text><mtext if=(d > 1)><a1 d=(d - 1) if=(d > 0)/><a2 d=(d - 1) if=(d > 0)/><a0 d=(d - 1) if=(d > 0)/></mtext><select><a3 d=(d - 1) if=(d > 0)/><b>x</b><mi>i</mi></select></each></semantics><a2 d=(d - 1) if=(d > 0)><semantics><a2 d=(d - 1) if=(d > 0)/><g><text>t</text></g></semantics><a0 d=(d - 1) if=(d > 0)><annotation-xml encoding="text/html"><optgroup label="a"><option>x</option></optgroup><tspan>t</tspan></annotation-xml><a0 d=(d - 1) if=(d > 0)><tspan>t</tspan><text>t</text></a0><a2 d=(d - 1) if=(d > 0)><optgroup label="a"><option>x</option></optgroup><a3 d=(d - 1) if=(d > 0)/></a2></a0><a2 d=(d - 1) if=(d > 0)/></a2><a1 d=(d - 1) if=(d > 0)/></g>`,
@@ -260,9 +265,9 @@ describe("render cycles: settled per cycle, as the unfold (#2175 review)", () =>
       `<a4 d:int=3>\n</> renders <g><select if=(d > 1)><text>t</text><a1 d=(d - 1) if=(d > 0)/></select><math><semantics><option>o</option><a0 d=(d - 1) if=(d > 0)><option>o</option><optgroup label="a"><option>x</option></optgroup></a0><a1 d=(d - 1) if=(d > 0)/></semantics><svg><a3 d=(d - 1) if=(d > 0)/><mrow><mi>i</mi><optgroup label="a"><option>x</option></optgroup></mrow><x0/></svg><slot/></math><foreignObject><a3 d=(d - 1) if=(d > 0)/><option>o</option><a3 d=(d - 1) if=(d > 0)/></foreignObject></g>`,
       `<main id="o"><select><a3/></select><div><a2/></div></main>`);
     const r = await frontEnd(src);
-    expect(r.got.filter((c) => c == BRK).length).toBe(4);
+    expect(r.got.filter((c) => c == BRK).length).toBe(7);
     expect(r.got.filter((c) => c == "E-COMPONENT-021").length).toBe(8);
-    expect(r.got.length).toBe(12);
+    expect(r.got.length).toBe(15);
     expect(r.ms).toBeLessThan(2000);
   }, 60000);
 
@@ -295,38 +300,53 @@ describe("render cycles whose unfold is not an ascent; report text built once (#
   const A3 = "`<a3>` is used inside MathML content, where its renders do not hold: `<a0>` is used inside MathML content, where its renders do not hold: `<a1>` is used inside MathML content, where its renders do not hold: `<b>` cannot be a child of MathML content";
   const A2 = "`<a2>` is used inside SVG content, where its renders do not hold: `<a1>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child of SVG content";
 
-  test("an unfold that loses a fault in a round and settles: its answer, no internal error (review p/h2)", async () => {
+  // r3 (#2175 r2 review HIGH-2): h2 has two consistent answers — `<a1>` in a `<select>` holds the
+  // `<b>` that `<a3>` in MathML carries exactly when `<a3>` in MathML (its `alone` walk) does not, and
+  // the reverse — and main's unfold settles one by the order its entries arrive in (the review's
+  // x9989 / x9989i: one program, two answers). Both are reported: main's two (A2, A3), the `<b>` at
+  // `<a1>` in the `<select>` (A1), and the `<div>` `<a2>` in SVG reaches through `<a3>` and `<a0>`.
+  const A1 = "`<a1>` is used inside a `<select>`, where its renders do not hold: `<a3>` is used inside MathML content";
+  const A2D = "`<a2>` is used inside SVG content, where its renders do not hold: `<a1>` is used inside SVG content, where its renders do not hold: `<a3>` is used inside SVG content, where its renders do not hold: `<a0>` is used inside SVG content, where its renders do not hold: `<div>` cannot be a child";
+
+  test("a cycle whose dedupe has two consistent answers: every fault either holds, no internal error (review p/h2)", async () => {
     const r = await frontEnd(P(...H2, `<main id="o"></main>`));
-    expect(r.got).toEqual([BRK, BRK]);
+    expect(r.got).toEqual([BRK, BRK, BRK, BRK]);
     expect(r.ms).toBeLessThan(2000);
     const e = await errs(P(...H2, `<main id="o"></main>`));
     expect(e.filter((x) => x[1].startsWith(A2)).length).toBe(1);
     expect(e.filter((x) => x[1].startsWith(A3)).length).toBe(1);
+    expect(e.filter((x) => x[1].startsWith(A1)).length).toBe(1);
+    expect(e.filter((x) => x[1].startsWith(A2D)).length).toBe(1);
   }, 60000);
 
-  test("the same cycle used once more from `<main>` (review p/h3): three reports", async () => {
+  test("the same cycle used once more from `<main>` (review p/h3): the use reports what `<a2>` in SVG holds", async () => {
     const e = await errs(P(...H2, `<main id="o"><svg><a2/></svg><p>ok</p></main>`));
-    expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK]);
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK, BRK, BRK, BRK]);
     expect(e.filter((x) => x[1].startsWith(A2)).length).toBe(2);
     expect(e.filter((x) => x[1].startsWith(A3)).length).toBe(1);
+    expect(e.filter((x) => x[1].startsWith(A2D)).length).toBe(2);
   }, 60000);
 
   // fz4 h1099, reduced (and guarded): `<a1>`'s `<hr>` in SVG reaches `<a4>` round the cycle a4 → a0 →
-  // a3 → a4 → a1, and at every depth `alone` (`<a1>` in HTML) cancels it — except at the cut, where
-  // the entry it would be cancelled by is empty. main reports it with a chain exactly as long as its
-  // cut (14 "is used inside" on main, 47 on main48): no finite chain holds it, so it is not reported.
-  // r1 with its stages removed never ended here (the fault's level rose with every round).
+  // a3 → a4 → a1, and at every depth the dedupe drops it (`<a1>` in MathML, the `alone` walk, holds a
+  // breakout at the same use — another fault) — except at the cut, where that entry is empty. main
+  // reports it with a chain exactly as long as its cut (14 "is used inside" on main, 47 on main48).
+  // r1 with its stages removed never ended here (the fault's level rose with every round); r2 dropped
+  // it (no finite chain survives the dedupe) — and nothing else reported the `<hr>`. r3: the dedupe
+  // dropped it, nothing reported stands for its origin, so it is reported — at `<a4/>`, through its
+  // shortest chain (two uses), not the cut's.
   const H1099 = [`<a0 d:int=3>\n</> renders <a3 ${G}/>`,
     `<a1 d:int=3>\n</> renders <g><mi><hr/></mi><a4 ${G}/><svg><a4 ${G}/></svg></g>`,
     `<a3 d:int=3>\n</> renders <g><a4 ${G}/><b>x</b></g>`,
     `<a4 d:int=3>\n</> renders <a0 ${G}><math><a1 ${G}/></math></a0>`];
 
-  test("a fault that holds only through the unfold's cut is not reported, and the cycle ends (review fz4 h1099)", async () => {
+  test("a fault main holds only through its cut, its origin reported nowhere else: reported through its shortest chain (review fz4 h1099)", async () => {
     const r = await frontEnd(P(...H1099, `<main id="o"></main>`));
-    expect(r.got).toEqual(["E-COMPONENT-021", BRK, BRK]);
+    expect(r.got).toEqual(["E-COMPONENT-021", BRK, BRK, BRK]);
     expect(r.ms).toBeLessThan(2000);
     const e = await errs(P(...H1099, `<main id="o"></main>`));
-    expect(e.some((x) => x[1].includes("`<hr>` cannot be a child"))).toBe(false);
+    expect(e.filter((x) => x[1].includes("`<hr>` cannot be a child")).length).toBe(1);
+    expect(e.filter((x) => x[1].startsWith("`<a4>` is used inside SVG content, where its renders do not hold: `<a1>` is used inside SVG content, where its renders do not hold: `<hr>` cannot be a child")).length).toBe(1);
     expect(e.filter((x) => x[1].startsWith("`<a4>` is used inside SVG content, where its renders do not hold: `<a0>` is used inside SVG content, where its renders do not hold: `<a3>` is used inside SVG content, where its renders do not hold: `<b>` cannot be a child")).length).toBe(1);
     expect(Math.max(...e.map((x) => x[1].split("is used inside").length - 1))).toBe(4);
   }, 60000);
@@ -352,3 +372,91 @@ describe("render cycles whose unfold is not an ascent; report text built once (#
   }, 60000);
 });
 
+// #2175 r2 review HIGH-1 / HIGH-2 / HIGH-3 / MED-1 — r2 subtracted inside the unfold: a fault that held
+// only through the cut cancelled a real one and was then dropped itself (na1: nothing reported, the
+// page breaks), the order entries outside the cycle arrived in picked the answer (x9989 / x9989i: one
+// program, two answers on main), and a cycle whose dedupe has two consistent answers stopped the build
+// with an internal error (alt2m, nr3) or picked one (nr1). r3: each entry's definite and possible faults
+// as least fixed points (mkAlternate); the possible ones reported; a dropped fault whose origin nothing
+// reported stands for, reported (mkRescued).
+describe("the dedupe settled apart from the walk (#2175 r2 review)", () => {
+  const G = "d=(d - 1) if=(d > 0)";
+  const H = " is used inside ";
+  const SV = "SVG content, where its renders do not hold: ";
+  const MA = "MathML content, where its renders do not hold: ";
+
+  // p/na1: main reports these three (with chains the cut's length); r2 reported nothing
+  test("a fault a cut-only fault cancelled is reported, and nothing twice (review p/na1)", async () => {
+    const e = await errs(P(`<a0 d:int=3>\n</> renders <g><math><svg><a2 ${G}/></svg></math><svg><a0 ${G}/></svg><foreignObject><b>x</b></foreignObject></g>`,
+      `<a1 d:int=3>\n</> renders <g><mi><b>y</b></mi><svg><math><a0 ${G}/></math></svg><desc><a1 ${G}/></desc></g>`,
+      `<a2 d:int=3>\n</> renders <g><math><a1 ${G}/></math><math><svg><a2 ${G}/></svg></math></g>`,
+      `<main id="o"></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK]);
+    expect(e.filter((x) => x[1].startsWith("`<a0>`" + H + SV + "`<a2>`" + H + SV + "`<a1>`" + H + SV + "`<b>` cannot be a child")).length).toBe(2);
+    expect(e.filter((x) => x[1].startsWith("`<a1>`" + H + MA + "`<a0>`" + H + MA + "`<b>` cannot be a child")).length).toBe(1);
+  }, 60000);
+
+  // p/x9989 and p/x9989i (a3 inlined into a2): main reports only the `<b>x` at 5:140 on the first and
+  // only the `<b>y` / `<div>` chains at `<a1>` on the second — the arrival order of a3's entry picks
+  const X9989 = (a2) => [`<a0 d:int=3>\n</> renders <g><mi><b>y</b></mi><mi><b>y</b></mi></g>`,
+    `<a1 d:int=3>\n</> renders <g><foreignObject><b>x</b></foreignObject><mi><a1 ${G}/></mi><desc><a0 ${G}/></desc><math><svg><a2 ${G}/></svg></math></g>`,
+    a2, `<a3 d:int=3>\n</> renders <g><mi><b>y</b></mi><mtext><div>t</div></mtext><math><a0 ${G}/></math></g>`, `<main id="o"></main>`];
+  test("one program, one answer, whatever order its entries arrive in (review p/x9989, p/x9989i)", async () => {
+    const e1 = await errs(P(...X9989(`<a2 d:int=3>\n</> renders <g><math><a3 ${G}/></math><svg><a1 ${G}/></svg><mi><a3 ${G}/></mi></g>`)));
+    const e2 = await errs(P(...X9989(`<a2 d:int=3>\n</> renders <g><math><g><mi><b>y</b></mi><mtext><div>t</div></mtext></g></math><svg><a1 ${G}/></svg><mi><a3 ${G}/></mi></g>`)));
+    const bx = "`<a2>`" + H + MA + "`<a1>`" + H + MA + "`<b>` cannot be a child of MathML content (inside `<foreignobject>`)";
+    for (const e of [e1, e2]) {
+      expect(e.every((x) => x[0] == BRK)).toBe(true);
+      expect(e.filter((x) => x[1].startsWith(bx)).length).toBe(1);
+      expect(e.some((x) => x[1].startsWith("`<a1>`" + H + SV + "`<a2>`" + H + SV) && x[1].includes("`<b>` cannot be a child of SVG content (inside `<mi>`)"))).toBe(true);
+      expect(e.some((x) => x[1].startsWith("`<a1>`" + H + SV + "`<a2>`" + H + SV) && x[1].includes("`<div>` cannot be a child of SVG content (inside `<mtext>`)"))).toBe(true);
+    }
+    expect(e1.length).toBe(5);
+    expect(e2.length).toBe(7);
+  }, 60000);
+
+  // p/alt2m: a0 in SVG holds a fault exactly when a1 in MathML does not, and the reverse (main47
+  // accepted it; r2 stopped with an internal error, "period 2")
+  const ALT = (lf) => [`<a0 d:int=3>\n</> renders <g><foreignObject>${lf ? `<lg ${G}/>` : "<b>x</b>"}</foreignObject><math><a1 ${G}/></math></g>`,
+    `<a1 d:int=3>\n</> renders <g><mi>${lf ? `<lf ${G}/>` : "<b>y</b>"}</mi><svg><a0 ${G}/></svg></g>`,
+    ...(lf ? [`<lf d:int=3>\n</> renders <g><b>y</b></g>`, `<lg d:int=3>\n</> renders <g><b>x</b></g>`] : [])];
+  test("a cycle whose two consistent answers alternate with the depth: both faults, no internal error (review p/alt2m)", async () => {
+    const e = await errs(P(...ALT(false), `<main id="o"><svg><a0/></svg></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK, BRK]);
+    expect(e.some((x) => x[0] == "E-BOOTSTRAP-UNSUPPORTED")).toBe(false);
+    expect(e.filter((x) => x[1].startsWith("`<a1>`" + H + MA + "`<a0>`" + H + MA + "`<b>` cannot be a child")).length).toBe(1);
+    expect(e.filter((x) => x[1].startsWith("`<a0>`" + H + SV + "`<a1>`" + H + SV + "`<b>` cannot be a child")).length).toBe(2);
+  }, 60000);
+
+  // p/nr3: alt2 with both `<b>`s in leaf declarations — main and main48 compile it (their cut's parity
+  // drops both), main47 refuses it; r2 stopped with an internal error
+  test("the same with both faults in leaf declarations: both reported (review p/nr3; main compiles it)", async () => {
+    const e = await errs(P(...ALT(true), `<main id="o"></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK]);
+    expect(e[0][1]).toStartWith("`<a1>`" + H + MA + "`<a0>`" + H + MA + "`<lg>`" + H + MA + "`<b>` cannot be a child");
+    expect(e[1][1]).toStartWith("`<a0>`" + H + SV + "`<a1>`" + H + SV + "`<lf>`" + H + SV + "`<b>` cannot be a child");
+  }, 60000);
+
+  // p/nr1: one leaf; main, main47 and main48 all report only the first — the leaf's one-depth delay
+  // settles the unfold on that answer; r2 stopped with an internal error
+  test("one fault in a leaf declaration: both faults, whatever the leaf's delay (review p/nr1)", async () => {
+    const e = await errs(P(`<a0 d:int=3>\n</> renders <g><foreignObject><b>x</b></foreignObject><math><a1 ${G}/></math></g>`,
+      `<a1 d:int=3>\n</> renders <g><mi><lf ${G}/></mi><svg><a0 ${G}/></svg></g>`,
+      `<lf d:int=3>\n</> renders <g><b>y</b></g>`, `<main id="o"></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK]);
+    expect(e[0][1]).toStartWith("`<a1>`" + H + MA + "`<a0>`" + H + MA + "`<b>` cannot be a child");
+    expect(e[1][1]).toStartWith("`<a0>`" + H + SV + "`<a1>`" + H + SV + "`<lf>`" + H + SV + "`<b>` cannot be a child");
+  }, 60000);
+
+  // no cycle: `<t>` in SVG puts `<x>` in SVG (its `<math>` is SVG's own element there), where `<x>`'s
+  // `<b>y` breaks out; alone, `<t>` puts `<x>` in MathML, where its `<b>z` does — another fault at the
+  // same use, which the dedupe (by node and code) takes for the same. main reports the `<b>z` at `<t>`'s
+  // own site and the `<b>y` nowhere (the page breaks at `<svg><t/></svg>`).
+  test("a fault the dedupe drops for another fault's sake, reported nowhere else: reported at the use", async () => {
+    const e = await errs(P(`<x t:string="c">\n</> renders <g><mi><b>y</b></mi><foreignObject><b>z</b></foreignObject></g>`,
+      `<t t:string="c">\n</> renders <g><math><x/></math></g>`, `<main id="o"><svg><t/></svg></main>`));
+    expect(e.map((x) => x[0])).toEqual([BRK, BRK]);
+    expect(e.filter((x) => x[1].startsWith("`<t>`" + H + SV + "`<x>`" + H + SV + "`<b>` cannot be a child of SVG content (inside `<mi>`)")).length).toBe(1);
+    expect(e.filter((x) => x[1].startsWith("`<x>`" + H + MA + "`<b>` cannot be a child of MathML content (inside `<foreignobject>`)")).length).toBe(1);
+  }, 60000);
+});
