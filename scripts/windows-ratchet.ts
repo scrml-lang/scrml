@@ -48,6 +48,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync, appendFileSync } from "fs";
 import { join, relative, resolve } from "path";
+import { parseGapMarkers } from "./state.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 export const DEFAULT_BASELINE = ".github/windows-baseline.json";
@@ -125,13 +126,23 @@ const fileOf = (id: string) => id.split(" > ")[0];
 export interface Entry { file: string; test: string; gap: string; reason: string }
 export const entryId = (e: Entry) => `${posix(e.file)} > ${e.test}`;
 
-/** gap id → status, from the `<!-- @gap id=… status=… -->` markers of docs/known-gaps.md. */
+/**
+ * gap id → status, from the `<!-- @gap id=… status=… -->` markers of docs/known-gaps.md.
+ *
+ * ⛑ S484 — read through state.ts's parseGapMarkers, the ONE `@gap` parse the counts and the drift
+ * probe share (g-marker-parsers-share-an-untested-regex-class). This used to be a seventh private
+ * copy: `<!--\s*@gap\b([^>]*?)-->`, then the first `\bid=` and the first `\bstatus=`, defaulting to
+ * "open". The `[^>]` bag could not cross a `>` in an attribute value, so it never saw 262 of the
+ * 3274 live markers (none of the rest read a different status). A baseline entry citing one of
+ * those gaps would have failed with a false "not in docs/known-gaps.md". And `\bstatus=` scanned the
+ * raw text, so a narrative `prov=…(status=resolved` ahead of the real attribute could be read as the
+ * status. parseGapMarkers splits the bag into key=value pairs (first wins), and it THROWS on a marker
+ * that claims a real id but does not parse rather than defaulting it to "open"; validateCmd turns
+ * that throw into a failed validation.
+ */
 export function gapStatuses(md: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const m of md.matchAll(/<!--\s*@gap\b([^>]*?)-->/g)) {
-    const id = /\bid=(\S+)/.exec(m[1])?.[1];
-    if (id) out.set(id, /\bstatus=(\S+)/.exec(m[1])?.[1] ?? "open");
-  }
+  for (const { id, status } of parseGapMarkers(md)) out.set(id, status);
   return out;
 }
 
@@ -371,7 +382,9 @@ function validateCmd(baselinePath: string, gapsPath: string): number {
   let json: unknown;
   try { json = JSON.parse(readFileSync(resolve(REPO, baselinePath), "utf8")); }
   catch (e) { console.error(`windows-ratchet validate: cannot read ${baselinePath}: ${e}`); return 2; }
-  const gaps = gapStatuses(readFileSync(resolve(REPO, gapsPath), "utf8"));
+  let gaps: Map<string, string>;
+  try { gaps = gapStatuses(readFileSync(resolve(REPO, gapsPath), "utf8")); }
+  catch (e) { console.error(`windows-ratchet validate: cannot read the gap markers of ${gapsPath}: ${e instanceof Error ? e.message : e}`); return 2; }
   const errs = validateBaseline(json, gaps, (f) => existsSync(resolve(REPO, f)));
   for (const e of errs) console.log(`✗ ${baselinePath}: ${e}`);
   if (errs.length) { console.error(`windows-ratchet validate: ${errs.length} problem(s)`); return 1; }
