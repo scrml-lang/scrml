@@ -382,7 +382,7 @@ export function headingMarkerDrift(srcText?: string): {
   //      heading separated from its marker by a merge still meets it.
   //   2. BY POSITION, for a marker no heading claims by id (a renamed id, a prose heading): directly
   //      above a heading (blank lines aside) → that heading, UNLESS that heading has its own marker
-  //      (an id match, or an unclaimed marker in its body) — then, like every other marker → the
+  //      (an id match, or an unclaimed body marker it keeps) — then, like every other marker → the
   //      nearest heading above it. A heading takes at most one positional marker (the first), and
   //      none if it has an id match. Markers in a headless `<!-- §0-only` block never pair by position.
   // Both id and status are read through gapMarkerAttrs (markerAttrs below) — see the S484 notes there.
@@ -497,8 +497,15 @@ export function headingMarkerDrift(srcText?: string): {
       // is also directly above the next heading; handing it to B stole B's slot, B's real marker was
       // then skipped as taken, and B was compared against its NEIGHBOUR's status (live: the
       // g-export-let… marker went to G-FORMFOR-PE-FALLBACK…, whose own HIGH marker was skipped).
-      // So: B takes it only if B is not id-paired and holds no unclaimed marker in its own body;
+      // So: B takes it only if B is not id-paired and keeps no unclaimed body marker of its own (one
+      // the directly-above rule does not hand on to the heading below it — ownsBodyMarker, above);
       // otherwise it belongs to the entry it sits in — the nearest heading above.
+      // ⚑ S484 (#2182 review N3) — ONE SHAPE POSITION CANNOT SETTLE: a renamed marker-BELOW entry
+      // with no body, followed by a markerless status heading. `### A / a-ren / ### B / b-ren / ### C`
+      // is read marker-above — B↔a-ren, C↔b-ren, A with no marker — where the writer meant
+      // marker-below: A↔a-ren, B↔b-ren, C with no marker. Both readings fit the same lines, so no
+      // positional rule tells them apart (bottom-up and flat ownership each mis-assign it, differently);
+      // only an id match settles it. 0 live instances at S484.
       const below = headingBelow(m);
       const owner = below >= 0 && !idPaired.has(below) && !ownsBodyMarker.has(below) ? below : above;
       if (owner < 0 || idPaired.has(owner) || markerOf.has(owner)) continue;

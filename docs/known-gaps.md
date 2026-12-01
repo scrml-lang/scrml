@@ -8164,6 +8164,32 @@ Behaviour changes measured on the corpus: `when-001-basic-effect`, `gauntlet-r10
 > by output diff, and deliberately not folded into this arc. Its `@ledger` parser (`:173`) is the
 > unpinned fifth. (b) The convergence itself — one shared parser — is still the arc this entry was
 > filed for; it now has the net S378 did not have.
+>
+> **⛑ S484 PROGRESS — the inventory was short, and the `@gap` side has converged further. Still OPEN.**
+> The heading's "five" undercounted. The `@gap`-reading parsers as of S484:
+> - `state.ts` — ONE parse now, not ×2. `gapMarkerAttrs` is the first-wins bag parse behind
+>   `parseGapMarkers`/`gapMarkersFrom` (the counts), and since #2181/#2182 the drift probe
+>   (`headingMarkerDrift`) reads both the id and the status through it. Its `[^>]` status scan
+>   (`state.ts:248` above) is gone; the pin was flipped deliberately in `marker-parser-pins`.
+> - `flograph.ts` `@gap` — calls `parseGapMarkers` (S430). Its `@node` `NODE_RE` keeps `[^>]`
+>   (load-bearing, (2) above).
+> - **`windows-ratchet.ts` `gapStatuses` — the one this entry never listed.** A private
+>   `<!--\s*@gap\b([^>]*?)-->` + first `\bid=` + first raw-text `\bstatus=`, defaulting to `open`.
+>   Measured on the live ledger: it **could not see 262 of 3274 markers**; none of the rest read a
+>   different status. Latent only because `.github/windows-baseline.json` has 0 entries. A baseline
+>   entry citing one of the 262 would have failed with a false "not in docs/known-gaps.md", and a
+>   narrative `prov=was-status=open` ahead of a real `status=resolved` would have let a resolved gap
+>   excuse a failing Windows test. **Now calls `parseGapMarkers`** (s484-windows-ratchet-gaps).
+>   It is pinned in `marker-parser-pins.test.js` through its own export: 3 discriminating cases,
+>   red against the old read, and 2 controls.
+> - `spec-coverage-check.ts` `gapStatuses` and `git-merge-generated.ts` `gapIdCounts` — two more
+>   unlisted copies. Both already use the `[\s\S]*?` bag with the first-wins split, so they agree
+>   with `state.ts` (spec-coverage-check measured at 0 of 3274 differing in #2182's review). They are
+>   still COPIES, though, not calls, and neither is in the pins harness.
+>
+> Still open: `boot.ts` `@ledger` (not importable, `[^>]`, raw-text `\bstatus=`), `corpus-zero-debt.ts`
+> `@corpus-zero` (`[^>]`, characterization-pinned), the two `@gap` copies above, and the one shared
+> marker-bag parser across marker KINDS that this entry asks for.
 
 
 <!-- ⚑ S378-bryan filing batch — 1 instrument defect found at boot by the probe disagreeing with the ledger it reads (PA-reproduced by execution, RESOLVED same session) -->

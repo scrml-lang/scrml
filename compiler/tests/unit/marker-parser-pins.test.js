@@ -41,6 +41,10 @@
  * Its pin below was flipped deliberately. `boot.ts`, `corpus-zero-debt.ts` and `flograph.ts`
  * keep their `[^>]` and the reasoning that follows.
  *
+ * ⛑ S484 — a parser the "five" count above never listed: `windows-ratchet.ts` gapStatuses, a
+ * private `[^>]` `@gap` id/status read (it missed 262 of 3274 live markers). It now calls
+ * parseGapMarkers and is pinned below through its own export.
+ *
  * ⛔ AND WIDENING WOULD REGRESS `flograph`, WHICH IS THE CONCRETE REASON NOT TO DO IT BLIND.
  * `flograph --with-support` reads `scrml-support/docs/deep-dives/*.md`, which contain marker
  * TEMPLATES — `<!-- @node id=<kebab-id> kind=<kind> status=<status> -->`. Today `[^>]` excludes
@@ -53,6 +57,7 @@ import { parseLedger } from "../../../scripts/review-debt.ts";
 import { parseGapMarkers, headingMarkerDrift } from "../../../scripts/state.ts";
 import { parseMarkers } from "../../../scripts/corpus-zero-debt.ts";
 import { NODE_RE } from "../../../scripts/flograph.ts";
+import { gapStatuses, validateBaseline } from "../../../scripts/windows-ratchet.ts";
 
 // A probe value of the shape this repo actually writes: it quotes scrml tags and position
 // arrows, which is exactly what made the miss rate rise WITH the thoroughness of a review.
@@ -207,6 +212,72 @@ describe("@gap status scan (state.headingMarkerDrift) — converged onto the sha
     for (const [name, head] of cases) {
       expect({ name, drift: headingMarkerDrift(head + M).drift.length }).toEqual({ name, drift: 0 });
     }
+  });
+});
+
+// ⛑ S484 — the SEVENTH `@gap` status parser (#2182 review N1). windows-ratchet's gapStatuses had a
+// private `<!--\s*@gap\b([^>]*?)-->` + first `\bid=` / first `\bstatus=` read, outside this harness.
+// Measured on the live ledger: it could not see 262 of 3274 markers; none of the rest read a different
+// status. It now reads through state.ts's parseGapMarkers (pinned above), so these assert the SHARED
+// parse as seen through windows-ratchet's own exported API.
+describe("@gap (windows-ratchet.gapStatuses) — converged onto parseGapMarkers (S484)", () => {
+  test("a `>` in an attribute before `-->` no longer hides the marker", () => {
+    // DISCRIMINATES: the old `[^>]*?` bag stopped at the `>` of `<db>`, so the gap was absent and a
+    // baseline entry citing it failed with a false "not in docs/known-gaps.md".
+    const md = `<!-- @gap id=g-gt sev=MED status=open locus=compiler/src/a.ts(walks-<db>-5:1-->-5:9) -->`;
+    const got = gapStatuses(md);
+    expect(got.get("g-gt")).toBe("open");
+    const entry = { file: "a.test.js", test: "t", gap: "g-gt", reason: "why" };
+    expect(validateBaseline({ entries: [entry] }, got, () => true)).toEqual([]);
+  });
+
+  test("`status=open prov=…status=resolved` reads open (the first status= wins)", () => {
+    // A CONTROL for the first-wins rule: the old first-`\bstatus=` scan also read this one as open.
+    const md = `<!-- @gap id=g-p sev=MED status=open prov=quote-said-status=resolved -->`;
+    expect(gapStatuses(md).get("g-p")).toBe("open");
+  });
+
+  test("a narrative status= BEFORE the real attribute does not let a resolved gap excuse a failing test", () => {
+    // DISCRIMINATES: the old raw-text `\bstatus=` scan took the hyphen-adjacent narrative `open` out of
+    // prov's value and accepted the entry. The bag parse reads prov= and status= as separate keys.
+    const md = `<!-- @gap id=g-r sev=MED prov=was-status=open status=resolved -->`;
+    const got = gapStatuses(md);
+    expect(got.get("g-r")).toBe("resolved");
+    const entry = { file: "a.test.js", test: "t", gap: "g-r", reason: "why" };
+    expect(validateBaseline({ entries: [entry] }, got, () => true).join("\n")).toContain("g-r is RESOLVED");
+  });
+
+  test("a marker that claims a real id but does not parse THROWS instead of defaulting to open", () => {
+    // DISCRIMINATES: the old read defaulted a missing status to "open".
+    expect(() => gapStatuses(`<!-- @gap id=g-m sev=MED locus=a -->`)).toThrow(/did not parse/);
+  });
+
+  // ⛑ S484 (PA ruling on #2183) — "open" is decided by state.ts's classifyGapStatus, not by the one
+  // word `resolved`. Every status it classifies CLOSED is refused, `carried` (impl#1 will not be fixed
+  // for it; the defect is live) is accepted, and so is every OPEN-class status.
+  test("a closed-class gap (fixed, deferred) cannot excuse a failing test; carried and open-class can", () => {
+    const md = [
+      ["g-fixed", "fixed"], ["g-deferred", "deferred"], ["g-carried", "carried"], ["g-narrowed", "narrowed"],
+    ].map(([id, st]) => `<!-- @gap id=${id} sev=MED status=${st} -->`).join("\n");
+    const gaps = gapStatuses(md);
+    const check = (gap) => validateBaseline({ entries: [{ file: "a.test.js", test: "t", gap, reason: "why" }] }, gaps, () => true);
+    // DISCRIMINATE: the `=== "resolved"` check accepted both.
+    expect(check("g-fixed").join("\n")).toContain("g-fixed is FIXED");
+    expect(check("g-deferred").join("\n")).toContain("g-deferred is DEFERRED");
+    // Controls: accepted before and after.
+    expect(check("g-carried")).toEqual([]);
+    expect(check("g-narrowed")).toEqual([]);
+  });
+
+  test("a status classifyGapStatus does not know is refused, not read as open", () => {
+    // DISCRIMINATES: anything but `resolved` used to pass.
+    const gaps = gapStatuses(`<!-- @gap id=g-odd sev=MED status=mystery -->`);
+    const errs = validateBaseline({ entries: [{ file: "a.test.js", test: "t", gap: "g-odd", reason: "why" }] }, gaps, () => true);
+    expect(errs.join("\n")).toContain("unclassified status");
+  });
+
+  test("the doc's format template is not an entry (control)", () => {
+    expect(gapStatuses(`<!-- @gap id=<stable-id> sev=<HIGH|MED|LOW|NOMINAL> status=<status> -->`).size).toBe(0);
   });
 });
 
