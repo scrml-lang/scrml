@@ -21512,7 +21512,7 @@ composition path being taught separately.
 
 **Locus NOT established — this entry is the reproduction, not the diagnosis.** Deliberately not
 narrowed by guesswork.
-— `NEW S410-peter (found while draining the shell-404 guard; reproduced by compilation with a working control in the same build)`; **HIGH**; open
+— `NEW S410-peter (found while draining the shell-404 guard; reproduced by compilation with a working control in the same build)`; **HIGH**; ~~open~~ RESOLVED S419-peter (branch `fix/s419-composed-route-shell-document-land` — the shell bundle 404'd on composed routes; see the note at the top of this entry)
 
 ### G-SHELL-SUBDIR-ASSET-GUARD-PINS-A-404-PATH — the committed guard certifies a broken ref and will block the real fix — `NEW S401; MED; open`
 
@@ -24010,6 +24010,15 @@ No inverse hazard: every `rmSync` target traces to a `mkdtempSync` result, so no
 ⛑ **Severity is LOW and the bound is honest:** the COUNTS are unaffected (the counter uses an attr-bag parse with a loud silent-omission guard, verified), and the DANGEROUS direction is empty today — no entry reads `resolved` to a human while counting as open. The cost is triage noise: 22 entries read "open" in a heading scan while being resolved.
 
 ⛔ **Do NOT fix this by widening the negated-angle character class in the `@gap` matcher at `:248`** — that is one of the four marker regexes S416 measured (live miss count ZERO) and explicitly froze. The defect is the heading-tail regex and the normaliser, not the marker match.
+
+### g-heading-marker-drift-blind-to-body-tail-status-s484 — the heading/marker drift probe reads only the `### ` heading's status, never the `— NEW …; **SEV**; status` line some entries end their body with, so that line can disagree with the marker unseen — `NEW S484 (review s484-2187rev F3); LOW; open`
+<!-- @gap id=g-heading-marker-drift-blind-to-body-tail-status-s484 sev=LOW status=open locus=scripts/state.ts(headingMarkerDrift — the status is read from `### ` heading lines only; a body-tail status line is never parsed) prov=review:s484-2187rev(F3);empirical:~/.cache/scrml/review/s484-small-followups/tail-drift.ts -->
+
+Some entries (the S405/S410/S412-era style) state their status at the END of the body, on a line like ``— `NEW S410-peter (…)`; **HIGH**; open``, with a heading that carries no status tail. `headingMarkerDrift` classifies only the heading, so such an entry counts as `noTail` and its body-tail status is never compared with its `@gap` marker. Found by review s484-2187rev F3 on `g-composed-route-drops-the-attr-tpl-effect`, whose body tail read `**HIGH**; open` under a resolved marker (fixed on branch `s484-small-followups`).
+
+**Measured S484 on `s484-small-followups`:** 52 body-tail status lines, one per entry. Rewriting each such entry's heading to carry its tail and running the same probe (so the pairing is the gate's) gives **6 entries whose body tail disagrees with the marker**, all `tail=open marker=resolved`: `g-semdiff-chunk-token-discovery-captures-author-controlled-attribute-values`, `g-tenant-floor-does-not-harvest-raw-DDL-so-the-protect-and-tenant-floors-disagree-on-what-a-schema-is`, `g-baseline-csrf-arm-has-no-instanceof-Response-guard-so-a-deliberate-403-ships-200`, `g-self-host-tab-test-is-an-unbounded-memory-runaway`, `g-todomvc-benchmark-app-dead-on-arrival-lift-target-inside-template`, `g-d6-region-content-ignores-the-parent-that-confers-content-so-an-each-inside-a-select-or-picture-reds-a-correct-render` (7 on main before the composed-route fix). Not fixed here.
+
+**Severity LOW:** the counts read the marker, so nothing miscounts. The cost is a reader who sees "open" at the foot of a resolved entry. The fix is to read a body-tail status line in `headingMarkerDrift` as the entry's status when its heading has none (WARN-only, like the heading drift), then reconcile the 6.
 
 ### g-differential-manifest-shape-check-admits-an-artifact-without-sha256 — `loadManifest` validates the source record and nothing inside an artifact, so a missing hash compares undefined-to-undefined and every artifact counts as byte-identical — `NEW S420-peter (floor pass on #970; reviewer-executed); LOW; open`
 <!-- @gap id=g-differential-manifest-shape-check-admits-an-artifact-without-sha256 sev=LOW status=open locus=scripts/corpus-emit-differential.ts:1226-1237(loadManifest checks the source record only) consumed at :1404(the sha256 equality that increments identicalArtifacts) prov=review:S420-floor-pass-on-970-sha256-stripped-from-both-sides-exit-0-4-of-4-identical -->
