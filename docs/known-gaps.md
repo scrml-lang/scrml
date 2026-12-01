@@ -8180,8 +8180,16 @@ Behaviour changes measured on the corpus: `when-001-basic-effect`, `gauntlet-r10
 >   entry citing one of the 262 would have failed with a false "not in docs/known-gaps.md", and a
 >   narrative `prov=was-status=open` ahead of a real `status=resolved` would have let a resolved gap
 >   excuse a failing Windows test. **Now calls `parseGapMarkers`** (s484-windows-ratchet-gaps).
->   It is pinned in `marker-parser-pins.test.js` through its own export: 3 discriminating cases,
->   red against the old read, and 2 controls.
+>   Its `validateBaseline` now decides "not closed" through `state.ts`'s `classifyGapStatus`
+>   (#2183, PA ruling): open-class, `carried` and `nominal` excuse a failure; closed-class
+>   (`fixed`, `deferred`, …) and an unclassified status are refused. It is pinned in
+>   `marker-parser-pins.test.js` through its own exports: 5 discriminating cases (the `>` in an
+>   attribute, the narrative `status=` ahead of the real one, the unparseable marker that now
+>   throws, the closed-class refusal, the unclassified refusal), red against the old read, and 2
+>   controls (first-wins `status=`, the format template); the closed-class case also carries
+>   carried/narrowed/nominal as inline controls.
+> - `conformance/run.ts` — another `parseGapMarkers` CALLER (`conformance/run.ts:514`), not a copy;
+>   it shares the pinned parse and needs no convergence.
 > - `spec-coverage-check.ts` `gapStatuses` and `git-merge-generated.ts` `gapIdCounts` — two more
 >   unlisted copies. Both already use the `[\s\S]*?` bag with the first-wins split, so they agree
 >   with `state.ts` (spec-coverage-check measured at 0 of 3274 differing in #2182's review). They are
