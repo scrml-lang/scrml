@@ -46,7 +46,8 @@
 //     (performance.timeOrigin: whatever it loaded, it loaded after it started; the ctime, because a
 //     mtime-preserving copy — cp -p, rsync -t, touch -r/-d — cannot put it back, and a future mtime cannot
 //     refuse every build), or the key recomputed after the build differs from the key computed before it.
-//     Residual (in-process only): a write within the kernel timestamp tick of the process start;
+//     A write within the kernel timestamp tick after the process start (a ctime below it) is covered by
+//     moving the start back one tick (COARSE_TICK_MS);
 //   - it emitted a chunk for a source file the key does not cover (a new import outside the keyed set).
 //     This one is DETERMINISTIC (the same inputs refuse the same way), so it is recorded too: a
 //     `<key>.nocache` marker (under the guards above) for FAIL_TTL lets waiters and later processes build
@@ -222,14 +223,21 @@ const LOADED_CODE = codeHash(REPO_ROOT);
  * loaded) as { file, why }, or null. Judged by the CTIME, which the kernel sets on every write and
  * `touch -r` / `cp -p` / `rsync -t` cannot put back — not the mtime, which they can, and which a skewed
  * clock or `touch -d` can put in the future, refusing every build (NIT-F of the #2179 r2 review).
+ * The kernel stamps the ctime from its COARSE clock, up to one tick behind `start` (a fine clock), so a
+ * write just after the start can carry a ctime below it (measured s484: ~1 in 2000 writes, ~1 ms below).
+ * The child build takes its start from a stamp file (bundle-build-child.js); here the start is already past
+ * when this runs, so it is moved back by COARSE_TICK_MS instead — a write in that window before the start
+ * is judged modified too (the build is used uncached: the safe side).
  */
+const COARSE_TICK_MS = 10; // one jiffy at the lowest Linux HZ (100)
 function codeModifiedSinceStart(root, start = performance.timeOrigin) {
   const now = Date.now();
+  const since = start - COARSE_TICK_MS;
   for (const f of codeFiles(root)) {
     let st;
     try { st = statSync(f); } catch { return { file: f, why: "it disappeared" }; }
     if (st.ctimeMs > now + 1000) return { file: f, why: `its change time ${new Date(st.ctimeMs).toISOString()} is in the future (now ${new Date(now).toISOString()}: the clock moved back?) — every in-process build is refused until it is rewritten after that time` };
-    if (st.ctimeMs >= start) return { file: f, why: `it was written at ${new Date(st.ctimeMs).toISOString()}, after this process started at ${new Date(start).toISOString()}` };
+    if (st.ctimeMs >= since) return { file: f, why: `it was written at ${new Date(st.ctimeMs).toISOString()}, at or after this process started at ${new Date(start).toISOString()} (within the file clock's tick)` };
   }
   return null;
 }

@@ -623,7 +623,10 @@ describe("HIGH-1 (the #2179 review): a build that may not match its key is USED 
     const p1 = run("1");
     expect(p1.cached).toBe(false);
     expect(p1.src).toBe("/* impl#1 OLD */"); // the process still uses its build
-    // a fresh process on the edited compiler: before r1 it HIT the OLD output under the new key
+    // a fresh process on the edited compiler: before r1 it HIT the OLD output under the new key. (Started
+    // over a file-clock tick after the edit: a write within COARSE_TICK_MS before a process's start counts
+    // as written after it, and the process would — rightly — not store.)
+    Bun.sleepSync(30);
     const p2 = run("0");
     expect([p2.cached, p2.src]).toEqual([false, "/* impl#1 NEW */"]);
     expect(p1.warns.join("\n")).toContain("changed after this process loaded it");
@@ -1108,6 +1111,20 @@ describe("NIT-F (the #2179 r2 review): the child compares a per-file stat snapsh
     const m = guard(r.root, start);
     expect(m.file).toBe(impl1);
     expect(m.why).toContain("after this process started");
+  });
+
+  test("in-process guard: a write whose (coarse-clock) ctime lands just BELOW the start is still judged modified", () => {
+    const r = fakeRepo();
+    const impl1 = join(r.root, r.files.impl1);
+    const guard = bc.__guards.codeModifiedSinceStart;
+    Bun.sleepSync(40); // the other fake-repo files are well before the start
+    writeFileSync(impl1, "// edited\n");
+    const c = statSync(impl1).ctimeMs;
+    // the kernel stamps the ctime from its coarse clock, up to a tick behind the fine clock the start is
+    // read from: a write just after the start can carry a ctime a few ms below it (unseen before s484)
+    const m = guard(r.root, c + 5);
+    expect(m?.file).toBe(impl1);
+    expect(guard(r.root, c + 40)).toBeNull(); // a write well before the start is not
   });
 });
 
