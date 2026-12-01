@@ -329,11 +329,11 @@ describe("live kid trees are walked once per declaration and key (timing guard, 
   // burners on 32 cores: head 20 samples, 0 fails, worst 0.44 of the limit (median 0.28); the four mutants at
   // least 5.0× over.
   // s484-lower-kid-linkonly adds rdia20 (a live diamond ladder: every kid key distinct under #2185's useKey
-  // key). The same measurement, all seven probes, one run under load (16 differential processes on 32 cores):
-  // head rdia20 19.5 ms, limit 403, worst probe 0.29 of the limit; main a7410670b rdia20 6537 ms (19× over);
-  // the kid key back to useKey (with this lane's shared-`done` miss) 6647 ms (17× over); the table storing the
-  // link-free fields too 19.5 ms (an equivalent mutant: they are redundant at the parent). Every other probe
-  // is within 0.29 of the limit on all four.
+  // key). The same measurement, all seven probes, one interleaved run (guard-idle.txt): head rdia20 8.7 ms,
+  // limit 144, worst probe 0.29 of the limit; main a7410670b rdia20 2736 ms (21.8× over); the kid key back to
+  // useKey (with this lane's shared-`done` miss) 2633 ms (18× over); equivalent mutants — the table storing the
+  // link-free fields too, no cap, the `mountFree` guard dropped — at most 0.28. Under load (16 differential
+  // processes on 32 cores) head stayed at 0.29 and main / the useKey mutant at 19× / 17× over.
   test("rfan20x2, rpre18x2, g3-816, rfan own 200×1, rwide3200 and rdia20 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms", () => {
     const tps = [wide(800), rfan(20, 2, false), rpre(18, 2), G3816, rfan(200, 1, true), rwide(3200), rdia(20, false)].map(analyzed);
     const [anchor, ...probes] = lowerMs(tps, [3, 1, 1, 1, 1, 1, 1]);
