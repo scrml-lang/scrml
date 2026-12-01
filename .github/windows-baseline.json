@@ -1,4 +1,4 @@
 {
-  "$comment": "Known Windows-failing tests (S473 ratchet; read by scripts/windows-ratchet.ts, documented in .github/CI.md). Each entry: file (repo-relative POSIX), test (describe chain > name, exactly as bun prints it after `(fail)`), gap (an OPEN gap id in docs/known-gaps.md), reason. The windows job FAILS on a failure not listed here AND on an entry that no longer fails, so this list only shrinks. Add an entry only with an open gap.",
+  "$comment": "Known Windows-failing tests (S473 ratchet; read by scripts/windows-ratchet.ts, documented in .github/CI.md). Each entry: file (repo-relative POSIX), test (describe chain > name, exactly as bun prints it after `(fail)`), gap (a gap id in docs/known-gaps.md that is not closed: open-class, carried or nominal, i.e. classifyGapStatus in scripts/state.ts does not call it closed), reason. The windows job FAILS on a failure not listed here AND on an entry that no longer fails, so this list only shrinks. Add an entry only with a gap that is not closed.",
   "entries": []
 }

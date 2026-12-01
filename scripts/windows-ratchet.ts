@@ -8,7 +8,7 @@
 // lets it be required:
 //
 //   • a committed baseline (.github/windows-baseline.json) lists the known Windows-failing tests, each tied
-//     to an open gap id in docs/known-gaps.md;
+//     to a gap id in docs/known-gaps.md that is not closed (open-class, carried or nominal);
 //   • the job FAILS on any failing test outside the baseline;
 //   • the job FAILS on a baseline entry that now passes, is skipped, or no longer exists (a stale entry) —
 //     so the baseline can only shrink;
@@ -22,8 +22,9 @@
 // Subcommands (exit 0 = ok · 1 = the ratchet failed · 2 = bad invocation or an unreadable input):
 //
 //   bun scripts/windows-ratchet.ts validate [--baseline <json>] [--gaps <md>]
-//       Schema of the baseline; every gap id exists in docs/known-gaps.md and is not resolved; every file
-//       exists; no duplicate ids. Runs in the Linux `checks` job, so a bad baseline fails every PR.
+//       Schema of the baseline; every gap id exists in docs/known-gaps.md and is not closed
+//       (classifyGapStatus: open-class, carried or nominal pass; closed-class and unclassified fail);
+//       every file exists; no duplicate ids. Runs in the Linux `checks` job, so a bad baseline fails every PR.
 //
 //   bun scripts/windows-ratchet.ts retry-list --junit <xml>… [--expect <dir>…] [--baseline <json>]
 //       Prints (one per line, `./`-prefixed) the test files to re-run once: every file with a failure
@@ -48,6 +49,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync, appendFileSync } from "fs";
 import { join, relative, resolve } from "path";
+import { parseGapMarkers, classifyGapStatus } from "./state.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 export const DEFAULT_BASELINE = ".github/windows-baseline.json";
@@ -125,13 +127,23 @@ const fileOf = (id: string) => id.split(" > ")[0];
 export interface Entry { file: string; test: string; gap: string; reason: string }
 export const entryId = (e: Entry) => `${posix(e.file)} > ${e.test}`;
 
-/** gap id → status, from the `<!-- @gap id=… status=… -->` markers of docs/known-gaps.md. */
+/**
+ * gap id → status, from the `<!-- @gap id=… status=… -->` markers of docs/known-gaps.md.
+ *
+ * ⛑ S484 — read through state.ts's parseGapMarkers, the ONE `@gap` parse the counts and the drift
+ * probe share (g-marker-parsers-share-an-untested-regex-class). This used to be a seventh private
+ * copy: `<!--\s*@gap\b([^>]*?)-->`, then the first `\bid=` and the first `\bstatus=`, defaulting to
+ * "open". The `[^>]` bag could not cross a `>` in an attribute value, so it never saw 262 of the
+ * 3274 live markers (none of the rest read a different status). A baseline entry citing one of
+ * those gaps would have failed with a false "not in docs/known-gaps.md". And `\bstatus=` scanned the
+ * raw text, so a narrative `prov=…(status=resolved` ahead of the real attribute could be read as the
+ * status. parseGapMarkers splits the bag into key=value pairs (first wins), and it THROWS on a marker
+ * that claims a real id but does not parse rather than defaulting it to "open"; validateCmd turns
+ * that throw into a failed validation.
+ */
 export function gapStatuses(md: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const m of md.matchAll(/<!--\s*@gap\b([^>]*?)-->/g)) {
-    const id = /\bid=(\S+)/.exec(m[1])?.[1];
-    if (id) out.set(id, /\bstatus=(\S+)/.exec(m[1])?.[1] ?? "open");
-  }
+  for (const { id, status } of parseGapMarkers(md)) out.set(id, status);
   return out;
 }
 
@@ -155,7 +167,16 @@ export function validateBaseline(json: unknown, gaps: Map<string, string>, fileE
     if (typeof e.gap === "string" && e.gap) {
       const st = gaps.get(e.gap);
       if (st === undefined) errs.push(`${where}: gap id ${e.gap} is not in docs/known-gaps.md`);
-      else if (st === "resolved") errs.push(`${where}: gap ${e.gap} is RESOLVED — a resolved gap cannot excuse a failing test`);
+      else {
+        // ⛑ S484 (PA ruling on #2183) — "open" is whatever state.ts's classifyGapStatus does not call
+        // closed, not the one word `resolved`: `fixed`/`deferred`/`non-gap`/… used to pass. `carried`
+        // still excuses a failure (a live impl#1 defect it will not be fixed for), as do `nominal`
+        // (spec'd but unbuilt: the work is live) and every open-class status. A status the classifier
+        // does not know is refused, fail-closed.
+        const cls = classifyGapStatus(st);
+        if (cls === "closed") errs.push(`${where}: gap ${e.gap} is ${st.toUpperCase()} — a closed gap cannot excuse a failing test`);
+        else if (cls === null) errs.push(`${where}: gap ${e.gap} has an unclassified status (${st}) — state.ts's classifyGapStatus must name it before it can excuse a failing test`);
+      }
     }
   });
   return errs;
@@ -262,7 +283,7 @@ export function render(v: Verdict, baselineSize: number, baselinePath: string): 
   if (v.newFailures.length) {
     L.push("", `✗ NEW Windows failures — not in the baseline, failed again on the retry (${v.newFailures.length}):`);
     for (const id of v.newFailures) L.push(`  ✗ ${id}`);
-    L.push("  Fix them. A failure you cannot fix in this PR goes in the baseline only with an open gap id in docs/known-gaps.md.");
+    L.push("  Fix them. A failure you cannot fix in this PR goes in the baseline only with a gap id in docs/known-gaps.md that is not closed.");
   }
   if (v.stale.length) {
     L.push("", `✗ STALE baseline entries — the baseline only shrinks (${v.stale.length}):`);
@@ -371,11 +392,13 @@ function validateCmd(baselinePath: string, gapsPath: string): number {
   let json: unknown;
   try { json = JSON.parse(readFileSync(resolve(REPO, baselinePath), "utf8")); }
   catch (e) { console.error(`windows-ratchet validate: cannot read ${baselinePath}: ${e}`); return 2; }
-  const gaps = gapStatuses(readFileSync(resolve(REPO, gapsPath), "utf8"));
+  let gaps: Map<string, string>;
+  try { gaps = gapStatuses(readFileSync(resolve(REPO, gapsPath), "utf8")); }
+  catch (e) { console.error(`windows-ratchet validate: cannot read the gap markers of ${gapsPath}: ${e instanceof Error ? e.message : e}`); return 2; }
   const errs = validateBaseline(json, gaps, (f) => existsSync(resolve(REPO, f)));
   for (const e of errs) console.log(`✗ ${baselinePath}: ${e}`);
   if (errs.length) { console.error(`windows-ratchet validate: ${errs.length} problem(s)`); return 1; }
-  console.log(`windows-ratchet validate: ${baselinePath} ok — ${(json as any).entries.length} entr${(json as any).entries.length === 1 ? "y" : "ies"}, every gap open in ${gapsPath}`);
+  console.log(`windows-ratchet validate: ${baselinePath} ok — ${(json as any).entries.length} entr${(json as any).entries.length === 1 ? "y" : "ies"}, every gap not closed (open-class, carried or nominal) in ${gapsPath}`);
   return 0;
 }
 

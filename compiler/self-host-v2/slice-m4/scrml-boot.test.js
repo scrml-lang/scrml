@@ -24,10 +24,15 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
+// s484-test-bundle-cache-r1 (MED-1/LOW-2 of the #2179 review): these cases test the bundle cache itself
+// (cold build, warm load), so a cache off-switch exported for the whole run must not reach them.
+const CACHE_ENV = ["SCRML_BUNDLE_CACHE", "SCRML_TEST_BUNDLE_CACHE", "SCRML_TEST_BUNDLE_CACHE_VERBOSE", "SCRML_BUNDLE_CACHE_KEEP", "SCRML_BUNDLE_LOCK_WAIT_S", "SCRML_BUNDLE_FAIL_TTL_S", "SCRML_BOOT_CACHE_DIR"];
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !CACHE_ENV.includes(k)));
+
 function boot(args) {
   const p = Bun.spawnSync(["bun", CLI, ...args], {
     cwd: ROOT,
-    env: { ...process.env, SCRML_BOOT_CACHE_DIR: cache, NO_COLOR: "1" },
+    env: { ...cleanEnv(), SCRML_BOOT_CACHE_DIR: cache, NO_COLOR: "1" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -59,6 +64,11 @@ describe("scrml-boot compile — b-tapes.scrml (the audit log + stack)", () => {
     expect(second.code).toBe(0);
     expect(second.err).toContain("bundle cached");
     expect(readdirSync(cache).filter((f) => f.endsWith(".json")).length).toBe(1);
+  });
+
+  test("the stored entry is named by bootKey() — the key loadBoot uses (bundle identity included; #2179 review NIT-3)", async () => {
+    const { bootKey } = await import(CLI);
+    expect(readdirSync(cache).filter((f) => f.endsWith(".json"))).toEqual([`${await bootKey()}.json`]);
   });
 
   describe("the emitted program runs (happy-dom): Enter, Enter, Leave, type bryan, Spread, Leave, Leave", () => {
@@ -119,7 +129,7 @@ describe("scrml-boot dev — compile, serve, recompile on save", () => {
     Bun.spawnSync(["mkdir", "-p", dir]);
     await Bun.write(src, readFileSync(join(ACC, "b-tapes.scrml"), "utf8"));
     const p = Bun.spawn(["bun", CLI, "dev", src, "--port", "0"], {
-      cwd: ROOT, env: { ...process.env, SCRML_BOOT_CACHE_DIR: cache, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+      cwd: ROOT, env: { ...cleanEnv(), SCRML_BOOT_CACHE_DIR: cache, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
     });
     const reader = p.stderr.getReader();
     let log = "";
@@ -158,7 +168,7 @@ describe("scrml-boot dev — a §61 <endpoint> is served at its path= (review #1
     Bun.spawnSync(["mkdir", "-p", dir]);
     await Bun.write(src, `<program>\ntype M:enum = {\n  Ping\n}\n<p>hi</p>\n<endpoint path="/fsp" method="POST" accepts=M>\n  <Ping : { pong: true }>\n</endpoint>\n</program>\n`);
     const p = Bun.spawn(["bun", CLI, "dev", src, "--port", "0"], {
-      cwd: ROOT, env: { ...process.env, SCRML_BOOT_CACHE_DIR: cache, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+      cwd: ROOT, env: { ...cleanEnv(), SCRML_BOOT_CACHE_DIR: cache, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
     });
     const reader = p.stderr.getReader();
     let log = "";
@@ -193,7 +203,7 @@ describe("scrml-boot dev — a §61 <endpoint> is served at its path= (review #1
 
 describe("scrml-boot — the bundle cache key", () => {
   test("is a function of the inputs' CONTENT: same content same key, one changed byte a new key", async () => {
-    const { bundleKey } = await import(CLI);
+    const { bundleKey } = await import("../slice-m1/bundle-cache.js");
     const f = join(tmp, "key-input.scrml");
     await Bun.write(f, "<program></program>\n");
     const a = bundleKey([f]);

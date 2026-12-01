@@ -47,72 +47,67 @@
  * listed there, and refuses (writing nothing) when the directory already holds an unrecorded file it
  * would write. A user's other files in that directory, `_scrml/` included, are never touched.
  *
- * SPEED. The bootstrap is scrml that impl#1 compiles to JS (~9 s). That build is CACHED on disk
+ * SPEED. The bootstrap is scrml that impl#1 compiles to JS (~55 s, S484). That build is CACHED on disk
  * (`$SCRML_BOOT_CACHE_DIR`, else `$XDG_CACHE_HOME/scrml/boot-bundle`, else `~/.cache/scrml/boot-bundle`),
- * keyed on a sha256 of: every input of the slice-m2 bundle, every compiler/self-host-v2/*.scrml, every
- * file under compiler/src/ (impl#1 itself — its package version alone does not move per commit), the
- * package version, and the build/load code (slice-m1/harness.js + this file's CACHE_FORMAT). Any change
- * rebuilds; nothing else does. `--rebuild` forces it.
+ * shared with the bootstrap test harness (compiler/self-host-v2/slice-m1/bundle-cache.js, s484), keyed on
+ * a sha256 of: the bundle path + module list, every input of the bundle, every compiler/self-host-v2/*.scrml,
+ * every file under compiler/src/, compiler/native-parser/ and compiler/runtime/ (impl#1 itself — its
+ * package version alone does not move per commit), package.json + bun.lock, the bun version, and the
+ * build/load code (slice-m1/harness.js, bundle-cache.js, scripts/lint-duplicate-fn.js). Any change
+ * rebuilds; nothing else does. `--rebuild` forces it. Concurrent builders of one key wait on one lock.
  * The cached bundle is EXECUTED (it is the compiler). Whoever can write to the cache directory runs
  * code in every scrml-boot and lsp-boot process, so keep it per-user: do not point
  * `$SCRML_BOOT_CACHE_DIR` at a shared or world-writable directory (S474 backfill C4,
- * g-boot-bundle-cache-executes-as-code-s474).
+ * g-boot-bundle-cache-executes-as-code-s474). A cache directory or entry that is not the current user's,
+ * or is group/world-writable, is refused (the build runs uncached), and an entry whose payload digest
+ * does not match is rebuilt. SCRML_BUNDLE_CACHE=0 switches the cache off: every run builds, nothing is
+ * read or written (SCRML_TEST_BUNDLE_CACHE=0 is the test harness's own switch and does not reach here).
  */
 
 import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
 import {
   closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // s473 (p5 hole 3, g-boot-dev-static-serve-not-allowlisted-s473) — SPEC §47.13: the ONE static-serving
 // policy both impl#1 servers use (`scrml dev` imports it, `_server.js` embeds its text). Imported,
 // never copied, so the bootstrap's dev server cannot drift from it.
 import { _scrml_static_denied, _scrml_static_request_path, _scrml_static_servable, collectClientAssets } from "../compiler/src/static-serve-policy.js";
+import * as bc from "../compiler/self-host-v2/slice-m1/bundle-cache.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHV2 = join(ROOT, "compiler", "self-host-v2");
 const RUNTIME = join(SHV2, "slice-m1", "runtime", "runtime.js");
 const SERVER_RUNTIME = join(SHV2, "slice-m1", "runtime", "server-runtime.js");
-const CACHE_FORMAT = "scrml-boot-bundle/1";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The bootstrap bundle, cached.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function listFiles(dir: string, out: string[] = []): string[] {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) listFiles(p, out);
-    else if (e.isFile()) out.push(p);
-  }
-  return out;
-}
+// s484-test-bundle-cache: the key, the directory, the lock and the store are SHARED with the test harness
+// (compiler/self-host-v2/slice-m1/bundle-cache.js), so `scrml-boot`, `lsp-boot` and every bootstrap test
+// read and write one per-user cache of one format, and a build any of them made serves the others.
 
 export function cacheDir(): string {
-  if (process.env.SCRML_BOOT_CACHE_DIR) return process.env.SCRML_BOOT_CACHE_DIR;
-  const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
-  return join(base, "scrml", "boot-bundle");
+  return bc.cacheDir();
 }
 
-/** The cache key: a content hash of everything the built bundle is a function of. */
-export function bundleKey(inputFiles: string[]): string {
-  const files = new Set<string>(inputFiles);
-  for (const f of readdirSync(SHV2)) if (f.endsWith(".scrml")) files.add(join(SHV2, f));
-  for (const f of listFiles(join(ROOT, "compiler", "src"))) files.add(f);
-  files.add(join(SHV2, "slice-m1", "harness.js"));
-  const h = createHash("sha256");
-  h.update(CACHE_FORMAT + "\0");
-  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  h.update("impl1@" + String(pkg.version) + "\0");
-  for (const f of [...files].sort()) {
-    h.update(relative(ROOT, f).split(sep).join("/") + "\0");
-    h.update(readFileSync(f));
-    h.update("\0");
-  }
-  return h.digest("hex").slice(0, 32);
+/** The slice-m2 bundle scrml-boot loads: its entry, its modules and its key inputs. */
+async function bootBundle() {
+  const h1 = await import("../compiler/self-host-v2/slice-m1/harness.js");
+  const h2 = await import("../compiler/self-host-v2/slice-m2/harness.js");
+  const bundle = join(SHV2, "slice-m2", "bundle.scrml");
+  return { h1, bundle, modules: h2.M2_MODULES as string[], inputFiles: h1.bundleInputFiles(bundle, h2.M2_MODULES) as string[] };
+}
+
+/**
+ * The cache key loadBoot uses for the bootstrap bundle, from the current inputs (= `loadBoot().key` and the
+ * `<key>.json` it stores; bundle-cache.js bundleKey over keyFiles + the bundle identity).
+ */
+export async function bootKey(): Promise<string> {
+  const b = await bootBundle();
+  return bc.bundleKey(b.inputFiles, bc.bundleIdentity(b.bundle, b.modules));
 }
 
 type Chunk = { name: string | null; deps: string[]; src: string };
@@ -124,50 +119,26 @@ let loadedBoot: Boot | null = null;
 export async function loadBoot(opts: { rebuild?: boolean; log?: (s: string) => void } = {}): Promise<Boot> {
   if (loadedBoot && !opts.rebuild) return loadedBoot;
   const t0 = performance.now();
-  const h1 = await import("../compiler/self-host-v2/slice-m1/harness.js");
-  const h2 = await import("../compiler/self-host-v2/slice-m2/harness.js");
-  const bundle = join(SHV2, "slice-m2", "bundle.scrml");
-  const key = bundleKey(h1.bundleInputFiles(bundle, h2.M2_MODULES));
-  const dir = cacheDir();
-  const file = join(dir, key + ".json");
-  let chunks: Chunk[] | null = null;
-  let cached = false;
-  if (!opts.rebuild && existsSync(file)) {
-    try {
-      const data = JSON.parse(readFileSync(file, "utf8"));
-      if (data.format === CACHE_FORMAT && data.key === key && Array.isArray(data.chunks)) {
-        chunks = data.chunks;
-        cached = true;
-      }
-    } catch { /* a torn or foreign file: rebuild */ }
-  }
-  if (chunks === null) {
-    opts.log?.("scrml-boot: building the bootstrap with impl#1 (cached afterwards)…");
-    chunks = h1.buildBundleChunks(bundle, h2.M2_MODULES).chunks as Chunk[];
-    try {
-      mkdirSync(dir, { recursive: true });
-      const tmp = file + "." + process.pid + ".tmp";
-      writeFileSync(tmp, JSON.stringify({ format: CACHE_FORMAT, key, chunks }));
-      renameSync(tmp, file);
-      pruneCache(dir, 8);
-    } catch (e) {
-      opts.log?.(`scrml-boot: could not write the bundle cache (${(e as Error).message}); continuing uncached`);
-    }
-  }
-  const mods = h1.evaluateChunks(chunks);
+  const { h1, bundle, modules, inputFiles } = await bootBundle();
+  const log = opts.log ? (s: string) => opts.log!(s.replace(/^bundle cache: /, "scrml-boot: ")) : undefined;
+  const r = bc.cachedBundleChunks({
+    bundle,
+    modules,
+    inputFiles,
+    // s484 r2 (R1-HIGH-1): a stored build runs in a fresh process that loads impl#1 from disk after
+    // hashing the key (bundle-cache.js THE CHILD BUILD) — loadBoot runs inside long-lived test processes
+    // that may have loaded an older impl#1; `build` is used only where nothing is stored
+    child: { module: join(SHV2, "slice-m1", "harness.js"), fn: "buildBundleChunks", args: [bundle, modules] },
+    build: () => h1.buildBundleChunks(bundle, modules),
+    rebuild: opts.rebuild,
+    log,
+  });
+  const mods = h1.evaluateChunks(r.chunks as Chunk[]);
   for (const m of ["parse", "link", "analyze", "lower", "check", "print", "print-server"]) {
     if (!mods[m]) throw new Error(`bootstrap module '${m}' missing from the slice-m2 bundle`);
   }
-  loadedBoot = { mods, cached, key, ms: performance.now() - t0 };
+  loadedBoot = { mods, cached: r.cached, key: r.key, ms: performance.now() - t0 };
   return loadedBoot;
-}
-
-function pruneCache(dir: string, keep: number) {
-  const entries = readdirSync(dir)
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs }))
-    .sort((a, b) => b.t - a.t);
-  for (const e of entries.slice(keep)) rmSync(join(dir, e.f), { force: true });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1484,6 +1455,13 @@ Options:
                            127.0.0.1 / localhost / [::1] on the dev port are served; any other Host
                            gets 403 (SPEC §40.2 — DNS-rebinding protection)
   --verbose, -v            Timings (bundle load, compile)
+
+Environment:
+  SCRML_BOOT_CACHE_DIR     The bootstrap bundle cache directory (default \$XDG_CACHE_HOME/scrml/boot-bundle,
+                           else ~/.cache/scrml/boot-bundle). Its entries are EXECUTED: keep it per-user;
+                           one not owned by you, or group/world-writable, is not used
+  SCRML_BUNDLE_CACHE=0     Do not use the bundle cache at all: build the bootstrap every run (~55 s),
+                           read and write nothing
 
 Exit status: 0 compiled · 1 compile errors · 2 usage or internal error.`;
 

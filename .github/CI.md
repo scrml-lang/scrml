@@ -74,7 +74,7 @@ The verdict is printed in the step log and in the job summary.
 
 **Test ids** take the form `<repo-relative POSIX file> > <describe> > … > <test name>`. That is the string bun prints after `(fail)`, with the file in front. bun omits a file that throws at load from its junit. So the judge also lists the expected test files, and a missing one is a failure under the id `<file> > (file did not report)`.
 
-**The baseline.** `.github/windows-baseline.json` has `entries: [{file, test, gap, reason}]`. Every `gap` must be an **open** gap id in `docs/known-gaps.md`. The `checks` job runs `windows-ratchet.ts validate` on every PR, so a PR that resolves a gap cannot leave an entry that points at it. You add an entry only for a failure you cannot fix in the PR, and only with an open gap. The reason is written for the next reader.
+**The baseline.** `.github/windows-baseline.json` has `entries: [{file, test, gap, reason}]`. Every `gap` must be a gap id in `docs/known-gaps.md` that is **not closed**: open-class, `carried` or `nominal` (`classifyGapStatus` in `scripts/state.ts` does not call it closed). A closed-class status (`resolved`, `fixed`, `deferred`, …) is refused, and so is a status the classifier does not know. The `checks` job runs `windows-ratchet.ts validate` on every PR, so a PR that resolves a gap cannot leave an entry that points at it. You add an entry only for a failure you cannot fix in the PR, and only with a gap that is not closed. The reason is written for the next reader.
 
 **How `gate` treats it:**
 

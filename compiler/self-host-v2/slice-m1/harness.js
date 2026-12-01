@@ -10,6 +10,11 @@
 // The pure bootstrap code references exactly one impl#1 runtime helper,
 // `_scrml_structural_eq` (emitted for `==`), supplied here.
 
+// s484-test-bundle-cache-r1: bundle-cache.js FIRST — it snapshots a hash of the compiler / build code when
+// it is evaluated (the in-process store guard, bundle-cache.js THE STORE GUARDS). r2: the builds this file
+// stores run in a child process instead (THE CHILD BUILD), since bun test may have loaded impl#1 from an
+// earlier test file long before this module — the snapshot cannot predate that.
+import { cachedBundleChunks } from "./bundle-cache.js";
 import { compileScrml } from "../../src/api.js";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -124,14 +129,43 @@ export function loadBootstrap() {
 /**
  * Compile a `<program>` bundle entry + `modules` (paths relative to
  * compiler/self-host-v2/) with impl#1 and load every emitted chunk (used by
- * slice-m1 and slice-m2). Cached per bundle.
+ * slice-m1 and slice-m2). Cached per bundle in the process, and the build is
+ * cached on disk across processes (bundleChunks).
  */
 export function loadBundle(bundle, modules) {
   if (cache.has(bundle)) return cache.get(bundle);
-  const built = buildBundleChunks(bundle, modules);
+  const built = bundleChunks(bundle, modules);
   const loaded = { mods: evaluateChunks(built.chunks), warnings: built.warnings };
   cache.set(bundle, loaded);
   return loaded;
+}
+
+/**
+ * s484-test-bundle-cache — `buildBundleChunks` through the content-keyed disk
+ * cache (bundle-cache.js: the key, the store guards, the lock, the trust
+ * check). A process whose inputs match a stored build evaluates it instead of
+ * rebuilding with impl#1. SCRML_TEST_BUNDLE_CACHE=0 builds these bundles in every
+ * process (the pre-cache behavior; scrml-boot keeps its cache); SCRML_BUNDLE_CACHE=0
+ * switches the cache off for every caller (bundle-cache.js THE OFF SWITCHES);
+ * SCRML_TEST_BUNDLE_CACHE_VERBOSE=1 reports builds and waits on stderr (cache
+ * problems are always reported).
+ */
+export function bundleChunks(bundle, modules) {
+  if (process.env.SCRML_TEST_BUNDLE_CACHE === "0") return { ...buildBundleChunks(bundle, modules), cached: false };
+  const say = (s) => process.stderr.write(s + "\n");
+  return cachedBundleChunks({
+    bundle,
+    modules,
+    inputFiles: bundleInputFiles(bundle, modules),
+    // s484-test-bundle-cache-r2 (R1-HIGH-1): a build to be STORED runs in a fresh process, which loads
+    // impl#1 from disk after hashing the key — never this process's (possibly older) impl#1 out of the
+    // test runner's shared module registry (bundle-cache.js THE CHILD BUILD). `build` is used only where
+    // nothing is stored.
+    child: { module: import.meta.path, fn: "buildBundleChunks", args: [bundle, modules] },
+    build: () => buildBundleChunks(bundle, modules),
+    log: process.env.SCRML_TEST_BUNDLE_CACHE_VERBOSE === "1" ? say : undefined,
+    warn: say,
+  });
 }
 
 /** The impl#1 input files of a bundle: the `<program>` entry + every module that exists. */
