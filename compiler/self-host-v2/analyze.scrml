@@ -30698,6 +30698,10 @@ ${
         // s483-analyze-slot-ctx: the `<slot/>` table first (mkSlotTable; its `slot-set|` entries are not walks)
         let tab: MkTab = mkTabNew();
         for (const x of mkSlotTable(g)) { tab = mkPutS(tab, x.k, x.s); }
+        // r4: the declaration walks mkPass reports (mkDeclWalked)
+        for (const ds of g.decls) {
+            if (fileErrs(g.files, ds.file).length == 0) tab = mkPutS(tab, mkMemoKey("decl", ds.file, rendersNodes(ds), htmlNs(), ""), "1");
+        }
         // s484-analyze-unfold r1: one walk; each render cycle is settled where it closes (mkSettle)
         const r: MkOut = mkPass(g, st0, tab);
         let st: AS = st0;
@@ -31219,7 +31223,7 @@ ${
     // (a fault at its own site depends on the nodes and the context alone), or a use the placed walk
     // read (`ptr`) where the own walk read another entry.
     fn mkSoftOpen(placed: MkFault[], ptr: string[], cov: string[]) -> boolean {
-        for (const f of placed) { if (f.code == "E-HTML-PARSER-REPAIR" && !f.rsc && f.hk == "") return true; }
+        for (const f of placed) { if (mkIsRepair(f) && !f.rsc && f.hk == "") return true; }
         return ptr.length > cov.length;
     }
 
@@ -31236,13 +31240,15 @@ ${
     // node ids, not a scan of `sup` per repair.
     fn mkSoft(own: MkFault[], sup: MkFault[], placed: MkFault[], cov: string[]) -> MkFault[] {
         let rep: int = 0;
-        for (const f of placed) { if (f.code == "E-HTML-PARSER-REPAIR" && !f.rsc) rep = rep + 1; }
+        for (const f of placed) { if (mkIsRepair(f) && !f.rsc) rep = rep + 1; }
         if (rep == 0) return own;
         const ownAt: int[] = mkNidsOf(mkNoRsc(sup));
+        // r4: the seed's negative side holds a fault anywhere (mkTop)
+        if (ownAt.indexOf(-7) >= 0) return own;
         let made: MkFault[] = [];
         let madeAt: int[] = [];
         for (const f of placed) {
-            if (f.code == "E-HTML-PARSER-REPAIR" && !f.rsc && ownAt.indexOf(f.nid) < 0 && madeAt.indexOf(f.nid) < 0
+            if (mkIsRepair(f) && !f.rsc && ownAt.indexOf(f.nid) < 0 && madeAt.indexOf(f.nid) < 0
                 && (f.hk == "" || cov.indexOf(f.nid + "#" + f.hk) < 0)) {
                 // s484-analyze-unfold r1: its origin is the repair it stands for at this node — not its
                 // text, which holds `f`'s "is used inside" chain (r3: in a cycle's sets, its node alone,
@@ -31256,11 +31262,19 @@ ${
                 // W-HTML-001's.
                 if (f.hk != "") w = { nid: f.nid, file: f.file, span: f.span, code: "W-HTML-001", msg: mkSoftPre() + f.msg, org: org, lv: 0,
                                       hk: f.hk, ho: f.ho, hi: f.hi, tl: mkSoftSuf(), trim: true, rsc: false };
+                // r4: made of the seed's anything (mkTop), it is anything too
+                if (f.code == "*") w = { nid: f.nid, file: f.file, span: f.span, code: "*", msg: "", org: org, lv: 0,
+                                         hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false };
                 made = made.concat([w]);
                 madeAt = madeAt.concat([f.nid]);
             }
         }
         return own.concat(made);
+    }
+
+    // A repair a branch's warning can be made of: E-HTML-PARSER-REPAIR, or (r4) the seed's anything (mkTop).
+    fn mkIsRepair(f: MkFault) -> boolean {
+        return f.code == "E-HTML-PARSER-REPAIR" || f.code == "*";
     }
 
     fn mkSoftMsg(why: string) -> string {
@@ -31563,8 +31577,16 @@ ${
     fn mkUseBody(g: Globals, sa: AS, dfile: string, nodes: ANode[], ns: string, place: string, m0: MkTab) -> MkOut {
         const inner: MkOut = mkNodes(g, sa, dfile, nodes, mkRootAt(ns, place), mkTrOf(m0, [], true));
         const alone: MkOut = mkNodes(g, sa, dfile, nodes, mkRoot(htmlNs()), mkTrOf(mkMdOf(inner.m, 1 - m0.md), [], true));
-        const d: MkFault[] = mkSubtract(inner.fs, alone.fs, mkSameReads(inner.m.tr, alone.m.tr), m0.md);
+        const d: MkFault[] = mkSubtract(inner.fs, alone.fs, mkSameReads(inner.m.tr, alone.m.tr), m0.md, mkDeclWalked(m0, dfile, nodes));
         return { fs: mkFaultsOnce(d), m: mkTrOf(mkMdOf(alone.m, m0.md), m0.tr, m0.ton) };
+    }
+
+    // r4: `nodes` (from `dfile`) are a declaration's renders that mkPass walks and reports — so the
+    // `alone` walk of a use of them is that walk, read in the other mode (mkSubtract `pr`).
+    fn mkDeclWalked(m: MkTab, dfile: string, nodes: ANode[]) -> boolean {
+        const x: MkEnt | not = mkGet(m, mkMemoKey("decl", dfile, nodes, htmlNs(), ""));
+        if (x is given) return true;
+        return false;
     }
 
     // The reads (`<node>#<key>`, MkTab `tr`) in both `a` and `b`.
@@ -31665,13 +31687,23 @@ ${
         const x: MkEnt | not = mkGet(m, key);
         if (x is given) {
             let d: MkFault[] = x.d;
-            if (m.md == 1) d = x.t;
+            if (m.md >= 1) d = x.t;
             if (x.st == 0) {
                 if (!x.und) return { hit: true, d: d, m: m };
                 return { hit: true, d: d, m: mkMarkUx(mkSnOf(m, true)) };
             }
             let m0: MkTab = mkSnOf(m, true);
             if (m.md == 1) m0 = mkMarkNg(m0);
+            // r4 (#2175 r3 review HIGH-2): a first walk's negative read of an entry still open reads
+            // its `d` as it stands (its `t` is not computed yet: nothing). The read marks the cycle
+            // (`ng`), and mkAlternate computes both values afresh, reading neither — so this only
+            // keeps the first walk small (read as nothing, every fault of a ring was carried round it
+            // once more per declaration); when the first walk read only final values, all empty (the
+            // shortcut of mkSettle), `d` read here was nothing, as `t` would have been.
+            if (m.md == 1 && x.st == 1) d = x.d;
+            // r4: the seed's negative side (mode -1, mkAlternate): an entry of the settling cycle
+            // holds anything (mkTop)
+            if (m.md == -1) d = mkTop(x);
             return { hit: true, d: d, m: mkRead(m0, x, x.idx) };
         }
         let m1: MkTab = m;
@@ -31705,7 +31737,7 @@ ${
     fn mkValIn(m: MkTab, key: string, md: int) -> MkFault[] {
         const x: MkEnt | not = mkGet(m, key);
         if (x is not) return [];
-        if (md == 1) return x.t;
+        if (md >= 1) return x.t;
         return x.d;
     }
 
@@ -31897,7 +31929,7 @@ ${
                             m = mkPut(m, mkEntVal(y, r.fs, y.ver + 1));
                             up = true;
                         }
-                    } else if (md == 1 && !mkSameSet(y.w, mkNoRsc(y.t), mkNoRsc(r.fs))) {
+                    } else if (md >= 1 && !mkSameSet(y.w, mkNoRsc(y.t), mkNoRsc(r.fs))) {
                         if (!mkSubsetOf(y.w, mkNoRsc(y.t), r.fs)) return { m: mkFailClear(m, ks, "a walk of it lost a definite fault, with what it reads negatively held fixed"), ok: false, ch: ch, ng: false };
                         m = mkPut(m, mkEntT(y, r.fs));
                         up = true;
@@ -31921,16 +31953,26 @@ ${
     }
 
     // The cycle `ks` read itself negatively (mkSettle): the alternating fixed point (see above mkOpen).
-    // `t` from nothing; each round `d` is climbed from nothing with the negative side read from `t`,
-    // then `t` climbed from where it stands with the negative side read from that `d` — until `t` does
-    // not grow. `t` grows in every round but the last, inside the first round's `d`: the rounds are at
-    // most that many (a net past it stops the build).
+    // r4 (#2175 r3 review HIGH-2): `t` is SEEDED, not started from nothing — climbed in mode 2 (its
+    // mode 1 with the negative side read as ANYTHING: an entry of the cycle read negatively holds a
+    // fault of every code at every node, mkTop). What holds against anything holds against every
+    // value the negative side takes, so the seed is in every `t` the rounds reach (`t0` ⊆ Γ(x) for all
+    // x, Γ the climb read against x): a valid start, and the first `d` — read against it — is near its
+    // final size instead of every fault of the cycle with nothing left out (a ring of n foreign
+    // declarations: n entries of n faults, climbed n times). Then each round `d` is climbed from the
+    // `t` it is read against (`t_k` ⊆ Γ(t_k) = `d_{k+1}`: a fault definite against `d_k` is possible
+    // against the smaller `t_k`, by the same chain, so the climb starts below its least fixed point and
+    // reaches it — levels only fall), then `t` from where it stands with the negative side read from
+    // that `d` — until `t` does not grow. `t` grows in every round but the last, inside the first
+    // round's `d`: the rounds are at most that many (a net past it stops the build).
     fn mkAlternate(g: Globals, sa: AS, m0: MkTab, ks: string[]) -> MkTab {
-        let m: MkTab = mkSetT(m0, ks);
+        const s: MkRun = mkClimb(g, sa, mkSetT(m0, ks), ks, 2, true);
+        let m: MkTab = s.m;
+        if (!s.ok) return m;
         let round: int = 0;
         let cap: int = 0;
         for (;;) {
-            const o: MkRun = mkClimb(g, sa, mkSetD(m, ks), ks, 0, true);
+            const o: MkRun = mkClimb(g, sa, mkSetDT(m, ks), ks, 0, true);
             m = o.m;
             if (!o.ok) return m;
             if (round == 0) cap = mkSizeOf(m, ks) + 2;
@@ -31942,13 +31984,23 @@ ${
             // from the `t` before: a fault's shortest chain there may run through a use this `t` drops),
             // and the `t` after it would be this one
             if (mkTDSame(m, ks)) {
-                const o2: MkRun = mkClimb(g, sa, mkSetD(m, ks), ks, 0, true);
+                const o2: MkRun = mkClimb(g, sa, mkSetDT(m, ks), ks, 0, true);
                 return o2.m;
             }
             round = round + 1;
             if (round > cap) return mkFailClear(m, ks, "its definite faults did not settle within " + cap + " rounds");
         }
         return m;
+    }
+
+    // r4: what an entry `x` of the settling cycle holds when read negatively by the seed of mkAlternate
+    // (mode -1): ANYTHING — one fault of code "*" at node -7, which the dedupe matches at every node and
+    // code (mkSubtract), a branch's warning reads as a fault at every node (mkSoft) and as a repair
+    // (mkIsRepair) that makes a warning of code "*". Every walk is monotone in what it reads, so a walk
+    // read against it holds at least what it holds against any value. Never in a value: a negative
+    // read's faults only take faults out.
+    fn mkTop(x: MkEnt) -> MkFault[] {
+        return [{ nid: -7, file: x.sfile, span: x.sspan, code: "*", msg: "", org: "top|" + x.k, lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }];
     }
 
     // Every entry of `ks` holds the same faults in `t` as in `d` (rescues aside).
@@ -31970,12 +32022,12 @@ ${
         return n;
     }
 
-    // Each entry of `ks` with `d` emptied (a climb from nothing, mkAlternate).
-    fn mkSetD(m0: MkTab, ks: string[]) -> MkTab {
+    // Each entry of `ks` with `d` its `t`, rescues aside (where a climb of `d` starts, mkAlternate).
+    fn mkSetDT(m0: MkTab, ks: string[]) -> MkTab {
         let m: MkTab = m0;
         for (const k of ks) {
             const x: MkEnt | not = mkGet(m, k);
-            if (x is given) m = mkPut(m, mkEntVal(x, [], x.ver + 1));
+            if (x is given) m = mkPut(m, mkEntVal(x, mkNoRsc(x.t), x.ver + 1));
         }
         return m;
     }
@@ -32476,7 +32528,14 @@ ${
     // the walk — never subtracted, never a branch warning, never a reason to leave one out — but carried
     // through every relabel, so that one whose origin nothing reported stands for is reported after all
     // (mkRescued). A rescue in `inner` passes through.
-    fn mkSubtract(inner: MkFault[], alone: MkFault[], same: string[], md: int) -> MkFault[] {
+    // r4 (#2175 r3 review HIGH-2): no rescue is kept of a fault whose origin `alone` holds (not as a
+    // rescue, and not a warning — a warning's origin names the repair that made it, which can differ
+    // between the modes) when `alone` is a declaration's walk that mkPass reports (`pr`, mkDeclWalked):
+    // that walk, in mode 0, holds the origin too (it reads `d` ⊇ `t` where `alone` reads `t`, and `t`
+    // ⊆ `d` where `alone` reads `d` — monotone in each), so the origin is reported and mkRescued would
+    // keep no rescue of it. Carried, those rescues made each entry of a ring of n foreign declarations
+    // hold a rescue of every fault after it (n^2 faults, each hashed at every climb).
+    fn mkSubtract(inner: MkFault[], alone: MkFault[], same: string[], md: int, pr: boolean) -> MkFault[] {
         if (inner.length == 0) return inner;
         if (alone.length == 0 && same.length == 0) return inner;
         const an: int[] = mkNidsOf(mkNoRsc(alone));
@@ -32486,22 +32545,28 @@ ${
         for (const f of inner) {
             let hit: boolean = false;
             if (!f.rsc) {
-                if (same.length > 0 && f.hk != "" && f.code != "W-HTML-001" && same.indexOf(f.nid + "#" + f.hk) >= 0) hit = true;
-                if (!hit && an.indexOf(f.nid) >= 0) {
+                if (same.length > 0 && f.hk != "" && f.code != "W-HTML-001" && f.code != "*" && same.indexOf(f.nid + "#" + f.hk) >= 0) hit = true;
+                if (!hit && (an.indexOf(f.nid) >= 0 || an.indexOf(-7) >= 0)) {
                     for (const x of alone) {
-                        if (!x.rsc && x.nid == f.nid && x.code == f.code) hit = true;
+                        if (!x.rsc && (x.nid == f.nid || x.nid == -7) && (x.code == f.code || x.code == "*")) hit = true;
                     }
                 }
             }
             if (!hit) {
                 out[k] = f;
                 k = k + 1;
-            } else if (md == 0) {
+            } else if (md == 0 && !(pr && f.code != "W-HTML-001" && mkHasOrigin(alone, mkFaultId(f)))) {
                 dropped = dropped.concat([{ nid: f.nid, file: f.file, span: f.span, code: f.code, msg: f.msg, org: mkFaultId(f), lv: f.lv,
                                             hk: f.hk, ho: f.ho, hi: f.hi, tl: f.tl, trim: f.trim, rsc: true }]);
             }
         }
         return out.slice(0, k).concat(dropped);
+    }
+
+    // `fs` holds a fault (not a rescue) that stands for the origin `o` (mkFaultId).
+    fn mkHasOrigin(fs: MkFault[], o: string) -> boolean {
+        for (const x of fs) { if (!x.rsc && mkFaultId(x) == o) return true; }
+        return false;
     }
 
     // `fs` without its rescues (mkSubtract).
@@ -32590,7 +32655,7 @@ ${
     fn mkStarInline(g: Globals, sa: AS, file: string, e: AElem, nodes: ANode[], c: MkCx, w: string, m: MkTab) -> MkOut {
         const inner: MkOut = mkNodes(g, sa, file, nodes, c, mkTrOf(m, [], true));
         const alone: MkOut = mkNodes(g, sa, file, nodes, mkRoot(htmlNs()), mkTrOf(mkMdOf(inner.m, 1 - m.md), [], true));
-        const d: MkFault[] = mkSubtract(inner.fs, alone.fs, mkSameReads(inner.m.tr, alone.m.tr), m.md);
+        const d: MkFault[] = mkSubtract(inner.fs, alone.fs, mkSameReads(inner.m.tr, alone.m.tr), m.md, false);
         // the walk in place is part of the walk it stands in: its reads are that walk's too
         let tr: string[] = m.tr;
         if (m.ton) tr = tr.concat(inner.m.tr);
