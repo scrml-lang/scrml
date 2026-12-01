@@ -169,10 +169,131 @@ describe("seeds run at the instance's place in each arm (review F2)", () => {
   }, 120000);
 });
 
-describe("the analyzer still judges the children as MathML (the both-context judge is owed, analyze.scrml)", () => {
-  test("a breakout `<b>` in a bound-encoding `annotation-xml` is refused (E-HTML-FOREIGN-BREAKOUT, §24.5 item 1)", async () => {
-    const res = await compile(P(`<main id="o"><math><annotation-xml encoding=(@enc)><b>x</b></annotation-xml></math></main>`));
-    expect(res.ok).toBe(false);
-    expect(res.diagnostics.map((d) => d.code)).toContain("E-HTML-FOREIGN-BREAKOUT");
+
+// S484 r2 (#2176 review F3 / F4; g-boot-analyze-annotation-xml-dynamic-encoding-s484; SPEC §24.5, S484: "A
+// bound `encoding` puts the children in both positions: item 1 applies, and item 2 applies to each as a
+// template of its own") — the analyzer judges the children of a bound-encoding `annotation-xml` in BOTH
+// positions the printer builds them in (analyze.scrml mkEncKids): the MathML one (item 1, a breakout) and
+// the HTML one (item 2, an HTML repair), each a template of its own. Content the HTML parser restructures
+// in the HTML position is a compile error, exactly as with a static `encoding="text/html"`, whatever the
+// value at load — before r2 it compiled, and a `<plaintext>` there killed the whole page at load even on a
+// MathML value (review F3), and an element inside a `<textarea>` / `<title>` / `<xmp>` / `<noembed>` /
+// `<noscript>` mounted silently as text (review F4).
+const errs = (res) => res.diagnostics.filter((d) => d.severity === "error");
+const codes = (res) => errs(res).map((d) => d.code);
+const BOUND = (kids) => P(`<main id="o"><math><annotation-xml encoding=(@enc)>${kids}</annotation-xml></math></main>`);
+const STATIC = (kids) => P(`<main id="o"><math><annotation-xml encoding="text/html">${kids}</annotation-xml></math></main>`);
+const NONE = (kids) => P(`<main id="o"><math><annotation-xml>${kids}</annotation-xml></math></main>`);
+// the children the HTML parser restructures in HTML context (§24.5 item 2) and builds as written in MathML
+const HTML_ONLY = {
+  "plaintext (element inside)": `<plaintext><mi>x</mi></plaintext>`,
+  "plaintext (text only)": `<plaintext>p</plaintext>`,
+  textarea: `<textarea><mi>x</mi></textarea>`,
+  "textarea (a hole inside)": `<textarea><mi>\${@enc}</mi></textarea>`,
+  title: `<title><mi>x</mi></title>`,
+  xmp: `<xmp><mi>x</mi></xmp>`,
+  noembed: `<noembed><mi>x</mi></noembed>`,
+  noscript: `<noscript><mi>x</mi></noscript>`,
+  "nested a": `<a>u<a>x</a></a>`,
+  "nested button": `<button>a<button>b</button></button>`,
+  frameset: `<frameset></frameset>`,
+};
+
+describe("the analyzer judges the children in both positions (review F3 / F4)", () => {
+  for (const [name, kids] of Object.entries(HTML_ONLY)) {
+    test(`${name}: refused in the HTML position (E-HTML-PARSER-REPAIR, named), as its static text/html twin; MathML alone compiles`, async () => {
+      const d = await compile(BOUND(kids));
+      expect(d.ok).toBe(false);
+      expect(codes(d)).toEqual(["E-HTML-PARSER-REPAIR"]);
+      expect(errs(d)[0].message).toContain("in the HTML position of `<annotation-xml>`");
+      expect(errs(d)[0].message).toContain("SPEC §24.5");
+      const s = await compile(STATIC(kids));
+      expect(codes(s)).toEqual(["E-HTML-PARSER-REPAIR"]);
+      // the bound report is the static one, with the position named before it
+      expect(errs(d)[0].message.endsWith(errs(s)[0].message)).toBe(true);
+      const nn = await compile(NONE(kids));
+      expect(nn.ok).toBe(true);
+    }, 120000);
+  }
+
+  test("a breakout is still refused in the MathML position (item 1), once, not named as the HTML position's", async () => {
+    const res = await compile(BOUND(`<b>x</b>`));
+    expect(codes(res)).toEqual(["E-HTML-FOREIGN-BREAKOUT"]);
+    expect(errs(res)[0].message).not.toContain("HTML position");
+  }, 120000);
+
+  test("a fault both positions have (a nested `<a>` under `<mi>`) is reported once, unnamed", async () => {
+    const res = await compile(BOUND(`<mi><a>u<a>x</a></a></mi>`));
+    expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    expect(errs(res)[0].message).not.toContain("HTML position");
+  }, 120000);
+
+  test("both positions' faults together: a breakout and an HTML-only repair, one report each", async () => {
+    const res = await compile(BOUND(`<b>x</b><textarea><mi>x</mi></textarea>`));
+    expect(codes(res).sort()).toEqual(["E-HTML-FOREIGN-BREAKOUT", "E-HTML-PARSER-REPAIR"]);
+  }, 120000);
+
+  test("content valid in both positions compiles (MathML, HTML text holders, an interpolation in a textarea, an inert <template>)", async () => {
+    for (const kids of [`<mi>x</mi><mrow><mo>+</mo></mrow>`, `<a>t</a><circle r="1"/>`, `<textarea>t \${@enc}</textarea><title>t</title><xmp>x</xmp>`,
+      `<template><mi>x</mi></template>`, `<svg><g/></svg>`]) {
+      const res = await compile(BOUND(kids));
+      expect(codes(res)).toEqual([]);
+      expect(res.ok).toBe(true);
+    }
+  }, 120000);
+
+  test("slot content in a bound-encoding position (the review's sl_* probes) is judged in HTML too", async () => {
+    const M = `<m t:string="c">\n</> renders <math><annotation-xml encoding=(@enc)><slot/></annotation-xml></math>\n`;
+    for (const kids of [`<plaintext>p</plaintext>`, `<textarea><mi>x</mi></textarea>`, `<a>u<a>x</a></a>`]) {
+      const res = await compile(P(`${M}<main id="o"><m>${kids}</m></main>`));
+      expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    }
+    // the same slot content in a MathML-only (no encoding) position compiles
+    const N = `<m t:string="c">\n</> renders <math><annotation-xml><slot/></annotation-xml></math>\n`;
+    expect((await compile(P(`${N}<main id="o"><m><textarea><mi>x</mi></textarea></m></main>`))).ok).toBe(true);
+  }, 120000);
+
+  test("slot content passed on to a declaration whose `<slot/>` is in a bound-encoding position (the <slot/> table)", async () => {
+    const M = `<m t:string="c">\n</> renders <math><annotation-xml encoding=(@enc)><slot/></annotation-xml></math>\n`;
+    const O = `<outer t:string="c">\n</> renders <div><m><slot/></m></div>\n`;
+    const res = await compile(P(`${M}${O}<main id="o"><outer><plaintext>p</plaintext></outer></main>`));
+    expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+  }, 120000);
+
+  test("inside a declaration's renders, and in an `if=` arm / `<each>` row of the children", async () => {
+    const W = `<w t:string="c">\n</> renders <math><annotation-xml encoding=(@enc)><textarea><mi>x</mi></textarea></annotation-xml></math>\n`;
+    expect(codes(await compile(P(`${W}<main id="o"><w/></main>`)))).toEqual(["E-HTML-PARSER-REPAIR"]);
+    expect(codes(await compile(BOUND(`<mrow if=(@enc == "x")><plaintext>p</plaintext></mrow>`)))).toEqual(["E-HTML-PARSER-REPAIR"]);
+  }, 120000);
+});
+
+// The nested shapes: each bound `annotation-xml` re-enters `<math>`, so an inner one's two templates are the
+// same whichever outer position holds it — walked once per (children, context), keyed (mkOwnKids): linear in
+// depth. Without the key every level walks the next twice (2^depth).
+const deepSrc = (d, leaf) => {
+  let body = leaf;
+  for (let i = 0; i < d; i++) body = `<math><annotation-xml encoding=(@enc)><mrow><mi>a</mi></mrow>${body}<mo>+</mo></annotation-xml></math>`;
+  return P(`<main id="o">${body}</main>`);
+};
+describe("nested bound-encoding annotation-xml: judged in both positions at every level, linear in depth", () => {
+  test("an HTML-only repair 3 deep is refused once; the same leaf in MathML-only nesting compiles", async () => {
+    const res = await compile(deepSrc(3, `<a>u<a>x</a></a>`));
+    expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    expect(errs(res)[0].message).toContain("HTML position");
+    let none = `<a>u<a>x</a></a>`;
+    for (let i = 0; i < 3; i++) none = `<math><annotation-xml>${none}</annotation-xml></math>`;
+    expect((await compile(P(`<main id="o">${none}</main>`))).ok).toBe(true);
+  }, 120000);
+
+  test("64 deep, with and without a fault at the bottom, is judged in well under 5 s (2^64 walks without the key)", async () => {
+    await compile(deepSrc(2, `<mi>x</mi>`)); // warm
+    let t0 = performance.now();
+    const bad = await compile(deepSrc(64, `<plaintext>p</plaintext>`));
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(codes(bad)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    t0 = performance.now();
+    const good = await compile(deepSrc(64, `<mi>x</mi>`));
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(good.ok).toBe(true);
   }, 120000);
 });

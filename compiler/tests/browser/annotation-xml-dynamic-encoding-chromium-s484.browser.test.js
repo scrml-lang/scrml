@@ -200,6 +200,24 @@ describe("a bound `annotation-xml` encoding builds the children in the context i
     expect(r.seen.map((s) => s.ns[1])).toEqual(["xhtml", "xhtml", "xhtml", "MathML", "MathML", "MathML", "xhtml"]);
   }, 240000);
 
+  // S484 r2 (#2176 review F3 / F4): what the HTML parser restructures in the HTML position is now a compile
+  // error (slice-m4 file), so a `<plaintext>` / an element in a `<textarea>` never reaches the page. What the
+  // analyzer KEEPS — HTML text holders with text and an interpolation — is built as written in both arms:
+  // no restructure (the re-parse oracle), the page after it intact (`#z`, the next element), no error.
+  test("text holders the analyzer keeps (`<textarea>` with a hole, `<title>`, `<xmp>`) build as written in both arms", async () => {
+    if (skip()) return;
+    const kids = `<textarea class="t">v \${@enc}</textarea><title class="t">t</title><xmp class="t">x</xmp><mi class="t">m</mi>`;
+    const out = build(P(`let <enc:string="text/html"/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)>${kids}</annotation-xml></math><b id="after">after</b></main>`));
+    const r = await run(out, ".t, #after", [".x", ".h"]);
+    expect(r.errors).toEqual([]);
+    expect(r.seen.map((s) => s.bad)).toEqual([[], [], []]);
+    const H = ["xhtml", "xhtml", "xhtml", "xhtml", "xhtml"], M = ["MathML", "MathML", "MathML", "MathML", "xhtml"];
+    expect(r.seen.map((s) => s.ns)).toEqual([H, M, H]);
+    expect(r.seen.map((s) => s.txt)).toEqual([
+      ["v text/html", "t", "x", "m", "after"], ["v x", "t", "x", "m", "after"], ["v Text/HTML", "t", "x", "m", "after"],
+    ]);
+  }, 240000);
+
   test("a STATIC encoding is unchanged: `encoding=\"text/html\"` HTML, none MathML", async () => {
     if (skip()) return;
     const out = build(P(`<main id="o"><math><annotation-xml encoding="text/html"><a>t</a></annotation-xml><annotation-xml><circle r="1"/></annotation-xml></math></main>`));

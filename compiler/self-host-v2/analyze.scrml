@@ -31476,8 +31476,101 @@ ${
             const rt: MkOut = mkNodes(g, sa, file, e.kids, mkRoot(htmlNs()), m);
             return { fs: mkInertMeta(file, e.kids, out.concat(rt.fs)), m: rt.m };
         }
+        if (mkBoundEncIn(ns, t, e.attrs)) return mkEncKids(g, sa, file, e, out, ns, kc, m);
         const rk: MkOut = mkNodes(g, sa, file, e.kids, mkKid(ns, t, mkQuoted(e.attrs, "encoding"), kc), m);
         return { fs: out.concat(rk.fs), m: rk.m };
+    }
+
+    // s484-annotation-xml r2 (g-boot-analyze-annotation-xml-dynamic-encoding-s484; SPEC §24.5, S484: "A bound
+    // `encoding` puts the children in both positions: item 1 applies, and item 2 applies to each as a
+    // template of its own") — an `annotation-xml` in MathML context (`math` / `annot`) whose `encoding` is
+    // bound, with no static one: the printer's `dynEncoding` (print.scrml) builds its children twice, each
+    // a template of its own chosen by the value at run time — in the HTML context and in the MathML one.
+    // Mirrors dynEncoding: a non-empty static `encoding` (any case) decides; else an `encoding` written
+    // `=@x` / `=(…)` (`.Bare` / `.Paren`, the forms lower.scrml makes an `Attr.Bound`) is bound.
+    fn mkBoundEncIn(ns: string, t: string, attrs: AAttr[]) -> boolean {
+        if (ns != "math" && ns != "annot") return false;
+        if (t != "annotation-xml") return false;
+        let bound: boolean = false;
+        for (const a of attrs) {
+            if (a.name.toLowerCase() == "encoding") {
+                const k: int = mkEncKind(a.value);
+                if (k == 2) return false;
+                if (k == 1) bound = true;
+            }
+        }
+        return bound;
+    }
+
+    // An `encoding` value: 2 a non-empty static one, 1 a bound one (`.Bare` / `.Paren`), 0 neither.
+    fn mkEncKind(v: AAttrValue) -> int {
+        return match v {
+            .Quoted(v: q) :> (q == "" ? 0 : 2),
+            .Dur(text: q) :> (q == "" ? 0 : 2),
+            .NoValue :> 0,
+            .Bare(e: x) :> 1,
+            .Paren(e: x) :> 1,
+            .Braced(b: x) :> 0
+        };
+    }
+
+    // The contexts the children of `<e>` (in context `ns`) parse in — two for a bound `annotation-xml`
+    // `encoding` (mkBoundEncIn: HTML and MathML, as print.scrml elChildNsSet), else childNs's one.
+    fn mkChildNss(ns: string, e: AElem) -> string[] {
+        const t: string = e.tag.toLowerCase();
+        if (mkBoundEncIn(ns, t, e.attrs)) return [childNs(ns, t, "text/html"), childNs(ns, t, "")];
+        return [childNs(ns, t, mkQuoted(e.attrs, "encoding"))];
+    }
+
+    // The children of a bound-`encoding` `annotation-xml` (mkBoundEncIn), judged as the printer builds
+    // them: twice, each from a template root — once in the MathML context (`annot`; §24.5 item 1: a
+    // breakout is refused whatever the value, since a non-HTML value builds them there) and once in the
+    // HTML context (item 2: an HTML repair there — a nested `<a>`, an element inside a `<textarea>` /
+    // `<title>` / `<xmp>` / `<noembed>` / `<noscript>`, a `<plaintext>`, a `<frameset>` — is refused at
+    // compile time, as for a static `encoding="text/html"`, because an HTML value builds them there).
+    // Each walk is keyed (mkOwnKids, as mkSlotKids): nested bound `annotation-xml`s (each opens a new
+    // `<math>`, so an inner one's children are the same two templates whichever outer position holds
+    // it) are walked once per (children, context, place), not once per path — linear in depth.
+    // A fault both positions have is reported once (mkFaultsOnceAt); one only the HTML position has is
+    // named as that position's, so the author is told why MathML-valid children are refused.
+    fn mkEncKids(g: Globals, sa: AS, file: string, e: AElem, out: MkFault[], ns: string, kc: MkCx, m0: MkTab) -> MkOut {
+        const t: string = e.tag.toLowerCase();
+        const place: string = mkPlaceOf(mkKid(ns, t, "", kc));
+        const ma: MkOut = mkOwnKids(g, sa, file, e, "enc", mkRootAt(childNs(ns, t, ""), place), m0);
+        const mh: MkOut = mkOwnKids(g, sa, file, e, "enc", mkRootAt(childNs(ns, t, "text/html"), place), ma.m);
+        let annIds: string[] = [];
+        for (const f of ma.fs) { annIds = annIds.concat([mkOnceAtId(f)]); }
+        let only: MkFault[] = [];
+        for (const f of mh.fs) {
+            if (annIds.indexOf(mkOnceAtId(f)) < 0) only = only.concat([mkInHtmlPos(e, f)]);
+        }
+        return { fs: mkFaultsOnceAt(out.concat(ma.fs).concat(only)), m: mh.m };
+    }
+
+    // The id mkFaultsOnceAt dedupes a fault by (its site, its origin).
+    fn mkOnceAtId(f: MkFault) -> string {
+        let id: string = f.nid + "#" + f.file + "|" + mkFaultId(f);
+        if (f.rsc) id = "rsc|" + id;
+        return id;
+    }
+
+    // `f`, a fault of the HTML position of the bound-`encoding` `<e>`, with that position named.
+    fn mkInHtmlPos(e: AElem, f: MkFault) -> MkFault {
+        if (f.code == "*") return f;
+        const head: string = "in the HTML position of `<" + e.tag + ">` (its `encoding` is bound, so at run time its children are built as HTML when the value is `text/html` or `application/xhtml+xml`, and as MathML otherwise — each a template of its own, SPEC §24.5): ";
+        return { nid: f.nid, file: f.file, span: f.span, code: f.code, msg: head + f.msg, org: f.org, lv: f.lv,
+                 hk: f.hk, ho: f.ho, hi: f.hi, tl: f.tl, trim: f.trim, rsc: f.rsc };
+    }
+
+    // `e`'s children walked as a template of their own at the root `c`, keyed (`what`): mkSlotKids's walk
+    // (an entry of kind "slot" — mkEval walks it again from its root), for content that is not slot content.
+    fn mkOwnKids(g: Globals, sa: AS, file: string, e: AElem, what: string, c: MkCx, m0: MkTab) -> MkOut {
+        const key: string = mkMemoKey(what, file, e.kids, c.ns, c.selT);
+        const q: MkQ = mkOpen(m0, key, "slot", file, e.kids, c.ns, c.selT, "the children of `<" + e.tag + ">`", file, e.span);
+        if (q.hit) return { fs: q.d, m: q.m };
+        const r: MkOut = mkNodes(g, sa, file, e.kids, c, q.m);
+        const m: MkTab = mkAfter(g, sa, r.m, key, r.fs, m0);
+        return { fs: mkValIn(m, key, m0.md), m: m };
     }
 
     // S478 open-Qs ruling item 13 — §18.0.1 (amended S478): a `<match>` has no
@@ -33002,7 +33095,8 @@ ${
         }
         if (!isKnownElementName(e.tag)) return mkSiteNs(g, t, file, e.kids, nss);
         let kn: string[] = [];
-        for (const ns of nss) { kn = mkNsUnion(kn, [childNs(ns, e.tag, mkQuoted(e.attrs, "encoding"))]); }
+        // s484-annotation-xml r2: a bound `annotation-xml` `encoding` gives its children both contexts (mkChildNss)
+        for (const ns of nss) { kn = mkNsUnion(kn, mkChildNss(ns, e)); }
         return mkSiteNs(g, t, file, e.kids, kn);
     }
 
@@ -33118,6 +33212,13 @@ ${
             return mkSlotPlIn(g, file, e.kids, mkRootAt(c.ns, p.s), depth + 1, p.m);
         }
         if (!isKnownElementName(e.tag)) return mkSlotPlIn(g, file, e.kids, c, depth, m);
+        // s484-annotation-xml r2: the children of a bound-`encoding` `annotation-xml` (mkBoundEncIn) are a
+        // template of their own in each of two contexts; the `<slot/>` is sought from that template's root
+        // in the HTML one, where an HTML `<select>` can hold it (in the MathML one a `<select>` written
+        // there is a MathML element and holds nothing) — one walk, not two per level. INTERIM: one place per
+        // lookup, as g-boot-analyze-slot-place-first-site-s483.
+        const lt: string = e.tag.toLowerCase();
+        if (mkBoundEncIn(c.ns, lt, e.attrs)) return mkSlotPlIn(g, file, e.kids, mkRootAt(childNs(c.ns, lt, "text/html"), mkPlaceOf(mkKid(c.ns, lt, "", c))), depth, m);
         return mkSlotPlIn(g, file, e.kids, mkKid(c.ns, e.tag.toLowerCase(), mkQuoted(e.attrs, "encoding"), c), depth, m);
     }
 
