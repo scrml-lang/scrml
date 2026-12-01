@@ -158,6 +158,22 @@ export function gapCountsSection(knownGapsText: string): string {
   ].join("\n");
 }
 
+// The ONE parse of a `@gap` marker's attribute bag (the text between `@gap` and `-->`). Shared by
+// gapMarkersFrom (the counts) and headingMarkerDrift (heading/marker pairing), so the two can never
+// read a different id off the same marker.
+function gapMarkerAttrs(bag: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  for (const pair of bag.trim().split(/\s+/)) {
+    const eq = pair.indexOf("=");
+    // FIRST occurrence wins (S469 hygiene). The bag is split on whitespace, so prose inside a
+    // prov=/locus= value can carry its own `key=` token: g-component-raw-body-angle-spacing-
+    // dropped-s462's prov quotes `<pre id="c">a`, and last-wins read that entry's id as `"c">a`.
+    // The real attributes always come first; the merge driver's gapIdCounts already reads the first.
+    if (eq > 0 && !attrs.has(pair.slice(0, eq))) attrs.set(pair.slice(0, eq), pair.slice(eq + 1));
+  }
+  return attrs;
+}
+
 function gapMarkersFrom(text: string) {
   // S307 — parse the marker as an ATTRIBUTE BAG, not a fixed field order.
   //
@@ -182,15 +198,7 @@ function gapMarkersFrom(text: string) {
   const malformed: string[] = [];
   let m: RegExpExecArray | null;
   while ((m = markerRe.exec(text)) !== null) {
-    const attrs = new Map<string, string>();
-    for (const pair of m[1].trim().split(/\s+/)) {
-      const eq = pair.indexOf("=");
-      // FIRST occurrence wins (S469 hygiene). The bag is split on whitespace, so prose inside a
-      // prov=/locus= value can carry its own `key=` token: g-component-raw-body-angle-spacing-
-      // dropped-s462's prov quotes `<pre id="c">a`, and last-wins read that entry's id as `"c">a`.
-      // The real attributes always come first; the merge driver's gapIdCounts already reads the first.
-      if (eq > 0 && !attrs.has(pair.slice(0, eq))) attrs.set(pair.slice(0, eq), pair.slice(eq + 1));
-    }
+    const attrs = gapMarkerAttrs(m[1]);
     const id = attrs.get("id");
     const sev = attrs.get("sev");
     const status = attrs.get("status");
@@ -355,7 +363,107 @@ export function headingMarkerDrift(srcText?: string): {
   let headings = 0;
   let inspected = 0;
   let noTail = 0;    // heading carries no classifiable status word
-  let noMarker = 0;  // heading HAS a status, but no @gap marker before the next heading
+  let noMarker = 0;  // heading HAS a status, but owns no @gap marker (by id, or by position — see markerOf)
+  // ⛑ S484 — THE SCAN WAS ONE ENTRY OFF WHEREVER THE MARKER PRECEDES ITS HEADING.
+  // The ledger carries both layouts: the marker on the line(s) after its `### ` heading (older
+  // entries) and the marker directly ABOVE its heading (newer entries — ~1170 of them). The old scan
+  // went forward only, from the heading to the next `### `: from a marker-above heading it skipped its
+  // own marker and took the NEXT entry's (which sits just above the next heading, inside the window).
+  // Every such heading was compared against its neighbour's status — e.g. the resolved
+  // `g-boot-printer-slot-ns-depth-cut-s483` reported as drift against the open entry after it (#2167 r1
+  // review N2) — and the drift count was mostly neighbour noise. Ownership is now decided ONCE per marker:
+  //   1. BY ID — a heading whose leading token equals a marker's `id=` (case-insensitively: older
+  //      headings are upper-cased) owns that marker, wherever it sits. A marker between two headings
+  //      (after one, directly above the other) is ambiguous by position alone; the id settles it, and a
+  //      heading separated from its marker by a merge still meets it.
+  //   2. BY POSITION, for a marker no heading claims by id (a renamed id, a prose heading): directly
+  //      above a heading (blank lines aside) → that heading, UNLESS that heading has its own marker
+  //      (an id match, or an unclaimed marker in its body) — then, like every other marker → the
+  //      nearest heading above it. A heading takes at most one positional marker (the first), and
+  //      none if it has an id match. Markers in a headless `<!-- §0-only` block never pair by position.
+  // The `[^>]` in the status match is the frozen marker regex the S420 note below protects.
+  const markerOf = new Map<number, string>(); // heading line → its marker's status
+  {
+    const markerStatus = (s: string) => {
+      const mm = s.match(/<!--\s*@gap\s+[^>]*status=([a-z-]+)/i);
+      return mm ? mm[1].toLowerCase() : null;
+    };
+    // ⛑ S484 r1 — the id is read through gapMarkerAttrs, the SAME first-wins parse the counts use.
+    // A local regex (`(?:[^>]*\s)?id=`) was greedy: it returned the LAST ` id=` before the first `>`,
+    // so g-component-raw-body-angle-spacing-dropped-s462 (prov quotes `<pre id="c">`) read as id `"c"`
+    // — the S469 misparse gapMarkersFrom already fixed, brought back by a second parser.
+    const markerId = (s: string) => {
+      const at = s.search(/<!--\s*@gap\s/i);
+      if (at < 0) return null;
+      const rest = s.slice(at).replace(/^<!--\s*@gap\s+/i, "");
+      const close = rest.indexOf("-->");
+      const id = gapMarkerAttrs(close < 0 ? rest : rest.slice(0, close)).get("id");
+      return id ? id.toLowerCase() : null;
+    };
+    const headingLines: number[] = [];
+    const markerLines: number[] = [];
+    // The `<!-- §0-only … -->` blocks list entries that have NO `### ` heading (tracked in a §0 cell).
+    // Their markers belong to no heading, so they never take part in POSITIONAL pairing — otherwise the
+    // run's last marker sits "directly above" the next real heading and is handed to it (s169 §0 marker
+    // → `### Bug 74`, whose own `bug-74` marker was then skipped as taken).
+    const headless = new Set<number>();
+    let inHeadless = false;
+    for (let j = 0; j < lines.length; j++) {
+      if (/^### /.test(lines[j])) { headingLines.push(j); inHeadless = false; continue; }
+      if (/^<!--\s*§0-only\b/.test(lines[j])) { inHeadless = true; continue; }
+      if (lines[j].trim() === "") inHeadless = false;
+      if (/<!--\s*@gap\s/.test(lines[j])) {
+        markerLines.push(j);
+        if (inHeadless) headless.add(j);
+      }
+    }
+    const headingByIdLc = new Map<string, number[]>();
+    for (const h of headingLines) {
+      const id = ((lines[h].match(/^###\s+(\S+)/) ?? [])[1] ?? "").toLowerCase();
+      if (!id) continue;
+      const at = headingByIdLc.get(id);
+      if (at) at.push(h); else headingByIdLc.set(id, [h]);
+    }
+    const claimed = new Set<number>(); // marker lines paired by id
+    for (const m of markerLines) {
+      const id = markerId(lines[m]);
+      const owners = id === null ? undefined : headingByIdLc.get(id);
+      if (!owners) continue;
+      claimed.add(m);
+      const st = markerStatus(lines[m]);
+      if (st) for (const h of owners) markerOf.set(h, st);
+    }
+    const idPaired = new Set(markerOf.keys());
+    // Headings whose OWN body (heading line → next `### `) holds a marker no heading claimed by id.
+    const ownsBodyMarker = new Set<number>();
+    {
+      let k = -1;
+      for (const m of markerLines) {
+        while (k + 1 < headingLines.length && headingLines[k + 1] < m) k++;
+        if (k >= 0 && !claimed.has(m) && !headless.has(m)) ownsBodyMarker.add(headingLines[k]);
+      }
+    }
+    let hi = -1; // index into headingLines of the nearest heading above the current marker
+    for (const m of markerLines) {
+      while (hi + 1 < headingLines.length && headingLines[hi + 1] < m) hi++;
+      if (claimed.has(m) || headless.has(m)) continue;
+      let n = m + 1;
+      while (n < lines.length && lines[n].trim() === "") n++;
+      const above = hi >= 0 ? headingLines[hi] : -1;
+      // ⛑ S484 r1 — "directly above heading B" is only B's marker when B has none of its own. A marker
+      // sitting at the END of the previous entry's body (its id renamed since the heading was written)
+      // is also directly above the next heading; handing it to B stole B's slot, B's real marker was
+      // then skipped as taken, and B was compared against its NEIGHBOUR's status (live: the
+      // g-export-let… marker went to G-FORMFOR-PE-FALLBACK…, whose own HIGH marker was skipped).
+      // So: B takes it only if B is not id-paired and holds no unclaimed marker in its own body;
+      // otherwise it belongs to the entry it sits in — the nearest heading above.
+      const below = n < lines.length && /^### /.test(lines[n]) ? n : -1;
+      const owner = below >= 0 && !idPaired.has(below) && !ownsBodyMarker.has(below) ? below : above;
+      if (owner < 0 || idPaired.has(owner) || markerOf.has(owner)) continue;
+      const st = markerStatus(lines[m]);
+      if (st) markerOf.set(owner, st);
+    }
+  }
   for (let i = 0; i < lines.length; i++) {
     if (!/^### /.test(lines[i])) continue;
     headings++;
@@ -379,7 +487,8 @@ export function headingMarkerDrift(srcText?: string): {
     const hCls = cls(hStatus);
     if (!hCls) { noTail++; continue; }
     let mStatus: string | null = null;
-    // ⛑ S420 ROUND 2 — THE `i + 8` CAP WAS A SECOND, UNDISCLOSED TRUNCATION AND IS GONE.
+    // ⛑ S420 ROUND 2 — THE `i + 8` CAP WAS A SECOND, UNDISCLOSED TRUNCATION AND IS GONE. (The forward
+    // scan this note describes was itself replaced at S484 — `markerOf` above; the lesson stands.)
     // The loop already breaks at the next `### `, so the cap bought nothing except a silent miss:
     // measured on the live ledger it discarded 68 heading/marker pairs that DO exist, 19 of them real
     // drift (27 reported against a true 46). Worse, `inspected` is only incremented once BOTH sides
@@ -387,11 +496,10 @@ export function headingMarkerDrift(srcText?: string): {
     // the CORPUS for the instrument's own cap. Nearest witness was off by ONE line:
     // `g-slot-fill-unknown-slot-name-unchecked`, marker at +8, body reads "RESOLVED S313-bryan".
     // The heading break is the real bound; a numeric window over a variable-length entry never was.
-    for (let j = i + 1; j < lines.length; j++) {
-      const mm = lines[j].match(/<!--\s*@gap\s+[^>]*status=([a-z-]+)/i);
-      if (mm) { mStatus = mm[1].toLowerCase(); break; }
-      if (/^### /.test(lines[j])) break;
-    }
+    // ⛑ S484 — the marker is no longer scanned for here; it is looked up from `markerOf` (built above
+    // the loop), which pairs by id first. See the note there.
+    const owned = markerOf.get(i);
+    if (owned !== undefined) mStatus = owned;
     if (!mStatus) { noMarker++; continue; }
     const mCls = cls(mStatus);
     if (!mCls) { noMarker++; continue; }
