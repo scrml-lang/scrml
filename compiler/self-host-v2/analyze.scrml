@@ -31503,17 +31503,18 @@ ${
     // round r reading the entries of round r - 1 (mkUnfold): round r is the unfold to depth r. The
     // answer is the rounds' limit — less the faults that hold only because the cut is empty (below).
     // mkSettle walks a closed cycle by the cheapest walk that gives that answer:
-    //   - a cycle whose first walk read only what it ends with (no stale read, mkStale) is settled as it
-    //     stands: each read of an entry still open saw its final value, so the reads back up the walk
-    //     read constants and the rest is a walk without a cycle — one answer at every depth;
-    //   - a cycle that only GROWS — no walk of it left a fault out because of a fault that hangs on the
-    //     cycle (MkEnt `ng`: mkSubtract, mkSoft) — is CLIMBED from its first walk (mkClimb, a
-    //     worklist). With no such subtraction its walks are monotone (a read holding more faults, or
-    //     shallower ones, gives a value holding more, or shallower), the first walk is below the least
-    //     fixed point, and a climb from below reaches it — as do the rounds from nothing, the same
-    //     walks from below, so it is their limit. A climb that sees an entry lose a fault or deepen one
-    //     (mkAscends) is walked in rounds instead;
-    //   - else the rounds (mkUnfold).
+    //   - a cycle a walk of which left a fault out because of a fault that hangs on the cycle (MkEnt
+    //     `ng`: mkSubtract, mkSoft) is UNFOLDED in rounds (mkUnfold, below) — even when its first walk
+    //     read only final values: that walk is A fixed point, and with a subtraction in the cycle not
+    //     necessarily the unfold's (x holds a fault where y does not, y where x does not: the first
+    //     walk settles one of the two, the unfold alternates);
+    //   - any other cycle only GROWS: its walks are monotone (a read holding more faults, or shallower
+    //     ones, gives a value holding more, or shallower). Its first walk is a climb from nothing, so
+    //     below the least fixed point; read only final values (no stale read, mkStale) it is that
+    //     fixed point, and is settled as it stands; else it is CLIMBED from there (mkClimb, a
+    //     worklist) to it. The rounds from nothing — the same walks from below — reach the same least
+    //     fixed point, so it is their limit. A climb that sees an entry lose a fault or deepen one
+    //     (mkAscends) was not monotone after all, and the cycle is unfolded instead.
     // TERMINATION (the argument, as built). What a walk does with a fault never depends on its level
     // or on its text, only on WHICH faults the entries hold: a fault is subtracted, or left out of a
     // branch's warnings, by its node and code (mkSubtract, mkSoft), relabeled at the reader's node, and
@@ -31611,20 +31612,18 @@ ${
     }
 
     // A closed cycle `ks`, settled (`st` 0) by the cheapest walk that gives the unfold's answer (see
-    // above mkOpen): as its first walk left it (no stale read), climbed (mkClimb), or unfolded in rounds
-    // (mkUnfold).
+    // above mkOpen): unfolded in rounds (mkUnfold) when a walk of it subtracted a fault that hangs on
+    // it; else as its first walk left it (no stale read), or climbed from there (mkClimb).
     type MkRun:struct = { m: MkTab, ok: boolean }
 
     fn mkSettle(g: Globals, sa: AS, m0: MkTab, ks: string[]) -> MkTab {
         let m: MkTab = mkSetSt(m0, ks, 2);
-        if (mkStale(m, ks)) {
-            let up: boolean = false;
-            if (!mkMarked(m, ks)) {
-                const c: MkRun = mkClimb(g, sa, m, ks);
-                m = c.m;
-                up = c.ok;
-            }
-            if (!up) m = mkUnfold(g, sa, m, ks);
+        if (mkMarked(m, ks)) {
+            m = mkUnfold(g, sa, m, ks);
+        } else if (mkStale(m, ks)) {
+            const c: MkRun = mkClimb(g, sa, m, ks);
+            m = c.m;
+            if (!c.ok) m = mkUnfold(g, sa, m, ks);
         }
         return mkSetSt(m, ks, 0);
     }
