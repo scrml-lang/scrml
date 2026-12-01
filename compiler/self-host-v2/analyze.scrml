@@ -30582,14 +30582,17 @@ ${
     // report per origin (mkFaultsOnce).
     // s484-analyze-unfold r2 (#2175 r1 review HIGH-2) — the report's TEXT is not built while the walk
     // runs: a fault relabeled at a use holds its own words (`msg`, the "is used inside" head) and where
-    // the rest is — the fault `ho` (its mkFaultId), at index `hi` of the keyed walk `hk`'s entry it was
+    // the rest is — the fault `ho` (r3: its mkPtrKey), at index `hi` of the keyed walk `hk`'s entry it was
     // read from — and its text is put together once, for a fault reported, from the settled table
     // (mkMsgOf): `msg` + the text of that fault (cut at its "the page would not hold" tail when `trim`,
     // a branch's W-HTML-001, mkSoft) + `tl`. A fault found at its own site has its whole text in `msg`
     // (`hk` ""). Built at every relabel, a chain's text was copied into every entry it passed through:
     // a ring of n declarations with a fault each held n entries of n reports of n-long chains (n^3).
     // r3: every fault an entry holds has a finite chain of uses (its values are least fixed points, see
-    // above mkOpen); `lv` is the length of the shortest.
+    // above mkOpen); `lv` is the length of the shortest. `rsc` (r3): a RESCUE — a fault the dedupe left
+    // out (mkSubtract), carried along so that one whose origin nothing reported stands for is reported
+    // after all (mkRescued); not a fault of the walk otherwise (never subtracted, never a branch warning,
+    // never a reason to leave one out).
     type MkFault:struct = { nid: int, file: string, span: ASpan, code: string, msg: string, org: string, lv: int,
                             hk: string, ho: string, hi: int, tl: string, trim: boolean, rsc: boolean }
     // s483 (g-boot-analyze-markup-use-fanout-hang-s483) — the walk's memo of mkAtUse. What a template
@@ -31881,10 +31884,19 @@ ${
                 if (y is given && !all && y.ng) return { m: m, ok: false, ch: ch, ng: true };
                 if (y is given) {
                     let up: boolean = false;
+                    // mode 0: a value that only moved — the same faults at the same levels in another
+                    // order, or another of two equally short chains — is stored, but its readers are not
+                    // walked again: an order follows the levels of the reports read, and walked again on
+                    // it a cycle could go round for good (a reader's step into it is found by its key,
+                    // mkMsgOf — at a level no deeper than when it was read)
                     if (md == 0 && !mkSameFaults(y.d, r.fs)) {
                         if (!mkAscends(y.w, y.d, r.fs)) return { m: mkFailClear(m, ks, "a walk of it lost a fault, or deepened one, with what it reads negatively held fixed"), ok: false, ch: ch, ng: false };
-                        m = mkPut(m, mkEntVal(y, r.fs, y.ver + 1));
-                        up = true;
+                        if (mkAscends(y.w, r.fs, y.d)) {
+                            m = mkPut(m, mkEntVal(y, r.fs, y.ver));
+                        } else {
+                            m = mkPut(m, mkEntVal(y, r.fs, y.ver + 1));
+                            up = true;
+                        }
                     } else if (md == 1 && !mkSameSet(y.w, mkNoRsc(y.t), mkNoRsc(r.fs))) {
                         if (!mkSubsetOf(y.w, mkNoRsc(y.t), r.fs)) return { m: mkFailClear(m, ks, "a walk of it lost a definite fault, with what it reads negatively held fixed"), ok: false, ch: ch, ng: false };
                         m = mkPut(m, mkEntT(y, r.fs));
@@ -31925,9 +31937,14 @@ ${
             const t: MkRun = mkClimb(g, sa, m, ks, 1, true);
             m = t.m;
             if (!t.ok || !t.ch) return m;
-            // `t` reached `d`: the next `d` (read from this `t`) is the `t` just climbed (read from this
-            // `d`) — the two are one, and settled
-            if (mkTDSame(m, ks)) return m;
+            // `t` reached `d`: the next `d` (read from this `t`) holds the faults of the `t` just climbed
+            // (read from this `d`) — settled; it is climbed once more for its chains (this `d` was read
+            // from the `t` before: a fault's shortest chain there may run through a use this `t` drops),
+            // and the `t` after it would be this one
+            if (mkTDSame(m, ks)) {
+                const o2: MkRun = mkClimb(g, sa, mkSetD(m, ks), ks, 0, true);
+                return o2.m;
+            }
             round = round + 1;
             if (round > cap) return mkFailClear(m, ks, "its definite faults did not settle within " + cap + " rounds");
         }
@@ -32286,12 +32303,12 @@ ${
         if (x is not) return { s: f.msg + f.tl, ok: false };
         if (n > 1000000) return { s: f.msg + f.tl, ok: false };
         let at: int = -1;
-        if (f.hi >= 0 && f.hi < x.d.length && mkFaultId(x.d[f.hi]) == f.ho) at = f.hi;
-        // r3: an entry whose faults moved (a climb's later walk, same faults in another order) is
-        // searched for the step by its id
+        if (f.hi >= 0 && f.hi < x.d.length && mkPtrKey(x.d[f.hi]) == f.ho) at = f.hi;
+        // r3: an entry whose faults moved after it was read (a climb's later walk, the same faults
+        // in another order — mkClimb) is searched for the step by its key
         let i: int = 0;
         for (; at < 0 && i < x.d.length; ) {
-            if (mkFaultId(x.d[i]) == f.ho) at = i;
+            if (mkPtrKey(x.d[i]) == f.ho) at = i;
             i = i + 1;
         }
         if (at < 0) return { s: f.msg + f.tl, ok: false };
@@ -32504,12 +32521,20 @@ ${
         let out: MkFault[] = d.slice(0);
         let i: int = 0;
         for (const f of d) {
-            const id: string = mkFaultId(f);
-            out[i] = { nid: e.nid, file: file, span: e.span, code: f.code, msg: head, org: id, lv: f.lv + 1,
-                       hk: key, ho: id, hi: i, tl: "", trim: false, rsc: f.rsc };
+            out[i] = { nid: e.nid, file: file, span: e.span, code: f.code, msg: head, org: mkFaultId(f), lv: f.lv + 1,
+                       hk: key, ho: mkPtrKey(f), hi: i, tl: "", trim: false, rsc: f.rsc };
             i = i + 1;
         }
         return out;
+    }
+
+    // r3: what names a fault in its `use|` entry (the only kind a relabel reads), for a step of a
+    // report's chain (MkFault `ho`, mkMsgOf): its origin and whether it is a rescue (mkEntryId — a
+    // branch's warning by its node, mkSetId: which repair makes it can move as a climb goes; the copy
+    // mkFaultsOnce keeps of an origin can move to another site at the same level). One fault per key
+    // in a `use|` entry, or warnings at one node, which give one text.
+    fn mkPtrKey(f: MkFault) -> string {
+        return mkEntryId("use", f);
     }
 
     // The faults `fs` of a walk in place (mkStarInline) reported at `e`: `head` before each one's words.
