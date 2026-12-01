@@ -6571,7 +6571,9 @@ ${
     // walked the live kid tree — k^depth nodes — even when the instances name nothing of their own
     // (rfanb20x2 — `<*g/>` in a row, g rendering <c1/>, cI mounting cI+1 twice — `lower` 1.3 s on
     // main 5c6e6b694, ×~4 per two levels; 50 deep never finished. Now 50 deep takes 5 ms and 800 deep
-    // 1.3 s, the order of the same chain under a plain use: 1.0 s).
+    // 1.3 s, the order of the same chain under a plain use: 1.0 s). That holds where kid keys
+    // repeat (chains and fans); where they never repeat the walk is still per instance — see "Not
+    // closed" at the end of this comment.
     //
     // Why it is exact. A kid's walk (rendersFields with a live Sub of instance I = `.Kid(…)`) reads
     // the same inputs as a use's walk (FieldMemo above: `p`, the declaration, the members of `seen`
@@ -6597,18 +6599,33 @@ ${
     // already walked, so a kid walk skips nodes finished before it, and where the use memo has no
     // entry at that key (the use reaches back into the path, or its use node was itself skipped) the
     // walk is refused — gen3 seed 816 stored none of its 1430 kid walks, and a back-edge chain used
-    // plainly before its Star (the test's rpre) stays exponential. Why the fresh walk is exact: its
-    // list is the unskipped list at this key (the r1 argument — a fresh root at W — with the
-    // declarations on `seen` at W's start in the root declaration's place); the list a shared-`done` walk would give differs from it
-    // only by fields of skipped nodes, which the s484 skip argument shows were named earlier in this
-    // root, and in every open walk above W that a fresh root at it would name before W — so with
-    // addFields keeping first occurrences no list above changes. It skips nothing finished before
-    // it, so it leaves every open walk's `lo` alone. The use nodes it finished join `done` after the
+    // plainly before its Star (the test's rpre) stays exponential. Why the fresh walk is exact — one
+    // invariant (review s484-2185rev A1). Split a kid's list into its LINK-FREE fields (`.Shared`,
+    // another declaration's `.Alias`) and its LINKED ones (I-rooted `.Kid` / `.HandleOf`). (i) The
+    // link-free fields are always named first by the parent's use walk of the same `<kd/>` at the
+    // same `seen` (walked just before, in the parent's views; where that use node was skipped or
+    // hit, it named them earlier in this root), so at the parent they are redundant whatever the
+    // kid walk returns; a skip inside a kid walk can only drop link-free fields. (ii) The linked
+    // fields never come from a use walk — only from the kid's own binds, slot content, handles and
+    // mounted kids — so they do not depend on `done` or on any skip. So a fresh root and a
+    // shared-`done` walk give every list above the same fields in the same order (addFields keeps
+    // first occurrences), and the stored list is right for every later hit at the key. It skips
+    // nothing finished before it, so it leaves every open walk's `lo` alone. The use nodes it finished join `done` after the
     // root's (they finished last; one already there keeps its place), so later skips see them as
     // before. A hit adds nothing to `done` (as a use's hit). The table has its own cap (useMemoCap
     // per declaration, `kfull`); a capped, keyless or not-`starFree` kid is walked as before. A
     // Star's own node (starFields) is not memoized: its instance may have no links, and it is walked
     // once per `<*x/>`.
+    //
+    // Not closed (gap item 5; review s484-2185rev F1/F2). Where kid keys never repeat the table
+    // never hits, fills to the cap, and the walk stays per instance: a live diamond ladder with
+    // guarded back-edges (rdia — every path to a_i has its own `seen`, so every key differs) is
+    // exponential in depth here as on main, and slower by a constant (×1.5–2.3; ×1.4–1.7 on rbig,
+    // W distinct kids under one Star), because each fresh root re-walks use nodes main skipped by
+    // `done`, whose use-memo keys hold the kid on the path and miss. Outputs are equal. Candidate
+    // follow-up: key a kid by its declaration alone and store only its linked fields — (i) makes
+    // the rest redundant, (ii) makes them independent of skips, and E-DECL-RENDER-CYCLE-USE makes
+    // them independent of the key; linear on rdia in the review's probe.
     fn liveKidFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m: UseMemo) -> FieldsOut {
         const n: int = links(sub.inst);
         if (!sub.live || n == 0 || seen.indexOf(d.id) >= 0 || m.kfull.indexOf(d.id) >= 0 || !starFree(r, d)) {
