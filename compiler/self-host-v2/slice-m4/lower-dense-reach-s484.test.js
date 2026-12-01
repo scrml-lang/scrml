@@ -264,10 +264,15 @@ describe("the Reach and Gate lists are base's, to the field and the order", () =
     expect(r.diags.map((d) => d.code)).toEqual([]);
     expect(reaches(r.core)).toEqual(BASE.livekidB);
   });
-  test("skipfold — a walk that skipped a node finished before it began is not stored, though a later walk inside it was", () => {
+  test("skipfold — a walk skips a node finished before it began, then opens another: the skip takes the memo's list (r2), or the walk is not stored (r1)", () => {
     const r = run(SKIPFOLD);
     expect(r.diags.map((d) => d.code)).toEqual([]);
     expect(reaches(r.core)).toEqual(BASE.skipfold);
+  });
+  test("skipmiss — a skip the memo cannot answer (the use's key there was never stored) still refuses the store (r2)", () => {
+    const r = run(SKIPMISS);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.skipmiss);
   });
   test("gen23 — the review's fuzz seed that catches storing every walk", () => {
     const r = run(GEN23);
@@ -280,7 +285,10 @@ describe("the Reach and Gate lists are base's, to the field and the order", () =
 // (finished BEFORE a1's walk began), then walks <b1/> (stored: it skipped nothing). a1's list lacks e1
 // (p1's), so a1's walk must not be stored — the memo is shared, and r2's root, where p1 was not walked,
 // would take it: r2's Reach would leave out e1 (a gate that does not wait for a field — fail open).
-// Killed by storing every walk, and by losing a1's skip when b1's walk opens (`lo` not folded back).
+// On r1: killed by storing every walk, and by losing a1's skip when b1's walk opens (`lo` not folded back).
+// On r2 the skip is answered by the memo (p1's entry at a1's key, stored in r1's walk): a1 gets p1's list in
+// place of [] and IS stored, with e1. So skipfold now pins the hit (killed by a hit that returns [] and keeps
+// `lo`: a1 stored without e1); `skipmiss` below pins the store rule on a skip the memo cannot answer.
 const SKIPFOLD = `<program>
     let <calls:int=0/>
     let <e1:string="" req/>
@@ -300,6 +308,45 @@ const SKIPFOLD = `<program>
     <p1 note:string="n">
     </>
     renders <span><input bind:value=@e1/></span>
+    function save() { @calls = @calls + 1; }
+    <main>
+        <form onsubmit=save()><r1/><r2/><button type="submit">go</button></form>
+        <p class="calls">\${@calls}</p>
+    </main>
+</program>
+`;
+
+// skipmiss (r2): under r2 skipfold's skip of p1 is answered by the memo (p1's entry at a1's key), so it no
+// longer reaches the store rule. Here it cannot be: in the program's root, r1 walks <q1/> → <x1/> (x1 stored at
+// its key with q1 on the path — x1 reaches q1 through its guarded use), then <w1/>, whose walk skips its own
+// <x1/> (finished before w1's walk began) where x1's key holds nothing of the path — never stored, so the memo
+// has no answer and `lo` drops — and then walks <z1/>. w1's list lacks e1 (x1's), so w1 must not be stored:
+// r2's root, where x1 was not walked, would take it and its Reach would leave out e1 (fail open). Killed by
+// storing every walk, by losing w1's skip when z1's walk opens (`lo` not folded back, or folded by the
+// greater), and by a skip that never lowers `lo`.
+const SKIPMISS = `<program>
+    let <calls:int=0/>
+    let <e1:string="" req/>
+    let <e2:string="" req/>
+    <r1 note:string="n">
+    </>
+    renders <span><q1/><w1/></span>
+    <r2 note:string="n">
+    </>
+    renders <span><w1/></span>
+    <q1 note:string="n">
+    </>
+    renders <span><x1/></span>
+    <w1 note:string="n">
+    </>
+    renders <span><x1/><z1/></span>
+    <x1 note:string="n">
+        let <o:bool=false/>
+    </>
+    renders <span><input bind:value=@e1/><i if=o><q1/></i></span>
+    <z1 note:string="n">
+    </>
+    renders <span><input bind:value=@e2/></span>
     function save() { @calls = @calls + 1; }
     <main>
         <form onsubmit=save()><r1/><r2/><button type="submit">go</button></form>
@@ -376,6 +423,15 @@ const BASE = {
     "k5 Reach program.e7@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program) program.e6@S(program) program.e5@S(program)",
     "k6 Reach program.e7@S(program) program.e5@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program) program.e6@S(program)",
     "k7 Reach program.e7@S(program) program.e6@S(program) program.e5@S(program) program.e4@S(program) program.e3@S(program) program.e2@S(program) program.e1@S(program)",
+  ],
+  skipmiss: [
+    "program Gate program.e1@S(program) program.e2@S(program)",
+    "r1 Reach program.e1@S(program) program.e2@S(program)",
+    "r2 Reach program.e1@S(program) program.e2@S(program)",
+    "q1 Reach program.e1@S(program)",
+    "w1 Reach program.e1@S(program) program.e2@S(program)",
+    "x1 Reach program.e1@S(program)",
+    "z1 Reach program.e2@S(program)",
   ],
   skipfold: [
     "program Gate program.e1@S(program) program.e2@S(program)",
