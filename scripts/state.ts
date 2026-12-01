@@ -340,8 +340,12 @@ export function gapCountsFromTokens(tokens: { id: string; sev: string; status: s
 //      GAP_STATUS_* sets the counts use, so open-vs-closed disagreement is visible whichever side it is on.
 //   3. `status=(\w+)` truncated `status=non-gap` to `non`. Now `[a-z-]+`.
 //
-// ⛔ The `[^>]` in the marker match is DELIBERATELY NOT WIDENED — it is one of the four marker regexes
-// S416 measured (live miss count ZERO) and froze. The defect was never there.
+// ⛔ The `[^>]` in the marker match was DELIBERATELY NOT WIDENED — it was one of the four marker regexes
+// S416 measured (live miss count ZERO) and froze. ⛑ S484 follow-up: it was not widened but REPLACED —
+// the status is now read through gapMarkerAttrs, the shared first-wins parse the counts and the id
+// already use (the one-parser shape g-marker-parsers-share-an-untested-regex-class asks for). A latent
+// defect justified it (`status=open prov=…status=resolved` read `resolved`); measured 0 of 3278 live
+// markers changed. The flipped pin in marker-parser-pins.test.js records the deliberate change.
 //
 // Returns the drift rows AND the population it actually inspected, because a probe that reports a bare
 // count cannot be distinguished from one that measured everything (pa-base §8, the truncated probe).
@@ -381,24 +385,34 @@ export function headingMarkerDrift(srcText?: string): {
   //      (an id match, or an unclaimed marker in its body) — then, like every other marker → the
   //      nearest heading above it. A heading takes at most one positional marker (the first), and
   //      none if it has an id match. Markers in a headless `<!-- §0-only` block never pair by position.
-  // The `[^>]` in the status match is the frozen marker regex the S420 note below protects.
+  // Both id and status are read through gapMarkerAttrs (markerAttrs below) — see the S484 notes there.
   const markerOf = new Map<number, string>(); // heading line → its marker's status
   {
-    const markerStatus = (s: string) => {
-      const mm = s.match(/<!--\s*@gap\s+[^>]*status=([a-z-]+)/i);
-      return mm ? mm[1].toLowerCase() : null;
-    };
     // ⛑ S484 r1 — the id is read through gapMarkerAttrs, the SAME first-wins parse the counts use.
     // A local regex (`(?:[^>]*\s)?id=`) was greedy: it returned the LAST ` id=` before the first `>`,
     // so g-component-raw-body-angle-spacing-dropped-s462 (prov quotes `<pre id="c">`) read as id `"c"`
     // — the S469 misparse gapMarkersFrom already fixed, brought back by a second parser.
-    const markerId = (s: string) => {
+    // ⛑ S484 follow-up (N1, #2181 r1) — the STATUS is read through it too, so id and status come off
+    // one parse. The S420 status regex (`[^>]*status=([a-z-]+)`) was the other half of that second
+    // parser: greedy, it took the LAST `status=` before the first `>`, so `status=open
+    // prov=quote(status=resolved)` read `resolved` (a false drift), and a `>` anywhere before status=
+    // hid the marker. Measured before the switch: 0 of 3278 live `@gap` lines read a different status,
+    // and the doc's format template (`status=<status>`) still reads no status (the value must start
+    // with a letter). The value keeps the old `[a-z-]+` prefix, so `non-gap` is still not truncated.
+    const markerAttrs = (s: string) => {
       const at = s.search(/<!--\s*@gap\s/i);
       if (at < 0) return null;
       const rest = s.slice(at).replace(/^<!--\s*@gap\s+/i, "");
       const close = rest.indexOf("-->");
-      const id = gapMarkerAttrs(close < 0 ? rest : rest.slice(0, close)).get("id");
+      return gapMarkerAttrs(close < 0 ? rest : rest.slice(0, close));
+    };
+    const markerId = (s: string) => {
+      const id = markerAttrs(s)?.get("id");
       return id ? id.toLowerCase() : null;
+    };
+    const markerStatus = (s: string) => {
+      const mm = (markerAttrs(s)?.get("status") ?? "").match(/^([a-z-]+)/i);
+      return mm ? mm[1].toLowerCase() : null;
     };
     const headingLines: number[] = [];
     const markerLines: number[] = [];
