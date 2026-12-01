@@ -24,7 +24,7 @@ import { describe, test, expect, beforeAll } from "bun:test";
 import { join } from "node:path";
 import { loadM2, M2_MODULES } from "./harness.js";
 import { frontEndNoUnusedLint as frontEnd } from "./no-unused-lint.js";  // s480: fixtures hold incidental unread locals — W-UNUSED-BINDING is tested in slice-m4/unused-binding-s480.test.js
-import { buildBundleChunks, SELF_HOST_V2 } from "../slice-m1/harness.js";
+import { bundleChunks, SELF_HOST_V2 } from "../slice-m1/harness.js";
 
 let mods;
 beforeAll(() => { ({ mods } = loadM2()); }, { timeout: 120000 });
@@ -38,7 +38,8 @@ const codes = (decls, main) => diags(decls, main).map((d) => d.code);
 
 describe("the emitted M2 bundle defines each function once (impl#1's output, not the lint)", () => {
   test("no chunk has two `function _scrml_<name>_<n>` of one <name>", () => {
-    const { chunks } = buildBundleChunks(join(SELF_HOST_V2, "slice-m2", "bundle.scrml"), M2_MODULES);
+    // s484: the disk-cached build — the same impl#1 output, keyed on every input (slice-m1/bundle-cache.js)
+    const { chunks } = bundleChunks(join(SELF_HOST_V2, "slice-m2", "bundle.scrml"), M2_MODULES);
     const dups = [];
     for (const c of chunks) {
       const names = [...c.src.matchAll(/^function _scrml_([A-Za-z0-9_]+?)_\d+\(/gm)].map((m) => m[1]);
