@@ -434,21 +434,44 @@ export function headingMarkerDrift(srcText?: string): {
       if (st) for (const h of owners) markerOf.set(h, st);
     }
     const idPaired = new Set(markerOf.keys());
-    // Headings whose OWN body (heading line → next `### `) holds a marker no heading claimed by id.
+    // The `### ` heading directly below marker line m (blank lines aside), or -1.
+    const headingBelow = (m: number) => {
+      let n = m + 1;
+      while (n < lines.length && lines[n].trim() === "") n++;
+      return n < lines.length && /^### /.test(lines[n]) ? n : -1;
+    };
+    // Headings whose OWN body (heading line → next `### `) holds a marker no heading claimed by id
+    // and that the directly-above rule below does NOT hand to the next heading.
+    // ⛑ S484 follow-up (SF1, #2181 r1) — computed BOTTOM-UP. Under the marker-above convention entry
+    // B's marker sits at the END of entry A's body. Counted flat, it made A "own" a body marker, so A's
+    // own marker (directly above A) was pushed up to the heading above A: two consecutive renamed
+    // marker-above entries left A with no marker (its drift hidden), and three in a chain paired P
+    // with A's marker (a shift-by-one false drift). Whether B takes the marker depends on whether B
+    // itself owns a body marker — hence the walk from the last heading up.
     const ownsBodyMarker = new Set<number>();
     {
+      const bodyMarkers = new Map<number, number[]>(); // heading line → its unclaimed body markers
       let k = -1;
       for (const m of markerLines) {
         while (k + 1 < headingLines.length && headingLines[k + 1] < m) k++;
-        if (k >= 0 && !claimed.has(m) && !headless.has(m)) ownsBodyMarker.add(headingLines[k]);
+        if (k < 0 || claimed.has(m) || headless.has(m)) continue;
+        const h = headingLines[k];
+        const at = bodyMarkers.get(h);
+        if (at) at.push(m); else bodyMarkers.set(h, [m]);
+      }
+      for (let i = headingLines.length - 1; i >= 0; i--) {
+        const h = headingLines[i];
+        for (const m of bodyMarkers.get(h) ?? []) {
+          const b = headingBelow(m);
+          const handedDown = b >= 0 && !idPaired.has(b) && !ownsBodyMarker.has(b);
+          if (!handedDown) { ownsBodyMarker.add(h); break; }
+        }
       }
     }
     let hi = -1; // index into headingLines of the nearest heading above the current marker
     for (const m of markerLines) {
       while (hi + 1 < headingLines.length && headingLines[hi + 1] < m) hi++;
       if (claimed.has(m) || headless.has(m)) continue;
-      let n = m + 1;
-      while (n < lines.length && lines[n].trim() === "") n++;
       const above = hi >= 0 ? headingLines[hi] : -1;
       // ⛑ S484 r1 — "directly above heading B" is only B's marker when B has none of its own. A marker
       // sitting at the END of the previous entry's body (its id renamed since the heading was written)
@@ -457,7 +480,7 @@ export function headingMarkerDrift(srcText?: string): {
       // g-export-let… marker went to G-FORMFOR-PE-FALLBACK…, whose own HIGH marker was skipped).
       // So: B takes it only if B is not id-paired and holds no unclaimed marker in its own body;
       // otherwise it belongs to the entry it sits in — the nearest heading above.
-      const below = n < lines.length && /^### /.test(lines[n]) ? n : -1;
+      const below = headingBelow(m);
       const owner = below >= 0 && !idPaired.has(below) && !ownsBodyMarker.has(below) ? below : above;
       if (owner < 0 || idPaired.has(owner) || markerOf.has(owner)) continue;
       const st = markerStatus(lines[m]);
