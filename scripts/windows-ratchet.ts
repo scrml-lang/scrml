@@ -8,7 +8,7 @@
 // lets it be required:
 //
 //   • a committed baseline (.github/windows-baseline.json) lists the known Windows-failing tests, each tied
-//     to an open gap id in docs/known-gaps.md;
+//     to a gap id in docs/known-gaps.md that is not closed (open-class, carried or nominal);
 //   • the job FAILS on any failing test outside the baseline;
 //   • the job FAILS on a baseline entry that now passes, is skipped, or no longer exists (a stale entry) —
 //     so the baseline can only shrink;
@@ -22,8 +22,9 @@
 // Subcommands (exit 0 = ok · 1 = the ratchet failed · 2 = bad invocation or an unreadable input):
 //
 //   bun scripts/windows-ratchet.ts validate [--baseline <json>] [--gaps <md>]
-//       Schema of the baseline; every gap id exists in docs/known-gaps.md and is not resolved; every file
-//       exists; no duplicate ids. Runs in the Linux `checks` job, so a bad baseline fails every PR.
+//       Schema of the baseline; every gap id exists in docs/known-gaps.md and is not closed
+//       (classifyGapStatus: open-class, carried or nominal pass; closed-class and unclassified fail);
+//       every file exists; no duplicate ids. Runs in the Linux `checks` job, so a bad baseline fails every PR.
 //
 //   bun scripts/windows-ratchet.ts retry-list --junit <xml>… [--expect <dir>…] [--baseline <json>]
 //       Prints (one per line, `./`-prefixed) the test files to re-run once: every file with a failure
@@ -169,8 +170,9 @@ export function validateBaseline(json: unknown, gaps: Map<string, string>, fileE
       else {
         // ⛑ S484 (PA ruling on #2183) — "open" is whatever state.ts's classifyGapStatus does not call
         // closed, not the one word `resolved`: `fixed`/`deferred`/`non-gap`/… used to pass. `carried`
-        // still excuses a failure (a live impl#1 defect it will not be fixed for), as does every
-        // open-class status. A status the classifier does not know is refused, fail-closed.
+        // still excuses a failure (a live impl#1 defect it will not be fixed for), as do `nominal`
+        // (spec'd but unbuilt: the work is live) and every open-class status. A status the classifier
+        // does not know is refused, fail-closed.
         const cls = classifyGapStatus(st);
         if (cls === "closed") errs.push(`${where}: gap ${e.gap} is ${st.toUpperCase()} — a closed gap cannot excuse a failing test`);
         else if (cls === null) errs.push(`${where}: gap ${e.gap} has an unclassified status (${st}) — state.ts's classifyGapStatus must name it before it can excuse a failing test`);
@@ -281,7 +283,7 @@ export function render(v: Verdict, baselineSize: number, baselinePath: string): 
   if (v.newFailures.length) {
     L.push("", `✗ NEW Windows failures — not in the baseline, failed again on the retry (${v.newFailures.length}):`);
     for (const id of v.newFailures) L.push(`  ✗ ${id}`);
-    L.push("  Fix them. A failure you cannot fix in this PR goes in the baseline only with an open gap id in docs/known-gaps.md.");
+    L.push("  Fix them. A failure you cannot fix in this PR goes in the baseline only with a gap id in docs/known-gaps.md that is not closed.");
   }
   if (v.stale.length) {
     L.push("", `✗ STALE baseline entries — the baseline only shrinks (${v.stale.length}):`);
@@ -396,7 +398,7 @@ function validateCmd(baselinePath: string, gapsPath: string): number {
   const errs = validateBaseline(json, gaps, (f) => existsSync(resolve(REPO, f)));
   for (const e of errs) console.log(`✗ ${baselinePath}: ${e}`);
   if (errs.length) { console.error(`windows-ratchet validate: ${errs.length} problem(s)`); return 1; }
-  console.log(`windows-ratchet validate: ${baselinePath} ok — ${(json as any).entries.length} entr${(json as any).entries.length === 1 ? "y" : "ies"}, every gap open in ${gapsPath}`);
+  console.log(`windows-ratchet validate: ${baselinePath} ok — ${(json as any).entries.length} entr${(json as any).entries.length === 1 ? "y" : "ies"}, every gap not closed (open-class, carried or nominal) in ${gapsPath}`);
   return 0;
 }
 
