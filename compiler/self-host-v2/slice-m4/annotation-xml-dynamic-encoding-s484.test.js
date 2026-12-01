@@ -285,7 +285,23 @@ describe("nested bound-encoding annotation-xml: judged in both positions at ever
     expect((await compile(P(`<main id="o">${none}</main>`))).ok).toBe(true);
   }, 120000);
 
+  // r3 (#2176 r2 review F-LOW-3): a compile is synchronous, so bun's per-test timeout cannot stop an
+  // unkeyed (2^depth) walk — 64 deep it HANGS the run (and the pre-commit hook) rather than failing. 18
+  // deep the unkeyed walk takes seconds, so it fails here, against a bound the keyed walk (milliseconds)
+  // meets by far; and the 64-deep case runs only after this one held.
+  let deep18Held = false;
+  test("18 deep, with a fault at the bottom, is judged in under 1.5 s (an unkeyed walk fails here in seconds, not a hang)", async () => {
+    await compile(deepSrc(2, `<mi>x</mi>`)); // warm
+    const t0 = performance.now();
+    const bad = await compile(deepSrc(18, `<plaintext>p</plaintext>`));
+    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(codes(bad)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    deep18Held = true;
+  }, 120000);
+
   test("64 deep, with and without a fault at the bottom, is judged in well under 5 s (2^64 walks without the key)", async () => {
+    // not run when the 18-deep bound failed: unkeyed, 64 deep would never return
+    expect(deep18Held).toBe(true);
     await compile(deepSrc(2, `<mi>x</mi>`)); // warm
     let t0 = performance.now();
     const bad = await compile(deepSrc(64, `<plaintext>p</plaintext>`));
@@ -295,5 +311,101 @@ describe("nested bound-encoding annotation-xml: judged in both positions at ever
     const good = await compile(deepSrc(64, `<mi>x</mi>`));
     expect(performance.now() - t0).toBeLessThan(5000);
     expect(good.ok).toBe(true);
+  }, 120000);
+});
+
+// S484 r3 (#2176 r2 review F-MED-1): two mechanisms of the r2 judging, pinned — mutants M8 / M9 survived
+// the r2 file. (a) mkBoundEncIn takes a bound `annotation-xml` in the `annot` context too (the children of
+// a plain MathML `annotation-xml`), not only directly under `<math>`: there a `<plaintext>` — direct, or
+// as slot content — is the r0 F3 page-dead shape. (b) mkSlotPlElem looks the `<slot/>`'s place up in the
+// HTML position, where an HTML `<select>` holds it: nested `<optgroup>` slot content is refused there as
+// with a static `encoding="text/html"`.
+describe("a bound annotation-xml in an `annot` context; a `<slot/>` place in the HTML position (review F-MED-1)", () => {
+  const AN = (kids) => P(`<main id="o"><math><annotation-xml><annotation-xml encoding=(@enc)>${kids}</annotation-xml></annotation-xml></math></main>`);
+  test("an_pt: `<plaintext>` in a bound annotation-xml inside a plain annotation-xml is refused, named", async () => {
+    const res = await compile(AN(`<plaintext>p</plaintext>`));
+    expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    expect(errs(res)[0].message).toContain("in the HTML position of `<annotation-xml>`");
+    expect(errs(res)[0].message).toContain("`<plaintext>`");
+  }, 120000);
+
+  test("an_sl: the same `<plaintext>` as slot content of a `<slot/>` there is refused", async () => {
+    const M = `<m t:string="c">\n</> renders <math><annotation-xml><annotation-xml encoding=(@enc)><slot/></annotation-xml></annotation-xml></math>\n`;
+    const res = await compile(P(`${M}<main id="o"><m><plaintext>p</plaintext></m></main>`));
+    expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    expect(errs(res)[0].message).toContain("`<plaintext>`");
+  }, 120000);
+
+  test("an_ok: valid children there compile", async () => {
+    const res = await compile(AN(`<mi>ok</mi>`));
+    expect(codes(res)).toEqual([]);
+    expect(res.ok).toBe(true);
+  }, 120000);
+
+  test("sp_og: nested `<optgroup>` slot content of a `<select><slot/></select>` in the HTML position — refused as its static twin", async () => {
+    const OG = `<optgroup label="a"><optgroup label="b"><option>x</option></optgroup></optgroup>`;
+    const dec = (enc) => `<m t:string="c">\n</> renders <math><annotation-xml encoding=${enc}><select><slot/></select></annotation-xml></math>\n`;
+    const d = await compile(P(`${dec("(@enc)")}<main id="o"><m>${OG}</m></main>`));
+    const s = await compile(P(`${dec(`"text/html"`)}<main id="o"><m>${OG}</m></main>`));
+    expect(codes(s)).toEqual(["E-HTML-OPTGROUP-NESTED"]);
+    expect(codes(d)).toEqual(["E-HTML-OPTGROUP-NESTED"]);
+    // one group is fine
+    const ok = await compile(P(`${dec("(@enc)")}<main id="o"><m><optgroup label="a"><option>x</option></optgroup></m></main>`));
+    expect(ok.ok).toBe(true);
+  }, 120000);
+});
+
+// S484 r3 (#2176 r2 review F-MED-2; PA ruling, narrow — scoped to the bound `encoding`): in the HTML
+// position of a bound-encoding `annotation-xml`, a `<template>` is an HTML `<template>` (inert content,
+// HTML §4.12.3), and a hole inside it — a `${}`, an attribute with a run-time value, a use, an `<each>` /
+// `<match>` / `<slot/>` — is refused at compile time (analyze.scrml mkEncTplHoles), named as the HTML
+// position's fault. On main these children were MathML only and the review's `d_templateH` rendered; with
+// the HTML arm it was page-dead with an HTML value at load, and a change to one threw. The general
+// `<template>`-hole behavior (plain HTML, a static `encoding="text/html"`, a `<template>` reached through
+// `<svg>` / `<math>`) is unchanged: g-boot-html-template-element-hole-crash-s484.
+describe("a hole inside an HTML `<template>` in the HTML position is refused (review F-MED-2)", () => {
+  const C = (enc, kids) => `<program>\nlet <enc:string="${enc}"/>\nlet <c:int=0/>\n<k t:string="c">\n</> renders <mi>k</mi>\n` +
+    `<main id="o"><math><annotation-xml encoding=(@enc)>${kids}</annotation-xml></math></main>\n<p id="z">end</p>\n</program>\n`;
+  const HOLES = {
+    "d_templateH (`${}`)": `<template><mi>\${@c}</mi></template>`,
+    "an `if=` under an element": `<mrow><template><mi if=(@c == 0)>y</mi></template></mrow>`,
+    "an event, in an `if=` arm of the children": `<mrow if=(@c == 0)><template><mi onclick=(@c = 1)>y</mi></template></mrow>`,
+    "a bound attribute": `<template><mi title=(@c)>t</mi></template>`,
+    "a use": `<template><k/></template>`,
+    "a `show=` deeper, after static content": `<mrow><template><mi>t</mi><mrow show=(@c == 1)><mi>\${@c}</mi></mrow></template></mrow>`,
+    "a nested `<template>`": `<template><mrow><template><mi>\${@c}</mi></template></mrow></template>`,
+  };
+  for (const [name, kids] of Object.entries(HOLES)) {
+    test(`${name}: refused once, named as the HTML position's — whatever the value at load`, async () => {
+      for (const enc of ["text/html", "x"]) {
+        const res = await compile(C(enc, kids));
+        expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+        expect(errs(res)[0].message).toContain("in the HTML position of `<annotation-xml>`");
+        expect(errs(res)[0].message).toContain("inside an HTML `<template>`");
+      }
+    }, 120000);
+  }
+
+  test("a nested bound annotation-xml's `<template>` hole is reported once (named as the inner one's)", async () => {
+    const res = await compile(C("text/html", `<math><annotation-xml encoding=(@enc)><template><mi>\${@c}</mi></template></annotation-xml></math>`));
+    expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+  }, 120000);
+
+  test("compiles: static template content, a hole after the `<template>`, static attributes", async () => {
+    for (const kids of [`<template><mi>x</mi></template>`, `<template><mi>t</mi></template><mi>\${@c}</mi>`,
+      `<template><mi>x</mi><mo title="t">s</mo></template>`]) {
+      const res = await compile(C("text/html", kids));
+      expect(codes(res)).toEqual([]);
+    }
+  }, 120000);
+
+  test("unchanged (the general gap): a `<template>` hole in plain HTML, with a static text/html encoding, or reached through <svg> / a static annotation-xml", async () => {
+    const H = `<program>\nlet <c:int=0/>\n<main id="o"><template><mi>\${@c}</mi></template></main>\n</program>\n`;
+    const S = `<program>\nlet <c:int=0/>\n<main id="o"><math><annotation-xml encoding="text/html"><template><mi>\${@c}</mi></template></annotation-xml></math></main>\n</program>\n`;
+    for (const src of [H, S, C("text/html", `<svg><foreignObject><template><i>\${@c}</i></template></foreignObject></svg>`),
+      C("text/html", `<math><annotation-xml encoding="text/html"><template><i>\${@c}</i></template></annotation-xml></math>`)]) {
+      const res = await compile(src);
+      expect(codes(res)).toEqual([]);
+    }
   }, 120000);
 });
