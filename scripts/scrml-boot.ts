@@ -67,7 +67,10 @@
  * stack (RLIMIT_STACK + BUN_JSC_maxPerThreadStackUsage; SCRML_BOOT_STACK_MB sets it, 0 turns it off), so a
  * deeply nested program compiles instead of ending in "Maximum call stack size exceeded". Not on Windows,
  * nor under `bun --inspect*` / BUN_INSPECT (SCRML_BOOT_STACK_MB=0 is the way to debug: one process, the default stack);
- * the stack is not raised under a finite `ulimit -v`. See "The stack" above `import.meta.main` for why and what was measured.
+ * under a finite `ulimit -v` the stack is raised only when that limit is at least max(16 GiB, 8 × the size + 8 GiB).
+ * The leading argument `--scrml-boot-stack-child=<pid>` is reserved for the relaunch (not in --help): a leading one
+ * is always stripped, and one whose value is not a pid is ignored. See "The stack" above `import.meta.main` for
+ * why and what was measured.
  */
 
 import { Database } from "bun:sqlite";
@@ -1473,7 +1476,8 @@ Environment:
                            \`ulimit -H -s\`). scrml-boot relaunches itself once with it, so deep programs
                            do not overflow the default stack. 0 = do not relaunch (the default stack;
                            use it to debug). Not on Windows, nor under bun --inspect /
-                           BUN_INSPECT; not raised under a finite \`ulimit -v\`
+                           BUN_INSPECT; under a finite \`ulimit -v\` only when that is at least
+                           max(16 GiB, 8 × the size + 8 GiB)
 
 Exit status: 0 compiled · 1 compile errors · 2 usage or internal error.`;
 
@@ -1594,8 +1598,11 @@ async function main(argv: string[]): Promise<number> {
 // core-dumping signal (QUIT, ILL, TRAP, ABRT, BUS, FPE, SEGV, SYS, XCPU, XFSZ) is not — the parent exits
 // 128+n, so a crash leaves one core dump, the child's, and no crash report blames the launcher (s484 r2 R5).
 // The child knows its role from a hidden first argument, `--scrml-boot-stack-child=<the parent's pid>`,
-// which it strips; it does not relaunch again. Cost: one more bun start (~40 ms) per command, and under
-// `dev` a second bun process (~32 MB RSS) for the session's life.
+// which it strips; it does not relaunch again. The marker is reserved: a leading one is always stripped, and
+// one whose value is not a positive decimal integer is ignored (the process is a launcher; s484 r3 N4). Cost:
+// one more bun start per command (the r2 review: a one-line program 281 ms against 252 ms with
+// SCRML_BOOT_STACK_MB=0, medians of 9, so ~29 ms), and under `dev` a second bun process (~32 MB RSS) for the
+// session's life.
 //
 // THE PARENT'S DEATH (s484 r1 F2, r2 R1). A parent killed by a signal it cannot forward (SIGKILL, an OOM
 // kill, a signal with no handler) would leave the child running under another parent — `dev` still holding
@@ -1604,8 +1611,8 @@ async function main(argv: string[]): Promise<number> {
 // compares `process.ppid` with the launcher's pid and, once they differ, SIGKILLs its own process. A Worker,
 // because a compile is synchronous JS — a main-thread timer would not run until the compile returned (r1's
 // did not). Measured: the parent SIGKILLed 4 s into a ~15 s compile (a 1400-member ring), the child gone
-// 104 ms later; the worker costs ~10 ms of start and ~2 MB of RSS, is unref'd (it never keeps the process
-// alive), and is started only in a relaunched child. Not a pipe: stdin is the user's, and bun's spawn has no
+// 104 ms later; the worker costs ~10 ms of start (its RSS is within the noise of a child's 150–175 MB: the
+// r2 review, n=3), is unref'd (it never keeps the process alive), and is started only in a relaunched child. Not a pipe: stdin is the user's, and bun's spawn has no
 // extra-fd pipe to watch for EOF. Residual: a signal sent to the CHILD alone is the child's business (the
 // parent reports it, as above).
 //
@@ -1625,15 +1632,23 @@ async function main(argv: string[]): Promise<number> {
 // API, inherits it, and a native multithreaded program gets glibc's default thread stack of that size
 // (virtual, committed as touched). Under `dev` the user's server code runs IN the child, on the big stack.
 //
-// UNDER AN ADDRESS-SPACE LIMIT (s484 r2 R3). With a finite RLIMIT_AS (`ulimit -v`: HPC, shared hosts,
-// sandboxed CI) the raised stack's growth hits that limit before JSC's budget, and a runaway recursion is
-// a SIGSEGV (exit 139 and a core dump) instead of the RangeError (exit 2). So when `ulimit -v` is not
-// unlimited the relaunch does not raise the stack and drops the JSC option it set: the compile runs on the
-// default budget, as without the relaunch (a deep program then ends in the exit-2 RangeError). Every finite
-// limit counts, even a large one — how much address space a given stack needs on top of bun's own
-// reservations was not pinned down (2 GiB of stack segfaulted under 8 GiB of AS). `vm.overcommit_memory=2`
-// (strict accounting) should fail the same way, as stack pages are charged when committed; it is not
-// detected (not measured: it needs root). SCRML_BOOT_STACK_MB=0 is the way out there.
+// UNDER AN ADDRESS-SPACE LIMIT (s484 r2 R3, r3 N2). With a finite RLIMIT_AS (`ulimit -v`: HPC, shared hosts,
+// sandboxed CI) too small for the raised stack, the stack's growth hits that limit before JSC's budget, and a
+// runaway recursion is a SIGSEGV (exit 139 and a core dump) instead of the RangeError (exit 2). Measured, a
+// runaway one-line recursion on the raised stack with the JSC option (bun 1.4.3): a 1 GiB stack segfaults
+// under 4 GiB of AS and throws the RangeError under 6, 8, 12 and 16; a 2 GiB stack segfaults under 8 and
+// throws under 12, 16 and 24 (the r2 review: RangeError at 12–64 GiB with both sizes). So under a finite
+// `ulimit -v` the shell raises the stack only when the limit is at least max(16 GiB, 8 × the size + 8 GiB) —
+// 16 GiB for the default 1 GiB, 24 GiB for 2 GiB: ~2–3× the smallest limit measured safe, with 8 GiB left
+// over for the compile's heap (deep4000 peaks at 4.2 GB). Below that it does not raise the stack and drops
+// the JSC option it set: the compile runs on the default budget, as without the relaunch (a deep program then
+// ends in the exit-2 RangeError) — unless the inherited soft stack is already large (`ulimit -s` raised from
+// outside, or a scrml-boot spawned from a relaunched child, which inherits the raised soft limit): then a
+// runaway is a SIGSEGV, as it would be without scrml-boot. The stack is never lowered: that would override a
+// deliberate setting. INTERIM: the threshold is a measured margin, not a derivation of what bun reserves; the
+// capable form sizes the stack to fit the limit. `vm.overcommit_memory=2` (strict accounting) should fail the
+// same way, as stack pages are charged when committed; it is not detected (not measured: it needs root).
+// SCRML_BOOT_STACK_MB=0 is the way out there.
 //
 // SIGINT TWICE (s484 r1 F8). A Ctrl-C reaches the child twice: once from the terminal (the child is in the
 // foreground process group) and once forwarded. The child has no SIGINT handler, so the first one ends it;
@@ -1694,23 +1709,32 @@ export function bootStackMb(
   return mb;
 }
 
-/** The launcher's pid when `args` (the command line after the script) is a relaunched child's, else null. */
+/**
+ * The launcher's pid when `args` (the command line after the script) is a relaunched child's, else null.
+ * The marker's value must be a positive decimal integer (a pid): anything else (`=junk`, `=`, `=-5`, `=1e3`,
+ * `=0x10`, `=007`) is not a child's (s484 r3 N4) — the caller strips the leading marker either way.
+ */
 export function stackChildParent(args: readonly string[]): number | null {
   const a = args[0];
   if (a === undefined || !a.startsWith(STACK_CHILD_ARG)) return null;
-  const n = Number(a.slice(STACK_CHILD_ARG.length));
-  return Number.isInteger(n) && n > 0 ? n : 0;
+  const v = a.slice(STACK_CHILD_ARG.length);
+  if (!/^[1-9][0-9]*$/.test(v)) return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) ? n : null;
 }
 
-// $1 = the size in KiB; the rest is the command. Under a finite address-space limit (`ulimit -v`) the stack
-// is not raised, and the JSC option the parent set is dropped (s484 r2 R3): the stack's growth would hit
-// RLIMIT_AS before JSC's budget, a SIGSEGV instead of a RangeError. Otherwise the hard limit caps the size,
-// and only the soft limit is set, so the hard one is inherited unchanged. A failed `ulimit -S -s` leaves the
-// inherited stack (the child then runs as an unlaunched scrml-boot would).
+// $1 = the size in KiB; the rest is the command. The hard limit caps the size, and only the soft limit is
+// set, so the hard one is inherited unchanged. Under a finite address-space limit (`ulimit -v`, KiB) the
+// stack is raised only when that limit is at least max(16 GiB, 8 × the size + 8 GiB); below it the stack is
+// not raised and the JSC option the parent set is dropped (s484 r2 R3, r3 N2): the stack's growth would hit
+// RLIMIT_AS before JSC's budget, a SIGSEGV instead of a RangeError (see "UNDER AN ADDRESS-SPACE LIMIT"). A
+// limit that is not a number counts as below. A failed `ulimit -S -s` leaves the inherited stack (the child
+// then runs as an unlaunched scrml-boot would).
 const STACK_SH =
-  'w=$1; shift; case $(ulimit -v 2>/dev/null) in ""|unlimited) ' +
-  'h=$(ulimit -H -s 2>/dev/null); case $h in ""|unlimited) ;; *) [ "$h" -lt "$w" ] 2>/dev/null && w=$h ;; esac; ulimit -S -s "$w" 2>/dev/null ;; ' +
-  '*) [ "$SCRML_BOOT_STACK_OWNS_JSC" = 1 ] && unset BUN_JSC_maxPerThreadStackUsage ;; esac; exec "$@"';
+  'w=$1; shift; h=$(ulimit -H -s 2>/dev/null); case $h in ""|unlimited) ;; *) [ "$h" -lt "$w" ] 2>/dev/null && w=$h ;; esac; ' +
+  'v=$(ulimit -v 2>/dev/null); t=$((8 * w + 8388608)); [ "$t" -lt 16777216 ] && t=16777216; ' +
+  'case $v in ""|unlimited) r=1 ;; *) r=0; [ "$v" -ge "$t" ] 2>/dev/null && r=1 ;; esac; ' +
+  'if [ "$r" = 1 ]; then ulimit -S -s "$w" 2>/dev/null; elif [ "$SCRML_BOOT_STACK_OWNS_JSC" = 1 ]; then unset BUN_JSC_maxPerThreadStackUsage; fi; exec "$@"';
 
 /** Run this command again in a child with a bigger stack; resolves to its exit status, or null (not relaunched). */
 async function relaunchWithStack(argv: string[]): Promise<number | null> {
@@ -1784,11 +1808,12 @@ if (import.meta.main) {
   // s484-boot-stack: the compile runs in a child with a bigger stack (see "The stack" above)
   const args = process.argv.slice(2);
   const parent = stackChildParent(args);
+  // the hidden marker is reserved: a leading one is always stripped; a malformed one is ignored (s484 r3 N4)
+  if (args[0]?.startsWith(STACK_CHILD_ARG)) args.shift();
   if (parent === null) {
     const relaunched = await relaunchWithStack(args);
     if (relaunched !== null) process.exit(relaunched);
   } else {
-    args.shift();
     adoptChildRole(parent);
   }
   try {

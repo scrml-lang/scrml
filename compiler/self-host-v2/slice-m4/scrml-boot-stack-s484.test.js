@@ -10,14 +10,17 @@
 //       in the child: scrml-boot-backfill-s474.test.js T2, which pins it on the default stack and on an
 //       8 MiB relaunch).
 //   S3  bootStackMb — the size and the cases that do not relaunch (Windows, 0, --inspect*, BUN_INSPECT);
-//       stackChildParent — the child role comes from the hidden argv marker only (s484 r2 R2, R4).
+//       stackChildParent — the child role comes from the hidden argv marker only, and only with a pid in it;
+//       S3b a malformed marker is stripped and ignored (s484 r2 R2, R4; r3 N4).
 //   S4  the cap compiles (s484 r1 F1: 4096 MiB = a 2^32 JSC option, which bun cannot start with).
-//   S5  the child dies with its parent (s484 r1 F2): a SIGKILLed parent's `dev` child exits, the port closes.
+//   S5  the child dies with its parent (s484 r1 F2): a SIGKILLed parent's `dev` child exits, the port closes
+//       (r3 N1: a zombie leader whose other threads still run is alive, and the port is polled until closed).
 //   S5b ... and so does a child busy in a long synchronous compile (s484 r2 R1: the watchdog is a Worker).
 //   S6  dropRelaunchEnv, and a scrml-boot spawned with Bun.spawn's default environment from inside a
 //       relaunched child runs normally (s484 r2 R2: that environment still carries the relaunch's variables).
 //   S7  a child killed by a core-dumping signal: the parent exits 128+n and is not re-raised (s484 r2 R5).
-//   S8  under a finite address-space limit (`ulimit -v`) the stack is not raised (s484 r2 R3).
+//   S8  under a finite address-space limit (`ulimit -v`) the stack is raised only at or above
+//       max(16 GiB, 8 × the size + 8 GiB) (s484 r2 R3, r3 N2).
 // POSIX only for S1 / S2 / S4–S8 (Windows does not relaunch; the slice-m4 suite does not run there).
 //
 // HERMETIC (s484 r1 F4): the tests may run under the big stack the docs recommend for a whole test run
@@ -39,7 +42,8 @@ const HELLO = "<program>\n  <main><p>hi</p></main>\n</program>\n";
 // the stack a plain `bun` gets by default (Linux / glibc's 8 MiB), set explicitly so an inherited one cannot leak in
 const DEFAULT_STACK_SH = 'ulimit -S -s 8192 2>/dev/null; exec "$@"';
 // a ring of N marked render declarations, each rendering the next twice: seconds of synchronous analysis
-// (~1000 members: many seconds on the 1 GiB relaunch; the analyze-unfold ring, docs/known-gaps.md)
+// (the analyze-unfold ring, docs/known-gaps.md). On the 1 GiB relaunch, unloaded (s484 r3, n=2 each):
+// ring1000 6.0 s, ring1200 8.8–9.2 s, ring1400 12.5 s
 function ring(n) {
   let s = "<program>\n";
   for (let i = 0; i < n; i++) {
@@ -57,14 +61,42 @@ function listening(port) {
   });
 }
 
-/** A process's state letter from /proc (null when there is no such process). A zombie ("Z") is not alive. */
+/** A process's state letter from /proc (null when there is no such process). */
 function procState(pid) {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
   } catch { return null; }
 }
-const alive = (pid) => { const s = procState(pid); return s !== null && s !== "Z" && s !== "X"; };
+
+/** A process's thread count from /proc (0 when there is no such process). */
+function procThreads(pid) {
+  try {
+    const m = /^Threads:\s*(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+    return m ? Number(m[1]) : 0;
+  } catch { return 0; }
+}
+
+/**
+ * Whether a process still runs. A zombie ("Z") counts as gone only once it is its thread group's last thread:
+ * a SIGKILLed multithreaded process's leader shows "Z" while its other threads still exit, and they hold the
+ * fd table — a listening socket stays open for that 5–15 ms (s484 r3 N1, the r2 review's zprobe).
+ */
+const alive = (pid) => {
+  const s = procState(pid);
+  if (s === null || s === "X") return false;
+  return s !== "Z" || procThreads(pid) > 1;
+};
+
+/** Whether the port stops accepting connections within `ms` (polled: the property a user sees). */
+async function closedWithin(port, ms) {
+  const end = Date.now() + ms;
+  while (await listening(port)) {
+    if (Date.now() > end) return false;
+    await Bun.sleep(50);
+  }
+  return true;
+}
 
 /** The pids whose parent is `pid`, from /proc (no procps needed; s484 r2 R7). */
 function childrenOf(pid) {
@@ -203,11 +235,25 @@ describe("S3 — bootStackMb: when and how big; stackChildParent: who is the chi
     const { stackChildParent, STACK_CHILD_ARG } = await import(CLI);
     expect(STACK_CHILD_ARG).toBe("--scrml-boot-stack-child=");
     expect(stackChildParent(["--scrml-boot-stack-child=4242", "compile", "x.scrml"])).toBe(4242);
-    expect(stackChildParent(["--scrml-boot-stack-child=junk", "compile"])).toBe(0);
+    expect(stackChildParent(["--scrml-boot-stack-child=1", "compile"])).toBe(1);
+    // only a positive decimal integer is a pid (s484 r3 N4): anything else is not a child's marker
+    for (const v of ["junk", "", "0", "-5", "1e3", "0x10", "007", " 42", "42 ", "4.2", "99999999999999999999"]) {
+      expect([v, stackChildParent([STACK_CHILD_ARG + v, "compile"])]).toEqual([v, null]);
+    }
     expect(stackChildParent(["compile", "--scrml-boot-stack-child=4242"])).toBe(null);
     expect(stackChildParent(["compile", "x.scrml"])).toBe(null);
     expect(stackChildParent([])).toBe(null);
   });
+});
+
+describe.if(posix)("S3b — a malformed child marker is stripped and ignored", () => {
+  test("--scrml-boot-stack-child=<not a pid> --help: the help, exit 0 (a launcher, not a child; not an unknown argument)", () => {
+    for (const v of ["junk", "-5", "0x10"]) {
+      const r = boot(["--scrml-boot-stack-child=" + v, "--help"]);
+      expect({ v, code: r.code }).toEqual({ v, code: 0 });
+      expect(r.out + r.err).toContain("SCRML_BOOT_STACK_MB");
+    }
+  }, 120000);
 });
 
 describe.if(posix)("S4 — the cap compiles (4096 MiB would not start bun)", () => {
@@ -230,7 +276,8 @@ describe.if(posix)("S5 — the relaunched child dies with its parent", () => {
       process.kill(p.pid, "SIGKILL");
       await p.exited;
       expect(await waitGone(child, 5000)).toBe(true);
-      expect(await listening(port)).toBe(false);
+      // polled, not read once: under load a socket can outlive its process's /proc state by milliseconds
+      expect(await closedWithin(port, 5000)).toBe(true);
     } finally {
       try { p.kill("SIGKILL"); } catch { /* gone */ }
       if (child) try { process.kill(child, "SIGKILL"); } catch { /* gone */ }
@@ -238,8 +285,9 @@ describe.if(posix)("S5 — the relaunched child dies with its parent", () => {
   }, 180000);
 
   test("S5b: SIGKILL to a parent whose child is in a long synchronous compile: the child exits within a few seconds", async () => {
-    // a ring of 1000 marked declarations: many seconds of analysis on the main thread (it ends in errors)
-    const f = source("ring.scrml", ring(1000));
+    // a ring of 1200 marked declarations: ~9 s of analysis on the main thread (it ends in errors), 6× the
+    // kill delay below, so a runner twice as fast still kills it mid-compile (s484 r3 N5)
+    const f = source("ring.scrml", ring(1200));
     const p = Bun.spawn(["bun", CLI, "compile", f, "-o", join(tmp, "ring-out")], { cwd: ROOT, env: bootEnv({}), stdout: "pipe", stderr: "pipe" });
     let child = 0;
     try {
@@ -314,14 +362,32 @@ describe.if(posix)("S7 — a child killed by a signal: re-raised when it termina
   }
 });
 
-describe.if(posix)("S8 — under a finite address-space limit the stack is not raised", () => {
+describe.if(posix)("S8 — under a finite address-space limit the stack is raised only at max(16 GiB, 8 × size + 8 GiB)", () => {
+  // with RLIMIT_AS too small, the raised stack's growth hits it before JSC's budget: a segfault (s484 r2 R3)
+  const AS = (kib) => `ulimit -c 0 2>/dev/null; ulimit -S -s 8192 2>/dev/null; ulimit -v ${kib} || exit 99; exec "$@"`;
+  const GiB = 1024 * 1024; // KiB
+
   test("ulimit -v 4 GiB: hello compiles; 20,000 parentheses end in the RangeError (exit 2), not a SIGSEGV", () => {
-    // with RLIMIT_AS finite, the raised stack's growth hits it before JSC's budget: a segfault (s484 r2 R3)
-    const AS = 'ulimit -c 0 2>/dev/null; ulimit -S -s 8192 2>/dev/null; ulimit -v 4194304 || exit 99; exec "$@"';
-    const hello = boot(["compile", source("as-hello.scrml", HELLO), "-o", join(tmp, "as-hello")], {}, { sh: AS });
+    const hello = boot(["compile", source("as-hello.scrml", HELLO), "-o", join(tmp, "as-hello")], {}, { sh: AS(4 * GiB) });
     expect({ code: hello.code, err: hello.err }).toEqual({ code: 0, err: "" });
-    const deep = boot(["compile", source("as-deep.scrml", DEEP), "-o", join(tmp, "as-deep")], {}, { sh: AS });
+    const deep = boot(["compile", source("as-deep.scrml", DEEP), "-o", join(tmp, "as-deep")], {}, { sh: AS(4 * GiB) });
     expect({ code: deep.code, signal: deep.signal }).toEqual({ code: 2, signal: null });
     expect(deep.err).toContain("Maximum call stack size exceeded");
   }, 120000);
+
+  test("at the threshold the stack is raised; 1 KiB below it, it is not (s484 r3 N2)", () => {
+    const f = source("as-deep-t.scrml", DEEP);
+    const run = (kib, env, out) => boot(["compile", f, "-o", join(tmp, out)], env, { sh: AS(kib) });
+    // the default 1 GiB: the threshold is the 16 GiB floor
+    const at16 = run(16 * GiB, {}, "as-t16");
+    expect({ code: at16.code, signal: at16.signal, err: at16.err }).toEqual({ code: 0, signal: null, err: "" });
+    const below16 = run(16 * GiB - 1, {}, "as-t16b");
+    expect({ code: below16.code, signal: below16.signal }).toEqual({ code: 2, signal: null });
+    expect(below16.err).toContain("Maximum call stack size exceeded");
+    // 2 GiB: 8 × 2 + 8 = 24 GiB, so 16 GiB is below it
+    const big16 = run(16 * GiB, { SCRML_BOOT_STACK_MB: "2048" }, "as-b16");
+    expect({ code: big16.code, signal: big16.signal }).toEqual({ code: 2, signal: null });
+    const big24 = run(24 * GiB, { SCRML_BOOT_STACK_MB: "2048" }, "as-b24");
+    expect({ code: big24.code, signal: big24.signal, err: big24.err }).toEqual({ code: 0, signal: null, err: "" });
+  }, 180000);
 });
