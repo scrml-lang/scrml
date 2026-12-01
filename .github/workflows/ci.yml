@@ -374,8 +374,8 @@ jobs:
       - name: Every blocking job is in gate.needs (scripts/ci-shards.ts needs)
         if: ${{ !cancelled() }}
         run: bun scripts/ci-shards.ts needs .github/workflows/ci.yml
-      # S473 — the Windows ratchet's baseline: every entry names an OPEN gap in docs/known-gaps.md and a
-      # file that exists. Here (Linux, every PR) because the windows job itself is path-filtered: a PR that
+      # S473 — the Windows ratchet's baseline: every entry names a gap in docs/known-gaps.md that is not
+      # closed (open-class, carried or nominal) and a file that exists. Here (Linux, every PR) because the windows job itself is path-filtered: a PR that
       # resolves a gap must not leave a baseline entry pointing at it.
       - name: Windows baseline is valid (scripts/windows-ratchet.ts validate)
         if: ${{ !cancelled() }}
@@ -765,7 +765,7 @@ jobs:
   # #1673 each merged with a red `windows` on their own PR, because a new failure looked like the old
   # ones. Now the suites run with junit, failed tests outside the baseline get ONE retry (their files
   # re-run once), and `scripts/windows-ratchet.ts judge` decides: it FAILS on a failure not in
-  # `.github/windows-baseline.json` (each entry tied to an open gap) and on a baseline entry that passes,
+  # `.github/windows-baseline.json` (each entry tied to a gap that is not closed) and on a baseline entry that passes,
   # is skipped or no longer exists. The test steps themselves never fail the job; the judge does.
   # main's windows history (latest conclusion, first red SHA) is reported nightly by
   # `windows-main-report.yml`, because path-filtered PRs skip the suites.

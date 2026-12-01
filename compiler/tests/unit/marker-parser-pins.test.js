@@ -254,10 +254,11 @@ describe("@gap (windows-ratchet.gapStatuses) — converged onto parseGapMarkers 
 
   // ⛑ S484 (PA ruling on #2183) — "open" is decided by state.ts's classifyGapStatus, not by the one
   // word `resolved`. Every status it classifies CLOSED is refused, `carried` (impl#1 will not be fixed
-  // for it; the defect is live) is accepted, and so is every OPEN-class status.
-  test("a closed-class gap (fixed, deferred) cannot excuse a failing test; carried and open-class can", () => {
+  // for it; the defect is live) is accepted, and so are `nominal` and every OPEN-class status.
+  test("a closed-class gap (fixed, deferred) cannot excuse a failing test; carried, nominal and open-class can", () => {
     const md = [
       ["g-fixed", "fixed"], ["g-deferred", "deferred"], ["g-carried", "carried"], ["g-narrowed", "narrowed"],
+      ["g-nom", "nominal"],
     ].map(([id, st]) => `<!-- @gap id=${id} sev=MED status=${st} -->`).join("\n");
     const gaps = gapStatuses(md);
     const check = (gap) => validateBaseline({ entries: [{ file: "a.test.js", test: "t", gap, reason: "why" }] }, gaps, () => true);
@@ -267,6 +268,7 @@ describe("@gap (windows-ratchet.gapStatuses) — converged onto parseGapMarkers 
     // Controls: accepted before and after.
     expect(check("g-carried")).toEqual([]);
     expect(check("g-narrowed")).toEqual([]);
+    expect(check("g-nom")).toEqual([]); // nominal: spec'd but unbuilt, the work is live
   });
 
   test("a status classifyGapStatus does not know is refused, not read as open", () => {
