@@ -218,6 +218,21 @@ describe("a bound `annotation-xml` encoding builds the children in the context i
     ]);
   }, 240000);
 
+  // S484 r3 (#2176 r2 review F-MED-2; PA ruling): a hole inside an HTML `<template>` in the HTML position
+  // is refused at compile time (the review's d_templateH rendered on main, and was page-dead with the HTML
+  // arm). A `<template>` with static content, and a hole after it, build in both arms with the page alive.
+  test("a `<template>` in the children: static content builds in both arms; a hole inside it does not compile", async () => {
+    if (skip()) return;
+    expect(() => build(P(`let <enc:string="text/html"/>\nlet <c:int=0/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)><template><mi>\${@c}</mi></template></annotation-xml></math></main>`)))
+      .toThrow(/E-HTML-PARSER-REPAIR/);
+    const out = build(P(`let <enc:string="text/html"/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)><template><mi>x</mi></template><mi class="t">\${@enc}</mi></annotation-xml></math><b id="after" class="t">after</b></main>`));
+    const r = await run(out, ".t", [".x", ".h"]);
+    expect(r.errors).toEqual([]);
+    expect(r.seen.map((s) => s.bad)).toEqual([[], [], []]);
+    expect(r.seen.map((s) => s.ns)).toEqual([["xhtml", "xhtml"], ["MathML", "xhtml"], ["xhtml", "xhtml"]]);
+    expect(r.seen.map((s) => s.txt)).toEqual([["text/html", "after"], ["x", "after"], ["Text/HTML", "after"]]);
+  }, 240000);
+
   test("a STATIC encoding is unchanged: `encoding=\"text/html\"` HTML, none MathML", async () => {
     if (skip()) return;
     const out = build(P(`<main id="o"><math><annotation-xml encoding="text/html"><a>t</a></annotation-xml><annotation-xml><circle r="1"/></annotation-xml></math></main>`));
