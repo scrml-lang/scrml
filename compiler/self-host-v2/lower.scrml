@@ -6483,14 +6483,57 @@ ${
         // components each rendering the next took time exponential in its depth (25 deep: 11 s; 30: over
         // 300 s).
         if (!sub.live) return { fs: out, m: m };
+        // s484 (lane s484-lower-star-fans): kid k's list is merged without a key test for its LINKED refs.
+        // When d is starFree, every linked ref in kid k's list is `.Kid(I, k, …)` wrapped in links
+        // (liveKidFields above) — never another kid's (another k). And when d's own renders holds no
+        // Star its views name an instance through (hasLiveStar with this Sub), the linked refs namedFields
+        // gave above are d's own: `I` itself and `.HandleOf(I, h)` — never `.Kid(I, …)`-rooted. So a linked
+        // field of kid k is new here. Its list is deduped already (addFields built it, or it is a stored
+        // one renamed one-to-one), so only its link-free fields (`.Shared`, another declaration's
+        // `.Alias`) are tested, against the link-free keys so far. The same list as addFields, without
+        // building and searching the long keys of the kids' fields (a chain of 400 Star kids each binding
+        // its own field: `lower` 2.3 s with addFields here). Otherwise addFields, as before.
+        const free: boolean = starFree(r, d) && !hasLiveStar(p, rs, sub);
+        let keys: string = withFreeKeys("|", out);
         let k = 0;
         for (const v of mountedInstances(rs)) {
             const ko: FieldsOut = kidFields(p, r, v, sub, k, seen2, m);
-            out = addFields(out, ko.fs);
+            if (free) {
+                const known: string = keys;
+                const keep: ValidityOf[] = ko.fs.filter(y => linkedField(y) || known.indexOf("|" + fieldKey(y) + "|") < 0);
+                out = out.concat(keep);
+                keys = withFreeKeys(keys, keep);
+            } else {
+                out = addFields(out, ko.fs);
+            }
             m = ko.m;
             k = k + 1;
         }
         return { fs: out, m: m };
+    }
+
+    // `keys` ("|"-separated, ending in "|") with the keys of the link-free fields of `fs` added.
+    fn withFreeKeys(keys: string, fs: ValidityOf[]) -> string {
+        return keys + fs.filter(f => !linkedField(f)).map(f => fieldKey(f) + "|").join("");
+    }
+
+    // Whether a field's instance is a `.Kid` / `.HandleOf` (has links — `links` below).
+    fn linkedField(f: ValidityOf) -> boolean {
+        return match f {
+            .OfField(inst: i) :> linkedInst(i),
+            .OfDecl(inst: i) :> linkedInst(i)
+        };
+    }
+
+    fn linkedInst(i: InstRef) -> boolean {
+        return match i {
+            .Kid :> true,
+            .HandleOf :> true,
+            .Shared :> false,
+            .Lexical :> false,
+            .Alias :> false,
+            .Narrowed :> false
+        };
     }
 
     fn kidFields(p: CoreProgram, r: DeclReach[], v: View, sub: Sub, k: int, seen: int[], m: UseMemo) -> FieldsOut {
@@ -6616,11 +6659,7 @@ ${
     // linked ref is that instance wrapped in links (liveKidFields above) — keep its outer links, put
     // `to` in place of its innermost `n`; a link-free ref is kept.
     fn rebasedFields(fs: ValidityOf[], n: int, to: InstRef) -> ValidityOf[] {
-        let out: ValidityOf[] = [];
-        for (const f of fs) {
-            out = out.concat([rebasedField(f, n, to)]);
-        }
-        return out;
+        return fs.map(f => rebasedField(f, n, to));
     }
 
     fn rebasedField(f: ValidityOf, n: int, to: InstRef) -> ValidityOf {
