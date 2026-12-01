@@ -9,18 +9,23 @@
 //   S2  the relaunch keeps the exit statuses: 1 for a compile error, 2 for usage (2 for an internal crash
 //       in the child: scrml-boot-backfill-s474.test.js T2, which pins it on the default stack and on an
 //       8 MiB relaunch).
-//   S3  bootStackMb — the size and the cases that do not relaunch (Windows, the child itself, 0, --inspect).
+//   S3  bootStackMb — the size and the cases that do not relaunch (Windows, 0, --inspect*, BUN_INSPECT);
+//       stackChildParent — the child role comes from the hidden argv marker only (s484 r2 R2, R4).
 //   S4  the cap compiles (s484 r1 F1: 4096 MiB = a 2^32 JSC option, which bun cannot start with).
 //   S5  the child dies with its parent (s484 r1 F2): a SIGKILLed parent's `dev` child exits, the port closes.
-//   S6  adoptChildRole — the child's own environment is dropped (s484 r1 F6).
-// POSIX only for S1 / S2 / S4 / S5 (Windows does not relaunch; the slice-m4 suite does not run there).
+//   S5b ... and so does a child busy in a long synchronous compile (s484 r2 R1: the watchdog is a Worker).
+//   S6  dropRelaunchEnv, and a scrml-boot spawned with Bun.spawn's default environment from inside a
+//       relaunched child runs normally (s484 r2 R2: that environment still carries the relaunch's variables).
+//   S7  a child killed by a core-dumping signal: the parent exits 128+n and is not re-raised (s484 r2 R5).
+//   S8  under a finite address-space limit (`ulimit -v`) the stack is not raised (s484 r2 R3).
+// POSIX only for S1 / S2 / S4–S8 (Windows does not relaunch; the slice-m4 suite does not run there).
 //
 // HERMETIC (s484 r1 F4): the tests may run under the big stack the docs recommend for a whole test run
 // (`ulimit -S -s 1048576; BUN_JSC_maxPerThreadStackUsage=…`), so every spawn strips the relaunch's
 // variables, and a "default stack" leg sets an explicit 8 MiB soft limit instead of inheriting one.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { connect as tcpConnect } from "node:net";
@@ -33,6 +38,16 @@ const DEEP = "<program>\n  let <x:int=" + "(".repeat(20000) + "1" + ")".repeat(2
 const HELLO = "<program>\n  <main><p>hi</p></main>\n</program>\n";
 // the stack a plain `bun` gets by default (Linux / glibc's 8 MiB), set explicitly so an inherited one cannot leak in
 const DEFAULT_STACK_SH = 'ulimit -S -s 8192 2>/dev/null; exec "$@"';
+// a ring of N marked render declarations, each rendering the next twice: seconds of synchronous analysis
+// (~1000 members: many seconds on the 1 GiB relaunch; the analyze-unfold ring, docs/known-gaps.md)
+function ring(n) {
+  let s = "<program>\n";
+  for (let i = 0; i < n; i++) {
+    const nx = `r${(i + 1) % n}`;
+    s += `<r${i} d:int=3>\n</> renders <g><b>x${i}</b><math><${nx} d=(d - 1) if=(d > 0)/></math><annotation-xml><svg><${nx} d=(d - 1) if=(d > 0)/></svg></annotation-xml></g>\n`;
+  }
+  return s + '<main id="o"><svg><r0/></svg></main>\n</program>\n';
+}
 
 /** Whether something accepts a TCP connection on 127.0.0.1:port (raw TCP: a shard may have happy-dom's global fetch). */
 function listening(port) {
@@ -40,6 +55,28 @@ function listening(port) {
     const s = tcpConnect(port, "127.0.0.1", () => { s.destroy(); res(true); });
     s.on("error", () => res(false));
   });
+}
+
+/** A process's state letter from /proc (null when there is no such process). A zombie ("Z") is not alive. */
+function procState(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+  } catch { return null; }
+}
+const alive = (pid) => { const s = procState(pid); return s !== null && s !== "Z" && s !== "X"; };
+
+/** The pids whose parent is `pid`, from /proc (no procps needed; s484 r2 R7). */
+function childrenOf(pid) {
+  const kids = [];
+  for (const d of readdirSync("/proc")) {
+    if (!/^\d+$/.test(d)) continue;
+    try {
+      const stat = readFileSync(`/proc/${d}/stat`, "utf8");
+      if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) === pid) kids.push(Number(d));
+    } catch { /* gone */ }
+  }
+  return kids;
 }
 
 let tmp;
@@ -51,23 +88,52 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 /** The env a spawned scrml-boot gets: the relaunch's variables stripped unless the test sets them. */
 function bootEnv(env) {
   const e = { ...process.env, NO_COLOR: "1", ...env };
-  // the test's own process must not look like a relaunched child, or like a user who turned it off / set JSC
-  for (const k of ["SCRML_BOOT_STACK_CHILD", "SCRML_BOOT_STACK_OWNS_JSC", "SCRML_BOOT_STACK_MB", "BUN_JSC_maxPerThreadStackUsage"]) {
+  // the test's own process must not look like a user who turned it off / set JSC / runs a debugger
+  for (const k of ["SCRML_BOOT_STACK_CHILD", "SCRML_BOOT_STACK_OWNS_JSC", "SCRML_BOOT_STACK_MB", "BUN_JSC_maxPerThreadStackUsage", "BUN_INSPECT"]) {
     if (!(k in env)) delete e[k];
   }
   return e;
 }
 
-function boot(args, env = {}, { defaultStack = false } = {}) {
-  const cmd = defaultStack && posix ? ["/bin/sh", "-c", DEFAULT_STACK_SH, "sh", "bun", CLI, ...args] : ["bun", CLI, ...args];
+function boot(args, env = {}, { defaultStack = false, sh = null } = {}) {
+  const cmd = sh && posix ? ["/bin/sh", "-c", sh, "sh", "bun", CLI, ...args]
+    : defaultStack && posix ? ["/bin/sh", "-c", DEFAULT_STACK_SH, "sh", "bun", CLI, ...args] : ["bun", CLI, ...args];
   const p = Bun.spawnSync(cmd, { cwd: ROOT, env: bootEnv(env), stdout: "pipe", stderr: "pipe" });
-  return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+  return { code: p.exitCode, signal: p.signalCode ?? null, out: p.stdout.toString(), err: p.stderr.toString() };
 }
 
 function source(name, text) {
   const f = join(tmp, name);
   writeFileSync(f, text);
   return f;
+}
+
+/** Start `scrml-boot dev` (via `/bin/sh -c sh` when given); resolves once it serves, with the relaunched child's pid. */
+async function devUp(name, sh = null) {
+  const f = source(name + ".scrml", HELLO);
+  const args = ["dev", f, "-o", join(tmp, name + "-out"), "--port", "0"];
+  const p = Bun.spawn(sh ? ["/bin/sh", "-c", sh, "sh", "bun", CLI, ...args] : ["bun", CLI, ...args], {
+    cwd: ROOT, env: bootEnv({}), stdout: "pipe", stderr: "pipe",
+  });
+  const reader = p.stderr.getReader();
+  let log = "";
+  const end = Date.now() + 120000;
+  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(log)) {
+    if (Date.now() > end) { p.kill("SIGKILL"); throw new Error("dev server: timed out\n" + log); }
+    const { value, done } = await reader.read();
+    if (done) throw new Error("dev server exited:\n" + log);
+    log += new TextDecoder().decode(value);
+  }
+  reader.releaseLock();
+  const port = Number(/http:\/\/127\.0\.0\.1:(\d+)\//.exec(log)[1]);
+  const kids = childrenOf(p.pid);
+  return { p, port, kids, child: kids.length === 1 ? kids[0] : 0 };
+}
+
+async function waitGone(pid, ms) {
+  const end = Date.now() + ms;
+  while (alive(pid) && Date.now() < end) await Bun.sleep(50);
+  return !alive(pid);
 }
 
 describe.if(posix)("S1 — a program deeper than the default stack compiles", () => {
@@ -102,7 +168,7 @@ describe.if(posix)("S2 — the relaunch keeps the exit statuses", () => {
   // an internal crash in the relaunched child (exit 2): scrml-boot-backfill-s474.test.js T2, "an 8 MiB relaunch"
 });
 
-describe("S3 — bootStackMb: when and how big", () => {
+describe("S3 — bootStackMb: when and how big; stackChildParent: who is the child", () => {
   test("default 1024 MiB; SCRML_BOOT_STACK_MB sets it, clamped to [8, 2048]; 0 / negative = no relaunch", async () => {
     const { bootStackMb, BOOT_STACK_MB, BOOT_STACK_MAX_MB } = await import(CLI);
     expect(BOOT_STACK_MB).toBe(1024);
@@ -119,15 +185,28 @@ describe("S3 — bootStackMb: when and how big", () => {
     expect(bootStackMb({ SCRML_BOOT_STACK_MB: "-1" }, "linux", [])).toBe(null);
   });
 
-  test("never on Windows, never again in the relaunched child, never under --inspect", async () => {
+  test("never on Windows, never under a debugger (--inspect*, BUN_INSPECT); an env marker is not a role", async () => {
     const { bootStackMb } = await import(CLI);
     expect(bootStackMb({}, "win32", [])).toBe(null);
     expect(bootStackMb({ SCRML_BOOT_STACK_MB: "512" }, "win32", [])).toBe(null);
-    expect(bootStackMb({ SCRML_BOOT_STACK_CHILD: "1" }, "linux", [])).toBe(null);
-    expect(bootStackMb({ SCRML_BOOT_STACK_CHILD: "4242" }, "linux", [])).toBe(null);
     for (const a of ["--inspect", "--inspect=127.0.0.1:9229", "--inspect-brk", "--inspect-wait"]) {
       expect([a, bootStackMb({}, "linux", [a])]).toEqual([a, null]);
     }
+    expect(bootStackMb({ BUN_INSPECT: "127.0.0.1:39565" }, "linux", [])).toBe(null);
+    expect(bootStackMb({ BUN_INSPECT: "ws://localhost:6499/x" }, "linux", [])).toBe(null);
+    expect(bootStackMb({ BUN_INSPECT: "" }, "linux", [])).toBe(1024);
+    // r1's env marker leaked through Bun.spawn's start-time environment (s484 r2 R2): it no longer means anything
+    expect(bootStackMb({ SCRML_BOOT_STACK_CHILD: "4242" }, "linux", [])).toBe(1024);
+  });
+
+  test("the child role is the hidden first argument --scrml-boot-stack-child=<pid>, and nothing else", async () => {
+    const { stackChildParent, STACK_CHILD_ARG } = await import(CLI);
+    expect(STACK_CHILD_ARG).toBe("--scrml-boot-stack-child=");
+    expect(stackChildParent(["--scrml-boot-stack-child=4242", "compile", "x.scrml"])).toBe(4242);
+    expect(stackChildParent(["--scrml-boot-stack-child=junk", "compile"])).toBe(0);
+    expect(stackChildParent(["compile", "--scrml-boot-stack-child=4242"])).toBe(null);
+    expect(stackChildParent(["compile", "x.scrml"])).toBe(null);
+    expect(stackChildParent([])).toBe(null);
   });
 });
 
@@ -144,33 +223,38 @@ describe.if(posix)("S4 — the cap compiles (4096 MiB would not start bun)", () 
 
 describe.if(posix)("S5 — the relaunched child dies with its parent", () => {
   test("SIGKILL to a `dev` parent: the child exits within a few seconds and the port closes", async () => {
-    const f = source("dev.scrml", HELLO);
-    const p = Bun.spawn(["bun", CLI, "dev", f, "-o", join(tmp, "dev-out"), "--port", "0"], {
-      cwd: ROOT, env: bootEnv({}), stdout: "pipe", stderr: "pipe",
-    });
-    const reader = p.stderr.getReader();
-    let log = "";
-    let child = 0;
+    const { p, port, kids, child } = await devUp("dev");
     try {
-      const end = Date.now() + 120000;
-      while (!/http:\/\/127\.0\.0\.1:\d+\//.test(log)) {
-        if (Date.now() > end) throw new Error("dev server: timed out\n" + log);
-        const { value, done } = await reader.read();
-        if (done) throw new Error("dev server exited:\n" + log);
-        log += new TextDecoder().decode(value);
-      }
-      const port = Number(/http:\/\/127\.0\.0\.1:(\d+)\//.exec(log)[1]);
-      const kids = Bun.spawnSync(["pgrep", "-P", String(p.pid)], { stdout: "pipe" }).stdout.toString().trim().split("\n").filter(Boolean);
       expect(kids.length).toBe(1);
-      child = Number(kids[0]);
       expect(await listening(port)).toBe(true);
       process.kill(p.pid, "SIGKILL");
       await p.exited;
-      const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-      const gone = Date.now() + 5000;
-      while (alive(child) && Date.now() < gone) await Bun.sleep(100);
-      expect(alive(child)).toBe(false);
+      expect(await waitGone(child, 5000)).toBe(true);
       expect(await listening(port)).toBe(false);
+    } finally {
+      try { p.kill("SIGKILL"); } catch { /* gone */ }
+      if (child) try { process.kill(child, "SIGKILL"); } catch { /* gone */ }
+    }
+  }, 180000);
+
+  test("S5b: SIGKILL to a parent whose child is in a long synchronous compile: the child exits within a few seconds", async () => {
+    // a ring of 1000 marked declarations: many seconds of analysis on the main thread (it ends in errors)
+    const f = source("ring.scrml", ring(1000));
+    const p = Bun.spawn(["bun", CLI, "compile", f, "-o", join(tmp, "ring-out")], { cwd: ROOT, env: bootEnv({}), stdout: "pipe", stderr: "pipe" });
+    let child = 0;
+    try {
+      const end = Date.now() + 60000;
+      while (!child && Date.now() < end) { await Bun.sleep(50); child = childrenOf(p.pid)[0] ?? 0; }
+      expect(child).toBeGreaterThan(0);
+      await Bun.sleep(1500); // well into the compile
+      expect(alive(child)).toBe(true);
+      process.kill(p.pid, "SIGKILL");
+      await p.exited;
+      const t0 = Date.now();
+      expect(await waitGone(child, 5000)).toBe(true);
+      const err = await new Response(p.stderr).text();
+      // cut short by the watchdog, not finished: no summary line
+      expect({ ms: Date.now() - t0 < 5000, err: err.trim() }).toEqual({ ms: true, err: "scrml-boot: the launching process is gone; exiting" });
     } finally {
       try { p.kill("SIGKILL"); } catch { /* gone */ }
       if (child) try { process.kill(child, "SIGKILL"); } catch { /* gone */ }
@@ -178,14 +262,66 @@ describe.if(posix)("S5 — the relaunched child dies with its parent", () => {
   }, 180000);
 });
 
-describe("S6 — adoptChildRole drops the relaunch's environment", () => {
-  test("SCRML_BOOT_STACK_CHILD goes; the JSC option goes only when the parent set it", async () => {
-    const { adoptChildRole } = await import(CLI);
-    const owned = { SCRML_BOOT_STACK_CHILD: "1", SCRML_BOOT_STACK_OWNS_JSC: "1", BUN_JSC_maxPerThreadStackUsage: "1073741824", KEEP: "x" };
-    adoptChildRole(owned);
+describe("S6 — the relaunch's environment, and a scrml-boot spawned from inside a relaunched child", () => {
+  test("dropRelaunchEnv: the JSC option goes only when a scrml-boot set it", async () => {
+    const { dropRelaunchEnv } = await import(CLI);
+    const owned = { SCRML_BOOT_STACK_OWNS_JSC: "1", BUN_JSC_maxPerThreadStackUsage: "1073741824", KEEP: "x" };
+    dropRelaunchEnv(owned);
     expect(owned).toEqual({ KEEP: "x" });
-    const users = { SCRML_BOOT_STACK_CHILD: "1", BUN_JSC_maxPerThreadStackUsage: "60000000" };
-    adoptChildRole(users);
+    const users = { BUN_JSC_maxPerThreadStackUsage: "60000000" };
+    dropRelaunchEnv(users);
     expect(users).toEqual({ BUN_JSC_maxPerThreadStackUsage: "60000000" });
   });
+
+  test.if(posix)("user code in a relaunched child Bun.spawns scrml-boot with the default env: it compiles (exit 0)", () => {
+    // the environment a relaunched child starts with (plus r1's leaked pid marker), on an 8 MiB stack; the
+    // user code does what the child does (dropRelaunchEnv), then spawns with Bun.spawnSync's default env —
+    // which in bun is the START-TIME environment, so the relaunch's variables still reach the nested process
+    const inner = source("inner.js", `
+      const { dropRelaunchEnv } = await import(${JSON.stringify(CLI)});
+      dropRelaunchEnv();
+      delete process.env.SCRML_BOOT_STACK_CHILD;
+      const seen = Bun.spawnSync(["/bin/sh", "-c", "echo $SCRML_BOOT_STACK_OWNS_JSC/$BUN_JSC_maxPerThreadStackUsage/$SCRML_BOOT_STACK_CHILD"], { stdout: "pipe" });
+      const r = Bun.spawnSync([process.execPath, ${JSON.stringify(CLI)}, "compile", ${JSON.stringify(source("nested.scrml", DEEP))}, "-o", ${JSON.stringify(join(tmp, "nested-out"))}], { stdout: "pipe", stderr: "pipe" });
+      console.log(JSON.stringify({ seen: seen.stdout.toString().trim(), code: r.exitCode, err: r.stderr.toString(), out: r.stdout.toString() }));
+    `);
+    const env = bootEnv({ SCRML_BOOT_STACK_CHILD: String(process.pid), SCRML_BOOT_STACK_OWNS_JSC: "1", BUN_JSC_maxPerThreadStackUsage: "8388608" });
+    const p = Bun.spawnSync(["/bin/sh", "-c", DEFAULT_STACK_SH, "sh", "bun", inner], { cwd: tmp, env, stdout: "pipe", stderr: "pipe" });
+    const r = JSON.parse(p.stdout.toString().trim().split("\n").pop());
+    // the premise: the deletes did not reach Bun.spawn's default env
+    expect(r.seen).toBe(`1/8388608/${process.pid}`);
+    // the nested scrml-boot is a fresh launcher (not a "child" of a parent it does not have: no exit 129),
+    // and replaces the leaked 8 MiB option with its own 1 GiB, so 20,000 parentheses compile
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+    expect(r.out).toContain("✓ compiled");
+  }, 120000);
+});
+
+describe.if(posix)("S7 — a child killed by a signal: re-raised when it terminates, 128+n when it dumps core", () => {
+  for (const [sig, n, raised] of [["SIGQUIT", 3, false], ["SIGTERM", 15, true]]) {
+    test(`${sig} to the child alone: the parent ${raised ? "dies of it" : `exits ${128 + n} and is not killed by it`}`, async () => {
+      const { p, kids, child } = await devUp("sig-" + sig, 'ulimit -c 0 2>/dev/null; exec "$@"');
+      try {
+        expect(kids.length).toBe(1);
+        process.kill(child, sig);
+        await p.exited;
+        expect({ code: p.exitCode, signal: p.signalCode ?? null }).toEqual(raised ? { code: null, signal: sig } : { code: 128 + n, signal: null });
+      } finally {
+        try { p.kill("SIGKILL"); } catch { /* gone */ }
+        if (child) try { process.kill(child, "SIGKILL"); } catch { /* gone */ }
+      }
+    }, 180000);
+  }
+});
+
+describe.if(posix)("S8 — under a finite address-space limit the stack is not raised", () => {
+  test("ulimit -v 4 GiB: hello compiles; 20,000 parentheses end in the RangeError (exit 2), not a SIGSEGV", () => {
+    // with RLIMIT_AS finite, the raised stack's growth hits it before JSC's budget: a segfault (s484 r2 R3)
+    const AS = 'ulimit -c 0 2>/dev/null; ulimit -S -s 8192 2>/dev/null; ulimit -v 4194304 || exit 99; exec "$@"';
+    const hello = boot(["compile", source("as-hello.scrml", HELLO), "-o", join(tmp, "as-hello")], {}, { sh: AS });
+    expect({ code: hello.code, err: hello.err }).toEqual({ code: 0, err: "" });
+    const deep = boot(["compile", source("as-deep.scrml", DEEP), "-o", join(tmp, "as-deep")], {}, { sh: AS });
+    expect({ code: deep.code, signal: deep.signal }).toEqual({ code: 2, signal: null });
+    expect(deep.err).toContain("Maximum call stack size exceeded");
+  }, 120000);
 });

@@ -23,11 +23,12 @@ beforeAll(() => {
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 // s484 boot-stack r1 (F4): hermetic against an inherited relaunch / big stack. The relaunch's variables are
-// stripped unless a test sets them (a leaked SCRML_BOOT_STACK_CHILD would silently skip the relaunch), and
-// `defaultStack` runs under an explicit 8 MiB soft stack limit instead of whatever the test run inherited.
+// stripped unless a test sets them (a leaked JSC option or BUN_INSPECT would change what the relaunch does;
+// r2: the child role is an argv marker now, so SCRML_BOOT_STACK_CHILD is stripped only as a stale r1 leak),
+// and `defaultStack` runs under an explicit 8 MiB soft stack limit instead of whatever the test run inherited.
 function boot(args, env = {}, { defaultStack = false } = {}) {
   const e = { ...process.env, NO_COLOR: "1", ...env };
-  for (const k of ["SCRML_BOOT_STACK_CHILD", "SCRML_BOOT_STACK_OWNS_JSC", "SCRML_BOOT_STACK_MB", "BUN_JSC_maxPerThreadStackUsage"]) {
+  for (const k of ["SCRML_BOOT_STACK_CHILD", "SCRML_BOOT_STACK_OWNS_JSC", "SCRML_BOOT_STACK_MB", "BUN_JSC_maxPerThreadStackUsage", "BUN_INSPECT"]) {
     if (!(k in env)) delete e[k];
   }
   const cmd = defaultStack && process.platform !== "win32"

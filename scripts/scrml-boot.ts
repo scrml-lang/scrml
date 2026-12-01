@@ -66,7 +66,8 @@
  * THE STACK (s484-boot-stack). Run as a command, scrml-boot relaunches itself once in a child with a 1 GiB
  * stack (RLIMIT_STACK + BUN_JSC_maxPerThreadStackUsage; SCRML_BOOT_STACK_MB sets it, 0 turns it off), so a
  * deeply nested program compiles instead of ending in "Maximum call stack size exceeded". Not on Windows,
- * nor under `bun --inspect*` (SCRML_BOOT_STACK_MB=0 is the way to debug: one process, the default stack). See "The stack" above `import.meta.main` for why and what was measured.
+ * nor under `bun --inspect*` / BUN_INSPECT (SCRML_BOOT_STACK_MB=0 is the way to debug: one process, the default stack);
+ * the stack is not raised under a finite `ulimit -v`. See "The stack" above `import.meta.main` for why and what was measured.
  */
 
 import { Database } from "bun:sqlite";
@@ -1471,7 +1472,8 @@ Environment:
   SCRML_BOOT_STACK_MB=<n>  The stack the compile runs with, MiB (default 1024, at most 2048; capped by
                            \`ulimit -H -s\`). scrml-boot relaunches itself once with it, so deep programs
                            do not overflow the default stack. 0 = do not relaunch (the default stack;
-                           use it to debug). Not on Windows, nor under bun --inspect
+                           use it to debug). Not on Windows, nor under bun --inspect /
+                           BUN_INSPECT; not raised under a finite \`ulimit -v\`
 
 Exit status: 0 compiled · 1 compile errors · 2 usage or internal error.`;
 
@@ -1588,24 +1590,50 @@ async function main(argv: string[]): Promise<number> {
 // hard limit where that is smaller (e.g. a macOS default; not measured there). Only the SOFT limit moves, so
 // the child's hard limit stays what it was (s484 r1 F5). The child does the work, with the same stdio, cwd
 // and arguments; the parent forwards SIGINT / SIGTERM / SIGHUP / SIGQUIT / SIGUSR1 / SIGUSR2 to it and
-// exits with its status (a child killed by a signal is re-raised on the parent). The child sees
-// SCRML_BOOT_STACK_CHILD=<the parent's pid> and does not relaunch again. Cost: one more bun start (~40 ms)
-// per command, and under `dev` a second bun process (~32 MB RSS) for the session's life.
+// exits with its status. A child killed by a terminating signal is re-raised on the parent; one killed by a
+// core-dumping signal (QUIT, ILL, TRAP, ABRT, BUS, FPE, SEGV, SYS, XCPU, XFSZ) is not — the parent exits
+// 128+n, so a crash leaves one core dump, the child's, and no crash report blames the launcher (s484 r2 R5).
+// The child knows its role from a hidden first argument, `--scrml-boot-stack-child=<the parent's pid>`,
+// which it strips; it does not relaunch again. Cost: one more bun start (~40 ms) per command, and under
+// `dev` a second bun process (~32 MB RSS) for the session's life.
 //
-// THE PARENT'S DEATH (s484 r1 F2). A parent killed by a signal it cannot forward (SIGKILL, an OOM kill, a
-// signal with no handler) would leave the child running under another parent — `dev` still holding the
-// port, a deep compile still burning minutes. So the child polls `process.ppid` once a second (an unref'd
-// timer) and exits 129 once it is no longer the parent that launched it: within ~1 s of the parent's death.
-// Not a pipe: stdin is the user's, and bun's spawn has no extra-fd pipe to watch for EOF. Residual: a
-// signal sent to the CHILD alone is the child's business (the parent re-raises it, as above).
+// THE PARENT'S DEATH (s484 r1 F2, r2 R1). A parent killed by a signal it cannot forward (SIGKILL, an OOM
+// kill, a signal with no handler) would leave the child running under another parent — `dev` still holding
+// the port, a deep compile still burning minutes and GBs. So the child exits at once (129) if its parent is
+// already not the launcher when it starts, and otherwise runs a WATCHDOG in a Worker: every 250 ms it
+// compares `process.ppid` with the launcher's pid and, once they differ, SIGKILLs its own process. A Worker,
+// because a compile is synchronous JS — a main-thread timer would not run until the compile returned (r1's
+// did not). Measured: the parent SIGKILLed 4 s into a ~15 s compile (a 1400-member ring), the child gone
+// 104 ms later; the worker costs ~10 ms of start and ~2 MB of RSS, is unref'd (it never keeps the process
+// alive), and is started only in a relaunched child. Not a pipe: stdin is the user's, and bun's spawn has no
+// extra-fd pipe to watch for EOF. Residual: a signal sent to the CHILD alone is the child's business (the
+// parent reports it, as above).
 //
-// THE CHILD'S ENVIRONMENT (s484 r1 F6). Once read, the child deletes SCRML_BOOT_STACK_CHILD — and the
-// BUN_JSC_maxPerThreadStackUsage the parent set (a user's own setting is kept) — from its environment, so
-// a process it spawns (the bundle-cache build, or under `dev` the user's server code spawning anything,
-// including another scrml-boot) starts as from the parent. The raised soft RLIMIT_STACK is NOT reset (bun
-// cannot set a limit): every process the child spawns inherits it, and a native multithreaded program
-// gets glibc's default thread stack of that size (virtual, committed as touched). Under `dev` the user's
-// server code runs IN the child, on the big stack.
+// THE CHILD'S ENVIRONMENT (s484 r1 F6, r2 R2). The role is on argv, not in the environment, because bun's
+// `Bun.spawn` / `Bun.spawnSync` called WITHOUT an explicit `env` pass the environment the process STARTED
+// with: deleting a variable from `process.env` does not stop it reaching such a spawn (bun 1.4.3;
+// `node:child_process`, and `env: process.env`, do see the deletes). An env marker therefore leaked into
+// every process the dev child's user code spawned — and r1's made a nested scrml-boot exit 129 at once.
+// argv is not inherited, and a child-role argument whose pid is not the process's parent means that parent
+// has died (exit 129, above). What still leaks to a default-env `Bun.spawn` from the child: the JSC option
+// BUN_JSC_maxPerThreadStackUsage (with SCRML_BOOT_STACK_OWNS_JSC=1) — the child deletes both from
+// `process.env` (a user's own JSC setting, with no OWNS flag, is kept), which covers `node:child_process`
+// and explicit-env spawns, the bundle-cache build among them, but not a default-env Bun.spawn. A nested
+// scrml-boot that inherits them treats the option as a scrml-boot's (OWNS=1) and sets its own; any other
+// bun program gets a JSC budget of up to the relaunch size, which its stack (below) can honour. The raised
+// soft RLIMIT_STACK is NOT reset either (bun cannot set a limit): every process the child spawns, by any
+// API, inherits it, and a native multithreaded program gets glibc's default thread stack of that size
+// (virtual, committed as touched). Under `dev` the user's server code runs IN the child, on the big stack.
+//
+// UNDER AN ADDRESS-SPACE LIMIT (s484 r2 R3). With a finite RLIMIT_AS (`ulimit -v`: HPC, shared hosts,
+// sandboxed CI) the raised stack's growth hits that limit before JSC's budget, and a runaway recursion is
+// a SIGSEGV (exit 139 and a core dump) instead of the RangeError (exit 2). So when `ulimit -v` is not
+// unlimited the relaunch does not raise the stack and drops the JSC option it set: the compile runs on the
+// default budget, as without the relaunch (a deep program then ends in the exit-2 RangeError). Every finite
+// limit counts, even a large one — how much address space a given stack needs on top of bun's own
+// reservations was not pinned down (2 GiB of stack segfaulted under 8 GiB of AS). `vm.overcommit_memory=2`
+// (strict accounting) should fail the same way, as stack pages are charged when committed; it is not
+// detected (not measured: it needs root). SCRML_BOOT_STACK_MB=0 is the way out there.
 //
 // SIGINT TWICE (s484 r1 F8). A Ctrl-C reaches the child twice: once from the terminal (the child is in the
 // foreground process group) and once forwarded. The child has no SIGINT handler, so the first one ends it;
@@ -1614,9 +1642,10 @@ async function main(argv: string[]): Promise<number> {
 // Not relaunched (the default budget applies, as before): on Windows (no RLIMIT_STACK; the main thread's
 // stack is fixed by the executable) or where /bin/sh is missing; with SCRML_BOOT_STACK_MB=0; when
 // scrml-boot is imported (compileFile / loadBoot from a test or another script); under a debugger — bun
-// run with `--inspect*` (the child could not bind the parent's inspector port, and breakpoints in the
-// parent would never hit; s484 r1 F3). To debug a deep compile, set SCRML_BOOT_STACK_MB=0 and raise the
-// stack from outside (below). SCRML_BOOT_STACK_MB=<n> sets the size (default 1024 MiB, clamped to
+// run with `--inspect*`, or with BUN_INSPECT set (bun's editor integration; the child could not bind the
+// parent's inspector port, and breakpoints in the parent would never hit; s484 r1 F3, r2 R4). To debug a
+// deep compile, set SCRML_BOOT_STACK_MB=0 and raise the stack from outside (below).
+// SCRML_BOOT_STACK_MB=<n> sets the size (default 1024 MiB, clamped to
 // [8, 2048]: at 4096 MiB the option is 2^32 and bun 1.4.3 fails at startup with "Maximum call stack size
 // exceeded"; 2048 is the largest power of two that starts, and is pinned by a test). A runaway recursion
 // now runs up to that size before it throws; the stack's pages are only committed as they are touched,
@@ -1636,8 +1665,14 @@ export const BOOT_STACK_MB = 1024;
 /** The largest SCRML_BOOT_STACK_MB honoured (4096 MiB = a 2^32 JSC option, which bun 1.4.3 cannot start with). */
 export const BOOT_STACK_MAX_MB = 2048;
 
+/** The hidden first argument that makes a scrml-boot the relaunched child: `--scrml-boot-stack-child=<parent pid>`. */
+export const STACK_CHILD_ARG = "--scrml-boot-stack-child=";
+
 /** The signals the parent forwards to the relaunched child. */
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2"] as NodeJS.Signals[];
+
+/** Signals whose default action dumps core: a child killed by one is reported as 128+n, not re-raised (s484 r2 R5). */
+const CORE_SIGNALS = new Set(["SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGSEGV", "SIGSYS", "SIGXCPU", "SIGXFSZ"]);
 
 /** The stack size (MiB) a relaunch would use, or null when this process should not relaunch. */
 export function bootStackMb(
@@ -1645,9 +1680,9 @@ export function bootStackMb(
   platform: string = process.platform,
   execArgv: readonly string[] = process.execArgv,
 ): number | null {
-  if (env.SCRML_BOOT_STACK_CHILD) return null;
   if (platform === "win32") return null;
-  if (execArgv.some((a) => a.startsWith("--inspect"))) return null;
+  // under a debugger: bun --inspect*, or BUN_INSPECT (bun's editor integration; s484 r2 R4)
+  if (execArgv.some((a) => a.startsWith("--inspect")) || env.BUN_INSPECT) return null;
   const raw = env.SCRML_BOOT_STACK_MB;
   let mb = BOOT_STACK_MB;
   if (raw !== undefined && raw.trim() !== "") {
@@ -1659,23 +1694,37 @@ export function bootStackMb(
   return mb;
 }
 
-// $1 = the size in KiB; the rest is the command. The hard limit caps it; only the soft limit is set, so the
-// hard one is inherited unchanged. A failed `ulimit` leaves the inherited stack (the child then runs as an
-// unlaunched scrml-boot would).
-const STACK_SH = 'w=$1; shift; h=$(ulimit -H -s 2>/dev/null); case $h in ""|unlimited) ;; *) [ "$h" -lt "$w" ] 2>/dev/null && w=$h ;; esac; ulimit -S -s "$w" 2>/dev/null; exec "$@"';
+/** The launcher's pid when `args` (the command line after the script) is a relaunched child's, else null. */
+export function stackChildParent(args: readonly string[]): number | null {
+  const a = args[0];
+  if (a === undefined || !a.startsWith(STACK_CHILD_ARG)) return null;
+  const n = Number(a.slice(STACK_CHILD_ARG.length));
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+// $1 = the size in KiB; the rest is the command. Under a finite address-space limit (`ulimit -v`) the stack
+// is not raised, and the JSC option the parent set is dropped (s484 r2 R3): the stack's growth would hit
+// RLIMIT_AS before JSC's budget, a SIGSEGV instead of a RangeError. Otherwise the hard limit caps the size,
+// and only the soft limit is set, so the hard one is inherited unchanged. A failed `ulimit -S -s` leaves the
+// inherited stack (the child then runs as an unlaunched scrml-boot would).
+const STACK_SH =
+  'w=$1; shift; case $(ulimit -v 2>/dev/null) in ""|unlimited) ' +
+  'h=$(ulimit -H -s 2>/dev/null); case $h in ""|unlimited) ;; *) [ "$h" -lt "$w" ] 2>/dev/null && w=$h ;; esac; ulimit -S -s "$w" 2>/dev/null ;; ' +
+  '*) [ "$SCRML_BOOT_STACK_OWNS_JSC" = 1 ] && unset BUN_JSC_maxPerThreadStackUsage ;; esac; exec "$@"';
 
 /** Run this command again in a child with a bigger stack; resolves to its exit status, or null (not relaunched). */
 async function relaunchWithStack(argv: string[]): Promise<number | null> {
   const mb = bootStackMb();
   if (mb === null || !existsSync("/bin/sh")) return null;
-  const env: Record<string, string | undefined> = { ...process.env, SCRML_BOOT_STACK_CHILD: String(process.pid) };
-  // a user's own JSC setting wins (and the child keeps it); one we set, the child deletes once started
-  if (!env.BUN_JSC_maxPerThreadStackUsage) {
+  const env: Record<string, string | undefined> = { ...process.env };
+  // a user's own JSC setting wins (and the child keeps it); one a scrml-boot set — ours, or one leaked to us
+  // from a relaunched child through Bun.spawn's start-time environment — is replaced, and the child deletes it
+  if (!env.BUN_JSC_maxPerThreadStackUsage || env.SCRML_BOOT_STACK_OWNS_JSC === "1") {
     env.BUN_JSC_maxPerThreadStackUsage = String(mb * 1024 * 1024);
     env.SCRML_BOOT_STACK_OWNS_JSC = "1";
   }
   const child = Bun.spawn(
-    ["/bin/sh", "-c", STACK_SH, "scrml-boot", String(mb * 1024), process.execPath, ...process.execArgv, fileURLToPath(import.meta.url), ...argv],
+    ["/bin/sh", "-c", STACK_SH, "scrml-boot", String(mb * 1024), process.execPath, ...process.execArgv, fileURLToPath(import.meta.url), STACK_CHILD_ARG + process.pid, ...argv],
     { stdio: ["inherit", "inherit", "inherit"], env },
   );
   const forward = (sig: NodeJS.Signals) => () => { try { child.kill(sig); } catch { /* already gone */ } };
@@ -1684,29 +1733,45 @@ async function relaunchWithStack(argv: string[]): Promise<number | null> {
   const code = await child.exited;
   for (const [sig, h] of handlers) process.off(sig, h);
   if (child.signalCode) {
-    try { process.kill(process.pid, child.signalCode as NodeJS.Signals); } catch { /* fall through */ }
+    // a terminating signal is re-raised, so whoever waits on us sees the same death; a core-dumping one is
+    // not (the child's crash already dumped; a second dump would blame the launcher, s484 r2 R5)
+    if (!CORE_SIGNALS.has(child.signalCode)) {
+      try { process.kill(process.pid, child.signalCode as NodeJS.Signals); } catch { /* fall through */ }
+    }
     return 128 + ((osConstants.signals as Record<string, number>)[child.signalCode] ?? 1);
   }
   return code;
 }
 
-/**
- * In the relaunched child: drop the relaunch's own environment (so what the child spawns starts clean) and
- * exit once the parent that launched it is gone (its pid is SCRML_BOOT_STACK_CHILD; see "THE PARENT'S DEATH").
- */
-export function adoptChildRole(env: Record<string, string | undefined> = process.env): void {
-  const parent = Number(env.SCRML_BOOT_STACK_CHILD);
+/** Drop the relaunch's own variables from `env`: the marker of an owned JSC option, and that option. */
+export function dropRelaunchEnv(env: Record<string, string | undefined> = process.env): void {
   if (env.SCRML_BOOT_STACK_OWNS_JSC === "1") delete env.BUN_JSC_maxPerThreadStackUsage;
-  delete env.SCRML_BOOT_STACK_CHILD;
   delete env.SCRML_BOOT_STACK_OWNS_JSC;
-  if (!Number.isInteger(parent) || parent <= 1) return;
-  const check = () => {
-    if (process.ppid === parent) return;
+}
+
+// The watchdog (see "THE PARENT'S DEATH"): a Worker, so it runs while the main thread is busy in a compile.
+const WATCHDOG_SRC = (parent: number) => `const parent = ${parent};
+setInterval(() => {
+  if (process.ppid === parent) return;
+  try { console.error("scrml-boot: the launching process is gone; exiting"); } catch {}
+  process.kill(process.pid, "SIGKILL");
+}, 250);`;
+
+/**
+ * In the relaunched child: drop the relaunch's environment, and end this process once the launcher (pid
+ * `parent`) is gone — at once if it already is, else from a watchdog Worker (see "THE PARENT'S DEATH").
+ */
+function adoptChildRole(parent: number): void {
+  dropRelaunchEnv();
+  if (parent <= 1) return; // a launcher that is PID 1 (a container) is never gone while we run
+  if (process.ppid !== parent) {
     try { process.stderr.write("scrml-boot: the launching process is gone; exiting\n"); } catch { /* no stderr */ }
     process.exit(129);
-  };
-  check();
-  setInterval(check, 1000).unref();
+  }
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob([WATCHDOG_SRC(parent)], { type: "application/javascript" })));
+    w.unref();
+  } catch { /* no Worker: the child runs unwatched, as before r1 */ }
 }
 
 if (import.meta.main) {
@@ -1717,12 +1782,17 @@ if (import.meta.main) {
   const typedIn = process.env.INIT_CWD || process.env.npm_config_local_prefix;
   if (lifecycle.startsWith("boot") && typedIn && existsSync(typedIn)) process.chdir(typedIn);
   // s484-boot-stack: the compile runs in a child with a bigger stack (see "The stack" above)
-  const isStackChild = !!process.env.SCRML_BOOT_STACK_CHILD;
-  const relaunched = isStackChild ? null : await relaunchWithStack(process.argv.slice(2));
-  if (relaunched !== null) process.exit(relaunched);
-  if (isStackChild) adoptChildRole();
+  const args = process.argv.slice(2);
+  const parent = stackChildParent(args);
+  if (parent === null) {
+    const relaunched = await relaunchWithStack(args);
+    if (relaunched !== null) process.exit(relaunched);
+  } else {
+    args.shift();
+    adoptChildRole(parent);
+  }
   try {
-    const code = await main(process.argv.slice(2));
+    const code = await main(args);
     if (code >= 0) process.exit(code);
   } catch (e) {
     console.error("scrml-boot: internal error: " + String((e as Error)?.stack ?? e));
