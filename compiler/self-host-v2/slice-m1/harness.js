@@ -11,8 +11,9 @@
 // `_scrml_structural_eq` (emitted for `==`), supplied here.
 
 // s484-test-bundle-cache-r1: bundle-cache.js FIRST — it snapshots a hash of the compiler / build code when
-// it is evaluated, and its store guard refuses to cache a build made by code that has changed on disk since
-// (bundle-cache.js THE STORE GUARDS); evaluated before impl#1, the snapshot predates the compiler it guards.
+// it is evaluated (the in-process store guard, bundle-cache.js THE STORE GUARDS). r2: the builds this file
+// stores run in a child process instead (THE CHILD BUILD), since bun test may have loaded impl#1 from an
+// earlier test file long before this module — the snapshot cannot predate that.
 import { cachedBundleChunks } from "./bundle-cache.js";
 import { compileScrml } from "../../src/api.js";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -156,6 +157,11 @@ export function bundleChunks(bundle, modules) {
     bundle,
     modules,
     inputFiles: bundleInputFiles(bundle, modules),
+    // s484-test-bundle-cache-r2 (R1-HIGH-1): a build to be STORED runs in a fresh process, which loads
+    // impl#1 from disk after hashing the key — never this process's (possibly older) impl#1 out of the
+    // test runner's shared module registry (bundle-cache.js THE CHILD BUILD). `build` is used only where
+    // nothing is stored.
+    child: { module: import.meta.path, fn: "buildBundleChunks", args: [bundle, modules] },
     build: () => buildBundleChunks(bundle, modules),
     log: process.env.SCRML_TEST_BUNDLE_CACHE_VERBOSE === "1" ? say : undefined,
     warn: say,

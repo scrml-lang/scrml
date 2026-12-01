@@ -21,19 +21,31 @@
 // NOT in the key: the CONTENTS of node_modules (bun.lock names them; a stale install shares a key with a
 // correct one — run `bun install`).
 //
-// THE STORE GUARDS — the build is a function of the code LOADED INTO THIS PROCESS and of the sources it
-// READ, while the key is hashed from DISK; the two can differ, and a stored entry outlives the process.
-// So a build is still USED, but is not STORED (it runs uncached, with a warning), when:
-//   - it emitted a chunk for a source file the key does not cover (a new import outside the keyed set);
-//   - the code part of the key (codeHash: impl#1, native-parser, runtime, the build/load/lint code,
-//     package.json, bun.lock, KEY_ENV) on disk differs from the snapshot taken when this module was first
-//     evaluated — the in-memory compiler is not the one the key names (an edit between process start and
-//     the build: a long-lived test shard loads impl#1 with its first file and may build minutes later);
-//   - the key recomputed after the build differs from the key computed before it (a source edited while
-//     the build read it).
-// Residual: the snapshot is taken when this module is EVALUATED; bun reads a static import graph before it
-// evaluates any of it, so an edit inside that load window (well under a second) is not seen. harness.js
-// imports this module first to keep the window to the graph load.
+// THE CHILD BUILD (s484 r2, #2179 r1 review R1-HIGH-1) — the key is hashed from DISK, but a build made in
+// this process is a function of the code LOADED into it, and a long-lived process may have loaded impl#1
+// long before: `bun test` shares ONE module registry across every file of a shard, so an earlier file that
+// imported compiler/src/api.js hands its impl#1 — edited on disk since — to a later file's build, and no
+// snapshot this module takes can predate that load. So a build that is to be STORED runs in a fresh
+// process (`child`: bundle-build-child.js): it hashes the key from disk FIRST, then loads impl#1 and builds,
+// then hashes again. What is stored is the output of the code that was hashed, by construction. The
+// harness and scrml-boot pass `child`; a caller that passes only `build` (the fake-tree tests) builds
+// in-process under the weaker guards below.
+//
+// THE STORE GUARDS — a build is still USED, but is not STORED, and its failure is not RECORDED (it runs
+// uncached, with a warning), when:
+//   - (child) the key the child hashed before loading impl#1 is not the key this process locked, or the
+//     child's key after the build differs from it, or a key file's mtime is at or after the child's first
+//     hash (an edit during the build, even one reverted before it ended);
+//   - (in-process) the code part of the key (codeHash: impl#1, native-parser, runtime, the build/load/lint
+//     code, package.json, bun.lock, KEY_ENV) on disk differs from the snapshot taken when this module was
+//     first evaluated, or — for the real repo — a code file was modified after this process started
+//     (performance.timeOrigin: whatever it loaded, it loaded after it started), or the key recomputed after
+//     the build differs from the key computed before it. Residual (in-process only): a mtime-preserving
+//     copy (cp -p, rsync -t, touch -d) over a file loaded before this module evaluated;
+//   - it emitted a chunk for a source file the key does not cover (a new import outside the keyed set).
+//     This one is DETERMINISTIC (the same inputs refuse the same way), so it is recorded too: a
+//     `<key>.nocache` marker (under the guards above) for FAIL_TTL lets waiters and later processes build
+//     uncached at once, in parallel, instead of each taking the lock in turn to be refused (NIT-D).
 //
 // THE COLLISION LINT (s479-import-shadow, E-SCOPE-010) runs inside the build; a refused build throws and is
 // never stored. An entry therefore exists only for inputs that passed the lint, and the lint's code is in
@@ -52,8 +64,12 @@
 //     deadlock, never an unbounded hang;
 //   - a build that THROWS leaves `<key>.fail` (the error text) for FAIL_TTL; a waiter, or a later process,
 //     re-throws it instead of repeating the failed build (N processes would otherwise fail one after the
-//     other, each behind the lock). A fixed source is a new key; a transient failure retries after the TTL
-//     ($SCRML_BUNDLE_FAIL_TTL_S, default 120 s) or with `rebuild` (scrml-boot --rebuild).
+//     other, each behind the lock). The marker passes the store guards first (MED-A of the #2179 r1
+//     review): a failure by code or of sources the key does not name — an old compiler, a half-saved
+//     source — is not recorded under the key, so a fix is never answered with the failure it fixed. A
+//     child build that dies (a kill, OOM) records nothing. A fixed source is a new key; a transient
+//     failure retries after the TTL ($SCRML_BUNDLE_FAIL_TTL_S, default 120 s) or with `rebuild`
+//     (scrml-boot --rebuild).
 //
 // LOCATION / SECURITY — the cached chunks are EXECUTED (they are the compiler), so whoever can write the
 // directory runs code in every test, scrml-boot and lsp-boot process (g-boot-bundle-cache-executes-as-code-s474).
@@ -79,9 +95,9 @@
 
 import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync,
+  chmodSync, closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync,
 } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 export const CACHE_FORMAT = "scrml-bundle-cache/1";
@@ -139,6 +155,7 @@ export function codeFiles(root = REPO_ROOT) {
   for (const f of [
     join(shv2, "slice-m1", "harness.js"),
     join(shv2, "slice-m1", "bundle-cache.js"),
+    join(shv2, "slice-m1", "bundle-build-child.js"),
     join(root, "scripts", "lint-duplicate-fn.js"),
     join(root, "package.json"),
     join(root, "bun.lock"),
@@ -187,9 +204,19 @@ export function codeHash(root = REPO_ROOT) {
   return h.digest("hex");
 }
 
-// The code this process has loaded: hashed when this module is first evaluated (harness.js imports it
-// first; scrml-boot imports it before it loads impl#1). See THE STORE GUARDS in the header.
+// The code this process has loaded, as far as an in-process build is concerned: hashed when this module is
+// first evaluated (harness.js imports it first). See THE STORE GUARDS (in-process) in the header; a stored
+// build of the real bundles runs in a child (THE CHILD BUILD) and does not rely on it.
 const LOADED_CODE = codeHash(REPO_ROOT);
+
+/** A code file modified at or after this process started (it may differ from what the process loaded), or null. */
+function codeModifiedSinceStart(root) {
+  const start = performance.timeOrigin;
+  for (const f of codeFiles(root)) {
+    try { if (statSync(f).mtimeMs >= start) return f; } catch { return f; }
+  }
+  return null;
+}
 
 /** The identity of a bundle build: its entry and its ordered module list (paths relative to the repo root). */
 export function bundleIdentity(bundle, modules, root = REPO_ROOT) {
@@ -233,13 +260,31 @@ function digestOf(payload) {
   return createHash("sha256").update(payload).digest("hex");
 }
 
+/**
+ * `file`'s text and stat when it is a regular file the current user owns and only they can write, else
+ * null. Opened first (O_NOFOLLOW) and checked on the open descriptor, so what is checked is what is read
+ * (no lstat-then-read-by-path window).
+ */
+function readTrusted(file, what) {
+  let fd;
+  try { fd = openSync(file, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0)); } catch { return null; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || untrusted(st, what)) return null;
+    return { st, text: readFileSync(fd, "utf8") };
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The stored { chunks, warnings } for `key`, or null (missing, untrusted, torn, foreign or corrupt). */
 function readEntry(file, key, identity) {
-  let st;
-  try { st = lstatSync(file); } catch { return null; }
-  if (!st.isFile() || untrusted(st, "entry")) return null;
+  const got = readTrusted(file, "entry");
+  if (!got) return null;
   try {
-    const data = JSON.parse(readFileSync(file, "utf8"));
+    const data = JSON.parse(got.text);
     if (data.format !== CACHE_FORMAT || data.key !== key || data.identity !== identity || typeof data.payload !== "string") return null;
     if (digestOf(data.payload) !== data.digest) return null;
     const p = JSON.parse(data.payload);
@@ -280,26 +325,32 @@ function failTtlMs() {
   return envInt("SCRML_BUNDLE_FAIL_TTL_S", 120) * 1000;
 }
 
-function recordFailure(fail, key, identity, e) {
-  const message = e && typeof e.message === "string" ? e.message : String(e);
-  try { writeAtomic(fail, JSON.stringify({ format: CACHE_FORMAT, key, identity, pid: process.pid, message })); } catch { /* best-effort */ }
+/** Write a marker (a failure, or an uncacheable build) for `key` — best-effort. */
+function recordMarker(file, key, identity, message) {
+  try { writeAtomic(file, JSON.stringify({ format: CACHE_FORMAT, key, identity, pid: process.pid, message })); } catch { /* best-effort */ }
+}
+
+/** A live marker for this key: { message, pid, age, ttl }, or null (none, expired, untrusted, foreign). */
+function liveMarker(file, key, identity, what) {
+  const got = readTrusted(file, what);
+  if (!got) return null;
+  const age = Date.now() - got.st.mtimeMs;
+  const ttl = failTtlMs();
+  if (age > ttl) return null;
+  try {
+    const d = JSON.parse(got.text);
+    if (d.format !== CACHE_FORMAT || d.key !== key || d.identity !== identity || typeof d.message !== "string") return null;
+    return { message: d.message, pid: d.pid, age, ttl };
+  } catch {
+    return null;
+  }
 }
 
 /** The recorded failure of this key's build as an Error to re-throw, or null (none, expired, untrusted, foreign). */
 function recordedFailure(fail, key, identity) {
-  let st;
-  try { st = lstatSync(fail); } catch { return null; }
-  if (!st.isFile() || untrusted(st, "failure marker")) return null;
-  const age = Date.now() - st.mtimeMs;
-  const ttl = failTtlMs();
-  if (age > ttl) return null;
-  try {
-    const d = JSON.parse(readFileSync(fail, "utf8"));
-    if (d.format !== CACHE_FORMAT || d.key !== key || d.identity !== identity || typeof d.message !== "string") return null;
-    return new Error(`${d.message}\n(bundle cache: this build failed ${Math.round(age / 1000)} s ago in process ${d.pid}; the failure is reused for ${Math.round(ttl / 1000)} s instead of repeating the build — fix the source (a new key), rebuild, or delete ${fail} to retry now)`);
-  } catch {
-    return null;
-  }
+  const m = liveMarker(fail, key, identity, "failure marker");
+  if (!m) return null;
+  return new Error(`${m.message}\n(bundle cache: this build failed ${Math.round(m.age / 1000)} s ago in process ${m.pid}; the failure is reused for ${Math.round(m.ttl / 1000)} s instead of repeating the build — fix the source (a new key), rebuild, or delete ${fail} to retry now)`);
 }
 
 /** Keep the `keep` most recently used entries; drop old temp / broken-lock / expired-failure leftovers. */
@@ -314,7 +365,7 @@ export function prune(dir, keep) {
     try { st = lstatSync(p); } catch { continue; }
     if (f.endsWith(".json")) entries.push({ p, t: st.mtimeMs });
     else if ((f.endsWith(".tmp") || f.endsWith(".lock.break") || f.includes(".lock.stale.")) && now - st.mtimeMs > 60 * 60 * 1000) rmSync(p, { force: true });
-    else if (f.endsWith(".fail") && now - st.mtimeMs > failTtlMs()) rmSync(p, { force: true });
+    else if ((f.endsWith(".fail") || f.endsWith(".nocache")) && now - st.mtimeMs > failTtlMs()) rmSync(p, { force: true });
   }
   entries.sort((a, b) => b.t - a.t);
   for (const e of entries.slice(keep)) rmSync(e.p, { force: true });
@@ -404,68 +455,148 @@ const sleep = (ms) => Bun.sleepSync(ms);
 /** Internals for the lock tests (bundle-cache.test.js). */
 export const __lock = { tryLock, staleLock, takeOverLock, releaseLock };
 
+// ── the child build (THE CHILD BUILD in the header) ───────────────────────────────────────────────────
+
+const CHILD_JS = join(import.meta.dir, "bundle-build-child.js");
+
+/**
+ * Run `child` ({ module, fn, args }: `module`'s export `fn` called with `args` builds the bundle) in a
+ * fresh process. Returns { built } or { error }, and `refusal`: why the outcome may not be stored or
+ * recorded under `key` (null when it may). `scratch` is a trusted directory for the request / result files.
+ */
+function childBuild(child, { key, identity, inputFiles, root, scratch }) {
+  const base = join(scratch, `${key}.${process.pid}.${Math.random().toString(36).slice(2)}`);
+  const reqFile = base + ".req.tmp";
+  const outFile = base + ".out.tmp";
+  try {
+    writeFileSync(reqFile, JSON.stringify({ root, identity, inputFiles, module: child.module, fn: child.fn, args: child.args, out: outFile }), { mode: 0o600, flag: "wx" });
+    const p = Bun.spawnSync([process.execPath, CHILD_JS, reqFile], { cwd: root, env: process.env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const got = readTrusted(outFile, "build result");
+    if (!got) {
+      const tail = p.stderr.toString().trim().split("\n").slice(-20).join("\n");
+      const how = p.signalCode ? `was killed (${p.signalCode})` : `exited ${p.exitCode}`;
+      return { error: new Error(`bundle cache: the build process ${how} without a result${tail ? ":\n" + tail : ""}`), refusal: "the build process died (not a failure of the inputs)" };
+    }
+    const r = JSON.parse(got.text);
+    let refusal = null;
+    if (r.pre !== key) refusal = "the inputs on disk changed between this process computing the key and the build starting, so the build does not match the key";
+    else if (r.post !== r.pre) refusal = "an input changed while the build ran, so the build may not match the key computed before it";
+    else if (r.modified) refusal = `${relative(root, r.modified)} was modified while the build ran (perhaps reverted since), so the build may not match the key`;
+    if (!r.ok) return { error: new Error(r.message), refusal };
+    return { built: { chunks: r.chunks, warnings: r.warnings }, refusal };
+  } finally {
+    rmSync(reqFile, { force: true });
+    rmSync(outFile, { force: true });
+  }
+}
+
 // ── the cached build ──────────────────────────────────────────────────────────────────────────────────
 
 /**
- * `build()` → { chunks, warnings }, through the disk cache. Returns { chunks, warnings, cached, key }.
- * opts: dir (default cacheDir()), rebuild (skip the read and any recorded failure, still store), log
+ * The bundle's { chunks, warnings }, through the disk cache. Returns { chunks, warnings, cached, key }.
+ * The build is `child` ({ module, fn, args }: run in a fresh process — THE CHILD BUILD; what the harness and
+ * scrml-boot pass) or `build()` (in this process — the fake-tree tests). With both, `build()` is used where
+ * nothing is stored (the cache off or refused, an uncacheable key) and `child` where it may be.
+ * opts: dir (default cacheDir()), rebuild (skip the read and any recorded marker, still store), log
  * (progress), warn (a cache problem — the build still runs; default `log`), keep (entries kept, default
  * $SCRML_BUNDLE_CACHE_KEEP or 24), waitMs (how long to wait on another builder, default
- * $SCRML_BUNDLE_LOCK_WAIT_S or 900 s), root (repo root; a test passes a fake tree), codeSnapshot (the
- * codeHash of the code the build runs; default: this module's load-time snapshot for the real repo, the
- * current hash for another root).
+ * $SCRML_BUNDLE_LOCK_WAIT_S or 900 s), root (repo root; a test passes a fake tree), codeSnapshot (in-process
+ * builds: the codeHash of the code the build runs; default: this module's load-time snapshot for the real
+ * repo, the current hash for another root).
  */
-export function cachedBundleChunks({ bundle, modules, inputFiles, build, dir = cacheDir(), rebuild = false, log, warn = log, keep, waitMs, root = REPO_ROOT, codeSnapshot }) {
+export function cachedBundleChunks({ bundle, modules, inputFiles, build, child, dir = cacheDir(), rebuild = false, log, warn = log, keep, waitMs, root = REPO_ROOT, codeSnapshot }) {
   keep ??= envInt("SCRML_BUNDLE_CACHE_KEEP", 24);
   waitMs ??= envInt("SCRML_BUNDLE_LOCK_WAIT_S", 900) * 1000;
   codeSnapshot ??= root === REPO_ROOT ? LOADED_CODE : codeHash(root);
+  if (!build && !child) throw new Error("cachedBundleChunks: pass `build` or `child`");
   const identity = bundleIdentity(bundle, modules, root);
   const key = bundleKey(inputFiles, identity, root);
-  if (!cacheEnabled()) {
-    const built = build();
-    return { chunks: built.chunks, warnings: plain(built.warnings ?? []), cached: false, key };
-  }
+  const asResult = (built, cached) => ({ chunks: built.chunks, warnings: plain(built.warnings ?? []), cached, key });
+  /**
+   * A build that is not stored: in this process when `build` is given (nothing to guard), else in a child
+   * whose request / result files go to `scratch` (a trusted directory) or a private temp directory.
+   */
+  const uncached = (scratch) => {
+    if (build) return asResult(build(), false);
+    const t = scratch ?? mkdtempSync(join(tmpdir(), "scrml-bundle-build-"));
+    try {
+      const r = childBuild(child, { key, identity, inputFiles, root, scratch: t });
+      if (r.error) throw r.error;
+      return asResult(r.built, false);
+    } finally {
+      if (!scratch) rmSync(t, { recursive: true, force: true });
+    }
+  };
+  if (!cacheEnabled()) return uncached(null);
   const problem = dirProblem(dir, warn);
   if (problem) {
     warn?.(`bundle cache: not using it — ${problem} (the cache is executed code; g-boot-bundle-cache-executes-as-code-s474); building uncached`);
-    const built = build();
-    return { chunks: built.chunks, warnings: plain(built.warnings ?? []), cached: false, key };
+    return uncached(null);
   }
   const file = join(dir, key + ".json");
   const lock = join(dir, key + ".lock");
   const fail = join(dir, key + ".fail");
+  const nocache = join(dir, key + ".nocache");
   const hit = () => {
     const e = rebuild ? null : readEntry(file, key, identity);
-    return e && { chunks: e.chunks, warnings: e.warnings, cached: true, key };
+    return e && asResult(e, true);
   };
   const failed = () => (rebuild ? null : recordedFailure(fail, key, identity));
-  /** Why this build may not be stored under `key` (see THE STORE GUARDS), or null. */
-  const storeRefusal = (built) => {
-    const uncovered = uncoveredChunks(built.chunks, inputFiles, root);
-    if (uncovered.length > 0) return `the build emitted chunks for sources outside the key (${uncovered.join(", ")}); add them to keyFiles`;
+  /** A recorded "this key's build is not storable" (NIT-D): build uncached at once, no lock. */
+  const uncacheable = () => {
+    const m = rebuild ? null : liveMarker(nocache, key, identity, "uncacheable marker");
+    if (!m) return null;
+    warn?.(`bundle cache: not caching this bundle — ${m.message} (recorded ${Math.round(m.age / 1000)} s ago by process ${m.pid}); building uncached`);
+    return uncached(dir);
+  };
+  /** Why an IN-PROCESS outcome may not be stored or recorded under `key` (THE STORE GUARDS), or null. */
+  const inProcessRefusal = () => {
     if (codeHash(root) !== codeSnapshot) return "the compiler / build code on disk changed after this process loaded it, so this build (by the loaded code) does not match the key (hashed from disk)";
+    if (root === REPO_ROOT) {
+      const m = codeModifiedSinceStart(root);
+      if (m) return `${relative(root, m)} was modified after this process started, so the code it loaded may not be the code the key names`;
+    }
     if (bundleKey(inputFiles, identity, root) !== key) return "an input changed while the build ran, so the build may not match the key computed before it";
     return null;
   };
   const buildAndStore = () => {
-    let built;
-    try { built = build(); } catch (e) {
-      recordFailure(fail, key, identity, e);
-      throw e;
+    let r;
+    if (child) r = childBuild(child, { key, identity, inputFiles, root, scratch: dir });
+    else {
+      r = {};
+      try { r.built = build(); } catch (e) { r.error = e; }
+      r.refusal = inProcessRefusal();
+    }
+    if (r.error) {
+      // MED-A: recorded only for a failure of exactly the code + sources the key names
+      if (r.refusal) warn?.(`bundle cache: not recording the failure — ${r.refusal}`);
+      else recordMarker(fail, key, identity, r.error && typeof r.error.message === "string" ? r.error.message : String(r.error));
+      throw r.error;
     }
     rmSync(fail, { force: true });
-    const refusal = storeRefusal(built);
-    if (refusal) warn?.(`bundle cache: not storing — ${refusal}; this process uses the build uncached`);
-    else {
-      try { publish(dir, file, key, identity, built, keep); } catch (e) { warn?.(`bundle cache: could not store (${e.message}); continuing uncached`); }
+    const built = r.built;
+    if (r.refusal) {
+      warn?.(`bundle cache: not storing — ${r.refusal}; this process uses the build uncached`);
+      return asResult(built, false);
     }
-    return { chunks: built.chunks, warnings: plain(built.warnings ?? []), cached: false, key };
+    const uncovered = uncoveredChunks(built.chunks, inputFiles, root);
+    if (uncovered.length > 0) {
+      const why = `the build emitted chunks for sources outside the key (${uncovered.join(", ")}); add them to keyFiles`;
+      warn?.(`bundle cache: not storing — ${why}; this process uses the build uncached`);
+      recordMarker(nocache, key, identity, why); // deterministic: waiters build at once (NIT-D)
+      return asResult(built, false);
+    }
+    rmSync(nocache, { force: true });
+    try { publish(dir, file, key, identity, built, keep); } catch (e) { warn?.(`bundle cache: could not store (${e.message}); continuing uncached`); }
+    return asResult(built, false);
   };
 
   const first = hit();
   if (first) return first;
   const f0 = failed();
   if (f0) throw f0;
+  const u0 = uncacheable();
+  if (u0) return u0;
   const deadline = Date.now() + waitMs;
   let waited = false;
   const asHolder = (token) => {
@@ -474,6 +605,8 @@ export function cachedBundleChunks({ bundle, modules, inputFiles, build, dir = c
       if (h) return h;
       const f = failed(); // or failed while we waited
       if (f) throw f;
+      const u = uncacheable(); // or was found uncacheable
+      if (u) return u;
       if (!waited) log?.("bundle cache: building the bootstrap bundle with impl#1 (stored for later processes)…");
       return buildAndStore();
     } finally {
@@ -492,6 +625,8 @@ export function cachedBundleChunks({ bundle, modules, inputFiles, build, dir = c
     if (judged !== null) {
       const t = takeOverLock(lock, judged);
       if (t) return asHolder(t);
+      // another breaker holds `.break` (or the lock changed): poll, never spin (NIT-C)
+      sleep(POLL_MS);
       continue;
     }
     if (Date.now() > deadline) {
@@ -503,6 +638,8 @@ export function cachedBundleChunks({ bundle, modules, inputFiles, build, dir = c
     if (h) return h;
     const f = failed();
     if (f) throw f;
+    const u = uncacheable();
+    if (u) return u;
   }
 }
 

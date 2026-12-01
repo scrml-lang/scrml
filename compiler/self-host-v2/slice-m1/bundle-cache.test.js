@@ -7,7 +7,9 @@
 // SCRML_BUNDLE_CACHE=0 / SCRML_TEST_BUNDLE_CACHE=0 off switch. s484-test-bundle-cache-r1 (the #2179 review):
 // the store guards (HIGH-1: a build by code loaded before an edit, or of sources edited mid-build, is used
 // but not stored), the failure marker (LOW-1), the one off switch (LOW-2), the default directory's mode
-// (LOW-3), the key's env / scrml.toml / symlinks (NIT-1) and the lock takeover (NIT-2).
+// (LOW-3), the key's env / scrml.toml / symlinks (NIT-1) and the lock takeover (NIT-2). s484 r2 (the r1
+// review): the child build (R1-HIGH-1: impl#1 loaded into the shared bun-test registry before this module),
+// the guarded failure marker (MED-A), no busy spin on a dead breaker (NIT-C), the uncacheable marker (NIT-D).
 //
 // This file tests the cache ITSELF, so the cache variables a run may export (an off switch, a verbose
 // flag, a directory) are removed for its duration and from every child it spawns (MED-1).
@@ -163,6 +165,7 @@ describe("the key holds every input (a mutation of each input class changes it)"
       "compiler/native-parser/lex.js",
       "compiler/self-host-v2/slice-m1/harness.js",
       "compiler/self-host-v2/slice-m1/bundle-cache.js",
+      "compiler/self-host-v2/slice-m1/bundle-build-child.js",
       "compiler/self-host-v2/parse.scrml",
       "compiler/self-host-v2/elements.scrml",
       "scripts/lint-duplicate-fn.js",
@@ -728,5 +731,256 @@ describe("NIT-1: the key's environment, the repo-root scrml.toml, and symlinked 
     expect(k1).not.toBe(base);
     writeFileSync(join(outside, "d", "x.js"), "y");
     expect(keyOf(r)).not.toBe(k1);
+  });
+});
+
+// ── s484-test-bundle-cache-r2 (the #2179 r1 review) ───────────────────────────────────────────────────
+
+const CHILD_BUILD_JS = join(import.meta.dir, "bundle-build-child.js");
+
+/**
+ * A fake repo whose impl#1 (compiler/src/api.js) exports `label`, whose harness.js builds a one-chunk bundle
+ * from it ("/* impl#1 <label> *\/") and stores it through ITS OWN copy of bundle-cache.js (so REPO_ROOT and
+ * the load-time snapshot are the fake tree's) — the real harness's shape: bundle-cache.js first, then impl#1.
+ */
+function fakeImpl1Repo(label = "OLD") {
+  const r = fakeRepo();
+  const sm1 = join(r.root, "compiler/self-host-v2/slice-m1");
+  copyFileSync(CACHE_JS, join(sm1, "bundle-cache.js"));
+  // (absent before r2: the r1 code then builds in-process, which is what the "fails on 8f3a09cb1" check runs)
+  if (existsSync(CHILD_BUILD_JS)) copyFileSync(CHILD_BUILD_JS, join(sm1, "bundle-build-child.js"));
+  writeFileSync(join(r.root, r.files.impl1), `export const label = ${JSON.stringify(label)};\n`);
+  writeFileSync(join(sm1, "harness.js"), `
+    import { cachedBundleChunks } from "./bundle-cache.js";
+    import { label } from "../../src/api.js";
+    export function buildBundleChunks(bundle, modules) {
+      if (label === "BUGGY") throw new Error("E-IMPL1-BUG (the old compiler)");
+      return { chunks: [{ name: "core.client.js", deps: [], src: "/* impl#1 " + label + " */" }], warnings: [] };
+    }
+    export function bundleChunks(bundle, modules, inputFiles, dir, warn) {
+      return cachedBundleChunks({ bundle, modules, inputFiles, dir, warn,
+        build: () => buildBundleChunks(bundle, modules),
+        child: { module: import.meta.path, fn: "buildBundleChunks", args: [bundle, modules] } });
+    }
+  `);
+  return { ...r, impl1: join(r.root, r.files.impl1), harness: join(sm1, "harness.js") };
+}
+
+/** A fresh process on the fake tree: { threw, cached, src } of one bundleChunks call. */
+function freshLoad(r, dir) {
+  const script = join(tmp, `fresh-${n++}.mjs`);
+  writeFileSync(script, `
+    const [harness, dir, bundle, inputFiles, modules] = process.argv.slice(2);
+    const h = await import(harness);
+    try {
+      const got = h.bundleChunks(bundle, JSON.parse(modules), JSON.parse(inputFiles), dir, () => {});
+      console.log(JSON.stringify({ cached: got.cached, src: got.chunks[0].src }));
+    } catch (e) { console.log(JSON.stringify({ threw: e.message })); }
+  `);
+  const p = Bun.spawnSync(["bun", script, r.harness, dir, r.bundle, JSON.stringify(r.inputFiles), JSON.stringify(r.modules)], { env: cleanEnv(), stdout: "pipe", stderr: "pipe" });
+  expect([p.exitCode, p.stderr.toString()]).toEqual([0, ""]);
+  return JSON.parse(p.stdout.toString().trim());
+}
+
+describe("R1-HIGH-1 (the #2179 r1 review): impl#1 loaded BEFORE bundle-cache.js — the stored build is the code the key names", () => {
+  test("one process: impl#1 loaded, edited on disk, THEN bundle-cache.js + the harness load and build: what is stored is the edited compiler's output", () => {
+    const r = fakeImpl1Repo("OLD");
+    const dir = scratch("cache");
+    const script = join(tmp, `crossload-${n++}.mjs`);
+    writeFileSync(script, `
+      import { writeFileSync } from "node:fs";
+      const [harness, impl1, dir, bundle, inputFiles, modules] = process.argv.slice(2);
+      await import(impl1);                                             // an earlier test file loads impl#1
+      writeFileSync(impl1, 'export const label = "NEW";\\n');          // the compiler is edited on disk
+      const h = await import(harness);                                 // a later file: bundle-cache.js evaluates now
+      const warns = [];
+      const got = h.bundleChunks(bundle, JSON.parse(modules), JSON.parse(inputFiles), dir, (s) => warns.push(s));
+      console.log(JSON.stringify({ cached: got.cached, src: got.chunks[0].src, warns }));
+    `);
+    const p = Bun.spawnSync(["bun", script, r.harness, r.impl1, dir, r.bundle, JSON.stringify(r.inputFiles), JSON.stringify(r.modules)], { env: cleanEnv(), stdout: "pipe", stderr: "pipe" });
+    expect([p.exitCode, p.stderr.toString()]).toEqual([0, ""]);
+    const p1 = JSON.parse(p.stdout.toString().trim());
+    expect(p1.cached).toBe(false);
+    // a fresh process on the edited tree: on 8f3a09cb1 it HIT "/* impl#1 OLD */" under the edited compiler's key
+    expect(freshLoad(r, dir)).toEqual({ cached: true, src: "/* impl#1 NEW */" });
+    // and the builder itself got the code on disk (the child build), not its registry's stale module
+    expect(p1.src).toBe("/* impl#1 NEW */");
+    expect(p1.warns).toEqual([]);
+  }, { timeout: 60000 });
+
+  test("a real `bun test` process (the reviewer's registry repro): an earlier FILE loads impl#1, a later file loads the harness and builds", () => {
+    const r = fakeImpl1Repo("OLD");
+    const dir = scratch("cache");
+    const order = join(tmp, `order-${n++}.log`);
+    const tdir = scratch("bun-test-registry");
+    // one module registry across both files (probe/reg in the review): b.test.js's harness gets a.test.js's impl#1
+    writeFileSync(join(tdir, "a.test.js"), `
+      import { test } from "bun:test";
+      import { appendFileSync, writeFileSync } from "node:fs";
+      import { label } from ${JSON.stringify(r.impl1)};
+      test("a: loads impl#1, then it is edited", () => {
+        appendFileSync(${JSON.stringify(order)}, "a:" + label + "\\n");
+        writeFileSync(${JSON.stringify(r.impl1)}, 'export const label = "NEW";\\n');
+      });
+    `);
+    writeFileSync(join(tdir, "b.test.js"), `
+      import { test, expect } from "bun:test";
+      import { appendFileSync } from "node:fs";
+      test("b: loads the harness and builds", async () => {
+        const h = await import(${JSON.stringify(r.harness)});
+        const got = h.bundleChunks(${JSON.stringify(r.bundle)}, ${JSON.stringify(r.modules)}, ${JSON.stringify(r.inputFiles)}, ${JSON.stringify(dir)}, () => {});
+        appendFileSync(${JSON.stringify(order)}, "b:" + got.chunks[0].src + "\\n");
+      });
+    `);
+    const p = Bun.spawnSync(["bun", "test", "./a.test.js", "./b.test.js"], { cwd: tdir, env: cleanEnv(), stdout: "pipe", stderr: "pipe" });
+    expect([p.exitCode, p.stderr.toString()]).toEqual([0, expect.stringContaining("2 pass")]);
+    // the shape held: a ran first, saw the OLD compiler; b built after the edit
+    expect(readFileSync(order, "utf8").trim().split("\n")[0]).toBe("a:OLD");
+    expect(freshLoad(r, dir)).toEqual({ cached: true, src: "/* impl#1 NEW */" });
+  }, { timeout: 60000 });
+
+  test("the child build: a key file edited while the build runs (even if reverted before it ends) is not stored; the failure of a dying child is not recorded", () => {
+    const r = fakeImpl1Repo("NEW");
+    const dir = scratch("cache");
+    const mod = join(r.root, r.files.module);
+    const original = readFileSync(mod, "utf8");
+    // a builder module that edits (and reverts) a source mid-build, or dies
+    const builder = join(r.root, "compiler/self-host-v2/slice-m1/builder.js");
+    writeFileSync(builder, `
+      import { readFileSync, writeFileSync } from "node:fs";
+      export function revert(mod) {
+        const t = readFileSync(mod, "utf8");
+        writeFileSync(mod, "// half-saved\\n");
+        writeFileSync(mod, t);
+        return { chunks: [{ name: "core.client.js", deps: [], src: "/* read mid-edit */" }], warnings: [] };
+      }
+      export function edit(mod) {
+        writeFileSync(mod, "// EDITED mid-build\\n");
+        throw new Error("E-HALF-SAVED (a parse error in the half-saved source)");
+      }
+      export function die() { process.kill(process.pid, "SIGKILL"); }
+    `);
+    const warns = [];
+    const get = (fn) => cachedBundleChunks({ bundle: r.bundle, modules: r.modules, inputFiles: r.inputFiles, dir, root: r.root, warn: (s) => warns.push(s),
+      child: { module: builder, fn, args: [mod] } });
+    const a = get("revert");
+    expect([a.cached, a.chunks[0].src]).toEqual([false, "/* read mid-edit */"]);
+    expect(warns.join("\n")).toContain("was modified while the build ran");
+    expect(readdirSync(dir).filter((f) => f.endsWith(".json"))).toEqual([]);
+    // MED-A (child form): a failure of a source edited mid-build is not recorded under the key
+    expect(() => get("edit")).toThrow("E-HALF-SAVED");
+    expect(warns.join("\n")).toContain("not recording the failure");
+    writeFileSync(mod, original);
+    expect(readdirSync(dir).filter((f) => f.endsWith(".fail"))).toEqual([]);
+    // a killed build process: an error, no marker, no lock left
+    expect(() => get("die")).toThrow("was killed");
+    expect(readdirSync(dir)).toEqual([]);
+  }, { timeout: 60000 });
+
+  test("the child build: a good build is stored and hit; its compile failure is recorded and re-thrown", () => {
+    const r = fakeImpl1Repo("NEW");
+    const dir = scratch("cache");
+    expect(freshLoad(r, dir)).toEqual({ cached: false, src: "/* impl#1 NEW */" });
+    expect(freshLoad(r, dir)).toEqual({ cached: true, src: "/* impl#1 NEW */" });
+    const b = fakeImpl1Repo("BUGGY");
+    const bdir = scratch("cache");
+    expect(freshLoad(b, bdir).threw).toBe("E-IMPL1-BUG (the old compiler)");
+    expect(freshLoad(b, bdir).threw).toContain("the failure is reused");
+  }, { timeout: 60000 });
+});
+
+describe("MED-A (the #2179 r1 review): the failure marker passes the store guards", () => {
+  test("the failfix probe: a process with the BUGGY impl#1 loaded builds after the fix landed — no marker under the fixed key; a fresh process builds the fix", () => {
+    const r = fakeImpl1Repo("BUGGY");
+    const dir = scratch("cache");
+    const script = join(tmp, `failfix-${n++}.mjs`);
+    // the probe's order (bundle-cache.js, then impl#1, then the fix lands) and its in-process build
+    writeFileSync(script, `
+      import { writeFileSync } from "node:fs";
+      const [root, impl1, dir, bundle, inputFiles, modules] = process.argv.slice(2);
+      const bc = await import(root + "/compiler/self-host-v2/slice-m1/bundle-cache.js");
+      const impl = await import(impl1);
+      writeFileSync(impl1, 'export const label = "FIXED";\\n');       // the fix lands
+      try {
+        bc.cachedBundleChunks({ bundle, modules: JSON.parse(modules), inputFiles: JSON.parse(inputFiles), dir, warn: () => {},
+          build: () => { if (impl.label === "BUGGY") throw new Error("E-IMPL1-BUG (the old compiler)"); return { chunks: [], warnings: [] }; } });
+        console.log("OK");
+      } catch (e) { console.log(JSON.stringify(e.message)); }
+    `);
+    const p = Bun.spawnSync(["bun", script, r.root, r.impl1, dir, r.bundle, JSON.stringify(r.inputFiles), JSON.stringify(r.modules)], { env: cleanEnv(), stdout: "pipe", stderr: "pipe" });
+    expect([p.exitCode, p.stdout.toString().trim()]).toEqual([0, JSON.stringify("E-IMPL1-BUG (the old compiler)")]);
+    expect(readdirSync(dir).filter((f) => f.endsWith(".fail"))).toEqual([]); // on 8f3a09cb1: <fixed key>.fail
+    expect(freshLoad(r, dir)).toEqual({ cached: false, src: "/* impl#1 FIXED */" });
+  }, { timeout: 60000 });
+
+  test("in-process: a source edited while the build read it, and the build throws — no marker under the pre-build key", () => {
+    const r = fakeRepo();
+    const dir = scratch("cache");
+    const mod = join(r.root, r.files.module);
+    const original = readFileSync(mod, "utf8");
+    const warns = [];
+    expect(() => cachedBundleChunks({ bundle: r.bundle, modules: r.modules, inputFiles: r.inputFiles, dir, root: r.root, warn: (s) => warns.push(s), build: () => {
+      writeFileSync(mod, "// half-saved\n");
+      throw new Error("E-HALF-SAVED");
+    } })).toThrow("E-HALF-SAVED");
+    expect(warns.join("\n")).toContain("not recording the failure");
+    writeFileSync(mod, original);
+    expect(readdirSync(dir)).toEqual([]);
+    const c = counter();
+    expect(cachedBundleChunks({ bundle: r.bundle, modules: r.modules, inputFiles: r.inputFiles, dir, root: r.root, build: c.build }).cached).toBe(false);
+    expect(c.count()).toBe(1);
+  });
+});
+
+describe("NIT-C / NIT-D (the #2179 r1 review)", () => {
+  test("NIT-C: a waiter facing a dead breaker's `.lock.break` polls — it does not burn a CPU until the .break expires", () => {
+    const r = fakeRepo();
+    const dir = scratch("cache");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const key = keyOf(r);
+    const dead = Bun.spawnSync(["true"]).pid;
+    writeFileSync(join(dir, `${key}.lock`), JSON.stringify({ pid: dead, host: hostname(), t: Date.now(), token: "dead" }), { mode: 0o600 });
+    writeFileSync(join(dir, `${key}.lock.break`), "", { mode: 0o600 });
+    const aged = new Date(Date.now() - 7 * 1000); // left 7 s ago: expires (10 s) about 3 s from now
+    utimesSync(join(dir, `${key}.lock.break`), aged, aged);
+    const script = join(tmp, `spin-${n++}.mjs`);
+    writeFileSync(script, `
+      import { cachedBundleChunks } from ${JSON.stringify(CACHE_JS)};
+      const [root, dir, bundle, inputFiles, modules] = process.argv.slice(2);
+      const t0 = performance.now(), c0 = process.cpuUsage();
+      const got = cachedBundleChunks({ bundle, modules: JSON.parse(modules), inputFiles: JSON.parse(inputFiles), dir, root, build: () => ({ chunks: [], warnings: [] }) });
+      const c = process.cpuUsage(c0);
+      console.log(JSON.stringify({ cached: got.cached, wall: performance.now() - t0, cpu: (c.user + c.system) / 1000 }));
+    `);
+    const p = Bun.spawnSync(["bun", script, r.root, dir, r.bundle, JSON.stringify(r.inputFiles), JSON.stringify(r.modules)], { env: cleanEnv(), stdout: "pipe", stderr: "pipe" });
+    expect([p.exitCode, p.stderr.toString()]).toEqual([0, ""]);
+    const m = JSON.parse(p.stdout.toString().trim());
+    expect(m.cached).toBe(false);
+    expect(m.wall).toBeGreaterThan(1500); // it did wait for the .break to expire
+    expect(m.cpu).toBeLessThan(m.wall * 0.25); // on 8f3a09cb1: cpu ≈ wall (a busy spin)
+  }, { timeout: 60000 });
+
+  test("NIT-D: a deterministic store refusal (a chunk outside the key) is recorded — a later caller builds uncached at once, without waiting on the lock", () => {
+    const r = fakeRepo();
+    const dir = scratch("cache");
+    let builds = 0;
+    const build = () => { builds++; return { chunks: [{ name: "elsewhere/extra.client.js", deps: [], src: "/* x */" }], warnings: [] }; };
+    const warns = [];
+    const get = (o = {}) => cachedBundleChunks({ bundle: r.bundle, modules: r.modules, inputFiles: r.inputFiles, dir, root: r.root, build, warn: (s) => warns.push(s), ...o });
+    expect(get().cached).toBe(false);
+    const key = keyOf(r);
+    expect(readdirSync(dir).sort()).toEqual([`${key}.nocache`]);
+    // a LIVE holder of the lock (this process): before r2 a second caller waited on it (here: the whole bound)
+    writeFileSync(join(dir, `${key}.lock`), JSON.stringify({ pid: process.pid, host: hostname(), t: Date.now(), token: "live" }), { mode: 0o600 });
+    const t0 = Date.now();
+    expect(get({ waitMs: 5000 }).cached).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(builds).toBe(2);
+    expect(warns.join("\n")).toContain("not caching this bundle");
+    rmSync(join(dir, `${key}.lock`));
+    // rebuild ignores the marker (it builds under the lock, is refused again, and re-records it)
+    expect(get({ rebuild: true }).cached).toBe(false);
+    expect(builds).toBe(3);
   });
 });

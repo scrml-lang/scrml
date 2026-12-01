@@ -125,6 +125,10 @@ export async function loadBoot(opts: { rebuild?: boolean; log?: (s: string) => v
     bundle,
     modules,
     inputFiles,
+    // s484 r2 (R1-HIGH-1): a stored build runs in a fresh process that loads impl#1 from disk after
+    // hashing the key (bundle-cache.js THE CHILD BUILD) — loadBoot runs inside long-lived test processes
+    // that may have loaded an older impl#1; `build` is used only where nothing is stored
+    child: { module: join(SHV2, "slice-m1", "harness.js"), fn: "buildBundleChunks", args: [bundle, modules] },
     build: () => h1.buildBundleChunks(bundle, modules),
     rebuild: opts.rebuild,
     log,
@@ -1451,6 +1455,13 @@ Options:
                            127.0.0.1 / localhost / [::1] on the dev port are served; any other Host
                            gets 403 (SPEC §40.2 — DNS-rebinding protection)
   --verbose, -v            Timings (bundle load, compile)
+
+Environment:
+  SCRML_BOOT_CACHE_DIR     The bootstrap bundle cache directory (default \$XDG_CACHE_HOME/scrml/boot-bundle,
+                           else ~/.cache/scrml/boot-bundle). Its entries are EXECUTED: keep it per-user;
+                           one not owned by you, or group/world-writable, is not used
+  SCRML_BUNDLE_CACHE=0     Do not use the bundle cache at all: build the bootstrap every run (~55 s),
+                           read and write nothing
 
 Exit status: 0 compiled · 1 compile errors · 2 usage or internal error.`;
 
