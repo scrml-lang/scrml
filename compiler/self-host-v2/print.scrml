@@ -3937,11 +3937,16 @@ ${
     // (its static markup and its placeholder) and NEVER WIRED: no value is shown or updated there, no
     // listener is attached, no region is mounted — the content stays the static markup the page parsed, as
     // impl#1 leaves it (its wiring looks nodes up through the document, which never reaches a `<template>`'s
-    // content). Fail closed: nothing runs for content the page never shows. A hole that needs no node — an
+    // content). Fail closed on what the page shows: the content is printed and inert. A use inside the content
+    // still BUILDS its component record — the factory constructs it (its `mk_*`, recursively its own nested
+    // uses' records, its cells' seeds computed in `rt.construct`) and numbers it (mountedInstances) — but that
+    // record is never mounted and none of its holes is wired (g-boot-template-inert-use-records-built-s485:
+    // wasted construction; harmless today since server-call seeds, effects in renders and recursive uses are
+    // refused). A hole that needs no node — an
     // `<effect>`, a `<request>`, a body-top `${ let … }`, a held cell's seed, a reset trigger — is logic,
     // not content, and is wired as at any place (a local it declares is read outside the `<template>`).
-    // Instance numbering is kept (renderViewsAt / fillPlans count an inert use): a use in a declaration's
-    // renders is created with the record (mountedInstances) and never mounted. A `<template>` in SVG or
+    // Instance numbering is kept (renderViewsAt / fillPlans count an inert use) so the live uses after it are
+    // drawn from their own records (pinned by distinct props in template-hole-inert-s485.test.js). A `<template>` in SVG or
     // MathML is a foreign element whose children are its child nodes, live as any element's: not this rule.
     fn inertHoles(hs: Hole[]) -> Hole[] {
         let out: Hole[] = [];

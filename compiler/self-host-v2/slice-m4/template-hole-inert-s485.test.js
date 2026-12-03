@@ -17,7 +17,9 @@
 // semantic oracle is impl#1, measured in Chromium (lane probes): its wiring looks nodes up through the
 // document, which never reaches a `<template>`'s content, so the content stays the static markup at load and
 // after every change (no value shown, no listener, no `<each>` row, no `if=` arm, no use mounted). The
-// bootstrap now leaves it the same — fail closed: nothing runs for content the page never shows. A hole that
+// bootstrap now leaves it the same (ruling:user-voice-scrml.md-S485-template-content-inert): nothing is mounted or
+// wired there — a use inside still has its record constructed and numbered, never mounted (print.scrml inertHoles;
+// g-boot-template-inert-use-records-built-s485). A hole that
 // needs no node (an `<effect>`, a body-top `${ const … }`, a `<request>`) is logic, wired as anywhere. A
 // `<template>` in SVG / MathML is a foreign element: its children are live child nodes, as before.
 //
