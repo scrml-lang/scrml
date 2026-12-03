@@ -1,6 +1,6 @@
 # build.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # `facts-regen.yml` no longer exists. It was deleted in S474 and replaced by `generated-regen.yml` (below).
 
 ## Development Commands (package.json scripts)

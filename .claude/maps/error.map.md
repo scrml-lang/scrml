@@ -1,6 +1,6 @@
 # error.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # Two kinds of "error" in this repo: (1) compiler DIAGNOSTICS (codes like E-TYPE-001, catalogued in SPEC §34) and (2) JS exception classes inside the tools/runtimes.
 # The SPEC §34 code total is NOT in docs/FACTS.md (deliberately: not reliably extractable). Counts below are distinct quoted code literals at f92d1a8fb.
 

@@ -218,13 +218,20 @@ describe("a bound `annotation-xml` encoding builds the children in the context i
     ]);
   }, 240000);
 
-  // S484 r3 (#2176 r2 review F-MED-2; PA ruling): a hole inside an HTML `<template>` in the HTML position
-  // is refused at compile time (the review's d_templateH rendered on main, and was page-dead with the HTML
-  // arm). A `<template>` with static content, and a hole after it, build in both arms with the page alive.
-  test("a `<template>` in the children: static content builds in both arms; a hole inside it does not compile", async () => {
+  // S484 r3 refused a hole inside an HTML `<template>` in the HTML position at compile time (the review's
+  // d_templateH rendered on main, and was page-dead with the HTML arm) — INTERIM. S485 (lane
+  // s485-tplhole-runtime; ruling:user-voice-scrml.md-S484-template-hole-runtime-fix): print.scrml prints such a
+  // hole in the template's content and never wires it, so d_templateH builds in both arms with the page alive —
+  // with `text/html` at load and after every change. A `<template>` with static content, and a hole after it, as before.
+  test("a `<template>` in the children: static content and a hole inside it build in both arms, the page alive", async () => {
     if (skip()) return;
-    expect(() => build(P(`let <enc:string="text/html"/>\nlet <c:int=0/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)><template><mi>\${@c}</mi></template></annotation-xml></math></main>`)))
-      .toThrow(/E-HTML-PARSER-REPAIR/);
+    const dt = build(P(`let <enc:string="text/html"/>\nlet <c:int=0/>\n<main id="o">${BTN}<button class="c" onclick=(@c = @c + 1)>c</button><math><annotation-xml encoding=(@enc)><template class="tp"><mi>\${@c}</mi></template></annotation-xml></math><b id="after" class="tp">after</b></main>`));
+    const rd = await run(dt, ".tp", [".c", ".x", ".c", ".h", ".c"]);
+    expect(rd.errors).toEqual([]);
+    expect(rd.seen.map((s) => s.bad)).toEqual([[], [], [], [], [], []]);
+    // HTML arm: an HTML `<template>` (its content inert — no text); MathML arm: a MathML `template` whose `<mi>` is live
+    expect(rd.seen.map((s) => s.ns)).toEqual([["xhtml", "xhtml"], ["xhtml", "xhtml"], ["MathML", "xhtml"], ["MathML", "xhtml"], ["xhtml", "xhtml"], ["xhtml", "xhtml"]]);
+    expect(rd.seen.map((s) => s.txt)).toEqual([["", "after"], ["", "after"], ["1", "after"], ["2", "after"], ["", "after"], ["", "after"]]);
     const out = build(P(`let <enc:string="text/html"/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)><template><mi>x</mi></template><mi class="t">\${@enc}</mi></annotation-xml></math><b id="after" class="t">after</b></main>`));
     const r = await run(out, ".t", [".x", ".h"]);
     expect(r.errors).toEqual([]);
@@ -233,13 +240,17 @@ describe("a bound `annotation-xml` encoding builds the children in the context i
     expect(r.seen.map((s) => s.txt)).toEqual([["text/html", "after"], ["x", "after"], ["Text/HTML", "after"]]);
   }, 240000);
 
-  // S484 r4 (#2176 r3 review F-HIGH-1 / F-LOW-4): a `<template>` hole reached through a `${ for … lift }` row
-  // does not compile (it was page-dead in the HTML arm); a `<match>` arm NAMED `Template` is no `<template>`:
-  // its ordinary hole compiles and renders in both arms, the page alive.
-  test("a lifted `<template>` hole does not compile; a `<match>` arm named `Template` renders in both arms", async () => {
+  // S484 r4 (#2176 r3 review F-HIGH-1 / F-LOW-4) refused a `<template>` hole reached through a `${ for … lift }`
+  // row (it was page-dead in the HTML arm); S485 lifts that: it builds in both arms, the page alive. A `<match>`
+  // arm NAMED `Template` is no `<template>`: its ordinary hole compiles and renders in both arms.
+  test("a lifted `<template>` hole builds in both arms; a `<match>` arm named `Template` renders in both arms", async () => {
     if (skip()) return;
-    expect(() => build(P(`let <enc:string="text/html"/>\n<xs:int[replace]=([1, 2])/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)>\${ for (x of @xs) { lift <template><mi>\${x}</mi></template>; } }</annotation-xml></math></main>`)))
-      .toThrow(/E-HTML-PARSER-REPAIR/);
+    const lt = build(P(`let <enc:string="text/html"/>\n<xs:int[replace]=([1, 2])/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)>\${ for (x of @xs) { lift <template class="tp"><mi>\${x}</mi></template>; } }</annotation-xml></math></main>`));
+    const rl = await run(lt, ".tp", [".x", ".h"]);
+    expect(rl.errors).toEqual([]);
+    expect(rl.seen.map((s) => s.bad)).toEqual([[], [], []]);
+    expect(rl.seen.map((s) => s.ns)).toEqual([["xhtml", "xhtml"], ["MathML", "MathML"], ["xhtml", "xhtml"]]);
+    expect(rl.seen.map((s) => s.txt)).toEqual([["", ""], ["1", "2"], ["", ""]]);
     const out = build(P(`type K:enum = { Template, Svg }\nlet <enc:string="text/html"/>\nlet <c:int=0/>\nlet <k:K=(K.Template)/>\n` +
       `<main id="o">${BTN}<math><annotation-xml encoding=(@enc)><match on=@k><Template><mi class="t">\${@c}</mi></><Svg><mi>s</mi></></match></annotation-xml></math><b id="after" class="t">after</b></main>`));
     const r = await run(out, ".t", [".x", ".h"]);

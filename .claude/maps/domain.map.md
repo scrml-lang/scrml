@@ -1,6 +1,6 @@
 # domain.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # The domain is the scrml LANGUAGE. Authority: compiler/SPEC.md (57,564 lines by wc -l; 68 numbered sections + appendices A–E, H). Section line numbers are at f92d1a8fb.
 
 ## Core Concepts
