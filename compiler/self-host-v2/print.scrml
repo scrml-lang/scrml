@@ -146,7 +146,8 @@ ${
     // s474: `ns` — the parse context at the hole (the context its parent element's children parse in)
     // `choice` (S484): the hole is the children of an `annotation-xml` with a bound `encoding` (`v` the
     // element, `path` its comment child) — wired as a choice between the two contexts (encChoiceJs)
-    type Hole:struct = { path: int[], v: View, ns: string, choice: boolean }
+    // `inert` (S485): the hole is inside an HTML `<template>`'s content (buildEl) — printed, never wired
+    type Hole:struct = { path: int[], v: View, ns: string, choice: boolean, inert: boolean }
     type Built:struct = { nodes: HNode[], holes: Hole[] }
 
     // -------------------------------------------------------------------------
@@ -3861,7 +3862,7 @@ ${
     }
 
     fn hole(n: HNode, path: int[], v: View, ns: string) -> Built {
-        return { nodes: [n], holes: [{ path: path, v: v, ns: ns, choice: false }] };
+        return { nodes: [n], holes: [{ path: path, v: v, ns: ns, choice: false, inert: false }] };
     }
 
     fn textBuilt(t: string) -> Built { return { nodes: [HNode.HText(t)], holes: [] }; }
@@ -3907,20 +3908,47 @@ ${
         // s482: the content of a raw-text / RCDATA element holding a `${}` is one text value, set on the
         // element itself (wireHole → textContentJs): the element is printed empty and is its own hole
         if (textContentKids(ns, tag, ks) is given) {
-            return { nodes: [HNode.HElem(tag, staticAttrs(attrs), [])], holes: [{ path: path, v: v, ns: ns, choice: false }] };
+            return { nodes: [HNode.HElem(tag, staticAttrs(attrs), [])], holes: [{ path: path, v: v, ns: ns, choice: false, inert: false }] };
         }
         // S484: an `annotation-xml` with a bound `encoding` holds one choice hole (dynEncoding); its own
         // hole (the bound attribute) comes first, as for any wired element
         if (dynEncoding(ns, tag, attrs) is given) {
             const shell: HNode = HNode.HElem(tag, staticAttrs(attrs), [HNode.HComment("encoding")]);
-            return { nodes: [shell], holes: [{ path: path, v: v, ns: ns, choice: false }, { path: path.concat([0]), v: v, ns: ns, choice: true }] };
+            return { nodes: [shell], holes: [{ path: path, v: v, ns: ns, choice: false, inert: false }, { path: path.concat([0]), v: v, ns: ns, choice: true, inert: false }] };
         }
         let kids: View[] = ks;
         if (isHtmlInNs(ns, tag.toLowerCase()) && dropsLeadingLf(tag)) kids = cutLeadingNewline(ks);
         const inner: Built = buildNodes(ctx, kids, path, elChildNs(ns, tag, attrs));
         const node: HNode = HNode.HElem(tag, staticAttrs(attrs), inner.nodes);
-        if (hasWiredAttr(attrs)) return { nodes: [node], holes: [{ path: path, v: v, ns: ns, choice: false }].concat(inner.holes) };
-        return { nodes: [node], holes: inner.holes };
+        let kidHoles: Hole[] = inner.holes;
+        if (isHtmlInNs(ns, tag.toLowerCase()) && tag.toLowerCase() == "template") kidHoles = inertHoles(inner.holes);
+        if (hasWiredAttr(attrs)) return { nodes: [node], holes: [{ path: path, v: v, ns: ns, choice: false, inert: false }].concat(kidHoles) };
+        return { nodes: [node], holes: kidHoles };
+    }
+
+    // S485 (g-boot-html-template-element-hole-crash-s484; ruling:user-voice-scrml.md-S484-template-hole-runtime-fix).
+    // The content of an HTML `<template>` is INERT (HTML §4.12.3): the parser puts it in a separate
+    // DocumentFragment (`template.content`), never in the page, and the `<template>` element has no child
+    // nodes — so a hole there has no node the child-index path (`rt.at`) can reach, and before this the
+    // mount threw ("reading 'childNodes'") and nothing of the program rendered. A hole that is addressed
+    // through a node (holeNeedsNode: a `${}`, an element with a run-time attribute — `if=` / `show=` /
+    // `class:` / an event / `bind:` / any bound one —, a use, an `<each>` / `<match>` / `<slot/>` /
+    // `<errors>`, a `${ for … lift }`, a runtime `^{}` block) is printed in the content as it is anywhere
+    // (its static markup and its placeholder) and NEVER WIRED: no value is shown or updated there, no
+    // listener is attached, no region is mounted — the content stays the static markup the page parsed, as
+    // impl#1 leaves it (its wiring looks nodes up through the document, which never reaches a `<template>`'s
+    // content). Fail closed: nothing runs for content the page never shows. A hole that needs no node — an
+    // `<effect>`, a `<request>`, a body-top `${ let … }`, a held cell's seed, a reset trigger — is logic,
+    // not content, and is wired as at any place (a local it declares is read outside the `<template>`).
+    // Instance numbering is kept (renderViewsAt / fillPlans count an inert use): a use in a declaration's
+    // renders is created with the record (mountedInstances) and never mounted. A `<template>` in SVG or
+    // MathML is a foreign element whose children are its child nodes, live as any element's: not this rule.
+    fn inertHoles(hs: Hole[]) -> Hole[] {
+        let out: Hole[] = [];
+        for (const h of hs) {
+            out = out.concat([{ path: h.path, v: h.v, ns: h.ns, choice: h.choice, inert: h.inert || h.choice || holeNeedsNode(h.v) }]);
+        }
+        return out;
     }
 
     // s474 r3 (re-review of #1727, S1 / S2; PA: match HTML and base). The HTML parser drops ONE line ending
@@ -4104,7 +4132,7 @@ ${
         const built: Built = buildNodes(ctx, views, [], ctx.ns);
         let stmts: JsStmt[] = [JsStmt.SConst("root$", rtCall(ctx, "template", [jstr(tid)]))];
         for (const h of built.holes) {
-            if (holeNeedsNode(h.v)) {
+            if (holeNeedsNode(h.v) && !h.inert) {
                 let args: JsExpr[] = [jid("root$")];
                 for (const i of h.path) { args = args.concat([jnum(i)]); }
                 stmts = stmts.concat([JsStmt.SConst(nodeVar(h.path), rtCall(ctx, "at", args))]);
@@ -4116,11 +4144,14 @@ ${
         // declaration's own renders (ctx.prebuilt, L12 (b)).
         let kid = kid0;
         for (const h of built.holes) {
-            const w: Rendered = wireHole(withNs(ctx, h.ns), h, tid, kid);
+            // S485: a hole inside an HTML `<template>`'s content is printed, never wired (inertHoles); it keeps its number
+            if (!h.inert) {
+                const w: Rendered = wireHole(withNs(ctx, h.ns), h, tid, kid);
+                stmts = stmts.concat(w.stmts);
+                templates = templates.concat(w.templates);
+            }
             if (isInstanceView(h.v)) kid = kid + 1;
             if (h.choice) kid = kid + choiceKidCount(h.v);
-            stmts = stmts.concat(w.stmts);
-            templates = templates.concat(w.templates);
         }
         stmts = stmts.concat([sexpr(rtCall(ctx, "insert", [scopeVar(), jid("root$"), jid("anchor$")]))]);
         return { stmts: stmts, templates: templates };
@@ -5526,7 +5557,8 @@ ${
         let out: FillPlan[] = acc;
         let kid = kid0;
         for (const h of built.holes) {
-            out = fillPlansHole(withNs(ctx, h.ns), h, base, params, prefix, out, kid);
+            // S485: an inert hole (inside an HTML `<template>`'s content) mounts nothing, so it needs no fill
+            if (!h.inert) out = fillPlansHole(withNs(ctx, h.ns), h, base, params, prefix, out, kid);
             if (isInstanceView(h.v)) kid = kid + 1;
             if (h.choice) kid = kid + choiceKidCount(h.v);
         }
