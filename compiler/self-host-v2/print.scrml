@@ -86,6 +86,11 @@ ${
         // `root` "" everywhere else.
         fills: FillTab,
         prebuilt: boolean,
+        // S484 r1 (#2176 review F2): printing the PROGRAM's own renders (instCtx) — the
+        // template mounted in `<body>` and the arms of an `annotation-xml` choice in it
+        // (encChoiceJs keeps the ctx): an instance mounted here runs its seeds at its place
+        // (instanceJs). False in a nested region and in any other declaration's renders.
+        body: boolean,
         // s454 (U1b): "" — ordinary code; else the name of the RESOLVE function a
         // waiting function's body returns through (`return ret$(v)`, below).
         ret: string,
@@ -130,13 +135,18 @@ ${
     // `decl` / `at` the use's) printed in context `ns`, as the const `name`; a
     // function of `params` (the row bindings between the frame and the use)
     // when there are any.
-    type FillUnit:struct = { key: string, decl: int, at: string, ns: string, name: string, params: string[] }
+    // S484 r1 (#2176 review F1): also one arm of an `annotation-xml` choice nested in a frame
+    // (encChoiceJs) — `key` the choice's (`…/<path>.enc`), `ns` the arm's context (html / annot),
+    // `decl` -1, `at` "", `kid` the number of its first instance (renderViewsAt); 0 for a fill.
+    type FillUnit:struct = { key: string, decl: int, at: string, ns: string, name: string, params: string[], kid: int }
     // `root`: the template id of the frame's slot content (fillFrame); "" — no frame.
     type FillTab:struct = { root: string, units: FillUnit[] }
     // A unit with what its body is printed from: the context at the use, and the content.
     type FillPlan:struct = { unit: FillUnit, ctx: Ctx, slot: View[] }
     // s474: `ns` — the parse context at the hole (the context its parent element's children parse in)
-    type Hole:struct = { path: int[], v: View, ns: string }
+    // `choice` (S484): the hole is the children of an `annotation-xml` with a bound `encoding` (`v` the
+    // element, `path` its comment child) — wired as a choice between the two contexts (encChoiceJs)
+    type Hole:struct = { path: int[], v: View, ns: string, choice: boolean }
     type Built:struct = { nodes: HNode[], holes: Hole[] }
 
     // -------------------------------------------------------------------------
@@ -1602,7 +1612,7 @@ ${
 
     fn withCycle(ctx: Ctx, c: CycleJs) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0,
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0,
                  cycles: ctx.cycles.concat([c]), ns: ctx.ns, owned: ctx.owned };
     }
 
@@ -1936,12 +1946,12 @@ ${
 
     fn withTier0(ctx: Ctx, t: Tier0Rows | not) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: t, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: t, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     fn withSlotKeyed(ctx: Ctx, keyed: boolean) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: keyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: keyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // S483 (g-boot-printer-slot-ns-depth-cut-s483): the fill a `<slot/>` site
@@ -1957,7 +1967,7 @@ ${
 
     fn withNs(ctx: Ctx, ns: string) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ns, owned: ctx.owned };
     }
 
     // -------------------------------------------------------------------------
@@ -1983,6 +1993,54 @@ ${
     /** The context the children of a Core element `<tag attrs>`, itself in context `ns`, parse in. */
     fn elChildNs(ns: string, tag: string, attrs: Attr[]) -> string {
         return childNs(ns, tag, staticAttrValue(attrs, "encoding"));
+    }
+
+    // S484 (g-boot-printer-annotation-xml-dynamic-encoding-ns-s483; ruling S484-annotation-xml-both-contexts,
+    // user-voice-scrml.md §S484 item 4: "build both contexts and choose by the value at run time"). The HTML
+    // parser makes a MathML `annotation-xml` an HTML integration point when its start tag's `encoding` is an
+    // ASCII case-insensitive match for `text/html` or `application/xhtml+xml` — so its children are HTML —
+    // and otherwise builds them as MathML ("annot"). A BOUND `encoding` is set after the parse, so the
+    // template cannot carry the answer: the element is printed with ONE hole for its children (a choice
+    // hole, buildEl), and the children are printed twice, once in each context, as the two arms of an
+    // `rt.cond` whose test is the encoding's value read at run time (`rt.htmlEncoding`, the parser's rule).
+    // The children are rebuilt only when the value crosses between an HTML encoding and any other value:
+    // the namespace of an element is fixed when it is created, so content built in one context cannot be
+    // moved into the other — it is torn down and built anew, as an `if=` arm is when its test changes. A
+    // change that stays on one side keeps the children (rt.cond re-renders only on a change of arm).
+    // Component instances in the children keep the lifetime they have where the element stands: in a
+    // declaration's renders they are created with the record (mountedInstances still lists them) and only
+    // MOUNTED by the arm, so their state survives a flip; in a nested region they are created per mount.
+    // A static `encoding` (or none) is decided by elChildNs as before.
+
+    /** The `encoding` value of an `annotation-xml` in MathML context that is bound with no static one, else `not`. */
+    fn dynEncoding(ns: string, tag: string, attrs: Attr[]) -> Expr | not {
+        if (ns != "math" && ns != "annot") return not;
+        if (tag.toLowerCase() != "annotation-xml") return not;
+        if (staticAttrValue(attrs, "encoding") != "") return not;
+        for (const a of attrs) {
+            const e: Expr | not = boundValueIf(a, "encoding");
+            if (e is given) return e;
+        }
+        return not;
+    }
+
+    fn boundValueIf(a: Attr, name: string) -> Expr | not {
+        return match a {
+            .Bound(name: n, e: e) :> boundValueNamed(n, e, name),
+            // no-default-arm: one question of an attribute — is it a bound `name`
+            _ :> not
+        };
+    }
+
+    fn boundValueNamed(n: string, e: Expr, name: string) -> Expr | not {
+        if (n.toLowerCase() == name) return e;
+        return not;
+    }
+
+    /** The contexts the children of `<tag attrs>` in context `ns` can parse in: two for a bound `annotation-xml` encoding. */
+    fn elChildNsSet(ns: string, tag: string, attrs: Attr[]) -> string[] {
+        if (dynEncoding(ns, tag, attrs) is given) return [htmlNs(), "annot"];
+        return [elChildNs(ns, tag, attrs)];
     }
 
     fn staticAttrValue(attrs: Attr[], name: string) -> string {
@@ -2486,7 +2544,7 @@ ${
     // An element's children's contexts, for each context of `nss`.
     fn slotChildNs(nss: string[], tag: string, attrs: Attr[]) -> string[] {
         let out: string[] = [];
-        for (const ns of nss) { out = nsUnion(out, [elChildNs(ns, tag, attrs)]); }
+        for (const ns of nss) { out = nsUnion(out, elChildNsSet(ns, tag, attrs)); }
         return out;
     }
 
@@ -3126,7 +3184,7 @@ ${
 
     fn withOwned(ctx: Ctx, owned: OwnedLocal[]) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: owned };
     }
 
     fn pathStepJs(ctx: Ctx, st: PathStep) -> JsExpr {
@@ -3803,7 +3861,7 @@ ${
     }
 
     fn hole(n: HNode, path: int[], v: View, ns: string) -> Built {
-        return { nodes: [n], holes: [{ path: path, v: v, ns: ns }] };
+        return { nodes: [n], holes: [{ path: path, v: v, ns: ns, choice: false }] };
     }
 
     fn textBuilt(t: string) -> Built { return { nodes: [HNode.HText(t)], holes: [] }; }
@@ -3849,13 +3907,19 @@ ${
         // s482: the content of a raw-text / RCDATA element holding a `${}` is one text value, set on the
         // element itself (wireHole → textContentJs): the element is printed empty and is its own hole
         if (textContentKids(ns, tag, ks) is given) {
-            return { nodes: [HNode.HElem(tag, staticAttrs(attrs), [])], holes: [{ path: path, v: v, ns: ns }] };
+            return { nodes: [HNode.HElem(tag, staticAttrs(attrs), [])], holes: [{ path: path, v: v, ns: ns, choice: false }] };
+        }
+        // S484: an `annotation-xml` with a bound `encoding` holds one choice hole (dynEncoding); its own
+        // hole (the bound attribute) comes first, as for any wired element
+        if (dynEncoding(ns, tag, attrs) is given) {
+            const shell: HNode = HNode.HElem(tag, staticAttrs(attrs), [HNode.HComment("encoding")]);
+            return { nodes: [shell], holes: [{ path: path, v: v, ns: ns, choice: false }, { path: path.concat([0]), v: v, ns: ns, choice: true }] };
         }
         let kids: View[] = ks;
         if (isHtmlInNs(ns, tag.toLowerCase()) && dropsLeadingLf(tag)) kids = cutLeadingNewline(ks);
         const inner: Built = buildNodes(ctx, kids, path, elChildNs(ns, tag, attrs));
         const node: HNode = HNode.HElem(tag, staticAttrs(attrs), inner.nodes);
-        if (hasWiredAttr(attrs)) return { nodes: [node], holes: [{ path: path, v: v, ns: ns }].concat(inner.holes) };
+        if (hasWiredAttr(attrs)) return { nodes: [node], holes: [{ path: path, v: v, ns: ns, choice: false }].concat(inner.holes) };
         return { nodes: [node], holes: inner.holes };
     }
 
@@ -4027,6 +4091,13 @@ ${
 
     // s474: the template is the content of `ctx.ns` — the context it is inserted in.
     fn renderViews(c: Ctx, views: View[], tid: string) -> Rendered {
+        return renderViewsAt(c, views, tid, 0);
+    }
+
+    // `kid0` (S484): the number of the first instance hole of `views` among its declaration's
+    // mounted instances — 0, except for an arm of an `annotation-xml` choice (encChoiceJs), whose
+    // instances are numbered where the element stands
+    fn renderViewsAt(c: Ctx, views: View[], tid: string, kid0: int) -> Rendered {
         // S483 r1: a list whose body-top statements declare locals is printed outside any fill frame (fillPlans; defensive)
         let ctx: Ctx = c;
         if (c.fills.root != "" && viewsHoistLocals(views)) ctx = withFills(c, noFills());
@@ -4043,10 +4114,11 @@ ${
         // Instance holes are numbered in document order — the order in which
         // the factory created them (mountedInstances) when this is a
         // declaration's own renders (ctx.prebuilt, L12 (b)).
-        let kid = 0;
+        let kid = kid0;
         for (const h of built.holes) {
             const w: Rendered = wireHole(withNs(ctx, h.ns), h, tid, kid);
             if (isInstanceView(h.v)) kid = kid + 1;
+            if (h.choice) kid = kid + choiceKidCount(h.v);
             stmts = stmts.concat(w.stmts);
             templates = templates.concat(w.templates);
         }
@@ -4060,7 +4132,7 @@ ${
     // its instances when it mounts: those are the conditional ones (§66.7.5).
     fn nested(ctx: Ctx) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: false, body: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // F16: one arm binds a field (a match over an imported payload enum).
@@ -4115,6 +4187,7 @@ ${
     fn wireHole(ctx: Ctx, h: Hole, tid: string, kid: int) -> Rendered {
         const node: JsExpr = jid(nodeVar(h.path));
         const v: View = h.v;
+        if (h.choice) return encChoiceJs(ctx, v, node, h.path, tid, kid);
         return match v {
             .El(tag: t, attrs: attrs, kids: ks) :> only(attrsJs(ctx, attrs, node).concat(textContentJs(ctx, t, attrs, ks, node))),
             .Text :> only([]),
@@ -4216,7 +4289,7 @@ ${
     // s474 — a keyed row's snapshot locals are CELLS in its markup (`x.get()`).
     fn withRowCells(ctx: Ctx, ids: int[]) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows.concat(ids), slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows.concat(ids), slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // The loop's locals (`local`: the Syms the Gather binds, at any depth of
@@ -4720,6 +4793,96 @@ ${
         };
     }
 
+    // S484 (ruling S484-annotation-xml-both-contexts; see dynEncoding) — the children of an
+    // `annotation-xml` whose `encoding` is bound, printed in both contexts the parser can build them in,
+    // and chosen by the value at run time: `rt.cond(scope$, node, [{ test: () => rt.htmlEncoding(enc),
+    // render: <the children as HTML> }, { test: () => true, render: <the children as MathML> }])`, the
+    // arms' templates `…/<path>.enc` (HTML) and `…/<path>.enc@annot` (MathML). The arms keep the
+    // render's ctx (not `nested`): in a declaration's own renders the instances in the children were
+    // created with the record (mountedInstances lists them) and the arm only mounts them, numbered from
+    // `kid` — so their state survives a change of context. In the program's body (ctx.body) each one's
+    // seeds run at its place in the arm (instanceJs), in document order (§7.6 rule (b), S482).
+    //
+    // S484 r1 (#2176 review F1): the arms print the children twice, so a choice nested in them (each
+    // level re-entering `<math>`, which resets the context) was printed in both copies of every outer
+    // one — 2^depth copies (16 deep: 34 MB of HTML). A nested choice's arms do not depend on the copy
+    // they sit in, so a choice is a FRAME, as a keyed slot fill is (fillFrame): the choices and the
+    // slot fills nested in its children are each printed ONCE, as consts before the `rt.cond`
+    // (fillPlans; a choice's two arms are two units keyed by its path with the copies' contexts left
+    // out, `…/<path>.enc`, html / annot), and every copy refers to them by name (choiceRefs). A choice
+    // inside a frame that collected it is printed as a reference; one it did not is a frame of its own.
+    fn encChoiceJs(ctx: Ctx, v: View, node: JsExpr, path: int[], tid: string, kid: int) -> Rendered {
+        return match v {
+            .El(tag: t, attrs: attrs, kids: ks) :> encChoiceElJs(ctx, t, attrs, ks, node, path, tid, kid),
+            // no-default-arm: buildEl makes a choice hole of an element only
+            _ :> only([])
+        };
+    }
+
+    fn encChoiceElJs(ctx: Ctx, tag: string, attrs: Attr[], kids: View[], node: JsExpr, path: int[], tid: string, kid: int) -> Rendered {
+        const enc: Expr | not = dynEncoding(ctx.ns, tag, attrs);
+        if (enc is not) return only([]);
+        let c: Ctx = ctx;
+        if (ctx.fills.root != "") {
+            const refs: JsExpr[] = choiceRefs(ctx, fillKeyAs(ctx.fills, tid, path, ".enc"), kid);
+            if (refs.length == 2) return only([encCondJs(ctx, enc, node, refs[0], refs[1])]);
+            c = withFills(ctx, noFills());
+        }
+        const root: string = tid + "/" + pathText(path) + ".enc";
+        const prefix: string = "enc$" + pathText(path) + "$";
+        let plans: FillPlan[] = fillPlans(withNs(c, htmlNs()), kids, root, [], prefix, [], kid);
+        plans = fillPlans(withNs(c, "annot"), kids, root, [], prefix, plans, kid);
+        let units: FillUnit[] = [];
+        for (const pl of plans) { units = units.concat([pl.unit]); }
+        let tab: FillTab = noFills();
+        if (units.length > 0) tab = { root: root, units: units };
+        const fctx: Ctx = withFills(c, tab);
+        const html: Rendered = renderViewsAt(withNs(fctx, htmlNs()), kids, root, kid);
+        const annot: Rendered = renderViewsAt(withNs(fctx, "annot"), kids, nsTid(root, "annot"), kid);
+        const hoisted: Rendered = fillUnitsJs(plans, tab);
+        const cond: JsStmt = encCondJs(ctx, enc, node, JsExpr.JArrow(["scope$", "anchor$"], html.stmts), JsExpr.JArrow(["scope$", "anchor$"], annot.stmts));
+        return { stmts: hoisted.stmts.concat([cond]), templates: html.templates.concat(annot.templates).concat(hoisted.templates) };
+    }
+
+    // `rt.cond(scope$, node, [{ test: () => rt.htmlEncoding(enc), render: html }, { test: () => true, render: annot }])`
+    fn encCondJs(ctx: Ctx, enc: Expr, node: JsExpr, html: JsExpr, annot: JsExpr) -> JsStmt {
+        const arms: JsExpr[] = [
+            JsExpr.JObject([
+                { key: "test", value: jthunk(rtCall(ctx, "htmlEncoding", [exprJs(ctx, enc)])) },
+                { key: "render", value: html },
+            ]),
+            JsExpr.JObject([
+                { key: "test", value: jthunk(JsExpr.JBool(true)) },
+                { key: "render", value: annot },
+            ])
+        ];
+        return sexpr(rtCall(ctx, "cond", [scopeVar(), node, JsExpr.JArray(arms)]));
+    }
+
+    // The two arms of the choice `key` (numbering its instances from `kid`) as the frame hoisted them —
+    // by name (called with the row bindings between the frame and the choice) — or [] when the frame
+    // did not collect it.
+    fn choiceRefs(ctx: Ctx, key: string, kid: int) -> JsExpr[] {
+        if (key == "") return [];
+        let refs: JsExpr[] = [];
+        for (const ns of [htmlNs(), "annot"]) {
+            const u: FillUnit | not = findUnit(ctx.fills.units, key, ns);
+            if (u is not) return [];
+            if (u.decl != -1 || u.kid != kid) return [];
+            refs = refs.concat([unitRef(u)]);
+        }
+        return refs;
+    }
+
+    // the instances an `annotation-xml` choice hole's children mount (numbered as the declaration's kids)
+    fn choiceKidCount(v: View) -> int {
+        return match v {
+            .El(kids: ks) :> mountedInstances(ks).length,
+            // no-default-arm: buildEl makes a choice hole of an element only
+            _ :> 0
+        };
+    }
+
     fn condJs(ctx: Ctx, arms: CondArm[], node: JsExpr, tid: string) -> Rendered {
         let objs: JsExpr[] = [];
         let templates: Template[] = [];
@@ -4866,7 +5029,7 @@ ${
         for (const h of handles) { rowHandles = rowHandles.concat([{ sym: h.id, js: jid(symName(ctx, h)) }]); }
         return {
             p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: rowHandles,
-            shared: ctx.shared, rows: ctx.rows.concat([bind.id]), slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: [],
+            shared: ctx.shared, rows: ctx.rows.concat([bind.id]), slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: false, body: false, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: [],
         };
     }
 
@@ -5182,8 +5345,11 @@ ${
         if (ctx.prebuilt) {
             stmts = [JsStmt.SConst(iv, kidSlot(ctx, kid, dsym.hint))];
             // s482: an instance the program body mounts, holding a live seed (held by the
-            // program's factory, holdJs): its seeds run here, at its place in the body's run
-            if (isProgramTid(ctx.p, tid) && liveSeedDecl(ctx.p, ctx.pix, d)) stmts = stmts.concat([sexpr(rtCall(ctx, "seedAll", [jid(iv)]))]);
+            // program's factory, holdJs): its seeds run here, at its place in the body's run.
+            // S484 r1 (#2176 review F2): `ctx.body`, not the template id — an `annotation-xml`
+            // choice's arms are the body's too (seeded at their place in either arm; seedAll
+            // settles only a pending cell, so the arm that mounts after a change is a no-op)
+            if (ctx.body && liveSeedDecl(ctx.p, ctx.pix, d)) stmts = stmts.concat([sexpr(rtCall(ctx, "seedAll", [jid(iv)]))]);
         } else {
             stmts = [JsStmt.SConst(iv, createJs(ctx, d, attrs, scopeVar()))];
             if (alias is given) {
@@ -5251,7 +5417,7 @@ ${
     fn fillFrame(ctx: Ctx, nss: string[], slot: View[], path: int[], stid: string) -> SlotFill {
         let plans: FillPlan[] = [];
         for (const ns of nss) {
-            plans = fillPlans(withNs(nested(ctx), ns), slot, stid, [], "fill$" + pathText(path) + "$", plans);
+            plans = fillPlans(withNs(nested(ctx), ns), slot, stid, [], "fill$" + pathText(path) + "$", plans, 0);
         }
         let units: FillUnit[] = [];
         for (const pl of plans) { units = units.concat([pl.unit]); }
@@ -5265,16 +5431,31 @@ ${
             fills = fills.concat([{ key: ns, value: JsExpr.JArrow(["scope$", "anchor$"], r.stmts) }]);
             templates = templates.concat(r.templates);
         }
+        const hoisted: Rendered = fillUnitsJs(plans, tab);
+        return { fill: JsExpr.JObject(fills), stmts: hoisted.stmts, templates: templates.concat(hoisted.templates) };
+    }
+
+    // A frame's units, each printed once as a const (a function of its params when it has any).
+    fn fillUnitsJs(plans: FillPlan[], tab: FillTab) -> Rendered {
         let stmts: JsStmt[] = [];
+        let templates: Template[] = [];
         for (const pl of plans) {
             const u: FillUnit = pl.unit;
-            const r: Rendered = renderViews(withFills(pl.ctx, tab), pl.slot, nsTid(u.key, u.ns));
+            const r: Rendered = renderViewsAt(withFills(pl.ctx, tab), pl.slot, nsTid(u.key, u.ns), u.kid);
             let unitFn: JsExpr = JsExpr.JArrow(["scope$", "anchor$"], r.stmts);
             if (u.params.length > 0) unitFn = JsExpr.JArrowE(u.params, unitFn);
             stmts = stmts.concat([JsStmt.SConst(u.name, unitFn)]);
             templates = templates.concat(r.templates);
         }
-        return { fill: JsExpr.JObject(fills), stmts: stmts, templates: templates };
+        return { stmts: stmts, templates: templates };
+    }
+
+    // A hoisted unit by name, called with its params when it has any.
+    fn unitRef(u: FillUnit) -> JsExpr {
+        if (u.params.length == 0) return jid(u.name);
+        let args: JsExpr[] = [];
+        for (const a of u.params) { args = args.concat([jid(a)]); }
+        return jcall(jid(u.name), args);
     }
 
     /** `tid` for context `ns`: itself in html, `tid@ns` in any other. */
@@ -5287,18 +5468,23 @@ ${
 
     fn withFills(ctx: Ctx, t: FillTab) -> Ctx {
         return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: t, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: t, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // The key of the use at `path` in template `tid`, inside frame `t`: its
     // template path with the contexts of the copies it sits in left out
     // (`…/0_1.slot@svg/0.slot` → `…/0_1.slot/0.slot`) — the same in every
     // copy. "" when `tid` is not in the frame.
-    fn fillKey(t: FillTab, tid: string, path: int[]) -> string {
+    fn fillKey(t: FillTab, tid: string, path: int[]) -> string { return fillKeyAs(t, tid, path, ".slot"); }
+
+    // S484 r1: the key of the hole at `path` in template `tid` whose template(s) take `suffix`
+    // (`.slot` a use's fill, `.enc` an `annotation-xml` choice — whose two arms are copies too:
+    // `…/<path>.enc` html, `…/<path>.enc@annot`).
+    fn fillKeyAs(t: FillTab, tid: string, path: int[], suffix: string) -> string {
         if (tid.indexOf(t.root) != 0) return "";
         let segs: string[] = [];
         for (const seg of tid.slice(t.root.length).split("/")) { segs = segs.concat([seg.split("@")[0]]); }
-        return t.root + segs.join("/") + "/" + pathText(path) + ".slot";
+        return t.root + segs.join("/") + "/" + pathText(path) + suffix;
     }
 
     fn findUnit(units: FillUnit[], key: string, ns: string) -> FillUnit | not {
@@ -5315,13 +5501,7 @@ ${
             const u: FillUnit | not = findUnit(ctx.fills.units, key, ns);
             if (u is not) return not;
             if (u.decl != dsym.id || u.at != at) return not;
-            let ref: JsExpr = jid(u.name);
-            if (u.params.length > 0) {
-                let args: JsExpr[] = [];
-                for (const a of u.params) { args = args.concat([jid(a)]); }
-                ref = jcall(ref, args);
-            }
-            props = props.concat([{ key: ns, value: ref }]);
+            props = props.concat([{ key: ns, value: unitRef(u) }]);
         }
         if (props.length == 1) return props[0].value;
         return JsExpr.JObject(props);
@@ -5338,22 +5518,29 @@ ${
     // renderViews prints such a list outside the frame. That exclusion is
     // defensive: markup `${ let/const }` declarations are file-scope (and
     // refused in a declaration's renders), so no such list reaches a frame.
-    fn fillPlans(ctx: Ctx, views: View[], base: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+    // `kid0` (S484 r1): the number of the first instance hole of `views` — numbered as renderViewsAt
+    // numbers them, so a choice unit mounts the instances the copy it replaces would.
+    fn fillPlans(ctx: Ctx, views: View[], base: string, params: string[], prefix: string, acc: FillPlan[], kid0: int) -> FillPlan[] {
         if (viewsHoistLocals(views)) return acc;
         const built: Built = buildNodes(ctx, views, [], ctx.ns);
         let out: FillPlan[] = acc;
-        for (const h of built.holes) { out = fillPlansHole(withNs(ctx, h.ns), h, base, params, prefix, out); }
+        let kid = kid0;
+        for (const h of built.holes) {
+            out = fillPlansHole(withNs(ctx, h.ns), h, base, params, prefix, out, kid);
+            if (isInstanceView(h.v)) kid = kid + 1;
+            if (h.choice) kid = kid + choiceKidCount(h.v);
+        }
         return out;
     }
 
-    fn fillPlansHole(ctx: Ctx, h: Hole, base: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
+    fn fillPlansHole(ctx: Ctx, h: Hole, base: string, params: string[], prefix: string, acc: FillPlan[], kid: int) -> FillPlan[] {
         const v: View = h.v;
         const here: string = base + "/" + pathText(h.path);
         return match v {
             .Cond(arms: arms) :> fillPlansArms(nested(ctx), arms, here, params, prefix, acc),
-            .Each(bind: bind, handles: hs, row: row) :> fillPlans(eachRowCtx(ctx, bind, hs), row, here, params.concat(eachRowParams(ctx, bind, hs)), prefix, acc),
+            .Each(bind: bind, handles: hs, row: row) :> fillPlans(eachRowCtx(ctx, bind, hs), row, here, params.concat(eachRowParams(ctx, bind, hs)), prefix, acc, 0),
             .Instance(decl: d, slot: slot, at: at) :> fillPlansUse(ctx, d, slot, at, here + ".slot", params, prefix, acc),
-            .El :> acc,
+            .El(kids: ks) :> fillPlansChoice(ctx, h.choice, ks, here, params, prefix, acc, kid),
             .Text :> acc,
             .RawText :> acc,
             .Dyn :> acc,
@@ -5381,17 +5568,34 @@ ${
         let k = 0;
         for (const row of rows) {
             const snapSyms: Sym[] = rowSnapshotSyms(ctx, local, row.views);
-            out = fillPlans(gatherRowCtx(ctx, key, snapSyms), row.views, here + "." + k, params.concat(symNames(ctx, snapSyms)), prefix, out);
+            out = fillPlans(gatherRowCtx(ctx, key, snapSyms), row.views, here + "." + k, params.concat(symNames(ctx, snapSyms)), prefix, out, 0);
             k = k + 1;
         }
         return out;
+    }
+
+    // S484: an `annotation-xml` choice hole — its two arms, each a unit (S484 r1, #2176 review F1:
+    // printed once, whatever copy of the frame it sits in), and its children walked in each context
+    // encChoiceJs prints them in. A key already taken (the same choice in another copy, which the
+    // walk reached first) is not walked again — so the walk is linear in the nesting too.
+    fn fillPlansChoice(ctx: Ctx, choice: boolean, kids: View[], here: string, params: string[], prefix: string, acc: FillPlan[], kid: int) -> FillPlan[] {
+        if (!choice) return acc;
+        const key: string = here + ".enc";
+        if (planHas(acc, key, htmlNs()) || planHas(acc, key, "annot")) return acc;
+        const hctx: Ctx = withNs(ctx, htmlNs());
+        const actx: Ctx = withNs(ctx, "annot");
+        const uh: FillUnit = { key: key, decl: -1, at: "", ns: htmlNs(), name: prefix + acc.length, params: params, kid: kid };
+        const ua: FillUnit = { key: key, decl: -1, at: "", ns: "annot", name: prefix + (acc.length + 1), params: params, kid: kid };
+        let out: FillPlan[] = acc.concat([{ unit: uh, ctx: hctx, slot: kids }, { unit: ua, ctx: actx, slot: kids }]);
+        out = fillPlans(hctx, kids, key, params, prefix, out, kid);
+        return fillPlans(actx, kids, key, params, prefix, out, kid);
     }
 
     fn fillPlansArms(ctx: Ctx, arms: CondArm[], here: string, params: string[], prefix: string, acc: FillPlan[]) -> FillPlan[] {
         let out: FillPlan[] = acc;
         let k = 0;
         for (const a of arms) {
-            out = fillPlans(ctx, a.body, here + "." + k, params, prefix, out);
+            out = fillPlans(ctx, a.body, here + "." + k, params, prefix, out, 0);
             k = k + 1;
         }
         return out;
@@ -5410,8 +5614,8 @@ ${
         for (const ns of slotNsSet(ctx.pix.slotNs, dsym, ctx.ns)) {
             if (!planHas(out, key, ns)) {
                 const uctx: Ctx = withNs(nested(ctx), ns);
-                const u: FillUnit = { key: key, decl: dsym.id, at: at, ns: ns, name: prefix + out.length, params: params };
-                out = fillPlans(uctx, slot, key, params, prefix, out.concat([{ unit: u, ctx: uctx, slot: slot }]));
+                const u: FillUnit = { key: key, decl: dsym.id, at: at, ns: ns, name: prefix + out.length, params: params, kid: 0 };
+                out = fillPlans(uctx, slot, key, params, prefix, out.concat([{ unit: u, ctx: uctx, slot: slot }]), 0);
             }
         }
         return out;
@@ -5457,7 +5661,7 @@ ${
     // Declarations (§5.2).
     // -------------------------------------------------------------------------
     fn baseCtx(p: CoreProgram, names: NameTable) -> Ctx {
-        return { p: p, pix: printIx(p), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, ret: "", server: false, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
+        return { p: p, pix: printIx(p), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, body: false, ret: "", server: false, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
     }
 
     fn instCtx(ctx: Ctx, d: Decl) -> Ctx {
@@ -5467,7 +5671,7 @@ ${
             hs = hs.concat([{ sym: h.id, js: handleSlot(jid("inst$"), k, h.hint) }]);
             k = k + 1;
         }
-        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [jid("inst$")], handles: hs, shared: [], rows: [], slot: jid("slot$"), slotKeyed: false, fills: noFills(), prebuilt: true, ret: "", server: false, tier0: not, cycles: [], ns: ctx.ns, owned: [] };
+        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [jid("inst$")], handles: hs, shared: [], rows: [], slot: jid("slot$"), slotKeyed: false, fills: noFills(), prebuilt: true, body: d.sym.id == ctx.p.program.id, ret: "", server: false, tier0: not, cycles: [], ns: ctx.ns, owned: [] };
     }
 
     // s474: `uses` — the contexts each declaration is used in (declNsUses); its
@@ -5685,14 +5889,6 @@ ${
             k = k + 1;
         }
         return out;
-    }
-
-    // The program's own render (its template id, declJs: "scrml:" + the declaration's key).
-    fn isProgramTid(p: CoreProgram, tid: string) -> boolean {
-        for (const d of p.decls) {
-            if (d.sym.id == p.program.id) return tid == "scrml:" + d.key;
-        }
-        return false;
     }
 
     fn kidDeclOf(p: CoreProgram, v: View) -> Decl | not {
@@ -6216,11 +6412,11 @@ ${
     // `return`s of the lambda (never a waiting function's `ret$` continuation), and the
     // locals it owns are its own.
     fn lambdaCtx(ctx: Ctx, b: Block) -> Ctx {
-        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(b) };
+        return { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(b) };
     }
 
     fn localFnJs(ctx: Ctx, f: Fn) -> JsStmt {
-        const fctx: Ctx = { p: ctx.p, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(f.body) };
+        const fctx: Ctx = { p: ctx.p, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared, rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: "", server: ctx.server, tier0: not, cycles: [], ns: ctx.ns, owned: ownedLocals(f.body) };
         let params: string[] = [];
         for (const p of f.params) { params = params.concat([symName(ctx, p.sym)]); }
         return JsStmt.SFunc(symName(ctx, f.sym), params, blockJs(fctx, f.body));
@@ -6243,7 +6439,7 @@ ${
         // locals' edits are made in place; a waiting one's body is continuations (copies, as before)
         let owned: OwnedLocal[] = [];
         if (!f.waits) owned = ownedLocals(f.body);
-        const fctx: Ctx = { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [], handles: [], shared: shared, rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, ret: ret, server: false, tier0: not, cycles: [], ns: ctx.ns, owned: owned };
+        const fctx: Ctx = { p: ctx.p, pix: ctx.pix, names: ctx.names, lexical: [], handles: [], shared: shared, rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, body: false, ret: ret, server: false, tier0: not, cycles: [], ns: ctx.ns, owned: owned };
         let params: string[] = [];
         for (const p of f.params) { params = params.concat([symName(ctx, p.sym)]); }
         if (!f.waits) return JsStmt.SFunc(symName(ctx, f.sym), params, prologue.concat(blockJs(fctx, f.body)));
@@ -6270,7 +6466,7 @@ ${
         let names: NameTable = planNames(p);
         for (const sf of p.server) { names = mint(names, NameKey.OfSym(sf.sym.id), sf.sym.hint); }
         const noSlots: SlotNs = { ids: [], at: [] };
-        return { p: p, pix: printIxWith(p, noSlots), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, ret: "", server: true, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
+        return { p: p, pix: printIxWith(p, noSlots), names: names, lexical: [], handles: [], shared: [], rows: [], slot: JsExpr.JNull, slotKeyed: false, fills: noFills(), prebuilt: false, body: false, ret: "", server: true, tier0: not, cycles: [], ns: htmlNs(), owned: [] };
     }
 
     export fn serverFnJs(ctx: Ctx, sym: Sym, params: Param[], body: Block, waits: boolean) -> JsStmt {
@@ -8983,7 +9179,7 @@ ${
     fn withReg(ctx: Ctx, reg: int[]) -> Ctx {
         const ix: PrintIx = { constructed: ctx.pix.constructed, reinits: ctx.pix.reinits, reg: reg, gseeds: ctx.pix.gseeds, slotNs: ctx.pix.slotNs };
         return { p: ctx.p, pix: ix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
-                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
+                 rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
 
     // =========================================================================
