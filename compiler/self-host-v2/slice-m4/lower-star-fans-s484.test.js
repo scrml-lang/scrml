@@ -13,6 +13,12 @@
 // seed 816: 3.6 million key builds for a Star's list of 300 fields).
 //
 // The lists below are main's (5c6e6b694, before this change), to the field and the order.
+//
+// Lane s484-lower-kid-linkonly (review s484-2185rev F1/F2): the kid memo above was keyed by `seen` (useKey), so
+// where kid keys never repeat it never hit — a live DIAMOND ladder with guarded back-edges (rdia: every path to
+// a_i has its own `seen`) stayed exponential (20 deep: `lower` 2.5 s). Now a kid is keyed by its declaration
+// and the table holds only its linked fields (lower.scrml liveKidFields: why that is exact); rdia 20 deep takes
+// 12 ms. The diamond and rdia lists below are main's (a7410670b, the same on 5c6e6b694).
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2 } from "./harness.js";
@@ -203,6 +209,36 @@ function backChain(n, k) {
 const PREROW = `    <main>\n        <each in=(["a"]) as=_r><c2/><*g/></each>\n        <p>\${@e}</p>\n    </main>\n</program>\n`;
 const rpre = (n, k) => SINGLE + backChain(n, k) + PREROW;
 
+// diamond: g mounts p1 and q1; both mount p2 and q2 (p1 also r3, two levels down); p2 and q2 mount r3 — so r3 is
+// reached by five paths, each with its own `seen`. Guarded back-edges, `as=` handles (one on a kid two links down),
+// a conditional mount with an else-arm, shared and own binds, and Stars in a form (Gate) and a row (Reach), the row
+// using q1 plainly first.
+const decl = (name, body) => `    <${name} note:string="n">\n        let <o:bool=false/>\n        let <v:string="" req/>\n    </>\n    renders <span>${body}</span>\n`;
+const DIAMOND = HEAD + `    <g note:string="n" single>
+        let <w:string="" req/>
+    </>
+    renders <div><p1/><q1/><input bind:value=@g.w/></div>
+` + decl("p1", `<input bind:value=@p1.v/><p2 as=h/><input bind:value=@h.v/><q2/><r3/><i if=o><q1/></i>`)
+  + decl("q1", `<input bind:value=@e1/><p2/><b><q2/></b><i if=o><r3/></i><b else><p2/></b>`)
+  + decl("p2", `<r3/><input bind:value=@p2.v/><i if=o><p1/></i>`)
+  + decl("q2", `<input bind:value=@q2.v/><r3 as=k/><input bind:value=@k.v/><i if=o><q1/></i>`)
+  + decl("r3", `<input bind:value=@r3.v/><input bind:value=@e2/><i if=o><p1/></i>`)
+  + FORM(`<*g/><each in=(["a"]) as=_r><q1/><*g/></each>`);
+
+// rdia (n, own): a `single` g renders <a1/>; a_i and b_i each mount a_{i+1} and b_{i+1} and hold a guarded
+// back-edge <i if=o><a1/></i>; each binds the shared @e (with `own`: its own field) — 2^n − 1 instances below g
+// (review s484-2185rev, tools/mkdia.mjs).
+function ladder(n, own) {
+  let s = "";
+  for (let i = 1; i <= n; i++) for (const x of ["a", "b"]) {
+    const kids = i < n ? `<a${i + 1}/><b${i + 1}/>` : "<u>t</u>";
+    const b = own ? `<input bind:value=@${x}${i}.v/>` : "<input bind:value=@e/>";
+    s += `    <${x}${i} t:string="c">\n        let <o:bool=false/>\n        let <v:string="" req/>\n    </>\n    renders <span>${b}${kids}<i if=o><a1/></i></span>\n`;
+  }
+  return s;
+}
+const rdia = (n, own) => SINGLE.replace("<c1/>", "<a1/>") + ladder(n, own) + ROW;
+
 // wide (lower-dense-reach-s484's anchor): n declarations, each used once from <main> with slot content —
 // a walk neither memo touches
 function wide(n) {
@@ -243,6 +279,16 @@ describe("the Reach and Gate lists through live kids are main's, to the field an
       "c6.v@K(K(K(K(K(K(S(g),0),0),0),0),0),0)", "c6.v@K(K(K(K(K(K(S(g),0),0),0),0),0),1)"]);
     expect(new Set(fs).size).toBe(63);
   });
+  test("diamond — one declaration reached by five paths under two Stars, with handles and back-edges (s484-lower-kid-linkonly)", () => {
+    const r = run(DIAMOND);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.diamond);
+  });
+  test("rdia own 4 — a diamond ladder with back-edges, every instance binding its own field: 15 fields, in main's order", () => {
+    const r = run(rdia(4, true));
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(reaches(r.core)).toEqual(BASE.rdia4own);
+  });
 });
 
 // ---- timing guards ---------------------------------------------------------------------------------
@@ -282,17 +328,45 @@ describe("live kid trees are walked once per declaration and key (timing guard, 
   // Head is at most 0.32 of the limit; every mutant at least 4.7× over it on one probe or more. Under 48 CPU
   // burners on 32 cores: head 20 samples, 0 fails, worst 0.44 of the limit (median 0.28); the four mutants at
   // least 5.0× over.
-  test("rfan20x2, rpre18x2, g3-816, rfan own 200×1 and rwide3200 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms", () => {
-    const tps = [wide(800), rfan(20, 2, false), rpre(18, 2), G3816, rfan(200, 1, true), rwide(3200)].map(analyzed);
-    const [anchor, ...probes] = lowerMs(tps, [3, 1, 1, 1, 1, 1]);
+  // s484-lower-kid-linkonly adds rdia20 (a live diamond ladder: every kid key distinct under #2185's useKey
+  // key). The same measurement, all seven probes, one interleaved run (guard-idle.txt): head rdia20 8.7 ms,
+  // limit 144, worst probe 0.29 of the limit; main a7410670b rdia20 2736 ms (21.8× over); the kid key back to
+  // useKey (with this lane's shared-`done` miss) 2633 ms (18× over); equivalent mutants — the table storing the
+  // link-free fields too, no cap, the `mountFree` guard dropped — at most 0.28. Under load (16 differential
+  // processes on 32 cores) head stayed at 0.29 and main / the useKey mutant at 19× / 17× over.
+  test("rfan20x2, rpre18x2, g3-816, rfan own 200×1, rwide3200 and rdia20 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms", () => {
+    const tps = [wide(800), rfan(20, 2, false), rpre(18, 2), G3816, rfan(200, 1, true), rwide(3200), rdia(20, false)].map(analyzed);
+    const [anchor, ...probes] = lowerMs(tps, [3, 1, 1, 1, 1, 1, 1]);
     const limit = 2.5 * anchor + 20;
-    const names = ["rfan20x2", "rpre18x2", "g3-816", "rfan own 200x1", "rwide3200"];
+    const names = ["rfan20x2", "rpre18x2", "g3-816", "rfan own 200x1", "rwide3200", "rdia20"];
     for (let i = 0; i < probes.length; i++) expect([names[i], probes[i] < limit ? "under" : `${probes[i].toFixed(0)} ms, limit ${limit.toFixed(0)}`]).toEqual([names[i], "under"]);
   }, 600000);
 });
 
-// Computed on main 5c6e6b694 (before this change) with `reaches` above.
+// Computed on main 5c6e6b694 (before this change) with `reaches` above; diamond and rdia4own on main a7410670b
+// (lane s484-lower-kid-linkonly) — the same on 5c6e6b694.
 const BASE = {
+  diamond: [
+    "program Gate program.e2@S(program) program.e1@S(program) g.w@S(g) p1.v@K(S(g),0) p2.v@H(K(S(g),0),h) p2.v@K(K(S(g),0),0) r3.v@K(K(K(S(g),0),0),0) q2.v@K(K(S(g),0),1) r3.v@H(K(K(S(g),0),1),k) r3.v@K(K(K(S(g),0),1),0) r3.v@K(K(S(g),0),2) p2.v@K(K(S(g),1),0) r3.v@K(K(K(S(g),1),0),0) q2.v@K(K(S(g),1),1) r3.v@H(K(K(S(g),1),1),k) r3.v@K(K(K(S(g),1),1),0)",
+    "program Reach program.e1@S(program) program.e2@S(program) g.w@S(g) p1.v@K(S(g),0) p2.v@H(K(S(g),0),h) p2.v@K(K(S(g),0),0) r3.v@K(K(K(S(g),0),0),0) q2.v@K(K(S(g),0),1) r3.v@H(K(K(S(g),0),1),k) r3.v@K(K(K(S(g),0),1),0) r3.v@K(K(S(g),0),2) p2.v@K(K(S(g),1),0) r3.v@K(K(K(S(g),1),0),0) q2.v@K(K(S(g),1),1) r3.v@H(K(K(S(g),1),1),k) r3.v@K(K(K(S(g),1),1),0)",
+    "g Reach program.e2@S(program) program.e1@S(program) g.w@L0",
+    "p1 Reach p1.v@L0 program.e2@S(program) p2.v@A(h) program.e1@S(program)",
+    "q1 Reach program.e1@S(program) program.e2@S(program)",
+    "p2 Reach program.e2@S(program) program.e1@S(program) p2.v@L0",
+    "q2 Reach q2.v@L0 program.e2@S(program) program.e1@S(program) r3.v@A(k)",
+    "r3 Reach r3.v@L0 program.e2@S(program) program.e1@S(program)",
+  ],
+  rdia4own: [
+    "program Reach a1.v@K(S(g),0) a2.v@K(K(S(g),0),0) a3.v@K(K(K(S(g),0),0),0) a4.v@K(K(K(K(S(g),0),0),0),0) b4.v@K(K(K(K(S(g),0),0),0),1) b3.v@K(K(K(S(g),0),0),1) a4.v@K(K(K(K(S(g),0),0),1),0) b4.v@K(K(K(K(S(g),0),0),1),1) b2.v@K(K(S(g),0),1) a3.v@K(K(K(S(g),0),1),0) a4.v@K(K(K(K(S(g),0),1),0),0) b4.v@K(K(K(K(S(g),0),1),0),1) b3.v@K(K(K(S(g),0),1),1) a4.v@K(K(K(K(S(g),0),1),1),0) b4.v@K(K(K(K(S(g),0),1),1),1)",
+    "a1 Reach a1.v@L0",
+    "b1 Reach b1.v@L0",
+    "a2 Reach a2.v@L0",
+    "b2 Reach b2.v@L0",
+    "a3 Reach a3.v@L0",
+    "b3 Reach b3.v@L0",
+    "a4 Reach a4.v@L0",
+    "b4 Reach b4.v@L0",
+  ],
   rebase: [
     "program Gate program.e2@S(program) g.w@S(g) program.e1@S(program) c.v@K(S(g),0) d.v@H(K(S(g),0),h) d.v@K(K(S(g),0),0) e.v@K(K(K(S(g),0),0),0) d.v@K(K(S(g),0),1) e.v@K(K(K(S(g),0),1),0) c.v@K(S(g),1) d.v@H(K(S(g),1),h) d.v@K(K(S(g),1),0) e.v@K(K(K(S(g),1),0),0) d.v@K(K(S(g),1),1) e.v@K(K(K(S(g),1),1),0) c.v@K(S(g),2) d.v@H(K(S(g),2),h) d.v@K(K(S(g),2),0) e.v@K(K(K(S(g),2),0),0) d.v@K(K(S(g),2),1) e.v@K(K(K(S(g),2),1),0)",
     "g Reach program.e2@S(program) g.w@S(g) program.e1@S(program) g.w@L0",
