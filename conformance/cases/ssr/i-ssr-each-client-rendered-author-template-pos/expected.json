@@ -1,6 +1,6 @@
 {
   "id": "ssr-i-ssr-each-client-rendered-author-template-pos",
-  "description": "§52.8 — a PUBLIC server-authority <each> (seeded, row template fully SSR-renderable) inside an AUTHOR-WRITTEN <template> element falls back to client-only first-paint render, and the compiler fires I-SSR-EACH-CLIENT-RENDERED (info). No `if=` is involved: a `<template>`'s content is a document fragment by the HTML standard, so nothing inside it is part of any first paint. NO E-* — the each compiles normally; only the SSR first-paint acceleration is declined.",
+  "description": "§52.8 — a PUBLIC server-authority <each> (seeded, row template fully SSR-renderable) inside an AUTHOR-WRITTEN <template> element is not pre-rendered on the server, and the compiler fires I-SSR-EACH-CLIENT-RENDERED (info). No `if=` is involved: a `<template>`'s content is a document fragment by the HTML standard, so nothing inside it is part of any first paint. Under §24.6 that content is inert, so the list never populates on the client either; impl#1's message text (\"populates after hydration\") carries that divergence (impl#1 frozen). NO E-* — the each compiles normally; only the SSR first-paint acceleration is declined.",
   "language-version": "1.0",
   "spec": "§52.8",
   "source-test": "compiler/tests/integration/ssr-a-terminus.test.js",
