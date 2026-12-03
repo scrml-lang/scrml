@@ -88,7 +88,32 @@ const SELFPAIR = `<program>
 </program>
 `;
 
-// Computed on main aed64b587 (before this change) with `reaches` above.
+// ring4mid (S485 review NIT-2): a ring of four (r1 → r2 → r3 → r4 → r1, each binding its own shared value
+// and using the next under `if=`) entered in the middle (h uses r3, then r1). Tarjan's walk (lower.scrml
+// `sccs`) visits r1 → r2 → r3 → r4 and meets r1 on its stack from r4: the ring is one component only if
+// r4's low-link is passed back up to r3 and r2. Without that update (the parent's `low[u] = min(low[u],
+// low[v])`) the ring splits into {r3, r4}, {r2}, {r1}, the keys drop ring members, and r2 loses e1, r3 e1
+// and e2 — a fail-open this pin catches on its own (checked by mutation, S485).
+const RING4MID = `<program>
+    let <e1:string="" req/>
+    let <e2:string="" req/>
+    let <e3:string="" req/>
+    let <e4:string="" req/>
+    <r1 d:int=2>
+    </> renders <g><input bind:value=@e1/><r2 d=(d - 1) if=(d > 0)/></g>
+    <r2 d:int=2>
+    </> renders <g><input bind:value=@e2/><r3 d=(d - 1) if=(d > 0)/></g>
+    <r3 d:int=2>
+    </> renders <g><input bind:value=@e3/><r4 d=(d - 1) if=(d > 0)/></g>
+    <r4 d:int=2>
+    </> renders <g><input bind:value=@e4/><r1 d=(d - 1) if=(d > 0)/></g>
+    <h t:string="c">
+    </> renders <span><r3/><r1/></span>
+    <main><h/><p>\${@e1}\${@e2}\${@e3}\${@e4}</p></main>
+</program>
+`;
+
+// Computed on main aed64b587 (before this change) with `reaches` above; ring4mid on main b3b9b79d2 (S485).
 const BASE = {
   selfuse: [
     "k Reach program.e1@S(program)",
@@ -100,12 +125,20 @@ const BASE = {
     "b Reach program.e1@S(program) program.e2@S(program) program.e3@S(program)",
     "h Reach program.e1@S(program) program.e2@S(program) program.e3@S(program)",
   ],
+  ring4mid: [
+    "r1 Reach program.e1@S(program) program.e2@S(program) program.e3@S(program) program.e4@S(program)",
+    "r2 Reach program.e2@S(program) program.e3@S(program) program.e4@S(program) program.e1@S(program)",
+    "r3 Reach program.e3@S(program) program.e4@S(program) program.e1@S(program) program.e2@S(program)",
+    "r4 Reach program.e4@S(program) program.e1@S(program) program.e2@S(program) program.e3@S(program)",
+    "h Reach program.e3@S(program) program.e4@S(program) program.e1@S(program) program.e2@S(program)",
+  ],
 };
 
 describe("lower-usekey-s484: the use memo's key from d's component is main's key", () => {
   const PINS = {
     selfuse: ["selfuse — a self-using declaration walked first on its own path, then from another root (a key without d itself: h loses e1)", SELFUSE],
     selfpair: ["selfpair — a self-use inside a two-member cycle entered from outside (a key without the cycle's members: other lists)", SELFPAIR],
+    ring4mid: ["ring4mid — a ring of four entered in the middle: one component only with Tarjan's low-link passed up (without it r2 / r3 lose fields)", RING4MID],
   };
   for (const [key, [name, src]] of Object.entries(PINS)) {
     test(name, () => {
