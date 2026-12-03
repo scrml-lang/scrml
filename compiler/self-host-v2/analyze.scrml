@@ -35251,14 +35251,127 @@ ${
             again = reachSize(r2) > reachSize(reach);
             reach = r2;
         }
+        // s485 (g-boot-analyze-dense-mount-dag-slow-s484) — which hops close a cycle, and the cycle.
+        // Before, every hop ran mountCycle, a BFS of PATHS over `tab` (each declaration's every-path
+        // uses), and nearly every hop of a dense DAG found nothing: ~n^2 searches of O(n·E) each.
+        //
+        // A1 (the gate, mountsBack). At this point `reach` == reachTable(tab) for the FINAL `tab`: the
+        // loop above exits on the round whose `reach = r2` was computed from the `tab` built in that
+        // same round. reachOf(tab, d) is the closure of exactly the edges mountCycle searched (for a
+        // declaration, the hops of EVERY tab entry with its id), so a cycle from dm.decl through the
+        // hop h back to dm.decl exists iff h.decl == dm.decl or dm.decl ∈ reach(h.decl).to — on every
+        // other hop mountCycle returned []. Exact, not a cut.
+        // ⚠ FAILS OPEN IF REORDERED: this gate is sound ONLY while `reach` is the closure of the `tab`
+        // read below. Rebuilding `tab` after the loop, recomputing `reach` before `tab` in a round, or
+        // moving this block inside the loop would let a stale `reach` miss a cycle — a silently
+        // dropped E-DECL-RENDER-CYCLE-USE, not an extra one. Keep the two in lockstep.
+        //
+        // A2 (the cycle, mountTree/treeCycle). mountCycle's returned path == the path to the target in
+        // the full BFS tree from h.decl: it marked a declaration when it first expanded it, which in
+        // FIFO order is its first discovery (tab entry order, then each entry's hop order; a
+        // declaration listed twice folds into its first position — mountGraph), and it returned the
+        // first path in that order that ends at the target. That tree does not depend on the target,
+        // so one tree per source declaration serves every hop out of it.
         let out: Diag[] = [];
+        const gr: MountGraph = mountGraph(tab);
+        let trees: MountTree[] = [];
+        let treeAt: int[] = gr.ids.map(x => -1);
         for (const dm of tab) {
             for (const h of dm.hops) {
-                const cyc: MountHop[] = mountCycle(tab, h, dm.decl);
-                if (cyc.length > 0) out = out.concat([selfMountDiag(g, dm.name, cyc)]);
+                if (mountsBack(reach, h.decl, dm.decl)) {
+                    let cyc: MountHop[] = [h];
+                    if (h.decl != dm.decl) {
+                        const s: int = gr.ids.indexOf(h.decl);
+                        if (treeAt[s] < 0) {
+                            treeAt[s] = trees.length;
+                            trees = trees.concat([mountTree(gr, s)]);
+                        }
+                        cyc = treeCycle(gr, trees[treeAt[s]], h, gr.ids.indexOf(dm.decl));
+                    }
+                    if (cyc.length > 0) out = out.concat([selfMountDiag(g, dm.name, cyc)]);
+                }
             }
         }
         return out;
+    }
+
+    // s485 (A2) — the unconditional-mount graph of `tab` by position: `ids`
+    // each entry's declaration; a declaration listed twice is one node (its first position), holding
+    // the hops of every entry with its id in tab order (the order mountCycle scanned them); `to` each
+    // hop's node, -1 for a declaration with no entry (it has no hops and is never a cycle's target,
+    // so leaving it out of a tree changes no other node's discovery).
+    type MountGraph:struct = { ids: int[], hops: MountHop[][], to: int[][] }
+    // A BFS tree from `root`: `nodes` in discovery order (`n` of them), `back` the index in `nodes` of
+    // the node that discovered each (-1: the root), `hop` the index of that hop in its discoverer's
+    // hops, `idx` each graph node's index in `nodes` (-1: not reached).
+    type MountTree:struct = { nodes: int[], n: int, back: int[], hop: int[], idx: int[] }
+
+    fn mountGraph(tab: DeclMounts[]) -> MountGraph {
+        const ids: int[] = tab.map(dm => dm.decl);
+        let hops: MountHop[][] = tab.map(dm => []);
+        let i: int = 0;
+        for (; i < tab.length; ) {
+            const f: int = ids.indexOf(ids[i]);
+            hops[f] = hops[f].concat(tab[i].hops);
+            i = i + 1;
+        }
+        const to: int[][] = hops.map(hs => hs.map(h => ids.indexOf(h.decl)));
+        return { ids: ids, hops: hops, to: to };
+    }
+
+    // mountCycle's BFS from `root` without a target: it marked a declaration when it first expanded
+    // it, which in FIFO order is its first discovery, and stopped at the first path to the target —
+    // so the path it returned is this tree's path to the target, whatever the target.
+    fn mountTree(gr: MountGraph, root: int) -> MountTree {
+        let nodes: int[] = gr.ids.map(x => -1);
+        let back: int[] = gr.ids.map(x => -1);
+        let hop: int[] = gr.ids.map(x => -1);
+        let idx: int[] = gr.ids.map(x => -1);
+        nodes[0] = root;
+        idx[root] = 0;
+        let n: int = 1;
+        let i: int = 0;
+        for (; i < n; ) {
+            const at: int = nodes[i];
+            let k: int = 0;
+            for (; k < gr.to[at].length; ) {
+                const w: int = gr.to[at][k];
+                if (w >= 0 && idx[w] < 0) {
+                    nodes[n] = w;
+                    back[n] = i;
+                    hop[n] = k;
+                    idx[w] = n;
+                    n = n + 1;
+                }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        return { nodes: nodes, n: n, back: back, hop: hop, idx: idx };
+    }
+
+    // The cycle `h0` then the tree's path from h0.decl to `target` (a node), as mountCycle returned it.
+    fn treeCycle(gr: MountGraph, tr: MountTree, h0: MountHop, target: int) -> MountHop[] {
+        if (target < 0 || tr.idx[target] < 0) return [];
+        let rev: MountHop[] = [];
+        let j: int = tr.idx[target];
+        for (; j > 0; ) {
+            rev = rev.concat([gr.hops[tr.nodes[tr.back[j]]][tr.hop[j]]]);
+            j = tr.back[j];
+        }
+        let out: MountHop[] = [h0];
+        let k: int = rev.length - 1;
+        for (; k >= 0; ) {
+            out = out.concat([rev[k]]);
+            k = k - 1;
+        }
+        return out;
+    }
+
+    fn mountsBack(reach: DeclReach[], d: int, target: int) -> boolean {
+        if (d == target) return true;
+        const r: DeclReach | not = reachFor(reach, d);
+        return r is given && r.to.indexOf(target) >= 0;
     }
 
     // s483 r1 (#2139 review LOW-2) — which declarations show their `<slot/>` on every path, computed
@@ -35606,30 +35719,8 @@ ${
         return false;
     }
 
-    // The shortest cycle of unconditional uses from the use `h0` back to the declaration `target`
-    // (`tab`: each declaration's unconditional uses): the uses in order, the last one a use of
-    // `target`; [] none.
-    fn mountCycle(tab: DeclMounts[], h0: MountHop, target: int) -> MountHop[] {
-        let seen: int[] = [];
-        let todo: MountPath[] = [{ hops: [h0] }];
-        for (; todo.length > 0; ) {
-            let next: MountPath[] = [];
-            for (const p of todo) {
-                const last: MountHop = p.hops[p.hops.length - 1];
-                if (last.decl == target) return p.hops;
-                if (seen.indexOf(last.decl) < 0) {
-                    seen = seen.concat([last.decl]);
-                    for (const dm of tab) {
-                        if (dm.decl == last.decl) {
-                            for (const h of dm.hops) { next = next.concat([{ hops: p.hops.concat([h]) }]); }
-                        }
-                    }
-                }
-            }
-            todo = next;
-        }
-        return [];
-    }
+    // (s485 A2: mountCycle — a BFS of PATHS per hop — is replaced by mountGraph / mountTree /
+    // treeCycle beside selfMountPass, which return the same cycle; argument there.)
 
     // E-DECL-RENDER-CYCLE-USE — at the first use on the cycle (the one written in `dname`'s render),
     // naming every use on it with its place and every hop that makes it mount on every path.
@@ -64991,8 +65082,8 @@ ${
         if (e.tag == "form" && !e.star && isHtmlFact(elemFact(cx.t.elems, e.nid))) {
             // §55.7: a form that binds ANY field with a surface sets `submitted`
             // (`all`); it is GATED (§55.17.3) when one of them carries validators.
-            const surfaced: string[] = elemBound(cx, e, true);
-            if (surfaced.length > 0) out = [{ form: e.nid, values: elemBound(cx, e, false), span: e.span, file: "" }];
+            const surfaced: string[] = elemBound(cx, e, true, []).names;
+            if (surfaced.length > 0) out = [{ form: e.nid, values: elemBound(cx, e, false, []).names, span: e.span, file: "" }];
         }
         for (const k of e.kids) { out = out.concat(gatesIn(cx, k)); }
         return out;
@@ -65002,14 +65093,44 @@ ${
     // and its children), named, each once, in source order. `all`: every
     // bound value that has a surface (a validated top-level value, any field
     // of a user declaration), not only the validated ones.
-    fn elemBound(cx: CarryCx, e: AElem, all: boolean) -> string[] {
+    //
+    // s485 (B; g-boot-shared-graph-walk-residue-s480 item 5, analyze half) — `done`: the declarations
+    // whose expansion (through a use or a Star) has COMPLETED earlier in this ROOT walk; one is not
+    // expanded again. Before, only the path `seen` cut the walk, so it went once per PATH (a fan
+    // k^depth, a dense group ~n!). Each root walk (gatesIn's two elemBound calls, formsInElem's
+    // elemCarries) starts with an empty `done`.
+    // Why it is exact:
+    //  (1) An expansion's result depends only on the declaration d and the path `seen`: intoDecl sets
+    //      slot = -1, only slotBound/slotCarries ever set slot >= 0 and they return at once on -1, so
+    //      inside an expansion `slot`/`slotSeen` are never read; attributes read only `cx.t`.
+    //  (2) `seen` is exactly the stack of expansions in progress (only intoDecl grows it; slot
+    //      contexts keep it), and declRendersOnce cuts a d already on it.
+    //  (3) Take a later expansion of a completed d at path S2 (its first at S1). A name reachable from
+    //      d by a simple path avoiding S2 either avoids S1 too — named by the first expansion — or
+    //      meets S1 \ S2; let z be the LAST declaration on it in S1 \ S2. z was on the stack at the
+    //      first expansion and is not now, so z's expansion has completed (and was marked done: it was
+    //      not seen-cut, since d expanded under it); the rest of the path after z avoids S2 and
+    //      S1 \ S2, hence the prefix of S1 that was z's path, so z's expansion named it (by induction
+    //      on completion order, `done` skips inside it lose nothing either).
+    //  (4) The names are a first-occurrence list (addNames), so dropping a walk that adds no new name
+    //      leaves the list and its order unchanged.
+    // A declaration on the path (`seen`) is cut as before and NOT marked done (it was not expanded).
+    type BoundOut:struct = { names: string[], done: int[] }
+
+    fn noBound(done: int[]) -> BoundOut {
+        return { names: [], done: done };
+    }
+
+    fn elemBound(cx: CarryCx, e: AElem, all: boolean, done: int[]) -> BoundOut {
         let out: string[] = [];
         // s472: a control naming its form owner (`form=`) is bound in THAT form (formOwnerPass)
         if (!ownsOtherForm(cx.t, e)) {
             for (const a of e.attrs) { out = addNames(out, boundValidated(cx.t, attrFact(cx.t.attrs, a.nid), all)); }
         }
-        out = addNames(out, expansionBound(cx, elemFact(cx.t.elems, e.nid), all));
-        return addNames(out, nodesBound(cx, e.kids, all));
+        const x: BoundOut = expansionBound(cx, elemFact(cx.t.elems, e.nid), all, done);
+        out = addNames(out, x.names);
+        const k: BoundOut = nodesBound(cx, e.kids, all, x.done);
+        return { names: addNames(out, k.names), done: k.done };
     }
 
     fn addNames(xs: string[], ys: string[]) -> string[] {
@@ -65020,16 +65141,23 @@ ${
         return out;
     }
 
-    fn nodesBound(cx: CarryCx, ns: ANode[], all: boolean) -> string[] {
+    fn nodesBound(cx: CarryCx, ns: ANode[], all: boolean, done: int[]) -> BoundOut {
         let out: string[] = [];
+        let dn: int[] = done;
         for (const n of ns) {
             const k: ANodeK = n.k;
             const el: AElem | not = elemOfNode(k);
-            if (el is given) out = addNames(out, elemBound(cx, el, all));
+            if (el is given) {
+                const b: BoundOut = elemBound(cx, el, all, dn);
+                out = addNames(out, b.names);
+                dn = b.done;
+            }
             // s472 r1 (F3): a Tier-0 `${ for … lift <…> }`'s rows are markup in the form too
-            out = addNames(out, nodesBound(cx, tier0Rows(k), all));
+            const r: BoundOut = nodesBound(cx, tier0Rows(k), all, dn);
+            out = addNames(out, r.names);
+            dn = r.done;
         }
-        return out;
+        return { names: out, done: dn };
     }
 
     fn tier0Rows(k: ANodeK) -> ANode[] {
@@ -65076,33 +65204,45 @@ ${
         return [di.sym.hint + "." + di.fields[i].sym.hint];
     }
 
-    fn expansionBound(cx: CarryCx, f: ElemFact | not, all: boolean) -> string[] {
+    fn expansionBound(cx: CarryCx, f: ElemFact | not, all: boolean, done: int[]) -> BoundOut {
         return match f {
-            .MInline(v: v) :> nodesBound(cx, v.nodes, all),
-            .MStar(decl: d) :> nodesBound(intoDecl(cx, d), declRendersOnce(cx, d), all),
-            .MUse(decl: d) :> nodesBound(intoDecl(cx, d), declRendersOnce(cx, d), all),
-            .MStateView(v: v) :> nodesBound(cx, stateArmNodes(v), all),
-            .MSlot :> slotBound(cx, all),
-            .MDb :> [],
-            .MMatch(m: mm0) :> [],
-            .MSchema :> [],
-            .MErrors(of: x) :> [],
-            .MHtml :> [],
-            .MEach(bind: b) :> [],
-            not :> []
+            .MInline(v: v) :> nodesBound(cx, v.nodes, all, done),
+            .MStar(decl: d) :> declBound(cx, d, all, done),
+            .MUse(decl: d) :> declBound(cx, d, all, done),
+            .MStateView(v: v) :> nodesBound(cx, stateArmNodes(v), all, done),
+            .MSlot :> slotBound(cx, all, done),
+            .MDb :> noBound(done),
+            .MMatch(m: mm0) :> noBound(done),
+            .MSchema :> noBound(done),
+            .MErrors(of: x) :> noBound(done),
+            .MHtml :> noBound(done),
+            .MEach(bind: b) :> noBound(done),
+            not :> noBound(done)
         };
     }
 
-    fn slotBound(cx: CarryCx, all: boolean) -> string[] {
-        if (cx.slot < 0 || cx.slotSeen.indexOf(cx.slot) >= 0) return [];
+    // A use's / a Star's declaration, expanded at most once per root walk (`done`); a declaration on
+    // the path (`seen`) is cut as before and is not marked done (it was not expanded here).
+    fn declBound(cx: CarryCx, d: Sym, all: boolean, done: int[]) -> BoundOut {
+        if (done.indexOf(d.id) >= 0) return noBound(done);
+        const b: BoundOut = nodesBound(intoDecl(cx, d), declRendersOnce(cx, d), all, done);
+        if (cx.seen.indexOf(d.id) >= 0) return b;
+        return { names: b.names, done: b.done.concat([d.id]) };
+    }
+
+    fn slotBound(cx: CarryCx, all: boolean, done: int[]) -> BoundOut {
+        if (cx.slot < 0 || cx.slotSeen.indexOf(cx.slot) >= 0) return noBound(done);
         let out: string[] = [];
+        let dn: int[] = done;
         for (const u of cx.uses) {
             if (u.decl == cx.slot) {
                 const ux: CarryCx = { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen, slot: u.owner, slotSeen: cx.slotSeen.concat([cx.slot]) };
-                out = addNames(out, nodesBound(ux, u.kids, all));
+                const b: BoundOut = nodesBound(ux, u.kids, all, dn);
+                out = addNames(out, b.names);
+                dn = b.done;
             }
         }
-        return out;
+        return { names: out, done: dn };
     }
 
     // s449 — the fields a USE seeds (`<f v="x"/>`, a use-site value, §66.9
@@ -65260,7 +65400,7 @@ ${
     fn formsInElem(cx: CarryCx, e: AElem) -> int[] {
         let out: int[] = [];
         if (e.tag == "form" && !e.star && isHtmlFact(elemFact(cx.t.elems, e.nid)) && htmlAttr(e.attrs, "novalidate") is not) {
-            if (elemCarries(cx, e)) out = [e.nid];
+            if (elemCarries(cx, e, []).yes) out = [e.nid];
         }
         for (const k of e.kids) { out = out.concat(formsIn(cx, k)); }
         return out;
@@ -65284,16 +65424,31 @@ ${
     }
 
     // Does this markup hold a bound element with lowered attributes?
-    fn nodesCarry(cx: CarryCx, ns: ANode[]) -> boolean {
+    // s485 (B) — `done` as in BoundOut: a declaration whose expansion found NOTHING is not expanded
+    // again in this root walk (one that found something ended the walk: `yes` returns straight up).
+    // Exact by BoundOut's argument with "named" read as "found": a later expansion of d at S2 that
+    // would find a carrier through z ∈ S1 \ S2 contradicts z's completed expansion having found none.
+    type CarryOut:struct = { yes: boolean, done: int[] }
+
+    fn noCarry(done: int[]) -> CarryOut {
+        return { yes: false, done: done };
+    }
+
+    fn nodesCarry(cx: CarryCx, ns: ANode[], done: int[]) -> CarryOut {
+        let dn: int[] = done;
         for (const n of ns) {
             const k: ANodeK = n.k;
             const el: AElem | not = elemOfNode(k);
             if (el is given) {
-                if (elemCarries(cx, el)) return true;
+                const c: CarryOut = elemCarries(cx, el, dn);
+                if (c.yes) return c;
+                dn = c.done;
             }
-            if (nodesCarry(cx, tier0Rows(k))) return true;
+            const r: CarryOut = nodesCarry(cx, tier0Rows(k), dn);
+            if (r.yes) return r;
+            dn = r.done;
         }
-        return false;
+        return noCarry(dn);
     }
 
     fn elemOfNode(k: ANodeK) -> AElem | not {
@@ -65310,15 +65465,16 @@ ${
         };
     }
 
-    fn elemCarries(cx: CarryCx, e: AElem) -> boolean {
+    fn elemCarries(cx: CarryCx, e: AElem, done: int[]) -> CarryOut {
         if (!ownsOtherForm(cx.t, e)) {
             for (const a of e.attrs) {
-                if (lowersAttrs(attrFact(cx.t.attrs, a.nid))) return true;
+                if (lowersAttrs(attrFact(cx.t.attrs, a.nid))) return { yes: true, done: done };
             }
         }
         const f: ElemFact | not = elemFact(cx.t.elems, e.nid);
-        if (expansionCarries(cx, f)) return true;
-        return nodesCarry(cx, e.kids);
+        const x: CarryOut = expansionCarries(cx, f, done);
+        if (x.yes) return x;
+        return nodesCarry(cx, e.kids, x.done);
     }
 
     fn lowersAttrs(k: AttrKind | not) -> boolean {
@@ -65345,21 +65501,28 @@ ${
     // declaration whose markup holds it. A form's `novalidate` is one static
     // attribute of the declaration's markup, so it is added when ANY use's
     // slot content carries lowered attributes.
-    fn expansionCarries(cx: CarryCx, f: ElemFact | not) -> boolean {
+    fn expansionCarries(cx: CarryCx, f: ElemFact | not, done: int[]) -> CarryOut {
         return match f {
-            .MInline(v: v) :> nodesCarry(cx, v.nodes),
-            .MStar(decl: d) :> nodesCarry(intoDecl(cx, d), declRendersOnce(cx, d)),
-            .MUse(decl: d) :> nodesCarry(intoDecl(cx, d), declRendersOnce(cx, d)),
-            .MStateView(v: v) :> nodesCarry(cx, stateArmNodes(v)),
-            .MSlot :> slotCarries(cx),
-            .MDb :> false,
-            .MMatch(m: mm0) :> false,
-            .MSchema :> false,
-            .MErrors(of: x) :> false,
-            .MHtml :> false,
-            .MEach(bind: b) :> false,
-            not :> false
+            .MInline(v: v) :> nodesCarry(cx, v.nodes, done),
+            .MStar(decl: d) :> declCarries(cx, d, done),
+            .MUse(decl: d) :> declCarries(cx, d, done),
+            .MStateView(v: v) :> nodesCarry(cx, stateArmNodes(v), done),
+            .MSlot :> slotCarries(cx, done),
+            .MDb :> noCarry(done),
+            .MMatch(m: mm0) :> noCarry(done),
+            .MSchema :> noCarry(done),
+            .MErrors(of: x) :> noCarry(done),
+            .MHtml :> noCarry(done),
+            .MEach(bind: b) :> noCarry(done),
+            not :> noCarry(done)
         };
+    }
+
+    fn declCarries(cx: CarryCx, d: Sym, done: int[]) -> CarryOut {
+        if (done.indexOf(d.id) >= 0) return noCarry(done);
+        const c: CarryOut = nodesCarry(intoDecl(cx, d), declRendersOnce(cx, d), done);
+        if (c.yes || cx.seen.indexOf(d.id) >= 0) return c;
+        return noCarry(c.done.concat([d.id]));
     }
 
     // Into a declaration's renders through a Star / a use: that renders' own
@@ -65368,15 +65531,18 @@ ${
         return { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen.concat([d.id]), slot: -1, slotSeen: cx.slotSeen };
     }
 
-    fn slotCarries(cx: CarryCx) -> boolean {
-        if (cx.slot < 0 || cx.slotSeen.indexOf(cx.slot) >= 0) return false;
+    fn slotCarries(cx: CarryCx, done: int[]) -> CarryOut {
+        if (cx.slot < 0 || cx.slotSeen.indexOf(cx.slot) >= 0) return noCarry(done);
+        let dn: int[] = done;
         for (const u of cx.uses) {
             if (u.decl == cx.slot) {
                 const ux: CarryCx = { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen, slot: u.owner, slotSeen: cx.slotSeen.concat([cx.slot]) };
-                if (nodesCarry(ux, u.kids)) return true;
+                const c: CarryOut = nodesCarry(ux, u.kids, dn);
+                if (c.yes) return c;
+                dn = c.done;
             }
         }
-        return false;
+        return noCarry(dn);
     }
 
     fn declRendersOnce(cx: CarryCx, d: Sym) -> ANode[] {

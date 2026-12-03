@@ -1,0 +1,196 @@
+// analyze-graph-walk-s485.test.js — lane s485-analyze-ab-land: two graph walks in analyze.scrml no longer go once
+// per path (g-boot-analyze-dense-mount-dag-slow-s484; the analyze half of g-boot-shared-graph-walk-residue-s480
+// item 5). Both changes are exact — the output is main's, byte for byte (see the comments at the code).
+//
+// A — selfMountPass (E-DECL-RENDER-CYCLE-USE). Main ran mountCycle, a BFS of PATHS, from every hop of every
+// declaration: in a dense DAG (ukd: x_i uses every x_j, j > i) that is ~n^2 searches that find nothing, each
+// O(n·E). A1 runs the search only on a hop that closes a cycle (mountsBack: the fixed point's `reach` already
+// holds the closure of exactly the edges the search reads); A2 reads each cycle off one BFS tree per source
+// declaration (mountGraph / mountTree / treeCycle) — the same path mountCycle returned.
+// B — validatorPass (gatesIn / formsIn). elemBound / elemCarries expanded a use's or a Star's declaration once
+// per PATH (only the path `seen` cut the walk): a fan k^depth, a dense group ~n!. A `done` set, threaded through
+// one root walk, expands each declaration at most once (BoundOut / CarryOut).
+//
+// The pins are main's answers (computed on main c9075de2d, before this change) and kill these mutants of the
+// change (each checked by mutation, S485):
+//   M1 — one `done` shared by gatesIn's two root walks (the `all` walk's then the validated one's): the
+//        gated-values list loses the names of the declarations the first walk expanded (fail open: a form
+//        with validators is no longer gated on them). Killed by `gate1`.
+//   M3 — a slot-content walk (slotBound) counted as its owner's expansion (the owner marked done): a later use of
+//        the owner in the same root walk is skipped and its names are lost. Killed by `slot1`.
+//   M5 — mountTree scanning a node's hops in reverse: on a tie a different shortest cycle is named. Killed by
+//        `ukc4`.
+//   M6 — the A1 gate without the reach closure (only a direct self-use passes): every longer cycle is dropped
+//        (fail open). Killed by `ukc4`.
+// The timing guards hold the four shapes of the two gaps under a fixed anchor the changed walks barely touch.
+
+import { describe, test, expect, beforeAll } from "bun:test";
+import { loadM2 } from "./harness.js";
+import { frontEnd } from "../slice-m2/lowered.js";
+
+let mods;
+beforeAll(() => { ({ mods } = loadM2()); }, { timeout: 120000 });
+
+const run = (src) => frontEnd(mods, [{ path: "app.scrml", src }]);
+
+// ---- generators (the s485-analyze-profile probes) ------------------------------------------------
+// ukd n: x_i has three lets and renders an input bound to @e, then <x_j/> for every j > i (a dense DAG)
+function ukd(n) {
+  let s = "<program>\n    let <e:string=\"\" req/>\n";
+  for (let i = 1; i <= n; i++) {
+    let uses = "";
+    for (let j = i + 1; j <= n; j++) uses += `<x${j}/>`;
+    s += `    <x${i} t:string="c">\n        let <a:int=0/>\n        let <b:string="b"/>\n        let <c:bool=false/>\n    </>\n    renders <span><input bind:value=@e/>${uses}</span>\n`;
+  }
+  return s + "    <main><x1/><p>${@e}</p></main>\n</program>\n";
+}
+// ukc n: ukd plus one unconditional back-edge x_n -> x_1 — all n one cycle group, refused at every hop
+function ukc(n) {
+  const head = `<x${n} t:string="c">\n        let <a:int=0/>\n        let <b:string="b"/>\n        let <c:bool=false/>\n    </>\n    renders <span><input bind:value=@e/>`;
+  return ukd(n).replace(head, head + "<x1/>");
+}
+const FORM = (site) => `    function save() { @calls = @calls + 1; }
+    <main>
+        <form onsubmit=save()>${site}<button type="submit">go</button></form>
+        <p class="calls">\${@calls}\${@e}</p>
+    </main>
+</program>
+`;
+// sfan n k: a `single` g renders <c1/>, cI mounts cI+1 k times, n deep; `<*g/>` inside a <form>
+function sfan(n, k) {
+  let s = `<program>\n    let <calls:int=0/>\n    let <e:string="" req/>\n    <g note:string="n" single>\n        let <w:string="" req/>\n    </>\n    renders <div><c1/></div>\n`;
+  for (let i = 1; i <= n; i++) {
+    const kids = i < n ? Array.from({ length: k }, () => `<c${i + 1}/>`).join("") : "<u>t</u>";
+    s += `    <c${i} t:string="c">\n        let <v:string="" req/>\n    </>\n    renders <span>${kids}</span>\n`;
+  }
+  return s + FORM("<*g/>");
+}
+// gknf n: n declarations, each using all n under if= and binding its own @eI, the group used inside a <form>
+function gknf(n) {
+  let s = "<program>\n    let <calls:int=0/>\n    let <e:string=\"\"/>\n";
+  for (let i = 1; i <= n; i++) s += `    let <e${i}:string="" req/>\n`;
+  for (let i = 1; i <= n; i++) {
+    const uses = Array.from({ length: n }, (_, j) => `<i if=o><k${((i + j) % n) + 1}/></i>`);
+    uses.splice(i % n, 0, `<input bind:value=@e${i}/>`);
+    s += `    <k${i} note:string="n">\n        let <o:bool=false/>\n    </>\n    renders <span>${uses.join("")}</span>\n`;
+  }
+  return s + FORM("<k2/><k1/>");
+}
+
+// ---- pins -----------------------------------------------------------------------------------------
+// gate1: a form whose only content is a use; the use's render binds a validated value, a validated field
+// of the declaration and an unvalidated value (gated on the first two).
+const GATE1 = `<program>
+    let <calls:int=0/>
+    let <e1:string="" req/>
+    let <e2:string=""/>
+    <k t:string="c">
+        let <v:string="" req/>
+    </>
+    renders <span><input bind:value=@e1/><input bind:value=@k.v/><input bind:value=@e2/></span>
+    function save() { @calls = @calls + 1; }
+    <main>
+        <form onsubmit=save()><k/><button type="submit">go</button></form>
+        <p>\${@calls}\${@e1}\${@e2}</p>
+    </main>
+</program>
+`;
+// slot1: w's form shows its <slot/> (o's use of w gives it e2), then o itself under if=; the root walk of
+// w's form walks o's slot content first and expands o after — both names are in the list.
+const SLOT1 = `<program>
+    let <calls:int=0/>
+    let <e1:string="" req/>
+    let <e2:string="" req/>
+    function save() { @calls = @calls + 1; }
+    <w t:string="c">
+        let <f:bool=false/>
+    </>
+    renders <div><form onsubmit=save()><slot/><i if=f><o/></i><button type="submit">go</button></form></div>
+    <o t:string="c">
+    </>
+    renders <span><input bind:value=@e1/><w><input bind:value=@e2/></w></span>
+    <main>
+        <o/>
+        <p>\${@calls}\${@e1}\${@e2}</p>
+    </main>
+</program>
+`;
+// ukc4: every hop of x1..x4 is on a cycle; the path part of each message (main's: hop order, first discovery)
+const UKC4_PATHS = [
+  "this `<x2>` mounts `<x1>` again inside `<x1>`'s own render: `<x1>`'s render mounts `<x2>` (app.scrml:8:41); `<x2>`'s render mounts `<x4>` (app.scrml:14:46); `<x4>`'s render mounts `<x1>` (app.scrml:26:41)",
+  "this `<x3>` mounts `<x1>` again inside `<x1>`'s own render: `<x1>`'s render mounts `<x3>` (app.scrml:8:46); `<x3>`'s render mounts `<x4>` (app.scrml:20:41); `<x4>`'s render mounts `<x1>` (app.scrml:26:41)",
+  "this `<x4>` mounts `<x1>` again inside `<x1>`'s own render: `<x1>`'s render mounts `<x4>` (app.scrml:8:51); `<x4>`'s render mounts `<x1>` (app.scrml:26:41)",
+  "this `<x3>` mounts `<x2>` again inside `<x2>`'s own render: `<x2>`'s render mounts `<x3>` (app.scrml:14:41); `<x3>`'s render mounts `<x4>` (app.scrml:20:41); `<x4>`'s render mounts `<x1>` (app.scrml:26:41); `<x1>`'s render mounts `<x2>` (app.scrml:8:41)",
+  "this `<x4>` mounts `<x2>` again inside `<x2>`'s own render: `<x2>`'s render mounts `<x4>` (app.scrml:14:46); `<x4>`'s render mounts `<x1>` (app.scrml:26:41); `<x1>`'s render mounts `<x2>` (app.scrml:8:41)",
+  "this `<x4>` mounts `<x3>` again inside `<x3>`'s own render: `<x3>`'s render mounts `<x4>` (app.scrml:20:41); `<x4>`'s render mounts `<x1>` (app.scrml:26:41); `<x1>`'s render mounts `<x3>` (app.scrml:8:46)",
+  "this `<x1>` mounts `<x4>` again inside `<x4>`'s own render: `<x4>`'s render mounts `<x1>` (app.scrml:26:41); `<x1>`'s render mounts `<x4>` (app.scrml:8:51)",
+];
+
+describe("analyze-graph-walk-s485: the walks give main's answers", () => {
+  test("gate1 — a form gated through a use: values e1, k.v (M1: one `done` across gatesIn's two walks loses both)", () => {
+    const r = run(GATE1);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(r.typed.tables.gated.map((g) => g.values)).toEqual([["e1", "k.v"]]);
+    expect(r.typed.tables.novalidate.length).toBe(1);
+  });
+  test("slot1 — slot content, then the slot owner's own expansion, in one root walk: values e2, e1 (M3: the owner counted done loses e1)", () => {
+    const r = run(SLOT1);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(r.typed.tables.gated.map((g) => g.values)).toEqual([["e2", "e1"]]);
+    expect(r.typed.tables.novalidate.length).toBe(1);
+  });
+  test("ukc4 — one E-DECL-RENDER-CYCLE-USE per hop, each naming main's shortest cycle (M5: reversed hop order; M6: no reach closure)", () => {
+    const r = run(ukc(4));
+    expect(r.diags.map((d) => d.code + " " + d.message.slice(0, d.message.indexOf(". Every use")))).toEqual(UKC4_PATHS.map((p) => "E-DECL-RENDER-CYCLE-USE " + p));
+  });
+});
+
+// ---- timing ---------------------------------------------------------------------------------------
+// wide: n declarations, each used once from <main> with slot content — no cycle, no form: the anchor
+// (lower-usekey-s484's anchor shape, analyzed instead of lowered)
+function wide(n) {
+  let s = "<program>\n";
+  for (let i = 0; i < n; i++) s += `<w${i} t:string="c">\n</> renders <div><b>${i}</b><svg><g><slot/></g></svg></div>\n`;
+  s += '<main id="o">';
+  for (let i = 0; i < n; i++) s += `<w${i}><circle r="1"/></w${i}>`;
+  return s + '</main>\n<p id="z">end</p>\n</program>\n';
+}
+
+describe("analyze-graph-walk-s485: the walks are not once per path", () => {
+  const linked = (src) => {
+    const files = [{ path: "app.scrml", src }];
+    return [files, mods.link.parseProgram(files, "app.scrml")];
+  };
+  const analyzeMs = ([files, l]) => {
+    const t = performance.now();
+    const tp = mods.analyze.analyzeSources(l.files, files, "app.scrml", "", "", l.nextId);
+    return [performance.now() - t, [...new Set(tp.diags.map((d) => d.code))]];
+  };
+  // ANCHORED as lower-usekey-s484: the limit is 2.5 × (wide400 analyzed) + 20 ms, each the least of 5
+  // interleaved rounds. On main every probe runs far over (one run each): ukd200 > 60 s, ukc120 ~40 s,
+  // sfan22x2 ~4 s, gkn12f does not finish in 300 s; with this change each is under the anchor (wide400 ~470 ms;
+  // ukd200 ~470, ukc120 ~230, sfan22x2 ~5, gkn12f ~7 ms on theRog, S485). A regression to once-per-path makes
+  // the probe's first run exceed the limit; the test stops there.
+  const PROBES = [
+    ["ukd200 (a dense mount DAG, 200 deep)", () => ukd(200), []],
+    ["ukc120 (the same, closed into one 120-cycle group)", () => ukc(120), ["E-DECL-RENDER-CYCLE-USE"]],
+    ["sfan22x2 (a Star over a fan 22 deep in a form)", () => sfan(22, 2), []],
+    ["gkn12f (a dense group of 12 under if= in a form)", () => gknf(12), []],
+  ];
+  for (const [name, gen, codes] of PROBES) {
+    test(`${name}: analyze under 2.5 × (wide400 analyzed) + 20 ms`, () => {
+      const anchorIn = linked(wide(400));
+      const probeIn = linked(gen());
+      let anchor = Infinity, probe = Infinity;
+      for (let round = 0; round < 5; round++) {
+        anchor = Math.min(anchor, analyzeMs(anchorIn)[0]);
+        const [ms, got] = analyzeMs(probeIn);
+        expect(got).toEqual(codes);
+        probe = Math.min(probe, ms);
+        if (probe > 2.5 * anchor + 20 && round === 0 && probe > 10 * anchor) break;
+      }
+      const limit = 2.5 * anchor + 20;
+      expect(probe < limit ? "under" : `${probe.toFixed(0)} ms, limit ${limit.toFixed(0)}`).toBe("under");
+    }, 600000);
+  }
+});
