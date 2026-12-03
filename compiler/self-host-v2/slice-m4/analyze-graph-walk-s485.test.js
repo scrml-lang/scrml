@@ -22,6 +22,12 @@
 //        `diamond`.
 //   M6 — the A1 gate without the reach closure (only a direct self-use passes): every longer cycle is dropped
 //        (fail open). Killed by `ukc4`.
+//   Md — the A1 gate reading the FIRST fixed-point round's `reach` (the stale-reach hazard the
+//        `FAILS OPEN IF REORDERED` comment warns of): a hop that closes a cycle only through branch reach found
+//        in a later round is dropped (fail open). Killed by `late4` (S485 r1).
+//   M3' — a slot-content walk counting the slot's OWN declaration (`cx.slot`) done: a later use of it inside its
+//        own form, in the same root walk, is skipped and its bound names are lost (fail open). Killed by
+//        `slot2` (S485 r1).
 // The timing guards hold the four shapes of the two gaps under a fixed anchor the changed walks barely touch.
 
 import { describe, test, expect, beforeAll } from "bun:test";
@@ -151,6 +157,50 @@ const DIAMOND_PATHS = [
   "this `<d>` mounts `<c>` again inside `<c>`'s own render: `<c>`'s render mounts `<d>` (app.scrml:10:19); `<d>`'s render mounts `<a>` (app.scrml:13:19); `<a>`'s render mounts `<c>` (app.scrml:4:23)",
   "this `<a>` mounts `<d>` again inside `<d>`'s own render: `<d>`'s render mounts `<a>` (app.scrml:13:19); `<a>`'s render mounts `<b>` (app.scrml:4:19); `<b>`'s render mounts `<d>` (app.scrml:7:19)",
 ];
+// late4: k1 renders <k2/> under if= and <k3/> under else; k2 and k3 each render <k4/>; k4 renders <k1/>. The
+// hop k1 -> k4 exists only through branch reach (every branch of k1's if/else mounts k4), which the fixed point
+// finds in its second round — so the A1 gate must read the final round's reach. Main's two messages, whole.
+const LATE4 = `<program>
+    <k1 t:string="c">
+        let <o:bool=false/>
+    </>
+    renders <span><i if=o><k2/></i><b else><k3/></b></span>
+    <k2 t:string="c">
+    </>
+    renders <span><k4/></span>
+    <k3 t:string="c">
+    </>
+    renders <span><k4/></span>
+    <k4 t:string="c">
+    </>
+    renders <span><k1/></span>
+    <main><k1/></main>
+</program>
+`;
+const LATE4_BRANCHES = "`<k1>`'s render mounts `<k4>` in every branch of the `if=` chain at app.scrml:5:19 (`<k2>` (app.scrml:5:27), whose render mounts `<k4>` (app.scrml:8:19) in the `if=` branch (app.scrml:5:19); `<k3>` (app.scrml:5:44), whose render mounts `<k4>` (app.scrml:11:19) in the `else` branch (app.scrml:5:36))";
+const cycleTail = (d) => ". Every use on the way mounts on every path — it has no `if=` / `else-if=` / `else` on it or around it and stands in no `<each>` row, or every branch around it mounts it (each branch of an `if=` chain ending in `else`, each arm of a `<match>` that covers every variant, each state arm of a field) — and a plain use is a new instance whose render runs at its mount (§66.6.1, §66.7.6), so mounting one `<" + d + ">` mounts another, without end (§66.6.2). Guard the nested use so that some path does not mount it, with something that changes per level: `<" + d + " depth=(depth - 1) if=(depth > 0)/>`, or a `<match>` arm on a value that reaches a leaf";
+const LATE4_MESSAGES = [
+  "E-DECL-RENDER-CYCLE-USE this `<k2>` (whose render mounts `<k4>` on every path) mounts `<k1>` again inside `<k1>`'s own render: " + LATE4_BRANCHES + "; `<k4>`'s render mounts `<k1>` (app.scrml:14:19)" + cycleTail("k1"),
+  "E-DECL-RENDER-CYCLE-USE this `<k1>` mounts `<k4>` again inside `<k4>`'s own render: `<k4>`'s render mounts `<k1>` (app.scrml:14:19); " + LATE4_BRANCHES + cycleTail("k4"),
+];
+
+// slot2: w binds e1 outside its form; the form shows <slot/> (main's use of w gives it e2), then a use of w
+// itself under if=. The root walk of w's form walks the slot content first, then expands w — e1 must survive.
+const SLOT2 = `<program>
+    let <calls:int=0/>
+    let <e1:string="" req/>
+    let <e2:string="" req/>
+    function save() { @calls = @calls + 1; }
+    <w t:string="c">
+        let <f:bool=false/>
+    </>
+    renders <div><input bind:value=@e1/><form onsubmit=save()><slot/><i if=f><w><b>x</b></w></i><button type="submit">go</button></form></div>
+    <main>
+        <w><input bind:value=@e2/></w>
+        <p>\${@calls}\${@e1}\${@e2}</p>
+    </main>
+</program>
+`;
 const cyclePaths = (r) => r.diags.map((d) => d.code + " " + d.message.slice(0, d.message.indexOf(". Every use")));
 
 describe("analyze-graph-walk-s485: the walks give main's answers", () => {
@@ -168,6 +218,16 @@ describe("analyze-graph-walk-s485: the walks give main's answers", () => {
   });
   test("ukc4 — one E-DECL-RENDER-CYCLE-USE per hop, each naming main's shortest cycle (M6: no reach closure drops all of them)", () => {
     expect(cyclePaths(run(ukc(4)))).toEqual(UKC4_PATHS.map((p) => "E-DECL-RENDER-CYCLE-USE " + p));
+  });
+  test("late4 — a cycle hop found only in a later fixed-point round: main's two messages (Md: round 1's reach drops the k1 -> k4 one)", () => {
+    const r = run(LATE4);
+    expect(r.diags.map((d) => d.code + " " + d.message)).toEqual(LATE4_MESSAGES);
+  });
+  test("slot2 — the slot's own declaration used again inside its form: values e2, e1 (M3': the slot's declaration counted done loses e1)", () => {
+    const r = run(SLOT2);
+    expect(r.diags.map((d) => d.code)).toEqual([]);
+    expect(r.typed.tables.gated.map((g) => g.values)).toEqual([["e2", "e1"]]);
+    expect(r.typed.tables.novalidate.length).toBe(1);
   });
   test("diamond — on a tie the cycle through the first hop in order is named (M5: reversed hop order names the other)", () => {
     expect(cyclePaths(run(DIAMOND))).toEqual(DIAMOND_PATHS.map((p) => "E-DECL-RENDER-CYCLE-USE " + p));
@@ -197,14 +257,18 @@ describe("analyze-graph-walk-s485: the walks are not once per path", () => {
   };
   // ANCHORED as lower-usekey-s484: the limit is 2.5 × (wide400 analyzed) + 20 ms, each the least of 5
   // interleaved rounds. On main c9075de2d every probe fails it (S485, theRog): ukd200 148 s against a limit of
-  // 1.3 s, ukc120 41 s / 1.5 s, sfan22x2 3.8 s / 1.2 s, and gkn12f did not finish in 400 s (gkn10f: 24 s). With
+  // 1.3 s, ukc120 41 s / 1.5 s, sfan22x2 3.8 s / 1.2 s, gkn10f 17.8 s / 1.15 s (failing in ~18 s, S485 r1). With
   // this change each is at most ~1.4 × the anchor (wide400 ~470 ms; ukd200 ~470–670, ukc120 ~230–290,
-  // sfan22x2 ~5, gkn12f ~7 ms). A probe twice over the limit on its first run stops the rounds there.
+  // sfan22x2 ~5, gkn10f ~8 ms). A probe twice over the limit on its first run stops the rounds there.
+  // The dense group is gkn10f, not gkn12f: analyzeSources is synchronous, so bun's per-test timeout cannot
+  // interrupt it and the round-0 break never runs if the first call never returns — on main gkn12f did not
+  // finish in 400 s, which would hold a CI shard until the job is cancelled. A regression must fail in bounded
+  // time; gkn10f is still ×15 over its limit on main, so the exponential signal stays.
   const PROBES = [
     ["ukd200 (a dense mount DAG, 200 deep)", () => ukd(200), []],
     ["ukc120 (the same, closed into one 120-cycle group)", () => ukc(120), ["E-DECL-RENDER-CYCLE-USE"]],
     ["sfan22x2 (a Star over a fan 22 deep in a form)", () => sfan(22, 2), []],
-    ["gkn12f (a dense group of 12 under if= in a form)", () => gknf(12), []],
+    ["gkn10f (a dense group of 10 under if= in a form)", () => gknf(10), []],
   ];
   for (const [name, gen, codes] of PROBES) {
     test(`${name}: analyze under 2.5 × (wide400 analyzed) + 20 ms`, () => {
