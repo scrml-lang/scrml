@@ -2,6 +2,24 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S484 — 2026-11-30 → 12-03 (bryan · theRog): the analyzer judges renders through any number of nested uses, a bound `annotation-xml` encoding's children are built in both contexts, lower is polynomial on dense and Star-fanned graphs, `scrml-boot` compiles on a 1 GiB stack, and the test harness caches built bundles; 15 PRs plus 6 bot regens; conformance PASS 917 / FAIL 3 / CRASH 0, unchanged
+
+Rulings are in user-voice §S484: Q1–Q5, the §24.5 sentence, and the template-hole ruling (refuse, later revised to "fix the bootstrap at run time"). PA-ruled readings are listed for owner veto in the hand-off. Every code PR took an S239 adversarial review on a frozen tree, with a fresh agent and a fresh re-review for each fix round.
+
+Analyzer (§24.5):
+- ⭐ #2175: a render is judged at a foreign or `<select>` use through any number of nested uses. The depth-16 cut is gone, replaced by a well-founded alternating fixed point. Where two consistent answers exist, the union is reported (PA-ruled). A report tied between sites is reported at every tied site. Six rounds. Resolves g-boot-analyze-unfold-depth-cut-s483.
+- #2176: a bound `encoding=` on `annotation-xml` builds its children in both the MathML and the HTML context, and the choice is made at run time. The printer size is linear in nesting. Content that would need an HTML parser repair is refused at compile time (E-HTML-PARSER-REPAIR, §24.5 item 2). A dynamic value inside an HTML `<template>` in the bound-encoding HTML position is refused (INTERIM, until the run-time fix). Four rounds.
+
+Lower (residue-s480 item 5, lower half):
+- #2178: gate reach is linear on dense mutual recursion (kn8 160 ms → 1 ms). Resolves g-boot-lower-dense-mutual-recursion-slow-s483.
+- #2185: the kid-walk memo makes live Star → kid fans polynomial. #2192: the live-kid memo is keyed by declaration and holds only linked fields, so rdia 20 deep goes from 2522 ms to 12 ms.
+
+Tooling:
+- #2190: `scrml-boot` relaunches itself on a 1 GiB stack (`SCRML_BOOT_STACK_MB`, clamped to [8, 2048], 0 turns it off). It has a ppid watchdog and forwards signals. A finite `ulimit -v` keeps the default stack (INTERIM). Four rounds. New gap g-boot-compile-stack-budget-s484.
+- #2179 / #2180: the test harness and `scrml-boot` share a content-keyed disk cache of built bootstrap bundles, and its key now covers native-parser. With a warm cache the pre-commit hook takes 358 s at 10.3 GB, against 480 s at 18.6 GB without it.
+- #2181 / #2182 / #2187: known-gaps headings follow their markers. Heading drift went 319 → 157 → 0, and 6 split records were re-paired. #2183 / #2186: the windows-ratchet reads gap status through the shared marker parser. #2188: a coarse-clock guard in the bundle cache, plus known-gaps currency fixes.
+- #2177: ruling provenance cites and review markers.
+
 ## S483 — 2026-11-26 → 11-30 (bryan · theRog) — declaration invariants (Q21) built end to end, the render time bound (Q15a/Q14) and Q15b `fn` marker, §7.6(b) for component cells and attributes, self-render named errors, front-end hangs closed; 29 PRs + bot regens; conformance PASS 851 → 917 (FAIL 3, CRASH 0)
 
 Rulings: user-voice §S483 (13 entries; Q21 syntax, Q14/Q15, Q15b marker = `fn`, three batches). PA-ruled readings labelled prov=pa-ruled and listed for owner veto in the hand-off. Every code PR took an S239 adversarial review on a frozen tree; every fix round a fresh agent and a fresh re-review.

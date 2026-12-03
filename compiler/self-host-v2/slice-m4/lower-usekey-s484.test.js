@@ -176,7 +176,7 @@ describe("lower-usekey-s484: the reach walk's set-up is not cubic in a chain", (
   // ANCHORED as lower-dense-reach-s484 / lower-star-fans-s484: the limit is 2.5 × (wide800 lowered 3 times)
   // + 20 ms, least of 9 interleaved rounds. In-process ms of exactly this measurement — see the PR /
   // known-gaps g-boot-shared-graph-walk-residue-s480 (lane s484-lower-usekey) for the table.
-  test("fan800x2, pfan800x2 and a Star over a fan 800×2 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms (main: every probe ~2.5× over)", () => {
+  test("fan800x2, pfan800x2 and a Star over a fan 800×2 `lower` each under 2.5 × (wide800 lowered 3 times) + 20 ms (main: every probe ~3× over)", () => {
     const tps = [wide(800), fan(800, 2), pfan(800, 2), rfan(800, 2)].map(analyzed);
     const [anchor, ...probes] = lowerMs(tps, [3, 1, 1, 1]);
     const limit = 2.5 * anchor + 20;

@@ -6500,6 +6500,22 @@ export function bind(scope, el, prop, read, write, surface) {
 }
 
 /**
+ * S484 (ruling S484-annotation-xml-both-contexts) — whether a bound `encoding` value makes a MathML
+ * `annotation-xml` an HTML integration point (HTML §13.2.6.5: its start tag "had an attribute with the
+ * name "encoding" whose value was an ASCII case-insensitive match for the string "text/html"" or
+ * "application/xhtml+xml"). The value is read as the bound attribute writes it (`writeAttr`): absent,
+ * `null` or `false` sets no attribute, `true` an empty one, anything else its string. Only ASCII letters
+ * are folded (an ASCII case-insensitive match), so no non-ASCII letter that lower-cases to ASCII matches.
+ * The compiled choice (print.scrml encChoiceJs) builds the element's children as HTML while this holds,
+ * and as MathML otherwise.
+ */
+export function htmlEncoding(v) {
+  if (v === null || v === undefined || v === false || v === true) return false;
+  const s = String(v).replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return s === "text/html" || s === "application/xhtml+xml";
+}
+
+/**
  * A conditional view (§5.6 scope tree: conditional arm). Only the arm TESTS are
  * tracked by this effect; each arm renders untracked into its OWN child scope,
  * so reads inside an arm have their own effects and are never dropped when the
