@@ -2980,11 +2980,25 @@ ${
     // state-child body, each shown while the field holds that variant. The
     // test reads the field (a nullary-variant compare, EqPrim — §45) through
     // the instance analyze resolved; the bodies are lowered in place.
+    // s485 (g-boot-star-arm-{read,write}-in-render-ill-formed-s483): an arm body
+    // is written in the field's state child, so analyze resolved it where the
+    // field is DECLARED — its `.Lexical(0)` is the instance that owns the field,
+    // not the instance whose markup holds the `<*f/>`. The two differ when a
+    // program field is shown from a component's renders (`<*ph/>` in
+    // `<card>`'s renders: the Star reaches the program as `.Shared(program)`,
+    // while the arm's `@x` / `@ph = .B` say `.Lexical(0)` — `<card>` there).
+    // So the bodies are lowered with `.Lexical(0)` meaning the field's owner as
+    // the Star reaches it (`subst`, as inlineViews and L4's reset do) — reads
+    // and writes alike. Where the Star stands in its owner's own markup, that
+    // instance IS the site's `.Lexical(0)` (or the site's subst), so nothing
+    // changes there.
     fn stateView(c: LC, v: StateView) -> View {
-        const read: Expr = cellRead(c, v.decl, instOf(c, v.inst), [{ owner: v.decl, idx: v.idx }]);
+        const owner: InstRef = instOf(c, v.inst);
+        const read: Expr = cellRead(c, v.decl, owner, [{ owner: v.decl, idx: v.idx }]);
+        const ac: LC = { t: c.t, file: c.file, subst: owner, snap: c.snap, rows: c.rows };
         let arms: CondArm[] = [];
         for (const a of v.arms) {
-            arms = arms.concat([{ test: variantIs(c, read, v.enumSym, a.variant), body: lowerNodes(c, a.body) }]);
+            arms = arms.concat([{ test: variantIs(c, read, v.enumSym, a.variant), body: lowerNodes(ac, a.body) }]);
         }
         return View.Cond(arms);
     }
