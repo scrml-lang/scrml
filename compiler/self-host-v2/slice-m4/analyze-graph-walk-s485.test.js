@@ -19,7 +19,7 @@
 //   M3 — a slot-content walk (slotBound) counted as its owner's expansion (the owner marked done): a later use of
 //        the owner in the same root walk is skipped and its names are lost. Killed by `slot1`.
 //   M5 — mountTree scanning a node's hops in reverse: on a tie a different shortest cycle is named. Killed by
-//        `ukc4`.
+//        `diamond`.
 //   M6 — the A1 gate without the reach closure (only a direct self-use passes): every longer cycle is dropped
 //        (fail open). Killed by `ukc4`.
 // The timing guards hold the four shapes of the two gaps under a fixed anchor the changed walks barely touch.
@@ -126,6 +126,33 @@ const UKC4_PATHS = [
   "this `<x1>` mounts `<x4>` again inside `<x4>`'s own render: `<x4>`'s render mounts `<x1>` (app.scrml:26:41); `<x1>`'s render mounts `<x4>` (app.scrml:8:51)",
 ];
 
+// diamond: a -> b, a -> c, b -> d, c -> d, d -> a. From d's hop to a the two shortest ways back to d tie
+// (through b, through c); main named the first in hop order (b).
+const DIAMOND = `<program>
+    <a t:string="c">
+    </>
+    renders <span><b/><c/></span>
+    <b t:string="c">
+    </>
+    renders <span><d/></span>
+    <c t:string="c">
+    </>
+    renders <span><d/></span>
+    <d t:string="c">
+    </>
+    renders <span><a/></span>
+    <main><a/></main>
+</program>
+`;
+const DIAMOND_PATHS = [
+  "this `<b>` mounts `<a>` again inside `<a>`'s own render: `<a>`'s render mounts `<b>` (app.scrml:4:19); `<b>`'s render mounts `<d>` (app.scrml:7:19); `<d>`'s render mounts `<a>` (app.scrml:13:19)",
+  "this `<c>` mounts `<a>` again inside `<a>`'s own render: `<a>`'s render mounts `<c>` (app.scrml:4:23); `<c>`'s render mounts `<d>` (app.scrml:10:19); `<d>`'s render mounts `<a>` (app.scrml:13:19)",
+  "this `<d>` mounts `<b>` again inside `<b>`'s own render: `<b>`'s render mounts `<d>` (app.scrml:7:19); `<d>`'s render mounts `<a>` (app.scrml:13:19); `<a>`'s render mounts `<b>` (app.scrml:4:19)",
+  "this `<d>` mounts `<c>` again inside `<c>`'s own render: `<c>`'s render mounts `<d>` (app.scrml:10:19); `<d>`'s render mounts `<a>` (app.scrml:13:19); `<a>`'s render mounts `<c>` (app.scrml:4:23)",
+  "this `<a>` mounts `<d>` again inside `<d>`'s own render: `<d>`'s render mounts `<a>` (app.scrml:13:19); `<a>`'s render mounts `<b>` (app.scrml:4:19); `<b>`'s render mounts `<d>` (app.scrml:7:19)",
+];
+const cyclePaths = (r) => r.diags.map((d) => d.code + " " + d.message.slice(0, d.message.indexOf(". Every use")));
+
 describe("analyze-graph-walk-s485: the walks give main's answers", () => {
   test("gate1 — a form gated through a use: values e1, k.v (M1: one `done` across gatesIn's two walks loses both)", () => {
     const r = run(GATE1);
@@ -139,9 +166,11 @@ describe("analyze-graph-walk-s485: the walks give main's answers", () => {
     expect(r.typed.tables.gated.map((g) => g.values)).toEqual([["e2", "e1"]]);
     expect(r.typed.tables.novalidate.length).toBe(1);
   });
-  test("ukc4 — one E-DECL-RENDER-CYCLE-USE per hop, each naming main's shortest cycle (M5: reversed hop order; M6: no reach closure)", () => {
-    const r = run(ukc(4));
-    expect(r.diags.map((d) => d.code + " " + d.message.slice(0, d.message.indexOf(". Every use")))).toEqual(UKC4_PATHS.map((p) => "E-DECL-RENDER-CYCLE-USE " + p));
+  test("ukc4 — one E-DECL-RENDER-CYCLE-USE per hop, each naming main's shortest cycle (M6: no reach closure drops all of them)", () => {
+    expect(cyclePaths(run(ukc(4)))).toEqual(UKC4_PATHS.map((p) => "E-DECL-RENDER-CYCLE-USE " + p));
+  });
+  test("diamond — on a tie the cycle through the first hop in order is named (M5: reversed hop order names the other)", () => {
+    expect(cyclePaths(run(DIAMOND))).toEqual(DIAMOND_PATHS.map((p) => "E-DECL-RENDER-CYCLE-USE " + p));
   });
 });
 
@@ -167,10 +196,10 @@ describe("analyze-graph-walk-s485: the walks are not once per path", () => {
     return [performance.now() - t, [...new Set(tp.diags.map((d) => d.code))]];
   };
   // ANCHORED as lower-usekey-s484: the limit is 2.5 × (wide400 analyzed) + 20 ms, each the least of 5
-  // interleaved rounds. On main every probe runs far over (one run each): ukd200 > 60 s, ukc120 ~40 s,
-  // sfan22x2 ~4 s, gkn12f does not finish in 300 s; with this change each is under the anchor (wide400 ~470 ms;
-  // ukd200 ~470, ukc120 ~230, sfan22x2 ~5, gkn12f ~7 ms on theRog, S485). A regression to once-per-path makes
-  // the probe's first run exceed the limit; the test stops there.
+  // interleaved rounds. On main c9075de2d every probe fails it (S485, theRog): ukd200 148 s against a limit of
+  // 1.3 s, ukc120 41 s / 1.5 s, sfan22x2 3.8 s / 1.2 s, and gkn12f did not finish in 400 s (gkn10f: 24 s). With
+  // this change each is at most ~1.4 × the anchor (wide400 ~470 ms; ukd200 ~470–670, ukc120 ~230–290,
+  // sfan22x2 ~5, gkn12f ~7 ms). A probe twice over the limit on its first run stops the rounds there.
   const PROBES = [
     ["ukd200 (a dense mount DAG, 200 deep)", () => ukd(200), []],
     ["ukc120 (the same, closed into one 120-cycle group)", () => ukc(120), ["E-DECL-RENDER-CYCLE-USE"]],
@@ -187,7 +216,7 @@ describe("analyze-graph-walk-s485: the walks are not once per path", () => {
         const [ms, got] = analyzeMs(probeIn);
         expect(got).toEqual(codes);
         probe = Math.min(probe, ms);
-        if (probe > 2.5 * anchor + 20 && round === 0 && probe > 10 * anchor) break;
+        if (round === 0 && probe > 2 * (2.5 * anchor + 20)) break; // twice over at once: no noise saves it
       }
       const limit = 2.5 * anchor + 20;
       expect(probe < limit ? "under" : `${probe.toFixed(0)} ms, limit ${limit.toFixed(0)}`).toBe("under");
