@@ -1,6 +1,6 @@
 # dependencies.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # Versions: package.json range, then the installed node_modules version in parentheses. Runtime: bun >=1.3.13 (engines); CI pins bun 1.4.3.
 
 ## Runtime Dependencies
@@ -14,7 +14,7 @@ vscode-languageserver-textdocument@^1.0.11 — the LSP text-document model (lsp/
 ## Dev / Build Dependencies
 @happy-dom/global-registrator@^20.8.9 / happy-dom@^20.8.9 (20.8.9) — DOM for runtime tests (browser tier, the bootstrap slice-m1 runtime, conformance runtime half)
 @playwright/test@^1.49.0 (1.60.0) — e2e/ tests (`bun run e2e`)
-marked@^14.1.3 (14.1.4) — markdown -> HTML for docs/build.ts
+marked@18.2.0 (exact pin since #2140; was ^14.1.3) — markdown -> HTML for docs/build.ts
 puppeteer@^24.40.0 (24.40.0) — Chromium oracle: slice-m3 css-oracle.js, slice-m4 `*-chromium-*` tests, browser tier
 typescript@^5.9.2 (5.9.3) — type-check only (`bun run types` / scripts/types-gate.ts); bun runs .ts transpile-only
 

@@ -1,6 +1,6 @@
 # config.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # Key names only. No `.env.example` / `.env.template` exists in the repo; keys below come from `process.env.*` greps of tracked source.
 
 ## Environment Variables — read by emitted programs (impl#1 output)
