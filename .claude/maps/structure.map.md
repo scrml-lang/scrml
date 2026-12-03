@@ -1,6 +1,6 @@
 # structure.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # Figures from `git ls-files` at f92d1a8fb: 14,320 tracked files.
 
 ## Entry Points
@@ -22,13 +22,13 @@ compiler/src/commands/  — one module per CLI verb, plus the fix-* migrations (
 compiler/src/validators/  — post-AST lint/refusal passes (defer, transaction, try-catch, redeclare, reserved-prefix, attribute allowlist)
 compiler/src/reachability/  — the reachability solver components and entry points
 compiler/src/types/  — shared TS shapes: ast.ts (FileAST nodes), auth-graph.ts, reachability.ts
-compiler/self-host-v2/  — impl#2, the scrml-native bootstrap: 30 top-level `.scrml` (123,044 lines; new since f92d1a8fb: meta.scrml `^{}` blocks, schema.scrml `<schema>` reader, emit-gate.scrml) + slice-m1..m4, slice-codec test suites + acceptance/ (286 cases)
+compiler/self-host-v2/  — impl#2, the scrml-native bootstrap: 30 top-level `.scrml` (133,958 lines at b3b9b79d2; new since f92d1a8fb: meta.scrml `^{}` blocks, schema.scrml `<schema>` reader, emit-gate.scrml) + slice-m1..m4, slice-codec test suites + acceptance/ (286 cases)
 compiler/self-host-v2/slice-m1/runtime/  — the bootstrap client and server runtimes (runtime.js, server-runtime.js)
 compiler/native-parser/  — the native (hand-written) lexer/parser modules impl#1 uses, plus the M5/M6 design notes
 compiler/runtime/  — runtime files shipped with impl#1 output: idempotency.js and stdlib/*.js shims (md.js is generated from stdlib/md/index.scrml)
 compiler/tests/  — the impl#1 bun test tree (bunfig root): unit/ integration/ browser/ conformance/ commands/ lsp/ e2e-render-map/ parser-conformance/ fixtures/ helpers/
 compiler/SPEC.md  — the authoritative language spec (57,564 lines by wc -l; SPEC-INDEX says 57,341 and lags); SPEC-INDEX.md (section index, partly bot-generated); PIPELINE.md (stage contracts)
-conformance/  — the cross-implementation corpus: cases/ (67 categories, 1,986 `case.scrml`), run.ts, driver.ts, normalize.ts, adapters/
+conformance/  — the cross-implementation corpus: cases/ (67 categories, 2,039 `case.scrml`), run.ts, driver.ts, normalize.ts, adapters/
 stdlib/  — the scrml standard library (21 module dirs: auth, compiler, cron, crypto, data, format, fs, host, http, math, mcp, md, oauth, path, process, random, redis, regex, router, store, test, time). Some modules have a `host.js` bridge
 scripts/  — repo tooling: gates (facts, state, spec-coverage, claim gates, types-gate, windows-ratchet), the bootstrap tools (scrml-boot, bootstrap-conformance, gen-bootstrap-severity, lint-*), git-hooks/, the merge driver
 .github/  — CI workflows (ci, generated-regen, advisory-review, cloud-maps, windows-main-report), CI.md, windows-baseline.json

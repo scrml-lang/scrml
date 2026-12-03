@@ -1,6 +1,6 @@
 # schema.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # Shapes only. No database of its own: scrml is a compiler; DB schemas belong to user programs (`<schema>`, SPEC §39).
 
 ## TypeScript Types & Interfaces (impl#1)
