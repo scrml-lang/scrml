@@ -97,6 +97,26 @@ describe("S485: what stays live around and beside an inert `<template>`", () => 
     expect(a2.body).toBe(`<div><template>[<!--kq-->]</template><i>7</i><!--kq--></div><!--k5-->`);
   });
 
+  // r1 (review MED-1): the pin above uses the same declaration with the same props on both sides, so it cannot
+  // tell WHICH record the live use rendered. These give the inert and the live use different props / different
+  // declarations and assert on the live text: an off-by-one in the kid count (an inert use not counted) draws the
+  // live use from the inert use's record — `IN:0`, or `c:0` from a `kk` record — silently, with no error.
+  const KP = `<kp t:string="d">\n</> renders <i>\${t}:\${@c}</i>\n<kk t:string="c">\n</> renders <u>\${@c}k</u>`;
+  test("instance numbering: an inert `<kp t=\"IN\"/>` then a live `<kp t=\"OUT\"/>` — the live one renders OUT (top level)", async () => {
+    const [at, then] = await look(P(KP, `<template><kp t="IN"/></template><kp t="OUT"/>`));
+    expect([at.body, then.body]).toEqual([`<template>[<!--kp-->]</template><i>OUT:0</i><!--kp-->`, `<template>[<!--kp-->]</template><i>OUT:1</i><!--kp-->`]);
+  });
+  test("instance numbering: an inert `<kp t=\"IN\"/>` then a live `<kp t=\"OUT\"/>` in a declaration's renders", async () => {
+    const [at, then] = await look(P(`${KP}\n<kd t:string="c">\n</> renders <div><template><kp t="IN"/></template><kp t="OUT"/></div>`, `<kd/>`));
+    expect([at.body, then.body]).toEqual([`<div><template>[<!--kp-->]</template><i>OUT:0</i><!--kp--></div><!--kd-->`, `<div><template>[<!--kp-->]</template><i>OUT:1</i><!--kp--></div><!--kd-->`]);
+  });
+  test("instance numbering: an inert `<kk/>` then a live `<kp t=\"OUT\"/>` — different declarations (top level and in a declaration)", async () => {
+    const [at, then] = await look(P(KP, `<template><kk/></template><kp t="OUT"/>`));
+    expect([at.body, then.body]).toEqual([`<template>[<!--kk-->]</template><i>OUT:0</i><!--kp-->`, `<template>[<!--kk-->]</template><i>OUT:1</i><!--kp-->`]);
+    const [a2, t2] = await look(P(`${KP}\n<kd t:string="c">\n</> renders <div><template><kk/></template><kp t="OUT"/></div>`, `<kd/>`));
+    expect([a2.body, t2.body]).toEqual([`<div><template>[<!--kk-->]</template><i>OUT:0</i><!--kp--></div><!--kd-->`, `<div><template>[<!--kk-->]</template><i>OUT:1</i><!--kp--></div><!--kd-->`]);
+  });
+
   test("logic in a `<template>` (a body-top `${ const }`, an `<effect>`) runs as anywhere", async () => {
     const [at] = await look(P("", `<template><i>\${ const z: int = 5; }</i></template><b id="zz">\${z}</b>`));
     expect(at.body).toBe(`<template>[<i></i>]</template><b id="zz">5</b>`);
