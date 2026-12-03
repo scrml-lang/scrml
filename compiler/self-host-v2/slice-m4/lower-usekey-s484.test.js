@@ -14,6 +14,9 @@
 // The pins: selfuse / selfpair are main's lists. A key that drops d itself where d is on `seen` (a self-using
 // declaration: its walk there gives [] and is stored) hands a later root that empty list — h loses e1 (fail
 // open). A key that drops the other members of d's component changes the lists of a two-member cycle.
+// ring4mid (S485, #2196 review NIT-2) is a ring of four entered in the middle: a Tarjan that does not pass
+// the low-link up splits it, and r2 / r3 lose fields — it alone kills that mutant, which selfuse / selfpair
+// and the guard pass.
 // The timing guard holds three no-bind chains 800 deep (no bind:value, so no per-bind invariant work in
 // lowerElem) under an anchor the reach walk does not touch.
 

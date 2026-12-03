@@ -7,7 +7,8 @@
 // next k times) that is k^depth walks even when the kids name nothing of their own: a `single` g rendering
 // <c1/>, cI mounting cI+1 twice, shown by `<*g/>` in a row took `lower` 1.1 s at 20 deep on main 5c6e6b694
 // and about 4× more per two levels; the same chain under a plain use is polynomial, not linear (~n^2.3 from
-// 200 to 400 deep, steeper after: 35 / 169 / 1064 ms at 200 / 400 / 800 deep — S485, #2185 review N1).
+// 200 to 400 deep, steeper after: 35 / 169 / 1064 ms at 200 / 400 / 800 deep, measured on main 5c6e6b694,
+// before #2196 — S485, #2185 review N1).
 // Now (lower.scrml liveKidFields): a kid walk is memoized by declaration and key, as a use's walk is (s483),
 // walked as a fresh root (`done` empty, so it can always be stored), and given to another instance by
 // renaming the instance it was walked for (`rebasedFields`). addFields builds each field's key once (gen3
