@@ -1,6 +1,6 @@
 # auth.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # The repo has no auth of its own (a compiler). This map covers the auth/session/CSRF/protect surface the compiler EMITS into user programs, and the stdlib auth modules.
 # compiler/src (impl#1) auth code is unchanged fa0e875b4..f92d1a8fb; S475 touched only the bootstrap.
 

@@ -31544,100 +31544,10 @@ ${
         for (const f of mh.fs) {
             if (annIds.indexOf(mkOnceAtId(f)) < 0) only = only.concat([mkInHtmlPos(e, f)]);
         }
-        // r3 (#2176 r2 review F-MED-2): a hole inside an HTML `<template>` the HTML position makes HTML
-        for (const f of mkEncTplHoles(g, file, e.kids, [])) { only = only.concat([mkInHtmlPos(e, f)]); }
+        // S485: a hole inside an HTML `<template>` the HTML position makes HTML is no fault — print.scrml prints
+        // it in the content and never wires it (inertHoles), as everywhere (g-boot-html-template-element-hole-crash-s484,
+        // ruling:user-voice-scrml.md-S484-template-hole-runtime-fix; #2176 r3's interim refusal, mkEncTplHoles, is lifted)
         return { fs: mkFaultsOnceAt(out.concat(ma.fs).concat(only)), m: mh.m };
-    }
-
-    // s484-annotation-xml r3 (#2176 r2 review F-MED-2; PA ruling S484, narrow — scoped to the bound
-    // `encoding`): in the HTML position of a bound-`encoding` `annotation-xml`, a `<template>` is an HTML
-    // `<template>`, whose content is inert (HTML §4.12.3: a separate DocumentFragment, never in the page).
-    // A hole there — a `${}`, an attribute with a run-time value (`if=`, `show=`, an event, `bind:`, any
-    // bound one), a use, an `<each>` / `<match>` / `<slot/>` / `<errors>` — is addressed by the printer
-    // through the `<template>`'s child nodes, which it does not have: with an HTML value the page dies at
-    // load, and a change to one throws (the review's `d_templateH`; main built these children as MathML
-    // only, where `<template>` is a MathML element, and rendered it). Refused at compile time, named as
-    // the HTML position's fault. The walk enters what the judging walk (mkNode / mkElemAt) enters, as
-    // written: from the children, through the HTML elements the HTML position makes HTML (an `if=`
-    // element, an `<each>` row, an unknown name's children), each `<match>` arm's content (mkMatch: the arm
-    // is never read as an element, so an arm named `Template` / `Svg` is no `<template>` / `<svg>`), and
-    // each `${ for … lift }` / `${ if … }` row (`.Gather`, mkBranch over rowsOfBlock), to each HTML
-    // `<template>`. It stops at an SVG / MathML element (a `<template>` reached through `<svg>` / `<math>`
-    // is the same in both positions — g-boot-html-template-element-hole-crash-s484, the general gap,
-    // unchanged), at a `<slot/>` / `<errors>` / `<db>` (mkElemAt judges no content there), and at a use or
-    // a `<*x/>` (a declaration's renders are judged where declared). A nested `annotation-xml` is an HTML
-    // element in the HTML position, so the walk goes on into it (its `<template>` is reported once, here).
-    // INTERIM, as that gap records: a `<template>` with a hole that reaches the HTML position through a
-    // declaration's renders or slot content is the general gap, which the owner's S484 ruling fixes at
-    // run time (ruling:user-voice-scrml.md-S484-template-hole-runtime-fix).
-    fn mkEncTplHoles(g: Globals, file: string, nodes: ANode[], done: MkFault[]) -> MkFault[] {
-        let out: MkFault[] = done;
-        for (const n of nodes) {
-            const k: ANodeK = n.k;
-            // r4 (#2176 r3 review F-HIGH-1): a `${ for … lift }` row is content in this position (mkNode: mkBranch)
-            const rows: ANode[] = match k {
-                .Gather(f: lf) :> rowsOfBlock(lf.body),
-                // no-default-arm: one question of a node — is it a `${ for … lift }`, whose rows are walked
-                _ :> []
-            };
-            if (rows.length > 0) out = mkEncTplHoles(g, file, rows, out);
-            const e: AElem | not = elemOfANode(n);
-            if (e is given) {
-                const t: string = e.tag.toLowerCase();
-                const stop: boolean = e.star || declNamed(g, file, e.tag) is given || e.tag == "slot" || e.tag == "errors" || e.tag == "db";
-                // a use / `<*x/>` / `<slot/>` / `<errors>` / `<db>` (`stop`): see above
-                if (!stop && e.tag == "match") {
-                    // r4 (F-LOW-4): each arm's content, never the arm as an element (mkMatch)
-                    for (const a of e.kids) {
-                        const arm: AElem | not = elemOfANode(a);
-                        if (arm is given) out = mkEncTplHoles(g, file, arm.kids, out);
-                    }
-                } else if (!stop && e.tag == "each") {
-                    out = mkEncTplHoles(g, file, e.kids, out);
-                } else if (!stop && t == "template") {
-                    out = mkTplHoles(g, file, e.kids, out);
-                } else if (!stop && (!isKnownElementName(e.tag) || childNs(htmlNs(), t, "") == htmlNs())) {
-                    out = mkEncTplHoles(g, file, e.kids, out);
-                }
-            }
-        }
-        return out;
-    }
-
-    // Every outermost hole (mkTplHole) in an HTML `<template>`'s content `nodes`, at any depth, refused.
-    fn mkTplHoles(g: Globals, file: string, nodes: ANode[], done: MkFault[]) -> MkFault[] {
-        let out: MkFault[] = done;
-        for (const n of nodes) {
-            const k: ANodeK = n.k;
-            let hole: boolean = match k {
-                .Interp(e: x) :> true,
-                .Gather(f: x) :> true,
-                // no-default-arm: one question of a node — is it a `${}` (a runtime `^{}` block is mkInertMeta's)
-                _ :> false
-            };
-            const e: AElem | not = elemOfANode(n);
-            if (e is given) hole = mkTplHole(g, file, e);
-            if (hole) {
-                out = out.concat([{ nid: n.nid, file: file, span: n.span, code: "E-HTML-PARSER-REPAIR",
-                                    msg: "a hole (a `${}`, an attribute with a run-time value — `if=`, `show=`, an event, `bind:` — a use, an `<each>` / `<match>` / `<slot/>`) inside an HTML `<template>`: its content is inert, never in the page (HTML §4.12.3), so nothing the hole shows could update, and the page would address it through the `<template>`'s child nodes, which it does not have — the page would not load. Write the content outside the `<template>`, or use an `if=` / `<each>` for content shown later",
-                                    org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }]);
-            } else if (e is given) {
-                out = mkTplHoles(g, file, e.kids, out);
-            }
-        }
-        return out;
-    }
-
-    // `<e>` is a hole: the printer fills or wires it at run time (a use, a branch, a `<slot/>`, an
-    // attribute whose value is not static — print.scrml prints each as an `rt.*` call on the node).
-    fn mkTplHole(g: Globals, file: string, e: AElem) -> boolean {
-        if (e.star) return true;
-        if (e.tag == "each" || e.tag == "match" || e.tag == "slot" || e.tag == "errors") return true;
-        if (declNamed(g, file, e.tag) is given) return true;
-        for (const a of e.attrs) {
-            if (!isStaticAttr(a.value)) return true;
-        }
-        return false;
     }
 
     // The id mkFaultsOnceAt dedupes a fault by (its site, its origin).
