@@ -6526,19 +6526,63 @@ ${
     // one string search in place of one pair of key builds per field already in the list (a Star's
     // list of 300 fields took 3.6 million key builds in gen3 seed 816). The same fields, in the same
     // order: a field is added when no field before it (in `xs` or added from `ys`) has its key.
+    //
+    // s485 (lane s485-lower-rdia-binds, gap g-boot-lower-diamond-ladder-binds-exponential-s485): the test
+    // is no longer a search of that string. A search per field of `ys` over the keys so far is
+    // quadratic in the list: a Star whose declaration mounts a diamond ladder, each rung binding its
+    // own field (rdia — 2^(n+2)-1 live instances, each named once in the row's Reach), merged its
+    // 32767 fields into the empty row list in 1.8 s at 14 deep (16 deep: 28.6 s), where the walk that
+    // built the list took ~40 ms. Now the keys of `ys` are sorted once (by key, then position — one
+    // order whatever order the host's sort visits them in), so y is the first of its key among `ys`
+    // exactly when it heads its run of equal keys; and a field of `xs` with y's key is found by a
+    // binary search of the sorted keys. y is added when it heads its run and no field of `xs` has its
+    // key — the rule above: a field before it with its key is either in `xs` or an earlier y of the
+    // same run. O((|xs| + |ys|) · log |ys|) key comparisons in place of O(|xs| + |ys|²) characters.
     fn addFields(xs: ValidityOf[], ys: ValidityOf[]) -> ValidityOf[] {
         if (ys.length == 0) return xs;
-        let out: ValidityOf[] = xs;
-        let keys: string = "|";
-        for (const x of xs) { keys = keys + fieldKey(x) + "|"; }
-        for (const y of ys) {
-            const k: string = fieldKey(y) + "|";
-            if (keys.indexOf("|" + k) < 0) {
-                out = out.concat([y]);
-                keys = keys + k;
+        const yk: string[] = ys.map(y => fieldKey(y));
+        let pos: int[] = yk.map(k => 0);
+        let j: int = 0;
+        for (; j < yk.length; ) {
+            pos[j] = j;
+            j = j + 1;
+        }
+        const byKey: int[] = pos.map(q => q).sort((a, b) => keyOrder(yk, a, b));
+        const sk: string[] = byKey.map(q => yk[q]);
+        let keep: boolean[] = yk.map(k => false);
+        let g: int = 0;
+        for (; g < byKey.length; ) {
+            keep[byKey[g]] = g == 0 || sk[g - 1] != sk[g];
+            g = g + 1;
+        }
+        for (const x of xs) {
+            const at: int = sortedFirst(sk, fieldKey(x));
+            if (at >= 0) keep[byKey[at]] = false;
+        }
+        return xs.concat(pos.filter(q => keep[q]).map(q => ys[q]));
+    }
+
+    // `yk[a]` against `yk[b]`, ties by position: negative when a goes first.
+    fn keyOrder(yk: string[], a: int, b: int) -> int {
+        if (yk[a] < yk[b]) return -1;
+        if (yk[b] < yk[a]) return 1;
+        return a - b;
+    }
+
+    // The first position of `k` in the ascending `sk`, or -1.
+    fn sortedFirst(sk: string[], k: string) -> int {
+        let lo: int = 0;
+        let hi: int = sk.length;
+        for (; lo < hi; ) {
+            const mid: int = Math.floor((lo + hi) / 2);
+            if (sk[mid] < k) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
-        return out;
+        if (lo < sk.length && sk[lo] == k) return lo;
+        return -1;
     }
 
     fn fieldKey(v: ValidityOf) -> string {
