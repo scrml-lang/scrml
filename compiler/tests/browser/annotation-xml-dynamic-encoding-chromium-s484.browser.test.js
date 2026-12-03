@@ -233,6 +233,22 @@ describe("a bound `annotation-xml` encoding builds the children in the context i
     expect(r.seen.map((s) => s.txt)).toEqual([["text/html", "after"], ["x", "after"], ["Text/HTML", "after"]]);
   }, 240000);
 
+  // S484 r4 (#2176 r3 review F-HIGH-1 / F-LOW-4): a `<template>` hole reached through a `${ for … lift }` row
+  // does not compile (it was page-dead in the HTML arm); a `<match>` arm NAMED `Template` is no `<template>`:
+  // its ordinary hole compiles and renders in both arms, the page alive.
+  test("a lifted `<template>` hole does not compile; a `<match>` arm named `Template` renders in both arms", async () => {
+    if (skip()) return;
+    expect(() => build(P(`let <enc:string="text/html"/>\n<xs:int[replace]=([1, 2])/>\n<main id="o">${BTN}<math><annotation-xml encoding=(@enc)>\${ for (x of @xs) { lift <template><mi>\${x}</mi></template>; } }</annotation-xml></math></main>`)))
+      .toThrow(/E-HTML-PARSER-REPAIR/);
+    const out = build(P(`type K:enum = { Template, Svg }\nlet <enc:string="text/html"/>\nlet <c:int=0/>\nlet <k:K=(K.Template)/>\n` +
+      `<main id="o">${BTN}<math><annotation-xml encoding=(@enc)><match on=@k><Template><mi class="t">\${@c}</mi></><Svg><mi>s</mi></></match></annotation-xml></math><b id="after" class="t">after</b></main>`));
+    const r = await run(out, ".t", [".x", ".h"]);
+    expect(r.errors).toEqual([]);
+    expect(r.seen.map((s) => s.bad)).toEqual([[], [], []]);
+    expect(r.seen.map((s) => s.ns)).toEqual([["xhtml", "xhtml"], ["MathML", "xhtml"], ["xhtml", "xhtml"]]);
+    expect(r.seen.map((s) => s.txt)).toEqual([["0", "after"], ["0", "after"], ["0", "after"]]);
+  }, 240000);
+
   test("a STATIC encoding is unchanged: `encoding=\"text/html\"` HTML, none MathML", async () => {
     if (skip()) return;
     const out = build(P(`<main id="o"><math><annotation-xml encoding="text/html"><a>t</a></annotation-xml><annotation-xml><circle r="1"/></annotation-xml></math></main>`));
