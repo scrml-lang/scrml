@@ -148,3 +148,76 @@ describe("other places a component's render reaches the program field from", () 
     expect(txt("main")).toBe("yback");
   }, 120000);
 });
+
+// Nesting: a program arm shows another program field, and a component's own field's arm shows a program field.
+// `nestedstar` is the only shape that kills the mutant `const owner = v.inst` (dropping `instOf(c, v.inst)`) in
+// lower.scrml `stateView`: the inner `<*qh/>`'s `.Lexical(0)` must go through the outer arm's `subst` (review r1 LOW-1).
+const PHQ = `<ph:Ph=.A single>
+  <A rule=.B><b>A\${@x}</b><button class="go" onclick=(@ph = .B)>go</button></>
+  <B rule=.A><i>B</i><button class="back" onclick=(@ph = .A)>back</button></>
+</>`;
+const csCard = (armC, render) => `<card t:string="c">
+  <cs:Cs=.C>
+    <C rule=.D><b>\${t}C</b>${armC}<button class="cgo" onclick=(@card.cs = .D)>cgo</button></>
+    <D rule=.C><i>\${t}D</i><button class="cback" onclick=(@card.cs = .C)>cback</button></>
+  </>
+</> renders <span class="c">${render}</span>`;
+const csProg = (card, main) => `<program>
+${PH}
+\${ type Cs:enum = { C, D } }
+let <x:boolean=true/>
+${card}
+${PHQ}
+${main}
+</program>
+`;
+
+describe("nesting a program field and another field's arm", () => {
+  test("nestedstar: a program arm shows another program field `<*qh/>`, from inside `<card>`'s render", async () => {
+    await run(`<program>
+${PH}
+\${ type Qh:enum = { P, Q } }
+let <x:boolean=true/>
+<qh:Qh=.P single>
+  <P rule=.Q><em>P\${@x}</em><button class="qgo" onclick=(@qh = .Q)>qgo</button></>
+  <Q rule=.P><em>Q</em><button class="qback" onclick=(@qh = .P)>qback</button></>
+</>
+<card t:string="c"> </> renders <span class="c">\${t}<*ph/></span>
+<ph:Ph=.A single>
+  <A rule=.B><b>A</b><*qh/><button class="go" onclick=(@ph = .B)>go</button></>
+  <B rule=.A><i>B</i><button class="back" onclick=(@ph = .A)>back</button></>
+</>
+<main><card t="1"/><card t="2"/></main>
+</program>
+`);
+    expect(txt("main")).toBe("1APtrueqgogo2APtrueqgogo");
+    click(all(".qgo")[1]);
+    expect(txt("main")).toBe("1AQqbackgo2AQqbackgo");
+    click(all(".go")[0]);
+    expect(txt("main")).toBe("1Bback2Bback");
+    click(all(".back")[1]);
+    expect(txt("main")).toBe("1AQqbackgo2AQqbackgo");
+  }, 120000);
+
+  test("cardarmph: the card's own field's arm holds `<*ph/>` — card state per instance, `ph` shared", async () => {
+    await run(csProg(csCard("<*ph/>", "<*cs/>"), `<main><card t="1"/><card t="2"/></main>`));
+    expect(txt("main")).toBe("1CAtruegocgo2CAtruegocgo");
+    click(all(".go")[1]);
+    expect(txt("main")).toBe("1CBbackcgo2CBbackcgo");
+    click(all(".cgo")[0]);
+    expect(txt("main")).toBe("1Dcback2CBbackcgo");
+    click(all(".back")[0]);
+    expect(txt("main")).toBe("1Dcback2CAtruegocgo");
+  }, 120000);
+
+  test("sharedcs: `<*card/><*card/><card/>` with the card's own `cs` and `<*ph/>` — the shared refs move together", async () => {
+    await run(csProg(csCard("", "<*cs/><*ph/>"), `<main><*card/><*card/><card t="n"/></main>`));
+    expect(txt("main")).toBe("cCcgoAtruegocCcgoAtruegonCcgoAtruego");
+    click(all(".cgo")[0]);
+    expect(txt("main")).toBe("cDcbackAtruegocDcbackAtruegonCcgoAtruego");
+    click(all(".go")[2]);
+    expect(txt("main")).toBe("cDcbackBbackcDcbackBbacknCcgoBback");
+    click(all(".cback")[1]);
+    expect(txt("main")).toBe("cCcgoBbackcCcgoBbacknCcgoBback");
+  }, 120000);
+});
