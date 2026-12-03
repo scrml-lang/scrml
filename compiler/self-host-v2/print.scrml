@@ -605,8 +605,14 @@ ${
     // AHEAD of the section (a seed may read a cell declared after it in link order — its shared
     // instance is then constructed on demand, which needs its declaration), except one carrying a
     // validator, whose arguments may read a file-scope constant: that one is printed at its place.
-    fn constsWithOuter(ctx: Ctx, ks: CoreConst[], seq: int[], outs: OuterCell[], sharedUsed: Sym[], uses: DeclNs[]) -> JsStmt[] {
+    // s485 (s485-cell-renders-star, g-boot-program-cell-renders-star-template-missing-s485): a cell
+    // declared here may carry its own `renders` (§66.5.1 — `let <email…/> renders <input …/>`), shown
+    // by `<*v/>` (§66.6.2); its render function reads `<template id="scrml:<key>">`, so the section
+    // returns the templates its declarations print (declJs `.templates`) with its statements — the
+    // page's `<head>` holds them beside every other declaration's.
+    fn constsWithOuter(ctx: Ctx, ks: CoreConst[], seq: int[], outs: OuterCell[], sharedUsed: Sym[], uses: DeclNs[]) -> Rendered {
         let ahead: JsStmt[] = [];
+        let tpls: Template[] = [];
         let atPlace: int[] = [];
         for (const oc0 of ctx.p.outer) {
             const d0: Decl | not = findDecl(ctx.p, oc0.decl);
@@ -614,11 +620,13 @@ ${
                 if (declHasValidators(d0)) {
                     atPlace = atPlace.concat([d0.sym.id]);
                 } else {
-                    ahead = ahead.concat(declJs(ctx, d0, sharedUsed, uses).stmts);
+                    const r0: Rendered = declJs(ctx, d0, sharedUsed, uses);
+                    ahead = ahead.concat(r0.stmts);
+                    tpls = tpls.concat(r0.templates);
                 }
             }
         }
-        if (outs.length == 0 && atPlace.length == 0) return ahead.concat(seqConstStmts(ctx, ks, seq));
+        if (outs.length == 0 && atPlace.length == 0) return { stmts: ahead.concat(seqConstStmts(ctx, ks, seq)), templates: tpls };
         let out: JsStmt[] = seqConstStmts(ctx, ks, seq);
         if (out.length == 0) out = [JsStmt.SBlank, JsStmt.SComment("file-scope bindings (§7.6)")];
         // out = [blank, comment, one statement per constant of `ks`, in order]
@@ -635,16 +643,22 @@ ${
             for (const oc of places) {
                 if (oc.at <= j && !hasInt(done, oc.decl.id)) {
                     done = done.concat([oc.decl.id]);
-                    res = res.concat(outerCellJs(ctx, oc, sharedUsed, uses, hasInt(atPlace, oc.decl.id), outerIn(outs, oc.decl.id)));
+                    const r1: Rendered = outerCellJs(ctx, oc, sharedUsed, uses, hasInt(atPlace, oc.decl.id), outerIn(outs, oc.decl.id));
+                    res = res.concat(r1.stmts);
+                    tpls = tpls.concat(r1.templates);
                 }
             }
             res = res.concat([out[2 + i]]);
             i = i + 1;
         }
         for (const oc2 of places) {
-            if (!hasInt(done, oc2.decl.id)) res = res.concat(outerCellJs(ctx, oc2, sharedUsed, uses, hasInt(atPlace, oc2.decl.id), outerIn(outs, oc2.decl.id)));
+            if (!hasInt(done, oc2.decl.id)) {
+                const r2: Rendered = outerCellJs(ctx, oc2, sharedUsed, uses, hasInt(atPlace, oc2.decl.id), outerIn(outs, oc2.decl.id));
+                res = res.concat(r2.stmts);
+                tpls = tpls.concat(r2.templates);
+            }
         }
-        return res;
+        return { stmts: res, templates: tpls };
     }
 
     fn outerIn(xs: OuterCell[], id: int) -> boolean {
@@ -666,16 +680,17 @@ ${
         return -1;
     }
 
-    fn outerCellJs(ctx: Ctx, oc: OuterCell, sharedUsed: Sym[], uses: DeclNs[], withDecl: boolean, live: boolean) -> JsStmt[] {
+    // s485: with the templates its declaration prints (withDecl) — see constsWithOuter
+    fn outerCellJs(ctx: Ctx, oc: OuterCell, sharedUsed: Sym[], uses: DeclNs[], withDecl: boolean, live: boolean) -> Rendered {
         const d: Decl | not = findDecl(ctx.p, oc.decl);
-        if (d is not) return [];
-        let pre: JsStmt[] = [];
-        if (withDecl) pre = declJs(ctx, d, sharedUsed, uses).stmts;
+        if (d is not) return only([]);
+        let pre: Rendered = only([]);
+        if (withDecl) pre = declJs(ctx, d, sharedUsed, uses);
         if (!live) return pre;
-        return pre.concat([
+        return { stmts: pre.stmts.concat([
             JsStmt.SComment("a cell declared outside the program body: its seed runs here, before the body, in link order (§7.6 R1 Load, S482)"),
             sexpr(jcall(jid(nameOf(ctx.names, NameKey.SharedGet(d.sym.id))), [])),
-        ]);
+        ]), templates: pre.templates };
     }
 
     // s482 (lane s482-seed-timing, Q12) — the cells declared outside the body (CoreProgram.outer) whose
@@ -8507,7 +8522,9 @@ ${
         for (const k0 of cconsts) { regRoots = regRoots.concat([Node.NExpr(k0.init)]); }
         const ctx: Ctx = withReg(ctx0, clientRegistryIds(p, regRoots, calledServerFnsWith(p, keep, si)));
         const uses: DeclNs[] = declNsUses(p, ctx.pix.slotNs);
-        body = body.concat(constsWithOuter(ctx, cconsts, plan.seq, outs, sharedUsed, uses));
+        const outerR: Rendered = constsWithOuter(ctx, cconsts, plan.seq, outs, sharedUsed, uses);
+        body = body.concat(outerR.stmts);
+        templates = templates.concat(outerR.templates);
         body = body.concat(requestSlotStmts(ctx, p));          // s475 (S3b)
         for (const d of p.decls) {
             if (!symIn(outSyms, d.sym)) {
