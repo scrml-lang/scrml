@@ -1,6 +1,6 @@
 # test.map.md
 # project: scrml
-# updated: 2026-11-26T22:24:19Z  commit: fa24c93bb
+# updated: 2026-12-03T00:00:00Z  commit: b3b9b79d2
 # File counts are `git ls-files … | grep .test.` at f92d1a8fb. Suites were NOT re-run for this map, except the bootstrap conformance probe (figures in bootstrap.map.md).
 
 ## Test Framework
@@ -14,7 +14,7 @@ Conformance (both impls): `bun conformance/run.ts` / compiler/tests/conformance/
 ## Test Categories (compiler/tests, 1,872 test files)
 Unit: compiler/tests/unit/**/*.test.js — 1,227 (CI `unit` job, 3 shards, together with conformance)
 Integration: compiler/tests/integration/** — 306 (CI `integration`, 3 shards, with lsp + commands; needs pretest fixtures). Packs: security-await-pack/, security-failable-pack/ (shapes/, known-fail.js `KNOWN_FAIL`)
-Browser: compiler/tests/browser/** — 145 (CI `browser`; gated by scripts/browser-baseline.ts failure NAME-SET)
+Browser: compiler/tests/browser/** — 145 at fa24c93bb, +13 `*-chromium-s483/s484.browser.test.js` files since (recount before relying) (CI `browser`; gated by scripts/browser-baseline.ts failure NAME-SET)
 Conformance wrappers: compiler/tests/conformance/** — 137
 Commands: compiler/tests/commands/** — 32; LSP: compiler/tests/lsp/** — 12
 e2e-render-map: compiler/tests/e2e-render-map/ — 2 test files (CI `slices` + windows; not in the hook globs)
@@ -23,12 +23,12 @@ Types baseline: compiler/tests/TYPES-BASELINE.json (scripts/types-gate.ts)
 S475 additions: unit/ci-postgres-live-pipefail-s475, unit/ci-pr-base-s475, unit/scrml-boot-write-outputs-s475; helpers/actions-shell.js
 
 ## Bootstrap suites (compiler/self-host-v2)
-slice-m1: 12 · slice-m2: 14 · slice-m3: 5 · slice-m4: 290 · slice-codec: 2 test files (323); acceptance/: 286 cases in 27 categories (graded by slice-m4/acceptance.test.js `STATUS`).
+slice-m1: 13 · slice-m2: 14 · slice-m3: 5 · slice-m4: 319 · slice-codec: 2 test files (353; slice-m1 gained bundle-cache.test.js, the content-keyed disk cache of built bootstrap bundles shared by the harness and scrml-boot); acceptance/: 286 cases in 27 categories (graded by slice-m4/acceptance.test.js `STATUS`).
 S475 added slice-m1/request.{core,runtime}.test.js and 35 slice-m4 `*-s475.test.js` (request-*, pending-cells, lifecycle-*, pg-envelope, sql-error-pg, statement-savepoint{,-pg}, pg-key-columns, namespace-import{,-chromium}, local-tape-edits, literal-carriers, transport-every-client-bang, caller-transport, nonbang-callee-envelope, value-if-object-arm, struct-context-valueif-followups{,-r1}, partial-followups{,-r1}, handled-landing-check{,-r1}, optgroup-narrow, parser-residue, failable-arm-qualifier, tx-connection-guards, unmatched-failure-tag, w-match-001-failing, boot-small-gaps2, boot-file-scope-own-value, request-id-unreferenceable, scrml-boot-output-hardening).
 Live Postgres: pg-*-s475 tests need SCRML_TEST_PG_URL (CI `postgres-live` sets it + SCRML_TEST_PG_REAL=1); `SCRML_PGTEST=0` skips.
 
 ## Conformance corpus
-conformance/cases/<category>/<case-id>/{case.scrml, expected.json[, aux *.scrml]} — 67 categories, 1,986 cases. expected.json: id, description, language-version, spec, source-test, rationale, expect {codes, notCodes, severity, runtime…}.
+conformance/cases/<category>/<case-id>/{case.scrml, expected.json[, aux *.scrml]} — 67 categories, 2,039 cases. expected.json: id, description, language-version, spec, source-test, rationale, expect {codes, notCodes, severity, runtime…}.
 Adapters: conformance/adapters/impl1-ts.ts, hybrid.ts. driver.ts = the 8-verb input vocabulary; fake-clock.ts; normalize.ts (DOM normalization).
 
 ## E2E
