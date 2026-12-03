@@ -6128,8 +6128,10 @@ ${
     //   - starFree: no declaration d reaches holds a live Star — on the graph's components, in the
     //     order Tarjan's walk finishes them (an edge between two components goes to one finished
     //     earlier), one pass.
-    // Both linear in the graph (Tarjan's walk, iterative: a 3000-deep chain would overflow a recursive
-    // one), plus an indexOf per edge to turn ids into positions.
+    // Tarjan's walk itself is linear in the graph (iterative: a 3000-deep chain would overflow a
+    // recursive one). declReaches around it is not: an indexOf per node and per edge to turn ids
+    // into positions, and concat-built lists (ids, adj, members, out), make it O(n·(n+E)) for n
+    // declarations and E edges. Measured harmless at the sizes seen (wide3200: 185 ms of lower).
     fn declReaches(p: CoreProgram) -> DeclReach[] {
         let ids: int[] = [];
         let refs: int[][] = [];
