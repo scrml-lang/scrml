@@ -6014,9 +6014,10 @@ ${
     //     `.Star` names anywhere in the renders reachable from d's, through every view list
     //     (element kids, arms, slot content, rows and gather rows — more than the walk enters, so
     //     the set is a superset). So the walk gives the same answer for every `seen` with the same
-    //     members inside declReach(d), and the key holds exactly those members (in declReach order:
-    //     one spelling per set). On an acyclic use graph that part is empty — one walk per
-    //     declaration.
+    //     members inside declReach(d), and the key holds exactly those members (one spelling per
+    //     set). On an acyclic use graph that part is empty — one walk per declaration. (s484
+    //     s484-lower-usekey: those members are the members of `seen` in d's strongly connected
+    //     component, found without building declReach(d) — declReaches below.)
     //   - nothing else: the walk reads no other state (ownFields / attrFields / nameable /
     //     handleThrough read `p`, the views and the Sub).
     // A declaration that is not in `p.decls` has no declReach entry: the key is "" and the walk is
@@ -6098,7 +6099,7 @@ ${
     // The lookup runs only on skips that would lower `lo`; the common skip (of a node finished inside
     // the open walk) stays O(1). A miss — X's key here differs from every stored one, e.g. X reaches
     // back into the path — lowers `lo` as before.
-    type DeclReach:struct = { id: int, comp: int, cyc: int[], starFree: boolean, mountFree: boolean }
+    type DeclReach:struct = { id: int, cyc: int[], starFree: boolean, mountFree: boolean }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
     type KidMemo:struct = { id: int, k: string, inst: InstRef, fs: ValidityOf[] }
     type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int, ks: KidMemo[], kfull: int[] }
@@ -6206,7 +6207,7 @@ ${
         const firsts: int[] = pos.filter(q => at[q] == q).sort((a, b) => ids[a] - ids[b]);
         let out: DeclReach[] = [];
         for (const q of firsts) {
-            out = out.concat([{ id: ids[q], comp: comp[q], cyc: members[comp[q]], starFree: !cstar[comp[q]], mountFree: peeled.indexOf(ids[q]) >= 0 }]);
+            out = out.concat([{ id: ids[q], cyc: members[comp[q]], starFree: !cstar[comp[q]], mountFree: peeled.indexOf(ids[q]) >= 0 }]);
         }
         return out;
     }
@@ -6465,22 +6466,11 @@ ${
     fn useKey(r: DeclReach[], d: Sym, seen: int[]) -> string {
         const at: int = reachAt(r, d.id);
         if (at < 0) return "";
-        const x: DeclReach = r[at];
         let k: string = d.id + ":";
-        if (x.cyc.length == 1) {
-            if (seen.indexOf(d.id) >= 0) k = k + d.id + ",";
-            return k;
+        for (const y of r[at].cyc) {
+            if (seen.indexOf(y) >= 0) k = k + y + ",";
         }
-        const c: int = x.comp;
-        const own: int[] = seen.filter(y => inComp(r, y, c)).sort((a, b) => a - b);
-        for (const y of own) { k = k + y + ","; }
         return k;
-    }
-
-    // Whether declaration `id` is in component `c`.
-    fn inComp(r: DeclReach[], id: int, c: int) -> boolean {
-        const at: int = reachAt(r, id);
-        return at >= 0 && r[at].comp == c;
     }
 
     // d's entry in `r` (declReaches: one entry per declaration id, ascending by id), by binary search —
@@ -6826,7 +6816,10 @@ ${
     // / 20 deep: `lower` 27 / 203 / 2522 ms; rbig100x100 — 100 kids under one Star, each with a
     // guarded use into a chain whose members use every kid — 720 ms, 431 on 5c6e6b694). Now 4.0 /
     // 9.5 / 11.6 ms (40 / 80 deep: 42 / 187; the same ladder under a plain use: 40 / 198) and
-    // rbig100x100 469 (its non-Star twin: 474 — the rest is outside the kid walk).
+    // rbig100x100 469 (its non-Star twin: 474 — the rest is outside the kid walk). (These numbers:
+    // in-process, least of 5 runs; the gap record's table — median of 3, one process per file —
+    // gives rdia 4.4 / 10.2 / 11.8, 40 / 80 deep 57 / 193, rbig100x100 577 against ubig 518.
+    // Review s484-2192rev D1.)
     //
     // Why a hit is exact. A kid's walk (rendersFields with a live Sub of instance I = `.Kid(…)`)
     // reads `p`, the declaration, `seen`, `done` and the memo (only through skips and hits) and I —
