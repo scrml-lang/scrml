@@ -6014,9 +6014,10 @@ ${
     //     `.Star` names anywhere in the renders reachable from d's, through every view list
     //     (element kids, arms, slot content, rows and gather rows — more than the walk enters, so
     //     the set is a superset). So the walk gives the same answer for every `seen` with the same
-    //     members inside declReach(d), and the key holds exactly those members (in declReach order:
-    //     one spelling per set). On an acyclic use graph that part is empty — one walk per
-    //     declaration.
+    //     members inside declReach(d), and the key holds exactly those members (one spelling per
+    //     set). On an acyclic use graph that part is empty — one walk per declaration. (s484
+    //     s484-lower-usekey: those members are the members of `seen` in d's strongly connected
+    //     component, found without building declReach(d) — declReaches below.)
     //   - nothing else: the walk reads no other state (ownFields / attrFields / nameable /
     //     handleThrough read `p`, the views and the Sub).
     // A declaration that is not in `p.decls` has no declReach entry: the key is "" and the walk is
@@ -6098,41 +6099,211 @@ ${
     // The lookup runs only on skips that would lower `lo`; the common skip (of a node finished inside
     // the open walk) stays O(1). A miss — X's key here differs from every stored one, e.g. X reaches
     // back into the path — lowers `lo` as before.
-    type DeclReach:struct = { id: int, reach: int[], starFree: boolean, mountFree: boolean }
+    type DeclReach:struct = { id: int, cyc: int[], starFree: boolean, mountFree: boolean }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
     type KidMemo:struct = { id: int, k: string, inst: InstRef, fs: ValidityOf[] }
     type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int, ks: KidMemo[], kfull: int[] }
     type FieldsOut:struct = { fs: ValidityOf[], m: UseMemo }
 
-    // declReach for every declaration of p: d's id first, then the ids it reaches, each once; and
-    // whether none of those declarations' renders holds a `.Star` a use's renders names an instance
-    // through (anywhere in it — more than the walk enters).
+    // For every declaration d of p (`declReach(d)`: d and every declaration it reaches through the
+    // `.Instance` / `.Star` views of renders, viewRefs): `cyc`, the declarations of declReach(d) that
+    // reach d back (its strongly connected component, d included); whether none of declReach(d)'s
+    // renders holds a `.Star` a use's renders names an instance through (anywhere in it — more than
+    // the walk enters); and `mountFree` (mountPeeled).
+    //
+    // s484 (lane s484-lower-usekey): declReach(d) is no longer built. It was the transitive closure of
+    // the reference graph from every declaration, by a scan of every declaration per member and an
+    // indexOf per add — cubic in a chain (ufanb / rfanb / rfano / pfan 800 deep: 1.3 s of `lower`'s
+    // 1.1–1.4 s per run went there, three runs, CPU profile). What the walk needs of it is two things:
+    //   - the memo key's part (useKey): the members of `seen` inside declReach(d). Every member s of
+    //     `seen` REACHES d — `seen` is the walk's path (gateDecls' root declaration, then each
+    //     declaration whose renders the walk entered, each named by an `.Instance` / `.Star` / mounted
+    //     kid in the renders of the one before, and d named in the last one's), and every such naming
+    //     is an edge of the graph declReach closes (viewRefs walks more view lists than the walk
+    //     enters). So s is in declReach(d) — d reaches s — exactly when s and d are in one strongly
+    //     connected component of that graph (`cyc` below: the component's members, d's own id
+    //     included). The key keeps the same members of `seen` as before, so the same `seen`s share
+    //     a key — the same hits, misses and stores; only the spelling (the component's order in place
+    //     of declReach's) differs, and it is one spelling per set as before.
+    //   - starFree: no declaration d reaches holds a live Star — on the graph's components, in the
+    //     order Tarjan's walk finishes them (an edge between two components goes to one finished
+    //     earlier), one pass.
+    // Both linear in the graph (Tarjan's walk, iterative: a 3000-deep chain would overflow a recursive
+    // one), plus an indexOf per edge to turn ids into positions.
     fn declReaches(p: CoreProgram) -> DeclReach[] {
-        let direct: DeclReach[] = [];
-        let mounted: DeclReach[] = [];
-        let starred: int[] = [];
+        let ids: int[] = [];
+        let refs: int[][] = [];
+        let mounted: int[][] = [];
+        let starred: boolean[] = [];
         for (const x of p.decls) {
             const rs: View[] | not = x.renders;
             let ds: int[] = [];
             let ms: int[] = [];
+            let st: boolean = false;
             if (rs is given) {
                 ds = viewRefs(rs, []);
                 ms = mountRefs(rs);
                 const sub: Sub = { decl: x.sym, inst: InstRef.Lexical(0), live: false };
-                if (hasLiveStar(p, rs, sub)) starred = starred.concat([x.sym.id]);
+                st = hasLiveStar(p, rs, sub);
             }
-            direct = direct.concat([{ id: x.sym.id, reach: ds, starFree: true, mountFree: true }]);
-            mounted = mounted.concat([{ id: x.sym.id, reach: ms, starFree: true, mountFree: true }]);
+            ids = ids.concat([x.sym.id]);
+            refs = refs.concat([ds]);
+            mounted = mounted.concat([ms]);
+            starred = starred.concat([st]);
         }
-        const peeled: int[] = mountPeeled(mounted);
-        let out: DeclReach[] = [];
-        for (const x of direct) {
-            const reach: int[] = closeReach(direct, x.id);
-            let free = true;
-            for (const y of reach) {
-                if (starred.indexOf(y) >= 0) free = false;
+        const peeled: int[] = mountPeeled(ids, mounted);
+        // Each declaration's edges as positions: a declaration listed twice is one node (its first
+        // position — where every lookup by id lands), holding the edges of every entry with its id
+        // (closeReach unioned them); a referenced id that is no declaration of p is no node.
+        const n: int = ids.length;
+        let at: int[] = ids.map(x => -1);
+        let adj: int[][] = ids.map(x => []);
+        let star: boolean[] = ids.map(x => false);
+        let i: int = 0;
+        for (; i < n; ) {
+            const f: int = ids.indexOf(ids[i]);
+            at[i] = f;
+            if (starred[i]) star[f] = true;
+            for (const y of refs[i]) {
+                const j: int = ids.indexOf(y);
+                if (j >= 0) adj[f] = adj[f].concat([j]);
             }
-            out = out.concat([{ id: x.id, reach: reach, starFree: free, mountFree: peeled.indexOf(x.id) >= 0 }]);
+            i = i + 1;
+        }
+        const comp: int[] = sccs(adj);
+        // the members of each component (positions → ids), and whether it reaches a live Star
+        let nc: int = 0;
+        for (const c of comp) { if (c + 1 > nc) nc = c + 1; }
+        let members: int[][] = [];
+        let cstar: boolean[] = [];
+        let c0: int = 0;
+        for (; c0 < nc; ) {
+            members = members.concat([[]]);
+            cstar = cstar.concat([false]);
+            c0 = c0 + 1;
+        }
+        let v: int = 0;
+        for (; v < n; ) {
+            if (at[v] == v) {
+                members[comp[v]] = members[comp[v]].concat([ids[v]]);
+                if (star[v]) cstar[comp[v]] = true;
+            }
+            v = v + 1;
+        }
+        // Tarjan numbers a component only after every component it has an edge to: ascending order
+        // sees each target's flag final.
+        for (const ord of sccOrder(comp, nc)) {
+            for (const w of adj[ord]) {
+                if (comp[w] != comp[ord] && cstar[comp[w]]) cstar[comp[ord]] = true;
+            }
+        }
+        // one entry per declaration id, ascending by id (reachAt's binary search)
+        let pos: int[] = ids.map(x => 0);
+        let k: int = 0;
+        for (; k < n; ) {
+            pos[k] = k;
+            k = k + 1;
+        }
+        const firsts: int[] = pos.filter(q => at[q] == q).sort((a, b) => ids[a] - ids[b]);
+        let out: DeclReach[] = [];
+        for (const q of firsts) {
+            out = out.concat([{ id: ids[q], cyc: members[comp[q]], starFree: !cstar[comp[q]], mountFree: peeled.indexOf(ids[q]) >= 0 }]);
+        }
+        return out;
+    }
+
+    // Tarjan's strongly connected components of the graph `adj` (node i's edges: positions), each
+    // node's component number; a component is numbered after every component it has an edge to.
+    // Iterative: the call stack is `cs` (node) / `ci` (its next edge).
+    fn sccs(adj: int[][]) -> int[] {
+        const n: int = adj.length;
+        let index: int[] = adj.map(x => -1);
+        let low: int[] = adj.map(x => 0);
+        let onst: boolean[] = adj.map(x => false);
+        let comp: int[] = adj.map(x => -1);
+        let st: int[] = adj.map(x => 0);
+        let cs: int[] = adj.map(x => 0);
+        let ci: int[] = adj.map(x => 0);
+        let sp: int = 0;
+        let csp: int = 0;
+        let next: int = 0;
+        let nc: int = 0;
+        let s: int = 0;
+        for (; s < n; ) {
+            if (index[s] < 0) {
+                index[s] = next;
+                low[s] = next;
+                next = next + 1;
+                st[sp] = s;
+                sp = sp + 1;
+                onst[s] = true;
+                cs[csp] = s;
+                ci[csp] = 0;
+                csp = csp + 1;
+                for (; csp > 0; ) {
+                    const v: int = cs[csp - 1];
+                    const e: int = ci[csp - 1];
+                    if (e < adj[v].length) {
+                        ci[csp - 1] = e + 1;
+                        const w: int = adj[v][e];
+                        if (index[w] < 0) {
+                            index[w] = next;
+                            low[w] = next;
+                            next = next + 1;
+                            st[sp] = w;
+                            sp = sp + 1;
+                            onst[w] = true;
+                            cs[csp] = w;
+                            ci[csp] = 0;
+                            csp = csp + 1;
+                        } else {
+                            if (onst[w] && index[w] < low[v]) low[v] = index[w];
+                        }
+                    } else {
+                        if (low[v] == index[v]) {
+                            let more: boolean = true;
+                            for (; more; ) {
+                                sp = sp - 1;
+                                const x: int = st[sp];
+                                onst[x] = false;
+                                comp[x] = nc;
+                                if (x == v) more = false;
+                            }
+                            nc = nc + 1;
+                        }
+                        csp = csp - 1;
+                        if (csp > 0) {
+                            const u: int = cs[csp - 1];
+                            if (low[v] < low[u]) low[u] = low[v];
+                        }
+                    }
+                }
+            }
+            s = s + 1;
+        }
+        return comp;
+    }
+
+    // The nodes in ascending component order (`nc` components): a counting sort.
+    fn sccOrder(comp: int[], nc: int) -> int[] {
+        let start: int[] = [];
+        let c: int = 0;
+        for (; c <= nc; ) {
+            start = start.concat([0]);
+            c = c + 1;
+        }
+        for (const x of comp) { start[x + 1] = start[x + 1] + 1; }
+        let j: int = 0;
+        for (; j < nc; ) {
+            start[j + 1] = start[j + 1] + start[j];
+            j = j + 1;
+        }
+        let out: int[] = comp.map(x => 0);
+        let v: int = 0;
+        for (; v < comp.length; ) {
+            out[start[comp[v]]] = v;
+            start[comp[v]] = start[comp[v]] + 1;
+            v = v + 1;
         }
         return out;
     }
@@ -6209,15 +6380,16 @@ ${
         return acc;
     }
 
-    // The declarations on no cycle of unconditional mounts and below none (`ms`: each declaration's
-    // mountRefs as its `reach`): Kahn's peel — a declaration no unpeeled one mounts is peeled, until
-    // none is left. O(declarations × mount edges) through indexOf; one pass per program.
-    fn mountPeeled(ms: DeclReach[]) -> int[] {
-        const n: int = ms.length;
-        const ids: int[] = ms.map(x => x.id);
+    // The declarations on no cycle of unconditional mounts and below none (`ms[i]`: the mountRefs of
+    // declaration `ids[i]`): Kahn's peel — a declaration no unpeeled one mounts is peeled, until none
+    // is left. An indexOf over the declarations per mount edge, so O(declarations × mount edges), not
+    // linear (review s484-2192rev D3; rkd100, 4950 mount edges: no measurable share of `lower`); one
+    // pass per program.
+    fn mountPeeled(ids: int[], ms: int[][]) -> int[] {
+        const n: int = ids.length;
         let indeg: int[] = ids.map(x => 0);
         for (const x of ms) {
-            for (const y of x.reach) {
+            for (const y of x) {
                 const j: int = ids.indexOf(y);
                 if (j >= 0) indeg[j] = indeg[j] + 1;
             }
@@ -6230,7 +6402,7 @@ ${
         }
         let h: int = 0;
         for (; h < queue.length; ) {
-            for (const y of ms[queue[h]].reach) {
+            for (const y of ms[queue[h]]) {
                 const j: int = ids.indexOf(y);
                 if (j >= 0) {
                     indeg[j] = indeg[j] - 1;
@@ -6240,23 +6412,6 @@ ${
             h = h + 1;
         }
         return queue.map(k => ids[k]);
-    }
-
-    fn closeReach(direct: DeclReach[], id: int) -> int[] {
-        let acc: int[] = [id];
-        let i: int = 0;
-        for (; i < acc.length; ) {
-            const at: int = acc[i];
-            for (const e of direct) {
-                if (e.id == at) {
-                    for (const y of e.reach) {
-                        if (acc.indexOf(y) < 0) acc = acc.concat([y]);
-                    }
-                }
-            }
-            i = i + 1;
-        }
-        return acc;
     }
 
     // Every declaration an `.Instance` or `.Star` names in `vs`, through every nested view list.
@@ -6305,18 +6460,34 @@ ${
         return acc.concat([id]);
     }
 
-    // The memo key of useFields(d, seen) — "" (not memoized) when d is not a declaration of p.
+    // The memo key of useFields(d, seen) — "" (not memoized) when d is not a declaration of p: d, and
+    // the members of `seen` inside declReach(d), which are the members of `seen` in d's component
+    // (`cyc`, declReaches above), in the component's order.
     fn useKey(r: DeclReach[], d: Sym, seen: int[]) -> string {
-        for (const x of r) {
-            if (x.id == d.id) {
-                let k: string = d.id + ":";
-                for (const y of x.reach) {
-                    if (seen.indexOf(y) >= 0) k = k + y + ",";
-                }
-                return k;
+        const at: int = reachAt(r, d.id);
+        if (at < 0) return "";
+        let k: string = d.id + ":";
+        for (const y of r[at].cyc) {
+            if (seen.indexOf(y) >= 0) k = k + y + ",";
+        }
+        return k;
+    }
+
+    // d's entry in `r` (declReaches: one entry per declaration id, ascending by id), by binary search —
+    // or -1 when d is not a declaration of p.
+    fn reachAt(r: DeclReach[], id: int) -> int {
+        let lo: int = 0;
+        let hi: int = r.length;
+        for (; lo < hi; ) {
+            const mid: int = lo + Math.floor((hi - lo) / 2);
+            if (r[mid].id < id) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
-        return "";
+        if (lo < r.length && r[lo].id == id) return lo;
+        return -1;
     }
 
     fn fieldsOut(fs: ValidityOf[], m: UseMemo) -> FieldsOut {
@@ -6443,10 +6614,9 @@ ${
     // Whether a walk of d's use node, finished in this root's walk, makes a later one name nothing new:
     // no declaration d reaches holds a Star a use's renders names (DeclReach above).
     fn starFree(r: DeclReach[], d: Sym) -> boolean {
-        for (const x of r) {
-            if (x.id == d.id) return x.starFree;
-        }
-        return false;
+        const at: int = reachAt(r, d.id);
+        if (at < 0) return false;
+        return r[at].starFree;
     }
 
     // The memo's list for d's use node at this `seen`, if it holds one (memoFields' lookup, without
@@ -6646,7 +6816,10 @@ ${
     // / 20 deep: `lower` 27 / 203 / 2522 ms; rbig100x100 — 100 kids under one Star, each with a
     // guarded use into a chain whose members use every kid — 720 ms, 431 on 5c6e6b694). Now 4.0 /
     // 9.5 / 11.6 ms (40 / 80 deep: 42 / 187; the same ladder under a plain use: 40 / 198) and
-    // rbig100x100 469 (its non-Star twin: 474 — the rest is outside the kid walk).
+    // rbig100x100 469 (its non-Star twin: 474 — the rest is outside the kid walk). (These numbers:
+    // in-process, least of 5 runs; the gap record's table — median of 3, one process per file —
+    // gives rdia 4.4 / 10.2 / 11.8, 40 / 80 deep 57 / 193, rbig100x100 577 against ubig 518.
+    // Review s484-2192rev D1.)
     //
     // Why a hit is exact. A kid's walk (rendersFields with a live Sub of instance I = `.Kid(…)`)
     // reads `p`, the declaration, `seen`, `done` and the memo (only through skips and hits) and I —
@@ -6718,18 +6891,15 @@ ${
     // The kid memo's key for a live walk of d: the declaration alone (liveKidFields above) — "" when d
     // is not a declaration of p.
     fn kidKey(r: DeclReach[], d: Sym) -> string {
-        for (const x of r) {
-            if (x.id == d.id) return d.id + ":";
-        }
-        return "";
+        if (reachAt(r, d.id) < 0) return "";
+        return d.id + ":";
     }
 
     // Whether d is on no cycle of unconditional mounts and below none (`mountPeeled`).
     fn mountFree(r: DeclReach[], d: Sym) -> boolean {
-        for (const x of r) {
-            if (x.id == d.id) return x.mountFree;
-        }
-        return false;
+        const at: int = reachAt(r, d.id);
+        if (at < 0) return false;
+        return r[at].mountFree;
     }
 
     fn kidMemoWith(m: UseMemo, ks: KidMemo[], kfull: int[]) -> UseMemo {
