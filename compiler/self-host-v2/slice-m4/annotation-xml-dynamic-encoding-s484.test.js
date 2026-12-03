@@ -355,7 +355,8 @@ describe("a bound annotation-xml in an `annot` context; a `<slot/>` place in the
   }, 120000);
 });
 
-// S484 r3 (#2176 r2 review F-MED-2; PA ruling, narrow — scoped to the bound `encoding`): in the HTML
+// S484 r3 (#2176 r2 review F-MED-2; PA ruling, narrow — scoped to the bound `encoding`; INTERIM until the
+// run-time fix of ruling:user-voice-scrml.md-S484-template-hole-runtime-fix lands): in the HTML
 // position of a bound-encoding `annotation-xml`, a `<template>` is an HTML `<template>` (inert content,
 // HTML §4.12.3), and a hole inside it — a `${}`, an attribute with a run-time value, a use, an `<each>` /
 // `<match>` / `<slot/>` — is refused at compile time (analyze.scrml mkEncTplHoles), named as the HTML
@@ -397,6 +398,44 @@ describe("a hole inside an HTML `<template>` in the HTML position is refused (re
       const res = await compile(C("text/html", kids));
       expect(codes(res)).toEqual([]);
     }
+  }, 120000);
+
+  // r4 (#2176 r3 review F-HIGH-1): a `<template>` reached through a `${ for … lift }` row — in the
+  // children, under an element there, or a lifted element holding it — is in the HTML position too (the
+  // judging walk enters a Gather's rows, mkNode → mkBranch). Before r4 these compiled and were page-dead
+  // in Chromium (`#o` never mounted), where main rendered them as MathML.
+  const G = (kids) => `<program>\nlet <enc:string="text/html"/>\nlet <c:int=0/>\n<xs:int[replace]=([1, 2])/>\n` +
+    `<main id="o"><math><annotation-xml encoding=(@enc)>${kids}</annotation-xml></math></main>\n<p id="z">end</p>\n</program>\n`;
+  const GATHER = {
+    "q02 (a lifted `<template>` in the children)": `\${ for (x of @xs) { lift <template><mi>\${x}</mi></template>; } }`,
+    "g1 (the same under `<mrow>`)": `<mrow>\${ for (x of @xs) { lift <template><mi>\${x}</mi></template>; } }</mrow>`,
+    "g2 (a lifted `<mrow>` holding the `<template>`)": `\${ for (x of @xs) { lift <mrow><template><mi show=(@c == 0)>t</mi></template></mrow>; } }`,
+  };
+  for (const [name, kids] of Object.entries(GATHER)) {
+    test(`${name}: refused once, named as the HTML position's`, async () => {
+      const res = await compile(G(kids));
+      expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+      expect(errs(res)[0].message).toContain("in the HTML position of `<annotation-xml>`");
+      expect(errs(res)[0].message).toContain("inside an HTML `<template>`");
+    }, 120000);
+  }
+  test("a `${ for … lift }` of static `<template>` content compiles", async () => {
+    const res = await compile(G(`\${ for (x of @xs) { lift <mrow><template><mi>t</mi></template></mrow>; } }`));
+    expect(codes(res)).toEqual([]);
+  }, 120000);
+
+  // r4 (F-LOW-4): a `<match>` arm is read by its content (mkMatch), never as an element named by its variant.
+  const M = (arms) => `<program>\ntype K:enum = { Template, Svg, Mi }\nlet <enc:string="text/html"/>\nlet <c:int=0/>\nlet <k:K=(K.Template)/>\n` +
+    `<main id="o"><math><annotation-xml encoding=(@enc)><match on=@k>${arms}</match></annotation-xml></math></main>\n<p id="z">end</p>\n</program>\n`;
+  test("m1: an arm named `Template` is no `<template>` — its ordinary hole compiles", async () => {
+    const res = await compile(M(`<Template><mi>\${@c}</mi></><Svg><mi>s</mi></><Mi><mi>m</mi></>`));
+    expect(codes(res)).toEqual([]);
+  }, 120000);
+  test("m2: an arm named `Svg` does not stop the walk — its `<template>` hole is refused", async () => {
+    const res = await compile(M(`<Template><mi>t</mi></><Svg><template><mi>\${@c}</mi></template></><Mi><mi>m</mi></>`));
+    expect(codes(res)).toEqual(["E-HTML-PARSER-REPAIR"]);
+    expect(errs(res)[0].message).toContain("in the HTML position of `<annotation-xml>`");
+    expect(errs(res)[0].message).toContain("inside an HTML `<template>`");
   }, 120000);
 
   test("unchanged (the general gap): a `<template>` hole in plain HTML, with a static text/html encoding, or reached through <svg> / a static annotation-xml", async () => {
