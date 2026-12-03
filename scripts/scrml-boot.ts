@@ -1599,7 +1599,11 @@ async function main(argv: string[]): Promise<number> {
 // 128+n, so a crash leaves one core dump, the child's, and no crash report blames the launcher (s484 r2 R5).
 // The child knows its role from a hidden first argument, `--scrml-boot-stack-child=<the parent's pid>`,
 // which it strips; it does not relaunch again. The marker is reserved: a leading one is always stripped, and
-// one whose value is not a positive decimal integer is ignored (the process is a launcher; s484 r3 N4). Cost:
+// one whose value is not a positive decimal integer is ignored (the process is a launcher; s484 r3 N4). `=1` IS
+// accepted: PID 1 is a real launcher in a container (scrml-boot run as the container's init), so the child takes
+// its role, and the parent-death watchdog is not started for it (adoptChildRole: a PID-1 launcher is never gone
+// while the child runs; #2190 r3 review NIT-1). A hand-written `--scrml-boot-stack-child=1` therefore makes a
+// process a child with no watchdog: it does not relaunch, and it drops the relaunch's variables (dropRelaunchEnv). Cost:
 // one more bun start per command (the r2 review: a one-line program 281 ms against 252 ms with
 // SCRML_BOOT_STACK_MB=0, medians of 9, so ~29 ms), and under `dev` a second bun process (~32 MB RSS) for the
 // session's life.
@@ -1712,7 +1716,8 @@ export function bootStackMb(
 /**
  * The launcher's pid when `args` (the command line after the script) is a relaunched child's, else null.
  * The marker's value must be a positive decimal integer (a pid): anything else (`=junk`, `=`, `=-5`, `=1e3`,
- * `=0x10`, `=007`) is not a child's (s484 r3 N4) — the caller strips the leading marker either way.
+ * `=0x10`, `=007`) is not a child's (s484 r3 N4) — the caller strips the leading marker either way. `=1` is a
+ * pid like any other (a container's PID 1 launcher; adoptChildRole then starts no watchdog — #2190 r3 NIT-1).
  */
 export function stackChildParent(args: readonly string[]): number | null {
   const a = args[0];
