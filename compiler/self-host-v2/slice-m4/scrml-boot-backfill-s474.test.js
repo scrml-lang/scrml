@@ -22,10 +22,21 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-function boot(args) {
-  const p = Bun.spawnSync(["bun", CLI, ...args], {
+// s484 boot-stack r1 (F4): hermetic against an inherited relaunch / big stack. The relaunch's variables are
+// stripped unless a test sets them (a leaked JSC option or BUN_INSPECT would change what the relaunch does;
+// r2: the child role is an argv marker now, so SCRML_BOOT_STACK_CHILD is stripped only as a stale r1 leak),
+// and `defaultStack` runs under an explicit 8 MiB soft stack limit instead of whatever the test run inherited.
+function boot(args, env = {}, { defaultStack = false } = {}) {
+  const e = { ...process.env, NO_COLOR: "1", ...env };
+  for (const k of ["SCRML_BOOT_STACK_CHILD", "SCRML_BOOT_STACK_OWNS_JSC", "SCRML_BOOT_STACK_MB", "BUN_JSC_maxPerThreadStackUsage", "BUN_INSPECT"]) {
+    if (!(k in env)) delete e[k];
+  }
+  const cmd = defaultStack && process.platform !== "win32"
+    ? ["/bin/sh", "-c", 'ulimit -S -s 8192 2>/dev/null; exec "$@"', "sh", "bun", CLI, ...args]
+    : ["bun", CLI, ...args];
+  const p = Bun.spawnSync(cmd, {
     cwd: ROOT,
-    env: { ...process.env, NO_COLOR: "1" },
+    env: e,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -239,15 +250,22 @@ let <out:string=""/>
 });
 
 describe("T2 — an internal (bootstrap) crash exits 2, not 1", () => {
-  test("20,000 nested parentheses overflow the bootstrap parser's stack: `internal error`, exit 2, nothing written", () => {
-    const f = source("parens.scrml", "<program>\n let <x:int=" + "(".repeat(20000) + "1" + ")".repeat(20000) + "/>\n</program>\n");
-    const out = join(tmp, "crash-out");
-    const r = boot(["compile", f, "-o", out]);
-    expect(r.err).toContain("scrml-boot: internal error");
-    expect(r.err).toContain("RangeError");
-    expect(r.code).toBe(2);
-    expect(existsSync(out)).toBe(false);
-  }, 120000);
+  // s484-boot-stack: scrml-boot now relaunches itself with a 1 GiB stack, where 20,000 parentheses parse
+  // (scrml-boot-stack-s484.test.js S1). The crash is still pinned on the stack it overflows: the default
+  // one (SCRML_BOOT_STACK_MB=0, no relaunch — and Windows, which never relaunches) and an 8 MiB relaunch
+  // (the crash crosses the parent / child hop).
+  for (const [label, mb] of [["the default stack", "0"], ["an 8 MiB relaunch", "8"]]) {
+    test(`20,000 nested parentheses overflow the bootstrap parser's stack (${label}): \`internal error\`, exit 2, nothing written`, () => {
+      const f = source(`parens-${mb}.scrml`, "<program>\n let <x:int=" + "(".repeat(20000) + "1" + ")".repeat(20000) + "/>\n</program>\n");
+      const out = join(tmp, `crash-out-${mb}`);
+      // both legs under an 8 MiB soft limit: "0" must not inherit a big stack from the test run (F4)
+      const r = boot(["compile", f, "-o", out], { SCRML_BOOT_STACK_MB: mb }, { defaultStack: true });
+      expect(r.err).toContain("scrml-boot: internal error");
+      expect(r.err).toContain("RangeError");
+      expect(r.code).toBe(2);
+      expect(existsSync(out)).toBe(false);
+    }, 120000);
+  }
 });
 
 describe("C3 — a leading UTF-8 byte-order mark", () => {

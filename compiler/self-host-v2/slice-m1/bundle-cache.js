@@ -46,8 +46,10 @@
 //     (performance.timeOrigin: whatever it loaded, it loaded after it started; the ctime, because a
 //     mtime-preserving copy — cp -p, rsync -t, touch -r/-d — cannot put it back, and a future mtime cannot
 //     refuse every build), or the key recomputed after the build differs from the key computed before it.
-//     A write within the kernel timestamp tick after the process start (a ctime below it) is covered by
-//     moving the start back one tick (COARSE_TICK_MS);
+//     A write within the kernel timestamp tick after the process start (a ctime below it) is covered, for
+//     ONE Linux tick, by moving the start back that tick (COARSE_TICK_MS); a longer coarse-clock lag (a VM
+//     whose timer tick stalls several ticks, Windows ~15.6 ms, HFS+ 1 s) is a residual. This guard gates no
+//     production store: the real bundles store through the child (THE CHILD BUILD), which does not use it;
 //   - it emitted a chunk for a source file the key does not cover (a new import outside the keyed set).
 //     This one is DETERMINISTIC (the same inputs refuse the same way), so it is recorded too: a
 //     `<key>.nocache` marker (under the guards above) for FAIL_TTL lets waiters and later processes build
@@ -225,9 +227,11 @@ const LOADED_CODE = codeHash(REPO_ROOT);
  * clock or `touch -d` can put in the future, refusing every build (NIT-F of the #2179 r2 review).
  * The kernel stamps the ctime from its COARSE clock, up to one tick behind `start` (a fine clock), so a
  * write just after the start can carry a ctime below it (measured s484: ~1 in 2000 writes, ~1 ms below).
- * The child build takes its start from a stamp file (bundle-build-child.js); here the start is already past
- * when this runs, so it is moved back by COARSE_TICK_MS instead — a write in that window before the start
- * is judged modified too (the build is used uncached: the safe side).
+ * The child build compares a stat snapshot for equality and uses no start time (bundle-build-child.js);
+ * here the start is already past when this runs, so it is moved back by COARSE_TICK_MS instead — a write in
+ * that window before the start is judged modified too (the build is used uncached: the safe side). That
+ * covers one Linux tick only; a longer coarse-clock lag (a VM's stalled timer tick, Windows ~15.6 ms, HFS+
+ * 1 s) is a residual. This guard gates no production store (harness.js and scrml-boot store through the child).
  */
 const COARSE_TICK_MS = 10; // one jiffy at the lowest Linux HZ (100)
 function codeModifiedSinceStart(root, start = performance.timeOrigin) {
