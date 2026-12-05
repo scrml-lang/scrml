@@ -16,6 +16,10 @@
 //   - inside a rule, the §25.2 definition `name = value;` → `--name: value`;
 //   - in a value, `@name` (§25.7 / §65.3.2) as a reference node; strings and
 //     `url(…)` verbatim (an `@` inside them is text); comments dropped.
+//   - inside a rule, `@apply <utility>…;` (§26.8, s486): each utility's
+//     declarations inlined in source order (the table: tailwind.scrml), then a
+//     property-level last-wins dedup over the rule; E-APPLY-VARIANT-UNSUPPORTED /
+//     E-APPLY-NON-INLINABLE-UTILITY / E-APPLY-UNKNOWN-UTILITY per refused token.
 //
 // WHAT IT REFUSES (each with a span the author can act on):
 //   E-CSS-SYNTAX — malformed CSS: an unclosed `#{`, an unterminated string or
@@ -26,8 +30,9 @@
 //     `<` in it no text can close that element — write `\3c` in a string).
 //   E-BOOTSTRAP-UNSUPPORTED — ruled CSS the bootstrap does not carry yet:
 //     every other at-rule (`@media`, `@supports`, `@keyframes`, `@font-face`,
-//     `@layer`, `@container`, …), nested rules / `&` (CSS nesting), `@apply`
-//     (§26.8), `!important` (§65.7 — internal vs interop is not classified),
+//     `@layer`, `@container`, …), nested rules / `&` (CSS nesting), an `@apply`
+//     outside a selector rule (§26.8.1 places it in a rule body), `!important`
+//     (§65.7 — internal vs interop is not classified),
 //     (`${…}` inside a block is E-CSS-SYNTAX: never allowed, ruled S469 — a cell
 //     reaches CSS only through `@name`, §25.7; dynamic raw CSS is only the quoted
 //     `style="…"`, §65.4.2.)
@@ -39,6 +44,7 @@
 ${
     import { SimpleSel, Combinator, Compound, SelLink, ComplexSel } from "./core.scrml";
     import { ASpan, ACssRef, ACssPart, ACssDecl, ACssRule, ACssItem, ACss, mkSpan } from "./ast.scrml";
+    import { ApplyKind, TwApply, resolveApply, isJsSpace } from "./tailwind.scrml";
 
     fn LB() -> string { return "{"; }
     fn RB() -> string { return "}"; }
@@ -921,6 +927,85 @@ ${
     // =========================================================================
     type RuleR:struct = { r: ACssRule | not, cs: CS }
 
+    // =========================================================================
+    // §26.8 `@apply` — `@apply <utility>…;` inside a rule body (`at` is the
+    // `@`, `stop` its `;` or the rule's `}`). Each whitespace-separated token is
+    // expanded by the utility table (tailwind.scrml) into declarations, in
+    // source order, each spanning the directive. §26.8.3: each E-APPLY-* code
+    // is "an Error, anchored at the `@apply` directive's span", once per token.
+    // =========================================================================
+    type ApplyDeclsR:struct = { decls: ACssDecl[], cs: CS, ok: boolean }
+
+    fn applyDecls(cs0: CS, at: int, stop: int) -> ApplyDeclsR {
+        const s: string = cs0.src;
+        let cs: CS = cs0;
+        let end: int = stop;
+        for (; end > at && isSpace(charAt(s, end - 1)); ) { end = end - 1; }
+        const text: string = stripComments(s.substring(at + 6, stop));
+        let out: ACssDecl[] = [];
+        if (text.indexOf("$" + LB()) >= 0) {
+            return { decls: out, cs: withErr(cs, syntax("`$" + LB() + "…" + RB() + "` is never allowed inside a `#" + LB() + RB() + "` block (§9.1, ruled S469) — an `@apply` names its utilities literally", at, end)), ok: false };
+        }
+        // the tokens: split on whitespace (impl#1 parseApplyAtRule: `/\s+/`)
+        let tokens: string[] = [];
+        let buf = "";
+        let i = 0;
+        for (; i <= text.length; ) {
+            const c: string = text.substring(i, i + 1);
+            if (i == text.length || isJsSpace(c)) {
+                if (buf.length > 0) tokens = tokens.concat([buf]);
+                buf = "";
+            } else {
+                buf = buf + c;
+            }
+            i = i + 1;
+        }
+        if (tokens.length == 0) {
+            return { decls: out, cs: withErr(cs, syntax("`@apply` names no utility — write `@apply px-4 py-2;` (§26.8.1: `@apply <utility-token>…;`), or remove it", at, end)), ok: false };
+        }
+        const span: ASpan = mkSpan(at, end);
+        let ok = true;
+        for (const tok of tokens) {
+            const r: TwApply = resolveApply(tok);
+            if (r.kind == ApplyKind.Ok) {
+                for (const d of r.decls) {
+                    const ad: ACssDecl = { nid: cs.nid, span: span, prop: d.prop, value: [ACssPart.CText(d.value)] };
+                    out = out.concat([ad]);
+                    cs = bump(cs);
+                }
+            } else if (r.kind == ApplyKind.Variant) {
+                cs = withErr(cs, err("E-APPLY-VARIANT-UNSUPPORTED", "`@apply` does not support the variant-prefixed utility `" + tok + "` in v1 — a variant needs a nested/companion selector and cannot be flat-inlined. Apply the variant on the element's `class=` attribute instead, or split it into its own rule. (§26.8.2)", at, end));
+                ok = false;
+            } else if (r.kind == ApplyKind.NonInlinable) {
+                cs = withErr(cs, err("E-APPLY-NON-INLINABLE-UTILITY", "`@apply " + tok + "` cannot be inlined — its CSS is not a single flat `." + tok + " " + LB() + " … " + RB() + "` rule (it uses a pseudo-element, a combinator, or expands to multiple rules). Use `" + tok + "` directly in a `class=` attribute instead. (§26.8.2)", at, end));
+                ok = false;
+            } else {
+                let why = "";
+                if (r.why.length > 0) why = " (" + r.why + ")";
+                cs = withErr(cs, err("E-APPLY-UNKNOWN-UTILITY", "`@apply " + tok + "` — `" + tok + "` does not resolve to a known Tailwind utility" + why + ". Check the spelling, or write the equivalent CSS declarations directly. (§26.8.2)", at, end));
+                ok = false;
+            }
+        }
+        return { decls: out, cs: cs, ok: ok };
+    }
+
+    // Keep each property's LAST declaration only, at its position (impl#1 dedupeLastWins).
+    fn lastWins(ds: ACssDecl[]) -> ACssDecl[] {
+        let out: ACssDecl[] = [];
+        let i = 0;
+        for (; i < ds.length; ) {
+            let later = false;
+            let k: int = i + 1;
+            for (; k < ds.length; ) {
+                if (ds[k].prop == ds[i].prop) later = true;
+                k = k + 1;
+            }
+            if (!later) out = out.concat([ds[i]]);
+            i = i + 1;
+        }
+        return out;
+    }
+
     fn parseRule(cs0: CS, start: int, open: int, close: int) -> RuleR {
         const s: string = cs0.src;
         let cs: CS = cs0;
@@ -948,6 +1033,7 @@ ${
         }
         // the body: declarations separated by `;`
         let decls: ACssDecl[] = [];
+        let applied = false;
         let j: int = open + 1;
         let going = true;
         for (; going; ) {
@@ -966,12 +1052,20 @@ ${
                     const k: int = closeBrace(s, st.pos, close);
                     skipTo = k < 0 ? close : k + 1;
                 }
-                if (n == "apply") {
-                    cs = withErr(cs, unsupported("`@apply` (§26.8) is not in the bootstrap — the Tailwind utility table is not; write the declarations", j, j + 6));
+                if (n == "apply" && st.ch != "{") {
+                    // §26.8: `@apply <utility>…;` — the utilities' declarations, inlined here
+                    const ar: ApplyDeclsR = applyDecls(cs, j, st.pos);
+                    cs = ar.cs;
+                    decls = decls.concat(ar.decls);
+                    if (!ar.ok) ok = false;
+                    applied = true;
+                } else if (n == "apply") {
+                    cs = withErr(cs, syntax("`@apply` takes utility names and ends with `;` — `@apply px-4 py-2;` (§26.8.1), not a `" + LB() + "…" + RB() + "` block", j, j + 6));
+                    ok = false;
                 } else {
                     cs = withErr(cs, unsupported("the at-rule `@" + n + "` inside a rule is not in the bootstrap", j, j + 1 + n.length));
+                    ok = false;
                 }
-                ok = false;
                 j = skipTo;
             } else {
                 const st: Stop = nextStop(s, j, close);
@@ -996,6 +1090,10 @@ ${
             }
         }
         if (!ok) return { r: not, cs: cs };
+        // §26.8: "a property-level last-wins dedup collapses the duplicate composing-family
+        // shorthands … into one while the distinct `--tw-*` setters survive" (impl#1 emit-css.ts
+        // dedupeLastWins: over the whole rule, once it holds an `@apply`)
+        if (applied) decls = lastWins(decls);
         const r: ACssRule = { nid: cs.nid, span: mkSpan(start, close + 1), sel: arms, decls: decls };
         return { r: r, cs: bump(cs) };
     }
@@ -1055,7 +1153,9 @@ ${
             skipTo = k < 0 ? stop : k + 1;
         }
         if (n.length == 0) return { pos: skipTo, cs: withErr(cs, syntax("a stray `@` — an at-rule is `@name …`", j, j + 1)) };
-        if (n == "apply") return { pos: skipTo, cs: withErr(cs, unsupported("`@apply` (§26.8) is not in the bootstrap — the Tailwind utility table is not; write the declarations", j, j + 6)) };
+        // §26.8.1 places `@apply` "inside a rule body"; outside one (a flat block, the block's top level)
+        // what it means is unruled — refused by name (impl#1 drops it silently)
+        if (n == "apply") return { pos: skipTo, cs: withErr(cs, unsupported("an `@apply` outside a selector rule is not in the bootstrap — §26.8.1 places it inside a rule body (`.btn " + LB() + " @apply px-4 py-2; " + RB() + "`), and what it means elsewhere is unruled; put it in a rule", j, j + 6)) };
         return { pos: skipTo, cs: withErr(cs, unsupported("the at-rule `@" + n + "` is not in the bootstrap yet — only `@charset` and `@import` are (§65.8)", j, j + 1 + n.length)) };
     }
 
