@@ -1290,7 +1290,9 @@ function admitsIntNotNumber(t) {
  * Cells of files[0] read by the initializer of a declaration whose type admits `int` but not
  * `number` (`<d>: int = @x * 2`, `<d>: int | not = @x`, `<d>: int(>0) = @x` — admitsIntNotNumber)
  * in any project file — each read resolved per file to its declaration: an untyped integer cell
- * feeding one must be `int`, not `number`.
+ * feeding one must be `int`, not `number`. From impl#1's TREE only, so complete only where every
+ * declaration is legacy: a §66 opener / typed attribute is not in impl#1's tree. Where one may stand
+ * (hasS66Opener) no cell is written `:number` at all — the set then only decides `:int` promotion.
  */
 function intReaderCells(files, resolver) {
   const out = new Set();
@@ -1301,60 +1303,34 @@ function intReaderCells(files, resolver) {
         for (const x of exprCellReads(d.initExpr)) if (resolver.resolveCell(i, x)?.file === 0) out.add(x);
       }
     }
-    for (const x of openerIntReads(f.source ?? "")) if (resolver.resolveCell(i, x)?.file === 0) out.add(x);
   });
   return out;
 }
 
 /**
- * The `@cell` names read by the own value of every §66 OPENER (`<c:int=@b/>`, `let <c:int|not=(@b + 1)/>`)
- * in `src` whose type admits `int` but not `number` (admitsIntNotNumber) — read from the TEXT, since
- * impl#1 does not surface a §66 opener as a declaration (S239 r2 MED-A). Without this a reader the
- * first run rewrote is invisible to the second, the int-reader guard lapses and the refused cell is
- * written `:number` (E-TYPE-031): fix twice ≠ fix once. Comments are masked; the scan over-includes
- * (any `@name` in the value, strings too), which only makes the guard refuse more.
+ * Might `src` hold a §66 declaration — an opener `<c:int=@b/>` / `<c=@b/>` / `let <c/>`, or a typed
+ * attribute `<swatch n:int=@b/>` (§66.2.2 (ii)) — anywhere? impl#1's tree cannot represent either, so
+ * in such a file the int-reader set (intReaderCells) is incomplete. A TEXT scan for the readers
+ * (S239 r3's `openerIntReads`) missed some: a newline right after `=`, a prose `/*` masking the
+ * rest of the file (S239 r3 HIGH-A / HIGH-B), and every typed attribute. So r4 does not enumerate
+ * readers at all: where this holds, no cell whose §66.3 type is `int` is written `:number` (fixS66,
+ * HALF_MIGRATED) — correctness no longer depends on finding every reader.
+ * The detection is deliberately coarse — raw text, nothing masked (comments, strings, prose and CSS
+ * all count): a false positive only makes the tool refuse more. It is a superset of what the
+ * bootstrap parses as a §66 declaration that READS something (each exclusion below is a form the
+ * bootstrap rejects — probed S239 r4):
+ *   - an opener: `<c:` / `<c=` (no space after `<` — `< c` is E-PARSE-TAG); `let` / `const` /
+ *     `export` before a void `<c/>`;
+ *   - a typed attribute WITH a value: `n:T=` — `n` (an identifier, `-` allowed: `data-n`) after any
+ *     non-identifier character, `:` straight after it (` :` is the §4.14 `:`-shorthand), then a type
+ *     — its first character straight after the `:` (`: T` is E-PARSE-TYPE), then identifier
+ *     characters, spaces / newlines (`int | not`, a type split over lines), `| ? . , ! & < > ( ) [ ] -`
+ *     — then `=`, the last type character not a space (` =` is E-PARSE-OPENER-EQ-SPACED). A quote,
+ *     `{` or `;` inside a type is E-PARSE-TAG / E-PARSE-TYPE, so `"scrml:store"`, `hover:bg-x"` and
+ *     `.btn:hover {` are not counted. Nor are `bind:` `class:` `style:` `internal:` `on:` (§66.2.3 —
+ *     namespaced attributes, never typed ones). A typed attribute with no value reads no cell.
  */
-function openerIntReads(src) {
-  const out = new Set();
-  const s = maskComments(src).text;
-  const re = /<([A-Za-z_$][\w$]*):/g;
-  for (let m; (m = re.exec(s)); ) {
-    // the type: up to the first depth-0 `=`; a depth-0 `>` / `/>` / newline first → no own value
-    let j = m.index + m[0].length;
-    let eq = -1;
-    while (j < s.length) {
-      const ch = s[j];
-      if (ch === "(" || ch === "[" || ch === "{") { j = skipBalanced(s, j); continue; }
-      if (ch === "=") { eq = j; break; }
-      if (ch === ">" || ch === "\n" || (ch === "/" && s[j + 1] === ">")) break;
-      j++;
-    }
-    if (eq < 0 || !admitsIntNotNumber(s.slice(m.index + m[0].length, eq))) continue;
-    // the value: up to the depth-0 `/>` (or `>` / end of line — over-inclusion is harmless)
-    let k = eq + 1;
-    while (k < s.length) {
-      const ch = s[k];
-      if (ch === '"' || ch === "'" || ch === "`") { k = skipString(s, k); continue; }
-      if (ch === "(" || ch === "[" || ch === "{") { k = skipBalanced(s, k); continue; }
-      if (ch === ">" || ch === "\n") break;
-      k++;
-    }
-    for (const r of s.slice(eq + 1, k).matchAll(/@([A-Za-z_$][\w$]*)/g)) out.add(r[1]);
-  }
-  return out;
-}
-
-/**
- * Does `src` hold a §66 declaration OPENER anywhere — `<c:int=@b/>`, `<c=@b/>`, `let <c/>` — i.e. is
- * the file (half-)migrated already? impl#1's tree cannot represent a §66 opener, so in such a file
- * the int-reader set (intReaderCells) is only as complete as a TEXT scan (openerIntReads), and a
- * reader the scan misses (a newline after `=`, a prose `/*` masking it — S239 r3 HIGH-A / HIGH-B)
- * would let a cell whose §66.3 type is `int` be written `:number` (E-TYPE-031). So where this holds,
- * no such cell is written at all (fixS66 — the "twin writes `number`" refusal): correctness no longer
- * depends on the scan finding every reader. Detection is deliberately coarse — the raw text, no
- * comment / string / prose masking: a false positive only makes the tool refuse more (S239 r3, r4).
- */
-const S66_OPENER_RE = /<\s*[A-Za-z_$][\w$]*\s*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>/;
+const S66_OPENER_RE = /<[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
 export function hasS66Opener(src) {
   return S66_OPENER_RE.test(src ?? "");
 }
@@ -2118,10 +2094,12 @@ export function fixS66(source, opts = {}) {
   const lifecycleCells = new Set(allSources.flatMap((s) => [...lifecycleNamedCells(s)]));
   const resolver = cellResolver(cellFiles);
   const intReaders = intReaderCells(cellFiles, resolver);
-  // A §66 opener in any project file: the int-reader set is text-scanned there, not tree-complete,
-  // so a cell whose §66.3 type is `int` is never written `:number` (hasS66Opener; S239 r3 → r4).
+  // A §66 declaration (opener / typed attribute) may stand in some project file: impl#1's tree does
+  // not show its reads, so the int-reader set is incomplete and a cell whose §66.3 type is `int` is
+  // never written `:number` — refused, whoever reads it (hasS66Opener; S239 r3 → r4). `:int` is
+  // still written where the tree shows an `int`-typed reader and every write is integer.
   const halfMigrated = allSources.some(hasS66Opener);
-  const HALF_MIGRATED = "an untyped `int`-valued cell the twin would spell `:number`, in a file / project that already holds a §66 opener — impl#1's tree cannot see a §66 opener's reads, so whether an `int`-typed reader exists is not mechanical (it would be E-TYPE-031): reported, untouched";
+  const HALF_MIGRATED = "an untyped `int`-valued cell the twin would spell `:number`, in a file / project that may already hold a §66 declaration (an opener or a typed attribute) — impl#1's tree does not show what a §66 declaration reads, so whether an `int`-typed reader exists is not mechanical (it would be E-TYPE-031): reported, untouched";
 
   // ---- declarations ----------------------------------------------------------------------------
   // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
