@@ -4,7 +4,7 @@ ${
     registerMessages({
         .LengthFailed: "{field} is too short (length {predicate})",
         .Required:     "{field} is absolutely required",
-    })
+    });
     <signup>
         <name req length(>=2)> = <input id="name" type="text"/>
     </>

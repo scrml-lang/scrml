@@ -1,7 +1,7 @@
 <program db="postgres://localhost/app">
 
   <channel name="chat">
-    ${ @shared count = 0 }
+    ${ @shared count = 0; }
   </channel>
 
   <p>${@count}</p>

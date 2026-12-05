@@ -1,8 +1,8 @@
 ${
     <raw>: number = 3
     function keep(x: number) {
-        let q: number(>0) foo = x
-        return q
+        let q: number(>0) foo = x;
+        return q;
     }
 }
 <program><p>${keep(@raw)}</p></program>

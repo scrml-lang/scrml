@@ -5,8 +5,8 @@
 </>
 ${
     function loadCount() {
-        const rows = ?{ select id from items } !{ _ :> [] }
-        return rows.length
+        const rows = ?{ select id from items } !{ _ :> [] };
+        return rows.length;
     }
 }
 <p id="s">${@count}</p>

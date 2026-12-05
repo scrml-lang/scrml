@@ -1,4 +1,4 @@
 <program>
-throw "x"
+throw "x";
 <p>x</p>
 </program>

@@ -3,7 +3,7 @@ ${
   function teardown() {
     return 1;
   }
-  cleanup(teardown)
+  cleanup(teardown);
 }
 <program>
   <div>ok</div>

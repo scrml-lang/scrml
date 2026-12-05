@@ -10,7 +10,7 @@ ${
 <div id="list">
     ${
         for (let item of @items) {
-            lift <div class="item">${item.name}</>
+            lift <div class="item">${item.name}</>;
         }
     }
 </div>

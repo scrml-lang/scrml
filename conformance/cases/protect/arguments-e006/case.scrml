@@ -5,11 +5,11 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function first() {
-        return arguments[0]
+        return arguments[0];
       }
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        return first(u.passwordHash)
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        return first(u.passwordHash);
       }
     }
   </db>

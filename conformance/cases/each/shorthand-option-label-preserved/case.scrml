@@ -2,8 +2,8 @@ ${
     <rows> = [{ id: 1, name: "alpha" }, { id: 2, name: "" }]
 }
 fn label(n: string) {
-    if n == "" { return <i class="none">none</i> }
-    return n
+    if n == "" { return <i class="none">none</i>; }
+    return n;
 }
 <select id="s-short">
     <each in=@rows key=@.id as it>

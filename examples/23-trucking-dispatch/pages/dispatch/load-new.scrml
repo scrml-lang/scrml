@@ -196,7 +196,7 @@
 
         on mount {
             refresh()
-        };
+        }
     }
 
     <!-- M5: dispatch-board channel — see channels/dispatch-board.scrml.

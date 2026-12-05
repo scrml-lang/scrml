@@ -1,9 +1,9 @@
 ${
     function boom() {
         try {
-            const x = 1
+            const x = 1;
         } catch (e) {
-            const y = 2
+            const y = 2;
         }
     }
 }

@@ -10,19 +10,19 @@ ${
         let a = "OUTER";
         if (true) {
             defer add("D1");
-            const { a } = { a: "INNER" }
+            const { a } = { a: "INNER" };
             function show() {
                 return a;
             }
-            add(show())
+            add(show());
         }
     }
 
     // H2 — an array-destructured pair after the defer.
     function destructArr() {
         defer add("D2");
-        const [p, q] = [1, 2]
-        add("sum" + sum())
+        const [p, q] = [1, 2];
+        add("sum" + sum());
         function sum() {
             return p + q;
         }

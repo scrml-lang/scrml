@@ -5,10 +5,10 @@
   <db src="app.db" protect="passwordHash, pin" tables="users">
     ${
       function getUser(id) {
-        let a = ?{`SELECT * FROM users WHERE id = ${id}`}.get()
-        let b = ?{`SELECT * FROM users WHERE id = ${id}`}.get()
-        Object.assign(a, b)
-        return a
+        let a = ?{`SELECT * FROM users WHERE id = ${id}`}.get();
+        let b = ?{`SELECT * FROM users WHERE id = ${id}`}.get();
+        Object.assign(a, b);
+        return a;
       }
     }
   </db>

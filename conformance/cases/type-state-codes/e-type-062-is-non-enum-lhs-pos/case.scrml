@@ -2,5 +2,5 @@ ${
     let name = "Alice";
 }
 <program>
-    ${ if (name is .Admin) { <p id="p">admin</> } }
+    ${ if (name is .Admin) { <p id="p">admin</>; } }
 </>

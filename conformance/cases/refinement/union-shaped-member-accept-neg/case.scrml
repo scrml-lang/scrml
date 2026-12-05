@@ -5,7 +5,7 @@ ${
     <a>: number(>0) | asIs = 1
     <shown>: string = "none"
     function pick(v: number(>0) | date) {
-        @shown = "ok"
+        @shown = "ok";
     }
 }
 <program>

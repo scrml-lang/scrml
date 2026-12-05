@@ -4,10 +4,10 @@
   </schema>
   <db src="app.db" protect="passwordHash, pin" tables="users">
     ${
-      import { hmac } from "scrml:crypto"
+      import { hmac } from "scrml:crypto";
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        return hmac("public-key", String(u.pin))
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        return hmac("public-key", String(u.pin));
       }
     }
   </db>

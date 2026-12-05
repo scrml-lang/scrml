@@ -10,10 +10,10 @@ ${
         let n = count([1, 2, 3]);
         let total = n * 2;
         function count(xs) {
-            return xs.filter((x) => { return x > 1; }).length
+            return xs.filter((x) => { return x > 1; }).length;
         }
-        D("d;")
-        return total
+        D("d;");
+        return total;
     }
 
     function go() {

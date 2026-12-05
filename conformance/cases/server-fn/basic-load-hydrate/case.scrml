@@ -2,8 +2,8 @@ ${
     type Task:struct = { id: number, text: string }
     <items> : Task[] = []
     function loadTasks() -> Task[] {
-        result = ?{`SELECT id, text FROM tasks`} !{ _ :> [] }
-        return result
+        result = ?{`SELECT id, text FROM tasks`} !{ _ :> [] };
+        return result;
     }
 }
 <button id="load" onclick={ @items = loadTasks() !{ .Transport(_) :> return }; }>Load</>

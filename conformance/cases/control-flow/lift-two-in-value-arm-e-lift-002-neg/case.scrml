@@ -6,7 +6,7 @@
             lift 2;
         } else {
             lift 3;
-        }
+        };
     }
     <p>${x}</p>
 </program>

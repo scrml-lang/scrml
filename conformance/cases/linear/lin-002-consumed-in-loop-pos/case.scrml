@@ -2,9 +2,9 @@ ${
     function mintToken() { return "t"; }
     function submitOne(t: string) { return t; }
     let items = [1, 2];
-    lin token = mintToken()
+    lin token = mintToken();
     for (const item of items) {
-        submitOne(token)
+        submitOne(token);
     }
 }
 <p>x</>

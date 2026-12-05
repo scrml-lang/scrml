@@ -1,0 +1,14 @@
+{
+  "id": "acceptance-arms-lift-plain-multi",
+  "description": "A plain-value `match` arm with statements runs them and yields its `lift` operand; a `return` arm leaves the function (s486: was E-BOOTSTRAP-UNSUPPORTED).",
+  "language-version": "1.0",
+  "spec": "§18.5",
+  "rationale": "§18.5 (RULED S469): \"A block arm in a VALUE position — a `match` or `!{}` whose result is used … — yields its value with `lift <expr>;`\"; §18.2: a leaving arm \"leaves the same way: `return` and `fail` leave the enclosing function\".",
+  "expect": {
+    "codes": [],
+    "domAnchored": [
+      { "selector": "#o", "text": "n" },
+      { "selector": "#s", "text": "skipped" }
+    ]
+  }
+}

@@ -8,16 +8,16 @@
     <inserted> = []
     <total> = not
     function addNote(body: string) {
-        return ?{`INSERT INTO notes (body) VALUES (${body}) RETURNING id, body`}.all()
+        return ?{`INSERT INTO notes (body) VALUES (${body}) RETURNING id, body`}.all();
     }
     function countNotes() {
-        return ?{`SELECT COUNT(*) AS n FROM notes`}.get() !{ _ :> not }
+        return ?{`SELECT COUNT(*) AS n FROM notes`}.get() !{ _ :> not };
     }
     function onAdd() {
-        @inserted = addNote("second") !{ .Transport(_) :> return }
+        @inserted = addNote("second") !{ .Transport(_) :> return };
     }
     function onCount() {
-        @total = countNotes() !{ .Transport(_) :> return }
+        @total = countNotes() !{ .Transport(_) :> return };
     }
     <button id="add" onclick=onAdd()>Add note</button>
     <button id="count" onclick=onCount()>Count</button>

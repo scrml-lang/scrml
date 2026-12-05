@@ -467,11 +467,16 @@ ${
     //   `scrut` / `pick` — the statement form's locals: the subject, evaluated
     //     once, and the index of the arm it takes; `arms` — per arm, the inner
     //     binders the statement form reads a payload through.
+    //   `result` (s486) — given: the VALUE form whose arms run statements (a
+    //     `{ … }` arm that holds a statement and yields with `lift`, or a
+    //     leaving arm, §18.5 / §18.2). It is lowered as the statement form, each
+    //     arm's value written to `result`, before the statement it is the whole
+    //     value of; that statement reads `result`. `stmt` is false.
     export type PlainArm:struct = { nid: int, inner: Sym[] }
     // s478: `refused` — the binder reported an Error for this match's coverage (E-TYPE-020 /
     // E-MATCH-012); the typer then does not widen its value by `not` (coverageRefused, triage C13).
     export type PlainMatch:struct = { es: Sym | not, kind: int, maybe: boolean, known: boolean, wild: boolean, exhaustive: boolean, notArm: boolean, refused: boolean,
-                                      stmt: boolean, scrut: Sym, pick: Sym, arms: PlainArm[] }
+                                      stmt: boolean, scrut: Sym, pick: Sym, arms: PlainArm[], result: Sym | not }
     export type FailTable:struct = { facts: FailFact[], nids: int[], at: int[] }
 
     export type NameTable:struct = { facts: NameFact[], nids: int[], at: int[] }
@@ -23970,9 +23975,22 @@ ${
     //   - a struct subject E-TYPE-024 (§18.8.2); a tape subject is refused
     //     (fail closed: a tape — `T[g…] | not` included — never reaches a
     //     match, so no unwrapped tape loses its grants here).
-    // Slice limit: in a VALUE position an arm is one expression (Core's Match
-    // arm is an Expr) — a `{ … }` arm with statements, or a leaving arm, is
-    // refused there; as a statement every arm form is admitted.
+    // s486 (s486-match-block-arms) — in a VALUE position, a `{ … }` arm that
+    // holds a statement and yields with `lift` (§18.5, RULED S469), and a
+    // leaving arm (§18.2 `leave-stmt`, S462; §18.4 "A leaving arm … contributes
+    // no type to the arm unification"), are admitted where the `match` is a
+    // statement's WHOLE value whose lowering places statements before it
+    // (FailCtx.pre: a block `let` / `const` initializer, a `return` operand, an
+    // assignment statement's value — and, recursively, the value of such an
+    // arm). There it is lowered as the statement form, each arm's value written
+    // to the fact's `result` (lower.scrml plainMatchStmts): the taken arm's
+    // statements run, in order, and only its; a `return` / `fail` leaves the
+    // function and a `break` / `continue` its loop, as in a statement arm.
+    // Slice limit (INTERIM — the capable form is hoisting the operands evaluated
+    // before it, as Ue2 owes the handling forms): elsewhere — an argument, an
+    // operand, an interpolation, a `lift` operand — an arm is one expression
+    // (Core's Match arm is an Expr) and such an arm is refused. An arm that
+    // neither yields nor leaves is refused everywhere (plainValueBlock).
     // =========================================================================
     fn matchArmsOf(how: AHow) -> AArm[] | not {
         return match how {
@@ -24529,7 +24547,127 @@ ${
         if (dsp is given) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, dsp.span, "E-DEFER-UNSUPPORTED-SITE", "a `defer` directly in an arm whose result is used as a value (a `match` whose value is used) — the deferred block would capture the arm's result (§19.16.2). Use the `match` as a statement and keep the `defer` in its arm, or move the `defer` to the enclosing block"));
         const bare: AExpr | not = bareTail(a, b);
         if (bare is given) return plain(not, addDiag(resolveBlock(env, b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
-        return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`), in a `match` whose value is used — Core's `match` arm is one expression; compute the value before the `match`, or use the `match` as a statement and write the result in each arm"));
+        // s486: a block that yields (`lift`) or leaves is admitted only where the `match` is a
+        // statement's whole value (plainArmValueRun) — here it is not; a block that does
+        // neither falls through, which is refused in every position (plainArmValueRun)
+        if (a.lifted || armBlockLeaves(b)) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an interpolation), a `lift` operand, a lambda's body, a cell's or a file-scope initializer — is not in the bootstrap yet: Core's `match` arm is one expression there. It is admitted where the `match` is the whole value of a statement in a function or logic body — a `let` / `const` initializer, a `return` operand, an assignment's value: bind it first (`const v = match … { … };`) and use `v` here, or compute it in a function"));
+        return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", fallsMsg()));
+    }
+
+    // s486 — a `{ … }` arm whose value is used that neither yields (`lift`) nor leaves on
+    // every path. §18.5 gives such an arm the type `void` ("a block arm with no `lift` has
+    // result type `void`"); what a `void` arm beside value arms is in a value position the
+    // bootstrap does not decide yet (fail closed — reported for a ruling, not guessed).
+    fn fallsMsg() -> string {
+        return "a `{ … }` arm whose value is used ends without yielding a value — it neither ends in `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path (§18.5: a block arm with no `lift` has result type `void`). That is not in the bootstrap: end the arm with `lift <value>;`, or use the `match` as a statement and write the result in each arm";
+    }
+
+    // s486 — does every path through the arm block `b` leave the ARM: a `return` / `fail`
+    // (the function), or a `break` / `continue` (a loop outside the arm — written directly in
+    // the arm, not inside a loop of its own, it can target no other)? An `if` leaves when both
+    // branches do; a loop leaves when it never completes (loopNeverCompletes: return / fail).
+    // §18.4: "A leaving arm (a leave-stmt, or a block that leaves on every path) contributes
+    // no type to the arm unification."
+    fn armBlockLeaves(b: ABlock) -> boolean {
+        if (b.stmts.length == 0) return false;
+        return armStmtLeaves(b.stmts[b.stmts.length - 1]);
+    }
+
+    fn armStmtLeaves(s: AStmt) -> boolean {
+        const k: AStmtK = s.k;
+        return match k {
+            .Return(e: x) :> true,
+            .Fail(f: x) :> true,
+            .Break(label: x) :> true,
+            .Continue(label: x) :> true,
+            .If(cond: c, thenB: t, elseB: el) :> armBlockLeaves(t) && armElseLeaves(el),
+            .For(f: lf) :> loopNeverCompletes(lf),
+            .Eval(e: x) :> false,
+            .Local(name: n) :> false,
+            .Given(name: n) :> false,
+            .Lift(what: x) :> false,
+            .LocalFn(f: x) :> false,
+            .EffectStmt(w: w) :> false,
+            .Defer(body: x) :> false
+        };
+    }
+
+    fn armElseLeaves(el: ABlock | not) -> boolean {
+        if (el is not) return false;
+        return armBlockLeaves(el);
+    }
+
+    // s486 — does this value-position arm run statements (a `{ … }` holding a statement, or a
+    // leaving arm), or is its value — the one expression it is — such a `match`? Syntactic: a
+    // `match` with one is lowered as statements where it is a statement's whole value.
+    fn armRunsStmts(a: AArm) -> boolean {
+        const body: AArmBody = a.body;
+        const x: AExpr | not = match body {
+            .ArmExpr(e: e) :> e,
+            .ArmBlock(b: b) :> oneEvalOf(b)
+        };
+        if (x is not) return true;
+        return exprRunsArmStmts(x);
+    }
+
+    fn exprRunsArmStmts(x: AExpr) -> boolean {
+        const h: AHandled | not = handledOf(x.k);
+        if (h is not) return false;
+        const arms: AArm[] | not = matchArmsOf(h.how);
+        if (arms is not) return false;
+        for (const a of arms) {
+            if (armRunsStmts(a)) return true;
+        }
+        return false;
+    }
+
+    // s486 — the value form whose arms run statements (PlainMatch.result): an arm's value is
+    // its one expression, or what its block yields with `lift` after its statements run in
+    // order (their locals in scope for the value); a leaving arm yields none (§18.4). Every
+    // value is a statement's whole value here (withWholePre): the lowering places what it
+    // needs first — a nested such `match`, a handling form's Attempt — inside the arm.
+    fn plainArmValueRun(env: Env, a: AArm, want: Type | not, st: AS) -> RX {
+        const body: AArmBody = a.body;
+        return match body {
+            .ArmExpr(e: x) :> plainValueExpr(withWholePre(env, x.nid), x, want, st),
+            .ArmBlock(b: b) :> plainRunBlock(env, a, b, want, st)
+        };
+    }
+
+    fn plainRunBlock(env0: Env, a: AArm, b: ABlock, want: Type | not, st0: AS) -> RX {
+        // §18.5: "`lift` in an arm block designates that arm's value" — a `lift` that is not the
+        // block's closing one reaches no bound loop around the `match` (armLift's LiftInArm: it is
+        // refused by name, as in a `!{}` value arm)
+        const env: Env = withLift(env0, LiftCtx.LiftInArm);
+        const one: AExpr | not = oneEvalOf(b);
+        if (one is given) return plainValueExpr(withWholePre(env, one.nid), one, want, st0);
+        const dsp: AStmt | not = directDefer(b);
+        if (dsp is given) return plainValueBlock(env, a, b, want, st0);
+        if (bareTail(a, b) is given) return plainValueBlock(env, a, b, want, st0);
+        if (!a.lifted) {
+            if (armBlockLeaves(b)) return plain(not, resolveBlock(env, b, st0));
+            return plain(not, addDiag(resolveBlock(env, b, st0), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", fallsMsg()));
+        }
+        // `{ statement* lift expression }`
+        const n: int = b.stmts.length;
+        const last: AExpr | not = evalOf(b.stmts[n - 1]);
+        if (last is not) return plain(not, resolveBlock(env, b, st0));
+        let st: AS = st0;
+        let env2: Env = env;
+        let i = 0;
+        for (; i < n - 1; ) {
+            const r: RB = resolveStmt(env2, b.stmts[i], st);
+            env2 = r.env;
+            st = r.st;
+            i = i + 1;
+        }
+        return plainValueExpr(withWholePre(env2, last.nid), last, want, st);
+    }
+
+    // `nid` is a statement's whole value whose lowering places statements before it
+    // (FailCtx `whole` and `pre` — s486: a run-form arm's value, lower.scrml runArmStmts).
+    fn withWholePre(env: Env, nid: int) -> Env {
+        return withPre(withWholeAt(env, nid, "the value of an enclosing arm"), nid);
     }
 
     fn plainMatch(env: Env, e: AExpr, subj: AExpr, arms: AArm[], stmt: boolean, expected: Type | not, st0: AS) -> RX {
@@ -24556,6 +24694,15 @@ ${
         let want: Type | not = expected;
         let result: Type | not = not;
         let parms: PlainArm[] = [];
+        // s486 — the value form whose arms run statements: where the `match` is a statement's
+        // whole value whose lowering places statements before it (FailCtx whole + pre), and an
+        // arm runs statements (armRunsStmts)
+        let run = false;
+        if (!stmt && env.fx.whole == e.nid && env.fx.pre == e.nid) {
+            for (const a0 of arms) {
+                if (armRunsStmts(a0)) run = true;
+            }
+        }
         for (const a of arms) {
             if (a.legacy) st = addDiag(st, env.file, a.span, "W-MATCH-ARROW-LEGACY", "the arm separator `=>` / `->` is deprecated — write `:>` (§18.2; `bun scrml migrate --fix` rewrites it)");
             if (wild) st = addDiag(st, env.file, a.span, "E-SYNTAX-010", afterWildMsg(false));
@@ -24612,7 +24759,7 @@ ${
             if (idx == -1) wild = true;
             st = addFail(st, a.nid, FailFact.FArm(idx, ra.alts));
             let inner: Sym[] = [];
-            if (stmt) {
+            if (stmt || run) {
                 for (const b of patBindsOf(a.pat)) {
                     const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
                     st = rb.st;
@@ -24622,6 +24769,11 @@ ${
             parms = parms.concat([{ nid: a.nid, inner: inner }]);
             if (stmt) {
                 st = resolveArmBody(ra.env, a, a.body, { stmt: true, subj: subj, isMatch: true, what: "", want: not }, st);
+            } else if (run) {
+                const rr: RX = plainArmValueRun(ra.env, a, want, st);
+                st = rr.st;
+                if (want is not) want = rr.x.ty;
+                if (result is not) result = rr.x.ty;
             } else {
                 const rv: RX = plainArmValue(ra.env, a, want, st);
                 st = rv.st;
@@ -24663,12 +24815,19 @@ ${
         }
         const r1: RSym = mint(st, "subject");
         const r2: RSym = mint(r1.st, "arm");
+        let rst: AS = r2.st;
+        let rsym: Sym | not = not;
+        if (run) {
+            const r3: RSym = mint(r2.st, "value");
+            rst = r3.st;
+            rsym = r3.s;
+        }
         // s478 (s478-boot-refinement) — a refused SUBJECT (E-TYPE-024, E-TYPE-VARIANT, …:
         // `sk.code`) refuses the match's coverage too: it was never judged, so the typer does
         // not widen the value by `not` (typePlain coverageRefused — one report per construct;
         // before, `return match p { … }` over a struct `p` was also E-TYPE-031 `string | not`).
-        st = addFail(r2.st, e.nid, FailFact.FPlain({ es: sk.es, kind: sk.kind, maybe: maybe, known: sk.known, wild: wild, exhaustive: exh, notArm: notNamed, refused: covRefused || sk.code != "",
-                                                      stmt: stmt, scrut: r1.s, pick: r2.s, arms: parms }));
+        st = addFail(rst, e.nid, FailFact.FPlain({ es: sk.es, kind: sk.kind, maybe: maybe, known: sk.known, wild: wild, exhaustive: exh, notArm: notNamed, refused: covRefused || sk.code != "",
+                                                      stmt: stmt, scrut: r1.s, pick: r2.s, arms: parms, result: rsym }));
         if (!exh && result is given) result = Type.Maybe(unMaybe(result));
         return plain(result, st);
     }
@@ -30978,7 +31137,7 @@ ${
     }
 
     fn shadowRootMsg(tag: string, attr: string) -> string {
-        return "`<" + tag + " " + attr + ">` declares a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6), so it is refused whether or not the HTML parser would attach one: where the parser honours it (a static value `open` or `closed`, in any case, on a parent that can host a shadow root) it attaches the content to the parent as a shadow root instead of building the element, and the page would not be mounted (SPEC §24.5 item 3); otherwise it is an ordinary `<template>` — leave out `" + attr + "`";
+        return "`<" + tag + " " + attr + ">` is a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6), so it is refused whether or not the HTML parser would attach one: where the parser honours it (a static value `open` or `closed`, in any letter case, on a parent that can host a shadow root) it attaches the content to the parent as a shadow root instead of building the element, and the page would not be mounted (SPEC §24.5 item 3); otherwise it is an ordinary `<template>` — leave out `" + attr + "`";
     }
 
     fn rawTextMsg(tag: string, raw: string) -> string {
@@ -31177,6 +31336,369 @@ ${
 
     fn mkMetaMsg(why: string) -> string {
         return mkMetaPre() + why + mkMetaSuf();
+    }
+
+    // s485-inert-handle-refuse (g-boot-template-inert-use-handle-s485; SPEC §24.6,
+    // ruling:user-voice-scrml.md-S485-inert-use-handle-refuse "as= compiler error") — an `as=` handle on a
+    // component use inside an HTML `<template>`'s content is a compile error, E-DECL-HANDLE-INERT: the
+    // content is inert (§24.6 item 1), the use is never mounted, so the handle could never name a mounted
+    // instance. A use counts as inside such content when it is so in EVERY place it is printed — the rule
+    // print.scrml's inertKids uses for the records it does not construct; the places of slot content are
+    // where print.scrml inserts it (declNsUses / slotNsTable — inertKids judges no slot content, s486
+    // #2218 review NIT-2):
+    //  - the place is a POSITION, a context (mkNsList) and whether an HTML `<template>` above it holds it
+    //    (`ns` live, `ns!` inert: ihPos). An HTML-namespace `template` (isHtmlInNs, as mkElemAt / buildEl
+    //    judge it) makes its children `html!`; a `template` in SVG / MathML is a foreign element, its
+    //    children live; any other element gives its children childNs's context (mkChildNss: both contexts
+    //    for an `annotation-xml` with a bound `encoding`, so one inert and one live arm is live);
+    //  - a declaration's renders are printed in each context its uses and `<*x/>` sites reach (ihCtxTable,
+    //    the least fixed point print.scrml declNsUses computes: a use in content that is itself inert still
+    //    counts — print numbers the context the same) and start live in each: a `<template>` at the top of
+    //    a renders used both in HTML and in SVG is inert in one and live in the other, so a handle in it is
+    //    kept;
+    //  - a use's slot content is printed at the used declaration's `<slot/>` sites (ihSlotTable, the
+    //    positions of those sites, passed-on content followed — print.scrml slotNsTable's contexts, with
+    //    whether a `<template>` holds the site), and is inert where the use is or where the site is;
+    //  - an `if=` / `<match>` arm, an `<each>` row, a `${ for … lift }` row and a nested `<template>` keep
+    //    the position they stand in.
+    // The handles judged are the ones handlesInElem binds (a user declaration's use, not `<*x/>`, with a
+    // name), in a declaration's or the program's own renders, slot content included.
+    type IhUse:struct = { file: string, span: ASpan, tag: string, name: string, poss: string[] }
+    // sites: "<declaration Sym id>|<context>" of the uses / `<*x/>` reached; slots: the positions of the
+    // `<slot/>` sites reached; uses: the `as=` uses reached (when the walk is a renders' own, `own`)
+    type IhOut:struct = { sites: string[], slots: string[], uses: IhUse[] }
+    // the `<slot/>` table: one row per slot-holding declaration (`ids`), five entries a row (mkNsList order)
+    type IhTab:struct = { ids: int[], at: string[][] }
+
+    fn ihPos(ns: string, inert: boolean) -> string {
+        if (inert) return ns + "!";
+        return ns;
+    }
+
+    fn ihInert(p: string) -> boolean {
+        return p.indexOf("!") >= 0;
+    }
+
+    fn ihNsOf(p: string) -> string {
+        if (ihInert(p)) return p.substring(0, p.length - 1);
+        return p;
+    }
+
+    /** `a` with each of `b` not already in it. */
+    fn ihAdd(a: string[], b: string[]) -> string[] {
+        let out: string[] = a;
+        for (const x of b) { if (out.indexOf(x) < 0) out = out.concat([x]); }
+        return out;
+    }
+
+    fn ihNone() -> IhOut {
+        return { sites: [], slots: [], uses: [] };
+    }
+
+    fn ihJoin(a: IhOut, b: IhOut) -> IhOut {
+        return { sites: ihAdd(a.sites, b.sites), slots: ihAdd(a.slots, b.slots), uses: a.uses.concat(b.uses) };
+    }
+
+    fn ihNodes(g: Globals, sa: AS, t: IhTab, file: string, nodes: ANode[], poss: string[], own: boolean) -> IhOut {
+        let out: IhOut = ihNone();
+        if (poss.length == 0) return out;
+        for (const n of nodes) {
+            const k: ANodeK = n.k;
+            const r: IhOut = match k {
+                .Elem(e: e) :> ihElem(g, sa, t, file, e, poss, own),
+                .Text(text: x) :> ihNone(),
+                .Interp(e: x) :> ihNone(),
+                .DeclNode(d: x) :> ihNone(),
+                .Effect(w: x) :> ihNone(),
+                .Run(b: rb0) :> ihNone(),
+                .Request(r: x) :> ihNone(),
+                .Css(c: x) :> ihNone(),
+                .Gather(f: lf) :> ihNodes(g, sa, t, file, rowsOfBlock(lf.body), poss, own)
+            };
+            out = ihJoin(out, r);
+        }
+        return out;
+    }
+
+    fn ihElem(g: Globals, sa: AS, t: IhTab, file: string, e: AElem, poss: string[], own: boolean) -> IhOut {
+        if (e.star) return ihStar(g, sa, t, file, e, poss);
+        if (e.tag == "each") return ihNodes(g, sa, t, file, e.kids, poss, own);
+        if (e.tag == "match") {
+            let am: IhOut = ihNone();
+            for (const k of e.kids) {
+                const arm: AElem | not = elemOfANode(k);
+                if (arm is given) am = ihJoin(am, ihNodes(g, sa, t, file, arm.kids, poss, own));
+            }
+            return am;
+        }
+        if (e.tag == "slot") return { sites: [], slots: poss, uses: [] };
+        if (e.tag == "errors" || e.tag == "db") return ihNone();
+        const d: DeclSrc | not = declNamed(g, file, e.tag);
+        if (d is given) return ihUseOf(g, sa, t, file, e, d, poss, own);
+        if (!isKnownElementName(e.tag)) return ihNodes(g, sa, t, file, e.kids, poss, own);
+        const tl: string = e.tag.toLowerCase();
+        let kp: string[] = [];
+        for (const p of poss) {
+            const ns: string = ihNsOf(p);
+            if (tl == "template" && isHtmlInNs(ns, tl)) {
+                kp = ihAdd(kp, [ihPos(htmlNs(), true)]);
+            } else {
+                for (const cn of mkChildNss(ns, e)) { kp = ihAdd(kp, [ihPos(cn, ihInert(p))]); }
+            }
+        }
+        return ihNodes(g, sa, t, file, e.kids, kp, own);
+    }
+
+    // A use `<d …>` in the positions `poss`: a site of `d` in each context; its `as=` handle (a renders'
+    // own walk); its slot content in the positions of `d`'s `<slot/>` sites, inert where the use is.
+    fn ihUseOf(g: Globals, sa: AS, t: IhTab, file: string, e: AElem, d: DeclSrc, poss: string[], own: boolean) -> IhOut {
+        let sites: string[] = [];
+        for (const p of poss) { sites = ihAdd(sites, [d.info.sym.id + "|" + ihNsOf(p)]); }
+        let uses: IhUse[] = [];
+        if (own) {
+            const as: AAttr | not = attrNamed(e.attrs, "as");
+            if (as is given) {
+                const name: string = bareName(as.value);
+                if (name != "") uses = [{ file: file, span: as.span, tag: e.tag, name: name, poss: poss }];
+            }
+        }
+        const out: IhOut = { sites: sites, slots: [], uses: uses };
+        if (e.kids.length == 0) return out;
+        let cp: string[] = [];
+        for (const p of poss) {
+            for (const q of ihSlotAt(t, d.info.sym.id, ihNsOf(p))) { cp = ihAdd(cp, [ihPos(ihNsOf(q), ihInert(q) || ihInert(p))]); }
+        }
+        return ihJoin(out, ihNodes(g, sa, t, file, e.kids, cp, own));
+    }
+
+    // `<*x/>`, as the resolver recorded it (mkStarFact): the shared instance is a site of `x` (print.scrml
+    // declNsUses .Star); a graph field's state-child bodies and an inlined renders are walked in place.
+    fn ihStar(g: Globals, sa: AS, t: IhTab, file: string, e: AElem, poss: string[]) -> IhOut {
+        const f0: ElemFact | not = elemFactNow(sa, e.nid);
+        if (f0 is not) return ihNone();
+        return ihStarFact(g, sa, t, file, f0, poss);
+    }
+
+    fn ihStarFact(g: Globals, sa: AS, t: IhTab, file: string, f: ElemFact, poss: string[]) -> IhOut {
+        return match f {
+            .MStar(decl: s, inst: i) :> ihStarSites(s, poss),
+            .MStateView(v: v) :> ihStateArms(g, sa, t, file, v, poss),
+            .MInline(v: v) :> ihNodes(g, sa, t, file, v.nodes, poss, false),
+            .MHtml :> ihNone(),
+            .MUse(decl: x) :> ihNone(),
+            .MEach(bind: x) :> ihNone(),
+            .MSlot :> ihNone(),
+            .MErrors(of: x) :> ihNone(),
+            .MDb :> ihNone(),
+            .MMatch(m: x) :> ihNone(),
+            .MSchema :> ihNone()
+        };
+    }
+
+    fn ihStarSites(s: Sym, poss: string[]) -> IhOut {
+        let sites: string[] = [];
+        for (const p of poss) { sites = ihAdd(sites, [s.id + "|" + ihNsOf(p)]); }
+        return { sites: sites, slots: [], uses: [] };
+    }
+
+    fn ihStateArms(g: Globals, sa: AS, t: IhTab, file: string, v: StateView, poss: string[]) -> IhOut {
+        let out: IhOut = ihNone();
+        for (const a of v.arms) { out = ihJoin(out, ihNodes(g, sa, t, file, a.body, poss, false)); }
+        return out;
+    }
+
+    /** The positions `id`'s `<slot/>` sites insert slot content at when its renders are in `ns` (live `ns` for none). */
+    fn ihSlotAt(t: IhTab, id: int, ns: string) -> string[] {
+        const r: int = t.ids.indexOf(id);
+        const k: int = mkNsList().indexOf(ns);
+        if (r < 0 || k < 0) return [ns];
+        const s: string[] = t.at[r * 5 + k];
+        if (s.length == 0) return [ns];
+        return s;
+    }
+
+    // The `<slot/>` table: a least fixed point (each entry only grows, by at most the ten positions), as
+    // mkSlotTable — the first declaration with the symbol, only one whose renders hold a `<slot/>`.
+    // s486 (#2218 review LOW-1 / NIT-3) — a WORKLIST over the rows, as print.scrml slotNsTable: walking
+    // row r reads the entries of the declarations whose uses it reaches — ihUseOf reads ihSlotAt only for
+    // a use it records as a site, and a site is recorded for every use reached whatever the entries hold —
+    // so r is registered as a reader of each holder among its walk's sites, and when a row's entries grow
+    // only its readers are walked again. Each entry grows at most ten times (five contexts, live or
+    // inert), so a row is walked at most 1 + 10 × 5 × (rows it reads) times: a pass-on chain of n
+    // declarations costs O(n) walks in any order, and there is no round cap to cut the fixed point short
+    // (the round-robin's `holders * 10 + 1` was below its own bound of 50 growths a holder).
+    fn ihSlotTable(g: Globals, sa: AS) -> IhTab {
+        let ids: int[] = [];
+        let idStrs: string[] = [];
+        let holders: DeclSrc[] = [];
+        let seen: int[] = [];
+        for (const d of g.decls) {
+            if (!d.isProgram && seen.indexOf(d.info.sym.id) < 0) {
+                seen = seen.concat([d.info.sym.id]);
+                if (mkHoldsSlot(rendersNodes(d))) {
+                    ids = ids.concat([d.info.sym.id]);
+                    idStrs = idStrs.concat(["" + d.info.sym.id]);
+                    holders = holders.concat([d]);
+                }
+            }
+        }
+        let at: string[][] = [];
+        let readers: int[][] = [];
+        let work: int[] = [];
+        let queued: boolean[] = [];
+        let r0: int = 0;
+        for (const h of holders) {
+            for (const ns of mkNsList()) { at = at.concat([[]]); }
+            readers = readers.concat([[]]);
+            work = work.concat([r0]);
+            queued = queued.concat([true]);
+            r0 = r0 + 1;
+        }
+        let head: int = 0;
+        for (; head < work.length; ) {
+            const row: int = work[head];
+            head = head + 1;
+            queued[row] = false;
+            const h: DeclSrc = holders[row];
+            let grew: boolean = false;
+            let k: int = 0;
+            for (const ns of mkNsList()) {
+                const o: IhOut = ihNodes(g, sa, { ids: ids, at: at }, h.file, rendersNodes(h), [ns], false);
+                const next: string[] = ihAdd(at[row * 5 + k], o.slots);
+                if (next.length != at[row * 5 + k].length) {
+                    at[row * 5 + k] = next;
+                    grew = true;
+                }
+                for (const site of o.sites) {
+                    const q: int = idStrs.indexOf(site.substring(0, site.indexOf("|")));
+                    if (q >= 0 && readers[q].indexOf(row) < 0) readers[q] = readers[q].concat([row]);
+                }
+                k = k + 1;
+            }
+            if (grew) {
+                for (const u of readers[row]) {
+                    if (!queued[u]) {
+                        work = work.concat([u]);
+                        queued[u] = true;
+                    }
+                }
+            }
+        }
+        return { ids: ids, at: at };
+    }
+
+    // The contexts each declaration's renders are printed in (print.scrml declNsUses): the program's in
+    // HTML; a use or `<*x/>` site in a renders walked in context C adds C to `x`'s. A least fixed point.
+    // One row per declaration of `g.decls` (`ctx[i]`, in the same order).
+    // s486 (#2218 review LOW-1) — a WORKLIST: a declaration is walked again only when its own context set
+    // grew (its sites are its walk's, in its contexts), and a site's declaration is found through a table
+    // built once (`same`: the rows of each symbol, keyed by its first row) instead of a scan of `g.decls`
+    // per site. A set grows at most five times, so a declaration is walked at most six times — no round cap.
+    fn ihCtxTable(g: Globals, sa: AS, t: IhTab) -> string[][] {
+        let ctx: string[][] = [];
+        let idStrs: string[] = [];
+        let same: int[][] = [];
+        let work: int[] = [];
+        let queued: boolean[] = [];
+        let i0: int = 0;
+        for (const d of g.decls) {
+            same = same.concat([[]]);
+            if (d.isProgram) {
+                ctx = ctx.concat([[htmlNs()]]);
+                idStrs = idStrs.concat([""]);
+                work = work.concat([i0]);
+                queued = queued.concat([true]);
+            } else {
+                ctx = ctx.concat([[]]);
+                idStrs = idStrs.concat(["" + d.info.sym.id]);
+                queued = queued.concat([false]);
+            }
+            i0 = i0 + 1;
+        }
+        let i1: int = 0;
+        for (const d1 of g.decls) {
+            if (!d1.isProgram) {
+                const f: int = idStrs.indexOf(idStrs[i1]);
+                same[f] = same[f].concat([i1]);
+            }
+            i1 = i1 + 1;
+        }
+        let head: int = 0;
+        for (; head < work.length; ) {
+            const row: int = work[head];
+            head = head + 1;
+            queued[row] = false;
+            const d: DeclSrc = g.decls[row];
+            for (const site of ihNodes(g, sa, t, d.file, rendersNodes(d), ctx[row], false).sites) {
+                const bar: int = site.indexOf("|");
+                const f: int = idStrs.indexOf(site.substring(0, bar));
+                const ns: string = site.substring(bar + 1);
+                if (f >= 0) {
+                    for (const j of same[f]) {
+                        if (ctx[j].indexOf(ns) < 0) {
+                            ctx[j] = ctx[j].concat([ns]);
+                            if (!queued[j]) {
+                                work = work.concat([j]);
+                                queued[j] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ctx;
+    }
+
+    // Does `nodes` hold an element named `template` (any case) at any depth? (a cheap gate: no `<template>`, no inert content)
+    fn ihHasTpl(nodes: ANode[]) -> boolean {
+        for (const n of nodes) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given) {
+                if (e.tag.toLowerCase() == "template" || ihHasTpl(e.kids)) return true;
+            } else {
+                const k: ANodeK = n.k;
+                const h: boolean = match k {
+                    .Gather(f: lf) :> ihHasTpl(rowsOfBlock(lf.body)),
+                    // no-default-arm: one question of a node — can it hold an element
+                    _ :> false
+                };
+                if (h) return true;
+            }
+        }
+        return false;
+    }
+
+    fn inertHandleMsg(u: IhUse) -> string {
+        return "`as=" + u.name + "` on `<" + u.tag + ">` names a use inside an HTML `<template>`'s content, which is inert (SPEC §24.6): the use is never mounted wherever the `<template>` is printed, so the handle `@" + u.name + "` could never name a mounted instance — remove `as=" + u.name + "`, or move `<" + u.tag + ">` out of the `<template>`";
+    }
+
+    fn inertHandleDiags(g: Globals, st0: AS) -> AS {
+        if (g.handles.length == 0) return st0;
+        let any: boolean = false;
+        for (const ds of g.decls) {
+            if (!any && ihHasTpl(rendersNodes(ds))) any = true;
+            if (!any) {
+                for (const sb of stateBodyLists(ds)) { if (ihHasTpl(sb)) any = true; }
+            }
+        }
+        if (!any) return st0;
+        const t: IhTab = ihSlotTable(g, st0);
+        const ctx: string[][] = ihCtxTable(g, st0, t);
+        let st: AS = st0;
+        let i: int = 0;
+        for (const ds of g.decls) {
+            if (fileErrs(g.files, ds.file).length == 0) {
+                let poss: string[] = ctx[i];
+                if (poss.length == 0) poss = [htmlNs()];
+                for (const u of ihNodes(g, st0, t, ds.file, rendersNodes(ds), poss, true).uses) {
+                    let live: boolean = false;
+                    for (const p of u.poss) { if (!ihInert(p)) live = true; }
+                    if (!live && u.poss.length > 0) st = addDiag(st, u.file, u.span, "E-DECL-HANDLE-INERT", inertHandleMsg(u));
+                }
+            }
+            i = i + 1;
+        }
+        return st;
     }
 
     fn mkMetaPre() -> string {
@@ -47849,7 +48371,13 @@ ${
             }
             const body: AArmBody = a.body;
             const one: AExpr | not = plainOneExpr(body);
+            // s486: the value an arm yields, typed — its one expression, or (the run form,
+            // PlainMatch.result) what its statement-holding block `lift`s; none for an arm
+            // that leaves (§18.4 "contributes no type to the arm unification")
+            let yv: AExpr | not = one;
+            let yvt: VType = VType.Unknown;
             if (m.stmt || one is not) {
+                yv = not;
                 for (const x of armExprOf(body)) {
                     if (assignValue(x) is given) {
                         ts = typeStmtExpr(aenv, x, ts);
@@ -47858,9 +48386,19 @@ ${
                     }
                 }
                 for (const b2 of armBlockOf(body)) { ts = typeBlock(aenv, b2, ts); }
+                if (!m.stmt && m.result is given) {
+                    yv = liftedValueOf(body, a.lifted);
+                    const yv0: AExpr | not = yv;
+                    if (yv0 is given) yvt = exprType0(ts, yv0.nid);
+                }
             } else {
                 const r: RVT = typeExpr(aenv, one, ts);
                 ts = r.ts;
+                yvt = r.vt;
+            }
+            const yx: AExpr | not = yv;
+            if (yx is given) {
+                const r: RVT = rvt(yvt, ts);
                 if (first) {
                     vt = r.vt;
                 } else if (!conflict) {
@@ -47883,7 +48421,7 @@ ${
                         i = i + 1;
                     }
                     if (clash.length > 0) {
-                        if (!hasErrIn(env.errs, one.span)) ts = report(ts, env, one.span, "E-TYPE-001", "the arms of this `match` produce types with no subtype relationship — this arm (`" + patLabel(a.pat) + "`) produces " + vtTypesName(r.vt) + ", and so does not unify with the arm(s) " + clash.join(", ") + " — a `match`'s arms produce one type, or types that unify (`T` with `T | not`, `int` with `number`, a type with a choice that holds it) (§18.4 rule 3)");
+                        if (!hasErrIn(env.errs, yx.span)) ts = report(ts, env, yx.span, "E-TYPE-001", "the arms of this `match` produce types with no subtype relationship — this arm (`" + patLabel(a.pat) + "`) produces " + vtTypesName(r.vt) + ", and so does not unify with the arm(s) " + clash.join(", ") + " — a `match`'s arms produce one type, or types that unify (`T` with `T | not`, `int` with `number`, a type with a choice that holds it) (§18.4 rule 3)");
                         conflict = true;
                         vt = VType.Unknown;
                     } else {
@@ -47958,6 +48496,17 @@ ${
             .OneOf(ts: xs) :> typeName(xs[0]),
             .Partial(ts: xs) :> "unresolved"
         };
+    }
+
+    // s486 — what a statement-holding block arm yields: its LAST statement when the arm is
+    // `lifted` (the parser keeps `lift e` as that expression statement), else not.
+    fn liftedValueOf(body: AArmBody, lifted: boolean) -> AExpr | not {
+        if (!lifted) return not;
+        for (const b of armBlockOf(body)) {
+            const n: int = b.stmts.length;
+            if (n > 0) return evalOf(b.stmts[n - 1]);
+        }
+        return not;
     }
 
     // The one expression a value-position arm is (`e`, or `{ e }`), else not.
@@ -64555,6 +65104,8 @@ ${
         st = phaseB(ra.g, st);
         // s474 (review of #1727): markup the HTML parser restructures (SPEC §24.5)
         st = markupParseDiags(ra.g, st);
+        // s485: an `as=` handle on a use inside an HTML `<template>`'s content (SPEC §24.6)
+        st = inertHandleDiags(ra.g, st);
         st = strayEffects(files, st);
         // s473 (§21.3.3 rule 15): a declared `:host` handle is not data
         st = hostCellDiags(ra.g, hostTypeDataDiags(ra.g.types, st));

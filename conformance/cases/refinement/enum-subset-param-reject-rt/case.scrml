@@ -4,7 +4,7 @@ ${
     <bad>: Role = .Viewer
     <shown>: string = "none"
     function promote(r: Role oneOf([.Admin, .Editor])) {
-        @shown = "promoted"
+        @shown = "promoted";
     }
 }
 <program>

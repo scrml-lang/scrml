@@ -3,19 +3,19 @@ ${
     <m>: number = -5
     <done>: string = ""
     function elem() {
-        let a: number(>0)[] = [1, 2]
-        a[0] = @m
-        @done = @done + "e"
+        let a: number(>0)[] = [1, 2];
+        a[0] = @m;
+        @done = @done + "e";
     }
     function pushBad() {
-        let a: number(>0)[] = [1, 2]
-        a.push(@m)
-        @done = @done + "p"
+        let a: number(>0)[] = [1, 2];
+        a.push(@m);
+        @done = @done + "p";
     }
     function dec() {
-        let k: number(>0) = 1
-        k--
-        @done = @done + "d"
+        let k: number(>0) = 1;
+        k--;
+        @done = @done + "d";
     }
     function assignBad() {
         let l: L = { u: "a", n: 1 };
@@ -23,14 +23,14 @@ ${
         @done = @done + "a";
     }
     function destructure() {
-        let { n }: L = { u: "a", n: @m }
-        @done = @done + "s"
+        let { n }: L = { u: "a", n: @m };
+        @done = @done + "s";
     }
     function exprArrow() {
-        let k: number(>0) = 1
-        const f = (d) => (k = d)
-        f(@m)
-        @done = @done + "x"
+        let k: number(>0) = 1;
+        const f = (d) => (k = d);
+        f(@m);
+        @done = @done + "x";
     }
 }
 <program>

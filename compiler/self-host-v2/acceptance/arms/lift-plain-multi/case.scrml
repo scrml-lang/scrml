@@ -1,0 +1,21 @@
+// §18.5: a plain-value `match` arm block with statements yields its value with `lift` (S469);
+// §18.2: a leaving arm leaves the function. s486: built where the `match` is a statement's whole value.
+<program>
+    type Guess:enum = { Yes, No, Skip }
+    let <g:Guess=.No/>
+    function say(x: Guess) -> string {
+        return match x {
+            .Yes :> "y",
+            .No :> {
+                const t: string = "n";
+                lift t;
+            },
+            .Skip :> return "skipped"
+        };
+    }
+    <main>
+        <button id="yes" onclick={ @g = .Yes; }>yes</button>
+        <p id="o">${say(@g)}</p>
+        <p id="s">${say(Guess.Skip)}</p>
+    </main>
+</program>

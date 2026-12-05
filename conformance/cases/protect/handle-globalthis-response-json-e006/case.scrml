@@ -5,8 +5,8 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function handle(request, resolve) {
-        const u = ?{`SELECT id, name, passwordHash FROM users WHERE id = 1`}.get() !{ _ :> not }
-        return globalThis.Response.json(u)
+        const u = ?{`SELECT id, name, passwordHash FROM users WHERE id = 1`}.get() !{ _ :> not };
+        return globalThis.Response.json(u);
       }
     }
   </db>

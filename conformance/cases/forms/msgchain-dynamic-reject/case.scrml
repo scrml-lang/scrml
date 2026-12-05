@@ -1,6 +1,6 @@
 <program>
 ${
-    const greeting = "please fill this"
+    const greeting = "please fill this";
     <signup>
         <name req(greeting)> = <input id="name" type="text"/>
     </>

@@ -4159,7 +4159,11 @@ ${
     // A handled value, read where it stands: its Attempt's result.
     fn handledRead(c: LC, e: AExpr) -> Expr {
         const pm: PlainMatch | not = plainFactIn(c.t, e.nid);
-        if (pm is given) return plainMatchExpr(c, e, pm);       // s469: the plain-value `match`
+        if (pm is given) {
+            const res: Sym | not = pm.result;
+            if (res is given) return Expr.Local(res);            // s486: the run form — its statements stand before (attemptsFor)
+            return plainMatchExpr(c, e, pm);                     // s469: the plain-value `match`
+        }
         const h: HandledFact | not = handledFactOf(c.t, e.nid);
         if (h is not) return missing();
         return Expr.Local(h.result);
@@ -4370,6 +4374,16 @@ ${
         return [];
     }
 
+    // s486 — the VALUE form whose arms run statements (analyze's PlainMatch.result): `result`
+    // declared `not` (the value of a subject no arm takes, as the value form gives), then the
+    // statement form, each arm writing its value to `result` (runArmStmts). The statement it
+    // is the whole value of reads `result` (handledRead).
+    fn plainRunStmts(c: LC, e: AExpr, m: PlainMatch) -> Stmt[] {
+        const res: Sym | not = m.result;
+        if (res is not) return [];
+        return [Stmt.Let(res, Expr.Lit(Literal.Absent))].concat(plainMatchStmts(c, e, m));
+    }
+
     fn plainMatchStmts(c: LC, e: AExpr, m: PlainMatch) -> Stmt[] {
         const subj: AExpr | not = plainSubjectOf(e);
         if (subj is not) return [];
@@ -4415,12 +4429,64 @@ ${
                 j = j + 1;
             }
         }
+        const res: Sym | not = m.result;
+        if (res is given) return block(pre.concat(runArmStmts(c, a, res)));
         const body: AArmBody = a.body;
         const rest: Stmt[] = match body {
             .ArmExpr(e: x) :> evalStmt(c, x),
             .ArmBlock(b: b) :> lowerBlock(c, b).stmts
         };
         return block(pre.concat(rest));
+    }
+
+    // s486 — a run-form arm: its statements in order, then its value written to `res` — its
+    // one expression, or the operand of its closing `lift` (§18.5). An arm that leaves
+    // (`return` / `fail` / `break` / `continue`, §18.2) is its statements alone: it never
+    // reaches the write (analyze admitted nothing else).
+    fn runArmStmts(c: LC, a: AArm, res: Sym) -> Stmt[] {
+        const body: AArmBody = a.body;
+        return match body {
+            .ArmExpr(e: x) :> valueInto(c, x, res),
+            .ArmBlock(b: b) :> runBlockStmts(c, a, b, res)
+        };
+    }
+
+    fn runBlockStmts(c: LC, a: AArm, b: ABlock, res: Sym) -> Stmt[] {
+        const n: int = b.stmts.length;
+        if (n == 1) {
+            const one: AExpr | not = evalExprOf(b.stmts[0]);
+            if (one is given) return valueInto(c, one, res);
+        }
+        if (!a.lifted || n == 0) return lowerBlock(c, b).stmts;
+        const last: AExpr | not = evalExprOf(b.stmts[n - 1]);
+        if (last is not) return lowerBlock(c, b).stmts;
+        const head: ABlock = { nid: b.nid, span: b.span, stmts: b.stmts.slice(0, n - 1) };
+        return lowerBlock(c, head).stmts.concat(valueInto(c, last, res));
+    }
+
+    // A whole value written to `res`: what it needs first (a hoisted wait, a handling form's
+    // Attempt, a nested run form, a removal's read — as a `let` initializer has), then the write.
+    fn valueInto(c: LC, x: AExpr, res: Sym) -> Stmt[] {
+        return hoistExpr(c, x).concat(attemptsFor(c, x)).concat(removalPre(c, x)).concat([Stmt.Assign(res, lowerExpr(c, x), [])]);
+    }
+
+    fn evalExprOf(s: AStmt) -> AExpr | not {
+        const k: AStmtK = s.k;
+        return match k {
+            .Eval(e: x) :> x,
+            .Local(name: n) :> not,
+            .Return(e: x) :> not,
+            .If(cond: x) :> not,
+            .Given(name: n) :> not,
+            .For(f: x) :> not,
+            .Break(label: x) :> not,
+            .Continue(label: x) :> not,
+            .EffectStmt(w: w) :> not,
+            .Defer(body: d) :> not,
+            .Fail(f: x) :> not,
+            .Lift(what: x) :> not,
+            .LocalFn(f: x) :> not
+        };
     }
 
     // s469 — `E.toEnum(s)` (§14.4.1): a `match` on the string with one `===`
@@ -4449,6 +4515,9 @@ ${
     // The Attempt a whole value needs (none when it is not a handled one).
     fn attemptsFor(c: LC, e: AExpr | not) -> Stmt[] {
         if (e is not) return [];
+        // s486: the plain `match` whose arms run statements stands before its statement too
+        const pm: PlainMatch | not = plainFactIn(c.t, e.nid);
+        if (pm is given) return plainRunStmts(c, e, pm);
         const h: HandledFact | not = handledFactOf(c.t, e.nid);
         if (h is not) return [];
         if (suspendAtOf(c.t.server.plan, e.nid) is given) return [];    // s454: hoisted with its Suspend (hoistExpr)
@@ -6526,19 +6595,80 @@ ${
     // one string search in place of one pair of key builds per field already in the list (a Star's
     // list of 300 fields took 3.6 million key builds in gen3 seed 816). The same fields, in the same
     // order: a field is added when no field before it (in `xs` or added from `ys`) has its key.
+    //
+    // s485 (lane s485-lower-rdia-binds, gap g-boot-lower-diamond-ladder-binds-exponential-s485): the test
+    // is no longer a search of that string. A search per field of `ys` over the keys so far is
+    // quadratic in the list: a Star whose declaration mounts a diamond ladder, each rung binding its
+    // own field (rdia — 2^n - 1 live rung instances n deep, each named once in the row's Reach), merged
+    // its 16383 fields into the empty row list in 1.97 of `lower`'s 2.01 s at 14 deep (16 deep: 28.6 s).
+    // Now the keys of `ys` are sorted once (by key, then position — one order whatever order the
+    // host's sort visits them in), so y is the first of its key among `ys` exactly when it heads its
+    // run of equal keys; and a field of `xs` with y's key is found by a binary search of the sorted
+    // keys. y is added when it heads its run and no field of `xs` has its key — the rule above: a
+    // field before it with its key is either in `xs` or an earlier y of the same run.
+    // O((|xs| + |ys|) · log |ys|) key comparisons in place of O(|xs| + |ys|²) characters. One field
+    // (the common merge: one bind, one use's single shared value) takes `addOne`, the same rule for a
+    // run of one: no sort and no tapes, which on small merges cost more than the search they replace
+    // (rdia80, ~all merges of one field: `lower` +20% before addOne). Keys are compared with `<` only
+    // (`==` on a string is a structural comparison here): in ascending keys, a key heads its run when
+    // the one before it is less, and the first key not less than k is k when k is not less than it.
     fn addFields(xs: ValidityOf[], ys: ValidityOf[]) -> ValidityOf[] {
         if (ys.length == 0) return xs;
-        let out: ValidityOf[] = xs;
-        let keys: string = "|";
-        for (const x of xs) { keys = keys + fieldKey(x) + "|"; }
-        for (const y of ys) {
-            const k: string = fieldKey(y) + "|";
-            if (keys.indexOf("|" + k) < 0) {
-                out = out.concat([y]);
-                keys = keys + k;
+        if (ys.length == 1) return addOne(xs, ys[0]);
+        const yk: string[] = ys.map(y => fieldKey(y));
+        let pos: int[] = yk.map(k => 0);
+        let j: int = 0;
+        for (; j < yk.length; ) {
+            pos[j] = j;
+            j = j + 1;
+        }
+        const byKey: int[] = pos.map(q => q).sort((a, b) => keyOrder(yk, a, b));
+        const sk: string[] = byKey.map(q => yk[q]);
+        let keep: boolean[] = yk.map(k => false);
+        keep[byKey[0]] = true;
+        let g: int = 1;
+        for (; g < byKey.length; ) {
+            keep[byKey[g]] = sk[g - 1] < sk[g];
+            g = g + 1;
+        }
+        for (const x of xs) {
+            const at: int = sortedFirst(sk, fieldKey(x));
+            if (at >= 0) keep[byKey[at]] = false;
+        }
+        return xs.concat(pos.filter(q => keep[q]).map(q => ys[q]));
+    }
+
+    // addFields for one field: `xs` with y added when no field of `xs` has its key.
+    fn addOne(xs: ValidityOf[], y: ValidityOf) -> ValidityOf[] {
+        const k: string = fieldKey(y);
+        for (const x of xs) {
+            const kx: string = fieldKey(x);
+            if (!(kx < k) && !(k < kx)) return xs;
+        }
+        return xs.concat([y]);
+    }
+
+    // `yk[a]` against `yk[b]`, ties by position: negative when a goes first.
+    fn keyOrder(yk: string[], a: int, b: int) -> int {
+        if (yk[a] < yk[b]) return -1;
+        if (yk[b] < yk[a]) return 1;
+        return a - b;
+    }
+
+    // The first position of `k` in the ascending `sk`, or -1.
+    fn sortedFirst(sk: string[], k: string) -> int {
+        let lo: int = 0;
+        let hi: int = sk.length;
+        for (; lo < hi; ) {
+            const mid: int = Math.floor((lo + hi) / 2);
+            if (sk[mid] < k) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
-        return out;
+        if (lo < sk.length && !(k < sk[lo])) return lo;
+        return -1;
     }
 
     fn fieldKey(v: ValidityOf) -> string {

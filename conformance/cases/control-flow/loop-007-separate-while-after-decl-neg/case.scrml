@@ -1,6 +1,6 @@
 ${
     <n> = 0
-    let x = 5
-    while (@n < 3) { @n = @n + 1 }
+    let x = 5;
+    while (@n < 3) { @n = @n + 1; }
 }
 <p>x</>

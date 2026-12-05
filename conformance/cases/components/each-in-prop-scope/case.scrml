@@ -7,7 +7,7 @@ const TodoList = <ul id="list" props={ items: Todo[] }>
 </ul>
 <todos>: Todo[] = [{ id: "1", name: "alpha" }, { id: "2", name: "beta" }]
 function addGamma() {
-    @todos = [...@todos, { id: "3", name: "gamma" }]
+    @todos = [...@todos, { id: "3", name: "gamma" }];
 }
 <button id="add" onclick=addGamma()>Add</>
 <TodoList items=@todos />

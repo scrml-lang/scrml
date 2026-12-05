@@ -1,10 +1,10 @@
 ${
     <m>: number = -5
     function g() {
-        let k: number(>0) = 1
-        const f = () => { k = @m; }
-        f()
-        return k
+        let k: number(>0) = 1;
+        const f = () => { k = @m; };
+        f();
+        return k;
     }
 }
 <program>

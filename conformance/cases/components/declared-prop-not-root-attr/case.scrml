@@ -18,7 +18,7 @@ const Card = <div class="card" props={ title: string, href: string, disabled: bo
         </each>
     </ul>
     <ol id="lift">
-        ${ for (r of @rows) { lift <li><Card title=r.t href=r.url disabled=@off id="c-lift"/></li> } }
+        ${ for (r of @rows) { lift <li><Card title=r.t href=r.url disabled=@off id="c-lift"/></li>; } }
     </ol>
     <div id="arm">
         <match for=Phase on=@phase>

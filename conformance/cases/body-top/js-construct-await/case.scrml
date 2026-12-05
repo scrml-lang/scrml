@@ -1,5 +1,5 @@
 <program>
 function g() { return 1; }
-await g()
+await g();
 <p>x</p>
 </program>

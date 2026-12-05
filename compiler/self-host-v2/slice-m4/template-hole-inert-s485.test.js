@@ -20,7 +20,8 @@
 // bootstrap now leaves it the same (ruling:user-voice-scrml.md-S485-template-content-inert): nothing is mounted or
 // wired there — a use inside is numbered, never mounted, and (lane s485-inert-use-records,
 // g-boot-template-inert-use-records-built-s485) its record is not constructed either (print.scrml inertKids; the
-// last describe below), unless an `as=` handle or a gate names it. A hole that
+// last describe below), unless a gate names it (an `as=` handle on such a use is a compile error,
+// E-DECL-HANDLE-INERT, SPEC §24.6 item 4: slice-m4/inert-handle-refuse-s485.test.js). A hole that
 // needs no node (an `<effect>`, a body-top `${ const … }`, a `<request>`) is logic, wired as anywhere. A
 // `<template>` in SVG / MathML is a foreign element: its children are live child nodes, as before.
 //
@@ -198,11 +199,10 @@ describe("S485: an inert use's record is not constructed (numbering kept)", () =
     expect([count("kq"), count("kl"), count("kd2")]).toEqual([0, 1, 1]);
   });
 
-  test("kept: an inert use with an `as=` handle — analyze admits a read through it, so its record is built", async () => {
-    const { js, count } = await load(Q, `<template><kq as=h/></template><b id="hv">\${@h.q}</b>`);
-    expect(document.getElementById("hv").textContent).toBe("7");
-    expect(count("kq")).toBe(1);
-    expect(js).not.toContain("never constructed");
+  // s485-inert-handle-refuse: the printer's `as=` keep is gone — such a program never reaches it (E-DECL-HANDLE-INERT)
+  test("an inert use with an `as=` handle is refused at compile time (it was kept constructed for the handle)", () => {
+    const r = frontEnd(mods, [{ path: "t.scrml", src: P(Q, `<template><kq as=h/></template><b id="hv">\${@h.q}</b>`) }]);
+    expect(r.diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual(["E-DECL-HANDLE-INERT"]);
   });
 
   test("kept: an inert use a form gate names through a `<*w/>` (InstRef.Kid) — the gate reads its record", async () => {
@@ -225,6 +225,12 @@ describe("S485: an inert use's record is not constructed (numbering kept)", () =
     const both = js(`${G}\n<kb t:string="c">\n</> renders <g><template><kg/></template><kg/></g>`, `<svg><kb/></svg><div><kb/></div>`);
     expect(both).not.toContain("never constructed");
     expect(factory(both, "kb")).toMatch(/inst\$\.kids\[0 \/\* kg \*\/\] = mk_kg_\w+\(/);
+    // #2212 review F1: the HTML context first (the table ANDs every context, not only the first) — a use and a `<*kb/>`
+    for (const view of [`<div><kb/></div><svg><kb/></svg>`, `<div><*kb/></div><svg><*kb/></svg>`]) {
+      const hf = js(`${G}\n<kb t:string="c">\n</> renders <g><template><kg/></template><kg/></g>`, view);
+      expect(hf).not.toContain("never constructed");
+      expect(factory(hf, "kb")).toMatch(/inst\$\.kids\[0 \/\* kg \*\/\] = mk_kg_\w+\(/);
+    }
     const M = `<km t:string="c">\n  let <q:int=7/>\n</> renders <mi>\${q}</mi>`;
     const enc = js(`${M}\nlet <enc:string="text/html"/>`, `<math><annotation-xml encoding=(@enc)><template><km/></template></annotation-xml></math>`);
     expect(enc).not.toContain("never constructed");

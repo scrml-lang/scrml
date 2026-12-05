@@ -3,7 +3,7 @@ ${
     <no>: string = "no"
     <shown>: string = "none"
     function confirm(answer: string(eq("yes"))) {
-        @shown = answer
+        @shown = answer;
     }
 }
 <program>

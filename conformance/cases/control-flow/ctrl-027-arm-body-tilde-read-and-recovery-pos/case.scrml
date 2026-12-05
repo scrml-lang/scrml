@@ -30,8 +30,8 @@ ${
             lift "found";
         } else {
             lift "neg";
-        }
-        return label
+        };
+        return label;
     }
 }
 

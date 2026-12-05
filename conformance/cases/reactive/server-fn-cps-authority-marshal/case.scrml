@@ -4,10 +4,10 @@
       <sc server> = 0
       <log> = []
       function bump() {
-        @log = ?{`UPDATE prices SET n = ${@sc} + 1 RETURNING n`}.all()
+        @log = ?{`UPDATE prices SET n = ${@sc} + 1 RETURNING n`}.all();
       }
     }
     <button on:click={ bump() !{ .Transport(_) :> return }; }>Bump</button>
-    <ul>${ for (let r of @log) { lift <li>${r.n}</li> } }</ul>
+    <ul>${ for (let r of @log) { lift <li>${r.n}</li>; } }</ul>
   </db>
 </program>

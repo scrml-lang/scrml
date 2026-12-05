@@ -5,10 +5,10 @@ ${
     <shown>: string = "none"
     <listed>: string = "none"
     function pick(v: number(>0) | Role) {
-        @shown = "ok"
+        @shown = "ok";
     }
     function list(v: number(>0) | string[]) {
-        @listed = "ok"
+        @listed = "ok";
     }
 }
 <program>

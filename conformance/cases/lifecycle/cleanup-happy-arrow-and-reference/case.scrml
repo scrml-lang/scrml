@@ -4,10 +4,10 @@
   <div>
     ${
       function teardown() {
-        return 1
+        return 1;
       }
-      cleanup(() => { teardown() })
-      cleanup(teardown)
+      cleanup(() => { teardown(); });
+      cleanup(teardown);
     }
   </div>
 </program>

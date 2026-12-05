@@ -4,7 +4,7 @@ ${
         not :> log("absent"),
         given n :> log("present")
     }
-    function log(s: string) { let _ = s }
+    function log(s: string) { let _ = s; }
 }
 <program>
     <p>ok</>

@@ -1,7 +1,7 @@
 ${
     function loadRows() {
         const q = "SELECT id FROM tasks";
-        return ?{q}.all()
+        return ?{q}.all();
     }
 }
 <program db="./app.db">

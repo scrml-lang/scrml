@@ -4,7 +4,7 @@ ${
     function plain() { return 1; }
 }
 
-${ const Btn = <button props={ onSave: function } onclick=onSave>go</> }
+${ const Btn = <button props={ onSave: function } onclick=onSave>go</>; }
 
 <Btn onSave=risky/>
 <Btn onSave=plain/>
