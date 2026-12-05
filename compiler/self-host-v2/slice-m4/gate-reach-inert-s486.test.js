@@ -1,0 +1,205 @@
+// gate-reach-inert-s486.test.js — lane s486-gate-reach (gap g-boot-template-inert-use-gate-reach-s485, MED).
+// Run in happy-dom (the submit gate is the runtime's `rt.gate`, wired by the printer).
+//
+// Governing text. SPEC §24.6: "A dynamic value written inside that content is **inert**. This covers … a bound
+// or reactive attribute, an event handler, `bind:` … a component use" and item 1: "The compiled page SHALL NOT
+// update, wire or mount an inert value, at load or after any change. … no component use is mounted there."
+// §55.17.3 step 1: "Mark `touched = true` on every **bound validated value** of the form — every value that
+// carries validators … whose `bind:` is on a native control inside the form (the §55.17.2 rule 1 composed
+// subtree)"; step 3: "If **any** of those values has `isValid == false`, cancel the submission".
+//
+// Before (origin/main 78b5a094e, Chromium and happy-dom): a form's gate counted a validated value bound inside
+// an HTML `<template>`'s content — a control never in the page, never filled — so the submit was blocked on
+// every attempt. Probes (~/.cache/scrml/review/s486-gate-reach/probes): `gatestar` (`<w>` renders
+// `<div><template><kq/></template><kq/></div>`, `<form><*w/>…`: filling the one visible email and submitting
+// never ran `save()`; the gate read `shared_w().kids[0]`, the inert use), `gateinert2` (only the inert use:
+// no input shown, the form never submits while `@w.isValid` reads true), and the same through the form's own
+// markup (`tplbind`), `<*w/>`'s own field (`starbind`), a use's shared value (`useshared`, `starshared`) and a
+// kid of an inert kid (`nested`). Now the gate pass (lower.scrml) reads every list with its inert content cut
+// (core.scrml inertPruned / mountedInert — the rule the printer uses for the records it does not construct).
+
+import { describe, test, expect, beforeAll, afterEach } from "bun:test";
+import { loadM2 } from "./harness.js";
+import { frontEndNoUnusedLint as frontEnd } from "../slice-m2/no-unused-lint.js";
+import { loadProgram, expectNoPageErrors, warmLoadProgram, instancesOf } from "../slice-m1/load-program.js";
+
+let mods;
+beforeAll(() => { ({ mods } = loadM2()); warmLoadProgram(); }, { timeout: 120000 });
+afterEach(() => expectNoPageErrors());
+
+const clean = (src) => {
+  const r = frontEnd(mods, [{ path: "g.scrml", src }]);
+  expect(r.diags.filter((d) => d.severity === "Error").map((d) => `${d.code}: ${d.message}`)).toEqual([]);
+  expect(mods.check.checkCore(r.core)).toEqual([]);
+  return r.core;
+};
+const $ = (sel) => document.querySelector(sel);
+const type = (el, v) => { el.value = v; el.dispatchEvent(new window.Event("input", { bubbles: true })); };
+function submit() {
+  expectNoPageErrors();
+  const e = new window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: null });
+  $("form").dispatchEvent(e);
+  expectNoPageErrors();
+  return e;
+}
+const after = () => $("#after").textContent;
+// the gate's list of validity reads, as printed
+const gateList = (js) => {
+  const m = /rt\.gate\(scope\$, n\$\w+, \(\) => \[(.*)\]\);/.exec(js);
+  expect(m).not.toBeNull();
+  return m[1];
+};
+
+// `<kq>`: one required email, bound to a visible input. `decls`: more declarations; `form`: the form's inside.
+const KQ = `<kq note:string="n">
+    let <email:string="" req length(>=5)/>
+        renders <input type="email" bind:value=@email/>
+</>
+renders <span><*email/></span>`;
+const prog = (decls, form, tail = "") => `<program>
+let <calls:int=0/>
+${KQ}
+${decls}
+function save() { @calls = @calls + 1; }
+<main id="o">
+<form onsubmit=save()>${form}<button type="submit">s</button></form>
+<b id="after">\${@calls}${tail}</b>
+</main>
+</program>
+`;
+const W = (renders) => `<w note:string="w">
+    let <z:int=0/>
+</>
+renders ${renders}`;
+
+let seq = 0;
+async function load(src) {
+  const { rt, out } = await loadProgram(clean(src), "s486gate-" + seq++);
+  return { js: out.js, rt };
+}
+
+describe("a form gate reaches no use inside an HTML `<template>`'s content (§24.6 item 1, §55.17.3)", () => {
+  test("gatestar — `<*w/>` whose renders holds an inert `<kq/>` then a live one: the live field alone gates", async () => {
+    const { js, rt } = await load(prog(W(`<div><template><kq/></template><kq/></div>`), `<*w/>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(shared_w\w*\(\)\.kids\[1 \/\* kq \*\/\], 1 \/\* email \*\/\)$/);
+    expect(instancesOf(rt, "kq").length).toBe(1);
+    const inputs = document.querySelectorAll("input");
+    expect(inputs.length).toBe(1);
+    // the visible field is empty: blocked (the live control still gates)
+    expect(submit().defaultPrevented).toBe(true);
+    expect(after()).toBe("0");
+    // filled: the submit runs (main: blocked forever by the inert kid 0)
+    type(inputs[0], "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+
+  test("gatectl (control) — the same without the `<template>`: blocked empty, runs when filled", async () => {
+    const { js } = await load(prog(W(`<div><kq/></div>`), `<*w/>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(shared_w\w*\(\)\.kids\[0 \/\* kq \*\/\], 1 \/\* email \*\/\)$/);
+    expect(submit().defaultPrevented).toBe(true);
+    expect(after()).toBe("0");
+    type($("input"), "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+
+  test("gateinert2 — `<w>` renders only an inert `<kq/>`: nothing gates, the submit runs, `@w.isValid` agrees (true)", async () => {
+    const { js, rt } = await load(prog(W(`<div><template><kq/></template></div>`), `<*w/>`, `|\${@w.isValid}`));
+    expect(gateList(js)).toBe("");
+    expect(js).toContain("// kids[0] <kq> is inside an HTML <template>'s content: inert, never constructed (SPEC §24.6)");
+    expect(instancesOf(rt, "kq").length).toBe(0);
+    expect(document.querySelectorAll("input").length).toBe(0);
+    expect(after()).toBe("0|true");
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1|true");
+  });
+
+  test("gatedirect (unchanged) — a USE `<w/>`: its own fields gate through its renders' Reach; the inert use adds none", async () => {
+    const { js } = await load(prog(W(`<div><template><kq/></template><kq/></div>`), `<w/>`));
+    expect(gateList(js)).toBe("");
+    expect(submit().defaultPrevented).toBe(true);
+    expect(after()).toBe("0");
+    type($("input"), "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+
+  test("nested — a live kid of an inert kid (`<template><v/></template>`, v renders `<kq/>`) is not named either", async () => {
+    const V = `<v note:string="v">\n    let <z:int=0/>\n</>\nrenders <i><kq/></i>`;
+    const { js, rt } = await load(prog(`${V}\n${W(`<div><template><v/></template><kq/></div>`)}`, `<*w/>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(shared_w\w*\(\)\.kids\[1 \/\* kq \*\/\], 1 \/\* email \*\/\)$/);
+    expect(instancesOf(rt, "kq").length).toBe(1);
+    expect(instancesOf(rt, "v").length).toBe(0);
+    type($("input"), "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+});
+
+describe("the same rule for every list the gate reads — a bind in inert content gates nothing", () => {
+  const EM = `let <email:string="" req length(>=5)/>`;
+  test("tplbind — the form's own `<template>` holds a bound validated control", async () => {
+    const { js } = await load(prog(EM, `<template><input type="email" bind:value=@email/></template>`));
+    expect(gateList(js)).toBe("");
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+
+  test("starbind — `<*w/>`'s OWN validated field bound only in a `<template>` of its renders", async () => {
+    const WB = `<w note:string="w">\n    let <em:string="" req length(>=5)/>\n        renders <input type="email" bind:value=@em/>\n</>\nrenders <div><template><*em/></template></div>`;
+    const { js } = await load(prog(WB, `<*w/>`));
+    expect(gateList(js)).toBe("");
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+
+  for (const [name, site] of [["useshared — a use `<w/>`", `<w/>`], ["starshared — `<*w/>`", `<*w/>`]]) {
+    test(`${name}: a shared value bound by a use inside a \`<template>\` of w's renders`, async () => {
+      const KS = `<ks note:string="n">\n    let <z:int=0/>\n</>\nrenders <span><input type="email" bind:value=@email/></span>`;
+      const { js } = await load(prog(`${EM}\n${KS}\n${W(`<div><template><ks/></template></div>`)}`, site));
+      expect(gateList(js)).toBe("");
+      expect(submit().defaultPrevented).toBe(false);
+      expect(after()).toBe("1");
+    });
+  }
+
+  test("slot content at an inert `<slot/>` site gates nothing; at a live one it gates (passed-on content followed)", async () => {
+    const IN = `<x note:string="x">\n    let <z:int=0/>\n</>\nrenders <div><template><slot/></template></div>`;
+    const LIVE = `<x note:string="x">\n    let <z:int=0/>\n</>\nrenders <div><slot/></div>`;
+    const PASS = (x) => `${x}\n<y note:string="y">\n    let <z:int=0/>\n</>\nrenders <p><x><slot/></x></p>`;
+    const ctl = `<input type="email" bind:value=@email/>`;
+    for (const [decls, site, gated] of [
+      [IN, `<x>${ctl}</x>`, false], [LIVE, `<x>${ctl}</x>`, true],
+      [PASS(IN), `<y>${ctl}</y>`, false], [PASS(LIVE), `<y>${ctl}</y>`, true],
+    ]) {
+      const js = mods.print.printProgram(clean(prog(`${EM}\n${decls}`, site)), "s.client.js", "scrml-runtime.js").js;
+      expect([site, decls.includes("<template>"), gateList(js) !== ""]).toEqual([site, decls.includes("<template>"), gated]);
+    }
+  });
+});
+
+describe("contexts: inert in EVERY context the renders is printed in (core.scrml mountedInert, the printer's rule)", () => {
+  const js = (decls, form) => mods.print.printProgram(clean(prog(decls, form)), "c.client.js", "scrml-runtime.js").js;
+  // `<kg>`: kq's field, rendered so it holds in SVG content too (a `<g>`, the control in `foreignObject`)
+  const KG = `<kg note:string="n">
+    let <email:string="" req length(>=5)/>
+        renders <input type="email" bind:value=@email/>
+</>
+renders <g><foreignObject><*email/></foreignObject></g>`;
+  test("a `template` in SVG is a foreign element whose children are live: its use is named", () => {
+    const out = js(`${KG}\n${W(`<svg><template><kg/></template></svg>`)}`, `<*w/>`);
+    expect(gateList(out)).toMatch(/kids\[0 \/\* kg \*\/\], 1 \/\* email \*\/\)/);
+    expect(out).not.toContain("never constructed");
+  });
+  test("an HTML `<template>` in `foreignObject` is inert: not named, not built", () => {
+    const out = js(W(`<svg><foreignObject><template><kq/></template></foreignObject></svg>`), `<*w/>`);
+    expect(gateList(out)).toBe("");
+    expect(out).toContain("never constructed");
+  });
+  test("a declaration printed in HTML and in SVG: a top-level `<template>` is live in SVG, so its use is built and named", () => {
+    const out = js(`${KG}\n${W(`<template><kg/></template>`)}`, `<*w/><svg><*w/></svg>`);
+    expect(gateList(out)).toMatch(/kids\[0 \/\* kg \*\/\], 1 \/\* email \*\/\)/);
+    expect(out).not.toContain("never constructed");
+  });
+});
