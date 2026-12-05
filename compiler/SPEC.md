@@ -50211,7 +50211,10 @@ value with no validators is not judged by this rule.
 > such content cut, by the rule the printer uses for the component records it does not construct: inert at every position the
 > markup is printed at (`core.scrml` `mountedInert` / `inertPruned`). A `template` in SVG / MathML is a foreign element and its
 > controls gate as before. Residuals: `g-boot-gate-reach-inert-every-context-s486` (a declaration also printed where the use is
-> live), `g-boot-gate-info-counts-inert-s486` (the I-FORM-SUBMIT-GATED list and `novalidate` still count such a control).
+> live), `g-boot-gate-info-counts-inert-s486` (the I-FORM-SUBMIT-GATED list and `novalidate` still counted such a control —
+> resolved S486, lane s486-analyze-inert-gate: `compiler/self-host-v2/analyze.scrml` `inertElemIndex` judges inert content by the
+> same rule, and such a control adds no `novalidate`, since §55.17.2 rule 2 makes every `novalidate` form a gated form — a
+> `novalidate` with nothing gated turned off the author's native validation, #2237 review MED-1).
 > **Direction of change:** bootstrap semantics-changed (a submit that was always blocked now runs when the visible fields are
 > valid); impl#1: Nominal (no gate).
 
