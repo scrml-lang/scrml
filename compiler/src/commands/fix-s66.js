@@ -1422,7 +1422,7 @@ function inferOwnValueType(e, ctx) {
   if (!e || typeof e !== "object") return out("an initializer impl#1 did not parse");
   switch (e.kind) {
     case "lit":
-      if (e.litType === "number") return { type: Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? "")) ? "int" : "number" };
+      if (e.litType === "number") return Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? "")) ? { type: "int", jsNumber: true } : { type: "number" };
       if (e.litType === "string") return { type: "string" };
       if (e.litType === "bool" || e.litType === "boolean") return { type: "bool" };
       if (e.litType === "template" && !e.hasInterpolation) return { type: "string" };
@@ -1434,7 +1434,7 @@ function inferOwnValueType(e, ctx) {
       if (e.op !== "-") return out(`the operator \`${e.op}\``);
       const a = inferOwnValueType(e.argument, ctx);
       if (a.outside) return a;
-      return NUMERIC.has(a.type) ? { type: a.type } : out(`unary \`-\` over \`${a.type}\``);
+      return NUMERIC.has(a.type) ? { type: a.type, jsNumber: a.jsNumber } : out(`unary \`-\` over \`${a.type}\``);
     }
     case "binary": {
       const isArith = ARITH_OPS.has(e.op) || e.op === "/";
@@ -1447,7 +1447,7 @@ function inferOwnValueType(e, ctx) {
       if (e.op === "+" && l.type === "string" && r.type === "string") return { type: "string" };
       if (!NUMERIC.has(l.type) || !NUMERIC.has(r.type)) return out(`\`${e.op}\` over \`${l.type}\` and \`${r.type}\``);
       if (e.op === "/") return l.type === "int" && r.type === "int" ? out("`/` between two `int`s (E-INT-DIVISION)") : { type: "number" };
-      return { type: l.type === "int" && r.type === "int" ? "int" : "number" };
+      return l.type === "int" && r.type === "int" ? { type: "int", jsNumber: !!(l.jsNumber && r.jsNumber) } : { type: "number" };
     }
     case "ternary": {
       const t = inferOwnValueType(e.condition, ctx);
@@ -1458,7 +1458,7 @@ function inferOwnValueType(e, ctx) {
       const b = inferOwnValueType(e.alternate, ctx);
       if (b.outside) return b;
       const j = joinBase(a.type, b.type);
-      return j ? { type: j } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
+      return j ? { type: j, jsNumber: j === "int" && !!(a.jsNumber && b.jsNumber) } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
     }
     case "member": {
       if (e.optional) return out("an optional chain `?.`");
@@ -1469,7 +1469,7 @@ function inferOwnValueType(e, ctx) {
       if (e.property !== "length") return out(`the member path \`.${e.property}\``);
       const m = inferOwnValueType(o, ctx);
       if (m.outside) return m;
-      return m.type === "string" || /\[\]$/.test(m.type) ? { type: "int" } : out(`\`.length\` of \`${m.type}\``);
+      return m.type === "string" || /\[\]$/.test(m.type) ? { type: "int", jsNumber: true } : out(`\`.length\` of \`${m.type}\``);
     }
     case "call": {
       if (e.optional) return out("an optional call `?.()`");
@@ -2052,8 +2052,11 @@ export function fixS66(source, opts = {}) {
   // Rule 5: "An own value written without `:T` whose initializer is not a literal takes its type from
   // its INITIALIZER, and from nothing else". The type is computed from the inferable set and WRITTEN
   // (rule 9 requires `:T` at `persist=` / server / export, and a written base type means the same as
-  // the inferred one — rule 6). An `int` result is spelled `:number`, as an untyped integer literal
-  // is (impl#1 has no `int` inference): `int` would newly make `/` on the cell E-INT-DIVISION.
+  // the inferred one — rule 6). An `int` result whose int-ness comes only from untyped integer
+  // literals or `.length` (`jsNumber` — impl#1 reads those as JS numbers, it has no `int` inference)
+  // is spelled `:number`, as an untyped integer literal cell is: `int` would newly make `/` on the
+  // cell E-INT-DIVISION. An `int` that a DECLARED type gives (an `int` cell, a `-> int` return) stays
+  // `int`, as the existing rules carry an `int` annotation verbatim.
   // Anything outside the set stays reported, never guessed.
   {
     const fnDecls = new Map();
@@ -2081,7 +2084,7 @@ export function fixS66(source, opts = {}) {
       visiting.push(name);
       const res = inferOwnValueType(dd.node.initExpr, ctx);
       visiting.pop();
-      const fin = res.outside ? res : { type: res.type, written: res.type === "int" ? "number" : res.type };
+      const fin = res.outside ? res : { type: res.type, jsNumber: !!res.jsNumber, written: res.type === "int" && res.jsNumber ? "number" : res.type };
       inferred.set(name, fin);
       return fin.outside ? fin : { type: fin.written };
     };
@@ -2097,7 +2100,7 @@ export function fixS66(source, opts = {}) {
         const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
       } else {
-        if (res.type === "int" && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
+        if (res.type === "int" && res.jsNumber && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer impl#1 reads as a JS number feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
         if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
         type = res.written;
       }

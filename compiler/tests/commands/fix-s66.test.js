@@ -1177,6 +1177,13 @@ describe("§16 O35(d) — untyped non-literal own values (§66.3 rules 5–10)",
     expect(out).toContain(`let <d:Doc=(Doc.Note("hi"))/>`);
   });
 
+  test("an `int` a DECLARED type gives stays `int` (an `int` cell, a `-> int` return); literal-only int → number", () => {
+    const out = clean(wrapP(`fn half(n: int) -> int { return n }\n<a>: int = 4\n<b> = half(2)\n<c> = @a * 2\n<p>\${@b}\${@c}</p>`));
+    expect(out).toContain("let <b:int=(half(2))/>");
+    expect(out).toContain("let <c:int=(@a * 2)/>");
+    expect(blocked(wrapP(`<a>: int = 4\n<d> = @a / 2\n<p>\${@d}</p>`), "E-INT-DIVISION").output).toContain("<d> = @a / 2");
+  });
+
   test("rule 9: a server cell gets its type WRITTEN (the boundary requires `:T`)", () => {
     expect(clean(wrapP(`<a> = 1\n<b server> = @a * 2\n<p>\${@b}</p>`))).toContain("let <b:number=(@a * 2) server/>");
   });
