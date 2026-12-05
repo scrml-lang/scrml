@@ -1896,6 +1896,14 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`).output).toContain("<n:number=5/>");
   });
 
+  test("a component call site (an uppercase tag — impl#1's pre-NR test) makes an attribute unclear; an HTML element's does not", () => {
+    const src = "<program>\n${ import { Tag } from \"./tag.scrml\" }\n<b> = 5\n<Tag n=@b/>\n<p id=\"x\">${@b}</p>\n</program>\n";
+    const r = fix(src, { auxSources: { "tag.scrml": "${ export const Tag = <span>x</span> }\n" } });
+    expect(r.output).toContain("<b> = 5");
+    expect(reasons(r)).toContain("a component attribute");
+    expect(clean(wrapP(`<b> = 5\n<p id="x" data-n=@b>\${@b}</p>`))).toContain("<b:number=5/>");
+  });
+
   test("LOW-2: a `${…}` bound parameter in a `?{}` query is read, not an unjudged write; its expression is code", () => {
     const sel = (e) => `server function s() { return ?{\`SELECT name FROM t WHERE id = \${${e}}\`}.all(); }`;
     // a plain `${@b}` is neutral — with an `int` use elsewhere the cell is `:int` (was refused: "a write impl#1's tree cannot judge")
