@@ -126,8 +126,10 @@ describe("§1 rhs-decl", () => {
   test("a write-implying modifier (`server`, `persist=`, `debounced=`…) → let, carried into the opener", () => {
     const out = clean(wrapP(`<v debounced=1s> = "a"\n<p>\${@v}</p>`));
     expect(out).toContain(`let <v="a" debounced=1s/>`);
-    // S486 r1: an untyped int cell under one — its writes come from outside this file's code: unclear
-    refusedInt(wrapP(`<v debounced=1s> = 0\n<p>\${@v}</p>`), "<v debounced=1s> = 0", "a write-implying attribute");
+    // S486 r1: `debounced=` times the program's own writes — an int cell's writes are judged as usual
+    expect(clean(wrapP(`<v debounced=1s> = 0\n<p>\${@v}</p>`))).toContain("let <v:number=0 debounced=1s/>");
+    // a `server` / `persist` cell's value comes from outside the program's writes: unclear → refused
+    refusedInt(wrapP(`<v server> = 0\n<p>\${@v}</p>`), "<v server> = 0", "a `server` / `persist` cell");
   });
 
   test("a `^{}` meta block makes every cell written", () => {
@@ -1846,8 +1848,10 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
 
   test("HIGH-1 (b): a write whose value the tree cannot judge is unclear → refused, never number-only", () => {
     refusedInt(wrapP(`<b> = 5\nfunction g() { [@b] = [2]; }\n<button onclick=g()>g</button>\n<p>\${@b}</p>`), "<b> = 5", "a write impl#1's tree cannot judge");
-    // a write-implying modifier: the value comes from outside the program's own writes
-    refusedInt(wrapP(`<v persist> = 0\nfunction g() { @v = @v + 1; }\n<button onclick=g()>g</button>\n<p>\${@v}</p>`), "<v persist> = 0", "a write-implying attribute");
+    // `persist`: the value comes from storage, outside the program's own writes — unclear
+    refusedInt(wrapP(`<v persist> = 0\nfunction g() { @v = @v + 1; }\n<button onclick=g()>g</button>\n<p>\${@v}</p>`), "<v persist> = 0", "a `server` / `persist` cell");
+    // `throttled=` only times the program's own writes: judged as usual (display only → `:number`)
+    expect(clean(wrapP(`<y throttled=100ms> = 0\n<p>\${@y}</p>`))).toContain("let <y:number=0 throttled=100ms/>");
   });
 
   test("HIGH-1 (b): `bind:value` on the whole cell is a float write (impl#1 writes `Number(text)`) — number-only, not unclear", () => {
