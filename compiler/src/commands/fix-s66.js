@@ -1077,8 +1077,16 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
     // A component definition's markup body is read with impl#1's component-body parser.
     const body = isNode ? componentBodyOf(n) : null;
     if (body !== null) for (const ev of componentEvents(body, n.name ?? n.exportedName, filePath, stack)) push({ ...ev, span: own });
+    // A `?{…}` query's text is SQL; each `${…}` in it is a bound parameter — an expression, read with
+    // impl#1's parsers (impl#1 binds it; the SQL text around it is not scrml code) — S239 #2233 LOW-2.
+    const sqlQuery = isNode && n.kind === "sql" && typeof n.query === "string";
+    if (sqlQuery) {
+      for (const seg of sliceTemplateText(n.query, { bare: true }).segments) {
+        if (seg.kind === "expr" && seg.text.includes("@")) for (const ev of rawTextEvents(seg.text, filePath, stack)) push({ ...ev, span: own });
+      }
+    }
     for (const [k, v] of Object.entries(n)) {
-      if (k === "span" || (body !== null && k === "raw")) continue;
+      if (k === "span" || (body !== null && k === "raw") || (sqlQuery && k === "query")) continue;
       if (typeof v === "string") { if (v.includes("@")) for (const ev of rawTextEvents(v, filePath, stack)) push({ ...ev, span: own }); }
       else if (v && typeof v === "object") visit(v, own);
     }
@@ -1855,10 +1863,11 @@ export function useEvents(root, cx) {
         case "text":
           return mentions(n.value, SINK_NEUTRAL, xm); // prose
         case "sql": {
-          // `${@x}` / `${local}` in a query is a bound parameter: its numeric kind does not matter
-          mentions(n, SINK_NEUTRAL, xm);
-          const q = typeof n.query === "string" ? n.query : "";
-          for (const m of q.matchAll(/\$\{([^}]*)\}/g)) for (const w of m[1].match(/[A-Za-z_$][\w$]*/g) ?? []) if (x.scope.get(w)) push(x.scope.get(w), SINK_NEUTRAL, xm, true);
+          // `${…}` in a query is a bound parameter: its value's numeric kind does not matter — but the
+          // expression is code (`${pick(@x)}` passes `@x` to `pick`), read like a template's
+          // interpolation (S239 #2233 LOW-2; the HIGH-1 class). The SQL text around it is data.
+          if (typeof n.query === "string") templateUses(n.query, xm, true);
+          mentions(Object.entries(n).filter(([k]) => k !== "query" && k !== "span").map(([, v]) => v), SINK_NEUTRAL, xm);
           return;
         }
         case "guarded-expr": {
