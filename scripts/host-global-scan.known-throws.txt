@@ -102,6 +102,9 @@
 [esm] conformance/cases/markup-handler/s437-r4-dangling-else-engine-neg/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/markup-handler/s437-r4-dangling-else-match-neg/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/markup-handler/s437-r4-dangling-else-top-neg/case.scrml  # emit-client-esm: Unexpected token
+[esm] conformance/cases/match-block/block-arm-tail-after-block-statement/case.scrml  # emit-client-esm: Unexpected token (impl#1 rejects it: its value IIFE does not lower a block arm's closing S469 `lift` (E-MU-001) — XFAIL on impl#1, g-impl1-value-iife-arm-lift-unlowered-s486; S486 #2229)
+[esm] conformance/cases/match-block/member-assign-tail-voids-all-paths/case.scrml  # emit-client-esm: Unexpected token (impl#1 rejects it: its value IIFE emits a block arm's closing S469 `lift` verbatim (E-CODEGEN-INVALID-LOGIC) — XFAIL on impl#1, g-impl1-value-iife-arm-lift-unlowered-s486; S486 #2229)
+[esm] conformance/cases/match-block/value-arm-void-tail-positions-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:T=v/>` cell form; an expect-reject case: E-TYPE-001, §18.4 — XFAIL on impl#1, g-impl1-value-match-void-arm-accepted-s486; S486 #2229)
 [esm] conformance/cases/match-codes/e-match-arm-markup-in-value-pos/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/match-codes/e-match-for-required-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/match-codes/e-scope-redeclare-arm-binder-element-pos/case.scrml  # emit-client-esm: Argument name clash (an expect-reject case: E-SCOPE-REDECLARE §7.3.3, the repeated arm binder, S479)
