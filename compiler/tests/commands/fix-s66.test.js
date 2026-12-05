@@ -1543,13 +1543,14 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
       "<c:int=@b/>", "let <c:int=\n (@b)/>", "<c=@b/>", "let <c/>", "const <d/>", "export <e/>", "/* <c:int=1/> */",
       "<c:struct>", "<swatch n:int=@b/>", "<swatch\n  n:int=\n  @b/>", "<swatch n:int | not=@b/>", "<swatch n:int |\n  not=@b/>",
       "<swatch data-n:int=@b/>", "<swatch n:int(>0)=@b/>", "<swatch n:(not to int)=@b/>", "<swatch n:int(!= 3)=@b/>", "<swatch a=\"x\"n:int=@b/>",
+      "<swatch onfoo:int=@b/>", "<swatch one:int=@b/>",
     ];
     for (const t of yes) expect([t, hasS66Opener(t)]).toEqual([t, true]);
     const no = [
       "<a> = 5", "const <d> = @a * 2", "<c>: int = @b", "<p class=\"x\">a /* b</p>", "<program>\n</program>", "< db src=\"t.db\">",
       "a < b ? c : d", "import { x } from \"scrml:store\"", "<a href=\"https://x.y\">", "<b class=\"p-2 hover:bg-red-600\" onclick=f()>",
       ".btn:hover { color:red; }", "type Status:enum = { A, B }", "<Loading : \"x\">", "<input bind:value=@b class:on=@b style:x=@b/>",
-      "<swatch n:int/>", "<swatch n:int =@b/>",
+      "<swatch n:int/>", "<swatch n:int =@b/>", "<channel name=\"c\" onclient:open=${f()} onserver:message=${g()}>",
     ];
     for (const t of no) expect([t, hasS66Opener(t)]).toEqual([t, false]);
   });
