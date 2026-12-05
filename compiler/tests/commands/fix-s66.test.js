@@ -22,7 +22,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, re
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fixS66, S66_RULES, hasS66Opener, astWrites, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes } from "../../src/commands/fix-s66.js";
+import { fixS66, S66_RULES, hasS66Opener, astWrites, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents } from "../../src/commands/fix-s66.js";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -1862,6 +1862,25 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
       const r = twice(wrapP(`<b> = 5\n<c> = true\n<i>: int = 0\n<f>: number = 0\nfunction g() { let h = @b; ${blockText} @i = h; }\n<button id="g" onclick=g()>g</button>\n<p id="x">\${@f}</p>`));
       expect(r.output).not.toContain("<b:number");
     }
+  });
+
+  test("LOW-1 (M5): useEvents — a block's `let` is its own local; after the block the name is the OUTER one (impl#1 branch, raw `{ … }` block)", () => {
+    for (const blockText of ["if (@c) { let h = 2.5; @f = h; }", "{ let h = 2.5; @f = h; }"]) {
+      const src = wrapP(`<b> = 5\n<c> = true\n<i>: int = 0\n<f>: number = 0\nfunction g() { let h = @b; ${blockText} @i = h; }\n<button id="g" onclick=g()>g</button>`);
+      const ast = buildAST(splitBlocks("t.scrml", src)).ast;
+      const { events, locals } = useEvents(ast, { sig: () => null, fields: () => null, nonIntCell: () => false, filePath: "t.scrml", source: src });
+      const hs = locals.filter((l) => l.name === "h");
+      expect(hs.length).toBe(2);
+      const intoI = events.filter((e) => e.pseudo && e.sink.k === "cell" && e.sink.name === "i");
+      expect(intoI.map((e) => e.name)).toEqual([hs[0].id]); // `@i = h` reads the outer `h` (← `@b`)
+      const intoF = events.filter((e) => e.pseudo && e.sink.k === "cell" && e.sink.name === "f");
+      expect(intoF.map((e) => e.name)).toEqual([hs[1].id]); // `@f = h` inside the block reads the inner one
+    }
+  });
+
+  test("HIGH-1 write side: a write inside a quoted `${…}` is read with impl#1's parsers — a float write → `:number`, not refused", () => {
+    const out = clean(wrapP(`<b> = 1\n<p id="x" title="\${@b = 2.5}">x</p>`));
+    expect(out).toContain("let <b:number=1/>");
   });
 
   test("LOW-1 (M5): a local's mention the tree does not hold (a `for` head's initializer, a `when` body) refuses the cell — the coverage check, pinned", () => {
