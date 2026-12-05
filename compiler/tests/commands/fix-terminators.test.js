@@ -324,11 +324,15 @@ describe("S480 r1 (PR #2025 review) — F2 / F3 / F4 and the verify's withdraw /
   });
 
   // The verify's withdraw path: an edit impl#1 reads differently is bisected out and reported, the rest kept.
-  test("verify: an edit that changes impl#1's reading is withdrawn and reported; the others are kept", () => {
-    const src = "${\n    let placeholder\n    placeholder = \"later\"\n}\n<p>${placeholder}</>\n";
+  // S486 (e): the withdrawn edit takes the rest of ITS statement list with it (a list is rewritten whole
+  // or left as written); another list keeps its edits.
+  test("verify: an edit that changes impl#1's reading is withdrawn and reported, with its list; the other lists are kept", () => {
+    const src = "${\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const shown = \"x\"\n    console.log(shown)\n}\n<p>${placeholder}</>\n";
     const r = fixTerminators(src, { filePath: F });
-    expect(r.blockers.map((b) => `${b.line}: ${b.reason}`).join("\n")).toContain("2: inserting `;` here changes impl#1's reading");
-    expect(r.output).toBe("${\n    let placeholder\n    placeholder = \"later\";\n}\n<p>${placeholder}</>\n");
+    const why = r.blockers.map((b) => `${b.line}: ${b.reason}`).join("\n");
+    expect(why).toContain("2: inserting `;` here changes impl#1's reading");
+    expect(why).toContain("3: not inserted: another `;` of the same list could not be inserted");
+    expect(r.output).toBe("${\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const shown = \"x\";\n    console.log(shown);\n}\n<p>${placeholder}</>\n");
   });
 
   // allowNonCompiling (measurement / conformance-twin only; no shipped path runs the terminator rules with
@@ -336,12 +340,13 @@ describe("S480 r1 (PR #2025 review) — F2 / F3 / F4 and the verify's withdraw /
   // edit that changes them is still withdrawn — it does NOT turn the verify off. Without it, a file impl#1
   // does not compile gets no edit at all.
   test("allowNonCompiling: edits on a non-compiling file are still compared (codes + artifacts); without it, none are made", () => {
-    const src = "<program>\n${\n    let a = 1\n    let placeholder\n    placeholder = \"later\"\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n";
+    const src = "<program>\n${\n    let a = 1\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const b = 2\n    console.log(b)\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n";
     const strict = fixTerminators(src, { filePath: F });
     expect(strict.changed).toBe(false);
     expect(strict.blockers.map((b) => b.reason).join("\n")).toContain("cannot verify");
     const loose = fixTerminators(src, { filePath: F, allowNonCompiling: true });
-    expect(loose.output).toBe("<program>\n${\n    let a = 1;\n    let placeholder\n    placeholder = \"later\";\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n");
+    // (the first block's list lost its line-4 `;`, so none of its `;` goes in — S486 (e))
+    expect(loose.output).toBe("<program>\n${\n    let a = 1\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const b = 2;\n    console.log(b);\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n");
     expect(loose.blockers.map((b) => `${b.line}: ${b.reason}`).join("\n")).toContain("4: inserting `;` here changes impl#1's reading");
   });
 });
