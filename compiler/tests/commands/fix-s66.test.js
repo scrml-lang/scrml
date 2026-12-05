@@ -1415,19 +1415,19 @@ describe("§18 r3 — idempotence of the int-reader refusal; `${}` in a no-progr
     for (const t of ["int", "int|not", "int(>0)", "(int|not)", "integer"]) {
       for (const reader of [`let <c:${t}=@b/>`, `<c:${t}=(@b + 1)/>`, `let <c:${t}=(\n  @b * 2\n)/>`]) {
         const src = wrapP(`<b> = 5 + 3\n${reader}\n<p id="c">\${@c}</p>`);
-        const r = blocked(src, "feeds an `int`-typed reader");
+        const r = blocked(src, "may already hold a §66 declaration"); // r4: refused whoever reads it
         expect(r.output).toBe(src);
       }
     }
     // the literal path too
     const src = wrapP(`<a> = 5\nlet <c:int=@a/>\n<button onclick=\${@a = 2.5}>x</button>\n<p>\${@c}</p>`);
-    expect(blocked(src, "feeds an `int`-typed reader").output).toBe(src);
+    expect(blocked(src, "may already hold a §66 declaration").output).toBe(src);
   });
 
   test("(r2 MED-A → r4) a §66 opener typed `number` / admitting `number`, or one in a comment, is not an int reader — but the file is half-migrated, so the cell is refused (r4), never `:number`", () => {
     for (const reader of ["let <c:number=@b/>", "let <c:int|number=@b/>", "// let <c:int=@b/>", "/* <c:int=@b/> */"]) {
       const src = wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`);
-      const r = blocked(src, "already holds a §66 opener");
+      const r = blocked(src, "may already hold a §66 declaration");
       expect(r.output).toBe(src);
     }
     // the same readers in the legacy dialect: tree-complete, not int readers → `:number`
@@ -1468,7 +1468,7 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     const r = twice(src);
     expect(r.output).toBe(src);
     noIntAsNumber(r.output);
-    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("already holds a §66 opener");
+    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
   });
 
   test("NEGATIVE (r3 HIGH-B, cases10/slashstar): a prose `/*` before the reader — refused, run 1 and run 2", () => {
@@ -1492,14 +1492,26 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     noIntAsNumber(r.output);
   });
 
-  test("a reader the scan DOES see still promotes an all-int literal cell to `:int` (multi-character names: `@total` is not `@tot`)", () => {
-    const r = twice(wrapP(`<tot> = 5\n<total> = 5\nlet <c:int=@total/>\n<p>\${@c}\${@tot}</p>`));
+  test("`:int` promotion reads the TREE's legacy readers, by full name (`@total` is not `@tot` — S239 r3 L-B mutant Mr)", () => {
+    const r = twice(wrapP(`<tot> = 5\n<total> = 5\n<c>: int = @total\n<p>\${@c}\${@tot}</p>`));
     expect(r.output).toContain("<total:int=5/>");
-    expect(r.output).toContain("<tot> = 5"); // not an int reader's cell, half-migrated: refused
-    noIntAsNumber(r.output);
-    const r2 = twice(wrapP(`<tot> = 5\n<total> = 5\nlet <c:int=@tot/>\n<p>\${@c}\${@total}</p>`));
+    expect(r.output).toContain("<tot:number=5/>");
+    const r2 = twice(wrapP(`<tot> = 5\n<total> = 5\n<c>: int = @tot + 1\n<p>\${@c}\${@total}</p>`));
     expect(r2.output).toContain("<tot:int=5/>");
-    expect(r2.output).toContain("<total> = 5");
+    expect(r2.output).toContain("<total:number=5/>");
+    // a §66 reader is not in the tree: in a half-migrated file the cell is refused, not promoted —
+    // so run 2 cannot promote a cell run 1 refused (the reader set does not grow across runs)
+    const half = wrapP(`<tot> = 5\n<total> = 5\nlet <c:int=@total/>\n<p>\${@c}\${@tot}</p>`);
+    expect(twice(half).output).toBe(half);
+  });
+
+  test("NEGATIVE: a TYPED ATTRIBUTE reader (§66.2.2 (ii); r3 never counted one) — `:number` there is E-TYPE-031 on the bootstrap; refused", () => {
+    for (const reader of ["<swatch n:int=@b/>", "<swatch\n  data-n:int |\n  not=(@b)>\n</>", "<swatch label:Count=@b/>"]) {
+      const src = wrapP(`<b> = 5 + 3\n<a> = 5\n${reader}\n<p>\${@a}\${@b}</p>`);
+      const r = twice(src);
+      expect(r.output).toBe(src);
+      noIntAsNumber(r.output);
+    }
   });
 
   test("over-refusal is the price: ANY §66 opener (even an unrelated `:string` one) refuses the `:number`-spelled int cells; a pure-legacy file still writes them", () => {
@@ -1522,12 +1534,23 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     for (const lib of ["let <c:int=\n  (@b)/>\n", "<p>glob /* all</p>\nlet <c:int=@b/>\n"]) {
       const r = fix(src, { auxSources: { "lib.scrml": lib } });
       expect(r.output).toBe(src);
-      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("already holds a §66 opener");
+      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
     }
   });
 
-  test("hasS66Opener: any opener shape counts; legacy declarations and markup do not", () => {
-    for (const t of ["<c:int=@b/>", "let <c:int=\n (@b)/>", "<c=@b/>", "let <c/>", "const <d/>", "export <e/>", "/* <c:int=1/> */", "< c : int = 1/>"]) expect(hasS66Opener(t)).toBe(true);
-    for (const t of ["<a> = 5", "const <d> = @a * 2", "<c>: int = @b", "<p class=\"x\">a /* b</p>", "<program>\n</program>", "< db src=\"t.db\">", "a < b ? c : d"]) expect(hasS66Opener(t)).toBe(false);
+  test("hasS66Opener: every §66 declaration shape that reads counts; legacy declarations, markup, URLs, CSS, utility classes do not", () => {
+    const yes = [
+      "<c:int=@b/>", "let <c:int=\n (@b)/>", "<c=@b/>", "let <c/>", "const <d/>", "export <e/>", "/* <c:int=1/> */",
+      "<c:struct>", "<swatch n:int=@b/>", "<swatch\n  n:int=\n  @b/>", "<swatch n:int | not=@b/>", "<swatch n:int |\n  not=@b/>",
+      "<swatch data-n:int=@b/>", "<swatch n:int(>0)=@b/>", "<swatch n:(not to int)=@b/>", "<swatch n:int(!= 3)=@b/>", "<swatch a=\"x\"n:int=@b/>",
+    ];
+    for (const t of yes) expect([t, hasS66Opener(t)]).toEqual([t, true]);
+    const no = [
+      "<a> = 5", "const <d> = @a * 2", "<c>: int = @b", "<p class=\"x\">a /* b</p>", "<program>\n</program>", "< db src=\"t.db\">",
+      "a < b ? c : d", "import { x } from \"scrml:store\"", "<a href=\"https://x.y\">", "<b class=\"p-2 hover:bg-red-600\" onclick=f()>",
+      ".btn:hover { color:red; }", "type Status:enum = { A, B }", "<Loading : \"x\">", "<input bind:value=@b class:on=@b style:x=@b/>",
+      "<swatch n:int/>", "<swatch n:int =@b/>",
+    ];
+    for (const t of no) expect([t, hasS66Opener(t)]).toEqual([t, false]);
   });
 });
