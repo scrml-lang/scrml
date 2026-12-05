@@ -30960,6 +30960,27 @@ ${
         return "";
     }
 
+    // s485-shadowroot-refuse (g-boot-template-shadowrootmode-page-dead-s485; SPEC §24.6, INTERIM,
+    // ruling:user-voice-scrml.md-S485-shadowrootmode-refuse) — an HTML `<template>` carrying a
+    // `shadowrootmode` attribute can be a declarative shadow root (HTML §13.2.6.4.4 "in head", a start tag
+    // "template", which "in body" and "in template" defer to). Where the parser honours it — a value present at
+    // parse time that is `open` or `closed` after ASCII case-folding (no trimming), on a parent that can host a
+    // shadow root — it attaches the content to the parent as a shadow root instead of building the element,
+    // inside a template's content too (Chromium 148). The page's markup is printed in `<template>`s, so the
+    // tree the parser builds is not the compiled one and the page is never mounted (§24.5 item 3). Otherwise
+    // it is an ordinary template. Refused either way (pa-ruled:S485-shadowroot-refuse-broad): any value, bound
+    // or not, any parent; the attribute name in any case — HTML attribute names are ASCII case-insensitive.
+    // The legacy `shadowroot` attribute is not honoured by Chromium 148 and is not refused.
+    // The attribute's name as written ("" — none).
+    fn shadowRootAttr(attrs: AAttr[]) -> string {
+        for (const a of attrs) { if (a.name.toLowerCase() == "shadowrootmode") return a.name; }
+        return "";
+    }
+
+    fn shadowRootMsg(tag: string, attr: string) -> string {
+        return "`<" + tag + " " + attr + ">` declares a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6), so it is refused whether or not the HTML parser would attach one: where the parser honours it (a static value `open` or `closed`, in any case, on a parent that can host a shadow root) it attaches the content to the parent as a shadow root instead of building the element, and the page would not be mounted (SPEC §24.5 item 3); otherwise it is an ordinary `<template>` — leave out `" + attr + "`";
+    }
+
     fn rawTextMsg(tag: string, raw: string) -> string {
         const head: string = "`<" + tag + ">` inside `<" + raw + ">` is text, not an element";
         return head + ": the HTML parser reads the content of `<" + raw + ">` as raw text (HTML §13.2.6.4.7), so the element and every hole in it never reach the page (SPEC §24.5) — move it out of the `<" + raw + ">` (an interpolated value inside one is fine)";
@@ -31473,6 +31494,8 @@ ${
         // s482 r1 (MED-1): it is also INERT — the page never runs or shows it (its content is a
         // DocumentFragment, HTML §4.12.3), so a runtime `^{}` block there has no place in the page
         if (t == "template" && isHtmlInNs(c.ns, t)) {
+            const sr: string = shadowRootAttr(e.attrs);
+            if (sr != "") out = out.concat([{ nid: e.nid, file: file, span: e.span, code: "E-HTML-DECLARATIVE-SHADOW-ROOT", msg: shadowRootMsg(e.tag, sr), org: "", lv: 0, hk: "", ho: "", hi: -1, tl: "", trim: false, rsc: false }]);
             const rt: MkOut = mkNodes(g, sa, file, e.kids, mkRoot(htmlNs()), m);
             return { fs: mkInertMeta(file, e.kids, out.concat(rt.fs)), m: rt.m };
         }
