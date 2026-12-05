@@ -217,7 +217,8 @@ describe("diagnostics — ruled CSS the bootstrap refuses by name, and the use-s
     ["`@media` (and every other block at-rule)", `        @media (min-width: 1px) { p { color: red; } }`, "@media", "`@media`"],
     ["a rule nested in a rule", `        p { color: red; a { color: blue; } }`, "a", "nested"],
     ["`&` nesting", `        &.x { color: red; }`, "&.x", "`&`"],
-    ["`@apply` (§26.8)", `        p { @apply p-4; }`, "@apply", "§26.8"],
+    // s486: `@apply` inside a rule is built (apply-s486.test.js); outside one it stays refused
+    ["`@apply` outside a rule (§26.8.1)", `        @apply p-4;\n        p { color: red; }`, "@apply", "§26.8"],
     ["`!important` (§65.7 unclassified)", `        p { color: red !important; }`, "!important", "§65.7"],
     ["a bool cell", `        p { color: @b; }`, "@b", "a bool cell"],
     ["a flat block outside a component's root (§9.1 ⚑ OPEN)", `        color: red;`, null, "§9.1"],
