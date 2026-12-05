@@ -937,6 +937,31 @@ ${
     // =========================================================================
     type ApplyDeclsR:struct = { decls: ACssDecl[], cs: CS, ok: boolean }
 
+    // The first `;` in [i, stop) outside a string, a comment or a `${…}` — at ANY paren depth
+    // (nextStop's `;` is at depth 0) — or -1.
+    fn applySemi(s: string, i: int, stop: int) -> int {
+        let j: int = i;
+        for (; j < stop; ) {
+            const c: string = charAt(s, j);
+            if (isQuote(c)) {
+                const k: int = skipString(s, j, stop);
+                if (k < 0) return 0 - 1;
+                j = k;
+            } else if (atComment(s, j)) {
+                const k: int = skipComment(s, j, stop);
+                if (k < 0) return 0 - 1;
+                j = k;
+            } else if (atInterp(s, j)) {
+                j = skipInterp(s, j, stop);
+            } else if (c == ";") {
+                return j;
+            } else {
+                j = j + 1;
+            }
+        }
+        return 0 - 1;
+    }
+
     fn applyDecls(cs0: CS, at: int, stop: int) -> ApplyDeclsR {
         const s: string = cs0.src;
         let cs: CS = cs0;
@@ -1076,15 +1101,29 @@ ${
                     const k: int = closeBrace(s, st.pos, close);
                     skipTo = k < 0 ? close : k + 1;
                 }
-                if (n == "apply" && st.ch != "{") {
-                    // §26.8: `@apply <utility>…;` — the utilities' declarations, inlined here
-                    const ar: ApplyDeclsR = applyDecls(cs, j, st.pos);
+                // §26.8.1: `@apply` in any letter case (ruling:user-voice-scrml.md-S486-apply-case-insensitive)
+                const isApply: boolean = n.toLowerCase() == "apply";
+                if (isApply && st.ch != "{") {
+                    // §26.8: `@apply <utility>…;` — the utilities' declarations, inlined here.
+                    // A token never holds a `;` (§26.4.1 refuses it), so when the paren-aware stop
+                    // scan ran on to the rule's `}` past a `;` (an unclosed `(` in a token, as in
+                    // `w-[calc((')')];`), the directive ends at that `;` — its token is then refused
+                    // by name with its own reason, and what follows is read as the rule's next item.
+                    let aStop: int = st.pos;
+                    if (st.ch == "") {
+                        const semi: int = applySemi(s, j, st.pos);
+                        if (semi >= 0) {
+                            aStop = semi;
+                            skipTo = semi + 1;
+                        }
+                    }
+                    const ar: ApplyDeclsR = applyDecls(cs, j, aStop);
                     cs = ar.cs;
                     decls = decls.concat(ar.decls);
                     for (const x of ar.decls) { fromApply = fromApply.concat([true]); }
                     if (!ar.ok) ok = false;
                     applied = true;
-                } else if (n == "apply") {
+                } else if (isApply) {
                     cs = withErr(cs, syntax("`@apply` takes utility names and ends with `;` — `@apply px-4 py-2;` (§26.8.1), not a `" + LB() + "…" + RB() + "` block", j, j + 6));
                     ok = false;
                 } else {
@@ -1181,7 +1220,7 @@ ${
         if (n.length == 0) return { pos: skipTo, cs: withErr(cs, syntax("a stray `@` — an at-rule is `@name …`", j, j + 1)) };
         // §26.8.1 places `@apply` "inside a rule body"; outside one (a flat block, the block's top level)
         // what it means is unruled — refused by name (impl#1 drops it silently)
-        if (n == "apply") return { pos: skipTo, cs: withErr(cs, unsupported("an `@apply` outside a selector rule is not in the bootstrap — §26.8.1 places it inside a rule body (`.btn " + LB() + " @apply px-4 py-2; " + RB() + "`), and what it means elsewhere is unruled; put it in a rule", j, j + 6)) };
+        if (n.toLowerCase() == "apply") return { pos: skipTo, cs: withErr(cs, unsupported("an `@apply` outside a selector rule is not in the bootstrap — §26.8.1 places it inside a rule body (`.btn " + LB() + " @apply px-4 py-2; " + RB() + "`), and what it means elsewhere is unruled; put it in a rule", j, j + 6)) };
         return { pos: skipTo, cs: withErr(cs, unsupported("the at-rule `@" + n + "` is not in the bootstrap yet — only `@charset` and `@import` are (§65.8)", j, j + 1 + n.length)) };
     }
 
