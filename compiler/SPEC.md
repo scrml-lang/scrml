@@ -42491,6 +42491,10 @@ NO separate `<EngineName/>` mount tag for same-file engines:
 
 The `<engine>` element's body is the rendered fragment at the source position.
 
+> **→ §66.5.4 (O38, S486).** Under §66 an engine re-expressed as a `single` declaration in an item position (a
+> `<program>` / `<page>` body) renders only where referenced (`<*x/>`); the §66.21 engine-row rewrite writes `<*x/>`
+> at the engine's site.
+
 **Cross-file:** to use an engine from another module, import + mount via the engine's
 identifier (Move 18):
 
@@ -53562,7 +53566,8 @@ as `<p>`, `<main>`, `<div>`, a `renders` element's body; literal by default) the
 §66.2.2): `<p>let <x:int=0/></p>` is `E-DECL-KEYWORD-NOT-ITEM`, whose message names the escape for the word
 (`${"let"}`). Judging the opener is not a guess — the marker is decidable from the opener alone — and that shape is
 the real misplaced-declaration mistake, not prose. The keyword is a word only at a markup word boundary: `re-let`
-and `outlet` are not it. (So a declaration in a markup position — §66.5.4, ⚑ O38 — cannot carry `let` or `export`.)
+and `outlet` are not it. (So a declaration in a markup position — §66.5.4 — cannot carry `let` or `export`; item and markup positions are
+disjoint.)
 
 > **PA reading (S449) — for veto.** The "except a declaration opener" clause above is the PA's refinement of S449
 > ruling item 2, not ruled text: bryan's line makes free-text `let` / `export` before a tag TEXT without exception.
@@ -53956,14 +53961,24 @@ is the same rule engines follow today — declaration IS mount, §51.0.D — so 
 declaration's markup appears only where an instance is used (`<x …/>`) or the existing one is referenced
 (`<*x/>`, §66.6).
 
-> ⚑ **OPEN (not ruled) — O38: what "markup position" means at file/`<program>` top level.** `<program>` and
-> `<page>` bodies parse in the §40.8 default-logic mode. Whether a declaration written directly in such a body
-> (the usual place for library declarations and app cells) counts as a markup position for #19 — and so renders
-> there — is not ruled. Which instance renders at the declaration site (the shared instance, by engine parity,
-> is the DD's F20 reading) is likewise not stated by a ruling. (S447 narrows one consequence: inside a MARKUP
-> body, a declaration cannot carry `let` or `export` — in a free-text body the words are text (S449), in a
-> code-default body they are `E-DECL-KEYWORD-NOT-ITEM`, §66.2.5; a program body and a declaration body are item
-> positions, where both are recognized.)
+**O38 — RULED S486.** An **item position** — a `<program>` body; a `<page>`, `<channel>`, `<db>` or `<theme>`
+body; a declaration body; and the top level of a file (a library's, or outside `<program>`) — is **not** a markup
+position. A declaration written in an item position renders nothing where it is written: its markup appears only
+where an instance is used (`<x …/>`) or the existing one is referenced (`<*x/>`, §66.6). A **markup position** is a
+body in which markup renders and declarations are not items — a free-text element body (§4.18.1), a `renders`
+body, an engine state-child body, a `<match>` arm, a `:`-shorthand body. A declaration with a `renders` clause
+written in a markup position renders **its shared instance** (§66.6.4) at its site, exactly as if `<*x/>` followed
+it. To render a declaration at its own site in an item position, write `<*x/>` after it. Item and markup positions
+are disjoint (§66.2.5). (Engines: a legacy `<engine>` element keeps §51.0.D declaration-IS-mount wherever it is written; this ruling
+governs §66 declarations, so its §66.21 re-expression as a `single` declaration in an item body carries an explicit `<*x/>`.)
+
+> **Implementation status.** The bootstrap renders nothing at the site of a declaration in a `<program>`, `<page>` or
+> `<channel>` body (`compiler/self-host-v2/analyze.scrml`, the s442 user-declaration note; `lower.scrml` lowers a
+> declaration node to no output). It does not yet render a declaration's shared instance at its site in a markup
+> position: it refuses a declaration inside markup with `E-BOOTSTRAP-UNSUPPORTED` (INTERIM — the capable form is
+> owed). impl#1 does not compile §66 forms (§66 banner).
+
+> **Provenance:** ruling:user-voice-scrml.md-S486-o38-item-position (owner-delegated under ruling:user-voice-scrml.md-S485-o38-delegated)
 
 #### 66.5.5 Binding and validators inside `renders`
 
@@ -57161,7 +57176,7 @@ named (§63.2); scheduling is a later §62 version event (§63.3), gated on a ve
 | Right-hand-side declaration `<x> = v`, `<x>: T = v`, and Shape 2 `<x attrs> = <input …/>` | `W-DECL-LEGACY-RHS` — a **hard** deprecation warning with clear deprecation terms (its severity and terms within §63: ⚑ O12), **for a cell holding a scalar or a struct only**. **A struct cell loses this window too, eventually (O62 RULED S469, §66.12.4):** with the struct-contract work, not now. **A cell holding a tape has NO Stage-1 window (S469, §66.12.4):** there is no transitional all-permissions grant, and the cell is `E-DECL-LEGACY-RHS` at once (impl#1 accepts it as a carried, labelled legacy divergence, §66.12.4) | `E-DECL-LEGACY-RHS` (reserved for scalar / struct cells; **in force now** for a tape cell) | Rewrite to the opener form with the **MINIMAL grant inferred from the cell's actual writes**: never written **and its initializer reads no cell** → locked `<x:T=v/>`; a written scalar, **or a never-written scalar whose initializer reads a cell** → `let <x:T=v/>` (S447 position, §66.2.5; amended S449 — below); a written sequence → the least set of §66.12 axes its writes use. Shape 2 → a child/own-value declaration with a `renders` (bind and validator wiring: ⚑ O25). |
 | `const <x> = expr` (top level and in-compound) | `W-CONST-CELL-DEPRECATED` | `E-CONST-CELL-DEPRECATED` | `<x:T=(expr)/>` — the locked declaration; derived exactly when `expr` reads cells (§66.9). (`W-CONST-AT-DEPRECATED` for `const @name` is unchanged.) |
 | Component `const X = <root props={…}>…</>` | `W-COMPONENT-CONST-DEPRECATED` | `E-COMPONENT-CONST-DEPRECATED` | `props={a: T, b?: T, c: T = d}` → typed attributes with inline defaults; the root element → the `renders` clause; `${...}` children → `<slot/>`; `bind` props → `export let <f:T=v/>` CHILD fields (§66.4 rule 6, S447). **Owed (S435):** count the component files the codemod cannot rewrite mechanically (snippet slots, lambda slot-fill — ⚑ O9); those stay soft until a rule or a designer-card waiver covers them (§63.4). |
-| `<engine for=T initial=.X …>` | `W-ENGINE-ELEMENT-DEPRECATED` | `E-ENGINE-ELEMENT-DEPRECATED` | `<engine for=T initial=.X>` → `<t:T=.X single>` with state-children carried verbatim (⚑ O52: how state-children fit the marker, and whether their `:`-shorthand bodies survive). The rule covers only what §66.13 rules; the rest of the §51.0 surface waits on ⚑ O5, so the rule is partial and the form cannot be scheduled (§63.4) until it is complete. A struct engine's guard `<engine for=Struct> * => * given (self.a < self.b) [l]` maps mechanically to the declaration invariant `invariant (a < b) [l]` on the struct's type (§66.13.5: `self.` dropped — bare field names); that mapping is part of THIS row's rule (a sub-rule, written when the engine rule is built) and is counted by this row's ledger entry (one detector, `<engine\b`) — not a row of its own *(s483-invariant-3)*. |
+| `<engine for=T initial=.X …>` | `W-ENGINE-ELEMENT-DEPRECATED` | `E-ENGINE-ELEMENT-DEPRECATED` | `<engine for=T initial=.X>` → `<t:T=.X single>` with state-children carried verbatim, followed by `<*t/>` at the engine's site when its state-children have bodies (§66.5.4, O38: the declaration in an item position renders only where referenced) (⚑ O52: how state-children fit the marker, and whether their `:`-shorthand bodies survive). The rule covers only what §66.13 rules; the rest of the §51.0 surface waits on ⚑ O5, so the rule is partial and the form cannot be scheduled (§63.4) until it is complete. A struct engine's guard `<engine for=Struct> * => * given (self.a < self.b) [l]` maps mechanically to the declaration invariant `invariant (a < b) [l]` on the struct's type (§66.13.5: `self.` dropped — bare field names); that mapping is part of THIS row's rule (a sub-rule, written when the engine rule is built) and is counted by this row's ledger entry (one detector, `<engine\b`) — not a row of its own *(s483-invariant-3)*. |
 | Tier-3 positional `<x>: T = (a, b, c)` | `W-POSITIONAL-STRUCT-DEPRECATED` | `E-POSITIONAL-STRUCT-DEPRECATED` | Rewrite to a by-name struct value in the predefined type's field order. ⚑ O48: impl#1 miscompiles this form today (D3), so "parses identically" preserves a silent miscompile through the window; with ~0 corpus uses a §63.4 designer-card removal is available — whether to use it is not ruled. |
 | `<theme>` `name = value;` body and `.Variant { }` blocks | `W-THEME-BODY-DEPRECATED` | `E-THEME-BODY-DEPRECATED` | Each token line → a token declaration inside `<theme>`; each variant re-binding → a derived `match` over the mode cell (§66.17). Blocked on the narrowed ⚑ O17 (hyphenated names / non-string values, whether `for=` stays permitted, the `@media` auto-bind). |
 | Render-by-tag `<x/>` as a view of a shared cell | **none — SAME-ARC** | none | `<x/>` → `<*x/>`, applied in the SAME arc as the grammar change. There is no window in which `<x/>` silently changes meaning (§66.6.6). |
@@ -57222,7 +57237,7 @@ outcome. §66 does not decide them. Labels are stable identifiers, not a count.
 | ~~O35(d)~~ RULED S462 | §66.3 | Must a NON-literal own value carry `:T`? RULED: inferred from an enumerated set (§66.3 rule 5, base type, rule 6); outside it a hard error, `E-DECL-TYPE-NOT-INFERABLE` (rule 7; diverges from §7.5.2's locals rule); a cycle's diagnostic wins (rule 8); `:T` required at `persist=` / server / export (rule 9; export is the default until O2 / O39); an unproven `:T` is `E-DECL-TYPE-UNPROVEN` (rule 10). Provenance: ruling:user-voice-scrml.md S462 "go on the package" · dd:scrml-support/docs/deep-dives/own-value-type-annotation-o35d-dpa-065-2026-10-08.md. |
 | ~~O36~~ RULED S477 | §66.11 | Enforcement of an invariant the compiler cannot prove statically. RULED: a provable violation is `E-WRITE-INVARIANT`; an unprovable write is checked at run time and traps (`E-WRITE-INVARIANT-RT`; a position outside the tape `E-INDEX-OUT-OF-RANGE-RT`) — §66.11.7. Provenance: ruling:user-voice-scrml.md S477 "⭐ RULED — O36" — *"036 yes"*. |
 | ~~O37~~ RULED (c) | §66.12.3 | A helper's result written back into a `replace`-less sequence: "fine" in the answered "type" text vs a `replace` under the one-axis rule (trust return type · certify callee body · leave a replace; PA lean certify). Call direction is ruled. |
-| O38 | §66.5.4 | Whether a declaration at `<program>` / file top level is in "a markup position" for #19, and which instance renders there. (S447: a declaration inside a MARKUP body cannot carry `let` / `export` — §66.2.5.) |
+| ~~O38~~ RULED S486 = item position | §66.5.4 | Whether a declaration at `<program>` / file top level is in "a markup position" for #19, and which instance renders there. RULED: program, page, channel, db, theme and declaration bodies and a file's top level are item positions — a declaration there renders nothing at its site (only through `<x …/>` / `<*x/>`); in a markup position a `renders` declaration renders its shared instance at its site (§66.5.4). Provenance: ruling:user-voice-scrml.md-S486-o38-item-position. |
 | O41 | §66.2.3 | Collisions of user attribute names with stdlib/structural attribute words (`as`, `key`, `if`, `slot`, `default`, …). |
 | O42 | §66.4 | The attribute→child promotion hint's code and trigger. |
 | ~~O43~~ RULED S437 | §66.4 | Setting a child declaration's value by a same-named use-site attribute (the un-presented half of #11 — fell out of the record). RULED: a use-site attribute MAY set a child field (§66.9 rule 8; O60 exception). Provenance: ruling:user-voice-scrml.md S437 — *"1 yes, 2 yes, 6 yes"*. |
