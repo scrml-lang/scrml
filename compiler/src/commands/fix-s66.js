@@ -1655,6 +1655,19 @@ function parseDeclSite(src, node, filePath) {
     if (!(m >= src.length || src[m] === "\n" || src[m] === "\r" || src[m] === "}")) {
       return { blocked: "typed declaration with no initializer: text after the annotation is not verified (Shape 4)" };
     }
+    // impl#1 reads an initializer on a LATER line as this declaration's (`<c>: int` ⏎ `  = 5` → init
+    // `5`; S239 r1 HIGH-1): the next non-whitespace text after the annotation — newlines and comments
+    // skipped — being `=` (not `==`) means there IS an initializer, and the site is not Shape 4.
+    let q = annoEnd;
+    for (;;) {
+      while (q < src.length && /\s/.test(src[q])) q++;
+      if (src[q] === "/" && src[q + 1] === "/") { while (q < src.length && src[q] !== "\n") q++; continue; }
+      if (src[q] === "/" && src[q + 1] === "*") { const c = src.indexOf("*/", q + 2); q = c === -1 ? src.length : c + 2; continue; }
+      break;
+    }
+    if (src[q] === "=" && src[q + 1] !== "=") {
+      return { blocked: "typed declaration whose `=` initializer follows on a later line (not Shape 4 — the initializer's extent is not verified)" };
+    }
     if (/^\(.*\bto\b.*\)$/s.test(ta)) return { blocked: "lifecycle-typed declaration with no initializer (Shape 4 — `(A to B)` needs a written initial value)" };
     return { start, end: annoEnd, attrsText, annotation: src.slice(annoStart, annoEnd).trim(), noInit: true };
   }

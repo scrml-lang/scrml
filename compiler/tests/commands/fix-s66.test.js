@@ -1136,6 +1136,26 @@ describe("§15 Shape 4 — typed declaration with no initializer", () => {
     const r = blocked(wrapP(`<q>: (not to string)\n<p>\${@q}</p>`), "Shape 4");
     expect(r.output).toContain("<q>: (not to string)");
   });
+
+  // S239 r1 HIGH-1: impl#1 reads an `=` initializer on a LATER line as the declaration's own
+  // (`node.init` = "5"); Shape 4 wrote `<c:int=5/>` and left `  = 5` dangling.
+  test("NEGATIVE (r1 HIGH-1): an initializer on the next line is not Shape 4 — reported, untouched", () => {
+    const cases = [
+      [`<c>: int\n  = 5`, "  = 5"],
+      [`<s>: string\n  = "hi"`, `  = "hi"`],
+      [`<a>: int = 1\n<e>: int\n  = @a + 1`, "  = @a + 1"],
+      [`type N:struct = { n: string }\n<u>: N\n  = { n: "a" }`, `  = { n: "a" }`],
+      [`\${\n  <c>: int\n\n    = 5\n}`, "    = 5"],
+      [`<c>: int\n// note\n  = 5`, "  = 5"],
+    ];
+    for (const [body, tail] of cases) {
+      const r = blocked(wrapP(`${body}\n<p>x</p>`), "follows on a later line");
+      expect(r.output).toContain(tail);
+      expect(r.output).not.toMatch(/<(c|s|e|u):[^/]*\/>/);
+    }
+    // no `=` on the following line: still Shape 4, the canonical empty written.
+    expect(fix(wrapP(`<c>: int\n<p>x</p>`)).output).toContain("<c:int=0/>");
+  });
 });
 
 // s486-fix-shape4 — O35(d), RULED S462: SPEC §66.3 rules 5–10. Rule 5: "An own value written without
