@@ -1887,6 +1887,11 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     r = twice(exprG("1.5"));
     expect(r.output).toContain("<r> = 0");
     expect(reasons(r)).toContain("and a number-only use");
+    // a parsed child accounts for raw text only where it holds EVERY occurrence: impl#1 reads
+    // `@i = @b @f = @b / 2` as `@i = @b` alone — the dropped `@b / 2` keeps the cell unclear, never `:int`
+    r = twice(wrapP(`<b> = 5\n<i>: int = 0\n<f>: number = 0\n<button id="g" onclick=\${@i = @b @f = @b / 2}>g</button>\n<p id="x">\${@f}</p>`));
+    expect(r.output).toContain("<b> = 5");
+    expect(r.output).not.toContain("<b:int");
     // a write-free `is` test held as raw text
     expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`).output).toContain("<n:number=5/>");
   });
