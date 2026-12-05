@@ -1,10 +1,10 @@
 <program>
 ${
-    ~acc = []
+    ~acc = [];
     fn helper() {
         lift "from-fn";
     }
-    helper()
+    helper();
 }
 <ul>${acc}</ul>
 </program>
