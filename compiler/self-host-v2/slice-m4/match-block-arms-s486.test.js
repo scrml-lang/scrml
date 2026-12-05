@@ -22,8 +22,10 @@
 // initializer, a `return` operand, an assignment statement's value — and the value of such an arm):
 // it is lowered as the statement form, the taken arm's statements run in order and only its, and its
 // value is written to one local the statement reads. Elsewhere (an argument, an operand, an
-// interpolation, a `lift` operand) it stays refused (INTERIM), as does an arm that neither yields
-// nor leaves (§18.5's `void` arm beside value arms — not decided here).
+// interpolation, a `lift` operand) it stays refused (INTERIM). An arm that neither yields nor leaves
+// is E-TYPE-001 (ruling:user-voice-scrml.md-S486-value-match-void-arm-error, §18.4 — lane
+// s486-analyze-voidarm); an arm that lifts on each path is §18.5-legal and not built (INTERIM,
+// g-boot-arm-lift-per-path-s486).
 
 import { describe, test, expect, beforeAll, afterEach } from "bun:test";
 import { loadM2 } from "./harness.js";
@@ -100,7 +102,7 @@ function g(xs: int[]) -> int {
   });
 });
 
-describe("codes — still refused (INTERIM) inside a larger expression, and an arm that neither yields nor leaves", () => {
+describe("codes — still refused (INTERIM) inside a larger expression", () => {
   test("an argument / an operand / an interpolation: E-BOOTSTRAP-UNSUPPORTED naming the whole-value positions", () => {
     const arg = prog(`function show(s: string) -> string { return s; }
 function f(k: K) -> string {
@@ -119,14 +121,6 @@ function f(k: K) -> string {
     const ys = for (const x of xs) { lift match x { 1 :> { const q = 9; lift q; }, _ :> x }; };
     return ys;
 }`))).toEqual([UNSUP]);
-  });
-  test("a statement-holding arm that neither lifts nor leaves (§18.5 `void`) is refused in a whole-value position too", () => {
-    const src = prog(`function f(k: K) -> string {
-    const y = match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" };
-    return y;
-}`);
-    expect(codes(src)).toEqual([UNSUP]);
-    expect(diag(src, UNSUP).message).toContain("neither ends in `lift <expr>;` nor leaves");
   });
   test("§18.5: a `lift` that is not the arm block's closing one is refused — it never appends to a bound loop around the `match`", () => {
     const inFn = prog(`function f(k: K, c: bool) -> int {
@@ -154,6 +148,80 @@ function f(k: K) -> string {
     const y = match k { .A :> { defer { @log = "d"; } lift "a"; }, else :> "z" };
     return y;
 }`))).toEqual(["E-DEFER-UNSUPPORTED-SITE"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// s486-analyze-voidarm — ruling:user-voice-scrml.md-S486-value-match-void-arm-error (owner: "Compile
+// error (Recommended)"). SPEC §18.4 (S486): "In a value position … a block arm that neither yields with
+// `lift` nor leaves on every path SHALL be a compile error (E-TYPE-001)"; an explicit absent value is
+// `lift not;`.
+describe("E-TYPE-001 — a value `match` arm that neither yields nor leaves (§18.4, S486 ruling)", () => {
+  const VOID = "E-TYPE-001";
+  test("in a whole-value position: one E-TYPE-001, at the arm, naming it and suggesting `lift not;`", () => {
+    const src = prog(`function f(k: K) -> string {
+    const y = match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" };
+    return y;
+}`);
+    const r = run(src).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([VOID]);
+    expect(r[0].message).toContain("arm `.A` of a `match` whose value is used produces no value");
+    expect(r[0].message).toContain("`lift not;`");
+    // at the arm (its pattern starts the span)
+    expect(src.slice(r[0].span.start, r[0].span.start + 2)).toBe(".A");
+  });
+  test("every whole-value position: a `let`, a `return` operand, an assignment to a local and to a cell", () => {
+    for (const body of [
+      `let y = match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" };\n    return y;`,
+      `return match k { .B(n) :> { const d = n; @log = "d"; }, else :> "z" };`,
+      `let y = "";\n    y = match k { .C :> { @log = "c"; @log = "d"; }, else :> "z" };\n    return y;`,
+      `@out = match k { .A :> { @log = "a"; @log = "b"; }, else :> "z" };\n    return @out;`,
+    ]) {
+      expect(codes(prog(`function f(k: K) -> string {\n    ${body}\n}`))).toEqual([VOID]);
+    }
+  });
+  test("inside a larger expression it is the same type error (not an INTERIM refusal)", () => {
+    expect(codes(prog(`function show(s: string) -> string { return s; }
+function f(k: K) -> string {
+    return show(match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" });
+}`))).toEqual([VOID]);
+  });
+  test("a literal subject and a `T | not` subject", () => {
+    expect(codes(prog(`function f(n: int) -> string {
+    const y = match n { 1 :> { @log = "1"; @log = "2"; }, _ :> "z" };
+    return y;
+}`))).toEqual([VOID]);
+    expect(codes(prog(`function f(s: string | not) -> string {
+    const y = match s { not :> { @log = "n"; @log = "m"; }, else :> "q" };
+    return y;
+}`))).toEqual([VOID]);
+  });
+  test("each void arm is reported, once each", () => {
+    const r = run(prog(`function f(k: K) -> string {
+    const y = match k { .A :> { @log = "a"; @log = "b"; }, .B(n) :> { @log = "b"; @log = "c"; }, .C :> "c" };
+    return y;
+}`)).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([VOID, VOID]);
+    expect(r[0].message).toContain("arm `.A`");
+    expect(r[1].message).toContain("arm `.B");
+  });
+  test("`lift not;` is the explicit absent value: the arm yields `not` (`T | not`)", async () => {
+    const src = prog(`function f(k: K) -> string | not {
+    const y = match k { .A :> { @log = "a"; lift not; }, else :> "z" };
+    return y;
+}
+function o1() -> string { const v = f(K.A); if (v is given) { return v; } return "absent"; }
+function o2() -> string { const v = f(K.C); if (v is given) { return v; } return "absent"; }
+function logv() -> string { return @log; }`);
+    const { program } = await load(src, ["o1", "o2", "logv"]);
+    expect(program.o1()).toBe("absent");
+    expect(program.logv()).toBe("a");
+    expect(program.o2()).toBe("z");
+  });
+  test("a statement `match` keeps its void arms (§18.5: in a statement position a block arm yields nothing)", () => {
+    expect(codes(prog(`function f(k: K) {
+    match k { .A :> { @log = "x"; @log = "y"; }, else :> { @log = "z"; } };
+}`))).toEqual([]);
   });
 });
 

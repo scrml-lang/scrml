@@ -24551,15 +24551,17 @@ ${
         // statement's whole value (plainArmValueRun) — here it is not; a block that does
         // neither falls through, which is refused in every position (plainArmValueRun)
         if (a.lifted || armBlockLeaves(b)) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an interpolation), a `lift` operand, a lambda's body, a cell's or a file-scope initializer — is not in the bootstrap yet: Core's `match` arm is one expression there. It is admitted where the `match` is the whole value of a statement in a function or logic body — a `let` / `const` initializer, a `return` operand, an assignment's value: bind it first (`const v = match … { … };`) and use `v` here, or compute it in a function"));
-        return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", fallsMsg()));
+        return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, a.span, "E-TYPE-001", voidArmMsg(a)));
     }
 
-    // s486 — a `{ … }` arm whose value is used that neither yields (`lift`) nor leaves on
-    // every path. §18.5 gives such an arm the type `void` ("a block arm with no `lift` has
-    // result type `void`"); what a `void` arm beside value arms is in a value position the
-    // bootstrap does not decide yet (fail closed — reported for a ruling, not guessed).
-    fn fallsMsg() -> string {
-        return "a `{ … }` arm whose value is used ends without yielding a value — it neither ends in `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path (§18.5: a block arm with no `lift` has result type `void`). That is not in the bootstrap: end the arm with `lift <value>;`, or use the `match` as a statement and write the result in each arm";
+    // s486 (ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: "Compile error
+    // (Recommended)"; gap g-boot-value-match-void-block-arm-unruled-s486, resolved) — a `{ … }`
+    // arm of a `match` whose value is used that neither yields (`lift`) nor leaves on every
+    // path is E-TYPE-001 (§18.4): §18.5 gives it the type `void` ("a block arm with no `lift` has
+    // result type `void`"), which no value unifies with — as §19.4.3's E-ERROR-012 refuses a
+    // falling-through `!{}` value arm. Reported in every value position, once, at the arm.
+    fn voidArmMsg(a: AArm) -> string {
+        return "arm `" + patLabel(a.pat) + "` of a `match` whose value is used produces no value — its block neither yields with `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path, so its type is `void` (§18.5), which unifies with no arm value (§18.4, E-TYPE-001). End the arm with `lift <value>;` — `lift not;` for an explicit absent value — or use the `match` as a statement and write the result in each arm";
     }
 
     // s486 — does every path through the arm block `b` leave the ARM: a `return` / `fail`
@@ -24646,7 +24648,7 @@ ${
         if (bareTail(a, b) is given) return plainValueBlock(env, a, b, want, st0);
         if (!a.lifted) {
             if (armBlockLeaves(b)) return plain(not, resolveBlock(env, b, st0));
-            return plain(not, addDiag(resolveBlock(env, b, st0), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", fallsMsg()));
+            return plain(not, addDiag(resolveBlock(env, b, st0), env.file, a.span, "E-TYPE-001", voidArmMsg(a)));
         }
         // `{ statement* lift expression }`
         const n: int = b.stmts.length;
