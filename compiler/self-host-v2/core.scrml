@@ -2201,4 +2201,353 @@ ${
         return false;
     }
 
+    // -------------------------------------------------------------------------
+    // S486 (lane s486-gate-reach; gap g-boot-template-inert-use-gate-reach-s485) — INERT CONTENT (SPEC
+    // §24.6), ONE rule for the printer and lower.scrml's validity-gate reach. "A dynamic value written
+    // inside [an HTML `<template>`'s] content is inert … The compiled page SHALL NOT update, wire or
+    // mount an inert value" (§24.6 item 1): a use there is never mounted, a `bind:` there is never wired,
+    // and the printer does not construct such a use's record (print.scrml inertKids). The gate covers
+    // "every value that carries validators … whose `bind:` is on a native control inside the form"
+    // (§55.17.3 step 1), so a control in inert content — never in the page, never filled — gates no form.
+    //
+    // A POSITION is a context (slotNsList's five) and whether an HTML `<template>` above it holds it:
+    // "ns" live, "ns!" inert (analyze.scrml's handle rule, inertHandleDiags, uses the same spelling).
+    // A list printed in several places has a SET of positions; a thing in it is inert when it is inert in
+    // EVERY one (`allInert`) — the rule print.scrml applies to the records it does not construct and
+    // analyze.scrml to E-DECL-HANDLE-INERT (§24.6 item 4: "A use is inside such content when it is so in
+    // every place it is printed").
+    //  - An element's children (`childPositions`): an HTML-namespace `template` (isHtmlInNs, as print.scrml
+    //    buildEl judges it) makes them inert; a `template` in SVG / MathML is a foreign element whose
+    //    children are live (§24.6 "These stay live"); the children's contexts are elChildNsSet's (both
+    //    contexts for an `annotation-xml` with a bound `encoding`, so an inert and a live arm is live).
+    //  - An `if=` / `<match>` arm, an `<each>` row and a Tier-0 row keep the positions they stand in.
+    //  - A use's slot content is printed at the used declaration's `<slot/>` sites (slotNsTable's
+    //    contexts, passed-on content followed): it is inert where the use is or where the site is
+    //    (`slotContentPos`, from the `<slot/>` position table `slotPosTable`).
+    // -------------------------------------------------------------------------
+
+    fn livePos(ns: string, inert: boolean) -> string {
+        if (inert) return ns + "!";
+        return ns;
+    }
+
+    fn posInert(p: string) -> boolean {
+        return p.indexOf("!") >= 0;
+    }
+
+    fn posNs(p: string) -> string {
+        if (posInert(p)) return p.substring(0, p.length - 1);
+        return p;
+    }
+
+    /** `a` with each of `b` not already in it (first-seen order). */
+    fn posAdd(a: string[], b: string[]) -> string[] {
+        let out: string[] = a;
+        for (const x of b) { if (out.indexOf(x) < 0) out = out.concat([x]); }
+        return out;
+    }
+
+    /** Whether every one of `poss` is inert (no position at all: printed nowhere, so nothing is shown). */
+    export fn allInert(poss: string[]) -> boolean {
+        for (const p of poss) { if (!posInert(p)) return false; }
+        return true;
+    }
+
+    /** The live positions of the contexts `nss` (a declaration's renders start live in each). */
+    export fn livePositions(nss: string[]) -> string[] {
+        let out: string[] = [];
+        for (const ns of nss) { out = posAdd(out, [livePos(ns, false)]); }
+        return out;
+    }
+
+    /** The positions of the children of `<tag attrs>` standing at each of `poss`. */
+    export fn childPositions(poss: string[], tag: string, attrs: Attr[]) -> string[] {
+        const tl: string = tag.toLowerCase();
+        let out: string[] = [];
+        for (const p of poss) {
+            const ns: string = posNs(p);
+            const inert: boolean = posInert(p) || (tl == "template" && isHtmlInNs(ns, tl));
+            for (const cn of elChildNsSet(ns, tag, attrs)) { out = posAdd(out, [livePos(cn, inert)]); }
+        }
+        return out;
+    }
+
+    /**
+     * One flag per instance mountedInstances returns for `views` (in its order): is it inside an HTML
+     * `<template>`'s content at EVERY one of `poss` (the list being printed at those positions)?
+     * print.scrml inertKids (records not constructed) and lower.scrml's gate reach (kids not named) both
+     * read this with `poss` = livePositions(declNsList(…)) of the declaration whose renders `views` is.
+     */
+    export fn mountedInert(views: View[], poss: string[]) -> boolean[] {
+        let out: boolean[] = [];
+        for (const v of views) { out = out.concat(mountedInertOf(v, poss)); }
+        return out;
+    }
+
+    fn mountedInertOf(v: View, poss: string[]) -> boolean[] {
+        return match v {
+            .El(tag: t, attrs: a, kids: ks) :> mountedInert(ks, childPositions(poss, t, a)),
+            .Instance(decl: d) :> [allInert(poss)],
+            .Text :> [],
+            .RawText :> [],
+            .Dyn :> [],
+            .Cond :> [],
+            .Each :> [],
+            .Slot :> [],
+            .Star :> [],
+            .Effect :> [],
+            .Run :> [],
+            .Init :> [],
+            .Request :> [],
+            .ResetOn :> [],
+            .Errors :> [],
+            .Reach :> [],
+            .Gather :> []
+        };
+    }
+
+    // The `<slot/>` POSITION table: per slot-holding declaration (the first declaration with the symbol,
+    // as slotNsTable) and context, the positions of its renders' `<slot/>` sites when the renders stand
+    // live in that context — passed-on content followed (`<x><slot/></x>`: the site is at x's sites'
+    // positions, inert where the use is). Its contexts are slotNsTable's (the same descent with
+    // childPositions in place of slotChildNs, the same pass-on); the inert flag is what it adds.
+    // A least fixed point over a worklist, as slotNsTable: an entry only grows, by at most the ten
+    // positions, and a row is walked again only when an entry it reads (passOnIds) grew.
+    // `at[row * 5 + context]` (slotNsList order); `ids[row]` the declaration.
+    export type SlotPos:struct = { ids: int[], at: string[][] }
+
+    export fn slotPosTable(p: CoreProgram) -> SlotPos {
+        let ids: int[] = [];
+        let seen: int[] = [];
+        let holders: View[][] = [];
+        for (const d of p.decls) {
+            if (seen.indexOf(d.sym.id) < 0) {
+                seen = seen.concat([d.sym.id]);
+                const views: View[] | not = d.renders;
+                if (views is given) {
+                    if (viewsHoldSlot(views)) {
+                        ids = ids.concat([d.sym.id]);
+                        holders = holders.concat([views]);
+                    }
+                }
+            }
+        }
+        let at: string[][] = [];
+        let readers: int[][] = [];
+        let work: int[] = [];
+        let queued: boolean[] = [];
+        let r = 0;
+        for (const views of holders) {
+            for (const ns of slotNsList()) { at = at.concat([[]]); }
+            readers = readers.concat([[]]);
+            work = work.concat([r]);
+            queued = queued.concat([true]);
+            r = r + 1;
+        }
+        r = 0;
+        for (const views of holders) {
+            for (const id of passOnIds(views)) {
+                const k: int = ids.indexOf(id);
+                if (k >= 0 && readers[k].indexOf(r) < 0) readers[k] = readers[k].concat([r]);
+            }
+            r = r + 1;
+        }
+        let head = 0;
+        for (; head < work.length; ) {
+            const row: int = work[head];
+            head = head + 1;
+            queued[row] = false;
+            let grew = false;
+            let k = 0;
+            for (const ns of slotNsList()) {
+                const s: string[] = slotSitePos({ ids: ids, at: at }, holders[row], [livePos(ns, false)]);
+                const next: string[] = posAdd(at[row * 5 + k], s);
+                if (next.length != at[row * 5 + k].length) {
+                    at[row * 5 + k] = next;
+                    grew = true;
+                }
+                k = k + 1;
+            }
+            if (grew) {
+                for (const u of readers[row]) {
+                    if (!queued[u]) {
+                        work = work.concat([u]);
+                        queued[u] = true;
+                    }
+                }
+            }
+        }
+        return { ids: ids, at: at };
+    }
+
+    // The positions `d`'s `<slot/>` sites stand at when its renders are live in `ns`. A declaration with
+    // no row (its renders hold no `<slot/>`, or it has none) gives live `ns`: what its uses' content
+    // names is counted as before (fail closed for a gate). A row's entry is read as it stands — the
+    // fixed point starts from nothing (an entry not walked yet adds no position, so a site the walk has
+    // not reached is never taken for a live one), and an entry still empty at the end is content no
+    // `<slot/>` inserts (a pass-on cycle with no site): it is shown nowhere. (slotNsTable reads an empty
+    // entry as `ns`, the context the printer builds such content in; contexts only, so not a liveness.)
+    fn slotPosAt(t: SlotPos, d: Sym, ns: string) -> string[] {
+        const k: int = slotNsList().indexOf(ns);
+        const r: int = t.ids.indexOf(d.id);
+        if (r < 0 || k < 0) return [livePos(ns, false)];
+        return t.at[r * 5 + k];
+    }
+
+    /** The positions the slot content of a use of `d` standing at `poss` is printed at. */
+    export fn slotContentPos(t: SlotPos, d: Sym, poss: string[]) -> string[] {
+        let out: string[] = [];
+        for (const p of poss) {
+            for (const q of slotPosAt(t, d, posNs(p))) { out = posAdd(out, [livePos(posNs(q), posInert(q) || posInert(p))]); }
+        }
+        return out;
+    }
+
+    // The positions of the `<slot/>` sites of `views` standing at `poss` (slotSiteNs's descent).
+    fn slotSitePos(t: SlotPos, views: View[], poss: string[]) -> string[] {
+        let out: string[] = [];
+        if (poss.length == 0) return out;
+        for (const v of views) { out = posAdd(out, slotSitePosOf(t, v, poss)); }
+        return out;
+    }
+
+    fn slotSitePosOf(t: SlotPos, v: View, poss: string[]) -> string[] {
+        return match v {
+            .El(tag: tag, attrs: attrs, kids: ks) :> slotSitePos(t, ks, childPositions(poss, tag, attrs)),
+            .Cond(arms: arms) :> slotSitePosArms(t, arms, poss),
+            .Each(row: row) :> slotSitePos(t, row, poss),
+            .Gather(rows: rows) :> slotSitePosRows(t, rows, poss),
+            .Instance(decl: d, slot: slot) :> slotSitePosSlot(t, d, slot, poss),
+            .Star :> [],
+            .Slot :> poss,
+            .Text :> [],
+            .RawText :> [],
+            .Dyn :> [],
+            .Effect :> [],
+            .Run :> [],
+            .Init :> [],
+            .Request :> [],
+            .ResetOn :> [],
+            .Errors :> [],
+            .Reach :> []
+        };
+    }
+
+    fn slotSitePosArms(t: SlotPos, arms: CondArm[], poss: string[]) -> string[] {
+        let out: string[] = [];
+        for (const a of arms) { out = posAdd(out, slotSitePos(t, a.body, poss)); }
+        return out;
+    }
+
+    fn slotSitePosRows(t: SlotPos, rows: GatherRow[], poss: string[]) -> string[] {
+        let out: string[] = [];
+        for (const g of rows) { out = posAdd(out, slotSitePos(t, g.views, poss)); }
+        return out;
+    }
+
+    // Slot content passed on to `d` (`<d><slot/></d>`): its sites stand at d's `<slot/>` positions.
+    fn slotSitePosSlot(t: SlotPos, d: Sym, slot: View[], poss: string[]) -> string[] {
+        if (!viewsHoldSlot(slot)) return [];
+        return slotSitePos(t, slot, slotContentPos(t, d, poss));
+    }
+
+    /**
+     * `views` standing at `poss` with every list that is inert at all of its positions emptied: an
+     * element's children (`El(tag, attrs, [])` — the element itself is live, §24.6 "These stay live", so
+     * its own attributes are kept) and a use's slot content. Every other view is kept, in place, so the
+     * result has the shape of `views` with only inert lists cut. What a reader of the result reaches is
+     * what the page can show; it is NOT for counting instances (mountedInstances of the result drops the
+     * inert uses — their numbers are mountedInert's, over the uncut list).
+     */
+    export fn inertPruned(t: SlotPos, views: View[], poss: string[]) -> View[] {
+        let out: View[] = [];
+        for (const v of views) { out = out.concat([prunedView(t, v, poss)]); }
+        return out;
+    }
+
+    fn prunedView(t: SlotPos, v: View, poss: string[]) -> View {
+        return match v {
+            .El(tag: tag, attrs: attrs, kids: ks) :> prunedEl(t, tag, attrs, ks, poss),
+            .Cond(arms: arms) :> View.Cond(prunedArms(t, arms, poss)),
+            .Each(src: s, bind: b, key: k, handles: hs, row: row) :> View.Each(s, b, k, hs, inertPruned(t, row, poss)),
+            .Gather(g: g, rows: rs, key: gk) :> View.Gather(g, prunedRows(t, rs, poss), gk),
+            .Instance(decl: d, attrs: a, slot: sl, alias: al, at: u) :> View.Instance(d, a, prunedSlot(t, d, sl, poss), al, u),
+            .Text :> v,
+            .RawText :> v,
+            .Dyn :> v,
+            .Slot :> v,
+            .Star :> v,
+            .Effect :> v,
+            .Run :> v,
+            .Init :> v,
+            .Request :> v,
+            .ResetOn :> v,
+            .Errors :> v,
+            .Reach :> v
+        };
+    }
+
+    fn prunedEl(t: SlotPos, tag: string, attrs: Attr[], ks: View[], poss: string[]) -> View {
+        if (ks.length == 0) return View.El(tag, attrs, ks);
+        const cps: string[] = childPositions(poss, tag, attrs);
+        if (allInert(cps)) return View.El(tag, attrs, []);
+        return View.El(tag, attrs, inertPruned(t, ks, cps));
+    }
+
+    fn prunedSlot(t: SlotPos, d: Sym, sl: View[], poss: string[]) -> View[] {
+        if (sl.length == 0) return sl;
+        const cps: string[] = slotContentPos(t, d, poss);
+        if (allInert(cps)) return [];
+        return inertPruned(t, sl, cps);
+    }
+
+    fn prunedArms(t: SlotPos, arms: CondArm[], poss: string[]) -> CondArm[] {
+        let out: CondArm[] = [];
+        for (const a of arms) { out = out.concat([{ test: a.test, body: inertPruned(t, a.body, poss) }]); }
+        return out;
+    }
+
+    fn prunedRows(t: SlotPos, rs: GatherRow[], poss: string[]) -> GatherRow[] {
+        let out: GatherRow[] = [];
+        for (const g of rs) { out = out.concat([{ views: inertPruned(t, g.views, poss) }]); }
+        return out;
+    }
+
+    /** Whether `views` hold an element named `template` (any case) anywhere: no `<template>`, nothing is inert. */
+    export fn viewsHoldTemplate(views: View[]) -> boolean {
+        for (const v of views) { if (viewHoldsTemplate(v)) return true; }
+        return false;
+    }
+
+    fn viewHoldsTemplate(v: View) -> boolean {
+        return match v {
+            .El(tag: tag, kids: ks) :> tag.toLowerCase() == "template" || viewsHoldTemplate(ks),
+            .Cond(arms: arms) :> armsHoldTemplate(arms),
+            .Each(row: row) :> viewsHoldTemplate(row),
+            .Gather(rows: rows) :> rowsHoldTemplate(rows),
+            .Instance(slot: slot) :> viewsHoldTemplate(slot),
+            .Star :> false,
+            .Slot :> false,
+            .Text :> false,
+            .RawText :> false,
+            .Dyn :> false,
+            .Effect :> false,
+            .Run :> false,
+            .Init :> false,
+            .Request :> false,
+            .ResetOn :> false,
+            .Errors :> false,
+            .Reach :> false
+        };
+    }
+
+    fn armsHoldTemplate(arms: CondArm[]) -> boolean {
+        for (const a of arms) { if (viewsHoldTemplate(a.body)) return true; }
+        return false;
+    }
+
+    fn rowsHoldTemplate(rows: GatherRow[]) -> boolean {
+        for (const g of rows) { if (viewsHoldTemplate(g.views)) return true; }
+        return false;
+    }
 }
