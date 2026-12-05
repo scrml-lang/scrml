@@ -24554,7 +24554,7 @@ ${
         if (bare is given) return plain(not, addDiag(resolveBlock(env, b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
         // s486: a block that yields (`lift`) or leaves is admitted only where the `match` is a
         // statement's whole value (plainArmValueRun) — here it is not; a block that does
-        // neither falls through, which is refused in every position (plainArmValueRun)
+        // neither is a void arm, E-TYPE-001 in every position (voidArmMsg; one that lifts on each path: liftPathsDiag)
         if (a.lifted || armBlockLeaves(b)) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an interpolation), a `lift` operand, a lambda's body, a cell's or a file-scope initializer — is not in the bootstrap yet: Core's `match` arm is one expression there. It is admitted where the `match` is the whole value of a statement in a function or logic body — a block's `let` / `const` initializer (not a loop head's: a `for (let i = match …; …)` initializer runs before the loop, where no statement can stand), a `return` operand, an assignment statement's value: bind it first (`const v = match … { … };`) and use `v` here, or compute it in a function"));
         const pl: int[] | not = armPathLifts(b);
         if (pl is given) return plain(not, liftPathsDiag(env, a, b, pl, st));
