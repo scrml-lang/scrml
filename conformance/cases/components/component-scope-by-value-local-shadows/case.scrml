@@ -2,8 +2,8 @@
 <o> = ""
 const C = <div class="c" props={ label: string }>
     ${
-      let label = "S"
-      function r() { return label }
+      let label = "S";
+      function r() { return label; }
     }
     <p class="a">${label}</p>
     <button class="w" onclick=${() => label = "Z"}>w</button>
