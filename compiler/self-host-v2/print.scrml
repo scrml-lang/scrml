@@ -3955,7 +3955,7 @@ ${
     // content). Fail closed on what the page shows: the content is printed and inert. A use inside the content
     // is numbered (mountedInstances) but its component record is not constructed either (inertKids, below:
     // no `mk_*`, no nested records, no seeds; g-boot-template-inert-use-records-built-s485), except where
-    // something can still name the record (an `as=` handle, a gate's InstRef.Kid). A hole that needs no node — an
+    // something can still name the record (a gate's InstRef.Kid). A hole that needs no node — an
     // `<effect>`, a `<request>`, a body-top `${ let … }`, a held cell's seed, a reset trigger — is logic,
     // not content, and is wired as at any place (a local it declares is read outside the `<template>`).
     // Instance numbering is kept (renderViewsAt / fillPlans count an inert use) so the live uses after it are
@@ -3984,11 +3984,12 @@ ${
     // such an instance is constructed. The walk mirrors core.scrml `mountedIn` (same views, same order) with
     // the context buildNodes gives each list (elChildNs), so the flags line up with the numbering.
     //
-    // Kept constructed (fail closed: never leave a slot empty that something reads):
-    //  - an inert use with an `as=` handle — analyze types that handle as the declaration itself (not
-    //    `T | not`), so a read through it (`@h.q`, `<*h/>`) is admitted and needs the record;
-    //  - an inert use some InstRef.Kid names (lower's gate reach through a live `<*x/>` reads
-    //    `inst.kids[k]`); matched on (declaration, number), wider than the exact parent, never narrower.
+    // Kept constructed (fail closed: never leave a slot empty that something reads): an inert use some
+    // InstRef.Kid names (lower's gate reach through a live `<*x/>` reads `inst.kids[k]`); matched on
+    // (declaration, number), wider than the exact parent, never narrower. An inert use with an `as=` handle
+    // never reaches the printer: analyze.scrml refuses it (inertHandleDiags, E-DECL-HANDLE-INERT, SPEC §24.6
+    // item 4 — judged by this same rule: inert in every context the renders is printed in, both arms of a
+    // bound `encoding`; s485-inert-handle-refuse).
     fn inertKidKey(d: int, k: int) -> string {
         return d + ":" + k;
     }
@@ -4015,7 +4016,7 @@ ${
                     }
                     let k = 0;
                     for (const v of ks) {
-                        if (k < flags.length && flags[k] && !kidHasHandle(v)) {
+                        if (k < flags.length && flags[k]) {
                             cand = cand.concat([inertKidKey(d.sym.id, k)]);
                             candKid = candKid.concat([inertKidKey(viewInstanced(v), k)]);
                         }
@@ -4081,14 +4082,6 @@ ${
         const t: boolean = inT || (isHtmlInNs(ns, tag.toLowerCase()) && tag.toLowerCase() == "template");
         if (dynEncoding(ns, tag, attrs) is given) return bothFlags(inertFlags(htmlNs(), kids, t), inertFlags("annot", kids, t));
         return inertFlags(elChildNs(ns, tag, attrs), kids, t);
-    }
-
-    fn kidHasHandle(v: View) -> boolean {
-        return match v {
-            .Instance(alias: a) :> a is given,
-            // no-default-arm: one question — is it a use with an `as=` handle (mountedInstances returns uses only)
-            _ :> false
-        };
     }
 
     // "<kid decl>:<number>" for every InstRef.Kid anywhere in the program (the chain under it included).
