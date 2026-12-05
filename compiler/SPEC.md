@@ -30548,7 +30548,7 @@ These stay live:
 
 - **The `<template>` element itself.** It is part of the page, so its own attributes (bound, reactive, events) and its own `if=` / `show=` take effect as on any element.
 - **Logic holes directly in the content.** `<effect>`, `<request>`, and a body-top `${ const … }` or statement are not addressed through a node. Written directly in the content, not inside an `if=` or `<match>` arm, an `<each>` or `${ for … lift }` row, or a use there (none of which is built), they take effect as anywhere else. Whether logic written inside such an arm, row or use takes effect is **unspecified**.
-- **A `template` element in SVG or MathML.** It is an ordinary foreign element with no content fragment, as §22.12 (the runtime `meta.emit` gate, item 2) also reads it, and its children are live child nodes. An HTML `<template>` inside `foreignObject`, or inside an `annotation-xml` whose `encoding` is HTML (§24.5 item 1), is an HTML `<template>`, and its content is inert.
+- **A `template` element in SVG or MathML.** It is an ordinary foreign element with no content fragment, as §22.12 (the runtime `meta.emit` gate, item 2) also reads it, and its children are live child nodes. This is a `template` the parser builds in SVG or MathML, not one at an HTML integration point: a `template` that is a child of SVG `foreignObject`, `desc` or `title`, of MathML `mi`, `mo`, `mn`, `ms` or `mtext`, or of an `annotation-xml` whose `encoding` is HTML (the parents §24.5 item 1 lists; HTML Living Standard §13.2.6.5), is an HTML `<template>`, and its content is inert.
 
 §52.8 applies this to an `<each>` inside an author-written `<template>`: it is not pre-rendered on the server, and it renders no rows on the client either.
 
@@ -50142,7 +50142,9 @@ blocked — so `req` means in scrml what `required` means in plain HTML, and `eq
    attribute lowered under §55.17.1. "Contains" is the form's **composed** subtree: its own markup plus markup
    that reaches it through `<*x/>` inlines, declaration uses, `<each>` rows and state-view arms (the walk the
    bootstrap's `validatorPass` already makes), and markup lifted from a logic block inside the form *(agent
-   reading — dpa-058c §11.1 left `lift` unchecked; PA to confirm)*.
+   reading — dpa-058c §11.1 left `lift` unchecked; PA to confirm)*. The composed subtree does **not** include the
+   content of an HTML `<template>` (§24.6) where the form shows it: a control there does not make the form get
+   `novalidate` (§55.17.3 "Inert `<template>` content", which follows from rule 2 below).
 2. **`novalidate` does not define the gate set.** It is its own S442 (3) rule. Every `novalidate` form is a gated
    form (a lowered attribute implies a bound validated value), but a gated form need not carry `novalidate`: one
    whose bound validators lower to nothing (`eq(…)`, `gt(…)`, `oneOf([…])`, `is given`, a custom validator, an
@@ -50185,11 +50187,16 @@ bind top-level values; a `formFor` form is §55.17.7.
 
 **Inert `<template>` content.** A native control inside an HTML `<template>`'s content (§24.6: inert — never in the
 page, its `bind:` never wired) is not part of any form's gate. It does not make the form whose composed subtree holds
-it a gated form, and its value is not one of that form's bound validated values (steps 1-3). This holds wherever the
-control is written — in the form's own markup, in a declaration's `renders` the form reaches through a use or
-`<*x/>`, or in slot content — when it stands inside such content where the form shows it. A `template` in SVG or
-MathML is a foreign element whose children are live (§24.6), and a control there gates as any other. A control
-carrying `form="id"` is ruled the same way (below).
+it a gated form, and its value is not one of that form's bound validated values (steps 1-3). Nor does it count toward
+that form's `novalidate`: §55.17.2 rule 2 makes every `novalidate` form a gated form, so the composed subtree that
+rule 1 reads skips such content too, and the form's native constraints (a hand-written `required` elsewhere in it)
+stay armed. This holds wherever the control is written — in the form's own markup, in a declaration's `renders` the
+form reaches through a use or `<*x/>`, or in slot content — when it stands inside such content where the form shows
+it. A `template` element is an HTML `<template>` wherever the HTML parser builds it as an HTML element: in HTML
+content, and in SVG or MathML at an HTML integration point — a child of SVG `foreignObject`, `desc` or `title`, of
+MathML `mi`, `mo`, `mn`, `ms` or `mtext`, or of an `annotation-xml` whose `encoding` is HTML (§24.5 item 1). Elsewhere
+in SVG or MathML it is a foreign element whose children are live (§24.6), and a control there gates as any other. A
+control carrying `form="id"` is ruled the same way (below).
 
 **The HTML form owner (`form="id"`).** A native control whose `bind:` targets a value that carries validators and
 that carries HTML's `form` attribute (the name compared ASCII case-insensitively, as HTML compares it) belongs to the
@@ -50204,7 +50211,7 @@ proven) — `form=` on a validated bind is a compile error, **E-FORM-OWNER-UNRES
 value with no validators is not judged by this rule. **Inert content is the one exception to "mounted or not":** a
 control inside an HTML `<template>`'s content (§24.6) does **not** join the gate of the form its `form` attribute
 names — that content is never in the page, so it is not a control the page has yet to mount — nor the gate of any
-other form ("Inert `<template>` content" above).
+other form, and it does not count toward that form's `novalidate` ("Inert `<template>` content" above).
 > **Provenance (added S472):** ruling:user-voice-scrml.md S472 "RULED — `form="id"` (HTML form owner) and the submit
 > gate" — *"a control carrying `form="id"` whose `bind:` targets a validated value JOINS THE GATE SET OF THAT ONE FORM
 > (§55.17), and only that form, when `id` is a static literal naming exactly one `<form>` in the program; `novalidate`
@@ -50225,12 +50232,19 @@ other form ("Inert `<template>` content" above).
 > controls."* Reason: template content is a copy-stamp — parsed into a separate fragment, never rendered, never
 > form-associated — so a gate counting it blocks every submit by a value no one can fill (the #2212 review F2: a form
 > `<*w/>`-ing a component whose renders holds only `<template><kq/></template>` never submitted while `@w.isValid` read
-> `true`). *(agent reading: the ruling does not touch §55.17.2 — such a control still counts toward `novalidate`,
-> which is harmless there because the content is not among the form's elements; and a `form=` on such a control is
-> still judged by E-FORM-OWNER-UNRESOLVED / E-BOOTSTRAP-UNSUPPORTED as written, since that sentence is not limited to
-> controls the page mounts; "where the form shows it" settles a declaration printed in several places — a gate is one
-> form's, so it is judged at the place that form shows the control, not at every place as §24.6 item 4 judges a
-> handle.)* **Built by the bootstrap:** the gate pass in `compiler/self-host-v2/lower.scrml` reads
+> `true`). **Derived, not ruled separately:** (a) that such a control does not count toward `novalidate` (the
+> §55.17.2 rule 1 sentence and the `novalidate` clauses here) follows from §55.17.2 rule 2 ("Every `novalidate` form
+> is a gated form") with Q1 (such a control does not make its form a gated form); counting it would disarm a
+> hand-written `required` elsewhere in the form with no gate in its place (rule 3 accepts that loss only in a gated
+> form) — measured fail-open in Chromium, S239 review of #2237 MED-1 (`~/.cache/scrml/review/s486-2237rev/nv/formattr/g.scrml`:
+> `<form novalidate>`, gate `() => []`, submit ran with the `required` field empty). The r0 text of this provenance
+> called that `novalidate` "harmless"; that reading is withdrawn. (b) "where the form shows it" follows from step 1
+> ("whose `bind:` is on a native control inside the form") with Q1: a gate is one form's, so a declaration printed in
+> several places is judged at the place that form shows the control, not at every place as §24.6 item 4 judges a
+> handle. (c) Which `template` is HTML (the integration points) is HTML Living Standard §13.2.6.5 as §24.5 item 1
+> lists those parents. *(agent reading: a `form=` on such a control is still judged by E-FORM-OWNER-UNRESOLVED /
+> E-BOOTSTRAP-UNSUPPORTED as written, since that sentence is not limited to controls the page mounts.)*
+> **Built by the bootstrap:** the gate pass in `compiler/self-host-v2/lower.scrml` reads
 > the form's composed subtree, and (`programExt`, lane s486-gate-template-rule) the program markup it collects
 > `form="id"` controls from, with such content cut by one rule, `core.scrml` `inertPruned` / `mountedInert` (the rule
 > the printer uses for the component records it does not construct); an `if=`-hidden `form="id"` control still
@@ -50238,8 +50252,9 @@ other form ("Inert `<template>` content" above).
 > `g-boot-gate-reach-inert-every-context-s486` (LOW) — it judges a use inert when it is so at EVERY place its
 > declaration's renders is printed, not where the form shows it, so a declaration also printed where the use is live
 > (SVG, or the other arm of a bound `annotation-xml` `encoding`) still gates (fail closed); `g-boot-gate-info-counts-inert-s486`
-> (LOW) — analyze's I-FORM-SUBMIT-GATED and the `data-scrml-gated` marker (§55.17.6, one per gated form) still name
-> such a control, a `form="id"` one included, though the emitted gate does not read it. **Direction of change:**
+> — analyze's I-FORM-SUBMIT-GATED, the `data-scrml-gated` marker (§55.17.6, one per gated form) and `novalidate`
+> (§55.17.2) counted such a control, a `form="id"` one included, though the emitted gate does not read it; the
+> `novalidate` half fails open (above). Its fix is analyze.scrml's (lane s486-analyze-folds). **Direction of change:**
 > bootstrap semantics-changed (a submit that was always blocked now runs when the visible fields are valid); impl#1:
 > Nominal (no gate).
 
