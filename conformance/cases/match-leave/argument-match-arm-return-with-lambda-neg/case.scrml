@@ -4,10 +4,10 @@ ${
     function show(s: string) -> string { return "[" + s + "]"; }
     function pick(a: K, b: K) -> string {
         const s = show(match (a, b) {
-            (.A, .A) :> { [1].forEach((x) => x); return "early" },
+            (.A, .A) :> { [1].forEach((x) => x); return "early"; },
             _ :> "other"
-        })
-        return s
+        });
+        return s;
     }
     function go() { @out = pick(K.A, K.A); }
 }

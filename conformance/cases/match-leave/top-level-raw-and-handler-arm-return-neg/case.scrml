@@ -9,7 +9,7 @@ ${
         .C :> @out = "c"
     }
     match @k {
-        .A | .B :> { return },
+        .A | .B :> { return; },
         .C :> @out = "c"
     }
     match (@k, @k) {
@@ -19,11 +19,11 @@ ${
     risky() !{
         .X :> return,
         .Y :> @out = "y"
-    }
+    };
     let v = risky() !{
-        .X :> { return },
+        .X :> { return; },
         .Y :> 1
-    }
+    };
 }
 <button id="go" onclick=${@out = "clicked"}>go</>
 <p id="out">${@out}</>

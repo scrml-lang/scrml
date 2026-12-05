@@ -8,7 +8,7 @@ ${
         .B :> 3
     }
     <seen> : number = 0
-    function go() { @seen = @dv }
+    function go() { @seen = @dv; }
 }
 <button id="go" onclick=go()>go</>
 <p id="dv">${@dv}</p>
