@@ -5,7 +5,7 @@
         let <start:int=0/>
         let <end:int=10/>
     </>
-    invariant (start <= end) [ordered];
+    invariant (start <= end) [ordered]
     function shift(k: int) { @dateRange = { ...@dateRange, start: @dateRange.start + k, end: @dateRange.end + k }; }
     function squeeze(a: int, b: int) { @dateRange = { ...@dateRange, start: a, end: b }; }
     <main>

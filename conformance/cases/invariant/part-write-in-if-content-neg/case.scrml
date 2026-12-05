@@ -4,7 +4,7 @@
 // E-FILE-SCOPE-INIT-IN-CONSTRUCT (the trapping-construct-init refusal).
 <program>
     ${
-        type Range:struct = { lo: int, hi: int } invariant (lo <= hi) [rng];
+        type Range:struct = { lo: int, hi: int } invariant (lo <= hi) [rng]
         fn f(k: int) -> int { let r: Range = { lo: 1, hi: 2 }; r.lo = k; return r.lo; }
     }
     let <k:int=9/>

@@ -7,7 +7,7 @@
         let <start:int=1/>
         let <end:int=5/>
     </>
-    invariant (start <= end) [ordered];
+    invariant (start <= end) [ordered]
     function move(a: int, b: int) {
         @range.start = a;
         @range.end = b;

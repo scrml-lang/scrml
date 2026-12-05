@@ -11,7 +11,7 @@
     <tok:struct>
         let <v:string=""/>
     </>
-    invariant (v != SECRET_TAG);
+    invariant (v != SECRET_TAG)
     <main>
         <p id="v">${@tok.v}</p>
     </main>

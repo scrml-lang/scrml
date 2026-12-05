@@ -5,7 +5,7 @@
     <person:struct>
         let <name:string="ann"/>
     </>
-    invariant (name.length <= 4) [short];
+    invariant (name.length <= 4) [short]
     <main>
         <input id="i" bind:value=@person.name/>
         <p id="s">${@person.name}</p>

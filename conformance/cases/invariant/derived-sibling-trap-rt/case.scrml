@@ -7,7 +7,7 @@
         let <b:int=5/>
         <span:int=(b - a)/>
     </>
-    invariant (span <= 10) [ab];
+    invariant (span <= 10) [ab]
     let <n:int=0/>
     function setB(v: int) {
         @w.b = v;

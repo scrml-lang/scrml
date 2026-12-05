@@ -8,7 +8,7 @@ ${
 <program db="./app.db">
     ${
         type Row:struct = { name: string }
-        type Tok:struct = { v: string } invariant (v != "") [nonEmpty];
+        type Tok:struct = { v: string } invariant (v != "") [nonEmpty]
         function label(id: int) -> string {
             const r: Row = ?{`SELECT name FROM users WHERE id = ${id}`}.get() !{ _ :> { return "none"; } };
             return r.name + API_KEY;

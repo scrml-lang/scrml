@@ -4,7 +4,7 @@
         let <start:int=0/>
         let <end:int=0/>
     </>
-    invariant (start + end);
+    invariant (start + end)
     <main>
         <p id="s">${@dateRange.start}</p>
     </main>

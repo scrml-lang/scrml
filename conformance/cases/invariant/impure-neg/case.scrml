@@ -5,7 +5,7 @@
         let <start:int=0/>
         let <end:int=0/>
     </>
-    invariant (check());
+    invariant (check())
     <main>
         <p id="s">${@dateRange.start}</p>
     </main>

@@ -7,7 +7,7 @@
         let <start:int=0/>
         let <end:int=0/>
     </>
-    invariant (ok(start, end));
+    invariant (ok(start, end))
     <main>
         <button id="b" onclick=bump()>${@dateRange.start}</button>
     </main>

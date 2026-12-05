@@ -1,6 +1,6 @@
 // §66.13.5 — "a local value of the type": a part write of a local whose type carries an invariant is checked
 // on the local's candidate; a trap leaves the local and everything after it unrun.
-type Range:struct = { lo: int, hi: int } invariant (lo <= hi);
+type Range:struct = { lo: int, hi: int } invariant (lo <= hi)
 <program>
     let <r:Range=({ lo: 1, hi: 2 })/>
     function loc(n: int) {

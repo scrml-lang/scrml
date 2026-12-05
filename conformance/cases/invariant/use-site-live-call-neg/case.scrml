@@ -10,6 +10,6 @@
         let <a:int=0/>
         <b:int=5/>
     </> renders <i class="sp">${a}/${b}</i>
-    invariant (b - a <= 5) [ab];
+    invariant (b - a <= 5) [ab]
     <main><w b=(dbl(2))/><button id="k" onclick={ @k = 9; }>k</button></main>
 </program>

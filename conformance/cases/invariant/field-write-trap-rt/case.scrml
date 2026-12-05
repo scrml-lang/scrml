@@ -6,7 +6,7 @@
         let <start:int=0/>
         let <end:int=10/>
     </>
-    invariant (start <= end) [ordered];
+    invariant (start <= end) [ordered]
     let <n:int=0/>
     function setStart(v: int) {
         @dateRange.start = v;

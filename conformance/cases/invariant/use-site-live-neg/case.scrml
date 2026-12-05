@@ -4,7 +4,7 @@
     <slider min:int=0 max:int=100>
         let <value:int=50/>
     </> renders <b class="sv">${value}</b>
-    invariant (min <= value && value <= max) [inRange];
+    invariant (min <= value && value <= max) [inRange]
     <xs:int[replace]=([10])/>
     <main>
         <p id="n">${@xs.length}</p>
