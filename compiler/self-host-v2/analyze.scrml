@@ -9820,14 +9820,19 @@ ${
     // s469 — where a `lift` appends (§49.6 rule 7: "to the nearest enclosing
     // bound loop"): `LiftTo(into, tier0)` inside a bound loop's body — `into`
     // the loop's tape (a `for-binding`'s binder, or a Tier-0 loop's
-    // accumulator; `tier0`: markup may be lifted); `LiftInArm` inside an arm
-    // block (refused: §18.5 makes an arm block's `lift` the arm's value);
+    // accumulator; `tier0`: markup may be lifted); `LiftInArm` inside a
+    // statement-position arm block with no bound loop to reach (refused);
+    // `LiftArmValue(tails)` inside the block of an arm whose value is used
+    // (§18.5 makes its `lift` the arm's value: only the closing one is built;
+    // `tails`, the `lift`s that end a path of an arm lifting on each path,
+    // are resolved quietly — the arm is reported once, s486 #2226 review LOW-3);
     // `NoLift` anywhere else. A function body, a handler block and an effect
     // body start at NoLift (a loop does not reach across them, §49.4.3).
     type LiftCtx:enum = {
         NoLift,
         LiftTo(into: Sym, tier0: boolean),
         LiftInArm,
+        LiftArmValue(tails: int[]),
     }
 
     fn withLift(env: Env, l: LiftCtx) -> Env {
@@ -24551,7 +24556,47 @@ ${
         // statement's whole value (plainArmValueRun) — here it is not; a block that does
         // neither falls through, which is refused in every position (plainArmValueRun)
         if (a.lifted || armBlockLeaves(b)) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an interpolation), a `lift` operand, a lambda's body, a cell's or a file-scope initializer — is not in the bootstrap yet: Core's `match` arm is one expression there. It is admitted where the `match` is the whole value of a statement in a function or logic body — a `let` / `const` initializer, a `return` operand, an assignment's value: bind it first (`const v = match … { … };`) and use `v` here, or compute it in a function"));
-        return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, a.span, "E-TYPE-001", voidArmMsg(a)));
+        const pl: int[] | not = armPathLifts(b);
+        if (pl is given) return plain(not, liftPathsDiag(env, a, b, pl, st));
+        return plain(not, addDiag(resolveArmStmts(withLift(env, LiftCtx.LiftArmValue([])), a, b, st), env.file, a.span, "E-TYPE-001", voidArmMsg(a)));
+    }
+
+    // s486 (#2226 review LOW-3) — the `lift`s that end the paths of an arm block that yields on
+    // each path by a `lift` in a nested block (`{ if (c) { lift q; } else { lift 2; } }`): every
+    // path ends in a `lift` or leaves, and some path lifts; `not` for any other block. Its LAST
+    // statement is that `lift`, or an `if` with an `else` whose branches each do the same (or
+    // leave). §18.5 admits the arm ("at most once on any path"); the bootstrap does not build it.
+    fn armPathLifts(b: ABlock) -> int[] | not {
+        if (b.stmts.length == 0) return not;
+        const s: AStmt = b.stmts[b.stmts.length - 1];
+        const k: AStmtK = s.k;
+        if (k is .Lift) return [s.nid];
+        return match k {
+            .If(cond: c, thenB: t, elseB: el) :> armIfPathLifts(t, el),
+            // no-default-arm: one question of a statement — is it an `if` whose branches lift
+            _ :> not
+        };
+    }
+
+    fn armIfPathLifts(t: ABlock, el: ABlock | not) -> int[] | not {
+        if (el is not) return not;
+        const a: int[] | not = armBranchPathLifts(t);
+        const b: int[] | not = armBranchPathLifts(el);
+        if (a is not || b is not) return not;
+        const both: int[] = a.concat(b);
+        if (both.length == 0) return not;
+        return both;
+    }
+
+    // a branch: its path `lift`s, or none when it leaves on every path
+    fn armBranchPathLifts(b: ABlock) -> int[] | not {
+        if (armBlockLeaves(b)) return [];
+        return armPathLifts(b);
+    }
+
+    // The arm that lifts on each path, reported once (its `lift`s resolved quietly: LiftArmValue).
+    fn liftPathsDiag(env: Env, a: AArm, b: ABlock, tails: int[], st: AS) -> AS {
+        return addDiag(resolveBlock(withLift(env, LiftCtx.LiftArmValue(tails)), b, st), env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift` (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
     }
 
     // s486 (ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: "Compile error
@@ -24640,7 +24685,7 @@ ${
         // §18.5: "`lift` in an arm block designates that arm's value" — a `lift` that is not the
         // block's closing one reaches no bound loop around the `match` (armLift's LiftInArm: it is
         // refused by name, as in a `!{}` value arm)
-        const env: Env = withLift(env0, LiftCtx.LiftInArm);
+        const env: Env = withLift(env0, LiftCtx.LiftArmValue([]));
         const one: AExpr | not = oneEvalOf(b);
         if (one is given) return plainValueExpr(withWholePre(env, one.nid), one, want, st0);
         const dsp: AStmt | not = directDefer(b);
@@ -24648,6 +24693,8 @@ ${
         if (bareTail(a, b) is given) return plainValueBlock(env, a, b, want, st0);
         if (!a.lifted) {
             if (armBlockLeaves(b)) return plain(not, resolveBlock(env, b, st0));
+            const pl: int[] | not = armPathLifts(b);
+            if (pl is given) return plain(not, liftPathsDiag(env, a, b, pl, st0));
             return plain(not, addDiag(resolveBlock(env, b, st0), env.file, a.span, "E-TYPE-001", voidArmMsg(a)));
         }
         // `{ statement* lift expression }`
@@ -25729,11 +25776,12 @@ ${
     }
 
     fn armLift(l: LiftCtx, cx: ArmCx) -> LiftCtx {
-        if (!cx.stmt) return LiftCtx.LiftInArm;
+        if (!cx.stmt) return LiftCtx.LiftArmValue([]);
         return match l {
             .LiftTo(into: i, tier0: t) :> tier0ArmLift(i, t),
             .NoLift :> LiftCtx.LiftInArm,
-            .LiftInArm :> LiftCtx.LiftInArm
+            .LiftInArm :> LiftCtx.LiftInArm,
+            .LiftArmValue(tails: x) :> LiftCtx.LiftInArm
         };
     }
 
@@ -25784,7 +25832,11 @@ ${
         const n: int = b.stmts.length;
         if (n == 0) return fallsThrough(env, a, cx, st0);
         const last: AExpr | not = evalOf(b.stmts[n - 1]);
-        if (last is not) return fallsThrough(env, a, cx, resolveBlock(env, b, st0));
+        if (last is not) {
+            const pl: int[] | not = armPathLifts(b);
+            if (pl is given && !a.lifted) return liftPathsDiag(env, a, b, pl, st0);
+            return fallsThrough(env, a, cx, resolveBlock(env, b, st0));
+        }
         // s469 (§18.5, RULED S469 "block arms yield with `lift`"): a statement-holding
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
         // (resolved as before, so it adds no cascade)
@@ -26987,7 +27039,8 @@ ${
         return match l {
             .NoLift :> true,
             .LiftTo(into: x) :> false,
-            .LiftInArm :> false
+            .LiftInArm :> false,
+            .LiftArmValue(tails: x) :> false
         };
     }
 
@@ -27977,15 +28030,30 @@ ${
         const tgt: Sym | not = match lc {
             .LiftTo(into: i, tier0: t) :> i,
             .NoLift :> not,
-            .LiftInArm :> not
+            .LiftInArm :> not,
+            .LiftArmValue(tails: x) :> not
         };
         const tier0: boolean = match lc {
             .LiftTo(into: i, tier0: t) :> t,
             .NoLift :> false,
-            .LiftInArm :> false
+            .LiftInArm :> false,
+            .LiftArmValue(tails: x) :> false
         };
         const inArm: boolean = match lc {
             .LiftInArm :> true,
+            .LiftArmValue(tails: x) :> true,
+            .NoLift :> false,
+            .LiftTo(into: i) :> false
+        };
+        const tails: int[] = match lc {
+            .LiftArmValue(tails: ts) :> ts,
+            .LiftInArm :> [],
+            .NoLift :> [],
+            .LiftTo(into: i) :> []
+        };
+        const valueArm: boolean = match lc {
+            .LiftArmValue(tails: x) :> true,
+            .LiftInArm :> false,
             .NoLift :> false,
             .LiftTo(into: i) :> false
         };
@@ -27995,7 +28063,11 @@ ${
         let r: RX = plain(not, st0);
         if (legal || !liftsMarkup(w)) r = resolveLifted(env, w, st0);
         let st: AS = r.st;
-        if (inArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a `match` / `!{}` arm block appends to nothing: where the form's value is used, only the arm block's LAST statement may be `lift` — the arm's value (§18.5: `.B :> { log(); lift 2 }`); where it is a statement, a `lift` goes to the nearest enclosing bound loop (§49.6 rule 7: `const xs = for (…) { match e { .A :> { lift 1; } … } };`), and none encloses this one (a Tier-0 `" + "$" + "{ for … }` loop's statement arms are not in the bootstrap yet)");
+        // s486 (#2226 review LOW-3): a `lift` ending a path of an arm that lifts on each path is
+        // reported once, at the arm (liftPathsMsg) — not here
+        if (valueArm && tails.indexOf(s.nid) >= 0) return st;
+        if (valueArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in the block of a `match` / `!{}` arm whose value is used is not the arm's closing statement — §18.5: \"`lift` in an arm block designates that arm's value at most once on any path\" (a second `lift` on one path is E-LIFT-002, §10.1). The bootstrap builds an arm whose LAST statement is its one `lift` (`.B :> { log(); lift 2; }`); a `lift` inside a nested block of the arm is not in the bootstrap yet (g-boot-arm-lift-per-path-s486): compute the value into a local and end the arm with `lift` of it");
+        if (inArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block appends to nothing: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7: `const xs = for (…) { match e { .A :> { lift 1; } … } };`), and none encloses this one (a Tier-0 `" + "$" + "{ for … }` loop's statement arms are not in the bootstrap yet)");
         // §10.4 / §49.6.2: "`lift` inside a loop body inside a bare `function` SHALL be a
         // compile error (E-SYNTAX-002) … unless the loop is bound" — a bare `function` body
         // has no lift target. (A `fn` body's `~`, §48.5, is not in the bootstrap.)

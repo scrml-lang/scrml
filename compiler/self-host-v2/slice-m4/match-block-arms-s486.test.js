@@ -128,7 +128,8 @@ function f(k: K) -> string {
     return v;
 }`);
     expect(codes(inFn)).toEqual([UNSUP]);
-    expect(diag(inFn, UNSUP).message).toContain("appends to nothing");
+    expect(diag(inFn, UNSUP).message).toContain("is not the arm's closing statement");
+    expect(diag(inFn, UNSUP).message).toContain("at most once on any path");
     const inLoop = prog(`function g(xs: int[], c: bool) -> int[] {
     const ys = for (const x of xs) {
         const v = match x { 1 :> { if (c) { lift 100; } lift 2; }, _ :> x };
@@ -137,7 +138,7 @@ function f(k: K) -> string {
     return ys;
 }`);
     expect(codes(inLoop)).toEqual([UNSUP]);
-    expect(diag(inLoop, UNSUP).message).toContain("appends to nothing");
+    expect(diag(inLoop, UNSUP).message).toContain("is not the arm's closing statement");
   });
   test("a bare tail after a statement stays E-ARM-TAIL-VALUE; a direct `defer` stays E-DEFER-UNSUPPORTED-SITE", () => {
     expect(codes(prog(`function f(k: K) -> string {
@@ -260,6 +261,52 @@ function o2() -> int { return f(K.A, false); }
 function o3() -> int { return f(K.C, false); }`);
     const { program } = await load(src, ["o1", "o2", "o3"]);
     expect([program.o1(), program.o2(), program.o3()]).toEqual([1, 2, 103]);
+  });
+});
+
+// s486-analyze-voidarm (#2226 review LOW-3) — §18.5: "`lift` in an arm block designates that arm's value
+// at most once on any path". An arm that lifts on each path (`{ if (c) { lift q; } else { lift 2; } }`)
+// is legal; the bootstrap builds only an arm whose LAST statement is its one `lift`, so it is refused
+// by name, once, at the arm (INTERIM, g-boot-arm-lift-per-path-s486) — not as a void arm, and not once
+// per `lift`.
+describe("a `lift` on each path of an arm: one INTERIM refusal (§18.5)", () => {
+  test("in a whole-value position: one E-BOOTSTRAP-UNSUPPORTED citing §18.5 and the gap", () => {
+    const r = run(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { lift q; } else { lift 2; } }, else :> 0 };
+    return v;
+}`)).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("at most once on any path");
+    expect(r[0].message).toContain("g-boot-arm-lift-per-path-s486");
+    expect(r[0].message).toContain("arm `.A`");
+  });
+  test("a leaving branch beside a lifting one, and nested `if`s, are the same shape", () => {
+    expect(codes(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { return 9; } else { lift q; } }, else :> 0 };
+    return v;
+}`))).toEqual([UNSUP]);
+    expect(codes(prog(`function f(k: K, c: bool, d: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { if (d) { lift 1; } else { lift q; } } else { lift 2; } }, else :> 0 };
+    return v;
+}`))).toEqual([UNSUP]);
+  });
+  test("inside a larger expression too: one report", () => {
+    const r = run(prog(`function show(n: int) -> int { return n; }
+function f(k: K, c: bool) -> int {
+    return show(match k { .A :> { const q = 1; if (c) { lift q; } else { lift 2; } }, else :> 0 });
+}`)).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+  });
+  test("a `lift` on only one path is a void arm (E-TYPE-001), its `lift` refused by name", () => {
+    expect(codes(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { lift q; } else { const z = 2; } }, else :> 0 };
+    return v;
+}`))).toEqual([UNSUP, "E-TYPE-001"].sort());
+    // an `if` with no `else`: its false path yields nothing
+    expect(codes(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { lift q; } }, else :> 0 };
+    return v;
+}`))).toEqual([UNSUP, "E-TYPE-001"].sort());
   });
 });
 
