@@ -1,0 +1,1170 @@
+// =============================================================================
+// self-host-v2 / tailwind.scrml — THE `@apply` UTILITY TABLE (SPEC §26.8).
+// s486-css-apply. css-syntax.scrml (the `#{…}` reader) asks this module what an
+// `@apply` token expands to; nothing else does.
+//
+// SPEC §26.8.1: "The compiler SHALL **expand** each token to the CSS
+// declarations the embedded registry produces for that utility, and **inline
+// those declarations into the enclosing rule** in source order."
+// §26.8.2 (v1 scope): bare named utilities, arbitrary-value utilities (§26.4)
+// and composing-family utilities (§26.7) expand; a variant-prefixed token is
+// E-APPLY-VARIANT-UNSUPPORTED; a multi-rule / pseudo-element / combinator
+// utility is E-APPLY-NON-INLINABLE-UTILITY; a token that resolves to no
+// utility is E-APPLY-UNKNOWN-UTILITY.
+//
+// "The embedded registry" is impl#1's (compiler/src/tailwind-classes.js — the
+// `register*` tables, `validateArbitraryCss`, `resolveArbitraryValue`,
+// `resolveApplyToken`; compiler/src/codegen/emit-css.ts `splitCssDeclarations`,
+// `dedupeLastWins`), PORTED here as code, not imported: each family below is
+// that file's `register*` function read backwards (a token → its declaration
+// body, the text between the rule's braces, exactly as impl#1 writes it).
+// compiler/self-host-v2/slice-m4/apply-s486.test.js runs EVERY key of impl#1's
+// registry, and a sample of arbitrary values and misses, through both and
+// requires the same answer: a drift is a failing test.
+//
+// What this module does NOT carry: the variant wrappers (§26.3 — refused in
+// `@apply` v1 before resolution), the `prose` rule bodies (§26.6 — recognised
+// only to be refused as non-inlinable), the class-attribute scanner (the
+// bootstrap does not build Tailwind for `class=`, S473 D13).
+// =============================================================================
+${
+    // A declaration an `@apply` token expands to.
+    export type TwDecl:struct = { prop: string, value: string }
+    export type ApplyKind:enum = { Ok, Variant, NonInlinable, Unknown }
+    // `decls`: the expansion (Ok only). `why`: an arbitrary-value validation
+    // message (`E-TAILWIND-001: …`) behind an Unknown, else "".
+    export type TwApply:struct = { kind: ApplyKind, decls: TwDecl[], why: string }
+
+    // =========================================================================
+    // Shared tables (impl#1 SPACING_SCALE, COLOR_PALETTE, …).
+    // =========================================================================
+    fn look(t: string[][], k: string) -> string | not {
+        for (const p of t) {
+            if (p[0] == k) return p[1];
+        }
+        return not;
+    }
+
+    fn has(xs: string[], k: string) -> boolean {
+        for (const x of xs) {
+            if (x == k) return true;
+        }
+        return false;
+    }
+
+    // `base` minus `pre` when it starts with `pre`.
+    fn after(base: string, pre: string) -> string | not {
+        if (base.length > pre.length && base.substring(0, pre.length) == pre) return base.substring(pre.length);
+        return not;
+    }
+
+    fn spacing() -> string[][] {
+        return [["0", "0px"], ["px", "1px"], ["0.5", "0.125rem"], ["1", "0.25rem"], ["1.5", "0.375rem"],
+                ["2", "0.5rem"], ["2.5", "0.625rem"], ["3", "0.75rem"], ["3.5", "0.875rem"], ["4", "1rem"],
+                ["5", "1.25rem"], ["6", "1.5rem"], ["7", "1.75rem"], ["8", "2rem"], ["9", "2.25rem"],
+                ["10", "2.5rem"], ["11", "2.75rem"], ["12", "3rem"], ["14", "3.5rem"], ["16", "4rem"],
+                ["20", "5rem"], ["24", "6rem"], ["28", "7rem"], ["32", "8rem"], ["36", "9rem"],
+                ["40", "10rem"], ["44", "11rem"], ["48", "12rem"], ["52", "13rem"], ["56", "14rem"],
+                ["60", "15rem"], ["64", "16rem"], ["72", "18rem"], ["80", "20rem"], ["96", "24rem"]];
+    }
+
+    fn shades() -> string[] {
+        return ["50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950"];
+    }
+
+    // One row per color: its name, then its hex per shade, in `shades()` order.
+    fn palette() -> string[][] {
+        return [["slate", "#f8fafc", "#f1f5f9", "#e2e8f0", "#cbd5e1", "#94a3b8", "#64748b", "#475569", "#334155", "#1e293b", "#0f172a", "#020617"],
+                ["gray", "#f9fafb", "#f3f4f6", "#e5e7eb", "#d1d5db", "#9ca3af", "#6b7280", "#4b5563", "#374151", "#1f2937", "#111827", "#030712"],
+                ["zinc", "#fafafa", "#f4f4f5", "#e4e4e7", "#d4d4d8", "#a1a1aa", "#71717a", "#52525b", "#3f3f46", "#27272a", "#18181b", "#09090b"],
+                ["neutral", "#fafafa", "#f5f5f5", "#e5e5e5", "#d4d4d4", "#a3a3a3", "#737373", "#525252", "#404040", "#262626", "#171717", "#0a0a0a"],
+                ["stone", "#fafaf9", "#f5f5f4", "#e7e5e4", "#d6d3d1", "#a8a29e", "#78716c", "#57534e", "#44403c", "#292524", "#1c1917", "#0c0a09"],
+                ["red", "#fef2f2", "#fee2e2", "#fecaca", "#fca5a5", "#f87171", "#ef4444", "#dc2626", "#b91c1c", "#991b1b", "#7f1d1d", "#450a0a"],
+                ["orange", "#fff7ed", "#ffedd5", "#fed7aa", "#fdba74", "#fb923c", "#f97316", "#ea580c", "#c2410c", "#9a3412", "#7c2d12", "#431407"],
+                ["amber", "#fffbeb", "#fef3c7", "#fde68a", "#fcd34d", "#fbbf24", "#f59e0b", "#d97706", "#b45309", "#92400e", "#78350f", "#451a03"],
+                ["yellow", "#fefce8", "#fef9c3", "#fef08a", "#fde047", "#facc15", "#eab308", "#ca8a04", "#a16207", "#854d0e", "#713f12", "#422006"],
+                ["green", "#f0fdf4", "#dcfce7", "#bbf7d0", "#86efac", "#4ade80", "#22c55e", "#16a34a", "#15803d", "#166534", "#14532d", "#052e16"],
+                ["emerald", "#ecfdf5", "#d1fae5", "#a7f3d0", "#6ee7b7", "#34d399", "#10b981", "#059669", "#047857", "#065f46", "#064e3b", "#022c22"],
+                ["teal", "#f0fdfa", "#ccfbf1", "#99f6e4", "#5eead4", "#2dd4bf", "#14b8a6", "#0d9488", "#0f766e", "#115e59", "#134e4a", "#042f2e"],
+                ["cyan", "#ecfeff", "#cffafe", "#a5f3fc", "#67e8f9", "#22d3ee", "#06b6d4", "#0891b2", "#0e7490", "#155e75", "#164e63", "#083344"],
+                ["sky", "#f0f9ff", "#e0f2fe", "#bae6fd", "#7dd3fc", "#38bdf8", "#0ea5e9", "#0284c7", "#0369a1", "#075985", "#0c4a6e", "#082f49"],
+                ["blue", "#eff6ff", "#dbeafe", "#bfdbfe", "#93c5fd", "#60a5fa", "#3b82f6", "#2563eb", "#1d4ed8", "#1e40af", "#1e3a8a", "#172554"],
+                ["indigo", "#eef2ff", "#e0e7ff", "#c7d2fe", "#a5b4fc", "#818cf8", "#6366f1", "#4f46e5", "#4338ca", "#3730a3", "#312e81", "#1e1b4b"],
+                ["violet", "#f5f3ff", "#ede9fe", "#ddd6fe", "#c4b5fd", "#a78bfa", "#8b5cf6", "#7c3aed", "#6d28d9", "#5b21b6", "#4c1d95", "#2e1065"],
+                ["purple", "#faf5ff", "#f3e8ff", "#e9d5ff", "#d8b4fe", "#c084fc", "#a855f7", "#9333ea", "#7e22ce", "#6b21a8", "#581c87", "#3b0764"],
+                ["fuchsia", "#fdf4ff", "#fae8ff", "#f5d0fe", "#f0abfc", "#e879f9", "#d946ef", "#c026d3", "#a21caf", "#86198f", "#701a75", "#4a044e"],
+                ["pink", "#fdf2f8", "#fce7f3", "#fbcfe8", "#f9a8d4", "#f472b6", "#ec4899", "#db2777", "#be185d", "#9d174d", "#831843", "#500724"],
+                ["rose", "#fff1f2", "#ffe4e6", "#fecdd3", "#fda4af", "#fb7185", "#f43f5e", "#e11d48", "#be123c", "#9f1239", "#881337", "#4c0519"]];
+    }
+
+    // `<color>-<shade>` → its hex.
+    fn paletteHex(rest: string) -> string | not {
+        const sh: string[] = shades();
+        for (const row of palette()) {
+            const shade: string | not = after(rest, row[0] + "-");
+            if (shade is given) {
+                let i = 0;
+                for (; i < sh.length; ) {
+                    if (sh[i] == shade) return row[i + 1];
+                    i = i + 1;
+                }
+            }
+        }
+        return not;
+    }
+
+    // `p: v` for one property, `p1: v; p2: v` for a row naming several (row[0] is the prefix).
+    fn propsDecl(row: string[], v: string) -> string {
+        let out = "";
+        let i = 1;
+        for (; i < row.length; ) {
+            if (i > 1) out = out + "; ";
+            out = out + row[i] + ": " + v;
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // `pre` + a key of `t` → that key's value.
+    fn val(base: string, pre: string, t: string[][]) -> string | not {
+        const k: string | not = after(base, pre);
+        if (k is not) return not;
+        return look(t, k);
+    }
+
+    // A whole `<prefix>-<key>` family over one table: `pre` + a key → `prop: value`.
+    fn scaled(base: string, pre: string, t: string[][], prop: string) -> string | not {
+        const v: string | not = val(base, pre, t);
+        if (v is not) return not;
+        return prop + ": " + v;
+    }
+
+    // =========================================================================
+    // The composing shorthands (§26.7) and their setters.
+    // =========================================================================
+    fn boxShadowCompose() -> string {
+        return "box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000)";
+    }
+    fn ringShadowSetter(width: string) -> string {
+        return "--tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(" + width + " + var(--tw-ring-offset-width, 0px)) var(--tw-ring-color, currentColor)";
+    }
+    fn ringOffsetBody(w: string) -> string {
+        return "--tw-ring-offset-width: " + w + "; --tw-ring-offset-shadow: var(--tw-ring-inset,) 0 0 0 " + w + " var(--tw-ring-offset-color, #fff); " + boxShadowCompose();
+    }
+    fn transformCompose() -> string {
+        return "transform: translate(var(--tw-translate-x, 0), var(--tw-translate-y, 0)) rotate(var(--tw-rotate, 0)) skewX(var(--tw-skew-x, 0)) skewY(var(--tw-skew-y, 0)) scaleX(var(--tw-scale-x, 1)) scaleY(var(--tw-scale-y, 1))";
+    }
+    fn transformSetter(name: string, v: string) -> string {
+        return "--tw-" + name + ": " + v + "; " + transformCompose();
+    }
+    fn filterCompose() -> string {
+        return "filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,)";
+    }
+    fn backdropCompose() -> string {
+        const fs: string = "var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,) var(--tw-backdrop-contrast,) var(--tw-backdrop-grayscale,) var(--tw-backdrop-hue-rotate,) var(--tw-backdrop-invert,) var(--tw-backdrop-opacity,) var(--tw-backdrop-saturate,) var(--tw-backdrop-sepia,)";
+        return "-webkit-backdrop-filter: " + fs + "; backdrop-filter: " + fs;
+    }
+    fn filterSetter(name: string, v: string) -> string {
+        return "--tw-" + name + ": " + v + "; " + filterCompose();
+    }
+    fn backdropSetter(name: string, v: string) -> string {
+        return "--tw-backdrop-" + name + ": " + v + "; " + backdropCompose();
+    }
+
+    fn hexVal(c: string) -> int {
+        return "0123456789abcdef".indexOf(c.toLowerCase());
+    }
+    fn isHexDigit(c: string) -> boolean {
+        return c.length == 1 && "0123456789abcdefABCDEF".indexOf(c) >= 0;
+    }
+    // `#rrggbb` → `rgb(r g b / 0)` (its transparent twin); anything else → `transparent`.
+    fn transparentTwin(hex: string) -> string {
+        if (hex.length != 7 || hex.substring(0, 1) != "#") return "transparent";
+        let i = 1;
+        for (; i < 7; ) {
+            if (!isHexDigit(hex.substring(i, i + 1))) return "transparent";
+            i = i + 1;
+        }
+        const r: int = hexVal(hex.substring(1, 2)) * 16 + hexVal(hex.substring(2, 3));
+        const g: int = hexVal(hex.substring(3, 4)) * 16 + hexVal(hex.substring(4, 5));
+        const b: int = hexVal(hex.substring(5, 6)) * 16 + hexVal(hex.substring(6, 7));
+        return "rgb(" + String(r) + " " + String(g) + " " + String(b) + " / 0)";
+    }
+    fn gradientFrom(color: string) -> string {
+        const t: string = transparentTwin(color);
+        return "--tw-gradient-from: " + color + " var(--tw-gradient-from-position,); "
+             + "--tw-gradient-to: " + t + " var(--tw-gradient-to-position,); "
+             + "--tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to, " + t + ")";
+    }
+    fn gradientVia(color: string) -> string {
+        const t: string = transparentTwin(color);
+        return "--tw-gradient-to: " + t + " var(--tw-gradient-to-position,); "
+             + "--tw-gradient-stops: var(--tw-gradient-from,), " + color + " var(--tw-gradient-via-position,), var(--tw-gradient-to, " + t + ")";
+    }
+    fn gradientTo(color: string) -> string {
+        return "--tw-gradient-to: " + color + " var(--tw-gradient-to-position,)";
+    }
+
+    // =========================================================================
+    // The single-class utilities with a fixed body (impl#1's literal
+    // `registry.set(name, ".name { body }")` lines), one row each.
+    // =========================================================================
+    fn fixedTable() -> string[][] {
+        return [
+            // registerFlexbox
+            ["flex", "display: flex"], ["inline-flex", "display: inline-flex"],
+            ["flex-row", "flex-direction: row"], ["flex-row-reverse", "flex-direction: row-reverse"],
+            ["flex-col", "flex-direction: column"], ["flex-col-reverse", "flex-direction: column-reverse"],
+            ["flex-wrap", "flex-wrap: wrap"], ["flex-nowrap", "flex-wrap: nowrap"], ["flex-wrap-reverse", "flex-wrap: wrap-reverse"],
+            ["flex-1", "flex: 1 1 0%"], ["flex-auto", "flex: 1 1 auto"], ["flex-initial", "flex: 0 1 auto"], ["flex-none", "flex: none"],
+            ["grow", "flex-grow: 1"], ["grow-0", "flex-grow: 0"], ["shrink", "flex-shrink: 1"], ["shrink-0", "flex-shrink: 0"],
+            // registerGrid
+            ["grid", "display: grid"], ["inline-grid", "display: inline-grid"],
+            ["grid-cols-none", "grid-template-columns: none"], ["grid-rows-none", "grid-template-rows: none"],
+            ["col-span-full", "grid-column: 1 / -1"], ["row-span-full", "grid-row: 1 / -1"],
+            // registerTypography
+            ["text-left", "text-align: left"], ["text-center", "text-align: center"],
+            ["text-right", "text-align: right"], ["text-justify", "text-align: justify"],
+            ["uppercase", "text-transform: uppercase"], ["lowercase", "text-transform: lowercase"],
+            ["capitalize", "text-transform: capitalize"], ["normal-case", "text-transform: none"],
+            ["truncate", "overflow: hidden; text-overflow: ellipsis; white-space: nowrap"],
+            ["whitespace-normal", "white-space: normal"], ["whitespace-nowrap", "white-space: nowrap"], ["whitespace-pre", "white-space: pre"],
+            ["italic", "font-style: italic"], ["not-italic", "font-style: normal"],
+            ["underline", "text-decoration-line: underline"], ["overline", "text-decoration-line: overline"],
+            ["line-through", "text-decoration-line: line-through"], ["no-underline", "text-decoration-line: none"],
+            ["list-disc", "list-style-type: disc"], ["list-decimal", "list-style-type: decimal"],
+            ["list-none", "list-style-type: none"], ["list-square", "list-style-type: square"],
+            ["list-inside", "list-style-position: inside"], ["list-outside", "list-style-position: outside"],
+            // registerColors
+            ["text-white", "color: #ffffff"], ["text-black", "color: #000000"], ["text-transparent", "color: transparent"],
+            ["bg-white", "background-color: #ffffff"], ["bg-black", "background-color: #000000"], ["bg-transparent", "background-color: transparent"],
+            // registerBorders
+            ["border", "border-width: 1px"], ["border-0", "border-width: 0px"], ["border-2", "border-width: 2px"],
+            ["border-4", "border-width: 4px"], ["border-8", "border-width: 8px"],
+            ["border-white", "border-color: #ffffff"], ["border-black", "border-color: #000000"], ["border-transparent", "border-color: transparent"],
+            ["border-solid", "border-style: solid"], ["border-dashed", "border-style: dashed"],
+            ["border-dotted", "border-style: dotted"], ["border-none", "border-style: none"],
+            // registerRing
+            ["ring", ringShadowSetter("3px") + "; " + boxShadowCompose()],
+            ["ring-inset", "--tw-ring-inset: inset"],
+            ["ring-white", "--tw-ring-color: #ffffff"], ["ring-black", "--tw-ring-color: #000000"], ["ring-transparent", "--tw-ring-color: transparent"],
+            ["ring-offset-white", "--tw-ring-offset-color: #ffffff"], ["ring-offset-black", "--tw-ring-offset-color: #000000"],
+            ["ring-offset-transparent", "--tw-ring-offset-color: transparent"],
+            // registerOutline
+            ["outline", "outline-style: solid"], ["outline-dashed", "outline-style: dashed"],
+            ["outline-dotted", "outline-style: dotted"], ["outline-double", "outline-style: double"],
+            ["outline-none", "outline: 2px solid transparent; outline-offset: 2px"],
+            ["outline-white", "outline-color: #ffffff"], ["outline-black", "outline-color: #000000"],
+            ["outline-transparent", "outline-color: transparent"], ["outline-current", "outline-color: currentColor"],
+            ["outline-inherit", "outline-color: inherit"],
+            // registerTransition
+            ["transition-none", "transition-property: none;"],
+            // registerFilters
+            ["grayscale", filterSetter("grayscale", "grayscale(100%)")], ["grayscale-0", filterSetter("grayscale", "grayscale(0)")],
+            ["invert", filterSetter("invert", "invert(100%)")], ["invert-0", filterSetter("invert", "invert(0)")],
+            ["sepia", filterSetter("sepia", "sepia(100%)")], ["sepia-0", filterSetter("sepia", "sepia(0)")],
+            ["filter", filterCompose()], ["filter-none", "filter: none"],
+            // registerBackdrop
+            ["backdrop-grayscale", backdropSetter("grayscale", "grayscale(100%)")], ["backdrop-grayscale-0", backdropSetter("grayscale", "grayscale(0)")],
+            ["backdrop-invert", backdropSetter("invert", "invert(100%)")], ["backdrop-invert-0", backdropSetter("invert", "invert(0)")],
+            ["backdrop-sepia", backdropSetter("sepia", "sepia(100%)")], ["backdrop-sepia-0", backdropSetter("sepia", "sepia(0)")],
+            ["backdrop-filter", backdropCompose()], ["backdrop-filter-none", "-webkit-backdrop-filter: none; backdrop-filter: none"],
+            // registerLayout
+            ["block", "display: block"], ["inline-block", "display: inline-block"], ["inline", "display: inline"],
+            ["hidden", "display: none"], ["table", "display: table"], ["table-row", "display: table-row"], ["table-cell", "display: table-cell"],
+            ["static", "position: static"], ["relative", "position: relative"], ["absolute", "position: absolute"],
+            ["fixed", "position: fixed"], ["sticky", "position: sticky"],
+            ["inset-auto", "inset: auto"], ["z-auto", "z-index: auto"],
+            ["object-contain", "object-fit: contain"], ["object-cover", "object-fit: cover"],
+            ["object-fill", "object-fit: fill"], ["object-none", "object-fit: none"],
+            ["cursor-pointer", "cursor: pointer"], ["cursor-default", "cursor: default"],
+            ["cursor-not-allowed", "cursor: not-allowed"], ["cursor-wait", "cursor: wait"],
+            ["pointer-events-none", "pointer-events: none"], ["pointer-events-auto", "pointer-events: auto"],
+            ["select-none", "user-select: none"], ["select-text", "user-select: text"],
+            ["select-all", "user-select: all"], ["select-auto", "user-select: auto"],
+            ["border-collapse", "border-collapse: collapse"], ["border-separate", "border-collapse: separate"],
+            ["table-auto", "table-layout: auto"], ["table-fixed", "table-layout: fixed"],
+            // registerProse — the opt-out marker (an empty rule: recognised, emits nothing)
+            ["not-prose", ""]
+        ];
+    }
+
+    // =========================================================================
+    // The families impl#1 registers in loops, read backwards.
+    // =========================================================================
+    fn padMarginRows() -> string[][] {
+        return [["p", "padding"], ["px", "padding-left", "padding-right"], ["py", "padding-top", "padding-bottom"],
+                ["pt", "padding-top"], ["pr", "padding-right"], ["pb", "padding-bottom"], ["pl", "padding-left"],
+                ["m", "margin"], ["mx", "margin-left", "margin-right"], ["my", "margin-top", "margin-bottom"],
+                ["mt", "margin-top"], ["mr", "margin-right"], ["mb", "margin-bottom"], ["ml", "margin-left"]];
+    }
+
+    // registerSpacing (p-*, m-*, m*-auto; space-* is a combinator rule — nonInlinable)
+    fn spacingBody(base: string) -> string | not {
+        for (const row of padMarginRows()) {
+            const k: string | not = after(base, row[0] + "-");
+            if (k is given) {
+                const v: string | not = look(spacing(), k);
+                if (v is given) return propsDecl(row, v);
+                if (k == "auto" && row[0].substring(0, 1) == "m") return propsDecl(row, "auto");
+            }
+        }
+        return not;
+    }
+
+    fn fractions() -> string[][] {
+        return [["1/2", "50%"], ["1/3", "33.333333%"], ["2/3", "66.666667%"], ["1/4", "25%"], ["2/4", "50%"],
+                ["3/4", "75%"], ["1/5", "20%"], ["2/5", "40%"], ["3/5", "60%"], ["4/5", "80%"], ["1/6", "16.666667%"]];
+    }
+    // SIZE_SCALE / HEIGHT_SCALE: the spacing scale, `auto`, the fractions, full/screen/min/max/fit.
+    fn sizeScale(screen: string) -> string[][] {
+        return spacing().concat([["auto", "auto"]]).concat(fractions())
+            .concat([["full", "100%"], ["screen", screen], ["min", "min-content"], ["max", "max-content"], ["fit", "fit-content"]]);
+    }
+    fn minMax(screen: string) -> string[][] {
+        return [["0", "0px"], ["full", "100%"], ["min", "min-content"], ["max", "max-content"], ["fit", "fit-content"], ["screen", screen]];
+    }
+    fn maxWidths() -> string[][] {
+        return [["xs", "20rem"], ["sm", "24rem"], ["md", "28rem"], ["lg", "32rem"], ["xl", "36rem"], ["2xl", "42rem"],
+                ["3xl", "48rem"], ["4xl", "56rem"], ["5xl", "64rem"], ["6xl", "72rem"], ["7xl", "80rem"]];
+    }
+
+    // registerSizing
+    fn sizingBody(base: string) -> string | not {
+        const a: string | not = scaled(base, "w-", sizeScale("100vw"), "width");
+        if (a is given) return a;
+        const b: string | not = scaled(base, "h-", sizeScale("100vh"), "height");
+        if (b is given) return b;
+        const c: string | not = scaled(base, "min-w-", minMax("100vw"), "min-width");
+        if (c is given) return c;
+        const d: string | not = scaled(base, "max-w-", minMax("100vw").concat(maxWidths()), "max-width");
+        if (d is given) return d;
+        const e: string | not = scaled(base, "min-h-", minMax("100vh"), "min-height");
+        if (e is given) return e;
+        return scaled(base, "max-h-", minMax("100vh"), "max-height");
+    }
+
+    fn upTo12() -> string[] { return ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]; }
+    fn upTo6() -> string[] { return ["1", "2", "3", "4", "5", "6"]; }
+
+    // registerFlexbox (items-*, justify-*, gap-*) + registerGrid (counted families)
+    fn flexGridBody(base: string) -> string | not {
+        const a: string | not = scaled(base, "items-", [["start", "flex-start"], ["end", "flex-end"], ["center", "center"], ["baseline", "baseline"], ["stretch", "stretch"]], "align-items");
+        if (a is given) return a;
+        const b: string | not = scaled(base, "justify-", [["start", "flex-start"], ["end", "flex-end"], ["center", "center"], ["between", "space-between"], ["around", "space-around"], ["evenly", "space-evenly"]], "justify-content");
+        if (b is given) return b;
+        const c: string | not = scaled(base, "gap-x-", spacing(), "column-gap");
+        if (c is given) return c;
+        const d: string | not = scaled(base, "gap-y-", spacing(), "row-gap");
+        if (d is given) return d;
+        const e: string | not = scaled(base, "gap-", spacing(), "gap");
+        if (e is given) return e;
+        const gc: string | not = after(base, "grid-cols-");
+        if (gc is given && has(upTo12(), gc)) return "grid-template-columns: repeat(" + gc + ", minmax(0, 1fr))";
+        const gr: string | not = after(base, "grid-rows-");
+        if (gr is given && has(upTo6(), gr)) return "grid-template-rows: repeat(" + gr + ", minmax(0, 1fr))";
+        const cs: string | not = after(base, "col-span-");
+        if (cs is given && has(upTo12(), cs)) return "grid-column: span " + cs + " / span " + cs;
+        const rs: string | not = after(base, "row-span-");
+        if (rs is given && has(upTo6(), rs)) return "grid-row: span " + rs + " / span " + rs;
+        return not;
+    }
+
+    // registerTypography (sizes, weights, families, leading, tracking)
+    fn typographyBody(base: string) -> string | not {
+        const ts: string | not = after(base, "text-");
+        if (ts is given) {
+            const sizes: string[][] = [["xs", "0.75rem", "1rem"], ["sm", "0.875rem", "1.25rem"], ["base", "1rem", "1.5rem"],
+                                       ["lg", "1.125rem", "1.75rem"], ["xl", "1.25rem", "1.75rem"], ["2xl", "1.5rem", "2rem"],
+                                       ["3xl", "1.875rem", "2.25rem"], ["4xl", "2.25rem", "2.5rem"], ["5xl", "3rem", "1"],
+                                       ["6xl", "3.75rem", "1"], ["7xl", "4.5rem", "1"], ["8xl", "6rem", "1"], ["9xl", "8rem", "1"]];
+            for (const s of sizes) {
+                if (s[0] == ts) return "font-size: " + s[1] + "; line-height: " + s[2];
+            }
+        }
+        const fw: string | not = scaled(base, "font-", [["thin", "100"], ["extralight", "200"], ["light", "300"], ["normal", "400"],
+                                                        ["medium", "500"], ["semibold", "600"], ["bold", "700"], ["extrabold", "800"], ["black", "900"]], "font-weight");
+        if (fw is given) return fw;
+        const ff: string | not = scaled(base, "font-", [
+            ["sans", "ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\""],
+            ["serif", "ui-serif, Georgia, Cambria, \"Times New Roman\", Times, serif"],
+            ["mono", "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace"]], "font-family");
+        if (ff is given) return ff;
+        const ld: string | not = scaled(base, "leading-", [["3", ".75rem"], ["4", "1rem"], ["5", "1.25rem"], ["6", "1.5rem"],
+                                                           ["7", "1.75rem"], ["8", "2rem"], ["9", "2.25rem"], ["10", "2.5rem"],
+                                                           ["none", "1"], ["tight", "1.25"], ["snug", "1.375"],
+                                                           ["normal", "1.5"], ["relaxed", "1.625"], ["loose", "2"]], "line-height");
+        if (ld is given) return ld;
+        return scaled(base, "tracking-", [["tighter", "-0.05em"], ["tight", "-0.025em"], ["normal", "0em"],
+                                          ["wide", "0.025em"], ["wider", "0.05em"], ["widest", "0.1em"]], "letter-spacing");
+    }
+
+    // `<pre><color>-<shade>` → `prop: hex`.
+    fn paletteProp(base: string, pre: string, prop: string) -> string | not {
+        const rest: string | not = after(base, pre);
+        if (rest is not) return not;
+        const hex: string | not = paletteHex(rest);
+        if (hex is not) return not;
+        return prop + ": " + hex;
+    }
+
+    fn roundedSizes() -> string[][] {
+        return [["", "0.25rem"], ["none", "0px"], ["sm", "0.125rem"], ["md", "0.375rem"], ["lg", "0.5rem"],
+                ["xl", "0.75rem"], ["2xl", "1rem"], ["3xl", "1.5rem"], ["full", "9999px"]];
+    }
+    // `rounded`, `rounded-<k>`, `rounded-<side>`, `rounded-<side>-<k>`: the key after `pre` ("" for the bare form).
+    fn roundedKey(base: string, pre: string) -> string | not {
+        if (base == pre) return look(roundedSizes(), "");
+        const k: string | not = after(base, pre + "-");
+        if (k is not || k == "") return not;
+        return look(roundedSizes(), k);
+    }
+
+    // registerColors + registerBorders + registerRing + registerOutline (the counted / colored parts)
+    fn colorBorderBody(base: string) -> string | not {
+        const t: string | not = paletteProp(base, "text-", "color");
+        if (t is given) return t;
+        const bg: string | not = paletteProp(base, "bg-", "background-color");
+        if (bg is given) return bg;
+        const bc: string | not = paletteProp(base, "border-", "border-color");
+        if (bc is given) return bc;
+        for (const side of [["t", "border-top-width"], ["r", "border-right-width"], ["b", "border-bottom-width"], ["l", "border-left-width"]]) {
+            if (base == "border-" + side[0]) return side[1] + ": 1px";
+            const w: string | not = scaled(base, "border-" + side[0] + "-", [["0", "0px"], ["2", "2px"], ["4", "4px"]], side[1]);
+            if (w is given) return w;
+        }
+        const r0: string | not = roundedKey(base, "rounded");
+        if (r0 is given) return "border-radius: " + r0;
+        for (const side of [["t", "border-top-left-radius", "border-top-right-radius"],
+                            ["r", "border-top-right-radius", "border-bottom-right-radius"],
+                            ["b", "border-bottom-right-radius", "border-bottom-left-radius"],
+                            ["l", "border-top-left-radius", "border-bottom-left-radius"]]) {
+            const v: string | not = roundedKey(base, "rounded-" + side[0]);
+            if (v is given) return propsDecl(side, v);
+        }
+        const widths: string[][] = [["0", "0px"], ["1", "1px"], ["2", "2px"], ["4", "4px"], ["8", "8px"]];
+        const rw: string | not = after(base, "ring-");
+        if (rw is given) {
+            const px: string | not = look(widths, rw);
+            if (px is given) return ringShadowSetter(px) + "; " + boxShadowCompose();
+        }
+        const ro: string | not = after(base, "ring-offset-");
+        if (ro is given) {
+            const px: string | not = look(widths, ro);
+            if (px is given) return ringOffsetBody(px);
+        }
+        const roc: string | not = paletteProp(base, "ring-offset-", "--tw-ring-offset-color");
+        if (roc is given) return roc;
+        const rc: string | not = paletteProp(base, "ring-", "--tw-ring-color");
+        if (rc is given) return rc;
+        const ow: string | not = scaled(base, "outline-offset-", widths, "outline-offset");
+        if (ow is given) return ow;
+        const ol: string | not = scaled(base, "outline-", widths, "outline-width");
+        if (ol is given) return ol;
+        return paletteProp(base, "outline-", "outline-color");
+    }
+
+    // registerEffects (shadow-*, opacity-*)
+    fn shadows() -> string[][] {
+        return [["sm", "0 1px 2px 0 rgb(0 0 0 / 0.05)"],
+                ["", "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)"],
+                ["md", "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)"],
+                ["lg", "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)"],
+                ["xl", "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)"],
+                ["2xl", "0 25px 50px -12px rgb(0 0 0 / 0.25)"],
+                ["inner", "inset 0 2px 4px 0 rgb(0 0 0 / 0.05)"],
+                ["none", "0 0 #0000"]];
+    }
+    // `<bare>` → the "" row, `<bare>-<k>` (k non-empty) → the k row.
+    fn keyed(base: string, bare: string, t: string[][]) -> string | not {
+        if (base == bare) return look(t, "");
+        const k: string | not = after(base, bare + "-");
+        if (k is not || k == "") return not;
+        return look(t, k);
+    }
+    // N / 100, as JavaScript prints it (impl#1 `${n / 100}`), for the N the tables use.
+    fn hundredths() -> string[][] {
+        return [["0", "0"], ["5", "0.05"], ["10", "0.1"], ["15", "0.15"], ["20", "0.2"], ["25", "0.25"], ["30", "0.3"],
+                ["35", "0.35"], ["40", "0.4"], ["45", "0.45"], ["50", "0.5"], ["55", "0.55"], ["60", "0.6"], ["65", "0.65"],
+                ["70", "0.7"], ["75", "0.75"], ["80", "0.8"], ["85", "0.85"], ["90", "0.9"], ["95", "0.95"], ["100", "1"],
+                ["105", "1.05"], ["110", "1.1"], ["125", "1.25"], ["150", "1.5"], ["200", "2"]];
+    }
+    // `pre` + one of `ns` → N / 100.
+    fn pct(base: string, pre: string, ns: string[]) -> string | not {
+        const n: string | not = after(base, pre);
+        if (n is not || !has(ns, n)) return not;
+        return look(hundredths(), n);
+    }
+
+    fn effectsBody(base: string) -> string | not {
+        const s: string | not = keyed(base, "shadow", shadows());
+        if (s is given) return "--tw-shadow: " + s + "; " + boxShadowCompose();
+        const o: string | not = pct(base, "opacity-", ["0", "5", "10", "20", "25", "30", "40", "50", "60", "70", "75", "80", "90", "95", "100"]);
+        if (o is given) return "opacity: " + o;
+        return not;
+    }
+
+    // registerGradient
+    fn gradientBody(base: string) -> string | not {
+        const dir: string | not = val(base, "bg-gradient-to-", [["t", "to top"], ["tr", "to top right"], ["r", "to right"], ["br", "to bottom right"],
+                                                               ["b", "to bottom"], ["bl", "to bottom left"], ["l", "to left"], ["tl", "to top left"]]);
+        if (dir is given) return "background-image: linear-gradient(" + dir + ", var(--tw-gradient-stops, transparent, transparent))";
+        const specials: string[][] = [["white", "#ffffff"], ["black", "#000000"], ["transparent", "transparent"]];
+        for (const which of ["from-", "via-", "to-"]) {
+            const rest: string | not = after(base, which);
+            if (rest is given) {
+                let color: string | not = paletteHex(rest);
+                if (color is not) color = look(specials, rest);
+                if (color is given) {
+                    if (which == "from-") return gradientFrom(color);
+                    if (which == "via-") return gradientVia(color);
+                    return gradientTo(color);
+                }
+            }
+        }
+        return not;
+    }
+
+    // registerTransform
+    fn transformBody(base: string) -> string | not {
+        let neg = false;
+        let b: string = base;
+        if (base.substring(0, 1) == "-") {
+            neg = true;
+            b = base.substring(1);
+        }
+        const tscale: string[][] = spacing().concat([["1/2", "50%"], ["1/3", "33.333333%"], ["2/3", "66.666667%"],
+                                                     ["1/4", "25%"], ["2/4", "50%"], ["3/4", "75%"], ["full", "100%"]]);
+        for (const axis of ["x", "y"]) {
+            const k: string | not = after(b, "translate-" + axis + "-");
+            if (k is given) {
+                const v: string | not = look(tscale, k);
+                if (v is given) {
+                    if (!neg) return transformSetter("translate-" + axis, v);
+                    if (k != "0" && v != "0px") return transformSetter("translate-" + axis, "-" + v);
+                }
+            }
+        }
+        const scales: string[][] = [["0", "0"], ["50", ".5"], ["75", ".75"], ["90", ".9"], ["95", ".95"],
+                                    ["100", "1"], ["105", "1.05"], ["110", "1.1"], ["125", "1.25"], ["150", "1.5"]];
+        if (!neg) {
+            const sx: string | not = val(b, "scale-x-", scales);
+            if (sx is given) return transformSetter("scale-x", sx);
+            const sy: string | not = val(b, "scale-y-", scales);
+            if (sy is given) return transformSetter("scale-y", sy);
+            const s: string | not = val(b, "scale-", scales);
+            if (s is given) return "--tw-scale-x: " + s + "; --tw-scale-y: " + s + "; " + transformCompose();
+        }
+        const rot: string | not = after(b, "rotate-");
+        if (rot is given && has(["0", "1", "2", "3", "6", "12", "45", "90", "180"], rot) && !(neg && rot == "0")) {
+            return transformSetter("rotate", (neg ? "-" : "") + rot + "deg");
+        }
+        for (const axis of ["x", "y"]) {
+            const n: string | not = after(b, "skew-" + axis + "-");
+            if (n is given && has(["0", "1", "2", "3", "6", "12"], n) && !(neg && n == "0")) {
+                return transformSetter("skew-" + axis, (neg ? "-" : "") + n + "deg");
+            }
+        }
+        return not;
+    }
+
+    // registerTransition
+    fn transitionBody(base: string) -> string | not {
+        const timing: string = "transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1); transition-duration: 150ms;";
+        const props: string[][] = [["transition", "color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter"],
+                                   ["transition-all", "all"],
+                                   ["transition-colors", "color, background-color, border-color, text-decoration-color, fill, stroke"],
+                                   ["transition-opacity", "opacity"], ["transition-shadow", "box-shadow"], ["transition-transform", "transform"]];
+        const p: string | not = look(props, base);
+        if (p is given) return "transition-property: " + p + "; " + timing;
+        const ms: string[] = ["75", "100", "150", "200", "300", "500", "700", "1000"];
+        const d: string | not = after(base, "duration-");
+        if (d is given && has(ms, d)) return "transition-duration: " + d + "ms;";
+        const dl: string | not = after(base, "delay-");
+        if (dl is given && has(ms, dl)) return "transition-delay: " + dl + "ms;";
+        const e: string | not = val(base, "ease-", [["linear", "linear"], ["in", "cubic-bezier(0.4, 0, 1, 1)"],
+                                                   ["out", "cubic-bezier(0, 0, 0.2, 1)"], ["in-out", "cubic-bezier(0.4, 0, 0.2, 1)"]]);
+        if (e is given) return "transition-timing-function: " + e + ";";
+        return not;
+    }
+
+    fn blurs() -> string[][] {
+        return [["none", "0"], ["sm", "4px"], ["", "8px"], ["md", "12px"], ["lg", "16px"], ["xl", "24px"], ["2xl", "40px"], ["3xl", "64px"]];
+    }
+    fn brightnessNs() -> string[] { return ["0", "50", "75", "90", "95", "100", "105", "110", "125", "150", "200"]; }
+    fn contrastNs() -> string[] { return ["0", "50", "75", "100", "125", "150", "200"]; }
+    fn saturateNs() -> string[] { return ["0", "50", "100", "150", "200"]; }
+    fn hueNs() -> string[] { return ["0", "15", "30", "60", "90", "180"]; }
+
+    // registerFilters + registerBackdrop (the counted families)
+    fn filterBody(base: string) -> string | not {
+        const bl: string | not = keyed(base, "blur", blurs());
+        if (bl is given) return filterSetter("blur", "blur(" + bl + ")");
+        const bb: string | not = keyed(base, "backdrop-blur", blurs());
+        if (bb is given) return backdropSetter("blur", "blur(" + bb + ")");
+        const fams: string[] = ["brightness", "contrast", "saturate"];
+        for (const f of fams) {
+            let ns: string[] = brightnessNs();
+            if (f == "contrast") ns = contrastNs();
+            if (f == "saturate") ns = saturateNs();
+            const v: string | not = pct(base, f + "-", ns);
+            if (v is given) return filterSetter(f, f + "(" + v + ")");
+            const bv: string | not = pct(base, "backdrop-" + f + "-", ns);
+            if (bv is given) return backdropSetter(f, f + "(" + bv + ")");
+        }
+        const bo: string | not = pct(base, "backdrop-opacity-", ["0", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50",
+                                                                  "55", "60", "65", "70", "75", "80", "85", "90", "95", "100"]);
+        if (bo is given) return backdropSetter("opacity", "opacity(" + bo + ")");
+        const h: string | not = after(base, "hue-rotate-");
+        if (h is given && has(hueNs(), h)) return filterSetter("hue-rotate", "hue-rotate(" + h + "deg)");
+        const nh: string | not = after(base, "-hue-rotate-");
+        if (nh is given && nh != "0" && has(hueNs(), nh)) return filterSetter("hue-rotate", "hue-rotate(-" + nh + "deg)");
+        const bh: string | not = after(base, "backdrop-hue-rotate-");
+        if (bh is given && has(hueNs(), bh)) return backdropSetter("hue-rotate", "hue-rotate(" + bh + "deg)");
+        const nbh: string | not = after(base, "-backdrop-hue-rotate-");
+        if (nbh is given && nbh != "0" && has(hueNs(), nbh)) return backdropSetter("hue-rotate", "hue-rotate(-" + nbh + "deg)");
+        const ds: string | not = keyed(base, "drop-shadow", [
+            ["sm", "drop-shadow(0 1px 1px rgb(0 0 0 / 0.05))"],
+            ["", "drop-shadow(0 1px 2px rgb(0 0 0 / 0.1)) drop-shadow(0 1px 1px rgb(0 0 0 / 0.06))"],
+            ["md", "drop-shadow(0 4px 3px rgb(0 0 0 / 0.07)) drop-shadow(0 2px 2px rgb(0 0 0 / 0.06))"],
+            ["lg", "drop-shadow(0 10px 8px rgb(0 0 0 / 0.04)) drop-shadow(0 4px 3px rgb(0 0 0 / 0.1))"],
+            ["xl", "drop-shadow(0 20px 13px rgb(0 0 0 / 0.03)) drop-shadow(0 8px 5px rgb(0 0 0 / 0.08))"],
+            ["2xl", "drop-shadow(0 25px 25px rgb(0 0 0 / 0.15))"],
+            ["none", "drop-shadow(0 0 #0000)"]]);
+        if (ds is given) return filterSetter("drop-shadow", ds);
+        return not;
+    }
+
+    // registerLayout (the counted families)
+    fn layoutBody(base: string) -> string | not {
+        for (const v of ["auto", "hidden", "visible", "scroll", "clip"]) {
+            if (base == "overflow-" + v) return "overflow: " + v;
+            if (base == "overflow-x-" + v) return "overflow-x: " + v;
+            if (base == "overflow-y-" + v) return "overflow-y: " + v;
+        }
+        for (const dir of ["top", "right", "bottom", "left"]) {
+            const k: string | not = after(base, dir + "-");
+            if (k is given) {
+                const v: string | not = look(spacing(), k);
+                if (v is given) return dir + ": " + v;
+                if (k == "auto") return dir + ": auto";
+                if (k == "full") return dir + ": 100%";
+            }
+        }
+        const i: string | not = scaled(base, "inset-", spacing(), "inset");
+        if (i is given) return i;
+        const z: string | not = after(base, "z-");
+        if (z is given && has(["0", "10", "20", "30", "40", "50"], z)) return "z-index: " + z;
+        return not;
+    }
+
+    // impl#1's registry: the declaration body of `base`'s one rule, or `not`
+    // when `base` is not a registered utility. (The non-inlinable keys are
+    // answered by `nonInlinable`, before this is asked.)
+    export fn registryBody(base: string) -> string | not {
+        const f: string | not = look(fixedTable(), base);
+        if (f is given) return f;
+        const a: string | not = spacingBody(base);
+        if (a is given) return a;
+        const b: string | not = sizingBody(base);
+        if (b is given) return b;
+        const c: string | not = flexGridBody(base);
+        if (c is given) return c;
+        const d: string | not = typographyBody(base);
+        if (d is given) return d;
+        const e: string | not = colorBorderBody(base);
+        if (e is given) return e;
+        const g: string | not = effectsBody(base);
+        if (g is given) return g;
+        const h: string | not = gradientBody(base);
+        if (h is given) return h;
+        const t: string | not = transformBody(base);
+        if (t is given) return t;
+        const tr: string | not = transitionBody(base);
+        if (tr is given) return tr;
+        const fl: string | not = filterBody(base);
+        if (fl is given) return fl;
+        return layoutBody(base);
+    }
+
+    // The registered utilities whose rule is NOT one flat `.<token> { … }`
+    // (§26.8.2 / §34 E-APPLY-NON-INLINABLE-UTILITY): `space-x-*` / `space-y-*`
+    // (a `> :not([hidden]) ~ :not([hidden])` combinator rule) and the `prose`
+    // family (§26.6, several nested rules).
+    export fn nonInlinable(base: string) -> boolean {
+        if (base == "space-x-reverse" || base == "space-y-reverse") return true;
+        for (const axis of ["x", "y"]) {
+            const k: string | not = after(base, "space-" + axis + "-");
+            if (k is given && look(spacing(), k) is given) return true;
+        }
+        if (base == "prose") return true;
+        const p: string | not = after(base, "prose-");
+        if (p is given) return has(["slate", "gray", "zinc", "neutral", "stone", "sm", "base", "lg", "xl", "2xl"], p);
+        return false;
+    }
+
+    // =========================================================================
+    // §26.4 arbitrary values: `<prefix>-[<value>]` (impl#1 parseArbitraryValue,
+    // validateArbitraryCss, resolveArbitraryValue).
+    // =========================================================================
+    // A validated value: its kind (`string`, `list`, `url`, `var`, `color`,
+    // `length`, `number`, `ratio`, `keyword`) and CSS text, or an error reason.
+    type ArbV:struct = { kind: string, css: string, err: string }
+
+    fn arbErr(reason: string) -> ArbV { return { kind: "", css: "", err: reason }; }
+    fn arbOk(kind: string, css: string) -> ArbV { return { kind: kind, css: css, err: "" }; }
+
+    // JavaScript's `\s` (impl#1 splits `@apply` tokens and rejects bracket values on it).
+    export fn isJsSpace(c: string) -> boolean {
+        if (c.length != 1) return false;
+        const k: int = c.charCodeAt(0);
+        if (k == 9 || k == 10 || k == 11 || k == 12 || k == 13 || k == 32 || k == 160 || k == 5760) return true;
+        if (k >= 8192 && k <= 8202) return true;
+        return k == 8232 || k == 8233 || k == 8239 || k == 8287 || k == 12288 || k == 65279;
+    }
+    fn anySpace(s: string) -> boolean {
+        let i = 0;
+        for (; i < s.length; ) {
+            if (isJsSpace(s.substring(i, i + 1))) return true;
+            i = i + 1;
+        }
+        return false;
+    }
+    fn isAsciiLetter(c: string) -> boolean {
+        return c.length == 1 && "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".indexOf(c) >= 0;
+    }
+    fn isAsciiDigit(c: string) -> boolean {
+        return c.length == 1 && "0123456789".indexOf(c) >= 0;
+    }
+    // every character of `s` is in `set`
+    fn allIn(s: string, set: string) -> boolean {
+        let i = 0;
+        for (; i < s.length; ) {
+            if (set.indexOf(s.substring(i, i + 1)) < 0) return false;
+            i = i + 1;
+        }
+        return true;
+    }
+    fn letterDigits() -> string { return "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; }
+    fn identChars() -> string { return letterDigits() + "_-"; }
+
+    fn balancedParens(s: string) -> boolean {
+        let depth = 0;
+        let i = 0;
+        for (; i < s.length; ) {
+            const c: string = s.substring(i, i + 1);
+            if (c == "(") depth = depth + 1;
+            if (c == ")") {
+                depth = depth - 1;
+                if (depth < 0) return false;
+            }
+            i = i + 1;
+        }
+        return depth == 0;
+    }
+
+    // Every `'` / `"` string in `s` closes (a quote of the other kind inside one is text), read the
+    // way CSS Syntax §4.3.5 reads a string. `s` carries no `\` (refused first), so none is escaped.
+    fn balancedQuotes(s: string) -> boolean {
+        let open = "";
+        let i = 0;
+        for (; i < s.length; ) {
+            const c: string = s.substring(i, i + 1);
+            if (open == "") {
+                if (c == "'" || c == "\"") open = c;
+            } else if (c == open) {
+                open = "";
+            }
+            i = i + 1;
+        }
+        return open == "";
+    }
+
+    // The parens of `s` balance read as CSS (CSS Syntax §4.3): a `(` / `)` inside a `'…'` / `"…"`
+    // string is text, not a paren. `balancedParens` (impl#1's count) counts them, so `calc((')')`
+    // passes it with its `calc(` left open in the sheet. `s` carries no `\` (refused first) and its
+    // quotes pair (`balancedQuotes`), so a string ends at the next quote of its own kind.
+    fn balancedParensCss(s: string) -> boolean {
+        let depth = 0;
+        let open = "";
+        let i = 0;
+        for (; i < s.length; ) {
+            const c: string = s.substring(i, i + 1);
+            if (open != "") {
+                if (c == open) open = "";
+            } else if (c == "'" || c == "\"") {
+                open = c;
+            } else if (c == "(") {
+                depth = depth + 1;
+            } else if (c == ")") {
+                depth = depth - 1;
+                if (depth < 0) return false;
+            }
+            i = i + 1;
+        }
+        return depth == 0;
+    }
+
+    // `s` split on each `_` outside `(…)` (impl#1 splitOnTopLevelUnderscore; one part when there is none).
+    fn topLevelParts(s: string) -> string[] {
+        let parts: string[] = [];
+        let depth = 0;
+        let start = 0;
+        let i = 0;
+        for (; i < s.length; ) {
+            const c: string = s.substring(i, i + 1);
+            if (c == "(") depth = depth + 1;
+            if (c == ")") depth = depth - 1;
+            if (c == "_" && depth == 0) {
+                parts = parts.concat([s.substring(start, i)]);
+                start = i + 1;
+            }
+            i = i + 1;
+        }
+        return parts.concat([s.substring(start)]);
+    }
+
+    fn validUrlBody(body: string) -> boolean {
+        if (body.length == 0) return false;
+        const first: string = body.substring(0, 1);
+        if (first == "'" || first == "\"") {
+            if (body.length < 2) return false;
+            return body.substring(body.length - 1) == first;
+        }
+        return body.indexOf("(") < 0 && body.indexOf(")") < 0;
+    }
+
+    // `--<ident>` then nothing or `,…` (impl#1 /^--[a-zA-Z_][a-zA-Z0-9_-]*(?:,.*)?$/).
+    fn validVarBody(body: string) -> boolean {
+        if (body.substring(0, 2) != "--") return false;
+        const c: string = body.substring(2, 3);
+        if (!(isAsciiLetter(c) || c == "_")) return false;
+        let i = 3;
+        for (; i < body.length && identChars().indexOf(body.substring(i, i + 1)) >= 0; ) { i = i + 1; }
+        if (i == body.length) return true;
+        // (the regex's `.` matches no line terminator — none reaches here: `\s` holds them all)
+        return body.substring(i, i + 1) == ",";
+    }
+
+    // The end of a number at `i` (impl#1 `\d+(?:\.\d+)?|\.\d+`, sign not included), or -1.
+    fn numberEnd(s: string, i: int) -> int {
+        let j: int = i;
+        if (isAsciiDigit(s.substring(j, j + 1))) {
+            for (; isAsciiDigit(s.substring(j, j + 1)); ) { j = j + 1; }
+            if (s.substring(j, j + 1) == "." && isAsciiDigit(s.substring(j + 1, j + 2))) {
+                j = j + 1;
+                for (; isAsciiDigit(s.substring(j, j + 1)); ) { j = j + 1; }
+            }
+            return j;
+        }
+        if (s.substring(j, j + 1) == "." && isAsciiDigit(s.substring(j + 1, j + 2))) {
+            j = j + 1;
+            for (; isAsciiDigit(s.substring(j, j + 1)); ) { j = j + 1; }
+            return j;
+        }
+        return 0 - 1;
+    }
+
+    fn cssUnits() -> string[] {
+        return ["px", "em", "rem", "%", "vh", "vw", "vmin", "vmax", "ch", "ex", "lh", "rlh", "pt", "pc", "in", "cm", "mm", "Q",
+                "fr", "s", "ms", "deg", "rad", "grad", "turn", "Hz", "kHz", "dpi", "dppx", "dpcm",
+                "svh", "lvh", "dvh", "svw", "lvw", "dvw", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"];
+    }
+    fn colorFunctions() -> string[] {
+        return ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix"];
+    }
+    fn mathFunctions() -> string[] {
+        return ["calc", "min", "max", "clamp", "var", "repeat", "minmax", "fit-content", "cubic-bezier", "steps",
+                "rotate", "scale", "translate", "skew", "rotatex", "rotatey", "rotatez",
+                "translatex", "translatey", "translatez", "scalex", "scaley", "scalez", "skewx", "skewy",
+                "rotate3d", "translate3d", "scale3d", "matrix", "matrix3d", "perspective"];
+    }
+    fn cssKeywords() -> string[] {
+        return ["auto", "none", "inherit", "initial", "unset", "revert", "revert-layer", "currentColor", "transparent"];
+    }
+
+    // §26.4.1: the bracket content `raw` → its kind and CSS text, or the reason it is refused —
+    // impl#1's validateArbitraryCss (`validateShape`), and then the two refusals impl#1 lacks
+    // (ruling:user-voice-scrml.md-S486-arbitrary-quote-backslash-reject): a `\` or an unbalanced
+    // `'` / `"` would put an escaped delimiter or an unterminated CSS string into the sheet, which
+    // then swallows the rules after it; the reader refuses the same text written by hand ("this
+    // CSS string is never closed"). Checked after the shape, so every value impl#1 refuses keeps
+    // impl#1's reason. The whole value is checked: its quotes and `\` reach the CSS unchanged
+    // (a transform such as `col-span-[…]` may repeat the value, which can pair an odd quote up — so
+    // the check is on the bracket text, never on the emitted declaration). Then the parens, read
+    // as CSS (§26.4.1 "Function arguments must have balanced parens"): impl#1's count also counts
+    // a paren inside a string, so `calc((')')` would leave `calc(` open and swallow the sheet.
+    fn validateArbitrary(raw: string) -> ArbV {
+        const v: ArbV = validateShape(raw);
+        if (v.err.length > 0) return v;
+        if (raw.indexOf("\\") >= 0) return arbErr("invalid character (backslash) in `" + raw + "` — a `\\` would escape the CSS that follows it");
+        if (!balancedQuotes(raw)) return arbErr("a CSS string is never closed in `" + raw + "` (an unbalanced quote)");
+        // §26.4.1 "Function arguments must have balanced parens" — balanced as CSS reads them
+        if (!balancedParensCss(raw)) return arbErr("unbalanced parens in `" + raw + "` (a paren inside a CSS string is text, not a paren)");
+        return v;
+    }
+
+    // impl#1 validateArbitraryCss.
+    fn validateShape(raw: string) -> ArbV {
+        if (raw.length == 0) return arbErr("empty bracket value `[]`");
+        if (anySpace(raw)) return arbErr("whitespace not permitted inside [] (in `" + raw + "`)");
+        if (raw.indexOf(";") >= 0 || raw.indexOf("{") >= 0 || raw.indexOf("}") >= 0 || raw.indexOf("<") >= 0 || raw.indexOf(">") >= 0) {
+            return arbErr("invalid character in arbitrary value `" + raw + "`");
+        }
+        if (raw.indexOf("`") >= 0) return arbErr("invalid character (backtick) in `" + raw + "`");
+        // a quoted string, before the list split (its `_` are spaces within one token)
+        if (raw.length >= 2) {
+            const q: string = raw.substring(0, 1);
+            if ((q == "'" || q == "\"") && raw.substring(raw.length - 1) == q) {
+                const inner: string = raw.substring(1, raw.length - 1);
+                if (inner.indexOf(q) >= 0) return arbErr("embedded " + q + " quote in string value `" + raw + "`");
+                return arbOk("string", q + inner.split("_").join(" ") + q);
+            }
+        }
+        // a `_`-separated list (underscore-as-space, outside parens)
+        const parts: string[] = topLevelParts(raw);
+        if (parts.length > 1) {
+            let css = "";
+            let first = true;
+            for (const part of parts) {
+                if (part.length == 0) return arbErr("empty list segment in `" + raw + "` (consecutive '_' or trailing '_')");
+                const sub: ArbV = validateShape(part);
+                if (sub.err.length > 0) return sub;
+                css = first ? sub.css : css + " " + sub.css;
+                first = false;
+            }
+            return arbOk("list", css);
+        }
+        // `name(…)`
+        if (isAsciiLetter(raw.substring(0, 1))) {
+            // the name: [a-zA-Z][a-zA-Z0-9-]*
+            const fnChars: string = letterDigits() + "-";
+            let n = 1;
+            for (; n < raw.length && fnChars.indexOf(raw.substring(n, n + 1)) >= 0; ) { n = n + 1; }
+            if (raw.substring(n, n + 1) == "(" && raw.substring(raw.length - 1) == ")") {
+                const name: string = raw.substring(0, n);
+                const body: string = raw.substring(n + 1, raw.length - 1);
+                if (!balancedParens(body)) return arbErr("unbalanced parens in `" + raw + "`");
+                const lname: string = name.toLowerCase();
+                if (lname == "url") {
+                    if (!validUrlBody(body)) return arbErr("malformed url() in `" + raw + "`");
+                    return arbOk("url", raw);
+                }
+                if (lname == "var") {
+                    if (!validVarBody(body)) return arbErr("malformed var() reference `" + raw + "` (must start with --identifier)");
+                    return arbOk("var", raw);
+                }
+                if (has(colorFunctions(), lname)) return arbOk("color", raw);
+                if (has(mathFunctions(), lname)) return arbOk("length", raw);
+                return arbErr("unknown CSS function `" + name + "` in `" + raw + "`");
+            }
+        }
+        if (!balancedParens(raw)) return arbErr("unbalanced parens in `" + raw + "`");
+        if (raw.substring(0, 1) == "#") {
+            const hex: string = raw.substring(1);
+            if (hex.length == 0 || !allIn(hex, "0123456789abcdefABCDEF")) return arbErr("invalid hex color `" + raw + "` (non-hex digit)");
+            if (!(hex.length == 3 || hex.length == 4 || hex.length == 6 || hex.length == 8)) {
+                return arbErr("invalid hex color `" + raw + "` (length must be 3, 4, 6, or 8)");
+            }
+            return arbOk("color", raw);
+        }
+        // a length / number: `-?` + a number + letters / `%`
+        let at = 0;
+        if (raw.substring(0, 1) == "-") at = 1;
+        const ne: int = numberEnd(raw, at);
+        if (ne >= 0) {
+            const unit: string = raw.substring(ne);
+            if (allIn(unit, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ%")) {
+                if (unit.length == 0) return arbOk("number", raw);
+                if (has(cssUnits(), unit)) return arbOk("length", raw);
+                return arbErr("invalid CSS unit `" + unit + "` in `" + raw + "`");
+            }
+        }
+        // a ratio `<num>/<num>` (unsigned)
+        const n1: int = numberEnd(raw, 0);
+        if (n1 >= 0 && raw.substring(n1, n1 + 1) == "/") {
+            const n2: int = numberEnd(raw, n1 + 1);
+            if (n2 == raw.length) return arbOk("ratio", raw);
+        }
+        if (has(cssKeywords(), raw)) return arbOk("keyword", raw);
+        const c0: string = raw.substring(0, 1);
+        if ((isAsciiLetter(c0) || c0 == "_") && allIn(raw, identChars())) return arbOk("color", raw);
+        return arbErr("unrecognized arbitrary value `" + raw + "`");
+    }
+
+    // impl#1 ARBITRARY_PREFIX_MAP: prefix, then its property (or properties).
+    fn arbProps() -> string[][] {
+        return [["p", "padding"], ["px", "padding-left", "padding-right"], ["py", "padding-top", "padding-bottom"],
+                ["pt", "padding-top"], ["pr", "padding-right"], ["pb", "padding-bottom"], ["pl", "padding-left"],
+                ["m", "margin"], ["mx", "margin-left", "margin-right"], ["my", "margin-top", "margin-bottom"],
+                ["mt", "margin-top"], ["mr", "margin-right"], ["mb", "margin-bottom"], ["ml", "margin-left"],
+                ["gap", "gap"], ["gap-x", "column-gap"], ["gap-y", "row-gap"],
+                ["w", "width"], ["h", "height"], ["min-w", "min-width"], ["max-w", "max-width"], ["min-h", "min-height"], ["max-h", "max-height"],
+                ["top", "top"], ["right", "right"], ["bottom", "bottom"], ["left", "left"], ["inset", "inset"],
+                ["leading", "line-height"], ["tracking", "letter-spacing"], ["content", "content"],
+                ["opacity", "opacity"], ["shadow", "box-shadow"], ["z", "z-index"], ["rounded", "border-radius"],
+                ["grid-cols", "grid-template-columns"], ["grid-rows", "grid-template-rows"],
+                ["col-start", "grid-column-start"], ["col-end", "grid-column-end"], ["row-start", "grid-row-start"], ["row-end", "grid-row-end"],
+                ["grow", "flex-grow"], ["shrink", "flex-shrink"], ["order", "order"], ["basis", "flex-basis"], ["flex", "flex"],
+                ["aspect", "aspect-ratio"], ["transition", "transition"], ["duration", "transition-duration"],
+                ["delay", "transition-delay"], ["ease", "transition-timing-function"],
+                ["rotate", "rotate"], ["scale", "scale"], ["translate", "translate"],
+                ["outline", "outline"], ["outline-offset", "outline-offset"], ["transform", "transform"]];
+    }
+
+    fn filterFns() -> string[] { return ["blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "saturate", "sepia", "drop-shadow"]; }
+    fn backdropFns() -> string[] { return ["blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia"]; }
+
+    // impl#1 ARBITRARY_DECL_TRANSFORM: the whole declaration body for `prefix`, or `not` when `prefix` has no transform.
+    fn arbTransform(prefix: string, v: ArbV) -> string | not {
+        const c: string = v.css;
+        if (prefix == "col-span") return "grid-column: span " + c + " / span " + c;
+        if (prefix == "row-span") return "grid-row: span " + c + " / span " + c;
+        if (has(["translate-x", "translate-y", "scale-x", "scale-y", "skew-x", "skew-y"], prefix)) {
+            return "--tw-" + prefix + ": " + c + "; " + transformCompose();
+        }
+        if (prefix == "rotate-x") return "transform: rotateX(" + c + ")";
+        if (prefix == "rotate-y") return "transform: rotateY(" + c + ")";
+        if (prefix == "rotate-z") return "transform: rotateZ(" + c + ")";
+        if (prefix == "ring") {
+            if (v.kind == "length" || v.kind == "number") return ringShadowSetter(c) + "; " + boxShadowCompose();
+            if (v.kind == "color" || v.kind == "var" || v.kind == "keyword") {
+                return "--tw-ring-color: " + c + "; " + ringShadowSetter("3px") + "; " + boxShadowCompose();
+            }
+            return "box-shadow: 0 0 0 " + c + " currentColor";
+        }
+        if (prefix == "ring-offset") {
+            if (v.kind == "color" || v.kind == "var" || v.kind == "keyword") return "--tw-ring-offset-color: " + c;
+            return ringOffsetBody(c);
+        }
+        if (prefix == "from") return gradientFrom(c);
+        if (prefix == "via") return gradientVia(c);
+        if (prefix == "to") return gradientTo(c);
+        if (has(filterFns(), prefix)) return filterSetter(prefix, prefix + "(" + c + ")");
+        const bf: string | not = after(prefix, "backdrop-");
+        if (bf is given && has(backdropFns(), bf)) return backdropSetter(bf, bf + "(" + c + ")");
+        return not;
+    }
+
+    // impl#1 ARBITRARY_OVERLOADED_PREFIXES: the property for `prefix` given the value's kind;
+    // "" when the prefix is overloaded but refuses this kind; `not` when it is not overloaded.
+    fn arbOverload(prefix: string, k: string) -> string | not {
+        if (prefix == "text") {
+            if (k == "color" || k == "keyword") return "color";
+            if (k == "length" || k == "number" || k == "var") return "font-size";
+            return "";
+        }
+        if (prefix == "bg") {
+            if (k == "color" || k == "var" || k == "keyword") return "background-color";
+            if (k == "url") return "background-image";
+            return "";
+        }
+        if (prefix == "border") {
+            if (k == "length" || k == "number" || k == "var") return "border-width";
+            if (k == "color" || k == "keyword") return "border-color";
+            return "";
+        }
+        if (prefix == "font") return k == "number" ? "font-weight" : "font-family";
+        return not;
+    }
+
+    // The arbitrary path for one token. `hit` false: not an arbitrary utility at all
+    // (no `-[…]` shape, or a prefix with no arbitrary form) — the caller tries the registry.
+    type ArbR:struct = { hit: boolean, body: string, why: string }
+
+    fn arbitraryBody(base: string) -> ArbR {
+        const miss: ArbR = { hit: false, body: "", why: "" };
+        if (base.length < 4 || base.substring(base.length - 1) != "]") return miss;
+        const open: int = base.indexOf("-[");
+        if (open <= 0) return miss;
+        const prefix: string = base.substring(0, open);
+        const raw: string = base.substring(open + 2, base.length - 1);
+        const v: ArbV = validateArbitrary(raw);
+        if (v.err.length > 0) return { hit: true, body: "", why: "E-TAILWIND-001: " + v.err };
+        const t: string | not = arbTransform(prefix, v);
+        if (t is given) {
+            if (v.kind == "list") {
+                return { hit: true, body: "", why: "E-TAILWIND-001: `" + prefix + "-[]` expects a single token, got list `" + raw + "`" };
+            }
+            return { hit: true, body: t, why: "" };
+        }
+        for (const row of arbProps()) {
+            if (row[0] == prefix) return { hit: true, body: propsDecl(row, v.css), why: "" };
+        }
+        const o: string | not = arbOverload(prefix, v.kind);
+        if (o is not) return miss;
+        if (o == "") return { hit: true, body: "", why: "E-TAILWIND-001: arbitrary value `" + raw + "` not acceptable for utility `" + prefix + "-[]`" };
+        return { hit: true, body: o + ": " + v.css, why: "" };
+    }
+
+    // =========================================================================
+    // The `@apply` token (impl#1 resolveApplyToken + splitCssDeclarations).
+    // =========================================================================
+    // A `:` outside every `[…]` (impl#1 applyTokenHasVariant).
+    fn hasVariant(token: string) -> boolean {
+        let depth = 0;
+        let i = 0;
+        for (; i < token.length; ) {
+            const c: string = token.substring(i, i + 1);
+            if (c == "[") depth = depth + 1;
+            if (c == "]") depth = depth > 0 ? depth - 1 : 0;
+            if (c == ":" && depth == 0) return true;
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // A declaration body → its declarations: split on `;` outside `(…)` / `[…]`,
+    // each piece split at its first `:` (a piece with no `:` or no property is dropped).
+    export fn splitDecls(body0: string) -> TwDecl[] {
+        let body: string = body0.trim();
+        if (body.substring(body.length - 1) == ";") body = body.substring(0, body.length - 1);
+        let pieces: string[] = [];
+        let paren = 0;
+        let bracket = 0;
+        let buf = "";
+        let i = 0;
+        for (; i < body.length; ) {
+            const c: string = body.substring(i, i + 1);
+            if (c == "(") paren = paren + 1;
+            if (c == ")") paren = paren > 0 ? paren - 1 : 0;
+            if (c == "[") bracket = bracket + 1;
+            if (c == "]") bracket = bracket > 0 ? bracket - 1 : 0;
+            if (c == ";" && paren == 0 && bracket == 0) {
+                if (buf.trim().length > 0) pieces = pieces.concat([buf.trim()]);
+                buf = "";
+            } else {
+                buf = buf + c;
+            }
+            i = i + 1;
+        }
+        if (buf.trim().length > 0) pieces = pieces.concat([buf.trim()]);
+        let out: TwDecl[] = [];
+        for (const p of pieces) {
+            const k: int = p.indexOf(":");
+            if (k >= 0) {
+                const prop: string = p.substring(0, k).trim();
+                if (prop.length > 0) out = out.concat([{ prop: prop, value: p.substring(k + 1).trim() }]);
+            }
+        }
+        return out;
+    }
+
+    // What one `@apply` token expands to (§26.8.2): its declarations, or why it cannot.
+    export fn resolveApply(token: string) -> TwApply {
+        const none: TwDecl[] = [];
+        if (token.length == 0) return { kind: ApplyKind.Unknown, decls: none, why: "" };
+        if (hasVariant(token)) return { kind: ApplyKind.Variant, decls: none, why: "" };
+        // the bare `group` marker: recognised, emits nothing
+        if (token == "group") return { kind: ApplyKind.Ok, decls: none, why: "" };
+        const arb: ArbR = arbitraryBody(token);
+        if (arb.hit) {
+            if (arb.why.length > 0) return { kind: ApplyKind.Unknown, decls: none, why: arb.why };
+            return { kind: ApplyKind.Ok, decls: splitDecls(arb.body), why: "" };
+        }
+        if (nonInlinable(token)) return { kind: ApplyKind.NonInlinable, decls: none, why: "" };
+        const body: string | not = registryBody(token);
+        if (body is not) return { kind: ApplyKind.Unknown, decls: none, why: "" };
+        return { kind: ApplyKind.Ok, decls: splitDecls(body), why: "" };
+    }
+}

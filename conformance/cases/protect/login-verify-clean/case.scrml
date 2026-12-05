@@ -4,13 +4,13 @@
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
     ${
-      import { verifyPassword } from 'scrml:auth'
+      import { verifyPassword } from 'scrml:auth';
       function login(name, pw) {
-        let u = ?{`SELECT id, name, passwordHash FROM users WHERE name = ${name}`}.get() !{ _ :> not }
-        if (u is not) return { ok: false }
-        const ok = verifyPassword(pw, u.passwordHash)
-        if (!ok) return { ok: false }
-        return { ok: true, user: { id: u.id, name: u.name } }
+        let u = ?{`SELECT id, name, passwordHash FROM users WHERE name = ${name}`}.get() !{ _ :> not };
+        if (u is not) return { ok: false };
+        const ok = verifyPassword(pw, u.passwordHash);
+        if (!ok) return { ok: false };
+        return { ok: true, user: { id: u.id, name: u.name } };
       }
     }
   </db>

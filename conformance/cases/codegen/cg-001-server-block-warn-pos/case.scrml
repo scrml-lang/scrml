@@ -1,5 +1,5 @@
 <program db="postgres"></>
 ${
-    ?{`SELECT 1`}
+    ?{`SELECT 1`};
 }
 <p>x</>

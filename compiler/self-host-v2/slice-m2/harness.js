@@ -13,6 +13,7 @@ export const M2_MODULES = [
   "elements.scrml",
   "ast.scrml",
   "host-surface.scrml",
+  "tailwind.scrml",
   "css-syntax.scrml",
   "sql.scrml",
   "parse.scrml",

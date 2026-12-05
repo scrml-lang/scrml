@@ -1,7 +1,7 @@
 ${
     <trace> = ""
     function f(x) { @trace = @trace + "f" + x + ";"; }
-    const Btn = <button id="go" onclick=${ defer [1].forEach(f) }>Go</>
+    const Btn = <button id="go" onclick=${ defer [1].forEach(f) }>Go</>;
 }
 <program>
     <Btn/>

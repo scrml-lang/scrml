@@ -10,8 +10,8 @@
     // of the split — and the server half hands a cell back only as its final value.
     // A write INTO the cell's value (`@u.name = …`) has no such value to hand back.
     function pick() {
-        const row = ?{`SELECT name FROM users WHERE id = 1`}.get()
-        @u.name = row.name
+        const row = ?{`SELECT name FROM users WHERE id = 1`}.get();
+        @u.name = row.name;
     }
     <button id="b" onclick=pick()>pick</button>
     <p id="n">${@u.name}</p>

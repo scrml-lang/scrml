@@ -1,6 +1,6 @@
 <foreign lang="ts" />
 ${
   export fn f() {
-    _={ console.log(1) }=
+    _={ console.log(1) }=;
   }
 }

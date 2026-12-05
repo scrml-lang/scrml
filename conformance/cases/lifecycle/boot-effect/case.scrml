@@ -1,7 +1,7 @@
 ${
     type Phase:enum = { Loading, Empty, Editing }
 }
-const loadTasks = () => [{ id: 1, text: "t1" }, { id: 2, text: "t2" }]
+const loadTasks = () => [{ id: 1, text: "t1" }, { id: 2, text: "t2" }];
 <engine for=Phase initial=.Loading effect=${
     @tasks = loadTasks()
     @phase = @tasks.length == 0 ? .Empty : .Editing

@@ -5,9 +5,9 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        const h = u.passwordHash
-        return String.fromCharCode(...Array.from(h, c => c.charCodeAt(0)))
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        const h = u.passwordHash;
+        return String.fromCharCode(...Array.from(h, c => c.charCodeAt(0)));
       }
     }
   </db>

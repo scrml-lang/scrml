@@ -3,8 +3,8 @@ ${
     <items> : Task[] = []
     <mode> : string = "all"
     function loadTasks() -> Task[] {
-        rows = ?{`SELECT id, text FROM tasks`} !{ _ :> [] }
-        return rows
+        rows = ?{`SELECT id, text FROM tasks`} !{ _ :> [] };
+        return rows;
     }
     function refresh() {
         if (@mode == "all") {

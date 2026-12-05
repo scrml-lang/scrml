@@ -5,7 +5,7 @@ ${
 <div id="wrap" if=@open>
     ${
         function branchHelper() {
-            return "from-branch"
+            return "from-branch";
         }
     }
     <p id="out">${branchHelper()}</>

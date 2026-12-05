@@ -4,10 +4,10 @@
 <w> = ""
 const C = <div class="c" props={ label: string, missing?: string }>
     ${
-      const has = x => { return label is given }
-      const none = x => { if (missing is not) { return "none" } else { return "some" } }
-      const neg = x => { return !(label is not) }
-      function run() { @out = [has(1), none(1), neg(1)].join(","); @t = @t + 1 }
+      const has = x => { return label is given; };
+      const none = x => { if (missing is not) { return "none"; } else { return "some"; } };
+      const neg = x => { return !(label is not); };
+      function run() { @out = [has(1), none(1), neg(1)].join(","); @t = @t + 1; }
     }
     <button class="r" onclick=run()>r</button>
 </>

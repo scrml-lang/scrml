@@ -1,9 +1,9 @@
 <program>
 <log> = ""
 ${
-  function handleDismiss() { @log = @log + "d" }
-  function handleRead() { @log = @log + "r" }
-  function handleGo(e) { @log = @log + e.type.slice(0, 1) }
+  function handleDismiss() { @log = @log + "d"; }
+  function handleRead() { @log = @log + "r"; }
+  function handleGo(e) { @log = @log + e.type.slice(0, 1); }
 }
 const NotificationItem = <div
     props={
@@ -14,7 +14,7 @@ const NotificationItem = <div
 >
     <p>${message}</>
     <button onclick=onDismiss()>Dismiss</>
-    <button onclick=${ if (onRead) { onRead() } }>Mark read</>
+    <button onclick=${ if (onRead) { onRead(); } }>Mark read</>
 </>
 const Go = <span class="go" props={ onGo: (e: asIs) => void }>
     <button class="g" onclick=${(e) => onGo(e)}>go</button>
@@ -22,7 +22,7 @@ const Go = <span class="go" props={ onGo: (e: asIs) => void }>
 <div id="a"><NotificationItem message="New message" onDismiss=handleDismiss/></div>
 <div id="b"><NotificationItem message="Other" onDismiss=handleDismiss onRead=handleRead/></div>
 <div id="c"><Go onGo=handleGo/></div>
-<section id="l">${ lift <div><Go onGo=handleGo/></div> }</section>
+<section id="l">${ lift <div><Go onGo=handleGo/></div>; }</section>
 <div id="x"><Go onGo=${(e) => @log = @log + "x"}/></div>
 <p id="o">${@log}</p>
 </program>

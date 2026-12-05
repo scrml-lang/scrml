@@ -3,18 +3,18 @@ ${
     function hideB() {
         @rows = @rows.map(r => {
             if (r.id == 2) {
-                return { ...r, on: false }
+                return { ...r, on: false };
             }
-            return r
-        })
+            return r;
+        });
     }
     function rev() {
-        @rows = @rows.slice().reverse()
+        @rows = @rows.slice().reverse();
     }
 }
 <ul id="list">${
     for (let it of @rows) {
-        lift <li class="row" data-id=it.id if=it.on><span class="nm">${it.name}</span></li>
+        lift <li class="row" data-id=it.id if=it.on><span class="nm">${it.name}</span></li>;
     }
 }</ul>
 <button id="hideB" onclick=hideB()>hideB</button>

@@ -1,7 +1,7 @@
 ${
     function iterate(items: int[]) {
         for await (const it of items) {
-            lift it
+            lift it;
         }
     }
 }

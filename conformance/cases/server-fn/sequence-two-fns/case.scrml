@@ -3,12 +3,12 @@ ${
     <a> : Row[] = []
     <b> : Row[] = []
     function loadA() -> Row[] {
-        rows = ?{`SELECT id, text FROM a`} !{ _ :> [] }
-        return rows
+        rows = ?{`SELECT id, text FROM a`} !{ _ :> [] };
+        return rows;
     }
     function loadB() -> Row[] {
-        rows = ?{`SELECT id, text FROM b`} !{ _ :> [] }
-        return rows
+        rows = ?{`SELECT id, text FROM b`} !{ _ :> [] };
+        return rows;
     }
 }
 <button id="load-a" onclick={ @a = loadA() !{ .Transport(_) :> return }; }>A</>

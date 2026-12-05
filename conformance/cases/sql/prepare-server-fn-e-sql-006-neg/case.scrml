@@ -1,7 +1,7 @@
 ${
     <items> = []
     function loadUsers() {
-        return ?{`SELECT username FROM users`}.prepare()
+        return ?{`SELECT username FROM users`}.prepare();
     }
 }
 <program db="./app.db">

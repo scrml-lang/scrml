@@ -1,6 +1,6 @@
 <program>
 <items> = [{ name: "a" }]
-${ function go(n) { log(n) } }
+${ function go(n) { log(n); } }
 <button id="top" onclick="go(1)">top</button>
 <ul>
   <each in=@items as it>

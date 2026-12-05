@@ -8,7 +8,7 @@ ${
   <Account authority="server" table="users">
     id: number
     name: string
-  </>
+  </>;
   <Account> @accounts
   <widgets server auth="none"> = ?{`SELECT * FROM widgets`}.all()
 }

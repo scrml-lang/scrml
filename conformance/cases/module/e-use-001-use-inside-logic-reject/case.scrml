@@ -1,4 +1,4 @@
 ${
-    use scrml:ui
+    use scrml:ui;
 }
 <p>hi</>

@@ -5,10 +5,10 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        let seen = ""
-        u.passwordHash.replace(/.+/, m => { seen = m })
-        return seen
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        let seen = "";
+        u.passwordHash.replace(/.+/, m => { seen = m; });
+        return seen;
       }
     }
   </db>

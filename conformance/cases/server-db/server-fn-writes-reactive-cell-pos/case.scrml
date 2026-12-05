@@ -5,8 +5,8 @@
 </>
 ${
     function loadAndSet() {
-        const rows = ?{ select id from items } !{ _ :> [] }
-        @count = rows.length
+        const rows = ?{ select id from items } !{ _ :> [] };
+        @count = rows.length;
     }
 }
 <p id="s">${@count}</p>

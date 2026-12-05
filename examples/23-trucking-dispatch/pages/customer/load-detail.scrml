@@ -322,7 +322,7 @@
 
         on mount {
             refresh()
-        };
+        }
     }
 
     <!-- M5: load-events channel — see channels/load-events.scrml.

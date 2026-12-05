@@ -3,6 +3,6 @@
   <p> = 1
   <log> = ""
   const <d> = @p * 2
-  when @d changes { @log = @log + @d + ";" }
+  when @d changes { @log = @log + @d + ";"; }
   <p>${@log}</p>
 </program>

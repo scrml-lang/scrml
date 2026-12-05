@@ -5,11 +5,11 @@
   <db src="app.db" protect="passwordHash, pin" tables="users">
     ${
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get()
-        const S = Symbol
-        let c = { ...u }
-        delete c[S.for("scrml.protect.col:passwordhash")]
-        return c
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get();
+        const S = Symbol;
+        let c = { ...u };
+        delete c[S.for("scrml.protect.col:passwordhash")];
+        return c;
       }
     }
   </db>

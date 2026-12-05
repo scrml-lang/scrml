@@ -3,7 +3,7 @@
   <p> = 1
   const <d> = @p * 2
   function beacon(v) {
-    return v
+    return v;
   }
   <effect deps=[@p]>${ beacon(@d); }</>
   <p>${@p}</p>

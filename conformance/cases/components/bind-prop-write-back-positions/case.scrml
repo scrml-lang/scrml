@@ -20,7 +20,7 @@
         </each>
     </ul>
     <ol id="l">
-        ${ for (r of @rows) { lift <li><Counter bind:count=@inLift label="l"/></li> } }
+        ${ for (r of @rows) { lift <li><Counter bind:count=@inLift label="l"/></li>; } }
     </ol>
     <div id="a">
         <match for=Phase on=@phase>

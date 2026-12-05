@@ -2,7 +2,7 @@
 <foreign lang="js" />
 ${
   export fn f(x) {
-    const o = _={ in: { x } x }=
-    return o
+    const o = _={ in: { x } x }=;
+    return o;
   }
 }

@@ -10,22 +10,22 @@ ${
     function destructObj() {
         let a = "OUTER";
         if (true) {
-            const { a } = { a: "INNER" }
+            const { a } = { a: "INNER" };
             function show() {
                 return a;
             }
-            add(show())
-            add("D1")
+            add(show());
+            add("D1");
         }
     }
 
     function destructArr() {
-        const [p, q] = [1, 2]
-        add("sum" + sum())
+        const [p, q] = [1, 2];
+        add("sum" + sum());
         function sum() {
             return p + q;
         }
-        add("D2")
+        add("D2");
     }
 
     function shadowed() {
