@@ -3839,6 +3839,9 @@ ${
             .Foreign(f: fb0) :> ""
         };
         if (raw == "" || raw.length > 5) return false;
+        // s486 (#2227 review LOW-1, g-boot-int-attr-literal-form-s486): digits as WRITTEN — the token's
+        // payload has its `_` separators removed (lex.scrml), so a source extent longer than it is `7_878`
+        if (e.span.end - e.span.start != raw.length) return false;
         for (const ch of raw.split("")) {
             if ("0123456789".indexOf(ch) < 0) return false;
         }
@@ -64130,6 +64133,9 @@ ${
             _ :> ""
         };
         if (raw == "" || raw.length > 9) return -1;
+        // s486 (#2227 review LOW-1, g-boot-int-attr-literal-form-s486): digits as WRITTEN — the token's
+        // payload has its `_` separators removed (lex.scrml), so a source extent longer than it is `1_000`
+        if (e.span.end - e.span.start != raw.length) return -1;
         let n: int = 0;
         let i = 0;
         for (; i < raw.length; ) {
@@ -64160,6 +64166,9 @@ ${
             _ :> ""
         };
         if (raw == "" || raw.length > 2) return -1;
+        // s486 (#2227 review LOW-1, g-boot-int-attr-literal-form-s486): digits as WRITTEN — the token's
+        // payload has its `_` separators removed (lex.scrml), so a source extent longer than it is `1_0`
+        if (e.span.end - e.span.start != raw.length) return -1;
         // a bare integer literal: `0`, or a decimal with no leading zero (`07` / `00` are refused, as `032` is)
         if (raw.length == 2 && raw.charCodeAt(0) == 48) return -1;
         let n: int = 0;
