@@ -429,6 +429,11 @@ describe("S486 — stmt-semi defects found over the conformance corpus (#2223)",
     expect(fixed(nested)).toBe(nested);
   });
 
+  test("(d) the retiring `on mount { … }` is block-like; its body is a statement list (server-db/on-mount-server-call-some-runtime)", () => {
+    const src = "<program>\n<verdict> = \"unset\"\nserver function isOk(n: int) { return n > 100; }\non mount {\n  function inner(x) { return isOk(x); }\n  const any = [1, 2, 3].some(x => inner(x))\n}\n<p id=\"out\">${@verdict}</p>\n</program>\n";
+    expect(fixed(src)).toBe(src.replace("inner(x))\n", "inner(x));\n"));
+  });
+
   test("(d) a `class` declaration ends at its body's `}` (body-top/js-construct-class)", () => {
     const src = "<program>\nclass Foo { }\n<p>x</p>\n</program>\n";
     expect(planTerminators(F, src).edits).toEqual([]);

@@ -663,6 +663,9 @@ function scanRegion(toks, mode, edits, notes, want, probe = null, region = {}) {
           pending = null;
         } else if (BODY_NEXT.has(t.text) && T(i + 1) && T(i + 1).text === "{") {
           pending = { kind: "stmts", value: false, immediate: true };
+        } else if (onMountAt(i - 1) && ctx.stmtLevel && i - 1 === ctx.stmtStart) {
+          // S486 (d): the retiring `on mount { … }` (§6.7.1a) — its body is a statement list
+          pending = { kind: "stmts", value: false, immediate: true };
         }
       }
       if (t.text === "=" && t.kind === "PUNCT") sawAssign = true;
@@ -759,6 +762,8 @@ function scanRegion(toks, mode, edits, notes, want, probe = null, region = {}) {
     if (lastTok && lastTok.text === "}" && hw) {
       // (its own body's `}` — not an object literal ending a braceless body: `if (c) return { a: 1 }`)
       if ((BLOCK_LIKE_HEADS.has(hw.text) || hw.text === "else") && r.lastBody) blockLike = true;
+      // S486 (d): `on mount { … }` — §7.2.2 rule 2 lists "the retiring `on mount { … }`" as block-like
+      if (onMountAt(h) && r.lastBody && closeOf(h + 2, end) === end - 1) blockLike = true;
       // `type Name:kind = { … }` — a closer-delimited declaration (an alias `type A = T` takes `;`)
       if (hw.text === "type" && T(h + 2) && T(h + 2).text === ":") blockLike = true;
       // a bare block statement `{ … }` (labelled or not)
@@ -801,6 +806,11 @@ function scanRegion(toks, mode, edits, notes, want, probe = null, region = {}) {
     if (!t || t.kind !== "STRING" || t.quote !== "\"") return false;
     const nx = T(j + 1);
     return !nx || nx.line > t.endLine || nx.text === ";";
+  }
+
+  /** Is toks[i] the `on` of `on mount {`? */
+  function onMountAt(i) {
+    return isKw(T(i), "on") && isKw(T(i + 1), "mount") && !!T(i + 2) && T(i + 2).text === "{";
   }
 
   /** Is toks[i] a statement label — `name:` before a loop or a block? */
