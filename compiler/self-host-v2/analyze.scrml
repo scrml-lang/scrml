@@ -24592,7 +24592,9 @@ ${
 
     fn alBlock(w0: ArmLifts, b: ABlock) -> ArmLifts {
         let w: ArmLifts = w0;
-        for (const s of b.stmts) w = alStmt(w, s);
+        for (const s of b.stmts) {
+            w = alStmt(w, s);
+        }
         return w;
     }
 
@@ -24662,14 +24664,18 @@ ${
 
     fn liftNids(w: ArmLifts) -> int[] {
         let out: int[] = [];
-        for (const s of w.lifts) out = out.concat([s.nid]);
+        for (const s of w.lifts) {
+            out = out.concat([s.nid]);
+        }
         return out;
     }
 
     // E-LIFT-002 at each second `lift` on a path (§10.1); the arm's `lift`s resolved quietly.
     fn liftTwiceDiag(env: Env, a: AArm, b: ABlock, w: ArmLifts, st0: AS) -> AS {
         let st: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), a, b, st0);
-        for (const s of w.seconds) st = addDiag(st, env.file, s.span, "E-LIFT-002", "a second `lift` on one path of arm `" + patLabel(a.pat) + "` — a path through this arm has already lifted its value: \"`lift` in an arm block designates that arm's value at most once on any path\" (§18.5; §10.1: two or more reachable `lift` statements on the same execution path are E-LIFT-002). Keep the one `lift` that designates the arm's value on each path");
+        for (const s of w.seconds) {
+            st = addDiag(st, env.file, s.span, "E-LIFT-002", "a second `lift` on one path of arm `" + patLabel(a.pat) + "` — a path through this arm has already lifted its value: \"`lift` in an arm block designates that arm's value at most once on any path\" (§18.5; §10.1: two or more reachable `lift` statements on the same execution path are E-LIFT-002). Keep the one `lift` that designates the arm's value on each path");
+        }
         return st;
     }
 
