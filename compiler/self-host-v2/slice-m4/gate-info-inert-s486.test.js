@@ -1,4 +1,4 @@
-// gate-info-inert-s486.test.js — lane s486-analyze-folds item 6 (gap g-boot-gate-info-counts-inert-s486).
+// gate-info-inert-s486.test.js — lane s486-analyze-inert-gate item 6 (gap g-boot-gate-info-counts-inert-s486).
 //
 // Since s486-gate-reach (#2232) lower.scrml's submit gate skips a validated control inside an HTML
 // `<template>`'s content, but analyze.scrml's validator pass still walked that content as markup: the
