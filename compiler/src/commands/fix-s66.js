@@ -182,6 +182,8 @@ export const S66_RULES = Object.freeze([
 const CARRIED_ATTRS = new Set(["server", "pinned", "persist", "debounced", "throttled", "reset-on", "default", "key"]);
 /** Of those, the ones under which something other than this file's code writes the cell. */
 const WRITE_IMPLYING_ATTRS = new Set(["server", "pinned", "persist", "reset-on", "debounced", "throttled"]);
+/** Of those, the ones whose cell VALUE comes from outside this program's own writes (a server, storage). */
+const OUTSIDE_VALUE_ATTRS = new Set(["server", "persist"]);
 /** Engine opener attributes the simple engine rule covers. */
 // `name=` is NOT covered: §51.0.C makes it the engine's NAME (cross-file `<Name/>` mounting), not
 // just its variable, and §66.21 row 4 rewrites only `for=` / `initial=`. `var=` names the variable,
@@ -2948,6 +2950,7 @@ export function fixS66(source, opts = {}) {
     });
     if (badAttr) { block(rule, off, `opener attribute \`${badAttr}\` has no mechanical §66 spelling`); continue; }
     const writeAttr = attrToks.some((t) => WRITE_IMPLYING_ATTRS.has(attrName(t)));
+    const outsideAttr = attrToks.some((t) => OUTSIDE_VALUE_ATTRS.has(attrName(t)));
     if (site.annotation && hasTopLevelSpace(site.annotation)) {
       const union = bareUnionSpelling(site.annotation);
       if (!union) {
@@ -2985,7 +2988,7 @@ export function fixS66(source, opts = {}) {
     }
     if (cls.infer) {
       if (deferred.has(node.name)) { block(rule, off, `two declarations of \`${node.name}\` (O35(d) inference reads one)`); continue; }
-      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls, writeAttr });
+      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr });
       continue;
     }
     const type = cls.type ?? site.annotation ?? null;
@@ -3000,7 +3003,7 @@ export function fixS66(source, opts = {}) {
     // An untyped INTEGER literal (§66.3 rule 3: `int`) that impl#1 runs as a JS number: `:int` or
     // `:number` is decided from its uses, after the loop (S486 ruling — the use-analysis section).
     if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) {
-      undecided.set(node.name, { node, rule, off, site, writeAttr, opener: openerOf });
+      undecided.set(node.name, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf });
       continue;
     }
     pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
@@ -3063,7 +3066,7 @@ export function fixS66(source, opts = {}) {
       return fin.undecided ? { type: "int", vars: [name] } : { type: fin.type };
     };
     for (const [name, d] of deferred) {
-      const { node, site, attrToks, isLet, rule, off, cls, writeAttr } = d;
+      const { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
       ctx.cellType(name);
       const res = inferred.get(name);
       let type = null;
@@ -3081,7 +3084,7 @@ export function fixS66(source, opts = {}) {
       const openerOf = (t) => `${isLet ? "let " : ""}<${name}${t ? `:${t}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
       // A §66.3-`int` value impl#1 runs as a JS number (S239 r4 HIGH-C refused it outright): `:int` or
       // `:number` from its uses, together with the undecided cells it reads (S486 ruling).
-      if (!res.outside && res.undecided) { undecided.set(name, { node, rule, off, site, writeAttr, opener: openerOf }); continue; }
+      if (!res.outside && res.undecided) { undecided.set(name, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf }); continue; }
       pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
     }
 
@@ -3236,12 +3239,14 @@ export function fixS66(source, opts = {}) {
     // Writes: `:int` needs every write provably integer (an undecided cell's value counts as integer
     // here — the use walk records it as flowing into this one). A write whose value is not provably
     // integer is a number-only use (the ruling's "float write"); a write the tree cannot judge — or a
-    // write-implying attribute, whose writes come from outside the program's own text — is UNCLEAR:
+    // `server` / `persist` cell, whose value comes from outside the program's own text — is UNCLEAR:
     // the ruling's number-only bucket is "`/`, float write", and "unclear → refuse" (S239 #2233 HIGH-1).
+    // (`debounced=` / `throttled=` time the program's own writes; `reset-on=` writes the initializer;
+    // `pinned` writes nothing — their writes are judged like any other.)
     for (const [name, u] of undecided) {
-      const v = u.writeAttr ? "unknown" : intWriteVerdict(name, cellFiles, resolver, own);
+      const v = u.outsideAttr ? "unknown" : intWriteVerdict(name, cellFiles, resolver, own);
       if (v === "not-int") cells.get(name).uses.push({ cls: "number", why: "a write whose value is not provably an integer" });
-      else if (v !== "int") cells.get(name).uses.push({ cls: "unclear", why: u.writeAttr ? "a write-implying attribute (its writes are not judged)" : "a write impl#1's tree cannot judge" });
+      else if (v !== "int") cells.get(name).uses.push({ cls: "unclear", why: u.outsideAttr ? "a `server` / `persist` cell (its value comes from outside this program's writes)" : "a write impl#1's tree cannot judge" });
     }
 
     const decided = decideIntCells(cells);
