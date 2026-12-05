@@ -1436,6 +1436,8 @@ function intWriteVerdict(name, files, resolver, undecided = () => false) {
 // ---------------------------------------------------------------------------
 
 const SINK_NEUTRAL = Object.freeze({ k: "neutral" });
+/** impl#1 statement kinds whose statement lists are blocks (their own scope) outside a function too. */
+const BLOCK_STMT_KINDS = new Set(["if-stmt", "for-stmt", "while-stmt", "do-while-stmt", "match-arm-block", "transaction-block"]);
 const SINK_DIV = Object.freeze({ k: "div" });
 const sinkUnclear = (why) => ({ k: "unclear", why });
 const sinkType = (type) => ({ k: "type", type });
@@ -1771,6 +1773,11 @@ export function useEvents(root, cx) {
       if (e && typeof e === "object" && e.kind !== "escape-hatch") return expr(e, sink, x);
       return mentions([...esMentions(n)].map((m) => "@" + m), sinkUnclear("an expression impl#1's converter does not read"), x);
     }
+    // A block — and a `for` head's `let` — is its own scope: a `let` inside never replaces an outer
+    // local of the same name (S239 #2233 LOW-1 — not left to the coverage check alone).
+    if ((n.type === "BlockStatement" || n.type === "ForStatement") && x.blockOf !== n) {
+      return esStmtUses(n, sink, { ...x, scope: new Map(x.scope), blockOf: n }, raw, false);
+    }
     const S = (s) => esStmtUses(s, null, x, raw, false);
     const E = (e, s) => esStmtUses(e, s, x, raw, true);
     switch (n.type) {
@@ -1952,7 +1959,11 @@ export function useEvents(root, cx) {
           break;
       }
     }
-    for (const [k, v] of Object.entries(n)) if (!done.has(k) && v && typeof v === "object") visit(v, inner, me);
+    // A statement list under a node (an `if` branch, a loop body, a function body …) is a block: its
+    // own scope, so a `let` inside never replaces an outer local of the same name (S239 #2233 LOW-1 —
+    // soundness not left to the coverage check alone). Its locals' scope span is the owning node's.
+    const blockOf = (v) => (isNode && Array.isArray(v) && (inner.inFn || BLOCK_STMT_KINDS.has(n.kind)) ? { ...inner, scope: new Map(inner.scope), scopeSpan: me } : inner);
+    for (const [k, v] of Object.entries(n)) if (!done.has(k) && v && typeof v === "object") visit(v, blockOf(v), me);
     // A raw string's `@name` that no parsed child of the same node accounts for is text impl#1 did not read.
     let parsed = null;
     for (const [k, v] of Object.entries(n)) {
