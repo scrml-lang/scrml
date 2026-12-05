@@ -1864,6 +1864,14 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     }
   });
 
+  test("LOW-1 (M5): a local's mention the tree does not hold (a `for` head's initializer, a `when` body) refuses the cell — the coverage check, pinned", () => {
+    for (const tail of ["for (let j = h / 2; j < 3; j++) { }", "when @i changes { @f = h / 2 }"]) {
+      const r = twice(wrapP(`<b> = 5\n<i>: int = 0\n<f>: number = 0\nfunction g() { let h = @b; @i = @b; ${tail} }\n<button id="g" onclick=g()>g</button>\n<p id="x">\${@b}</p>`));
+      expect(r.output).toContain("<b> = 5");
+      expect(reasons(r)).toContain("the local `h` has a use whose type is not mechanical — a mention impl#1's tree does not account for");
+    }
+  });
+
   test("LOW-3: MED-R5 stops at a reader whose type is declared — `<d>: int = @c` does not depend on `@a`", () => {
     const r = twice(wrapP(`<a> = 5 + 3\n<h> = @a / 2\n<c>: int = @a\n<d>: int = @c\n<p>\${@h}\${@d}</p>`));
     for (const t of ["<a> = 5 + 3", "<c>: int = @a"]) expect(r.output).toContain(t);
