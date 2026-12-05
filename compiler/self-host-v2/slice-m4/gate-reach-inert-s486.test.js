@@ -299,4 +299,9 @@ ${outside}
     const { js } = await load(owner(`<svg><template><foreignObject>${CTL}</foreignObject></template></svg>`));
     expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
   });
+
+  test("an HTML `<template>` back in HTML (`<svg><foreignObject><template>…`) is inert: not joined (printed gate; happy-dom refuses this page)", () => {
+    const js = mods.print.printProgram(clean(owner(`<svg><foreignObject><template>${CTL}</template></foreignObject></svg>`)), "o.client.js", "scrml-runtime.js").js;
+    expect(gateList(js)).toBe("");
+  });
 });
