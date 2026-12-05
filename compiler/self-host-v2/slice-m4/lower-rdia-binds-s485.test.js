@@ -3,23 +3,25 @@
 //
 // A live diamond ladder whose rungs each bind their own field (rdia: `<*g/>` in a row or a form, g renders
 // `<a1/>`, a_i and b_i each bind `@x_i.v`, mount a_{i+1} and b_{i+1} and hold a guarded `<a1/>`) has
-// 2^n - 1 live rung instances n deep (g's a1, then two kids per instance per level), and every one's field
-// is named in the row's Reach (or the form's Gate): the list is 2^n - 1 fields long however it is built. A CPU profile of `lower` on main
-// 09d31a550 at 14 deep (1.8 s, 16383 fields) put 1971 of 2012 ms in the last merge, gateList → namedFields
-// → addFields([], list): one `indexOf` over the "|"-joined keys so far per field, quadratic in the list
-// (12 / 14 / 16 deep: 128 ms / 1.8 s / 28.6 s, ×13.7 per 4× more fields). The walk that builds the list
-// was already linear in it (the s484 kid memo). addFields now sorts the new keys once and finds the old
-// ones by binary search: 12 / 14 / 16 deep 21 / 55 / 221 ms, the order of the output.
+// 2^n - 1 live rung instances n deep (g's a1, then two kids per instance per level), and every one's
+// field is named in the row's Reach (or the form's Gate): the list is 2^n - 1 fields long however it is
+// built. A CPU profile of `lower` on main 09d31a550 at 14 deep (1.8 s, 16383 fields) put 1971 of 2012 ms
+// in the last merge, gateList → namedFields → addFields([], list): one `indexOf` over the "|"-joined keys
+// so far per field, quadratic in the list (12 / 14 / 16 deep: 99 ms / 1.7 s / 29.5 s, ×17 per 4× more
+// fields). The walk that builds the list was already linear in it (the s484 kid memo). addFields now
+// sorts the new keys once and finds the old ones by binary search (one field: addOne, a scan): 12 / 14 /
+// 16 / 20 deep 9 / 43 / 236 / 4900 ms — the order of the output, whose keys also grow with the depth.
 //
 // The pins are main's lists: rdia3 / rdiaf3 (the shapes, in a row and in a form), and dups — shared values
 // bound on several rungs and around the Star, so lists merged into one another hold keys the other has,
 // before and after, and in both orders; rowxs — the topmost merge of a row / form meets a key it already
-// holds (it alone kills an addFields that skips the test against `xs`, which a merge above masks in dups;
-// the lane's fuzz kills it too). Mutants that survive, equivalent: dropping the test WITHIN `ys`, or its
+// holds (it alone kills an addFields that skips the test against `xs`, which a merge above masks in dups,
+// and an addOne — the one-field merge — that always adds, or tests only the first field of `xs`; the
+// lane's fuzz kills each too). Mutants that survive, equivalent: dropping the test WITHIN `ys`, or its
 // tie order, or which equal key the binary search lands on — every `ys` a correct walk hands addFields is
 // itself an addFields result (or a one-to-one renaming / filtering of one), so has no repeated key; the
-// test stays so that addFields is main's function of its two lists by construction. The timing guard holds rdia14 (row) and rdiaf13 (form) under an
-// anchor the merge does not dominate.
+// test stays so that addFields is main's function of its two lists by construction. The timing guard
+// holds rdia14 (row) and rdiaf13 (form) under an anchor the merge does not dominate.
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2 } from "./harness.js";
