@@ -1355,7 +1355,7 @@ ${
 
     // `subject !{ arms }` — at the `!`.
     fn parseGuard(r: RExpr, start: int) -> RExpr {
-        const arms: RArms = parseArms(adv(r.tp), true, "");
+        const arms: RArms = parseArms(adv(r.tp), true, "", false);
         return handledExpr(arms.tp, start, r.e, AHow.Guard(arms.arms));
     }
 
@@ -1366,8 +1366,151 @@ ${
             const d: TP = diagAt(subj.tp, "E-PARSE-EXPECTED", "expected `{` to open the `match` arms, found `" + cur(subj.tp).text + "`", cur(subj.tp));
             return mkE(d, start, AExprK.Recovered);
         }
-        const arms: RArms = parseArms(subj.tp, false, subjectName(subj.e));
+        const arms: RArms = parseArms(subj.tp, false, subjectName(subj.e), pureSubject(subj.e));
+        if (arms.guards.length > 0) return guardedMatchValue(arms, subj.e, start);
         return handledExpr(arms.tp, start, subj.e, AHow.MatchOn(arms.arms));
+    }
+
+    // s486 — a `match` subject that is a read with no effect: a name, a cell, the
+    // current item, a literal, a variant, or a member of one of those (givenArms
+    // `lead`: a leading `given` arm's test may run before the subject is read).
+    fn pureSubject(e: AExpr) -> boolean {
+        const k: AExprK = e.k;
+        return match k {
+            .Name(name: n) :> true,
+            .At(name: n) :> true,
+            .AtItem :> true,
+            .Num(raw: r) :> true,
+            .Str(v: x) :> true,
+            .Bool(v: b) :> true,
+            .NotLit :> true,
+            .Variant(name: n) :> true,
+            .Member(obj: o) :> pureSubject(o),
+            .Recovered :> false,
+            .Index(obj: o) :> false,
+            .Call(callee: c) :> false,
+            .Unary(op: o) :> false,
+            .Binary(op: o) :> false,
+            .Ternary(test: x) :> false,
+            .Assign(target: x) :> false,
+            .ArrayLit(elems: es) :> false,
+            .ObjectLit(props: ps) :> false,
+            .Spread(e: x) :> false,
+            .Lambda(params: ps) :> false,
+            .BlockLambda(params: ps) :> false,
+            .Sql(q: q) :> false,
+            .Handled(h: x) :> false,
+            .Template(quasis: qs) :> false,
+            .HashRef(id: hr0) :> false,
+            .Foreign(f: fb0) :> false
+        };
+    }
+
+    // s486 — a `match` whose leading arms are `given` guards (givenArms), where its
+    // value is used: `match s { given x :> A, given y :> B, rest }` is the choice
+    // `x is given ? A : (y is given ? B : match s { rest })` — the test narrows its
+    // branch (§42.4) as the arm narrows its body (§42.2.3). A guard arm's body is
+    // its value: one expression, or a brace holding one (`{ e }`, `{ lift e; }`).
+    // A body with statements, or a leaving arm, is refused as the same body is
+    // in any arm of a `match` whose value is used (Core's choice holds one
+    // expression per branch, as Core's `match` arm does) — INTERIM, with it.
+    fn guardedMatchValue(arms: RArms, subj: AExpr, start: int) -> RExpr {
+        const k: int = arms.guards.length;
+        const rest: AArm[] = arms.arms.slice(k, arms.arms.length);
+        const inner: RExpr = handledExpr(arms.tp, start, subj, AHow.MatchOn(rest));
+        let e: AExpr = inner.e;
+        let t: TP = inner.tp;
+        let i: int = k - 1;
+        for (; i >= 0; ) {
+            const a: AArm = arms.arms[i];
+            let yes: AExpr | not = armValueOf(a);
+            if (yes is not) {
+                const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` body with statements, or a leaving arm (`return`, `fail`), on a `given` arm of a `match` whose value is used — Core's choice holds one expression per branch; compute the value before the `match`, or use the `match` as a statement", t.file, a.span);
+                t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
+                const rx: RExpr = mkE(t, a.span.start, AExprK.Recovered);
+                t = rx.tp;
+                yes = rx.e;
+            }
+            const ch: RExpr = mkE(t, a.span.start, AExprK.Ternary(arms.guards[i], yes, e, false, false));
+            e = { nid: ch.e.nid, span: mkSpan(start, inner.e.span.end), k: ch.e.k };
+            t = ch.tp;
+            i = i - 1;
+        }
+        return { e: e, tp: t };
+    }
+
+    // The value of an arm whose body is one expression — `e`, `{ e }`, `{ e; }`
+    // or `{ lift e; }` — else not.
+    fn armValueOf(a: AArm) -> AExpr | not {
+        const body: AArmBody = a.body;
+        return match body {
+            .ArmExpr(e: x) :> x,
+            .ArmBlock(b: b) :> oneValueOf(b)
+        };
+    }
+
+    fn oneValueOf(b: ABlock) -> AExpr | not {
+        if (b.stmts.length != 1) return not;
+        return stmtExpr(b.stmts[0]);
+    }
+
+    // s486 — the same `match` where it STARTS a statement (§18.5: in a statement
+    // position a block arm yields nothing): `if (x is given) { A } else { match
+    // s { rest } }`, each guard arm's body its block (an expression body, the
+    // one-statement block `{ e; }`). The arms are first judged as a statement
+    // `match`'s are (armTails, as stmtChecks would, from the error count where the
+    // statement starts); the `if` it becomes is then judged by nothing more.
+    // `not` when the list has no built guard arm (the caller reads it as before).
+    fn guardedMatchStmt(tp: TP, start: int) -> RStmt | not {
+        const subj: RExpr = parseTernary(adv(tp));
+        if (!isP(subj.tp, "{")) return not;
+        const a0: TP = adv(subj.tp);
+        if (!(isWord(a0, "given") && !sepAt(a0, 1))) return not;
+        const h0: int = hardErrors(tp.diags);
+        const arms: RArms = parseArms(subj.tp, false, subjectName(subj.e), pureSubject(subj.e));
+        if (arms.guards.length == 0) return not;
+        const whole: RExpr = handledExpr(arms.tp, start, subj.e, AHow.MatchOn(arms.arms));
+        const s0: RStmt = mkS(whole.tp, start, AStmtK.Eval(whole.e));
+        let t: TP = s0.tp;
+        let all: AArm[] = arms.arms;
+        if (hardErrors(t.diags) == h0) {
+            const ra: RStmt = armTails(t, s0.s, h0);
+            t = ra.tp;
+            const rx: AExpr | not = stmtExpr(ra.s);
+            if (rx is given) all = handledArms(rx);
+        }
+        const k: int = arms.guards.length;
+        const rest: AArm[] = all.slice(k, all.length);
+        const inner: RExpr = handledExpr(t, start, subj.e, AHow.MatchOn(rest));
+        const innerS: RStmt = mkS(inner.tp, start, AStmtK.Eval(inner.e));
+        t = innerS.tp;
+        let elseB: ABlock = { nid: t.nid, span: innerS.s.span, stmts: [innerS.s] };
+        t = bumpId(t);
+        let i: int = k - 1;
+        let top: AStmt = innerS.s;
+        for (; i >= 0; ) {
+            const a: AArm = all[i];
+            let thenB: ABlock = { nid: t.nid, span: a.span, stmts: [] };
+            const ab: ABlock | not = armBlockOf(a);
+            if (ab is given) {
+                thenB = ab;
+            } else {
+                const ex: AExpr | not = armValueOf(a);
+                if (ex is given) {
+                    const es: RStmt = mkS(t, a.span.start, AStmtK.Eval(ex));
+                    t = es.tp;
+                    thenB = { nid: t.nid, span: a.span, stmts: [es.s] };
+                }
+            }
+            t = bumpId(t);
+            const ifs: RStmt = mkS(t, a.span.start, AStmtK.If(arms.guards[i], thenB, elseB, IfForm.Written));
+            t = ifs.tp;
+            top = { nid: ifs.s.nid, span: mkSpan(start, innerS.s.span.end), k: ifs.s.k };
+            elseB = { nid: t.nid, span: top.span, stmts: [top] };
+            t = bumpId(t);
+            i = i - 1;
+        }
+        return { s: top, tp: t };
     }
 
     // A query the handling forms take as their subject is HANDLED there — the
@@ -1379,7 +1522,9 @@ ${
         return { nid: e.nid, span: e.span, k: AExprK.Sql({ chunks: q.chunks, params: q.params, mode: q.mode, nobatch: q.nobatch, handled: true }) };
     }
 
-    type RArms:struct = { arms: AArm[], tp: TP }
+    // s486 — `guards`: the presence tests of the leading `given` guard arms the
+    // caller builds (givenArms), one per arm, in order; [] for any other list.
+    type RArms:struct = { arms: AArm[], tp: TP, guards: AExpr[] }
     type RPat:struct = { pat: APat, tp: TP }
     // s482: an alternation head (parseAltHead); `bad` — its first alternate that carries a
     // payload pattern (E-MATCH-ALT-BINDING, reported by parseArms), else not
@@ -1405,12 +1550,13 @@ ${
     // refused, not read. (impl#1 keeps reading newline-separated arms — a
     // carried divergence; the bootstrap's OWN source is compiled by impl#1 and
     // stays in impl#1's dialect.)
-    fn parseArms(tp: TP, guard: boolean, subj: string) -> RArms {
+    fn parseArms(tp: TP, guard: boolean, subj: string, lead: boolean) -> RArms {
         let t: TP = expectP(tp, "{");
         let arms: AArm[] = [];
         let lastComma = false;
         let prevEnd: int = 0;
         let gheads: GHead[] = [];
+        let gconds: AExpr[] = [];
         for (;;) {
             if (!(!isP(t, "}") && !atEnd(t))) { break; }
             if (isP(t, ",")) {
@@ -1440,6 +1586,15 @@ ${
                 let altBad: PTok | not = not;
                 if (isGiven) {
                     gh = givenArmHead(t, arms.length, true);
+                    // s486: the head's presence test (givenCondAt), read from the same tokens with
+                    // the node ids running on from the head — kept for a guard arm givenArms builds
+                    let gc: AExpr = { nid: -1, span: mkSpan(gh.start, gh.start), k: AExprK.Recovered };
+                    if (!gh.bad) {
+                        const rc: RGCond = givenCondAt({ toks: t.toks, i: t.i, nid: gh.tp.nid, diags: gh.tp.diags, file: t.file, ns: t.ns, inFn: t.inFn });
+                        gc = rc.e;
+                        gh = { idx: gh.idx, names: gh.names, written: gh.written, bad: false, start: gh.start, sepEnd: gh.sepEnd, tp: { toks: gh.tp.toks, i: gh.tp.i, nid: rc.tp.nid, diags: rc.tp.diags, file: gh.tp.file, ns: gh.tp.ns, inFn: gh.tp.inFn } };
+                    }
+                    gconds = gconds.concat([gc]);
                     rp = { pat: APat.PWild, tp: gh.tp };
                 } else {
                     rp = parsePattern(t, guard && piped);
@@ -1513,8 +1668,8 @@ ${
                 if (t.i == before) t = adv(t);
             }
         }
-        if (gheads.length > 0) return givenArms(arms, gheads, subj, expectP(t, "}"));
-        return { arms: arms, tp: expectP(t, "}") };
+        if (gheads.length > 0) return givenArms(arms, gheads, gconds, subj, lead, expectP(t, "}"));
+        return { arms: arms, tp: expectP(t, "}"), guards: [] };
     }
 
     // s478 — a `match` subject that is a bare name, as a `given` head writes
@@ -1629,6 +1784,55 @@ ${
         return { idx: idx, names: names, written: written, bad: true, start: gtok.start, sepEnd: cur(t).end, tp: t };
     }
 
+    // s486 — the presence test a WELL-FORMED `given` head names (givenArmHead
+    // said so: an identifier-list, then its separator), read from `given`:
+    // `x is given && y is given …`, the test §42.5 gives the guard ("`given x,
+    // y :> body` → `if (x !== null && x !== undefined && y !== null && y !==
+    // undefined) { body }`"; "`given x` in a match arm → the arm's generated
+    // condition is `x !== null && x !== undefined`") and the canonical form
+    // §42.2.3 names for it (`if (x is given && y is given) { … }`), so it
+    // narrows what the guard narrows (§42.2.3 "Each canonical form narrows what
+    // the deprecated form narrows"). `tp` comes back past the separator.
+    type RGCond:struct = { e: AExpr, tp: TP }
+
+    fn givenCondAt(tp: TP) -> RGCond {
+        const start: int = cur(tp).start;
+        let t: TP = adv(tp);
+        let cond: AExpr | not = not;
+        let going: boolean = true;
+        for (; going; ) {
+            const nameTok: PTok = cur(t);
+            let n: RExpr = mkE(t, nameTok.start, AExprK.Recovered);
+            if (nameTok.cls == TC.At) {
+                n = parseAt(t);
+            } else {
+                n = mkE(adv(t), nameTok.start, AExprK.Name(nameTok.v));
+            }
+            const test: RExpr = mkE(n.tp, nameTok.start, AExprK.Unary(UnOp.IsGiven, n.e));
+            t = test.tp;
+            if (cond is given) {
+                const both: RExpr = mkE(t, start, AExprK.Binary(BinOp.And, cond, test.e));
+                cond = both.e;
+                t = both.tp;
+            } else {
+                cond = test.e;
+            }
+            if (isP(t, ",")) {
+                t = adv(t);
+            } else {
+                going = false;
+            }
+        }
+        if (tk(cur(t), "=>")) {
+            t = adv(t);
+        } else {
+            t = adv(adv(t));
+        }
+        if (cond is given) return { e: cond, tp: t };
+        const r: RExpr = mkE(t, start, AExprK.Recovered);
+        return { e: r.e, tp: r.tp };
+    }
+
     // s478 — what each `given` arm of one `match` arm list becomes. §42.2.3:
     // the `given x :>` match arm "is soft-deprecated … during the window it
     // parses, lowers and runs exactly as this section states, and every site
@@ -1644,10 +1848,37 @@ ${
     // the printer; gap g-boot-given-guard-arm-unbuilt-s478). A refused or a
     // malformed arm's match keeps only that arm, its body a placeholder
     // (refusedArm), so its one diagnostic is the site's only one.
-    fn givenArms(arms: AArm[], gheads: GHead[], subj: string, tp: TP) -> RArms {
+    //
+    // s486 (lane s486-parse-presence) — a LEADING guard arm is built. §42.5:
+    // "`given x` in a match arm → the arm's generated condition is `x !== null
+    // && x !== undefined`"; §42.2.3: "Inside the body, each named variable is
+    // narrowed", and a head name that is not the subject is legal ("`match name
+    // { given n :> … }` with no `n` in scope is E-SCOPE-001"). An arm whose
+    // condition is a presence test, before every pattern arm, is taken when the
+    // test holds and otherwise leaves the rest of the list to match: the caller
+    // reads `match s { given x :> A, rest }` as the choice `x is given ? A :
+    // match s { rest }` (parseMatch, value position) or `if (x is given) { A }
+    // else { match s { rest } }` (guardedMatchStmt, statement position) — the
+    // test narrows its branch (§42.4) as the guard narrows its body. The test
+    // reads no subject value, so it covers none: the rest must cover the subject
+    // on its own (§18.8 variant-set coverage). Built only where that reading is
+    // exactly the arm's: `lead` — the subject is a read with no effect
+    // (pureSubject), so testing first and evaluating the subject only for the
+    // rest changes nothing; a run of such arms from the first, each with an
+    // arm after it, none naming the subject (that one is a presence PATTERN —
+    // the `else :>` reading above, or refused). `guards` carries each one's test
+    // (`gconds`, parallel to `gheads`); every such site surfaces
+    // W-GIVEN-PRESENCE-DEPRECATED (§42.2.3).
+    fn givenArms(arms: AArm[], gheads: GHead[], gconds: AExpr[], subj: string, lead: boolean, tp: TP) -> RArms {
         let t: TP = tp;
         let legacyOff: int[] = [];
+        let guards: AExpr[] = [];
+        let gi: int = 0;
         for (const g of gheads) {
+            let namesSubj: boolean = false;
+            for (const nm of g.names) {
+                if (subj != "" && nm == subj) namesSubj = true;
+            }
             let sawNot: boolean = false;
             let j: int = 0;
             for (; j < g.idx; ) {
@@ -1667,16 +1898,28 @@ ${
                 // s478 r1 (review LOW-1): the deprecation is the site's one diagnostic (§42.2.3, the
                 // W-GIVEN-ARROW-LEGACY row) — a `=>` / `->` head adds no W-MATCH-ARROW-LEGACY
                 legacyOff = legacyOff.concat([g.idx]);
+            } else if (lead && g.idx == guards.length && g.idx < arms.length - 1 && !namesSubj) {
+                let tests: string = "";
+                for (const nm of g.names) {
+                    if (tests != "") tests = tests + " && ";
+                    tests = tests + nm + " is given";
+                }
+                const msg: string = "the presence arm `given " + g.written + " :>` is deprecated (§42.2.3). It takes its arm when " + tests + " and otherwise lets the arms after it match; test presence before the match instead — `if (" + tests + ") { … } else { match … }`, or `" + tests + " ? … : match …` where the value is used. It compiles as before during the deprecation window (§63).";
+                const d: Diag = newDiag("W-GIVEN-PRESENCE-DEPRECATED", msg, t.file, mkSpan(g.start, g.sepEnd));
+                t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
+                legacyOff = legacyOff.concat([g.idx]);
+                guards = guards.concat([gconds[gi]]);
             } else {
-                const msg: string = "a `given " + g.written + " :>` arm other than the last arm after a `not :>` arm naming the subject itself is a presence guard between patterns, which is not in the bootstrap yet (§42.2.3). Test presence before the match (`if (" + g.names[0] + " is given) { … }`), or, over a `T | not` subject, write `not :>` then `else :>`.";
+                const msg: string = "a `given " + g.written + " :>` arm is in the bootstrap as the last arm after a `not :>` arm naming the subject itself, or as a leading arm — before every pattern arm, with an arm after it, not naming the subject — of a `match` whose subject is a name, a cell, a literal or a member of one; this one is a presence guard between patterns (or over a subject with an effect), which is not in the bootstrap yet (§42.2.3). Test presence before the match (`if (" + g.names[0] + " is given) { … }`), or, over a `T | not` subject, write `not :>` then `else :>`.";
                 const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", msg, t.file, mkSpan(g.start, g.sepEnd));
                 t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
                 // the refused match keeps one arm — this one's, as a placeholder —
                 // so no other arm's coverage (or its absence) reports anything, nor its body
                 return refusedArm(arms[g.idx], t);
             }
+            gi = gi + 1;
         }
-        if (legacyOff.length == 0) return { arms: arms, tp: t };
+        if (legacyOff.length == 0) return { arms: arms, tp: t, guards: guards };
         let out: AArm[] = [];
         let k: int = 0;
         for (const a of arms) {
@@ -1691,7 +1934,7 @@ ${
             }
             k = k + 1;
         }
-        return { arms: out, tp: t };
+        return { arms: out, tp: t, guards: guards };
     }
 
     // s478 r1 (review LOW-2) — the one arm a refused `given` arm's match keeps: its
@@ -1700,7 +1943,7 @@ ${
     fn refusedArm(a: AArm, tp: TP) -> RArms {
         const r: RExpr = mkE(tp, a.span.start, AExprK.Recovered);
         const arm: AArm = { nid: a.nid, span: a.span, pat: a.pat, body: AArmBody.ArmExpr(r.e), legacy: false, lifted: false, bare: false, test: a.test };
-        return { arms: [arm], tp: r.tp };
+        return { arms: [arm], tp: r.tp, guards: [] };
     }
 
     fn patIsNot(p: APat) -> boolean {
@@ -4651,6 +4894,17 @@ ${
         // refused (E-PARSE-TRAILING) rather than silently split: the writer
         // plainly meant one expression, and its value form is `(match …) + 2`.
         if (isWord(tp, "match")) {
+            // s486: a leading `given` guard arm — the statement reading (guardedMatchStmt)
+            const gm: RStmt | not = guardedMatchStmt(tp, start);
+            if (gm is given) {
+                let gt: TP = gm.tp;
+                if (gt.i > 0 && continuesAfterBlock(gt)) {
+                    const gx: PTok = cur(gt);
+                    gt = diagAt(gt, "E-PARSE-TRAILING", "unexpected `" + gx.text + "` after a statement `match`: a `match` that starts a statement ends at its `}` (dpa-073 F3) — to use its value in an expression, write the expression around it: `(match … { … }) " + gx.text + " …`, or start the statement with something else (`const v = match … { … };`)", gx);
+                    gt = parseAssign(gt).tp;
+                }
+                return { s: gm.s, tp: gt };
+            }
             const rm: RExpr = parseMatch(tp, start);
             let mt: TP = rm.tp;
             if (mt.i > 0 && continuesAfterBlock(mt)) {
@@ -5982,16 +6236,25 @@ ${
     fn tier0IfLabel() -> string { return "#if"; }
 
     fn parseTier0If(mp: MP) -> RNodeOne {
+        return tier0IfNode(mp, not);
+    }
+
+    // s486 — `g`: the region is the markup presence guard `${ given x, y :> {
+    // … } }` (§42.2.3) whose body holds markup, read as its canonical form
+    // `${ if (x is given && y is given) { … } }` (parseTier0GivenChain) — this
+    // one path, so the guard renders exactly as that `if` does.
+    fn tier0IfNode(mp: MP, g: GHead | not) -> RNodeOne {
         const start: int = mp.pos;
         const rr: RT0Region = tier0Region(mp);
         const d0: int = rr.tp.diags.length;
         const t0: TP = expectP(rr.tp, "{");
         // every branch ONE item: the value-form; otherwise every branch is a
         // statement list (accumulation, §10.1) — re-read from the same tokens
-        let ri: RT0If = parseTier0IfChain(t0, true, false);
+        let ri: RT0If = tier0Chain(t0, true, false, g is given);
         // #1919 review F3: the message names the sibling's cause — an empty
         // branch is not one item either
-        if (!ri.single) ri = parseTier0IfChain(t0, false, chainHasEmpty(ri.s));
+        if (!ri.single) ri = tier0Chain(t0, false, chainHasEmpty(ri.s), g is given);
+        if (g is given) ri = { s: ri.s, tp: givenDeprecated(ri.tp, g), single: ri.single };
         let t: TP = ri.tp;
         if (isP(t, ";")) t = adv(t);
         if (!isP(t, "}") && !atEnd(t)) {
@@ -6017,6 +6280,23 @@ ${
         const mb: MP = backToMarkup(rr.mp, t);
         const n: ANode = { nid: mb.nid, span: mkSpan(start, mb.pos), k: ANodeK.Gather(fillRowsFor(f, rr.rows)) };
         return { n: n, mp: mBump(mb) };
+    }
+
+    fn tier0Chain(tp: TP, vf: boolean, emptySib: boolean, given: boolean) -> RT0If {
+        if (given) return parseTier0GivenChain(tp, vf, emptySib);
+        return parseTier0IfChain(tp, vf, emptySib);
+    }
+
+    // s486 — at `given` (a well-formed head, givenArmHead): the guard as the
+    // `if` it is read as — its presence test (givenCondAt), its one `{ … }`
+    // branch (parseTier0Branch, as an `if`'s), no `else` (§42.2.3 `given-guard
+    // ::= 'given' identifier-list (':>' | '=>') block`).
+    fn parseTier0GivenChain(tp: TP, vf: boolean, emptySib: boolean) -> RT0If {
+        const start: int = cur(tp).start;
+        const rc: RGCond = givenCondAt(tp);
+        const yes: RT0Branch = parseTier0Branch(rc.tp, vf, emptySib);
+        const r: RStmt = mkS(yes.tp, start, AStmtK.If(rc.e, yes.b, not, IfForm.Written));
+        return { s: r.s, tp: r.tp, single: yes.single };
     }
 
     // At `if`: the chain (`else if` nested in `else`). `vf`: read a branch that
@@ -14866,31 +15146,35 @@ ${
     // window, and its head rule holds "in logic and markup-`${}` contexts
     // alike"). A head that is not an identifier-list followed by `:>`, or a
     // body that is not a `{ … }` block, is E-SYNTAX-044 (E-SYNTAX-045 for the
-    // rebind `=`) — "A refused head is the site's one diagnostic". A well-formed
-    // markup guard is not built in the bootstrap (it has no markup-body guard
-    // node): refused by name, INTERIM — the capable form is the guard lowered
-    // as its canonical `${ if (x is given) { … } }` (gap
-    // g-boot-given-guard-arm-unbuilt-s478). Either way the whole `${ … }` is
-    // consumed.
+    // rebind `=`) — "A refused head is the site's one diagnostic"; so is a
+    // `->` separator, which §42.2.3 accepts on a `given` ARM only. s486: a
+    // well-formed markup guard is BUILT, as its canonical `${ if (x is given) {
+    // … } }` (markupGivenBuilt; §42.2.3: during the window it "parses, lowers
+    // and runs exactly as this section states"). A refused one consumes the
+    // whole `${ … }` on the source.
     fn parseMarkupGiven(mp: MP, tp: TP, start: int) -> RNodeOne {
         const gh: GHead = givenArmHead(tp, 0, false);
         let t: TP = gh.tp;
         if (!gh.bad) {
             const c: PTok = cur(t);
-            if (tk(c, "=>")) {
-                t = adv(t);
+            if (tk(c, "-")) {
+                // §42.2.3: "a head with no separator (`given n { … }`, `given n -> …` in a
+                // STANDALONE guard …)" is E-SYNTAX-044 — `->` is an arm's alias only
+                t = diagAt(t, "E-SYNTAX-044", "a `given` guard's separator is `:>` (`given " + gh.written + " :> { … }`, §42.2.3) — `->` is accepted only on a `given` arm of a `match`. To show markup when a value is present, write `" + interpOpen() + " if (" + gh.names[0] + " is given) { … } }`.", c);
             } else {
-                t = adv(adv(t));
-            }
-            if (!isP(t, "{")) {
-                const bt: PTok = cur(t);
-                let bfound: string = "the end of the line";
-                if (bt.cls != TC.End && !(isP(t, "}") && atEnd(adv(t)))) bfound = "`" + bt.text + "`";
-                t = diagAt(t, "E-SYNTAX-044", "a `given` guard must be `given <names> :> { … }` — its body is a `{ … }` block (§42.2.3); found " + bfound + " after `:>`. Without the braces the body would show whether or not the names are present.", bt);
-            } else {
-                const msg: string = "the markup presence guard `given " + gh.written + " :> { … }` (§42.2.3, deprecated) is not in the bootstrap — write `" + interpOpen() + " if (" + gh.names[0] + " is given) { … } }` (its canonical form), or `<p if=" + gh.names[0] + ">…</p>`.";
-                const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", msg, t.file, mkSpan(gh.start, gh.sepEnd));
-                t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
+                if (tk(c, "=>")) {
+                    t = adv(t);
+                } else {
+                    t = adv(adv(t));
+                }
+                if (!isP(t, "{")) {
+                    const bt: PTok = cur(t);
+                    let bfound: string = "the end of the line";
+                    if (bt.cls != TC.End && !(isP(t, "}") && atEnd(adv(t)))) bfound = "`" + bt.text + "`";
+                    t = diagAt(t, "E-SYNTAX-044", "a `given` guard must be `given <names> :> { … }` — its body is a `{ … }` block (§42.2.3); found " + bfound + " after `:>`. Without the braces the body would show whether or not the names are present.", bt);
+                } else {
+                    return markupGivenBuilt(mp, tp, start, gh);
+                }
             }
         }
         // The guard's body is markup, which the logic lexer does not read (a
@@ -14915,6 +15199,39 @@ ${
         const m: MP = { src: mp.src, pos: k, nid: t.nid, diags: t.diags, file: mp.file, hoist: mp.hoist, dbFns: mp.dbFns, hosts: mp.hosts, pages: mp.pages, eps: mp.eps, chans: mp.chans, onchs: mp.onchs, schemaN: mp.schemaN, tables: mp.tables, ns: mp.ns, lim: mp.lim, slash: mp.slash };
         const n: ANode = { nid: m.nid, span: mkSpan(start, m.pos), k: ANodeK.Text("") };
         return { n: n, mp: mBump(m) };
+    }
+
+    // s486 — a well-formed markup presence guard `${ given x, y :> { … } }`,
+    // read as its canonical form (§42.2.3 table: "`${ given @u :> { <p>…</p> }
+    // }` | `${ if (@u is given) { <p>…</p> } }`"): a body that holds markup on
+    // the Tier-0 `${ if … }` path (tier0IfNode), any other on the value-form
+    // `if` path (parseValueIfExpr's reading — a missing `else` is `not`,
+    // §17.6.4). `tp` is at `given`. W-GIVEN-PRESENCE-DEPRECATED, one per guard.
+    fn markupGivenBuilt(mp: MP, tp: TP, start: int, gh: GHead) -> RNodeOne {
+        const p: LexPause = lexTier0X(mp.src, mp.pos + 1, 0, true);
+        if (p.paused) return tier0IfNode(mp, gh);
+        const rc: RGCond = givenCondAt(tp);
+        const yes: RExpr = parseValueBranchExpr(givenDeprecated(rc.tp, gh), true);
+        const nl: RExpr = mkE(yes.tp, gh.start, AExprK.NotLit);
+        const r: RExpr = mkE(nl.tp, gh.start, AExprK.Ternary(rc.e, yes.e, nl.e, true, false));
+        const t: TP = expectRegionEnd(expectP(r.tp, "}"));
+        const m: MP = backToMarkup(mp, t);
+        const n: ANode = { nid: m.nid, span: mkSpan(start, m.pos), k: ANodeK.Interp(r.e) };
+        return { n: n, mp: mBump(m) };
+    }
+
+    // s486 — §42.2.3: the markup-context guard "is soft-deprecated … every site
+    // surfaces **W-GIVEN-PRESENCE-DEPRECATED**"; the message names its
+    // canonical form.
+    fn givenDeprecated(tp: TP, gh: GHead) -> TP {
+        let tests: string = "";
+        for (const n of gh.names) {
+            if (tests != "") tests = tests + " && ";
+            tests = tests + n + " is given";
+        }
+        const msg: string = "the presence guard `" + interpOpen() + " given " + gh.written + " :> { … } }` is deprecated (§42.2.3). Write `" + interpOpen() + " if (" + tests + ") { … } }` — it shows the same markup and narrows the same names inside the block — or, for one element, `<p if=" + gh.names[0] + ">…</p>`. Run `scrml fix` to rewrite it. It compiles as before during the deprecation window (§63).";
+        const d: Diag = newDiag("W-GIVEN-PRESENCE-DEPRECATED", msg, tp.file, mkSpan(gh.start, gh.sepEnd));
+        return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: tp.diags.concat([d]), file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
     // A tag in markup position: an element, a `<*x>` reference, or a declaration.

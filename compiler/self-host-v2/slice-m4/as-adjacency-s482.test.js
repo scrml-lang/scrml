@@ -116,10 +116,11 @@ describe("#2058 review LOW-2 — a `given` head names a contextual-word binding"
 `;
     expect(await run(src, ["a", "b", "c"])).toEqual(["2", "3", "3"]);
   }, 180000);
-  test("the markup guard `${ given some :> … }` is the named markup-guard refusal, not a cascade", () => {
-    const es = errorsOf(`<program>\n\${\n    const some: int | not = 1;\n}\n<p>\${ given some :> { <b>x</b> } }</p>\n</program>\n`);
-    expect(es.length).toBe(1);
-    expect(es[0]).toContain("E-BOOTSTRAP-UNSUPPORTED: the markup presence guard `given some :> { … }`");
+  // s486: the markup guard is built (given-presence-s486.test.js); the head still reads `some` as a name
+  test("the markup guard `${ given some :> … }` reads `some` as its head name, not a cascade", () => {
+    const ds = allDiags(`<program>\n\${\n    const some: int | not = 1;\n}\n<p>\${ given some :> { <b>x</b> } }</p>\n</program>\n`);
+    expect(ds.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([]);
+    expect(ds.map((d) => d.code)).toContain("W-GIVEN-PRESENCE-DEPRECATED");
   });
 });
 
