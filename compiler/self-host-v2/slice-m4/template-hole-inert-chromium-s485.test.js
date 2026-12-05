@@ -42,7 +42,7 @@ afterAll(async () => {
 });
 
 let cseq = 0;
-async function chromiumLook(src) {
+async function chromiumLook(src, decls = []) {
   const name = `c${cseq++}`;
   const file = join(dir, `${name}.scrml`);
   writeFileSync(file, src);
@@ -63,7 +63,11 @@ async function chromiumLook(src) {
     await page.evaluate(() => document.getElementById("inc") && document.getElementById("inc").click());
     await new Promise((r) => setTimeout(r, 100));
     const then = await grab();
-    return { errors, at, then };
+    // lane s485-inert-use-records: the records the page built, per declaration (the runtime registry; the
+    // page's own module instance — the same URL imports the same module)
+    const counts = decls.length === 0 ? {} : await page.evaluate(`import("/scrml-runtime.js").then((rt) => Object.fromEntries(${JSON.stringify(decls)}
+      .map((d) => [d, [...rt.devtools.instances.values()].filter((i) => i.decl.name === d).length])))`);
+    return { errors, at, then, counts };
   } finally {
     await page.close();
   }
@@ -94,5 +98,32 @@ suite("Chromium (opt-in): every `<template>` hole kind and position — no page 
       expect(r.errors).toEqual([]);
       expect([r.at.body, r.then.body]).toEqual([w0, w1]);
     }
+  }, 120000);
+});
+
+// lane s485-inert-use-records (g-boot-template-inert-use-records-built-s485): an inert use's record is not
+// constructed; numbering kept. The happy-dom twin is the last describe of template-hole-inert-s485.test.js; the
+// SVG / MathML contexts are loaded only here (happy-dom parses them as HTML).
+suite("Chromium (opt-in): an inert use's record is not constructed", () => {
+  const Q = `<kq t:string="c">\n  let <q:int=7/>\n</> renders <i>\${q}</i>`;
+  test("top level and in a declaration's renders: kq 2, k5 1 (before: kq 6, k5 2); the live uses render their own records", async () => {
+    const r = await chromiumLook(P(`${Q}\n<k5 t:string="c">\n</> renders <div><template><kq/></template><kq/></div>`, `<template><kq/><k5/></template><kq/><k5/>`), ["kq", "k5"]);
+    expect(r.errors).toEqual([]);
+    expect(r.at.body).toBe(`<template>[<!--kq--><!--k5-->]</template><i>7</i><!--kq--><div><template>[<!--kq-->]</template><i>7</i><!--kq--></div><!--k5-->`);
+    expect(r.counts).toEqual({ kq: 2, k5: 1 });
+  }, 120000);
+  test("contexts: `foreignObject` inert (not built); a declaration also rendered in `<svg>`, and a bound `annotation-xml` `encoding`, live in one context (built)", async () => {
+    const fo = await chromiumLook(P(Q, `<svg><foreignObject><template><kq/></template></foreignObject></svg><kq/>`), ["kq"]);
+    expect(fo.errors).toEqual([]);
+    expect(fo.counts).toEqual({ kq: 1 });
+    const G = `<kg t:string="c">\n  let <q:int=7/>\n</> renders <g>\${q}</g>`;
+    const both = await chromiumLook(P(`${G}\n<kb t:string="c">\n</> renders <g><template><kg/></template><kg/></g>`, `<svg><kb/></svg><div><kb/></div>`), ["kg"]);
+    expect(both.errors).toEqual([]);
+    expect(both.at.body).toContain(`<svg><g><template><g>7</g><!--kg--></template><g>7</g><!--kg--></g><!--kb--></svg>`);
+    expect(both.counts).toEqual({ kg: 4 });
+    const M = `<km t:string="c">\n  let <q:int=7/>\n</> renders <mi>\${q}</mi>`;
+    const enc = await chromiumLook(P(`${M}\nlet <enc:string="text/html"/>`, `<math><annotation-xml encoding=(@enc)><template><km/></template></annotation-xml></math>`), ["km"]);
+    expect(enc.errors).toEqual([]);
+    expect(enc.counts).toEqual({ km: 1 });
   }, 120000);
 });
