@@ -430,43 +430,71 @@ ${
         return { tok: mkTok(kBareVariant(name), text, cur, c), cur: c };
     }
 
+    // A JavaScript NumericLiteral (§7.2: logic content is JavaScript, less §7.2.1's
+    // exclusions, none of which is a literal form): decimal (fraction, exponent),
+    // `0x` / `0b` / `0o` (either case), and the `_` digit separator between two digits
+    // (ECMAScript NumericLiteralSeparator). s486-parse-followups: binary, octal and the
+    // separator were read as `0` then a name (`b101`, `_000`). The token's text is the
+    // source as written; its payload (`raw`, what parse / analyze / the printer read) has
+    // the separators removed, so `1_000` is the literal `1000` everywhere after the lexer.
+    // A prefix, an exponent marker or a separator with no digit after it is not taken
+    // (`0b2`, `0x`, `1e`, `1_`): the number ends before it and what follows is read on its
+    // own, so the literal is refused (never read as another number). A separator after a
+    // leading `0` is not taken either (`0_1`: JavaScript has no separator in a legacy
+    // octal-like literal).
     fn scanNumber(cur: Cursor) -> Scan {
         let c = cur;
         const c0: int = peekCode(cur, 0);
         const c1: int = peekCode(cur, 1);
-        if (c0 == 48 && (c1 == 120 || c1 == 88)) {
-            // 0x / 0X hex literal
-            c = advance(cur, 2);
-            for (; isHexDigit(peekCode(c, 0)); ) {
-                c = advance(c, 1);
-            }
+        const base: int = radixOf(c0, c1);
+        if (base != 10 && isDigitIn(peekCode(cur, 2), base)) {
+            // 0x / 0b / 0o literal
+            c = scanDigits(advance(cur, 2), base, true);
         } else {
             // decimal: digits, optional fraction, optional exponent
-            for (; isDigit(peekCode(c, 0)); ) {
-                c = advance(c, 1);
-            }
+            c = scanDigits(cur, 10, c0 != 48);
             // '.' — a fraction, unless it begins the range glyph `..` (§49.2.5:
             // "`0..n` is `0`, `..`, `n`, never `0.` followed by `.n`")
             if (peekCode(c, 0) == 46 && peekCode(c, 1) != 46) {
-                c = advance(c, 1);
-                for (; isDigit(peekCode(c, 0)); ) {
-                    c = advance(c, 1);
-                }
+                c = scanDigits(advance(c, 1), 10, true);
             }
             const ec: int = peekCode(c, 0);
             if (ec == 101 || ec == 69) {     // 'e' / 'E'
-                c = advance(c, 1);
-                const sgn: int = peekCode(c, 0);
-                if (sgn == 43 || sgn == 45) {   // '+' / '-'
-                    c = advance(c, 1);
-                }
-                for (; isDigit(peekCode(c, 0)); ) {
-                    c = advance(c, 1);
-                }
+                const sgn: int = peekCode(c, 1);
+                let k: int = 1;
+                if (sgn == 43 || sgn == 45) k = 2;   // '+' / '-'
+                if (isDigit(peekCode(c, k))) c = scanDigits(advance(c, k), 10, true);
             }
         }
         const text: string = sliceText(cur, c);
-        return { tok: mkTok(kNumber(text), text, cur, c), cur: c };
+        return { tok: mkTok(kNumber(text.split("_").join("")), text, cur, c), cur: c };
+    }
+
+    // The base a `0x` / `0b` / `0o` prefix (either case) names, else 10.
+    fn radixOf(c0: int, c1: int) -> int {
+        if (c0 != 48) return 10;
+        if (c1 == 120 || c1 == 88) return 16;
+        if (c1 == 98 || c1 == 66) return 2;
+        if (c1 == 111 || c1 == 79) return 8;
+        return 10;
+    }
+
+    fn isDigitIn(c: int, base: int) -> boolean {
+        if (base == 16) return isHexDigit(c);
+        if (base == 8) return c >= 48 && c <= 55;
+        if (base == 2) return c == 48 || c == 49;
+        return isDigit(c);
+    }
+
+    // A run of `base` digits from the cursor; with `seps`, a `_` between two digits
+    // is part of it.
+    fn scanDigits(cur: Cursor, base: int, seps: boolean) -> Cursor {
+        let c = cur;
+        for (; isDigitIn(peekCode(c, 0), base); ) {
+            c = advance(c, 1);
+            if (seps && peekCode(c, 0) == 95 && isDigitIn(peekCode(c, 1), base)) c = advance(c, 1);
+        }
+        return c;
     }
 
     // Operators + punctuation, dispatched on the leading character (a 1-char
