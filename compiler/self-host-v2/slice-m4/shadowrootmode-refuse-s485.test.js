@@ -56,15 +56,16 @@ describe("refused — any value, any case, bound or static", () => {
   });
   test("the message names the element, the attribute as written, and the INTERIM reason", () => {
     const [d] = diags("", `<div><template shadowRootMode="open"><b>x</b></template></div>`);
-    expect(d.message).toContain("`<template shadowRootMode>` declares a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6)");
+    expect(d.message).toContain("`<template shadowRootMode>` is a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6)");
     expect(d.message).toContain("whether or not the HTML parser would attach one");
+    expect(d.message).toContain("a static value `open` or `closed`, in any letter case, on a parent that can host a shadow root");
     expect(d.message).toContain("otherwise it is an ordinary `<template>`");
     expect(d.message).toContain("leave out `shadowRootMode`");
     expect(d.severity).toBe("Error");
   });
   test("the message names the tag as written", () => {
     const [d] = diags("", `<div><TEMPLATE shadowrootmode="open"><b>x</b></TEMPLATE></div>`);
-    expect(d.message).toContain("`<TEMPLATE shadowrootmode>` declares a declarative shadow root");
+    expect(d.message).toContain("`<TEMPLATE shadowrootmode>` is a declarative shadow root");
   });
 });
 

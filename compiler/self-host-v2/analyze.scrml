@@ -30978,7 +30978,7 @@ ${
     }
 
     fn shadowRootMsg(tag: string, attr: string) -> string {
-        return "`<" + tag + " " + attr + ">` declares a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6), so it is refused whether or not the HTML parser would attach one: where the parser honours it (a static value `open` or `closed`, in any case, on a parent that can host a shadow root) it attaches the content to the parent as a shadow root instead of building the element, and the page would not be mounted (SPEC §24.5 item 3); otherwise it is an ordinary `<template>` — leave out `" + attr + "`";
+        return "`<" + tag + " " + attr + ">` is a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6), so it is refused whether or not the HTML parser would attach one: where the parser honours it (a static value `open` or `closed`, in any letter case, on a parent that can host a shadow root) it attaches the content to the parent as a shadow root instead of building the element, and the page would not be mounted (SPEC §24.5 item 3); otherwise it is an ordinary `<template>` — leave out `" + attr + "`";
     }
 
     fn rawTextMsg(tag: string, raw: string) -> string {
