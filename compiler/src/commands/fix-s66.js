@@ -2071,6 +2071,10 @@ export function fixS66(source, opts = {}) {
   const twinTypes = new Map();
   const spelledNumberCells = new Set(); // §66.3-`int` cells the twin writes `:number` (r1 HIGH-2)
   const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls }
+  // Cells refused because they feed an `int`-only reader (int vs number not mechanical), and the
+  // edit each rewritten declaration got — for the reader pass after the loops (S239 r2 MED-A).
+  const intRefused = new Set();
+  const declEdits = new Map(); // state-decl node → its edit
   for (const { node, stack } of decls) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
@@ -2146,7 +2150,7 @@ export function fixS66(source, opts = {}) {
     // leaves int-vs-number not mechanical: reported, untouched.
     if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr) && intReaders.has(node.name)) {
       const v = projectUnknown || hasMeta || writeAttr ? "unknown" : intWriteVerdict(node.name, cellFiles, resolver);
-      if (v !== "int") { block(rule, off, `an untyped integer cell feeds an \`int\`-typed reader, but its writes are ${v === "not-int" ? "not all provably integer" : "not all classifiable"} — \`int\` vs \`number\` is not mechanical`); continue; }
+      if (v !== "int") { intRefused.add(node.name); block(rule, off, `an untyped integer cell feeds an \`int\`-typed reader, but its writes are ${v === "not-int" ? "not all provably integer" : "not all classifiable"} — \`int\` vs \`number\` is not mechanical`); continue; }
       type = "int";
     }
     if (node.isConst && !type && cls.kind !== "literal") { block(rule, off, "derived value needs a type (CTX — O35)"); continue; }
@@ -2157,7 +2161,9 @@ export function fixS66(source, opts = {}) {
     const bareShape4 = !!site.noInit && !!(node.implicitNotLifecycle || node.refinementNoRhsBase);
     const ownValue = bareShape4 ? "" : `=${cls.valueText}`;
     const opener = `${isLet ? "let " : ""}<${node.name}${type ? `:${type}` : ""}${ownValue}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
-    edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+    const edit = { start: site.start, end: site.end, text: opener, rule, detail: opener };
+    edits.push(edit);
+    declEdits.set(node, edit);
     const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
     if (type || litType) twinTypes.set(node.name, type ?? litType);
     // An untyped integer literal (rule 3: `int`) the twin spells `:number`: a reader of it is `int` by
@@ -2233,12 +2239,32 @@ export function fixS66(source, opts = {}) {
         const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
       } else {
-        if (res.type === "int" && (res.jsNumber || res.spelledNumber) && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer impl#1 reads as a JS number feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
+        if (res.type === "int" && (res.jsNumber || res.spelledNumber) && intReaders.has(name)) { intRefused.add(name); block(rule, off, "an `int`-valued initializer impl#1 reads as a JS number feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
         if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
         type = res.written;
       }
       const opener = `${isLet ? "let " : ""}<${name}${type ? `:${type}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
-      edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+      const edit = { start: site.start, end: site.end, text: opener, rule, detail: opener };
+      edits.push(edit);
+      declEdits.set(node, edit);
+    }
+  }
+
+  // ---- readers of an int-refused cell (S239 r2 MED-A: idempotence) ---------------------------------
+  // A cell refused above because it feeds an `int`-only reader stays legacy; were the reader rewritten,
+  // a second run would no longer see it (impl#1 does not surface a §66 opener as a declaration), the
+  // guard would lapse and the cell would be written `:number` — E-TYPE-031. So every reader in this
+  // file whose type admits `int` but not `number` and whose initializer reads a refused cell is left
+  // untouched too: the site stays fully legacy and a second run sees what the first one saw.
+  if (intRefused.size > 0) {
+    for (const { node } of decls) {
+      const edit = declEdits.get(node);
+      if (!edit || typeof node.typeAnnotation !== "string" || !admitsIntNotNumber(node.typeAnnotation)) continue;
+      const fed = [...exprCellReads(node.initExpr)].filter((x) => intRefused.has(x) && resolver.resolveCell(0, x)?.file === 0);
+      if (fed.length === 0) continue;
+      edits.splice(edits.indexOf(edit), 1);
+      declEdits.delete(node);
+      block(edit.rule, node.span?.start ?? 0, `an \`int\`-typed reader of ${fed.map((x) => "`@" + x + "`").join(", ")}, which is refused (\`int\` vs \`number\` not mechanical) — left legacy with it, so a second run sees the same site`);
     }
   }
 
