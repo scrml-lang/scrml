@@ -128,6 +128,23 @@ function f(k: K) -> string {
     expect(codes(src)).toEqual([UNSUP]);
     expect(diag(src, UNSUP).message).toContain("neither ends in `lift <expr>;` nor leaves");
   });
+  test("§18.5: a `lift` that is not the arm block's closing one is refused — it never appends to a bound loop around the `match`", () => {
+    const inFn = prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { if (c) { lift 1; } lift 2; }, else :> 3 };
+    return v;
+}`);
+    expect(codes(inFn)).toEqual([UNSUP]);
+    expect(diag(inFn, UNSUP).message).toContain("appends to nothing");
+    const inLoop = prog(`function g(xs: int[], c: bool) -> int[] {
+    const ys = for (const x of xs) {
+        const v = match x { 1 :> { if (c) { lift 100; } lift 2; }, _ :> x };
+        lift v;
+    };
+    return ys;
+}`);
+    expect(codes(inLoop)).toEqual([UNSUP]);
+    expect(diag(inLoop, UNSUP).message).toContain("appends to nothing");
+  });
   test("a bare tail after a statement stays E-ARM-TAIL-VALUE; a direct `defer` stays E-DEFER-UNSUPPORTED-SITE", () => {
     expect(codes(prog(`function f(k: K) -> string {
     const y = match k { .A :> { @log = "x"; "a"; }, else :> "z" };

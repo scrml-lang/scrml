@@ -24634,7 +24634,11 @@ ${
         };
     }
 
-    fn plainRunBlock(env: Env, a: AArm, b: ABlock, want: Type | not, st0: AS) -> RX {
+    fn plainRunBlock(env0: Env, a: AArm, b: ABlock, want: Type | not, st0: AS) -> RX {
+        // §18.5: "`lift` in an arm block designates that arm's value" — a `lift` that is not the
+        // block's closing one reaches no bound loop around the `match` (armLift's LiftInArm: it is
+        // refused by name, as in a `!{}` value arm)
+        const env: Env = withLift(env0, LiftCtx.LiftInArm);
         const one: AExpr | not = oneEvalOf(b);
         if (one is given) return plainValueExpr(withWholePre(env, one.nid), one, want, st0);
         const dsp: AStmt | not = directDefer(b);
