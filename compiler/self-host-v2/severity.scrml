@@ -172,6 +172,7 @@ ${
             "E-DEBOUNCED-WITH-DERIVED" :> Severity.Error,
             "E-DEBOUNCED-WITH-SERVER" :> Severity.Error,
             "E-DECL-ELEMENT-NAME-COLLIDES" :> Severity.Error,
+            "E-DECL-HANDLE-INERT" :> Severity.Error,
             "E-DECL-INVARIANT-CAPTURES-CALL" :> Severity.Error,
             "E-DECL-INVARIANT-IMPURE" :> Severity.Error,
             "E-DECL-INVARIANT-IN-OPENER" :> Severity.Error,
