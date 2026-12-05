@@ -11,26 +11,26 @@ Scope: **2039 of 2039 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 917 | 45.0% |
+| PASS | 922 | 45.2% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 3 | 0.1% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 628 | 30.8% |
-| UNSUPPORTED | 491 | 24.1% |
+| UNSUPPORTED | 486 | 23.8% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 920; of those, 917 hold (99.7%). Runtime half executed on the bootstrap for 309 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 925; of those, 922 hold (99.7%). Runtime half executed on the bootstrap for 313 case(s).
 
-- **Vacuous** passes: 19 of 917 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **898**.
+- **Vacuous** passes: 19 of 922 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **903**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 3; the other 2 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 491.
+UNSUPPORTED by reason: bootstrap-unsupported 486.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **924** — PASS 552 · FAIL 3 · UNSUPPORTED 369. Twin holds 552 (non-vacuous 538). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **924** — PASS 557 · FAIL 3 · UNSUPPORTED 364. Twin holds 557 (non-vacuous 543). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 7 replace a twin's expectations · 14 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -129,7 +129,7 @@ NOT-TWINNED by reason (628 cases; a case counts once per distinct reason):
 | channel | 49 | 11 | · | · | · | 37 | 1 | · | · |
 | codegen | 4 | 2 | · | · | · | 1 | 1 | · | · |
 | components | 87 | 20 | · | · | · | 65 | 2 | · | · |
-| condition | 37 | 26 | · | · | · | 2 | 9 | · | · |
+| condition | 37 | 29 | · | · | · | 2 | 6 | · | · |
 | control-flow | 77 | 45 | · | 1 | · | 22 | 9 | · | · |
 | defer | 51 | 27 | · | 1 | · | 1 | 22 | · | · |
 | derived | 6 | · | · | · | · | 5 | 1 | · | · |
@@ -157,7 +157,7 @@ NOT-TWINNED by reason (628 cases; a case counts once per distinct reason):
 | match-block | 23 | 12 | · | · | · | 6 | 5 | · | · |
 | match-codes | 35 | 26 | · | · | · | · | 9 | · | · |
 | match-identifier | 1 | · | · | · | · | 1 | · | · | · |
-| match-leave | 46 | 22 | · | · | · | 9 | 15 | · | · |
+| match-leave | 46 | 24 | · | · | · | 9 | 13 | · | · |
 | md | 18 | 1 | · | · | · | 3 | 14 | · | · |
 | meta | 67 | 65 | · | · | · | 2 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
@@ -208,7 +208,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (917)
+### PASS / CODES-ONLY (922)
 
 - `attr-executable-sink/base-href-data-neg` — PASS · TWIN
 - `attr-executable-sink/base-href-static-pos` — PASS · TWIN
@@ -333,6 +333,9 @@ none
 - `condition/bool-condition-pos` — PASS
 - `condition/bool-or-not-bare-neg` — PASS
 - `condition/explicit-pair-value-positions-pos` — PASS
+- `condition/given-cell-guard-multi-all-or-nothing-pos` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED)
+- `condition/given-cell-guard-worked-example-absent-pos` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED)
+- `condition/given-cell-guard-worked-example-present-pos` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED)
 - `condition/given-guard-braceless-refused` — PASS · TWIN
 - `condition/given-head-bool-refused-logic` — PASS · TWIN
 - `condition/given-head-bool-refused-markup` — PASS · TWIN
@@ -797,6 +800,8 @@ none
 - `match-leave/failable-stmt-arm-braced-fail-propagates` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/failable-stmt-arm-braced-return-leaves-fn` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/given-arm-body-lowered` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED)
+- `match-leave/given-arm-in-expression-position-match` — PASS · TWIN (also emitted, unasserted: E-DG-002, W-GIVEN-PRESENCE-DEPRECATED)
+- `match-leave/given-arm-in-lambda-body-reads-param-no-false-scope-error` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED)
 - `match-leave/given-arm-legacy-arrow-keeps-body` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED, W-MATCH-ARROW-LEGACY)
 - `match-leave/given-arm-malformed-heads-in-assignment-match-neg` — PASS · TWIN
 - `match-leave/stmt-arm-braced-break-continue-loop` — PASS · TWIN (also emitted, unasserted: E-DG-002)
@@ -1128,7 +1133,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (491)
+### UNSUPPORTED (486)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1207,9 +1212,6 @@ none
 - `codegen/reserved-prefix-double-underscore-neg` — twin · bootstrap-unsupported: `.then(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` 
 - `components/invalid-prop-decl-syntax-clean` — bootstrap-unsupported: `props={…}` on `<div>` — a `{…}` value on an attribute that is not an event handler is one expression (§5.2.4), which the bootstrap does not lower; it would be written as `props=""` and the value drop
 - `components/invalid-prop-decl-syntax-reject` — bootstrap-unsupported: `props={…}` on `<div>` — a `{…}` value on an attribute that is not an event handler is one expression (§5.2.4), which the bootstrap does not lower; it would be written as `props=""` and the value drop
-- `condition/given-cell-guard-multi-all-or-nothing-pos` — twin · bootstrap-unsupported: the markup presence guard `given @a, @b :> { … }` (§42.2.3, deprecated) is not in the bootstrap — write `${ if (@a is given) { … } }` (its canonical form), or `<p if=@a>…</p>`.
-- `condition/given-cell-guard-worked-example-absent-pos` — twin · bootstrap-unsupported: the markup presence guard `given @user :> { … }` (§42.2.3, deprecated) is not in the bootstrap — write `${ if (@user is given) { … } }` (its canonical form), or `<p if=@user>…</p>`.
-- `condition/given-cell-guard-worked-example-present-pos` — twin · bootstrap-unsupported: the markup presence guard `given @user :> { … }` (§42.2.3, deprecated) is not in the bootstrap — write `${ if (@user is given) { … } }` (its canonical form), or `<p if=@user>…</p>`.
 - `condition/given-rebind-no-presence-lint` — twin · bootstrap-unsupported: `given` over a value that is not an instance handle is not in bootstrap slice M2 (O56: writes through it would be errors)
 - `condition/unresolved-call-markup-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
 - `condition/unresolved-call-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
@@ -1386,10 +1388,8 @@ none
 - `match-leave/dpa068-decl-bare-return` — twin · bootstrap-unsupported: a `{ … }` arm with statements, or a leaving arm (`return`, `fail`), in a `match` whose value is used — Core's `match` arm is one expression; compute the value before the `match`, or use the `match` as
 - `match-leave/dpa068-nested-match-bare-return` — twin · bootstrap-unsupported: a `{ … }` arm with statements, or a leaving arm (`return`, `fail`), in a `match` whose value is used — Core's `match` arm is one expression; compute the value before the `match`, or use the `match` as
 - `match-leave/dpa068-stmt-bare-break-continue` — twin · bootstrap-unsupported: a `continue` arm (§18.2 leave statement) needs a loop, and loops are not in the bootstrap
-- `match-leave/given-arm-in-expression-position-match` — twin · bootstrap-unsupported: a `given n :>` arm other than the last arm after a `not :>` arm naming the subject itself is a presence guard between patterns, which is not in the bootstrap yet (§42.2.3). Test presence before the ma
-- `match-leave/given-arm-in-lambda-body-reads-param-no-false-scope-error` — twin · bootstrap-unsupported: a `given n :>` arm other than the last arm after a `not :>` arm naming the subject itself is a presence guard between patterns, which is not in the bootstrap yet (§42.2.3). Test presence before the ma
-- `match-leave/given-arm-lambda-param-no-false-scope-error` — twin · bootstrap-unsupported: a `given q :>` arm other than the last arm after a `not :>` arm naming the subject itself is a presence guard between patterns, which is not in the bootstrap yet (§42.2.3). Test presence before the ma
-- `match-leave/given-arm-undeclared-name-neg` — twin · bootstrap-unsupported: a `given n :>` arm other than the last arm after a `not :>` arm naming the subject itself is a presence guard between patterns, which is not in the bootstrap yet (§42.2.3). Test presence before the ma
+- `match-leave/given-arm-lambda-param-no-false-scope-error` — twin · bootstrap-unsupported: `.join(…)` on a value whose type the compiler cannot resolve — a built-in method needs a receiver of a known type (a `string` or a tape); give it one (`: string`, `: T[…]`)
+- `match-leave/given-arm-undeclared-name-neg` — twin · bootstrap-unsupported: a `given n :>` arm is in the bootstrap as the last arm after a `not :>` arm naming the subject itself, or as a leading arm — before every pattern arm, with an arm after it, not naming the subject — of
 - `match-leave/multi-scrutinee-stmt-arm-braced-return-leaves-fn` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
 - `match-leave/return-match-arm-propagate` — twin · bootstrap-unsupported: a handled failable (`?`, `!{ … }`, `match`) is in the bootstrap only as a statement's whole value (`f() !{ … }` / `match f() { … }` alone, `let x = …`, `x = …`, `@c = …`, `return …`) — inside a larger
 - `match-leave/returned-multi-match-braced-leave-and-inner-break` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
