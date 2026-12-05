@@ -1,13 +1,15 @@
 // shadowrootmode-refuse-s485.test.js — lane s485-shadowroot-refuse (g-boot-template-shadowrootmode-page-dead-s485;
 // SPEC §24.6 "Declarative shadow roots (INTERIM)"; ruling:user-voice-scrml.md-S485-shadowrootmode-refuse).
 //
-// An HTML `<template>` with a `shadowrootmode` attribute is a declarative shadow root: Chromium's HTML parser
-// attaches it to its parent as a shadow root instead of building the element — inside a `<template>`'s content
-// too — so the page's compiled template no longer has the compiled shape and the page is never mounted (§24.5
-// item 3). It compiled with exit 0 and the page loaded blank. It is now refused at compile time,
-// E-HTML-DECLARATIVE-SHADOW-ROOT (INTERIM: the capable form is declarative shadow DOM specified in scrml, its own
-// design item): any value, any case of the attribute name, bound or static, in every position the walk judges an
-// HTML `<template>` in. A `template` in SVG / MathML (a foreign element), the legacy `shadowroot` attribute
+// An HTML `<template>` with a `shadowrootmode` attribute can be a declarative shadow root: where Chromium's HTML
+// parser honours it (a static `open` / `closed`, exact after ASCII case-folding, on a parent that can host a
+// shadow root) it attaches the content to the parent as a shadow root instead of building the element — inside a
+// `<template>`'s content too — so the page's compiled template no longer has the compiled shape and the page is
+// never mounted (§24.5 item 3). It compiled with exit 0 and the page loaded blank. It is now refused at compile
+// time, E-HTML-DECLARATIVE-SHADOW-ROOT (INTERIM: the capable form is declarative shadow DOM specified in scrml,
+// its own design item), whether or not the parser would attach it (pa-ruled:S485-shadowroot-refuse-broad): any
+// value, any case of the element or attribute name, bound or static, any parent, in every position the walk
+// judges an HTML `<template>` in. A `template` in SVG / MathML (a foreign element), the legacy `shadowroot` attribute
 // (Chromium 148 does not honour it), `shadowrootmode` on another element, and a plain `<template>` compile.
 
 import { describe, test, expect, beforeAll } from "bun:test";
@@ -32,6 +34,10 @@ describe("refused — any value, any case, bound or static", () => {
     "closed": `<div><template shadowrootmode="closed"><b>x</b></template></div>`,
     "upper-case name": `<div><template SHADOWROOTMODE="open"><b>x</b></template></div>`,
     "mixed-case name and value": `<div><template shadowRootMode="Open"><b>x</b></template></div>`,
+    "upper-case tag name": `<div><TEMPLATE shadowrootmode="open"><b>x</b></TEMPLATE></div>`,
+    "a padded value (an ordinary template in Chromium; refused anyway)": `<div><template shadowrootmode="open "><b>x</b></template></div>`,
+    "a parent that cannot host a shadow root (`<li>`; refused anyway)": `<ul><li><template shadowrootmode="open"><b>x</b></template></li></ul>`,
+    "a parent that cannot host a shadow root (`<a>`; refused anyway)": `<a href="/x"><template shadowrootmode="open"><b>x</b></template></a>`,
     "an unknown value": `<div><template shadowrootmode="foo"><b>x</b></template></div>`,
     "an empty value": `<div><template shadowrootmode=""><b>x</b></template></div>`,
     "valueless": `<div><template shadowrootmode><b>x</b></template></div>`,
@@ -50,10 +56,15 @@ describe("refused — any value, any case, bound or static", () => {
   });
   test("the message names the element, the attribute as written, and the INTERIM reason", () => {
     const [d] = diags("", `<div><template shadowRootMode="open"><b>x</b></template></div>`);
-    expect(d.message).toContain("`<template shadowRootMode>` is a declarative shadow root");
-    expect(d.message).toContain("INTERIM, SPEC §24.6");
+    expect(d.message).toContain("`<template shadowRootMode>` declares a declarative shadow root, which scrml does not specify yet (INTERIM, SPEC §24.6)");
+    expect(d.message).toContain("whether or not the HTML parser would attach one");
+    expect(d.message).toContain("otherwise it is an ordinary `<template>`");
     expect(d.message).toContain("leave out `shadowRootMode`");
     expect(d.severity).toBe("Error");
+  });
+  test("the message names the tag as written", () => {
+    const [d] = diags("", `<div><TEMPLATE shadowrootmode="open"><b>x</b></TEMPLATE></div>`);
+    expect(d.message).toContain("`<TEMPLATE shadowrootmode>` declares a declarative shadow root");
   });
 });
 
@@ -70,12 +81,18 @@ describe("refused in every position", () => {
     "inside `foreignObject`": ["", `<svg><foreignObject><div>${T}</div></foreignObject></svg>`],
     "inside an HTML-encoded `annotation-xml`": ["", `<math><annotation-xml encoding="text/html"><div>${T}</div></annotation-xml></math>`],
     "inside `<mtext>`": ["", `<math><mtext>${T}</mtext></math>`],
+    "inside an `annotation-xml` with a bound `encoding`": [`let <e:string="text/html"/>`, `<math><annotation-xml encoding=@e><template shadowrootmode="open">x</template></annotation-xml></math>`],
   };
   for (const [name, [decls, body]] of Object.entries(POS)) {
     test(name, () => {
       expect(diags(decls, body).map((d) => d.code)).toEqual([CODE]);
     });
   }
+  test("a bound-`encoding` `annotation-xml`: judged in its HTML position, and the position is named", () => {
+    const [d] = diags(`let <e:string="text/html"/>`, `<math><annotation-xml encoding=(@e)><template shadowrootmode="open">x</template></annotation-xml></math>`);
+    expect(d.code).toBe(CODE);
+    expect(d.message).toContain("in the HTML position of `<annotation-xml>`");
+  });
   test("the gap's probes (dsd, dsdstatic) are refused", () => {
     const probe = (inner) => `<program>
 let <c:int=0/>
