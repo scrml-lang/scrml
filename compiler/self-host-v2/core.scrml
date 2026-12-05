@@ -2024,7 +2024,7 @@ ${
         let holders: View[][] = [];
         for (const d of p.decls) {
             // the first declaration with the symbol, as findDecl
-            if (!seen.indexOf(d.sym.id) >= 0) {
+            if (seen.indexOf(d.sym.id) < 0) {
                 seen = seen.concat([d.sym.id]);
                 const views: View[] | not = d.renders;
                 if (views is given) {
