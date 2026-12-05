@@ -1844,6 +1844,65 @@ ${
         return ns;
     }
 
+    // S486 (lane s486-gate-reach) — declNsUses' SETS by a worklist, for a reader that needs the sets and not
+    // their order (lower.scrml's gate pass). The same least fixed point — the same step (nsSites from each
+    // declaration's renders in its contexts, a site adding its context to the declaration it names), from
+    // the same start (the program's renders in "html") — so each declaration gets the same SET of contexts;
+    // only the order a context joins its list may differ (declNsUses' round-robin order is the order the
+    // printer prints a declaration's renders in, so the printer keeps declNsUses). A declaration is walked
+    // again only when its own set grew, with the whole set at once (nsSites is distributive over contexts),
+    // so each is walked at most six times — declNsUses walks every declaration once per round, and a chain
+    // declared in the worst order takes a round per link (a 400-chain: ~1.2 s here).
+    export fn declNsSets(p: CoreProgram, sn: SlotNs) -> DeclNs[] {
+        let ids: int[] = [];
+        let views: View[][][] = [];
+        for (const d of p.decls) {
+            const rs: View[] | not = d.renders;
+            let at: int = ids.indexOf(d.sym.id);
+            if (at < 0) {
+                ids = ids.concat([d.sym.id]);
+                views = views.concat([[]]);
+                at = ids.length - 1;
+            }
+            if (rs is given) views[at] = views[at].concat([rs]);
+        }
+        let ctx: string[][] = ids.map(x => []);
+        let queued: boolean[] = ids.map(x => false);
+        let work: int[] = [];
+        const root: int = ids.indexOf(p.program.id);
+        if (root >= 0) {
+            ctx[root] = [htmlNs()];
+            work = [root];
+            queued[root] = true;
+        }
+        let head = 0;
+        for (; head < work.length; ) {
+            const row: int = work[head];
+            head = head + 1;
+            queued[row] = false;
+            for (const vs of views[row]) {
+                for (const site of nsSites(p, sn, vs, ctx[row])) {
+                    const j: int = site.decl >= 0 ? ids.indexOf(site.decl) : -1;
+                    if (j >= 0 && ctx[j].indexOf(site.ns) < 0) {
+                        ctx[j] = ctx[j].concat([site.ns]);
+                        if (!queued[j]) {
+                            work = work.concat([j]);
+                            queued[j] = true;
+                        }
+                    }
+                }
+            }
+        }
+        let out: DeclNs[] = [];
+        if (root < 0) out = [{ decl: p.program.id, ns: [htmlNs()] }];
+        let i = 0;
+        for (const id of ids) {
+            if (ctx[i].length > 0) out = out.concat([{ decl: id, ns: ctx[i] }]);
+            i = i + 1;
+        }
+        return out;
+    }
+
     // The use / Star / `<slot/>` sites of `views` walked in each context of
     // `nss` — the same descent buildNodes makes (an element's children in
     // `childNs`; a Cond arm, an `<each>` row, a Tier-0 row in the hole's own

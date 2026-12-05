@@ -34,7 +34,7 @@ ${
              ServerFn, SqlMode, Db, SqlQuery, SqlKind, SqlTables, SqlColumns, Failable, OkArm, ErrArm, VariantDef,
              LoopHead, EachHead, RangeHead, HostCall, CssUnit, CssDecl, CoreCss, CssVar, Gather, Lifted, GatherRow, PathStep,
              CoreConst, CoreHead, CoreMeta, HeadTitle, ForeignSlice, TypeNote, OuterCell, CoreChannel, block, litStr, mkSym, typeDefSym, readField, mountedInstances, declScopeKey,
-             DeclNs, SlotPos, declNsUses, declNsList, slotNsTable, slotPosTable, slotContentPos, livePositions, childPositions,
+             DeclNs, SlotPos, declNsSets, declNsList, slotNsTable, slotPosTable, slotContentPos, livePositions, childPositions,
              allInert, mountedInert, inertPruned, viewsHoldTemplate } from "./core.scrml";
     import { partsText } from "./css.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, AParam, AFn,
@@ -6005,7 +6005,7 @@ ${
             }
         }
         if (!on) return { on: false, uses: [], sp: { ids: [], at: [] } };
-        return { on: true, uses: declNsUses(p, slotNsTable(p)), sp: slotPosTable(p) };
+        return { on: true, uses: declNsSets(p, slotNsTable(p)), sp: slotPosTable(p) };
     }
 
     // The positions a declaration's renders start at: live in each context it is printed in.
