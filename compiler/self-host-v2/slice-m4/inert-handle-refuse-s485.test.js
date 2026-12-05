@@ -180,3 +180,33 @@ describe("s486 — the slot table does not depend on declaration order", () => {
     expect(codes(KQ + "\n" + revChain(40, false), `<s39><kq as=h/></s39>`)).toEqual([]);
   });
 });
+
+// s486-analyze-voidarm r1 (#2229 review LOW-3) — the FINAL table's live default (IhTab.done, ihSlotAt):
+// a guarded pass-on ring d0 ↔ d1 has no `<slot/>` site the walk reaches as a real insertion point, so its
+// entries stay empty through the fixed point; only the final table's default (`[ns]`, print.scrml
+// slotNsSet: a holder whose walk finds no site prints the content in `ns`) places the slot content — here
+// inside a `<template>`, so the `as=` use is inert. Without the default (`done` never set) the content is
+// walked in no position and the use is wrongly kept.
+describe("s486 r1 — the final table's live default places a ring's slot content", () => {
+  const RING = `<program>
+<kq t:string="c">
+  let <q:int=7/>
+</> renders <i>\${q}</i>
+<d0 t:string="c" depth:int=0>
+</> renders <div><d1 depth=(depth - 1) if=(depth > 0)><slot/></d1></div>
+<d1 t:string="c" depth:int=0>
+</> renders <div><d0 depth=(depth - 1) if=(depth > 0)><slot/></d0></div>
+<top t:string="c">
+</> renders <div><template><d0 depth=3><kq as=h/></d0></template></div>
+<main><top/></main>
+</program>
+`;
+  test("a guarded d0 ↔ d1 ring used inside a <template>: refused", () => {
+    const r = frontEnd(mods, [{ path: "ring.scrml", src: RING }]);
+    expect(r.diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([CODE]);
+  });
+  test("the same ring used outside a <template>: kept", () => {
+    const r = frontEnd(mods, [{ path: "ring.scrml", src: RING.replace("<template><d0 depth=3><kq as=h/></d0></template>", "<d0 depth=3><kq as=h/></d0>") }]);
+    expect(r.diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([]);
+  });
+});
