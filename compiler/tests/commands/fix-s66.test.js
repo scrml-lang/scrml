@@ -22,7 +22,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, re
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fixS66, S66_RULES, hasS66Opener, astWrites, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents } from "../../src/commands/fix-s66.js";
+import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents } from "../../src/commands/fix-s66.js";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -1997,5 +1997,20 @@ describe("§23 S486 r2 — `bind:value` is a float write only where impl#1 coerc
       const r = fix(wrapP(`<b> = 5\n${el}\n<p id="x">\${@b + 1}</p>`));
       expect(r.output).toContain("let <b:number=5/>");
     }
+  });
+});
+
+// S239 #2233 r2 LOW-2 (mutant MB): a `comment` node covers a lexical write site only where the
+// file's text at its span IS the comment's text — a span that is not (relative to a re-parsed body,
+// or stale) never excuses anything.
+describe("§23b S486 r2 — commentSpans trusts a comment's span only over its own text", () => {
+  test("a comment whose span holds its text is returned; one whose span holds other text is not", () => {
+    const source = "// a note\n<x> = 1\nfunction g() { @b = 2.5; }\n";
+    const good = { kind: "comment", value: "// a note", span: { start: 0, end: 9 } };
+    const at = source.indexOf("@b = 2.5");
+    const bad = { kind: "comment", value: "// a note", span: { start: at - 2, end: at + 10 } };
+    expect(commentSpans({ nodes: [good] }, source)).toEqual([{ start: 0, end: 9 }]);
+    expect(commentSpans({ nodes: [bad] }, source)).toEqual([]);
+    expect(commentSpans({ nodes: [good, bad] }, source)).toEqual([{ start: 0, end: 9 }]);
   });
 });

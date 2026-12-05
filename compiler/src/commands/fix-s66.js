@@ -1471,7 +1471,7 @@ function isIntegerExpr(e, isInt, self) {
  */
 const COMMENT_SPANS_MEMO = new WeakMap();
 /** Spans of impl#1's `comment` nodes whose source text there IS the comment's text (memoized per AST). */
-function commentSpans(ast, source) {
+export function commentSpans(ast, source) {
   if (!ast || typeof ast !== "object") return [];
   if (COMMENT_SPANS_MEMO.has(ast)) return COMMENT_SPANS_MEMO.get(ast);
   const out = [];
