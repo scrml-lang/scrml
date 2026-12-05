@@ -297,16 +297,122 @@ function f(k: K, c: bool) -> int {
 }`)).diags.filter((d) => d.severity === "Error");
     expect(r.map((d) => d.code)).toEqual([UNSUP]);
   });
-  test("a `lift` on only one path is a void arm (E-TYPE-001), its `lift` refused by name", () => {
-    expect(codes(prog(`function f(k: K, c: bool) -> int {
-    const v = match k { .A :> { const q = 1; if (c) { lift q; } else { const z = 2; } }, else :> 0 };
+  // s486-analyze-voidarm r1 (#2229 review LOW-1): the arm is reported void ONCE — its `lift`s are
+  // not "legal but unbuilt" (the arm is a type error), so they are resolved quietly
+  test("a `lift` on only one path is a void arm: E-TYPE-001 alone, its `lift` not reported", () => {
+    for (const arm of [
+      `{ const q = 1; if (c) { lift q; } else { const z = 2; } }`,
+      // an `if` with no `else`: its false path yields nothing
+      `{ const q = 1; if (c) { lift q; } }`,
+      `{ @log = "a"; if (c) { lift 1; } }`,
+      // a statement after the `if`: the lifting path continues, the other still yields nothing
+      `{ if (c) { lift 1; } @log = "x"; }`,
+    ]) {
+      const r = run(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> ${arm}, else :> 0 };
     return v;
-}`))).toEqual([UNSUP, "E-TYPE-001"].sort());
-    // an `if` with no `else`: its false path yields nothing
+}`)).diags.filter((d) => d.severity === "Error");
+      expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
+      expect(r[0].message).toContain("arm `.A`");
+    }
+  });
+  test("a `lift` on each path, followed by statements, lifts on each path (§10.1: `lift` does not end the block)", () => {
     expect(codes(prog(`function f(k: K, c: bool) -> int {
-    const v = match k { .A :> { const q = 1; if (c) { lift q; } }, else :> 0 };
+    const v = match k { .A :> { if (c) { lift 1; } else { lift 2; } @log = "x"; }, else :> 0 };
     return v;
-}`))).toEqual([UNSUP, "E-TYPE-001"].sort());
+}`))).toEqual([UNSUP]);
+  });
+});
+
+// s486-analyze-voidarm r1 (#2229 review NIT-1) — §10.1: "If a single arm body contains two or more
+// reachable `lift` statements on the same execution path, the compiler SHALL emit E-LIFT-002."
+describe("E-LIFT-002 — two `lift`s on one path of a value arm (§10.1, §18.5)", () => {
+  const TWICE = "E-LIFT-002";
+  test("a branch `lift` then the closing `lift`: E-LIFT-002 alone, at the second", () => {
+    const src = prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { if (b) { lift 1; } lift 2; }, else :> 3 };
+    return y;
+}`);
+    const r = run(src).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([TWICE]);
+    expect(src.slice(r[0].span.start, r[0].span.end)).toContain("2");
+  });
+  test("a `lift` on each branch, then the closing `lift`; two in a row; in a `!{}` arm", () => {
+    expect(codes(prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { if (b) { lift 1; } else { lift 2; } lift 3; }, else :> 3 };
+    return y;
+}`))).toEqual([TWICE]);
+    expect(codes(prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { const q = 1; if (b) { lift q; lift 2; } else { lift 3; } }, else :> 3 };
+    return y;
+}`))).toEqual([TWICE]);
+    expect(codes(prog(`function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }
+function f(k: K, b: bool) -> int {
+    const r = bad(k) !{ .Big :> { if (b) { lift 1; } lift 2; }, .Bad(m) :> 0 };
+    return r;
+}`))).toEqual([TWICE]);
+  });
+  test("a `lift` on a path that then leaves is not a second one", () => {
+    expect(codes(prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { if (b) { return 9; } lift 2; }, else :> 3 };
+    return y;
+}`))).toEqual([]);
+  });
+});
+
+// s486-analyze-voidarm r1 (#2229 review MED-1) — the ruling (user-voice S486, "a void block arm in a
+// value `match` is a compile error") is about ONE `void` arm beside value arms. §18.4 rule 4: "If all
+// arms produce `void`, the match expression has type `void` and is treated as a statement (§18.3)";
+// §18.3: "It SHALL NOT be assigned to a variable (E-TYPE-001: void not assignable)", and of `return
+// match` with all-`void` arms: "If the function is explicitly typed as `-> void`, this is valid."
+describe("an all-`void` value `match` — the void-arm rule needs a value arm (§18.3, §18.4 rule 4)", () => {
+  const VOID = "E-TYPE-001";
+  const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+  test("`return` of it in a `-> void` function is not a type error: refused by name per arm (INTERIM)", () => {
+    const r = errs(prog(`function g(k: K) -> void { return ${ALLV}; }`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP, UNSUP]);
+    expect(r[0].message).toContain("§18.3");
+    expect(r[0].message).toContain("g-boot-return-void-match-s486");
+    expect(r[0].message).toContain("arm `.A`");
+  });
+  test("its value assigned: ONE E-TYPE-001, at the `match`, \"void not assignable\" (§18.3)", () => {
+    const src = prog(`function f(k: K) -> int { const y = ${ALLV}; return 1; }`);
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([VOID]);
+    expect(r[0].message).toContain("void not assignable");
+    expect(r[0].message).not.toContain("unifies with no arm value");
+    expect(src.slice(r[0].span.start, r[0].span.start + 5)).toBe("match");
+  });
+  test("in a larger expression, a `return` of an unannotated function, an assignment: one E-TYPE-001 each", () => {
+    for (const body of [
+      `function show(x: int | not) -> int { return 1; }\nfunction f(k: K) -> int { return show(${ALLV}); }`,
+      `function f(k: K) { return ${ALLV}; }`,
+      `function f(k: K) -> int { let y = 0; y = ${ALLV}; return y; }`,
+    ]) {
+      const r = errs(prog(body));
+      expect(r.map((d) => d.code)).toEqual([VOID]);
+      expect(r[0].message).toContain("void not assignable");
+    }
+  });
+  test("a leaving arm beside `void` arms is not a value arm: still all-`void`", () => {
+    const r = errs(prog(`function f(k: K) -> int {
+    const y = match k { .A :> { @log = "a"; @log = "b"; }, .B(n) :> return n, else :> { @log = "c"; @log = "d"; } };
+    return 1;
+}`));
+    expect(r.map((d) => d.code)).toEqual([VOID]);
+    expect(r[0].message).toContain("void not assignable");
+  });
+  test("one value arm beside them: each `void` arm is reported (the ruling)", () => {
+    const r = errs(prog(`function f(k: K) -> int {
+    const y = match k { .A :> { @log = "a"; @log = "b"; }, .B(n) :> 2, else :> { @log = "c"; @log = "d"; } };
+    return y;
+}`));
+    expect(r.map((d) => d.code)).toEqual([VOID, VOID]);
+    expect(r[0].message).toContain("unifies with no arm value");
+  });
+  test("a statement `match` with all-`void` arms is unchanged (valid)", () => {
+    expect(codes(prog(`function f(k: K) -> int { ${ALLV}; return 1; }`))).toEqual([]);
   });
 });
 
