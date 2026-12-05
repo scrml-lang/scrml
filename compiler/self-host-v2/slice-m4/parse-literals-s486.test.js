@@ -209,3 +209,49 @@ describe("review LOW-2 — a `0` followed by a digit (legacy octal-like) is refu
   });
 });
 
+describe("review NIT-2 — signed exponents (mutant M1)", () => {
+  test("the lexer: one token each", () => {
+    expect(toks("1E-3")).toEqual([["NumberLit", "1E-3"]]);
+    expect(toks("1e+3")).toEqual([["NumberLit", "1e+3"]]);
+    expect(toks("0.1e-5")).toEqual([["NumberLit", "0.1e-5"]]);
+  });
+
+  test("their JavaScript values at run time", async () => {
+    const src = prog(`    function go() {
+        const a: number = 1E-3;
+        const b: number = 1e+3;
+        const c: number = 0.1e-5;
+        @msg = \`\${a} \${b} \${c}\`;
+    }`);
+    expect(codes(src)).toEqual([]);
+    const r = run(src);
+    expect(mods.check.checkCore(r.core)).toEqual([]);
+    await loadProgram(r.core, "signed-exponents");
+    click($("#go"));
+    expect($("#m").textContent).toBe("0.001 1000 0.000001");
+  });
+});
+
+describe("review NIT-3 — a value-position guard-match brace with a statement after the match (mutant M2)", () => {
+  // §18.5: "a brace holding ONE expression is that expression"; this brace holds two (the
+  // `match` and `4`), so it is not guardMatchBrace's value form — it stays a block arm: its
+  // last statement `4` owes its `;` (§7.2.2 rule 1) and a block arm in value position yields
+  // with `lift`, not with a tail value (E-ARM-TAIL-VALUE).
+  const SRC = `<program>
+    type K:enum = { A, B }
+    let <k:K=.A/>
+    let <msg:string="none"/>
+    function f(n: int | not) -> int {
+        return match @k {
+            .A :> { match @k { given n :> 1, .A :> 2, .B :> 3 }; 4 },
+            .B :> 0
+        };
+    }
+    function go() { @msg = \`\${f(5)}\`; }
+    <main><button id="go" onclick=go()>go</button><p>\${@msg}</p></main>
+</program>
+`;
+  test("read as a block arm, not as the match alone", () => {
+    expect(codes(SRC)).toEqual(["W-GIVEN-PRESENCE-DEPRECATED", "E-STMT-MISSING-SEMICOLON", "E-ARM-TAIL-VALUE"]);
+  });
+});
