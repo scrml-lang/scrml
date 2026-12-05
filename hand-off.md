@@ -1,134 +1,69 @@
-# scrml — Session 484 (bryan · theRog) — WRAPPED
+# scrml — Session 485 (bryan · theRog) — WRAPPED
 
-> S484 ran 2026-11-30 → 12-03. Profile A. At the next wrap, rotate this file to `handOffs/hand-off-484.md`. The S483 hand-off is `handOffs/hand-off-483.md`.
+> S485 ran 2026-12-03 → 12-05. Profile A. At the next wrap, rotate this file to `handOffs/hand-off-485.md`. The S484 hand-off is `handOffs/hand-off-484.md`.
 >
-> - Board: `scrml-support/handOffs/active-sessions/S484-bryan.md`.
-> - Rulings, verbatim: `scrml-support/user-voice-scrml.md` §S484 (5 entries; one is the Q1–Q5 batch; the template-hole ruling was revised). Take rulings into briefs from there, never from this file.
-> - PA working ledger, with the fuller per-PR round history: `~/.claude/pa-ledger/scrml.md`.
-> - Briefs: `~/.cache/scrml/review/s484-briefs/`. Reviews: `~/.cache/scrml/review/s484-<PR>*/review.md`. Lane notes: `~/.cache/scrml/review/s484-<lane>/`.
-> - Delta-log: [4104]–[4118].
+> - **⚠ ACCESS ENDS ~2026-12-10.** bryan: *"I only have 5 days left of my claude sub … get as far as we can … speed things up wherever we can."* Maximise landed bootstrap work per day. The repo must be pick-up-able from this file + delta-log alone after that date.
+> - Board: `scrml-support/handOffs/active-sessions/S485-bryan.md`.
+> - Rulings, verbatim: `scrml-support/user-voice-scrml.md` §S485 (6 entries). Take rulings into briefs from there, never from this file.
+> - PA working ledger: `~/.claude/pa-ledger/scrml.md`. Briefs: `~/.cache/scrml/review/s485-briefs/` (`_common.md` = the startup/path block every lane brief embeds). Reviews: `~/.cache/scrml/review/s485-<PR>rev*/review.md`. Lane notes: `~/.cache/scrml/review/s485-<lane>/`.
+> - Delta-log: [4119]–[4132].
 
 ## 0. Where things stand
-- **Policy holds.** Bootstrap only (`compiler/self-host-v2/`). impl#1 is frozen except the ruled carve-outs.
-- **Main at wrap:** 72428b05d. Every S484 PR has landed; the last was #2176 (fede5ae94). One lane is still running (§1).
-- **Bootstrap conformance:** PASS 917 / FAIL 3 / CRASH 0. Measured on the review heads for #2175 and #2192, identical to main. Not re-run at wrap.
-- **The analyzer judges a render through any number of nested uses** (#2175). It uses a well-founded alternating fixed point with no depth cut, so the S483 HIGH gap is closed.
-- **A bound `annotation-xml` `encoding=` works** (#2176). Its children are built in both contexts and the choice is made at run time. Content that would need a parser repair is refused at compile time.
-- **lower is polynomial** on dense mutual recursion (#2178) and on live Star → kid fans (#2185, #2192). The lower half of residue-s480 item 5 is closed.
-- **`scrml-boot` compiles on a 1 GiB stack** (#2190), which moves the deep-nesting limit past what fits in time and memory.
-- **Test bundle cache** (#2179, #2180): a warm pre-commit hook takes 358 s at 10.3 GB, down from 480 s at 18.6 GB. Hook settings: `SCRML_HOOK_SHARDS=8 SCRML_HOOK_SHARD_MEM_MB=6144`, with at least 18 GB free. Lane cap 3.
-- **Gaps file:** known-gaps heading drift is 0 (#2187). The windows-ratchet and `state.ts` share one marker parser.
+- **Policy holds.** Bootstrap only (`compiler/self-host-v2/`). impl#1 frozen except ruled carve-outs; **`scrml fix` / `compiler/src/commands/fix-s66.js` is allowed under the S480 Track M carve-out** (name it in the brief).
+- **Main at wrap:** d6edb1c32 (+ this wrap PR). Every S485 code PR reviewed (S239) and merged except #2214 (review running) and the in-flight `as=` lane (§1).
+- **Bootstrap conformance:** PASS 917 / FAIL 3 / CRASH 0; NOT-TWINNED 628; UNSUPPORTED 491 (of 2039). Measured fresh on cc8e7a94d by the breakdown lane; every S485 PR re-measured it unchanged.
+- **Bootstrap SPEC coverage** (`docs/bootstrap-spec-coverage.md`, 895 compiler rows): BUILT 329 · PARTIAL 164 · REFUSED-LOUD 288 · DEFERRED-RULED 59 · SILENT 46 (all gapped). **The remaining distance is the refused/partial half — S485 was robustness, not coverage. Next sessions must shift to coverage (§7).**
 
 ## 1. In flight at wrap
-1. **Lane s484-lower-usekey** (lower.scrml).
-   - Brief: `~/.cache/scrml/review/s484-briefs/lane-lower-usekey.md`, plus #2192 nits D1–D3.
-   - Branch `s484-lower-usekey`, worktree `.claude/worktrees/agent-a341b0b66558c8863`.
-   - Commits so far: 111a39936 (declReach closure → Tarjan SCC; id-sorted DeclReach lookup), 016aa09d2 (useKey over the component-member loop; tests `lower-usekey-s484`).
-   - Notes: `~/.cache/scrml/review/s484-lower-usekey/progress.md`. It was running mutant tests at wrap.
-   - **Next PA:** if the agent died with the session, start a fresh agent from `progress.md` and the branch to finish, push and open the PR. Then run an S239 review on a frozen tree and merge.
-2. Old open PRs left untouched: #1448 (s468-rulings-spec) and #580 (channel nested-program precedence).
+1. **Lane s485-inert-handle-refuse** (analyze.scrml; may also touch print.scrml, SPEC §24.6, known-gaps). Brief `~/.cache/scrml/review/s485-briefs/lane-inert-handle-refuse.md`. Owner ruling: `as=` on a use inside HTML `<template>` content = compile error (measure corpus). Also folded in: the #2212 review items (F1 html-first context-order test killing mutant m7; F2 gate-reach gap → MED with the gateinert2 shape; F3 SPEC §24.6 provenance (v) update; nit on hold/seedAll lines; Chromium-file header note) and two #2211 r1 wording nits ("in any letter case"; "is a declarative shadow root"). Progress: `~/.cache/scrml/review/s485-inert-handle-refuse/progress.md`. **Next PA:** if it died, start a fresh agent from that progress + its branch; when its PR is up, S239 review on a frozen tree (compiler logic) and merge.
+2. **PR #2214** (s485-lower-rdia-binds, lower `addFields` sorted-key dedup; rdia14 1661 → 43 ms, rdia16 29.5 s → 236 ms; exact on 2400 fuzz + corpus). S239 review running → `~/.cache/scrml/review/s485-2214rev/review.md`. Merge if CLEAN or LOW-only (S485 speed-up ruling).
+3. Old open PRs left untouched: #1448, #580.
 
-## 2. Rulings this session (verbatim in user-voice §S484)
-- **Q1–Q5 batch:** "your recs on all five, go".
-  - Q1: constant-guard recursion is refused (measure the corpus first).
-  - Q2: q22 is accepted.
-  - Q3: a valueless attribute is `true` for a `boolean` attribute and an error otherwise.
-  - Q4: a bound `annotation-xml` encoding is built in both contexts.
-  - Q5: keep the marked-18 cross-check.
-- **Q4 confirmed, and the §24.5 bound-encoding sentence approved:** "approve the §24.5 sentence, keep both contexts".
-- **Tooling:** the test-harness bundle cache was queued ("yes, queue it") and is built (#2179, #2180).
-- **Template hole:**
-  - First ruling: "Refuse at compile time", for a dynamic value inside an HTML `<template>`.
-  - The PA had not mentioned the conflict with §52.8 and conformance case `ssr/i-ssr-each-client-rendered-author-template-pos` (`<template><ul><each …>` must compile).
-  - Once told, the owner re-ruled **"Fix bootstrap at run time"**. This supersedes the refuse ruling. Cite `ruling:user-voice-scrml.md-S484-template-hole-runtime-fix`.
+## 2. Rulings this session (verbatim in user-voice §S485)
+- **S485-template-content-inert:** a hole inside HTML `<template>` content is inert; SPEC sentence added (now §24.6, #2204).
+- **S485-shadowrootmode-refuse:** "your rec on shadowmode" → `<template shadowrootmode>` refused at compile time, INTERIM (#2211).
+- **S485-inert-use-handle-refuse:** "as= compiler error" (lane §1.1).
+- **S485-speedups** (until access ends): (1) lanes may commit `--no-verify` (cloud `gate` must still be green before merge); (2) text/test/doc-only fix rounds get a PA diff-check, no re-review agent; (3) review with only LOW/NIT findings → merge, fold items into the next lane. NOT approved: lane cap 4 (stays 3).
+- **S485-fix-struct-synthesis:** `scrml fix` may synthesize a named `type` for record/array-of-record initializers (unblocks ~67 + 8 NOT-TWINNED cases).
 
-## 3. OWNER VETO LIST (PA-ruled this session; the owner may veto any item)
-- **S484-unfold-union (#2175):**
-  - The rule: where the alternating fixed point has two consistent answers, report their union. Rescue whole origins that main's depth cut dropped, and report a report tied between sites at every tied site.
-  - Acceptance and rejection are unchanged from main. Extra reports appear only in programs main already rejects. The "every depth agrees" acceptance is retired.
-  - Recorded in: the PR #2175 body, the resolved record of g-boot-analyze-unfold-depth-cut-s483, and the PA ledger.
-- **S484-annot-template-narrow-refuse (#2176):**
-  - The rule: a dynamic value inside an HTML `<template>` in the bound-encoding HTML position is refused at compile time.
-  - Why: without the refusal, that page dies in Chromium where main renders it.
-  - Status: INTERIM, until the run-time lane (§7 item 1) lifts it under the owner's run-time ruling.
-  - Recorded in: gap g-boot-html-template-element-hole-crash-s484.
-- **S484-bundle-cache-split-switch (#2179):**
-  - The rule: `SCRML_TEST_BUNDLE_CACHE=0` turns off the harness cache only. `SCRML_BUNDLE_CACHE=0` turns off everything but is not suite-sized (4 of 8 shards time out).
-  - The reviewer endorsed this. Gap g-boot-bundle-cache-executes-as-code-s474 is kept OPEN at LOW.
-- **Carried from S483 §3:** #2134 si ∪ (sread \ cread) and #2139's two reports per `<*ph/>` still have no SPEC or gap label. The PA has yet to say where they should be recorded.
+## 3. OWNER VETO LIST (PA-ruled this session)
+- **pa-ruled:S485-shadowroot-refuse-broad (#2211):** the refusal covers every HTML `<template>` with a `shadowrootmode` attribute — any value, static or bound, any parent — although Chromium attaches a shadow root only for a static `open`/`closed` (ASCII case-fold, no trim) on a shadow-host-capable parent. Over-refused classes are listed with probes in SPEC §24.6 provenance and the gap. Reason: narrowing adds three rules for a form with 0 corpus uses; the INTERIM refusal lifts when declarative shadow DOM is specified.
+- **pa-ruled:S483-server-drop-kept-unless-server-reach (#2200, SPEC §7.6)** and **pa-ruled:S483-star-two-reports-per-site (#2200, SPEC §66.6.2):** the two S483 labels the S484 hand-off said were unrecorded — now recorded as non-normative provenance notes.
+- **#2204 §24.6 drafting choices:** logic inside an inert arm/row/use is *unspecified* (the two impls disagree); what template content holds at a dynamic position is *unspecified* (placeholder vs static markup); item 4 (permission to construct records) was dropped as widening the ruling.
+- Carried from S484 §3: S484-unfold-union (#2175), S484-annot-template-narrow-refuse (now lifted by #2199), S484-bundle-cache-split-switch (#2179).
 
-## 4. OWNER QUESTIONS
-None new. The S483 batch was ruled (§2).
+## 4. OWNER QUESTIONS (open; each unblocks NOT-TWINNED cases)
+1. **O38 — is a declaration written directly in a `<program>`/`<page>` body a markup position (§66.5.4)?** Unblocks 43 NOT-TWINNED cases (36 in `channel/`); also decides the 16 "unshown cell renders" dead templates (#2208 review). The breakdown recommends "item position, not markup" (citing §66.5.4's S447 note that program bodies are item positions for `let`/`export`). **PA has NOT endorsed it:** it conflicts with engine parity ("declaration IS mount", §51.0.D, the DD's F20 reading that the shared instance renders at the site). Next PA: prepare a decision brief with both readings and their consequences before asking.
+2. **O5 — engine surface** (`accepts=`, `derived=`, `effect=` in the new engine form): 26 NOT-TWINNED cases.
+3. **O17 — `<theme>` body:** 2 cases only.
 
-## 5. Landed this session
-15 PRs plus 6 bot regens (#2174 #2184 #2189 #2191 #2193 #2194). Every code PR was S239-reviewed on a frozen tree, and the markers are in `docs/pr-reviews.md`. The changelog §S484 has the one-line summaries.
+## 5. Landed this session (S239-reviewed on frozen trees; markers in `docs/pr-reviews.md`)
+- **Lower:** #2196 declReach → Tarjan SCC (fan n^2.6 → near-linear) · #2203 a program field's `<*ph/>` inside a component's render can read/write program state (closed C4/C5 ill-formed gaps) · (#2214 pending).
+- **Analyze:** #2206 selfMountPass + validatorPass walk once per declaration (ukd200 148 s → 0.67 s; gkn12 with a form: hang → 6 ms; exact) · #2211 `<template shadowrootmode>` refused (E-HTML-DECLARATIVE-SHADOW-ROOT, INTERIM).
+- **Print:** #2199 holes inside HTML `<template>` content are inert (page no longer dies; #2176's refusal lifted) · #2208 a program cell's `renders` shown by `<*v/>` boots (templates carried) · #2212 inert uses' records not constructed.
+- **SPEC / docs:** #2204 §24.6 (inert template content + impl#1 divergences) · #2200 text nits + two S483 labels + Tarjan pin · #2201 maps refresh (stamped b3b9b79d2; already stale for #2199+).
+- Bot regens: #2197 #2198 #2202 #2205 #2207 #2209 #2210 (+ later).
 
-**Analyzer**
-- ⭐ #2175: unfold without a depth cut (6 rounds). Six rounds took two HIGH regressions, a fail-open and an order-dependent report site out of the design before it landed.
-- #2176: `annotation-xml` with a bound encoding, printer and analyzer (r0 plus 4 rounds).
+## 6. Gaps filed / resolved this session
+**Resolved:** g-boot-html-template-element-hole-crash-s484 (#2199) · g-boot-analyze-dense-mount-dag-slow-s484 + residue-s480 item 5 analyze half (#2206) · g-boot-star-arm-write/read-in-render-ill-formed-s483 (#2203) · g-boot-program-cell-renders-star-template-missing-s485 (#2208) · g-boot-template-inert-use-records-built-s485 (#2212) · g-boot-lower-diamond-ladder-binds-exponential-s485 (#2214, on merge).
+**Open, filed S485 (all LOW unless noted):** g-boot-template-shadowrootmode-page-dead-s485 (INTERIM refusal built; open for the PERMANENT form) · g-boot-template-inert-use-gate-reach-s485 (**→ MED in lane §1.1**: a form gate via `<*w/>` counts an inert use's required field — submit silently blocked, `isValid` true) · g-boot-template-inert-use-handle-s485 (closing in lane §1.1) · g-boot-analyze-template-arm-walk-exponential-s485 (nested `<template>` + `if=` 2^depth in markupParseDiags; capable fix = keyed MkTab template entry; design in the gap) · g-boot-analyze-form-names-addnames-quadratic-s485 · g-boot-lower-write-invariant-types-superquadratic-s485 (analyze `invInvTypes` per write) · four impl#1 divergence gaps (g-impl1-template-runtime-meta-live / -template-in-row-children-live / -template-own-interp-attr-dropped / -svg-text-interp-moved-out, all -s485).
+**Still open from before:** residue-s480 slot chains (slotBound/slotCarries, item 2 mkUse/mkSlotNs) · g-boot-analyze-slot-place-first-site-s483 (MED) · g-boot-constant-guard-recursion-s483 (Q1, ruled refuse) · q22 · valueless attribute.
 
-**Lower**
-- #2178: dense mutual recursion (r0–r3).
-- #2185: Star fans (docs round).
-- #2192: live-kid memo keyed by declaration, holding linked fields only.
+## 7. NEXT QUEUE — coverage, not robustness
+**Read first:** `~/.cache/scrml/review/s485-unsupported-breakdown/breakdown.md` (49-cluster UNSUPPORTED table with refusal file:line, NOT-TWINNED blocker table, dependency chains, 5-day plan; per-case data `unsupported-enriched.json`, `nt-classified.json`). Key facts: UNSUPPORTED is a long flat tail (no cluster cleanly unlocks > ~14 cases; 263/491 also emit another error); **the translator (`fix-s66`) is the best yield per lane-day** (426 NOT-TWINNED cases blocked only by translator gaps; ~60% of twins pass).
 
-**Tooling and docs**
-- #2190: boot stack relaunch (4 rounds).
-- #2179 and #2180: bundle cache.
-- #2181, #2182 and #2187: gap-heading drift goes to 0.
-- #2183 and #2186: the windows-ratchet uses the shared marker parser.
-- #2188: coarse clock and gap currency.
-- #2177: ruling cites.
+Lane split that avoids collisions (almost every refusal is in analyze.scrml, and lifting one touches analyze+lower+core+print together):
+- **Lane A — analyze/lower/core/print** (one at a time): match block/leaving arms in a value match (~5) → arrow fn as handler value (~8) → `<onTimeout>`/`<onTransition>` (~8) → state-child attrs + `log()` (~8) → `asIs` + `<render of=>`/`<keyboard>` (~10). Interleave the ruled S484 queue (Q1 constant-guard refuse — measure corpus; Q2 q22 accept; Q3 valueless attribute) when analyze is free.
+- **Lane B — parse.scrml / refusals.scrml / CSS:** presence-guard desugar + `given` arm + `on mount` (8) → multi-scrutinee + partial match (6) → `@apply` (6) → refinement runtime checks, parse side (7) → `for…else`, `++`/`--`, quoted-attr templates.
+- **Lane C — `fix-s66.js` + corpus (Track M carve-out):** Shape 4 + non-literal initializers + bare variant (27 twinned) → engine `<E/>` → `<*v/>` + AST-locator fixes (37) → Track M corpus migration of `;` and failables (100 cases) + db-body `${}` unwrap (36 protect cases) → **struct synthesis (ruled yes; ~67)** → written-sequence grants (48). If a slot frees: component-const translator rewrite (87, large).
+- **Deliberately not scheduled:** `<md>` (deferred by ruling); auth / tenant / DB `protect` / `<api>` (security-bearing — each needs a design brief reusing the proven path); scrml:data (needs validators + stdlib param typing first); untyped receivers (65) and DB (60) are gated on SQL row typing (multi-day, security floor).
+- **Coverage-doc drift to fix in passing:** §42.2.3 marked BUILT but markup `given @x :>` refused (4 cases); §57 wire typing BUILT/PARTIAL but 20 cases refused; `asIs` message cites §14.1.2 but its row is §14.7; 4 PARTIAL rows cite resolved gaps (lines 234/260/277/1398).
 
-## 6. Gaps filed / resolved this session (`docs/known-gaps.md`)
-**Resolved:**
-- g-boot-analyze-unfold-depth-cut-s483 (#2175)
-- g-boot-printer-annotation-xml-dynamic-encoding-ns-s483 (#2176)
-- g-boot-analyze-annotation-xml-dynamic-encoding-s484 (#2176 r2)
-- g-boot-lower-dense-mutual-recursion-slow-s483 (#2178)
-- the lower half of residue-s480 item 5 (#2185, #2192)
-
-**Open, filed S484:**
-- MED: g-boot-html-template-element-hole-crash-s484. Run-time fix ruled; also present on main.
-- LOW:
-  - g-boot-compile-stack-budget-s484 (INTERIM)
-  - g-boot-printer-template-id-depth-quadratic-s484 (main is the same)
-  - g-boot-lower-starfree-untested-s484
-  - g-heading-marker-drift-blind-to-body-tail-status-s484 (6 body tails disagree)
-  - g-boot-analyze-dense-mount-dag-slow-s484 (filed at wrap: ukd200 takes 207 s in analyze, the same on main)
-
-**Still open from before:**
-- g-boot-shared-graph-walk-residue-s480: the analyze half of item 5, a Star in `<form>`, and gkn12 with a form hangs.
-- g-boot-analyze-slot-place-first-site-s483 (MED).
-
-## 7. NEXT QUEUE (priority order)
-1. **Run-time template-hole lane** (print.scrml / runtime.js, now unlocked). Owner ruling: run-time fix. The lane should:
-   - make holes inside HTML `<template>` content work, as §52.8 and impl#1 do;
-   - cover the conformance case `ssr/i-ssr-each-client-rendered-author-template-pos`;
-   - cover the residual declaration-renders and slot-content paths, and probe c1 from the #2176 r4 review: a component `<slot/>` with a hole-bearing template written inside annotation-xml;
-   - then lift #2176's INTERIM narrow refusal (`mkEncTplHoles` / `mkTplHoles` / `mkTplHole`);
-   - fix the LOW-1 typo "It and refuses".
-2. **Finish s484-lower-usekey** (§1), then review and merge it.
-3. **Q1 constant-guard refuse** (analyze; measure the corpus first). Then **Q2 accept q22**, then **Q3 valueless attribute**.
-4. **Analyze half of residue-s480 item 5:** a Star in `<form>` is exponential in `validatorPass` `gatesIn` / `formsIn` (sfan20x2 takes 913 ms), and gkn12 with a `<form>` hangs for more than 120 s on main.
-5. **g-boot-analyze-dense-mount-dag-slow-s484:** profile ukd100 / ukd200 first.
-6. **g-boot-analyze-slot-place-first-site-s483** (MED).
-7. **#2139 two-reports label** and **#2134 label**: record each in SPEC or in a gap (§3).
-8. S483 §7 items 4–14 carried: attr-always-cell capable fix, derived-cycle cross-instance, star-arm read/write in render, each-row INTERIM residue, flow discharge, shared-instance reach-hoist fn half, R1 SPEC examples / hard-form debt, printer time on an unguarded fan, kaf ~N³, kn8.
-9. **Text nits:**
-   - #2190 NIT-1: document that a marker `=1` is accepted as a pid (container PID 1).
-   - #2188 F1: bundle-cache.js:228 "stamp file" → stat-snapshot equality. F2: the new gap names heading slugs, not `@gap` ids.
-   - #2185 N1 "linear" → "polynomial n^2.3"; N2: the rdia range.
-   - #2192 D1–D3, if the usekey lane doesn't fold them in.
-   - Known-gaps body notes: G-EMITTED-JS-NEVER-MINIFIED (resolved S459) and the G-SPA-RUNTIME-GZIP "--minify no-op" paragraph.
-   - analyze "item 3" nits.
-   - deep2000 notes.
-10. **Maps refresh** (`.claude/maps`, last refreshed at fa24c93bb, S483).
-
-## 8. Lessons / process notes for the next PA
-- **Auto-merge can drop silently.** #2192 sat for 2 days with `autoMergeRequest: null` and no `mergeQueueEntry`. After `gh pr merge --auto`, check that one of the two is set, and check again later.
-- **Put every conflicting SPEC sentence and conformance case in the owner question.** The template-hole question first went out without §52.8, and the owner had to rule twice. Before asking, grep SPEC and `conformance/cases` for the shape.
-- **A fixed point with subtraction is not monotone.** #2175 r0–r2 hung, failed open or depended on order. The design that landed computes definite faults (t) and possible faults (d) by alternation, with no subtraction during iteration. Tie-breaks must not depend on order: report at every tied site.
-- **Measure cost against main, on the same shapes, in every review.** Reviews caught three cost regressions in passing chains: #2175 ringm, #2178 pfan, #2185 rdia.
-- **The bundle cache is what made lane cap 3 workable.** If a hook OOMs, check the cache first (`SCRML_TEST_BUNDLE_CACHE`).
-- **Clean up worktrees at wrap.** 36 finished worktrees had piled up. Remove each one only after checking that its head is in main and its tree is clean.
+## 8. Lessons / process notes
+- **Lane agents refuse `--no-verify` relayed by the PA.** The user CLAUDE.md requires *explicit user authorization* to skip the hook; #2214's agent declined the PA's relay of the S485-speedups ruling and ran the full hook. To get the speed-up, either quote the ruling verbatim with its user-voice cite in the brief (may still be refused), or bryan adds a dated line to `~/.claude/CLAUDE.md` authorising `--no-verify` for scrml lane commits until access ends.
+- **Auto-merge vs merge queue:** `gh pr view` shows `autoMergeRequest: null` once a PR is IN the merge queue; `gh pr merge --auto` then says "already queued". That is not a drop. Check `state` later.
+- **Base ordering:** brief lanes that edit a file another open PR edits to "start from origin/main after #N merges (poll, bounded)". Two lanes started on stale bases anyway and rebased; check `merge-base --is-ancestor` at review.
+- **Reviews keep finding fail-open mutants** the lane's own tests miss (#2203 owner=v.inst, #2206 Md/M3', #2212 m7). Keep "try two mutants of your own" in every review brief.
+- **A review FIX-ROUND on SPEC text** caught two false normative sentences (#2204: `^{}` listed inert though refused; "nothing changes for impl#1"). Every SPEC clause must be checked against both impls before merge.
+- **Host stall:** lanes went idle ~36 h (Dec 3 16:00 → Dec 5 03:50); cause unrecorded. Waiting lanes' poll loops died; nudge with SendMessage.
+- Clean worktrees at wrap — done (only in-flight ones remain).
