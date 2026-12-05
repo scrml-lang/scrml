@@ -31367,8 +31367,9 @@ ${
     // sites: "<declaration Sym id>|<context>" of the uses / `<*x/>` reached; slots: the positions of the
     // `<slot/>` sites reached; uses: the `as=` uses reached (when the walk is a renders' own, `own`)
     type IhOut:struct = { sites: string[], slots: string[], uses: IhUse[] }
-    // the `<slot/>` table: one row per slot-holding declaration (`ids`), five entries a row (mkNsList order)
-    type IhTab:struct = { ids: int[], at: string[][] }
+    // the `<slot/>` table: one row per slot-holding declaration (`ids`), five entries a row (mkNsList order);
+    // `done` once the fixed point is reached (ihSlotAt: the live default applies only then)
+    type IhTab:struct = { ids: int[], at: string[][], done: boolean }
 
     fn ihPos(ns: string, inert: boolean) -> string {
         if (inert) return ns + "!";
@@ -31508,12 +31509,19 @@ ${
     }
 
     /** The positions `id`'s `<slot/>` sites insert slot content at when its renders are in `ns` (live `ns` for none). */
+    // s486 (#2226 review MED-1) — while the fixed point is computed (`t.done` false) a holder's entry is
+    // read RAW, as print.scrml slotNsEntry: an entry not yet grown is empty, so the content passed to it
+    // is walked in no position yet, and is walked again when the entry grows (its reader is requeued).
+    // The live default (`[ns]`, print.scrml slotNsSet: a holder whose walk finds no site prints the
+    // content in `ns`) applies only to the final table. Applying it inside the iteration put a live guess
+    // into a reader's entry before the holder was walked; entries only grow, so the guess was never
+    // removed and E-DECL-HANDLE-INERT was missed when the reader was declared first.
     fn ihSlotAt(t: IhTab, id: int, ns: string) -> string[] {
         const r: int = t.ids.indexOf(id);
         const k: int = mkNsList().indexOf(ns);
         if (r < 0 || k < 0) return [ns];
         const s: string[] = t.at[r * 5 + k];
-        if (s.length == 0) return [ns];
+        if (s.length == 0 && t.done) return [ns];
         return s;
     }
 
@@ -31563,7 +31571,7 @@ ${
             let grew: boolean = false;
             let k: int = 0;
             for (const ns of mkNsList()) {
-                const o: IhOut = ihNodes(g, sa, { ids: ids, at: at }, h.file, rendersNodes(h), [ns], false);
+                const o: IhOut = ihNodes(g, sa, { ids: ids, at: at, done: false }, h.file, rendersNodes(h), [ns], false);
                 const next: string[] = ihAdd(at[row * 5 + k], o.slots);
                 if (next.length != at[row * 5 + k].length) {
                     at[row * 5 + k] = next;
@@ -31584,7 +31592,7 @@ ${
                 }
             }
         }
-        return { ids: ids, at: at };
+        return { ids: ids, at: at, done: true };
     }
 
     // The contexts each declaration's renders are printed in (print.scrml declNsUses): the program's in
