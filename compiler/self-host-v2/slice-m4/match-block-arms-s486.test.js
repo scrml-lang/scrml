@@ -427,6 +427,18 @@ describe("an all-`void` value `match` — the void-arm rule needs a value arm (�
     expect(r.map((d) => d.code)).toEqual([VOID, VOID]);
     expect(r[0].message).toContain("unifies with no arm value");
   });
+  // #2229 CI (with #2227): a brace that is ONE guard-`match` is that `match` (§7.2.2 rule 3) — a value
+  // arm, never `void`; its unbuilt value reading (a guard arm with statements) is refused by name
+  test("a `{ match … given … }` arm brace whose guard arm holds statements: refused by name, not E-TYPE-001", () => {
+    const r = errs(prog(`function f(k: K, n: int | not) -> int {
+    return match k {
+        .A :> { match k { given n :> { @log = "x"; lift n; }, .A :> 2, else :> 3 } },
+        else :> 0
+    };
+}`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("§7.2.2 rule 3");
+  });
   test("a statement `match` with all-`void` arms is unchanged (valid)", () => {
     expect(codes(prog(`function f(k: K) -> int { ${ALLV}; return 1; }`))).toEqual([]);
   });

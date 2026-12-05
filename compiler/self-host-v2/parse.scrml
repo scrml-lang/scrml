@@ -2427,6 +2427,16 @@ ${
             if (isWord(adv(tp), "match")) {
                 const gb: RArmBlock | not = guardMatchBrace(tp);
                 if (gb is given) return { body: AArmBody.ArmBlock(gb.b), lifted: false, bare: true, tp: gb.tp };
+                // s486-analyze-voidarm (#2229 CI): the brace is still ONE guard-`match` whose value
+                // reading the bootstrap does not build (a guard arm with statements). It is read as
+                // the statement list (as before) but kept `bare` — a brace that is one expression —
+                // so where its value is used analyze refuses it by name (braceValueUnbuilt) rather
+                // than judging the desugared statements a `void` arm (§7.2.2 rule 3: it is the
+                // `match`, a value). In a statement position armTails re-reads it as a statement list.
+                if (guardMatchAhead(adv(tp))) {
+                    const rg: RArmBlock = parseArmBlock(tp);
+                    if (rg.b.stmts.length == 1 && !rg.lifted) return { body: AArmBody.ArmBlock(rg.b), lifted: false, bare: true, tp: rg.tp };
+                }
             }
             if (!armObjectShape(tp)) {
                 const rb: RArmBlock = parseArmBlock(tp);

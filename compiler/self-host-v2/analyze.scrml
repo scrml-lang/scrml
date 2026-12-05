@@ -24547,6 +24547,7 @@ ${
             const x: AExpr | not = evalOf(b.stmts[0]);
             if (x is given) return plainValueExpr(env, x, want, st);
         }
+        if (braceValueUnbuilt(a, b)) return plain(not, braceValueDiag(env, a, b, st));
         // s469 (§18.5): a statement-holding arm whose value is a bare last expression —
         // after the §19.16.2 `defer` rule, in the order armBlock judges them (one report)
         const dsp: AStmt | not = directDefer(b);
@@ -24679,6 +24680,24 @@ ${
         return st;
     }
 
+    // s486-analyze-voidarm (#2229 CI, parse-followups-s486 "a value-used inner guard arm with
+    // statements is still refused") — an arm brace that is ONE guard-`match` (`{ match s { given x :>
+    // { …; lift x; }, … } }`) whose value reading the bootstrap does not build: parse.scrml reads it as
+    // the statement list and keeps it `bare` (a `bare` arm is otherwise a one-expression brace, so it
+    // has `oneEvalOf`). §7.2.2 rule 3: "a `{ … }` holding exactly ONE expression … is that
+    // expression" — the arm is that `match`, a VALUE, never a `void` arm (§18.4's E-TYPE-001 would
+    // call a SPEC-valid program a type error). Refused by name, fail closed; its `lift`s resolve
+    // quietly. (Before #2229 the same arm drew the generic fall-through refusal.)
+    fn braceValueUnbuilt(a: AArm, b: ABlock) -> boolean {
+        return a.bare && oneEvalOf(b) is not;
+    }
+
+    fn braceValueDiag(env: Env, a: AArm, b: ABlock, st0: AS) -> AS {
+        const w: ArmLifts = armLiftsOf(a, b);
+        const st: AS = resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), b, st0);
+        return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` is a brace holding ONE `match` (§7.2.2 rule 3: it is that `match`, a value), whose value is used here — but a `given` arm of that `match` with statements, or a leaving one, is not in the bootstrap where its value is used: Core's choice holds one expression per branch. Compute the value before the `match`, or use the `match` as a statement");
+    }
+
     // s486 r1 (#2229 review MED-1) — how a `void` arm of a value `match` is reported (`vm`, set by
     // plainMatch): 0 — the `match` has a value arm beside it: E-TYPE-001 at the arm (voidArmMsg, the
     // ruling); 1 — every arm is `void` or leaves and the value is used: the `match` is reported ONCE
@@ -24708,6 +24727,7 @@ ${
             if (isWriteExpr(one)) return 2;
             return 0;
         }
+        if (braceValueUnbuilt(a, b)) return 0;
         if (directDefer(b) is given) return 2;
         if (bareTail(a, b) is given) return 0;
         if (a.lifted) return 0;
@@ -24839,6 +24859,7 @@ ${
         const env: Env = withLift(env0, LiftCtx.LiftArmValue([]));
         const one: AExpr | not = oneEvalOf(b);
         if (one is given) return plainValueExpr(withWholePre(env, one.nid), one, want, st0);
+        if (braceValueUnbuilt(a, b)) return plain(not, braceValueDiag(env, a, b, st0));
         const dsp: AStmt | not = directDefer(b);
         if (dsp is given) return plainValueBlock(env, a, b, want, vm, st0);
         if (bareTail(a, b) is given) return plainValueBlock(env, a, b, want, vm, st0);
@@ -25988,6 +26009,7 @@ ${
         const dsp: AStmt | not = directDefer(b);
         if (dsp is given) return addDiag(resolveArmStmts(env, a, b, st0), env.file, dsp.span, "E-DEFER-UNSUPPORTED-SITE", "a `defer` directly in an arm whose result is used as a value (" + whereLabel(cx.what) + ") — the deferred block would capture the arm's result (§19.16.2). Handle the call as a statement and keep the `defer` in its arm, or move the `defer` to the enclosing block");
         if (blockDiverges(b)) return resolveBlock(env, b, st0);
+        if (braceValueUnbuilt(a, b)) return braceValueDiag(env, a, b, st0);
         const n: int = b.stmts.length;
         if (n == 0) return fallsThrough(env, a, cx, st0);
         const last: AExpr | not = evalOf(b.stmts[n - 1]);
