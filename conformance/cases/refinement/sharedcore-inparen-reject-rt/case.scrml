@@ -3,7 +3,7 @@ ${
     <bad>: number = 150
     <shown>: number = 0
     function rate(score: number(min(0) && max(100))) {
-        @shown = score
+        @shown = score;
     }
 }
 <program>

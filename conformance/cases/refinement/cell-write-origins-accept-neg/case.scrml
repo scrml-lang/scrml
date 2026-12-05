@@ -7,7 +7,7 @@ ${
     <o>: number(>0) | not = 1
     function fieldWrite() { @l.n = @p; }
     function pushGood() { @ls.push(@p); }
-    function inc() { @n++ }
+    function inc() { @n++; }
     function clear() { @o = not; }
 }
 <program>

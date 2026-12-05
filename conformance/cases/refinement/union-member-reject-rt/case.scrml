@@ -3,7 +3,7 @@ ${
     <neg>: number = -4
     <shown>: string = "none"
     function show(v: number(>0) | string) {
-        @shown = "ok"
+        @shown = "ok";
     }
 }
 <program>
