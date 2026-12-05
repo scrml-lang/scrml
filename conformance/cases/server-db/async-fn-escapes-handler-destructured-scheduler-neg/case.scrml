@@ -1,6 +1,6 @@
 <program>
 <verdict> = "unset"
 server function isOk(n: int) { return n > 100; }
-<button id="go" onclick=${ const { setTimeout } = { setTimeout: (f) => f(1) }; @verdict = setTimeout(isOk) ? "accepted" : "rejected" }>go</button>
+<button id="go" onclick=${ const { setTimeout } = { setTimeout: (f) => f(1) }; @verdict = setTimeout(isOk) ? "accepted" : "rejected"; }>go</button>
 <p id="out">${@verdict}</p>
 </program>

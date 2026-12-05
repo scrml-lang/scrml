@@ -11,32 +11,32 @@
     <b2> = not
     function transfer(amount: number, bail: boolean)! -> E {
         transaction {
-            ?{`UPDATE accounts SET balance = balance - ${amount} WHERE id = 1`}.run()
+            ?{`UPDATE accounts SET balance = balance - ${amount} WHERE id = 1`}.run();
             if (bail) {
-                return 0
+                return 0;
             }
-            ?{`UPDATE accounts SET balance = balance + ${amount} WHERE id = 2`}.run()
+            ?{`UPDATE accounts SET balance = balance + ${amount} WHERE id = 2`}.run();
         }
-        return 1
+        return 1;
     }
     function balanceOf(id: number) {
-        return ?{`SELECT balance FROM accounts WHERE id = ${id}`}.get()
+        return ?{`SELECT balance FROM accounts WHERE id = ${id}`}.get();
     }
     function onCommit() {
         transfer(4, false) !{
             | .Bad :> @outcome = "bad"
-        }
-        @outcome = "committed"
+        };
+        @outcome = "committed";
     }
     function onReturnOut() {
         transfer(100, true) !{
             | .Bad :> @outcome = "bad"
-        }
-        @outcome = "returned"
+        };
+        @outcome = "returned";
     }
     function onRead() {
-        @b1 = balanceOf(1)
-        @b2 = balanceOf(2)
+        @b1 = balanceOf(1);
+        @b2 = balanceOf(2);
     }
     <button id="commit" onclick=onCommit()>commit</button>
     <button id="bail" onclick=onReturnOut()>bail</button>
