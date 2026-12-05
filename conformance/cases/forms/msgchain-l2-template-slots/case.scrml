@@ -15,7 +15,7 @@ ${
         .NeqFailed:       "{field} cannot be {forbidden}",
         .OneOfFailed:     "{field} must be one of {set}",
         .NotInFailed:     "{field} cannot be {set}",
-    })
+    });
     <vform>
         <nick  req>                    = <input id="nick"  type="text"/>
         <name  length(>=2)>            = <input id="name"  type="text"/>

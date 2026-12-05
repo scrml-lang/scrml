@@ -1,7 +1,7 @@
 <program>
 ${
     import { messageFor, registerMessages } from 'scrml:data';
-    registerMessages({ .EqFailed: "<b>{field}</b> must be {expected}" })
+    registerMessages({ .EqFailed: "<b>{field}</b> must be {expected}" });
     <signup>
         <password req> = <input id="password" type="text"/>
         <confirm req eq(@signup.password)> = <input id="confirm" type="text"/>
