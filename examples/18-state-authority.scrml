@@ -65,7 +65,7 @@
       // fetch (§52.6.5).
       on mount {
         @tasks = loadTasks()
-      };
+      }
 
       // Client functions own @state writes; server functions own DB I/O.
       // These wrap the server fns so the result lands in @tasks on the client.
