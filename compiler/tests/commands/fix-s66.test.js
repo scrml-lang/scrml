@@ -2000,6 +2000,28 @@ describe("§23 S486 r2 — `bind:value` is a float write only where impl#1 coerc
   });
 });
 
+// S239 #2233 r2 LOW-1 (mutant MA): raw text no impl#1 parser reads is excused only by ONE reading of
+// THAT text (impl#1's raw-string → parsed-node pairs: `expr`→`exprNode`, `condition`→`condExpr`, an
+// attribute value's `raw`→`exprNode` / `handlerBlock` …) holding every occurrence — never by a body
+// child (an `if` consequent, an `<each>` body …), never by counts summed across children.
+describe("§23c S486 r2 — heldAsCode: one reading of the same text, never a body child, never summed", () => {
+  const bEvents = (node) => writeEvents({ nodes: [node] }, "t.scrml").filter((e) => e.name === "b").map((e) => e.w);
+  test("a reading that holds every occurrence excuses the raw text (positive control)", () => {
+    expect(bEvents({ kind: "attr-value", raw: "@b @@ 2", exprNode: { kind: "ident", name: "@b" } })).toEqual([]);
+    expect(bEvents({ kind: "while-stmt", condition: "@b @@ 2", condExpr: { kind: "ident", name: "@b" }, body: [] })).toEqual([]);
+  });
+  test("MA: two readings holding one occurrence each do not add up to the two of the raw text", () => {
+    const n = { kind: "attr-value", raw: "@b @@ @b", exprNode: { kind: "ident", name: "@b" }, handlerBlock: { stmts: [{ kind: "ident", name: "@b" }] } };
+    expect(bEvents(n)).toContain("unknown");
+  });
+  test("a body child never excuses an unreadable sibling raw string", () => {
+    const consequent = [{ kind: "state-decl", name: "x", init: "@b", initExpr: { kind: "ident", name: "@b" }, shape: "plain", structuralForm: false }];
+    expect(bEvents({ kind: "if-stmt", condition: "@b @@ 2", condExpr: null, consequent, alternate: null })).toContain("unknown");
+    // a reading of a DIFFERENT raw key does not excuse it either
+    expect(bEvents({ kind: "for-stmt", iterable: "@b @@ 2", iterExpr: null, init: "@b", initExpr: { kind: "ident", name: "@b" }, body: [] })).toContain("unknown");
+  });
+});
+
 // S239 #2233 r2 LOW-2 (mutant MB): a `comment` node covers a lexical write site only where the
 // file's text at its span IS the comment's text — a span that is not (relative to a re-parsed body,
 // or stale) never excuses anything.

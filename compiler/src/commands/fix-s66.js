@@ -1121,17 +1121,18 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
     const guarded = isNode && n.kind === "call" && guardCallArmsRaw(n) !== null;
     if (guarded) walkEvents(exprGuardArmBodies(n), filePath, push, own, stack, true);
     // A raw string impl#1's parsers cannot read at all yields `unknown` for each `@name` in it — except
-    // a name ONE of the node's PARSED children holds as code at every occurrence (an `@x` identifier,
-    // a write node's target; heldAsCode): the raw text is then the source impl#1 parsed that child from
-    // (an attribute's `raw` beside its `exprNode` / `handlerBlock`), and its events are the writes
-    // (S239 #2233 r1). A lexical write site they do not cover stays unknown (intWriteVerdict).
-    const children = isNode ? Object.values(n).filter((z) => z && typeof z === "object") : [];
+    // a name ONE READING of that same text holds as code at every occurrence (an `@x` identifier, a
+    // write node's target; heldAsCode): impl#1 parsed that reading from the raw text (an attribute's
+    // `raw` → its `exprNode` / `handlerBlock`; `condition` → `condExpr` …; readingsOf), and its events
+    // are the writes (S239 #2233 r1). A body child (an `if` consequent, an engine's `bodyChildren` …)
+    // is not a reading of a sibling raw string and never excuses it (r2 LOW-1). A lexical write site
+    // the readings do not cover stays unknown (intWriteVerdict).
     for (const [k, v] of Object.entries(n)) {
       if (k === "span" || (body !== null && k === "raw") || (sqlQuery && k === "query") || (guarded && k === "args")) continue;
       if (typeof v === "string") {
         if (!v.includes("@")) continue;
         for (const ev of rawTextEvents(v, filePath, stack)) {
-          if (ev.unread && heldAsCode(children, v, ev.name)) continue;
+          if (ev.unread && isNode && heldAsCode(readingsOf(n, k), v, ev.name)) continue;
           const { unread, ...e } = ev;
           push({ ...e, span: own });
         }
@@ -1167,14 +1168,36 @@ function codeMentions(obj) {
 }
 
 /**
- * Does ONE parsed child of a node hold every occurrence of `@name` its unreadable raw text has? (Each
- * child is a whole reading of the same text — an `exprNode`, a `handlerBlock` — so the counts are not
- * summed across children: a reading that dropped an occurrence — `@i = @b @f = @b / 2` read as
- * `@i = @b` — does not account for the `@b` it dropped.)
+ * impl#1's raw-string → parsed-reading pairs: the node keys holding a parse of THAT raw string (and
+ * nothing else). From ast-builder.js — its own pairing `BODY_TOP_TRAIL_STRING_FIELD` (`expr` →
+ * `exprNode`, `condition` → `condExpr`, `iterable` → `iterExpr`, `init` → `initExpr`, `value` →
+ * `valueExpr`), a C-style `for` head's `cStyleParts` (its three clauses, together one reading of
+ * `iterable`), `header` → `headerExpr` (match), `args` → `argsExpr` (fail), `result` → `resultExpr`
+ * (match arm), `default` → `defaultExpr` (destructuring), `valueInit` → `valueInitExpr`, an attribute
+ * value's `raw` → `exprNode` / `handlerBlock` (two alternative readings), and an exported function's
+ * synthesized `function-decl` `raw` (its whole source) → `body` (re-parsed from it). A key not listed
+ * has no reading: body children (`consequent`, `bodyChildren`, `armBodyChildren`, `attrs` …) never are.
  */
-function heldAsCode(children, raw, name) {
+const READINGS_OF = {
+  expr: ["exprNode"], condition: ["condExpr"], iterable: ["iterExpr", "cStyleParts"], init: ["initExpr"], value: ["valueExpr"],
+  header: ["headerExpr"], args: ["argsExpr"], result: ["resultExpr"], default: ["defaultExpr"], valueInit: ["valueInitExpr"],
+  raw: ["exprNode", "handlerBlock"],
+};
+const KIND_READINGS_OF = { "function-decl": { raw: ["body"] } };
+function readingsOf(n, key) {
+  const keys = KIND_READINGS_OF[n.kind]?.[key] ?? READINGS_OF[key] ?? [];
+  return keys.map((rk) => n[rk]).filter((c) => c && typeof c === "object");
+}
+
+/**
+ * Does ONE reading of an unreadable raw text (readingsOf) hold every occurrence of `@name` the text
+ * has? (Each reading is a whole parse of the same text, so the counts are not summed across readings:
+ * a reading that dropped an occurrence — `@i = @b @f = @b / 2` read as `@i = @b` — does not account
+ * for the `@b` it dropped.)
+ */
+function heldAsCode(readings, raw, name) {
   const want = mentionsIn(raw).filter((m) => m === name).length;
-  return children.some((c) => (codeMentions(c).get(name) ?? 0) >= want);
+  return readings.some((c) => (codeMentions(c).get(name) ?? 0) >= want);
 }
 
 const EVENTS_MEMO = new WeakMap();
