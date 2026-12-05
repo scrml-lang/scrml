@@ -4159,7 +4159,11 @@ ${
     // A handled value, read where it stands: its Attempt's result.
     fn handledRead(c: LC, e: AExpr) -> Expr {
         const pm: PlainMatch | not = plainFactIn(c.t, e.nid);
-        if (pm is given) return plainMatchExpr(c, e, pm);       // s469: the plain-value `match`
+        if (pm is given) {
+            const res: Sym | not = pm.result;
+            if (res is given) return Expr.Local(res);            // s486: the run form — its statements stand before (attemptsFor)
+            return plainMatchExpr(c, e, pm);                     // s469: the plain-value `match`
+        }
         const h: HandledFact | not = handledFactOf(c.t, e.nid);
         if (h is not) return missing();
         return Expr.Local(h.result);
@@ -4370,6 +4374,16 @@ ${
         return [];
     }
 
+    // s486 — the VALUE form whose arms run statements (analyze's PlainMatch.result): `result`
+    // declared `not` (the value of a subject no arm takes, as the value form gives), then the
+    // statement form, each arm writing its value to `result` (runArmStmts). The statement it
+    // is the whole value of reads `result` (handledRead).
+    fn plainRunStmts(c: LC, e: AExpr, m: PlainMatch) -> Stmt[] {
+        const res: Sym | not = m.result;
+        if (res is not) return [];
+        return [Stmt.Let(res, Expr.Lit(Literal.Absent))].concat(plainMatchStmts(c, e, m));
+    }
+
     fn plainMatchStmts(c: LC, e: AExpr, m: PlainMatch) -> Stmt[] {
         const subj: AExpr | not = plainSubjectOf(e);
         if (subj is not) return [];
@@ -4415,12 +4429,64 @@ ${
                 j = j + 1;
             }
         }
+        const res: Sym | not = m.result;
+        if (res is given) return block(pre.concat(runArmStmts(c, a, res)));
         const body: AArmBody = a.body;
         const rest: Stmt[] = match body {
             .ArmExpr(e: x) :> evalStmt(c, x),
             .ArmBlock(b: b) :> lowerBlock(c, b).stmts
         };
         return block(pre.concat(rest));
+    }
+
+    // s486 — a run-form arm: its statements in order, then its value written to `res` — its
+    // one expression, or the operand of its closing `lift` (§18.5). An arm that leaves
+    // (`return` / `fail` / `break` / `continue`, §18.2) is its statements alone: it never
+    // reaches the write (analyze admitted nothing else).
+    fn runArmStmts(c: LC, a: AArm, res: Sym) -> Stmt[] {
+        const body: AArmBody = a.body;
+        return match body {
+            .ArmExpr(e: x) :> valueInto(c, x, res),
+            .ArmBlock(b: b) :> runBlockStmts(c, a, b, res)
+        };
+    }
+
+    fn runBlockStmts(c: LC, a: AArm, b: ABlock, res: Sym) -> Stmt[] {
+        const n: int = b.stmts.length;
+        if (n == 1) {
+            const one: AExpr | not = evalExprOf(b.stmts[0]);
+            if (one is given) return valueInto(c, one, res);
+        }
+        if (!a.lifted || n == 0) return lowerBlock(c, b).stmts;
+        const last: AExpr | not = evalExprOf(b.stmts[n - 1]);
+        if (last is not) return lowerBlock(c, b).stmts;
+        const head: ABlock = { nid: b.nid, span: b.span, stmts: b.stmts.slice(0, n - 1) };
+        return lowerBlock(c, head).stmts.concat(valueInto(c, last, res));
+    }
+
+    // A whole value written to `res`: what it needs first (a hoisted wait, a handling form's
+    // Attempt, a nested run form, a removal's read — as a `let` initializer has), then the write.
+    fn valueInto(c: LC, x: AExpr, res: Sym) -> Stmt[] {
+        return hoistExpr(c, x).concat(attemptsFor(c, x)).concat(removalPre(c, x)).concat([Stmt.Assign(res, lowerExpr(c, x), [])]);
+    }
+
+    fn evalExprOf(s: AStmt) -> AExpr | not {
+        const k: AStmtK = s.k;
+        return match k {
+            .Eval(e: x) :> x,
+            .Local(name: n) :> not,
+            .Return(e: x) :> not,
+            .If(cond: x) :> not,
+            .Given(name: n) :> not,
+            .For(f: x) :> not,
+            .Break(label: x) :> not,
+            .Continue(label: x) :> not,
+            .EffectStmt(w: w) :> not,
+            .Defer(body: d) :> not,
+            .Fail(f: x) :> not,
+            .Lift(what: x) :> not,
+            .LocalFn(f: x) :> not
+        };
     }
 
     // s469 — `E.toEnum(s)` (§14.4.1): a `match` on the string with one `===`
@@ -4449,6 +4515,9 @@ ${
     // The Attempt a whole value needs (none when it is not a handled one).
     fn attemptsFor(c: LC, e: AExpr | not) -> Stmt[] {
         if (e is not) return [];
+        // s486: the plain `match` whose arms run statements stands before its statement too
+        const pm: PlainMatch | not = plainFactIn(c.t, e.nid);
+        if (pm is given) return plainRunStmts(c, e, pm);
         const h: HandledFact | not = handledFactOf(c.t, e.nid);
         if (h is not) return [];
         if (suspendAtOf(c.t.server.plan, e.nid) is given) return [];    // s454: hoisted with its Suspend (hoistExpr)
