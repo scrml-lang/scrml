@@ -14,14 +14,14 @@ ${
     function f() {
         two(5);
         defer add("D");
-        return ~ + 1
+        return ~ + 1;
     }
 
     function g() {
         two(4);
         defer add("E");
         let r = ~
-        return r
+        return r;
     }
 
     function go() {
