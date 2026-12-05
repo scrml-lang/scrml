@@ -3953,11 +3953,9 @@ ${
     // listener is attached, no region is mounted — the content stays the static markup the page parsed, as
     // impl#1 leaves it (its wiring looks nodes up through the document, which never reaches a `<template>`'s
     // content). Fail closed on what the page shows: the content is printed and inert. A use inside the content
-    // still BUILDS its component record — the factory constructs it (its `mk_*`, recursively its own nested
-    // uses' records, its cells' seeds computed in `rt.construct`) and numbers it (mountedInstances) — but that
-    // record is never mounted and none of its holes is wired (g-boot-template-inert-use-records-built-s485:
-    // wasted construction; harmless today since server-call seeds, effects in renders and recursive uses are
-    // refused). A hole that needs no node — an
+    // is numbered (mountedInstances) but its component record is not constructed either (inertKids, below:
+    // no `mk_*`, no nested records, no seeds; g-boot-template-inert-use-records-built-s485), except where
+    // something can still name the record (an `as=` handle, a gate's InstRef.Kid). A hole that needs no node — an
     // `<effect>`, a `<request>`, a body-top `${ let … }`, a held cell's seed, a reset trigger — is logic,
     // not content, and is wired as at any place (a local it declares is read outside the `<template>`).
     // Instance numbering is kept (renderViewsAt / fillPlans count an inert use) so the live uses after it are
@@ -3969,6 +3967,157 @@ ${
             out = out.concat([{ path: h.path, v: h.v, ns: h.ns, choice: h.choice, inert: h.inert || h.choice || holeNeedsNode(h.v) }]);
         }
         return out;
+    }
+
+    // S485 (g-boot-template-inert-use-records-built-s485; SPEC §24.6 item 1, ruling:user-voice-scrml.md-S485-template-content-inert).
+    // A use inside an HTML `<template>`'s content is never mounted (inertHoles), so its component record is
+    // NOT CONSTRUCTED either: no `mk_*` call, no nested records, no seeds computed for content nothing shows.
+    // The NUMBERING is unchanged — the instance still has its number among its declaration's mounted
+    // instances (mountedInstances, renderViewsAt / fillPlans `kid`, holdJs `k`, a gate's InstRef.Kid), so each
+    // live use after it is drawn from its own record; its slot `inst.kids[k]` is simply left empty (the factory
+    // prints a comment in its place, kidsJs; the runtime's hold / seedAll pass over an empty slot).
+    //
+    // The table: the keys (inertKidKey) of the instances `d`'s renders mounts that are inert in EVERY context
+    // the renders is printed in (declNsList) — a `<template>` inside `<svg>` / `<math>` is a foreign element
+    // whose children are live, and the children of an `annotation-xml` with a bound `encoding` are built in
+    // both contexts (dynEncoding), so an HTML `<template>` there is inert in one arm and live in the other:
+    // such an instance is constructed. The walk mirrors core.scrml `mountedIn` (same views, same order) with
+    // the context buildNodes gives each list (elChildNs), so the flags line up with the numbering.
+    //
+    // Kept constructed (fail closed: never leave a slot empty that something reads):
+    //  - an inert use with an `as=` handle — analyze types that handle as the declaration itself (not
+    //    `T | not`), so a read through it (`@h.q`, `<*h/>`) is admitted and needs the record;
+    //  - an inert use some InstRef.Kid names (lower's gate reach through a live `<*x/>` reads
+    //    `inst.kids[k]`); matched on (declaration, number), wider than the exact parent, never narrower.
+    fn inertKidKey(d: int, k: int) -> string {
+        return d + ":" + k;
+    }
+
+    fn inertKid(ix: PrintIx, d: int, k: int) -> boolean {
+        return ix.inert.length > 0 && ix.inert.indexOf(inertKidKey(d, k)) >= 0;
+    }
+
+    fn inertKids(p: CoreProgram, uses: DeclNs[]) -> string[] {
+        let cand: string[] = [];
+        let candKid: string[] = [];
+        for (const d of p.decls) {
+            const views: View[] | not = d.renders;
+            if (views is given) {
+                const ks: View[] = mountedInstances(views);
+                if (ks.length > 0) {
+                    let flags: boolean[] = [];
+                    let first = true;
+                    for (const ns of declNsList(uses, d)) {
+                        const f: boolean[] = inertFlags(ns, views, false);
+                        if (first) flags = f;
+                        if (!first) flags = bothFlags(flags, f);
+                        first = false;
+                    }
+                    let k = 0;
+                    for (const v of ks) {
+                        if (k < flags.length && flags[k] && !kidHasHandle(v)) {
+                            cand = cand.concat([inertKidKey(d.sym.id, k)]);
+                            candKid = candKid.concat([inertKidKey(viewInstanced(v), k)]);
+                        }
+                        k = k + 1;
+                    }
+                }
+            }
+        }
+        if (cand.length == 0) return [];
+        const named: string[] = namedKids(p);
+        let out: string[] = [];
+        let i = 0;
+        for (const c of cand) {
+            if (named.indexOf(candKid[i]) < 0) out = out.concat([c]);
+            i = i + 1;
+        }
+        return out;
+    }
+
+    fn bothFlags(a: boolean[], b: boolean[]) -> boolean[] {
+        let out: boolean[] = [];
+        let i = 0;
+        for (const x of a) {
+            out = out.concat([x && i < b.length && b[i]]);
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // One flag per instance mountedIn returns for `views` (in order): is it inside an HTML `<template>`'s
+    // content (`inT`: an enclosing one already is), the list being parsed in context `ns`.
+    fn inertFlags(ns: string, views: View[], inT: boolean) -> boolean[] {
+        let out: boolean[] = [];
+        for (const v of views) { out = out.concat(inertFlagsOf(ns, v, inT)); }
+        return out;
+    }
+
+    fn inertFlagsOf(ns: string, v: View, inT: boolean) -> boolean[] {
+        return match v {
+            .El(tag: t, attrs: a, kids: ks) :> elInertFlags(ns, t, a, ks, inT),
+            .Instance(decl: d) :> [inT],
+            .Text :> [],
+            .RawText :> [],
+            .Dyn :> [],
+            .Cond :> [],
+            .Each :> [],
+            .Slot :> [],
+            .Star :> [],
+            .Effect :> [],
+            .Run :> [],
+            .Init :> [],
+            .Request :> [],
+            .ResetOn :> [],
+            .Errors :> [],
+            .Reach :> [],
+            .Gather :> []
+        };
+    }
+
+    // buildEl's test (an HTML-namespace `template`) and its children's context; a bound `encoding`
+    // builds them in both contexts, and an instance is inert only if it is inert in both.
+    fn elInertFlags(ns: string, tag: string, attrs: Attr[], kids: View[], inT: boolean) -> boolean[] {
+        const t: boolean = inT || (isHtmlInNs(ns, tag.toLowerCase()) && tag.toLowerCase() == "template");
+        if (dynEncoding(ns, tag, attrs) is given) return bothFlags(inertFlags(htmlNs(), kids, t), inertFlags("annot", kids, t));
+        return inertFlags(elChildNs(ns, tag, attrs), kids, t);
+    }
+
+    fn kidHasHandle(v: View) -> boolean {
+        return match v {
+            .Instance(alias: a) :> a is given,
+            // no-default-arm: one question — is it a use with an `as=` handle (mountedInstances returns uses only)
+            _ :> false
+        };
+    }
+
+    // "<kid decl>:<number>" for every InstRef.Kid anywhere in the program (the chain under it included).
+    fn namedKids(p: CoreProgram) -> string[] {
+        let out: string[] = [];
+        for (const n of allNodes(Node.NProgram(p))) {
+            const i: InstRef | not = instRefOf(n);
+            if (i is given) out = out.concat(kidRefs(i));
+        }
+        return out;
+    }
+
+    fn instRefOf(n: Node) -> InstRef | not {
+        return match n {
+            .NInst(i: x) :> x,
+            // no-default-arm: one question — is it an instance reference
+            _ :> not
+        };
+    }
+
+    fn kidRefs(i: InstRef) -> string[] {
+        return match i {
+            .Kid(of: o, idx: k, decl: kd) :> [inertKidKey(kd.id, k)].concat(kidRefs(o)),
+            .HandleOf(of: o) :> kidRefs(o),
+            .Shared :> [],
+            .Lexical :> [],
+            .Alias :> [],
+            .Narrowed :> []
+        };
     }
 
     // s474 r3 (re-review of #1727, S1 / S2; PA: match HTML and base). The HTML parser drops ONE line ending
@@ -5179,7 +5328,8 @@ ${
     // s482 r1 (#2105 review LOW-1): `gseeds` — the field of every LOCKED attribute some use site gives
     // a CONSTANT seed (givenSeedExpr) — §66.7.6 rule 5: a use-site value is a seed computed at the
     // instance's mount (fieldCtorGiven, createJs).
-    type PrintIx:struct = { constructed: string[], reinits: string[], reg: int[], gseeds: string[], slotNs: SlotNs }
+    // inert (S485): the instances whose records are not constructed (inertKids); filled for the client only
+    type PrintIx:struct = { constructed: string[], reinits: string[], reg: int[], gseeds: string[], slotNs: SlotNs, inert: string[] }
 
     fn fieldKey(d: Sym, idx: int) -> string {
         return d.id + ":" + idx;
@@ -5204,7 +5354,7 @@ ${
             if (!inlineInitOf(p, n)) reinits = reinits.concat(nodeInitOfs(n));
             gseeds = gseeds.concat(nodeGivenSeeds(p, n));
         }
-        return { constructed: constructed, reinits: reinits, reg: [], gseeds: gseeds, slotNs: sn };
+        return { constructed: constructed, reinits: reinits, reg: [], gseeds: gseeds, slotNs: sn, inert: [] };
     }
 
     // s482 r1 (#2105 review LOW-1; §66.7.6 rule 5 — a use-site value is a seed computed at the
@@ -5935,7 +6085,7 @@ ${
         let k: int = 0;
         for (const v of mountedInstances(views)) {
             const kd: Decl | not = kidDeclOf(fctx.p, v);
-            if (kd is given && liveSeedDecl(fctx.p, fctx.pix, kd)) {
+            if (kd is given && !inertKid(fctx.pix, d.sym.id, k) && liveSeedDecl(fctx.p, fctx.pix, kd)) {
                 out = out.concat([sexpr(rtCall(fctx, "hold", [JsExpr.JIndex(jmember(jid("inst$"), "kids"), JsExpr.JAnnot(jnum(k), kd.sym.hint))]))]);
             }
             k = k + 1;
@@ -5993,10 +6143,22 @@ ${
         let out: JsStmt[] = [];
         let k = 0;
         for (const v of mountedInstances(views)) {
-            out = out.concat(kidJs(fctx, v, k));
+            if (inertKid(fctx.pix, d.sym.id, k)) {
+                out = out.concat([JsStmt.SComment(inertKidComment(fctx.p, v, k))]);
+            } else {
+                out = out.concat(kidJs(fctx, v, k));
+            }
             k = k + 1;
         }
         return out;
+    }
+
+    // S485: the slot of an inert use (inertKids) — left empty, and said so where the record would be made
+    fn inertKidComment(p: CoreProgram, v: View, k: int) -> string {
+        const kd: Decl | not = kidDeclOf(p, v);
+        let h: string = "?";
+        if (kd is given) h = kd.sym.hint;
+        return "kids[" + k + "] <" + h + "> is inside an HTML <template>'s content: inert, never constructed (SPEC §24.6)";
     }
 
     fn kidJs(fctx: Ctx, v: View, k: int) -> JsStmt[] {
@@ -8173,11 +8335,16 @@ ${
         }
         const views: View[] | not = d.renders;
         if (views is not) return false;
+        let k: int = 0;
         for (const v of mountedInstances(views)) {
             const kd: int = viewInstanced(v);
-            for (const d2 of p.decls) {
-                if (d2.sym.id == kd && liveSeedIn(p, ix, d2, seen.concat([d.sym.id]))) return true;
+            // S485: an inert use's record is never constructed (inertKids), so it holds no seed
+            if (!inertKid(ix, d.sym.id, k)) {
+                for (const d2 of p.decls) {
+                    if (d2.sym.id == kd && liveSeedIn(p, ix, d2, seen.concat([d.sym.id]))) return true;
+                }
             }
+            k = k + 1;
         }
         return false;
     }
@@ -8520,8 +8687,9 @@ ${
         // client code uses (clientRegistryIds, §22.4.2 strategy 2)
         let regRoots: Node[] = clientRoots;
         for (const k0 of cconsts) { regRoots = regRoots.concat([Node.NExpr(k0.init)]); }
-        const ctx: Ctx = withReg(ctx0, clientRegistryIds(p, regRoots, calledServerFnsWith(p, keep, si)));
-        const uses: DeclNs[] = declNsUses(p, ctx.pix.slotNs);
+        const uses: DeclNs[] = declNsUses(p, ctx0.pix.slotNs);
+        // S485: the inert uses whose records are not constructed (inertKids)
+        const ctx: Ctx = withReg(ctx0, clientRegistryIds(p, regRoots, calledServerFnsWith(p, keep, si)), inertKids(p, uses));
         const outerR: Rendered = constsWithOuter(ctx, cconsts, plan.seq, outs, sharedUsed, uses);
         body = body.concat(outerR.stmts);
         templates = templates.concat(outerR.templates);
@@ -9230,8 +9398,8 @@ ${
         return hasInt(ctx.pix.reg, ids[0]);
     }
 
-    fn withReg(ctx: Ctx, reg: int[]) -> Ctx {
-        const ix: PrintIx = { constructed: ctx.pix.constructed, reinits: ctx.pix.reinits, reg: reg, gseeds: ctx.pix.gseeds, slotNs: ctx.pix.slotNs };
+    fn withReg(ctx: Ctx, reg: int[], inert: string[]) -> Ctx {
+        const ix: PrintIx = { constructed: ctx.pix.constructed, reinits: ctx.pix.reinits, reg: reg, gseeds: ctx.pix.gseeds, slotNs: ctx.pix.slotNs, inert: inert };
         return { p: ctx.p, pix: ix, names: ctx.names, lexical: ctx.lexical, handles: ctx.handles, shared: ctx.shared,
                  rows: ctx.rows, slot: ctx.slot, slotKeyed: ctx.slotKeyed, fills: ctx.fills, prebuilt: ctx.prebuilt, body: ctx.body, ret: ctx.ret, server: ctx.server, tier0: ctx.tier0, cycles: ctx.cycles, ns: ctx.ns, owned: ctx.owned };
     }
