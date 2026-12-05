@@ -351,8 +351,9 @@ describe("§5 non-mechanical forms — untouched + reported", () => {
   test("render-by-tag of a cell", () => {
     blocked(wrapP(`<count> = 0\n<count/>`), "render-by-tag");
   });
-  test("Shape 4 (typed, no initializer)", () => {
-    blocked(wrapP(`\${ <s>: string }\n<p>\${@s}</p>`), "Shape 4");
+  test("Shape 4 under `const` (E-DECL-NEEDS-INITIALIZER) stays reported", () => {
+    const r = blocked(wrapP(`\${\n  const <d>: int\n}\n<p>x</p>`), "E-DECL-NEEDS-INITIALIZER");
+    expect(r.output).toContain("const <d>: int");
   });
   test("an exported cell", () => {
     blocked("${ export <x> = 1 }\n", "exported cell", { entry: false });
@@ -1051,5 +1052,55 @@ describe("§14 r6 review nits — the stdlib trust guard; isInside", () => {
     expect(isInside("/a/b", "/a/c.scrml")).toBe(false);
     expect(isInside("/a/b", "/a/bc/x.scrml")).toBe(false);
     expect(isInside("/a/b", "/a/b/../c/x.scrml")).toBe(false);
+  });
+});
+
+// s486-fix-shape4 — §6.2 Shape 4 (`<x>: T`, no `= expr`) → the §66 own value (O31 RULED S473 D6:
+// "its own value is that type's canonical empty: `0` for `int` / `number`, `""` for `string`, `false`
+// for `bool`, `[]` for a sequence; `not` (with the implicit `(not to T)` lifecycle, §14.12) for a type
+// with no canonical empty"). The value is the one impl#1's AST synthesizes, never one the translator picks.
+describe("§15 Shape 4 — typed declaration with no initializer", () => {
+  test("canonical-empty types get the explicit empty (§6.2: `<name>: T` is exact sugar for `<name>: T = <canonical-empty-of-T>`)", () => {
+    const out = clean(wrapP(`\${\n  <c>: int\n  <k>: integer\n  <r>: number\n  <s>: string\n  <b>: bool\n  <bb>: boolean\n  <xs>: string[]\n}\n<p>\${@c}\${@k}\${@r}\${@s}\${@b}\${@bb}\${@xs.length}</p>`));
+    for (const t of ["<c:int=0/>", "<k:integer=0/>", "<r:number=0/>", `<s:string=""/>`, "<b:bool=false/>", "<bb:boolean=false/>", "<xs:string[]=[]/>"]) {
+      expect(out).toContain(t);
+    }
+    expect(out).not.toContain("${\n"); // the all-declaration block unwrapped
+  });
+
+  test("a written Shape-4 cell → let; a written Shape-4 sequence is reported (grants are CTX)", () => {
+    expect(clean(wrapP(`<c>: int\nfunction f() { @c = 2 }\n<button onclick=f()>x</button>\n<p>\${@c}</p>`))).toContain("let <c:int=0/>");
+    const r = blocked(wrapP(`<xs>: int[]\nfunction f() { @xs.push(2) }\n<button onclick=f()>x</button>`), "written sequence");
+    expect(r.output).toContain("<xs>: int[]");
+  });
+
+  test("a union admitting absence gets `not` (no lifecycle); spacing per §66.2.4", () => {
+    expect(clean(wrapP(`<u>: string | not\n<p>\${@u}</p>`))).toContain("<u:string | not=not/>");
+  });
+
+  test("no canonical empty (a :struct) → O31's no-`=` form, keeping the implicit (not to T) lifecycle", () => {
+    const out = clean(wrapP(`type User:struct = { name: string }\n<user>: User\n<p>x</p>`));
+    expect(out).toContain("<user:User/>");
+    expect(out).not.toContain("<user:User=not/>");
+  });
+
+  test("a refinement type → the no-`=` form (E-REFINEMENT-NO-DEFAULT stays the compiler's check)", () => {
+    expect(clean(wrapP(`<x>: number(>0)\n<p>\${@x}</p>`))).toContain("<x:number(>0)/>");
+  });
+
+  test("attributes are carried", () => {
+    expect(clean(wrapP(`<v debounced=1s>: int\n<p>\${@v}</p>`))).toContain("let <v:int=0 debounced=1s/>");
+  });
+
+  test("NEGATIVE: a trailing `;` or comment impl#1 reads into the type is reported, untouched", () => {
+    let r = blocked(wrapP(`<y>: int;\n<p>\${@y}</p>`), "impl#1 read the annotation as `int;`");
+    expect(r.output).toContain("<y>: int;");
+    r = blocked(wrapP(`<y>: int // note\n<p>\${@y}</p>`), "Shape 4");
+    expect(r.output).toContain("<y>: int // note");
+  });
+
+  test("NEGATIVE: a lifecycle-typed no-RHS declaration is reported, untouched", () => {
+    const r = blocked(wrapP(`<q>: (not to string)\n<p>\${@q}</p>`), "Shape 4");
+    expect(r.output).toContain("<q>: (not to string)");
   });
 });
