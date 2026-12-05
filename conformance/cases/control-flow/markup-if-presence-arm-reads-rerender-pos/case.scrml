@@ -7,5 +7,5 @@
 
 <main>
     <button id="rename" onclick={ @user = { name: "bob" }; }>rename</button>
-    <div id="who">${ if (@user is given) { lift <p id="name">${@user.name}</p> } }</div>
+    <div id="who">${ if (@user is given) { lift <p id="name">${@user.name}</p>; } }</div>
 </main>
