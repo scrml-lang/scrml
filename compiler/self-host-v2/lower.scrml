@@ -33,7 +33,9 @@ ${
              GrantSet, TransitionGraph, Field, DeclKind, WiringAttr, Decl, Param, Fn, HostFn, CoreProgram, Validator, SurfaceProp, ValidityOf, Persist, Timing,
              ServerFn, SqlMode, Db, SqlQuery, SqlKind, SqlTables, SqlColumns, Failable, OkArm, ErrArm, VariantDef,
              LoopHead, EachHead, RangeHead, HostCall, CssUnit, CssDecl, CoreCss, CssVar, Gather, Lifted, GatherRow, PathStep,
-             CoreConst, CoreHead, CoreMeta, HeadTitle, ForeignSlice, TypeNote, OuterCell, CoreChannel, block, litStr, mkSym, typeDefSym, readField, mountedInstances, declScopeKey } from "./core.scrml";
+             CoreConst, CoreHead, CoreMeta, HeadTitle, ForeignSlice, TypeNote, OuterCell, CoreChannel, block, litStr, mkSym, typeDefSym, readField, mountedInstances, declScopeKey,
+             DeclNs, SlotPos, declNsUses, declNsList, slotNsTable, slotPosTable, slotContentPos, livePositions, childPositions,
+             allInert, mountedInert, inertPruned, viewsHoldTemplate } from "./core.scrml";
     import { partsText } from "./css.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, AParam, AFn,
              AAttrValue, AAttr, AElem, ANode, ANodeK, ADecl, AProgram, AItem, AItemK, AConst, FileAst, Diag, ASql, ASqlMode,
@@ -5970,17 +5972,68 @@ ${
     // (print.scrml gateFieldJs → runtime.validityIf). The live lookup of the
     // rendered controls stays as the backstop.
     // =========================================================================
+    // s486 (lane s486-gate-reach; gap g-boot-template-inert-use-gate-reach-s485; SPEC §24.6, §55.17.3) — INERT
+    // CONTENT GATES NOTHING. "A dynamic value written inside [an HTML `<template>`'s] content is inert … The
+    // compiled page SHALL NOT update, wire or mount an inert value" (§24.6 item 1, which lists `bind:` and a
+    // component use), and the gate covers the values "whose `bind:` is on a native control inside the form"
+    // (§55.17.3 step 1). A control in a `<template>`'s content is never in the page and never filled: before
+    // this, a form whose subtree reached one (directly, through a use's shared value, through `<*w/>`'s own
+    // field or its kid `shared_w().kids[k]`) was blocked on every submit by a value no one could fill — with
+    // nothing shown, in `gateinert2` (`<w>` renders only `<div><template><kq/></template></div>`).
+    // So every list the gate pass reads is cut where it is inert (core.scrml `inertPruned`): the children of
+    // an element and a use's slot content that stand inside such content at EVERY position they are printed
+    // at, by the rule the printer uses for the records it does not construct (core.scrml `mountedInert`,
+    // print.scrml inertKids) — a declaration's renders start live in each context it is printed in
+    // (declNsList), a `template` in SVG / MathML is live, a bound `annotation-xml` `encoding` builds both arms.
+    //  - The form's own markup: its children at the form's positions in the renders it stands in.
+    //  - A renders reached through a use, `<*x/>` or a kid (rendersFields): the declaration's renders cut once
+    //    (DeclReach.cut) — a function of the declaration alone, so the memo keys (useKey, kidKey) still hold
+    //    every input the walk reads.
+    //  - A kid (`inst.kids[k]`): numbered over the UNCUT renders (mountedInstances — the printer's numbers);
+    //    a kid `mountedInert` flags (DeclReach.inert) is passed over. Its record is not constructed
+    //    (inertKids), so no InstRef.Kid now names an empty slot, and the printer's S485 keep is gone.
+    // A program with no element named `template` anywhere skips all of it (InertCx.on): the lists are the
+    // uncut ones, as before.
+    type InertCx:struct = { on: boolean, uses: DeclNs[], sp: SlotPos }
+
+    fn inertCx(p: CoreProgram) -> InertCx {
+        let on: boolean = false;
+        for (const d of p.decls) {
+            const rs: View[] | not = d.renders;
+            if (rs is given) {
+                if (!on && viewsHoldTemplate(rs)) on = true;
+            }
+        }
+        if (!on) return { on: false, uses: [], sp: { ids: [], at: [] } };
+        return { on: true, uses: declNsUses(p, slotNsTable(p)), sp: slotPosTable(p) };
+    }
+
+    // The positions a declaration's renders start at: live in each context it is printed in.
+    fn rootPos(cx: InertCx, d: Decl) -> string[] {
+        if (!cx.on) return [];
+        return livePositions(declNsList(cx.uses, d));
+    }
+
+    // `vs` at `poss` with its inert lists cut (all of it when every position is inert).
+    fn cutAt(cx: InertCx, vs: View[], poss: string[]) -> View[] {
+        if (!cx.on) return vs;
+        if (allInert(poss)) return [];
+        return inertPruned(cx.sp, vs, poss);
+    }
+
     fn gateDecls(p: CoreProgram) -> Decl[] {
         let out: Decl[] = [];
         const ext: ExtField[] = programExt(p);
-        const r: DeclReach[] = declReaches(p);
+        const cx: InertCx = inertCx(p);
+        const r: DeclReach[] = declReaches(p, cx);
         let m: UseMemo = noMemo();
         for (const d of p.decls) {
             const rs: View[] | not = d.renders;
             if (rs is given) {
-                let gated: View[] = gateViews(p, r, rs, ext);
+                const poss: string[] = rootPos(cx, d);
+                let gated: View[] = gateViews(p, r, cx, rs, poss, ext);
                 if (!isProgramKind(d.kind)) {
-                    const o: FieldsOut = namedFields(p, r, rs, not, [d.sym.id], nextRoot(m));
+                    const o: FieldsOut = namedFields(p, r, cutAt(cx, rs, poss), not, [d.sym.id], nextRoot(m));
                     m = o.m;
                     gated = reachList(o.fs, gated);
                 }
@@ -5999,22 +6052,23 @@ ${
         return [View.Reach(fs)].concat(vs);
     }
 
-    fn gateList(p: CoreProgram, r: DeclReach[], vs: View[], ext: ExtField[]) -> View[] {
-        return reachList(namedFields(p, r, vs, not, [], noMemo()).fs, gateViews(p, r, vs, ext));
+    fn gateList(p: CoreProgram, r: DeclReach[], cx: InertCx, vs: View[], poss: string[], ext: ExtField[]) -> View[] {
+        return reachList(namedFields(p, r, cutAt(cx, vs, poss), not, [], noMemo()).fs, gateViews(p, r, cx, vs, poss, ext));
     }
 
-    fn gateViews(p: CoreProgram, r: DeclReach[], vs: View[], ext: ExtField[]) -> View[] {
+    // `poss`: the positions `vs` stands at (InertCx above; [] when the program holds no `template`).
+    fn gateViews(p: CoreProgram, r: DeclReach[], cx: InertCx, vs: View[], poss: string[], ext: ExtField[]) -> View[] {
         let out: View[] = [];
-        for (const v of vs) { out = out.concat([gateView(p, r, v, ext)]); }
+        for (const v of vs) { out = out.concat([gateView(p, r, cx, v, poss, ext)]); }
         return out;
     }
 
-    fn gateView(p: CoreProgram, r: DeclReach[], v: View, ext: ExtField[]) -> View {
+    fn gateView(p: CoreProgram, r: DeclReach[], cx: InertCx, v: View, poss: string[], ext: ExtField[]) -> View {
         return match v {
-            .El(tag: tag, attrs: attrs, kids: ks) :> View.El(tag, gateAttrs(p, r, attrs, ks, ext), gateViews(p, r, ks, ext)),
-            .Cond(arms: arms) :> View.Cond(gateArms(p, r, arms, ext)),
-            .Each(src: s, bind: b, key: k, handles: hs, row: row) :> View.Each(s, b, k, hs, gateList(p, r, row, ext)),
-            .Instance(decl: d, attrs: a, slot: sl, alias: al, at: u) :> View.Instance(d, a, gateList(p, r, sl, ext), al, u),
+            .El(tag: tag, attrs: attrs, kids: ks) :> gateEl(p, r, cx, tag, attrs, ks, poss, ext),
+            .Cond(arms: arms) :> View.Cond(gateArms(p, r, cx, arms, poss, ext)),
+            .Each(src: s, bind: b, key: k, handles: hs, row: row) :> View.Each(s, b, k, hs, gateList(p, r, cx, row, poss, ext)),
+            .Instance(decl: d, attrs: a, slot: sl, alias: al, at: u) :> View.Instance(d, a, gateList(p, r, cx, sl, slotPos(cx, d, poss), ext), al, u),
             .Text(text: x) :> v,
             .RawText(text: x) :> v,
             .Dyn(e: x) :> v,
@@ -6027,32 +6081,46 @@ ${
             .ResetOn(triggers: x) :> v,
             .Errors(of: x) :> v,
             .Reach(fields: fs) :> v,
-            .Gather(g: g, rows: rs, key: gk) :> View.Gather(g, gateRows(p, r, rs, ext), gk)
+            .Gather(g: g, rows: rs, key: gk) :> View.Gather(g, gateRows(p, r, cx, rs, poss, ext), gk)
         };
     }
 
-    fn gateRows(p: CoreProgram, r: DeclReach[], rs: GatherRow[], ext: ExtField[]) -> GatherRow[] {
+    fn gateEl(p: CoreProgram, r: DeclReach[], cx: InertCx, tag: string, attrs: Attr[], ks: View[], poss: string[], ext: ExtField[]) -> View {
+        let cps: string[] = [];
+        if (cx.on) cps = childPositions(poss, tag, attrs);
+        return View.El(tag, gateAttrs(p, r, cx, attrs, ks, cps, ext), gateViews(p, r, cx, ks, cps, ext));
+    }
+
+    // The positions a use's slot content stands at (core.scrml slotContentPos).
+    fn slotPos(cx: InertCx, d: Sym, poss: string[]) -> string[] {
+        if (!cx.on) return [];
+        return slotContentPos(cx.sp, d, poss);
+    }
+
+    fn gateRows(p: CoreProgram, r: DeclReach[], cx: InertCx, rs: GatherRow[], poss: string[], ext: ExtField[]) -> GatherRow[] {
         let out: GatherRow[] = [];
-        for (const w of rs) { out = out.concat([{ views: gateList(p, r, w.views, ext) }]); }
+        for (const w of rs) { out = out.concat([{ views: gateList(p, r, cx, w.views, poss, ext) }]); }
         return out;
     }
 
-    fn gateArms(p: CoreProgram, r: DeclReach[], arms: CondArm[], ext: ExtField[]) -> CondArm[] {
+    fn gateArms(p: CoreProgram, r: DeclReach[], cx: InertCx, arms: CondArm[], poss: string[], ext: ExtField[]) -> CondArm[] {
         let out: CondArm[] = [];
-        for (const a of arms) { out = out.concat([{ test: a.test, body: gateViews(p, r, a.body, ext) }]); }
+        for (const a of arms) { out = out.concat([{ test: a.test, body: gateViews(p, r, cx, a.body, poss, ext) }]); }
         return out;
     }
 
-    fn gateAttrs(p: CoreProgram, r: DeclReach[], attrs: Attr[], ks: View[], ext: ExtField[]) -> Attr[] {
+    // `cps`: the positions of the element's children (`ks`).
+    fn gateAttrs(p: CoreProgram, r: DeclReach[], cx: InertCx, attrs: Attr[], ks: View[], cps: string[], ext: ExtField[]) -> Attr[] {
         let out: Attr[] = [];
         const own: string = staticNamed(attrs, "id");
-        for (const a of attrs) { out = out.concat([gateAttr(p, r, a, ks, extFor(ext, own))]); }
+        for (const a of attrs) { out = out.concat([gateAttr(p, r, a, cutAt(cx, ks, cps), extFor(ext, own))]); }
         return out;
     }
 
     // s472 — the form's gate: the fields its composed subtree names, and
     // (RULED S472, §55.17.3 "The HTML form owner") those of the controls
-    // outside it that name it with `form="id"` (`more`).
+    // outside it that name it with `form="id"` (`more`). s486: `ks` is the
+    // subtree with its inert content cut (gateAttrs, InertCx above).
     fn gateAttr(p: CoreProgram, r: DeclReach[], a: Attr, ks: View[], more: ValidityOf[]) -> Attr {
         return match a {
             .Gate(values: vs) :> Attr.Gate(vs, addFields(namedFields(p, r, ks, not, [], noMemo()).fs, more)),
@@ -6182,7 +6250,10 @@ ${
     // The lookup runs only on skips that would lower `lo`; the common skip (of a node finished inside
     // the open walk) stays O(1). A miss — X's key here differs from every stored one, e.g. X reaches
     // back into the path — lowers `lo` as before.
-    type DeclReach:struct = { id: int, cyc: int[], starFree: boolean, mountFree: boolean }
+    // s486: `cut` — the declaration's renders with its inert lists cut (InertCx above; the renders as they are
+    // when the program holds no `template`); `inert` — one flag per instance its UNCUT renders mounts
+    // (core.scrml mountedInert; [] when none is inert). Both of the first declaration with the id (declOf).
+    type DeclReach:struct = { id: int, cyc: int[], starFree: boolean, mountFree: boolean, cut: View[], inert: boolean[] }
     type FieldMemo:struct = { id: int, k: string, fs: ValidityOf[] }
     type KidMemo:struct = { id: int, k: string, inst: InstRef, fs: ValidityOf[] }
     type UseMemo:struct = { es: FieldMemo[], full: int[], done: int[], lo: int, ks: KidMemo[], kfull: int[] }
@@ -6215,7 +6286,7 @@ ${
     // recursive one). declReaches around it is not: an indexOf per node and per edge to turn ids
     // into positions, and concat-built lists (ids, adj, members, out), make it O(n·(n+E)) for n
     // declarations and E edges. Measured harmless at the sizes seen (wide3200: 185 ms of lower).
-    fn declReaches(p: CoreProgram) -> DeclReach[] {
+    fn declReaches(p: CoreProgram, cx: InertCx) -> DeclReach[] {
         let ids: int[] = [];
         let refs: int[][] = [];
         let mounted: int[][] = [];
@@ -6292,7 +6363,19 @@ ${
         const firsts: int[] = pos.filter(q => at[q] == q).sort((a, b) => ids[a] - ids[b]);
         let out: DeclReach[] = [];
         for (const q of firsts) {
-            out = out.concat([{ id: ids[q], cyc: members[comp[q]], starFree: !cstar[comp[q]], mountFree: peeled.indexOf(ids[q]) >= 0 }]);
+            const x: Decl = p.decls[q];
+            const rs: View[] | not = x.renders;
+            let cut: View[] = [];
+            let inert: boolean[] = [];
+            if (rs is given) {
+                cut = rs;
+                if (cx.on) {
+                    const poss: string[] = rootPos(cx, x);
+                    cut = cutAt(cx, rs, poss);
+                    inert = mountedInert(rs, poss);
+                }
+            }
+            out = out.concat([{ id: ids[q], cyc: members[comp[q]], starFree: !cstar[comp[q]], mountFree: peeled.indexOf(ids[q]) >= 0, cut: cut, inert: inert }]);
         }
         return out;
     }
@@ -6846,12 +6929,22 @@ ${
     // A use in a nested region (an arm, a row, a slot) has no instance until
     // it mounts: its own fields are not named (viewFields `.Instance` names
     // what it binds that does not depend on it).
+    // s486 (lane s486-gate-reach): the renders walked is the declaration's renders with its inert lists cut
+    // (DeclReach.cut), and a kid inert in every context the renders is printed in (DeclReach.inert —
+    // print.scrml does not construct its record) is passed over, its number kept (InertCx, gateDecls).
     fn rendersFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m0: UseMemo) -> FieldsOut {
         if (seen.indexOf(d.id) >= 0) return fieldsOut([], m0);
         const x: Decl | not = declOf(p, d);
         if (x is not) return fieldsOut([], m0);
-        const rs: View[] | not = x.renders;
-        if (rs is not) return fieldsOut([], m0);
+        const whole: View[] | not = x.renders;
+        if (whole is not) return fieldsOut([], m0);
+        const at: int = reachAt(r, d.id);
+        let rs: View[] = whole;
+        let inert: boolean[] = [];
+        if (at >= 0) {
+            rs = r[at].cut;
+            inert = r[at].inert;
+        }
         const seen2: int[] = seen.concat([d.id]);
         const o: FieldsOut = namedFields(p, r, rs, sub, seen2, m0);
         let out: ValidityOf[] = o.fs;
@@ -6877,17 +6970,19 @@ ${
         const free: boolean = starFree(r, d) && !hasLiveStar(p, rs, sub);
         let keys: string = withFreeKeys("|", out);
         let k = 0;
-        for (const v of mountedInstances(rs)) {
-            const ko: FieldsOut = kidFields(p, r, v, sub, k, seen2, m);
-            if (free) {
-                const known: string = keys;
-                const keep: ValidityOf[] = ko.fs.filter(y => linkedField(y) || known.indexOf("|" + fieldKey(y) + "|") < 0);
-                out = out.concat(keep);
-                keys = withFreeKeys(keys, keep);
-            } else {
-                out = addFields(out, ko.fs);
+        for (const v of mountedInstances(whole)) {
+            if (k >= inert.length || !inert[k]) {
+                const ko: FieldsOut = kidFields(p, r, v, sub, k, seen2, m);
+                if (free) {
+                    const known: string = keys;
+                    const keep: ValidityOf[] = ko.fs.filter(y => linkedField(y) || known.indexOf("|" + fieldKey(y) + "|") < 0);
+                    out = out.concat(keep);
+                    keys = withFreeKeys(keys, keep);
+                } else {
+                    out = addFields(out, ko.fs);
+                }
+                m = ko.m;
             }
-            m = ko.m;
             k = k + 1;
         }
         return { fs: out, m: m };
