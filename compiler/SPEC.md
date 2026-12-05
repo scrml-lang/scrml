@@ -53965,8 +53965,8 @@ body in which markup renders and declarations are not items — a free-text elem
 body, an engine state-child body, a `<match>` arm, a `:`-shorthand body. A declaration with a `renders` clause
 written in a markup position renders **its shared instance** (§66.6.4) at its site, exactly as if `<*x/>` followed
 it. To render a declaration at its own site in an item position, write `<*x/>` after it. Item and markup positions
-are disjoint (§66.2.5). (Engines, §51.0.D: an `<engine>` in a markup body keeps declaration-IS-mount; its §66.21
-re-expression as a `single` declaration in an item body carries an explicit `<*x/>`.)
+are disjoint (§66.2.5). (Engines: a legacy `<engine>` element keeps §51.0.D declaration-IS-mount wherever it is written; this ruling
+governs §66 declarations, so its §66.21 re-expression as a `single` declaration in an item body carries an explicit `<*x/>`.)
 
 > **Implementation status.** The bootstrap renders nothing at the site of a declaration in a `<program>`, `<page>` or
 > `<channel>` body (`compiler/self-host-v2/analyze.scrml`, the s442 user-declaration note; `lower.scrml` lowers a
@@ -53974,7 +53974,7 @@ re-expression as a `single` declaration in an item body carries an explicit `<*x
 > position: it refuses a declaration inside markup with `E-BOOTSTRAP-UNSUPPORTED` (INTERIM — the capable form is
 > owed). impl#1 does not compile §66 forms (§66 banner).
 
-> **Provenance:** ruling:user-voice-scrml.md-S486-o38-item-position (owner-delegated; dd: ~/.cache brief not in repo — cite the ruling only)
+> **Provenance:** ruling:user-voice-scrml.md-S486-o38-item-position (owner-delegated under ruling:user-voice-scrml.md-S485-o38-delegated)
 
 #### 66.5.5 Binding and validators inside `renders`
 
