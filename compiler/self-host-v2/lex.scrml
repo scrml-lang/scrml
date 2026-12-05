@@ -442,7 +442,12 @@ ${
     // either (`0_1`: JavaScript has no separator in a legacy octal-like literal).
     // s486-parse-literals: a literal that is not a whole NumericLiteral is ONE `.Unknown`
     // token over its whole run (malformedNumberWhy names why; parse.scrml reports it once,
-    // at the literal, as E-PARSE-EXPR):
+    // at the literal, as E-PARSE-EXPR). Two shapes:
+    //  - a legacy octal-like literal, `0` followed by a digit (`017`, `08`, `00`): §7.2 —
+    //    "All JavaScript that is valid in a Bun execution context is valid inside `${ }`" —
+    //    and a Bun module is strict code, where ECMAScript refuses LegacyOctalIntegerLiteral
+    //    and NonOctalDecimalIntegerLiteral (sloppy JavaScript reads `017` as 15, and the
+    //    bootstrap emitted 17);
     //  - a number followed directly by an identifier character (`1is`, `0b2`, `0x`, `1e`,
     //    `1_`, `1_0x`): ECMAScript — "The SourceCharacter immediately following a
     //    NumericLiteral must not be an IdentifierStart or DecimalDigit". The run takes the
@@ -452,7 +457,8 @@ ${
     // read as another number.
     fn scanNumber(cur: Cursor) -> Scan {
         const c: Cursor = numberEnd(cur);
-        if (isIdentCont(peekCode(c, 0))) {
+        const c0: int = peekCode(cur, 0);
+        if ((c0 == 48 && isDigit(peekCode(cur, 1))) || isIdentCont(peekCode(c, 0))) {
             const e: Cursor = malformedRunEnd(c);
             const bad: string = sliceText(cur, e);
             return { tok: mkTok(kUnknown(bad), bad, cur, e), cur: e };
@@ -485,6 +491,7 @@ ${
         const cur: Cursor = makeCursor(text);
         const c0: int = peekCode(cur, 0);
         if (!isDigit(c0)) return "";
+        if (c0 == 48 && isDigit(peekCode(cur, 1))) return "a `0` followed by a digit is a legacy octal-like literal, which JavaScript refuses in a module (strict code) — write `" + legacyFix(text) + "` (or `0o…` for an octal value)";
         const c: Cursor = numberEnd(cur);
         if (c.pos >= text.length) return "";
         const ok: string = sliceText(cur, c);
@@ -498,6 +505,13 @@ ${
         if (rest == "n" && intLit) return "a BigInt literal (`" + ok + "n`) is not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use `int` / `number`";
         if ((ch == 101 || ch == 69) && radixOf(c0, peekCode(cur, 1)) == 10) return "an exponent needs digits after its `" + String.fromCharCode(ch) + "` (`1e3`, `1e-3`)";
         return "`" + ok + "` is followed directly by `" + rest + "` — JavaScript does not allow a name or a letter right after a number; put a space or an operator between them";
+    }
+
+    // `017` -> `17` (the digits after the leading zeros); `00` -> `0`.
+    fn legacyFix(text: string) -> string {
+        let i: int = 0;
+        for (; i < text.length - 1 && text.charCodeAt(i) == 48 && isDigit(text.charCodeAt(i + 1)); ) { i = i + 1; }
+        return text.substring(i, text.length);
     }
 
     fn radixWord(base: int) -> string {
