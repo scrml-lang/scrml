@@ -174,3 +174,38 @@ describe("review NIT-1 — a number followed directly by a name is refused", () 
   });
 });
 
+describe("review LOW-2 — a `0` followed by a digit (legacy octal-like) is refused", () => {
+  test("the lexer: one `.Unknown` token", () => {
+    expect(toks("017")).toEqual([["Unknown", "017"]]);
+    expect(toks("08")).toEqual([["Unknown", "08"]]);
+    expect(toks("00")).toEqual([["Unknown", "00"]]);
+    expect(toks("09.5")).toEqual([["Unknown", "09.5"]]);
+  });
+
+  test("`017` / `08` / `09` / `00` / `007`: E-PARSE-EXPR alone, naming the fix (red on base: compiled, `017` as 17)", () => {
+    refusedOnce("int", "017", "017", "write `17` (or `0o…` for an octal value)");
+    refusedOnce("int", "08", "08", "write `8`");
+    refusedOnce("int", "09", "09", "a `0` followed by a digit is a legacy octal-like literal");
+    refusedOnce("int", "00", "00", "write `0`");
+    refusedOnce("int", "007", "007", "write `7`");
+    refusedOnce("number", "09.5", "09.5", "write `9.5`");
+  });
+
+  test("a lone `0` and every prefixed or fractional zero still compile", () => {
+    for (const [ty, v] of [["int", "0"], ["number", "0.5"], ["number", "0e0"], ["int", "0x0"], ["int", "0b0"], ["int", "0o17"], ["int", "-0"]]) {
+      expect(errs(decl(ty, v)).map((d) => d.code), v).toEqual([]);
+    }
+  });
+
+  test("in a range and a match arm", () => {
+    const one = (src) => errs(src).filter((d) => /legacy octal-like/.test(d.message)).length;
+    expect(one(prog(`    function go() { for (i of 0..07) { @msg = \`\${i}\`; } }`))).toBe(1);
+    expect(one(prog(`    function go() { const x: int = 1; @msg = match x { 017 :> "a", -08 :> "b", else :> "c" }; }`))).toBe(2);
+  });
+
+  test("`<program trusted-proxies=07>` keeps its own code too (§40.2 E-MW-009: \"a leading zero such as `07`\")", () => {
+    const es = errs(`<program trusted-proxies=07>\n    <p>hi</p>\n</program>\n`).map((d) => d.code);
+    expect(es).toContain("E-MW-009");
+  });
+});
+
