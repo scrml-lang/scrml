@@ -2100,12 +2100,19 @@ export function fixS66(source, opts = {}) {
   // `int`, as the existing rules carry an `int` annotation verbatim.
   // Anything outside the set stays reported, never guessed.
   {
+    // A callee resolves only to a FILE-SCOPE function (S239 r1 L2): not one nested in a function /
+    // engine / component / cell body or in a free-text markup body. A name with any other declaration
+    // in the file (nested, or a second one) is ambiguous — the call is reported.
     const fnDecls = new Map();
-    walkAst(ast, (n) => { if (n.kind === "function-decl" && typeof n.name === "string") fnDecls.set(n.name, [...(fnDecls.get(n.name) ?? []), n]); });
+    walkAst(ast, (n, stack) => {
+      if (n.kind !== "function-decl" || typeof n.name !== "string") return;
+      const nested = !atDepth0(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def" || a.kind === "state-decl");
+      fnDecls.set(n.name, [...(fnDecls.get(n.name) ?? []), { n, nested }]);
+    });
     const fnReturn = (name) => {
       const ds = fnDecls.get(name);
-      if (!ds || ds.length !== 1) return null;
-      const f = ds[0];
+      if (!ds || ds.length !== 1 || ds[0].nested) return null;
+      const f = ds[0].n;
       if (f.canFail || f.isServer || (f.fnKind !== "function" && f.fnKind !== "fn") || typeof f.returnTypeAnnotation !== "string") return null;
       const rt = f.returnTypeAnnotation.trim();
       return rt && !/!/.test(rt) ? rt : null;

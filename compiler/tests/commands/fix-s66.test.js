@@ -1252,6 +1252,15 @@ describe("§16 O35(d) — untyped non-literal own values (§66.3 rules 5–10)",
     blocked(wrapP(`type P:enum = { Idle, Busy(n: int) }\n<p1>: P = .Idle\n<b> = @p1 == P.Busy\n<p>\${@b}</p>`), "payload variant `P.Busy`");
   });
 
+  // S239 r1 L2: the callee was matched by name anywhere in the file, ignoring scope.
+  test("NEGATIVE (r1 L2): a call resolves only to a file-scope function — a nested same-named one gives no type", () => {
+    let r = blocked(wrapP(`function g() { function f() -> string { return "x" }\n return f() }\n<a> = f()\n<p>\${@a}</p>`), "the call `f(…)`");
+    expect(r.output).toContain("<a> = f()");
+    // a file-scope `f` beside a nested `f` of the same name is ambiguous
+    r = blocked(wrapP(`function f() -> int { return 1 }\nfunction g() { function f() -> string { return "x" }\n return f() }\n<a> = f()\n<p>\${@a}</p>`), "the call `f(…)`");
+    expect(r.output).toContain("<a> = f()");
+  });
+
   test("NEGATIVE: a server function's call is outside (no client-side declared return)", () => {
     blocked(wrapP(`server function load() -> string { return "x" }\n<a> = load()\n<p>\${@a}</p>`), "the call `load(…)`");
   });
