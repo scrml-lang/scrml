@@ -1,6 +1,6 @@
 <program>
 <program name="calc">
-  when message(d) { send(d) }
+  when message(d) { send(d); }
 </program>
 <p>x</p>
 </program>
