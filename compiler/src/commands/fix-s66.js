@@ -1393,6 +1393,22 @@ function isIntegerExpr(e, isInt, self) {
  * decideIntCells reads from useEvents) — unresolvable → not int.
  * @param {Array<{ path: string, ast: object, source: string }>} files
  */
+const COMMENT_SPANS_MEMO = new WeakMap();
+/** Spans of impl#1's `comment` nodes whose source text there IS the comment's text (memoized per AST). */
+function commentSpans(ast, source) {
+  if (!ast || typeof ast !== "object") return [];
+  if (COMMENT_SPANS_MEMO.has(ast)) return COMMENT_SPANS_MEMO.get(ast);
+  const out = [];
+  walkAst(ast, (n) => {
+    if (n.kind !== "comment" || typeof n.value !== "string" || n.value.trim() === "") return;
+    const sp = n.span;
+    if (!sp || typeof sp.start !== "number" || typeof sp.end !== "number" || sp.start > sp.end || sp.end > source.length) return;
+    if (source.slice(sp.start, sp.end).includes(n.value.trim())) out.push({ start: sp.start, end: sp.end });
+  });
+  COMMENT_SPANS_MEMO.set(ast, out);
+  return out;
+}
+
 function intWriteVerdict(name, files, resolver, undecided = () => false) {
   let verdict = "int";
   const worse = (v) => { if (v === "unknown" || verdict === "int") verdict = verdict === "unknown" ? "unknown" : v; };
@@ -1405,8 +1421,10 @@ function intWriteVerdict(name, files, resolver, undecided = () => false) {
       } else if (e.w === "div" || e.w === "float") worse("not-int");
       else if (e.w === "unknown") worse("unknown");
     }
-    // Coverage: every lexical write site must sit inside a tree node that yielded a write event.
-    const covers = evs.filter((e) => e.w !== "div" && e.span).map((e) => e.span);
+    // Coverage: every lexical write site must sit inside a tree node that yielded a write event — or
+    // inside a `comment` node, text impl#1 reads as no code at all (walkEvents), where the span is
+    // the comment's own text in this file (a re-parsed body's spans are relative — never trusted).
+    const covers = [...evs.filter((e) => e.w !== "div" && e.span).map((e) => e.span), ...commentSpans(files[fi].ast, files[fi].source ?? "")];
     for (const at of lexicalWriteSites(files[fi].source ?? "", name, false)) {
       if (!covers.some((s) => at >= s.start && at < s.end)) { worse("unknown"); break; }
     }
