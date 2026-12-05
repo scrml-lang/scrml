@@ -471,11 +471,11 @@ describe("S486 r1 — review findings on PR #2225", () => {
   });
 
   test("MED-1: inside `${ }` — after `:enum`, a render element, a legacy `const <c> = 5`: a call", () => {
-    const src = prog("  type F:enum = { A, B }\n  invariant(3)\n  <p>x</p>\n  invariant(4)\n  const <c> = 5\n  invariant(5)");
-    const out = apply(src);
-    expect(out).toContain("invariant(3);\n");
-    expect(out).toContain("invariant(4);\n");
-    expect(out).toContain("invariant(5);");
+    const src = prog("  type F:enum = { A, B }\n  invariant(3)\n  const <c> = 5\n  invariant(5)");
+    expect(apply(src)).toBe(prog("  type F:enum = { A, B }\n  invariant(3);\n  const <c> = 5\n  invariant(5);"));
+    // (a render element first in its list — after a statement's line it is the LOW-2 refusal below)
+    const markup = prog("  <p>x</p>\n  invariant(4)");
+    expect(apply(markup)).toContain("invariant(4);");
   });
 
   test("MED-1: a one-line `type X:enum = { … } invariant(x)` is a call after the type (not a :struct tail)", () => {
@@ -489,6 +489,9 @@ describe("S486 r1 — review findings on PR #2225", () => {
     expect(planTerminators(F, body).edits).toEqual([]);
     const logic = prog("  <r:struct>\n    let <a:int=0/>\n  </>\n  invariant (a >= 0)\n  let <k:int=1/>\n  invariant (k > 0)\n  renders <p>x</p>\n  invariant (k < 9)");
     expect(planTerminators(F, logic).edits).toEqual([]);
+    // a bare `renders` with no declaration before it opens no tail: `invariant(…)` after its element is a call
+    const noDecl = prog("  f()\n  renders <p>x</p>\n  invariant(9)");
+    expect(apply(noDecl)).toContain("invariant(9);");
   });
 
   test("MED-1: after a typed-attribute declaration (`<card title:string>`) the clause holds; after a namespaced attribute it is a call", () => {
