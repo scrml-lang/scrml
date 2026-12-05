@@ -1345,6 +1345,21 @@ function openerIntReads(src) {
 }
 
 /**
+ * Does `src` hold a §66 declaration OPENER anywhere — `<c:int=@b/>`, `<c=@b/>`, `let <c/>` — i.e. is
+ * the file (half-)migrated already? impl#1's tree cannot represent a §66 opener, so in such a file
+ * the int-reader set (intReaderCells) is only as complete as a TEXT scan (openerIntReads), and a
+ * reader the scan misses (a newline after `=`, a prose `/*` masking it — S239 r3 HIGH-A / HIGH-B)
+ * would let a cell whose §66.3 type is `int` be written `:number` (E-TYPE-031). So where this holds,
+ * no such cell is written at all (fixS66 — the "twin writes `number`" refusal): correctness no longer
+ * depends on the scan finding every reader. Detection is deliberately coarse — the raw text, no
+ * comment / string / prose masking: a false positive only makes the tool refuse more (S239 r3, r4).
+ */
+const S66_OPENER_RE = /<\s*[A-Za-z_$][\w$]*\s*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>/;
+export function hasS66Opener(src) {
+  return S66_OPENER_RE.test(src ?? "");
+}
+
+/**
  * Is a number `lit` node an INTEGER literal (§66.3 rule 3: "An integer literal infers `int`")? A
  * hex / binary / octal literal (`0x10`, `0xE`, `0b101`, `0o17`) is one whatever its digits — `0xE`'s
  * `E` is a hex digit, not an exponent (the bootstrap's `numType` reads it so: analyze.scrml
@@ -2103,6 +2118,10 @@ export function fixS66(source, opts = {}) {
   const lifecycleCells = new Set(allSources.flatMap((s) => [...lifecycleNamedCells(s)]));
   const resolver = cellResolver(cellFiles);
   const intReaders = intReaderCells(cellFiles, resolver);
+  // A §66 opener in any project file: the int-reader set is text-scanned there, not tree-complete,
+  // so a cell whose §66.3 type is `int` is never written `:number` (hasS66Opener; S239 r3 → r4).
+  const halfMigrated = allSources.some(hasS66Opener);
+  const HALF_MIGRATED = "an untyped `int`-valued cell the twin would spell `:number`, in a file / project that already holds a §66 opener — impl#1's tree cannot see a §66 opener's reads, so whether an `int`-typed reader exists is not mechanical (it would be E-TYPE-031): reported, untouched";
 
   // ---- declarations ----------------------------------------------------------------------------
   // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
@@ -2188,6 +2207,7 @@ export function fixS66(source, opts = {}) {
       if (v !== "int") { block(rule, off, `an untyped integer cell feeds an \`int\`-typed reader, but its writes are ${v === "not-int" ? "not all provably integer" : "not all classifiable"} — \`int\` vs \`number\` is not mechanical`); continue; }
       type = "int";
     }
+    if (halfMigrated && !site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) { block(rule, off, HALF_MIGRATED); continue; }
     if (node.isConst && !type && cls.kind !== "literal") { block(rule, off, "derived value needs a type (CTX — O35)"); continue; }
     // Shape 4 whose synthesized value is not a plain default — a refinement (the §53 check on the
     // base empty: E-REFINEMENT-NO-DEFAULT) or a bare `T` with no canonical empty (`not` + the implicit
@@ -2273,6 +2293,7 @@ export function fixS66(source, opts = {}) {
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
       } else {
         if (res.type === "int" && (res.jsNumber || res.spelledNumber) && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer impl#1 reads as a JS number feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
+        if (halfMigrated && res.type === "int" && res.written === "number") { block(rule, off, HALF_MIGRATED); continue; }
         if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
         type = res.written;
       }
