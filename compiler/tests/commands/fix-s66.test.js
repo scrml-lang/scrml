@@ -1256,3 +1256,33 @@ describe("§16 O35(d) — untyped non-literal own values (§66.3 rules 5–10)",
     blocked(wrapP(`server function load() -> string { return "x" }\n<a> = load()\n<p>\${@a}</p>`), "the call `load(…)`");
   });
 });
+
+// S239 r1 MED-1: unwrap-logic splits only the program's own `${}` blocks (with the S480 seed-order
+// check). A declaration in a `${}` inside a `<page>` / `<channel>` body was rewritten in place — a §66
+// opener left inside `${}`, and the seed order unchecked.
+describe("§17 r1 — `${}` blocks in item bodies", () => {
+  const reason = "logic block inside a page / channel / db / theme body";
+  test("NEGATIVE: a `${}` in a <page> body is reported, untouched", () => {
+    const r = blocked(wrapP(`<page route="/">\n\${\n    <x> = 5\n    <y> = @x + 1\n}\n<p>\${@x} \${@y}</p>\n</page>`), reason);
+    expect(r.output).toContain("    <x> = 5\n    <y> = @x + 1");
+    expect(r.output).not.toContain("<x:");
+  });
+
+  test("NEGATIVE: the seed-order case (a call between two declarations) is reported, untouched", () => {
+    const r = blocked(wrapP(`<page route="/">\n\${\n    <n> = 1\n    function bump() { @n = @n + 10; }\n    bump();\n    <m> = @n * 2\n}\n<p>\${@n} \${@m}</p>\n</page>`), reason);
+    expect(r.output).toContain("    <n> = 1\n");
+    expect(r.output).toContain("    <m> = @n * 2\n");
+  });
+
+  test("NEGATIVE: a one-line `${}` in a <channel> body; an engine in a page `${}`", () => {
+    let r = blocked(wrapP(`<channel name="c">\${ <x> = 0 }</channel>\n<p>x</p>`), reason);
+    expect(r.output).toContain("${ <x> = 0 }");
+    r = blocked(wrapP(`type Phase:enum = { Idle, Busy }\n<page route="/">\n\${\n<engine for=Phase initial=.Idle>\n    <Idle rule=.Busy></>\n    <Busy rule=.Idle></>\n</engine>\n}\n<p>x</p>\n</page>`), "engine");
+    expect(r.output).toContain("<engine for=Phase initial=.Idle>");
+  });
+
+  test("a declaration directly in a <page> body (no `${}`) is still rewritten", () => {
+    const out = fix(wrapP(`<page route="/">\n    <x> = 5\n<p>\${@x}</p>\n</page>`)).output;
+    expect(out).toContain("<x:number=5/>");
+  });
+});

@@ -1929,6 +1929,15 @@ export function fixS66(source, opts = {}) {
     const markups = stack.filter((a) => a.kind === "markup");
     return markups.every((m) => m === program || ITEM_BODY_TAGS.has(m.tag));
   };
+  /**
+   * Is this node inside a `${ … }` logic block that unwrap-logic does not unwrap (S239 r1 MED-1)?
+   * Only a block that is a direct child of the program (or sits at a file root outside every markup /
+   * state node — the program-wrap / program-move case) is unwrapped and split, with its S480 seed-order
+   * check; one in a `<page>` / `<channel>` / `<db>` / `<theme>` body is not, and a §66 opener left inside
+   * a `${}` is forbidden (S480: "a §66 cell declaration may not stand inside a `${}` logic block").
+   */
+  const inUnsplitLogic = (stack) => stack.some((a, i) => a.kind === "logic" && !a._synthetic
+    && stack[i - 1] !== program && stack.slice(0, i).some((x) => x.kind === "markup" || x.kind === "state"));
 
   // ---- collect the legacy sites --------------------------------------------------------------
   const decls = [];   // { node, stack }
@@ -1998,6 +2007,7 @@ export function fixS66(source, opts = {}) {
     }
     if (stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl")) { block(rule, off, "declaration inside a function / engine body"); continue; }
     if (!atDepth0(stack)) { block(rule, off, "declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)"); continue; }
+    if (inUnsplitLogic(stack)) { block(rule, off, "declaration in a `${}` logic block inside a page / channel / db / theme body (unwrap-logic splits only the program's own blocks — a §66 opener may not stand inside `${}`)"); continue; }
     if (node.shape === "decl-with-spec" || node.renderSpec) { block(rule, off, "Shape 2 `<x …> = <input …/>` (→ `renders`, CTX — ⚑ O25)"); continue; }
     if (node.isConst && node.shape !== "derived") { block(rule, off, `const declaration of shape '${node.shape}'`); continue; }
     if (!node.isConst && node.shape !== "plain") { block(rule, off, `declaration of shape '${node.shape}'`); continue; }
@@ -2155,7 +2165,7 @@ export function fixS66(source, opts = {}) {
     const start = node.span?.start ?? -1;
     const end = node.span?.end ?? -1;
     if (start < 0 || !src.startsWith("<engine", start)) { block("engine-simple", start, "engine declaration text not found at the AST site"); continue; }
-    if (!atDepth0(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "state-decl" || a.kind === "engine-decl")) {
+    if (!atDepth0(stack) || inUnsplitLogic(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "state-decl" || a.kind === "engine-decl")) {
       block("engine-simple", start, "engine in a nested position or a free-text markup body (§66.2.5 / nested engine)");
       continue;
     }
