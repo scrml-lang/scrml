@@ -1516,6 +1516,16 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     expect(r3.output).toContain(`<t="a"/>`);
   });
 
+  test("NEGATIVE: a §66 opener in ANOTHER project file (the scan-missed newline shape) half-migrates the project — the entry's int cell is refused", () => {
+    const src = wrapP(`<b> = 5 + 3\n<p>\${@b}</p>`);
+    expect(fix(src, { auxSources: { "lib.scrml": "<k>: int = 1\n" } }).output).toContain("<b:number=(5 + 3)/>");
+    for (const lib of ["let <c:int=\n  (@b)/>\n", "<p>glob /* all</p>\nlet <c:int=@b/>\n"]) {
+      const r = fix(src, { auxSources: { "lib.scrml": lib } });
+      expect(r.output).toBe(src);
+      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("already holds a §66 opener");
+    }
+  });
+
   test("hasS66Opener: any opener shape counts; legacy declarations and markup do not", () => {
     for (const t of ["<c:int=@b/>", "let <c:int=\n (@b)/>", "<c=@b/>", "let <c/>", "const <d/>", "export <e/>", "/* <c:int=1/> */", "< c : int = 1/>"]) expect(hasS66Opener(t)).toBe(true);
     for (const t of ["<a> = 5", "const <d> = @a * 2", "<c>: int = @b", "<p class=\"x\">a /* b</p>", "<program>\n</program>", "< db src=\"t.db\">", "a < b ? c : d"]) expect(hasS66Opener(t)).toBe(false);
