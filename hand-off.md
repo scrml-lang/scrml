@@ -6,7 +6,7 @@
 > - Board: `scrml-support/handOffs/active-sessions/S485-bryan.md`.
 > - Rulings, verbatim: `scrml-support/user-voice-scrml.md` §S485 (6 entries). Take rulings into briefs from there, never from this file.
 > - PA working ledger: `~/.claude/pa-ledger/scrml.md`. Briefs: `~/.cache/scrml/review/s485-briefs/` (`_common.md` = the startup/path block every lane brief embeds). Reviews: `~/.cache/scrml/review/s485-<PR>rev*/review.md`. Lane notes: `~/.cache/scrml/review/s485-<lane>/`.
-> - Delta-log: [4119]–[4132].
+> - Delta-log: [4119]–[4133].
 
 ## 0. Where things stand
 - **Policy holds.** Bootstrap only (`compiler/self-host-v2/`). impl#1 frozen except ruled carve-outs; **`scrml fix` / `compiler/src/commands/fix-s66.js` is allowed under the S480 Track M carve-out** (name it in the brief).
@@ -33,7 +33,7 @@
 - Carried from S484 §3: S484-unfold-union (#2175), S484-annot-template-narrow-refuse (now lifted by #2199), S484-bundle-cache-split-switch (#2179).
 
 ## 4. OWNER QUESTIONS (open; each unblocks NOT-TWINNED cases)
-1. **O38 — is a declaration written directly in a `<program>`/`<page>` body a markup position (§66.5.4)?** Unblocks 43 NOT-TWINNED cases (36 in `channel/`); also decides the 16 "unshown cell renders" dead templates (#2208 review). The breakdown recommends "item position, not markup" (citing §66.5.4's S447 note that program bodies are item positions for `let`/`export`). **PA has NOT endorsed it:** it conflicts with engine parity ("declaration IS mount", §51.0.D, the DD's F20 reading that the shared instance renders at the site). Next PA: prepare a decision brief with both readings and their consequences before asking.
+1. **O38 — DELEGATED TO THE PA (`ruling:user-voice-scrml.md-S485-o38-delegated`, owner: "your rec on O38, prep the brief next session").** Question: is a declaration written directly in a `<program>`/`<page>` body a markup position (§66.5.4), so it renders at its site? Unblocks 43 NOT-TWINNED cases (36 in `channel/`) and decides the 16 "unshown cell renders" dead templates (#2208 review). **First task next session (cheap, do it on day 1):** write a decision brief with both readings — (a) item position, does not render at its site (breakdown rec; §66.5.4's S447 note that program bodies are item positions for `let`/`export`); (b) markup position, renders at its site (engine parity "declaration IS mount", §51.0.D; the DD's F20 shared-instance reading) — and their consequences for engines, library files, the 43 cases, the dead templates and conformance. Then APPLY the PA recommendation as the ruling (no owner round-trip), record it in user-voice under that cite, put the chosen reading on the owner veto list, and land the SPEC change (remove the ⚑ OPEN note in §66.5.4 and the O38 row in the open-questions table).
 2. **O5 — engine surface** (`accepts=`, `derived=`, `effect=` in the new engine form): 26 NOT-TWINNED cases.
 3. **O17 — `<theme>` body:** 2 cases only.
 
