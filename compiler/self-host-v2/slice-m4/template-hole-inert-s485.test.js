@@ -20,8 +20,8 @@
 // bootstrap now leaves it the same (ruling:user-voice-scrml.md-S485-template-content-inert): nothing is mounted or
 // wired there — a use inside is numbered, never mounted, and (lane s485-inert-use-records,
 // g-boot-template-inert-use-records-built-s485) its record is not constructed either (print.scrml inertKids; the
-// last describe below), unless a gate names it (an `as=` handle on such a use is a compile error,
-// E-DECL-HANDLE-INERT, SPEC §24.6 item 4: slice-m4/inert-handle-refuse-s485.test.js). A hole that
+// last describe below; an `as=` handle on such a use is a compile error, E-DECL-HANDLE-INERT, SPEC §24.6 item 4:
+// slice-m4/inert-handle-refuse-s485.test.js; since s486-gate-reach no form gate names one either). A hole that
 // needs no node (an `<effect>`, a body-top `${ const … }`, a `<request>`) is logic, wired as anywhere. A
 // `<template>` in SVG / MathML is a foreign element: its children are live child nodes, as before.
 //
@@ -205,13 +205,18 @@ describe("S485: an inert use's record is not constructed (numbering kept)", () =
     expect(r.diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual(["E-DECL-HANDLE-INERT"]);
   });
 
-  test("kept: an inert use a form gate names through a `<*w/>` (InstRef.Kid) — the gate reads its record", async () => {
+  // s486-gate-reach (g-boot-template-inert-use-gate-reach-s485): this was KEPT constructed because the form's gate
+  // through `<*w/>` read `shared_w().kids[0]`. The gate no longer reaches an inert use (lower.scrml, the same
+  // core.scrml mountedInert rule), so nothing names kid 0 and its record is not built: the gate names the live kid 1
+  // only. The submit behaviour: slice-m4/gate-reach-inert-s486.test.js.
+  test("an inert use behind a `<*w/>` in a form: the gate does not name it, and it is not constructed", async () => {
     const KQ = `<kq note:string="n">\n    let <email:string="" req length(>=5)/>\n        renders <input type="email" bind:value=@email/>\n</>\nrenders <span><*email/></span>`;
     const W = `<w note:string="w">\n    let <z:int=0/>\n</>\nrenders <div><template><kq/></template><kq/></div>`;
     const { js, count } = await load(`${KQ}\n${W}`, `<form><*w/><button type="submit">s</button></form>`);
-    expect(js).toMatch(/rt\.validity\(shared_w\w*\(\)\.kids\[0 \/\* kq \*\/\], 1 \/\* email \*\/\)/);
-    expect(js).not.toContain("never constructed");
-    expect(count("kq")).toBe(2);
+    expect(js).toMatch(/rt\.gate\(scope\$, n\$\w+, \(\) => \[rt\.validity\(shared_w\w*\(\)\.kids\[1 \/\* kq \*\/\], 1 \/\* email \*\/\)\]\);/);
+    expect(js).not.toMatch(/kids\[0 \/\* kq \*\/\], 1/);
+    expect(factory(js, "w")).toContain(NEVER(0, "kq"));
+    expect(count("kq")).toBe(1);
   });
 
   // happy-dom parses SVG / MathML content as HTML (see the header), so these are checked on the emitted module

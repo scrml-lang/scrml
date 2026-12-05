@@ -215,3 +215,73 @@ ${arms}
     expect(codes(one("K.A", `            given n :> { lg(); lift "n"; },\n            .A :> "a",\n            .B :> "b"`))).toContain("E-BOOTSTRAP-UNSUPPORTED");
   });
 });
+
+// s486-parse-followups (LOW-1 of the #2221 review): guardedMatchStmt judges the arms with armTails
+// and keeps the arms armTails hands back (`if (rx is given) all = handledArms(rx);`). Without that
+// line a guard arm's `lift` outside a loop is silently dropped (fail open), and a `lift` inside a
+// loop is read as a value arm. §10.4: "`lift` is forbidden in bare `function` bodies (E-SYNTAX-002)";
+// §18.5: a block arm in a statement position yields nothing — its `lift` accumulates into the
+// enclosing loop's value.
+describe("§42.2.3 / §18.5 — a statement guard arm's `lift` is judged as a plain arm's", () => {
+  test("a guard arm `{ lift n; }` in a statement `match` of a plain function, no loop: E-SYNTAX-002", () => {
+    const src = `<program>
+    type K:enum = { A, B }
+    let <k:K=.A/>
+    let <msg:string="none"/>
+    function f(n: int | not) {
+        match @k {
+            given n :> { lift n; },
+            .A :> { @msg = "a"; },
+            .B :> { @msg = "b"; }
+        }
+    }
+    <main>
+        <p>\${@msg}</p>
+    </main>
+</program>
+`;
+    const r = run(src);
+    expect(r.diags.map((d) => d.code)).toEqual(["W-GIVEN-PRESENCE-DEPRECATED", "E-SYNTAX-002"]);
+    const d = r.diags[1];
+    expect(src.slice(d.span.start, d.span.end)).toBe("lift n");
+  });
+
+  const LOOP = `<program>
+    type K:enum = { A, B }
+    <k:K=.B/>
+    let <msg:string="none"/>
+    function f(n: int | not) -> int[] {
+        const xs: int[] = [1, 2];
+        const ys: int[] = for (const x of xs) {
+            match @k {
+                given n :> { lift x + n; },
+                .A :> { lift x; },
+                .B :> { lift 0; }
+            }
+        };
+        return ys;
+    }
+    function go() {
+        const a: int[] = f(5);
+        const b: int[] = f(not);
+        @msg = \`\${a.length}:\${a[0]},\${a[1]} \${b.length}:\${b[0]},\${b[1]}\`;
+    }
+    <main>
+        <button id="go" onclick=go()>go</button>
+        <p id="m">\${@msg}</p>
+    </main>
+</program>
+`;
+
+  test("the same arm inside a bound `for`: only the deprecation note", () => {
+    expect(codes(LOOP)).toEqual(["W-GIVEN-PRESENCE-DEPRECATED"]);
+  });
+
+  test("the same arm inside a bound `for` lifts into the loop's tape, in arm order (runtime)", async () => {
+    const r = run(LOOP);
+    expect(mods.check.checkCore(r.core)).toEqual([]);
+    await loadProgram(r.core, "given-arm-s486-lift-loop");
+    click($("#go"));
+    expect($("#m").textContent).toBe("2:6,7 2:0,0");
+  });
+});

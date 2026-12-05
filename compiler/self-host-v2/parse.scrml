@@ -44,7 +44,7 @@
 // again, S440.)
 // =============================================================================
 ${
-    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt } from "./lex.scrml";
+    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy } from "./lex.scrml";
     import { Severity } from "./severity.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
@@ -394,7 +394,7 @@ ${
 
     // Can token `t` begin an expression?
     fn exprStartTok(t: PTok) -> boolean {
-        if (t.cls == TC.Ident || t.cls == TC.Num || t.cls == TC.Str || t.cls == TC.At || t.cls == TC.Variant || t.cls == TC.TChunk || t.cls == TC.Foreign || t.cls == TC.Markup) return true;
+        if (t.cls == TC.Ident || numLike(t) || t.cls == TC.Str || t.cls == TC.At || t.cls == TC.Variant || t.cls == TC.TChunk || t.cls == TC.Foreign || t.cls == TC.Markup) return true;
         if (t.cls == TC.Keyword) return t.v == "true" || t.v == "false" || t.v == "not" || t.v == "match";
         if (t.cls != TC.Punct) return false;
         return tk(t, "(") || tk(t, "[") || tk(t, "{") || tk(t, "!") || tk(t, "-");
@@ -1869,6 +1869,17 @@ ${
     // the `else :>` reading above, or refused). `guards` carries each one's test
     // (`gconds`, parallel to `gheads`); every such site surfaces
     // W-GIVEN-PRESENCE-DEPRECATED (§42.2.3).
+    // s486-parse-followups (#2221 review NIT-1) — the one reason a `given` guard arm is
+    // not built, for its refusal. `lead` is pureSubject: a conservative syntactic
+    // whitelist, so a refused subject need not have an effect (`xs[0]`, `a + b`).
+    fn guardRefusedWhy(lead: boolean, afterPattern: boolean, last: boolean, namesSubj: boolean) -> string {
+        if (namesSubj) return "this one names the subject itself (a presence pattern, built only as the last arm, after a `not :>` arm)";
+        if (afterPattern) return "this one comes after a pattern arm (a presence guard between patterns: the SPEC does not state its coverage or order)";
+        if (last) return "this one has no arm after it";
+        if (!lead) return "this one's subject is not a name, a cell, `@.`, a literal, a variant or a member of one (the guard is tested before the subject is read, so the subject must be a read the bootstrap can see is plain)";
+        return "this one is not a leading guard arm";
+    }
+
     fn givenArms(arms: AArm[], gheads: GHead[], gconds: AExpr[], subj: string, lead: boolean, tp: TP) -> RArms {
         let t: TP = tp;
         let legacyOff: int[] = [];
@@ -1910,7 +1921,7 @@ ${
                 legacyOff = legacyOff.concat([g.idx]);
                 guards = guards.concat([gconds[gi]]);
             } else {
-                const msg: string = "a `given " + g.written + " :>` arm is in the bootstrap as the last arm after a `not :>` arm naming the subject itself, or as a leading arm — before every pattern arm, with an arm after it, not naming the subject — of a `match` whose subject is a name, a cell, a literal or a member of one; this one is a presence guard between patterns (or over a subject with an effect), which is not in the bootstrap yet (§42.2.3). Test presence before the match (`if (" + g.names[0] + " is given) { … }`), or, over a `T | not` subject, write `not :>` then `else :>`.";
+                const msg: string = "a `given " + g.written + " :>` arm is in the bootstrap as the last arm after a `not :>` arm naming the subject itself, or as a leading arm — before every pattern arm, with an arm after it, not naming the subject — of a `match` whose subject is a name, a cell, `@.`, a literal, a variant or a member of one; " + guardRefusedWhy(lead, g.idx != guards.length, last, namesSubj) + ", which is not in the bootstrap yet (§42.2.3). Test presence before the match (`if (" + g.names[0] + " is given) { … }`), or, over a `T | not` subject, write `not :>` then `else :>`.";
                 const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", msg, t.file, mkSpan(g.start, g.sepEnd));
                 t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
                 // the refused match keeps one arm — this one's, as a placeholder —
@@ -2081,9 +2092,10 @@ ${
         // `"a" | "b" + "c" :>` is the §18.10 guard ("a `|` after an arm pattern … followed by
         // something that is not a pattern"), E-SYNTAX-011 — not an alternate that fails to parse.
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not") return sepAt(tp, 1) || altBarAt(tp, 1);
-        if (a.cls == TC.Str || a.cls == TC.Num) return sepAt(tp, 1) || altBarAt(tp, 1);
+        // s486-parse-literals: a malformed numeric literal stands where a literal does (parsePattern refuses it)
+        if (a.cls == TC.Str || numLike(a)) return sepAt(tp, 1) || altBarAt(tp, 1);
         if ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false")) return sepAt(tp, 1) || altBarAt(tp, 1);
-        return a.cls == TC.Punct && tk(a, "-") && b.cls == TC.Num && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2));
+        return a.cls == TC.Punct && tk(a, "-") && numLike(b) && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2));
     }
 
     fn capName(t: PTok) -> boolean {
@@ -2140,9 +2152,15 @@ ${
         // followed by a `|` (altBarAt) as well as by the separator
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not" && (sepAt(tp, 1) || altBarAt(tp, 1))) return { pat: APat.PNot, tp: adv(tp) };
         // s469 — a literal arm (§18.16.1: a string, number or boolean literal)
-        if ((a.cls == TC.Str || a.cls == TC.Num || ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false"))) && (sepAt(tp, 1) || altBarAt(tp, 1))) {
+        // s486-parse-literals: a malformed numeric literal (`0x :>`, `017 :>`) is read where a
+        // literal is, so parsePrimary refuses it once, at the literal (numLitWhy)
+        if ((a.cls == TC.Str || numLike(a) || ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false"))) && (sepAt(tp, 1) || altBarAt(tp, 1))) {
             const rl: RExpr = parsePrimary(tp);
             return { pat: APat.PLit(rl.e), tp: rl.tp };
+        }
+        if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2))) {
+            const rb: RExpr = parsePrimary(adv(tp));
+            return { pat: APat.PLit(rb.e), tp: rb.tp };
         }
         if (a.cls == TC.Punct && tk(a, "-") && b.cls == TC.Num && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2))) {
             const rn: RExpr = mkE(adv(adv(tp)), a.start, AExprK.Num("-" + b.v));
@@ -2408,6 +2426,15 @@ ${
                 const vb: RArmBlock | not = valueIfBrace(tp);
                 if (vb is given) return { body: AArmBody.ArmBlock(vb.b), lifted: false, bare: true, tp: vb.tp };
             }
+            // s486-parse-followups (#2221 review LOW-2) — the same for a brace that is ONE
+            // `match` led by a `given` guard arm: read as the value `match` (guardedMatchValue),
+            // not taken over by the statement reading (guardedMatchStmt), which would leave the
+            // brace no value. In a STATEMENT-position `match` / `!{}` armTails re-reads it as a
+            // statement list, as it does the value-`if` brace.
+            if (isWord(adv(tp), "match")) {
+                const gb: RArmBlock | not = guardMatchBrace(tp);
+                if (gb is given) return { body: AArmBody.ArmBlock(gb.b), lifted: false, bare: true, tp: gb.tp };
+            }
             if (!armObjectShape(tp)) {
                 const rb: RArmBlock = parseArmBlock(tp);
                 return { body: AArmBody.ArmBlock(rb.b), lifted: rb.lifted, bare: rb.bare, tp: rb.tp };
@@ -2421,7 +2448,11 @@ ${
         // `{ return … }` does. (`fail` was admitted here before the ruling, citing
         // a §19.5.2 spelling S454 had removed; `return` fell through to the
         // expression parser and was reported as an undeclared name, E-SCOPE-001.)
-        if (failAhead(sub) || isWord(sub, "return")) {
+        // s486-parse-followups — `break [Label]` / `continue [Label]` are leave statements
+        // too (§18.2 `leave-stmt ::= … | 'break' Label? | 'continue' Label?`; "A bare leave
+        // arm is legal exactly where the braced one is"): the same one-statement block as
+        // `{ break; }`, judged where it is (E-LOOP-001 / E-LOOP-002 outside a loop).
+        if (failAhead(sub) || isWord(sub, "return") || isWord(sub, "break") || isWord(sub, "continue")) {
             const kw: string = cur(sub).text;
             const start: int = cur(sub).start;
             const rf: RStmt = parseStmt(sub);
@@ -2439,13 +2470,6 @@ ${
             const dt: TP = diagAt(sub, "E-DEFER-UNSUPPORTED-SITE", "a `defer` that is the whole unbraced body of an arm has no written block to belong to (§19.16.2) — brace the arm (`.V :> { defer …; }`) or move the `defer` to the enclosing block", cur(sub));
             const rd: RExpr = mkE(dt, cur(sub).start, AExprK.Recovered);
             return { body: AArmBody.ArmExpr(rd.e), lifted: false, bare: false, tp: { toks: tp.toks, i: end, nid: rd.tp.nid, diags: rd.tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn } };
-        }
-        // `break` / `continue` are leave statements too (§18.2), but the bootstrap
-        // has no loops for them to leave.
-        if (isWord(sub, "break") || isWord(sub, "continue")) {
-            const bt: TP = diagAt(sub, "E-BOOTSTRAP-UNSUPPORTED", "a `" + cur(sub).text + "` arm (§18.2 leave statement) needs a loop, and loops are not in the bootstrap", cur(sub));
-            const rb: RExpr = mkE(bt, cur(sub).start, AExprK.Recovered);
-            return { body: AArmBody.ArmExpr(rb.e), lifted: false, bare: false, tp: { toks: tp.toks, i: end, nid: rb.tp.nid, diags: rb.tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn } };
         }
         // s478 — §18.0 / §34 E-MATCH-ARM-MARKUP-IN-VALUE: "A JS-style value-match
         // arm (`match expr { .V :> ... }`) has an arm body that is a MARKUP element"
@@ -2587,6 +2611,40 @@ ${
         t = adv(t);
         const b: ABlock = { nid: t.nid, span: spanFrom(t, start), stmts: [es.s] };
         return { b: b, lifted: false, bare: true, tp: bumpId(t) };
+    }
+
+    // s486-parse-followups (#2221 review LOW-2) — at a `{` whose first token is `match`
+    // and whose `match` is led by a `given` guard arm (guardMatchAhead): the brace read as
+    // that ONE value `match` (parseMatch → guardedMatchValue), an optional `;`, then the
+    // brace's `}` — the block `[Eval(match …)]`. §18.5 / §7.2.2 rule 3: "a brace holding
+    // ONE expression is that expression". `not` when the brace holds anything else or the
+    // value reading has an error (a guard arm with statements, which only the statement
+    // reading builds); the caller then reads the brace as a block, as before.
+    fn guardMatchBrace(tp: TP) -> RArmBlock | not {
+        const m: TP = adv(tp);
+        if (!guardMatchAhead(m)) return not;
+        const start: int = cur(tp).start;
+        const h0: int = hardErrors(tp.diags);
+        const mStart: int = cur(m).start;
+        const inner: RExpr = parseMatch(m, mStart);
+        if (hardErrors(inner.tp.diags) != h0) return not;
+        const es: RStmt = mkS(inner.tp, mStart, AStmtK.Eval(inner.e));
+        let t: TP = es.tp;
+        if (isP(t, ";")) t = adv(t);
+        if (!isP(t, "}")) return not;
+        t = adv(t);
+        const b: ABlock = { nid: t.nid, span: spanFrom(t, start), stmts: [es.s] };
+        return { b: b, lifted: false, bare: true, tp: bumpId(t) };
+    }
+
+    // At `match`: does a `given` guard arm open its arm list (`match s { given x :> …`)?
+    // The test guardedMatchStmt makes before it takes a statement over (a speculative
+    // read of the subject; nothing it reports is kept).
+    fn guardMatchAhead(tp: TP) -> boolean {
+        const subj: RExpr = parseTernary(adv(tp));
+        if (!isP(subj.tp, "{")) return false;
+        const a0: TP = adv(subj.tp);
+        return isWord(a0, "given") && !sepAt(a0, 1);
     }
 
     // After a statement in an arm block: is it the block's last (only `;`s, then
@@ -2803,9 +2861,9 @@ ${
         if (j < 0 && a.cls == TC.Punct && tk(a, ":") && i + 2 < ts.length && tk(ts[i + 1], ":") && touching(a, ts[i + 1]) && touching(ts[i + 1], ts[i + 2])) j = i + 3;
         // s469: the absence arm `not :>` and a literal arm (`"a" :>`, `1 :>`, `-1 :>`, `true :>`)
         if (j < 0 && (a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not") return sepTokAt(ts, i + 1);
-        if (j < 0 && (a.cls == TC.Str || a.cls == TC.Num)) return sepTokAt(ts, i + 1);
+        if (j < 0 && (a.cls == TC.Str || numLike(a))) return sepTokAt(ts, i + 1);
         if (j < 0 && (a.cls == TC.Ident || a.cls == TC.Keyword) && (a.v == "true" || a.v == "false")) return sepTokAt(ts, i + 1);
-        if (j < 0 && a.cls == TC.Punct && tk(a, "-") && i + 1 < ts.length && ts[i + 1].cls == TC.Num && touching(a, ts[i + 1])) return sepTokAt(ts, i + 2);
+        if (j < 0 && a.cls == TC.Punct && tk(a, "-") && i + 1 < ts.length && numLike(ts[i + 1]) && touching(a, ts[i + 1])) return sepTokAt(ts, i + 2);
         if (j < 0 && ((a.cls == TC.Ident && a.v == "_") || (a.cls == TC.Keyword && a.v == "else"))) {
             j = i + 1;
             // s452: `_ err` / `else err` — the wildcard's one binder (§18.6.1)
@@ -3179,6 +3237,19 @@ ${
         return false;
     }
 
+    // Why a token is a malformed numeric literal (lex.scrml scanNumber makes one an `.Unknown`
+    // over its whole run), else "".
+    fn numLitWhy(t: PTok) -> string {
+        if (t.cls != TC.Other) return "";
+        return malformedNumberWhy(t.text);
+    }
+
+    // A numeric literal, well-formed or not: where one may stand, a malformed one is read
+    // (and refused by parsePrimary) rather than ending the construct before it.
+    fn numLike(t: PTok) -> boolean {
+        return t.cls == TC.Num || numLitWhy(t) != "";
+    }
+
     fn parsePrimary(tp: TP) -> RExpr {
         const t: PTok = cur(tp);
         const start: int = t.start;
@@ -3218,6 +3289,13 @@ ${
         // missing; say how to write it.
         // s482-rulings-records-fu (#2092 r1 review LOW-3): only inside a `for ( … )` head — a
         // binding named `of` elsewhere (`return of./2;`) has no loop operand to misdirect to.
+        // s486-parse-literals: a malformed numeric literal is one token (lex.scrml scanNumber),
+        // refused here once, at the literal, with its reason
+        const numWhy: string = numLitWhy(t);
+        if (numWhy != "") {
+            const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + t.text + "` is not a numeric literal: " + numWhy + " (§7.2)", t);
+            return mkE(adv(nb), start, AExprK.Recovered);
+        }
         let ofHint = "";
         if (t.cls == TC.Punct && (tk(t, ".") || tk(t, "/")) && tp.i > 0) {
             const pv: PTok = peekAt(tp, -1);
@@ -3999,7 +4077,7 @@ ${
     // not a word operator, a literal, a template, `(`, `[`, `!`, or a value keyword.
     fn notOperandAt(tp: TP) -> boolean {
         const c: PTok = cur(tp);
-        if (c.cls == TC.At || c.cls == TC.Num || c.cls == TC.Str || c.cls == TC.TChunk) return true;
+        if (c.cls == TC.At || numLike(c) || c.cls == TC.Str || c.cls == TC.TChunk) return true;
         if (c.cls == TC.Ident) return !(wordOperatorAt(tp) || deferNonLead(c.v));
         if (c.cls == TC.Keyword) return ["true", "false", "not", "this", "typeof", "await", "new"].indexOf(c.v) >= 0;
         // (`not !{ … }` is a handler on the value `not`, §19.4.3 — a `!` before `{` opens no operand)
@@ -4369,13 +4447,16 @@ ${
     // Is this `bare` arm a value-`if` brace (valueIfBrace: the block `[Eval(if …)]`,
     // written `{ if … }`)? A `{ e }` brace never starts with `if` (parseStmt reads a
     // statement `if` there), so the brace's first token decides.
+    // s486-parse-followups: or a value guard-`match` brace (guardMatchBrace, written
+    // `{ match … }`) — a `{ e }` brace never starts with `match` either (parseStmt reads
+    // a statement `match` there, which is block-like and never `bare`).
     fn valueIfArm(tp: TP, a: AArm) -> boolean {
         const b: ABlock | not = armBlockOf(a);
         if (b is not) return false;
         const i: int = tokIndexAt(tp, b.span.start);
         if (i < 0 || i + 1 >= tp.toks.length) return false;
         const w: PTok = tp.toks[i + 1];
-        return isNameTok(w) && w.v == "if";
+        return isNameTok(w) && (w.v == "if" || w.v == "match");
     }
 
     // The arm's brace read again as a statement-list block (parseArmBlock), from its
@@ -7418,6 +7499,16 @@ ${
             if (isP(ti, ";")) ti = adv(ti);
             if (isP(ti, "}") && hardErrors(ti.diags) == h0) return { e: inner.e, tp: adv(ti) };
         }
+        // s486-parse-followups (#2221 review LOW-2): a branch whose content is ONE `match`
+        // led by a `given` guard arm is that value `match` (guardMatchBrace), not the
+        // statement guardedMatchStmt would make of it
+        if (isWord(adv(tp), "match")) {
+            const gb: RArmBlock | not = guardMatchBrace(tp);
+            if (gb is given) {
+                const gx: AExpr | not = stmtExpr(gb.b.stmts[0]);
+                if (gx is given) return { e: gx, tp: gb.tp };
+            }
+        }
         const hb: int = hardErrors(tp.diags);
         const rb: RArmBlock = parseArmBlock(tp);
         const ss: AStmt[] = rb.b.stmts;
@@ -7595,7 +7686,7 @@ ${
         // a keyword / string / number cannot begin a valid operand: read as one only
         // on `fail`'s own line (s451's E-ERROR-009 path, unchanged) — on a later line
         // it starts the next statement, and this `fail` has no operand (`bareFail`)
-        if (nx.cls == TC.Keyword || nx.cls == TC.Str || nx.cls == TC.Num) return nx.line == cur(tp).line;
+        if (nx.cls == TC.Keyword || nx.cls == TC.Str || numLike(nx)) return nx.line == cur(tp).line;
         if (nx.cls != TC.Punct) return false;
         if (tk(nx, ".")) return true;
         const n2: PTok = peekAt(tp, 2);
@@ -16383,7 +16474,7 @@ ${
         if (tk(last, ";")) return true;
         if (!atEnd(r.tp) && cur(r.tp).line == last.line) return false;
         const op: PTok = before.toks[before.i + 1];
-        if (op.cls == TC.At || op.cls == TC.Num || op.cls == TC.Str || op.cls == TC.TChunk || op.cls == TC.TIStart) return true;
+        if (op.cls == TC.At || numLike(op) || op.cls == TC.Str || op.cls == TC.TChunk || op.cls == TC.TIStart) return true;
         return op.cls == TC.Punct && (op.text == "(" || op.text == "[");
     }
 
