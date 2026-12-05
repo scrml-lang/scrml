@@ -11,6 +11,9 @@
 // hook do not provide, so it runs only with SCRML_BROWSER_TESTS=1 (binary: $SCRML_CHROMIUM, else /usr/bin/chromium).
 //
 //   SCRML_BROWSER_TESTS=1 bun test slice-m4/template-hole-inert-chromium-s485.test.js   (from compiler/self-host-v2)
+//
+// Run it in a bun process of its own: NOT together with the happy-dom twin (template-hole-inert-s485.test.js) or any
+// other happy-dom file — happy-dom replaces the global `Response`, and this file's static server answers with it.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -121,9 +124,39 @@ suite("Chromium (opt-in): an inert use's record is not constructed", () => {
     expect(both.errors).toEqual([]);
     expect(both.at.body).toContain(`<svg><g><template><g>7</g><!--kg--></template><g>7</g><!--kg--></g><!--kb--></svg>`);
     expect(both.counts).toEqual({ kg: 4 });
+    // #2212 review F1: the HTML context first — a use and a `<*kb/>` (page-dead when only the first context counted)
+    for (const view of [`<div><kb/></div><svg><kb/></svg>`, `<div><*kb/></div><svg><*kb/></svg>`]) {
+      const hf = await chromiumLook(P(`${G}\n<kb t:string="c">\n</> renders <g><template><kg/></template><kg/></g>`, view), ["kg"]);
+      expect(hf.errors).toEqual([]);
+      expect(hf.at).not.toBeNull();
+      expect(hf.at.body).toContain(`<svg><g><template><g>7</g><!--kg--></template><g>7</g><!--kg--></g>`);
+    }
     const M = `<km t:string="c">\n  let <q:int=7/>\n</> renders <mi>\${q}</mi>`;
     const enc = await chromiumLook(P(`${M}\nlet <enc:string="text/html"/>`, `<math><annotation-xml encoding=(@enc)><template><km/></template></annotation-xml></math>`), ["km"]);
     expect(enc.errors).toEqual([]);
     expect(enc.counts).toEqual({ km: 1 });
+  }, 120000);
+});
+
+// lane s485-inert-handle-refuse (SPEC §24.6 item 4, E-DECL-HANDLE-INERT): `<template><kq as=h/></template>${@h.q}`
+// compiled and showed 7 before; it is now a compile error on the shipping path. An `as=` on a live use beside a
+// `<template>`, and on a use in an SVG `template` (a foreign element), compile and show the handle's value.
+suite("Chromium (opt-in): an `as=` handle on a use in inert content is a compile error", () => {
+  const Q = `<kq t:string="c">\n  let <q:int=7/>\n</> renders <i>\${q}</i>`;
+  test("refused on the shipping path", async () => {
+    const file = join(dir, "hdl-refused.scrml");
+    writeFileSync(file, P(Q, `<template><kq as=h/></template><b id="hv">\${@h.q}</b>`));
+    const res = await compileSource(file);
+    expect(res.ok).toBe(false);
+    expect(JSON.stringify(res)).toContain("E-DECL-HANDLE-INERT");
+  }, 120000);
+  test("unchanged: a live use beside a `<template>`, a use in an SVG `template`", async () => {
+    const live = await chromiumLook(P(Q, `<template><kq/></template><kq as=h/><b id="hv">\${@h.q}</b>`), ["kq"]);
+    expect(live.errors).toEqual([]);
+    expect(live.at.body).toContain(`<i>7</i><!--kq--><b id="hv">7</b>`);
+    const svg = await chromiumLook(P(Q, `<svg><template><foreignObject><kq as=h/></foreignObject></template></svg><b id="hv">\${@h.q}</b>`), ["kq"]);
+    expect(svg.errors).toEqual([]);
+    expect(svg.at.body).toContain(`<b id="hv">7</b>`);
+    expect(svg.counts).toEqual({ kq: 1 });
   }, 120000);
 });

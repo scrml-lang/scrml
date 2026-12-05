@@ -86,6 +86,16 @@ describe("kept — a handle that can name a mounted instance", () => {
     const K3 = `<k3 t:string="c">\n</> renders <template><foreignObject><kq as=h/></foreignObject></template>`;
     expect(codes(KQ + "\n" + K3, `<div><k3/></div><svg><k3/></svg>`)).toEqual([]);
   });
+  test("a declaration printed in HTML and SVG — every order, a use or a `<*kb/>` (each context counts, not the first)", () => {
+    const KG = `<kg t:string="c">\n  let <q:int=7/>\n</> renders <g>\${q}</g>`;
+    const KB = `<kb t:string="c">\n</> renders <g><template><kg as=h/></template><kg/></g>`;
+    for (const view of [`<div><kb/></div><svg><kb/></svg>`, `<svg><kb/></svg><div><kb/></div>`, `<div><*kb/></div><svg><*kb/></svg>`, `<svg><*kb/></svg><div><*kb/></div>`]) {
+      expect(codes(KG + "\n" + KB, view)).toEqual([]);
+    }
+    // and in HTML only, it is refused (a use and a `<*kb/>`)
+    expect(codes(KG + "\n" + KB, `<div><kb/></div>`)).toEqual([CODE]);
+    expect(codes(KG + "\n" + KB, `<div><*kb/></div>`)).toEqual([CODE]);
+  });
   test("a bound annotation-xml `encoding` — the <template> is inert in the HTML arm, live in the MathML one", () => {
     const M = `let <enc:string="text/html"/>`;
     expect(codes(KQ + "\n" + M, `<math><annotation-xml encoding=@enc><template><mtext><kq as=h/></mtext></template></annotation-xml></math>`)).toEqual([]);
