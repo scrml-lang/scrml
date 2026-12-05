@@ -1858,6 +1858,13 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     refusedInt(wrapP(`<b> = 5 + 3\n<swatch bind:int=@b/>\n<p>x</p>`), "<b> = 5 + 3", "a write impl#1's tree cannot judge");
   });
 
+  test("HIGH-1 (b): a write-shaped `//` comment (`@count = 0`) is no write — the comment node covers its text; an uncovered write site still refuses", () => {
+    const out = fix(`// the legacy form (\`@count = 0\` outside any host)\n${wrapP(`<count> = 0\n<p>\${@count}</p>`)}`).output;
+    expect(out).toContain("<count:number=0/>");
+    // the same text where impl#1's tree holds no node for it (inert text in markup): unclear → refused
+    refusedInt(wrapP(`<count> = 0\n<p>the legacy form @count = 1.5 here \${@count}</p>`), "<count> = 0", "a write impl#1's tree cannot judge");
+  });
+
   test("LOW-2: a `${…}` bound parameter in a `?{}` query is read, not an unjudged write; its expression is code", () => {
     const sel = (e) => `server function s() { return ?{\`SELECT name FROM t WHERE id = \${${e}}\`}.all(); }`;
     // a plain `${@b}` is neutral — with an `int` use elsewhere the cell is `:int` (was refused: "a write impl#1's tree cannot judge")
