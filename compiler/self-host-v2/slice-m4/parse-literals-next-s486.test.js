@@ -123,3 +123,45 @@ describe("LOW-1 — a duration or CSS length read as code after the reader lost 
     expect(errs(src).map((d) => d.message)).toContain("expected an expression, found `)`");
   });
 });
+
+describe("NIT-1 — the numLike call sites", () => {
+  test("`fail 0x;` (failAhead): one report at the literal — the literal's own", () => {
+    const src = P(`    function f()! E {\n        fail 0x;\n    }`);
+    const at = src.indexOf("0x;");
+    const es = errs(src);
+    const atLit = es.filter((d) => d.span.start == at);
+    expect(atLit.map((d) => d.code)).toEqual(["E-PARSE-EXPR"]);
+    expect(atLit[0].message).toContain("`0x` is not a numeric literal");
+    // no "expected the failure after `fail`" — `fail` took the literal as its operand
+    expect(es.filter((d) => /after `fail`/.test(d.message))).toEqual([]);
+  });
+
+  test("`f(@c? 0x : 2)` (exprStartTok): the glued-`?` note is given, as for `1`", () => {
+    for (const v of ["1", "0x"]) {
+      const src = P(`    function f() -> int { return g(@msg? ${v} : 2); }\n    function g(x: int) -> int { return x; }`);
+      const exp = errs(src).find((d) => d.code == "E-PARSE-EXPECTED");
+      expect(exp.message, v).toContain("expected `)`, found `" + v + "`");
+      expect(exp.message, v).toContain("is the propagation operator, §19.5");
+    }
+  });
+
+  test("`not 0x` (notOperandAt): read as `not` before an operand, as `not 5` is", () => {
+    expect(errs(fnBody("const b = not 5;")).map((d) => d.code)).toEqual(["E-TYPE-045"]);
+    const src = fnBody("const b = not 0x;");
+    expect(errs(src).map((d) => d.code)).toEqual(["E-TYPE-045", "E-PARSE-EXPR"]);
+    expect(litMsgs(src).length).toBe(1);
+  });
+
+  test("a body-top `not 0x` line (notStmtIsCode): code, as `not 5` is — E-TYPE-045 at the `not`", () => {
+    // notStmtIsCode reaches its operand-token test only for a statement with no E-PARSE-*
+    // report of its own: here the literal's report is withheld (readerLost — the `)` before
+    // it), so the operand token decides, and a malformed number counts as a number does
+    for (const v of ["5", "0x"]) {
+      const src = `<program>\n    let <msg:string="none"/>\n    \${ const a = ); }\n    not ${v}\n    <p>\${@msg}</p>\n</program>\n`;
+      const es = errs(src);
+      expect(es.filter((d) => d.code == "E-TYPE-045").map((d) => d.span.start), v).toEqual([src.indexOf("not " + v)]);
+      expect(litMsgs(src), v).toEqual([]);
+    }
+  });
+});
+
