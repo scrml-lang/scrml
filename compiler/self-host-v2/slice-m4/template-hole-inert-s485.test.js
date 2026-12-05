@@ -18,8 +18,9 @@
 // document, which never reaches a `<template>`'s content, so the content stays the static markup at load and
 // after every change (no value shown, no listener, no `<each>` row, no `if=` arm, no use mounted). The
 // bootstrap now leaves it the same (ruling:user-voice-scrml.md-S485-template-content-inert): nothing is mounted or
-// wired there — a use inside still has its record constructed and numbered, never mounted (print.scrml inertHoles;
-// g-boot-template-inert-use-records-built-s485). A hole that
+// wired there — a use inside is numbered, never mounted, and (lane s485-inert-use-records,
+// g-boot-template-inert-use-records-built-s485) its record is not constructed either (print.scrml inertKids; the
+// last describe below), unless an `as=` handle or a gate names it. A hole that
 // needs no node (an `<effect>`, a body-top `${ const … }`, a `<request>`) is logic, wired as anywhere. A
 // `<template>` in SVG / MathML is a foreign element: its children are live child nodes, as before.
 //
@@ -30,7 +31,7 @@
 
 import { describe, test, expect, beforeAll, afterEach } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
-import { loadProgram, click, expectNoPageErrors, warmLoadProgram } from "../slice-m1/load-program.js";
+import { loadProgram, click, expectNoPageErrors, warmLoadProgram, instancesOf } from "../slice-m1/load-program.js";
 import { P, ser, KINDS, POS } from "./template-hole-fixtures-s485.js";
 
 let mods;
@@ -139,5 +140,94 @@ describe("S485 emission: no node inside an HTML `<template>`'s content is addres
     expect((out.js.match(/rt\.on\(/g) ?? []).length).toBe(1);
     expect(out.js).not.toContain("rt.each(");
     expect(out.js).not.toContain("rt.show(");
+  });
+});
+
+// lane s485-inert-use-records (g-boot-template-inert-use-records-built-s485; SPEC §24.6 item 1). A use inside an
+// HTML `<template>`'s content is never mounted, and now its record is not CONSTRUCTED either: no `mk_*` call, no
+// nested records, no seeds. Before, the factory built it (and, recursively, the records its renders mounts) and
+// computed every seed — for content nothing shows. Its NUMBER is kept (the numbering pins above), so its slot
+// `inst.kids[k]` is left empty and the factory prints a comment there. The runtime registry
+// (`rt.devtools.instances`, instancesOf) counts the records the page built.
+describe("S485: an inert use's record is not constructed (numbering kept)", () => {
+  const Q = `<kq t:string="c">\n  let <q:int=7/>\n</> renders <i>\${q}</i>`;
+  const K5 = `<k5 t:string="c">\n</> renders <div><template><kq/></template><kq/></div>`;
+  const KP2 = `<kp t:string="d">\n</> renders <i>\${t}:\${@c}</i>`;
+  // a writable field whose seed reads a cell: a live seed (print.scrml seedLive), held and run at the mount
+  const KL = `<kl t:string="c">\n  let <q:int=(@c + 1)/>\n</> renders <i>\${q}</i>`;
+  const NEVER = (k, d) => `// kids[${k}] <${d}> is inside an HTML <template>'s content: inert, never constructed (SPEC §24.6)`;
+  let n = 0;
+  async function load(decls, view) {
+    const { rt, out } = await loadProgram(clean(P(decls, view)).core, "s485rec-" + n++);
+    return { js: out.js, count: (d) => instancesOf(rt, d).length };
+  }
+  // the text of the factory `mk_<name>…` in the emitted module
+  const factory = (js, name) => new RegExp(`function mk_${name}\\w*\\(inst\\$[^)]*\\) \\{[\\s\\S]*?\\n\\}`).exec(js)[0];
+
+  test("top level and in a declaration's renders: only the live uses' records are built (kq 2, k5 1 — before: kq 6, k5 2)", async () => {
+    const { js, count } = await load(`${Q}\n${K5}`, `<template><kq/><k5/></template><kq/><k5/>`);
+    expect(body()).toBe(`<template>[<!--kq--><!--k5-->]</template><i>7</i><!--kq--><div><template>[<!--kq-->]</template><i>7</i><!--kq--></div><!--k5-->`);
+    expect([count("kq"), count("k5")]).toEqual([2, 1]);
+    // the program's factory: kids 0 and 1 are a comment, kids 2 and 3 are built; <k5>'s: kid 0 a comment, kid 1 built
+    const prog = factory(js, "program");
+    expect(prog).toContain(NEVER(0, "kq"));
+    expect(prog).toContain(NEVER(1, "k5"));
+    expect(prog).not.toMatch(/kids\[[01] \/\*/);
+    expect(prog).toMatch(/inst\$\.kids\[2 \/\* kq \*\/\] = mk_kq_\w+\(/);
+    expect(prog).toMatch(/inst\$\.kids\[3 \/\* k5 \*\/\] = mk_k5_\w+\(/);
+    const k5 = factory(js, "k5");
+    expect(k5).toContain(NEVER(0, "kq"));
+    expect(k5).toMatch(/inst\$\.kids\[1 \/\* kq \*\/\] = mk_kq_\w+\(/);
+    expect((js.match(/= mk_kq_\w+\(/g) ?? []).length).toBe(2);
+    click(document.getElementById("inc"));
+    expect([count("kq"), count("k5")]).toEqual([2, 1]);
+  });
+
+  test("a live seed only an inert use holds is neither held nor computed", async () => {
+    const { js, count } = await load(`${KL}\n${KP2}`, `<template><kl/></template><kp t="OUT"/>`);
+    expect(body()).toBe(`<template>[<!--kl-->]</template><i>OUT:0</i><!--kp-->`);
+    expect(count("kl")).toBe(0);
+    expect(js).not.toContain("rt.hold(");
+  });
+
+  test("a held record whose renders has an inert use is seeded at its mount past the empty slot (rt.seedAll)", async () => {
+    const { js, count } = await load(`${Q}\n${KL}\n<kd2 t:string="c">\n</> renders <div><template><kq/></template><kl/></div>`, `<kd2/>`);
+    expect(js).toMatch(/rt\.hold\(inst\$\.kids\[0 \/\* kd2 \*\/\]\)/);
+    expect(js).toContain("rt.seedAll(");
+    expect(body()).toBe(`<div><template>[<!--kq-->]</template><i>1</i><!--kl--></div><!--kd2-->`);
+    expect([count("kq"), count("kl"), count("kd2")]).toEqual([0, 1, 1]);
+  });
+
+  test("kept: an inert use with an `as=` handle — analyze admits a read through it, so its record is built", async () => {
+    const { js, count } = await load(Q, `<template><kq as=h/></template><b id="hv">\${@h.q}</b>`);
+    expect(document.getElementById("hv").textContent).toBe("7");
+    expect(count("kq")).toBe(1);
+    expect(js).not.toContain("never constructed");
+  });
+
+  test("kept: an inert use a form gate names through a `<*w/>` (InstRef.Kid) — the gate reads its record", async () => {
+    const KQ = `<kq note:string="n">\n    let <email:string="" req length(>=5)/>\n        renders <input type="email" bind:value=@email/>\n</>\nrenders <span><*email/></span>`;
+    const W = `<w note:string="w">\n    let <z:int=0/>\n</>\nrenders <div><template><kq/></template><kq/></div>`;
+    const { js, count } = await load(`${KQ}\n${W}`, `<form><*w/><button type="submit">s</button></form>`);
+    expect(js).toMatch(/rt\.validity\(shared_w\w*\(\)\.kids\[0 \/\* kq \*\/\], 1 \/\* email \*\/\)/);
+    expect(js).not.toContain("never constructed");
+    expect(count("kq")).toBe(2);
+  });
+
+  // happy-dom parses SVG / MathML content as HTML (see the header), so these are checked on the emitted module
+  // here, and loaded in Chromium in template-hole-inert-chromium-s485.test.js (CTX there)
+  test("contexts: an HTML `<template>` in `foreignObject` is inert (not built); in a declaration also rendered in `<svg>`, or under a bound `annotation-xml` `encoding`, it is live in one context (built)", () => {
+    const js = (decls, view) => mods.print.printProgram(clean(P(decls, view)).core, "x.client.js", "scrml-runtime.js").js;
+    const fo = js(Q, `<svg><foreignObject><template><kq/></template></foreignObject></svg><kq/>`);
+    expect(factory(fo, "program")).toContain(NEVER(0, "kq"));
+    expect((fo.match(/= mk_kq_\w+\(/g) ?? []).length).toBe(1);
+    const G = `<kg t:string="c">\n  let <q:int=7/>\n</> renders <g>\${q}</g>`;
+    const both = js(`${G}\n<kb t:string="c">\n</> renders <g><template><kg/></template><kg/></g>`, `<svg><kb/></svg><div><kb/></div>`);
+    expect(both).not.toContain("never constructed");
+    expect(factory(both, "kb")).toMatch(/inst\$\.kids\[0 \/\* kg \*\/\] = mk_kg_\w+\(/);
+    const M = `<km t:string="c">\n  let <q:int=7/>\n</> renders <mi>\${q}</mi>`;
+    const enc = js(`${M}\nlet <enc:string="text/html"/>`, `<math><annotation-xml encoding=(@enc)><template><km/></template></annotation-xml></math>`);
+    expect(enc).not.toContain("never constructed");
+    expect(factory(enc, "program")).toMatch(/inst\$\.kids\[0 \/\* km \*\/\] = mk_km_\w+\(/);
   });
 });

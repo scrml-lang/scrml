@@ -1737,7 +1737,8 @@ export function hold(x) {
   }
   if (x instanceof Instance) {
     for (const f of x.fields) hold(f);
-    for (const k of x.kids) hold(k);
+    // S485: a kid slot is empty for a use inside an HTML <template>'s content (never constructed)
+    for (const k of x.kids) if (k !== undefined) hold(k);
   }
 }
 
@@ -1749,7 +1750,7 @@ export function seed(c) {
 /** s482 — an instance's place: every seed it holds, and those of the records it mounts, in field order. */
 export function seedAll(inst) {
   for (const f of inst.fields) seed(f);
-  for (const k of inst.kids) seedAll(k);
+  for (const k of inst.kids) if (k !== undefined) seedAll(k);   // S485: an inert use's slot is empty
 }
 
 /** Allocate an instance record owned by `parentScope`. The factory seeds its fields. */
