@@ -2102,6 +2102,7 @@ export function fixS66(source, opts = {}) {
   // still written where the tree shows an `int`-typed reader and every write is integer.
   const halfMigrated = allSources.some(hasS66Opener);
   const HALF_MIGRATED = "an untyped `int`-valued cell the twin would spell `:number`, in a file / project that may already hold a §66 declaration (an opener or a typed attribute) — impl#1's tree does not show what a §66 declaration reads, so whether an `int`-typed reader exists is not mechanical (it would be E-TYPE-031): reported, untouched";
+  const O35_INT_AS_NUMBER = "an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` context that reads the cell (an `int` cell assignment, an `int` local / return / struct field) would be E-TYPE-031; `int` vs `number` is not mechanical: reported, untouched (write `:int` or `:number`)";
 
   // ---- declarations ----------------------------------------------------------------------------
   // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
@@ -2210,9 +2211,10 @@ export function fixS66(source, opts = {}) {
   // (rule 9 requires `:T` at `persist=` / server / export, and a written base type means the same as
   // the inferred one — rule 6). An `int` result whose int-ness comes only from untyped integer
   // literals or `.length` (`jsNumber` — impl#1 reads those as JS numbers, it has no `int` inference)
-  // is spelled `:number`, as an untyped integer literal cell is: `int` would newly make `/` on the
-  // cell E-INT-DIVISION. An `int` that a DECLARED type gives (an `int` cell, a `-> int` return) stays
-  // `int`, as the existing rules carry an `int` annotation verbatim.
+  // would be spelled `:number` (`int` would newly make `/` on the cell E-INT-DIVISION) — but `:number`
+  // breaks every `int` context that reads the cell, so such a cell is REFUSED (S239 r4 HIGH-C; the
+  // `spelledNumber` marks still type its readers). An `int` that a DECLARED type gives (an `int`
+  // cell, a `-> int` return) stays `int`, as the existing rules carry an `int` annotation verbatim.
   // Anything outside the set stays reported, never guessed.
   {
     // A callee resolves only to a FILE-SCOPE function (S239 r1 L2): not one nested in a function /
@@ -2272,8 +2274,12 @@ export function fixS66(source, opts = {}) {
         const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
       } else {
-        if (res.type === "int" && (res.jsNumber || res.spelledNumber) && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer impl#1 reads as a JS number feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
-        if (halfMigrated && res.type === "int" && res.written === "number") { block(rule, off, HALF_MIGRATED); continue; }
+        // A §66.3-`int` result the twin would spell `:number` is refused UNCONDITIONALLY (S239 r4
+        // HIGH-C): an `int` context that is not a declaration initializer — `@i = @b` into an `int`
+        // cell, `let x: int = @b`, `return @b` in a `-> int` function, an `int` struct field — reads
+        // it as `int` and a written `:number` is E-TYPE-031. No reader scan can be complete, so the
+        // O35(d) path never writes that `:number` (`/` results are `number` by the rules and stay).
+        if (res.type === "int" && res.written === "number") { block(rule, off, O35_INT_AS_NUMBER); continue; }
         if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
         type = res.written;
       }
