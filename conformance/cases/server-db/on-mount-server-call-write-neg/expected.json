@@ -1,14 +1,15 @@
 {
   "id": "server-db-on-mount-server-call-write-neg",
-  "description": "An `<onMount>` body that stores a server call's result in a reactive cell (`@verdict = …` after `[1, 2, 3].some(x => inner(x))`, where `inner` wraps the server function `isOk`) is E-MOUNT-WRITES-STATE: a mount body prepares the outside world and may not write reactive state during the mount, and a write after an awaited server call is still a write of the mount run.",
+  "description": "An `<onMount>` body that stores a server call's result in a reactive cell (`@verdict = …` after `[1, 2, 3].some(x => inner(x))`, where `inner` wraps `isOk`, a function placed on the server by its `?{}` query, §12.2) is E-MOUNT-WRITES-STATE: a mount body prepares the outside world and may not write reactive state during the mount, and a write after an awaited server call is still a write of the mount run.",
   "language-version": "1.0",
   "spec": "§6.7.1a",
-  "rationale": "§6.7.1a \"The no-write rule — E-MOUNT-WRITES-STATE\": \"A mount body SHALL NOT write any reactive cell during the mount, directly or through a called function.\" and \"A write after an `await` (or after a server call the compiler awaits) in the body is still a write of the mount run\". §6.7.1a Semantics: \"The call's return value cannot be stored in a reactive cell from inside the body (that is a write); a result that must land in state is a `<request>`'s job.\" Provenance: this is the shape `server-db/on-mount-server-call-some-runtime` asserted as clean before S486; migrated per ruling:user-voice-scrml.md-S486-on-mount-case-migrate (\"migrate the case\"), which keeps the rule pinned here and the s441 F5 security assertion in that case.",
+  "rationale": "§6.7.1a \"The no-write rule — E-MOUNT-WRITES-STATE\": \"A mount body SHALL NOT write any reactive cell during the mount, directly or through a called function.\" and \"A write after an `await` (or after a server call the compiler awaits) in the body is still a write of the mount run\". §6.7.1a Semantics: \"The call's return value cannot be stored in a reactive cell from inside the body (that is a write); a result that must land in state is a `<request>`'s job.\" Provenance: this is the mount body `server-db/on-mount-server-call-some-runtime` asserted as clean before S486, written in the ruled spellings (`<onMount>`, `let <x:T=v/>`, server placement inferred rather than the retired `server` modifier); migrated per ruling:user-voice-scrml.md-S486-on-mount-case-migrate (\"migrate the case\"), which keeps the rule pinned here and the s441 F5 security assertion in that case. impl#1 (xfail) reads `<onMount>` as an ordinary element: its body becomes a render interpolation (E-IMPL1-ACTION-NOT-AWAITED); separately, impl#1 reads the `let <verdict:string=…/>` declaration as a render-by-tag use (E-CELL-NO-RENDER-SPEC; impl#1 speaks the pre-§66 dialect).",
   "xfail": {
     "impl1-ts": {
       "gap": "g-impl1-mount-writes-state-unemitted-s486",
       "fails": {
         "codes": [
+          "emitted:E-CELL-NO-RENDER-SPEC=1",
           "emitted:E-IMPL1-ACTION-NOT-AWAITED=1",
           "missing:E-MOUNT-WRITES-STATE"
         ]
