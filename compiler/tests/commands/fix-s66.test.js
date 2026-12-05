@@ -124,8 +124,10 @@ describe("§1 rhs-decl", () => {
   });
 
   test("a write-implying modifier (`server`, `persist=`, `debounced=`…) → let, carried into the opener", () => {
-    const out = clean(wrapP(`<v debounced=1s> = 0\n<p>\${@v}</p>`));
-    expect(out).toContain("let <v:number=0 debounced=1s/>");
+    const out = clean(wrapP(`<v debounced=1s> = "a"\n<p>\${@v}</p>`));
+    expect(out).toContain(`let <v="a" debounced=1s/>`);
+    // S486 r1: an untyped int cell under one — its writes come from outside this file's code: unclear
+    refusedInt(wrapP(`<v debounced=1s> = 0\n<p>\${@v}</p>`), "<v debounced=1s> = 0", "a write-implying attribute");
   });
 
   test("a `^{}` meta block makes every cell written", () => {
@@ -640,7 +642,9 @@ describe("§8 the write set (S239 review, HIGH 2) — each layer bites on its ow
     expect(out).toContain("let <n:number=0/>");
   });
   test("HIGH 2b: ref=@x makes the cell `let`", () => {
-    expect(fix("<program>\n<n> = 0\n<div ref=@n>x</div>\n</program>\n").output).toContain("let <n:number=0/>");
+    expect(fix("<program>\n<n> = \"a\"\n<div ref=@n>x</div>\n</program>\n").output).toContain(`let <n="a"/>`);
+    // S486 r1: an untyped int cell written by `ref=` — a write the tree cannot judge: unclear, refused
+    refusedInt("<program>\n<n> = 0\n<div ref=@n>x</div>\n</program>\n", "<n> = 0", "a write impl#1's tree cannot judge");
   });
   test("HIGH 2a: a write in an aux file makes the cell `let`; an unresolvable import makes every cell `let`", () => {
     const src = "<program>\n${ import { Bump } from \"./bump.scrml\" }\n<count> = 0\n<Bump/>\n<p>${@count}</p>\n</program>\n";
