@@ -6530,9 +6530,8 @@ ${
     // s485 (lane s485-lower-rdia-binds, gap g-boot-lower-diamond-ladder-binds-exponential-s485): the test
     // is no longer a search of that string. A search per field of `ys` over the keys so far is
     // quadratic in the list: a Star whose declaration mounts a diamond ladder, each rung binding its
-    // own field (rdia — 2^(n+2)-1 live instances, each named once in the row's Reach), merged its
-    // 32767 fields into the empty row list in 1.8 s at 14 deep (16 deep: 28.6 s), where the walk that
-    // built the list took ~40 ms. Now the keys of `ys` are sorted once (by key, then position — one
+    // own field (rdia — 2^n - 1 live rung instances n deep, each named once in the row's Reach), merged
+    // its 16383 fields into the empty row list in 1.97 of `lower`'s 2.01 s at 14 deep (16 deep: 28.6 s). Now the keys of `ys` are sorted once (by key, then position — one
     // order whatever order the host's sort visits them in), so y is the first of its key among `ys`
     // exactly when it heads its run of equal keys; and a field of `xs` with y's key is found by a
     // binary search of the sorted keys. y is added when it heads its run and no field of `xs` has its
