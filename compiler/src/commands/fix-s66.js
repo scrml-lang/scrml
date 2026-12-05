@@ -517,8 +517,11 @@ function lvalueRoot(e) {
   return null;
 }
 
-/** Enum variants by enum name, from every `type X:enum = { … }` in the given ASTs. */
-function collectEnums(asts) {
+/**
+ * Enum variants by enum name, from every `type X:enum = { … }` in the given ASTs. When `payloads`
+ * is given it receives, per enum, the variants declared WITH a payload (`Serving(angle: int)`).
+ */
+function collectEnums(asts, payloads = null) {
   const enums = new Map();
   for (const ast of asts) {
     walkAst(ast, (n) => {
@@ -536,6 +539,9 @@ function collectEnums(asts) {
       variants.push(cur);
       const names = variants.map((v) => (v.trim().match(/^[A-Za-z_$][\w$]*/) ?? [null])[0]).filter(Boolean);
       enums.set(n.name, new Set(names));
+      if (payloads) {
+        payloads.set(n.name, new Set(variants.filter((v) => /^\s*[A-Za-z_$][\w$]*\s*\(/.test(v)).map((v) => v.trim().match(/^[A-Za-z_$][\w$]*/)[0])));
+      }
     });
   }
   return enums;
@@ -1355,11 +1361,128 @@ function classifyInit(e, text, annotation, enums) {
     return { kind: "expr", valueText: paren(text) };
   }
   if (e.kind === "ident" && typeof e.name === "string" && e.name.startsWith("@") && /^@[A-Za-z_$][\w$]*$/.test(text.trim())) {
-    if (!annotation) return { kind: "blocked", reason: "non-literal initializer needs a type (CTX — O35)" };
-    return { kind: "expr", valueText: text.trim() };
+    // untyped: the type comes from §66.3 rule 5 (O35(d)) — inferOwnValueType, after every literal cell is typed
+    return { kind: "expr", valueText: text.trim(), ...(annotation ? {} : { infer: true }) };
   }
-  if (!annotation) return { kind: "blocked", reason: "non-literal initializer needs a type (CTX — O35)" };
-  return { kind: "expr", valueText: paren(text) };
+  return { kind: "expr", valueText: paren(text), ...(annotation ? {} : { infer: true }) };
+}
+
+// ---------------------------------------------------------------------------
+// §66.3 rules 5–10 (O35(d), RULED S462) — the type of an untyped NON-literal own value
+// ---------------------------------------------------------------------------
+
+const NUMERIC = new Set(["int", "number"]);
+const ARITH_OPS = new Set(["+", "-", "*", "%"]);
+const COMPARE_OPS = new Set(["<", "<=", ">", ">=", "==", "!="]);
+
+/**
+ * §66.3 rule 6: the BASE type — a §53 refinement's predicate and a sequence's grants are dropped
+ * (`int(>0)` → `int`, `int[append]` → `int[]`); `integer` / `boolean` are spelled `int` / `bool`.
+ * Anything else (a union, a struct, an enum, a map) is returned as written.
+ */
+function baseType(t) {
+  let s = String(t).trim();
+  const ref = s.match(/^([A-Za-z_$][\w$]*)\s*\(.*\)$/s);
+  if (ref) s = ref[1];
+  const seq = s.match(/^(.*?)\s*\[[^\]]*\]$/s);
+  if (seq && seq[1] && !/[|\s]/.test(seq[1].trim())) return `${baseType(seq[1])}[]`;
+  if (s === "integer") return "int";
+  if (s === "boolean") return "bool";
+  return s;
+}
+
+/** Two arms / operands of one base type: equal, or `int` with `number` → `number`; else null. */
+function joinBase(a, b) {
+  if (a === b) return a;
+  if (NUMERIC.has(a) && NUMERIC.has(b)) return "number";
+  return null;
+}
+
+/**
+ * The §66.3 rule-5 type of an initializer ExprNode — the inferable set, which is CLOSED:
+ *   (a) a literal (rule 3: an integer literal is `int`, any other numeric literal `number`; string; bool);
+ *       a qualified UNIT variant `E.V` is a literal of `E` (PA reading S462);
+ *   (b) a typed `@ref` — `ctx.cellType(name)` (the type the twin writes, or itself inferred);
+ *   (c) `+ - * %` and unary `-` over numbers (two `int`s → `int`, else `number`); `+` over two strings;
+ *   (c′) `/` over two numbers → `number` (two `int`s is E-INT-DIVISION — reported here, never written);
+ *   (d) a comparison `< <= > >= == !=` over members → `bool`;
+ *   (e) a ternary whose test is a `bool` member and whose arms are members of one base type;
+ *   (f) `.length` of a `string` or a sequence member → `int`;
+ *   (g) a call of a function whose return type is DECLARED (`-> T`) — and a payload variant's
+ *       construction `E.V(…)`, a call whose declared type is `E` (PA reading S462).
+ * Returns `{ type }` or `{ outside: reason }` — never a guess. The INFERRED-AND-PROVEN half of (g) is
+ * not attempted: such a call is reported (the set it accepts is a subset of the rule's — safe).
+ * ctx: { cellType(name) → { type } | { outside }, fnReturn(name) → string | null, enums, payloads }
+ */
+function inferOwnValueType(e, ctx) {
+  const out = (why) => ({ outside: why });
+  if (!e || typeof e !== "object") return out("an initializer impl#1 did not parse");
+  switch (e.kind) {
+    case "lit":
+      if (e.litType === "number") return { type: Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? "")) ? "int" : "number" };
+      if (e.litType === "string") return { type: "string" };
+      if (e.litType === "bool" || e.litType === "boolean") return { type: "bool" };
+      if (e.litType === "template" && !e.hasInterpolation) return { type: "string" };
+      return out(`the literal \`${e.raw ?? e.litType}\``);
+    case "ident":
+      if (typeof e.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(e.name)) return ctx.cellType(e.name.slice(1));
+      return out(`\`${e.name}\` (not a typed \`@ref\`)`);
+    case "unary": {
+      if (e.op !== "-") return out(`the operator \`${e.op}\``);
+      const a = inferOwnValueType(e.argument, ctx);
+      if (a.outside) return a;
+      return NUMERIC.has(a.type) ? { type: a.type } : out(`unary \`-\` over \`${a.type}\``);
+    }
+    case "binary": {
+      const isArith = ARITH_OPS.has(e.op) || e.op === "/";
+      if (!isArith && !COMPARE_OPS.has(e.op)) return out(`the operator \`${e.op}\``);
+      const l = inferOwnValueType(e.left, ctx);
+      if (l.outside) return l;
+      const r = inferOwnValueType(e.right, ctx);
+      if (r.outside) return r;
+      if (COMPARE_OPS.has(e.op)) return { type: "bool" };
+      if (e.op === "+" && l.type === "string" && r.type === "string") return { type: "string" };
+      if (!NUMERIC.has(l.type) || !NUMERIC.has(r.type)) return out(`\`${e.op}\` over \`${l.type}\` and \`${r.type}\``);
+      if (e.op === "/") return l.type === "int" && r.type === "int" ? out("`/` between two `int`s (E-INT-DIVISION)") : { type: "number" };
+      return { type: l.type === "int" && r.type === "int" ? "int" : "number" };
+    }
+    case "ternary": {
+      const t = inferOwnValueType(e.condition, ctx);
+      if (t.outside) return t;
+      if (t.type !== "bool") return out(`a ternary test of type \`${t.type}\``);
+      const a = inferOwnValueType(e.consequent, ctx);
+      if (a.outside) return a;
+      const b = inferOwnValueType(e.alternate, ctx);
+      if (b.outside) return b;
+      const j = joinBase(a.type, b.type);
+      return j ? { type: j } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
+    }
+    case "member": {
+      if (e.optional) return out("an optional chain `?.`");
+      const o = e.object;
+      if (o && o.kind === "ident" && ctx.enums.has(o.name) && ctx.enums.get(o.name).has(e.property)) {
+        return ctx.payloads.get(o.name)?.has(e.property) ? out(`the payload variant \`${o.name}.${e.property}\` (not called)`) : { type: o.name };
+      }
+      if (e.property !== "length") return out(`the member path \`.${e.property}\``);
+      const m = inferOwnValueType(o, ctx);
+      if (m.outside) return m;
+      return m.type === "string" || /\[\]$/.test(m.type) ? { type: "int" } : out(`\`.length\` of \`${m.type}\``);
+    }
+    case "call": {
+      if (e.optional) return out("an optional call `?.()`");
+      const c = e.callee;
+      if (c && c.kind === "member" && !c.optional && c.object?.kind === "ident" && ctx.payloads.get(c.object.name)?.has(c.property)) {
+        return { type: c.object.name };
+      }
+      if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
+        const rt = ctx.fnReturn(c.name);
+        return rt ? { type: baseType(rt) } : out(`the call \`${c.name}(…)\` (no declared, client-side, non-failable \`-> T\`)`);
+      }
+      return out("a call whose return type is not declared");
+    }
+    default:
+      return out(`an initializer of kind '${e.kind}'`);
+  }
 }
 
 /** Does a type expression contain whitespace outside every bracket (`string | not`)? */
@@ -1752,7 +1875,8 @@ export function fixS66(source, opts = {}) {
     for (const target of me.edges) if (!known.has(target)) unextracted.push(`${relative(dirname(resolve(filePath)), base) || basename(base)}: import of ${target} is outside the project`);
   }
   if (unextracted.length > 0) projectUnknown = true;
-  const enums = collectEnums([ast, ...auxAsts]);
+  const enumPayloads = new Map();
+  const enums = collectEnums([ast, ...auxAsts], enumPayloads);
   const block = (rule, off, reason) => {
     const ls = src.lastIndexOf("\n", off - 1) + 1;
     const le = src.indexOf("\n", off);
@@ -1820,6 +1944,10 @@ export function fixS66(source, opts = {}) {
   const intReaders = intReaderCells(cellFiles, resolver);
 
   // ---- declarations ----------------------------------------------------------------------------
+  // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
+  // typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
+  const twinTypes = new Map();
+  const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls }
   for (const { node, stack } of decls) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
@@ -1881,6 +2009,11 @@ export function fixS66(source, opts = {}) {
     } else if (cls.kind === "literal" && !cls.type && !site.annotation) {
       // a literal derived value: the inferred type is fine (string / bool)
     }
+    if (cls.infer) {
+      if (deferred.has(node.name)) { block(rule, off, `two declarations of \`${node.name}\` (O35(d) inference reads one)`); continue; }
+      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls });
+      continue;
+    }
     let type = cls.type ?? site.annotation ?? null;
     // An untyped integer literal is a JS number in impl#1 (`:number`), but a cell an `int`-typed
     // declaration reads must be `int` (else E-TYPE-031). `int` is chosen only when EVERY write to the
@@ -1901,6 +2034,66 @@ export function fixS66(source, opts = {}) {
     const ownValue = bareShape4 ? "" : `=${cls.valueText}`;
     const opener = `${isLet ? "let " : ""}<${node.name}${type ? `:${type}` : ""}${ownValue}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
     edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+    const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
+    if (type || litType) twinTypes.set(node.name, type ?? litType);
+  }
+
+  // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
+  // Rule 5: "An own value written without `:T` whose initializer is not a literal takes its type from
+  // its INITIALIZER, and from nothing else". The type is computed from the inferable set and WRITTEN
+  // (rule 9 requires `:T` at `persist=` / server / export, and a written base type means the same as
+  // the inferred one — rule 6). An `int` result is spelled `:number`, as an untyped integer literal
+  // is (impl#1 has no `int` inference): `int` would newly make `/` on the cell E-INT-DIVISION.
+  // Anything outside the set stays reported, never guessed.
+  {
+    const fnDecls = new Map();
+    walkAst(ast, (n) => { if (n.kind === "function-decl" && typeof n.name === "string") fnDecls.set(n.name, [...(fnDecls.get(n.name) ?? []), n]); });
+    const fnReturn = (name) => {
+      const ds = fnDecls.get(name);
+      if (!ds || ds.length !== 1) return null;
+      const f = ds[0];
+      if (f.canFail || f.isServer || (f.fnKind !== "function" && f.fnKind !== "fn") || typeof f.returnTypeAnnotation !== "string") return null;
+      const rt = f.returnTypeAnnotation.trim();
+      return rt && !/!/.test(rt) ? rt : null;
+    };
+    const inferred = new Map();
+    const visiting = [];
+    const ctx = { enums, payloads: enumPayloads, fnReturn, cellType: null };
+    ctx.cellType = (name) => {
+      const r = resolver.resolveCell(0, name);
+      if (!r || r.file !== 0 || r.decls.length !== 1) return { outside: `\`@${name}\` (not one declaration in this file)` };
+      if (twinTypes.has(name)) return { type: baseType(twinTypes.get(name)) };
+      const dd = deferred.get(name);
+      if (!dd || dd.node !== r.decls[0]) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
+      if (inferred.has(name)) { const got = inferred.get(name); return got.outside ? got : { type: got.written }; }
+      const at = visiting.indexOf(name);
+      if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), name].map((m) => "@" + m).join(" → ")}`, cycle: visiting.slice(at) };
+      visiting.push(name);
+      const res = inferOwnValueType(dd.node.initExpr, ctx);
+      visiting.pop();
+      const fin = res.outside ? res : { type: res.type, written: res.type === "int" ? "number" : res.type };
+      inferred.set(name, fin);
+      return fin.outside ? fin : { type: fin.written };
+    };
+    for (const [name, d] of deferred) {
+      const { node, site, attrToks, isLet, rule, off, cls } = d;
+      ctx.cellType(name);
+      const res = inferred.get(name);
+      let type = null;
+      if (res.outside) {
+        // Rule 8: "A cycle outranks this rule" — on a cycle of derived values E-DERIVED-CIRCULAR-DEP
+        // is reported and E-DECL-TYPE-NOT-INFERABLE is not, so a cycle of `const` cells is written untyped.
+        const cyc = res.cycle;
+        const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
+        if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
+      } else {
+        if (res.type === "int" && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
+        if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
+        type = res.written;
+      }
+      const opener = `${isLet ? "let " : ""}<${name}${type ? `:${type}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
+      edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+    }
   }
 
   // ---- engines -----------------------------------------------------------------------------------
