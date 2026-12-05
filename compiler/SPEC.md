@@ -50228,7 +50228,9 @@ other form ("Inert `<template>` content" above).
 > `true`). *(agent reading: the ruling does not touch §55.17.2 — such a control still counts toward `novalidate`,
 > which is harmless there because the content is not among the form's elements; and a `form=` on such a control is
 > still judged by E-FORM-OWNER-UNRESOLVED / E-BOOTSTRAP-UNSUPPORTED as written, since that sentence is not limited to
-> controls the page mounts.)* **Built by the bootstrap:** the gate pass in `compiler/self-host-v2/lower.scrml` reads
+> controls the page mounts; "where the form shows it" settles a declaration printed in several places — a gate is one
+> form's, so it is judged at the place that form shows the control, not at every place as §24.6 item 4 judges a
+> handle.)* **Built by the bootstrap:** the gate pass in `compiler/self-host-v2/lower.scrml` reads
 > the form's composed subtree, and (`programExt`, lane s486-gate-template-rule) the program markup it collects
 > `form="id"` controls from, with such content cut by one rule, `core.scrml` `inertPruned` / `mountedInert` (the rule
 > the printer uses for the component records it does not construct); an `if=`-hidden `form="id"` control still
