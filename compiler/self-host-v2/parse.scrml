@@ -2441,7 +2441,11 @@ ${
         // `{ return … }` does. (`fail` was admitted here before the ruling, citing
         // a §19.5.2 spelling S454 had removed; `return` fell through to the
         // expression parser and was reported as an undeclared name, E-SCOPE-001.)
-        if (failAhead(sub) || isWord(sub, "return")) {
+        // s486-parse-followups — `break [Label]` / `continue [Label]` are leave statements
+        // too (§18.2 `leave-stmt ::= … | 'break' Label? | 'continue' Label?`; "A bare leave
+        // arm is legal exactly where the braced one is"): the same one-statement block as
+        // `{ break; }`, judged where it is (E-LOOP-001 / E-LOOP-002 outside a loop).
+        if (failAhead(sub) || isWord(sub, "return") || isWord(sub, "break") || isWord(sub, "continue")) {
             const kw: string = cur(sub).text;
             const start: int = cur(sub).start;
             const rf: RStmt = parseStmt(sub);
@@ -2459,13 +2463,6 @@ ${
             const dt: TP = diagAt(sub, "E-DEFER-UNSUPPORTED-SITE", "a `defer` that is the whole unbraced body of an arm has no written block to belong to (§19.16.2) — brace the arm (`.V :> { defer …; }`) or move the `defer` to the enclosing block", cur(sub));
             const rd: RExpr = mkE(dt, cur(sub).start, AExprK.Recovered);
             return { body: AArmBody.ArmExpr(rd.e), lifted: false, bare: false, tp: { toks: tp.toks, i: end, nid: rd.tp.nid, diags: rd.tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn } };
-        }
-        // `break` / `continue` are leave statements too (§18.2), but the bootstrap
-        // has no loops for them to leave.
-        if (isWord(sub, "break") || isWord(sub, "continue")) {
-            const bt: TP = diagAt(sub, "E-BOOTSTRAP-UNSUPPORTED", "a `" + cur(sub).text + "` arm (§18.2 leave statement) needs a loop, and loops are not in the bootstrap", cur(sub));
-            const rb: RExpr = mkE(bt, cur(sub).start, AExprK.Recovered);
-            return { body: AArmBody.ArmExpr(rb.e), lifted: false, bare: false, tp: { toks: tp.toks, i: end, nid: rb.tp.nid, diags: rb.tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn } };
         }
         // s478 — §18.0 / §34 E-MATCH-ARM-MARKUP-IN-VALUE: "A JS-style value-match
         // arm (`match expr { .V :> ... }`) has an arm body that is a MARKUP element"
