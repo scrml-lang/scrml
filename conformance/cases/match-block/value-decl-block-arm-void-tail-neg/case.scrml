@@ -14,7 +14,8 @@ fn statementTail(k: int) -> string {
 }
 
 // The explicit absent value is `lift not;` — the same arm, written to yield `not`,
-// is legal (here the declared result admits it).
+// is legal (here the declared result admits it): `codeCounts` pins that it draws
+// no E-TYPE-001 of its own (review #2229 NIT-3).
 fn liftNotTail(k: int) -> string | not {
     const r = match k {
         1 :> { let acc = "x"; acc = "y"; lift not; },
@@ -25,4 +26,5 @@ fn liftNotTail(k: int) -> string | not {
 
 <page><main>
 <p id="kw-statement-tail">${ statementTail(1) }</p>
+<p id="kw-lift-not-tail">${ liftNotTail(1) }</p>
 </main></page>

@@ -3,7 +3,7 @@
   "description": "§18.4 / §18.5 (S486): a block arm of a value `match` whose last statement is a statement (`acc = \"y\";`) neither yields with `lift` nor leaves, so its type is `void` — a compile error, E-TYPE-001, in a value position. `lift not;` is the explicit absent value. Split from match-block/value-decl-block-arm-keyword-prefixed-tail, whose `statementTail` anchor expected \"renders empty\" under the pre-S469 §18.5 text.",
   "language-version": "1.0",
   "spec": "§18.4",
-  "rationale": "§18.5: \"A block arm body's result type SHALL be the type of its `lift` operand; a block arm with no `lift` has result type `void`.\" §18.4 (S486, ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: \"Compile error (Recommended)\"): in a value position a block arm that neither yields with `lift` nor leaves on every path SHALL be a compile error (E-TYPE-001); an explicit absent value is written `lift not;`. `statementTail` is that arm; `liftNotTail` is the same arm written with `lift not;` and is legal (its declared result is `string | not`).",
+  "rationale": "§18.5: \"A block arm body's result type SHALL be the type of its `lift` operand; a block arm with no `lift` has result type `void`.\" §18.4 (S486, ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: \"Compile error (Recommended)\"): in a value position a block arm that neither yields with `lift` nor leaves on every path SHALL be a compile error (E-TYPE-001); an explicit absent value is written `lift not;`. `statementTail` is that arm; `liftNotTail` is the same arm written with `lift not;` and is legal (its declared result is `string | not`). `codeCounts` pins exactly ONE E-TYPE-001 — `statementTail`'s — so an E-TYPE-001 on `liftNotTail` would fail the case (presence-only `codes` could not tell).",
   "expect": {
     "codes": [
       "E-TYPE-001"
@@ -11,13 +11,17 @@
     "notCodes": [
       "E-ARM-TAIL-VALUE",
       "E-CODEGEN-INVALID-LOGIC"
-    ]
+    ],
+    "codeCounts": {
+      "E-TYPE-001": 1
+    }
   },
   "xfail": {
     "impl1-ts": {
       "gap": "g-impl1-value-match-void-arm-accepted-s486",
       "fails": {
         "codes": [
+          "codeCounts:code 'E-TYPE-001' fired 0 time(s), expected exactly 1",
           "missing:E-TYPE-001"
         ]
       }
