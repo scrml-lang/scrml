@@ -117,7 +117,8 @@
 
 import { splitBlocks } from "../block-splitter.js";
 import { buildAST } from "../ast-builder.js";
-import { parseExprToNode, deepEqualExprNode, captureTrailingContentWarnings, hasLostTrailingContent, parseStatements, esTreeToExprNode } from "../expression-parser.ts";
+import { parseExprToNode, deepEqualExprNode, captureTrailingContentWarnings, hasLostTrailingContent, parseStatements, esTreeToExprNode, guardCallArmsRaw } from "../expression-parser.ts";
+import { exprGuardArmBodies } from "../guard-arm-bodies.ts";
 import { buildImportGraph, resolveModulePathNative, isStdlibImport } from "../module-resolver.js";
 import { parseComponentBody } from "../component-expander.ts";
 import { sliceTemplateText } from "../interpolation-extent.ts";
@@ -981,6 +982,9 @@ function nodeEvents(n, push) {
   }
 }
 
+/** `@x is …` — one cell's §42 test, which impl#1 keeps as raw text (group 1: the cell). */
+const IS_TEST_TEXT = /^\(?\s*@([A-Za-z_$][\w$]*)\s+is\s+(?:not\s+)?[\w$.]+\s*\)?$/;
+
 /** Events of a raw string impl#1 holds, through impl#1's parsers (see the section header). */
 function rawTextEvents(str, filePath, stack) {
   const names = [...new Set(mentionsIn(str))];
@@ -1013,8 +1017,12 @@ function rawTextEvents(str, filePath, stack) {
     stack.add(str);
     try { return componentEvents(str, "Fragment", filePath, stack); } finally { stack.delete(str); }
   }
-  // 4. unreadable: every mention is a write of unknown kind
-  return names.map((name) => ({ name, w: "unknown" }));
+  // `@x is …` (§42 presence / variant / value test — impl#1 keeps `is` as raw text): a test of one
+  // cell, no write (the use walk reads the same text the same way, escapeUses)
+  if (IS_TEST_TEXT.test(str)) return [];
+  // 4. unreadable: every mention is a write of unknown kind (`unread`: no parser read the text — see
+  //    walkEvents for the one case a parsed sibling accounts for it)
+  return names.map((name) => ({ name, w: "unknown", unread: true }));
 }
 
 /**
@@ -1094,13 +1102,54 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
         if (seg.kind === "expr" && seg.text.includes("@")) for (const ev of rawTextEvents(seg.text, filePath, stack)) push({ ...ev, span: own });
       }
     }
+    // An expression-position `!{ … }` (`<operand>.__scrml_guard__("!{ … }")`): its arms are held as a
+    // string literal; read them with impl#1's ONE reader of such arms (guard-arm-bodies.ts) — an arm
+    // it cannot parse comes back as an escape hatch over its text (→ unknown, fail closed).
+    const guarded = isNode && n.kind === "call" && guardCallArmsRaw(n) !== null;
+    if (guarded) walkEvents(exprGuardArmBodies(n), filePath, push, own, stack, true);
+    // A raw string impl#1's parsers cannot read at all yields `unknown` for each `@name` in it — except
+    // a name the node's PARSED children hold as code (an `@x` identifier, a write node's target): the
+    // raw text is then the source impl#1 parsed those children from (an attribute's `raw` beside its
+    // `exprNode` / `handlerBlock`), and their events are the writes (S239 #2233 r1; the use walk's
+    // parsedMentions rule). A lexical write site they do not cover stays unknown (intWriteVerdict).
+    let held = null;
     for (const [k, v] of Object.entries(n)) {
-      if (k === "span" || (body !== null && k === "raw") || (sqlQuery && k === "query")) continue;
-      if (typeof v === "string") { if (v.includes("@")) for (const ev of rawTextEvents(v, filePath, stack)) push({ ...ev, span: own }); }
+      if (k === "span" || (body !== null && k === "raw") || (sqlQuery && k === "query") || (guarded && k === "args")) continue;
+      if (typeof v === "string") {
+        if (!v.includes("@")) continue;
+        for (const ev of rawTextEvents(v, filePath, stack)) {
+          if (ev.unread && isNode && (held ??= codeMentions(Object.values(n).filter((z) => z && typeof z === "object"))).has(ev.name)) continue;
+          const { unread, ...e } = ev;
+          push({ ...e, span: own });
+        }
+      }
       else if (v && typeof v === "object") visit(v, own);
     }
   };
   visit(root, ownerSpan);
+}
+
+/**
+ * The cells an object graph of impl#1 nodes holds AS CODE: an `@name` identifier (ExprNode `ident`,
+ * ESTree `Identifier`), a write node's target (`@x = v` → a state-decl named `x`; a reactive mutation's
+ * target) — and the same inside an expression-position `!{}` guard's arms (read with impl#1's arm
+ * reader). Text in strings is NOT code here (contrast deepMentions).
+ */
+function codeMentions(obj) {
+  const out = new Set();
+  const seen = new WeakSet();
+  const visit = (n) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const x of n) visit(x); return; }
+    if ((n.kind === "ident" || n.type === "Identifier") && typeof n.name === "string" && n.name.startsWith("@")) out.add(n.name.slice(1));
+    if (n.kind === "state-decl" && typeof n.name === "string") out.add(n.name);
+    if ((n.kind === "reactive-array-mutation" || n.kind === "reactive-nested-assign") && typeof n.target === "string") out.add(n.target.replace(/^@/, ""));
+    if (n.kind === "call" && guardCallArmsRaw(n) !== null) visit(exprGuardArmBodies(n));
+    for (const [k, v] of Object.entries(n)) if (k !== "span" && v && typeof v === "object") visit(v);
+  };
+  visit(obj);
+  return out;
 }
 
 const EVENTS_MEMO = new WeakMap();
@@ -1773,7 +1822,7 @@ export function useEvents(root, cx) {
       if (r && sink.k === "neutral") return stmtsUses({ es: r, raw }, { ...x, ret: sinkUnclear("a `return` in a handler body") });
       // `@x is …` (§42 presence / variant / value test — impl#1 keeps `is` as raw text): a bool test
       // of one cell, whatever its numeric kind
-      const is = raw.match(/^\(?\s*@([A-Za-z_$][\w$]*)\s+is\s+(?:not\s+)?[\w$.]+\s*\)?$/);
+      const is = raw.match(IS_TEST_TEXT);
       if (is) return push(is[1], SINK_NEUTRAL, x);
     }
     return mentions(raw || e, sinkUnclear("an expression impl#1 keeps as raw text (an escape hatch)"), x);
