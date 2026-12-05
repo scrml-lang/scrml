@@ -120,6 +120,7 @@ import { buildAST } from "../ast-builder.js";
 import { parseExprToNode, deepEqualExprNode, captureTrailingContentWarnings, hasLostTrailingContent, parseStatements, esTreeToExprNode } from "../expression-parser.ts";
 import { buildImportGraph, resolveModulePathNative, isStdlibImport } from "../module-resolver.js";
 import { parseComponentBody } from "../component-expander.ts";
+import { sliceTemplateText } from "../interpolation-extent.ts";
 import { isUniversalCorePredicate } from "../validator-catalog.ts";
 import { applyMigrations } from "./migrate.js";
 import { fixArmPipe } from "./fix-arm-pipe.js";
@@ -1061,6 +1062,17 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
     if (isNode && n.kind === "comment") return;
     let own = owner;
     if (!fixed && isNode && !EXPR_KINDS.has(n.kind) && n.span && typeof n.span.start === "number" && typeof n.span.end === "number") own = { start: n.span.start, end: n.span.end };
+    // A QUOTED attribute value is data (§5 — "a string literal emitted as data … not scrml source";
+    // a quoted event handler is E-ATTR-QUOTED-HANDLER): it writes nothing. Holding `${…}` it is a live
+    // template (§5.5.3) whose interpolations ARE code — each read with impl#1's parsers (S239 #2233
+    // HIGH-1). A lexical write site in its text stays uncovered (intWriteVerdict → unknown).
+    if (isNode && n.kind === "string-literal" && typeof n.value === "string") {
+      if (!n.value.includes("${")) return;
+      for (const seg of sliceTemplateText(n.value, { bare: true }).segments) {
+        if (seg.kind === "expr" && seg.text.includes("@")) for (const ev of rawTextEvents(seg.text, filePath, stack)) push({ ...ev, span: own });
+      }
+      return;
+    }
     if (isNode) nodeEvents(n, (ev) => push({ ...ev, span: own }));
     // A component definition's markup body is read with impl#1's component-body parser.
     const body = isNode ? componentBodyOf(n) : null;
@@ -1555,25 +1567,23 @@ export function useEvents(root, cx) {
     return id;
   };
 
-  /** `${…}` segments of a template literal: each one read as an expression into text (neutral). */
-  const templateUses = (raw, x) => {
-    const s = String(raw ?? "");
-    let rest = s;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === "\\") { i++; continue; }
-      if (s[i] !== "$" || s[i + 1] !== "{") continue;
-      const j = skipBalanced(s, i + 1);
-      const seg = s.slice(i + 2, j - 1);
-      rest = rest.replace(s.slice(i, j), "");
+  /**
+   * `${…}` segments of a template literal — or, `bare`, of a QUOTED attribute value holding `${…}`
+   * (§5.5.3: a live template; S239 #2233 HIGH-1) — sliced by impl#1's own slicer (the one codegen
+   * emits from, `sliceTemplateText`): each interpolation read as an expression into text (neutral,
+   * a §14.13.1 text sink); one impl#1's parser cannot read → its mentions are unclear. The text
+   * around them is data (a template's literal parts / a quoted value, §5).
+   */
+  const templateUses = (raw, x, bare = false) => {
+    for (const seg of sliceTemplateText(String(raw ?? ""), { bare }).segments) {
+      if (seg.kind !== "expr") { mentions(seg.text, SINK_NEUTRAL, x); continue; }
       let e = null;
       try {
-        e = captureTrailingContentWarnings(() => parseExprToNode(seg, cx.filePath, 0)).result;
+        e = captureTrailingContentWarnings(() => parseExprToNode(seg.text, cx.filePath, 0)).result;
       } catch { e = null; }
       if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, SINK_NEUTRAL, x);
-      else mentions(seg, sinkUnclear("an interpolation of a template literal impl#1's parser does not read"), x);
-      i = j - 1;
+      else mentions(seg.text, sinkUnclear("an interpolation of a template literal impl#1's parser does not read"), x);
     }
-    mentions(rest, SINK_NEUTRAL, x); // the literal text around the interpolations
   };
 
   const callUses = (c, args, sink, x) => {
@@ -1829,10 +1839,14 @@ export function useEvents(root, cx) {
     let inner = isNode ? { ...xm, where: `a \`${n.kind}\`` } : xm;
     if (isNode) {
       switch (n.kind) {
+        case "string-literal":
+          // a quoted attribute value holding `${…}` is a live template (§5.5.3): its interpolations
+          // are code — never prose (S239 #2233 HIGH-1)
+          if (typeof n.value === "string" && n.value.includes("${")) return templateUses(n.value, xm, true);
+          return mentions(n.value, SINK_NEUTRAL, xm); // an attribute's literal text (data, §5)
         case "comment":
         case "text":
-        case "string-literal":
-          return mentions(n.value, SINK_NEUTRAL, xm); // prose / an attribute's literal text
+          return mentions(n.value, SINK_NEUTRAL, xm); // prose
         case "sql": {
           // `${@x}` / `${local}` in a query is a bound parameter: its numeric kind does not matter
           mentions(n, SINK_NEUTRAL, xm);
@@ -3175,10 +3189,14 @@ export function fixS66(source, opts = {}) {
       }
     });
     // Writes: `:int` needs every write provably integer (an undecided cell's value counts as integer
-    // here — the use walk records it as flowing into this one); anything else is a number-only use.
+    // here — the use walk records it as flowing into this one). A write whose value is not provably
+    // integer is a number-only use (the ruling's "float write"); a write the tree cannot judge — or a
+    // write-implying attribute, whose writes come from outside the program's own text — is UNCLEAR:
+    // the ruling's number-only bucket is "`/`, float write", and "unclear → refuse" (S239 #2233 HIGH-1).
     for (const [name, u] of undecided) {
       const v = u.writeAttr ? "unknown" : intWriteVerdict(name, cellFiles, resolver, own);
-      if (v !== "int") cells.get(name).uses.push({ cls: "number", why: u.writeAttr ? "a write-implying attribute (its writes are not judged)" : v === "not-int" ? "a write whose value is not provably an integer" : "a write impl#1's tree cannot judge" });
+      if (v === "not-int") cells.get(name).uses.push({ cls: "number", why: "a write whose value is not provably an integer" });
+      else if (v !== "int") cells.get(name).uses.push({ cls: "unclear", why: u.writeAttr ? "a write-implying attribute (its writes are not judged)" : "a write impl#1's tree cannot judge" });
     }
 
     const decided = decideIntCells(cells);
