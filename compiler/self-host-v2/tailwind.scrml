@@ -858,20 +858,29 @@ ${
         return ["auto", "none", "inherit", "initial", "unset", "revert", "revert-layer", "currentColor", "transparent"];
     }
 
-    // impl#1 validateArbitraryCss: the bracket content `raw` → its kind and CSS text, or the reason it is refused.
+    // §26.4.1: the bracket content `raw` → its kind and CSS text, or the reason it is refused —
+    // impl#1's validateArbitraryCss (`validateShape`), and then the two refusals impl#1 lacks
+    // (ruling:user-voice-scrml.md-S486-arbitrary-quote-backslash-reject): a `\` or an unbalanced
+    // `'` / `"` would put an escaped delimiter or an unterminated CSS string into the sheet, which
+    // then swallows the rules after it; the reader refuses the same text written by hand ("this
+    // CSS string is never closed"). Checked after the shape, so every value impl#1 refuses keeps
+    // impl#1's reason. The whole value is checked: its quotes and `\` reach the CSS unchanged.
     fn validateArbitrary(raw: string) -> ArbV {
+        const v: ArbV = validateShape(raw);
+        if (v.err.length > 0) return v;
+        if (raw.indexOf("\\") >= 0) return arbErr("invalid character (backslash) in `" + raw + "` — a `\\` would escape the CSS that follows it");
+        if (!balancedQuotes(raw)) return arbErr("a CSS string is never closed in `" + raw + "` (an unbalanced quote)");
+        return v;
+    }
+
+    // impl#1 validateArbitraryCss.
+    fn validateShape(raw: string) -> ArbV {
         if (raw.length == 0) return arbErr("empty bracket value `[]`");
         if (anySpace(raw)) return arbErr("whitespace not permitted inside [] (in `" + raw + "`)");
         if (raw.indexOf(";") >= 0 || raw.indexOf("{") >= 0 || raw.indexOf("}") >= 0 || raw.indexOf("<") >= 0 || raw.indexOf(">") >= 0) {
             return arbErr("invalid character in arbitrary value `" + raw + "`");
         }
         if (raw.indexOf("`") >= 0) return arbErr("invalid character (backtick) in `" + raw + "`");
-        // §26.4.1 (ruling:user-voice-scrml.md-S486-arbitrary-quote-backslash-reject): a `\` or an
-        // unbalanced quote would put an escaped delimiter or an unterminated CSS string into the
-        // sheet, which then swallows the rules after it — the reader refuses the same text written
-        // by hand ("this CSS string is never closed"), so the bracket value is refused here too
-        if (raw.indexOf("\\") >= 0) return arbErr("invalid character (backslash) in `" + raw + "`");
-        if (!balancedQuotes(raw)) return arbErr("unbalanced quote in `" + raw + "` (a CSS string must close inside the brackets)");
         // a quoted string, before the list split (its `_` are spaces within one token)
         if (raw.length >= 2) {
             const q: string = raw.substring(0, 1);
@@ -888,7 +897,7 @@ ${
             let first = true;
             for (const part of parts) {
                 if (part.length == 0) return arbErr("empty list segment in `" + raw + "` (consecutive '_' or trailing '_')");
-                const sub: ArbV = validateArbitrary(part);
+                const sub: ArbV = validateShape(part);
                 if (sub.err.length > 0) return sub;
                 css = first ? sub.css : css + " " + sub.css;
                 first = false;
