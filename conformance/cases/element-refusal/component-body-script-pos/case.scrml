@@ -1,4 +1,4 @@
 <program>
-${ const Card = <div class="card"><script>x</script></div> }
+${ const Card = <div class="card"><script>x</script></div>; }
 <Card/>
 </program>

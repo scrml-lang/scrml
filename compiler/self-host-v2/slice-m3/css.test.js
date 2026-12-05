@@ -180,6 +180,27 @@ describe("shim — legacy mappings (graded through the CSS seam)", () => {
     expect(out).not.toContain("@scope");
   });
 
+  // last-wins is over the `@apply` expansions only; the author's declarations are kept, in source
+  // order (ruling:user-voice-scrml.md-S486-apply-dedup-own-only) — impl#1's AST, the bootstrap's rule
+  test("s486 §26.8: `@apply` in a rule → the utilities' declarations in source order, last-wins per property", () => {
+    const out = cssOf(`<program>
+  #{
+      .btn { color: red; @apply px-4 text-white; }
+      .card { @apply ring-2 shadow-lg; }
+      .v { display: -webkit-box; display: flex; @apply p-4; @apply p-2; }
+      .e { @apply text-white; color: red; }
+  }
+  <button class="btn">Go</button>
+</program>
+`);
+    expect(out).toContain("  .btn { color: red; padding-left: 1rem; padding-right: 1rem; color: #ffffff; }");
+    // r2 (review LOW-1r): a LATER author declaration never drops an earlier `@apply` one
+    expect(out).toContain("  .e { color: #ffffff; color: red; }");
+    expect(out).toContain("  .v { display: -webkit-box; display: flex; padding: 0.5rem; }");
+    const card = out.slice(out.indexOf(".card {"));
+    expect(card.slice(0, card.indexOf("}")).match(/box-shadow:/g).length).toBe(1);
+  });
+
   test("no `<program>` → no reset (the reset is the app's; §65.3.4 / §65.8 'emitted once')", () => {
     const r = ingest(`<div id="x">hi</div>\n`).results[0];
     expect(r.why).toEqual([]);
@@ -244,6 +265,9 @@ ${body}
     expect(whyOf(comp(".btn { color: red !important; }")).some((w) => w.includes("§65.7"))).toBe(true);
     expect(whyOf(comp("@media (min-width: 700px) { .btn { color: red; } }")).some((w) => w.includes("@media"))).toBe(true);
     expect(whyOf(comp(".btn { &:hover { color: red; } }")).some((w) => w.includes("empty value"))).toBe(true);
+    // s486: an `@apply` token the utility table refuses (impl#1's front end reports E-APPLY-*)
+    const prose = whyOf(`<program>\n  #{\n      .btn { @apply prose; }\n  }\n  <button class="btn">Go</button>\n</program>\n`);
+    expect(prose.some((w) => w.includes("`@apply prose`") && w.includes("§26.8.2"))).toBe(true);
     const el = whyOf(`<program>\n  <div>\n    #{ color: red; }\n    <span class="x">x</span>\n  </div>\n</program>\n`);
     expect(el.some((w) => w.includes("at element level"))).toBe(true);
   });

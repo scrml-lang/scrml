@@ -1,5 +1,5 @@
 <program>
 <count> = 3
-console.log(@count)
+console.log(@count);
 <p id="p">done</p>
 </program>

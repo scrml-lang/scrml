@@ -5,7 +5,7 @@
   <channel name="chat" onclient:open=onOpen(x, 1)>
     <count> = 0
     function onOpen(e, n) {
-      @count = n
+      @count = n;
     }
   </channel>
 

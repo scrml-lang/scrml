@@ -4,10 +4,10 @@
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
     ${
-      import { hash } from "scrml:crypto"
+      import { hash } from "scrml:crypto";
       function rehash(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        return hash("argon2", u.passwordHash)
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        return hash("argon2", u.passwordHash);
       }
     }
   </db>

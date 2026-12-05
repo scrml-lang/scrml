@@ -1,15 +1,15 @@
 {
   "id": "server-db-on-mount-server-call-some-runtime",
-  "description": "SECURITY (s441, F5). An `on mount` block declares a helper wrapping a server call and uses it in a `.some` callback. The server answers false for every element, so `.some` MUST be false (\"rejected\"). Before s441 the mount body only awaited DIRECT server calls in statement positions: the helper was emitted sync and `.some` saw a Promise per element — \"accepted\" for every input. The helper is now emitted async and the callback lifted to the awaited combinator, exactly as in a function body.",
+  "description": "SECURITY (s441, F5). An `on mount` block declares a helper wrapping a server call and uses it in a `.some` callback. The server answers false for every element, so `.some` MUST be false (\"rejected\"). Before s441 the mount body only awaited DIRECT server calls in statement positions: the helper was emitted sync and `.some` saw a Promise per element — \"accepted\" for every input. The helper is now emitted async and the callback lifted to the awaited combinator, exactly as in a function body. The mount body writes no reactive cell (§6.7.1a no-write rule): it hands the awaited result to a click listener on `#check` (outside code, rule 3m), and the listener writes `@verdict` when the button is clicked.",
   "language-version": "1.0",
   "source-test": "compiler/tests/unit/s441-async-escape-f4-f5.test.js",
-  "spec": "§13.2",
-  "rationale": "§13.2: every server call site SHALL be awaited and any function containing one SHALL be async — in an `on mount` block (§6.7.1a) as in a function body (ruling S440 JS-WAT #11).",
+  "spec": "§13.2, §6.7.1a",
+  "rationale": "§13.2: every server call site SHALL be awaited and any function containing one SHALL be async — in an `on mount` block (§6.7.1a) as in a function body (ruling S440 JS-WAT #11). §6.7.1a \"The no-write rule\" rule 3m: \"A function value handed to OUTSIDE code is not counted — an event subscription (`el.addEventListener(\\\"keydown\\\", fn)`) … The outside world calls it later, as it would an `onclick=` handler, and a write it makes then is an ordinary local write\". Provenance: before S486 the body wrote `@verdict = any ? …` directly, which §6.7.1a makes E-MOUNT-WRITES-STATE while the case expected no codes; migrated per ruling:user-voice-scrml.md-S486-on-mount-case-migrate (\"migrate the case\"). The write form is now pinned as an error by `server-db/on-mount-server-call-write-neg`.",
   "expect": {
     "codes": [],
-    "notCodes": ["E-SERVER-FN-IN-SYNC-CALLBACK", "E-ASYNC-FN-ESCAPES-AS-VALUE"],
+    "notCodes": ["E-SERVER-FN-IN-SYNC-CALLBACK", "E-ASYNC-FN-ESCAPES-AS-VALUE", "E-MOUNT-WRITES-STATE", "E-MOUNT-WRITE-UNPROVEN"],
     "serverStub": { "isOk": false },
-    "input": [{ "wait": "settle" }],
+    "input": [{ "wait": "settle" }, { "click": "#check" }, { "wait": "settle" }],
     "state": { "verdict": "rejected" },
     "domAnchored": [{ "selector": "#out", "text": "rejected" }]
   }

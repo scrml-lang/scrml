@@ -11,9 +11,9 @@ ${
     // F2: a braced leaving block in a returned multi-scrutinee match
     function early(a: K, b: K) -> string {
         return match (a, b) {
-            (.A, .A) :> { @log = @log + "side;"; return "early" },
+            (.A, .A) :> { @log = @log + "side;"; return "early"; },
             _ :> "other"
-        }
+        };
     }
     // F5 inverse: a `break` of an inner loop is not a leave of the match
     function inner(k: K) -> number {
@@ -29,14 +29,14 @@ ${
             (.A, .A) :> risky(n)?,
             _ :> @log = @log + "x"
         }
-        @log = @log + "after;"
+        @log = @log + "after;";
     }
     function viaDecl(a: K, b: K, n: number)! E {
         const r = match (a, b) {
             (.A, .A) :> risky(n)?,
             _ :> 0
-        }
-        @log = `${@log}r=${r};`
+        };
+        @log = `${@log}r=${r};`;
     }
     function go() {
         const first = early(K.A, K.A);

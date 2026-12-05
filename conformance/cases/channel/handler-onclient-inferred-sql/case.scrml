@@ -3,8 +3,8 @@
   <channel name="lobby" onclient:open=onOpen(e)>
     <count> = 0
     function onOpen(e) {
-      const rows = ?{`SELECT id FROM users`}.all()
-      @count = rows.length
+      const rows = ?{`SELECT id FROM users`}.all();
+      @count = rows.length;
     }
   </channel>
 

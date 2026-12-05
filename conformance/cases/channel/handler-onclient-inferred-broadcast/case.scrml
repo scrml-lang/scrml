@@ -3,7 +3,7 @@
   <channel name="lobby" onclient:open=onOpen(e)>
     <joined> = 0
     function onOpen(e) {
-      broadcast({ joined: true })
+      broadcast({ joined: true });
     }
   </channel>
 

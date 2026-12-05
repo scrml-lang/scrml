@@ -5,7 +5,7 @@ ${
   server function suggest(x: number) { return [x]; }
 }
 <request id="hunt" deps=[@u]>
-  ${ @hits = suggest(@u.id) }
+  ${ @hits = suggest(@u.id); }
 </>
 <p>${@hits}</p>
 </program>

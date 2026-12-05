@@ -1,5 +1,5 @@
 <program>
-${ const MyComponent = <div class="card"/> }
+${ const MyComponent = <div class="card"/>; }
 ^{
   lift(MyComponent);
 }

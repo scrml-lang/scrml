@@ -185,7 +185,8 @@ describe("3 — a value `if` as an arm's one-expression brace (§7.2.2 rule 3, �
 
   test("the value reading's own rules: an assignment branch is E-ASSIGN-POSITION; statements after the `if` make the brace a block", () => {
     expect(codes(P(`    function h(k: K, c: bool) -> int { return match k { .A :> { if (c) { @n = 1; } else { 2 } }, else :> 0 }; }`))).toEqual(["E-ASSIGN-POSITION"]);
-    expect(codes(P(`    function h(k: K, c: bool) -> int { return match k { .A :> { if (c) { one(); } one(); lift 2; }, else :> 0 }; }`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    // a block (s486-match-block-arms: built — a `return` operand is a statement's whole value)
+    expect(codes(P(`    function h(k: K, c: bool) -> int { return match k { .A :> { if (c) { one(); } one(); lift 2; }, else :> 0 }; }`))).toEqual([]);
   });
 });
 

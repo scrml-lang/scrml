@@ -5,10 +5,10 @@
         <expanded>: bool = false
 
         function goReady() {
-            @phase = .Ready
+            @phase = .Ready;
         }
         function goIdle() {
-            @phase = .Idle
+            @phase = .Idle;
         }
     }
     <button id="to-ready" onclick=goReady()>ready</button>

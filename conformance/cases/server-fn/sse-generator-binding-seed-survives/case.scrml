@@ -1,10 +1,10 @@
 ${
     type Phase:enum = { Idle  Active }
     server function* tick() {
-        while (true) { yield { state: Phase.Active, n: 1 } }
+        while (true) { yield { state: Phase.Active, n: 1 }; }
     }
     <status> = { state: Phase.Idle, n: 0 }
-    @status = tick()
+    @status = tick();
 }
 <p id="n">n: ${@status.n}</p>
 <div id="phase">

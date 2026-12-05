@@ -5,9 +5,9 @@
   <db src="app.db" protect="passwordHash, pin" tables="users">
     ${
       function getUser(id) {
-        let a = ?{`SELECT * FROM users WHERE id = ${id}`}.get()
-        let b = ?{`SELECT id, pin FROM users WHERE id = ${id}`}.get()
-        return { ...a, ...b.reveal("pin") }
+        let a = ?{`SELECT * FROM users WHERE id = ${id}`}.get();
+        let b = ?{`SELECT id, pin FROM users WHERE id = ${id}`}.get();
+        return { ...a, ...b.reveal("pin") };
       }
     }
   </db>

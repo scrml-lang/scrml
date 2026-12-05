@@ -3,10 +3,10 @@ ${
     function toggle(id: number) {
         @todos = @todos.map(t => {
             if (t.id == id) {
-                return { ...t, done: !t.done }
+                return { ...t, done: !t.done };
             }
-            return t
-        })
+            return t;
+        });
     }
 }
 <ul id="todos">

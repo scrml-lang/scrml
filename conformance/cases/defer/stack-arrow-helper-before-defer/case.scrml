@@ -11,9 +11,9 @@ ${
         defer D("d;");
         let total = n * 2;
         function count(xs) {
-            return xs.filter((x) => { return x > 1; }).length
+            return xs.filter((x) => { return x > 1; }).length;
         }
-        return total
+        return total;
     }
 
     function go() {

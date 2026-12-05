@@ -1,6 +1,6 @@
 <program>
 ${
-  @userId = 1
+  @userId = 1;
   function authenticate(x: string) { return x; }
 }
 <request id="profile">

@@ -5,14 +5,14 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function setv(o, v) {
-        o.x = v
+        o.x = v;
       }
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        let h = u.passwordHash
-        const o = {}
-        setv(o, h)
-        return o
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        let h = u.passwordHash;
+        const o = {};
+        setv(o, h);
+        return o;
       }
     }
   </db>

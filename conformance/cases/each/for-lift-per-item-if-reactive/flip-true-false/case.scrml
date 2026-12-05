@@ -3,15 +3,15 @@ ${
     function hide(id: number) {
         @rows = @rows.map(r => {
             if (r.id == id) {
-                return { ...r, on: false }
+                return { ...r, on: false };
             }
-            return r
-        })
+            return r;
+        });
     }
 }
 <ul id="list">${
     for (let it of @rows) {
-        lift <li class="row" data-id=it.id if=it.on><span class="nm">${it.name}</span></li>
+        lift <li class="row" data-id=it.id if=it.on><span class="nm">${it.name}</span></li>;
     }
 }</ul>
 <button id="hide1" onclick=hide(1)>hide1</button>

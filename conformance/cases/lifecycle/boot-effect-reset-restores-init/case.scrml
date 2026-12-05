@@ -7,7 +7,7 @@ ${
         reset(@tasks);
     }
 }
-const loadTasks = () => [1, 2]
+const loadTasks = () => [1, 2];
 <engine for=Phase initial=.Loading effect=${
     @tasks = loadTasks()
     @phase = @tasks.length == 0 ? .Empty : .Editing

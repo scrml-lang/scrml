@@ -3,13 +3,13 @@
   <channel name="chat" onclient:open=onOpen(e) onclient:close=onClose() onclient:error=onError(err)>
     <status> = "connecting"
     function onOpen(e) {
-      @status = "connected"
+      @status = "connected";
     }
     function onClose() {
-      @status = "disconnected"
+      @status = "disconnected";
     }
     function onError(err) {
-      @status = "error"
+      @status = "error";
     }
   </channel>
 

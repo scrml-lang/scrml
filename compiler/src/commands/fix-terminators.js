@@ -52,6 +52,28 @@
  * rule 3); a `return` whose value would start on the next line (dpa-073 reads `return⏎expr;` as
  * returning `expr`, impl#1 may not — reported, never guessed).
  *
+ * S486 (s486-semi-rule-fix — the defects #2223 found over conformance/cases; impl#1 accepts all of them,
+ * so its verify cannot catch them). §7.2.2 rule 2 "items delimited by their own closer" and block-like
+ * statements take no `;`: a body-top `"…"` display-text literal, and a `${ … }` inside one (an
+ * interpolation, rule 3 — never a statement list); a §66.13.5 `invariant (…) [label]` clause after a
+ * declaration's closer or on a `type X:struct = { … }`; a lifecycle element that renders nothing
+ * (`<effect>`, `<request>`, `<timer>`, `<poll>`, `<timeout>`, `<onMount>`) standing alone in a statement
+ * list; a labelled loop or block; a `class` declaration. A markup ref `<#id>` is a value (`<#r>.refetch()`
+ * takes its `;`). Whether bare RENDER markup used as a statement in a logic body takes `;` is owner-pending
+ * and keeps the behaviour it had. A line ending in `.` before a line that starts with a declaration keyword
+ * is an unknown boundary (reported). A statement list is terminated WHOLE or left as written: when one of
+ * its `;` cannot be placed (planner) or is withdrawn (verify), none of the others goes in.
+ *
+ * S486 r1 (the #2225 review). The clause reading of `invariant (…)` needs a REAL declaration before it
+ * (§66.13.5 rule 2): a §66 declaration opener as the bootstrap classifies it (`declOpenerAt`), a
+ * `type X:struct` body, or the `renders <…>` of a declaration's tail — after a render element, a `:enum`
+ * type, a legacy `<x> = v` or a bare `renders`, `invariant(x)` is a call and takes its `;`. The planner's
+ * "cannot be placed" now also covers: markup first on its line after a statement in a logic body
+ * (`a = 1⏎<p>hi</p>⏎z = 9`, read as a legacy `<x` head that runs on over the next line — its list is
+ * refused, noted); and a body-top run with a quote left open before a `${ … }` that is not a `"…"` literal
+ * opening its line (`Don't panic`, `/"/` — the run is refused, noted). A statement that runs on past its
+ * region (`const C =` before a markup sibling) is not a refusal: its `;` is not this list's to place.
+ *
  * Arms: in a `match … { }` and a `!{ }` handler, an arm ends where the next arm's head begins — a
  * line (outside brackets) that carries an arm separator `:>` / `=>` / `->` — or at a `,`. A `,` is
  * inserted after every arm that another arm follows; the trailing `,` stays optional (left as
@@ -128,6 +150,17 @@ const HEAD_MODIFIERS = new Set(["export", "server", "async", "pure", "public", "
 const OPERAND_WORDS = new Set(["let", "const", "renders", "lift", "export", "fail", "import", "type", "fn", "function", "server", "lin"]);
 /** Leading keywords that make a lone markup-interpolation statement a statement, not a value. */
 const STMT_LEAD_WORDS = new Set(["const", "let", "function", "fn", "import", "export", "type", "server", "return", "lift", "fail", "break", "continue", "use", "lin", "throw"]);
+/**
+ * Words that, first on the line after a line ending in `.` / `?.`, make the statement boundary unknown
+ * (S486 (d)): impl#1 may end the statement at the line break, dpa-073 reads the word as a member name.
+ */
+const DOT_BREAK_HEADS = new Set(["function", "fn", "const", "let", "if", "for", "while", "return", "class", "type", "import", "export", "server", "match", "given"]);
+/**
+ * Lifecycle elements that render nothing (§6.7): standing alone in a statement list each is an item
+ * delimited by its own closer (§7.2.2 rule 2) — no `;` after its `</>` (S486 (c); the bootstrap parses a
+ * nested `<effect>` as a block-like EffectStmt, `compiler/self-host-v2/parse.scrml` needsSemi).
+ */
+const LIFECYCLE_ITEM_TAGS = new Set(["effect", "onmount", "request", "timer", "poll", "timeout"]);
 
 // ---------------------------------------------------------------------------
 // Positions
@@ -180,18 +213,39 @@ export function codeRegions(filePath, source) {
       // A program / page body's bare code: one region per run of text and comments (a comment line
       // inside a multi-line statement must not cut it in two).
       let run = null;
+      // (afterDecl: the run starts right after a DECLARATION's closer — or after the `renders <…>` element
+      // of a declaration's tail — where a §66.13.5 `invariant (…)` clause may stand. S486 r1: not after any
+      // markup child; a render element's closer is not a declaration's.)
+      let afterDecl = false;
       const flush = () => {
         if (run && /\S/.test(source.slice(run.start, run.end).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ""))) {
-          regions.push({ kind: "body", start: run.start, end: run.end, children: [], mode: "stmts" });
+          regions.push({ kind: "body", start: run.start, end: run.end, children: [], mode: "stmts", afterDecl: run.afterDecl, refused: run.refused ?? null });
         }
         run = null;
       };
       for (const c of b.children ?? []) {
         if (codeBody && (c.type === "text" || c.type === "comment")) {
-          if (run) run.end = c.span.end; else run = { start: c.span.start, end: c.span.end };
+          if (run) run.end = c.span.end; else run = { start: c.span.start, end: c.span.end, afterDecl };
           continue;
         }
+        // S486 (a): a `${ … }` the splitter cut out of a body-top `"…"` display-text literal (or any literal
+        // the run left open) is that literal's interpolation — a render position, one expression (§7.2.2
+        // rule 3), never a statement list. The literal stays one token of the run.
+        // S486 r1 (LOW-3): only a `"` that opens its line is such a literal. Any other open quote (an
+        // apostrophe in prose, `Don't panic`; a `"` in a regex, `/"/`) is not known to be one: the run — and
+        // the `${ … }` it swallows — is left as written and reported (`refused`), never terminated by guess.
+        if (codeBody && run && c.type === "logic") {
+          const oq = openQuoteIn(source, run.start, c.span.start);
+          if (oq) {
+            run.end = c.span.end;
+            if (!(oq.q === "\"" && /^[ \t]*$/.test(source.slice(source.lastIndexOf("\n", oq.at - 1) + 1, oq.at)))) run.refused = run.refused ?? oq.at;
+            continue;
+          }
+        }
+        // the child after `renders` in a declaration's tail (`</> invariant (…) renders <p/> invariant (…)`)
+        const rendersOfTail = c.type === "markup" && !!run && run.afterDecl && declTailRendersRun(source, run.start, run.end);
         flush();
+        afterDecl = ((c.type === "markup" || c.type === "state") && declOpenerAt(source, c.span.start)) || rendersOfTail;
         visit(c, b);
       }
       flush();
@@ -227,6 +281,112 @@ export function codeRegions(filePath, source) {
   }
   flushRoot();
   return { regions, errors: [] };
+}
+
+/**
+ * The quote (`"`, `'` or a backtick) left open at `to` by the code text source[from, to) — `{ q, at }`, `at`
+ * the quote's offset — or null. Comments are skipped; a `\` escapes inside a literal. (A body-top run is
+ * code: an apostrophe in it opens a string, as impl#1's tokenizer reads it.)
+ */
+function openQuoteIn(source, from, to) {
+  let q = null;
+  let at = -1;
+  for (let i = from; i < to; i++) {
+    const c = source[i];
+    if (q) {
+      if (c === "\\") { i++; continue; }
+      if (c === q) q = null;
+      continue;
+    }
+    if (c === "/" && source[i + 1] === "/") { const nl = source.indexOf("\n", i); if (nl < 0 || nl >= to) return null; i = nl; continue; }
+    if (c === "/" && source[i + 1] === "*") { const ce = source.indexOf("*/", i + 2); if (ce < 0 || ce + 2 > to) return null; i = ce + 1; continue; }
+    if (c === "\"" || c === "'" || c === "`") { q = c; at = i; }
+  }
+  return q ? { q, at } : null;
+}
+
+/** §66.2.3 reserved attribute namespaces and the §38.3 channel hooks: `name:…` there is no typed attribute. */
+const NON_TYPED_ATTR_WORDS = new Set(["bind", "class", "style", "internal", "on", "onclient", "onserver"]);
+
+/**
+ * Is the opener whose `<` is at `pos` a §66 DECLARATION opener? As the bootstrap classifies an opener
+ * (compiler/self-host-v2/parse.scrml isDeclOpener, §66.2.2): not a `<*…>` instance reference, and an own
+ * type (`<name:T …>`), an own value (`<name=…>`), or at least one typed attribute (`attr:T`, the name not a
+ * reserved namespace — scanAttr). A render element (`<p>`, `<input bind:value=…>`) is not one, nor is the
+ * `<x>` of a legacy `<x> = v` / `const <x> = v`.
+ */
+export function declOpenerAt(src, pos) {
+  if (src[pos] !== "<" || src[pos + 1] === "*") return false;
+  const word = /[A-Za-z_][\w-]*/y;
+  word.lastIndex = pos + 1;
+  let m = word.exec(src);
+  if (!m) return false;
+  let i = word.lastIndex;
+  // `<let x…>` / `<export x…>`: the keyword in the opener (refused by the bootstrap, still classified)
+  if (m[0] === "let" || m[0] === "export") {
+    const sp = /\s+/y; sp.lastIndex = i;
+    if (sp.exec(src)) { word.lastIndex = sp.lastIndex; const m2 = word.exec(src); if (m2) i = word.lastIndex; }
+  }
+  // a dotted member tag `<m.card …>`
+  while (src[i] === "." && /[A-Za-z_]/.test(src[i + 1] ?? "")) { word.lastIndex = i + 1; if (!word.exec(src)) break; i = word.lastIndex; }
+  if (src[i] === ":") return true;
+  let j = i;
+  while (src[j] === " " || src[j] === "\t") j++;
+  if (src[j] === "=" && src[j + 1] !== "=") return true;
+  // the attributes
+  const end = src.length;
+  let guard = 0;
+  while (i < end && guard++ < 10000) {
+    const c = src[i];
+    if (c === ">" || (c === "/" && src[i + 1] === ">")) return false;
+    if (c === "\"" || c === "'") { i = skipQuoted(src, i, end); if (i < 0) return false; continue; }
+    if (c === "{" || c === "(" || c === "[") { i = skipBraced(src, i, end); if (i < 0) return false; continue; }
+    if ((c === "$" || c === "#" || c === "?" || c === "^" || c === "!" || c === "~") && src[i + 1] === "{") { i = skipBraced(src, i + 1, end); if (i < 0) return false; continue; }
+    if (/[A-Za-z_]/.test(c)) {
+      word.lastIndex = i;
+      const w = word.exec(src);
+      i = word.lastIndex;
+      if (src[i] === ":" && !NON_TYPED_ATTR_WORDS.has(w[0])) return true;
+      if (src[i] === ":") { i++; continue; }
+      if (src[i] === "=") {
+        i++;
+        // a bare value runs to whitespace or the opener's end
+        if (src[i] !== "\"" && src[i] !== "'" && src[i] !== "{" && src[i] !== "(" && src[i] !== "[" && !(src[i + 1] === "{" && /[$#?^!~]/.test(src[i]))) {
+          while (i < end && !/[\s>]/.test(src[i]) && !(src[i] === "/" && src[i + 1] === ">")) i++;
+        }
+      }
+      continue;
+    }
+    i++;
+  }
+  return false;
+}
+
+/**
+ * Is source[from, to) — a body-top run after a declaration's closer — the declaration's tail up to a
+ * `renders` whose element follows (`invariant (…) [label]` clauses, then `renders`)? Then the element
+ * after the run is the declaration's `renders`, and a clause may follow IT (parse.scrml's decl tail reads
+ * `renders` and the clauses in either order, §66.13.5 / §66.5.1).
+ */
+function declTailRendersRun(source, from, to) {
+  const s = source.slice(from, to).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (x) => " ".repeat(x.length));
+  let i = 0;
+  const ws = () => { while (i < s.length && /\s/.test(s[i])) i++; };
+  for (;;) {
+    ws();
+    if (s.startsWith("invariant", i) && !/[\w$]/.test(s[i + 9] ?? "")) {
+      i += 9;
+      ws();
+      if (s[i] !== "(") return false;
+      i = skipBraced(s, i, s.length);
+      if (i < 0) return false;
+      ws();
+      if (s[i] === "[") { i = skipBraced(s, i, s.length); if (i < 0) return false; }
+      continue;
+    }
+    if (s.startsWith("renders", i) && !/[\w$]/.test(s[i + 7] ?? "")) return /^\s*$/.test(s.slice(i + 7));
+    return false;
+  }
 }
 
 /** The `on…={ … }` attribute values of one markup block's opener. */
@@ -291,10 +451,19 @@ export function regionTokens(source, start, end, children, ls, notes = []) {
       if (m) {
         const last = out[out.length - 1];
         if (last && last.kind === "MARKUP" && last.start === m.start) continue;
-        out.push({ kind: "MARKUP", text: "<markup>", start: m.start, end: m.end, line: lineAt(ls, m.start), endLine: lineAt(ls, m.end - 1) });
+        out.push({ kind: "MARKUP", text: "<markup>", start: m.start, end: m.end, line: lineAt(ls, m.start), endLine: lineAt(ls, m.end - 1), tag: markupTag(source, m.start), decl: declOpenerAt(source, m.start) });
         continue;
       }
       const prev = out[out.length - 1];
+      // S486 (e): a §6.7.7 markup ref `<#id>` is one value (`<#userReq>.refetch()` is a call statement) —
+      // never the `<x>` of a legacy declaration, and never markup
+      if (t.text === "<" && t.kind === "PUNCT" && source[s + 1] === "#" && raw[k + 1] && raw[k + 1].span.start === s + 2 &&
+          raw[k + 2] && raw[k + 2].text === ">" && raw[k + 2].span.start === raw[k + 1].span.end) {
+        const re = raw[k + 2].span.end;
+        out.push({ kind: "MARKUP_REF", text: "<#ref>", start: s, end: re, line: lineAt(ls, s), endLine: lineAt(ls, re - 1) });
+        k += 2;
+        continue;
+      }
       if (t.text === "<" && t.kind === "PUNCT" && inlineMarkupAt(source, s, prev, out, lineAt(ls, s))) {
         const me = scanMarkup(source, s, end);
         if (me > s) {
@@ -302,7 +471,7 @@ export function regionTokens(source, start, end, children, ls, notes = []) {
           // the element's own `${ … }` code is not read here (the splitter did not name it): said so
           if (holdsMultilineCode(source, s, me)) notes.push({ at: s, reason: "a `${ … }` with code over several lines inside markup written in code (`lift <li>…</li>`) — this rule does not enter it; its `;` / `,` are left for a human" });
           mask(s, me);
-          out.push({ kind: "MARKUP", text: "<markup>", start: s, end: me, line: lineAt(ls, s), endLine: lineAt(ls, me - 1) });
+          out.push({ kind: "MARKUP", text: "<markup>", start: s, end: me, line: lineAt(ls, s), endLine: lineAt(ls, me - 1), tag: markupTag(source, s), decl: declOpenerAt(source, s) });
           from = me;
           continue restart;
         }
@@ -322,11 +491,23 @@ export function regionTokens(source, start, end, children, ls, notes = []) {
       if (t.kind === "BLOCK_REF" && source.startsWith("${", s) && /\n/.test(source.slice(s, e))) notes.push({ at: s, reason: "a nested `${ … }` inside code — this rule does not enter it; its `;` / `,` are left for a human" });
       // A literal's text never reads as punctuation or a keyword (`"}"`, `"match"` are values).
       const text = t.kind === "STRING" || t.kind === "BLOCK_REF" ? `\u0000${t.kind}` : t.text;
-      out.push({ kind: t.kind, text, start: s, end: e, line: lineAt(ls, s), endLine: lineAt(ls, Math.max(s, e - 1)), child });
+      // S486 r1 (LOW-2): a `<tag …>…</tag>` first on its line after a line that ends a value (`a = 1⏎<p>hi</p>`)
+      // is not read as markup here (an operand is not expected) — it heads a legacy-shaped `<x` statement that
+      // runs on over the next line (`>` continues). Where that statement ends is not known: flagged, and the
+      // statement list holding it is left as written (stmtList)
+      const lineMarkup = t.text === "<" && t.kind === "PUNCT" && /[A-Za-z_]/.test(source[s + 1] ?? "") && !!prev && prev.endLine < lineAt(ls, s) &&
+        !/^<\s*[A-Za-z_][\w]*[^>\n]*>\s*(=(?!=)|:(?!>))/.test(source.slice(s, s + 300)) && scanMarkup(source, s, end) > s;
+      out.push({ kind: t.kind, text, start: s, end: e, line: lineAt(ls, s), endLine: lineAt(ls, Math.max(s, e - 1)), child, quote: t.kind === "STRING" ? source[s] : undefined, lineMarkup });
     }
     break;
   }
   return out;
+}
+
+/** The tag name of the markup element whose `<` is at `s` ("" when none). */
+function markupTag(source, s) {
+  const m = /^<\s*([A-Za-z_][\w:.-]*)/.exec(source.slice(s, s + 120));
+  return m ? m[1] : "";
 }
 
 /**
@@ -336,7 +517,9 @@ export function regionTokens(source, start, end, children, ls, notes = []) {
  */
 function inlineMarkupAt(source, s, prev, out, line) {
   if (!/[A-Za-z_]/.test(source[s + 1] ?? "")) return false;
-  const operandPos = !prev || prev.text === "lift" || prev.text === "return" || !endsValue(prev, out[out.length - 2]);
+  // (S486 r1: `renders <p>…</p>` — the element is `renders`' operand, one MARKUP token; read as a `<x`
+  // legacy head it ran on over the next line and swallowed the statement there)
+  const operandPos = !prev || prev.text === "lift" || prev.text === "return" || prev.text === "renders" || !endsValue(prev, out[out.length - 2]);
   if (!operandPos) return false;
   const declHead = !prev || prev.text === ";" || prev.text === "{" || prev.text === "}" || prev.text === "const" || prev.text === "let" || prev.text === "export";
   if (declHead && /^<\s*[A-Za-z_][\w]*[^>\n]*>\s*(=(?!=)|:(?!>))/.test(source.slice(s, s + 300))) return false;
@@ -452,7 +635,7 @@ function endsValue(last, prev) {
   const x = last.text;
   if (k === "IDENT") return !CONT_WORDS.has(x);
   // (a regex literal is a value: `const re = /a+/g⏎f()` is two statements)
-  if (k === "NUMBER" || k === "STRING" || k === "AT_IDENT" || k === "BLOCK_REF" || k === "MARKUP" || k === "REGEX") return true;
+  if (k === "NUMBER" || k === "STRING" || k === "AT_IDENT" || k === "BLOCK_REF" || k === "MARKUP" || k === "MARKUP_REF" || k === "REGEX") return true;
   if (k === "KEYWORD") {
     if (prev && (prev.text === "." || prev.text === "?.")) return true;
     return VALUE_KEYWORDS.has(x) || CONTEXTUAL_WORDS.has(x) || x === "break" || x === "continue" || x === "return";
@@ -485,6 +668,7 @@ function startsStatement(t) {
     case "KEYWORD": return !NEXT_LINE_CONT_WORDS.has(t.text) && t.text !== "else" && t.text !== "catch" && t.text !== "finally";
     case "AT_IDENT":
     case "MARKUP":
+    case "MARKUP_REF":
     case "BLOCK_REF":
       return true;
     default:
@@ -495,7 +679,7 @@ function startsStatement(t) {
 /**
  * Plan the edits of one region. `edits` gets `{ at, text, rule }`; `notes` gets `{ at, reason }`.
  */
-function scanRegion(toks, mode, edits, notes, want, probe = null) {
+function scanRegion(toks, mode, edits, notes, want, probe = null, region = {}) {
   const n = toks.length;
   const T = (i) => (i >= 0 && i < n ? toks[i] : null);
 
@@ -536,6 +720,8 @@ function scanRegion(toks, mode, edits, notes, want, probe = null) {
         else if (prevSig && (prevSig.text === "=>")) { kind = "stmts"; value = false; }
         else if (prevSig && prevSig.text === ":>") { kind = armBraceIsObject(i) ? "expr" : "stmts"; value = ctx.armValue ?? true; }
         else if (ctx.stmtLevel && i === ctx.stmtStart) { kind = "stmts"; value = false; }
+        // S486 (d): a labelled block `name: { … }` is a statement list, as an unlabelled one is
+        else if (ctx.stmtLevel && i === ctx.stmtStart + 2 && isLabel(ctx.stmtStart)) { kind = "stmts"; value = false; }
         if (kind === "stmts") {
           const r = stmtList(i + 1, value);
           i = r;
@@ -590,6 +776,9 @@ function scanRegion(toks, mode, edits, notes, want, probe = null) {
           pending = null;
         } else if (BODY_NEXT.has(t.text) && T(i + 1) && T(i + 1).text === "{") {
           pending = { kind: "stmts", value: false, immediate: true };
+        } else if (onMountAt(i - 1) && ctx.stmtLevel && i - 1 === ctx.stmtStart) {
+          // S486 (d): the retiring `on mount { … }` (§6.7.1a) — its body is a statement list
+          pending = { kind: "stmts", value: false, immediate: true };
         }
       }
       if (t.text === "=" && t.kind === "PUNCT") sawAssign = true;
@@ -616,7 +805,52 @@ function scanRegion(toks, mode, edits, notes, want, probe = null) {
     return false;
   }
 
-  /** One statement from s. Returns { end, last, terminated, legacy, blockLike, retSplit }. */
+  /** The index of the closer of the group opening at i (balanced over `{ ( [`), or -1 before `end`. */
+  function closeOf(i, end) {
+    let d = 0;
+    for (let j = i; j < end; j++) {
+      const x = toks[j].text;
+      if (x === "{" || x === "(" || x === "[") d++;
+      else if (x === "}" || x === ")" || x === "]") { d--; if (d === 0) return j; }
+    }
+    return -1;
+  }
+
+  /**
+   * Are toks[i, end) one or more §66.13.5 declaration-invariant clauses — `invariant ( expr ) [ label ]?`
+   * each? (An empty run is not.)
+   */
+  function invariantClauses(i, end) {
+    if (i >= end) return false;
+    while (i < end) {
+      if (!(isKw(T(i), "invariant") && T(i + 1) && T(i + 1).text === "(")) return false;
+      const c = closeOf(i + 1, end);
+      if (c < 0 || toks[c].text !== ")") return false;
+      i = c + 1;
+      if (i < end && toks[i].text === "[") {
+        const l = closeOf(i, end);
+        if (l < 0 || toks[l].text !== "]") return false;
+        i = l + 1;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Does statement `st` end at a declaration's closer (S486 r1)? A `type X:struct = { … }` (with any clauses
+   * already on its line), or a §66 declaration element (`<x:T=v/>`, `<r:struct>…</>`, `<card a:T/>`) —
+   * alone or after `let` / `export`.
+   */
+  function declCloserStmt(st) {
+    const h = st.headIdx;
+    if (st.blockLike && isKw(T(h), "type") && T(h + 2) && T(h + 2).text === ":" && isKw(T(h + 3), "struct")) return true;
+    const last = T(st.end - 1);
+    if (!last || last.kind !== "MARKUP" || !last.decl) return false;
+    for (let k = st.start; k < st.end - 1; k++) if (!(isKw(T(k), "let") || isKw(T(k), "export"))) return false;
+    return true;
+  }
+
+  /** One statement from s. Returns { end, last, terminated, legacy, blockLike, closerItem, clause, retSplit, unsure }. */
   function statement(s, closer) {
     const head = T(s);
     // a legacy `<x> = v` / `const <x> = v`, or a §66 declaration (`let <x:T=v/>`, `renders <…>`):
@@ -624,14 +858,21 @@ function scanRegion(toks, mode, edits, notes, want, probe = null) {
     const legacy = (head.text === "<" && T(s + 1) && (T(s + 1).kind === "IDENT" || T(s + 1).kind === "KEYWORD"))
       || ((head.text === "const" || head.text === "let" || head.text === "renders") && T(s + 1) && (T(s + 1).text === "<" || T(s + 1).kind === "MARKUP"));
     let retSplit = false;
+    let unsure = null;
     const r = walk(s, (j) => {
       const t = toks[j];
       if (t.text === ";" || (closer && t.text === "}")) return true;
       if (j === s) return false;
       const last = toks[j - 1];
       if (t.line <= last.endLine) return false;
+      // S486 (d): a line that ends in `.` / `?.` before a line that starts with a declaration or statement
+      // keyword (`contact support.⏎function greet() { … }`): impl#1's reading and dpa-073's (a newline is
+      // whitespace, so the keyword is a member name) part here — where the statement ends is not known
+      if ((last.text === "." || last.text === "?.") && (t.kind === "KEYWORD" || t.kind === "IDENT") && DOT_BREAK_HEADS.has(t.text)) unsure = unsure ?? j;
       if (continues(last, T(j - 2))) return false;
-      if (!startsStatement(t)) return false;
+      // (S486 (a): at a body top a `"…"` alone on its line is a display-text literal — an item of its own,
+      // §40.8; `"a,b".split(",")` starting a line is not)
+      if (!startsStatement(t) && !(region.kind === "body" && displayLiteralAt(j))) return false;
       if (!endsValue(last, T(j - 2))) return false;
       if (last.text === "return" && j - 1 === s) retSplit = true;
       return true;
@@ -641,21 +882,80 @@ function scanRegion(toks, mode, edits, notes, want, probe = null) {
     const terminated = !!(T(end) && T(end).text === ";");
     let h = s;
     while (T(h) && HEAD_MODIFIERS.has(T(h).text) && T(h + 1) && (T(h + 1).kind === "KEYWORD" || T(h + 1).kind === "IDENT")) h++;
+    // S486 (d): a label (`outer: for (…) { … }`) — the statement it labels is the head
+    if (h === s && isLabel(s)) h += 2;
     const hw = T(h);
     let blockLike = false;
     if (lastTok && lastTok.text === "}" && hw) {
       // (its own body's `}` — not an object literal ending a braceless body: `if (c) return { a: 1 }`)
       if ((BLOCK_LIKE_HEADS.has(hw.text) || hw.text === "else") && r.lastBody) blockLike = true;
+      // S486 (d): `on mount { … }` — §7.2.2 rule 2 lists "the retiring `on mount { … }`" as block-like
+      if (onMountAt(h) && r.lastBody && closeOf(h + 2, end) === end - 1) blockLike = true;
       // `type Name:kind = { … }` — a closer-delimited declaration (an alias `type A = T` takes `;`)
       if (hw.text === "type" && T(h + 2) && T(h + 2).text === ":") blockLike = true;
-      // a bare block statement `{ … }`
+      // a bare block statement `{ … }` (labelled or not)
       if (hw.text === "{") blockLike = true;
+      // S486 (d): a `class` declaration ends at its body's `}`. (§7.2.1 refuses the construct, E-CLASS-
+      // NOT-IN-SCRML; no `;` is owed after a body either way. A value `const C = class { };` still takes one.)
+      if (isKw(hw, "class")) {
+        let b = h + 1;
+        while (b < end && toks[b].text !== "{") b++;
+        if (b < end && closeOf(b, end) === end - 1) blockLike = true;
+      }
     }
-    return { start: s, end, last: lastTok, terminated, legacy, blockLike, retSplit, bad: !!r.bad, head: hw };
+    // S486 (b): `type Name:struct = { … } invariant (…) [label]` — the invariant clauses are the
+    // declaration's tail (§66.13.5 `decl-tail`); the declaration is still closer-delimited
+    // (only a `:struct` body — §66.13.5 rule 2; after a `:enum` body `invariant(x)` is a call)
+    if (!blockLike && hw && hw.text === "type" && T(h + 2) && T(h + 2).text === ":" && isKw(T(h + 3), "struct")) {
+      let b = h + 3;
+      while (b < end && toks[b].text !== "=") b++;
+      if (b < end && T(b + 1) && T(b + 1).text === "{") {
+        const c = closeOf(b + 1, end);
+        if (c > 0 && invariantClauses(c + 1, end)) blockLike = true;
+      }
+    }
+    // S486 (b): a run of `invariant (…) [label]` clauses standing alone — a declaration's tail only right
+    // after the declaration's closer (stmtList checks the position)
+    const clause = h === s && invariantClauses(s, end);
+    // §7.2.2 rule 2 "an item delimited by its own closer" — no `;`:
+    let closerItem = false;
+    // S486 (a): a standalone `"…"` display-text literal at a body top (§40.8)
+    if (region.kind === "body" && end === s + 1 && displayLiteralAt(s)) closerItem = true;
+    // S486 (c): a lifecycle element that renders nothing (`<effect deps=[…]>${ … }</>`) standing alone in
+    // a statement list. Not render markup: whether a bare `<p>…</p>` statement in a logic body takes `;`
+    // is owner-pending, and it keeps today's behaviour.
+    if (end === s + 1 && head.kind === "MARKUP" && LIFECYCLE_ITEM_TAGS.has(String(head.tag ?? "").toLowerCase())) closerItem = true;
+    // S486 r1: a §66 declaration element standing alone (`<r:struct>…</>`) — §7.2.2 rule 2 "a `let <x/>`
+    // declaration" is closer-delimited, and an `invariant (…)` clause may follow its closer (a `;` there
+    // would cut the clause off its declaration). Not render markup (the owner-pending question).
+    if (end === s + 1 && head.kind === "MARKUP" && head.decl) closerItem = true;
+    return { start: s, end, last: lastTok, terminated, legacy, blockLike, closerItem, clause, retSplit, unsure, bad: !!r.bad, head: hw, headIdx: h };
+  }
+
+  /** Is toks[j] a `"…"` literal with nothing after it on its line (a §40.8 display-text literal at a body top)? */
+  function displayLiteralAt(j) {
+    const t = T(j);
+    if (!t || t.kind !== "STRING" || t.quote !== "\"") return false;
+    const nx = T(j + 1);
+    return !nx || nx.line > t.endLine || nx.text === ";";
+  }
+
+  /** Is toks[i] the `on` of `on mount {`? */
+  function onMountAt(i) {
+    return isKw(T(i), "on") && isKw(T(i + 1), "mount") && !!T(i + 2) && T(i + 2).text === "{";
+  }
+
+  /** Is toks[i] a statement label — `name:` before a loop or a block? */
+  function isLabel(i) {
+    const a = T(i);
+    const c = T(i + 2);
+    return !!a && a.kind === "IDENT" && isP(T(i + 1), ":") && !!c &&
+      (isKw(c, "for") || isKw(c, "while") || isKw(c, "do") || (c.text === "{" && c.kind === "PUNCT"));
   }
 
   /** A statement list from i up to its closing `}` (or the region end). Returns the index of the `}`. */
   function stmtList(i, valuePos, top) {
+    const i0 = i;
     const stmts = [];
     let bad = false;
     while (i < n && toks[i].text !== "}") {
@@ -671,25 +971,68 @@ function scanRegion(toks, mode, edits, notes, want, probe = null) {
       return i;
     }
     if (top && probe) probe.push(...stmts);
+    // S486 (b): an `invariant (…)` clause run is a declaration's tail only right after a declaration's
+    // closer (§66.13.5 rule 2: "a contextual keyword only right after a declaration's closer or a `:struct`
+    // type body") — the first statement of a body run that follows a declaration child, or a statement
+    // after one that leaves a declaration's tail open (`declEnd`). Anywhere else `invariant(x)` is a call
+    // and takes its `;`. S486 r1 (MED-1): `declEnd` is a REAL declaration — a §66 declaration opener as the
+    // bootstrap classifies it (declOpenerAt), optionally after `let` / `export`; a `type X:struct = { … }`;
+    // a clause of a tail; the `renders <…>` of a tail — never a render element, a `:enum` type, a legacy
+    // `<x> = v` / `const <x> = v`, or a bare `renders`.
+    for (let k = 0; k < stmts.length; k++) {
+      const st = stmts[k];
+      const p = stmts[k - 1];
+      const tailOpen = p ? !p.terminated && !!p.declEnd : !!(top && region.afterDecl);
+      st.declTail = st.clause && tailOpen;
+      st.declEnd = st.declTail || declCloserStmt(st) || (tailOpen && isKw(T(st.start), "renders") && st.end === st.start + 2 && T(st.start + 1).kind === "MARKUP");
+    }
     // Which statements owe a `;`.
     const lone = stmts.length === 1 && !stmts[0].terminated && !stmts[0].legacy && !stmts[0].blockLike &&
       !(stmts[0].head && STMT_LEAD_WORDS.has(T(stmts[0].start).text));
+    const mine = [];
+    let refused = null;
     for (const st of stmts) {
-      if (st.terminated || st.legacy || st.blockLike || !st.last) continue;
+      // S486 r1 (LOW-2): markup first on its line after a statement (`a = 1⏎<p>hi</p>⏎z = 9`) heads a
+      // legacy-shaped statement that swallows the next line — this list's boundaries are not known
+      if (T(st.start).lineMarkup) {
+        notes.push({ at: toks[st.start].start, reason: "markup on the line after a statement in a logic body (`a = 1⏎<p>hi</p>⏎z = 9`) — read here as a legacy `<x` declaration that runs on over the next line, so where the statements end is not known; this statement list is left as written" });
+        refused = refused ?? st.start;
+        continue;
+      }
+      if (st.terminated || st.legacy || st.blockLike || st.closerItem || st.declTail || !st.last) continue;
       // a statement that runs on past its region (`const C = ` before a markup sibling) is not ended here
       if (continues(st.last, T(st.end - 2))) continue;
       // nor one that ends in a word that takes an operand (`let` / `renders` before a markup sibling
       // the splitter cut off: `let <x:T=v/>` in a program body is a §66 declaration)
       if (OPERAND_WORDS.has(st.last.text) && toks.slice(st.start, st.end).every((x) => OPERAND_WORDS.has(x.text) || HEAD_MODIFIERS.has(x.text))) continue;
       if (lone && (valuePos || top === "interp")) continue;
-      if (st.retSplit) { notes.push({ at: st.start, reason: "a `return` whose value starts on the next line — dpa-073 reads `return⏎expr;` as returning `expr`; left for a human" }); continue; }
-      if (want.semi) edits.push({ at: st.last.end, text: ";", rule: SEMI_RULE });
+      if (st.retSplit) {
+        notes.push({ at: toks[st.start].start, reason: "a `return` whose value starts on the next line — dpa-073 reads `return⏎expr;` as returning `expr`; left for a human" });
+        refused = refused ?? st.start;
+        continue;
+      }
+      if (st.unsure !== null) {
+        notes.push({ at: toks[st.unsure].start, reason: "a line that ends in `.` before a line that starts with a declaration / statement keyword — where the statement ends is not known; left for a human" });
+        refused = refused ?? st.start;
+        continue;
+      }
+      mine.push({ at: st.last.end, text: ";", rule: SEMI_RULE });
     }
+    // S486 (e): a statement list is terminated whole or left as written — when one of its `;` cannot be
+    // placed, none of the others is inserted (never a partial rewrite of a list)
+    if (refused !== null) {
+      if (mine.length) notes.push({ at: toks[refused].start, reason: `the other ${mine.length} \`;\` of this statement list are not inserted either: a list is terminated whole or left as written` });
+      return i;
+    }
+    // `site`: the list an edit belongs to — the verify withdraws a list whole, never part of it
+    const site = `list:${i0 > 0 ? toks[i0 - 1].start : -1}:${toks[Math.min(i0, n - 1)]?.start}`;
+    if (want.semi) for (const e of mine) edits.push({ ...e, site });
     return i;
   }
 
   /** An arm list from i up to its closing `}`. Returns the index of the `}`. */
   function armList(i, valuePos) {
+    const i0 = i;
     const arms = [];
     while (i < n && toks[i].text !== "}") {
       if (toks[i].text === ",") { i++; continue; }
@@ -711,7 +1054,7 @@ function scanRegion(toks, mode, edits, notes, want, probe = null) {
       if (T(i) && T(i).text === ",") { a.comma = true; i++; }
     }
     for (let k = 0; k + 1 < arms.length; k++) {
-      if (!arms[k].comma && want.comma) edits.push({ at: arms[k].last.end, text: ",", rule: COMMA_RULE });
+      if (!arms[k].comma && want.comma) edits.push({ at: arms[k].last.end, text: ",", rule: COMMA_RULE, site: `arms:${i0 > 0 ? toks[i0 - 1].start : -1}` });
     }
     return i;
   }
@@ -788,6 +1131,12 @@ export function planTerminators(filePath, source, want = { semi: true, comma: tr
   const queue = regions.map((r) => ({ ...r }));
   while (queue.length) {
     const r = queue.shift();
+    // S486 r1 (LOW-3): a body-top run with a quote left open before a `${ … }` that is not a display-text
+    // literal's — the run (and the `${ … }` in it) is not read as code: left as written, reported
+    if (r.refused != null) {
+      notes.push({ at: r.refused, reason: "a quote left open in a program-body run before a `${ … }` (an apostrophe in prose, a `\"` in a regex) — whether the `${ … }` is a literal's interpolation or a statement list is not known; this run is left as written" });
+      continue;
+    }
     let toks;
     try {
       toks = regionTokens(source, r.start, r.end, r.children, ls, notes);
@@ -803,7 +1152,7 @@ export function planTerminators(filePath, source, want = { semi: true, comma: tr
       for (const x of sub) queue.push(nestedRegion(x));
       continue;
     }
-    const sub = scanRegion(toks, r.mode, edits, notes, want);
+    const sub = scanRegion(toks, r.mode, edits, notes, want, null, r);
     for (const x of sub) queue.push(nestedRegion(x));
   }
   const seen = new Set();
@@ -966,8 +1315,20 @@ export function fixTerminators(source, opts = {}) {
         for (const e of untried) {
           blockers.push({ rule: e.rule, line: e.line, reason: `not inserted: impl#1's reading of the file changed and the verify budget ran out before this \`${e.text}\` could be checked on its own — run \`scrml fix\` on the file again`, snippet: snippet(e.line) });
         }
-        edits = kept;
-        // the kept set as a whole was verified by the last successful `same` (it is cumulative)
+        // S486 (e): a list (a statement list's `;`, an arm list's `,`) is rewritten whole or left as
+        // written — a kept edit whose list lost another edit is withdrawn too, never half-applied
+        const lost = new Set([...rejected, ...untried].map((e) => e.site ?? `edit:${e.at}`));
+        const partial = kept.filter((e) => lost.has(e.site ?? `edit:${e.at}`));
+        edits = kept.filter((e) => !lost.has(e.site ?? `edit:${e.at}`));
+        for (const e of partial) {
+          blockers.push({ rule: e.rule, line: e.line, reason: `not inserted: another \`${e.text}\` of the same list could not be inserted, and a list is rewritten whole or left as written`, snippet: snippet(e.line) });
+        }
+        // the kept set as a whole was verified by the last successful `same` (it is cumulative); a set a
+        // partial list was taken out of is verified again (one compile past the budget), else nothing goes in
+        if (partial.length && edits.length && !same(edits)) {
+          for (const e of edits) blockers.push({ rule: e.rule, line: e.line, reason: `not inserted: once the partial lists were withdrawn, impl#1's reading of the file changed — check by hand`, snippet: snippet(e.line) });
+          edits = [];
+        }
       }
     } catch (e) {
       blockers.push({ rule: edits[0].rule, line: edits[0].line, reason: `the verify compile threw: ${String(e?.message ?? e).split("\n")[0]} — nothing inserted`, snippet: "" });

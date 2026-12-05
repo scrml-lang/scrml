@@ -2,7 +2,7 @@
 ${
     fn helper() {
         lift "a";
-        return ~
+        return ~;
     }
 }
 <ul>${helper()}</ul>

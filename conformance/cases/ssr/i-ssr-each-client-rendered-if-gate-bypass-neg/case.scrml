@@ -3,7 +3,7 @@ ${
   <Account authority="server" table="users">
     id: number
     name: string
-  </>
+  </>;
   <Account> @accounts
   <loaded> = true
 }

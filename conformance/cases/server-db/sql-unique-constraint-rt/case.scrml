@@ -7,16 +7,16 @@
     </schema>
     <total> = not
     function tryAdd(email: string) {
-        ?{`INSERT OR IGNORE INTO members (email) VALUES (${email})`}.run()
+        ?{`INSERT OR IGNORE INTO members (email) VALUES (${email})`}.run();
     }
     function memberCount() {
-        return ?{`SELECT COUNT(*) AS n FROM members`}.get() !{ _ :> not }
+        return ?{`SELECT COUNT(*) AS n FROM members`}.get() !{ _ :> not };
     }
     function onAdd() {
-        tryAdd("a@x.com") !{ .Transport(_) :> return }
+        tryAdd("a@x.com") !{ .Transport(_) :> return };
     }
     function onCount() {
-        @total = memberCount() !{ .Transport(_) :> return }
+        @total = memberCount() !{ .Transport(_) :> return };
     }
     <button id="add" onclick=onAdd()>Add duplicate</button>
     <button id="count" onclick=onCount()>Count</button>

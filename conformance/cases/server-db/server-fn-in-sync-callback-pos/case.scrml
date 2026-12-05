@@ -2,17 +2,17 @@
   <db src="./app.db" protect="password_hash" tables="users">
     ${
       function lookupOne(h) {
-        const r = ?{`SELECT id FROM users WHERE password_hash = ${h}`}.all() !{ _ :> [] }
-        return r.length > 0
+        const r = ?{`SELECT id FROM users WHERE password_hash = ${h}`}.all() !{ _ :> [] };
+        return r.length > 0;
       }
 
       function loginServer(emailArg) {
-        const rows = ?{`SELECT password_hash FROM users WHERE email = ${emailArg}`}.all() !{ _ :> [] }
-        const ranked = rows.sort((a, b) => lookupOne(a.password_hash) ? -1 : 1)
-        return { ranked }
+        const rows = ?{`SELECT password_hash FROM users WHERE email = ${emailArg}`}.all() !{ _ :> [] };
+        const ranked = rows.sort((a, b) => lookupOne(a.password_hash) ? -1 : 1);
+        return { ranked };
       }
 
-      function noop() { return }
+      function noop() { return; }
     }
     <form onsubmit=noop()><button type="submit">x</button></form>
   </>

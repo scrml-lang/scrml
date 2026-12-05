@@ -3,13 +3,13 @@ ${
     function hideB() {
         @rows = @rows.map(r => {
             if (r.id == 2) {
-                return { ...r, on: false }
+                return { ...r, on: false };
             }
-            return r
-        })
+            return r;
+        });
     }
     function rev() {
-        @rows = @rows.slice().reverse()
+        @rows = @rows.slice().reverse();
     }
 }
 <ul id="list">

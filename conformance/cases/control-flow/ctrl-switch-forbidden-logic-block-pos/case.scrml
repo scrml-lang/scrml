@@ -4,7 +4,7 @@ type Phase:enum = { Idle, Busy }
 
 ${
   switch (@phase) {
-    case .Idle: @phase = .Busy
+    case .Idle: @phase = .Busy;
   }
 }
 

@@ -5,12 +5,12 @@
   <db src="app.db" protect="email" tables="users">
     ${
       function loadUsers(rows) {
-        let out = []
+        let out = [];
         for (let x of rows) {
-          let u = ?{`SELECT id, email FROM users WHERE id = ${x.id}`}.get()
-          out.push(u)
+          let u = ?{`SELECT id, email FROM users WHERE id = ${x.id}`}.get();
+          out.push(u);
         }
-        return out
+        return out;
       }
     }
   </db>

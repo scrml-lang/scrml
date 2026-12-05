@@ -200,7 +200,7 @@
 
         on mount {
             refresh()
-        };
+        }
     }
 
     <!-- M5: driver-events channel — see channels/driver-events.scrml.

@@ -5,7 +5,7 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function getUser(id) {
-        return ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not }
+        return ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       }
     }
   </db>

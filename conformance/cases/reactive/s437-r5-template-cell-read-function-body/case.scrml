@@ -3,7 +3,7 @@
 <s> = ""
 ${
     function f() {
-        @s = `v=${@r} n=${@o.n} ${`in${@r}`}`
+        @s = `v=${@r} n=${@o.n} ${`in${@r}`}`;
     }
 }
 <button id="go" onclick=f()>go</button>

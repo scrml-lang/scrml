@@ -5,8 +5,8 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function goHome(id) {
-        let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        return new Response(not, { status: 302, headers: { Location: "/home" } })
+        let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        return new Response(not, { status: 302, headers: { Location: "/home" } });
       }
     }
   </db>

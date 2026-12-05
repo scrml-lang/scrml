@@ -7,7 +7,7 @@ ${ type Light:enum = { Red, Green } }
 </>
 <sig>: Signal = .Red
 <slog> = []
-${ function r() { replay(42, @slog) } }
+${ function r() { replay(42, @slog); } }
 <p id="s">${@sig} ${@slog.length}</p>
 <button id="b" onclick=r()>replay</button>
 </program>

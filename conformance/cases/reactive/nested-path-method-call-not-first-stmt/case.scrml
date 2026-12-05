@@ -1,12 +1,12 @@
 <o> = { list: [], m: [] }
 ${
     function add() {
-        const t = 1
-        @o.list.push(t)
+        const t = 1;
+        @o.list.push(t);
     }
     function refill() {
-        @o.m = [9]
-        @o.m.push(1)
+        @o.m = [9];
+        @o.m.push(1);
     }
 }
 <button id="add" onclick=add()>add</>
