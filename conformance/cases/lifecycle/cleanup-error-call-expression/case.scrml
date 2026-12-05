@@ -4,9 +4,9 @@
   <div>
     ${
       function closeConnection() {
-        return 1
+        return 1;
       }
-      cleanup(closeConnection())
+      cleanup(closeConnection());
     }
   </div>
 </program>
