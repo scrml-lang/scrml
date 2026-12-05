@@ -262,9 +262,34 @@ describe("§4 program-wrap / program-move / unwrap-logic", () => {
     expect(out.indexOf("type P")).toBeGreaterThan(out.indexOf("<program>"));
   });
 
-  test("a ${} inside markup is NOT unwrapped (depth 0 only), and a declaration there is reported (O38)", () => {
-    const r = blocked(wrapP(`<div>\${ <inner> = 1 }</div>`), "markup position");
+  test("a ${} inside free-text markup is NOT unwrapped (depth 0 only), and a declaration there is reported (§66.2.5)", () => {
+    const r = blocked(wrapP(`<div>\${ <inner> = 1 }</div>`), "free-text markup body");
     expect(r.output).toContain("<div>${ <inner> = 1 }</div>");
+  });
+
+  // §66.2.5 (S469, O61): declarations are items in "a `<db>`, `<channel>`, `<page>` or `<theme>` body
+  // (scoped to and owned by the block, readable program-wide)"; O38 RULED S486
+  // (ruling:user-voice-scrml.md-S486-o38-item-position): program and page bodies are item positions.
+  test("a declaration directly in a <channel> body is an ITEM — rewritten like one at depth 0", () => {
+    const out = clean(wrapP(`<channel name="chat">\n  <count> = 0\n</channel>\n<p>\${@count}</p>`));
+    expect(out).toContain(`<channel name="chat">\n  <count:number=0/>\n</channel>`);
+  });
+
+  test("a declaration directly in a <page> body is an ITEM — rewritten like one at depth 0", () => {
+    const out = clean(wrapP(`<page route="/">\n  <heading> = "Home"\n  <p>\${@heading}</p>\n</page>`));
+    // `let`: impl#1's front end reports an error on this fixture, so the write set is unknown and
+    // every cell is `let` (fail-closed, S239 r4) — the point here is that the site is rewritten.
+    expect(out).toMatch(/<page route="\/">\n  (let )?<heading="Home"\/>/);
+  });
+
+  test("NEGATIVE: a declaration in a <div> inside a <channel> is still a free-text body — reported", () => {
+    const r = blocked(wrapP(`<channel name="c">\n  <div>\${ <n> = 1 }</div>\n</channel>`), "free-text markup body");
+    expect(r.output).toContain("<div>${ <n> = 1 }</div>");
+  });
+
+  test("NEGATIVE: a declaration directly in a <div> is reported, untouched", () => {
+    const r = blocked(wrapP(`<div>\n  \${ <n> = 1 }\n  <p>\${@n}</p>\n</div>`), "free-text markup body");
+    expect(r.output).toContain("${ <n> = 1 }");
   });
 
   test("a top-level ${} holding an expression statement (rendered in legacy) is not unwrapped", () => {

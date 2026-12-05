@@ -106,7 +106,7 @@
  * Anything else is a BLOCKER: left untouched and reported with a reason (Shape 2, Shape 4,
  * compound cells, components, written sequences, untyped non-literal initializers (O35),
  * render-by-tag `<x/>` of a cell, engines beyond the simple rule, exported cells, declarations
- * in a markup position (O38), top-level prose that a `<program>` body would read as code…).
+ * in a free-text markup body (§66.2.5), top-level prose that a `<program>` body would read as code…).
  *
  * Idempotent: the output contains none of the legacy forms, so a second run makes no edit.
  */
@@ -383,6 +383,9 @@ function seedInertStmt(st) {
   }
   return false;
 }
+
+/** Blocks whose bodies are ITEM positions like a program body (SPEC §66.2.5, S469 O61; O38 RULED S486). */
+const ITEM_BODY_TAGS = new Set(["channel", "page", "db", "theme"]);
 
 /** ExprNode kinds the rewrite may parenthesize as an ordinary expression. */
 const PLAIN_EXPR_KINDS = new Set([
@@ -1886,11 +1889,18 @@ export function fixS66(source, opts = {}) {
   const topNodes = Array.isArray(ast.nodes) ? ast.nodes : [];
   const programs = topNodes.filter((n) => n.kind === "markup" && n.tag === "program");
   const program = programs.length === 1 ? programs[0] : null;
-  /** Is this node at markup depth 0 (file root, or a direct child of the single top-level program)? */
+  /**
+   * Is this node in an ITEM position — the file root, the single top-level program's body, or (only
+   * through such bodies) a `<channel>` / `<page>` / `<db>` / `<theme>` body? SPEC §66.2.5 (S469, O61):
+   * declarations are items in "a program body …, a declaration body, and *(S469, O61)* a `<db>`,
+   * `<channel>`, `<page>` or `<theme>` body (scoped to and owned by the block, readable program-wide)";
+   * O38 RULED S486 (ruling:user-voice-scrml.md-S486-o38-item-position): program and page bodies are
+   * item positions. Any other enclosing markup (`<div>`, `<span>`, an element's `renders`) is a
+   * free-text body (§4.18.1) — a declaration there stays reported.
+   */
   const atDepth0 = (stack) => {
     const markups = stack.filter((a) => a.kind === "markup");
-    if (markups.length === 0) return true;
-    return markups.length === 1 && markups[0] === program;
+    return markups.every((m) => m === program || ITEM_BODY_TAGS.has(m.tag));
   };
 
   // ---- collect the legacy sites --------------------------------------------------------------
@@ -1959,7 +1969,7 @@ export function fixS66(source, opts = {}) {
       continue;
     }
     if (stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl")) { block(rule, off, "declaration inside a function / engine body"); continue; }
-    if (!atDepth0(stack)) { block(rule, off, "declaration in a markup position (⚑ O38)"); continue; }
+    if (!atDepth0(stack)) { block(rule, off, "declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)"); continue; }
     if (node.shape === "decl-with-spec" || node.renderSpec) { block(rule, off, "Shape 2 `<x …> = <input …/>` (→ `renders`, CTX — ⚑ O25)"); continue; }
     if (node.isConst && node.shape !== "derived") { block(rule, off, `const declaration of shape '${node.shape}'`); continue; }
     if (!node.isConst && node.shape !== "plain") { block(rule, off, `declaration of shape '${node.shape}'`); continue; }
@@ -2103,7 +2113,7 @@ export function fixS66(source, opts = {}) {
     const end = node.span?.end ?? -1;
     if (start < 0 || !src.startsWith("<engine", start)) { block("engine-simple", start, "engine declaration text not found at the AST site"); continue; }
     if (!atDepth0(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "state-decl" || a.kind === "engine-decl")) {
-      block("engine-simple", start, "engine in a nested / markup position (O38 / nested engine)");
+      block("engine-simple", start, "engine in a nested position or a free-text markup body (§66.2.5 / nested engine)");
       continue;
     }
     const op = scanOpener(src, start);
