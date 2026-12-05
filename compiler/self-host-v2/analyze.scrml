@@ -467,11 +467,16 @@ ${
     //   `scrut` / `pick` — the statement form's locals: the subject, evaluated
     //     once, and the index of the arm it takes; `arms` — per arm, the inner
     //     binders the statement form reads a payload through.
+    //   `result` (s486) — given: the VALUE form whose arms run statements (a
+    //     `{ … }` arm that holds a statement and yields with `lift`, or a
+    //     leaving arm, §18.5 / §18.2). It is lowered as the statement form, each
+    //     arm's value written to `result`, before the statement it is the whole
+    //     value of; that statement reads `result`. `stmt` is false.
     export type PlainArm:struct = { nid: int, inner: Sym[] }
     // s478: `refused` — the binder reported an Error for this match's coverage (E-TYPE-020 /
     // E-MATCH-012); the typer then does not widen its value by `not` (coverageRefused, triage C13).
     export type PlainMatch:struct = { es: Sym | not, kind: int, maybe: boolean, known: boolean, wild: boolean, exhaustive: boolean, notArm: boolean, refused: boolean,
-                                      stmt: boolean, scrut: Sym, pick: Sym, arms: PlainArm[] }
+                                      stmt: boolean, scrut: Sym, pick: Sym, arms: PlainArm[], result: Sym | not }
     export type FailTable:struct = { facts: FailFact[], nids: int[], at: int[] }
 
     export type NameTable:struct = { facts: NameFact[], nids: int[], at: int[] }
@@ -23970,9 +23975,22 @@ ${
     //   - a struct subject E-TYPE-024 (§18.8.2); a tape subject is refused
     //     (fail closed: a tape — `T[g…] | not` included — never reaches a
     //     match, so no unwrapped tape loses its grants here).
-    // Slice limit: in a VALUE position an arm is one expression (Core's Match
-    // arm is an Expr) — a `{ … }` arm with statements, or a leaving arm, is
-    // refused there; as a statement every arm form is admitted.
+    // s486 (s486-match-block-arms) — in a VALUE position, a `{ … }` arm that
+    // holds a statement and yields with `lift` (§18.5, RULED S469), and a
+    // leaving arm (§18.2 `leave-stmt`, S462; §18.4 "A leaving arm … contributes
+    // no type to the arm unification"), are admitted where the `match` is a
+    // statement's WHOLE value whose lowering places statements before it
+    // (FailCtx.pre: a block `let` / `const` initializer, a `return` operand, an
+    // assignment statement's value — and, recursively, the value of such an
+    // arm). There it is lowered as the statement form, each arm's value written
+    // to the fact's `result` (lower.scrml plainMatchStmts): the taken arm's
+    // statements run, in order, and only its; a `return` / `fail` leaves the
+    // function and a `break` / `continue` its loop, as in a statement arm.
+    // Slice limit (INTERIM — the capable form is hoisting the operands evaluated
+    // before it, as Ue2 owes the handling forms): elsewhere — an argument, an
+    // operand, an interpolation, a `lift` operand — an arm is one expression
+    // (Core's Match arm is an Expr) and such an arm is refused. An arm that
+    // neither yields nor leaves is refused everywhere (plainValueBlock).
     // =========================================================================
     fn matchArmsOf(how: AHow) -> AArm[] | not {
         return match how {
@@ -24529,7 +24547,123 @@ ${
         if (dsp is given) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, dsp.span, "E-DEFER-UNSUPPORTED-SITE", "a `defer` directly in an arm whose result is used as a value (a `match` whose value is used) — the deferred block would capture the arm's result (§19.16.2). Use the `match` as a statement and keep the `defer` in its arm, or move the `defer` to the enclosing block"));
         const bare: AExpr | not = bareTail(a, b);
         if (bare is given) return plain(not, addDiag(resolveBlock(env, b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
-        return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`), in a `match` whose value is used — Core's `match` arm is one expression; compute the value before the `match`, or use the `match` as a statement and write the result in each arm"));
+        // s486: a block that yields (`lift`) or leaves is admitted only where the `match` is a
+        // statement's whole value (plainArmValueRun) — here it is not; a block that does
+        // neither falls through, which is refused in every position (plainArmValueRun)
+        if (a.lifted || armBlockLeaves(b)) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an interpolation), a `lift` operand, a lambda's body, a cell's or a file-scope initializer — is not in the bootstrap yet: Core's `match` arm is one expression there. It is admitted where the `match` is the whole value of a statement in a function or logic body — a `let` / `const` initializer, a `return` operand, an assignment's value: bind it first (`const v = match … { … };`) and use `v` here, or compute it in a function"));
+        return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", fallsMsg()));
+    }
+
+    // s486 — a `{ … }` arm whose value is used that neither yields (`lift`) nor leaves on
+    // every path. §18.5 gives such an arm the type `void` ("a block arm with no `lift` has
+    // result type `void`"); what a `void` arm beside value arms is in a value position the
+    // bootstrap does not decide yet (fail closed — reported for a ruling, not guessed).
+    fn fallsMsg() -> string {
+        return "a `{ … }` arm whose value is used ends without yielding a value — it neither ends in `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path (§18.5: a block arm with no `lift` has result type `void`). That is not in the bootstrap: end the arm with `lift <value>;`, or use the `match` as a statement and write the result in each arm";
+    }
+
+    // s486 — does every path through the arm block `b` leave the ARM: a `return` / `fail`
+    // (the function), or a `break` / `continue` (a loop outside the arm — written directly in
+    // the arm, not inside a loop of its own, it can target no other)? An `if` leaves when both
+    // branches do; a loop leaves when it never completes (loopNeverCompletes: return / fail).
+    // §18.4: "A leaving arm (a leave-stmt, or a block that leaves on every path) contributes
+    // no type to the arm unification."
+    fn armBlockLeaves(b: ABlock) -> boolean {
+        if (b.stmts.length == 0) return false;
+        return armStmtLeaves(b.stmts[b.stmts.length - 1]);
+    }
+
+    fn armStmtLeaves(s: AStmt) -> boolean {
+        const k: AStmtK = s.k;
+        return match k {
+            .Return(e: x) :> true,
+            .Fail(f: x) :> true,
+            .Break(label: x) :> true,
+            .Continue(label: x) :> true,
+            .If(cond: c, thenB: t, elseB: el) :> armBlockLeaves(t) && armElseLeaves(el),
+            .For(f: lf) :> loopNeverCompletes(lf),
+            .Eval(e: x) :> false,
+            .Local(name: n) :> false,
+            .Given(name: n) :> false,
+            .Lift(what: x) :> false,
+            .LocalFn(f: x) :> false,
+            .EffectStmt(w: w) :> false,
+            .Defer(body: x) :> false
+        };
+    }
+
+    fn armElseLeaves(el: ABlock | not) -> boolean {
+        if (el is not) return false;
+        return armBlockLeaves(el);
+    }
+
+    // s486 — does this value-position arm run statements (a `{ … }` holding a statement, or a
+    // leaving arm), or is its value — the one expression it is — such a `match`? Syntactic: a
+    // `match` with one is lowered as statements where it is a statement's whole value.
+    fn armRunsStmts(a: AArm) -> boolean {
+        const body: AArmBody = a.body;
+        const x: AExpr | not = match body {
+            .ArmExpr(e: e) :> e,
+            .ArmBlock(b: b) :> oneEvalOf(b)
+        };
+        if (x is not) return true;
+        return exprRunsArmStmts(x);
+    }
+
+    fn exprRunsArmStmts(x: AExpr) -> boolean {
+        const h: AHandled | not = handledOf(x.k);
+        if (h is not) return false;
+        const arms: AArm[] | not = matchArmsOf(h.how);
+        if (arms is not) return false;
+        for (const a of arms) {
+            if (armRunsStmts(a)) return true;
+        }
+        return false;
+    }
+
+    // s486 — the value form whose arms run statements (PlainMatch.result): an arm's value is
+    // its one expression, or what its block yields with `lift` after its statements run in
+    // order (their locals in scope for the value); a leaving arm yields none (§18.4). Every
+    // value is a statement's whole value here (withWholePre): the lowering places what it
+    // needs first — a nested such `match`, a handling form's Attempt — inside the arm.
+    fn plainArmValueRun(env: Env, a: AArm, want: Type | not, st: AS) -> RX {
+        const body: AArmBody = a.body;
+        return match body {
+            .ArmExpr(e: x) :> plainValueExpr(withWholePre(env, x.nid), x, want, st),
+            .ArmBlock(b: b) :> plainRunBlock(env, a, b, want, st)
+        };
+    }
+
+    fn plainRunBlock(env: Env, a: AArm, b: ABlock, want: Type | not, st0: AS) -> RX {
+        const one: AExpr | not = oneEvalOf(b);
+        if (one is given) return plainValueExpr(withWholePre(env, one.nid), one, want, st0);
+        const dsp: AStmt | not = directDefer(b);
+        if (dsp is given) return plainValueBlock(env, a, b, want, st0);
+        if (bareTail(a, b) is given) return plainValueBlock(env, a, b, want, st0);
+        if (!a.lifted) {
+            if (armBlockLeaves(b)) return plain(not, resolveBlock(env, b, st0));
+            return plain(not, addDiag(resolveBlock(env, b, st0), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", fallsMsg()));
+        }
+        // `{ statement* lift expression }`
+        const n: int = b.stmts.length;
+        const last: AExpr | not = evalOf(b.stmts[n - 1]);
+        if (last is not) return plain(not, resolveBlock(env, b, st0));
+        let st: AS = st0;
+        let env2: Env = env;
+        let i = 0;
+        for (; i < n - 1; ) {
+            const r: RB = resolveStmt(env2, b.stmts[i], st);
+            env2 = r.env;
+            st = r.st;
+            i = i + 1;
+        }
+        return plainValueExpr(withWholePre(env2, last.nid), last, want, st);
+    }
+
+    // `nid` is a statement's whole value whose lowering places statements before it
+    // (FailCtx `whole` and `pre` — s486: a run-form arm's value, lower.scrml runArmStmts).
+    fn withWholePre(env: Env, nid: int) -> Env {
+        return withPre(withWholeAt(env, nid, "the value of an enclosing arm"), nid);
     }
 
     fn plainMatch(env: Env, e: AExpr, subj: AExpr, arms: AArm[], stmt: boolean, expected: Type | not, st0: AS) -> RX {
@@ -24556,6 +24690,15 @@ ${
         let want: Type | not = expected;
         let result: Type | not = not;
         let parms: PlainArm[] = [];
+        // s486 — the value form whose arms run statements: where the `match` is a statement's
+        // whole value whose lowering places statements before it (FailCtx whole + pre), and an
+        // arm runs statements (armRunsStmts)
+        let run = false;
+        if (!stmt && env.fx.whole == e.nid && env.fx.pre == e.nid) {
+            for (const a0 of arms) {
+                if (armRunsStmts(a0)) run = true;
+            }
+        }
         for (const a of arms) {
             if (a.legacy) st = addDiag(st, env.file, a.span, "W-MATCH-ARROW-LEGACY", "the arm separator `=>` / `->` is deprecated — write `:>` (§18.2; `bun scrml migrate --fix` rewrites it)");
             if (wild) st = addDiag(st, env.file, a.span, "E-SYNTAX-010", afterWildMsg(false));
@@ -24612,7 +24755,7 @@ ${
             if (idx == -1) wild = true;
             st = addFail(st, a.nid, FailFact.FArm(idx, ra.alts));
             let inner: Sym[] = [];
-            if (stmt) {
+            if (stmt || run) {
                 for (const b of patBindsOf(a.pat)) {
                     const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
                     st = rb.st;
@@ -24622,6 +24765,11 @@ ${
             parms = parms.concat([{ nid: a.nid, inner: inner }]);
             if (stmt) {
                 st = resolveArmBody(ra.env, a, a.body, { stmt: true, subj: subj, isMatch: true, what: "", want: not }, st);
+            } else if (run) {
+                const rr: RX = plainArmValueRun(ra.env, a, want, st);
+                st = rr.st;
+                if (want is not) want = rr.x.ty;
+                if (result is not) result = rr.x.ty;
             } else {
                 const rv: RX = plainArmValue(ra.env, a, want, st);
                 st = rv.st;
@@ -24663,12 +24811,19 @@ ${
         }
         const r1: RSym = mint(st, "subject");
         const r2: RSym = mint(r1.st, "arm");
+        let rst: AS = r2.st;
+        let rsym: Sym | not = not;
+        if (run) {
+            const r3: RSym = mint(r2.st, "value");
+            rst = r3.st;
+            rsym = r3.s;
+        }
         // s478 (s478-boot-refinement) — a refused SUBJECT (E-TYPE-024, E-TYPE-VARIANT, …:
         // `sk.code`) refuses the match's coverage too: it was never judged, so the typer does
         // not widen the value by `not` (typePlain coverageRefused — one report per construct;
         // before, `return match p { … }` over a struct `p` was also E-TYPE-031 `string | not`).
-        st = addFail(r2.st, e.nid, FailFact.FPlain({ es: sk.es, kind: sk.kind, maybe: maybe, known: sk.known, wild: wild, exhaustive: exh, notArm: notNamed, refused: covRefused || sk.code != "",
-                                                      stmt: stmt, scrut: r1.s, pick: r2.s, arms: parms }));
+        st = addFail(rst, e.nid, FailFact.FPlain({ es: sk.es, kind: sk.kind, maybe: maybe, known: sk.known, wild: wild, exhaustive: exh, notArm: notNamed, refused: covRefused || sk.code != "",
+                                                      stmt: stmt, scrut: r1.s, pick: r2.s, arms: parms, result: rsym }));
         if (!exh && result is given) result = Type.Maybe(unMaybe(result));
         return plain(result, st);
     }
@@ -48212,7 +48367,13 @@ ${
             }
             const body: AArmBody = a.body;
             const one: AExpr | not = plainOneExpr(body);
+            // s486: the value an arm yields, typed — its one expression, or (the run form,
+            // PlainMatch.result) what its statement-holding block `lift`s; none for an arm
+            // that leaves (§18.4 "contributes no type to the arm unification")
+            let yv: AExpr | not = one;
+            let yvt: VType = VType.Unknown;
             if (m.stmt || one is not) {
+                yv = not;
                 for (const x of armExprOf(body)) {
                     if (assignValue(x) is given) {
                         ts = typeStmtExpr(aenv, x, ts);
@@ -48221,9 +48382,19 @@ ${
                     }
                 }
                 for (const b2 of armBlockOf(body)) { ts = typeBlock(aenv, b2, ts); }
+                if (!m.stmt && m.result is given) {
+                    yv = liftedValueOf(body, a.lifted);
+                    const yv0: AExpr | not = yv;
+                    if (yv0 is given) yvt = exprType0(ts, yv0.nid);
+                }
             } else {
                 const r: RVT = typeExpr(aenv, one, ts);
                 ts = r.ts;
+                yvt = r.vt;
+            }
+            const yx: AExpr | not = yv;
+            if (yx is given) {
+                const r: RVT = rvt(yvt, ts);
                 if (first) {
                     vt = r.vt;
                 } else if (!conflict) {
@@ -48246,7 +48417,7 @@ ${
                         i = i + 1;
                     }
                     if (clash.length > 0) {
-                        if (!hasErrIn(env.errs, one.span)) ts = report(ts, env, one.span, "E-TYPE-001", "the arms of this `match` produce types with no subtype relationship — this arm (`" + patLabel(a.pat) + "`) produces " + vtTypesName(r.vt) + ", and so does not unify with the arm(s) " + clash.join(", ") + " — a `match`'s arms produce one type, or types that unify (`T` with `T | not`, `int` with `number`, a type with a choice that holds it) (§18.4 rule 3)");
+                        if (!hasErrIn(env.errs, yx.span)) ts = report(ts, env, yx.span, "E-TYPE-001", "the arms of this `match` produce types with no subtype relationship — this arm (`" + patLabel(a.pat) + "`) produces " + vtTypesName(r.vt) + ", and so does not unify with the arm(s) " + clash.join(", ") + " — a `match`'s arms produce one type, or types that unify (`T` with `T | not`, `int` with `number`, a type with a choice that holds it) (§18.4 rule 3)");
                         conflict = true;
                         vt = VType.Unknown;
                     } else {
@@ -48321,6 +48492,17 @@ ${
             .OneOf(ts: xs) :> typeName(xs[0]),
             .Partial(ts: xs) :> "unresolved"
         };
+    }
+
+    // s486 — what a statement-holding block arm yields: its LAST statement when the arm is
+    // `lifted` (the parser keeps `lift e` as that expression statement), else not.
+    fn liftedValueOf(body: AArmBody, lifted: boolean) -> AExpr | not {
+        if (!lifted) return not;
+        for (const b of armBlockOf(body)) {
+            const n: int = b.stmts.length;
+            if (n > 0) return evalOf(b.stmts[n - 1]);
+        }
+        return not;
     }
 
     // The one expression a value-position arm is (`e`, or `{ e }`), else not.
