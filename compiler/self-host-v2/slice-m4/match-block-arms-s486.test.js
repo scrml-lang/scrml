@@ -310,6 +310,21 @@ function f(k: K, c: bool) -> int {
   });
 });
 
+// s486-analyze-voidarm (#2226 review NIT-1) — a loop head's `let` is not a block `let`: the refusal
+// names the positions without contradicting itself.
+describe("a run-form `match` in a `for` head's `let`", () => {
+  test("is refused, and the message says a loop head's initializer is not a whole-value position", () => {
+    const src = prog(`function f(k: K) -> int {
+    let s = 0;
+    for (let i = match k { .A :> { @log = "i"; lift 1; }, else :> 2 }; i < 4; i = i + 1) { s = s + i; }
+    return s;
+}`);
+    expect(codes(src)).toEqual([UNSUP]);
+    const m = diag(src, UNSUP).message;
+    expect(m).toContain("a block's `let` / `const` initializer (not a loop head's");
+  });
+});
+
 describe("codes — the match's own rules are unchanged", () => {
   test("exhaustiveness: E-TYPE-020 for a missing variant, E-MATCH-012 for `T | not` with no `not` arm", () => {
     expect(codes(prog(`function f(k: K) -> string {
