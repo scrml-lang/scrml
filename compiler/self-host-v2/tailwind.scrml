@@ -864,7 +864,9 @@ ${
     // `'` / `"` would put an escaped delimiter or an unterminated CSS string into the sheet, which
     // then swallows the rules after it; the reader refuses the same text written by hand ("this
     // CSS string is never closed"). Checked after the shape, so every value impl#1 refuses keeps
-    // impl#1's reason. The whole value is checked: its quotes and `\` reach the CSS unchanged.
+    // impl#1's reason. The whole value is checked: its quotes and `\` reach the CSS unchanged
+    // (a transform such as `col-span-[…]` may repeat the value, which can pair an odd quote up — so
+    // the check is on the bracket text, never on the emitted declaration).
     fn validateArbitrary(raw: string) -> ArbV {
         const v: ArbV = validateShape(raw);
         if (v.err.length > 0) return v;
