@@ -5,12 +5,12 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        let h = u.passwordHash
-        const o = {}
-        const o2 = o
-        o2.x = h
-        return o
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        let h = u.passwordHash;
+        const o = {};
+        const o2 = o;
+        o2.x = h;
+        return o;
       }
     }
   </db>

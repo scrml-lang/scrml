@@ -5,8 +5,8 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       server function* streamUsers() route="/users/stream" {
-        let u = ?{`SELECT * FROM users`}.all()
-        yield { event: "user", id: 1, data: u }
+        let u = ?{`SELECT * FROM users`}.all();
+        yield { event: "user", id: 1, data: u };
       }
     }
   </db>

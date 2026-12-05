@@ -2,7 +2,7 @@
   <db src="nonexistent.db" protect="passwordHash" tables="users">
     ${
       function ping() {
-        return 1
+        return 1;
       }
     }
   </db>
