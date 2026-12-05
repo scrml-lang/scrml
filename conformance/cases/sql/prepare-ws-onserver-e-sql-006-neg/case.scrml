@@ -5,10 +5,10 @@
       <log> = []
       ${
         function handleMessage(msg) {
-          @log = ?{`SELECT body FROM msgs`}.prepare()
+          @log = ?{`SELECT body FROM msgs`}.prepare();
         }
       }
     </channel>
-    <ul>${ for (let l of @log) { lift <li>${l}</li> } }</ul>
+    <ul>${ for (let l of @log) { lift <li>${l}</li>; } }</ul>
   </db>
 </program>

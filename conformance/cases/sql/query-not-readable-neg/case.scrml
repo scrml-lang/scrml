@@ -4,7 +4,7 @@
     ${
         function check() {
             if (?{ SELECT 1; select 2 }.get()) { return 1; }
-            return 0
+            return 0;
         }
     }
     <button onclick=${ check() }>check</button>
