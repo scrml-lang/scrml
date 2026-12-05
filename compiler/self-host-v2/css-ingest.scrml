@@ -33,7 +33,7 @@
 //     declared cell) (§65.3.2 / §25.7: membership disambiguates).
 //   - `@apply <utility>…;` in a rule (§26.8.1, s486) → each utility's declarations
 //     from the utility table (tailwind.scrml), in source order, then the §26.8
-//     property-level last-wins over the rule.
+//     property-level last-wins over the `@apply` expansions (author declarations kept).
 //
 // FAIL-CLOSED (reported `not-yet`, never emitted):
 //   OPEN items — O17(c) a `<theme>` `@media (…)` auto-bind; O17(d) a `<theme>` in
@@ -737,20 +737,23 @@ ${
             arms = parsed.arms;
         }
         let ds: CssDecl[] = [];
+        let fromApply: boolean[] = [];
         let applied = false;
         for (const d of nodesAt(r, "declarations")) {
             if (listAt(d, "apply").length > 0) {
                 const ar: ApplyIn = applyOf(d);
                 why = why.concat(ar.why);
                 ds = ds.concat(ar.decls);
+                for (const x of ar.decls) { fromApply = fromApply.concat([true]); }
                 applied = true;
             } else {
                 const dr: DeclR = declOf(d, names);
                 why = why.concat(dr.why);
                 ds = ds.concat([dr.decl]);
+                fromApply = fromApply.concat([false]);
             }
         }
-        if (applied) ds = lastWins(ds);
+        if (applied) ds = lastWins(ds, fromApply);
         return { rule: { sel: arms, decls: ds }, why: why };
     }
 
@@ -781,16 +784,21 @@ ${
         return { decls: out, why: why };
     }
 
-    // §26.8: property-level last-wins over a rule holding an `@apply` (impl#1 dedupeLastWins).
-    fn lastWins(ds: CssDecl[]) -> CssDecl[] {
+    // §26.8: property-level last-wins over the `@apply` expansions only
+    // (ruling:user-voice-scrml.md-S486-apply-dedup-own-only; css-syntax.scrml lastWins): an
+    // `@apply`-made declaration is dropped when a later `@apply`-made one sets the same property;
+    // author-written declarations are kept (impl#1 dedupeLastWins drops them too — a filed gap).
+    fn lastWins(ds: CssDecl[], fromApply: boolean[]) -> CssDecl[] {
         let out: CssDecl[] = [];
         let i = 0;
         for (; i < ds.length; ) {
             let later = false;
-            let k: int = i + 1;
-            for (; k < ds.length; ) {
-                if (ds[k].prop == ds[i].prop) later = true;
-                k = k + 1;
+            if (fromApply[i]) {
+                let k: int = i + 1;
+                for (; k < ds.length; ) {
+                    if (fromApply[k] && ds[k].prop == ds[i].prop) later = true;
+                    k = k + 1;
+                }
             }
             if (!later) out = out.concat([ds[i]]);
             i = i + 1;
