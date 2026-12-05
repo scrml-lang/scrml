@@ -83,10 +83,14 @@
  *                   rewritten legacy declaration is SPLIT around the declaration runs instead —
  *                   a §66 cell declaration never stays inside `${}` (the bootstrap refuses it there).
  *
- * Types: an untyped legacy numeric literal is a JS `number` in impl#1 (impl#1 infers no `int`), so
- * the rewrite spells `:number` — `<count=0/>` would infer `int` under §66.3 rule 3 and change the
- * program (`@count / 2` becomes E-INT-DIVISION). A bare variant `.X` gets the enum that declares it
- * (exactly one declaring enum, this file or an aux file). Strings and booleans infer.
+ * Types: an untyped legacy INTEGER-valued cell (`<count> = 0`, `<n> = 5 + 3`, `<m> = @s.length`) is
+ * `int` under §66.3 but a JS `number` in impl#1 (impl#1 infers no `int`), so `:int` vs `:number` is
+ * decided from the cell's USES (S486, ruling:user-voice-scrml.md-S486-fix-literal-int-from-uses): an
+ * `int`-typed use and no number-only use → `:int`; a number-only use (`/`, a non-integer write) and
+ * no `int` use → `:number`; both, or a use whose type is not mechanical → reported. A cell with only
+ * neutral uses keeps impl#1's `:number` (`<count=0/>` would make a later `@count / 2` E-INT-DIVISION).
+ * A bare variant `.X` gets the enum that declares it (exactly one declaring enum, this file or an aux
+ * file). Strings and booleans infer. A `T?` annotation is written `T | not` (SPEC §7 `T?` sugar).
  *
  * Project: the files whose writes count are the ones impl#1 itself reaches — its front end's AST
  * and its module resolver (`moduleEdges` → `buildImportGraph`) give the import graph; no text
@@ -1226,15 +1230,6 @@ function cellResolver(files) {
   return { resolveCell, isIntCell, info };
 }
 
-/** Every `@cell` identifier an ExprNode reads. */
-function exprCellReads(e, out = new Set()) {
-  if (!e || typeof e !== "object") return out;
-  if (Array.isArray(e)) { for (const x of e) exprCellReads(x, out); return out; }
-  if (e.kind === "ident" && typeof e.name === "string" && e.name.startsWith("@")) out.add(e.name.slice(1));
-  for (const [k, v] of Object.entries(e)) if (k !== "span" && v && typeof v === "object") exprCellReads(v, out);
-  return out;
-}
-
 /** Split a type at its top-level `|` (outside `(…)` / `[…]` / `{…}`); each part trimmed. */
 function topLevelUnionParts(t) {
   const parts = [];
@@ -1287,34 +1282,13 @@ function admitsIntNotNumber(t) {
 }
 
 /**
- * Cells of files[0] read by the initializer of a declaration whose type admits `int` but not
- * `number` (`<d>: int = @x * 2`, `<d>: int | not = @x`, `<d>: int(>0) = @x` — admitsIntNotNumber)
- * in any project file — each read resolved per file to its declaration: an untyped integer cell
- * feeding one must be `int`, not `number`. From impl#1's TREE only, so complete only where every
- * declaration is legacy: a §66 opener / typed attribute is not in impl#1's tree. Where one may stand
- * (hasS66Opener) no cell is written `:number` at all — the set then only decides `:int` promotion.
- */
-function intReaderCells(files, resolver) {
-  const out = new Set();
-  files.forEach((f, i) => {
-    for (const ds of resolver.info(i).decls.values()) {
-      for (const d of ds) {
-        if (typeof d.typeAnnotation !== "string" || !admitsIntNotNumber(d.typeAnnotation)) continue;
-        for (const x of exprCellReads(d.initExpr)) if (resolver.resolveCell(i, x)?.file === 0) out.add(x);
-      }
-    }
-  });
-  return out;
-}
-
-/**
  * Might `src` hold a §66 declaration — an opener `<c:int=@b/>` / `<c=@b/>` / `let <c/>`, or a typed
  * attribute `<swatch n:int=@b/>` (§66.2.2 (ii)) — anywhere? impl#1's tree cannot represent either, so
- * in such a file the int-reader set (intReaderCells) is incomplete. A TEXT scan for the readers
+ * in such a file the USES of a cell (useEvents) are incomplete. A TEXT scan for the readers
  * (S239 r3's `openerIntReads`) missed some: a newline right after `=`, a prose `/*` masking the
- * rest of the file (S239 r3 HIGH-A / HIGH-B), and every typed attribute. So r4 does not enumerate
- * readers at all: where this holds, no cell whose §66.3 type is `int` is written `:number` (fixS66,
- * HALF_MIGRATED) — correctness no longer depends on finding every reader.
+ * rest of the file (S239 r3 HIGH-A / HIGH-B), and every typed attribute. So readers are not
+ * enumerated from text at all: where this holds, no cell whose §66.3 type is `int` is written —
+ * neither `:int` nor `:number` (decideIntCells, HALF_MIGRATED: a hidden `/` or `int` use may exist).
  * The detection is deliberately coarse — raw text, nothing masked (comments, strings, prose and CSS
  * all count): a false positive only makes the tool refuse more. It is a superset of what the
  * bootstrap parses as a §66 declaration that READS something (each exclusion below is a form the
@@ -1387,14 +1361,16 @@ function isIntegerExpr(e, isInt, self) {
  *                write the tree did not surface — the text check only ever adds this reason).
  * Events are gathered by NAME across every project file (over-inclusion only makes the verdict
  * stricter); an OPERAND `@x` is `int` only by its own declaration as resolved from the file the
- * write sits in (`resolver.isIntCell`) — unresolvable → not int.
+ * write sits in (`resolver.isIntCell`), or when `undecided(fi, x)` holds — a cell whose `:int` /
+ * `:number` is being decided from its uses: the write then also makes it flow into `@name` (an edge
+ * decideIntCells reads from useEvents) — unresolvable → not int.
  * @param {Array<{ path: string, ast: object, source: string }>} files
  */
-function intWriteVerdict(name, files, resolver) {
+function intWriteVerdict(name, files, resolver, undecided = () => false) {
   let verdict = "int";
   const worse = (v) => { if (v === "unknown" || verdict === "int") verdict = verdict === "unknown" ? "unknown" : v; };
   for (let fi = 0; fi < files.length; fi++) {
-    const isInt = (x) => resolver.isIntCell(fi, x);
+    const isInt = (x) => resolver.isIntCell(fi, x) || undecided(fi, x);
     const evs = writeEvents(files[fi].ast, files[fi].path).filter((e) => e.name === name);
     for (const e of evs) {
       if (e.w === "assign") {
@@ -1409,6 +1385,721 @@ function intWriteVerdict(name, files, resolver) {
     }
   }
   return verdict;
+}
+
+// ---------------------------------------------------------------------------
+// `:int` or `:number` — decided from the cell's USES (S486,
+// ruling:user-voice-scrml.md-S486-fix-literal-int-from-uses)
+//
+// An untyped legacy cell whose §66.3 type is `int` — an integer literal (`<b> = 5`, rule 3), or an
+// initializer whose int-ness impl#1 reads as a JS number (`5 + 3`, `@s.length + 1`, rule 5(c) / (f)),
+// or one that reads such a cell (`@b + 1`) — is UNDECIDED: impl#1 runs it as a JS number, so `:int`
+// and `:number` are both candidates. The owner ruled (verbatim): "scan the cell's uses in impl#1's
+// tree — any int-typed use and no number-only use (`/`, float write) → `:int`; any number-only use
+// and no int use → `:number`; both or unclear → refuse and report."
+//
+// A USE is every `@cell` occurrence impl#1's tree holds, classified by where its value goes (its
+// SINK, useEvents):
+//   int          a position whose type admits `int` but not `number` (admitsIntNotNumber): the
+//                initializer of / a write to an `int` cell, `let x: int = …`, `return` in a `-> int`
+//                function, an `int` parameter, an `int` struct field, an index `xs[…]`, the position /
+//                count argument of a string or tape method (`.slice(…)`, `.charAt(…)` …) — each one an
+//                E-TYPE-031 on the bootstrap for a `:number` value (probed S486);
+//   number-only  an operand of `/` (`int / int` is E-INT-DIVISION), and a write that is not provably
+//                integer (`@b = 1.5`, `@b = @b / 2`, `@b += 0.5`, a write impl#1's tree cannot judge,
+//                a write-implying attribute — intWriteVerdict);
+//   neutral      a position where `int` and `number` both hold: display, a comparison, a condition, a
+//                `number` position (S404, SPEC §7.5.1: `int` refines `number` — an `int` flows into a
+//                `number` freely), a host call (`Math.*`, `String(…)` — §7.5.1 leaves host calls out of
+//                the argument check), string concatenation, a value whose arithmetic is already
+//                non-integer (`@b * 1.5`);
+//   flows into   the initializer of / a write to ANOTHER undecided cell — an edge: that cell is `:int`
+//                only if this one is (it is decided TOGETHER with this one);
+//   unclear      anything else — an untyped local / an undeclared return / an array element (their
+//                type is inferred FROM the value), a call this file does not declare, a method argument
+//                of unknown type, a lambda, an escape hatch, text impl#1 keeps unparsed, a mention the
+//                tree does not account for (coverage), a `^{}` meta block, a project file impl#1 cannot
+//                read, and a file that may hold a §66 declaration (hasS66Opener — impl#1 does not
+//                represent what it reads).
+// ---------------------------------------------------------------------------
+
+const SINK_NEUTRAL = Object.freeze({ k: "neutral" });
+const SINK_DIV = Object.freeze({ k: "div" });
+const sinkUnclear = (why) => ({ k: "unclear", why });
+const sinkType = (type) => ({ k: "type", type });
+const sinkCell = (name) => ({ k: "cell", name });
+
+/** Host functions whose arguments are JS values (§7.5.1: host calls are outside the argument check). */
+const HOST_FNS = new Set(["String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite", "alert"]);
+/** Host objects whose methods take JS numbers / values (`Math.max(@b, 1)`, `console.log(@b)`). */
+const HOST_OBJECTS = new Set(["Math", "console", "JSON", "Number", "String"]);
+/**
+ * String / tape methods whose LEADING arguments are positions or counts (`int` on the bootstrap: a
+ * `:number` argument to `.slice` / `.charAt` is E-TYPE-031, probed S486) → how many leading arguments.
+ */
+const INT_ARG_METHODS = new Map([
+  ["slice", 2], ["substring", 2], ["substr", 2], ["charAt", 1], ["charCodeAt", 1], ["codePointAt", 1], ["at", 1],
+  ["padStart", 1], ["padEnd", 1], ["repeat", 1], ["toFixed", 1], ["toPrecision", 1],
+]);
+/** Methods of a NUMBER receiver — the cell read there is neutral. */
+const NUMBER_METHODS = new Set(["toFixed", "toPrecision", "toString", "toLocaleString"]);
+/** Binary operators whose result is a `bool` whatever their operands' numeric kind. */
+const NEUTRAL_BINARY_OPS = new Set(["&&", "||", "===", "!==", "is", "is not", "instanceof", "in"]);
+
+/**
+ * Is an expression's value certainly NOT an integer — a string, a bool, a comparison, a `/` result,
+ * arithmetic with a non-integer literal or a cell `nonIntCell` names (`@b * 1.5` is `number` whatever
+ * `b` is)? Then the cells read inside it do not reach the sink as themselves.
+ */
+function nonIntShape(e, nonIntCell) {
+  if (!e || typeof e !== "object") return false;
+  switch (e.kind) {
+    case "lit":
+      return e.litType === "number" ? !isIntLit(e) : e.litType !== "not";
+    case "ident":
+      return typeof e.name === "string" && e.name.startsWith("@") && nonIntCell(e.name.slice(1));
+    case "unary":
+      return e.op === "-" || e.op === "+" ? nonIntShape(e.argument, nonIntCell) : e.op === "!";
+    case "binary":
+      if (ARITH_OPS.has(e.op)) return nonIntShape(e.left, nonIntCell) || nonIntShape(e.right, nonIntCell);
+      return e.op === "/" || COMPARE_OPS.has(e.op) || NEUTRAL_BINARY_OPS.has(e.op);
+    case "ternary":
+      return nonIntShape(e.consequent, nonIntCell) || nonIntShape(e.alternate, nonIntCell);
+    default:
+      return false;
+  }
+}
+
+/** The element type of a sequence type (`int[]`, `int[append]` → `int`), or null. */
+function seqElemType(t) {
+  const m = String(t).trim().match(/^(.*?)\s*\[[^\]]*\]$/s);
+  return m && m[1].trim() ? m[1].trim() : null;
+}
+
+/**
+ * A struct type's field types from impl#1's `type-decl` raw text (`{ n : int, s : string }`) — or
+ * null when any member cannot be read as `name : type`.
+ */
+export function structFieldTypes(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s.startsWith("{") || !s.endsWith("}")) return null;
+  const body = s.slice(1, -1);
+  const out = new Map();
+  let depth = 0;
+  let from = 0;
+  const take = (part) => {
+    const p = part.trim();
+    if (!p) return true;
+    const m = p.match(/^([A-Za-z_$][\w$]*)\s*:\s*([\s\S]+)$/);
+    if (!m) return false;
+    out.set(m[1], m[2].trim());
+    return true;
+  };
+  for (let i = 0; i <= body.length; i++) {
+    const ch = body[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (i === body.length || ((ch === "," || ch === "\n") && depth === 0)) {
+      if (!take(body.slice(from, i))) return null;
+      from = i + 1;
+    }
+  }
+  return out;
+}
+
+/** A declared return type without its failure part (`int ! E` → `int`). */
+const returnValueType = (t) => String(t).replace(/\s+!\s*[A-Za-z_$][\w$.]*\s*$/, "").trim();
+
+/**
+ * Every value-use impl#1's tree of one file holds, with where the value goes — `{ name, sink, span,
+ * decl, pseudo }`:
+ *   name    a cell (`@name` → `name`), or — `pseudo` — a LOCAL / a FUNCTION RETURN whose type the
+ *           bootstrap infers from the value (`~<n>:<local>` / `fn:<name>`): an untyped `let x = @b`
+ *           is `int` exactly when `@b` is (probed S486: `let s = @n; let t: int = s` is E-TYPE-031 for
+ *           a `number` `@n`, and so is an untyped `function f() { return @n; }` read into an `int`),
+ *           so a local / an untyped function's return is a node of the decision graph like a cell —
+ *           its uses are the uses of the value (a reassignment of a local is not checked, so it is not
+ *           a use);
+ *   sink    per the section header (neutral / div / unclear / a declared `type` / a `cell` it flows
+ *           into / a pseudo `node` it flows into);
+ *   span    the innermost non-expression node holding it (the coverage unit, as in writeEvents);
+ *   decl    the legacy declaration whose initializer holds it (null elsewhere).
+ * BY CONSTRUCTION every position not named below is `unclear`: an expression under any other node,
+ * and every `@name` of a raw string that no parsed child of the same node mentions.
+ * Returns { events, locals: [{ id, name, scope }], fns: Map name → { node } (untyped returns) }.
+ * cx: { sig(name) → { params, untypedReturn } | null — a file-scope function of this file;
+ *       fields(type) → Map | null — a struct's field types; nonIntCell(name) → is `@name` certainly not
+ *       an integer; filePath }
+ */
+export function useEvents(root, cx) {
+  const out = [];
+  const locals = [];
+  const fns = new Map();
+  const seen = new WeakSet();
+  let localSeq = 0;
+  const push = (name, sink, x, pseudo = false) => out.push({ name, sink, span: x.own, decl: x.decl, pseudo });
+  const mentions = (obj, sink, x) => { for (const nm of deepMentions(obj)) push(nm, sink, x); };
+  const nonInt = (e) => nonIntShape(e, cx.nonIntCell);
+  const sinkNode = (id) => ({ k: "node", id });
+  /** Declare an untyped local in the current scope: its initializer flows into it. */
+  const newLocal = (name, x) => {
+    const id = `~${++localSeq}:${name}`;
+    x.scope.set(name, id);
+    locals.push({ id, name, scope: x.scopeSpan });
+    return id;
+  };
+
+  /** `${…}` segments of a template literal: each one read as an expression into text (neutral). */
+  const templateUses = (raw, x) => {
+    const s = String(raw ?? "");
+    let rest = s;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === "\\") { i++; continue; }
+      if (s[i] !== "$" || s[i + 1] !== "{") continue;
+      const j = skipBalanced(s, i + 1);
+      const seg = s.slice(i + 2, j - 1);
+      rest = rest.replace(s.slice(i, j), "");
+      let e = null;
+      try {
+        e = captureTrailingContentWarnings(() => parseExprToNode(seg, cx.filePath, 0)).result;
+      } catch { e = null; }
+      if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, SINK_NEUTRAL, x);
+      else mentions(seg, sinkUnclear("an interpolation of a template literal impl#1's parser does not read"), x);
+      i = j - 1;
+    }
+    mentions(rest, SINK_NEUTRAL, x); // the literal text around the interpolations
+  };
+
+  const callUses = (c, args, sink, x) => {
+    const sub = (e, s) => expr(e, s, x);
+    if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
+      if (c.name === "reset" || HOST_FNS.has(c.name)) return sub(args, SINK_NEUTRAL);
+      const f = x.scope.has(c.name) ? null : cx.sig(c.name);
+      if (!f) return sub(args, sinkUnclear(`an argument of \`${c.name}(…)\`, which is not one file-scope function of this file`));
+      args.forEach((a, i) => {
+        const p = f.params[i];
+        const t = p && typeof p.typeAnnotation === "string" && p.typeAnnotation.trim() ? p.typeAnnotation.trim() : null;
+        sub(a, t ? sinkType(t) : sinkUnclear(`an argument of \`${c.name}(…)\` with no declared parameter type`));
+      });
+      // an untyped function's return value flows on from each call site (`fn:<name>`)
+      if (f.untypedReturn) push(`fn:${c.name}`, sink, x, true);
+      return;
+    }
+    if (c && c.kind === "member" && typeof c.property === "string") {
+      if (c.object && c.object.kind === "ident" && HOST_OBJECTS.has(c.object.name)) return sub(args, SINK_NEUTRAL);
+      sub(c.object, NUMBER_METHODS.has(c.property) ? SINK_NEUTRAL : sinkUnclear(`the receiver of \`.${c.property}(…)\``));
+      const nInt = INT_ARG_METHODS.get(c.property) ?? 0;
+      args.forEach((a, i) => sub(a, i < nInt ? sinkType("int") : sinkUnclear(`an argument of \`.${c.property}(…)\``)));
+      return;
+    }
+    // an immediately-called lambda with no arguments: its result IS the call's value
+    if (args.length === 0 && c && (c.kind === "lambda" || (c.kind === "escape-hatch" && c.nativeKind === "ArrowFunctionExpression"))) return sub(c, sink);
+    sub(c, sinkUnclear("a callee that is not a named function"));
+    sub(args, sinkUnclear("an argument of a call whose callee is not a named function"));
+  };
+
+  /** A lambda: its params shadow; its result goes where the lambda goes only as a handler (neutral). */
+  const lambdaUses = (params, body, sink, x, bodyIsBlock) => {
+    const scope = new Map(x.scope);
+    for (const p of Array.isArray(params) ? params : []) {
+      const nm = typeof p === "string" ? p : p?.name;
+      if (typeof nm === "string") scope.set(nm.replace(/[:=].*$/s, "").trim(), null);
+    }
+    const ret = sink.k === "neutral" ? SINK_NEUTRAL : sinkUnclear("the result of a lambda (its type is inferred from the body)");
+    const y = { ...x, scope, ret, inFn: true };
+    if (bodyIsBlock) return stmtsUses(body, y);
+    return expr(body, ret, y);
+  };
+
+  const expr = (e, sink, x) => {
+    if (!e || typeof e !== "object") return;
+    if (Array.isArray(e)) { for (const z of e) expr(z, sink, x); return; }
+    const sub = (z, s) => expr(z, s, x);
+    switch (e.kind) {
+      case "ident":
+        if (typeof e.name !== "string") return;
+        if (e.name.startsWith("@")) return push(e.name.slice(1), sink, x);
+        if (x.scope.get(e.name)) return push(x.scope.get(e.name), sink, x, true);
+        return;
+      case "lit":
+        if (e.litType === "template" && e.hasInterpolation) return templateUses(e.raw, x);
+        return mentions(e.raw, SINK_NEUTRAL, x); // text inside a string literal reads nothing
+      case "unary":
+        if (e.op === "-" || e.op === "+") return sub(e.argument, sink);
+        if (["!", "typeof", "void", "++", "--"].includes(e.op)) return sub(e.argument, SINK_NEUTRAL);
+        return sub(e.argument, sinkUnclear(`the operand of \`${e.op}\``));
+      case "update":
+        return sub(e.argument, SINK_NEUTRAL);
+      case "binary": {
+        if (e.op === "/") { sub(e.left, SINK_DIV); sub(e.right, SINK_DIV); return; }
+        let s;
+        if (ARITH_OPS.has(e.op)) s = nonInt(e) ? SINK_NEUTRAL : sink;
+        else if (e.op === "??") s = sink;
+        else if (COMPARE_OPS.has(e.op) || NEUTRAL_BINARY_OPS.has(e.op)) s = SINK_NEUTRAL;
+        else s = sinkUnclear(`an operand of \`${e.op}\``);
+        sub(e.left, s);
+        sub(e.right, s);
+        return;
+      }
+      case "ternary": {
+        sub(e.condition, SINK_NEUTRAL);
+        const s = nonInt(e) ? SINK_NEUTRAL : sink;
+        sub(e.consequent, s);
+        sub(e.alternate, s);
+        return;
+      }
+      case "assign": {
+        const t = e.target ?? e.left;
+        const v = e.value ?? e.right;
+        if (t && t.kind === "ident" && typeof t.name === "string" && t.name.startsWith("@")) {
+          const y = t.name.slice(1);
+          push(y, SINK_NEUTRAL, x); // the target: its write is judged by intWriteVerdict
+          if (["=", "+=", "-=", "*=", "%="].includes(e.op)) return sub(v, sinkCell(y));
+          if (e.op === "/=") return sub(v, SINK_DIV);
+          return sub(v, sinkUnclear(`the value of \`${e.op}\``));
+        }
+        // a local's reassignment is not a use (the bootstrap types a local from its initializer only)
+        if (t && t.kind === "ident" && x.scope.get(t.name)) {
+          push(x.scope.get(t.name), SINK_NEUTRAL, x, true);
+          return sub(v, e.op === "/=" ? SINK_DIV : SINK_NEUTRAL);
+        }
+        sub(t, SINK_NEUTRAL);
+        return sub(v, sinkUnclear("a value written into a field / element / name not resolved here"));
+      }
+      case "call":
+        return callUses(e.callee, Array.isArray(e.args) ? e.args : [], sink, x);
+      case "member":
+        return sub(e.object, NUMBER_METHODS.has(e.property) ? SINK_NEUTRAL : sinkUnclear(`the object of \`.${e.property}\``));
+      case "index":
+        sub(e.object, sinkUnclear("an indexed value"));
+        return sub(e.index, sinkType("int"));
+      case "array": {
+        const el = sink.k === "type" ? seqElemType(sink.type) : null;
+        return sub(e.elements, el ? sinkType(el) : sink.k === "neutral" ? SINK_NEUTRAL : sinkUnclear("an element of an array literal (its type is inferred from the elements)"));
+      }
+      case "object": {
+        const fs = sink.k === "type" ? cx.fields(sink.type) : null;
+        for (const p of Array.isArray(e.props) ? e.props : []) {
+          if (!p || p.kind !== "prop" || p.computed) { sub(p, sinkUnclear("a computed / spread member of an object literal")); continue; }
+          const ft = fs?.get(p.key);
+          sub(p.value, ft ? sinkType(ft) : sink.k === "neutral" ? SINK_NEUTRAL : sinkUnclear(`the field \`${p.key}\` of an object literal (its struct type is not resolved here)`));
+        }
+        return;
+      }
+      case "lambda": {
+        const b = e.body;
+        if (b && b.kind === "expr" && b.value) return lambdaUses(e.params, b.value, sink, x, false);
+        return mentions(e, sinkUnclear("a lambda body impl#1 does not hold as an expression"), x);
+      }
+      case "escape-hatch":
+        return escapeUses(e, sink, x);
+      case "sql-ref":
+      case "input-state-ref":
+      case "reset-expr":
+        return mentions(e, SINK_NEUTRAL, x);
+      default:
+        return mentions(e, sinkUnclear(`an expression of kind '${e.kind}'`), x);
+    }
+  };
+
+  /**
+   * An expression impl#1's scrml parser kept as raw text (an escape hatch): read with impl#1's own
+   * statement parser (the acorn-based ScrmlParser writeEvents uses) — an arrow function's block body
+   * as statements, any other text as one expression. Unreadable → every mention is unclear.
+   */
+  const escapeUses = (e, sink, x) => {
+    const raw = typeof e.raw === "string" ? e.raw : "";
+    if (e.nativeKind === "ArrowFunctionExpression" && typeof e.bodyRaw === "string") {
+      const r = parseRaw(e.bodyRaw);
+      if (r) return lambdaUses(e.params, { es: r, raw: e.bodyRaw }, sink, x, true);
+    } else if (raw) {
+      const r = parseRaw(raw);
+      const body = r?.body ?? [];
+      if (r && body.length === 1 && body[0].type === "ExpressionStatement") return esStmtUses(body[0].expression, sink, x, raw, true);
+      // statements where only their effects matter (a handler body): each one read on its own
+      if (r && sink.k === "neutral") return stmtsUses({ es: r, raw }, { ...x, ret: sinkUnclear("a `return` in a handler body") });
+      // `@x is …` (§42 presence / variant / value test — impl#1 keeps `is` as raw text): a bool test
+      // of one cell, whatever its numeric kind
+      const is = raw.match(/^\(?\s*@([A-Za-z_$][\w$]*)\s+is\s+(?:not\s+)?[\w$.]+\s*\)?$/);
+      if (is) return push(is[1], SINK_NEUTRAL, x);
+    }
+    return mentions(raw || e, sinkUnclear("an expression impl#1 keeps as raw text (an escape hatch)"), x);
+  };
+  const parseRaw = (s) => {
+    try {
+      const r = parseStatements(s);
+      return r && r.ast && !r.error ? r.ast : null;
+    } catch { return null; }
+  };
+
+  /** Statements of a lambda / handler body: impl#1 nodes, or an ESTree `{ es, raw }` from parseRaw. */
+  const stmtsUses = (body, x) => {
+    if (body && body.es) {
+      const seenNames = esMentions(body.es);
+      for (const nm of new Set(mentionsIn(body.raw))) {
+        if (seenNames.has(nm)) continue;
+        // a mention the ESTree dropped: inside a `?{…}` SQL block it is a bound parameter (neutral)
+        push(nm, inSqlBlock(body.raw, nm) ? SINK_NEUTRAL : sinkUnclear("text impl#1's statement parser drops"), x);
+      }
+      return esStmtUses(body.es, null, x, body.raw, false);
+    }
+    return visit(body, x, x.own);
+  };
+
+  /** ESTree (impl#1's ScrmlParser output) — statements and expressions, mapped onto the same sinks. */
+  const esStmtUses = (n, sink, x, raw, isExpr) => {
+    if (!n || typeof n !== "object") return;
+    if (isExpr) {
+      let e = null;
+      try { e = esTreeToExprNode(n, cx.filePath, 0, raw); } catch { e = null; }
+      if (e && typeof e === "object" && e.kind !== "escape-hatch") return expr(e, sink, x);
+      return mentions([...esMentions(n)].map((m) => "@" + m), sinkUnclear("an expression impl#1's converter does not read"), x);
+    }
+    const S = (s) => esStmtUses(s, null, x, raw, false);
+    const E = (e, s) => esStmtUses(e, s, x, raw, true);
+    switch (n.type) {
+      case "Program":
+      case "BlockStatement":
+        for (const s of n.body ?? []) S(s);
+        return;
+      case "ExpressionStatement":
+        return E(n.expression, SINK_NEUTRAL);
+      case "VariableDeclaration":
+        for (const d of n.declarations ?? []) {
+          if (d.id?.type === "Identifier") {
+            const id = newLocal(d.id.name, x);
+            push(id, SINK_NEUTRAL, x, true);
+            if (d.init) E(d.init, sinkNode(id));
+          }
+          else if (d.init) E(d.init, sinkUnclear("a destructuring declaration"));
+        }
+        return;
+      case "ReturnStatement":
+        return n.argument ? E(n.argument, x.ret ?? sinkUnclear("a `return` whose function's type is not resolved here")) : undefined;
+      case "IfStatement":
+        E(n.test, SINK_NEUTRAL); S(n.consequent); S(n.alternate);
+        return;
+      case "WhileStatement":
+      case "DoWhileStatement":
+        E(n.test, SINK_NEUTRAL); S(n.body);
+        return;
+      case "ForStatement":
+        if (n.init) { if (n.init.type === "VariableDeclaration") S(n.init); else E(n.init, SINK_NEUTRAL); }
+        if (n.test) E(n.test, SINK_NEUTRAL);
+        if (n.update) E(n.update, SINK_NEUTRAL);
+        S(n.body);
+        return;
+      case "EmptyStatement":
+      case "BreakStatement":
+      case "ContinueStatement":
+        return;
+      default:
+        return mentions([...esMentions(n)].map((m) => "@" + m), sinkUnclear(`a \`${n.type}\` impl#1's converter does not read`), x);
+    }
+  };
+
+  const visit = (n, x, own) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const z of n) visit(z, x, own); return; }
+    const isNode = typeof n.kind === "string";
+    const xo = { ...x, own };
+    if (isNode && EXPR_KINDS.has(n.kind)) return expr(n, sinkUnclear(`an expression held by ${x.where}`), { ...xo, decl: null });
+    let me = own;
+    // A node's own span counts where it is a real extent of the file: inside its owner, or — an `if=` /
+    // `else-if=` chain's later branches lie past the chain node's span — where the source there is the
+    // node's own text. A re-parsed handler statement carries offsets relative to the handler text
+    // (S486 probe: `start > end`), so a span that fails both keeps the owner's.
+    const sp = n.span;
+    const real = sp && typeof sp.start === "number" && typeof sp.end === "number" && sp.start <= sp.end && sp.end <= (cx.source ?? "").length;
+    const inside = real && (!own || (sp.start >= own.start && sp.end <= own.end));
+    const ownText = real && (n.kind === "markup" ? (cx.source ?? "").startsWith(`<${n.tag}`, sp.start)
+      : typeof n.raw === "string" && n.raw.trim() !== "" && (cx.source ?? "").slice(sp.start, sp.end).includes(n.raw.trim()));
+    if (inside || ownText) me = { start: sp.start, end: sp.end };
+    const xm = { ...x, own: me, decl: null };
+    const done = new Set(["span"]);
+    const E = (key, sink, decl = null) => { done.add(key); if (n[key] && typeof n[key] === "object") expr(n[key], sink, { ...xm, decl }); };
+    const attrSink = () => (x.compAttr ? sinkUnclear("a component attribute (its declared type is not resolved here)") : SINK_NEUTRAL);
+    let inner = isNode ? { ...xm, where: `a \`${n.kind}\`` } : xm;
+    if (isNode) {
+      switch (n.kind) {
+        case "comment":
+        case "text":
+        case "string-literal":
+          return mentions(n.value, SINK_NEUTRAL, xm); // prose / an attribute's literal text
+        case "sql": {
+          // `${@x}` / `${local}` in a query is a bound parameter: its numeric kind does not matter
+          mentions(n, SINK_NEUTRAL, xm);
+          const q = typeof n.query === "string" ? n.query : "";
+          for (const m of q.matchAll(/\$\{([^}]*)\}/g)) for (const w of m[1].match(/[A-Za-z_$][\w$]*/g) ?? []) if (x.scope.get(w)) push(x.scope.get(w), SINK_NEUTRAL, xm, true);
+          return;
+        }
+        case "guarded-expr": {
+          // `expr !{ .V :> handler, … }`: an arm's handler is evaluated for its effect when the guarded
+          // node is a statement; where the guarded value flows on, the arm's value flows with it.
+          // The arms' own spans are offsets of the re-read handler text, so the guarded node's is kept.
+          done.add("arms");
+          const armSink = n.guardedNode?.kind === "bare-expr" ? SINK_NEUTRAL : sinkUnclear("a `!{}` arm whose value flows on");
+          for (const a of Array.isArray(n.arms) ? n.arms : []) if (a && a.handlerExpr) expr(a.handlerExpr, armSink, xm);
+          break;
+        }
+        case "state-decl": {
+          const ann = typeof n.typeAnnotation === "string" && n.typeAnnotation.trim() ? n.typeAnnotation.trim() : null;
+          // a write `@x = v` (impl#1 builds it as a non-structural state-decl): the target `@x` itself
+          if (!isCellDecl(n) && typeof n.name === "string") push(n.name, SINK_NEUTRAL, xm);
+          E("initExpr", ann ? sinkType(ann) : sinkCell(n.name), isCellDecl(n) ? n : null);
+          break;
+        }
+        case "let-decl":
+        case "const-decl": {
+          const ann = typeof n.typeAnnotation === "string" && n.typeAnnotation.trim() ? n.typeAnnotation.trim() : null;
+          if (ann) { if (typeof n.name === "string") x.scope.set(n.name, null); E("initExpr", sinkType(ann)); }
+          else if (typeof n.name === "string" && /^[A-Za-z_$][\w$]*$/.test(n.name)) {
+            const id = newLocal(n.name, x);
+            push(id, SINK_NEUTRAL, xm, true); // the declaration's own mention (coverage)
+            E("initExpr", sinkNode(id));
+          }
+          else E("initExpr", sinkUnclear("a destructuring declaration"));
+          break;
+        }
+        case "tilde-decl":
+          // `x = v` on a declared local (impl#1 reads it as a tilde-decl): a reassignment, not a use
+          if (x.scope.get(n.name)) { push(x.scope.get(n.name), SINK_NEUTRAL, xm, true); E("initExpr", SINK_NEUTRAL); }
+          else E("initExpr", sinkUnclear(`the binding \`${n.name}\` (its type is inferred from the value)`));
+          break;
+        case "return-stmt":
+          E("exprNode", x.ret ?? sinkUnclear("a `return` outside a function"));
+          break;
+        case "bare-expr":
+        case "expr":
+        case "variable-ref":
+          E("exprNode", attrSink());
+          break;
+        case "call-ref":
+          done.add("args");
+          done.add("argExprNodes");
+          callUses({ kind: "ident", name: n.name }, Array.isArray(n.argExprNodes) ? n.argExprNodes : [], SINK_NEUTRAL, xm);
+          break;
+        case "if-stmt":
+        case "while-stmt":
+        case "if-expr":
+          E("condExpr", SINK_NEUTRAL);
+          break;
+        case "when-effect":
+          for (const d of Array.isArray(n.dependencies) ? n.dependencies : []) if (typeof d === "string") push(d.replace(/^@/, ""), SINK_NEUTRAL, xm);
+          done.add("dependencies");
+          E("bodyExpr", SINK_NEUTRAL);
+          break;
+        case "for-stmt":
+          if (n.cStyleParts && typeof n.cStyleParts === "object") {
+            done.add("iterExpr");
+            done.add("cStyleParts");
+            expr(n.cStyleParts.initExpr, sinkUnclear("a `for` head's initializer"), xm);
+            expr(n.cStyleParts.condExpr, SINK_NEUTRAL, xm);
+            expr(n.cStyleParts.updateExpr, SINK_NEUTRAL, xm);
+          } else E("iterExpr", sinkUnclear("the iterable of a `for`"));
+          break;
+        case "function-decl": {
+          const typed = typeof n.returnTypeAnnotation === "string" && n.returnTypeAnnotation.trim();
+          const scope = new Map(x.scope);
+          for (const p of Array.isArray(n.params) ? n.params : []) if (p && typeof p.name === "string") scope.set(p.name, null);
+          // an untyped function's return is the pseudo node `fn:<name>` when it is a file-scope one
+          const fnNode = !typed && typeof n.name === "string" && cx.sig(n.name)?.node === n ? `fn:${n.name}` : null;
+          if (fnNode) fns.set(n.name, { node: n });
+          const ret = typed ? sinkType(returnValueType(n.returnTypeAnnotation)) : fnNode ? sinkNode(fnNode) : sinkUnclear("a `return` of a function whose return type is inferred and whose calls are not resolved here");
+          inner = { ...inner, inFn: true, ret, scope, scopeSpan: me };
+          break;
+        }
+        case "match-stmt":
+        case "match-expr":
+        case "switch-stmt":
+          E("headerExpr", SINK_NEUTRAL);
+          break;
+        case "match-arm-inline":
+          E("resultExpr", sinkUnclear("a `match` arm's result"));
+          break;
+        case "reactive-array-mutation":
+          E("argExprs", sinkUnclear(`an argument of \`.${n.method}(…)\``));
+          break;
+        case "reactive-nested-assign":
+          E("valueExpr", sinkUnclear("a value written into a field"));
+          break;
+        case "markup":
+          if (n.isComponent) { done.add("attrs"); visit(n.attrs, { ...inner, compAttr: true }, me); }
+          inner = { ...inner, compAttr: false };
+          break;
+        default:
+          break;
+      }
+    }
+    for (const [k, v] of Object.entries(n)) if (!done.has(k) && v && typeof v === "object") visit(v, inner, me);
+    // A raw string's `@name` that no parsed child of the same node accounts for is text impl#1 did not read.
+    let parsed = null;
+    for (const [k, v] of Object.entries(n)) {
+      if (k === "span" || k === "kind" || typeof v !== "string" || !v.includes("@")) continue;
+      parsed ??= parsedMentions(Object.values(n).filter((z) => z && typeof z === "object"));
+      for (const nm of new Set(mentionsIn(v))) if (!parsed.has(nm)) push(nm, sinkUnclear(`text impl#1 keeps unparsed (\`${isNode ? n.kind : "…"}.${k}\`)`), xm);
+    }
+  };
+  const top = { where: "the file", inFn: false, ret: null, compAttr: false, scope: new Map(), scopeSpan: null, decl: null, own: null };
+  visit(root, top, null);
+  return { events: out, locals, fns };
+}
+
+/**
+ * The cells a parsed subtree accounts for: every `@name` it mentions, and the target of every write
+ * node impl#1 builds without the `@` (`@x = v` → a state-decl named `x`; `@xs.push(…)` → a
+ * reactive-array-mutation targeting `xs`).
+ */
+function parsedMentions(obj) {
+  const out = deepMentions(obj);
+  walkAst(obj, (n) => {
+    if (n.kind === "state-decl" && typeof n.name === "string") out.add(n.name);
+    if ((n.kind === "reactive-array-mutation" || n.kind === "reactive-nested-assign") && typeof n.target === "string") out.add(n.target.replace(/^@/, ""));
+  });
+  return out;
+}
+
+/** Does every occurrence of `@name` in `raw` sit inside a `?{ … }` SQL block? */
+function inSqlBlock(raw, name) {
+  const s = String(raw ?? "");
+  const blocks = [];
+  for (let i = s.indexOf("?{"); i !== -1; i = s.indexOf("?{", i + 2)) blocks.push([i, skipBalanced(s, i + 1)]);
+  const re = new RegExp(`@${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g");
+  const hits = [...s.matchAll(re)].map((m) => m.index);
+  return hits.length > 0 && hits.every((at) => blocks.some(([a, b]) => at > a && at < b));
+}
+
+/**
+ * File-scope functions of a project file's AST: name → [{ n, nested }] — `nested` when declared inside
+ * a function / engine / component / cell, or under markup other than a program or item body.
+ */
+function fileFunctions(ast) {
+  const out = new Map();
+  walkAst(ast, (n, stack) => {
+    if (n.kind !== "function-decl" || typeof n.name !== "string") return;
+    const nested = stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def" || a.kind === "state-decl"
+      || (a.kind === "markup" && a.tag !== "program" && !ITEM_BODY_TAGS.has(a.tag)));
+    out.set(n.name, [...(out.get(n.name) ?? []), { n, nested }]);
+  });
+  return out;
+}
+
+/**
+ * SPEC §7 "**`T?` sugar.** Postfix `?` is syntactic sugar for `T | not`." — a type whose top-level
+ * union member ends in `?` is spelled with `| not` (`string?` → `string | not`, `int(>0)?` →
+ * `int(>0) | not`): the bootstrap's opener parser takes the union, not the sugar (S239 r2 L-A). Any
+ * other `?` (inside brackets) is left as written.
+ */
+export function optionalAsUnion(t) {
+  const parts = topLevelUnionParts(String(t).trim());
+  if (!parts.some((p) => p.endsWith("?"))) return t;
+  const out = [];
+  let not = false;
+  for (let p of parts) {
+    while (p.endsWith("?")) { p = p.slice(0, -1).trim(); not = true; }
+    if (p === "not") not = true;
+    else out.push(p);
+  }
+  return [...out, ...(not ? ["not"] : [])].join(" | ");
+}
+
+/**
+ * Does the offset sit after a `//` line comment on its own line — `//` outside a string, not a URL's
+ * `://`? impl#1's logic tokenizer drops such comments, so a `@name` there is in no tree node. (Only
+ * the line's own prefix is read — no masking that could run past the line, S239 r3 HIGH-B.)
+ */
+function inLineComment(src, at) {
+  let q = null;
+  for (let i = src.lastIndexOf("\n", at - 1) + 1; i < at; i++) {
+    const ch = src[i];
+    if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
+    if (ch === '"' || ch === "'" || ch === "`") q = ch;
+    else if (ch === "/" && src[i + 1] === "/" && src[i - 1] !== ":") return true;
+  }
+  return false;
+}
+
+/** Offsets of every `@name` occurrence in a source (not `x@name` / `.@name`, not in a `//` comment). */
+function lexicalMentions(src, name) {
+  const s = String(src ?? "");
+  const re = new RegExp(`@${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g");
+  return [...s.matchAll(re)].map((m) => m.index).filter((at) => !(at > 0 && (isIdChar(s[at - 1]) || s[at - 1] === ".")) && !inLineComment(s, at));
+}
+
+/** Text that could be an import, a `use` declaration or a re-export (a coarse superset). */
+const IMPORT_TEXT = /\bimport\b|\buse\s+[A-Za-z_][\w-]*:|\bexport\b[^\n]*\bfrom\b/;
+
+/** Offsets of every bare identifier `name` in a source (not `x.name` / `@name` / part of a longer word, not in a `//` comment). */
+function lexicalNameMentions(src, name) {
+  const s = String(src ?? "");
+  const re = new RegExp(`(?<![\\w$@.])${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g");
+  return [...s.matchAll(re)].map((m) => m.index).filter((at) => !inLineComment(s, at));
+}
+
+/**
+ * Decide the undecided cells. `cells`: Map key → { uses: [{ cls, why, to? }], label?, inferred? } where
+ * `cls` is "int" / "number" / "neutral" / "unclear" / "edge" (`to`: the node this one flows into).
+ * A node is an undecided cell (its type is CHOSEN here) or an `inferred` one — a local / an untyped
+ * function's return, whose type the bootstrap infers from what flows into it (`int` exactly when every
+ * source is). Nodes joined by an edge form one GROUP and are decided together. A group with an unclear
+ * use is refused whole. Else: `int` is forced on each node with an int use and on every node flowing
+ * into an `int` one; `number` on each node with a number-only use, on every node a `number` one flows
+ * into, and — for an inferred node, which is `number` only if a source is — on its sources (all of
+ * them: sufficient, never a guess); a node forced both ways refuses its group; any other cell is
+ * `:number` (impl#1's JS number — the pre-S486 spelling; a later `/` on it keeps its meaning).
+ * Returns Map key → { type } | { refused }.
+ */
+export function decideIntCells(cells) {
+  const keys = [...cells.keys()];
+  const label = (n) => cells.get(n).label ?? `\`@${n}\``;
+  const into = new Map(keys.map((n) => [n, new Set()])); // n → the nodes n flows into
+  const from = new Map(keys.map((n) => [n, new Set()])); // n → the nodes that flow into n
+  for (const [n, c] of cells) for (const u of c.uses) if (u.cls === "edge" && cells.has(u.to) && u.to !== n) { into.get(n).add(u.to); from.get(u.to).add(n); }
+  const group = new Map();
+  for (const n of keys) {
+    if (group.has(n)) continue;
+    const g = [];
+    const work = [n];
+    group.set(n, g);
+    while (work.length) {
+      const x = work.pop();
+      g.push(x);
+      for (const y of [...into.get(x), ...from.get(x)]) if (!group.has(y)) { group.set(y, g); work.push(y); }
+    }
+  }
+  const out = new Map();
+  for (const g of new Set(group.values())) {
+    const at = (n, cls) => cells.get(n).uses.find((u) => u.cls === cls);
+    const together = (m, n) => (m === n ? "" : ` (${label(m)} is decided together with it)`);
+    const unclear = g.map((n) => [n, at(n, "unclear")]).find(([, u]) => u);
+    if (unclear) {
+      const [n, u] = unclear;
+      for (const m of g) out.set(m, { refused: `${label(n)} has a use whose type is not mechanical — ${u.why}${together(m, n)}` });
+      continue;
+    }
+    const isInt = new Map();
+    const isNum = new Map();
+    const close = (seed, mark, next) => {
+      const work = [...seed];
+      while (work.length) {
+        const [x, why] = work.pop();
+        if (mark.has(x)) continue;
+        mark.set(x, why);
+        for (const y of next(x)) work.push([y, why]);
+      }
+    };
+    close(g.filter((n) => at(n, "int")).map((n) => [n, `${label(n)} — ${at(n, "int").why}`]), isInt, (x) => from.get(x));
+    close(g.filter((n) => at(n, "number")).map((n) => [n, `${label(n)} — ${at(n, "number").why}`]), isNum,
+      (x) => [...into.get(x), ...(cells.get(x).inferred ? from.get(x) : [])]);
+    const both = g.find((n) => isInt.has(n) && isNum.has(n));
+    if (both) {
+      for (const m of g) out.set(m, { refused: `${label(both)} has an \`int\` use (${isInt.get(both)}) and a number-only use (${isNum.get(both)})${together(m, both)}` });
+      continue;
+    }
+    for (const m of g) out.set(m, { type: isInt.has(m) ? "int" : "number" });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1500,6 +2191,14 @@ function baseType(t) {
   return s;
 }
 
+/** Does an inferred value read an undecided `int` cell? */
+const hasVars = (r) => Array.isArray(r.vars) && r.vars.length > 0;
+/** The undecided cells two `int` operands / arms read, together (undefined when none). */
+function unionVars(a, b) {
+  const all = [...new Set([...(a.vars ?? []), ...(b.vars ?? [])])];
+  return all.length ? all : undefined;
+}
+
 /** Two arms / operands of one base type: equal, or `int` with `number` → `number`; else null. */
 function joinBase(a, b) {
   if (a === b) return a;
@@ -1521,11 +2220,12 @@ function joinBase(a, b) {
  *       construction `E.V(…)`, a call whose declared type is `E` (PA reading S462).
  * Returns `{ type }` or `{ outside: reason }` — never a guess. The INFERRED-AND-PROVEN half of (g) is
  * not attempted: such a call is reported (the set it accepts is a subset of the rule's — safe).
- * ctx: { cellType(name) → { type } | { outside }, fnReturn(name) → string | null, enums, payloads }
+ * ctx: { cellType(name) → { type, vars? } | { outside }, fnReturn(name) → string | null, enums, payloads }
  * An `int` result also carries `jsNumber` (its int-ness comes only from untyped integer literals /
- * `.length`, which impl#1 reads as JS numbers) and `spelledNumber` (it reads a cell whose §66.3 type is
- * `int` but which the twin spells `:number` — S239 r1 HIGH-2): either one means the twin spells the
- * value `:number`, so it may not feed an `int`-typed reader.
+ * `.length`, which impl#1 reads as JS numbers) and `vars` (the UNDECIDED cells it reads — untyped
+ * `int`-valued cells whose `:int` / `:number` is decided from their uses, see decideIntCells): the
+ * value is `int` exactly when every cell in `vars` is written `:int`, else `number`. Either one makes
+ * the cell itself undecided (its type is decided from ITS uses, together with the cells it reads).
  */
 function inferOwnValueType(e, ctx) {
   const out = (why) => ({ outside: why });
@@ -1544,7 +2244,7 @@ function inferOwnValueType(e, ctx) {
       if (e.op !== "-") return out(`the operator \`${e.op}\``);
       const a = inferOwnValueType(e.argument, ctx);
       if (a.outside) return a;
-      return NUMERIC.has(a.type) ? { type: a.type, jsNumber: a.jsNumber, spelledNumber: a.spelledNumber } : out(`unary \`-\` over \`${a.type}\``);
+      return NUMERIC.has(a.type) ? { type: a.type, jsNumber: a.jsNumber, vars: a.vars } : out(`unary \`-\` over \`${a.type}\``);
     }
     case "binary": {
       const isArith = ARITH_OPS.has(e.op) || e.op === "/";
@@ -1556,10 +2256,11 @@ function inferOwnValueType(e, ctx) {
       if (COMPARE_OPS.has(e.op)) return { type: "bool" };
       if (e.op === "+" && l.type === "string" && r.type === "string") return { type: "string" };
       if (!NUMERIC.has(l.type) || !NUMERIC.has(r.type)) return out(`\`${e.op}\` over \`${l.type}\` and \`${r.type}\``);
-      // A `spelledNumber` operand is a cell the twin spells `:number` (an untyped integer literal / a
-      // literal-only int): in the twin `/` over it is `number / …` → `number`, as before r1.
-      if (e.op === "/") return l.type === "int" && r.type === "int" && !l.spelledNumber && !r.spelledNumber ? out("`/` between two `int`s (E-INT-DIVISION)") : { type: "number" };
-      return l.type === "int" && r.type === "int" ? { type: "int", jsNumber: !!(l.jsNumber && r.jsNumber), spelledNumber: !!(l.spelledNumber || r.spelledNumber) } : { type: "number" };
+      // An operand that reads an undecided cell (`vars`): `/` there is a NUMBER-ONLY use of that cell
+      // (decideIntCells — the cell is then written `:number`, or refused if it also has an `int` use),
+      // so the result is `number`. Two decided `int`s is E-INT-DIVISION — reported, never written.
+      if (e.op === "/") return l.type === "int" && r.type === "int" && !hasVars(l) && !hasVars(r) ? out("`/` between two `int`s (E-INT-DIVISION)") : { type: "number" };
+      return l.type === "int" && r.type === "int" ? { type: "int", jsNumber: !!(l.jsNumber && r.jsNumber), vars: unionVars(l, r) } : { type: "number" };
     }
     case "ternary": {
       const t = inferOwnValueType(e.condition, ctx);
@@ -1570,7 +2271,7 @@ function inferOwnValueType(e, ctx) {
       const b = inferOwnValueType(e.alternate, ctx);
       if (b.outside) return b;
       const j = joinBase(a.type, b.type);
-      return j ? { type: j, jsNumber: j === "int" && !!(a.jsNumber && b.jsNumber), spelledNumber: j === "int" && !!(a.spelledNumber || b.spelledNumber) } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
+      return j ? { type: j, jsNumber: j === "int" && !!(a.jsNumber && b.jsNumber), vars: j === "int" ? unionVars(a, b) : undefined } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
     }
     case "member": {
       if (e.optional) return out("an optional chain `?.`");
@@ -1996,11 +2697,20 @@ export function fixS66(source, opts = {}) {
   // project hides a file that may write a cell → every cell is `let` (S239 re-review r4).
   const known = new Set([resolve(filePath), ...project.map(([p]) => absKey(filePath, p))]);
   const unextracted = [];
+  // For the USES of a cell (S486 int-vs-number decision) the question is narrower: can a file the tool
+  // does not read use the cell? A front-end error in a readable file hides no file unless its text
+  // could hold an import / `use` / re-export (a coarse text superset — a false hit only refuses more);
+  // an unreadable file, an unresolved import or an edge outside the project does.
+  let usesUnknown = projectUnknown;
   for (const [p, s] of [[filePath, src], ...project]) {
     const base = p === filePath ? resolve(filePath) : absKey(filePath, p);
     const me = moduleEdges(base, s);
-    if (!me.ok || me.unresolved.length > 0) unextracted.push(`${relative(dirname(resolve(filePath)), base) || basename(base)}: ${me.unresolved.join(", ") || "unreadable"}`);
-    for (const target of me.edges) if (!known.has(target)) unextracted.push(`${relative(dirname(resolve(filePath)), base) || basename(base)}: import of ${target} is outside the project`);
+    if (!me.ok || me.unresolved.length > 0) {
+      unextracted.push(`${relative(dirname(resolve(filePath)), base) || basename(base)}: ${me.unresolved.join(", ") || "unreadable"}`);
+      const frontEndOnly = me.unresolved.length > 0 && me.unresolved.every((u) => u.startsWith("front end "));
+      if (!frontEndOnly || IMPORT_TEXT.test(s ?? "")) usesUnknown = true;
+    }
+    for (const target of me.edges) if (!known.has(target)) { unextracted.push(`${relative(dirname(resolve(filePath)), base) || basename(base)}: import of ${target} is outside the project`); usesUnknown = true; }
   }
   if (unextracted.length > 0) projectUnknown = true;
   const enumPayloads = new Map();
@@ -2095,21 +2805,33 @@ export function fixS66(source, opts = {}) {
   const allSources = [src, ...project.map(([, s]) => s), ...scanOnly.map(([, s]) => s)];
   const lifecycleCells = new Set(allSources.flatMap((s) => [...lifecycleNamedCells(s)]));
   const resolver = cellResolver(cellFiles);
-  const intReaders = intReaderCells(cellFiles, resolver);
   // A §66 declaration (opener / typed attribute) may stand in some project file: impl#1's tree does
-  // not show its reads, so the int-reader set is incomplete and a cell whose §66.3 type is `int` is
-  // never written `:number` — refused, whoever reads it (hasS66Opener; S239 r3 → r4). `:int` is
-  // still written where the tree shows an `int`-typed reader and every write is integer.
+  // not show what it reads, so a cell's uses are incomplete there and no undecided `int`-valued cell is
+  // written — neither `:int` nor `:number` (hasS66Opener; S239 r3 → r4; S486 item 3). A file the tool
+  // itself half-migrated is one of these, so a second run refuses what the first one refused.
   const halfMigrated = allSources.some(hasS66Opener);
-  const HALF_MIGRATED = "an untyped `int`-valued cell the twin would spell `:number`, in a file / project that may already hold a §66 declaration (an opener or a typed attribute) — impl#1's tree does not show what a §66 declaration reads, so whether an `int`-typed reader exists is not mechanical (it would be E-TYPE-031): reported, untouched";
-  const O35_INT_AS_NUMBER = "an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` context that reads the cell (an `int` cell assignment, an `int` local / return / struct field) would be E-TYPE-031; `int` vs `number` is not mechanical: reported, untouched (write `:int` or `:number`)";
+  const HALF_MIGRATED = "the file / project may already hold a §66 declaration (an opener or a typed attribute), and impl#1's tree does not show what one reads — an `int` use or a `/` on the cell may be hidden there";
 
   // ---- declarations ----------------------------------------------------------------------------
   // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
   // typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
   const twinTypes = new Map();
-  const spelledNumberCells = new Set(); // §66.3-`int` cells the twin writes `:number` (r1 HIGH-2)
-  const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls }
+  /**
+   * UNDECIDED cells (S486): an untyped cell whose §66.3 type is `int` but which impl#1 runs as a JS
+   * number — `:int` or `:number` is decided from its uses after every declaration is read (see the
+   * use-analysis section). name → { node, rule, off, site, writeAttr, opener(type) → text }.
+   */
+  const undecided = new Map();
+  /** Every rewritten declaration's edit, by cell name — withdrawn when a reader decision refuses it. */
+  const cellEdits = new Map(); // name → { ed, node, rule, off }
+  const pushCellEdit = (node, rule, off, start, end, text) => {
+    const ed = { start, end, text, rule, detail: text };
+    edits.push(ed);
+    cellEdits.set(node.name, { ed, node, rule, off });
+  };
+  const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
+  /** Cells written with NO `:T` (a derived cycle, §66.3 rule 8): an inferred node of the int decision. */
+  const untypedWritten = new Map(); // name → node
   for (const { node, stack } of decls) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
@@ -2148,6 +2870,9 @@ export function fixS66(source, opts = {}) {
       }
       site.annotation = union; // §66.2.4 (S451): a union stands bare in the opener, written with `|`
     }
+    // SPEC §7 "`T?` sugar. Postfix `?` is syntactic sugar for `T | not`": the opener spells the union
+    // (the bootstrap's opener parser takes `T | not`, not the sugar — S239 r2 L-A).
+    if (site.annotation) site.annotation = optionalAsUnion(site.annotation);
     if (site.annotation && /^\{/.test(site.annotation.trim())) {
       block(rule, off, "anonymous record type annotation (no §66 spelling — a named `:struct` is owed)");
       continue;
@@ -2174,21 +2899,10 @@ export function fixS66(source, opts = {}) {
     }
     if (cls.infer) {
       if (deferred.has(node.name)) { block(rule, off, `two declarations of \`${node.name}\` (O35(d) inference reads one)`); continue; }
-      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls });
+      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls, writeAttr });
       continue;
     }
-    let type = cls.type ?? site.annotation ?? null;
-    // An untyped integer literal is a JS number in impl#1 (`:number`), but a cell an `int`-typed
-    // declaration reads must be `int` (else E-TYPE-031). `int` is chosen only when EVERY write to the
-    // cell, in every project file, is provably integer from impl#1's AST (an integer literal, or an
-    // integer expression of `int` cells); anything else — or any write the AST cannot classify —
-    // leaves int-vs-number not mechanical: reported, untouched.
-    if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr) && intReaders.has(node.name)) {
-      const v = projectUnknown || hasMeta || writeAttr ? "unknown" : intWriteVerdict(node.name, cellFiles, resolver);
-      if (v !== "int") { block(rule, off, `an untyped integer cell feeds an \`int\`-typed reader, but its writes are ${v === "not-int" ? "not all provably integer" : "not all classifiable"} — \`int\` vs \`number\` is not mechanical`); continue; }
-      type = "int";
-    }
-    if (halfMigrated && !site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) { block(rule, off, HALF_MIGRATED); continue; }
+    const type = cls.type ?? site.annotation ?? null;
     if (node.isConst && !type && cls.kind !== "literal") { block(rule, off, "derived value needs a type (CTX — O35)"); continue; }
     // Shape 4 whose synthesized value is not a plain default — a refinement (the §53 check on the
     // base empty: E-REFINEMENT-NO-DEFAULT) or a bare `T` with no canonical empty (`not` + the implicit
@@ -2196,13 +2910,16 @@ export function fixS66(source, opts = {}) {
     // to mean exactly that; an explicit `=0` / `=not` would change the program's diagnostics.
     const bareShape4 = !!site.noInit && !!(node.implicitNotLifecycle || node.refinementNoRhsBase);
     const ownValue = bareShape4 ? "" : `=${cls.valueText}`;
-    const opener = `${isLet ? "let " : ""}<${node.name}${type ? `:${type}` : ""}${ownValue}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
-    edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+    const openerOf = (t) => `${isLet ? "let " : ""}<${node.name}${t ? `:${t}` : ""}${ownValue}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
+    // An untyped INTEGER literal (§66.3 rule 3: `int`) that impl#1 runs as a JS number: `:int` or
+    // `:number` is decided from its uses, after the loop (S486 ruling — the use-analysis section).
+    if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) {
+      undecided.set(node.name, { node, rule, off, site, writeAttr, opener: openerOf });
+      continue;
+    }
+    pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
     const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
     if (type || litType) twinTypes.set(node.name, type ?? litType);
-    // An untyped integer literal (rule 3: `int`) the twin spells `:number`: a reader of it is `int` by
-    // §66.3 but `number` in the twin (S239 r1 HIGH-2) — `cellType` reports it as such.
-    if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) spelledNumberCells.add(node.name);
   }
 
   // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
@@ -2210,12 +2927,11 @@ export function fixS66(source, opts = {}) {
   // its INITIALIZER, and from nothing else". The type is computed from the inferable set and WRITTEN
   // (rule 9 requires `:T` at `persist=` / server / export, and a written base type means the same as
   // the inferred one — rule 6). An `int` result whose int-ness comes only from untyped integer
-  // literals or `.length` (`jsNumber` — impl#1 reads those as JS numbers, it has no `int` inference)
-  // would be spelled `:number` (`int` would newly make `/` on the cell E-INT-DIVISION) — but `:number`
-  // breaks every `int` context that reads the cell, so such a cell is REFUSED (S239 r4 HIGH-C; the
-  // `spelledNumber` marks still type its readers). An `int` that a DECLARED type gives (an `int`
-  // cell, a `-> int` return) stays `int`, as the existing rules carry an `int` annotation verbatim.
-  // Anything outside the set stays reported, never guessed.
+  // literals or `.length` (`jsNumber` — impl#1 reads those as JS numbers, it has no `int` inference),
+  // or that reads an undecided cell (`vars`), is itself UNDECIDED: `:int` or `:number` from its uses,
+  // together with the cells it reads (S486 ruling; S239 r4 HIGH-C refused it unconditionally). An
+  // `int` that a DECLARED type gives (an `int` cell, a `-> int` return) stays `int`, as the existing
+  // rules carry an `int` annotation verbatim. Anything outside the set stays reported, never guessed.
   {
     // A callee resolves only to a FILE-SCOPE function (S239 r1 L2): not one nested in a function /
     // engine / component / cell body or in a free-text markup body. A name with any other declaration
@@ -2240,30 +2956,28 @@ export function fixS66(source, opts = {}) {
     ctx.cellType = (name) => {
       const r = resolver.resolveCell(0, name);
       if (!r || r.file !== 0 || r.decls.length !== 1) return { outside: `\`@${name}\` (not one declaration in this file)` };
-      if (spelledNumberCells.has(name)) return { type: "int", spelledNumber: true };
+      if (undecided.get(name)?.node === r.decls[0]) return { type: "int", vars: [name] };
       if (twinTypes.has(name)) return { type: baseType(twinTypes.get(name)) };
       const dd = deferred.get(name);
       if (!dd || dd.node !== r.decls[0]) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
-      if (inferred.has(name)) return asRead(inferred.get(name));
+      if (inferred.has(name)) return asRead(name, inferred.get(name));
       const at = visiting.indexOf(name);
       if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), name].map((m) => "@" + m).join(" → ")}`, cycle: visiting.slice(at) };
       visiting.push(name);
       const res = inferOwnValueType(dd.node.initExpr, ctx);
       visiting.pop();
-      const twinNumber = res.type === "int" && !!(res.jsNumber || res.spelledNumber);
-      const fin = res.outside ? res : { type: res.type, jsNumber: !!res.jsNumber, spelledNumber: !!res.spelledNumber, written: twinNumber ? "number" : res.type };
+      const fin = res.outside ? res : { type: res.type, undecided: res.type === "int" && (!!res.jsNumber || hasVars(res)) };
       inferred.set(name, fin);
-      return asRead(fin);
+      return asRead(name, fin);
     };
-    // How a reader sees an inferred cell: an `int` the twin spells `:number` stays `int` (§66.3) and is
-    // marked `spelledNumber`, so a reader of it is spelled `:number` too and never feeds an `int` reader.
-    const asRead = (fin) => {
+    // How a reader sees an inferred cell: an undecided one is an `int` whose spelling is still open —
+    // a reader of it carries it in `vars` (is `int` only if it is).
+    const asRead = (name, fin) => {
       if (fin.outside) return fin;
-      if (fin.type === "int" && fin.written === "number") return { type: "int", spelledNumber: true };
-      return { type: fin.written };
+      return fin.undecided ? { type: "int", vars: [name] } : { type: fin.type };
     };
     for (const [name, d] of deferred) {
-      const { node, site, attrToks, isLet, rule, off, cls } = d;
+      const { node, site, attrToks, isLet, rule, off, cls, writeAttr } = d;
       ctx.cellType(name);
       const res = inferred.get(name);
       let type = null;
@@ -2273,18 +2987,196 @@ export function fixS66(source, opts = {}) {
         const cyc = res.cycle;
         const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
+        untypedWritten.set(name, node); // written with no `:T`: the bootstrap infers it from its initializer
       } else {
-        // A §66.3-`int` result the twin would spell `:number` is refused UNCONDITIONALLY (S239 r4
-        // HIGH-C): an `int` context that is not a declaration initializer — `@i = @b` into an `int`
-        // cell, `let x: int = @b`, `return @b` in a `-> int` function, an `int` struct field — reads
-        // it as `int` and a written `:number` is E-TYPE-031. No reader scan can be complete, so the
-        // O35(d) path never writes that `:number` (`/` results are `number` by the rules and stay).
-        if (res.type === "int" && res.written === "number") { block(rule, off, O35_INT_AS_NUMBER); continue; }
-        if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
-        type = res.written;
+        if (isLet && isSequenceType(res.type)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
+        type = res.type;
       }
-      const opener = `${isLet ? "let " : ""}<${name}${type ? `:${type}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
-      edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+      const openerOf = (t) => `${isLet ? "let " : ""}<${name}${t ? `:${t}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
+      // A §66.3-`int` value impl#1 runs as a JS number (S239 r4 HIGH-C refused it outright): `:int` or
+      // `:number` from its uses, together with the undecided cells it reads (S486 ruling).
+      if (!res.outside && res.undecided) { undecided.set(name, { node, rule, off, site, writeAttr, opener: openerOf }); continue; }
+      pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
+    }
+
+    // ---- `:int` or `:number` for the undecided cells, from their uses (S486 ruling) ------------------
+    // ruling:user-voice-scrml.md-S486-fix-literal-int-from-uses — see the use-analysis section.
+    if (undecided.size > 0) decideUndecided(fnDecls, inferred);
+  }
+
+  /**
+   * Classify every use of every undecided cell across the project (useEvents + coverage + writes),
+   * decide them (decideIntCells), write each decided cell's opener, report each refused one — and
+   * refuse with it every rewritten declaration whose initializer reads it where its `int` / `number`
+   * type matters (S239 r5 MED-R5: never typed on an assumption the tool refused to make).
+   */
+  function decideUndecided(fnDecls, inferred) {
+    /** Is `@name` in cellFiles[fi] this file's undecided cell `name`? */
+    const own = (fi, name) => {
+      const u = undecided.get(name);
+      const r = u ? resolver.resolveCell(fi, name) : null;
+      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === u.node;
+    };
+    /** Is `@name` in cellFiles[fi] a cell this run writes with no `:T` (an inferred node)? */
+    const untypedCell = (fi, name) => {
+      const d = untypedWritten.get(name);
+      const r = d ? resolver.resolveCell(fi, name) : null;
+      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === d && cellEdits.get(name)?.node === d;
+    };
+    /** The type this run writes for a decided file-0 cell (literal-inferred, annotated or O35(d)). */
+    const writtenType = (name) => {
+      if (twinTypes.has(name)) return twinTypes.get(name);
+      const f = inferred.get(name);
+      return f && !f.outside && !f.undecided ? f.type : null;
+    };
+    const declaredType = (fi, name) => {
+      const r = resolver.resolveCell(fi, name);
+      if (!r || r.decls.length !== 1) return null;
+      const d = r.decls[0];
+      if (typeof d.typeAnnotation === "string" && d.typeAnnotation.trim()) return d.typeAnnotation.trim();
+      return r.file === 0 && cellEdits.get(name)?.node === d ? writtenType(name) : null;
+    };
+    // struct field types (a `type-decl` declared once across the project) and type aliases
+    const typeRaw = new Map();
+    for (const f of cellFiles) {
+      walkAst(f.ast, (n) => {
+        if (n.kind === "type-decl" && typeof n.name === "string") typeRaw.set(n.name, typeRaw.has(n.name) ? null : n);
+      });
+    }
+    const fields = (t) => {
+      const d = typeRaw.get(String(t).trim());
+      return d && d.typeKind === "struct" ? structFieldTypes(d.raw) : null;
+    };
+    /** A position type, an alias expanded (`type Pos = int(>0)` → `int(>0)`): does it admit `int` but not `number`? */
+    const intOnly = (t, depth = 0) => {
+      if (admitsIntNotNumber(t)) return true;
+      const d = typeRaw.get(String(t).trim());
+      return !!d && depth < 8 && d.typeKind !== "struct" && d.typeKind !== "enum" && typeof d.raw === "string" && intOnly(d.raw.replace(/^\s*=\s*/, ""), depth + 1);
+    };
+    const where = (fi, off) => (fi === 0 ? ` (line ${lineOf(src, off)})` : ` (${relative(dirname(resolve(filePath)), cellFiles[fi].path) || basename(cellFiles[fi].path)}:${lineOf(cellFiles[fi].source ?? "", off)})`);
+    /** A pseudo node's key (a local / an untyped function's return in cellFiles[fi]). */
+    const pkey = (fi, id) => `${fi}|${id}`;
+    /** One use, classified: { cls: int | number | neutral | unclear | edge, why, to }. */
+    const classify = (ev, fi) => {
+      const s = ev.sink;
+      switch (s.k) {
+        case "neutral": return { cls: "neutral" };
+        case "div": return { cls: "number", why: "an operand of `/`" };
+        case "unclear": return { cls: "unclear", why: s.why };
+        case "type": return intOnly(s.type) ? { cls: "int", why: `a position typed \`${s.type}\`` } : { cls: "neutral" };
+        case "node": return { cls: "edge", to: pkey(fi, s.id), why: "flows into a local / a function's inferred return" };
+        case "cell": {
+          if ((undecided.has(s.name) && own(fi, s.name)) || untypedCell(fi, s.name)) return { cls: "edge", to: s.name, why: `flows into \`@${s.name}\`` };
+          const t = declaredType(fi, s.name);
+          if (!t) return { cls: "unclear", why: `flows into \`@${s.name}\`, a cell whose type this run does not write` };
+          return intOnly(t) ? { cls: "int", why: `flows into the \`${t}\` cell \`@${s.name}\`` } : { cls: "neutral" };
+        }
+        default: return { cls: "unclear", why: "an unclassified position" };
+      }
+    };
+    /** Is `@name` (as cellFiles[fi] resolves it) certainly not an integer — a number / string / bool cell? */
+    const nonIntCell = (fi, name) => {
+      if (own(fi, name)) return false;
+      const t = declaredType(fi, name);
+      if (!t) return false;
+      return topLevelUnionParts(t.replace(/\?\s*$/, "")).every((p) => /^(number|string|bool|boolean|not)(\s*\(.*\))?$/s.test(p.trim()));
+    };
+    /** File-scope functions of a project file (file 0: the O35(d) table) → the one named: `{ params, node, untypedReturn }`. */
+    const sigOf = (fi) => {
+      const fns = fi === 0 ? fnDecls : fileFunctions(cellFiles[fi].ast);
+      return (name) => {
+        const ds = fns.get(name);
+        if (!ds || ds.length !== 1 || ds[0].nested) return null;
+        const n = ds[0].n;
+        return { params: Array.isArray(n.params) ? n.params : [], node: n, untypedReturn: !(typeof n.returnTypeAnnotation === "string" && n.returnTypeAnnotation.trim()) };
+      };
+    };
+    const walks = cellFiles.map((f, fi) => useEvents(f.ast, { sig: sigOf(fi), fields, nonIntCell: (x) => nonIntCell(fi, x), filePath: f.path, source: f.source ?? "" }));
+
+    // The decision graph: every undecided cell, and every local / untyped function return of every
+    // project file (inferred nodes — the bootstrap types them from what flows into them).
+    const cells = new Map([...undecided.keys()].map((n) => [n, { uses: [] }]));
+    for (const name of untypedWritten.keys()) if (untypedCell(0, name)) cells.set(name, { uses: [], inferred: true });
+    walks.forEach((w, fi) => {
+      for (const l of w.locals) cells.set(pkey(fi, l.id), { uses: [], label: `the local \`${l.name}\``, inferred: true });
+      for (const name of w.fns.keys()) cells.set(pkey(fi, `fn:${name}`), { uses: [], label: `the inferred return of \`${name}()\``, inferred: true });
+    });
+    for (const [name] of undecided) {
+      const u = cells.get(name).uses;
+      if (resolver.resolveCell(0, name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
+      if (halfMigrated) u.push({ cls: "unclear", why: HALF_MIGRATED });
+      if (hasMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
+      if (usesUnknown) u.push({ cls: "unclear", why: `a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}` });
+    }
+    cellFiles.forEach((f, fi) => {
+      const { events, locals, fns } = walks[fi];
+      const nodeOf = (ev) => (ev.pseudo ? pkey(fi, ev.name) : own(fi, ev.name) || untypedCell(fi, ev.name) ? ev.name : null);
+      for (const ev of events) {
+        const key = nodeOf(ev);
+        if (!key || !cells.has(key)) continue;
+        const c = classify(ev, fi);
+        if (c.cls !== "neutral") cells.get(key).uses.push({ ...c, why: ev.span ? `${c.why}${where(fi, ev.span.start)}` : c.why });
+      }
+      // Coverage: every mention of a node in the file must sit in a tree node that yielded a use of it —
+      // `@name` for a cell; the bare name, inside its scope, for a local; the bare name for a function
+      // (its own declaration head aside), whose return is a node only when every mention is a call.
+      const covered = (key, at) => events.some((e) => nodeOf(e) === key && e.span && at >= e.span.start && at < e.span.end);
+      const uncover = (key, at) => cells.get(key).uses.push({ cls: "unclear", why: `a mention impl#1's tree does not account for${where(fi, at)}` });
+      for (const name of [...undecided.keys(), ...untypedWritten.keys()]) {
+        if (!own(fi, name) && !untypedCell(fi, name)) continue;
+        const miss = lexicalMentions(f.source, name).find((at) => !covered(name, at));
+        if (miss !== undefined) uncover(name, miss);
+      }
+      for (const l of locals) {
+        const key = pkey(fi, l.id);
+        const inScope = (at) => !l.scope || (at >= l.scope.start && at < l.scope.end);
+        const miss = lexicalNameMentions(f.source, l.name).filter(inScope).find((at) => !covered(key, at));
+        if (miss !== undefined) uncover(key, miss);
+      }
+      for (const [name, { node }] of fns) {
+        const key = pkey(fi, `fn:${name}`);
+        const head = node.span ? [node.span.start, (f.source ?? "").indexOf("(", node.span.start)] : null;
+        if (new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function|fn)\\s+${name.replace(/\$/g, "\\$")}\\b`).test(f.source ?? "")) {
+          cells.get(key).uses.push({ cls: "unclear", why: `\`${name}()\` is exported (its calls elsewhere are not resolved here)` });
+        }
+        const miss = lexicalNameMentions(f.source, name).find((at) => !(head && at >= head[0] && at < head[1]) && !covered(key, at));
+        if (miss !== undefined) uncover(key, miss);
+      }
+    });
+    // Writes: `:int` needs every write provably integer (an undecided cell's value counts as integer
+    // here — the use walk records it as flowing into this one); anything else is a number-only use.
+    for (const [name, u] of undecided) {
+      const v = u.writeAttr ? "unknown" : intWriteVerdict(name, cellFiles, resolver, own);
+      if (v !== "int") cells.get(name).uses.push({ cls: "number", why: u.writeAttr ? "a write-implying attribute (its writes are not judged)" : v === "not-int" ? "a write whose value is not provably an integer" : "a write impl#1's tree cannot judge" });
+    }
+
+    const decided = decideIntCells(cells);
+    const refused = new Set();
+    for (const [name, u] of undecided) {
+      const d = decided.get(name);
+      if (d.refused) {
+        block(u.rule, u.off, `untyped \`int\`-valued cell (§66.3) that impl#1 runs as a JS number — \`:int\` or \`:number\` is decided from its uses (S486 ruling), and here \`int\` vs \`number\` is not mechanical: ${d.refused} — reported, untouched (write \`:int\` or \`:number\`)`);
+        refused.add(name);
+        continue;
+      }
+      pushCellEdit(u.node, u.rule, u.off, u.site.start, u.site.end, u.opener(d.type));
+    }
+    // A rewritten declaration whose initializer reads a refused cell where its `int` / `number` type
+    // matters (anything but a neutral use) is refused with it — transitively (S239 r5 MED-R5).
+    for (let grew = refused.size > 0; grew;) {
+      grew = false;
+      for (const ev of walks[0].events) {
+        if (ev.pseudo || !ev.decl || !refused.has(ev.name) || refused.has(ev.decl.name)) continue;
+        const r = resolver.resolveCell(0, ev.name);
+        if (!r || r.file !== 0) continue;
+        const ce = cellEdits.get(ev.decl.name);
+        if (!ce || ce.node !== ev.decl || classify(ev, 0).cls === "neutral") continue;
+        edits.splice(edits.indexOf(ce.ed), 1);
+        cellEdits.delete(ev.decl.name);
+        block(ce.rule, ce.off, `reads \`@${ev.name}\`, whose \`int\` / \`number\` type was refused, where that type matters — decided together with it (S239 r5 MED-R5): reported, untouched`);
+        refused.add(ev.decl.name);
+        grew = true;
+      }
     }
   }
 
