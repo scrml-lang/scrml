@@ -2017,6 +2017,11 @@ describe("§23c S486 r2 — heldAsCode: one reading of the same text, never a bo
   test("a body child never excuses an unreadable sibling raw string", () => {
     const consequent = [{ kind: "state-decl", name: "x", init: "@b", initExpr: { kind: "ident", name: "@b" }, shape: "plain", structuralForm: false }];
     expect(bEvents({ kind: "if-stmt", condition: "@b @@ 2", condExpr: null, consequent, alternate: null })).toContain("unknown");
+    // a raw key with no reading at all (an engine's `rulesRaw` beside its `bodyChildren`)
+    expect(bEvents({ kind: "engine-decl", rulesRaw: "@b @@ 2", bodyChildren: consequent })).toContain("unknown");
+    // `function-decl.raw` → `body` is a reading only for that kind: elsewhere a `body` is a body child
+    expect(bEvents({ kind: "while-stmt", raw: "@b @@ 2", body: consequent })).toContain("unknown");
+    expect(bEvents({ kind: "function-decl", name: "f", raw: "@b @@ 2", params: [], body: consequent })).toEqual([]);
     // a reading of a DIFFERENT raw key does not excuse it either
     expect(bEvents({ kind: "for-stmt", iterable: "@b @@ 2", iterExpr: null, init: "@b", initExpr: { kind: "ident", name: "@b" }, body: [] })).toContain("unknown");
   });
