@@ -819,9 +819,11 @@ const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*
 //   { name, w: "incdec" }              `@x++` / `@x--`
 //   { name, w: "reset" }               `reset(@x)` (back to its initializer)
 //   { name, w: "unknown" }             any write whose value cannot be judged (field / index write,
-//                                      mutating method, destructuring target, bind:, ref=, `@set`,
+//                                      mutating method, destructuring target, other bind:, ref=, `@set`,
 //                                      `delete`, a `for (… of …)` target) — or ANY mention of the cell
 //                                      in text impl#1 keeps raw that impl#1's parsers cannot read
+//   { name, w: "float" }               `bind:value` / `bind:valueAsNumber` on the whole cell: impl#1
+//                                      writes the user's text as a JS number — any number
 //   { name, w: "div" }                 a READ as an operand of `/` (not a write; rules `int` out)
 // Each event carries `span` — the source extent of the innermost AST node (not ExprNode) it was found
 // in — so a lexical write site can be checked against the tree (see intWriteVerdict).
@@ -942,6 +944,11 @@ function nodeEvents(n, push) {
   if (n.kind === "markup" && Array.isArray(n.attrs)) {
     for (const a of n.attrs) {
       if (!a || typeof a.name !== "string" || !(a.name.startsWith("bind:") || a.name === "ref")) continue;
+      // `bind:value` / `bind:valueAsNumber` on a whole cell: impl#1 writes `Number(event.target.value)`
+      // into a number cell (emit-bindings.ts) — the user's text, any number: a float write (S239 #2233
+      // r1 — the ruling's number-only "float write", not a write of unknown kind).
+      const whole = a.value && a.value.kind === "variable-ref" && typeof a.value.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(a.value.name);
+      if (whole && (a.name === "bind:value" || a.name === "bind:valueAsNumber")) { push({ name: a.value.name.slice(1), w: "float" }); continue; }
       unknown(deepMentions(a.value));
       if (a.value && typeof a.value.name === "string") unknown([a.value.name.replace(/^@/, "").split(/[.[]/)[0]]);
     }
@@ -1395,7 +1402,7 @@ function intWriteVerdict(name, files, resolver, undecided = () => false) {
     for (const e of evs) {
       if (e.w === "assign") {
         if (!["=", "+=", "-=", "*=", "%="].includes(e.op) || !isIntegerExpr(e.value, isInt, name)) worse("not-int");
-      } else if (e.w === "div") worse("not-int");
+      } else if (e.w === "div" || e.w === "float") worse("not-int");
       else if (e.w === "unknown") worse("unknown");
     }
     // Coverage: every lexical write site must sit inside a tree node that yielded a write event.
