@@ -150,6 +150,7 @@
 [esm] conformance/cases/reactive/tape-bound-append-trap-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved (a §66-dialect case impl#1 does not compile — impl1 xfail, S477 #1830)
 [esm] conformance/cases/reactive/tape-insert-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved (a §66-dialect case impl#1 does not compile — impl1 xfail, S477 #1830)
 [esm] conformance/cases/reactive/w-timed-read-modify-write-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
+[esm] conformance/cases/server-db/on-mount-server-call-write-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved (an expect-reject case: E-MOUNT-WRITES-STATE, §6.7.1a; impl#1 does not read `let <x:T=v/>` — XFAIL on impl#1, g-impl1-mount-writes-state-unemitted-s486; S486 #2223)
 [esm] conformance/cases/server-db/sql-delete-reflects-rt-twin/case.scrml  # emit-client-esm: The keyword 'let' is reserved (a §66 twin, XFAIL on impl#1 by design: impl#1 does not parse the §66 opener; s468 U1c)
 [esm] conformance/cases/server-db/sql-get-single-row-rt-twin/case.scrml  # emit-client-esm: The keyword 'let' is reserved (a §66 twin, XFAIL on impl#1 by design: impl#1 does not parse the §66 opener; s468 U1c)
 [esm] conformance/cases/sql/driver-text-returned-withheld-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved
