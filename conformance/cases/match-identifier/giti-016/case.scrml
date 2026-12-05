@@ -4,9 +4,9 @@ ${
     <extracted>: string = "none"
     const <label> = match @phase { .Idle :> "idle",  .Done :> "done" }
     function run() {
-        const match = "id-42".match(/(\d+)/)
-        @extracted = match is given ? match[1] : "none"
-        @phase = Phase.Done
+        const match = "id-42".match(/(\d+)/);
+        @extracted = match is given ? match[1] : "none";
+        @phase = Phase.Done;
     }
 }
 <button id="go" onclick=run()>Go</>
