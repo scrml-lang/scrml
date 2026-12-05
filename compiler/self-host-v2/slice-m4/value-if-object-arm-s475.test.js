@@ -256,7 +256,8 @@ describe("2 — an arm body that reads as an object literal is that object (§18
   test("the other readings are unchanged: a lone shorthand name is E-MATCH-ARM-SHORTHAND-AMBIGUOUS; `{ e; }` / `{ e }` is the one expression; a statement list is a block", async () => {
     expect(codes(P(`    function h(k: K, a: int) -> int { const v = match k { .A :> { a }, else :> 2 }; return v; }`))).toEqual(["E-MATCH-ARM-SHORTHAND-AMBIGUOUS"]);
     expect(codes(P(`    function h(k: K) -> int { const v = match k { .A :> { one(); }, .B :> { one() }, else :> 2 }; return v; }`))).toEqual([]);
-    expect(codes(P(`    function h(k: K) -> int { const v = match k { .A :> { one(); lift 4; }, else :> 2 }; return v; }`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    // a statement list is a block (s486-match-block-arms: built in a `const` initializer)
+    expect(codes(P(`    function h(k: K) -> int { const v = match k { .A :> { one(); lift 4; }, else :> 2 }; return v; }`))).toEqual([]);
   });
 
   test("an object literal outside an arm takes shorthand entries too (`{ a, b }` is `{ a: a, b: b }`, runtime)", async () => {

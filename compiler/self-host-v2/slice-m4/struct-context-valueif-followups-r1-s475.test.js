@@ -123,8 +123,10 @@ describe("F3 — a `match` as the last of several statements in a value-position
   test("E-ARM-TAIL-VALUE alone (no E-ASSIGN-POSITION from a value-`if` reading of its arm)", () => {
     expect(codes(P(`    function h(k: K, j: K, c: bool) -> int { const v: int = match k { .A :> { one(); match j { .B :> { if (c) { @_n = 1; } else { @_n = 2; } }, else :> { } } }, else :> 0 }; return v; }`))).toEqual(["E-ARM-TAIL-VALUE"]);
   });
-  test("with `lift` after it, the bootstrap's one refusal of a statement-holding value arm, no cascade", () => {
-    expect(codes(P(`    function h(k: K, j: K, c: bool) -> int { const v: int = match k { .A :> { one(); match j { .B :> { if (c) { @_n = 1; } else { @_n = 2; } }, else :> { } } lift 3; }, else :> 0 }; return v; }`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  // s486-match-block-arms: a statement-holding value arm that `lift`s is built where the `match` is a statement's
+  // whole value (here a `const` initializer) — was the bootstrap's one refusal of it
+  test("with `lift` after it: built (s486), no cascade from the inner statement `match`", () => {
+    expect(codes(P(`    function h(k: K, j: K, c: bool) -> int { const v: int = match k { .A :> { one(); match j { .B :> { if (c) { @_n = 1; } else { @_n = 2; } }, else :> { } } lift 3; }, else :> 0 }; return v; }`))).toEqual([]);
   });
   test("in a statement-position arm, its statement `if` branches owe their `;` once each", () => {
     expect(codes(P(`    function h(k: K, j: K, c: bool) { match k { .A :> { one(); match j { .B :> { if (c) { one() } else { one() } }, else :> { } } }, else :> { } } }`))).toEqual(["E-STMT-MISSING-SEMICOLON", "E-STMT-MISSING-SEMICOLON"]);
