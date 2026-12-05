@@ -1,15 +1,15 @@
 {
   "id": "acceptance-arms-neg-lift-nested",
-  "description": "E-BOOTSTRAP-UNSUPPORTED: a `lift` inside a nested block is refused by name.",
+  "description": "E-LIFT-002: on the path where `m == \"x\"`, the nested `lift \"x\"` and the arm's closing `lift m` are two `lift`s on one path of one value arm (S486 r1, review #2229 NIT-1 — before, a `lift` inside a nested block was refused by name, E-BOOTSTRAP-UNSUPPORTED).",
   "language-version": "1.0",
   "spec": "§18.5, §10",
-  "rationale": "Fail closed: a construct the bootstrap does not read is refused by name, never compiled approximately.",
+  "rationale": "§10.1: \"If a single arm body contains two or more reachable `lift` statements on the same execution path, the compiler SHALL emit E-LIFT-002.\" §18.5: \"`lift` in an arm block designates that arm's value at most once on any path (E-LIFT-002, §10.1).\" Reported once, at the second `lift`.",
   "expect": {
     "codes": [
-      "E-BOOTSTRAP-UNSUPPORTED"
+      "E-LIFT-002"
     ],
     "codeCounts": {
-      "E-BOOTSTRAP-UNSUPPORTED": 1
+      "E-LIFT-002": 1
     }
   }
 }

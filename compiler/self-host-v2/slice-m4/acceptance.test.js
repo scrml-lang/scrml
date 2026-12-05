@@ -31,7 +31,7 @@ const STATUS = {
   "arms/neg-tail-plain": ["PASS", ["E-ARM-TAIL-VALUE"]],
   "arms/lift-plain-multi": ["PASS", []],               // s486-match-block-arms (was -unsupported: refused)
   "arms/neg-lift-statement-arm": ["PASS", ["E-BOOTSTRAP-UNSUPPORTED"]],
-  "arms/neg-lift-nested": ["PASS", ["E-BOOTSTRAP-UNSUPPORTED"]],
+  "arms/neg-lift-nested": ["PASS", ["E-LIFT-002"]],
   "arms/if-value": ["PASS", []],                       // s475-boot-value-if-object-arm (was neg-if-value: refused)
   "arms/neg-if-value-statements": ["PASS", ["E-BOOTSTRAP-UNSUPPORTED"]],   // s475: INTERIM
   "arms/object-arm": ["PASS", []],                     // s475 (§18.5)
