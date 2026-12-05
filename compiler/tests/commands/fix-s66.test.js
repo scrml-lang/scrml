@@ -1854,7 +1854,7 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     expect(clean(wrapP(`<y throttled=100ms> = 0\n<p>\${@y}</p>`))).toContain("let <y:number=0 throttled=100ms/>");
   });
 
-  test("HIGH-1 (b): `bind:value` on the whole cell is a float write (impl#1 writes `Number(text)`) — number-only, not unclear", () => {
+  test("HIGH-1 (b): `bind:value` on a whole cell of a `type=\"number\"` input is a float write (impl#1 writes `Number(text)` there only — r2 §23) — number-only, not unclear", () => {
     const input = `<input id="s" type="number" bind:value=@step min="1">`;
     expect(clean(wrapP(`<step> = 1\n${input}\n<p>\${@step}</p>`))).toContain("let <step:number=1/>");
     // with an `int` use too: both → refused; any other `bind:` stays a write of unknown kind (unclear)
@@ -1962,5 +1962,40 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     for (const t of ["<a> = 5 + 3", "<c>: int = @a"]) expect(r.output).toContain(t);
     expect(r.output).toMatch(/<d:int=@c\/>/);
     expect(reasons(r)).not.toContain("reads `@c`");
+  });
+});
+
+// S239 re-review of #2233 (r2). HIGH-1: impl#1 writes `Number(event.target.value)` for a whole-cell
+// `bind:value` ONLY where the element's `type=` literal is `number` / `range` (emit-bindings.ts
+// `isNumericInput` — tag-agnostic, case-sensitive, a literal value only) or for `bind:valueAsNumber`;
+// every other `bind:value` on an untyped cell writes `event.target.value` — a STRING. Ruling
+// (verbatim): number-only = "`/`, float write"; "unclear → refuse".
+describe("§23 S486 r2 — `bind:value` is a float write only where impl#1 coerces; heldAsCode readings; comment spans", () => {
+  const CANNOT_JUDGE = "a write impl#1's tree cannot judge";
+
+  test("HIGH-1 (r2): `bind:value` on a text / untyped / textarea / select element is a string write → unclear → refused", () => {
+    for (const el of [
+      `<input id="in" type="text" bind:value=@b/>`,
+      `<input id="in" bind:value=@b/>`,
+      `<textarea id="in" bind:value=@b></textarea>`,
+      `<select id="in" bind:value=@b><option value="1">1</option></select>`,
+      `<input id="in" type="NUMBER" bind:value=@b/>`,
+      `<input id="in" type=@t bind:value=@b/>`,
+    ]) {
+      const r = refusedInt(wrapP(`<t> = "number"\n<b> = 5\n${el}\n<p id="x">\${@b + 1}</p>`), "<b> = 5", CANNOT_JUDGE);
+      expect(r.output).not.toContain("<b:number");
+      expect(r.output).not.toContain("<b:int");
+    }
+  });
+
+  test("HIGH-1 (r2): `bind:value` on `type=\"number\"` / `type=\"range\"` and `bind:valueAsNumber` are float writes → number-only", () => {
+    for (const el of [
+      `<input id="in" type="number" bind:value=@b/>`,
+      `<input id="in" type="range" bind:value=@b/>`,
+      `<input id="in" bind:valueAsNumber=@b/>`,
+    ]) {
+      const r = fix(wrapP(`<b> = 5\n${el}\n<p id="x">\${@b + 1}</p>`));
+      expect(r.output).toContain("let <b:number=5/>");
+    }
   });
 });

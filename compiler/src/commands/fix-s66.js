@@ -825,8 +825,9 @@ const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*
 //                                      mutating method, destructuring target, other bind:, ref=, `@set`,
 //                                      `delete`, a `for (… of …)` target) — or ANY mention of the cell
 //                                      in text impl#1 keeps raw that impl#1's parsers cannot read
-//   { name, w: "float" }               `bind:value` / `bind:valueAsNumber` on the whole cell: impl#1
-//                                      writes the user's text as a JS number — any number
+//   { name, w: "float" }               `bind:valueAsNumber`, or `bind:value` on a `type="number"|"range"`
+//                                      element, on the whole cell: impl#1 writes the user's text as a JS
+//                                      number — any number (any other `bind:value` writes a string: unknown)
 //   { name, w: "div" }                 a READ as an operand of `/` (not a write; rules `int` out)
 // Each event carries `span` — the source extent of the innermost AST node (not ExprNode) it was found
 // in — so a lexical write site can be checked against the tree (see intWriteVerdict).
@@ -932,6 +933,15 @@ function esEvents(root, filePath) {
   return ev;
 }
 
+/**
+ * impl#1's `isNumericInput` (emit-bindings.ts, `bind:value`): the `.value` of the FIRST `type`
+ * attribute whose value has a truthy `.value` is `number` or `range` — whatever the tag.
+ */
+function isNumericInput(mk) {
+  const t = (mk.attributes ?? mk.attrs ?? []).find((x) => x && x.name === "type" && x.value?.value)?.value?.value ?? "";
+  return t === "number" || t === "range";
+}
+
 /** Write events of one AST node (AST statement or ExprNode), structurally. */
 function nodeEvents(n, push) {
   const unknown = (names) => { for (const x of names) if (x) push({ name: x, w: "unknown" }); };
@@ -947,11 +957,14 @@ function nodeEvents(n, push) {
   if (n.kind === "markup" && Array.isArray(n.attrs)) {
     for (const a of n.attrs) {
       if (!a || typeof a.name !== "string" || !(a.name.startsWith("bind:") || a.name === "ref")) continue;
-      // `bind:value` / `bind:valueAsNumber` on a whole cell: impl#1 writes `Number(event.target.value)`
-      // into a number cell (emit-bindings.ts) — the user's text, any number: a float write (S239 #2233
-      // r1 — the ruling's number-only "float write", not a write of unknown kind).
+      // A whole-cell write impl#1 coerces with `Number(event.target.value)` (emit-bindings.ts): the
+      // user's text as any number — the ruling's number-only "float write". That is `bind:valueAsNumber`,
+      // and `bind:value` ONLY where impl#1's `isNumericInput` holds: the element's first `type=` with a
+      // literal value is exactly `number` / `range` (any tag; case-sensitive; a dynamic `type=@t` is not
+      // one). Every other `bind:value` on an untyped cell writes `event.target.value` — a STRING — so it
+      // stays a write of unknown kind → unclear → refused (S239 #2233 r2 HIGH-1).
       const whole = a.value && a.value.kind === "variable-ref" && typeof a.value.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(a.value.name);
-      if (whole && (a.name === "bind:value" || a.name === "bind:valueAsNumber")) { push({ name: a.value.name.slice(1), w: "float" }); continue; }
+      if (whole && (a.name === "bind:valueAsNumber" || (a.name === "bind:value" && isNumericInput(n)))) { push({ name: a.value.name.slice(1), w: "float" }); continue; }
       unknown(deepMentions(a.value));
       if (a.value && typeof a.value.name === "string") unknown([a.value.name.replace(/^@/, "").split(/[.[]/)[0]]);
     }
