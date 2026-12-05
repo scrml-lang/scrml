@@ -324,11 +324,15 @@ describe("S480 r1 (PR #2025 review) — F2 / F3 / F4 and the verify's withdraw /
   });
 
   // The verify's withdraw path: an edit impl#1 reads differently is bisected out and reported, the rest kept.
-  test("verify: an edit that changes impl#1's reading is withdrawn and reported; the others are kept", () => {
-    const src = "${\n    let placeholder\n    placeholder = \"later\"\n}\n<p>${placeholder}</>\n";
+  // S486 (e): the withdrawn edit takes the rest of ITS statement list with it (a list is rewritten whole
+  // or left as written); another list keeps its edits.
+  test("verify: an edit that changes impl#1's reading is withdrawn and reported, with its list; the other lists are kept", () => {
+    const src = "${\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const shown = \"x\"\n    console.log(shown)\n}\n<p>${placeholder}</>\n";
     const r = fixTerminators(src, { filePath: F });
-    expect(r.blockers.map((b) => `${b.line}: ${b.reason}`).join("\n")).toContain("2: inserting `;` here changes impl#1's reading");
-    expect(r.output).toBe("${\n    let placeholder\n    placeholder = \"later\";\n}\n<p>${placeholder}</>\n");
+    const why = r.blockers.map((b) => `${b.line}: ${b.reason}`).join("\n");
+    expect(why).toContain("2: inserting `;` here changes impl#1's reading");
+    expect(why).toContain("3: not inserted: another `;` of the same list could not be inserted");
+    expect(r.output).toBe("${\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const shown = \"x\";\n    console.log(shown);\n}\n<p>${placeholder}</>\n");
   });
 
   // allowNonCompiling (measurement / conformance-twin only; no shipped path runs the terminator rules with
@@ -336,12 +340,13 @@ describe("S480 r1 (PR #2025 review) — F2 / F3 / F4 and the verify's withdraw /
   // edit that changes them is still withdrawn — it does NOT turn the verify off. Without it, a file impl#1
   // does not compile gets no edit at all.
   test("allowNonCompiling: edits on a non-compiling file are still compared (codes + artifacts); without it, none are made", () => {
-    const src = "<program>\n${\n    let a = 1\n    let placeholder\n    placeholder = \"later\"\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n";
+    const src = "<program>\n${\n    let a = 1\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const b = 2\n    console.log(b)\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n";
     const strict = fixTerminators(src, { filePath: F });
     expect(strict.changed).toBe(false);
     expect(strict.blockers.map((b) => b.reason).join("\n")).toContain("cannot verify");
     const loose = fixTerminators(src, { filePath: F, allowNonCompiling: true });
-    expect(loose.output).toBe("<program>\n${\n    let a = 1;\n    let placeholder\n    placeholder = \"later\";\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n");
+    // (the first block's list lost its line-4 `;`, so none of its `;` goes in — S486 (e))
+    expect(loose.output).toBe("<program>\n${\n    let a = 1\n    let placeholder\n    placeholder = \"later\"\n}\n${\n    const b = 2;\n    console.log(b);\n}\n<p>${a} ${placeholder} ${nope}</p>\n</program>\n");
     expect(loose.blockers.map((b) => `${b.line}: ${b.reason}`).join("\n")).toContain("4: inserting `;` here changes impl#1's reading");
   });
 });
@@ -377,5 +382,154 @@ describe("S480 r2 (PR #2025 re-review N4) — a PascalCase component is never a 
   test("a lowercase void element is still void (`lift <input>` ends at its `>`)", () => {
     const src = "<program>\n${\n    for (const x of xs) {\n        lift <input>\n    }\n}\n</program>\n";
     expect(fixed(src)).toBe("<program>\n${\n    for (const x of xs) {\n        lift <input>;\n    }\n}\n</program>\n");
+  });
+});
+
+// S486 (s486-semi-rule-fix) — the five defects lane s486-trackm-semi (PR #2223) found applying `stmt-semi`
+// over conformance/cases. impl#1 accepts every wrong output, so its verify could not catch them; each test
+// is the real case shape. SPEC §7.2.2 rule 2: "A block-like statement, whose `{ … }` body ends it" and "An
+// item delimited by its own closer: a `let <x/>` declaration, a markup child, a standalone display-text
+// literal (§40.8), a `type … = { … }` declaration" take no `;`; rule 3: "a markup `${ … }` interpolation in a
+// render position … hold[s] one expression and take[s] no `;`".
+describe("S486 — stmt-semi defects found over the conformance corpus (#2223)", () => {
+  test("(a) a `${ … }` inside a body-top display-text literal is an interpolation, never a statement list (body-top/declared-prose-renders)", () => {
+    const src = "<program>\n<count> = 3\n<p id=\"a\">Welcome to the dashboard.</p>\n\"Items ship on Friday.\"\n\"Count is ${@count} now.\"\n\"a < b & c\"\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+  });
+
+  test("(a) a standalone display-text literal at a body top is closer-delimited; the code beside it still takes `;`", () => {
+    const src = "<program>\n\"Hello.\"\nconst a = 1\n\"Count is ${a} now.\"\n</program>\n";
+    expect(fixed(src)).toBe("<program>\n\"Hello.\"\nconst a = 1;\n\"Count is ${a} now.\"\n</program>\n");
+    // a `"…"` that starts a line of code is not a display-text literal: it does not cut the line above
+    // (body-top/prose-before-code-line-rejected keeps its one `;`)
+    const code = "<program>\ncareful, world\n\"a,b\".split(\",\").forEach(x => console.log(x))\n<p id=\"z\">end</p>\n</program>\n";
+    expect(planTerminators(F, code).edits.map((e) => e.line)).toEqual([3]);
+  });
+
+  test("(b) `invariant (…) [label]` clauses after a declaration's closer take no `;` (invariant/accepted)", () => {
+    const src = "// §66.13.5\n<program>\n    type Range:struct = { lo: int, hi: int } invariant (lo <= hi) [ordered]\n    fn width(a: int, b: int) -> int { return b - a; }\n    fn spread(a: int, b: int) -> bool { return width(a, b) >= 0; }\n    <band:struct>\n        let <low:int=18/>\n        let <mid:int=21/>\n        let <high:int=24/>\n    </>\n    invariant (low <= mid) [lowBelowMid]\n    renders <span class=\"band\">${low}-${high}</span>\n    invariant (mid <= high)\n    invariant (spread(low, high) && [low, mid, high].every(x => x > 0))\n    let <r:Range=({ lo: 1, hi: 2 })/>\n    <main>\n        <p id=\"lo\">${@band.low}</p>\n        <p id=\"r\">${@r.hi}</p>\n    </main>\n</program>\n";
+    expect(planTerminators(F, src).edits).toEqual([]);
+  });
+
+  test("(b) a `type X:struct = { … }` with an invariant tail on the next line; a call `invariant(x)` elsewhere is a call", () => {
+    const src = prog("  type R:struct = { a: int, b: int }\n  invariant (a <= b)\n  log(1)\n  invariant(2)");
+    expect(fixed(src)).toBe(prog("  type R:struct = { a: int, b: int }\n  invariant (a <= b)\n  log(1);\n  invariant(2);"));
+  });
+
+  test("(c) a nested `<effect>` inside a logic body is closer-delimited — no `;` after its `</>` (lifecycle/effect-nested-pos)", () => {
+    const src = "// §6.7.4 — a nested effect.\n<program>\n  <n> = 0\n  <m> = 0\n  function beacon(v: number) {\n    return v;\n  }\n  <effect deps=[@n]>${\n    beacon(@n);\n    <effect deps=[@m]>${ beacon(@m); }</>\n  }</>\n  <p>${@n}</p>\n</program>\n";
+    expect(planTerminators(F, src).edits).toEqual([]);
+  });
+
+  test("(d) a labelled loop is block-like (loop/loop-006-pos, match-leave/argument-match-arm-labelled-break-outer-neg)", () => {
+    const src = "${\n    outer: for (let i = 0; i < 10; i = i + 1) {\n        let a = i\n    }\n    outer: for (let j = 0; j < 10; j = j + 1) {\n        let b = j\n    }\n}\n<p>x</>\n";
+    expect(fixed(src)).toBe("${\n    outer: for (let i = 0; i < 10; i = i + 1) {\n        let a = i;\n    }\n    outer: for (let j = 0; j < 10; j = j + 1) {\n        let b = j;\n    }\n}\n<p>x</>\n");
+    const nested = prog("  function scan(k) {\n    let s = \"\";\n    outer: for (const i of [1, 2]) {\n      s = show(i);\n    }\n    return s;\n  }");
+    expect(fixed(nested)).toBe(nested);
+  });
+
+  test("(d) the retiring `on mount { … }` is block-like; its body is a statement list (server-db/on-mount-server-call-some-runtime)", () => {
+    const src = "<program>\n<verdict> = \"unset\"\nserver function isOk(n: int) { return n > 100; }\non mount {\n  function inner(x) { return isOk(x); }\n  const any = [1, 2, 3].some(x => inner(x))\n}\n<p id=\"out\">${@verdict}</p>\n</program>\n";
+    expect(fixed(src)).toBe(src.replace("inner(x))\n", "inner(x));\n"));
+  });
+
+  test("(d) a `class` declaration ends at its body's `}` (body-top/js-construct-class)", () => {
+    const src = "<program>\nclass Foo { }\n<p>x</p>\n</program>\n";
+    expect(planTerminators(F, src).edits).toEqual([]);
+    expect(fixed(prog("  class A extends B {\n    x = 1\n  }\n  const C = class { }"))).toBe(prog("  class A extends B {\n    x = 1\n  }\n  const C = class { };"));
+  });
+
+  test("(d) a line ending in `.` before a line that starts a declaration: the boundary is unknown — nothing inserted, noted (control-flow/ctrl-012-default-logic-multiline-prose-neg)", () => {
+    const src = "<program>\nif (you get stuck) contact support.\nfunction greet() { return 1; }\n<page>\n  <h1>Hi</h1>\n</page>\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+    expect(p.notes.map((n) => n.reason).join("\n")).toContain("ends in `.`");
+  });
+
+  test("(e) a markup-ref statement `<#id>.refetch()` is a statement, not a legacy `<x>` declaration (lifecycle/request-refetch-fn-body-stmt-rt)", () => {
+    const src = "<program>\nfunction showSecond() {\n    @userId = 2\n    <#userReq>.refetch()\n}\n</program>\n";
+    expect(fixed(src)).toBe("<program>\nfunction showSecond() {\n    @userId = 2;\n    <#userReq>.refetch();\n}\n</program>\n");
+  });
+
+  test("(e) a statement list with a `;` the rule cannot place gets none — never a partial list", () => {
+    const p = planTerminators(F, prog("  function f() {\n    a()\n    return\n    g()\n  }\n  h()"));
+    // the function body is refused whole (its `return⏎g()` is noted); the outer list is complete on its own
+    expect(p.edits.map((e) => e.line)).toEqual([8]);
+    expect(p.notes.map((n) => n.reason).join("\n")).toContain("`return` whose value starts on the next line");
+  });
+});
+
+// S486 r1 (PR #2225 review). SPEC §66.13.5 rule 2: "`invariant` is a **contextual keyword** only right after a
+// declaration's closer or a `:struct` type body, and only when a `(` follows it. Anywhere else it is an ordinary
+// name: a function named `invariant` is called as any other." A declaration is an opener the bootstrap classifies
+// as one (parse.scrml isDeclOpener: an own type `<x:T…>`, an own value `<x=…>`, or a typed attribute `a:T`).
+describe("S486 r1 — review findings on PR #2225", () => {
+  test("MED-1: `invariant(x)` after a `:enum` type or a render element is a call — it takes its `;` (c/inv2)", () => {
+    const src = "<program>\nfunction invariant(x: int) { return x; }\ntype E:enum = { A, B }\ninvariant(1)\n<p>hello</p>\ninvariant(2)\n</program>\n";
+    expect(fixed(src)).toBe(src.replace("invariant(1)\n", "invariant(1);\n").replace("invariant(2)\n", "invariant(2);\n"));
+  });
+
+  test("MED-1: inside `${ }` — after `:enum`, a render element, a legacy `const <c> = 5`: a call", () => {
+    const src = prog("  type F:enum = { A, B }\n  invariant(3)\n  const <c> = 5\n  invariant(5)");
+    expect(apply(src)).toBe(prog("  type F:enum = { A, B }\n  invariant(3);\n  const <c> = 5\n  invariant(5);"));
+    // (a render element first in its list — after a statement's line it is the LOW-2 refusal below)
+    const markup = prog("  <p>x</p>\n  invariant(4)");
+    expect(apply(markup)).toContain("invariant(4);");
+  });
+
+  test("MED-1: a one-line `type X:enum = { … } invariant(x)` is a call after the type (not a :struct tail)", () => {
+    expect(apply(prog("  type E:enum = { A, B } invariant(1)"))).toBe(prog("  type E:enum = { A, B } invariant(1);"));
+    // the :struct form is the declaration's tail
+    expect(planTerminators(F, prog("  type S:struct = { a: int } invariant (a > 0)")).edits).toEqual([]);
+  });
+
+  test("MED-1: the clause reading still holds after a real declaration closer (body top and `${ }`)", () => {
+    const body = "<program>\n    let <n:int=0/> invariant (n >= 0)\n    <r:struct>\n        let <a:int=0/>\n    </>\n    invariant (a >= 0) [pos]\n    renders <p>x</p>\n    invariant (a < 9)\n    <main><p>${@n}</p></main>\n</program>\n";
+    expect(planTerminators(F, body).edits).toEqual([]);
+    const logic = prog("  <r:struct>\n    let <a:int=0/>\n  </>\n  invariant (a >= 0)\n  let <k:int=1/>\n  invariant (k > 0)\n  renders <p>x</p>\n  invariant (k < 9)");
+    expect(planTerminators(F, logic).edits).toEqual([]);
+    // a bare `renders` with no declaration before it opens no tail: `invariant(…)` after its element is a call
+    const noDecl = prog("  f()\n  renders <p>x</p>\n  invariant(9)");
+    expect(apply(noDecl)).toContain("invariant(9);");
+  });
+
+  test("MED-1: after a typed-attribute declaration (`<card title:string>`) the clause holds; after a namespaced attribute it is a call", () => {
+    const decl = "<program>\n<card title:string=\"x\" n:int=0/>\ninvariant (n >= 0)\n</program>\n";
+    expect(planTerminators(F, decl).edits).toEqual([]);
+    const use = "<program>\n<input bind:value=@v class:on=@b/>\ninvariant(1)\n</program>\n";
+    expect(apply(use)).toBe(use.replace("invariant(1)\n", "invariant(1);\n"));
+  });
+
+  test("LOW-1 (M1): a run's first `invariant(x)` NOT after a child is a call", () => {
+    const src = "<program>\ninvariant(1)\nf()\n</program>\n";
+    expect(fixed(src)).toBe("<program>\ninvariant(1);\nf();\n</program>\n");
+  });
+
+  test("LOW-1 (M2): only a `\"…\"` is a display-text literal — a lone `'x'` at a body top is code", () => {
+    expect(apply("<program>\n'x'\nf()\n</program>\n")).toBe("<program>\n'x';\nf();\n</program>\n");
+  });
+
+  test("LOW-2: markup on the line after a statement in a logic body — the list is refused whole and reported (c/h)", () => {
+    const src = "<program>\nfunction go() {\n  a = 1\n  <p>hi</p>\n  z = 9\n  y = 2\n}\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+    expect(p.notes.map((n) => n.reason).join("\n")).toContain("markup on the line after a statement");
+    const inLogic = prog("  b = 1\n  <effect deps=[@n]>${ w() }</>\n  c = 2");
+    expect(planTerminators(F, inLogic).edits.filter((e) => e.text === ";")).toEqual([]);
+  });
+
+  test("LOW-3: an open apostrophe in prose before a `${ }` — the run is left as written and reported (c/pr)", () => {
+    const src = "<program>\nlet n = 1\nDon't panic\n${\n  a()\n  b()\n}\nf()\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+    expect(p.notes.map((n) => n.reason).join("\n")).toContain("left open");
+  });
+
+  test("LOW-3: a `\"` in a regex before a `${ }` — left as written and reported (c/q)", () => {
+    const src = "<program>\nlet r = /\"/\nf()\n${\n  a()\n  b()\n}\ng()\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+    expect(p.notes.length).toBeGreaterThan(0);
   });
 });
