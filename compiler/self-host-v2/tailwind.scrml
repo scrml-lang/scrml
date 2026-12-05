@@ -763,6 +763,23 @@ ${
         return depth == 0;
     }
 
+    // Every `'` / `"` string in `s` closes (a quote of the other kind inside one is text), read the
+    // way CSS Syntax §4.3.5 reads a string. `s` carries no `\` (refused first), so none is escaped.
+    fn balancedQuotes(s: string) -> boolean {
+        let open = "";
+        let i = 0;
+        for (; i < s.length; ) {
+            const c: string = s.substring(i, i + 1);
+            if (open == "") {
+                if (c == "'" || c == "\"") open = c;
+            } else if (c == open) {
+                open = "";
+            }
+            i = i + 1;
+        }
+        return open == "";
+    }
+
     // `s` split on each `_` outside `(…)` (impl#1 splitOnTopLevelUnderscore; one part when there is none).
     fn topLevelParts(s: string) -> string[] {
         let parts: string[] = [];
@@ -849,6 +866,12 @@ ${
             return arbErr("invalid character in arbitrary value `" + raw + "`");
         }
         if (raw.indexOf("`") >= 0) return arbErr("invalid character (backtick) in `" + raw + "`");
+        // §26.4.1 (ruling:user-voice-scrml.md-S486-arbitrary-quote-backslash-reject): a `\` or an
+        // unbalanced quote would put an escaped delimiter or an unterminated CSS string into the
+        // sheet, which then swallows the rules after it — the reader refuses the same text written
+        // by hand ("this CSS string is never closed"), so the bracket value is refused here too
+        if (raw.indexOf("\\") >= 0) return arbErr("invalid character (backslash) in `" + raw + "`");
+        if (!balancedQuotes(raw)) return arbErr("unbalanced quote in `" + raw + "` (a CSS string must close inside the brackets)");
         // a quoted string, before the list split (its `_` are spaces within one token)
         if (raw.length >= 2) {
             const q: string = raw.substring(0, 1);
