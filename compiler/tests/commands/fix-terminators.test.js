@@ -459,3 +459,74 @@ describe("S486 — stmt-semi defects found over the conformance corpus (#2223)",
     expect(p.notes.map((n) => n.reason).join("\n")).toContain("`return` whose value starts on the next line");
   });
 });
+
+// S486 r1 (PR #2225 review). SPEC §66.13.5 rule 2: "`invariant` is a **contextual keyword** only right after a
+// declaration's closer or a `:struct` type body, and only when a `(` follows it. Anywhere else it is an ordinary
+// name: a function named `invariant` is called as any other." A declaration is an opener the bootstrap classifies
+// as one (parse.scrml isDeclOpener: an own type `<x:T…>`, an own value `<x=…>`, or a typed attribute `a:T`).
+describe("S486 r1 — review findings on PR #2225", () => {
+  test("MED-1: `invariant(x)` after a `:enum` type or a render element is a call — it takes its `;` (c/inv2)", () => {
+    const src = "<program>\nfunction invariant(x: int) { return x; }\ntype E:enum = { A, B }\ninvariant(1)\n<p>hello</p>\ninvariant(2)\n</program>\n";
+    expect(fixed(src)).toBe(src.replace("invariant(1)\n", "invariant(1);\n").replace("invariant(2)\n", "invariant(2);\n"));
+  });
+
+  test("MED-1: inside `${ }` — after `:enum`, a render element, a legacy `const <c> = 5`: a call", () => {
+    const src = prog("  type F:enum = { A, B }\n  invariant(3)\n  <p>x</p>\n  invariant(4)\n  const <c> = 5\n  invariant(5)");
+    const out = apply(src);
+    expect(out).toContain("invariant(3);\n");
+    expect(out).toContain("invariant(4);\n");
+    expect(out).toContain("invariant(5);");
+  });
+
+  test("MED-1: a one-line `type X:enum = { … } invariant(x)` is a call after the type (not a :struct tail)", () => {
+    expect(apply(prog("  type E:enum = { A, B } invariant(1)"))).toBe(prog("  type E:enum = { A, B } invariant(1);"));
+    // the :struct form is the declaration's tail
+    expect(planTerminators(F, prog("  type S:struct = { a: int } invariant (a > 0)")).edits).toEqual([]);
+  });
+
+  test("MED-1: the clause reading still holds after a real declaration closer (body top and `${ }`)", () => {
+    const body = "<program>\n    let <n:int=0/> invariant (n >= 0)\n    <r:struct>\n        let <a:int=0/>\n    </>\n    invariant (a >= 0) [pos]\n    renders <p>x</p>\n    invariant (a < 9)\n    <main><p>${@n}</p></main>\n</program>\n";
+    expect(planTerminators(F, body).edits).toEqual([]);
+    const logic = prog("  <r:struct>\n    let <a:int=0/>\n  </>\n  invariant (a >= 0)\n  let <k:int=1/>\n  invariant (k > 0)\n  renders <p>x</p>\n  invariant (k < 9)");
+    expect(planTerminators(F, logic).edits).toEqual([]);
+  });
+
+  test("MED-1: after a typed-attribute declaration (`<card title:string>`) the clause holds; after a namespaced attribute it is a call", () => {
+    const decl = "<program>\n<card title:string=\"x\" n:int=0/>\ninvariant (n >= 0)\n</program>\n";
+    expect(planTerminators(F, decl).edits).toEqual([]);
+    const use = "<program>\n<input bind:value=@v class:on=@b/>\ninvariant(1)\n</program>\n";
+    expect(apply(use)).toBe(use.replace("invariant(1)\n", "invariant(1);\n"));
+  });
+
+  test("LOW-1 (M1): a run's first `invariant(x)` NOT after a child is a call", () => {
+    const src = "<program>\ninvariant(1)\nf()\n</program>\n";
+    expect(fixed(src)).toBe("<program>\ninvariant(1);\nf();\n</program>\n");
+  });
+
+  test("LOW-1 (M2): only a `\"…\"` is a display-text literal — a lone `'x'` at a body top is code", () => {
+    expect(apply("<program>\n'x'\nf()\n</program>\n")).toBe("<program>\n'x';\nf();\n</program>\n");
+  });
+
+  test("LOW-2: markup on the line after a statement in a logic body — the list is refused whole and reported (c/h)", () => {
+    const src = "<program>\nfunction go() {\n  a = 1\n  <p>hi</p>\n  z = 9\n  y = 2\n}\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+    expect(p.notes.map((n) => n.reason).join("\n")).toContain("markup on the line after a statement");
+    const inLogic = prog("  b = 1\n  <effect deps=[@n]>${ w() }</>\n  c = 2");
+    expect(planTerminators(F, inLogic).edits.filter((e) => e.text === ";")).toEqual([]);
+  });
+
+  test("LOW-3: an open apostrophe in prose before a `${ }` — the run is left as written and reported (c/pr)", () => {
+    const src = "<program>\nlet n = 1\nDon't panic\n${\n  a()\n  b()\n}\nf()\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+    expect(p.notes.map((n) => n.reason).join("\n")).toContain("left open");
+  });
+
+  test("LOW-3: a `\"` in a regex before a `${ }` — left as written and reported (c/q)", () => {
+    const src = "<program>\nlet r = /\"/\nf()\n${\n  a()\n  b()\n}\ng()\n</program>\n";
+    const p = planTerminators(F, src);
+    expect(p.edits).toEqual([]);
+    expect(p.notes.length).toBeGreaterThan(0);
+  });
+});
