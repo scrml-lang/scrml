@@ -165,3 +165,17 @@ describe("NIT-1 — the numLike call sites", () => {
   });
 });
 
+
+describe("NIT-2 — a separator after a leading `0`", () => {
+  test("`0_1` / `0_0`: the leading `0` is named, with the fix", () => {
+    refusedOnce("const t: int = 0_1;", "0_1", "a `_` digit separator cannot follow a leading `0`");
+    refusedOnce("const t: int = 0_0;", "0_0", "a `_` digit separator cannot follow a leading `0`");
+    expect(litMsgs(fnBody("const t: int = 0_1;"))[0].message).toContain("drop the `0_` (`0_1` is `1`, `0_0` is `0`)");
+  });
+
+  test("elsewhere the separator reason is unchanged", () => {
+    refusedOnce("const t: int = 1__0;", "1__0", "a `_` digit separator stands only between two digits");
+    refusedOnce("const t: int = 1_;", "1_", "a `_` digit separator stands only between two digits");
+    refusedOnce("const t: int = 10_;", "10_", "a `_` digit separator stands only between two digits");
+  });
+});

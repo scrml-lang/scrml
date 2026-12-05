@@ -498,6 +498,10 @@ ${
         const ch: int = peekCode(c, 0);
         const rest: string = text.substring(c.pos, text.length);
         if (ok == "0" && radixOf(48, ch) != 10) return "the prefix `0" + String.fromCharCode(ch) + "` needs " + radixWord(radixOf(48, ch)) + " digits after it (`" + radixExample(radixOf(48, ch)) + "`)";
+        // s486-parse-next (#2235 review NIT-2): `0_1` has its `_` between two digits — the
+        // fault is the leading `0`: ECMAScript's DecimalIntegerLiteral is `0`, or a NonZeroDigit
+        // with digits (separators allowed) after it, so no separator follows a lone leading `0`
+        if (ok == "0" && ch == 95) return "a `_` digit separator cannot follow a leading `0` — JavaScript allows no separator in a number that begins with `0`; drop the `0_` (`0_1` is `1`, `0_0` is `0`)";
         if (ch == 95) return "a `_` digit separator stands only between two digits (`1_000`)";
         // a BigInt literal: not built — the SPEC does not define the literal, and the `BigInt`
         // global is OUT (Appendix D, S440 #4); an owner question, refused until it is ruled
