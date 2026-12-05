@@ -31,6 +31,9 @@
 //     (§65.6: the base is the default, a variant re-binds a subset).
 //   - a declaration value's `@name` → TokenVar (a theme token) / CellVar (a
 //     declared cell) (§65.3.2 / §25.7: membership disambiguates).
+//   - `@apply <utility>…;` in a rule (§26.8.1, s486) → each utility's declarations
+//     from the utility table (tailwind.scrml), in source order, then the §26.8
+//     property-level last-wins over the rule.
 //
 // FAIL-CLOSED (reported `not-yet`, never emitted):
 //   OPEN items — O17(c) a `<theme>` `@media (…)` auto-bind; O17(d) a `<theme>` in
@@ -43,7 +46,8 @@
 //   variant with no `for=`; a variant re-binding a name with no base value; a
 //   `@name` resolving to nothing (E-THEME-TOKEN-UNKNOWN is analyze's);
 //   `!important` (§65.7: internal vs interop is not classified yet); a computed
-//   `@` expression; `@apply` (§26.8); an at-rule block (`@media`, …); a
+//   `@` expression; an `@apply` outside a rule, or one with a token the utility
+//   table refuses (§26.8.2 — impl#1 reports the E-APPLY-* code); an at-rule block (`@media`, …); a
 //   selector this shim cannot parse (§65.2.5: fail loud, never forgive); a flat
 //   (selector-less) declaration anywhere but a whole-flat block directly on a
 //   constructor root — at program level, in a plain element, or in an element
@@ -66,7 +70,8 @@ ${
     import { Sym, SimpleSel, Combinator, Compound, SelLink, ComplexSel, CssPart, CssDecl, StyleRule,
              TokenArm, TokenInit, ThemeToken, CssImport, ScopeSheet, CssUnit, mkSym } from "./core.scrml";
     import { IVal, INode, IField, strAt, numAt, flagAt, nodeAt, listAt, nodesAt, kindAt, hasStr,
-             unmapped } from "./ingest.scrml";
+             unmapped, valStr } from "./ingest.scrml";
+    import { ApplyKind, TwApply, resolveApply } from "./tailwind.scrml";
 
     fn LB() -> string { return "{"; }
     fn RB() -> string { return "}"; }
@@ -701,7 +706,8 @@ ${
     fn declOf(d: INode, names: Names) -> DeclR {
         let why: string[] = unmapped(d, "a css declaration", ["prop", "value", "isExpression", "apply"], ["reactiveRefs"]);
         if (listAt(d, "apply").length > 0) {
-            return { decl: emptyDecl(), why: why.concat(["`@apply` (§26.8 — the utility table is not in the bootstrap)"]) };
+            // (in a rule, `ruleOf` expands it; here it is a declaration with no rule)
+            return { decl: emptyDecl(), why: why.concat(["an `@apply` outside a selector rule (§26.8.1 places it in a rule body)"]) };
         }
         if (flagAt(d, "isExpression")) why = why.concat(["a computed `@` expression in a css value (§25 bridge)"]);
         const p: string | not = strAt(d, "prop");
@@ -731,12 +737,65 @@ ${
             arms = parsed.arms;
         }
         let ds: CssDecl[] = [];
+        let applied = false;
         for (const d of nodesAt(r, "declarations")) {
-            const dr: DeclR = declOf(d, names);
-            why = why.concat(dr.why);
-            ds = ds.concat([dr.decl]);
+            if (listAt(d, "apply").length > 0) {
+                const ar: ApplyIn = applyOf(d);
+                why = why.concat(ar.why);
+                ds = ds.concat(ar.decls);
+                applied = true;
+            } else {
+                const dr: DeclR = declOf(d, names);
+                why = why.concat(dr.why);
+                ds = ds.concat([dr.decl]);
+            }
         }
+        if (applied) ds = lastWins(ds);
         return { rule: { sel: arms, decls: ds }, why: why };
+    }
+
+    // §26.8 `@apply` in a rule (impl#1's `{ apply: [tokens], span }` declaration node): each
+    // token's declarations from the utility table (tailwind.scrml), in source order; a token
+    // the table refuses is a `not-yet` reason (impl#1's front end reports its E-APPLY-* code).
+    type ApplyIn:struct = { decls: CssDecl[], why: string[] }
+
+    fn applyOf(d: INode) -> ApplyIn {
+        let why: string[] = unmapped(d, "an `@apply` declaration", ["apply"], ["span"]);
+        let out: CssDecl[] = [];
+        for (const v of listAt(d, "apply")) {
+            const tok: string | not = valStr(v);
+            if (tok is not) {
+                why = why.concat(["an `@apply` token that is not a string"]);
+            } else {
+                const r: TwApply = resolveApply(tok);
+                if (r.kind == ApplyKind.Ok) {
+                    for (const x of r.decls) {
+                        const cd: CssDecl = { prop: x.prop, value: [CssPart.CssText(x.value)] };
+                        out = out.concat([cd]);
+                    }
+                } else {
+                    why = why.concat(["`@apply " + tok + "` does not expand to one flat rule's declarations (§26.8.2)"]);
+                }
+            }
+        }
+        return { decls: out, why: why };
+    }
+
+    // §26.8: property-level last-wins over a rule holding an `@apply` (impl#1 dedupeLastWins).
+    fn lastWins(ds: CssDecl[]) -> CssDecl[] {
+        let out: CssDecl[] = [];
+        let i = 0;
+        for (; i < ds.length; ) {
+            let later = false;
+            let k: int = i + 1;
+            for (; k < ds.length; ) {
+                if (ds[k].prop == ds[i].prop) later = true;
+                k = k + 1;
+            }
+            if (!later) out = out.concat([ds[i]]);
+            i = i + 1;
+        }
+        return out;
     }
 
     type HoistR:struct = { charset: string, imp: CssImport | not, why: string }
