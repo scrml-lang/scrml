@@ -17,8 +17,9 @@
 //
 // The bootstrap builds the arm `scrml fix` rewrites — the LAST arm, after a `not :>` arm, naming
 // the subject itself — as that `else :>` arm. A `given` arm anywhere else is a presence guard
-// between patterns, and a well-formed markup guard a guarded markup body; neither is built
-// (E-BOOTSTRAP-UNSUPPORTED, by name — INTERIM, gap g-boot-given-guard-arm-unbuilt-s478).
+// between patterns, refused by name (E-BOOTSTRAP-UNSUPPORTED — INTERIM, gap
+// g-boot-given-guard-arm-unbuilt-s478). s486: a well-formed markup guard, and a LEADING guard arm
+// over a subject with no effect, are built (given-presence-s486.test.js).
 
 import { describe, test, expect, beforeAll, afterEach } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
@@ -132,8 +133,9 @@ describe("§42.2.3 — a malformed `given` arm head is E-SYNTAX-044 / E-SYNTAX-0
 describe("a `given` arm the bootstrap does not build is refused by name (INTERIM)", () => {
   const only = (src) => expect(codes(src)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
 
-  test("a guard arm between patterns (first arm, not the subject)", () => {
-    only(P(`    function go() {\n        let n: int | not = 5;\n        @v = match K.A {\n            given n :> 1,\n            .A :> 2,\n            .B :> 3\n        };\n    }`, `        <button onclick=go()>go</button>`));
+  // s486: a LEADING guard arm (the first arm, not the subject) is built — given-presence-s486.test.js
+  test("a guard arm between patterns (after a pattern arm, not the subject)", () => {
+    only(P(`    function go() {\n        let n: int | not = 5;\n        @v = match K.A {\n            .A :> 2,\n            given n :> 1,\n            .B :> 3\n        };\n    }`, `        <button onclick=go()>go</button>`));
   });
 
   // s478 r1 (review LOW-2): the refused arm's body (whose names the head never narrowed) is not typed
@@ -166,15 +168,17 @@ describe("§42.2.3 — the markup-`${}` `given` guard", () => {
     expect(codes(M(`\${ given @a :> "x" }`))).toEqual(["E-SYNTAX-044"]);
   });
 
-  test("a well-formed guard is refused by name; the markup after it still parses", () => {
+  // s486 (lane s486-parse-presence): a well-formed markup guard is BUILT, as its canonical
+  // `${ if (x is given) { … } }` — given-presence-s486.test.js runs it
+  test("a well-formed guard is built: W-GIVEN-PRESENCE-DEPRECATED alone; the markup after it still parses", () => {
     const r = run(M(`\${ given @a :> { <p>"it's"</p> } }\n        <p id="after">\${@b}</p>`));
-    expect(r.diags.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(r.diags[0].message).toContain("is given");
+    expect(r.diags.map((d) => d.code)).toEqual(["W-GIVEN-PRESENCE-DEPRECATED"]);
+    expect(r.diags[0].message).toContain("@a is given");
   });
 
-  test("a multi-cell guard (`given @a, @b :>`) is refused by name, alone (review MED-1)", () => {
+  test("a multi-cell guard (`given @a, @b :>`) is built, its one W-code alone (review MED-1)", () => {
     const r = run(M(`\${ given @a, @b :> { <p>x</p> } }`));
-    expect(r.diags.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(r.diags.map((d) => d.code)).toEqual(["W-GIVEN-PRESENCE-DEPRECATED"]);
   });
 
   test("`given` as a value (a call, a lone read) is untouched", () => {
