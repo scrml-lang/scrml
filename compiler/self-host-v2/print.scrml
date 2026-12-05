@@ -3494,8 +3494,9 @@ ${
     // same rule; s485-inert-handle-refuse). An InstRef.Kid — built only by lower.scrml's gate reach through
     // a live `<*x/>` (kidSub, and outerOn re-basing a stored kid walk) — never names one: since S486
     // (s486-gate-reach, g-boot-template-inert-use-gate-reach-s485) that walk passes over every kid
-    // `mountedInert` flags for the declaration's contexts (declNsList over the same Core, whose renders the
-    // gate pass changes only by Reach views and Gate attribute values, neither of which moves a context),
+    // `mountedInert` flags for the declaration's contexts (the same sets as declNsUses here — core.scrml
+    // declNsSets, the same least fixed point by a worklist — over the same Core, whose renders the gate pass
+    // changes only by Reach views and Gate attribute values, neither of which moves a context),
     // and walks the renders with the inert lists cut (core.scrml inertPruned). So the S485 keep — construct
     // an inert use some InstRef.Kid names — is gone.
     fn inertKidKey(d: int, k: int) -> string {
