@@ -64,6 +64,16 @@
  * is an unknown boundary (reported). A statement list is terminated WHOLE or left as written: when one of
  * its `;` cannot be placed (planner) or is withdrawn (verify), none of the others goes in.
  *
+ * S486 r1 (the #2225 review). The clause reading of `invariant (…)` needs a REAL declaration before it
+ * (§66.13.5 rule 2): a §66 declaration opener as the bootstrap classifies it (`declOpenerAt`), a
+ * `type X:struct` body, or the `renders <…>` of a declaration's tail — after a render element, a `:enum`
+ * type, a legacy `<x> = v` or a bare `renders`, `invariant(x)` is a call and takes its `;`. The planner's
+ * "cannot be placed" now also covers: markup first on its line after a statement in a logic body
+ * (`a = 1⏎<p>hi</p>⏎z = 9`, read as a legacy `<x` head that runs on over the next line — its list is
+ * refused, noted); and a body-top run with a quote left open before a `${ … }` that is not a `"…"` literal
+ * opening its line (`Don't panic`, `/"/` — the run is refused, noted). A statement that runs on past its
+ * region (`const C =` before a markup sibling) is not a refusal: its `;` is not this list's to place.
+ *
  * Arms: in a `match … { }` and a `!{ }` handler, an arm ends where the next arm's head begins — a
  * line (outside brackets) that carries an arm separator `:>` / `=>` / `->` — or at a `,`. A `,` is
  * inserted after every arm that another arm follows; the trailing `,` stays optional (left as
