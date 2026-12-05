@@ -3211,11 +3211,14 @@ export function fixS66(source, opts = {}) {
       pushCellEdit(u.node, u.rule, u.off, u.site.start, u.site.end, u.opener(d.type));
     }
     // A rewritten declaration whose initializer reads a refused cell where its `int` / `number` type
-    // matters (anything but a neutral use) is refused with it — transitively (S239 r5 MED-R5).
+    // matters (anything but a neutral use) is refused with it — transitively (S239 r5 MED-R5). The
+    // chain stops at a withdrawn declaration whose type is DECLARED (`<c>: int = @a`): its readers
+    // read that declared type, not the refused decision (S239 #2233 LOW-3).
+    const withdrawn = new Set();
     for (let grew = refused.size > 0; grew;) {
       grew = false;
       for (const ev of walks[0].events) {
-        if (ev.pseudo || !ev.decl || !refused.has(ev.name) || refused.has(ev.decl.name)) continue;
+        if (ev.pseudo || !ev.decl || !refused.has(ev.name) || refused.has(ev.decl.name) || withdrawn.has(ev.decl.name)) continue;
         const r = resolver.resolveCell(0, ev.name);
         if (!r || r.file !== 0) continue;
         const ce = cellEdits.get(ev.decl.name);
@@ -3223,8 +3226,9 @@ export function fixS66(source, opts = {}) {
         edits.splice(edits.indexOf(ce.ed), 1);
         cellEdits.delete(ev.decl.name);
         block(ce.rule, ce.off, `reads \`@${ev.name}\`, whose \`int\` / \`number\` type was refused, where that type matters — decided together with it (S239 r5 MED-R5): reported, untouched`);
-        refused.add(ev.decl.name);
-        grew = true;
+        withdrawn.add(ev.decl.name);
+        const declared = typeof ev.decl.typeAnnotation === "string" && ev.decl.typeAnnotation.trim() !== "";
+        if (!declared) { refused.add(ev.decl.name); grew = true; }
       }
     }
   }
