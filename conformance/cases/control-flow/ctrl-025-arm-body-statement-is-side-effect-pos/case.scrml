@@ -4,23 +4,23 @@ ${
     function note(s: string) { let _ = s; }
 
     function thenStatementLift() {
-        const label = if (@n > 0) { note("a"); lift "pos"; } else { lift "neg"; }
-        return label
+        const label = if (@n > 0) { note("a"); lift "pos"; } else { lift "neg"; };
+        return label;
     }
 
     function elseStatementLift() {
-        const label = if (@n < 0) { lift "pos"; } else { note("b"); lift "neg"; }
-        return label
+        const label = if (@n < 0) { lift "pos"; } else { note("b"); lift "neg"; };
+        return label;
     }
 
     function statementLiftWithSugarElse() {
-        const label = if (@n > 0) { note("c"); lift "pos"; } else { "neg" }
-        return label
+        const label = if (@n > 0) { note("c"); lift "pos"; } else { "neg" };
+        return label;
     }
 
     function cascadeStatementArms() {
-        const label = if (@n > 8) { note("hi"); lift "hi"; } else if (@n > 3) { note("mid"); lift "mid"; } else { note("lo"); lift "lo"; }
-        return label
+        const label = if (@n > 8) { note("hi"); lift "hi"; } else if (@n > 3) { note("mid"); lift "mid"; } else { note("lo"); lift "lo"; };
+        return label;
     }
 
     function multipleLeadingStatements() {
@@ -31,18 +31,18 @@ ${
             lift "pos";
         } else {
             lift "neg";
-        }
-        return label
+        };
+        return label;
     }
 
     function noElseArm() {
-        const label = if (@n > 0) { note("d"); lift "pos"; }
-        return label
+        const label = if (@n > 0) { note("d"); lift "pos"; };
+        return label;
     }
 
     function letSiteStatementLift() {
-        let label = if (@n > 0) { note("e"); lift "pos"; } else { lift "neg"; }
-        return label
+        let label = if (@n > 0) { note("e"); lift "pos"; } else { lift "neg"; };
+        return label;
     }
 }
 

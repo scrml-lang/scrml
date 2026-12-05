@@ -1,7 +1,7 @@
 <program db="sqlite:./orders.db" auth="required">
 <price> = 10
 function saveOrder(p:number) -> number {
-    result = ?{`INSERT INTO orders (amount, uid, sid) VALUES (${p}, ${@currentUser.id}, ${session.userId}) RETURNING id`}
+    result = ?{`INSERT INTO orders (amount, uid, sid) VALUES (${p}, ${@currentUser.id}, ${session.userId}) RETURNING id`};
     return result;
 }
 <button id="save" onclick={ @price = saveOrder(@price) !{ .Transport(_) :> return }; }>Save</>

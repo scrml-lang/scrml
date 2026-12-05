@@ -5,12 +5,12 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get()
-        let c = { ...u }
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get();
+        let c = { ...u };
         for (const k of Object.getOwnPropertySymbols(c)) {
-          delete c[k]
+          delete c[k];
         }
-        return c
+        return c;
       }
     }
   </db>

@@ -5,8 +5,8 @@ type Phase:enum = { Idle, Busy }
 ${
   function toggle() {
     switch (@phase) {
-      case .Idle: @phase = .Busy
-      case .Busy: @phase = .Idle
+      case .Idle: @phase = .Busy;
+      case .Busy: @phase = .Idle;
     }
   }
 }

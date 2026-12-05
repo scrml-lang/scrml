@@ -5,8 +5,8 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function getUsers() {
-        let rows = ?{`SELECT * FROM users`}.run()
-        return rows
+        let rows = ?{`SELECT * FROM users`}.run();
+        return rows;
       }
     }
   </db>

@@ -5,13 +5,13 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function stash(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        process.env.LAST_HASH = u.passwordHash
-        return 1
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        process.env.LAST_HASH = u.passwordHash;
+        return 1;
       }
       function peek() {
-        let n = ?{`SELECT id FROM users WHERE id = 1`}.get() !{ _ :> not }
-        return process.env.LAST_HASH
+        let n = ?{`SELECT id FROM users WHERE id = 1`}.get() !{ _ :> not };
+        return process.env.LAST_HASH;
       }
     }
   </db>

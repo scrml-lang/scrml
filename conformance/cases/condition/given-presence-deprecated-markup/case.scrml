@@ -4,7 +4,7 @@
 <user>: { name: string } | not = { name: "ada" }
 
 ${
-    function rename() { @user = { name: "bob" } }
+    function rename() { @user = { name: "bob" }; }
 }
 
 <main>

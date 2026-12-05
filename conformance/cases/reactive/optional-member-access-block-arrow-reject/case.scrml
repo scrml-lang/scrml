@@ -4,8 +4,8 @@ type User:struct = { name: string }
 <out> = ""
 ${
     function show() {
-        const r = () => { @out = @user.name; }
-        r()
+        const r = () => { @out = @user.name; };
+        r();
     }
 }
 <button id="b" onclick=show()>go</button>

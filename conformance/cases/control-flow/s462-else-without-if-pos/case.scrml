@@ -1,7 +1,7 @@
 <r> = ""
 ${
     function go() {
-        @r = "a" else @r = "b"
+        @r = "a" else @r = "b";
     }
 }
 <button id="go" onclick=go()>go</button>

@@ -5,7 +5,7 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function renameUser(id) {
-        return ?{`UPDATE users SET name = 'Alicia' WHERE id = ${id} RETURNING *`}.get()
+        return ?{`UPDATE users SET name = 'Alicia' WHERE id = ${id} RETURNING *`}.get();
       }
     }
   </db>

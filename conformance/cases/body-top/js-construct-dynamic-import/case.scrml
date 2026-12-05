@@ -1,4 +1,4 @@
 <program>
-import("./x.js")
+import("./x.js");
 <p>x</p>
 </program>

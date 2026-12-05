@@ -1,6 +1,6 @@
 ${
     function boom() {
-        throw someError
+        throw someError;
     }
 }
 <p>z</>

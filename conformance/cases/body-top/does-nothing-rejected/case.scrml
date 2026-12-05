@@ -1,12 +1,12 @@
 <program>
-404
+404;
 <c1> = 1
-import stuff
+import stuff;
 <c2> = 2
-type here
+type here;
 <c3> = 3
-export data
+export data;
 <c4> = 4
-fn heading
+fn heading;
 <p id="z">${@c1} ${@c2} ${@c3} ${@c4}</p>
 </program>

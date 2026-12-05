@@ -1,6 +1,6 @@
 <program>
 <log> = ""
-${ function h() { @log = @log + "h" } }
+${ function h() { @log = @log + "h"; } }
 const OwnAttr = <div class="a" props={ fmt?: () => string }>
     <span class="v" if=fmt title=${fmt()}>x</span>
 </>

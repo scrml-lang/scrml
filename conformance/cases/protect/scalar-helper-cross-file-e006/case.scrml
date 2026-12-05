@@ -4,10 +4,10 @@
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
     ${
-      import { pick } from './helper.scrml'
+      import { pick } from './helper.scrml';
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        return pick(u)
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        return pick(u);
       }
     }
   </db>

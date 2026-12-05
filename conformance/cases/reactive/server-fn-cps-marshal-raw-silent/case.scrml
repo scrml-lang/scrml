@@ -4,11 +4,11 @@
       <items> = []
       <draft> = ""
       function add() {
-        @items = ?{`INSERT INTO todos (text) VALUES (${@draft}) RETURNING id, text`}.all()
+        @items = ?{`INSERT INTO todos (text) VALUES (${@draft}) RETURNING id, text`}.all();
       }
     }
     <input bind:value=@draft>
     <button on:click={ add() !{ .Transport(_) :> return }; }>Add</button>
-    <ul>${ for (let t of @items) { lift <li>${t.text}</li> } }</ul>
+    <ul>${ for (let t of @items) { lift <li>${t.text}</li>; } }</ul>
   </db>
 </program>

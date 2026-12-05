@@ -6,7 +6,7 @@ ${
     <Active rule=.Idle></>
 </>
 ${
-    const StatePill = <span class="pill">${@phase}</>
+    const StatePill = <span class="pill">${@phase}</>;
 }
 <program>
 <button id="go" onclick=${@phase = Phase.Active}>Go</>

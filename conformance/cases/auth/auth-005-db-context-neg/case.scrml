@@ -4,7 +4,7 @@
       <notes server> = 0
 
       function seedNotes() {
-        return ?{`CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)`}.run()
+        return ?{`CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)`}.run();
       }
     }
   </db>

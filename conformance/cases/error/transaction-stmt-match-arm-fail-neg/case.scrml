@@ -56,7 +56,7 @@
             },
             .B :> { let w = 0; }
         }
-        ?{`UPDATE orders SET name = 'after-match'`}.run()
+        ?{`UPDATE orders SET name = 'after-match'`}.run();
     }
     function expressionMatchOk(m: M)! -> E {
         transaction {

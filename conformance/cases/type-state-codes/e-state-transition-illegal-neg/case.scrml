@@ -7,6 +7,6 @@
 </>
 ${
   let sub: Draft = < Draft></>;
-  sub.validate()
+  sub.validate();
 }
 </program>

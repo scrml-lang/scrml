@@ -5,9 +5,9 @@
   <db src="app.db" protect="passwordHash, pin" tables="users">
     ${
       function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        const qty = 3
-        return { a: u.pin * 1, b: +u.pin, c: u.pin - 0, lineCost: u.pin * qty }
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        const qty = 3;
+        return { a: u.pin * 1, b: +u.pin, c: u.pin - 0, lineCost: u.pin * qty };
       }
     }
   </db>

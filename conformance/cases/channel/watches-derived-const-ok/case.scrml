@@ -8,7 +8,7 @@
     }
   </schema>
 
-  ${ @maxTotal = 5 }
+  ${ @maxTotal = 5; }
 
   <channel name="orders-feed" watches=orders>
     ${ const <threshold> = @maxTotal * 2 }

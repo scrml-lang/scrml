@@ -4,13 +4,13 @@ ${
     <after> : string = "not-run"
     function pick(a: K, b: K) -> number {
         const v = match (a, b) {
-            (.A, .A) :> { return 1 },
+            (.A, .A) :> { return 1; },
             (.A, .B) :> 2,
             (.B, .A) :> 3,
             (.B, .B) :> 4
-        }
-        @after = "ran"
-        return v * 10
+        };
+        @after = "ran";
+        return v * 10;
     }
     function go() {
         const first = pick(K.A, K.A);

@@ -4,6 +4,6 @@
 ${
     type LoadError:enum = { NotFound }
 
-    function loadThing(id: int | not)! LoadError { given id :> fail LoadError.NotFound; return "ok" }
+    function loadThing(id: int | not)! LoadError { given id :> fail LoadError.NotFound; return "ok"; }
 }
 <p>x</p>

@@ -2,9 +2,10 @@
 <verdict> = "unset"
 server function isOk(n: int) { return n > 100; }
 on mount {
-  function inner(x) { return isOk(x) }
-  const any = [1, 2, 3].some(x => inner(x))
-  @verdict = any ? "accepted" : "rejected"
+  function inner(x) { return isOk(x); }
+  const any = [1, 2, 3].some(x => inner(x));
+  document.getElementById("check").addEventListener("click", () => { @verdict = any ? "accepted" : "rejected"; });
 }
+<button id="check">check</button>
 <p id="out">${@verdict}</p>
 </program>

@@ -1,6 +1,6 @@
 ${
     <trace> = ""
-    const x = "outer"
+    const x = "outer";
 
     function D(s: string) {
         @trace = @trace + s;
@@ -31,8 +31,8 @@ ${
 
     function destructured() {
         defer D(a);
-        const { a } = { a: "A" }
-        return a
+        const { a } = { a: "A" };
+        return a;
     }
 }
 <program>

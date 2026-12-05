@@ -41,11 +41,11 @@ ${
     // structuredBody tilde path (emit-logic.ts emitMatchExprToTilde) — a
     // `.Variant :> { … }` arm in a derived cell. Member-assign tail → VOID.
     const <labelVoid> = match @k {
-        .A :> { const o = { n: 1 }; o.n = 2 },
+        .A :> { const o = { n: 1 }; o.n = 2; },
         _  :> 5
     }
     const <labelValue> = match @k {
-        .A :> { const o = { n: 9 }; o.n },
+        .A :> { const o = { n: 9 }; o.n; },
         _  :> 5
     }
 }

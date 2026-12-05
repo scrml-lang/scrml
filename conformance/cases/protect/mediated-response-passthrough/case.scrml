@@ -5,8 +5,8 @@
   <db src="app.db" protect="passwordHash" tables="users">
     ${
       function getUser(id: number(>0 && <10000)) {
-        let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        return u
+        let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        return u;
       }
     }
   </db>

@@ -2,11 +2,11 @@ ${
     function fetchToken() { return "t"; }
     function useToken(t: string | bool) { return t; }
     let flag = true;
-    lin token = fetchToken()
-    useToken(token)
+    lin token = fetchToken();
+    useToken(token);
     if (flag) {
         let token = 5;
-        useToken(flag)
+        useToken(flag);
     }
 }
 <p>x</>

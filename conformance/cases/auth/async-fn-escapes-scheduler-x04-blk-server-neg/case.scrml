@@ -4,8 +4,8 @@ ${
 }
 <verdict> = "unset"
 server function check(pw: string, hash: string) {
-  const u = "/*"; const { setTimeout } = { setTimeout: (f, a, b) => f(a, b) }; const w = "*/"
-  return setTimeout(verifyPassword, pw, hash) ? "accepted" : "rejected"
+  const u = "/*"; const { setTimeout } = { setTimeout: (f, a, b) => f(a, b) }; const w = "*/";
+  return setTimeout(verifyPassword, pw, hash) ? "accepted" : "rejected";
 }
 function go() {
   @verdict = check("wrong", "not-a-real-hash") !{ .Transport(_) :> return };

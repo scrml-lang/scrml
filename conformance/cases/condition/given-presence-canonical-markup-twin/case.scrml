@@ -5,10 +5,10 @@
 <user>: { name: string } | not = { name: "ada" }
 
 ${
-    function rename() { @user = { name: "bob" } }
+    function rename() { @user = { name: "bob" }; }
 }
 
 <main>
     <button id="go" onclick=rename()>Rename</button>
-    ${ if (@user is given) { <p id="name">${@user.name}</p> } }
+    ${ if (@user is given) { <p id="name">${@user.name}</p>; } }
 </main>

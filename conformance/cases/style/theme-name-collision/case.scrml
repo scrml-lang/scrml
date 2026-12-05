@@ -3,7 +3,7 @@
   ${
     const theme = <div class="swatch">
       <span>brand token</span>
-    </div>
+    </div>;
   }
 
   <div>hi</div>

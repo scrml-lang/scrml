@@ -1,11 +1,11 @@
 ${ type Card:struct = { id: int, name: string, email: string } }
-${ const Row = <li props={ item: Card }>${item.name}</li> }
+${ const Row = <li props={ item: Card }>${item.name}</li>; }
 <program db="sqlite:./app.db">
 <schema>
   users { id: integer primary key, name: text, email: text }
 </>
 ${
-    const rows = ?{ select id, name from users }
+    const rows = ?{ select id, name from users };
 }
 <ul>
   <each in=rows as u>

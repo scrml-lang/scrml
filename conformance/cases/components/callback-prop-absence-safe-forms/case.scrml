@@ -1,6 +1,6 @@
 <program>
 <log> = ""
-${ function h() { @log = @log + "h" } }
+${ function h() { @log = @log + "h"; } }
 const Opt = <div class="opt" props={ onGo?: () => void }>
     <button class="g" onclick=${() => onGo?.()}>g</button>
 </>
@@ -11,22 +11,22 @@ const IfAnc = <div class="ifanc" props={ onGo?: () => void }>
     <span if=onGo><button class="g" onclick=onGo()>g</button></span>
 </>
 const ErIsNot = <div class="erisnot" props={ onGo?: () => void }>
-    <button class="g" onclick=${() => { if (onGo is not) return; onGo() }}>g</button>
+    <button class="g" onclick=${() => { if (onGo is not) return; onGo(); }}>g</button>
 </>
 const ErBang = <div class="erbang" props={ onGo?: () => void }>
-    <button class="g" onclick=${() => { if (!onGo) return; onGo() }}>g</button>
+    <button class="g" onclick=${() => { if (!onGo) return; onGo(); }}>g</button>
 </>
 const ErEqNot = <div class="ereqnot" props={ onGo?: () => void }>
-    <button class="g" onclick=${() => { if (onGo == not) return; onGo() }}>g</button>
+    <button class="g" onclick=${() => { if (onGo == not) return; onGo(); }}>g</button>
 </>
 const IsSome = <div class="issome" props={ onGo?: () => void }>
-    <button class="g" onclick=${() => { if (onGo is given) { onGo() } }}>g</button>
+    <button class="g" onclick=${() => { if (onGo is given) { onGo(); } }}>g</button>
 </>
 const Truthy = <div class="truthy" props={ onGo?: () => void }>
-    <button class="g" onclick=${ if (onGo) { onGo() } }>g</button>
+    <button class="g" onclick=${ if (onGo) { onGo(); } }>g</button>
 </>
 const ElseNeg = <div class="elseneg" props={ onGo?: () => void }>
-    <button class="g" onclick=${() => { if (onGo is not) { } else { onGo() } }}>g</button>
+    <button class="g" onclick=${() => { if (onGo is not) { } else { onGo(); } }}>g</button>
 </>
 const Tern = <div class="tern" props={ onGo?: () => void }>
     <button class="g" onclick=${() => onGo ? onGo() : 0}>g</button>

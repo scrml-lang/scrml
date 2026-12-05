@@ -3,7 +3,7 @@
   <channel name="chat" onclient:open=onOpen(e)>
     <count> = 0
     server function onOpen(e) {
-      @count = 1
+      @count = 1;
     }
   </channel>
 

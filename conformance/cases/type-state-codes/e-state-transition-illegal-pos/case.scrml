@@ -7,6 +7,6 @@
 </>
 ${
   let sub: Draft = < Draft></>;
-  sub.wrongName()
+  sub.wrongName();
 }
 </program>

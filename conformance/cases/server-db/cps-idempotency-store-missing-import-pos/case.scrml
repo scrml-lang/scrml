@@ -6,8 +6,8 @@
 ${
     function bump() {
         @status = "loading";
-        ?{ update counters set n = n + 1 where id = 1 }
-        @status = "done"
+        ?{ update counters set n = n + 1 where id = 1 };
+        @status = "done";
     }
 }
 <p id="s">${@status}</p>

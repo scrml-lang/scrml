@@ -4,10 +4,10 @@
   </schema>
   <db src="app.db" protect="pin" tables="users">
     ${
-      import { hash } from "scrml:crypto"
+      import { hash } from "scrml:crypto";
       function pinFingerprint(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not }
-        return hash("md5", u.pin)
+        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+        return hash("md5", u.pin);
       }
     }
   </db>

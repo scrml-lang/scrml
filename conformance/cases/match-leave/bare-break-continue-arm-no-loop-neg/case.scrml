@@ -6,7 +6,7 @@ ${
             .A :> break,
             .B :> continue
         }
-        @out = "ran"
+        @out = "ran";
     }
     function go() { pick(K.A); }
 }

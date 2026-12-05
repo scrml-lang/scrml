@@ -1,6 +1,6 @@
 ${
     function loadRows(q: string) {
-        return ?{`${q}`}.all()
+        return ?{`${q}`}.all();
     }
 }
 <program db="./app.db">
