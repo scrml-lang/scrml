@@ -780,6 +780,31 @@ ${
         return open == "";
     }
 
+    // The parens of `s` balance read as CSS (CSS Syntax §4.3): a `(` / `)` inside a `'…'` / `"…"`
+    // string is text, not a paren. `balancedParens` (impl#1's count) counts them, so `calc((')')`
+    // passes it with its `calc(` left open in the sheet. `s` carries no `\` (refused first) and its
+    // quotes pair (`balancedQuotes`), so a string ends at the next quote of its own kind.
+    fn balancedParensCss(s: string) -> boolean {
+        let depth = 0;
+        let open = "";
+        let i = 0;
+        for (; i < s.length; ) {
+            const c: string = s.substring(i, i + 1);
+            if (open != "") {
+                if (c == open) open = "";
+            } else if (c == "'" || c == "\"") {
+                open = c;
+            } else if (c == "(") {
+                depth = depth + 1;
+            } else if (c == ")") {
+                depth = depth - 1;
+                if (depth < 0) return false;
+            }
+            i = i + 1;
+        }
+        return depth == 0;
+    }
+
     // `s` split on each `_` outside `(…)` (impl#1 splitOnTopLevelUnderscore; one part when there is none).
     fn topLevelParts(s: string) -> string[] {
         let parts: string[] = [];
@@ -866,12 +891,16 @@ ${
     // CSS string is never closed"). Checked after the shape, so every value impl#1 refuses keeps
     // impl#1's reason. The whole value is checked: its quotes and `\` reach the CSS unchanged
     // (a transform such as `col-span-[…]` may repeat the value, which can pair an odd quote up — so
-    // the check is on the bracket text, never on the emitted declaration).
+    // the check is on the bracket text, never on the emitted declaration). Then the parens, read
+    // as CSS (§26.4.1 "Function arguments must have balanced parens"): impl#1's count also counts
+    // a paren inside a string, so `calc((')')` would leave `calc(` open and swallow the sheet.
     fn validateArbitrary(raw: string) -> ArbV {
         const v: ArbV = validateShape(raw);
         if (v.err.length > 0) return v;
         if (raw.indexOf("\\") >= 0) return arbErr("invalid character (backslash) in `" + raw + "` — a `\\` would escape the CSS that follows it");
         if (!balancedQuotes(raw)) return arbErr("a CSS string is never closed in `" + raw + "` (an unbalanced quote)");
+        // §26.4.1 "Function arguments must have balanced parens" — balanced as CSS reads them
+        if (!balancedParensCss(raw)) return arbErr("unbalanced parens in `" + raw + "` (a paren inside a CSS string is text, not a paren)");
         return v;
     }
 
