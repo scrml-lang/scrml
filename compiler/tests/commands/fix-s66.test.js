@@ -1794,3 +1794,76 @@ describe("§21 S486 — `:int` or `:number` from the cell's uses (literal + O35(
     expect(structFieldTypes("{ n }")).toBeNull();
   });
 });
+
+// S239 review of #2233 (r1). HIGH-1: a quoted attribute value holding `${…}` is a live template
+// (§5.5.3) — its interpolations are code, the text around them is data (§5 quoted value). LOW-1:
+// two surviving mutants (a lambda's result; a block's own `let`). LOW-3: MED-R5 stops at a reader
+// whose own type is declared. Ruling (verbatim): number-only = "`/`, float write"; "unclear →
+// refuse" — a write whose value the tree cannot judge is unclear, not number-only.
+describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, MED-R5 through a declared cell", () => {
+  const twice = (src) => {
+    const r1 = fix(src);
+    const r2 = fix(r1.output);
+    expect(r2.output).toBe(r1.output);
+    expect(r2.applied.filter((a) => a.rule !== "pre-migrate")).toEqual([]);
+    return r1;
+  };
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+
+  test("HIGH-1 literal path: an `int` use inside a quoted `title=\"…${…}…\"` → `:int` (never `:number`), and no spurious `let`", () => {
+    const out = clean(wrapP(`<b> = 1\n<s> = "hello"\n<p id="x" title="v \${@s.slice(0, @b)}">x</p>`));
+    expect(out).toContain("<b:int=1/>");
+    expect(out).not.toContain("let <b");
+    expect(out).not.toContain("<b:number");
+  });
+
+  test("HIGH-1 O35(d) path: an `int` parameter inside a quoted `class=\"c-${…}\"` → `:int`", () => {
+    const r = twice(wrapP(`<s> = "hello"\n<b> = @s.length + 1\nfunction pick(n: int) -> string { return "k"; }\n<p id="x" class="c-\${pick(@b)}">x</p>`));
+    expect(r.output).toMatch(/<b:int=\(@s\.length \+ 1\)\/>/);
+    expect(r.output).not.toContain("<b:number");
+  });
+
+  test("HIGH-1: a `/` inside a quoted `style=\"…${@b / 2}px\"` (parsed) is a number-only use → `:number`", () => {
+    const out = clean(wrapP(`<b> = 1\n<p id="x" style="width: \${@b / 2}px">x</p>`));
+    expect(out).toContain("<b:number=1/>");
+    // with an `int` use elsewhere: both → refused
+    refusedInt(wrapP(`<b> = 1\n<i>: int = 0\nfunction g() { @i = @b; }\n<button onclick=g()>g</button>\n<p id="x" title="\${@b / 2}">x</p>`), "<b> = 1", "and a number-only use");
+  });
+
+  test("HIGH-1: an interpolation impl#1's parser cannot read → unclear → refused, untouched", () => {
+    refusedInt(wrapP(`<b> = 1\n<p id="x" title="v \${@b @@ 2}">x</p>`), "<b> = 1", "an interpolation of a template literal impl#1's parser does not read");
+  });
+
+  test("HIGH-1: a quoted value with no `${…}` is data — `me@b.com` reads nothing and writes nothing", () => {
+    const out = clean(wrapP(`<b> = 5\n<p title="me@b.com">\${@b}</p>`));
+    expect(out).toContain("<b:number=5/>");
+    expect(out).not.toContain("let <b");
+  });
+
+  test("HIGH-1 (b): a write whose value the tree cannot judge is unclear → refused, never number-only", () => {
+    refusedInt(wrapP(`<b> = 5\nfunction g() { [@b] = [2]; }\n<button onclick=g()>g</button>\n<p>\${@b}</p>`), "<b> = 5", "a write impl#1's tree cannot judge");
+    // a write-implying modifier: the value comes from outside the program's own writes
+    refusedInt(wrapP(`<v persist> = 0\nfunction g() { @v = @v + 1; }\n<button onclick=g()>g</button>\n<p>\${@v}</p>`), "<v persist> = 0", "a write-implying attribute");
+  });
+
+  test("LOW-1 (M4): a lambda's result flowing into an `int` cell is not neutral — never `:number`", () => {
+    const r = twice(wrapP(`<b> = 5\n<i>: int = 0\nfunction g() { const k = () => @b; @i = k(); }\n<button id="g" onclick=g()>g</button>\n<p id="x">\${@b}</p>`));
+    expect(r.output).not.toContain("<b:number");
+    expect(r.output).toContain("<b> = 5");
+    expect(reasons(r)).toContain("the result of a lambda");
+  });
+
+  test("LOW-1 (M5): a block's own `let` does not replace the outer local — never `:number`", () => {
+    for (const blockText of ["if (@c) { let h = 2.5; @f = h; }", "{ let h = 2.5; @f = h; }"]) {
+      const r = twice(wrapP(`<b> = 5\n<c> = true\n<i>: int = 0\n<f>: number = 0\nfunction g() { let h = @b; ${blockText} @i = h; }\n<button id="g" onclick=g()>g</button>\n<p id="x">\${@f}</p>`));
+      expect(r.output).not.toContain("<b:number");
+    }
+  });
+
+  test("LOW-3: MED-R5 stops at a reader whose type is declared — `<d>: int = @c` does not depend on `@a`", () => {
+    const r = twice(wrapP(`<a> = 5 + 3\n<h> = @a / 2\n<c>: int = @a\n<d>: int = @c\n<p>\${@h}\${@d}</p>`));
+    for (const t of ["<a> = 5 + 3", "<c>: int = @a"]) expect(r.output).toContain(t);
+    expect(r.output).toMatch(/<d:int=@c\/>/);
+    expect(reasons(r)).not.toContain("reads `@c`");
+  });
+});
