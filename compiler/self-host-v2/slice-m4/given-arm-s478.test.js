@@ -17,8 +17,9 @@
 //
 // The bootstrap builds the arm `scrml fix` rewrites — the LAST arm, after a `not :>` arm, naming
 // the subject itself — as that `else :>` arm. A `given` arm anywhere else is a presence guard
-// between patterns, and a well-formed markup guard a guarded markup body; neither is built
-// (E-BOOTSTRAP-UNSUPPORTED, by name — INTERIM, gap g-boot-given-guard-arm-unbuilt-s478).
+// between patterns, refused by name (E-BOOTSTRAP-UNSUPPORTED — INTERIM, gap
+// g-boot-given-guard-arm-unbuilt-s478). s486: a well-formed markup guard, and a LEADING guard arm
+// over a subject with no effect, are built (given-presence-s486.test.js).
 
 import { describe, test, expect, beforeAll, afterEach } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
@@ -132,8 +133,9 @@ describe("§42.2.3 — a malformed `given` arm head is E-SYNTAX-044 / E-SYNTAX-0
 describe("a `given` arm the bootstrap does not build is refused by name (INTERIM)", () => {
   const only = (src) => expect(codes(src)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
 
-  test("a guard arm between patterns (first arm, not the subject)", () => {
-    only(P(`    function go() {\n        let n: int | not = 5;\n        @v = match K.A {\n            given n :> 1,\n            .A :> 2,\n            .B :> 3\n        };\n    }`, `        <button onclick=go()>go</button>`));
+  // s486: a LEADING guard arm (the first arm, not the subject) is built — given-presence-s486.test.js
+  test("a guard arm between patterns (after a pattern arm, not the subject)", () => {
+    only(P(`    function go() {\n        let n: int | not = 5;\n        @v = match K.A {\n            .A :> 2,\n            given n :> 1,\n            .B :> 3\n        };\n    }`, `        <button onclick=go()>go</button>`));
   });
 
   // s478 r1 (review LOW-2): the refused arm's body (whose names the head never narrowed) is not typed
