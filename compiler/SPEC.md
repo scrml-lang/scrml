@@ -50219,8 +50219,8 @@ other form ("Inert `<template>` content" above).
 > are not part of any form's gate") — the PA put (PR #2232, lane s486-gate-reach, and its review LOW-1): (Q1) does a
 > validated control inside an HTML `<template>`'s content count toward its form's submit gate (this section was
 > silent; #2232 stopped counting it and recorded that only as an agent reading)? (Q2) S472 ruled `form="id"` controls
-> join the gate "mounted or not" — should an inert-template control be the exception? Owner: *"your recs"* — *"(Q1) NOT
-> counted, promoted to a normative §55.17.3 sentence. (Q2) exception: a `form="id"` control inside inert `<template>`
+> join the gate "mounted or not" — should an inert-template control be the exception? Owner: *"your recs"*; the recs
+> applied, as recorded: *"(Q1) NOT counted, promoted to a normative §55.17.3 sentence. (Q2) exception: a `form="id"` control inside inert `<template>`
 > content does not join the gate either; S472's "mounted or not" stays for ordinary unmounted (e.g. `if=`-hidden)
 > controls."* Reason: template content is a copy-stamp — parsed into a separate fragment, never rendered, never
 > form-associated — so a gate counting it blocks every submit by a value no one can fill (the #2212 review F2: a form
@@ -50237,8 +50237,9 @@ other form ("Inert `<template>` content" above).
 > declaration's renders is printed, not where the form shows it, so a declaration also printed where the use is live
 > (SVG, or the other arm of a bound `annotation-xml` `encoding`) still gates (fail closed); `g-boot-gate-info-counts-inert-s486`
 > (LOW) — analyze's I-FORM-SUBMIT-GATED and the `data-scrml-gated` marker (§55.17.6, one per gated form) still name
-> such a control, a `form="id"` one included, though the emitted gate does not read it. **Direction of change:** bootstrap semantics-changed (a submit that was always blocked now runs when the
-> visible fields are valid); impl#1: Nominal (no gate).
+> such a control, a `form="id"` one included, though the emitted gate does not read it. **Direction of change:**
+> bootstrap semantics-changed (a submit that was always blocked now runs when the visible fields are valid); impl#1:
+> Nominal (no gate).
 
 #### 55.17.4 `formnovalidate` bypasses the gate; which submitter fired
 
