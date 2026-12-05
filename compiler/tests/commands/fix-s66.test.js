@@ -1879,6 +1879,14 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     r = twice(`${pre}<r> = 0\n<s> = "abc"\n${btn("1.5")}\n<p id="x">\${@s.slice(0, @r)}</p>\n`);
     expect(r.output).toContain("<r> = 0");
     expect(reasons(r)).toContain("and a number-only use");
+    // an EXPRESSION-position guard (`log(risky() !{ … })`): its arms are a string literal impl#1 reads
+    // with its own arm reader (guard-arm-bodies.ts) — an int write decides, a fractional one is number-only
+    const exprPre = "${\n    type LoadError:enum = { Empty }\n    function risky()! -> LoadError { fail LoadError.Empty; }\n    function log(v: int) { }\n}\n";
+    const exprG = (w) => `${exprPre}<program>\n<r> = 0\n<s> = "abc"\nfunction g() { log(risky() !{ .Empty :> @r = ${w} }); }\n<button id="g" onclick=g()>g</button>\n<p id="x">\${@s.slice(0, @r)}</p>\n</program>\n`;
+    expect(twice(exprG("2")).output).toContain("let <r:int=0/>");
+    r = twice(exprG("1.5"));
+    expect(r.output).toContain("<r> = 0");
+    expect(reasons(r)).toContain("and a number-only use");
     // a write-free `is` test held as raw text
     expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`).output).toContain("<n:number=5/>");
   });
