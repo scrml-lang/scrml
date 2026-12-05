@@ -1431,6 +1431,7 @@ function parseDeclSite(src, node, filePath) {
   let j = op.end;
   while (src[j] === " " || src[j] === "\t") j++;
   let annotation = null;
+  const annoColon = j;
   if (src[j] === ":") {
     let k = j + 1;
     while (k < src.length) {
@@ -1446,7 +1447,8 @@ function parseDeclSite(src, node, filePath) {
   }
   while (src[j] === " " || src[j] === "\t") j++;
   if (src[j] !== "=" || src[j + 1] === "=") {
-    return { blocked: annotation ? "typed declaration with no initializer (Shape 4 — O31/O33)" : "declaration with no `=` initializer" };
+    if (!annotation) return { blocked: "declaration with no `=` initializer" };
+    return shape4Site();
   }
   j++;
   while (src[j] === " " || src[j] === "\t") j++;
@@ -1495,6 +1497,40 @@ function parseDeclSite(src, node, filePath) {
     while (src[m] === " " || src[m] === "\t") m++;
     if (src[m] === ";") end = m + 1;
     return { start, end, attrsText, annotation, exprStart, exprEnd };
+  }
+
+  /**
+   * §6.2 Shape 4 — `<x>: T` with no `= expr` (O31, RULED S473 D6). The site ends where impl#1's own
+   * `typeAnnotation` ends: the annotation text must start, verbatim, right after the `:`, and what
+   * follows it on the line may only be a `;`, a comment, or the enclosing block's closer — otherwise
+   * the extent is unverified and the declaration is reported. The VALUE is impl#1's: its AST
+   * synthesizes the canonical empty (`init` / `initExpr`), the translator never computes one.
+   */
+  function shape4Site() {
+    // `const <x>: T` with no RHS is E-DECL-NEEDS-INITIALIZER (§6.2 closing parenthetical); impl#1
+    // drops that node and may re-read `<x>: T` alone, so the `const` before it is checked here too.
+    if (node.isConst || constM) return { blocked: "`const` derived declaration with no initializer (E-DECL-NEEDS-INITIALIZER — Shape 4 covers plain cells only)" };
+    const ta = typeof node.typeAnnotation === "string" ? node.typeAnnotation.trim() : "";
+    if (!ta || !node.initExpr || typeof node.init !== "string") return { blocked: "typed declaration with no initializer: impl#1 synthesized no canonical empty (Shape 4)" };
+    // impl#1 joins the annotation's tokens (`string | not` → `string|not`) and reads a trailing `;` or
+    // comment INTO the type (`<y>: int;` → type `int;`, defaulted to `not`): such a site is reported.
+    if (/[;\s]|\/[/*]/.test(ta)) return { blocked: `typed declaration with no initializer: impl#1 read the annotation as \`${ta}\` (Shape 4 — not verified)` };
+    let p = annoColon + 1;
+    while (src[p] === " " || src[p] === "\t") p++;
+    const annoStart = p;
+    for (let i = 0; i < ta.length; i++) {
+      while (src[p] === " " || src[p] === "\t") p++;
+      if (src[p] !== ta[i]) return { blocked: "typed declaration with no initializer: the annotation text does not match impl#1's AST (Shape 4)" };
+      p++;
+    }
+    const annoEnd = p;
+    let m = annoEnd;
+    while (src[m] === " " || src[m] === "\t") m++;
+    if (!(m >= src.length || src[m] === "\n" || src[m] === "\r" || src[m] === "}")) {
+      return { blocked: "typed declaration with no initializer: text after the annotation is not verified (Shape 4)" };
+    }
+    if (/^\(.*\bto\b.*\)$/s.test(ta)) return { blocked: "lifecycle-typed declaration with no initializer (Shape 4 — `(A to B)` needs a written initial value)" };
+    return { start, end: annoEnd, attrsText, annotation: src.slice(annoStart, annoEnd).trim(), noInit: true };
   }
 }
 
@@ -1801,7 +1837,7 @@ export function fixS66(source, opts = {}) {
     if (!node.isConst && node.shape !== "plain") { block(rule, off, `declaration of shape '${node.shape}'`); continue; }
     const site = parseDeclSite(src, node, filePath);
     if (site.blocked) { block(rule, off, site.blocked); continue; }
-    if (node.initExpr && (node.initExpr.kind === "markup" || /^</.test(src.slice(site.exprStart, site.exprStart + 1)))) {
+    if (!site.noInit && node.initExpr && (node.initExpr.kind === "markup" || /^</.test(src.slice(site.exprStart, site.exprStart + 1)))) {
       block(rule, off, "markup-valued initializer (⚑ O24)");
       continue;
     }
@@ -1825,7 +1861,8 @@ export function fixS66(source, opts = {}) {
       block(rule, off, "anonymous record type annotation (no §66 spelling — a named `:struct` is owed)");
       continue;
     }
-    const exprText = src.slice(site.exprStart, site.exprEnd);
+    // Shape 4 (no `=`): the value is the canonical empty impl#1's AST synthesized (`node.init`).
+    const exprText = site.noInit ? node.init : src.slice(site.exprStart, site.exprEnd);
     const cls = classifyInit(node.initExpr, exprText, site.annotation, enums);
     if (cls.kind === "blocked") { block(rule, off, cls.reason); continue; }
     const sequence = !!cls.sequence || isSequenceType(cls.type ?? site.annotation);
@@ -1856,7 +1893,13 @@ export function fixS66(source, opts = {}) {
       type = "int";
     }
     if (node.isConst && !type && cls.kind !== "literal") { block(rule, off, "derived value needs a type (CTX — O35)"); continue; }
-    const opener = `${isLet ? "let " : ""}<${node.name}${type ? `:${type}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
+    // Shape 4 whose synthesized value is not a plain default — a refinement (the §53 check on the
+    // base empty: E-REFINEMENT-NO-DEFAULT) or a bare `T` with no canonical empty (`not` + the implicit
+    // `(not to T)` lifecycle) — is written as O31's own no-`=` form `<x:T/>`, which SPEC §66.2.2 rules
+    // to mean exactly that; an explicit `=0` / `=not` would change the program's diagnostics.
+    const bareShape4 = !!site.noInit && !!(node.implicitNotLifecycle || node.refinementNoRhsBase);
+    const ownValue = bareShape4 ? "" : `=${cls.valueText}`;
+    const opener = `${isLet ? "let " : ""}<${node.name}${type ? `:${type}` : ""}${ownValue}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
     edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
   }
 
