@@ -44,7 +44,7 @@
 // again, S440.)
 // =============================================================================
 ${
-    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt } from "./lex.scrml";
+    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy } from "./lex.scrml";
     import { Severity } from "./severity.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
@@ -394,7 +394,7 @@ ${
 
     // Can token `t` begin an expression?
     fn exprStartTok(t: PTok) -> boolean {
-        if (t.cls == TC.Ident || t.cls == TC.Num || t.cls == TC.Str || t.cls == TC.At || t.cls == TC.Variant || t.cls == TC.TChunk || t.cls == TC.Foreign || t.cls == TC.Markup) return true;
+        if (t.cls == TC.Ident || numLike(t) || t.cls == TC.Str || t.cls == TC.At || t.cls == TC.Variant || t.cls == TC.TChunk || t.cls == TC.Foreign || t.cls == TC.Markup) return true;
         if (t.cls == TC.Keyword) return t.v == "true" || t.v == "false" || t.v == "not" || t.v == "match";
         if (t.cls != TC.Punct) return false;
         return tk(t, "(") || tk(t, "[") || tk(t, "{") || tk(t, "!") || tk(t, "-");
@@ -2092,9 +2092,10 @@ ${
         // `"a" | "b" + "c" :>` is the §18.10 guard ("a `|` after an arm pattern … followed by
         // something that is not a pattern"), E-SYNTAX-011 — not an alternate that fails to parse.
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not") return sepAt(tp, 1) || altBarAt(tp, 1);
-        if (a.cls == TC.Str || a.cls == TC.Num) return sepAt(tp, 1) || altBarAt(tp, 1);
+        // s486-parse-literals: a malformed numeric literal stands where a literal does (parsePattern refuses it)
+        if (a.cls == TC.Str || numLike(a)) return sepAt(tp, 1) || altBarAt(tp, 1);
         if ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false")) return sepAt(tp, 1) || altBarAt(tp, 1);
-        return a.cls == TC.Punct && tk(a, "-") && b.cls == TC.Num && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2));
+        return a.cls == TC.Punct && tk(a, "-") && numLike(b) && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2));
     }
 
     fn capName(t: PTok) -> boolean {
@@ -2151,9 +2152,15 @@ ${
         // followed by a `|` (altBarAt) as well as by the separator
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not" && (sepAt(tp, 1) || altBarAt(tp, 1))) return { pat: APat.PNot, tp: adv(tp) };
         // s469 — a literal arm (§18.16.1: a string, number or boolean literal)
-        if ((a.cls == TC.Str || a.cls == TC.Num || ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false"))) && (sepAt(tp, 1) || altBarAt(tp, 1))) {
+        // s486-parse-literals: a malformed numeric literal (`0x :>`, `017 :>`) is read where a
+        // literal is, so parsePrimary refuses it once, at the literal (numLitWhy)
+        if ((a.cls == TC.Str || numLike(a) || ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false"))) && (sepAt(tp, 1) || altBarAt(tp, 1))) {
             const rl: RExpr = parsePrimary(tp);
             return { pat: APat.PLit(rl.e), tp: rl.tp };
+        }
+        if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2))) {
+            const rb: RExpr = parsePrimary(adv(tp));
+            return { pat: APat.PLit(rb.e), tp: rb.tp };
         }
         if (a.cls == TC.Punct && tk(a, "-") && b.cls == TC.Num && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2))) {
             const rn: RExpr = mkE(adv(adv(tp)), a.start, AExprK.Num("-" + b.v));
@@ -2854,9 +2861,9 @@ ${
         if (j < 0 && a.cls == TC.Punct && tk(a, ":") && i + 2 < ts.length && tk(ts[i + 1], ":") && touching(a, ts[i + 1]) && touching(ts[i + 1], ts[i + 2])) j = i + 3;
         // s469: the absence arm `not :>` and a literal arm (`"a" :>`, `1 :>`, `-1 :>`, `true :>`)
         if (j < 0 && (a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not") return sepTokAt(ts, i + 1);
-        if (j < 0 && (a.cls == TC.Str || a.cls == TC.Num)) return sepTokAt(ts, i + 1);
+        if (j < 0 && (a.cls == TC.Str || numLike(a))) return sepTokAt(ts, i + 1);
         if (j < 0 && (a.cls == TC.Ident || a.cls == TC.Keyword) && (a.v == "true" || a.v == "false")) return sepTokAt(ts, i + 1);
-        if (j < 0 && a.cls == TC.Punct && tk(a, "-") && i + 1 < ts.length && ts[i + 1].cls == TC.Num && touching(a, ts[i + 1])) return sepTokAt(ts, i + 2);
+        if (j < 0 && a.cls == TC.Punct && tk(a, "-") && i + 1 < ts.length && numLike(ts[i + 1]) && touching(a, ts[i + 1])) return sepTokAt(ts, i + 2);
         if (j < 0 && ((a.cls == TC.Ident && a.v == "_") || (a.cls == TC.Keyword && a.v == "else"))) {
             j = i + 1;
             // s452: `_ err` / `else err` — the wildcard's one binder (§18.6.1)
@@ -3230,6 +3237,19 @@ ${
         return false;
     }
 
+    // Why a token is a malformed numeric literal (lex.scrml scanNumber makes one an `.Unknown`
+    // over its whole run), else "".
+    fn numLitWhy(t: PTok) -> string {
+        if (t.cls != TC.Other) return "";
+        return malformedNumberWhy(t.text);
+    }
+
+    // A numeric literal, well-formed or not: where one may stand, a malformed one is read
+    // (and refused by parsePrimary) rather than ending the construct before it.
+    fn numLike(t: PTok) -> boolean {
+        return t.cls == TC.Num || numLitWhy(t) != "";
+    }
+
     fn parsePrimary(tp: TP) -> RExpr {
         const t: PTok = cur(tp);
         const start: int = t.start;
@@ -3269,6 +3289,13 @@ ${
         // missing; say how to write it.
         // s482-rulings-records-fu (#2092 r1 review LOW-3): only inside a `for ( … )` head — a
         // binding named `of` elsewhere (`return of./2;`) has no loop operand to misdirect to.
+        // s486-parse-literals: a malformed numeric literal is one token (lex.scrml scanNumber),
+        // refused here once, at the literal, with its reason
+        const numWhy: string = numLitWhy(t);
+        if (numWhy != "") {
+            const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + t.text + "` is not a numeric literal: " + numWhy + " (§7.2)", t);
+            return mkE(adv(nb), start, AExprK.Recovered);
+        }
         let ofHint = "";
         if (t.cls == TC.Punct && (tk(t, ".") || tk(t, "/")) && tp.i > 0) {
             const pv: PTok = peekAt(tp, -1);
@@ -4050,7 +4077,7 @@ ${
     // not a word operator, a literal, a template, `(`, `[`, `!`, or a value keyword.
     fn notOperandAt(tp: TP) -> boolean {
         const c: PTok = cur(tp);
-        if (c.cls == TC.At || c.cls == TC.Num || c.cls == TC.Str || c.cls == TC.TChunk) return true;
+        if (c.cls == TC.At || numLike(c) || c.cls == TC.Str || c.cls == TC.TChunk) return true;
         if (c.cls == TC.Ident) return !(wordOperatorAt(tp) || deferNonLead(c.v));
         if (c.cls == TC.Keyword) return ["true", "false", "not", "this", "typeof", "await", "new"].indexOf(c.v) >= 0;
         // (`not !{ … }` is a handler on the value `not`, §19.4.3 — a `!` before `{` opens no operand)
@@ -7659,7 +7686,7 @@ ${
         // a keyword / string / number cannot begin a valid operand: read as one only
         // on `fail`'s own line (s451's E-ERROR-009 path, unchanged) — on a later line
         // it starts the next statement, and this `fail` has no operand (`bareFail`)
-        if (nx.cls == TC.Keyword || nx.cls == TC.Str || nx.cls == TC.Num) return nx.line == cur(tp).line;
+        if (nx.cls == TC.Keyword || nx.cls == TC.Str || numLike(nx)) return nx.line == cur(tp).line;
         if (nx.cls != TC.Punct) return false;
         if (tk(nx, ".")) return true;
         const n2: PTok = peekAt(tp, 2);
@@ -16447,7 +16474,7 @@ ${
         if (tk(last, ";")) return true;
         if (!atEnd(r.tp) && cur(r.tp).line == last.line) return false;
         const op: PTok = before.toks[before.i + 1];
-        if (op.cls == TC.At || op.cls == TC.Num || op.cls == TC.Str || op.cls == TC.TChunk || op.cls == TC.TIStart) return true;
+        if (op.cls == TC.At || numLike(op) || op.cls == TC.Str || op.cls == TC.TChunk || op.cls == TC.TIStart) return true;
         return op.cls == TC.Punct && (op.text == "(" || op.text == "[");
     }
 
