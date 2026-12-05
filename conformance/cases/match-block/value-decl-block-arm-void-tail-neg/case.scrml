@@ -1,0 +1,28 @@
+// Split from match-block/value-decl-block-arm-keyword-prefixed-tail (S486): its
+// `statementTail` anchor expected the void arm to "render empty" (pre-S469 §18.5).
+// A genuine statement tail is NOT a value: `@`-free local reassignment as the
+// last statement leaves the arm void (§18.5: "a block arm with no `lift` has
+// result type `void`"). In a value position that is a compile error, E-TYPE-001
+// (§18.4, S486: ruling:user-voice-scrml.md-S486-value-match-void-arm-error);
+// `lift not;` is the explicit absent value.
+fn statementTail(k: int) -> string {
+    const r = match k {
+        1 :> { let acc = "x"; acc = "y"; },
+        _ :> "gray"
+    };
+    return r;
+}
+
+// The explicit absent value is `lift not;` — the same arm, written to yield `not`,
+// is legal (here the declared result admits it).
+fn liftNotTail(k: int) -> string | not {
+    const r = match k {
+        1 :> { let acc = "x"; acc = "y"; lift not; },
+        _ :> "gray"
+    };
+    return r;
+}
+
+<page><main>
+<p id="kw-statement-tail">${ statementTail(1) }</p>
+</main></page>

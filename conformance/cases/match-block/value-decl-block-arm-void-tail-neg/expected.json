@@ -1,0 +1,26 @@
+{
+  "id": "match-block-value-decl-block-arm-void-tail-neg",
+  "description": "§18.4 / §18.5 (S486): a block arm of a value `match` whose last statement is a statement (`acc = \"y\";`) neither yields with `lift` nor leaves, so its type is `void` — a compile error, E-TYPE-001, in a value position. `lift not;` is the explicit absent value. Split from match-block/value-decl-block-arm-keyword-prefixed-tail, whose `statementTail` anchor expected \"renders empty\" under the pre-S469 §18.5 text.",
+  "language-version": "1.0",
+  "spec": "§18.4",
+  "rationale": "§18.5: \"A block arm body's result type SHALL be the type of its `lift` operand; a block arm with no `lift` has result type `void`.\" §18.4 (S486, ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: \"Compile error (Recommended)\"): in a value position a block arm that neither yields with `lift` nor leaves on every path SHALL be a compile error (E-TYPE-001); an explicit absent value is written `lift not;`. `statementTail` is that arm; `liftNotTail` is the same arm written with `lift not;` and is legal (its declared result is `string | not`).",
+  "expect": {
+    "codes": [
+      "E-TYPE-001"
+    ],
+    "notCodes": [
+      "E-ARM-TAIL-VALUE",
+      "E-CODEGEN-INVALID-LOGIC"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-value-match-void-arm-accepted-s486",
+      "fails": {
+        "codes": [
+          "missing:E-TYPE-001"
+        ]
+      }
+    }
+  }
+}

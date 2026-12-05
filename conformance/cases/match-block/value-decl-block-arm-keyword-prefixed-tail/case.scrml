@@ -1,12 +1,13 @@
 type Tier:enum = { Low, High }
 
-// Structured (variant-arm) path — the block tail is an identifier merely
-// PREFIXED by a statement keyword. `formatted` starts with `for`, `doc` starts
+// Structured (variant-arm) path — the lifted value is an identifier merely
+// PREFIXED by a statement keyword (S469: a value-position block arm yields with
+// `lift`, §18.5). `formatted` starts with `for`, `doc` starts
 // with `do`. Neither is a statement; both are the block's result expression.
 fn tintVariant(t: Tier) -> string {
     const r = match t {
-        .Low  :> { const formatted = "am"; formatted + "ber"; },
-        .High :> { const doc = "in"; doc + "digo"; }
+        .Low  :> { const formatted = "am"; lift formatted + "ber"; },
+        .High :> { const doc = "in"; lift doc + "digo"; }
     };
     return r;
 }
@@ -14,8 +15,8 @@ fn tintVariant(t: Tier) -> string {
 // Raw (literal-arm) path — same predicate, different consumer.
 fn tintLiteral(k: int) -> string {
     const r = match k {
-        1 :> { const letter = "vi"; letter + "olet"; },
-        2 :> { const constant = "te"; constant + "al"; },
+        1 :> { const letter = "vi"; lift letter + "olet"; },
+        2 :> { const constant = "te"; lift constant + "al"; },
         _ :> "gray"
     };
     return r;
@@ -26,7 +27,7 @@ fn tintLiteral(k: int) -> string {
 // statement head, so it lifts to the arm result.
 fn tintOnPrefixed(k: int) -> string {
     const r = match k {
-        1 :> { const online = "sca"; online + "rlet"; },
+        1 :> { const online = "sca"; lift online + "rlet"; },
         _ :> "gray"
     };
     return r;
@@ -40,19 +41,8 @@ fn tintOnPrefixed(k: int) -> string {
 // the fence stays matched to the LANGUAGE's identifier charset rather than to `\w`.
 fn tintDollar(k: int) -> string {
     const r = match k {
-        1 :> { const do$thing = "ma"; do$thing + "genta"; },
-        2 :> { const on$c = "cy"; on$c + "an"; },
-        _ :> "gray"
-    };
-    return r;
-}
-
-// Non-regression: a genuine statement tail is still NOT a value. `@`-free local
-// reassignment as the last segment leaves the arm void per §18.5, so the result
-// falls through to the seed and renders empty.
-fn statementTail(k: int) -> string {
-    const r = match k {
-        1 :> { let acc = "x"; acc = "y"; },
+        1 :> { const do$thing = "ma"; lift do$thing + "genta"; },
+        2 :> { const on$c = "cy"; lift on$c + "an"; },
         _ :> "gray"
     };
     return r;
@@ -67,5 +57,4 @@ fn statementTail(k: int) -> string {
 <p id="kw-on-prefixed">${ tintOnPrefixed(1) }</p>
 <p id="kw-dollar-do">${ tintDollar(1) }</p>
 <p id="kw-dollar-on">${ tintDollar(2) }</p>
-<p id="kw-statement-tail">${ statementTail(1) }</p>
 </main></page>
