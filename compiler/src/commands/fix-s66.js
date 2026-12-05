@@ -1235,9 +1235,61 @@ function exprCellReads(e, out = new Set()) {
   return out;
 }
 
+/** Split a type at its top-level `|` (outside `(…)` / `[…]` / `{…}`); each part trimmed. */
+function topLevelUnionParts(t) {
+  const parts = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (ch === "|" && depth === 0) { parts.push(t.slice(from, i).trim()); from = i + 1; }
+  }
+  parts.push(t.slice(from).trim());
+  return parts;
+}
+
+/** Does the `(` at 0 close at the very end — the whole type one parenthesized group? */
+function wrappedInParens(s) {
+  if (s[0] !== "(" || s[s.length - 1] !== ")") return false;
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")" && --depth === 0) return i === s.length - 1;
+  }
+  return false;
+}
+
 /**
- * Cells of files[0] read by an `int`-annotated declaration's initializer (`<d>: int = @x * 2`) in
- * any project file — each read resolved per file to its declaration: an untyped integer cell
+ * Does a declared type admit an `int` but not a `number` — so a value the twin spells `:number`
+ * written into it is E-TYPE-031 where §66.3 makes it `int` (S239 r2: HIGH-2 residual)? The type's
+ * BASE is tested, not its spelling: surrounding parens and whitespace, a trailing `?`, a refinement
+ * (`int(>0)` → `int`) and `not` / other union members are stripped — `int`, `integer`, `int | not`,
+ * `int?`, `(int | not)`, `int(>0) | not`, `int | string` all count; a union that also admits
+ * `number` (`int | number`) does not (a `:number` value is legal there in the twin too).
+ */
+function admitsIntNotNumber(t) {
+  const base = (m) => {
+    let s = m.trim();
+    for (;;) {
+      if (wrappedInParens(s)) { s = s.slice(1, -1).trim(); continue; }
+      if (s.endsWith("?")) { s = s.slice(0, -1).trim(); continue; }
+      break;
+    }
+    const parts = topLevelUnionParts(s);
+    if (parts.length > 1) return parts.flatMap(base);
+    const ref = s.match(/^([A-Za-z_$][\w$]*)\s*\(.*\)$/s); // a refinement: its base type
+    return [ref ? ref[1] : s];
+  };
+  const members = base(String(t));
+  return members.some((m) => m === "int" || m === "integer") && !members.includes("number");
+}
+
+/**
+ * Cells of files[0] read by the initializer of a declaration whose type admits `int` but not
+ * `number` (`<d>: int = @x * 2`, `<d>: int | not = @x`, `<d>: int(>0) = @x` — admitsIntNotNumber)
+ * in any project file — each read resolved per file to its declaration: an untyped integer cell
  * feeding one must be `int`, not `number`.
  */
 function intReaderCells(files, resolver) {
@@ -1245,7 +1297,7 @@ function intReaderCells(files, resolver) {
   files.forEach((f, i) => {
     for (const ds of resolver.info(i).decls.values()) {
       for (const d of ds) {
-        if (typeof d.typeAnnotation !== "string" || !/^(?:int|integer)$/.test(d.typeAnnotation.trim())) continue;
+        if (typeof d.typeAnnotation !== "string" || !admitsIntNotNumber(d.typeAnnotation)) continue;
         for (const x of exprCellReads(d.initExpr)) if (resolver.resolveCell(i, x)?.file === 0) out.add(x);
       }
     }
@@ -1253,10 +1305,24 @@ function intReaderCells(files, resolver) {
   return out;
 }
 
-/** Is an ExprNode an integer LITERAL (§66.3 rule 3: `int`) — `5`, `0x10`, `-5`? */
+/**
+ * Is a number `lit` node an INTEGER literal (§66.3 rule 3: "An integer literal infers `int`")? A
+ * hex / binary / octal literal (`0x10`, `0xE`, `0b101`, `0o17`) is one whatever its digits — `0xE`'s
+ * `E` is a hex digit, not an exponent (the bootstrap's `numType` reads it so: analyze.scrml
+ * `isRadixLiteral`); a decimal one is unless it has a fraction or an exponent (`5.0`, `1e3` are
+ * `number`). Digit separators (`1_000`, `0x1_0`) change neither. (S239 r1: the `[.eE]` test alone
+ * made `0xE` a `number`.)
+ */
+function isIntLit(e) {
+  if (!e || e.kind !== "lit" || e.litType !== "number" || !Number.isInteger(e.value)) return false;
+  const raw = String(e.raw ?? "");
+  return /^0[xXbBoO]/.test(raw) || !/[.eE]/.test(raw);
+}
+
+/** Is an ExprNode an integer LITERAL (§66.3 rule 3: `int`) — `5`, `0x10`, `-5`, `(5)`? */
 function isIntLiteralExpr(e) {
   if (!e) return false;
-  if (e.kind === "lit") return e.litType === "number" && Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? ""));
+  if (e.kind === "lit") return isIntLit(e);
   if (e.kind === "unary" && (e.op === "-" || e.op === "+")) return isIntLiteralExpr(e.argument);
   return false;
 }
@@ -1266,7 +1332,7 @@ function isIntegerExpr(e, isInt, self) {
   if (!e) return false;
   switch (e.kind) {
     case "lit":
-      return e.litType === "number" && Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? ""));
+      return isIntLit(e);
     case "unary":
       return (e.op === "-" || e.op === "+") && isIntegerExpr(e.argument, isInt, self);
     case "binary":
@@ -1434,7 +1500,7 @@ function inferOwnValueType(e, ctx) {
   if (!e || typeof e !== "object") return out("an initializer impl#1 did not parse");
   switch (e.kind) {
     case "lit":
-      if (e.litType === "number") return Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? "")) ? { type: "int", jsNumber: true } : { type: "number" };
+      if (e.litType === "number") return isIntLit(e) ? { type: "int", jsNumber: true } : { type: "number" };
       if (e.litType === "string") return { type: "string" };
       if (e.litType === "bool" || e.litType === "boolean") return { type: "bool" };
       if (e.litType === "template" && !e.hasInterpolation) return { type: "string" };
@@ -2068,7 +2134,7 @@ export function fixS66(source, opts = {}) {
     // cell, in every project file, is provably integer from impl#1's AST (an integer literal, or an
     // integer expression of `int` cells); anything else — or any write the AST cannot classify —
     // leaves int-vs-number not mechanical: reported, untouched.
-    if (!site.annotation && type === "number" && cls.kind === "literal" && /^-?\(?-?\d+\)?$/.test(cls.valueText) && intReaders.has(node.name)) {
+    if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr) && intReaders.has(node.name)) {
       const v = projectUnknown || hasMeta || writeAttr ? "unknown" : intWriteVerdict(node.name, cellFiles, resolver);
       if (v !== "int") { block(rule, off, `an untyped integer cell feeds an \`int\`-typed reader, but its writes are ${v === "not-int" ? "not all provably integer" : "not all classifiable"} — \`int\` vs \`number\` is not mechanical`); continue; }
       type = "int";
