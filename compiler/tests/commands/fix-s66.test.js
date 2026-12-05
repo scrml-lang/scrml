@@ -128,11 +128,15 @@ describe("§1 rhs-decl", () => {
     expect(out).toContain("<a:number=1/>"); // `a` is read, never written: locked
   });
 
-  test("a non-literal untyped initializer is left untouched + reported (O35)", () => {
-    const src = wrapP(`<a> = 1\n<b> = @a + 1\n<p>\${@b}</p>`);
-    const r = blocked(src, "needs a type (CTX — O35)");
-    expect(r.output).toContain("<b> = @a + 1");
-    expect(r.output).toContain("<a:number=1/>"); // the mechanical site still rewrote
+  test("a non-literal untyped initializer OUTSIDE §66.3 rule 5's set is left untouched + reported (O35(d))", () => {
+    const src = wrapP(`<a> = "x"\n<b> = @a.toUpperCase()\n<p>\${@b}</p>`);
+    const r = blocked(src, "outside §66.3 rule 5's inferable set");
+    expect(r.output).toContain("<b> = @a.toUpperCase()");
+    expect(r.output).toContain(`<a="x"/>`); // the mechanical site still rewrote
+  });
+
+  test("a non-literal untyped initializer IN the set gets the rule-5 type (O35(d)): `@a + 1` → number", () => {
+    expect(clean(wrapP(`<a> = 1\n<b> = @a + 1\n<p>\${@b}</p>`))).toContain("let <b:number=(@a + 1)/>");
   });
 
   test("a bare variant gets the enum that declares it", () => {
@@ -207,8 +211,12 @@ describe("§2 const-cell", () => {
     expect(out).not.toContain("const");
   });
 
-  test("an untyped non-literal derived value is reported (O35)", () => {
-    blocked(wrapP(`<a> = 1\nconst <d> = @a * 2\n<p>\${@d}</p>`), "needs a type");
+  test("an untyped non-literal derived value in the rule-5 set is typed (O35(d))", () => {
+    expect(clean(wrapP(`<a> = 1\nconst <d> = @a * 2\n<p>\${@d}</p>`))).toContain("<d:number=(@a * 2)/>");
+  });
+
+  test("an untyped non-literal derived value outside the set is reported (O35(d))", () => {
+    blocked(wrapP(`<a> = 1\nconst <d> = Math.max(@a, 2)\n<p>\${@d}</p>`), "outside §66.3 rule 5's inferable set");
   });
 });
 
@@ -1102,5 +1110,70 @@ describe("§15 Shape 4 — typed declaration with no initializer", () => {
   test("NEGATIVE: a lifecycle-typed no-RHS declaration is reported, untouched", () => {
     const r = blocked(wrapP(`<q>: (not to string)\n<p>\${@q}</p>`), "Shape 4");
     expect(r.output).toContain("<q>: (not to string)");
+  });
+});
+
+// s486-fix-shape4 — O35(d), RULED S462: SPEC §66.3 rules 5–10. Rule 5: "An own value written without
+// `:T` whose initializer is not a literal takes its type from its INITIALIZER, and from nothing else.
+// The initializer SHALL be a member of the inferable set, which is closed". The translator writes the
+// type the set gives (an `int` result spelled `number`, as an untyped integer literal is) and reports
+// everything else.
+describe("§16 O35(d) — untyped non-literal own values (§66.3 rules 5–10)", () => {
+  test("(b)+(c) arithmetic over typed @refs; a chain of derived values", () => {
+    const out = clean(wrapP(`<base> = 2\nconst <d> = @base * 2\nconst <q> = @d * 2\nfunction g() { @base = 3 }\n<button onclick=g()>x</button>\n<p>\${@q}</p>`));
+    expect(out).toContain("<d:number=(@base * 2)/>");
+    expect(out).toContain("<q:number=(@d * 2)/>");
+  });
+
+  test("(c) two int literals give int, written `number` (impl#1 has no int inference)", () => {
+    expect(clean(wrapP(`const <x> = 5 + 3\n<p>\${@x}</p>`))).toContain("<x:number=(5 + 3)/>");
+  });
+
+  test("(c) `+` over two strings → string; (d) a comparison → bool", () => {
+    const out = clean(wrapP(`<s> = "a"\n<t> = @s + "b"\n<big> = @s == "a"\n<p>\${@t}\${@big}</p>`));
+    expect(out).toContain(`let <t:string=(@s + "b")/>`);
+    expect(out).toContain(`let <big:bool=(@s == "a")/>`);
+  });
+
+  test("(d) comparison with a qualified UNIT variant (a literal of E — PA reading S462)", () => {
+    const out = clean(wrapP(`type Phase:enum = { Idle, Busy(n: int) }\n<phase>: Phase = .Idle\n<ok> = @phase == Phase.Idle\n<p>\${@ok}</p>`));
+    expect(out).toContain("let <ok:bool=(@phase == Phase.Idle)/>");
+  });
+
+  test("(e) ternary; (f) `.length` of a sequence → int (written number)", () => {
+    const out = clean(wrapP(`<on> = true\n<xs> = [1, 2]\n<n> = @xs.length\n<v> = @on ? 1 : 2.5\n<p>\${@n}\${@v}</p>`));
+    expect(out).toContain("let <n:number=(@xs.length)/>");
+    expect(out).toContain("let <v:number=(@on ? 1 : 2.5)/>");
+  });
+
+  test("(g) a call with a declared return; a payload variant's construction `E.V(…)` → E", () => {
+    const out = clean(wrapP(`type Doc:enum = { Empty, Note(t: string) }\nfunction f() -> string { return "x" }\n<a> = f()\n<d> = Doc.Note("hi")\n<p>\${@a}</p>`));
+    expect(out).toContain("let <a:string=(f())/>");
+    expect(out).toContain(`let <d:Doc=(Doc.Note("hi"))/>`);
+  });
+
+  test("rule 9: a server cell gets its type WRITTEN (the boundary requires `:T`)", () => {
+    expect(clean(wrapP(`<a> = 1\n<b server> = @a * 2\n<p>\${@b}</p>`))).toContain("let <b:number=(@a * 2) server/>");
+  });
+
+  test("rule 8: a cycle of derived values is written untyped (the cycle diagnostic outranks)", () => {
+    const out = clean(wrapP(`const <a> = @b + 1\nconst <b> = @a + 1\n<p>\${@a}</p>`));
+    expect(out).toContain("<a=(@b + 1)/>");
+    expect(out).toContain("<b=(@a + 1)/>");
+  });
+
+  test("NEGATIVE: `/` between two ints (E-INT-DIVISION in the twin) is reported", () => {
+    blocked(wrapP(`const <h> = 7 / 2\n<p>\${@h}</p>`), "E-INT-DIVISION");
+  });
+
+  test("NEGATIVE: an undeclared-return call, a member path, `is given`, an uncalled payload variant", () => {
+    blocked(wrapP(`function f() { return 1 }\n<a> = f()\n<p>\${@a}</p>`), "the call `f(…)`");
+    blocked(wrapP(`type U:struct = { n: string }\n<u>: U | not = not\n<n> = @u.n\n<p>\${@n}</p>`), "the member path `.n`");
+    blocked(wrapP(`<s> = "a"\n<g> = @s is given\n<p>\${@g}</p>`), "inferable set");
+    blocked(wrapP(`type P:enum = { Idle, Busy(n: int) }\n<p1>: P = .Idle\n<b> = @p1 == P.Busy\n<p>\${@b}</p>`), "payload variant `P.Busy`");
+  });
+
+  test("NEGATIVE: a server function's call is outside (no client-side declared return)", () => {
+    blocked(wrapP(`server function load() -> string { return "x" }\n<a> = load()\n<p>\${@a}</p>`), "the call `load(…)`");
   });
 });
