@@ -166,15 +166,17 @@ describe("§42.2.3 — the markup-`${}` `given` guard", () => {
     expect(codes(M(`\${ given @a :> "x" }`))).toEqual(["E-SYNTAX-044"]);
   });
 
-  test("a well-formed guard is refused by name; the markup after it still parses", () => {
+  // s486 (lane s486-parse-presence): a well-formed markup guard is BUILT, as its canonical
+  // `${ if (x is given) { … } }` — given-presence-s486.test.js runs it
+  test("a well-formed guard is built: W-GIVEN-PRESENCE-DEPRECATED alone; the markup after it still parses", () => {
     const r = run(M(`\${ given @a :> { <p>"it's"</p> } }\n        <p id="after">\${@b}</p>`));
-    expect(r.diags.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(r.diags[0].message).toContain("is given");
+    expect(r.diags.map((d) => d.code)).toEqual(["W-GIVEN-PRESENCE-DEPRECATED"]);
+    expect(r.diags[0].message).toContain("@a is given");
   });
 
-  test("a multi-cell guard (`given @a, @b :>`) is refused by name, alone (review MED-1)", () => {
+  test("a multi-cell guard (`given @a, @b :>`) is built, its one W-code alone (review MED-1)", () => {
     const r = run(M(`\${ given @a, @b :> { <p>x</p> } }`));
-    expect(r.diags.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(r.diags.map((d) => d.code)).toEqual(["W-GIVEN-PRESENCE-DEPRECATED"]);
   });
 
   test("`given` as a value (a call, a lone read) is untouched", () => {
