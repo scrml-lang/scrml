@@ -179,3 +179,29 @@ describe("NIT-2 — a separator after a leading `0`", () => {
     refusedOnce("const t: int = 10_;", "10_", "a `_` digit separator stands only between two digits");
   });
 });
+
+describe("NIT-3 — a non-ASCII character right after a number", () => {
+  test("the lexer: one `.Unknown` token over the run (a letter, CJK, an astral letter, a symbol)", () => {
+    expect(toks("1é")).toEqual([["Unknown", "1é"]]);
+    expect(toks("1中")).toEqual([["Unknown", "1中"]]);
+    expect(toks("1\u{1D465}")).toEqual([["Unknown", "1\u{1D465}"]]);
+    expect(toks("2éa1")).toEqual([["Unknown", "2éa1"]]);
+    expect(toks("1×2")).toEqual([["Unknown", "1×2"]]);
+  });
+
+  test("a JavaScript space or line break after a number still ends it", () => {
+    for (const cp of [0xA0, 0x1680, 0x2000, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF]) {
+      expect(toks("1" + String.fromCharCode(cp))[0], cp.toString(16)).toEqual(["NumberLit", "1"]);
+    }
+  });
+
+  test("`1é`: E-PARSE-EXPR alone, at the literal (red on #2235: two errors)", () => {
+    refusedOnce("const t: int = 1é;", "1é", "`1` is followed directly by `é`");
+    refusedOnce("const t: int = 0x1中;", "0x1中", "`0x1` is followed directly by `中`");
+    expect(litMsgs(fnBody("const t: int = 1é;"))[0].message).toContain("does not allow a letter or any other character but a space, a line break or an operator");
+  });
+
+  test("a non-ASCII character in a string or a comment beside a number is untouched", () => {
+    expect(errs(fnBody("const s: string = \"1é\"; const n: int = 1; /* 1é 2中 */")).map((d) => d.code)).toEqual([]);
+  });
+});
