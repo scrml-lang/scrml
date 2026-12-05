@@ -2,6 +2,22 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S485 — 2026-12-03 → 12-05 (bryan · theRog): holes inside HTML `<template>` content are inert (§24.6), a Star's arms read program state inside a component's render, analyze walks shared declarations once, `<template shadowrootmode>` refused (INTERIM)
+
+Rulings are in user-voice §S485: template content inert + SPEC sentence, shadowrootmode refuse, `as=` in inert content refused, struct synthesis in `scrml fix`, and the end-of-access speed-ups. PA-ruled readings are listed for owner veto in the hand-off §3.
+
+Print / runtime:
+- ⭐ #2199: a hole inside an HTML `<template>`'s content is printed but never wired, so the page no longer dies at load; #2176's interim refusal is lifted. #2212: a use inside such content no longer builds its record (numbering kept). #2208: a program cell's `renders` shown by `<*v/>` boots (its templates were dropped).
+
+Lower:
+- #2196: gate reach keys use Tarjan SCC membership instead of a reach closure (Star fans n^2.6 → near-linear). #2203: a program field's `<*ph/>` inside a component's render reads and writes program state (C4/C5 ill-formed refusals gone).
+
+Analyze:
+- #2206: selfMountPass and validatorPass walk each shared declaration once (ukd200 148 s → 0.67 s; gkn12 with a form: hang → 6 ms; exact on 2800 fuzz + corpus). #2211: `<template shadowrootmode>` is refused with E-HTML-DECLARATIVE-SHADOW-ROOT (INTERIM).
+
+SPEC / docs:
+- #2204: new §24.6 — dynamic values inside an HTML `<template>`'s content are inert; impl#1 divergences recorded; §52.8 and the I-SSR-EACH-CLIENT-RENDERED row amended. #2200: review nits, Tarjan pin, two S483 PA-ruled labels recorded in §7.6 / §66.6.2. #2201: maps refresh.
+
 ## S484 — 2026-11-30 → 12-03 (bryan · theRog): the analyzer judges renders through any number of nested uses, a bound `annotation-xml` encoding's children are built in both contexts, lower is polynomial on dense and Star-fanned graphs, `scrml-boot` compiles on a 1 GiB stack, and the test harness caches built bundles; 15 PRs plus 6 bot regens; conformance PASS 917 / FAIL 3 / CRASH 0, unchanged
 
 Rulings are in user-voice §S484: Q1–Q5, the §24.5 sentence, and the template-hole ruling (refuse, later revised to "fix the bootstrap at run time"). PA-ruled readings are listed for owner veto in the hand-off. Every code PR took an S239 adversarial review on a frozen tree, with a fresh agent and a fresh re-review for each fix round.
