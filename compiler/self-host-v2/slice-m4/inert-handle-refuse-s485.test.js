@@ -101,3 +101,49 @@ describe("kept — a handle that can name a mounted instance", () => {
     expect(codes(KQ + "\n" + M, `<math><annotation-xml encoding=@enc><template><mtext><kq as=h/></mtext></template></annotation-xml></math>`)).toEqual([]);
   });
 });
+
+// s486 (lane s486-match-block-arms, #2218 review LOW-1 / NIT-3) — ihCtxTable and ihSlotTable are worklists
+// (print.scrml slotNsTable's shape): a declaration chain in the worst order is near-linear, and the slot
+// table has no round cap. The verdicts are the round-robin's (a fuzz differential, 2,700 programs: the
+// diagnostics and the Core identical — see the PR); these pin a long chain both ways and the cost.
+describe("s486 — the context and slot tables are worklists", () => {
+  // n declarations, each passing its slot on to the next one DECLARED BEFORE it (the worst order for a
+  // round-robin), the last `<slot/>` inside a <template> (or live)
+  const slotChain = (n, inert) => {
+    let decls = `<s0 t:string="c">\n</> renders <div>${inert ? "<template><slot/></template>" : "<slot/>"}</div>\n`;
+    for (let i = 1; i < n; i++) decls += `<s${i} t:string="c">\n</> renders <div><s${i - 1}><slot/></s${i - 1}></div>\n`;
+    return decls;
+  };
+  test("a 40-deep slot pass-on chain: the `as=` use in the slot content is refused when the last slot is inert, kept when it is live", () => {
+    expect(codes(KQ + "\n" + slotChain(40, true), `<s39><kq as=h/></s39>`)).toEqual([CODE]);
+    expect(codes(KQ + "\n" + slotChain(40, false), `<s39><kq as=h/></s39>`)).toEqual([]);
+  });
+  // perf2's chain (the #2218 review's tools/perf2.mjs): n declarations in adverse order, each holding a
+  // `<T><kq/></T>` and the next one; <section> skips the pass (no <template> anywhere), <template> runs it
+  const chain = (n, T) => {
+    let decls = "";
+    for (let i = n - 1; i >= 0; i--) {
+      const next = i + 1 < n ? `<d${i + 1}/>` : `<kq as=hz/>`;
+      decls += `<d${i} t:string="c">\n</> renders <div><${T}><kq/></${T}>${next}</div>\n`;
+    }
+    return `<program>\n${KQ}\n${decls}<main><${T}><kq/></${T}><kq as=h/><d0/></main>\n</program>\n`;
+  };
+  // ANCHORED: the <template> chain's front end under 1.3 × the <section> chain's (the same program with the
+  // pass gated off) + 100 ms, least of 3 interleaved rounds, n = 400. Measured (ms, n = 400, section /
+  // template): main 0efe48ac6 ~600 / ~1,110 here (perf2.mjs out of process: ~605 / ~1,375; n = 800:
+  // ~3,600 / ~9,000); this lane ~585 / ~600.
+  test("a 400-declaration chain in the worst order: the pass adds under a third of the front end (main: ~1.9×)", () => {
+    const srcs = [chain(400, "section"), chain(400, "template")];
+    const ms = [Infinity, Infinity];
+    for (let round = 0; round < 3; round++) {
+      srcs.forEach((src, i) => {
+        const t = performance.now();
+        const r = frontEnd(mods, [{ path: "app.scrml", src }]);
+        ms[i] = Math.min(ms[i], performance.now() - t);
+        expect(r.diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([]);
+      });
+    }
+    const limit = 1.3 * ms[0] + 100;
+    expect(ms[1] < limit ? "under" : `${ms[1].toFixed(0)} ms, limit ${limit.toFixed(0)}`).toBe("under");
+  }, 300000);
+});

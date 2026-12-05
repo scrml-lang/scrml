@@ -31358,8 +31358,17 @@ ${
 
     // The `<slot/>` table: a least fixed point (each entry only grows, by at most the ten positions), as
     // mkSlotTable — the first declaration with the symbol, only one whose renders hold a `<slot/>`.
+    // s486 (#2218 review LOW-1 / NIT-3) — a WORKLIST over the rows, as print.scrml slotNsTable: walking
+    // row r reads the entries of the declarations whose uses it reaches — ihUseOf reads ihSlotAt only for
+    // a use it records as a site, and a site is recorded for every use reached whatever the entries hold —
+    // so r is registered as a reader of each holder among its walk's sites, and when a row's entries grow
+    // only its readers are walked again. Each entry grows at most ten times (five contexts, live or
+    // inert), so a row is walked at most 1 + 10 × 5 × (rows it reads) times: a pass-on chain of n
+    // declarations costs O(n) walks in any order, and there is no round cap to cut the fixed point short
+    // (the round-robin's `holders * 10 + 1` was below its own bound of 50 growths a holder).
     fn ihSlotTable(g: Globals, sa: AS) -> IhTab {
         let ids: int[] = [];
+        let idStrs: string[] = [];
         let holders: DeclSrc[] = [];
         let seen: int[] = [];
         for (const d of g.decls) {
@@ -31367,32 +31376,51 @@ ${
                 seen = seen.concat([d.info.sym.id]);
                 if (mkHoldsSlot(rendersNodes(d))) {
                     ids = ids.concat([d.info.sym.id]);
+                    idStrs = idStrs.concat(["" + d.info.sym.id]);
                     holders = holders.concat([d]);
                 }
             }
         }
         let at: string[][] = [];
+        let readers: int[][] = [];
+        let work: int[] = [];
+        let queued: boolean[] = [];
+        let r0: int = 0;
         for (const h of holders) {
             for (const ns of mkNsList()) { at = at.concat([[]]); }
+            readers = readers.concat([[]]);
+            work = work.concat([r0]);
+            queued = queued.concat([true]);
+            r0 = r0 + 1;
         }
-        let changed: boolean = holders.length > 0;
-        let rounds: int = 0;
-        for (; changed && rounds <= holders.length * 10 + 1; ) {
-            changed = false;
-            rounds = rounds + 1;
-            let r: int = 0;
-            for (const h of holders) {
-                let k: int = 0;
-                for (const ns of mkNsList()) {
-                    const s: string[] = ihNodes(g, sa, { ids: ids, at: at }, h.file, rendersNodes(h), [ns], false).slots;
-                    const next: string[] = ihAdd(at[r * 5 + k], s);
-                    if (next.length != at[r * 5 + k].length) {
-                        at[r * 5 + k] = next;
-                        changed = true;
-                    }
-                    k = k + 1;
+        let head: int = 0;
+        for (; head < work.length; ) {
+            const row: int = work[head];
+            head = head + 1;
+            queued[row] = false;
+            const h: DeclSrc = holders[row];
+            let grew: boolean = false;
+            let k: int = 0;
+            for (const ns of mkNsList()) {
+                const o: IhOut = ihNodes(g, sa, { ids: ids, at: at }, h.file, rendersNodes(h), [ns], false);
+                const next: string[] = ihAdd(at[row * 5 + k], o.slots);
+                if (next.length != at[row * 5 + k].length) {
+                    at[row * 5 + k] = next;
+                    grew = true;
                 }
-                r = r + 1;
+                for (const site of o.sites) {
+                    const q: int = idStrs.indexOf(site.substring(0, site.indexOf("|")));
+                    if (q >= 0 && readers[q].indexOf(row) < 0) readers[q] = readers[q].concat([row]);
+                }
+                k = k + 1;
+            }
+            if (grew) {
+                for (const u of readers[row]) {
+                    if (!queued[u]) {
+                        work = work.concat([u]);
+                        queued[u] = true;
+                    }
+                }
             }
         }
         return { ids: ids, at: at };
@@ -31401,38 +31429,60 @@ ${
     // The contexts each declaration's renders are printed in (print.scrml declNsUses): the program's in
     // HTML; a use or `<*x/>` site in a renders walked in context C adds C to `x`'s. A least fixed point.
     // One row per declaration of `g.decls` (`ctx[i]`, in the same order).
+    // s486 (#2218 review LOW-1) — a WORKLIST: a declaration is walked again only when its own context set
+    // grew (its sites are its walk's, in its contexts), and a site's declaration is found through a table
+    // built once (`same`: the rows of each symbol, keyed by its first row) instead of a scan of `g.decls`
+    // per site. A set grows at most five times, so a declaration is walked at most six times — no round cap.
     fn ihCtxTable(g: Globals, sa: AS, t: IhTab) -> string[][] {
         let ctx: string[][] = [];
+        let idStrs: string[] = [];
+        let same: int[][] = [];
+        let work: int[] = [];
+        let queued: boolean[] = [];
+        let i0: int = 0;
         for (const d of g.decls) {
+            same = same.concat([[]]);
             if (d.isProgram) {
                 ctx = ctx.concat([[htmlNs()]]);
+                idStrs = idStrs.concat([""]);
+                work = work.concat([i0]);
+                queued = queued.concat([true]);
             } else {
                 ctx = ctx.concat([[]]);
+                idStrs = idStrs.concat(["" + d.info.sym.id]);
+                queued = queued.concat([false]);
             }
+            i0 = i0 + 1;
         }
-        let changed: boolean = true;
-        let rounds: int = 0;
-        for (; changed && rounds <= g.decls.length * 5 + 1; ) {
-            changed = false;
-            rounds = rounds + 1;
-            let i: int = 0;
-            for (const d of g.decls) {
-                if (ctx[i].length > 0) {
-                    for (const site of ihNodes(g, sa, t, d.file, rendersNodes(d), ctx[i], false).sites) {
-                        const bar: int = site.indexOf("|");
-                        const id: string = site.substring(0, bar);
-                        const ns: string = site.substring(bar + 1);
-                        let j: int = 0;
-                        for (const x of g.decls) {
-                            if (!x.isProgram && ("" + x.info.sym.id) == id && ctx[j].indexOf(ns) < 0) {
-                                ctx[j] = ctx[j].concat([ns]);
-                                changed = true;
+        let i1: int = 0;
+        for (const d1 of g.decls) {
+            if (!d1.isProgram) {
+                const f: int = idStrs.indexOf(idStrs[i1]);
+                same[f] = same[f].concat([i1]);
+            }
+            i1 = i1 + 1;
+        }
+        let head: int = 0;
+        for (; head < work.length; ) {
+            const row: int = work[head];
+            head = head + 1;
+            queued[row] = false;
+            const d: DeclSrc = g.decls[row];
+            for (const site of ihNodes(g, sa, t, d.file, rendersNodes(d), ctx[row], false).sites) {
+                const bar: int = site.indexOf("|");
+                const f: int = idStrs.indexOf(site.substring(0, bar));
+                const ns: string = site.substring(bar + 1);
+                if (f >= 0) {
+                    for (const j of same[f]) {
+                        if (ctx[j].indexOf(ns) < 0) {
+                            ctx[j] = ctx[j].concat([ns]);
+                            if (!queued[j]) {
+                                work = work.concat([j]);
+                                queued[j] = true;
                             }
-                            j = j + 1;
                         }
                     }
                 }
-                i = i + 1;
             }
         }
         return ctx;
