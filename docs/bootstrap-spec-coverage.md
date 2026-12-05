@@ -33,8 +33,8 @@ SPEC §47 (Output Name Encoding) was found unimplemented in the bootstrap with n
 <!-- @generated:coverage-totals START (do not edit — `bun scripts/spec-coverage-check.ts --write`) -->
 | status | rows |
 |---|---:|
-| BUILT | 329 |
-| PARTIAL | 164 |
+| BUILT | 328 |
+| PARTIAL | 165 |
 | REFUSED-LOUD | 288 |
 | DEFERRED-RULED | 59 |
 | N/A | 222 |
