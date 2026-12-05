@@ -6531,14 +6531,21 @@ ${
     // is no longer a search of that string. A search per field of `ys` over the keys so far is
     // quadratic in the list: a Star whose declaration mounts a diamond ladder, each rung binding its
     // own field (rdia — 2^n - 1 live rung instances n deep, each named once in the row's Reach), merged
-    // its 16383 fields into the empty row list in 1.97 of `lower`'s 2.01 s at 14 deep (16 deep: 28.6 s). Now the keys of `ys` are sorted once (by key, then position — one
-    // order whatever order the host's sort visits them in), so y is the first of its key among `ys`
-    // exactly when it heads its run of equal keys; and a field of `xs` with y's key is found by a
-    // binary search of the sorted keys. y is added when it heads its run and no field of `xs` has its
-    // key — the rule above: a field before it with its key is either in `xs` or an earlier y of the
-    // same run. O((|xs| + |ys|) · log |ys|) key comparisons in place of O(|xs| + |ys|²) characters.
+    // its 16383 fields into the empty row list in 1.97 of `lower`'s 2.01 s at 14 deep (16 deep: 28.6 s).
+    // Now the keys of `ys` are sorted once (by key, then position — one order whatever order the
+    // host's sort visits them in), so y is the first of its key among `ys` exactly when it heads its
+    // run of equal keys; and a field of `xs` with y's key is found by a binary search of the sorted
+    // keys. y is added when it heads its run and no field of `xs` has its key — the rule above: a
+    // field before it with its key is either in `xs` or an earlier y of the same run.
+    // O((|xs| + |ys|) · log |ys|) key comparisons in place of O(|xs| + |ys|²) characters. One field
+    // (the common merge: one bind, one use's single shared value) takes `addOne`, the same rule for a
+    // run of one: no sort and no tapes, which on small merges cost more than the search they replace
+    // (rdia80, ~all merges of one field: `lower` +20% before addOne). Keys are compared with `<` only
+    // (`==` on a string is a structural comparison here): in ascending keys, a key heads its run when
+    // the one before it is less, and the first key not less than k is k when k is not less than it.
     fn addFields(xs: ValidityOf[], ys: ValidityOf[]) -> ValidityOf[] {
         if (ys.length == 0) return xs;
+        if (ys.length == 1) return addOne(xs, ys[0]);
         const yk: string[] = ys.map(y => fieldKey(y));
         let pos: int[] = yk.map(k => 0);
         let j: int = 0;
@@ -6549,9 +6556,10 @@ ${
         const byKey: int[] = pos.map(q => q).sort((a, b) => keyOrder(yk, a, b));
         const sk: string[] = byKey.map(q => yk[q]);
         let keep: boolean[] = yk.map(k => false);
-        let g: int = 0;
+        keep[byKey[0]] = true;
+        let g: int = 1;
         for (; g < byKey.length; ) {
-            keep[byKey[g]] = g == 0 || sk[g - 1] != sk[g];
+            keep[byKey[g]] = sk[g - 1] < sk[g];
             g = g + 1;
         }
         for (const x of xs) {
@@ -6559,6 +6567,16 @@ ${
             if (at >= 0) keep[byKey[at]] = false;
         }
         return xs.concat(pos.filter(q => keep[q]).map(q => ys[q]));
+    }
+
+    // addFields for one field: `xs` with y added when no field of `xs` has its key.
+    fn addOne(xs: ValidityOf[], y: ValidityOf) -> ValidityOf[] {
+        const k: string = fieldKey(y);
+        for (const x of xs) {
+            const kx: string = fieldKey(x);
+            if (!(kx < k) && !(k < kx)) return xs;
+        }
+        return xs.concat([y]);
     }
 
     // `yk[a]` against `yk[b]`, ties by position: negative when a goes first.
@@ -6580,7 +6598,7 @@ ${
                 hi = mid;
             }
         }
-        if (lo < sk.length && sk[lo] == k) return lo;
+        if (lo < sk.length && !(k < sk[lo])) return lo;
         return -1;
     }
 
