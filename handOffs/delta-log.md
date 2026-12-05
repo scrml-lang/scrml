@@ -4506,3 +4506,17 @@ flagged `(deputy)`, observation-only, recording an agent that landed while the P
 [4116] lesson · S484 process: the bundle cache made lane cap 3 workable; remove finished worktrees at wrap (36 had piled up) · → hand-off §8
 [4117] state · S484 in flight: s484-lower-usekey (111a39936, 016aa09d2; mutant tests running) · → hand-off §1
 [4118] state · S484 wrap: main 72428b05d + wrap PR; conformance 917 / 3 / 0 (review heads, not re-run at wrap); 15 PRs + 6 regens; next = run-time template-hole lane
+[4119] ruling · S485-template-content-inert ("inert, add the SPEC sentence") · → #2204 §24.6 · @as:ruled · @adv:g-boot-html-template-element-hole-crash-s484
+[4120] ruling · S485-shadowrootmode-refuse ("your rec on shadowmode", INTERIM) · → #2211 · @as:ruled · @adv:g-boot-template-shadowrootmode-page-dead-s485
+[4121] ruling · S485-inert-use-handle-refuse ("as= compiler error") · → lane s485-inert-handle-refuse · @as:ruled · @adv:g-boot-template-inert-use-handle-s485
+[4122] ruling · S485-speedups: --no-verify for lanes, PA diff-check text-only rounds, merge on LOW-only; cap stays 3; until access ends ~2026-12-10 · @as:ruled
+[4123] ruling · S485-fix-struct-synthesis: scrml fix may synthesize named struct types (~67+8 NOT-TWINNED) · → hand-off §7 lane C · @as:ruled
+[4124] pa-ruled · S485 owner veto list: shadowroot-refuse-broad (#2211) · S483 labels server-drop-kept / star-two-reports-per-site recorded (#2200) · §24.6 unspecified clauses, item 4 dropped (#2204) · → hand-off §3 · @as:pa-ruled
+[4125] land · S485 print/runtime: ⭐#2199 template content inert · #2208 cell renders templates · #2212 inert records not built · @as:landed · @adv:g-boot-html-template-element-hole-crash-s484
+[4126] land · S485 lower/analyze: #2196 SCC reach · #2203 Star arms in component render · #2206 analyze walk-once (ukd200 148 s → 0.67 s) · #2211 shadowrootmode refuse · @as:landed · @adv:g-boot-analyze-dense-mount-dag-slow-s484
+[4127] land · S485 SPEC/docs: #2204 §24.6 · #2200 nits + S483 labels · #2201 maps · bot regens #2197 #2198 #2202 #2205 #2207 #2209 #2210 · @as:landed
+[4128] find · S485 review catches: #2204 two false normative sentences + a ruling-widening clause; fail-open mutants unpinned in #2203 #2206 #2212; #2199 numbering pin blind · → hand-off §8
+[4129] gap · S485 open: template-inert-use-gate-reach (→ MED) · template-arm-walk-exponential · form-names-addnames-quadratic · lower-write-invariant-types-superquadratic · shadowrootmode (PERMANENT form) · 4 impl#1 divergence gaps · → hand-off §6
+[4130] find · S485 coverage breakdown: UNSUPPORTED 491 = long flat tail (49 clusters, max clean unlock ~14); NOT-TWINNED 628, 426 translator-only; fix-s66 best yield · ~/.cache/scrml/review/s485-unsupported-breakdown/breakdown.md · → hand-off §7
+[4131] lesson · S485: lane agents refuse --no-verify relayed by the PA (CLAUDE.md needs explicit user auth); merge-queue entry shows autoMergeRequest null (not a drop); check every SPEC clause against both impls · → hand-off §8
+[4132] state · S485 wrap: main d6edb1c32 + wrap PR; conformance 917/3/0 (fresh, cc8e7a94d); in flight: lane s485-inert-handle-refuse, PR #2214 under review; next = coverage lanes A/B/C per breakdown · ACCESS ENDS ~2026-12-10
