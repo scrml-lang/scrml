@@ -106,7 +106,7 @@
  * Anything else is a BLOCKER: left untouched and reported with a reason (Shape 2, Shape 4,
  * compound cells, components, written sequences, untyped non-literal initializers (O35),
  * render-by-tag `<x/>` of a cell, engines beyond the simple rule, exported cells, declarations
- * in a markup position (O38), top-level prose that a `<program>` body would read as code…).
+ * in a free-text markup body (§66.2.5), top-level prose that a `<program>` body would read as code…).
  *
  * Idempotent: the output contains none of the legacy forms, so a second run makes no edit.
  */
@@ -384,6 +384,9 @@ function seedInertStmt(st) {
   return false;
 }
 
+/** Blocks whose bodies are ITEM positions like a program body (SPEC §66.2.5, S469 O61; O38 RULED S486). */
+const ITEM_BODY_TAGS = new Set(["channel", "page", "db", "theme"]);
+
 /** ExprNode kinds the rewrite may parenthesize as an ordinary expression. */
 const PLAIN_EXPR_KINDS = new Set([
   "ident", "lit", "member", "index", "call", "binary", "unary", "ternary", "array", "object",
@@ -517,8 +520,11 @@ function lvalueRoot(e) {
   return null;
 }
 
-/** Enum variants by enum name, from every `type X:enum = { … }` in the given ASTs. */
-function collectEnums(asts) {
+/**
+ * Enum variants by enum name, from every `type X:enum = { … }` in the given ASTs. When `payloads`
+ * is given it receives, per enum, the variants declared WITH a payload (`Serving(angle: int)`).
+ */
+function collectEnums(asts, payloads = null) {
   const enums = new Map();
   for (const ast of asts) {
     walkAst(ast, (n) => {
@@ -536,6 +542,9 @@ function collectEnums(asts) {
       variants.push(cur);
       const names = variants.map((v) => (v.trim().match(/^[A-Za-z_$][\w$]*/) ?? [null])[0]).filter(Boolean);
       enums.set(n.name, new Set(names));
+      if (payloads) {
+        payloads.set(n.name, new Set(variants.filter((v) => /^\s*[A-Za-z_$][\w$]*\s*\(/.test(v)).map((v) => v.trim().match(/^[A-Za-z_$][\w$]*/)[0])));
+      }
     });
   }
   return enums;
@@ -1226,17 +1235,71 @@ function exprCellReads(e, out = new Set()) {
   return out;
 }
 
+/** Split a type at its top-level `|` (outside `(…)` / `[…]` / `{…}`); each part trimmed. */
+function topLevelUnionParts(t) {
+  const parts = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (ch === "|" && depth === 0) { parts.push(t.slice(from, i).trim()); from = i + 1; }
+  }
+  parts.push(t.slice(from).trim());
+  return parts;
+}
+
+/** Does the `(` at 0 close at the very end — the whole type one parenthesized group? */
+function wrappedInParens(s) {
+  if (s[0] !== "(" || s[s.length - 1] !== ")") return false;
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")" && --depth === 0) return i === s.length - 1;
+  }
+  return false;
+}
+
 /**
- * Cells of files[0] read by an `int`-annotated declaration's initializer (`<d>: int = @x * 2`) in
- * any project file — each read resolved per file to its declaration: an untyped integer cell
- * feeding one must be `int`, not `number`.
+ * Does a declared type admit an `int` but not a `number` — so a value the twin spells `:number`
+ * written into it is E-TYPE-031 where §66.3 makes it `int` (S239 r2: HIGH-2 residual)? The type's
+ * BASE is tested, not its spelling: surrounding parens and whitespace, a trailing `?`, a refinement
+ * (`int(>0)` → `int`) and `not` / other union members are stripped — `int`, `integer`, `int | not`,
+ * `int?`, `(int | not)`, `int(>0) | not`, `int | string` all count; a union that also admits
+ * `number` (`int | number`) does not (a `:number` value is legal there in the twin too).
+ */
+function admitsIntNotNumber(t) {
+  const base = (m) => {
+    let s = m.trim();
+    for (;;) {
+      if (wrappedInParens(s)) { s = s.slice(1, -1).trim(); continue; }
+      if (s.endsWith("?")) { s = s.slice(0, -1).trim(); continue; }
+      break;
+    }
+    const parts = topLevelUnionParts(s);
+    if (parts.length > 1) return parts.flatMap(base);
+    const ref = s.match(/^([A-Za-z_$][\w$]*)\s*\(.*\)$/s); // a refinement: its base type
+    return [ref ? ref[1] : s];
+  };
+  const members = base(String(t));
+  return members.some((m) => m === "int" || m === "integer") && !members.includes("number");
+}
+
+/**
+ * Cells of files[0] read by the initializer of a declaration whose type admits `int` but not
+ * `number` (`<d>: int = @x * 2`, `<d>: int | not = @x`, `<d>: int(>0) = @x` — admitsIntNotNumber)
+ * in any project file — each read resolved per file to its declaration: an untyped integer cell
+ * feeding one must be `int`, not `number`. From impl#1's TREE only, so complete only where every
+ * declaration is legacy: a §66 opener / typed attribute is not in impl#1's tree. Where one may stand
+ * (hasS66Opener) no cell is written `:number` at all — the set then only decides `:int` promotion.
  */
 function intReaderCells(files, resolver) {
   const out = new Set();
   files.forEach((f, i) => {
     for (const ds of resolver.info(i).decls.values()) {
       for (const d of ds) {
-        if (typeof d.typeAnnotation !== "string" || !/^(?:int|integer)$/.test(d.typeAnnotation.trim())) continue;
+        if (typeof d.typeAnnotation !== "string" || !admitsIntNotNumber(d.typeAnnotation)) continue;
         for (const x of exprCellReads(d.initExpr)) if (resolver.resolveCell(i, x)?.file === 0) out.add(x);
       }
     }
@@ -1244,12 +1307,64 @@ function intReaderCells(files, resolver) {
   return out;
 }
 
+/**
+ * Might `src` hold a §66 declaration — an opener `<c:int=@b/>` / `<c=@b/>` / `let <c/>`, or a typed
+ * attribute `<swatch n:int=@b/>` (§66.2.2 (ii)) — anywhere? impl#1's tree cannot represent either, so
+ * in such a file the int-reader set (intReaderCells) is incomplete. A TEXT scan for the readers
+ * (S239 r3's `openerIntReads`) missed some: a newline right after `=`, a prose `/*` masking the
+ * rest of the file (S239 r3 HIGH-A / HIGH-B), and every typed attribute. So r4 does not enumerate
+ * readers at all: where this holds, no cell whose §66.3 type is `int` is written `:number` (fixS66,
+ * HALF_MIGRATED) — correctness no longer depends on finding every reader.
+ * The detection is deliberately coarse — raw text, nothing masked (comments, strings, prose and CSS
+ * all count): a false positive only makes the tool refuse more. It is a superset of what the
+ * bootstrap parses as a §66 declaration that READS something (each exclusion below is a form the
+ * bootstrap rejects — probed S239 r4):
+ *   - an opener: `<c:` / `<c=` (no space after `<` — `< c` is E-PARSE-TAG); `let` / `const` /
+ *     `export` before a void `<c/>`;
+ *   - a typed attribute WITH a value: `n:T=` — `n` (an identifier, `-` allowed: `data-n`) after any
+ *     non-identifier character, `:` straight after it (` :` is the §4.14 `:`-shorthand), then a type
+ *     — its first character straight after the `:` (`: T` is E-PARSE-TYPE), then identifier
+ *     characters, spaces / newlines (`int | not`, a type split over lines), `| ? . , ! & < > ( ) [ ] -`
+ *     — then `=`, the last type character not a space (` =` is E-PARSE-OPENER-EQ-SPACED). A quote,
+ *     `{` or `;` inside a type is E-PARSE-TAG / E-PARSE-TYPE, so `"scrml:store"`, `hover:bg-x"` and
+ *     `.btn:hover {` are not counted. Nor are `bind:` `class:` `style:` `internal:` `on:` (§66.2.3 —
+ *     namespaced attributes, never typed ones) or the channel handlers `onclient:` / `onserver:`
+ *     (the bootstrap reads those as scrml attributes, not typed ones — any other `on…:` name, e.g.
+ *     `onfoo:int=`, IS a typed attribute and counts). A typed attribute with no value reads no cell.
+ */
+const S66_OPENER_RE = /<[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on|onclient|onserver):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
+export function hasS66Opener(src) {
+  return S66_OPENER_RE.test(src ?? "");
+}
+
+/**
+ * Is a number `lit` node an INTEGER literal (§66.3 rule 3: "An integer literal infers `int`")? A
+ * hex / binary / octal literal (`0x10`, `0xE`, `0b101`, `0o17`) is one whatever its digits — `0xE`'s
+ * `E` is a hex digit, not an exponent (the bootstrap's `numType` reads it so: analyze.scrml
+ * `isRadixLiteral`); a decimal one is unless it has a fraction or an exponent (`5.0`, `1e3` are
+ * `number`). Digit separators (`1_000`, `0x1_0`) change neither. (S239 r1: the `[.eE]` test alone
+ * made `0xE` a `number`.)
+ */
+function isIntLit(e) {
+  if (!e || e.kind !== "lit" || e.litType !== "number" || !Number.isInteger(e.value)) return false;
+  const raw = String(e.raw ?? "");
+  return /^0[xXbBoO]/.test(raw) || !/[.eE]/.test(raw);
+}
+
+/** Is an ExprNode an integer LITERAL (§66.3 rule 3: `int`) — `5`, `0x10`, `-5`, `(5)`? */
+function isIntLiteralExpr(e) {
+  if (!e) return false;
+  if (e.kind === "lit") return isIntLit(e);
+  if (e.kind === "unary" && (e.op === "-" || e.op === "+")) return isIntLiteralExpr(e.argument);
+  return false;
+}
+
 /** Is an ExprNode provably an integer? `isInt(name)` answers for a `@name` operand (`self` counts as int). */
 function isIntegerExpr(e, isInt, self) {
   if (!e) return false;
   switch (e.kind) {
     case "lit":
-      return e.litType === "number" && Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? ""));
+      return isIntLit(e);
     case "unary":
       return (e.op === "-" || e.op === "+") && isIntegerExpr(e.argument, isInt, self);
     case "binary":
@@ -1355,11 +1470,134 @@ function classifyInit(e, text, annotation, enums) {
     return { kind: "expr", valueText: paren(text) };
   }
   if (e.kind === "ident" && typeof e.name === "string" && e.name.startsWith("@") && /^@[A-Za-z_$][\w$]*$/.test(text.trim())) {
-    if (!annotation) return { kind: "blocked", reason: "non-literal initializer needs a type (CTX — O35)" };
-    return { kind: "expr", valueText: text.trim() };
+    // untyped: the type comes from §66.3 rule 5 (O35(d)) — inferOwnValueType, after every literal cell is typed
+    return { kind: "expr", valueText: text.trim(), ...(annotation ? {} : { infer: true }) };
   }
-  if (!annotation) return { kind: "blocked", reason: "non-literal initializer needs a type (CTX — O35)" };
-  return { kind: "expr", valueText: paren(text) };
+  return { kind: "expr", valueText: paren(text), ...(annotation ? {} : { infer: true }) };
+}
+
+// ---------------------------------------------------------------------------
+// §66.3 rules 5–10 (O35(d), RULED S462) — the type of an untyped NON-literal own value
+// ---------------------------------------------------------------------------
+
+const NUMERIC = new Set(["int", "number"]);
+const ARITH_OPS = new Set(["+", "-", "*", "%"]);
+const COMPARE_OPS = new Set(["<", "<=", ">", ">=", "==", "!="]);
+
+/**
+ * §66.3 rule 6: the BASE type — a §53 refinement's predicate and a sequence's grants are dropped
+ * (`int(>0)` → `int`, `int[append]` → `int[]`); `integer` / `boolean` are spelled `int` / `bool`.
+ * Anything else (a union, a struct, an enum, a map) is returned as written.
+ */
+function baseType(t) {
+  let s = String(t).trim();
+  const ref = s.match(/^([A-Za-z_$][\w$]*)\s*\(.*\)$/s);
+  if (ref) s = ref[1];
+  const seq = s.match(/^(.*?)\s*\[[^\]]*\]$/s);
+  if (seq && seq[1] && !/[|\s]/.test(seq[1].trim())) return `${baseType(seq[1])}[]`;
+  if (s === "integer") return "int";
+  if (s === "boolean") return "bool";
+  return s;
+}
+
+/** Two arms / operands of one base type: equal, or `int` with `number` → `number`; else null. */
+function joinBase(a, b) {
+  if (a === b) return a;
+  if (NUMERIC.has(a) && NUMERIC.has(b)) return "number";
+  return null;
+}
+
+/**
+ * The §66.3 rule-5 type of an initializer ExprNode — the inferable set, which is CLOSED:
+ *   (a) a literal (rule 3: an integer literal is `int`, any other numeric literal `number`; string; bool);
+ *       a qualified UNIT variant `E.V` is a literal of `E` (PA reading S462);
+ *   (b) a typed `@ref` — `ctx.cellType(name)` (the type the twin writes, or itself inferred);
+ *   (c) `+ - * %` and unary `-` over numbers (two `int`s → `int`, else `number`); `+` over two strings;
+ *   (c′) `/` over two numbers → `number` (two `int`s is E-INT-DIVISION — reported here, never written);
+ *   (d) a comparison `< <= > >= == !=` over members → `bool`;
+ *   (e) a ternary whose test is a `bool` member and whose arms are members of one base type;
+ *   (f) `.length` of a `string` or a sequence member → `int`;
+ *   (g) a call of a function whose return type is DECLARED (`-> T`) — and a payload variant's
+ *       construction `E.V(…)`, a call whose declared type is `E` (PA reading S462).
+ * Returns `{ type }` or `{ outside: reason }` — never a guess. The INFERRED-AND-PROVEN half of (g) is
+ * not attempted: such a call is reported (the set it accepts is a subset of the rule's — safe).
+ * ctx: { cellType(name) → { type } | { outside }, fnReturn(name) → string | null, enums, payloads }
+ * An `int` result also carries `jsNumber` (its int-ness comes only from untyped integer literals /
+ * `.length`, which impl#1 reads as JS numbers) and `spelledNumber` (it reads a cell whose §66.3 type is
+ * `int` but which the twin spells `:number` — S239 r1 HIGH-2): either one means the twin spells the
+ * value `:number`, so it may not feed an `int`-typed reader.
+ */
+function inferOwnValueType(e, ctx) {
+  const out = (why) => ({ outside: why });
+  if (!e || typeof e !== "object") return out("an initializer impl#1 did not parse");
+  switch (e.kind) {
+    case "lit":
+      if (e.litType === "number") return isIntLit(e) ? { type: "int", jsNumber: true } : { type: "number" };
+      if (e.litType === "string") return { type: "string" };
+      if (e.litType === "bool" || e.litType === "boolean") return { type: "bool" };
+      if (e.litType === "template" && !e.hasInterpolation) return { type: "string" };
+      return out(`the literal \`${e.raw ?? e.litType}\``);
+    case "ident":
+      if (typeof e.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(e.name)) return ctx.cellType(e.name.slice(1));
+      return out(`\`${e.name}\` (not a typed \`@ref\`)`);
+    case "unary": {
+      if (e.op !== "-") return out(`the operator \`${e.op}\``);
+      const a = inferOwnValueType(e.argument, ctx);
+      if (a.outside) return a;
+      return NUMERIC.has(a.type) ? { type: a.type, jsNumber: a.jsNumber, spelledNumber: a.spelledNumber } : out(`unary \`-\` over \`${a.type}\``);
+    }
+    case "binary": {
+      const isArith = ARITH_OPS.has(e.op) || e.op === "/";
+      if (!isArith && !COMPARE_OPS.has(e.op)) return out(`the operator \`${e.op}\``);
+      const l = inferOwnValueType(e.left, ctx);
+      if (l.outside) return l;
+      const r = inferOwnValueType(e.right, ctx);
+      if (r.outside) return r;
+      if (COMPARE_OPS.has(e.op)) return { type: "bool" };
+      if (e.op === "+" && l.type === "string" && r.type === "string") return { type: "string" };
+      if (!NUMERIC.has(l.type) || !NUMERIC.has(r.type)) return out(`\`${e.op}\` over \`${l.type}\` and \`${r.type}\``);
+      // A `spelledNumber` operand is a cell the twin spells `:number` (an untyped integer literal / a
+      // literal-only int): in the twin `/` over it is `number / …` → `number`, as before r1.
+      if (e.op === "/") return l.type === "int" && r.type === "int" && !l.spelledNumber && !r.spelledNumber ? out("`/` between two `int`s (E-INT-DIVISION)") : { type: "number" };
+      return l.type === "int" && r.type === "int" ? { type: "int", jsNumber: !!(l.jsNumber && r.jsNumber), spelledNumber: !!(l.spelledNumber || r.spelledNumber) } : { type: "number" };
+    }
+    case "ternary": {
+      const t = inferOwnValueType(e.condition, ctx);
+      if (t.outside) return t;
+      if (t.type !== "bool") return out(`a ternary test of type \`${t.type}\``);
+      const a = inferOwnValueType(e.consequent, ctx);
+      if (a.outside) return a;
+      const b = inferOwnValueType(e.alternate, ctx);
+      if (b.outside) return b;
+      const j = joinBase(a.type, b.type);
+      return j ? { type: j, jsNumber: j === "int" && !!(a.jsNumber && b.jsNumber), spelledNumber: j === "int" && !!(a.spelledNumber || b.spelledNumber) } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
+    }
+    case "member": {
+      if (e.optional) return out("an optional chain `?.`");
+      const o = e.object;
+      if (o && o.kind === "ident" && ctx.enums.has(o.name) && ctx.enums.get(o.name).has(e.property)) {
+        return ctx.payloads.get(o.name)?.has(e.property) ? out(`the payload variant \`${o.name}.${e.property}\` (not called)`) : { type: o.name };
+      }
+      if (e.property !== "length") return out(`the member path \`.${e.property}\``);
+      const m = inferOwnValueType(o, ctx);
+      if (m.outside) return m;
+      return m.type === "string" || /\[\]$/.test(m.type) ? { type: "int", jsNumber: true } : out(`\`.length\` of \`${m.type}\``);
+    }
+    case "call": {
+      if (e.optional) return out("an optional call `?.()`");
+      const c = e.callee;
+      if (c && c.kind === "member" && !c.optional && c.object?.kind === "ident" && ctx.payloads.get(c.object.name)?.has(c.property)) {
+        return { type: c.object.name };
+      }
+      if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
+        const rt = ctx.fnReturn(c.name);
+        return rt ? { type: baseType(rt) } : out(`the call \`${c.name}(…)\` (no declared, client-side, non-failable \`-> T\`)`);
+      }
+      return out("a call whose return type is not declared");
+    }
+    default:
+      return out(`an initializer of kind '${e.kind}'`);
+  }
 }
 
 /** Does a type expression contain whitespace outside every bracket (`string | not`)? */
@@ -1431,6 +1669,7 @@ function parseDeclSite(src, node, filePath) {
   let j = op.end;
   while (src[j] === " " || src[j] === "\t") j++;
   let annotation = null;
+  const annoColon = j;
   if (src[j] === ":") {
     let k = j + 1;
     while (k < src.length) {
@@ -1446,7 +1685,8 @@ function parseDeclSite(src, node, filePath) {
   }
   while (src[j] === " " || src[j] === "\t") j++;
   if (src[j] !== "=" || src[j + 1] === "=") {
-    return { blocked: annotation ? "typed declaration with no initializer (Shape 4 — O31/O33)" : "declaration with no `=` initializer" };
+    if (!annotation) return { blocked: "declaration with no `=` initializer" };
+    return shape4Site();
   }
   j++;
   while (src[j] === " " || src[j] === "\t") j++;
@@ -1495,6 +1735,53 @@ function parseDeclSite(src, node, filePath) {
     while (src[m] === " " || src[m] === "\t") m++;
     if (src[m] === ";") end = m + 1;
     return { start, end, attrsText, annotation, exprStart, exprEnd };
+  }
+
+  /**
+   * §6.2 Shape 4 — `<x>: T` with no `= expr` (O31, RULED S473 D6). The site ends where impl#1's own
+   * `typeAnnotation` ends: the annotation text must start, verbatim, right after the `:`, and what
+   * follows it on the line may only be a `;`, a comment, or the enclosing block's closer — otherwise
+   * the extent is unverified and the declaration is reported. The VALUE is impl#1's: its AST
+   * synthesizes the canonical empty (`init` / `initExpr`), the translator never computes one.
+   */
+  function shape4Site() {
+    // `const <x>: T` with no RHS is E-DECL-NEEDS-INITIALIZER (§6.2 closing parenthetical); impl#1
+    // drops that node and may re-read `<x>: T` alone, so the `const` before it is checked here too.
+    if (node.isConst || constM) return { blocked: "`const` derived declaration with no initializer (E-DECL-NEEDS-INITIALIZER — Shape 4 covers plain cells only)" };
+    const ta = typeof node.typeAnnotation === "string" ? node.typeAnnotation.trim() : "";
+    if (!ta || !node.initExpr || typeof node.init !== "string") return { blocked: "typed declaration with no initializer: impl#1 synthesized no canonical empty (Shape 4)" };
+    // impl#1 joins the annotation's tokens (`string | not` → `string|not`) and reads a trailing `;` or
+    // comment INTO the type (`<y>: int;` → type `int;`, defaulted to `not`): such a site is reported.
+    if (/[;\s]|\/[/*]/.test(ta)) return { blocked: `typed declaration with no initializer: impl#1 read the annotation as \`${ta}\` (Shape 4 — not verified)` };
+    let p = annoColon + 1;
+    while (src[p] === " " || src[p] === "\t") p++;
+    const annoStart = p;
+    for (let i = 0; i < ta.length; i++) {
+      while (src[p] === " " || src[p] === "\t") p++;
+      if (src[p] !== ta[i]) return { blocked: "typed declaration with no initializer: the annotation text does not match impl#1's AST (Shape 4)" };
+      p++;
+    }
+    const annoEnd = p;
+    let m = annoEnd;
+    while (src[m] === " " || src[m] === "\t") m++;
+    if (!(m >= src.length || src[m] === "\n" || src[m] === "\r" || src[m] === "}")) {
+      return { blocked: "typed declaration with no initializer: text after the annotation is not verified (Shape 4)" };
+    }
+    // impl#1 reads an initializer on a LATER line as this declaration's (`<c>: int` ⏎ `  = 5` → init
+    // `5`; S239 r1 HIGH-1): the next non-whitespace text after the annotation — newlines and comments
+    // skipped — being `=` (not `==`) means there IS an initializer, and the site is not Shape 4.
+    let q = annoEnd;
+    for (;;) {
+      while (q < src.length && /\s/.test(src[q])) q++;
+      if (src[q] === "/" && src[q + 1] === "/") { while (q < src.length && src[q] !== "\n") q++; continue; }
+      if (src[q] === "/" && src[q + 1] === "*") { const c = src.indexOf("*/", q + 2); q = c === -1 ? src.length : c + 2; continue; }
+      break;
+    }
+    if (src[q] === "=" && src[q + 1] !== "=") {
+      return { blocked: "typed declaration whose `=` initializer follows on a later line (not Shape 4 — the initializer's extent is not verified)" };
+    }
+    if (/^\(.*\bto\b.*\)$/s.test(ta)) return { blocked: "lifecycle-typed declaration with no initializer (Shape 4 — `(A to B)` needs a written initial value)" };
+    return { start, end: annoEnd, attrsText, annotation: src.slice(annoStart, annoEnd).trim(), noInit: true };
   }
 }
 
@@ -1716,7 +2003,8 @@ export function fixS66(source, opts = {}) {
     for (const target of me.edges) if (!known.has(target)) unextracted.push(`${relative(dirname(resolve(filePath)), base) || basename(base)}: import of ${target} is outside the project`);
   }
   if (unextracted.length > 0) projectUnknown = true;
-  const enums = collectEnums([ast, ...auxAsts]);
+  const enumPayloads = new Map();
+  const enums = collectEnums([ast, ...auxAsts], enumPayloads);
   const block = (rule, off, reason) => {
     const ls = src.lastIndexOf("\n", off - 1) + 1;
     const le = src.indexOf("\n", off);
@@ -1726,11 +2014,37 @@ export function fixS66(source, opts = {}) {
   const topNodes = Array.isArray(ast.nodes) ? ast.nodes : [];
   const programs = topNodes.filter((n) => n.kind === "markup" && n.tag === "program");
   const program = programs.length === 1 ? programs[0] : null;
-  /** Is this node at markup depth 0 (file root, or a direct child of the single top-level program)? */
+  /**
+   * Is this node in an ITEM position — the file root, the single top-level program's body, or (only
+   * through such bodies) a `<channel>` / `<page>` / `<db>` / `<theme>` body? SPEC §66.2.5 (S469, O61):
+   * declarations are items in "a program body …, a declaration body, and *(S469, O61)* a `<db>`,
+   * `<channel>`, `<page>` or `<theme>` body (scoped to and owned by the block, readable program-wide)";
+   * O38 RULED S486 (ruling:user-voice-scrml.md-S486-o38-item-position): program and page bodies are
+   * item positions. Any other enclosing markup (`<div>`, `<span>`, an element's `renders`) is a
+   * free-text body (§4.18.1) — a declaration there stays reported.
+   */
   const atDepth0 = (stack) => {
     const markups = stack.filter((a) => a.kind === "markup");
-    if (markups.length === 0) return true;
-    return markups.length === 1 && markups[0] === program;
+    return markups.every((m) => m === program || ITEM_BODY_TAGS.has(m.tag));
+  };
+  /**
+   * Is this node inside a `${ … }` logic block that unwrap-logic does not unwrap (S239 r1 MED-1)?
+   * Only a block that is a direct child of the program (or sits at a file root outside every markup /
+   * state node — the program-wrap / program-move case) is unwrapped and split, with its S480 seed-order
+   * check; one in a `<page>` / `<channel>` / `<db>` / `<theme>` body is not, and a §66 opener left inside
+   * a `${}` is forbidden (S480: "a §66 cell declaration may not stand inside a `${}` logic block").
+   */
+  const unsplitLogicAt = (stack) => stack.findIndex((a, i) => a.kind === "logic" && !a._synthetic
+    && stack[i - 1] !== program && stack.slice(0, i).some((x) => x.kind === "markup" || x.kind === "state"));
+  const inUnsplitLogic = (stack) => unsplitLogicAt(stack) >= 0;
+  // Where that `${}` stands, named for the report (S239 r1 NIT: the reason named page / channel / db /
+  // theme even for a `${}` nested under an `if`, or one in a `< session>` state block).
+  const unsplitLogicWhere = (stack) => {
+    const i = unsplitLogicAt(stack);
+    const p = stack[i - 1];
+    if (p?.kind === "markup" && typeof p.tag === "string") return `inside a \`<${p.tag}>\` body`;
+    if (p?.kind === "state") return `inside a \`< ${p.stateType ?? "…"}>\` state block`;
+    return `nested inside ${p?.kind ? `an \`${p.kind}\` node` : "another construct"} (not one of the program's own top-level \`\${}\` blocks)`;
   };
 
   // ---- collect the legacy sites --------------------------------------------------------------
@@ -1782,8 +2096,20 @@ export function fixS66(source, opts = {}) {
   const lifecycleCells = new Set(allSources.flatMap((s) => [...lifecycleNamedCells(s)]));
   const resolver = cellResolver(cellFiles);
   const intReaders = intReaderCells(cellFiles, resolver);
+  // A §66 declaration (opener / typed attribute) may stand in some project file: impl#1's tree does
+  // not show its reads, so the int-reader set is incomplete and a cell whose §66.3 type is `int` is
+  // never written `:number` — refused, whoever reads it (hasS66Opener; S239 r3 → r4). `:int` is
+  // still written where the tree shows an `int`-typed reader and every write is integer.
+  const halfMigrated = allSources.some(hasS66Opener);
+  const HALF_MIGRATED = "an untyped `int`-valued cell the twin would spell `:number`, in a file / project that may already hold a §66 declaration (an opener or a typed attribute) — impl#1's tree does not show what a §66 declaration reads, so whether an `int`-typed reader exists is not mechanical (it would be E-TYPE-031): reported, untouched";
+  const O35_INT_AS_NUMBER = "an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` context that reads the cell (an `int` cell assignment, an `int` local / return / struct field) would be E-TYPE-031; `int` vs `number` is not mechanical: reported, untouched (write `:int` or `:number`)";
 
   // ---- declarations ----------------------------------------------------------------------------
+  // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
+  // typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
+  const twinTypes = new Map();
+  const spelledNumberCells = new Set(); // §66.3-`int` cells the twin writes `:number` (r1 HIGH-2)
+  const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls }
   for (const { node, stack } of decls) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
@@ -1795,13 +2121,14 @@ export function fixS66(source, opts = {}) {
       continue;
     }
     if (stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl")) { block(rule, off, "declaration inside a function / engine body"); continue; }
-    if (!atDepth0(stack)) { block(rule, off, "declaration in a markup position (⚑ O38)"); continue; }
+    if (!atDepth0(stack)) { block(rule, off, "declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)"); continue; }
+    if (inUnsplitLogic(stack)) { block(rule, off, `declaration in a \`\${}\` logic block ${unsplitLogicWhere(stack)} (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside \`\${}\`)`); continue; }
     if (node.shape === "decl-with-spec" || node.renderSpec) { block(rule, off, "Shape 2 `<x …> = <input …/>` (→ `renders`, CTX — ⚑ O25)"); continue; }
     if (node.isConst && node.shape !== "derived") { block(rule, off, `const declaration of shape '${node.shape}'`); continue; }
     if (!node.isConst && node.shape !== "plain") { block(rule, off, `declaration of shape '${node.shape}'`); continue; }
     const site = parseDeclSite(src, node, filePath);
     if (site.blocked) { block(rule, off, site.blocked); continue; }
-    if (node.initExpr && (node.initExpr.kind === "markup" || /^</.test(src.slice(site.exprStart, site.exprStart + 1)))) {
+    if (!site.noInit && node.initExpr && (node.initExpr.kind === "markup" || /^</.test(src.slice(site.exprStart, site.exprStart + 1)))) {
       block(rule, off, "markup-valued initializer (⚑ O24)");
       continue;
     }
@@ -1825,7 +2152,8 @@ export function fixS66(source, opts = {}) {
       block(rule, off, "anonymous record type annotation (no §66 spelling — a named `:struct` is owed)");
       continue;
     }
-    const exprText = src.slice(site.exprStart, site.exprEnd);
+    // Shape 4 (no `=`): the value is the canonical empty impl#1's AST synthesized (`node.init`).
+    const exprText = site.noInit ? node.init : src.slice(site.exprStart, site.exprEnd);
     const cls = classifyInit(node.initExpr, exprText, site.annotation, enums);
     if (cls.kind === "blocked") { block(rule, off, cls.reason); continue; }
     const sequence = !!cls.sequence || isSequenceType(cls.type ?? site.annotation);
@@ -1844,20 +2172,120 @@ export function fixS66(source, opts = {}) {
     } else if (cls.kind === "literal" && !cls.type && !site.annotation) {
       // a literal derived value: the inferred type is fine (string / bool)
     }
+    if (cls.infer) {
+      if (deferred.has(node.name)) { block(rule, off, `two declarations of \`${node.name}\` (O35(d) inference reads one)`); continue; }
+      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls });
+      continue;
+    }
     let type = cls.type ?? site.annotation ?? null;
     // An untyped integer literal is a JS number in impl#1 (`:number`), but a cell an `int`-typed
     // declaration reads must be `int` (else E-TYPE-031). `int` is chosen only when EVERY write to the
     // cell, in every project file, is provably integer from impl#1's AST (an integer literal, or an
     // integer expression of `int` cells); anything else — or any write the AST cannot classify —
     // leaves int-vs-number not mechanical: reported, untouched.
-    if (!site.annotation && type === "number" && cls.kind === "literal" && /^-?\(?-?\d+\)?$/.test(cls.valueText) && intReaders.has(node.name)) {
+    if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr) && intReaders.has(node.name)) {
       const v = projectUnknown || hasMeta || writeAttr ? "unknown" : intWriteVerdict(node.name, cellFiles, resolver);
       if (v !== "int") { block(rule, off, `an untyped integer cell feeds an \`int\`-typed reader, but its writes are ${v === "not-int" ? "not all provably integer" : "not all classifiable"} — \`int\` vs \`number\` is not mechanical`); continue; }
       type = "int";
     }
+    if (halfMigrated && !site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) { block(rule, off, HALF_MIGRATED); continue; }
     if (node.isConst && !type && cls.kind !== "literal") { block(rule, off, "derived value needs a type (CTX — O35)"); continue; }
-    const opener = `${isLet ? "let " : ""}<${node.name}${type ? `:${type}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
+    // Shape 4 whose synthesized value is not a plain default — a refinement (the §53 check on the
+    // base empty: E-REFINEMENT-NO-DEFAULT) or a bare `T` with no canonical empty (`not` + the implicit
+    // `(not to T)` lifecycle) — is written as O31's own no-`=` form `<x:T/>`, which SPEC §66.2.2 rules
+    // to mean exactly that; an explicit `=0` / `=not` would change the program's diagnostics.
+    const bareShape4 = !!site.noInit && !!(node.implicitNotLifecycle || node.refinementNoRhsBase);
+    const ownValue = bareShape4 ? "" : `=${cls.valueText}`;
+    const opener = `${isLet ? "let " : ""}<${node.name}${type ? `:${type}` : ""}${ownValue}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
     edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+    const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
+    if (type || litType) twinTypes.set(node.name, type ?? litType);
+    // An untyped integer literal (rule 3: `int`) the twin spells `:number`: a reader of it is `int` by
+    // §66.3 but `number` in the twin (S239 r1 HIGH-2) — `cellType` reports it as such.
+    if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) spelledNumberCells.add(node.name);
+  }
+
+  // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
+  // Rule 5: "An own value written without `:T` whose initializer is not a literal takes its type from
+  // its INITIALIZER, and from nothing else". The type is computed from the inferable set and WRITTEN
+  // (rule 9 requires `:T` at `persist=` / server / export, and a written base type means the same as
+  // the inferred one — rule 6). An `int` result whose int-ness comes only from untyped integer
+  // literals or `.length` (`jsNumber` — impl#1 reads those as JS numbers, it has no `int` inference)
+  // would be spelled `:number` (`int` would newly make `/` on the cell E-INT-DIVISION) — but `:number`
+  // breaks every `int` context that reads the cell, so such a cell is REFUSED (S239 r4 HIGH-C; the
+  // `spelledNumber` marks still type its readers). An `int` that a DECLARED type gives (an `int`
+  // cell, a `-> int` return) stays `int`, as the existing rules carry an `int` annotation verbatim.
+  // Anything outside the set stays reported, never guessed.
+  {
+    // A callee resolves only to a FILE-SCOPE function (S239 r1 L2): not one nested in a function /
+    // engine / component / cell body or in a free-text markup body. A name with any other declaration
+    // in the file (nested, or a second one) is ambiguous — the call is reported.
+    const fnDecls = new Map();
+    walkAst(ast, (n, stack) => {
+      if (n.kind !== "function-decl" || typeof n.name !== "string") return;
+      const nested = !atDepth0(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def" || a.kind === "state-decl");
+      fnDecls.set(n.name, [...(fnDecls.get(n.name) ?? []), { n, nested }]);
+    });
+    const fnReturn = (name) => {
+      const ds = fnDecls.get(name);
+      if (!ds || ds.length !== 1 || ds[0].nested) return null;
+      const f = ds[0].n;
+      if (f.canFail || f.isServer || (f.fnKind !== "function" && f.fnKind !== "fn") || typeof f.returnTypeAnnotation !== "string") return null;
+      const rt = f.returnTypeAnnotation.trim();
+      return rt && !/!/.test(rt) ? rt : null;
+    };
+    const inferred = new Map();
+    const visiting = [];
+    const ctx = { enums, payloads: enumPayloads, fnReturn, cellType: null };
+    ctx.cellType = (name) => {
+      const r = resolver.resolveCell(0, name);
+      if (!r || r.file !== 0 || r.decls.length !== 1) return { outside: `\`@${name}\` (not one declaration in this file)` };
+      if (spelledNumberCells.has(name)) return { type: "int", spelledNumber: true };
+      if (twinTypes.has(name)) return { type: baseType(twinTypes.get(name)) };
+      const dd = deferred.get(name);
+      if (!dd || dd.node !== r.decls[0]) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
+      if (inferred.has(name)) return asRead(inferred.get(name));
+      const at = visiting.indexOf(name);
+      if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), name].map((m) => "@" + m).join(" → ")}`, cycle: visiting.slice(at) };
+      visiting.push(name);
+      const res = inferOwnValueType(dd.node.initExpr, ctx);
+      visiting.pop();
+      const twinNumber = res.type === "int" && !!(res.jsNumber || res.spelledNumber);
+      const fin = res.outside ? res : { type: res.type, jsNumber: !!res.jsNumber, spelledNumber: !!res.spelledNumber, written: twinNumber ? "number" : res.type };
+      inferred.set(name, fin);
+      return asRead(fin);
+    };
+    // How a reader sees an inferred cell: an `int` the twin spells `:number` stays `int` (§66.3) and is
+    // marked `spelledNumber`, so a reader of it is spelled `:number` too and never feeds an `int` reader.
+    const asRead = (fin) => {
+      if (fin.outside) return fin;
+      if (fin.type === "int" && fin.written === "number") return { type: "int", spelledNumber: true };
+      return { type: fin.written };
+    };
+    for (const [name, d] of deferred) {
+      const { node, site, attrToks, isLet, rule, off, cls } = d;
+      ctx.cellType(name);
+      const res = inferred.get(name);
+      let type = null;
+      if (res.outside) {
+        // Rule 8: "A cycle outranks this rule" — on a cycle of derived values E-DERIVED-CIRCULAR-DEP
+        // is reported and E-DECL-TYPE-NOT-INFERABLE is not, so a cycle of `const` cells is written untyped.
+        const cyc = res.cycle;
+        const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
+        if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
+      } else {
+        // A §66.3-`int` result the twin would spell `:number` is refused UNCONDITIONALLY (S239 r4
+        // HIGH-C): an `int` context that is not a declaration initializer — `@i = @b` into an `int`
+        // cell, `let x: int = @b`, `return @b` in a `-> int` function, an `int` struct field — reads
+        // it as `int` and a written `:number` is E-TYPE-031. No reader scan can be complete, so the
+        // O35(d) path never writes that `:number` (`/` results are `number` by the rules and stay).
+        if (res.type === "int" && res.written === "number") { block(rule, off, O35_INT_AS_NUMBER); continue; }
+        if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
+        type = res.written;
+      }
+      const opener = `${isLet ? "let " : ""}<${name}${type ? `:${type}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
+      edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
+    }
   }
 
   // ---- engines -----------------------------------------------------------------------------------
@@ -1866,8 +2294,8 @@ export function fixS66(source, opts = {}) {
     const start = node.span?.start ?? -1;
     const end = node.span?.end ?? -1;
     if (start < 0 || !src.startsWith("<engine", start)) { block("engine-simple", start, "engine declaration text not found at the AST site"); continue; }
-    if (!atDepth0(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "state-decl" || a.kind === "engine-decl")) {
-      block("engine-simple", start, "engine in a nested / markup position (O38 / nested engine)");
+    if (!atDepth0(stack) || inUnsplitLogic(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "state-decl" || a.kind === "engine-decl")) {
+      block("engine-simple", start, "engine in a nested position or a free-text markup body (§66.2.5 / nested engine)");
       continue;
     }
     const op = scanOpener(src, start);
