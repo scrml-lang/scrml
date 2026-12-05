@@ -1241,6 +1241,21 @@ describe("§16 O35(d) — untyped non-literal own values (§66.3 rules 5–10)",
     expect(out).toContain("<b=(@a + 1)/>");
   });
 
+  // S239 r1 L3 (surviving mutants M5 / M6).
+  test("NEGATIVE (r1 L3): a cycle through a non-`const` cell is not a derived cycle — reported, not written untyped", () => {
+    const r = blocked(wrapP(`const <a> = @b + 1\n<b> = @a + 1\n<p>\${@a}</p>`), "the cycle");
+    expect(r.output).toContain("<b> = @a + 1");
+    expect(r.output).not.toContain("<b=(@a + 1)/>");
+    expect(r.output).not.toContain("<a=(@b + 1)/>");
+  });
+
+  test("NEGATIVE (r1 L3): a ternary whose test is not `bool` is reported", () => {
+    let r = blocked(wrapP(`<n> = 1\n<v> = @n ? 1 : 2\n<p>\${@v}</p>`), "a ternary test of type `int`");
+    expect(r.output).toContain("<v> = @n ? 1 : 2");
+    r = blocked(wrapP(`<s> = "a"\n<v> = @s ? "y" : "n"\n<p>\${@v}</p>`), "a ternary test of type `string`");
+    expect(r.output).toContain(`<v> = @s ? "y" : "n"`);
+  });
+
   test("NEGATIVE: `/` between two ints (E-INT-DIVISION in the twin) is reported", () => {
     blocked(wrapP(`const <h> = 7 / 2\n<p>\${@h}</p>`), "E-INT-DIVISION");
   });
