@@ -2049,7 +2049,9 @@ export function useEvents(root, cx) {
           E("valueExpr", sinkUnclear("a value written into a field"));
           break;
         case "markup":
-          if (n.isComponent) { done.add("attrs"); visit(n.attrs, { ...inner, compAttr: true }, me); }
+          // a component call site — impl#1's own pre-NR test (ast-builder: an uppercase tag); this
+          // tool runs before name resolution, so the tag is read, not NR's resolved kind
+          if (typeof n.tag === "string" && /^[A-Z]/.test(n.tag)) { done.add("attrs"); visit(n.attrs, { ...inner, compAttr: true }, me); }
           inner = { ...inner, compAttr: false };
           break;
         default:
