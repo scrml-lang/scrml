@@ -1,0 +1,341 @@
+// match-block-arms-s486.test.js — s486-match-block-arms: a `{ … }` arm that holds a statement
+// and yields with `lift`, and a leaving arm, in a §18 plain `match` whose VALUE is used.
+// Before this lane every such arm was refused: "Core's `match` arm is one expression".
+//
+// SPEC, verbatim:
+//   §18.2  "arm-body ::= expression | block-body | leave-stmt"; "leave-stmt ::= 'return' expression?
+//          | 'fail' variant-expr | 'break' Label? | 'continue' Label?"; "Leaving arms (S462). … It
+//          means exactly what the same statement means as the only statement of a `{ }` block arm
+//          (`:> { return }`), and leaves the same way: `return` and `fail` leave the enclosing
+//          function, `break` / `continue` leave or continue the enclosing loop"; "it applies wherever
+//          a `match-arm` does: a `match` arm in statement, declaration and value position".
+//   §18.4  "A leaving arm (a leave-stmt, or a block that leaves on every path) contributes no type to
+//          the arm unification."
+//   §18.5  "A block arm in a VALUE position — a `match` or `!{}` whose result is used … — yields its
+//          value with **`lift <expr>;`**"; "A brace holding exactly ONE expression … is that
+//          expression"; "A block arm body's result type SHALL be the type of its `lift` operand; a
+//          block arm with no `lift` has result type `void`"; "`lift` in an arm block designates that
+//          arm's value at most once on any path".
+//   §18.3  "A `match` construct is an **expression**. It produces a value."
+//
+// The bootstrap builds it where the `match` is a statement's WHOLE value (a block `let` / `const`
+// initializer, a `return` operand, an assignment statement's value — and the value of such an arm):
+// it is lowered as the statement form, the taken arm's statements run in order and only its, and its
+// value is written to one local the statement reads. Elsewhere (an argument, an operand, an
+// interpolation, a `lift` operand) it stays refused (INTERIM), as does an arm that neither yields
+// nor leaves (§18.5's `void` arm beside value arms — not decided here).
+
+import { describe, test, expect, beforeAll, afterEach } from "bun:test";
+import { loadM2 } from "./harness.js";
+import { frontEndNoUnusedLint as frontEnd } from "../slice-m2/no-unused-lint.js";
+import { loadProgram, click, expectNoPageErrors, warmLoadProgram } from "../slice-m1/load-program.js";
+
+let mods;
+beforeAll(() => { ({ mods } = loadM2()); warmLoadProgram(); }, { timeout: 300000 });
+afterEach(() => expectNoPageErrors());
+
+const run = (src) => frontEnd(mods, [{ path: "t.scrml", src }]);
+const codes = (src) => [...new Set(run(src).diags.filter((d) => d.severity === "Error").map((d) => d.code))].sort();
+const diag = (src, code) => run(src).diags.find((d) => d.code === code);
+const clean = (src) => {
+  const r = run(src);
+  expect(r.diags.filter((d) => d.severity === "Error").map((d) => `${d.code}: ${d.message}`)).toEqual([]);
+  expect(mods.check.checkCore(r.core)).toEqual([]);
+  return r;
+};
+const $ = (sel) => document.querySelector(sel);
+let k = 0;
+const load = (src, expose = []) => loadProgram(clean(src).core, "s486mba-" + k++, expose);
+
+const TYPES = `type K:enum = { A, B(n: int), C }\ntype E:enum = { Bad(msg: string), Big }\n`;
+const prog = (body) => `<program>\n${TYPES}let <log:string=""/>\nlet <out:string=""/>\n${body}\n<p id="o">\${@out}</p>\n</program>\n`;
+const UNSUP = "E-BOOTSTRAP-UNSUPPORTED";
+
+// ---------------------------------------------------------------------------
+describe("codes — admitted where the `match` is a statement's whole value", () => {
+  const BODY = (pos) => prog(`function f(k: K) -> string {
+    ${pos} match k {
+        .A :> "a",
+        .B(n) :> { const d = n * 2; lift \`b\${d}\`; },
+        .C :> return "early"
+    };
+    ${pos.startsWith("return") ? "" : "return y;"}
+}`);
+  test("a block `const` initializer", () => {
+    expect(codes(BODY("const y ="))).toEqual([]);
+  });
+  test("a `return` operand", () => {
+    expect(codes(BODY("return"))).toEqual([]);
+  });
+  test("an assignment statement's value (a local and a cell)", () => {
+    expect(codes(prog(`function f(k: K) -> string {
+    let y = "";
+    y = match k { .A :> "a", .B(n) :> { const d = n; lift \`\${d}\`; }, .C :> return "c" };
+    @out = match k { .A :> { @log = "w"; lift "a"; }, else :> "z" };
+    return y;
+}`))).toEqual([]);
+  });
+  test("a `fail` arm in a `!` function, `break` / `continue` arms in a loop", () => {
+    expect(codes(prog(`function f(k: K)! -> E {
+    const y = match k { .A :> fail E.Big, .B(n) :> { if (n > 3) { fail E.Bad("big"); } lift n; }, .C :> 0 };
+    return y;
+}
+function g(xs: int[]) -> int {
+    let s = 0;
+    for (const x of xs) {
+        const v = match x { 1 :> { continue; }, 2 :> { break; }, _ :> { const t = x * 10; lift t; } };
+        s = s + v;
+    }
+    return s;
+}`))).toEqual([]);
+  });
+  test("the Core: one `value` local, the statement form's `if` chain, no Expr.Match arm holds a statement", () => {
+    const r = clean(prog(`function f(k: K) -> string {
+    const y = match k { .A :> "a", .B(n) :> { const d = n; lift \`\${d}\`; }, .C :> "c" };
+    return y;
+}`));
+    const js = JSON.stringify(r.core);
+    expect(js).toContain('"hint":"value"');
+    expect(js).toContain('"hint":"arm"');
+  });
+});
+
+describe("codes — still refused (INTERIM) inside a larger expression, and an arm that neither yields nor leaves", () => {
+  test("an argument / an operand / an interpolation: E-BOOTSTRAP-UNSUPPORTED naming the whole-value positions", () => {
+    const arg = prog(`function show(s: string) -> string { return s; }
+function f(k: K) -> string {
+    return show(match k { .A :> { @log = "x"; lift "a"; }, else :> "z" });
+}`);
+    expect(codes(arg)).toEqual([UNSUP]);
+    expect(diag(arg, UNSUP).message).toContain("whole value of a statement");
+    const op = prog(`function f(k: K) -> string {
+    const y = "p" + match k { .A :> return "r", else :> "z" };
+    return y;
+}`);
+    expect(codes(op)).toEqual([UNSUP]);
+  });
+  test("a `lift` operand of a bound loop is not a whole-value position here", () => {
+    expect(codes(prog(`function f(xs: int[]) -> int[] {
+    const ys = for (const x of xs) { lift match x { 1 :> { const q = 9; lift q; }, _ :> x }; };
+    return ys;
+}`))).toEqual([UNSUP]);
+  });
+  test("a statement-holding arm that neither lifts nor leaves (§18.5 `void`) is refused in a whole-value position too", () => {
+    const src = prog(`function f(k: K) -> string {
+    const y = match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" };
+    return y;
+}`);
+    expect(codes(src)).toEqual([UNSUP]);
+    expect(diag(src, UNSUP).message).toContain("neither ends in `lift <expr>;` nor leaves");
+  });
+  test("§18.5: a `lift` that is not the arm block's closing one is refused — it never appends to a bound loop around the `match`", () => {
+    const inFn = prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { if (c) { lift 1; } lift 2; }, else :> 3 };
+    return v;
+}`);
+    expect(codes(inFn)).toEqual([UNSUP]);
+    expect(diag(inFn, UNSUP).message).toContain("appends to nothing");
+    const inLoop = prog(`function g(xs: int[], c: bool) -> int[] {
+    const ys = for (const x of xs) {
+        const v = match x { 1 :> { if (c) { lift 100; } lift 2; }, _ :> x };
+        lift v;
+    };
+    return ys;
+}`);
+    expect(codes(inLoop)).toEqual([UNSUP]);
+    expect(diag(inLoop, UNSUP).message).toContain("appends to nothing");
+  });
+  test("a bare tail after a statement stays E-ARM-TAIL-VALUE; a direct `defer` stays E-DEFER-UNSUPPORTED-SITE", () => {
+    expect(codes(prog(`function f(k: K) -> string {
+    const y = match k { .A :> { @log = "x"; "a"; }, else :> "z" };
+    return y;
+}`))).toEqual(["E-ARM-TAIL-VALUE"]);
+    expect(codes(prog(`function f(k: K) -> string {
+    const y = match k { .A :> { defer { @log = "d"; } lift "a"; }, else :> "z" };
+    return y;
+}`))).toEqual(["E-DEFER-UNSUPPORTED-SITE"]);
+  });
+});
+
+describe("codes — the match's own rules are unchanged", () => {
+  test("exhaustiveness: E-TYPE-020 for a missing variant, E-MATCH-012 for `T | not` with no `not` arm", () => {
+    expect(codes(prog(`function f(k: K) -> string {
+    const y = match k { .A :> { @log = "x"; lift "a"; }, .C :> return "c" };
+    return y;
+}`))).toEqual(["E-TYPE-020"]);
+    expect(codes(prog(`function f(s: string | not) -> string {
+    const y = match s { "a" :> { @log = "x"; lift "a"; }, "b" :> return "b" };
+    return "q";
+}`))).toEqual(["E-MATCH-012"]);
+  });
+  test("§18.4 rule 3: lifted values of conflicting types are E-TYPE-001; a leaving arm contributes no type", () => {
+    expect(codes(prog(`function f(k: K) -> string {
+    const y = match k { .A :> { const q = 1; lift q; }, .B(n) :> { const r = "s"; lift r; }, .C :> "c" };
+    return "x";
+}`))).toEqual(["E-TYPE-001"]);
+    expect(codes(prog(`function f(k: K) -> int {
+    const y = match k { .A :> { const q = 1; lift q; }, .B(n) :> return 7, .C :> fail_free(n0()) };
+    return y;
+}
+fn n0() -> int { return 0; }
+fn fail_free(x: int) -> int { return x; }`))).toEqual([]);
+  });
+  test("the lifted value's type flows to the binding: a string lifted into an `int` return is a type error", () => {
+    const c = codes(prog(`function f(k: K) -> int {
+    const y = match k { .A :> { const q = "s"; lift q; }, else :> "t" };
+    return y;
+}`));
+    expect(c.length).toBe(1);
+    expect(c[0]).toMatch(/^E-TYPE-/);
+  });
+  test("§19.16.3: a `return` arm inside a deferred body is E-DEFER-CONTROL-FLOW", () => {
+    expect(codes(prog(`function f(k: K) -> int {
+    defer {
+        const z = match k { .A :> { return 5; }, else :> 3 };
+        @log = \`\${z}\`;
+    }
+    return 1;
+}`))).toEqual(["E-DEFER-CONTROL-FLOW"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("runtime — the taken arm's statements run, in order, and only its", () => {
+  const SRC = prog(`function note(s: string) -> string { @log = @log + s; return s; }
+function f(k: K) -> string {
+    const y = match k {
+        .A :> { note("a1"); note("a2"); lift note("a3"); },
+        .B(n) :> { const d = n * 2; note(\`b\${d}\`); lift \`B\${d + 1}\`; },
+        .C :> { note("c"); lift "C"; }
+    };
+    note("|");
+    return y;
+}
+<button id="a" onclick={ @log = ""; @out = f(K.A); }>a</button>
+<button id="b" onclick={ @log = ""; @out = f(K.B(4)); }>b</button>
+<button id="c" onclick={ @log = ""; @out = f(K.C); }>c</button>
+<p id="l">\${@log}</p>`);
+  test("each arm's side effects only, in source order, before the statement that reads the value", async () => {
+    await load(SRC);
+    click($("#a"));
+    expect($("#l").textContent).toBe("a1a2a3|");
+    expect($("#o").textContent).toBe("a3");
+    click($("#b"));
+    expect($("#l").textContent).toBe("b8|");
+    expect($("#o").textContent).toBe("B9");
+    click($("#c"));
+    expect($("#l").textContent).toBe("c|");
+    expect($("#o").textContent).toBe("C");
+  });
+});
+
+describe("runtime — leaving arms leave as §18.2 says", () => {
+  const SRC = prog(`function ret(k: K) -> string {
+    const y = match k { .A :> return "early", .B(n) :> { lift \`b\${n}\`; }, .C :> "c" };
+    @log = @log + "after";
+    return \`got:\${y}\`;
+}
+function bad(k: K)! -> E {
+    const y = match k { .A :> fail E.Big, .B(n) :> { if (n > 3) { fail E.Bad("big"); } lift n; }, .C :> 0 };
+    return y + 100;
+}
+function tryBad(k: K) -> string {
+    const r = bad(k) !{ .Big :> -1, .Bad(m) :> -2 };
+    return \`\${r}\`;
+}
+function loops(xs: int[]) -> int {
+    let s = 0;
+    outer: for (const x of xs) {
+        const v = match x { 1 :> { continue outer; }, 2 :> { break outer; }, _ :> { const t = x * 10; lift t; } };
+        s = s + v;
+    }
+    return s;
+}
+function retA() -> string { return ret(K.A); }
+function retB(n: int) -> string { return ret(K.B(n)); }
+function badA() -> string { return tryBad(K.A); }
+function badB(n: int) -> string { return tryBad(K.B(n)); }
+function badC() -> string { return tryBad(K.C); }
+function loops1() -> int { return loops([3, 1, 4, 2, 5]); }
+function loops2() -> int { return loops([1, 1, 6]); }`);
+  test("`return` leaves the function — the statement and the rest never run", async () => {
+    const { program } = await load(SRC, ["retA", "retB"]);
+    expect(program.retA()).toBe("early");
+    expect($("#o").textContent).toBe("");
+    expect(program.retB(3)).toBe("got:b3");
+  });
+  test("`fail` leaves the function with the failure (bare and inside the block)", async () => {
+    const { program } = await load(SRC, ["badA", "badB", "badC"]);
+    expect(program.badA()).toBe("-1");
+    expect(program.badB(9)).toBe("-2");
+    expect(program.badB(2)).toBe("102");
+    expect(program.badC()).toBe("100");
+  });
+  test("`continue outer` / `break outer` leave the loop body before the sum", async () => {
+    const { program } = await load(SRC, ["loops1", "loops2"]);
+    expect(program.loops1()).toBe(70);
+    expect(program.loops2()).toBe(60);
+  });
+});
+
+describe("runtime — nesting, `T | not`, literal subjects, payload binders, one subject evaluation", () => {
+  const SRC = prog(`function nested(k: K, j: K) -> string {
+    return match k {
+        .A :> match j {
+            .A :> { const q = "aa"; lift q; },
+            .B(m) :> return \`inner\${m}\`,
+            .C :> "ac"
+        },
+        .B(n) :> { const bb = match j { .A :> { lift \`\${n}A\`; }, else :> "x" }; lift \`b\${bb}\`; },
+        .C :> "c"
+    };
+}
+function maybe(s: string | not) -> string {
+    let r = "";
+    r = match s {
+        not :> { const z = "none"; lift z; },
+        _ :> { lift "some"; }
+    };
+    return r;
+}
+function lit(n: int) -> string {
+    const v = match n {
+        1 :> { const one = "one"; lift one; },
+        2 :> "two"
+    };
+    if (v is given) { return v; }
+    return "absent";
+}
+function pick(k: K) -> K { @log = @log + "p"; return k; }
+function once(k: K) -> string {
+    const v = match pick(k) { .A :> { lift "A"; }, .B(n) :> { lift \`\${n}\`; }, .C :> return "C" };
+    return v;
+}
+function n1() -> string { return nested(K.A, K.A); }
+function n2() -> string { return nested(K.A, K.B(5)); }
+function n3() -> string { return nested(K.A, K.C); }
+function n4() -> string { return nested(K.B(2), K.A); }
+function n5() -> string { return nested(K.B(2), K.C); }
+function n6() -> string { return nested(K.C, K.A); }
+function m1() -> string { return maybe(not); }
+function m2() -> string { return maybe("q"); }
+function o1() -> string { @log = ""; return once(K.B(4)); }
+function logv() -> string { return @log; }`);
+  test("a nested `match` in an arm, and a run-form `match` inside a run-form arm", async () => {
+    const { program } = await load(SRC, ["n1", "n2", "n3", "n4", "n5", "n6"]);
+    expect([program.n1(), program.n2(), program.n3(), program.n4(), program.n5(), program.n6()]).toEqual(["aa", "inner5", "ac", "b2A", "bx", "c"]);
+  });
+  test("a `T | not` subject: the `not` arm's block; a literal subject no arm takes gives `not`", async () => {
+    const { program } = await load(SRC, ["m1", "m2", "lit"]);
+    expect(program.m1()).toBe("none");
+    expect(program.m2()).toBe("some");
+    expect(program.lit(1)).toBe("one");
+    expect(program.lit(2)).toBe("two");
+    expect(program.lit(7)).toBe("absent");
+  });
+  test("the subject is evaluated once", async () => {
+    const { program } = await load(SRC, ["o1", "logv"]);
+    expect(program.o1()).toBe("4");
+    expect(program.logv()).toBe("p");
+  });
+});

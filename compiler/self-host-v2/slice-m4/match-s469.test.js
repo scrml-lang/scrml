@@ -202,9 +202,11 @@ describe("the plain-value match — §18", () => {
   });
   test("value-position limits: a block arm with statements, a leaving arm, a write — refused by name", () => {
     // s469 (§18.5): a bare last expression is E-ARM-TAIL-VALUE; with `lift` (the ruled form) the arm is
-    // still beyond Core's one-expression arm — refused by name
+    // built where the `match` is a statement's whole value (s486-match-block-arms: a `return` operand here,
+    // slice-m4/match-block-arms-s486.test.js) and still refused by name inside a larger expression
     expect(codes(prog(COLOR + `\n    function f() -> int {\n        return match @c {\n            .Red :> {\n                const a: int = 1;\n                a;\n            },\n            else :> 2\n        };\n    }`, `        <p>x</p>`))).toEqual(["E-ARM-TAIL-VALUE"]);
-    expect(codes(prog(COLOR + `\n    function f() -> int {\n        return match @c {\n            .Red :> {\n                const a: int = 1;\n                lift a;\n            },\n            else :> 2\n        };\n    }`, `        <p>x</p>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(prog(COLOR + `\n    function f() -> int {\n        return match @c {\n            .Red :> {\n                const a: int = 1;\n                lift a;\n            },\n            else :> 2\n        };\n    }`, `        <p>x</p>`))).toEqual([]);
+    expect(codes(prog(COLOR + `\n    function f() -> int {\n        return 1 + match @c {\n            .Red :> {\n                const a: int = 1;\n                lift a;\n            },\n            else :> 2\n        };\n    }`, `        <p>x</p>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     expect(codes(prog(COLOR + `\n    let <n:int=0/>`, `        <p>\${match @c { .Red :> @n = 1, else :> 2, }}</p>`))).toContain("E-BOOTSTRAP-UNSUPPORTED");
   });
 });

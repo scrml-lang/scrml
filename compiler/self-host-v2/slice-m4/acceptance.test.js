@@ -29,8 +29,7 @@ const STATUS = {
   "arms/single-expr-block": ["PASS", []],
   "arms/neg-tail-guard": ["PASS", ["E-ARM-TAIL-VALUE"]],
   "arms/neg-tail-plain": ["PASS", ["E-ARM-TAIL-VALUE"]],
-  // the ruled form, but a plain-value `match` arm with statements is beyond Core's one-expression arm
-  "arms/lift-plain-multi-unsupported": ["PASS", ["E-BOOTSTRAP-UNSUPPORTED"]],
+  "arms/lift-plain-multi": ["PASS", []],               // s486-match-block-arms (was -unsupported: refused)
   "arms/neg-lift-statement-arm": ["PASS", ["E-BOOTSTRAP-UNSUPPORTED"]],
   "arms/neg-lift-nested": ["PASS", ["E-BOOTSTRAP-UNSUPPORTED"]],
   "arms/if-value": ["PASS", []],                       // s475-boot-value-if-object-arm (was neg-if-value: refused)
