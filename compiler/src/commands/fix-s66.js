@@ -2033,6 +2033,15 @@ function lexicalMentions(src, name) {
   return [...s.matchAll(re)].map((m) => m.index).filter((at) => !(at > 0 && (isIdChar(s[at - 1]) || s[at - 1] === ".")) && !inLineComment(s, at));
 }
 
+/**
+ * Text that could be a §49 loop head impl#1 does not read — `for (cond)` (no `;`, no `of` / `in`) or a
+ * body-first `for { … }` (S469 loops; what the loop rules write). impl#1 builds SOMETHING for it, but not
+ * the loop, so the uses of a cell in such a file are not mechanical (a coarse superset: a false hit only
+ * refuses more). Without it a second run, reading the loop rules' output, could decide a cell the first
+ * run refused.
+ */
+const S49_LOOP_TEXT = /\bfor\s*\{|\bfor\s*\((?![^()]*;)(?![^()]*\b(?:of|in)\b)[^()]*(?:\([^()]*\)[^()]*)*\)/;
+
 /** Text that could be an import, a `use` declaration or a re-export (a coarse superset). */
 const IMPORT_TEXT = /\bimport\b|\buse\s+[A-Za-z_][\w-]*:|\bexport\b[^\n]*\bfrom\b/;
 
@@ -3115,6 +3124,7 @@ export function fixS66(source, opts = {}) {
 
     // The decision graph: every undecided cell, and every local / untyped function return of every
     // project file (inferred nodes — the bootstrap types them from what flows into them).
+    const loopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
     const cells = new Map([...undecided.keys()].map((n) => [n, { uses: [] }]));
     for (const name of untypedWritten.keys()) if (untypedCell(0, name)) cells.set(name, { uses: [], inferred: true });
     walks.forEach((w, fi) => {
@@ -3126,6 +3136,7 @@ export function fixS66(source, opts = {}) {
       if (resolver.resolveCell(0, name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
       if (halfMigrated) u.push({ cls: "unclear", why: HALF_MIGRATED });
       if (usesMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
+      if (loopHeads) u.push({ cls: "unclear", why: "the file / project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop" });
       if (usesUnknown) u.push({ cls: "unclear", why: `a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}` });
     }
     cellFiles.forEach((f, fi) => {

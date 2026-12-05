@@ -1745,6 +1745,13 @@ describe("§21 S486 — `:int` or `:number` from the cell's uses (literal + O35(
     expect(fix(wrapP(`<page route="/">\n    <x> = 5\n<p>\${@x}</p>\n</page>`)).output).toContain("<x:number=5/>");
   });
 
+  test("idempotence across the loop rules: a §49 `for (cond)` head (the loop rules' output) makes the uses unclear, so run 2 refuses what run 1 refused", () => {
+    // run 1 refuses `n` (impl#1 keeps the `while` expression as raw text) and rewrites the loop;
+    // run 2 reads `for (@n < 3)`, which impl#1 does not read as a loop — refused again, no edit
+    twice("${\n    <n> = 0\n    let x = while (@n < 3) { @n = @n + 1 lift @n };\n}\n<p>x</>\n");
+    refusedInt(wrapP(`<n> = 0\nfunction g() { for (@n < 3) { @n = @n + 1; } }\n<button onclick=g()>g</button>\n<p>\${@n}</p>`), "<n> = 0", "§49 loop head");
+  });
+
   test("a `^{}` in an UNRELATED scanned file (no import of this one) does not make the uses unclear; one in the file does", () => {
     const src = wrapP(`<n> = 0\n<p>\${@n}</p>`);
     expect(fix(src, { scanSources: { "other.scrml": "<program>\n^{ emit(\"x\") }\n<p>x</p>\n</program>\n" } }).output).toContain("<n:number=0/>");
