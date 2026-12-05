@@ -17,6 +17,6 @@ ${
     <button id="go" onclick={ @out = label(1) !{ .Transport(t) :> return }; }>go</button>
     <p id="c">${@out}</p>
     <card t:string="x"/> renders <b>x</b>
-    invariant (t != "") [nonEmpty]
+    invariant (t != "") [nonEmpty];
     <card t=(API_KEY)/>
 </program>

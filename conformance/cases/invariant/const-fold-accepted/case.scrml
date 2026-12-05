@@ -9,7 +9,7 @@
         let <start:int=0/>
         let <end:int=10/>
     </>
-    invariant (end - start <= LIM) [maxLen]
+    invariant (end - start <= LIM) [maxLen];
     <main>
         <p id="s">${@dateRange.start}</p>
     </main>

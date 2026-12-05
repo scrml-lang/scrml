@@ -14,7 +14,7 @@
     <tok:struct>
         let <v:string="a"/>
     </>
-    invariant (v != L) [notKey]
+    invariant (v != L) [notKey];
     let <out:string=""/>
     <main>
         <p>${@tok.v}${@out}</p>

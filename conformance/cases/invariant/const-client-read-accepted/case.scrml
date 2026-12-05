@@ -14,7 +14,7 @@
         let <start:int=0/>
         let <end:int=10/>
     </>
-    invariant (end - start <= MAX_NIGHTS) [maxNights]
+    invariant (end - start <= MAX_NIGHTS) [maxNights];
     let <out:string=""/>
     <main>
         <p id="m">${MAX_NIGHTS}</p>

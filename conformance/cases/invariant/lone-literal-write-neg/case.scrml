@@ -4,7 +4,7 @@
     <counter:struct>
         let <n:int=0/>
     </>
-    invariant (n >= 0) [nonNegative]
+    invariant (n >= 0) [nonNegative];
     function down() { @counter.n = -1; }
     <main>
         <button id="b" onclick=down()>${@counter.n}</button>

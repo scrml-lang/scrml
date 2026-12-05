@@ -5,7 +5,7 @@
         checkIn:  int,
         checkOut: int,
         nights:   int
-    } invariant (checkIn < checkOut) [validDateRange]
+    } invariant (checkIn < checkOut) [validDateRange];
     }
     let <booking:Booking=({ checkIn: 20240, checkOut: 20247, nights: 7 })/>
     <main>
