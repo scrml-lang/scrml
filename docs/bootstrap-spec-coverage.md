@@ -34,8 +34,8 @@ SPEC §47 (Output Name Encoding) was found unimplemented in the bootstrap with n
 | status | rows |
 |---|---:|
 | BUILT | 328 |
-| PARTIAL | 165 |
-| REFUSED-LOUD | 288 |
+| PARTIAL | 166 |
+| REFUSED-LOUD | 287 |
 | DEFERRED-RULED | 59 |
 | N/A | 222 |
 | SILENT-ACCEPT | 15 |
