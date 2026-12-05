@@ -24528,11 +24528,12 @@ ${
 
     // An arm's value (the value form): one expression — an expression arm, or
     // a `{ e }` block of one expression.
-    fn plainArmValue(env: Env, a: AArm, want: Type | not, st: AS) -> RX {
+    // `vm`: how a `void` arm is reported (voidArmDiag).
+    fn plainArmValue(env: Env, a: AArm, want: Type | not, vm: int, st: AS) -> RX {
         const body: AArmBody = a.body;
         return match body {
             .ArmExpr(e: x) :> plainValueExpr(env, x, want, st),
-            .ArmBlock(b: b) :> plainValueBlock(env, a, b, want, st)
+            .ArmBlock(b: b) :> plainValueBlock(env, a, b, want, vm, st)
         };
     }
 
@@ -24541,7 +24542,7 @@ ${
         return resolveExpr(env, x, want, st);
     }
 
-    fn plainValueBlock(env: Env, a: AArm, b: ABlock, want: Type | not, st: AS) -> RX {
+    fn plainValueBlock(env: Env, a: AArm, b: ABlock, want: Type | not, vm: int, st: AS) -> RX {
         if (b.stmts.length == 1) {
             const x: AExpr | not = evalOf(b.stmts[0]);
             if (x is given) return plainValueExpr(env, x, want, st);
@@ -24554,49 +24555,191 @@ ${
         if (bare is given) return plain(not, addDiag(resolveBlock(env, b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
         // s486: a block that yields (`lift`) or leaves is admitted only where the `match` is a
         // statement's whole value (plainArmValueRun) — here it is not; a block that does
-        // neither is a void arm, E-TYPE-001 in every position (voidArmMsg; one that lifts on each path: liftPathsDiag)
+        // neither is a void arm (voidArmDiag; one that lifts on each path: liftPathsDiag).
+        // s486 r1 (#2229 review NIT-1): two `lift`s on one path are E-LIFT-002 first, in every position
+        const lw: ArmLifts = armLiftsOf(a, b);
+        if (lw.seconds.length > 0) return plain(not, liftTwiceDiag(env, a, b, lw, st));
         if (a.lifted || armBlockLeaves(b)) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an interpolation), a `lift` operand, a lambda's body, a cell's or a file-scope initializer — is not in the bootstrap yet: Core's `match` arm is one expression there. It is admitted where the `match` is the whole value of a statement in a function or logic body — a block's `let` / `const` initializer (not a loop head's: a `for (let i = match …; …)` initializer runs before the loop, where no statement can stand), a `return` operand, an assignment statement's value: bind it first (`const v = match … { … };`) and use `v` here, or compute it in a function"));
-        const pl: int[] | not = armPathLifts(b);
-        if (pl is given) return plain(not, liftPathsDiag(env, a, b, pl, st));
-        return plain(not, addDiag(resolveArmStmts(withLift(env, LiftCtx.LiftArmValue([])), a, b, st), env.file, a.span, "E-TYPE-001", voidArmMsg(a)));
+        if (!armLiftsVoid(lw)) return plain(not, liftPathsDiag(env, a, b, liftNids(lw), st));
+        return plain(not, voidArmDiag(env, a, b, lw, vm, st));
     }
 
-    // s486 (#2226 review LOW-3) — the `lift`s that end the paths of an arm block that yields on
-    // each path by a `lift` in a nested block (`{ if (c) { lift q; } else { lift 2; } }`): every
-    // path ends in a `lift` or leaves, and some path lifts; `not` for any other block. Its LAST
-    // statement is that `lift`, or an `if` with an `else` whose branches each do the same (or
-    // leave). §18.5 admits the arm ("at most once on any path"); the bootstrap does not build it.
-    fn armPathLifts(b: ABlock) -> int[] | not {
-        if (b.stmts.length == 0) return not;
-        const s: AStmt = b.stmts[b.stmts.length - 1];
+    // s486 r1 (#2229 review LOW-1 / NIT-1) — the `lift`s of a value arm's block, path by path.
+    // §18.5: "`lift` in an arm block designates that arm's value at most once on any path"; §10.1:
+    // "two or more reachable `lift` statements on the same execution path … SHALL emit E-LIFT-002",
+    // and a `lift` does not end the block (statements may follow it). `ins`: the `lift` counts (0, 1,
+    // 2 = two or more) of the paths that reach the point walked — a path that leaves (`return`,
+    // `fail`, `break`, `continue`, a loop that never completes) is dropped. `lifts`: every `lift` the
+    // walk reached (an arm's closing `lift` — a.lifted, parsed as the last statement's expression —
+    // included); `seconds`: those reached by a path that had already lifted (E-LIFT-002). A loop's
+    // body is not walked: its `lift`s are not the arm's (resolveLift reports them by name).
+    type ArmLifts:struct = { ins: int[], lifts: AStmt[], seconds: AStmt[] }
+
+    fn armLiftsOf(a: AArm, b: ABlock) -> ArmLifts {
+        let w: ArmLifts = { ins: [0], lifts: [], seconds: [] };
+        const n: int = b.stmts.length;
+        let i: int = 0;
+        for (const s of b.stmts) {
+            if (a.lifted && i == n - 1) {
+                w = alLift(w, s);
+            } else {
+                w = alStmt(w, s);
+            }
+            i = i + 1;
+        }
+        return w;
+    }
+
+    fn alBlock(w0: ArmLifts, b: ABlock) -> ArmLifts {
+        let w: ArmLifts = w0;
+        for (const s of b.stmts) w = alStmt(w, s);
+        return w;
+    }
+
+    fn alLift(w: ArmLifts, s: AStmt) -> ArmLifts {
+        if (w.ins.length == 0) return w;
+        let out: int[] = [];
+        let again = false;
+        for (const c of w.ins) {
+            if (c > 0) again = true;
+            let nc: int = c + 1;
+            if (nc > 2) nc = 2;
+            if (out.indexOf(nc) < 0) out = out.concat([nc]);
+        }
+        let sec: AStmt[] = w.seconds;
+        if (again) sec = sec.concat([s]);
+        return { ins: out, lifts: w.lifts.concat([s]), seconds: sec };
+    }
+
+    fn alLeave(w: ArmLifts) -> ArmLifts {
+        return { ins: [], lifts: w.lifts, seconds: w.seconds };
+    }
+
+    // the paths of two branches, joined (`b`'s lists already hold `a`'s)
+    fn alJoin(a: ArmLifts, b: ArmLifts) -> ArmLifts {
+        let ins: int[] = a.ins;
+        for (const c of b.ins) {
+            if (ins.indexOf(c) < 0) ins = ins.concat([c]);
+        }
+        return { ins: ins, lifts: b.lifts, seconds: b.seconds };
+    }
+
+    fn alIf(w: ArmLifts, t: ABlock, el: ABlock | not) -> ArmLifts {
+        const wt: ArmLifts = alBlock(w, t);
+        const w2: ArmLifts = { ins: w.ins, lifts: wt.lifts, seconds: wt.seconds };
+        if (el is not) return alJoin(wt, w2);
+        return alJoin(wt, alBlock(w2, el));
+    }
+
+    fn alStmt(w: ArmLifts, s: AStmt) -> ArmLifts {
+        if (w.ins.length == 0) return w;
         const k: AStmtK = s.k;
-        if (k is .Lift) return [s.nid];
         return match k {
-            .If(cond: c, thenB: t, elseB: el) :> armIfPathLifts(t, el),
-            // no-default-arm: one question of a statement — is it an `if` whose branches lift
-            _ :> not
+            .Lift(what: x) :> alLift(w, s),
+            .Return(e: x) :> alLeave(w),
+            .Fail(f: x) :> alLeave(w),
+            .Break(label: x) :> alLeave(w),
+            .Continue(label: x) :> alLeave(w),
+            .If(cond: c, thenB: t, elseB: el) :> alIf(w, t, el),
+            .Given(name: n, subject: x, body: gb) :> alIf(w, gb, not),
+            .For(f: lf) :> alFor(w, lf),
+            // no-default-arm: one question of a statement — does it lift, leave or branch
+            _ :> w
         };
     }
 
-    fn armIfPathLifts(t: ABlock, el: ABlock | not) -> int[] | not {
-        if (el is not) return not;
-        const a: int[] | not = armBranchPathLifts(t);
-        const b: int[] | not = armBranchPathLifts(el);
-        if (a is not || b is not) return not;
-        const both: int[] = a.concat(b);
-        if (both.length == 0) return not;
-        return both;
+    fn alFor(w: ArmLifts, lf: AFor) -> ArmLifts {
+        if (loopNeverCompletes(lf)) return alLeave(w);
+        return w;
     }
 
-    // a branch: its path `lift`s, or none when it leaves on every path
-    fn armBranchPathLifts(b: ABlock) -> int[] | not {
-        if (armBlockLeaves(b)) return [];
-        return armPathLifts(b);
+    // Does some path through the arm reach its end without a `lift` (a `void` arm, §18.5)? An arm
+    // whose every path leaves (its walk reaches the end on no path) and that armBlockLeaves does not
+    // call leaving (a statement after a leave) is `void` too, as before.
+    fn armLiftsVoid(w: ArmLifts) -> boolean {
+        return w.ins.length == 0 || w.ins.indexOf(0) >= 0;
+    }
+
+    fn liftNids(w: ArmLifts) -> int[] {
+        let out: int[] = [];
+        for (const s of w.lifts) out = out.concat([s.nid]);
+        return out;
+    }
+
+    // E-LIFT-002 at each second `lift` on a path (§10.1); the arm's `lift`s resolved quietly.
+    fn liftTwiceDiag(env: Env, a: AArm, b: ABlock, w: ArmLifts, st0: AS) -> AS {
+        let st: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), a, b, st0);
+        for (const s of w.seconds) st = addDiag(st, env.file, s.span, "E-LIFT-002", "a second `lift` on one path of arm `" + patLabel(a.pat) + "` — a path through this arm has already lifted its value: \"`lift` in an arm block designates that arm's value at most once on any path\" (§18.5; §10.1: two or more reachable `lift` statements on the same execution path are E-LIFT-002). Keep the one `lift` that designates the arm's value on each path");
+        return st;
+    }
+
+    // s486 r1 (#2229 review MED-1) — how a `void` arm of a value `match` is reported (`vm`, set by
+    // plainMatch): 0 — the `match` has a value arm beside it: E-TYPE-001 at the arm (voidArmMsg, the
+    // ruling); 1 — every arm is `void` or leaves and the value is used: the `match` is reported ONCE
+    // (allVoidMsg), the arm quietly; 2 — every arm is `void` or leaves and the `match` is the `return`
+    // operand of a `-> void` function, which §18.3 makes valid: refused by name (INTERIM, retVoidMsg).
+    // Either way the arm's `lift`s, on the paths that do lift, are resolved quietly (#2229 LOW-1: the
+    // arm is not "legal but unbuilt").
+    fn voidArmDiag(env: Env, a: AArm, b: ABlock, w: ArmLifts, vm: int, st0: AS) -> AS {
+        const st: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), a, b, st0);
+        if (vm == 1) return st;
+        if (vm == 2) return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", retVoidMsg(a));
+        return addDiag(st, env.file, a.span, "E-TYPE-001", voidArmMsg(a));
+    }
+
+    // 0: an arm with a value (an expression, a one-expression brace, a `lift` on some path, a bare
+    // tail); 1: a `void` arm (a statement block with no `lift` on some path); 2: neither — it leaves on
+    // every path, holds a direct `defer`, or is one write (each reported, or not, on its own).
+    fn armValueKind(a: AArm) -> int {
+        const body: AArmBody = a.body;
+        const b: ABlock | not = match body {
+            .ArmExpr(e: x) :> not,
+            .ArmBlock(b: bb) :> bb
+        };
+        if (b is not) return 0;
+        const one: AExpr | not = oneEvalOf(b);
+        if (one is given) {
+            if (isWriteExpr(one)) return 2;
+            return 0;
+        }
+        if (directDefer(b) is given) return 2;
+        if (bareTail(a, b) is given) return 0;
+        if (a.lifted) return 0;
+        if (armBlockLeaves(b)) return 2;
+        const w: ArmLifts = armLiftsOf(a, b);
+        if (w.lifts.length > 0 && !armLiftsVoid(w)) return 0;
+        if (w.seconds.length > 0) return 0;
+        return 1;
+    }
+
+    // s486 r1 (#2229 review MED-1) — plainMatch's `vm` for a value `match`: 0 when some arm has a
+    // value (or no arm is `void`); otherwise 2 for the `return` operand of a `-> void` function
+    // (resolveMaybeExpr marks it stmtCall: "in a VOID function, `return f()` passes `void` on"), 1
+    // anywhere else.
+    fn voidMode(env: Env, e: AExpr, arms: AArm[]) -> int {
+        let anyValue = false;
+        let anyVoid = false;
+        for (const a of arms) {
+            const k: int = armValueKind(a);
+            if (k == 0) anyValue = true;
+            if (k == 1) anyVoid = true;
+        }
+        if (anyValue || !anyVoid) return 0;
+        if (env.fx.stmtCall == e.nid && env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand") return 2;
+        return 1;
+    }
+
+    fn allVoidMsg() -> string {
+        return "every arm of this `match` produces `void` — none yields a value (`lift <expr>;`, or an expression arm), each runs statements or leaves — so the `match` has type `void` and is a statement (§18.4 rule 4, §18.3), but its value is used here: `void` is not assignable (§18.3, E-TYPE-001: void not assignable). Use the `match` as a statement, or give each arm its value with `lift <value>;`";
+    }
+
+    fn retVoidMsg(a: AArm) -> string {
+        return "arm `" + patLabel(a.pat) + "` of a `match` returned from a `-> void` function produces no value, and no arm does: the `match` is `void`, which §18.3 makes valid there (\"If the function is explicitly typed as `-> void`, this is valid\"), but the bootstrap does not build it yet (g-boot-return-void-match-s486) — write the `match` as a statement, then `return;`";
     }
 
     // The arm that lifts on each path, reported once (its `lift`s resolved quietly: LiftArmValue).
     fn liftPathsDiag(env: Env, a: AArm, b: ABlock, tails: int[], st: AS) -> AS {
-        return addDiag(resolveBlock(withLift(env, LiftCtx.LiftArmValue(tails)), b, st), env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift` (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
+        return addDiag(resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(tails)), a, b, st), env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift`, and no other (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
     }
 
     // s486 (ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: "Compile error
@@ -24604,7 +24747,9 @@ ${
     // arm of a `match` whose value is used that neither yields (`lift`) nor leaves on every
     // path is E-TYPE-001 (§18.4): §18.5 gives it the type `void` ("a block arm with no `lift` has
     // result type `void`"), which no value unifies with — as §19.4.3's E-ERROR-012 refuses a
-    // falling-through `!{}` value arm. Reported in every value position, once, at the arm.
+    // falling-through `!{}` value arm. Reported in every value position, once, at the arm — when
+    // the `match` has a value arm beside it (s486 r1, #2229 review MED-1: an all-`void` `match` is
+    // §18.3's, voidMode).
     fn voidArmMsg(a: AArm) -> string {
         return "arm `" + patLabel(a.pat) + "` of a `match` whose value is used produces no value — its block neither yields with `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path, so its type is `void` (§18.5), which unifies with no arm value (§18.4, E-TYPE-001). End the arm with `lift <value>;` — `lift not;` for an explicit absent value — or use the `match` as a statement and write the result in each arm";
     }
@@ -24673,15 +24818,15 @@ ${
     // order (their locals in scope for the value); a leaving arm yields none (§18.4). Every
     // value is a statement's whole value here (withWholePre): the lowering places what it
     // needs first — a nested such `match`, a handling form's Attempt — inside the arm.
-    fn plainArmValueRun(env: Env, a: AArm, want: Type | not, st: AS) -> RX {
+    fn plainArmValueRun(env: Env, a: AArm, want: Type | not, vm: int, st: AS) -> RX {
         const body: AArmBody = a.body;
         return match body {
             .ArmExpr(e: x) :> plainValueExpr(withWholePre(env, x.nid), x, want, st),
-            .ArmBlock(b: b) :> plainRunBlock(env, a, b, want, st)
+            .ArmBlock(b: b) :> plainRunBlock(env, a, b, want, vm, st)
         };
     }
 
-    fn plainRunBlock(env0: Env, a: AArm, b: ABlock, want: Type | not, st0: AS) -> RX {
+    fn plainRunBlock(env0: Env, a: AArm, b: ABlock, want: Type | not, vm: int, st0: AS) -> RX {
         // §18.5: "`lift` in an arm block designates that arm's value" — a `lift` that is not the
         // block's closing one reaches no bound loop around the `match` (armLift's LiftInArm: it is
         // refused by name, as in a `!{}` value arm)
@@ -24689,14 +24834,18 @@ ${
         const one: AExpr | not = oneEvalOf(b);
         if (one is given) return plainValueExpr(withWholePre(env, one.nid), one, want, st0);
         const dsp: AStmt | not = directDefer(b);
-        if (dsp is given) return plainValueBlock(env, a, b, want, st0);
-        if (bareTail(a, b) is given) return plainValueBlock(env, a, b, want, st0);
+        if (dsp is given) return plainValueBlock(env, a, b, want, vm, st0);
+        if (bareTail(a, b) is given) return plainValueBlock(env, a, b, want, vm, st0);
+        if (!a.lifted && armBlockLeaves(b)) return plain(not, resolveBlock(env, b, st0));
+        // s486 r1 (#2229 review NIT-1 / LOW-1): the arm's `lift`s, path by path (armLiftsOf)
+        const lw: ArmLifts = armLiftsOf(a, b);
+        if (lw.seconds.length > 0) return plain(not, liftTwiceDiag(env, a, b, lw, st0));
         if (!a.lifted) {
-            if (armBlockLeaves(b)) return plain(not, resolveBlock(env, b, st0));
-            const pl: int[] | not = armPathLifts(b);
-            if (pl is given) return plain(not, liftPathsDiag(env, a, b, pl, st0));
-            return plain(not, addDiag(resolveBlock(env, b, st0), env.file, a.span, "E-TYPE-001", voidArmMsg(a)));
+            if (!armLiftsVoid(lw)) return plain(not, liftPathsDiag(env, a, b, liftNids(lw), st0));
+            return plain(not, voidArmDiag(env, a, b, lw, vm, st0));
         }
+        // a closing `lift` with another `lift` on another path (`{ if (c) { lift 1; return; } lift 2; }`)
+        if (lw.lifts.length > 1) return plain(not, liftPathsDiag(env, a, b, liftNids(lw), st0));
         // `{ statement* lift expression }`
         const n: int = b.stmts.length;
         const last: AExpr | not = evalOf(b.stmts[n - 1]);
@@ -24747,6 +24896,10 @@ ${
         // whole value whose lowering places statements before it (FailCtx whole + pre), and an
         // arm runs statements (armRunsStmts)
         let run = false;
+        // s486 r1 (#2229 review MED-1): how a `void` arm is reported (voidMode)
+        let vm: int = 0;
+        if (!stmt) vm = voidMode(env, e, arms);
+        if (vm == 1) st = addDiag(st, env.file, e.span, "E-TYPE-001", allVoidMsg());
         if (!stmt && env.fx.whole == e.nid && env.fx.pre == e.nid) {
             for (const a0 of arms) {
                 if (armRunsStmts(a0)) run = true;
@@ -24819,12 +24972,12 @@ ${
             if (stmt) {
                 st = resolveArmBody(ra.env, a, a.body, { stmt: true, subj: subj, isMatch: true, what: "", want: not }, st);
             } else if (run) {
-                const rr: RX = plainArmValueRun(ra.env, a, want, st);
+                const rr: RX = plainArmValueRun(ra.env, a, want, vm, st);
                 st = rr.st;
                 if (want is not) want = rr.x.ty;
                 if (result is not) result = rr.x.ty;
             } else {
-                const rv: RX = plainArmValue(ra.env, a, want, st);
+                const rv: RX = plainArmValue(ra.env, a, want, vm, st);
                 st = rv.st;
                 if (want is not) want = rv.x.ty;
                 if (result is not) result = rv.x.ty;
@@ -25832,11 +25985,14 @@ ${
         const n: int = b.stmts.length;
         if (n == 0) return fallsThrough(env, a, cx, st0);
         const last: AExpr | not = evalOf(b.stmts[n - 1]);
+        // s486 r1 (#2229 review NIT-1 / LOW-1): the arm's `lift`s, path by path (armLiftsOf)
+        const lw: ArmLifts = armLiftsOf(a, b);
+        if (lw.seconds.length > 0) return liftTwiceDiag(env, a, b, lw, st0);
         if (last is not) {
-            const pl: int[] | not = armPathLifts(b);
-            if (pl is given && !a.lifted) return liftPathsDiag(env, a, b, pl, st0);
-            return fallsThrough(env, a, cx, resolveBlock(env, b, st0));
+            if (!a.lifted && !armLiftsVoid(lw)) return liftPathsDiag(env, a, b, liftNids(lw), st0);
+            return fallsThrough(env, a, cx, resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(lw))), b, st0));
         }
+        if (a.lifted && lw.lifts.length > 1) return liftPathsDiag(env, a, b, liftNids(lw), st0);
         // s469 (§18.5, RULED S469 "block arms yield with `lift`"): a statement-holding
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
         // (resolved as before, so it adds no cascade)

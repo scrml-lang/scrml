@@ -122,14 +122,15 @@ function f(k: K) -> string {
     return ys;
 }`))).toEqual([UNSUP]);
   });
-  test("§18.5: a `lift` that is not the arm block's closing one is refused — it never appends to a bound loop around the `match`", () => {
+  // s486-analyze-voidarm r1 (#2229 review NIT-1): a branch `lift` before the closing one is a second
+  // `lift` on that path — E-LIFT-002 (§10.1), not a refusal by name; it still appends to no loop
+  test("§18.5: a `lift` before the arm block's closing one on its path is E-LIFT-002 — it never appends to a bound loop around the `match`", () => {
     const inFn = prog(`function f(k: K, c: bool) -> int {
     const v = match k { .A :> { if (c) { lift 1; } lift 2; }, else :> 3 };
     return v;
 }`);
-    expect(codes(inFn)).toEqual([UNSUP]);
-    expect(diag(inFn, UNSUP).message).toContain("is not the arm's closing statement");
-    expect(diag(inFn, UNSUP).message).toContain("at most once on any path");
+    expect(codes(inFn)).toEqual(["E-LIFT-002"]);
+    expect(diag(inFn, "E-LIFT-002").message).toContain("at most once on any path");
     const inLoop = prog(`function g(xs: int[], c: bool) -> int[] {
     const ys = for (const x of xs) {
         const v = match x { 1 :> { if (c) { lift 100; } lift 2; }, _ :> x };
@@ -137,8 +138,15 @@ function f(k: K) -> string {
     };
     return ys;
 }`);
-    expect(codes(inLoop)).toEqual([UNSUP]);
-    expect(diag(inLoop, UNSUP).message).toContain("is not the arm's closing statement");
+    expect(codes(inLoop)).toEqual(["E-LIFT-002"]);
+  });
+  test("a `lift` in a statement loop inside a value arm is still refused by name", () => {
+    const src = prog(`function f(k: K, xs: int[]) -> int {
+    const v = match k { .A :> { for (const z of xs) { lift z; } lift 2; }, else :> 3 };
+    return v;
+}`);
+    expect(codes(src)).toEqual([UNSUP]);
+    expect(diag(src, UNSUP).message).toContain("is not the arm's closing statement");
   });
   test("a bare tail after a statement stays E-ARM-TAIL-VALUE; a direct `defer` stays E-DEFER-UNSUPPORTED-SITE", () => {
     expect(codes(prog(`function f(k: K) -> string {
