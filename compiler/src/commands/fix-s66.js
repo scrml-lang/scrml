@@ -1541,6 +1541,12 @@ export function useEvents(root, cx) {
   const mentions = (obj, sink, x) => { for (const nm of deepMentions(obj)) push(nm, sink, x); };
   const nonInt = (e) => nonIntShape(e, cx.nonIntCell);
   const sinkNode = (id) => ({ k: "node", id });
+  /** A whole-value write `@y = v`: into `@y`'s declared type when it has one (so an array / object
+   *  literal's members resolve against it), else into the cell (decided in classify). */
+  const cellSink = (y) => {
+    const t = cx.declType ? cx.declType(y) : null;
+    return t ? sinkType(t) : sinkCell(y);
+  };
   /** Declare an untyped local in the current scope: its initializer flows into it. */
   const newLocal = (name, x) => {
     const id = `~${++localSeq}:${name}`;
@@ -1654,7 +1660,7 @@ export function useEvents(root, cx) {
         if (t && t.kind === "ident" && typeof t.name === "string" && t.name.startsWith("@")) {
           const y = t.name.slice(1);
           push(y, SINK_NEUTRAL, x); // the target: its write is judged by intWriteVerdict
-          if (["=", "+=", "-=", "*=", "%="].includes(e.op)) return sub(v, sinkCell(y));
+          if (["=", "+=", "-=", "*=", "%="].includes(e.op)) return sub(v, e.op === "=" ? cellSink(y) : sinkCell(y));
           if (e.op === "/=") return sub(v, SINK_DIV);
           return sub(v, sinkUnclear(`the value of \`${e.op}\``));
         }
@@ -1847,7 +1853,7 @@ export function useEvents(root, cx) {
           const ann = typeof n.typeAnnotation === "string" && n.typeAnnotation.trim() ? n.typeAnnotation.trim() : null;
           // a write `@x = v` (impl#1 builds it as a non-structural state-decl): the target `@x` itself
           if (!isCellDecl(n) && typeof n.name === "string") push(n.name, SINK_NEUTRAL, xm);
-          E("initExpr", ann ? sinkType(ann) : sinkCell(n.name), isCellDecl(n) ? n : null);
+          E("initExpr", ann ? sinkType(ann) : isCellDecl(n) ? sinkCell(n.name) : cellSink(n.name), isCellDecl(n) ? n : null);
           break;
         }
         case "let-decl":
@@ -2766,6 +2772,18 @@ export function fixS66(source, opts = {}) {
   // (the fixed file, its import closure, the scanned target files) it makes every cell `let` /
   // int-unknown (S239 re-review r5 — was the fixed file only). Additional fail-closed only.
   const hasMeta = [src, ...project.map(([, s]) => s), ...scanOnly.map(([, s]) => s)].some((s) => typeof s === "string" && /\^\{/.test(s));
+  // For the USES of a cell (S486): a `^{}` in the file or its import closure, or in a scanned file that
+  // impl#1 reads as importing this one (or cannot read); an unrelated file of the target tree reads no
+  // cell here.
+  const importsThis = (p, s) => {
+    const me = moduleEdges(absKey(filePath, p), s);
+    if (me.edges.includes(resolve(filePath))) return true;
+    // what impl#1 could not read: a front-end error hides an import only where import text exists
+    const frontEndOnly = me.unresolved.every((u) => u.startsWith("front end "));
+    return me.unresolved.length > 0 && (!frontEndOnly || IMPORT_TEXT.test(s));
+  };
+  const usesMeta = [src, ...project.map(([, s]) => s)].some((s) => typeof s === "string" && /\^\{/.test(s))
+    || scanOnly.some(([p, s]) => typeof s === "string" && /\^\{/.test(s) && importsThis(p, s));
   const markupStarts = new Set();
 
   walkAst(ast, (n, stack) => {
@@ -3091,7 +3109,9 @@ export function fixS66(source, opts = {}) {
         return { params: Array.isArray(n.params) ? n.params : [], node: n, untypedReturn: !(typeof n.returnTypeAnnotation === "string" && n.returnTypeAnnotation.trim()) };
       };
     };
-    const walks = cellFiles.map((f, fi) => useEvents(f.ast, { sig: sigOf(fi), fields, nonIntCell: (x) => nonIntCell(fi, x), filePath: f.path, source: f.source ?? "" }));
+    const walks = cellFiles.map((f, fi) => useEvents(f.ast, { sig: sigOf(fi), fields, nonIntCell: (x) => nonIntCell(fi, x), filePath: f.path, source: f.source ?? "",
+      // only an ANNOTATED declaration — an undecided / untyped cell stays a `cell` sink
+      declType: (x) => { const r = resolver.resolveCell(fi, x); const d = r && r.decls.length === 1 ? r.decls[0] : null; return d && typeof d.typeAnnotation === "string" && d.typeAnnotation.trim() ? d.typeAnnotation.trim() : null; } }));
 
     // The decision graph: every undecided cell, and every local / untyped function return of every
     // project file (inferred nodes — the bootstrap types them from what flows into them).
@@ -3105,7 +3125,7 @@ export function fixS66(source, opts = {}) {
       const u = cells.get(name).uses;
       if (resolver.resolveCell(0, name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
       if (halfMigrated) u.push({ cls: "unclear", why: HALF_MIGRATED });
-      if (hasMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
+      if (usesMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
       if (usesUnknown) u.push({ cls: "unclear", why: `a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}` });
     }
     cellFiles.forEach((f, fi) => {

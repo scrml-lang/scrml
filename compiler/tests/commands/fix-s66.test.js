@@ -1657,6 +1657,7 @@ describe("§21 S486 — `:int` or `:number` from the cell's uses (literal + O35(
     "a string position argument": `<s> = "abc"\n<p>\${@s.slice(0, @b)}</p>`,
     "an untyped local flowing into `int`": `function h() -> int { let y = @b; let z: int = y; return z; }\n<p>\${h()}</p>`,
     "an untyped function's return flowing into `int`": `function take() { return @b; }\n<i>: int = 0\nfunction g() { @i = take(); }\n<button onclick=g()>g</button>`,
+    "an `int` field of a struct element written into a typed tape": `type O:struct = { id: int }\n<os>: O[] = []\nfunction add() { @os = [...@os, { id: @b }]; }\n<button onclick=add()>a</button>`,
   };
   const NUM_POS = {
     "an operand of `/`": `<p>\${@b / 2}</p>`,
@@ -1742,6 +1743,12 @@ describe("§21 S486 — `:int` or `:number` from the cell's uses (literal + O35(
   test("a front-end error in a file with no import text hides no file (uses known); a project file that cannot be resolved does", () => {
     // impl#1 reports E-PAGE-ROUTE-ATTR-FORBIDDEN here; the file can import nothing
     expect(fix(wrapP(`<page route="/">\n    <x> = 5\n<p>\${@x}</p>\n</page>`)).output).toContain("<x:number=5/>");
+  });
+
+  test("a `^{}` in an UNRELATED scanned file (no import of this one) does not make the uses unclear; one in the file does", () => {
+    const src = wrapP(`<n> = 0\n<p>\${@n}</p>`);
+    expect(fix(src, { scanSources: { "other.scrml": "<program>\n^{ emit(\"x\") }\n<p>x</p>\n</program>\n" } }).output).toContain("<n:number=0/>");
+    refusedInt(wrapP(`<n> = 0\n^{ emit("x") }\n<p>\${@n}</p>`), "<n> = 0", "`^{}` meta block");
   });
 
   test("decideIntCells: groups, closure directions, inferred nodes", () => {
