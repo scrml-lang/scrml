@@ -18,7 +18,8 @@
 //     `url(…)` verbatim (an `@` inside them is text); comments dropped.
 //   - inside a rule, `@apply <utility>…;` (§26.8, s486): each utility's
 //     declarations inlined in source order (the table: tailwind.scrml), then a
-//     property-level last-wins dedup over the rule; E-APPLY-VARIANT-UNSUPPORTED /
+//     property-level last-wins dedup over the `@apply` expansions (author-written
+//     declarations are never dropped); E-APPLY-VARIANT-UNSUPPORTED /
 //     E-APPLY-NON-INLINABLE-UTILITY / E-APPLY-UNKNOWN-UTILITY per refused token.
 //
 // WHAT IT REFUSES (each with a span the author can act on):
@@ -941,8 +942,24 @@ ${
         let cs: CS = cs0;
         let end: int = stop;
         for (; end > at && isSpace(charAt(s, end - 1)); ) { end = end - 1; }
-        const text: string = stripComments(s.substring(at + 6, stop));
         let out: ACssDecl[] = [];
+        // an unterminated string in the directive: one report at its quote, as a declaration
+        // value's gets (`parseValue`) — not a token list read on through the rest of the block
+        let q: int = at + 6;
+        for (; q < stop; ) {
+            const c: string = charAt(s, q);
+            if (isQuote(c)) {
+                const k: int = skipString(s, q, stop);
+                if (k < 0) return { decls: out, cs: withErr(cs, syntax("this CSS string is never closed — close it with `" + c + "` on the same line", q, q + 1)), ok: false };
+                q = k;
+            } else if (atComment(s, q)) {
+                const k: int = skipComment(s, q, stop);
+                q = k < 0 ? stop : k;
+            } else {
+                q = q + 1;
+            }
+        }
+        const text: string = stripComments(s.substring(at + 6, stop));
         if (text.indexOf("$" + LB()) >= 0) {
             return { decls: out, cs: withErr(cs, syntax("`$" + LB() + "…" + RB() + "` is never allowed inside a `#" + LB() + RB() + "` block (§9.1, ruled S469) — an `@apply` names its utilities literally", at, end)), ok: false };
         }
@@ -989,16 +1006,22 @@ ${
         return { decls: out, cs: cs, ok: ok };
     }
 
-    // Keep each property's LAST declaration only, at its position (impl#1 dedupeLastWins).
-    fn lastWins(ds: ACssDecl[]) -> ACssDecl[] {
+    // §26.8 last-wins over the `@apply` expansions only (ruling:user-voice-scrml.md-S486-apply-dedup-own-only):
+    // an `@apply`-made declaration (`fromApply[i]`) is dropped when a LATER `@apply`-made one sets the
+    // same property; an author-written declaration is never dropped and never drops one — so a vendor
+    // fallback (`display: -webkit-box; display: flex;`) survives, and an author declaration and an
+    // `@apply` one for the same property both stay, in source order (the CSS cascade picks the later).
+    fn lastWins(ds: ACssDecl[], fromApply: boolean[]) -> ACssDecl[] {
         let out: ACssDecl[] = [];
         let i = 0;
         for (; i < ds.length; ) {
             let later = false;
-            let k: int = i + 1;
-            for (; k < ds.length; ) {
-                if (ds[k].prop == ds[i].prop) later = true;
-                k = k + 1;
+            if (fromApply[i]) {
+                let k: int = i + 1;
+                for (; k < ds.length; ) {
+                    if (fromApply[k] && ds[k].prop == ds[i].prop) later = true;
+                    k = k + 1;
+                }
             }
             if (!later) out = out.concat([ds[i]]);
             i = i + 1;
@@ -1033,6 +1056,7 @@ ${
         }
         // the body: declarations separated by `;`
         let decls: ACssDecl[] = [];
+        let fromApply: boolean[] = [];
         let applied = false;
         let j: int = open + 1;
         let going = true;
@@ -1057,6 +1081,7 @@ ${
                     const ar: ApplyDeclsR = applyDecls(cs, j, st.pos);
                     cs = ar.cs;
                     decls = decls.concat(ar.decls);
+                    for (const x of ar.decls) { fromApply = fromApply.concat([true]); }
                     if (!ar.ok) ok = false;
                     applied = true;
                 } else if (n == "apply") {
@@ -1082,6 +1107,7 @@ ${
                     const d: ACssDecl | not = dr.d;
                     if (d is given) {
                         decls = decls.concat([d]);
+                        fromApply = fromApply.concat([false]);
                     } else {
                         ok = false;
                     }
@@ -1091,9 +1117,9 @@ ${
         }
         if (!ok) return { r: not, cs: cs };
         // §26.8: "a property-level last-wins dedup collapses the duplicate composing-family
-        // shorthands … into one while the distinct `--tw-*` setters survive" (impl#1 emit-css.ts
-        // dedupeLastWins: over the whole rule, once it holds an `@apply`)
-        if (applied) decls = lastWins(decls);
+        // shorthands … into one while the distinct `--tw-*` setters survive" — over the `@apply`
+        // expansions only (§26.8.1; impl#1 emit-css.ts dedupeLastWins also drops author declarations)
+        if (applied) decls = lastWins(decls, fromApply);
         const r: ACssRule = { nid: cs.nid, span: mkSpan(start, close + 1), sel: arms, decls: decls };
         return { r: r, cs: bump(cs) };
     }
