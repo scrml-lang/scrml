@@ -304,4 +304,43 @@ ${outside}
     const js = mods.print.printProgram(clean(owner(`<svg><foreignObject><template>${CTL}</template></foreignObject></svg>`)), "o.client.js", "scrml-runtime.js").js;
     expect(gateList(js)).toBe("");
   });
+
+  // #2237 review LOW-1: programExt's cut also reads the `<slot/>` position table (core.scrml slotContentPos), so
+  // slot content is judged where the used declaration's `<slot/>` stands. Mutant M2 (programExt handed an EMPTY
+  // slot-position table) passed every test above and returned these shapes to blocked-forever (fail closed).
+  const withX = (renders, outside) =>
+    owner(outside).replace(`function save()`, `<x note:string="x">\n    let <z:int=0/>\n</>\nrenders ${renders}\nfunction save()`);
+  const printed = (src) => mods.print.printProgram(clean(src), "o.client.js", "scrml-runtime.js").js;
+
+  test("M2 pin (A10) — a `form=\"f\"` control in slot content placed at an inert `<slot/>` (`<div><template><slot/></template></div>`): not joined, the submit runs", async () => {
+    const { js } = await load(withX(`<div><template><slot/></template></div>`, `<x>${CTL}</x>`));
+    expect(gateList(js)).toBe("");
+    expect(document.querySelectorAll("input").length).toBe(0);
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+
+  test("…control: the same slot content at a live `<slot/>` joins f (blocked empty, runs when filled)", async () => {
+    const { js } = await load(withX(`<div><slot/></div>`, `<x>${CTL}</x>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
+    expect(submit().defaultPrevented).toBe(true);
+    expect(after()).toBe("0");
+    type($("input"), "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+
+  // B2 / B3: `x` renders `<template><slot/></template>` and is used once in HTML (its `<template>` is HTML: the
+  // slot inert) and once in SVG (a foreign `template`: the slot live). Slot content is judged per use.
+  test("M2 pin (B2) — x used in HTML and in SVG, the control in the SVG use's slot content: live there, joins f", () => {
+    const js = printed(withX(`<template><slot/></template>`,
+      `<x><i>a</i></x><svg><x><foreignObject>${CTL}</foreignObject></x></svg>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
+  });
+
+  test("M2 pin (B3) — the same pair, the control in the HTML use's slot content: inert there, not joined", () => {
+    const js = printed(withX(`<template><slot/></template>`,
+      `<x>${CTL}</x><svg><x><foreignObject><i>a</i></foreignObject></x></svg>`));
+    expect(gateList(js)).toBe("");
+  });
 });
