@@ -1204,6 +1204,33 @@ describe("§16 O35(d) — untyped non-literal own values (§66.3 rules 5–10)",
     expect(blocked(wrapP(`<a>: int = 4\n<d> = @a / 2\n<p>\${@d}</p>`), "E-INT-DIVISION").output).toContain("<d> = @a / 2");
   });
 
+  // S239 r1 HIGH-2: `<a> = 5` is `int` by §66.3 rule 3 but the twin spells it `:number`; a cell
+  // reading it is `int` by rule 5(c), and was WRITTEN `:number` — feeding `<c>: int` (E-TYPE-031).
+  test("NEGATIVE (r1 HIGH-2): an int read through a cell the twin spells `:number` never feeds an `int` reader", () => {
+    let r = blocked(wrapP(`<a> = 5\n<b> = @a + 1\n<c>: int = @b\n<p>\${@c}</p>`), "feeds an `int`-typed reader");
+    expect(r.output).toContain("<b> = @a + 1");
+    expect(r.output).not.toContain("<b:number");
+    // transitively: b → d → the int reader (b, not an int reader, is spelled number; d is reported)
+    r = blocked(wrapP(`<a> = 5\n<b> = @a + 1\n<d> = @b * 2\n<c>: int = @d\n<p>\${@c}</p>`), "feeds an `int`-typed reader");
+    expect(r.output).toContain("let <b:number=(@a + 1)/>");
+    expect(r.output).toContain("<d> = @b * 2");
+    // hex and negative integer literals are `int` too
+    for (const lit of ["0x10", "-5"]) {
+      r = blocked(wrapP(`<a> = ${lit}\n<b> = @a + 1\n<c>: int = @b\n<p>\${@c}</p>`), "feeds an `int`-typed reader");
+      expect(r.output).toContain("<b> = @a + 1");
+    }
+    // through `.length` (literal-only int) the same
+    r = blocked(wrapP(`<xs> = [1, 2]\n<n> = @xs.length\n<m> = @n + 1\n<c>: int = @m\n<p>\${@c}</p>`), "feeds an `int`-typed reader");
+    expect(r.output).toContain("<m> = @n + 1");
+  });
+
+  test("(r1 HIGH-2) a spelled-number int with no int reader is written `:number`, mixed with a declared int too", () => {
+    const out = clean(wrapP(`<a> = 5\n<k>: int = 2\n<b> = @a + 1\n<e> = @a + @k\n<h> = @a / 2\n<p>\${@b}\${@e}\${@h}</p>`));
+    expect(out).toContain("let <b:number=(@a + 1)/>");
+    expect(out).toContain("let <e:number=(@a + @k)/>");
+    expect(out).toContain("let <h:number=(@a / 2)/>");
+  });
+
   test("rule 9: a server cell gets its type WRITTEN (the boundary requires `:T`)", () => {
     expect(clean(wrapP(`<a> = 1\n<b server> = @a * 2\n<p>\${@b}</p>`))).toContain("let <b:number=(@a * 2) server/>");
   });

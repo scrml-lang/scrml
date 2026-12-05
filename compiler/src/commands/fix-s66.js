@@ -1253,6 +1253,14 @@ function intReaderCells(files, resolver) {
   return out;
 }
 
+/** Is an ExprNode an integer LITERAL (§66.3 rule 3: `int`) — `5`, `0x10`, `-5`? */
+function isIntLiteralExpr(e) {
+  if (!e) return false;
+  if (e.kind === "lit") return e.litType === "number" && Number.isInteger(e.value) && !/[.eE]/.test(String(e.raw ?? ""));
+  if (e.kind === "unary" && (e.op === "-" || e.op === "+")) return isIntLiteralExpr(e.argument);
+  return false;
+}
+
 /** Is an ExprNode provably an integer? `isInt(name)` answers for a `@name` operand (`self` counts as int). */
 function isIntegerExpr(e, isInt, self) {
   if (!e) return false;
@@ -1416,6 +1424,10 @@ function joinBase(a, b) {
  * Returns `{ type }` or `{ outside: reason }` — never a guess. The INFERRED-AND-PROVEN half of (g) is
  * not attempted: such a call is reported (the set it accepts is a subset of the rule's — safe).
  * ctx: { cellType(name) → { type } | { outside }, fnReturn(name) → string | null, enums, payloads }
+ * An `int` result also carries `jsNumber` (its int-ness comes only from untyped integer literals /
+ * `.length`, which impl#1 reads as JS numbers) and `spelledNumber` (it reads a cell whose §66.3 type is
+ * `int` but which the twin spells `:number` — S239 r1 HIGH-2): either one means the twin spells the
+ * value `:number`, so it may not feed an `int`-typed reader.
  */
 function inferOwnValueType(e, ctx) {
   const out = (why) => ({ outside: why });
@@ -1434,7 +1446,7 @@ function inferOwnValueType(e, ctx) {
       if (e.op !== "-") return out(`the operator \`${e.op}\``);
       const a = inferOwnValueType(e.argument, ctx);
       if (a.outside) return a;
-      return NUMERIC.has(a.type) ? { type: a.type, jsNumber: a.jsNumber } : out(`unary \`-\` over \`${a.type}\``);
+      return NUMERIC.has(a.type) ? { type: a.type, jsNumber: a.jsNumber, spelledNumber: a.spelledNumber } : out(`unary \`-\` over \`${a.type}\``);
     }
     case "binary": {
       const isArith = ARITH_OPS.has(e.op) || e.op === "/";
@@ -1446,8 +1458,10 @@ function inferOwnValueType(e, ctx) {
       if (COMPARE_OPS.has(e.op)) return { type: "bool" };
       if (e.op === "+" && l.type === "string" && r.type === "string") return { type: "string" };
       if (!NUMERIC.has(l.type) || !NUMERIC.has(r.type)) return out(`\`${e.op}\` over \`${l.type}\` and \`${r.type}\``);
-      if (e.op === "/") return l.type === "int" && r.type === "int" ? out("`/` between two `int`s (E-INT-DIVISION)") : { type: "number" };
-      return l.type === "int" && r.type === "int" ? { type: "int", jsNumber: !!(l.jsNumber && r.jsNumber) } : { type: "number" };
+      // A `spelledNumber` operand is a cell the twin spells `:number` (an untyped integer literal / a
+      // literal-only int): in the twin `/` over it is `number / …` → `number`, as before r1.
+      if (e.op === "/") return l.type === "int" && r.type === "int" && !l.spelledNumber && !r.spelledNumber ? out("`/` between two `int`s (E-INT-DIVISION)") : { type: "number" };
+      return l.type === "int" && r.type === "int" ? { type: "int", jsNumber: !!(l.jsNumber && r.jsNumber), spelledNumber: !!(l.spelledNumber || r.spelledNumber) } : { type: "number" };
     }
     case "ternary": {
       const t = inferOwnValueType(e.condition, ctx);
@@ -1458,7 +1472,7 @@ function inferOwnValueType(e, ctx) {
       const b = inferOwnValueType(e.alternate, ctx);
       if (b.outside) return b;
       const j = joinBase(a.type, b.type);
-      return j ? { type: j, jsNumber: j === "int" && !!(a.jsNumber && b.jsNumber) } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
+      return j ? { type: j, jsNumber: j === "int" && !!(a.jsNumber && b.jsNumber), spelledNumber: j === "int" && !!(a.spelledNumber || b.spelledNumber) } : out(`ternary arms of types \`${a.type}\` and \`${b.type}\``);
     }
     case "member": {
       if (e.optional) return out("an optional chain `?.`");
@@ -1970,6 +1984,7 @@ export function fixS66(source, opts = {}) {
   // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
   // typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
   const twinTypes = new Map();
+  const spelledNumberCells = new Set(); // §66.3-`int` cells the twin writes `:number` (r1 HIGH-2)
   const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls }
   for (const { node, stack } of decls) {
     const off = node.span?.start ?? 0;
@@ -2059,6 +2074,9 @@ export function fixS66(source, opts = {}) {
     edits.push({ start: site.start, end: site.end, text: opener, rule, detail: opener });
     const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
     if (type || litType) twinTypes.set(node.name, type ?? litType);
+    // An untyped integer literal (rule 3: `int`) the twin spells `:number`: a reader of it is `int` by
+    // §66.3 but `number` in the twin (S239 r1 HIGH-2) — `cellType` reports it as such.
+    if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) spelledNumberCells.add(node.name);
   }
 
   // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
@@ -2088,18 +2106,27 @@ export function fixS66(source, opts = {}) {
     ctx.cellType = (name) => {
       const r = resolver.resolveCell(0, name);
       if (!r || r.file !== 0 || r.decls.length !== 1) return { outside: `\`@${name}\` (not one declaration in this file)` };
+      if (spelledNumberCells.has(name)) return { type: "int", spelledNumber: true };
       if (twinTypes.has(name)) return { type: baseType(twinTypes.get(name)) };
       const dd = deferred.get(name);
       if (!dd || dd.node !== r.decls[0]) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
-      if (inferred.has(name)) { const got = inferred.get(name); return got.outside ? got : { type: got.written }; }
+      if (inferred.has(name)) return asRead(inferred.get(name));
       const at = visiting.indexOf(name);
       if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), name].map((m) => "@" + m).join(" → ")}`, cycle: visiting.slice(at) };
       visiting.push(name);
       const res = inferOwnValueType(dd.node.initExpr, ctx);
       visiting.pop();
-      const fin = res.outside ? res : { type: res.type, jsNumber: !!res.jsNumber, written: res.type === "int" && res.jsNumber ? "number" : res.type };
+      const twinNumber = res.type === "int" && !!(res.jsNumber || res.spelledNumber);
+      const fin = res.outside ? res : { type: res.type, jsNumber: !!res.jsNumber, spelledNumber: !!res.spelledNumber, written: twinNumber ? "number" : res.type };
       inferred.set(name, fin);
-      return fin.outside ? fin : { type: fin.written };
+      return asRead(fin);
+    };
+    // How a reader sees an inferred cell: an `int` the twin spells `:number` stays `int` (§66.3) and is
+    // marked `spelledNumber`, so a reader of it is spelled `:number` too and never feeds an `int` reader.
+    const asRead = (fin) => {
+      if (fin.outside) return fin;
+      if (fin.type === "int" && fin.written === "number") return { type: "int", spelledNumber: true };
+      return { type: fin.written };
     };
     for (const [name, d] of deferred) {
       const { node, site, attrToks, isLet, rule, off, cls } = d;
@@ -2113,7 +2140,7 @@ export function fixS66(source, opts = {}) {
         const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
       } else {
-        if (res.type === "int" && res.jsNumber && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer impl#1 reads as a JS number feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
+        if (res.type === "int" && (res.jsNumber || res.spelledNumber) && intReaders.has(name)) { block(rule, off, "an `int`-valued initializer impl#1 reads as a JS number feeds an `int`-typed reader — `int` vs `number` is not mechanical"); continue; }
         if (isLet && isSequenceType(res.written)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
         type = res.written;
       }
