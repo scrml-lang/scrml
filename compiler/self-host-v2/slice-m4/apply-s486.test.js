@@ -11,7 +11,10 @@
 //    produces no output; only its expansion does."
 //  - §26.8 (banner): "a property-level last-wins dedup collapses the duplicate composing-family
 //    shorthands (the §26.7 `box-shadow` both `ring-2` and `shadow-lg` emit) into one while the
-//    distinct `--tw-*` setters survive."
+//    distinct `--tw-*` setters survive." — over the `@apply` expansions only; the author's own
+//    declarations are kept (ruling:user-voice-scrml.md-S486-apply-dedup-own-only, §26.8.1).
+//  - §26.4.1: a `\` or an unbalanced quote in a bracket value → E-TAILWIND-001
+//    (ruling:user-voice-scrml.md-S486-arbitrary-quote-backslash-reject).
 //  - §26.8.2: bare named, arbitrary-value (§26.4) and composing-family (§26.7) utilities expand;
 //    "Variant-prefixed tokens … → E-APPLY-VARIANT-UNSUPPORTED"; "Multi-rule / pseudo-element
 //    utilities … → E-APPLY-NON-INLINABLE-UTILITY"; "Unknown token … → E-APPLY-UNKNOWN-UTILITY
@@ -122,6 +125,21 @@ const SAMPLES = [
   "p-[a<b]", "p-[a`b]", "p-[#ggg]", "p-[#]", "p-[#12345]", "p-[auto]", "p-[revert-layer]", "p-[1px]x",
   "p-1px]", "p-[[1px]]", "p-[a]b]", "p-[1px]]", "gap-x-[1px]", "shadow-[0_0_1px_red]", "leading-[1.5]",
   "tracking-[0.1em]", "p-[éé]", "p-[a b]",
+  // r1 (review LOW-2): the `}` and `>` injection gates — `content-['}']` would print `content: '}'`
+  "content-['}']", "p-[a}b]", "p-[a>b]", "content-['>']",
+  // quotes impl#1 and the bootstrap both accept: balanced, or one kind inside the other
+  "content-['a\"b']", "content-[\"it's\"]", "bg-[url('a.png')_url(\"b.png\")]", "content-['(']",
+];
+
+// §26.4.1 (ruling:user-voice-scrml.md-S486-arbitrary-quote-backslash-reject): a `\` or an unbalanced
+// quote → reject (E-TAILWIND-001). impl#1 accepts each of these (a filed divergence) and emits an
+// unterminated CSS string / an escaped delimiter that swallows the rules after it.
+const QUOTE_REFUSALS = [
+  ["w-[calc(')]", "a CSS string is never closed"], ["w-[calc(1px\")]", "a CSS string is never closed"],
+  ["w-[calc(1px)_calc(')]", "a CSS string is never closed"], ["w-[min(1px,\"2px)]", "a CSS string is never closed"],
+  ["grid-cols-[repeat(2,')]", "a CSS string is never closed"], ["blur-[calc(')]", "a CSS string is never closed"],
+  ["w-[calc(1px\\)]", "backslash"], ["bg-[url(\\)]", "backslash"], ["bg-[url('a\\')]", "backslash"],
+  ["content-[\"a\\\"]", "backslash"], ["w-[calc(\\'1px)]", "backslash"],
 ];
 
 describe("tailwind.scrml is impl#1's utility table (one registry)", () => {
@@ -135,6 +153,17 @@ describe("tailwind.scrml is impl#1's utility table (one registry)", () => {
     // the sample reaches every outcome but non-inlinable (only registered keys are; the block above)
     expect(new Set(SAMPLES.map((t) => boot(t).kind))).toEqual(new Set(["ok", "unknown", "variant"]));
     expect(SAMPLES.filter((t) => boot(t).why.startsWith("E-TAILWIND-001: ")).length).toBeGreaterThan(25);
+  });
+
+  test("a `\\` or an unbalanced quote is refused, E-TAILWIND-001 (§26.4.1; impl#1 accepts it)", () => {
+    for (const [t, reason] of QUOTE_REFUSALS) {
+      const b = boot(t);
+      expect({ t, kind: b.kind }).toEqual({ t, kind: "unknown" });
+      expect(b.why.startsWith("E-TAILWIND-001: ")).toBe(true);
+      expect(b.why).toContain(reason);
+      // the divergence: impl#1 emits these (g-impl1-arbitrary-quote-backslash-s486)
+      expect({ t, kind: impl1(t).kind }).toEqual({ t, kind: "ok" });
+    }
   });
 
   test("the non-inlinable keys are the space-* combinators and the prose family", () => {
@@ -223,13 +252,36 @@ describe("§26.8.1 — `@apply` expands in place (css-syntax → print)", () => 
   });
 
   test("property-level last-wins: composing shorthands collapse, distinct setters survive (§26.8)", () => {
-    const sheet = sheetOf(clean(P("        .c { @apply ring-2 shadow-lg; }\n        .d { color: red; @apply text-white; }\n        .e { @apply text-white; color: red; }")));
+    const sheet = sheetOf(clean(P("        .c { @apply ring-2 shadow-lg; }\n        .f { @apply p-4; @apply p-2; }\n        .g { @apply p-4 p-4 p-4; }")));
     const c = ruleBody(sheet, ".c");
     expect(c.match(/box-shadow:/g).length).toBe(1);
     expect(c).toContain("--tw-ring-shadow:");
     expect(c).toContain("--tw-shadow:");
-    expect(ruleBody(sheet, ".d")).toBe("color: #ffffff;");
-    expect(ruleBody(sheet, ".e")).toBe("color: red;");
+    // @apply vs @apply: the later expansion wins, across directives too
+    expect(ruleBody(sheet, ".f")).toBe("padding: 0.5rem;");
+    expect(ruleBody(sheet, ".g")).toBe("padding: 1rem;");
+  });
+
+  // §26.8 (ruling:user-voice-scrml.md-S486-apply-dedup-own-only): last-wins removes only declarations
+  // that came from `@apply`; the author's own are kept, in source order, next to an `@apply` one for
+  // the same property (the CSS cascade picks the later). impl#1 drops them (a filed divergence).
+  test("the author's declarations are never deduplicated away (§26.8)", () => {
+    const sheet = sheetOf(clean(P([
+      "        .v { display: -webkit-box; display: flex; @apply p-4; }",
+      "        .d { color: red; @apply text-white; }",
+      "        .e { @apply text-white; color: red; }",
+      "        .s { padding: 0; @apply p-4; padding-top: 3px; }",
+      "        .m { @apply p-4; padding: 0; @apply p-2; }",
+      "        .r { @apply ring-2; box-shadow: none; }",
+    ].join("\n"))));
+    expect(ruleBody(sheet, ".v")).toBe("display: -webkit-box; display: flex; padding: 1rem;");
+    expect(ruleBody(sheet, ".d")).toBe("color: red; color: #ffffff;");
+    expect(ruleBody(sheet, ".e")).toBe("color: #ffffff; color: red;");
+    expect(ruleBody(sheet, ".s")).toBe("padding: 0; padding: 1rem; padding-top: 3px;");
+    expect(ruleBody(sheet, ".m")).toBe("padding: 0; padding: 0.5rem;");
+    const r = ruleBody(sheet, ".r");
+    expect(r.endsWith("box-shadow: none;")).toBe(true);
+    expect(r.match(/box-shadow:/g).length).toBe(2);
   });
 
   test("a rule with no `@apply` is not deduplicated (the reader's old reading)", () => {
@@ -243,6 +295,12 @@ describe("§26.8.1 — `@apply` expands in place (css-syntax → print)", () => 
   test("comments between tokens, and a last `@apply` with no `;`", () => {
     const sheet = sheetOf(clean(P("        .a { @apply p-4 /* the pad */ m-2 }")));
     expect(ruleBody(sheet, ".a")).toBe("padding: 1rem; margin: 0.5rem;");
+  });
+
+  // r1 (review LOW-3): §26.8.1 "Each whitespace-separated token" — a newline or a tab separates too
+  test("tokens split on any whitespace: newlines and tabs", () => {
+    const sheet = sheetOf(clean(P("        .a { @apply p-4\n            m-2\tfont-bold\r\n  text-white; }")));
+    expect(ruleBody(sheet, ".a")).toBe("padding: 1rem; margin: 0.5rem; font-weight: 700; color: #ffffff;");
   });
 
   test("the `@apply` class is an author class: the page compiles clean with it applied", () => {
@@ -300,6 +358,38 @@ describe("§26.8.2 / §26.8.3 — the E-APPLY-* codes", () => {
     expect(diagsOf("        .a { @apply /* none */ ; color: red; }").map((d) => d.code)).toEqual(["E-CSS-SYNTAX"]);
     expect(diagsOf("        .a { @apply p-4 { color: red; } }").map((d) => d.code)).toEqual(["E-CSS-SYNTAX"]);
     expect(diagsOf("        .a { @apply p-${x}; }").map((d) => d.code)).toEqual(["E-CSS-SYNTAX"]);
+  });
+
+  // r1 (review MED-1): two tokens whose quotes pair up across the space get past the reader's string
+  // scan, then each token's value is an unterminated CSS string — refused per token (§26.4.1), never
+  // printed as `width: calc(');` (which would swallow `.b`).
+  test("an arbitrary value with an unbalanced quote or a `\\` is refused, E-TAILWIND-001 (§26.4.1)", () => {
+    const ds = diagsOf("        .a { @apply w-[calc(')] h-[calc(')]; }\n        .b { color: red; }");
+    expect(ds.map((d) => [d.code, d.at])).toEqual([
+      ["E-APPLY-UNKNOWN-UTILITY", "@apply w-[calc(')] h-[calc(')]"],
+      ["E-APPLY-UNKNOWN-UTILITY", "@apply w-[calc(')] h-[calc(')]"],
+    ]);
+    expect(ds[0].message).toContain("E-TAILWIND-001: a CSS string is never closed in `calc(')`");
+    const bs = diagsOf("        .a { @apply w-[calc(1px\\)]; }");
+    expect(bs.map((d) => d.code)).toEqual(["E-APPLY-UNKNOWN-UTILITY"]);
+    expect(bs[0].message).toContain("E-TAILWIND-001: invalid character (backslash)");
+  });
+
+  // r1 (review LOW-1): an unterminated string in the directive is one report at its quote — the same
+  // the reader gives a hand-written declaration value — not 7 E-APPLY-* on a token list read on
+  // through the rest of the block.
+  test("an unterminated string in an `@apply` is reported at its quote, as a declaration value's is", () => {
+    // the block-level scan also misses the string's end, so the block's `#{` is reported as unclosed
+    // too — for the hand-written declaration exactly the same (that scan is not `@apply`'s)
+    const unclosed = [["E-CSS-SYNTAX", "#{"]];
+    for (const [apply, q] of [["@apply w-[calc(1px\")];", "\""], ["@apply bg-[url('a\\')];", "'"]]) {
+      const mine = diagsOf(`        .a { ${apply} }\n        .b { color: red; }`);
+      expect(mine.map((d) => [d.code, d.at])).toEqual(unclosed.concat([["E-CSS-SYNTAX", q]]));
+      expect(mine[1].message).toBe("this CSS string is never closed — close it with `" + q + "` on the same line");
+    }
+    const mine = diagsOf("        .a { @apply w-[calc(1px\")]; }\n        .b { color: red; }");
+    const theirs = diagsOf("        .a { width: calc(1px\"); }\n        .b { color: red; }");
+    expect(mine.map((d) => [d.code, d.at, d.message])).toEqual(theirs.map((d) => [d.code, d.at, d.message]));
   });
 
   test("an `@apply` outside a selector rule stays refused by name (§26.8.1 places it in a rule body)", () => {
