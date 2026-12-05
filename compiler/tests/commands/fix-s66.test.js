@@ -1383,3 +1383,53 @@ describe("§17 r1 — `${}` blocks in item bodies", () => {
     expect(out).toContain("<x:number=5/>");
   });
 });
+
+// S239 r2 MED-A: the int-reader guard must survive a second run. impl#1 does not surface a §66
+// opener (`let <c:int=@b/>`) as a declaration, so once the reader was rewritten a second run lost
+// the guard and wrote the refused cell `:number` (E-TYPE-031). A reader typed `int`-but-not-`number`
+// of an int-refused cell is now left legacy with it.
+describe("§18 r3 — idempotence of the int-reader refusal; `${}` in a no-program <db>", () => {
+  const twice = (src) => {
+    const r1 = fix(src);
+    const r2 = fix(r1.output);
+    expect(r2.output).toBe(r1.output);
+    expect(r2.applied.filter((a) => a.rule !== "pre-migrate")).toEqual([]);
+    return r1;
+  };
+  const REPROS = {
+    "O35(d) sum": wrapP(`<b> = 5 + 3\n<c>: int = @b\n<p id="c">\${@c}</p>`),
+    "O35(d) -(-5)": wrapP(`<b> = -(-5)\n<c>: int = @b\n<p id="c">\${@c}</p>`),
+    "literal, non-integer write": wrapP(`<a> = 5\n<c>: int = @a\n<button onclick=\${@a = 2.5}>x</button>\n<p id="c">\${@c}</p>`),
+  };
+  for (const [name, src] of Object.entries(REPROS)) {
+    test(`NEGATIVE (r2 MED-A): fix twice == fix once — ${name}; the int reader stays legacy with its cell`, () => {
+      const r = twice(src);
+      expect(r.output).toBe(src);
+      expect(r.output).not.toContain(":number");
+      expect(r.output).toContain("<c>: int = @");
+      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("an `int`-typed reader of `@");
+    });
+  }
+
+  test("(r2 MED-A) every int-only reader type of a refused cell is left; a `number` reader and an unrelated int reader are still rewritten", () => {
+    for (const t of ["int", "int | not", "int?", "int(>0)"]) {
+      const r = twice(wrapP(`<b> = 5 + 3\n<c>: ${t} = @b\n<p>\${@c}</p>`));
+      expect(r.output).toContain(`<c>: ${t} = @b`);
+      expect(r.output).toContain("<b> = 5 + 3");
+    }
+    const r = twice(wrapP(`<b> = 5 + 3\n<c>: int = @b\n<n>: number = @b\n<k>: int = 7\n<p>\${@c} \${@n} \${@k}</p>`));
+    expect(r.output).toContain("<c>: int = @b");
+    expect(r.output).toContain("<b> = 5 + 3");
+    expect(r.output).toContain("let <n:number=@b/>");
+    expect(r.output).toContain("<k:int=7/>");
+  });
+
+  // S239 r2 L-B: with a `<program>` the program-markup clause of inUnsplitLogic refuses a `${}` in a
+  // `<db>` body on its own; with NO `<program>` only the state-block clause does.
+  test("NEGATIVE (r2 L-B): a `${}` inside a <db> state block in a file with no <program> is reported, untouched", () => {
+    const src = `<db src="t.db" tables="items">\n\${ <x> = 1 }\n</db>\n<p>\${@x}</p>\n`;
+    const r = blocked(src, "logic block inside a `< db>` state block");
+    expect(r.output).toContain("${ <x> = 1 }");
+    expect(r.output).not.toContain("<x:");
+  });
+});
