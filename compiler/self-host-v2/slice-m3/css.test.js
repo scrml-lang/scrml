@@ -180,16 +180,20 @@ describe("shim — legacy mappings (graded through the CSS seam)", () => {
     expect(out).not.toContain("@scope");
   });
 
+  // last-wins is over the `@apply` expansions only; the author's declarations are kept, in source
+  // order (ruling:user-voice-scrml.md-S486-apply-dedup-own-only) — impl#1's AST, the bootstrap's rule
   test("s486 §26.8: `@apply` in a rule → the utilities' declarations in source order, last-wins per property", () => {
     const out = cssOf(`<program>
   #{
       .btn { color: red; @apply px-4 text-white; }
       .card { @apply ring-2 shadow-lg; }
+      .v { display: -webkit-box; display: flex; @apply p-4; @apply p-2; }
   }
   <button class="btn">Go</button>
 </program>
 `);
-    expect(out).toContain("  .btn { padding-left: 1rem; padding-right: 1rem; color: #ffffff; }");
+    expect(out).toContain("  .btn { color: red; padding-left: 1rem; padding-right: 1rem; color: #ffffff; }");
+    expect(out).toContain("  .v { display: -webkit-box; display: flex; padding: 0.5rem; }");
     const card = out.slice(out.indexOf(".card {"));
     expect(card.slice(0, card.indexOf("}")).match(/box-shadow:/g).length).toBe(1);
   });
