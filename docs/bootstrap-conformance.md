@@ -11,30 +11,30 @@ Scope: **2040 of 2040 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 933 | 45.7% |
+| PASS | 941 | 46.1% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 3 | 0.1% |
+| FAIL | 12 | 0.6% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 627 | 30.7% |
-| UNSUPPORTED | 477 | 23.4% |
+| NOT-TWINNED | 595 | 29.2% |
+| UNSUPPORTED | 492 | 24.1% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 936; of those, 933 hold (99.7%). Runtime half executed on the bootstrap for 317 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 953; of those, 941 hold (98.7%). Runtime half executed on the bootstrap for 320 case(s).
 
-- **Vacuous** passes: 19 of 933 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **914**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 3; the other 2 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 941 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **921**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 12; the other 11 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 477.
+UNSUPPORTED by reason: bootstrap-unsupported 492.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **925** — PASS 562 · FAIL 3 · UNSUPPORTED 360. Twin holds 562 (non-vacuous 548). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **957** — PASS 570 · FAIL 12 · UNSUPPORTED 375. Twin holds 570 (non-vacuous 555). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 7 replace a twin's expectations · 14 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (595 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 74 — rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -43,45 +43,54 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
 - 51 — rhs-decl: compound cell with child declarations (Tier 2 — `…` rewrite owed)
 - 51 — rhs-decl: field of a compound cell (Tier 2 — `…` rewrite owed)
 - 49 — rhs-decl: `…` initializer needs a type (CTX — O35)
-- 41 — rhs-decl: declaration in a markup position (⚑ O38)
-- 33 — rhs-decl: empty `…` needs an element type (CTX — O35)
-- 32 — const-cell: non-literal initializer needs a type (CTX — O35)
+- 36 — rhs-decl: empty `…` needs an element type (CTX — O35)
 - 21 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (its statements cannot be placed) — not unwrapped
 - 18 — engine-simple: `…` names the engine itself (§51.0.X — cross-file `…` mounting); §66.21 row 4 rewrites only `…` / `…` — left untouched
 - 17 — spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
+- 16 — const-cell: an untyped non-literal initializer whose §66.3 type is `…` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `…`) — the twin would spell it `…`, and any `…` context that reads the cell (an `…` cell assignment, an `…` local / return / struct field) would be E-TYPE-031; `…` vs `…` is not mechanical: reported, untouched (write `…` or `…`)
 - 14 — excluded by dialect.s66
 - 13 — const-cell: initializer extent could not be verified against impl#1's AST
-- 13 — rhs-decl: declaration text not found at the AST site
 - 12 — engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
-- 11 — rhs-decl: non-literal initializer needs a type (CTX — O35)
+- 12 — rhs-decl: declaration text not found at the AST site
+- 11 — rhs-decl: declaration in a `…` logic block inside a `…` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
 - 10 — engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
 - 9 — rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
 - 8 — rhs-decl: anonymous record type annotation (no §66 spelling — a named `…` is owed)
-- 8 — rhs-decl: initializer not parsed by impl#1
 - 8 — rhs-decl: object literal needs a struct type (CTX)
 - 8 — theme-body: `…` body (§66.17 — blocked on O17)
-- 6 — engine-simple: engine in a nested / markup position (O38 / nested engine)
+- 7 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — needs a `…`)
+- 6 — engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - 6 — engine-simple: nested engine (→ enum-valued child field, structural)
 - 6 — program-wrap: impl#1 reads the restructured file differently (+E-FOREIGN-LANG-IN-PROGRAM) — not restructured, no `…` unwrapped
 - 6 — program-wrap: top-level prose (a `…` body reads it as code — §4.18.1 / S441)
+- 6 — rhs-decl: declaration in a `…` logic block inside a `…` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
+- 6 — rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `…` (no declared, client-side, non-failable `…`) (O35(d) — needs a `…`)
 - 5 — engine-simple: engine without a bare-variant `…`
 - 5 — program-wrap: a `…` the front end does not recognize as the root (malformed source)
 - 5 — rhs-decl: bare variant .X declared by N enums (needs a type)
-- 5 — rhs-decl: typed declaration with no initializer (Shape 4 — O31/O33)
+- 4 — rhs-decl: initializer not parsed by impl#1
 - 4 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 3 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 2 is not provably free of writes and calls — moving it could change the value it reads
+- 3 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the member path `…` (O35(d) — needs a `…`)
 - 3 — engine-simple: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 3 — program-move: `…` outside `…` (where it renders is not mechanical)
 - 3 — rhs-decl: Shape 2 `…` (→ `…`, CTX — ⚑ O25)
 - 3 — rhs-decl: initializer extent could not be verified against impl#1's AST
 - 3 — rhs-decl: type `…` has a space at its top level that is not a union's `…` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only)
 - 3 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order); a moved initializer is not provably free of writes and calls, so no code may change sides of its seed — and the statement on line 5 would (moving it could change the value either one reads)
-- 2 — const-cell: declaration in a markup position (⚑ O38)
+- 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the call `…` (no declared, client-side, non-failable `…`) (O35(d) — needs a `…`)
+- 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the operator `…` (O35(d) — needs a `…`)
 - 2 — engine-simple: engine surface beyond the simple rule: effect (⚑ O5 surface)
 - 2 — engine-simple: engine surface beyond the simple rule: if (⚑ O5 surface)
 - 2 — program-move: impl#1 reads the restructured file differently (+E-IMPORT-003) — not restructured, no `…` unwrapped
+- 2 — rhs-decl: an untyped `…`-valued cell the twin would spell `…`, in a file / project that may already hold a §66 declaration (an opener or a typed attribute) — impl#1's tree does not show what a §66 declaration reads, so whether an `…`-typed reader exists is not mechanical (it would be E-TYPE-031): reported, untouched
+- 2 — rhs-decl: an untyped non-literal initializer whose §66.3 type is `…` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `…`) — the twin would spell it `…`, and any `…` context that reads the cell (an `…` cell assignment, an `…` local / return / struct field) would be E-TYPE-031; `…` vs `…` is not mechanical: reported, untouched (write `…` or `…`)
 - 2 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (the declaration on line 2 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the file-scope binding on line 3 is not provably free of writes and calls — moving it could change the value it reads) — not unwrapped
 - 2 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 13 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 11 is not provably free of writes and calls — moving it could change the value it reads
+- 1 — const-cell: declaration in a `…` logic block inside a `…` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
+- 1 — const-cell: declaration in a `…` logic block inside a `…` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
+- 1 — const-cell: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — const-cell: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
+- 1 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: `…` (its declaration is not rewritten) (O35(d) — needs a `…`)
 - 1 — engine-simple: `…` impl#1's front end did not surface as an engine declaration (left untouched)
 - 1 — engine-simple: engine surface beyond the simple rule: effect, derived (⚑ O5 surface)
 - 1 — inline-typed-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
@@ -96,6 +105,8 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
 - 1 — program-wrap: impl#1 reads the restructured file differently (-E-OUTLET-OUTSIDE-SHELL) — not restructured, no `…` unwrapped
 - 1 — program-wrap: the restructured file does not parse to one top-level `…` (malformed source) — not restructured, no `…` unwrapped
 - 1 — rhs-decl: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
+- 1 — rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
+- 1 — rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the payload variant `…` (not called) (O35(d) — needs a `…`)
 - 1 — rhs-decl: opener attribute `…` has no mechanical §66 spelling
 - 1 — unwrap-logic: impl#1 reads the restructured file differently (+E-TYPE-046) — not restructured, no `…` unwrapped
 - 1 — unwrap-logic: impl#1 reads the restructured file differently (+W-INTERP-IN-RAW-CONTENT) — not restructured, no `…` unwrapped
@@ -125,7 +136,7 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
 | block-grammar | 15 | 12 | · | · | · | 1 | 2 | · | · |
 | body-top | 50 | 43 | · | · | · | 1 | 6 | · | · |
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
-| channel | 49 | 11 | · | · | · | 37 | 1 | · | · |
+| channel | 49 | 14 | · | 8 | · | 13 | 14 | · | · |
 | codegen | 4 | 2 | · | · | · | 1 | 1 | · | · |
 | components | 87 | 20 | · | · | · | 65 | 2 | · | · |
 | condition | 37 | 29 | · | · | · | 2 | 6 | · | · |
@@ -137,7 +148,7 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
 | engine | 101 | 31 | · | · | · | 50 | 20 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
-| equality | 10 | 6 | · | · | · | 4 | · | · | · |
+| equality | 10 | 7 | · | · | · | 3 | · | · | · |
 | error | 80 | 56 | · | · | · | 5 | 19 | · | · |
 | error-boundary | 11 | 1 | · | · | · | · | 10 | · | · |
 | files | 1 | 1 | · | · | · | · | · | · | · |
@@ -148,15 +159,15 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
 | hostmethod | 1 | 1 | · | · | · | · | · | · | · |
 | input | 2 | · | · | · | · | · | 2 | · | · |
 | invariant | 37 | 37 | · | · | · | · | · | · | · |
-| lifecycle | 69 | 35 | · | · | · | 22 | 12 | · | · |
+| lifecycle | 69 | 33 | · | · | · | 24 | 12 | · | · |
 | linear | 16 | 6 | · | · | · | · | 10 | · | · |
 | loop | 8 | 3 | · | 1 | · | 2 | 2 | · | · |
 | maps | 13 | · | · | · | · | 13 | · | · | · |
-| markup-handler | 89 | 36 | · | · | · | 40 | 13 | · | · |
+| markup-handler | 89 | 36 | · | 1 | · | 39 | 13 | · | · |
 | match-block | 23 | 14 | · | · | · | 6 | 3 | · | · |
 | match-codes | 35 | 26 | · | · | · | · | 9 | · | · |
 | match-identifier | 1 | · | · | · | · | 1 | · | · | · |
-| match-leave | 46 | 26 | · | · | · | 9 | 11 | · | · |
+| match-leave | 46 | 28 | · | · | · | 9 | 9 | · | · |
 | md | 18 | 1 | · | · | · | 3 | 14 | · | · |
 | meta | 67 | 65 | · | · | · | 2 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
@@ -164,21 +175,21 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 12 | 12 | · | · | · | · | · | · | · |
-| page | 3 | 2 | · | · | · | 1 | · | · | · |
+| page | 3 | 2 | · | · | · | · | 1 | · | · |
 | parse-syntax | 7 | 5 | · | · | · | 2 | · | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
 | protect | 81 | · | · | · | · | 45 | 36 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
-| reactive | 135 | 83 | · | · | · | 44 | 8 | · | · |
+| reactive | 135 | 87 | · | · | · | 37 | 11 | · | · |
 | refinement | 57 | 18 | · | · | · | 23 | 16 | · | · |
-| route-region | 1 | · | · | · | · | 1 | · | · | · |
+| route-region | 1 | · | · | · | · | · | 1 | · | · |
 | schema | 13 | 8 | · | · | · | · | 5 | · | · |
 | schema-for | 15 | · | · | · | · | · | 15 | · | · |
 | server-db | 93 | 15 | · | · | · | 17 | 61 | · | · |
 | server-fn | 29 | 15 | · | · | · | 7 | 7 | · | · |
-| sql | 22 | 8 | · | · | · | 9 | 5 | · | · |
+| sql | 22 | 8 | · | · | · | 10 | 4 | · | · |
 | ssr | 14 | · | · | · | · | 14 | · | · | · |
 | style | 29 | 4 | · | · | · | 24 | 1 | · | · |
 | table-for | 14 | · | · | · | · | 11 | 3 | · | · |
@@ -186,8 +197,24 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (3)
+### FAIL (12)
 
+- `channel/handler-onclient-arity` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-CHANNEL-HANDLER-SHADOW, E-PARAM-TYPE-REQUIRED
+- `channel/handler-onclient-inferred-broadcast` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-PARAM-TYPE-REQUIRED
+- `channel/handler-onclient-inferred-nested-broadcast` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-PARAM-TYPE-REQUIRED
+- `channel/handler-onclient-server-fn` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-PARAM-TYPE-REQUIRED, E-RI-002
+- `channel/handler-onclient-server-fn-toplevel` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-PARAM-TYPE-REQUIRED
+- `channel/handler-onclient-shadow` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-PARAM-TYPE-REQUIRED
+- `channel/server-cell-read` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-ERROR-013
+- `channel/watches-client-write` (twin · twin-extra-error)
+  - twin emitted unasserted error(s): E-PRINT-NON-PRIMITIVE
 - `control-flow/loop-007-separate-while-after-decl-neg` (twin · parse-reject)
   - E-LOOP-WHILE-RETIRED: `while` is not a scrml loop — write `for (cond) { … }`: a `for` with a condition head runs while the condition is true (§49.1, §49.4.1)
 - `defer/outside-function-when-body-neg` (twin · twin-extra-error)
@@ -196,6 +223,8 @@ NOT-TWINNED by reason (627 cases; a case counts once per distinct reason):
   - missing W-ASSIGN-001
   - severity: W-ASSIGN-001 did not fire (expected warning)
   - E-LOOP-DO-WHILE-RETIRED: `do … while` is not a scrml loop — write a body-first `for { …; if (done) { break } }`, or, when the body uses `continue`, `for (let first = true; first || cond; first = false) { … }` (§49.3.6)
+- `markup-handler/nested-server-write-awaited` (twin · runtime)
+  - runtime: no artifact — the compile reported an error (E-ERROR-002)
 
 ### CRASH (0)
 
@@ -205,7 +234,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (933)
+### PASS / CODES-ONLY (941)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -299,10 +328,13 @@ none
 - `capability/unknown-token` — PASS
 - `capability/unknown-token-mixed-with-valid` — PASS
 - `capability/valid-clean` — PASS
+- `channel/name-missing` — PASS · TWIN
+- `channel/name-present` — PASS · TWIN
 - `channel/onchange-misplaced` — PASS
 - `channel/onchange-not-exhaustive` — PASS
 - `channel/onchange-wildcard-exhaustive` — PASS (also emitted, unasserted: W-COLON-SHORTHAND-LEGACY-PLACEMENT)
 - `channel/shared-modifier` — PASS (also emitted, unasserted: E-STATE-UNDECLARED)
+- `channel/shared-modifier-absent` — PASS · TWIN
 - `channel/watches-broadcast-forbidden` — PASS
 - `channel/watches-clean` — PASS
 - `channel/watches-driver-non-postgres` — PASS
@@ -531,6 +563,7 @@ none
 - `equality/is-not-clean` — PASS · TWIN
 - `equality/same-type-primitive-clean` — PASS · TWIN
 - `equality/strict-operator-reject` — PASS · TWIN
+- `equality/unit-variant-compare-clean` — PASS · TWIN · VACUOUS
 - `error-boundary/bare-call-no-boundary-e002` — PASS · TWIN
 - `error/arm-pipe-legacy-handler` — PASS · TWIN
 - `error/async-not-in-scrml` — PASS · TWIN
@@ -703,8 +736,6 @@ none
 - `lifecycle/request-deps-explicit-unlisted-no-refire-rt` — PASS · TWIN
 - `lifecycle/request-refetch-inline-multi-stmt-rt` — PASS · TWIN
 - `lifecycle/reset-invalid-target-plain-let-pos` — PASS · TWIN
-- `lifecycle/reset-on-engine-refused-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
-- `lifecycle/reset-on-engine-refused-pos` — PASS · TWIN
 - `lifecycle/when-effect-deprecated-neg` — PASS · TWIN
 - `lifecycle/when-effect-deprecated-pos` — PASS · TWIN
 - `lifecycle/when-effect-writes-state-pos` — PASS · TWIN
@@ -793,6 +824,7 @@ none
 - `match-codes/is-variant-test-rt` — PASS · TWIN
 - `match-codes/match-alternation-rt` — PASS
 - `match-codes/match-mixed-alternates-not-pos` — PASS · TWIN
+- `match-leave/bare-break-continue-arm-no-loop-neg` — PASS · TWIN
 - `match-leave/dpa068-decl-bare-return` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/dpa068-failable-decl-bare-return` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/dpa068-failable-stmt-bare-fail` — PASS · TWIN (also emitted, unasserted: E-DG-002)
@@ -803,6 +835,7 @@ none
 - `match-leave/dpa068-guard-stmt-bare-fail-then-after` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/dpa068-handler-value-bare-return` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/dpa068-nested-match-bare-return` — PASS · TWIN (also emitted, unasserted: E-DG-002)
+- `match-leave/dpa068-stmt-bare-break-continue` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/dpa068-stmt-bare-fail` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/dpa068-stmt-bare-return` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/failable-stmt-arm-braced-fail-propagates` — PASS · TWIN (also emitted, unasserted: E-DG-002)
@@ -968,7 +1001,10 @@ none
 - `reactive/counter-increment` — PASS · TWIN
 - `reactive/debounce-trailing-commit` — PASS · TWIN
 - `reactive/debounce-valid-neg` — PASS · TWIN
+- `reactive/decl-array-no-rhs-plain-neg` — PASS · TWIN
 - `reactive/decl-needs-initializer-neg` — PASS · TWIN
+- `reactive/derived-circular-dep-mutual` — PASS · TWIN
+- `reactive/derived-circular-dep-self` — PASS · TWIN
 - `reactive/dg-001-cyclic-neg` — PASS
 - `reactive/dg-002-no-readers-neg` — PASS · TWIN
 - `reactive/dg-002-no-readers-pos` — PASS · TWIN
@@ -1028,6 +1064,7 @@ none
 - `reactive/server-copy-markup-and-server-rt` — PASS
 - `reactive/server-fn-mutual-recursion-clean` — PASS
 - `reactive/server-fn-rawvar-read-error` — PASS · TWIN
+- `reactive/shape4-canonical-empty` — PASS · TWIN
 - `reactive/tape-bound-append-rt` — PASS
 - `reactive/tape-bound-append-trap-rt` — PASS
 - `reactive/tape-bound-branch-literal-neg` — PASS
@@ -1141,7 +1178,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (477)
+### UNSUPPORTED (492)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1210,6 +1247,19 @@ none
 - `capability/inline-block-covered` — bootstrap-unsupported: a foreign code block in a web application's server function — read and checked (§23.2.4), but its emission there (a sealed, server-side slice of its `in:{}` crossings, awaited at the boundary, §23.2.3
 - `capability/inline-block-undeclared` — bootstrap-unsupported: a foreign code block in a web application's server function — read and checked (§23.2.4), but its emission there (a sealed, server-side slice of its `in:{}` crossings, awaited at the boundary, §23.2.3
 - `capability/undeclared-with-foreign` — bootstrap-unsupported: `use foreign:` (§23.4) is not in the bootstrap yet; it is refused here by name rather than misread
+- `channel/handler-onclient-arity-ok` — twin · bootstrap-unsupported: `onclient:open=onOpen(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=onOpen
+- `channel/handler-onclient-arity-string-comma-ok` — twin · bootstrap-unsupported: `onclient:open=onOpen(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=onOpen
+- `channel/handler-onclient-inferred-cell-write-ok` — twin · bootstrap-unsupported: `onclient:open=onOpen(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=onOpen
+- `channel/handler-onclient-inferred-sql` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `channel/handler-onclient-inferred-t5-only-ok` — twin · bootstrap-unsupported: `onclient:open=fmt(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=fmt()` (I
+- `channel/handler-onclient-server-fn-imported` — twin · bootstrap-unsupported: `onErr`, the `onclient:error` handler, is not a function declared in this file — the bootstrap calls a handler declared in the program's own file (§38.10.3 also resolves an imported one; INTERIM, g-bo
+- `channel/handler-onclient-server-fn-ok` — twin · bootstrap-unsupported: `onclient:open=onOpen(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=onOpen
+- `channel/handler-onclient-server-fn-sibling-const-ok` — twin · bootstrap-unsupported: the initializer of the file-scope constant `onOpen` holds a function value — the bootstrap does not judge a function value's body per artifact at module initialization yet (INTERIM, g-boot-file-scope-
+- `channel/handler-onclient-shadow-later-const-ok` — twin · bootstrap-unsupported: `onclient:open=onOpen(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=onOpen
+- `channel/handler-onclient-shadow-ok` — twin · bootstrap-unsupported: `onclient:open=onOpen(…)` passes the WebSocket event object (§38.10.1) — not in the bootstrap: its type system has no type for the host event value a handler would receive; write `onclient:open=onOpen
+- `channel/handler-onserver-message-arity` — twin · bootstrap-unsupported: `onserver:message=` is not in the bootstrap — a channel's server-side handlers (§38.6.1, §38.8) are not built; the channel's cells still synchronize across its clients (§38.4) (INTERIM, g-boot-channel
+- `channel/handler-onserver-message-arity-ok` — twin · bootstrap-unsupported: `onserver:message=` is not in the bootstrap — a channel's server-side handlers (§38.6.1, §38.8) are not built; the channel's cells still synchronize across its clients (§38.4) (INTERIM, g-boot-channel
+- `channel/server-fn-uses-arg` — twin · bootstrap-unsupported: `broadcast()` is not in the bootstrap — the channel's server-side fan-out (§38.6, the §12.2 Trigger 7 server placement of `tally()`) is not built; the channel's cells still synchronize across its clie
 - `channel/watches-broadcast-member-call-ok` — bootstrap-unsupported: `.broadcast(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.revers
 - `codegen/reserved-prefix-double-underscore-neg` — twin · bootstrap-unsupported: `.then(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` 
 - `components/invalid-prop-decl-syntax-clean` — bootstrap-unsupported: `props={…}` on `<div>` — a `{…}` value on an attribute that is not an event handler is one expression (§5.2.4), which the bootstrap does not lower; it would be written as `props=""` and the value drop
@@ -1382,10 +1432,8 @@ none
 - `match-codes/e-type-025-asis-subject-pos` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
 - `match-leave/argument-match-arm-labelled-break-outer-neg` — twin · bootstrap-unsupported: a `{ … }` arm with statements, or a leaving arm (`return`, `fail`, `break`, `continue`), in a `match` whose value is used in this position — inside a larger expression (an argument, an operand, an int
 - `match-leave/argument-match-arm-return-with-lambda-neg` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
-- `match-leave/bare-break-continue-arm-no-loop-neg` — twin · bootstrap-unsupported: a `break` arm (§18.2 leave statement) needs a loop, and loops are not in the bootstrap
 - `match-leave/decl-arm-propagate` — twin · bootstrap-unsupported: a handled failable (`?`, `!{ … }`, `match`) is in the bootstrap only as a statement's whole value (`f() !{ … }` / `match f() { … }` alone, `let x = …`, `x = …`, `@c = …`, `return …`) — inside a larger
 - `match-leave/decl-multi-scrutinee-arm-braced-return-leaves-fn` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
-- `match-leave/dpa068-stmt-bare-break-continue` — twin · bootstrap-unsupported: a `continue` arm (§18.2 leave statement) needs a loop, and loops are not in the bootstrap
 - `match-leave/given-arm-lambda-param-no-false-scope-error` — twin · bootstrap-unsupported: `.join(…)` on a value whose type the compiler cannot resolve — a built-in method needs a receiver of a known type (a `string` or a tape); give it one (`: string`, `: T[…]`)
 - `match-leave/given-arm-undeclared-name-neg` — twin · bootstrap-unsupported: a `given n :>` arm is in the bootstrap as the last arm after a `not :>` arm naming the subject itself, or as a leading arm — before every pattern arm, with an arm after it, not naming the subject — of
 - `match-leave/multi-scrutinee-stmt-arm-braced-return-leaves-fn` — twin · bootstrap-unsupported: `multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread — match one value, and nest a second `match` in its arms
@@ -1427,6 +1475,7 @@ none
 - `outlet/if-guard-false` — twin · bootstrap-unsupported: `<outlet>` is a scrml structural element (§20.8), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `outlet/logic-child` — twin · bootstrap-unsupported: `<outlet>` is a scrml structural element (§20.8), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `outlet/recognized-clean` — bootstrap-unsupported: `<outlet>` is a scrml structural element (§20.8), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
+- `page/keep-alive-accepted` — twin · bootstrap-unsupported: `<page keep-alive>` is not in the bootstrap — it emits no `<outlet>` region and no route cache (§20.8.4), so the setting would be dropped
 - `protect/comment-prefixed-strip-info` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/cte-strip-info` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/e-pa-002-neg` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
@@ -1470,6 +1519,9 @@ none
 - `reactive/reset-to-default` — twin · bootstrap-unsupported: `default` in a declaration opener is not in the bootstrap — it reads only typed attributes, the own value, `single` and validators there, and never ignores a word it does not implement
 - `reactive/server-fn-ambient-identity-clean` — twin · bootstrap-unsupported: `@currentUser` (§52.15.1) is not in the bootstrap yet; it is refused here by name rather than misread — read the session in a server function and pass the value in
 - `reactive/server-fn-authority-wholly-server-error` — twin · bootstrap-unsupported: `server` in a declaration opener is not in the bootstrap — it reads only typed attributes, the own value, `single` and validators there, and never ignores a word it does not implement
+- `reactive/shape4-refinement-no-default` — twin · bootstrap-unsupported: the refinement `number(>0)` on `@x` whose value is not a literal — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a runtime check for every boundary-zone ass
+- `reactive/shape4-refinement-satisfied-neg` — twin · bootstrap-unsupported: the refinement `number(>=0)` on `@y` whose value is not a literal — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a runtime check for every boundary-zone as
+- `reactive/shape4-struct-not-lifecycle` — twin · bootstrap-unsupported: `user` is declared in `<program>` with no value, and no use site ever supplies one — the program's instance is built when the page boots. What a declaration without a default holds is ⚑ O33 (OPEN, §66
 - `reactive/tape-append-on-returned-tape-rt` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `refinement/array-literal-element-pos` — twin · bootstrap-unsupported: the refinement `string(url)[]` inside the type of `<links>` — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a runtime check for every boundary-zone assignme
 - `refinement/block-arrow-refined-local-pos` — twin · bootstrap-unsupported: the refinement `number(>0)` on the `let` local `k` — each later assignment to it is a boundary-zone write — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a 
@@ -1487,6 +1539,7 @@ none
 - `refinement/union-nonprimitive-member-reject-rt` — twin · bootstrap-unsupported: a parameter the bootstrap cannot read (a default value `b: int = 1` or a rest parameter `...xs: T[]` is not in the bootstrap) — write a plain `name: Type` parameter
 - `refinement/union-shaped-member-accept-neg` — twin · bootstrap-unsupported: the union type `number(>0) | date` is not in the bootstrap — its type system has `T | not` only (§66.2.4 admits any union here, S451)
 - `refinement/url-executable-scheme-literal-pos` — twin · bootstrap-unsupported: the refinement `string(url)` on `@link` — whether the literal `"javascript:alert(1)"` satisfies it is not decided by the bootstrap (the normative `url` predicate is the WHATWG URL parser with the §5.2
+- `route-region/cn10-keepalive-reentry` — twin · bootstrap-unsupported: `<page keep-alive>` is not in the bootstrap — it emits no `<outlet>` region and no route cache (§20.8.4), so the setting would be dropped
 - `schema-for/error-invalid-call-context` — twin · bootstrap-unsupported: `req` on the field `email` (of type `string`, which can hold `""` or `not`) is a refinement checked wherever a value of the type is built (§53.6.1: E-CONTRACT-001 at compile time, E-CONTRACT-001-RT at
 - `schema-for/error-nested-struct-no-fk` — twin · bootstrap-unsupported: a `${ … }` body in `<schema>` (§41.15 `schemaFor`) is not in the bootstrap
 - `schema-for/error-no-sql-mapping` — twin · bootstrap-unsupported: a `${ … }` body in `<schema>` (§41.15 `schemaFor`) is not in the bootstrap
@@ -1577,7 +1630,6 @@ none
 - `server-fn/error-boundary-value-server-call-neg` — twin · bootstrap-unsupported: markup as an attribute value (`fallback={<tag …>…</>}`, a markup value §7.4.1) is not in the bootstrap yet (`fallback=` is `<errorBoundary>`'s markup value, §19.6, which the bootstrap does not build);
 - `sql/comment-cloaked-body-e-sql-003-neg` — twin · bootstrap-unsupported: a client call of `loadRows`: the client decodes the server's answer strictly against the function's success type (§57.4, S451 R10), and `loadRows` declares none and its returns do not prove one (the t
 - `sql/multiple-statements-in-condition-neg` — twin · bootstrap-unsupported: a `?{}` query that a `!` function propagates implicitly (§19.8.2) is in the bootstrap only as a statement's whole value (`f() !{ … }` / `match f() { … }` alone, `let x = …`, `x = …`, `@c = …`, `return
-- `sql/prepare-sse-generator-e-sql-006-neg` — twin · bootstrap-unsupported: `<db tables=…>` generates a type per table from the schema (§14.8.4), which is not in the bootstrap — it would be ignored
 - `sql/transactions-concurrent-postgres-pos` — twin · bootstrap-unsupported: `<program transactions=…>` is not in the bootstrap — it reads no `<program>` attribute, and never ignores one it does not implement
 - `sql/transactions-concurrent-sqlite-e-sql-010-neg` — twin · bootstrap-unsupported: `<program transactions=…>` is not in the bootstrap — it reads no `<program>` attribute, and never ignores one it does not implement
 - `style/theme-name-collision` — bootstrap-unsupported: a component written as a constant (`const Name = <…>`, §21.2 Form 2) — §66.15 writes a component as a declaration; neither form is in the bootstrap at logic-block level
@@ -1621,7 +1673,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (627)
+### NOT-TWINNED (595)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -1636,58 +1688,34 @@ none
 - `attr-executable-sink/url-data-scheme-runtime-guard` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `auth/auth-001-neg` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `auth/auth-001-pos` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
-- `auth/auth-002-pos` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35)
+- `auth/auth-002-pos` — not mechanical: rhs-decl: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` contex
 - `auth/auth-003-neg` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - `auth/auth-003-pos` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - `auth/auth-004-neg` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - `auth/auth-004-pos` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
-- `auth/auth-005-db-context-neg` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
+- `auth/auth-005-db-context-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `auth/program-from-component-config-unread-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `auth/program-nested-auth-in-page-pos` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `auth/program-top-level-session-attr-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `auth/program-worker-under-div-in-wrapped-app-not-e-program-002-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `auth/program-wrapped-in-markup-is-application-gated` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
-- `auth/w-serverload-ungated-neg` — not mechanical: rhs-decl: initializer not parsed by impl#1
-- `auth/w-serverload-ungated-pos` — not mechanical: rhs-decl: initializer not parsed by impl#1
+- `auth/w-serverload-ungated-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `auth/w-serverload-ungated-pos` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `block-grammar/block-ctx-001-unterminated-raw-content-pos` — not mechanical: program-wrap: the restructured file does not parse to one top-level `<program>` (malformed source) — not restructured, no `${}` unwrapped
-- `body-top/channel-prose-rejected` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/dup-name-cross-file` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/export-reactive-ref-name` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/export-string-literal-name` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-arity` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-arity-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-arity-string-comma-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-inferred-broadcast` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-inferred-cell-write-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-inferred-nested-broadcast` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-inferred-sql` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-inferred-t5-only-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-server-fn` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-server-fn-imported` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-server-fn-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-server-fn-sibling-const-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-server-fn-toplevel` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-shadow` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-shadow-later-const-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onclient-shadow-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onserver-message-arity` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/handler-onserver-message-arity-ok` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/inside-page` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/inside-program` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/module-file-top-level` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/name-interpolated` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/name-missing` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/name-present` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/name-static-literal` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/outside-program` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/same-source-two-aliases` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/server-cell-read` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/server-fn-uses-arg` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/shared-modifier-absent` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/sibling-of-page` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
+- `body-top/channel-prose-rejected` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `channel/dup-name-cross-file` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `<channel>` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `channel/export-reactive-ref-name` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `<channel>` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `channel/export-string-literal-name` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `<channel>` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `channel/inside-page` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `channel/inside-program` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `channel/module-file-top-level` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `<channel>` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `channel/name-interpolated` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `channel/name-static-literal` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `channel/outside-program` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `channel/same-source-two-aliases` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `<channel>` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `channel/sibling-of-page` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `channel/watches-52-authority-shape` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
-- `channel/watches-client-write` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
-- `channel/watches-derived-const-ok` — not mechanical: const-cell: declaration in a markup position (⚑ O38)
+- `channel/watches-derived-const-ok` — not mechanical: const-cell: declaration in a `${}` logic block inside a `<channel>` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `codegen/cg-001-server-block-warn-pos` — not mechanical: program-move: `markup <p>` outside `<program>` (where it renders is not mechanical)
 - `components/ambient-engine-cell` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `components/bind-non-bindable-prop-clean` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
@@ -1764,7 +1792,7 @@ none
 - `control-flow/ctrl-011-for-in-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `for-stmt` statement, which impl#1 reads differently o
 - `control-flow/ctrl-012-bare-control-flow-in-markup-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `control-flow/ctrl-013-braceless-for-of-head-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
-- `control-flow/ctrl-017-show-ssr-hide-variant-render-no-hide-pos` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
+- `control-flow/ctrl-017-show-ssr-hide-variant-render-no-hide-pos` — not mechanical: rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - `control-flow/ctrl-018-show-ssr-hide-module-init-write-fail-open-pos` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `control-flow/ctrl-019-show-ssr-hide-spelling-parity-pos` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `control-flow/ctrl-020-show-ssr-hide-no-duplicate-style-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `st
@@ -1778,11 +1806,11 @@ none
 - `control-flow/loop-007-while-as-expr-pos` — not mechanical: unwrap-logic: top-level `${}` holding a legacy declaration also holds a `let-decl` statement, which impl#1 reads differently outside `${}` (S441), and the block cannot be split around the declarations (the declaration on lin
 - `control-flow/markup-if-presence-arm-reads-rerender-pos` — not mechanical: rhs-decl: anonymous record type annotation (no §66 spelling — a named `:struct` is owed)
 - `defer/outside-function-component-handler-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 2 would be seeded when the progr
-- `derived/chain` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `derived/diamond` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `derived/e-derived-server-only-reach-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35) · const-cell: non-literal initializer needs a type (CTX — O35)
-- `derived/e-derived-server-only-reach-nested-loop` — not mechanical: const-cell: declaration in a markup position (⚑ O38)
-- `derived/e-derived-server-only-reach-pos` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
+- `derived/chain` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
+- `derived/diamond` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
+- `derived/e-derived-server-only-reach-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the call `sortBy(…)` (no declared, client-side, non-failable `-> T`) (O35(d)
+- `derived/e-derived-server-only-reach-nested-loop` — not mechanical: const-cell: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
+- `derived/e-derived-server-only-reach-pos` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the call `hashPassword(…)` (no declared, client-side, non-failable `-> T`) (O35(d) — needs a `:T`)
 - `each/as-alias` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `each/count-reactive` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `each/each-body-decl-unsupported-pos` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -1822,7 +1850,7 @@ none
 - `engine/accepts-not-enum-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `engine/arm-pipe-legacy-message` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `engine/component-engine-scope-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · engine-simple: `<engine>` impl#1's front end did not surface as an engine declaration (left untouched)
-- `engine/composite-inner-colon-shorthand` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested / markup position (O38 / nested engine)
+- `engine/composite-inner-colon-shorthand` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/derived-engine-circular-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
 - `engine/derived-engine-circular-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
 - `engine/derived-engine-markup-write` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
@@ -1840,15 +1868,15 @@ none
 - `engine/derived-machine-write-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
 - `engine/derived-machine-write-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
 - `engine/engine-derived` — not mechanical: const-cell: initializer extent could not be verified against impl#1's AST
-- `engine/external-transition-resets-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested / markup position (O38 / nested engine)
-- `engine/history-fresh-reset-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested / markup position (O38 / nested engine)
-- `engine/history-restore-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested / markup position (O38 / nested engine)
+- `engine/external-transition-resets-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
+- `engine/history-fresh-reset-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
+- `engine/history-restore-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/initial-cell` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/initial-cell-type-neg` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/initial-cell-type-pos` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/initial-cell-undeclared-neg` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/initial-cell-undeclared-pos` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
-- `engine/internal-transition-preserves-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested / markup position (O38 / nested engine)
+- `engine/internal-transition-preserves-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/machine-alternation-binding-parity-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
 - `engine/machine-alternation-binding-parity-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
 - `engine/machine-guard-undefined-self-field-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
@@ -1860,7 +1888,7 @@ none
 - `engine/message-payload` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `engine/msg-arm-not-exhaustive-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `engine/msg-unknown-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
-- `engine/nested-engine-inner-transition-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested / markup position (O38 / nested engine)
+- `engine/nested-engine-inner-transition-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/payload-binding-neg` — not mechanical: program-move: `text` outside `<program>` (where it renders is not mechanical)
 - `engine/replay-cross-machine-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
 - `engine/replay-cross-machine-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
@@ -1871,8 +1899,7 @@ none
 - `engine/statechild-component-generic-closer-in-element-rt` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `equality/map-key-comparable-clean` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `equality/map-key-function-field-reject` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
-- `equality/payload-variant-compare-warn` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35)
-- `equality/unit-variant-compare-clean` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35)
+- `equality/payload-variant-compare-warn` — not mechanical: rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the payload variant `Phase.Serving` (not called) (O35(d) — needs a `:T`)
 - `error/handler-failable-reference-component-prop-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `error/handler-failable-reference-via-component-prop-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `error/handler-guard-arm-uses-prop-rt` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
@@ -1892,7 +1919,7 @@ none
 - `forms/crossfield-match` — not mechanical: render-by-tag: markup tag `<signup>` shares a cell's name — render-by-tag (→ `<*signup/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · render-by-tag: markup tag `<password>` 
 - `forms/crossfield-mismatch` — not mechanical: render-by-tag: markup tag `<signup>` shares a cell's name — render-by-tag (→ `<*signup/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · render-by-tag: markup tag `<password>` 
 - `forms/crossfield-source-revalidates` — not mechanical: render-by-tag: markup tag `<signup>` shares a cell's name — render-by-tag (→ `<*signup/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · render-by-tag: markup tag `<password>` 
-- `forms/derived-validators-reject` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
+- `forms/derived-validators-reject` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
 - `forms/errors-element-bad-subject-neg` — not mechanical: rhs-decl: compound cell with child declarations (Tier 2 — `<x:struct>` rewrite owed) · rhs-decl: field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)
 - `forms/errors-element-bad-subject-pos` — not mechanical: rhs-decl: compound cell with child declarations (Tier 2 — `<x:struct>` rewrite owed) · rhs-decl: field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)
 - `forms/errors-element-no-of-neg` — not mechanical: rhs-decl: compound cell with child declarations (Tier 2 — `<x:struct>` rewrite owed) · rhs-decl: field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)
@@ -1940,8 +1967,8 @@ none
 - `lifecycle/cleanup-error-outside-element-scope` — not mechanical: program-move: impl#1 reads the restructured file differently (-E-LIFECYCLE-001) — not restructured, no `${}` unwrapped
 - `lifecycle/effect-ambiguous-multi-target` — not mechanical: engine-simple: declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)
 - `lifecycle/effect-bare-not-interpolated` — not mechanical: engine-simple: declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)
-- `lifecycle/effect-dep-derived-neg` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · const-cell: non-literal initializer needs a type 
-- `lifecycle/effect-dep-derived-pos` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · const-cell: non-literal initializer needs a type 
+- `lifecycle/effect-dep-derived-neg` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · const-cell: an untyped non-literal initializer wh
+- `lifecycle/effect-dep-derived-pos` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · const-cell: an untyped non-literal initializer wh
 - `lifecycle/effect-on-derived-engine` — not mechanical: engine-simple: engine surface beyond the simple rule: effect, derived (⚑ O5 surface)
 - `lifecycle/on-transition-to` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `lifecycle/ontransition-once-if-attrs` — not mechanical: engine-simple: declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)
@@ -1950,35 +1977,36 @@ none
 - `lifecycle/reset-on-cycle-neg` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
 - `lifecycle/reset-on-cycle-pos` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
 - `lifecycle/reset-on-cycle-self-pos` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
+- `lifecycle/reset-on-engine-refused-neg` — not mechanical: rhs-decl: an untyped `int`-valued cell the twin would spell `:number`, in a file / project that may already hold a §66 declaration (an opener or a typed attribute) — impl#1's tree does not show what a §66 declaration reads, 
+- `lifecycle/reset-on-engine-refused-pos` — not mechanical: rhs-decl: an untyped `int`-valued cell the twin would spell `:number`, in a file / project that may already hold a §66 declaration (an opener or a typed attribute) — impl#1's tree does not show what a §66 declaration reads, 
 - `lifecycle/reset-on-invalid-entry-empty-pos` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
 - `lifecycle/reset-on-invalid-entry-neg` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
-- `lifecycle/reset-on-invalid-entry-pos` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35) · rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
+- `lifecycle/reset-on-invalid-entry-pos` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
 - `lifecycle/reset-on-not-writable-neg` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
 - `lifecycle/reset-on-not-writable-pos` — not mechanical: const-cell: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
 - `lifecycle/reset-on-resets-on-trigger-rt` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
-- `lifecycle/when-dep-derived-error` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · const-cell: non-literal initializer needs a type 
+- `lifecycle/when-dep-derived-error` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · const-cell: an untyped non-literal initializer wh
 - `loop/loop-006-pos` — not mechanical: program-wrap: impl#1 reads the restructured file differently (-E-LOOP-006) — not restructured, no `${}` unwrapped
 - `loop/loop-reactive-plain-fn` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `maps/bracket-read-miss-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `maps/bracket-write-inline-handler-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `maps/bracket-write-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
-- `maps/core-ops-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer needs a type (CTX — O35)
+- `maps/core-ops-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the member path `.size` (O35(d) — needs a `:T`) · co
 - `maps/duplicate-literal-key-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
-- `maps/enum-key-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer needs a type (CTX — O35)
+- `maps/enum-key-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — n
 - `maps/key-is-map-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `maps/key-not-comparable-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `maps/literal-malformed-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
-- `maps/order-independent-eq-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer needs a type (CTX — O35)
-- `maps/remove-update-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer needs a type (CTX — O35)
+- `maps/order-independent-eq-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: `@a` (its declaration is not rewritten) (O35(d) — ne
+- `maps/remove-update-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the member path `.size` (O35(d) — needs a `:T`) · co
 - `maps/struct-key-literal-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
-- `maps/struct-key-value-canonical-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer needs a type (CTX — O35)
+- `maps/struct-key-value-canonical-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — n
 - `markup-handler/expr-handler-call-first-multi-stmt` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `markup-handler/expr-handler-in-each-row-call-led` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `markup-handler/inline-block-handler-in-each-row` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `markup-handler/inline-block-handler-in-each-row-call-led-row-item` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `markup-handler/multi-stmt-handler-in-each-row-pos` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `markup-handler/multi-stmt-handler-in-match-arm-pos` — not mechanical: rhs-decl: declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)
-- `markup-handler/nested-server-write-awaited` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35)
 - `markup-handler/s437-handler-shape-block-comment-with-semicolon` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `markup-handler/s437-handler-shape-comment-lines-between-statements` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `markup-handler/s437-handler-shape-comment-only-line` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -2045,7 +2073,6 @@ none
 - `module/e-use-005-use-good-prefix-clean` — not mechanical: program-wrap: top-level prose (a `<program>` body reads it as code — §4.18.1 / S441)
 - `module/file-scope-let-foreign-write-namespace-pos` — excluded (dialect.s66): S479 (s479-file-scope-follow): the twin generator verifies its rewrite against impl#1, and impl#1 reads this file's namespace-import write differently once restructured (+E-UNQUOTED-DISPLAY-TEXT; impl#1 itself report
 - `outlet/outside-shell` — not mechanical: program-wrap: impl#1 reads the restructured file differently (-E-OUTLET-OUTSIDE-SHELL) — not restructured, no `${}` unwrapped
-- `page/keep-alive-accepted` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
 - `parse-syntax/e-syntax-064-at-dot-inside-each-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `parse-syntax/e-syntax-064-at-dot-outside-each-pos` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `protect/alias-write-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
@@ -2054,7 +2081,7 @@ none
 - `protect/assign-refresh-runtime` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/bare-digest-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/callback-param-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
-- `protect/channel-broadcast-strip` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
+- `protect/channel-broadcast-strip` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `<channel>` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `protect/computed-key-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/cte-strip-client-visible-runtime` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/descriptor-symbol-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
@@ -2073,7 +2100,7 @@ none
 - `protect/map-get-field-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/marker-removal-alias-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/merge-rows-strip-runtime` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
-- `protect/mounthydrate-redacts` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35)
+- `protect/mounthydrate-redacts` — not mechanical: rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadUsers(…)` (no declared, client-side, non-failable `-> T`) (O35(d) — needs a `:T`) · rhs-decl: non-literal initializer outside §66.3 rule 5
 - `protect/nested-container-write-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/reduce-index-by-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/response-header-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
@@ -2100,20 +2127,17 @@ none
 - `reactive/cell-no-render-spec-neg` — not mechanical: render-by-tag: markup tag `<userName>` shares a cell's name — render-by-tag (→ `<*userName/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · rhs-decl: Shape 2 `<x …> = <input …
 - `reactive/cell-no-render-spec-pos` — not mechanical: render-by-tag: markup tag `<count>` shares a cell's name — render-by-tag (→ `<*count/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · render-by-tag: markup tag `<doubled>` sha
 - `reactive/compound-variant-c` — not mechanical: rhs-decl: compound cell with child declarations (Tier 2 — `<x:struct>` rewrite owed) · rhs-decl: field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)
-- `reactive/debounce-on-derived` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/decl-array-no-rhs-plain-neg` — not mechanical: rhs-decl: typed declaration with no initializer (Shape 4 — O31/O33)
+- `reactive/debounce-on-derived` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
 - `reactive/decl-needs-initializer-array-pos` — excluded (dialect.s66): the case's subject is a legacy form itself: a `const <x>: T[]` with no right-hand side (E-DECL-NEEDS-INITIALIZER, §6.2 Shape 4 / §6.6) has no §66 spelling to twin; a §66 case for the opener-form replacement is owed (
 - `reactive/decl-needs-initializer-pos` — excluded (dialect.s66): the case's subject is a legacy form itself: `const <doubled>: int` with no right-hand side (E-DECL-NEEDS-INITIALIZER, §6.2 Shape 4 / §6.6) has no §66 spelling to twin; a §66 case for the opener-form replacement is ow
-- `reactive/decl-rhs-interp-wrapped-neg` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35) · const-cell: non-literal initializer needs a type (CTX — O35) · unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 6 
+- `reactive/decl-rhs-interp-wrapped-neg` — not mechanical: rhs-decl: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` contex
 - `reactive/decl-rhs-interp-wrapped-pos` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · rhs-decl: initializer extent could not be verified against impl#1's AST · const-cell: initializer extent could not be verified
-- `reactive/derived-circular-dep-mutual` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/derived-circular-dep-self` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/derived-default-on-const` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/derived-doubled` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/derived-no-dep-warn` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/derived-value-mutate-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/derived-value-mutate-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/derived-write-reassign` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
+- `reactive/derived-default-on-const` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
+- `reactive/derived-doubled` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
+- `reactive/derived-no-dep-warn` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
+- `reactive/derived-value-mutate-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — needs a `:T`)
+- `reactive/derived-value-mutate-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — needs a `:T`)
+- `reactive/derived-write-reassign` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
 - `reactive/hoist-forward-ref-neg` — not mechanical: unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the program is constructed — after every file-scope `let` / `const` initializer (the bootstrap evaluate
 - `reactive/mutating-method-multi-arg-cell-read` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `reactive/mutating-method-string-arg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -2125,19 +2149,15 @@ none
 - `reactive/optional-member-access-render` — not mechanical: rhs-decl: anonymous record type annotation (no §66 spelling — a named `:struct` is owed)
 - `reactive/optional-member-access-show-reject` — not mechanical: rhs-decl: anonymous record type annotation (no §66 spelling — a named `:struct` is owed)
 - `reactive/pinned-forward-ref` — not mechanical: unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the program is constructed — after every file-scope `let` / `const` initializer (the bootstrap evaluate
-- `reactive/reactive-map-insert-bare-variant` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer needs a type (CTX — O35)
+- `reactive/reactive-map-insert-bare-variant` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — n
 - `reactive/reset-compound-all` — not mechanical: rhs-decl: compound cell with child declarations (Tier 2 — `<x:struct>` rewrite owed) · rhs-decl: field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)
 - `reactive/reset-compound-field` — not mechanical: rhs-decl: compound cell with child declarations (Tier 2 — `<x:struct>` rewrite owed) · rhs-decl: field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)
 - `reactive/s437-r5-template-cell-read-function-body` — not mechanical: rhs-decl: object literal needs a struct type (CTX)
-- `reactive/server-fn-cps-authority-marshal` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
-- `reactive/server-fn-cps-marshal-derived-warn` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35) · rhs-decl: empty `[]` needs an element type (CTX — O35)
-- `reactive/server-fn-cps-marshal-raw-silent` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
-- `reactive/server-fn-derived-read-error` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/server-fn-param-passthrough-clean` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `reactive/shape4-canonical-empty` — not mechanical: rhs-decl: typed declaration with no initializer (Shape 4 — O31/O33)
-- `reactive/shape4-refinement-no-default` — not mechanical: rhs-decl: typed declaration with no initializer (Shape 4 — O31/O33)
-- `reactive/shape4-refinement-satisfied-neg` — not mechanical: rhs-decl: typed declaration with no initializer (Shape 4 — O31/O33)
-- `reactive/shape4-struct-not-lifecycle` — not mechanical: rhs-decl: typed declaration with no initializer (Shape 4 — O31/O33)
+- `reactive/server-fn-cps-authority-marshal` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `reactive/server-fn-cps-marshal-derived-warn` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`) · const-cell: declaration in a `${}` logic blo
+- `reactive/server-fn-cps-marshal-raw-silent` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `reactive/server-fn-derived-read-error` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
+- `reactive/server-fn-param-passthrough-clean` — not mechanical: const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number (untyped integer literals / `.length`) — the twin would spell it `:number`, and any `int` cont
 - `refinement/bind-refined-field-reject-rt` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6)
 - `refinement/bind-unrefined-field-accept-neg` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6)
 - `refinement/cell-write-origins-accept-neg` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · rhs-decl: written sequence — its grants are the l
@@ -2154,14 +2174,13 @@ none
 - `refinement/range-form-neg` — not mechanical: program-move: impl#1 reads the restructured file differently (+E-CONTRACT-002, +E-CTX-001, +W-WHITESPACE-001) — not restructured, no `${}` unwrapped
 - `refinement/shared-collection-delta-accept-neg` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · rhs-decl: written sequence — its grants are the l
 - `refinement/shared-collection-delta-reject-rt` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · rhs-decl: written sequence — its grants are the l
-- `refinement/ssr-seed-legit-accept-neg` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · rhs-decl: non-literal initializer needs a type (CTX — O35) · unwrap-logic: top-level `${}` holding a legacy declaration not un
-- `refinement/ssr-seed-refused-keeps-initial-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · rhs-decl: non-literal initializer needs a type (CTX — O35) · unwrap-logic: top-level `${}` holding a legacy declaration not un
+- `refinement/ssr-seed-legit-accept-neg` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadNames(…)` (no declared, client-side, non
+- `refinement/ssr-seed-refused-keeps-initial-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadNames(…)` (no declared, client-side, non
 - `refinement/subset-dead-arm-pos` — not mechanical: rhs-decl: type `Role oneOf([.Admin, .Editor])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · const-cell: initiali
 - `refinement/subset-narrowed-exhaustive-neg` — not mechanical: rhs-decl: type `Role oneOf([.Admin, .Editor])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · const-cell: initiali
 - `refinement/subset-notin-dead-arm-pos` — not mechanical: rhs-decl: type `Role notIn([.Guest])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · const-cell: initializer exten
 - `refinement/union-nonprimitive-member-accept-neg` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `refinement/union-shaped-member-reject-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the p
-- `route-region/cn10-keepalive-reentry` — not mechanical: rhs-decl: declaration in a markup position (⚑ O38)
 - `server-db/cps-batch-field-write-refused` — not mechanical: rhs-decl: object literal needs a struct type (CTX)
 - `server-db/sql-aggregate-group-rt` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `server-db/sql-all-array-shape-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
@@ -2181,32 +2200,33 @@ none
 - `server-db/sql-where-filter-rt` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `server-fn/basic-load-hydrate` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `server-fn/cps-call-in-if-arm` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
-- `server-fn/optional-absent` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
-- `server-fn/optional-present` — not mechanical: const-cell: non-literal initializer needs a type (CTX — O35)
+- `server-fn/optional-absent` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the operator `is-some` (O35(d) — needs a `:T`)
+- `server-fn/optional-present` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the operator `is-some` (O35(d) — needs a `:T`)
 - `server-fn/sequence-two-fns` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `server-fn/sse-generator-binding-seed-survives` — not mechanical: rhs-decl: object literal needs a struct type (CTX)
-- `server-fn/value-server-call-init-neg` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35)
+- `server-fn/value-server-call-init-neg` — not mechanical: rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadName(…)` (no declared, client-side, non-failable `-> T`) (O35(d) — needs a `:T`)
 - `sql/bad-conn-prefix-neg` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `sql/batch-warn-info` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `sql/clean-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `sql/commented-query-no-e-sql-003` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `sql/param-query-no-e-sql-003` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
-- `sql/prepare-cps-return-e-sql-006-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
-- `sql/prepare-pattern-c-cell-e-sql-006-neg` — not mechanical: rhs-decl: initializer not parsed by impl#1
+- `sql/prepare-cps-return-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `sql/prepare-pattern-c-cell-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `sql/prepare-server-fn-e-sql-006-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `sql/prepare-sse-generator-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `sql/prepare-ws-onserver-e-sql-006-neg` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
-- `ssr/i-ssr-auth-scoped-prerender-omitted-pos` — not mechanical: rhs-decl: declaration text not found at the AST site · spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
-- `ssr/i-ssr-auth-scoped-prerender-rowscoped-neg` — not mechanical: rhs-decl: initializer not parsed by impl#1
+- `ssr/i-ssr-auth-scoped-prerender-omitted-pos` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`) · spaced-state-opener: legacy state-object ope
+- `ssr/i-ssr-auth-scoped-prerender-rowscoped-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `ssr/i-ssr-each-client-rendered-author-template-pos` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `ssr/i-ssr-each-client-rendered-if-enclosed-pos` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `ssr/i-ssr-each-client-rendered-if-gate-bypass-neg` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `ssr/i-ssr-each-client-rendered-show-enclosed-neg` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `ssr/i-ssr-each-client-rendered-subset-pos` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
-- `ssr/ssr-auth-scoped-callable-not-seeded` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35) · rhs-decl: initializer not parsed by impl#1
+- `ssr/ssr-auth-scoped-callable-not-seeded` — not mechanical: rhs-decl: initializer not parsed by impl#1 · rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadAllOrders(…)` (no declared, client-side, non-failable `-> T`) (O35(d) — needs a `:T`) · rhs-d
 - `ssr/ssr-auth-scoped-cell-not-seeded` — not mechanical: rhs-decl: declaration text not found at the AST site · rhs-decl: initializer not parsed by impl#1 · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 read
 - `ssr/ssr-auth-scoped-commented-currentuser-not-seeded` — not mechanical: rhs-decl: initializer not parsed by impl#1
 - `ssr/ssr-auth-scoped-literal-currentuser-not-seeded` — not mechanical: rhs-decl: initializer not parsed by impl#1
-- `ssr/ssr-callable-public-seeded-gated-omitted` — not mechanical: rhs-decl: non-literal initializer needs a type (CTX — O35) · rhs-decl: opener attribute `auth="none"` has no mechanical §66 spelling
+- `ssr/ssr-callable-public-seeded-gated-omitted` — not mechanical: rhs-decl: opener attribute `auth="none"` has no mechanical §66 spelling · rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadSecret(…)` (no declared, client-side, non-failable `-> T`) (O35(
 - `ssr/ssr-first-paint-redacted-runtime` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `ssr/ssr-first-paint-render` — not mechanical: rhs-decl: declaration text not found at the AST site · unwrap-logic: top-level `${}` holding a legacy declaration also holds a `state-constructor-def` statement, which impl#1 reads differently outside `${}` (S441), and the b
 - `style/bare-variant-no-theme-ambiguous` — not mechanical: rhs-decl: bare variant .Light declared by 0 enums (needs a type)
@@ -2224,7 +2244,7 @@ none
 - `style/program-import-hoist-clean` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `style/r1-universal-star-layer` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `style/r2-bem-modifier-soft` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
-- `style/reactive-cell-lowering-clean` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · const-cell: non-literal initializer needs a type (CTX — O35)
+- `style/reactive-cell-lowering-clean` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · const-cell: an untyped non-literal initializer whose §66.3 type is `int` (rule 5), but whose int-ness impl#1 reads as a JS number 
 - `style/reset-opt-out-clean` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `style/style-001-scoped-css-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `style/theme-emission-clean` — not mechanical: theme-body: `<theme>` body (§66.17 — blocked on O17) · component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · rhs-decl: bare variant .Light declared by 0 enums (needs a type)

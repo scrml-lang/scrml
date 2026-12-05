@@ -22,7 +22,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, re
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fixS66, S66_RULES, astWrites, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside } from "../../src/commands/fix-s66.js";
+import { fixS66, S66_RULES, hasS66Opener, astWrites, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside } from "../../src/commands/fix-s66.js";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -70,6 +70,8 @@ function blocked(src, needle, opts) {
 }
 
 const wrapP = (body) => `<program>\n${body}\n</program>\n`;
+// S239 r4 HIGH-C (r5): the reason an O35(d) cell whose §66.3 type is `int` is refused (never `:number`).
+const O35_INT = "whose §66.3 type is `int` (rule 5)";
 
 describe("§1 rhs-decl", () => {
   test("never written + literal → LOCKED; untyped number spells :number (impl#1 has no int inference)", () => {
@@ -128,11 +130,16 @@ describe("§1 rhs-decl", () => {
     expect(out).toContain("<a:number=1/>"); // `a` is read, never written: locked
   });
 
-  test("a non-literal untyped initializer is left untouched + reported (O35)", () => {
-    const src = wrapP(`<a> = 1\n<b> = @a + 1\n<p>\${@b}</p>`);
-    const r = blocked(src, "needs a type (CTX — O35)");
-    expect(r.output).toContain("<b> = @a + 1");
-    expect(r.output).toContain("<a:number=1/>"); // the mechanical site still rewrote
+  test("a non-literal untyped initializer OUTSIDE §66.3 rule 5's set is left untouched + reported (O35(d))", () => {
+    const src = wrapP(`<a> = "x"\n<b> = @a.toUpperCase()\n<p>\${@b}</p>`);
+    const r = blocked(src, "outside §66.3 rule 5's inferable set");
+    expect(r.output).toContain("<b> = @a.toUpperCase()");
+    expect(r.output).toContain(`<a="x"/>`); // the mechanical site still rewrote
+  });
+
+  test("a non-literal untyped initializer IN the set gets the rule-5 type (O35(d)): `@a + 1` → number; an `int` result is refused (r5)", () => {
+    expect(clean(wrapP(`<a> = 1.5\n<b> = @a + 1\n<p>\${@b}</p>`))).toContain("let <b:number=(@a + 1)/>");
+    expect(blocked(wrapP(`<a> = 1\n<b> = @a + 1\n<p>\${@b}</p>`), O35_INT).output).toContain("<b> = @a + 1");
   });
 
   test("a bare variant gets the enum that declares it", () => {
@@ -207,8 +214,13 @@ describe("§2 const-cell", () => {
     expect(out).not.toContain("const");
   });
 
-  test("an untyped non-literal derived value is reported (O35)", () => {
-    blocked(wrapP(`<a> = 1\nconst <d> = @a * 2\n<p>\${@d}</p>`), "needs a type");
+  test("an untyped non-literal derived value in the rule-5 set is typed (O35(d))", () => {
+    expect(clean(wrapP(`<a> = 1.5\nconst <d> = @a * 2\n<p>\${@d}</p>`))).toContain("<d:number=(@a * 2)/>");
+    expect(blocked(wrapP(`<a> = 1\nconst <d> = @a * 2\n<p>\${@d}</p>`), O35_INT).output).toContain("const <d> = @a * 2");
+  });
+
+  test("an untyped non-literal derived value outside the set is reported (O35(d))", () => {
+    blocked(wrapP(`<a> = 1\nconst <d> = Math.max(@a, 2)\n<p>\${@d}</p>`), "outside §66.3 rule 5's inferable set");
   });
 });
 
@@ -254,9 +266,34 @@ describe("§4 program-wrap / program-move / unwrap-logic", () => {
     expect(out.indexOf("type P")).toBeGreaterThan(out.indexOf("<program>"));
   });
 
-  test("a ${} inside markup is NOT unwrapped (depth 0 only), and a declaration there is reported (O38)", () => {
-    const r = blocked(wrapP(`<div>\${ <inner> = 1 }</div>`), "markup position");
+  test("a ${} inside free-text markup is NOT unwrapped (depth 0 only), and a declaration there is reported (§66.2.5)", () => {
+    const r = blocked(wrapP(`<div>\${ <inner> = 1 }</div>`), "free-text markup body");
     expect(r.output).toContain("<div>${ <inner> = 1 }</div>");
+  });
+
+  // §66.2.5 (S469, O61): declarations are items in "a `<db>`, `<channel>`, `<page>` or `<theme>` body
+  // (scoped to and owned by the block, readable program-wide)"; O38 RULED S486
+  // (ruling:user-voice-scrml.md-S486-o38-item-position): program and page bodies are item positions.
+  test("a declaration directly in a <channel> body is an ITEM — rewritten like one at depth 0", () => {
+    const out = clean(wrapP(`<channel name="chat">\n  <count> = 0\n</channel>\n<p>\${@count}</p>`));
+    expect(out).toContain(`<channel name="chat">\n  <count:number=0/>\n</channel>`);
+  });
+
+  test("a declaration directly in a <page> body is an ITEM — rewritten like one at depth 0", () => {
+    const out = clean(wrapP(`<page route="/">\n  <heading> = "Home"\n  <p>\${@heading}</p>\n</page>`));
+    // `let`: impl#1's front end reports an error on this fixture, so the write set is unknown and
+    // every cell is `let` (fail-closed, S239 r4) — the point here is that the site is rewritten.
+    expect(out).toMatch(/<page route="\/">\n  (let )?<heading="Home"\/>/);
+  });
+
+  test("NEGATIVE: a declaration in a <div> inside a <channel> is still a free-text body — reported", () => {
+    const r = blocked(wrapP(`<channel name="c">\n  <div>\${ <n> = 1 }</div>\n</channel>`), "free-text markup body");
+    expect(r.output).toContain("<div>${ <n> = 1 }</div>");
+  });
+
+  test("NEGATIVE: a declaration directly in a <div> is reported, untouched", () => {
+    const r = blocked(wrapP(`<div>\n  \${ <n> = 1 }\n  <p>\${@n}</p>\n</div>`), "free-text markup body");
+    expect(r.output).toContain("${ <n> = 1 }");
   });
 
   test("a top-level ${} holding an expression statement (rendered in legacy) is not unwrapped", () => {
@@ -351,8 +388,9 @@ describe("§5 non-mechanical forms — untouched + reported", () => {
   test("render-by-tag of a cell", () => {
     blocked(wrapP(`<count> = 0\n<count/>`), "render-by-tag");
   });
-  test("Shape 4 (typed, no initializer)", () => {
-    blocked(wrapP(`\${ <s>: string }\n<p>\${@s}</p>`), "Shape 4");
+  test("Shape 4 under `const` (E-DECL-NEEDS-INITIALIZER) stays reported", () => {
+    const r = blocked(wrapP(`\${\n  const <d>: int\n}\n<p>x</p>`), "E-DECL-NEEDS-INITIALIZER");
+    expect(r.output).toContain("const <d>: int");
   });
   test("an exported cell", () => {
     blocked("${ export <x> = 1 }\n", "exported cell", { entry: false });
@@ -1051,5 +1089,524 @@ describe("§14 r6 review nits — the stdlib trust guard; isInside", () => {
     expect(isInside("/a/b", "/a/c.scrml")).toBe(false);
     expect(isInside("/a/b", "/a/bc/x.scrml")).toBe(false);
     expect(isInside("/a/b", "/a/b/../c/x.scrml")).toBe(false);
+  });
+});
+
+// s486-fix-shape4 — §6.2 Shape 4 (`<x>: T`, no `= expr`) → the §66 own value (O31 RULED S473 D6:
+// "its own value is that type's canonical empty: `0` for `int` / `number`, `""` for `string`, `false`
+// for `bool`, `[]` for a sequence; `not` (with the implicit `(not to T)` lifecycle, §14.12) for a type
+// with no canonical empty"). The value is the one impl#1's AST synthesizes, never one the translator picks.
+describe("§15 Shape 4 — typed declaration with no initializer", () => {
+  test("canonical-empty types get the explicit empty (§6.2: `<name>: T` is exact sugar for `<name>: T = <canonical-empty-of-T>`)", () => {
+    const out = clean(wrapP(`\${\n  <c>: int\n  <k>: integer\n  <r>: number\n  <s>: string\n  <b>: bool\n  <bb>: boolean\n  <xs>: string[]\n}\n<p>\${@c}\${@k}\${@r}\${@s}\${@b}\${@bb}\${@xs.length}</p>`));
+    for (const t of ["<c:int=0/>", "<k:integer=0/>", "<r:number=0/>", `<s:string=""/>`, "<b:bool=false/>", "<bb:boolean=false/>", "<xs:string[]=[]/>"]) {
+      expect(out).toContain(t);
+    }
+    expect(out).not.toContain("${\n"); // the all-declaration block unwrapped
+  });
+
+  test("a written Shape-4 cell → let; a written Shape-4 sequence is reported (grants are CTX)", () => {
+    expect(clean(wrapP(`<c>: int\nfunction f() { @c = 2 }\n<button onclick=f()>x</button>\n<p>\${@c}</p>`))).toContain("let <c:int=0/>");
+    const r = blocked(wrapP(`<xs>: int[]\nfunction f() { @xs.push(2) }\n<button onclick=f()>x</button>`), "written sequence");
+    expect(r.output).toContain("<xs>: int[]");
+  });
+
+  test("a union admitting absence gets `not` (no lifecycle); spacing per §66.2.4", () => {
+    expect(clean(wrapP(`<u>: string | not\n<p>\${@u}</p>`))).toContain("<u:string | not=not/>");
+  });
+
+  test("no canonical empty (a :struct) → O31's no-`=` form, keeping the implicit (not to T) lifecycle", () => {
+    const out = clean(wrapP(`type User:struct = { name: string }\n<user>: User\n<p>x</p>`));
+    expect(out).toContain("<user:User/>");
+    expect(out).not.toContain("<user:User=not/>");
+  });
+
+  test("a refinement type → the no-`=` form (E-REFINEMENT-NO-DEFAULT stays the compiler's check)", () => {
+    expect(clean(wrapP(`<x>: number(>0)\n<p>\${@x}</p>`))).toContain("<x:number(>0)/>");
+  });
+
+  test("attributes are carried", () => {
+    expect(clean(wrapP(`<v debounced=1s>: int\n<p>\${@v}</p>`))).toContain("let <v:int=0 debounced=1s/>");
+  });
+
+  test("NEGATIVE: a trailing `;` or comment impl#1 reads into the type is reported, untouched", () => {
+    let r = blocked(wrapP(`<y>: int;\n<p>\${@y}</p>`), "impl#1 read the annotation as `int;`");
+    expect(r.output).toContain("<y>: int;");
+    r = blocked(wrapP(`<y>: int // note\n<p>\${@y}</p>`), "Shape 4");
+    expect(r.output).toContain("<y>: int // note");
+  });
+
+  test("NEGATIVE: a lifecycle-typed no-RHS declaration is reported, untouched", () => {
+    const r = blocked(wrapP(`<q>: (not to string)\n<p>\${@q}</p>`), "Shape 4");
+    expect(r.output).toContain("<q>: (not to string)");
+  });
+
+  // S239 r1 HIGH-1: impl#1 reads an `=` initializer on a LATER line as the declaration's own
+  // (`node.init` = "5"); Shape 4 wrote `<c:int=5/>` and left `  = 5` dangling.
+  test("NEGATIVE (r1 HIGH-1): an initializer on the next line is not Shape 4 — reported, untouched", () => {
+    const cases = [
+      [`<c>: int\n  = 5`, "  = 5"],
+      [`<s>: string\n  = "hi"`, `  = "hi"`],
+      [`<a>: int = 1\n<e>: int\n  = @a + 1`, "  = @a + 1"],
+      [`type N:struct = { n: string }\n<u>: N\n  = { n: "a" }`, `  = { n: "a" }`],
+      [`\${\n  <c>: int\n\n    = 5\n}`, "    = 5"],
+      [`<c>: int\n// note\n  = 5`, "  = 5"],
+    ];
+    for (const [body, tail] of cases) {
+      const r = blocked(wrapP(`${body}\n<p>x</p>`), "follows on a later line");
+      expect(r.output).toContain(tail);
+      expect(r.output).not.toMatch(/<(c|s|e|u):[^/]*\/>/);
+    }
+    // no `=` on the following line: still Shape 4, the canonical empty written.
+    expect(fix(wrapP(`<c>: int\n<p>x</p>`)).output).toContain("<c:int=0/>");
+  });
+});
+
+// s486-fix-shape4 — O35(d), RULED S462: SPEC §66.3 rules 5–10. Rule 5: "An own value written without
+// `:T` whose initializer is not a literal takes its type from its INITIALIZER, and from nothing else.
+// The initializer SHALL be a member of the inferable set, which is closed". The translator writes the
+// type the set gives (an `int` result impl#1 reads as a JS number is refused — r5) and reports
+// everything else.
+describe("§16 O35(d) — untyped non-literal own values (§66.3 rules 5–10)", () => {
+  test("(b)+(c) arithmetic over typed @refs; a chain of derived values", () => {
+    const out = clean(wrapP(`<base> = 2.5\nconst <d> = @base * 2\nconst <q> = @d * 2\nfunction g() { @base = 3 }\n<button onclick=g()>x</button>\n<p>\${@q}</p>`));
+    expect(out).toContain("<d:number=(@base * 2)/>");
+    expect(out).toContain("<q:number=(@d * 2)/>");
+    // over an `int` literal the chain is §66.3 `int` throughout: every link refused (r5), never `:number`
+    const r = blocked(wrapP(`<base> = 2\nconst <d> = @base * 2\nconst <q> = @d * 2\n<p>\${@q}</p>`), O35_INT);
+    expect(r.output).toContain("const <d> = @base * 2");
+    expect(r.output).toContain("const <q> = @d * 2");
+  });
+
+  test("(c) two int literals give int — impl#1 reads it as a JS number, so it is refused (r5), never `:number`", () => {
+    expect(blocked(wrapP(`const <x> = 5 + 3\n<p>\${@x}</p>`), O35_INT).output).toContain("const <x> = 5 + 3");
+  });
+
+  test("(c) `+` over two strings → string; (d) a comparison → bool", () => {
+    const out = clean(wrapP(`<s> = "a"\n<t> = @s + "b"\n<big> = @s == "a"\n<p>\${@t}\${@big}</p>`));
+    expect(out).toContain(`let <t:string=(@s + "b")/>`);
+    expect(out).toContain(`let <big:bool=(@s == "a")/>`);
+  });
+
+  test("(d) comparison with a qualified UNIT variant (a literal of E — PA reading S462)", () => {
+    const out = clean(wrapP(`type Phase:enum = { Idle, Busy(n: int) }\n<phase>: Phase = .Idle\n<ok> = @phase == Phase.Idle\n<p>\${@ok}</p>`));
+    expect(out).toContain("let <ok:bool=(@phase == Phase.Idle)/>");
+  });
+
+  test("(e) ternary; (f) `.length` of a sequence → int (refused, r5)", () => {
+    const r = blocked(wrapP(`<on> = true\n<xs> = [1, 2]\n<n> = @xs.length\n<v> = @on ? 1 : 2.5\n<p>\${@n}\${@v}</p>`), O35_INT);
+    expect(r.output).toContain("<n> = @xs.length");
+    expect(r.output).toContain("let <v:number=(@on ? 1 : 2.5)/>");
+  });
+
+  test("(g) a call with a declared return; a payload variant's construction `E.V(…)` → E", () => {
+    const out = clean(wrapP(`type Doc:enum = { Empty, Note(t: string) }\nfunction f() -> string { return "x" }\n<a> = f()\n<d> = Doc.Note("hi")\n<p>\${@a}</p>`));
+    expect(out).toContain("let <a:string=(f())/>");
+    expect(out).toContain(`let <d:Doc=(Doc.Note("hi"))/>`);
+  });
+
+  test("an `int` a DECLARED type gives stays `int` (an `int` cell, a `-> int` return); literal-only int → number", () => {
+    const out = clean(wrapP(`fn half(n: int) -> int { return n }\n<a>: int = 4\n<b> = half(2)\n<c> = @a * 2\n<p>\${@b}\${@c}</p>`));
+    expect(out).toContain("let <b:int=(half(2))/>");
+    expect(out).toContain("let <c:int=(@a * 2)/>");
+    expect(blocked(wrapP(`<a>: int = 4\n<d> = @a / 2\n<p>\${@d}</p>`), "E-INT-DIVISION").output).toContain("<d> = @a / 2");
+  });
+
+  // S239 r1 HIGH-2: `<a> = 5` is `int` by §66.3 rule 3 but the twin spells it `:number`; a cell
+  // reading it is `int` by rule 5(c), and was WRITTEN `:number` — feeding `<c>: int` (E-TYPE-031).
+  test("NEGATIVE (r1 HIGH-2): an int read through a cell the twin spells `:number` never feeds an `int` reader", () => {
+    let r = blocked(wrapP(`<a> = 5\n<b> = @a + 1\n<c>: int = @b\n<p>\${@c}</p>`), O35_INT);
+    expect(r.output).toContain("<b> = @a + 1");
+    expect(r.output).not.toContain("<b:number");
+    // transitively: b → d → the int reader (both §66.3 `int`: both refused, r5)
+    r = blocked(wrapP(`<a> = 5\n<b> = @a + 1\n<d> = @b * 2\n<c>: int = @d\n<p>\${@c}</p>`), O35_INT);
+    expect(r.output).toContain("<b> = @a + 1");
+    expect(r.output).toContain("<d> = @b * 2");
+    // hex and negative integer literals are `int` too
+    for (const lit of ["0x10", "-5"]) {
+      r = blocked(wrapP(`<a> = ${lit}\n<b> = @a + 1\n<c>: int = @b\n<p>\${@c}</p>`), O35_INT);
+      expect(r.output).toContain("<b> = @a + 1");
+    }
+    // through `.length` (literal-only int) the same
+    r = blocked(wrapP(`<xs> = [1, 2]\n<n> = @xs.length\n<m> = @n + 1\n<c>: int = @m\n<p>\${@c}</p>`), O35_INT);
+    expect(r.output).toContain("<m> = @n + 1");
+  });
+
+  // S239 r2 (HIGH-2 residual): the int-reader guard matched only a reader typed exactly `int` /
+  // `integer`. A reader typed `int | not`, `int?`, `int(>0)` (or any union admitting `int` but not
+  // `number`) took a `:number` twin of an §66.3-`int` value — E-TYPE-031 where impl#1 renders.
+  const INT_READER_TYPES = ["int | not", "int?", "int(>0)", "(int | not)", "int(>0) | not", "integer | not", "integer?", "int | string", " int  |  not "];
+  test("NEGATIVE (r2 HIGH-2): every reader type admitting `int` but not `number` is an int reader", () => {
+    for (const t of INT_READER_TYPES) {
+      // through a derived cell: reported, the derived declaration untouched
+      let r = blocked(wrapP(`<a> = 5\n<b> = @a + 1\n<c>: ${t} = @b\n<p id="c">\${@c}</p>`), O35_INT);
+      expect(r.output).toContain("<b> = @a + 1");
+      expect(r.output).not.toContain("<b:number");
+      // two hops: b and d are both §66.3 `int` — both refused (r5)
+      r = blocked(wrapP(`<a> = 5\n<b> = @a + 1\n<d> = @b * 2\n<c>: ${t} = @d\n<p>\${@c}</p>`), O35_INT);
+      expect(r.output).toContain("<b> = @a + 1");
+      expect(r.output).toContain("<d> = @b * 2");
+      // a literal cell read directly is promoted to `int` (every write is integer)
+      const out = fix(wrapP(`<a> = 5\n<c>: ${t} = @a\n<p>\${@c}</p>`)).output;
+      expect(out).toContain("<a:int=5/>");
+    }
+  });
+
+  test("(r2 HIGH-2) a reader whose type also admits `number` (or is `number`) is not an int reader", () => {
+    for (const t of ["number", "int | number", "number | not", "number?", "(int | number) | not"]) {
+      const out = fix(wrapP(`<a> = 5\n<b> = @a + 1\n<c>: ${t} = @b\n<p>\${@c}</p>`)).output;
+      expect(out).toContain("<a:number=5/>");
+      expect(out).toContain("<b> = @a + 1"); // §66.3 `int`: refused whoever reads it (r5)
+    }
+  });
+
+  // S239 r1 LOW Mg / Mh: a ternary / unary `-` over a cell the twin spells `:number` keeps the
+  // marker — `int` there would read a `:number` cell into an `:int` opener (E-TYPE-031).
+  test("(r2 Mg → r5) a ternary with a spelled-number arm and a literal-int arm is §66.3 `int`: refused, never `:number`", () => {
+    let r = blocked(wrapP(`<f> = true\n<a> = 5\n<v> = @f ? @a : 2\n<p>\${@v}</p>`), O35_INT);
+    expect(r.output).toContain("<v> = @f ? @a : 2");
+    r = blocked(wrapP(`<f> = true\n<a> = 5\n<v> = @f ? 2 : @a\n<p>\${@v}</p>`), O35_INT);
+    expect(r.output).toContain("<v> = @f ? 2 : @a");
+    r = blocked(wrapP(`<f> = true\n<a> = 5\n<v> = @f ? @a : 2\n<c>: int = @v\n<p>\${@c}</p>`), O35_INT);
+    expect(r.output).toContain("<v> = @f ? @a : 2");
+  });
+
+  test("(r2 Mh → r5) unary `-` over a spelled-number cell is §66.3 `int`: refused, never `:number`", () => {
+    expect(blocked(wrapP(`<a> = 5\n<v> = -@a\n<p>\${@v}</p>`), O35_INT).output).toContain("<v> = -@a");
+    const r = blocked(wrapP(`<a> = 5\n<v> = -@a\n<c>: int = @v\n<p>\${@c}</p>`), O35_INT);
+    expect(r.output).toContain("<v> = -@a");
+  });
+
+  // S239 r1 (pre-existing): the literal path's int promotion matched only decimal digits, and `0xE`'s
+  // `E` read as an exponent — a hex / binary / octal / separated integer literal took a `:number`
+  // twin feeding an `int` reader (E-TYPE-031). §66.3 rule 3: an integer literal infers `int`.
+  test("(r2) every integer-literal form feeding an `int` reader is promoted like a decimal one", () => {
+    for (const lit of ["0x10", "0xE", "0XFF", "0b101", "0o17", "1_000", "0x1_0", "-(5)"]) {
+      const out = clean(wrapP(`<a> = ${lit}\n<c>: int = @a\n<p>\${@c}</p>`));
+      expect(out).toMatch(new RegExp(`<a:int=\\(?${lit.replace(/[()]/g, "\\$&")}\\)?/>`));
+      // through a derived cell: the literal is `int` (spelled `:number`), so the reader is reported
+      const r = blocked(wrapP(`<a> = ${lit}\n<b> = @a + 1\n<c>: int = @b\n<p>\${@c}</p>`), O35_INT);
+      expect(r.output).toContain("<b> = @a + 1");
+    }
+    // a fraction / exponent is `number`: no promotion, and a reader of it is `number`
+    for (const lit of ["5.0", "1e3"]) {
+      expect(fix(wrapP(`<a> = ${lit}\n<c>: int = @a\n<p>\${@c}</p>`)).output).toContain(`<a:number=${lit}/>`);
+      expect(clean(wrapP(`<a> = ${lit}\n<b> = @a + 1\n<p>\${@b}</p>`))).toContain("let <b:number=(@a + 1)/>");
+    }
+  });
+
+  test("(r1 HIGH-2 → r5) a spelled-number int is refused even with no int reader, mixed with a declared int too; `/` stays `number`", () => {
+    const r = blocked(wrapP(`<a> = 5\n<k>: int = 2\n<b> = @a + 1\n<e> = @a + @k\n<h> = @a / 2\n<p>\${@b}\${@e}\${@h}</p>`), O35_INT);
+    expect(r.output).toContain("<b> = @a + 1");
+    expect(r.output).toContain("<e> = @a + @k");
+    expect(r.output).toContain("let <h:number=(@a / 2)/>");
+  });
+
+  test("rule 9: a server cell gets its type WRITTEN (the boundary requires `:T`)", () => {
+    expect(clean(wrapP(`<a> = 1.5\n<b server> = @a * 2\n<p>\${@b}</p>`))).toContain("let <b:number=(@a * 2) server/>");
+  });
+
+  test("rule 8: a cycle of derived values is written untyped (the cycle diagnostic outranks)", () => {
+    const out = clean(wrapP(`const <a> = @b + 1\nconst <b> = @a + 1\n<p>\${@a}</p>`));
+    expect(out).toContain("<a=(@b + 1)/>");
+    expect(out).toContain("<b=(@a + 1)/>");
+  });
+
+  // S239 r1 L3 (surviving mutants M5 / M6).
+  test("NEGATIVE (r1 L3): a cycle through a non-`const` cell is not a derived cycle — reported, not written untyped", () => {
+    const r = blocked(wrapP(`const <a> = @b + 1\n<b> = @a + 1\n<p>\${@a}</p>`), "the cycle");
+    expect(r.output).toContain("<b> = @a + 1");
+    expect(r.output).not.toContain("<b=(@a + 1)/>");
+    expect(r.output).not.toContain("<a=(@b + 1)/>");
+  });
+
+  test("NEGATIVE (r1 L3): a ternary whose test is not `bool` is reported", () => {
+    let r = blocked(wrapP(`<n> = 1\n<v> = @n ? 1 : 2\n<p>\${@v}</p>`), "a ternary test of type `int`");
+    expect(r.output).toContain("<v> = @n ? 1 : 2");
+    r = blocked(wrapP(`<s> = "a"\n<v> = @s ? "y" : "n"\n<p>\${@v}</p>`), "a ternary test of type `string`");
+    expect(r.output).toContain(`<v> = @s ? "y" : "n"`);
+  });
+
+  test("NEGATIVE: `/` between two ints (E-INT-DIVISION in the twin) is reported", () => {
+    blocked(wrapP(`const <h> = 7 / 2\n<p>\${@h}</p>`), "E-INT-DIVISION");
+  });
+
+  test("NEGATIVE: an undeclared-return call, a member path, `is given`, an uncalled payload variant", () => {
+    blocked(wrapP(`function f() { return 1 }\n<a> = f()\n<p>\${@a}</p>`), "the call `f(…)`");
+    blocked(wrapP(`type U:struct = { n: string }\n<u>: U | not = not\n<n> = @u.n\n<p>\${@n}</p>`), "the member path `.n`");
+    blocked(wrapP(`<s> = "a"\n<g> = @s is given\n<p>\${@g}</p>`), "inferable set");
+    blocked(wrapP(`type P:enum = { Idle, Busy(n: int) }\n<p1>: P = .Idle\n<b> = @p1 == P.Busy\n<p>\${@b}</p>`), "payload variant `P.Busy`");
+  });
+
+  // S239 r1 L2: the callee was matched by name anywhere in the file, ignoring scope.
+  test("NEGATIVE (r1 L2): a call resolves only to a file-scope function — a nested same-named one gives no type", () => {
+    let r = blocked(wrapP(`function g() { function f() -> string { return "x" }\n return f() }\n<a> = f()\n<p>\${@a}</p>`), "the call `f(…)`");
+    expect(r.output).toContain("<a> = f()");
+    // a file-scope `f` beside a nested `f` of the same name is ambiguous
+    r = blocked(wrapP(`function f() -> int { return 1 }\nfunction g() { function f() -> string { return "x" }\n return f() }\n<a> = f()\n<p>\${@a}</p>`), "the call `f(…)`");
+    expect(r.output).toContain("<a> = f()");
+  });
+
+  test("NEGATIVE: a server function's call is outside (no client-side declared return)", () => {
+    blocked(wrapP(`server function load() -> string { return "x" }\n<a> = load()\n<p>\${@a}</p>`), "the call `load(…)`");
+  });
+});
+
+// S239 r1 MED-1: unwrap-logic splits only the program's own `${}` blocks (with the S480 seed-order
+// check). A declaration in a `${}` inside a `<page>` / `<channel>` body was rewritten in place — a §66
+// opener left inside `${}`, and the seed order unchecked.
+describe("§17 r1 — `${}` blocks in item bodies", () => {
+  const reason = "logic block inside a `<page>` body";
+  test("NEGATIVE: a `${}` in a <page> body is reported, untouched", () => {
+    const r = blocked(wrapP(`<page route="/">\n\${\n    <x> = 5\n    <y> = @x + 1\n}\n<p>\${@x} \${@y}</p>\n</page>`), reason);
+    expect(r.output).toContain("    <x> = 5\n    <y> = @x + 1");
+    expect(r.output).not.toContain("<x:");
+  });
+
+  test("NEGATIVE: the seed-order case (a call between two declarations) is reported, untouched", () => {
+    const r = blocked(wrapP(`<page route="/">\n\${\n    <n> = 1\n    function bump() { @n = @n + 10; }\n    bump();\n    <m> = @n * 2\n}\n<p>\${@n} \${@m}</p>\n</page>`), reason);
+    expect(r.output).toContain("    <n> = 1\n");
+    expect(r.output).toContain("    <m> = @n * 2\n");
+  });
+
+  test("NEGATIVE: a one-line `${}` in a <channel> body; an engine in a page `${}`", () => {
+    let r = blocked(wrapP(`<channel name="c">\${ <x> = 0 }</channel>\n<p>x</p>`), "logic block inside a `<channel>` body");
+    expect(r.output).toContain("${ <x> = 0 }");
+    r = blocked(wrapP(`type Phase:enum = { Idle, Busy }\n<page route="/">\n\${\n<engine for=Phase initial=.Idle>\n    <Idle rule=.Busy></>\n    <Busy rule=.Idle></>\n</engine>\n}\n<p>x</p>\n</page>`), "engine");
+    expect(r.output).toContain("<engine for=Phase initial=.Idle>");
+  });
+
+  // S239 r1 NIT: the reason named page / channel / db / theme whatever the `${}` stood in.
+  test("NEGATIVE (r2 NIT): the reason names where the `${}` stands — a state block, a nested `${}`", () => {
+    let r = blocked(wrapP(`< session>\n\${ <x> = 1 }\n</>\n<p>x</p>`), "logic block inside a `< session>` state block");
+    expect(r.output).toContain("${ <x> = 1 }");
+    r = blocked(wrapP(`\${\n  if (true) {\n    \${ <x> = 1 }\n  }\n}\n<p>x</p>`), "logic block nested inside an `if-stmt` node");
+    expect(r.output).toContain("${ <x> = 1 }");
+    for (const b of [r, fix(wrapP(`< session>\n\${ <x> = 1 }\n</>\n<p>x</p>`))]) {
+      expect(b.blockers.map((x) => x.reason).join("\n")).not.toContain("page / channel / db / theme");
+    }
+  });
+
+  test("a declaration directly in a <page> body (no `${}`) is still rewritten", () => {
+    const out = fix(wrapP(`<page route="/">\n    <x> = 5\n<p>\${@x}</p>\n</page>`)).output;
+    expect(out).toContain("<x:number=5/>");
+  });
+});
+
+// S239 r2 MED-A: the int-reader guard must survive a second run. impl#1 does not surface a §66
+// opener (`let <c:int=@b/>`) as a declaration, so once the reader was rewritten a second run lost
+// the guard and wrote the refused cell `:number` (E-TYPE-031). intReaderCells now also reads the
+// own value of every §66 opener whose type admits `int` but not `number` (openerIntReads).
+describe("§18 r3 — idempotence of the int-reader refusal; `${}` in a no-program <db>", () => {
+  const twice = (src) => {
+    const r1 = fix(src);
+    const r2 = fix(r1.output);
+    expect(r2.output).toBe(r1.output);
+    expect(r2.applied.filter((a) => a.rule !== "pre-migrate")).toEqual([]);
+    return r1;
+  };
+  const REPROS = {
+    "O35(d) sum": ["<b> = 5 + 3", wrapP(`<b> = 5 + 3\n<c>: int = @b\n<p id="c">\${@c}</p>`)],
+    "O35(d) -(-5)": ["<b> = -(-5)", wrapP(`<b> = -(-5)\n<c>: int = @b\n<p id="c">\${@c}</p>`)],
+    "literal, non-integer write": ["<a> = 5", wrapP(`<a> = 5\n<c>: int = @a\n<button onclick=\${@a = 2.5}>x</button>\n<p id="c">\${@c}</p>`)],
+    "through a derived cell": ["<b> = @a + 1", wrapP(`<a> = 5\n<b> = @a + 1\n<c>: int = @b\n<p id="c">\${@c}</p>`)],
+  };
+  for (const [name, [cell, src]] of Object.entries(REPROS)) {
+    test(`NEGATIVE (r2 MED-A): fix twice == fix once — ${name}; the refused cell is never written \`:number\` for the int reader`, () => {
+      const r = twice(src);
+      expect(r.output).toContain(cell);
+      expect(r.output).toMatch(/let <c:int=@[ab]\/>/);
+      expect(r.blockers.map((b) => b.reason).join("\n")).toContain(cell === "<a> = 5" ? "`int`-typed reader" : O35_INT);
+    });
+  }
+
+  test("NEGATIVE (r2 MED-A, the review's cases7): a half-migrated file — the int reader already a §66 opener — still refuses the cell", () => {
+    for (const t of ["int", "int|not", "int(>0)", "(int|not)", "integer"]) {
+      for (const reader of [`let <c:${t}=@b/>`, `<c:${t}=(@b + 1)/>`, `let <c:${t}=(\n  @b * 2\n)/>`]) {
+        const src = wrapP(`<b> = 5 + 3\n${reader}\n<p id="c">\${@c}</p>`);
+        const r = blocked(src, O35_INT); // r4 → r5: refused whoever reads it
+        expect(r.output).toBe(src);
+      }
+    }
+    // the literal path too
+    const src = wrapP(`<a> = 5\nlet <c:int=@a/>\n<button onclick=\${@a = 2.5}>x</button>\n<p>\${@c}</p>`);
+    expect(blocked(src, "may already hold a §66 declaration").output).toBe(src);
+  });
+
+  test("(r2 MED-A → r4) a §66 opener typed `number` / admitting `number`, or one in a comment, is not an int reader — but the file is half-migrated, so the cell is refused (r4), never `:number`", () => {
+    for (const reader of ["let <c:number=@b/>", "let <c:int|number=@b/>", "// let <c:int=@b/>", "/* <c:int=@b/> */"]) {
+      const src = wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`);
+      const r = blocked(src, O35_INT);
+      expect(r.output).toBe(src);
+    }
+    // the same readers in the legacy dialect: §66.3 `int` is refused there too (r5), never `:number`
+    for (const reader of ["<c>: number = @b", "<c>: int | number = @b", "// <c>: int = @b"]) {
+      const out = blocked(wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`), O35_INT).output;
+      expect(out).toContain("<b> = 5 + 3");
+      expect(out).not.toContain("<b:number");
+    }
+  });
+
+  // S239 r2 L-B: with a `<program>` the program-markup clause of inUnsplitLogic refuses a `${}` in a
+  // `<db>` body on its own; with NO `<program>` only the state-block clause does.
+  test("NEGATIVE (r2 L-B): a `${}` inside a <db> state block in a file with no <program> is reported, untouched", () => {
+    const src = `<db src="t.db" tables="items">\n\${ <x> = 1 }\n</db>\n<p>\${@x}</p>\n`;
+    const r = blocked(src, "logic block inside a `< db>` state block");
+    expect(r.output).toContain("${ <x> = 1 }");
+    expect(r.output).not.toContain("<x:");
+  });
+});
+
+// S239 r3 HIGH-A / HIGH-B: openerIntReads is a TEXT scan (impl#1's tree cannot represent a §66
+// opener), and it missed two readers — a newline right after `=`, and every reader after a prose
+// `/*`. r4 makes soundness independent of the scan: in a file / project holding ANY §66 opener
+// (hasS66Opener, coarse by design), a cell whose §66.3 type is `int` is never written `:number` —
+// it is refused. The scan now only decides whether a cell can be PROMOTED to `:int`; a miss refuses.
+describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` (fail closed by construction)", () => {
+  const twice = (src) => {
+    const r1 = fix(src);
+    const r2 = fix(r1.output);
+    expect(r2.output).toBe(r1.output);
+    expect(r2.applied.filter((a) => a.rule !== "pre-migrate")).toEqual([]);
+    return r1;
+  };
+  const noIntAsNumber = (out) => {
+    for (const c of ["a", "b", "b2", "total", "tot"]) expect(out).not.toMatch(new RegExp(`<${c}:number=`));
+  };
+
+  test("NEGATIVE (r3 HIGH-A, cases9/mlval): a newline right after the reader's `=` — refused, run 1 and run 2", () => {
+    const src = wrapP(`<a> = 5\n<b> = @a + 1\n<b2> = 5 + 3\nlet <c:int=\n  (@b)/>\nlet <d:int=\n  @b2/>\n<p id="c">\${@c}\${@d}</p>`);
+    const r = twice(src);
+    expect(r.output).toBe(src);
+    noIntAsNumber(r.output);
+    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
+  });
+
+  test("NEGATIVE (r3 HIGH-B, cases10/slashstar): a prose `/*` before the reader — refused, run 1 and run 2", () => {
+    const src = wrapP(`<a> = 5\n<b> = @a + 1\n<p>glob /* all</p>\nlet <c:int=@b/>\n<p id="c">\${@c}</p>`);
+    const r = twice(src);
+    expect(r.output).toBe(src);
+    noIntAsNumber(r.output);
+  });
+
+  test("NEGATIVE (r3 HIGH-B, the run-twice path): legacy reader after a prose `/*` — run 1 refuses `b` and rewrites `c`; run 2 still refuses `b`", () => {
+    const r = twice(wrapP(`<b> = 5 + 3\n<p>glob /* all</p>\n<c>: int = @b\n<p>\${@c}</p>`));
+    expect(r.output).toContain("<b> = 5 + 3");
+    expect(r.output).toContain("let <c:int=@b/>");
+    noIntAsNumber(r.output);
+  });
+
+  test("NEGATIVE: a prose `/* … */` span between readers hides them from the scan — the literal and the O35(d) cell are refused, never `:number`", () => {
+    const src = wrapP(`<b> = 5 + 3\n<a> = 5\n<p>glob /* all</p>\nlet <c:int=@b/>\nlet <d:int=@a/>\n<p>x */ y</p>\n<p>\${@c}\${@d}</p>`);
+    const r = twice(src);
+    expect(r.output).toBe(src);
+    noIntAsNumber(r.output);
+  });
+
+  test("`:int` promotion reads the TREE's legacy readers, by full name (`@total` is not `@tot` — S239 r3 L-B mutant Mr)", () => {
+    const r = twice(wrapP(`<tot> = 5\n<total> = 5\n<c>: int = @total\n<p>\${@c}\${@tot}</p>`));
+    expect(r.output).toContain("<total:int=5/>");
+    expect(r.output).toContain("<tot:number=5/>");
+    const r2 = twice(wrapP(`<tot> = 5\n<total> = 5\n<c>: int = @tot + 1\n<p>\${@c}\${@total}</p>`));
+    expect(r2.output).toContain("<tot:int=5/>");
+    expect(r2.output).toContain("<total:number=5/>");
+    // a §66 reader is not in the tree: in a half-migrated file the cell is refused, not promoted —
+    // so run 2 cannot promote a cell run 1 refused (the reader set does not grow across runs)
+    const half = wrapP(`<tot> = 5\n<total> = 5\nlet <c:int=@total/>\n<p>\${@c}\${@tot}</p>`);
+    expect(twice(half).output).toBe(half);
+  });
+
+  test("NEGATIVE: a TYPED ATTRIBUTE reader (§66.2.2 (ii); r3 never counted one) — `:number` there is E-TYPE-031 on the bootstrap; refused", () => {
+    for (const reader of ["<swatch n:int=@b/>", "<swatch\n  data-n:int |\n  not=(@b)>\n</>", "<swatch label:Count=@b/>"]) {
+      const src = wrapP(`<b> = 5 + 3\n<a> = 5\n${reader}\n<p>\${@a}\${@b}</p>`);
+      const r = twice(src);
+      expect(r.output).toBe(src);
+      noIntAsNumber(r.output);
+    }
+  });
+
+  test("over-refusal is the price: ANY §66 opener (even an unrelated `:string` one) refuses the `:number`-spelled int cells; a pure-legacy file still writes them", () => {
+    const legacy = wrapP(`<n> = 5\n<m> = 2 + 3\n<s> = "x"\n<p>\${@n}\${@m}\${@s}</p>`);
+    const out = fix(legacy).output;
+    expect(out).toContain("<n:number=5/>");
+    expect(out).toContain("<m> = 2 + 3"); // O35(d) `int`: refused everywhere (r5)
+    const half = wrapP(`<n> = 5\n<m> = 2 + 3\nlet <s:string="x"/>\n<p>\${@n}\${@m}\${@s}</p>`);
+    const r = twice(half);
+    expect(r.output).toBe(half);
+    // non-int cells are unaffected: a `number` literal / a string is still written
+    const r3 = twice(wrapP(`<f> = 2.5\n<t> = "a"\nlet <s:string="x"/>\n<p>\${@f}\${@t}\${@s}</p>`));
+    expect(r3.output).toContain("<f:number=2.5/>");
+    expect(r3.output).toContain(`<t="a"/>`);
+  });
+
+  test("NEGATIVE: a §66 opener in ANOTHER project file (the scan-missed newline shape) half-migrates the project — the entry's int cell is refused", () => {
+    const src = wrapP(`<b> = 5 + 3\n<p>\${@b}</p>`);
+    const legacySrc = wrapP(`<a> = 5\n<p>\${@a}</p>`);
+    expect(fix(legacySrc, { auxSources: { "lib.scrml": "<k>: int = 1\n" } }).output).toContain("<a:number=5/>");
+    for (const lib of ["let <c:int=\n  (@a)/>\n", "<p>glob /* all</p>\nlet <c:int=@a/>\n"]) {
+      const r = fix(legacySrc, { auxSources: { "lib.scrml": lib } });
+      expect(r.output).toBe(legacySrc);
+      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
+    }
+    // an O35(d) `int` cell is refused whatever the project holds (r5)
+    expect(fix(src, { auxSources: { "lib.scrml": "<k>: int = 1\n" } }).output).toBe(src);
+  });
+
+  test("hasS66Opener: every §66 declaration shape that reads counts; legacy declarations, markup, URLs, CSS, utility classes do not", () => {
+    const yes = [
+      "<c:int=@b/>", "let <c:int=\n (@b)/>", "<c=@b/>", "let <c/>", "const <d/>", "export <e/>", "/* <c:int=1/> */",
+      "<c:struct>", "<swatch n:int=@b/>", "<swatch\n  n:int=\n  @b/>", "<swatch n:int | not=@b/>", "<swatch n:int |\n  not=@b/>",
+      "<swatch data-n:int=@b/>", "<swatch n:int(>0)=@b/>", "<swatch n:(not to int)=@b/>", "<swatch n:int(!= 3)=@b/>", "<swatch a=\"x\"n:int=@b/>",
+      "<swatch onfoo:int=@b/>", "<swatch one:int=@b/>",
+    ];
+    for (const t of yes) expect([t, hasS66Opener(t)]).toEqual([t, true]);
+    const no = [
+      "<a> = 5", "const <d> = @a * 2", "<c>: int = @b", "<p class=\"x\">a /* b</p>", "<program>\n</program>", "< db src=\"t.db\">",
+      "a < b ? c : d", "import { x } from \"scrml:store\"", "<a href=\"https://x.y\">", "<b class=\"p-2 hover:bg-red-600\" onclick=f()>",
+      ".btn:hover { color:red; }", "type Status:enum = { A, B }", "<Loading : \"x\">", "<input bind:value=@b class:on=@b style:x=@b/>",
+      "<swatch n:int/>", "<swatch n:int =@b/>", "<channel name=\"c\" onclient:open=${f()} onserver:message=${g()}>",
+    ];
+    for (const t of no) expect([t, hasS66Opener(t)]).toEqual([t, false]);
+  });
+});
+
+// S239 r4 HIGH-C: the int-reader guard saw only DECLARATION initializers, so an O35(d) cell whose
+// §66.3 type is `int`, written `:number`, broke at int contexts that are not declarations — an `int`
+// cell assignment, an `int` local, a `-> int` return, an `int` struct field (bootstrap E-TYPE-031,
+// impl#1 passes). r5: the O35(d) path never writes such a cell `:number`, whoever reads it.
+describe("§20 r5 — an O35(d) `int` cell is never written `:number` (int contexts beyond declarations)", () => {
+  const USES = {
+    assign: (b) => `<i>: int = 0\nfunction g() { @i = @${b}; }\n<button id="g" onclick=g()>g</button>`,
+    local: (b) => `function h() -> int { let x: int = @${b}; return x; }\n<c>: int = h()`,
+    ret: (b) => `function h() -> int { return @${b}; }\n<c>: int = h()`,
+    struct: (b) => `type P:struct = { n: int }\n<c>: P = { n: @${b} }`,
+  };
+  const INITS = {
+    "5 + 3": "<b> = 5 + 3",
+    "@a + 1": "<a> = 5\n<b> = @a + 1",
+    ".length": "<xs> = [1, 2]\n<b> = @xs.length",
+    "-(-5)": "<b> = -(-5)",
+  };
+  for (const [use, mk] of Object.entries(USES)) {
+    for (const [init, decl] of Object.entries(INITS)) {
+      test(`NEGATIVE (r4 HIGH-C): ${use} ← \`${init}\` — refused, never \`:number\`; fix twice == fix once`, () => {
+        const src = wrapP(`${decl}\n${mk("b")}\n<p id="x">\${@b}</p>`);
+        const r = blocked(src, O35_INT);
+        expect(r.output).toContain(decl.split("\n").pop());
+        expect(r.output).not.toMatch(/<b:number/);
+        const r2 = fix(r.output);
+        expect(r2.output).toBe(r.output);
+        expect(r2.output).not.toMatch(/<b:number/);
+      });
+    }
+  }
+
+  test("`/` over int cells is `number` by the rules — still written `:number`, idempotent", () => {
+    expect(clean(wrapP(`<a> = 5\n<b> = @a / 2\n<p>\${@b}</p>`))).toContain("let <b:number=(@a / 2)/>");
+    expect(clean(wrapP(`<a> = 5\n<f> = 2.5\n<b> = @a / @f\n<p>\${@b}</p>`))).toContain("let <b:number=(@a / @f)/>");
+  });
+
+  test("an `int` a DECLARED type gives is still written `:int` (not refused)", () => {
+    expect(clean(wrapP(`<k>: int = 2\n<b> = @k + 1\n<p>\${@b}</p>`))).toContain("let <b:int=(@k + 1)/>");
   });
 });
