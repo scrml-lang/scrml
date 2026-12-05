@@ -31184,7 +31184,9 @@ ${
     // component use inside an HTML `<template>`'s content is a compile error, E-DECL-HANDLE-INERT: the
     // content is inert (§24.6 item 1), the use is never mounted, so the handle could never name a mounted
     // instance. A use counts as inside such content when it is so in EVERY place it is printed — the rule
-    // print.scrml's inertKids uses for the records it does not construct:
+    // print.scrml's inertKids uses for the records it does not construct; the places of slot content are
+    // where print.scrml inserts it (declNsUses / slotNsTable — inertKids judges no slot content, s486
+    // #2218 review NIT-2):
     //  - the place is a POSITION, a context (mkNsList) and whether an HTML `<template>` above it holds it
     //    (`ns` live, `ns!` inert: ihPos). An HTML-namespace `template` (isHtmlInNs, as mkElemAt / buildEl
     //    judge it) makes its children `html!`; a `template` in SVG / MathML is a foreign element, its
@@ -31196,8 +31198,8 @@ ${
     //    a renders used both in HTML and in SVG is inert in one and live in the other, so a handle in it is
     //    kept;
     //  - a use's slot content is printed at the used declaration's `<slot/>` sites (ihSlotTable, the
-    //    positions of those sites, passed-on content followed, as mkSlotTable does for contexts), and is
-    //    inert where the use is or where the site is;
+    //    positions of those sites, passed-on content followed — print.scrml slotNsTable's contexts, with
+    //    whether a `<template>` holds the site), and is inert where the use is or where the site is;
     //  - an `if=` / `<match>` arm, an `<each>` row, a `${ for … lift }` row and a nested `<template>` keep
     //    the position they stand in.
     // The handles judged are the ones handlesInElem binds (a user declaration's use, not `<*x/>`, with a

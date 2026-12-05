@@ -5,7 +5,7 @@
 // handle on it could never name a mounted instance, yet `<template><kq as=h/></template>${@h.q}` compiled and
 // showed a value (the handle was typed `kq`, and the printer kept constructing the record for it). It is now a
 // compile error, E-DECL-HANDLE-INERT, wherever the use is inside such content in EVERY place it is printed — the
-// rule print.scrml inertKids uses: top level, rows, arms, a declaration's renders (in each context it is printed
+// rule print.scrml inertKids uses (slot content: where its declNsUses / slotNsTable insert it): top level, rows, arms, a declaration's renders (in each context it is printed
 // in), slot content (at the used declaration's `<slot/>` sites), nested templates; foreignObject / an
 // HTML-encoded `annotation-xml` is HTML; a bound `annotation-xml` `encoding` is judged in both of its contexts.
 // A `template` in SVG / MathML is a foreign element (its content is live); a use beside a `<template>`, a use
