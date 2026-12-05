@@ -295,10 +295,12 @@ describe("§7.2 / §66.3 — binary, octal and digit-separated numeric literals"
     expect(toks("0xF_F")).toEqual([["NumberLit", "0xF_F", "0xFF"]]);
     expect(toks("1_0.2_5e1_0")).toEqual([["NumberLit", "1_0.2_5e1_0", "10.25e10"]]);
     expect(toks("0..1_0").map((t) => t[0])).toEqual(["NumberLit", "DotDot", "NumberLit"]);
-    expect(toks("1_").map((t) => t[1])).toEqual(["1", "_"]);
-    expect(toks("0_1").map((t) => t[1])).toEqual(["0", "_1"]);
-    expect(toks("0b2").map((t) => t[1])).toEqual(["0", "b2"]);
-    expect(toks("1e").map((t) => t[1])).toEqual(["1", "e"]);
+    // s486-parse-literals: a malformed literal is one `.Unknown` token over its run
+    // (parse-literals-s486.test.js)
+    expect(toks("1_").map((t) => t[1])).toEqual(["1_"]);
+    expect(toks("0_1").map((t) => t[1])).toEqual(["0_1"]);
+    expect(toks("0b2").map((t) => t[1])).toEqual(["0b2"]);
+    expect(toks("1e").map((t) => t[1])).toEqual(["1e"]);
   });
 
   test("lexed as one numeric token each: no diagnostic", () => {
