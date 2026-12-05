@@ -1,0 +1,125 @@
+// parse-literals-next-s486.test.js — lane s486-parse-next: the #2235 review's follow-ups
+// (lex.scrml scanNumber / numTailCh / malformedNumberWhy, parse.scrml parsePrimary / readerLost).
+//
+// Governing text. §7.2: "All JavaScript that is valid in a Bun execution context is valid inside
+// `${ }`". ECMAScript (NumericLiteral): "The SourceCharacter immediately following a
+// NumericLiteral must not be an IdentifierStart or DecimalDigit"; DecimalIntegerLiteral is `0`
+// or a NonZeroDigit with (separated) digits after it, so no separator follows a lone leading `0`.
+// §6.13.3: a DURATION (`300ms`, `2s`) is an attribute value's form, never a code literal.
+//
+// 1. (LOW-1) When the reader has lost its place — a generic token-level report earlier in the
+//    same token run — a duration or CSS length it then reads as code (`1s`, `4px`) is not also
+//    called a malformed JavaScript literal: the earlier report is the one cause. Red on #2235:
+//    "`1s` is not a numeric literal …" beside the real reports.
+// 2. (NIT-1) the `numLike` call sites: `fail 0x;` (failAhead), the glued-`?` hint
+//    (exprStartTok), `not 0x` (notOperandAt).
+// 3. (NIT-2) `0_1` / `0_0` name the leading `0` as the fault.
+// 4. (NIT-3) a non-ASCII character right after a number is one token, one report (`1é`).
+
+import { describe, test, expect, beforeAll } from "bun:test";
+import { loadM2, frontEnd } from "./harness.js";
+
+let mods;
+beforeAll(() => { ({ mods } = loadM2()); }, { timeout: 120000 });
+
+const run = (src) => {
+  const r = frontEnd(mods, [{ path: "t.scrml", src }]);
+  return { ...r, diags: r.diags.filter((d) => d.code !== "E-DG-002") };
+};
+const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+const litMsgs = (src) => errs(src).filter((d) => /is not a numeric literal/.test(d.message));
+
+const kindOf = (k) => (typeof k === "object" && k !== null ? k.variant : k);
+const toks = (src) => mods.lex.lexFrom(src, 0, mods.lex.LexStop?.Balanced ?? { variant: "Balanced" }).tokens
+  .filter((t) => kindOf(t.kind) !== "Eof").map((t) => [kindOf(t.kind), t.text]);
+
+const P = (body) => `<program>
+    type E:enum = { Bad }
+    let <msg:string="none"/>
+${body}
+    <main><p>\${@msg}</p></main>
+</program>
+`;
+const fnBody = (stmts) => P(`    function f() { ${stmts} }`);
+
+// exactly one error, the named literal refusal, at the literal
+function refusedOnce(stmts, lit, why) {
+  const src = fnBody(stmts);
+  const es = errs(src);
+  expect(es.map((d) => d.code), stmts).toEqual(["E-PARSE-EXPR"]);
+  expect(es[0].message, stmts).toContain("`" + lit + "` is not a numeric literal: " + why);
+  expect(es[0].span.start, stmts).toBe(src.indexOf(lit, src.indexOf("function f")));
+  expect(es[0].span.end, stmts).toBe(es[0].span.start + lit.length);
+}
+
+describe("LOW-1 — a duration or CSS length read as code after the reader lost its place", () => {
+  // conformance/cases/reactive/debounce-trailing-commit (and throttle-trailing-commit): the
+  // legacy `<x debounced=…> = …` declaration inside `${ }`, read as code
+  const DEBOUNCE = `\${
+    <clicks> = 0
+    <val debounced=1s> = 0
+    function bump() {
+        @clicks = @clicks + 1;
+        @val = @clicks;
+    }
+}
+<button id="b" onclick=bump()>Bump</>
+<p id="v">Val: \${@val}</>
+`;
+  // docs/changes/s473-spec-coverage/probes/part-6/B/p65-style-hash-value.scrml: `#{}` as a value
+  const STYLE = `<program>
+\${ const chrome = #{ padding: 4px; }; }
+<p style=chrome>x</p>
+</program>
+`;
+
+  test("`debounced=1s`: the parse reports stand, no literal report (red on #2235)", () => {
+    const es = errs(DEBOUNCE);
+    expect(litMsgs(DEBOUNCE)).toEqual([]);
+    const parse = es.filter((d) => d.code.startsWith("E-PARSE"));
+    expect(parse.map((d) => d.message)).toEqual(["expected an expression, found `<`", "expected an expression, found `=`", "expected an expression, found `=`"]);
+    // nothing at the duration
+    const at = DEBOUNCE.indexOf("1s>");
+    expect(es.filter((d) => d.span.start <= at && d.span.end > at && d.code.startsWith("E-PARSE"))).toEqual([]);
+  });
+
+  test("`throttled=100ms`: the same", () => {
+    expect(litMsgs(DEBOUNCE.replace("debounced=1s", "throttled=100ms"))).toEqual([]);
+  });
+
+  test("`#{ padding: 4px; }` as a value: the `#` report stands, no literal report (red on #2235)", () => {
+    expect(litMsgs(STYLE)).toEqual([]);
+    expect(errs(STYLE).map((d) => d.message)).toContain("expected an expression, found `#`");
+  });
+
+  test("without an earlier report the same text IS refused as a literal, once, at the literal", () => {
+    refusedOnce("const t: int = 1s;", "1s", "`1` is followed directly by `s`");
+    refusedOnce("const w: int = 4px;", "4px", "`4` is followed directly by `px`");
+  });
+
+  test("a named refusal or another malformed literal earlier does not hide one", () => {
+    // E-PARSE-NO-NULL reads past `null` exactly
+    const a = fnBody("const a = null; const b = 0x;");
+    expect(errs(a).map((d) => d.code)).toEqual(["E-PARSE-NO-NULL", "E-PARSE-EXPR"]);
+    expect(litMsgs(a).length).toBe(1);
+    // a malformed literal is one token: the second one is reported too
+    const b = fnBody("const a = 0b2; const b = 1e;");
+    expect(litMsgs(b).map((d) => d.message.slice(0, 5))).toEqual(["`0b2`", "`1e` "]);
+  });
+
+  test("an earlier report in ANOTHER token run does not hide one", () => {
+    // an earlier element's handler value is its own run; the later function body is another
+    const src = P(`    <p onclick=${"$"}{ const a = ); }>a</p>\n    function f() { const b = 0x; }`);
+    const es = errs(src);
+    const earlier = es.filter((d) => d.message == "expected an expression, found `)`");
+    expect(earlier.length).toBe(1);
+    expect(earlier[0].span.start).toBeLessThan(src.indexOf("0x;"));
+    expect(litMsgs(src).length).toBe(1);
+  });
+
+  test("a report AFTER the literal does not hide it (only an earlier one does)", () => {
+    const src = fnBody("const b = 0x; const a = );");
+    expect(litMsgs(src).length).toBe(1);
+    expect(errs(src).map((d) => d.message)).toContain("expected an expression, found `)`");
+  });
+});
