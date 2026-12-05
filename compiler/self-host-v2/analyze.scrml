@@ -31179,6 +31179,317 @@ ${
         return mkMetaPre() + why + mkMetaSuf();
     }
 
+    // s485-inert-handle-refuse (g-boot-template-inert-use-handle-s485; SPEC §24.6,
+    // ruling:user-voice-scrml.md-S485-inert-use-handle-refuse "as= compiler error") — an `as=` handle on a
+    // component use inside an HTML `<template>`'s content is a compile error, E-DECL-HANDLE-INERT: the
+    // content is inert (§24.6 item 1), the use is never mounted, so the handle could never name a mounted
+    // instance. A use counts as inside such content when it is so in EVERY place it is printed — the rule
+    // print.scrml's inertKids uses for the records it does not construct:
+    //  - the place is a POSITION, a context (mkNsList) and whether an HTML `<template>` above it holds it
+    //    (`ns` live, `ns!` inert: ihPos). An HTML-namespace `template` (isHtmlInNs, as mkElemAt / buildEl
+    //    judge it) makes its children `html!`; a `template` in SVG / MathML is a foreign element, its
+    //    children live; any other element gives its children childNs's context (mkChildNss: both contexts
+    //    for an `annotation-xml` with a bound `encoding`, so one inert and one live arm is live);
+    //  - a declaration's renders are printed in each context its uses and `<*x/>` sites reach (ihCtxTable,
+    //    the least fixed point print.scrml declNsUses computes: a use in content that is itself inert still
+    //    counts — print numbers the context the same) and start live in each: a `<template>` at the top of
+    //    a renders used both in HTML and in SVG is inert in one and live in the other, so a handle in it is
+    //    kept;
+    //  - a use's slot content is printed at the used declaration's `<slot/>` sites (ihSlotTable, the
+    //    positions of those sites, passed-on content followed, as mkSlotTable does for contexts), and is
+    //    inert where the use is or where the site is;
+    //  - an `if=` / `<match>` arm, an `<each>` row, a `${ for … lift }` row and a nested `<template>` keep
+    //    the position they stand in.
+    // The handles judged are the ones handlesInElem binds (a user declaration's use, not `<*x/>`, with a
+    // name), in a declaration's or the program's own renders, slot content included.
+    type IhUse:struct = { file: string, span: ASpan, tag: string, name: string, poss: string[] }
+    // sites: "<declaration Sym id>|<context>" of the uses / `<*x/>` reached; slots: the positions of the
+    // `<slot/>` sites reached; uses: the `as=` uses reached (when the walk is a renders' own, `own`)
+    type IhOut:struct = { sites: string[], slots: string[], uses: IhUse[] }
+    // the `<slot/>` table: one row per slot-holding declaration (`ids`), five entries a row (mkNsList order)
+    type IhTab:struct = { ids: int[], at: string[][] }
+
+    fn ihPos(ns: string, inert: boolean) -> string {
+        if (inert) return ns + "!";
+        return ns;
+    }
+
+    fn ihInert(p: string) -> boolean {
+        return p.indexOf("!") >= 0;
+    }
+
+    fn ihNsOf(p: string) -> string {
+        if (ihInert(p)) return p.substring(0, p.length - 1);
+        return p;
+    }
+
+    /** `a` with each of `b` not already in it. */
+    fn ihAdd(a: string[], b: string[]) -> string[] {
+        let out: string[] = a;
+        for (const x of b) { if (out.indexOf(x) < 0) out = out.concat([x]); }
+        return out;
+    }
+
+    fn ihNone() -> IhOut {
+        return { sites: [], slots: [], uses: [] };
+    }
+
+    fn ihJoin(a: IhOut, b: IhOut) -> IhOut {
+        return { sites: ihAdd(a.sites, b.sites), slots: ihAdd(a.slots, b.slots), uses: a.uses.concat(b.uses) };
+    }
+
+    fn ihNodes(g: Globals, sa: AS, t: IhTab, file: string, nodes: ANode[], poss: string[], own: boolean) -> IhOut {
+        let out: IhOut = ihNone();
+        if (poss.length == 0) return out;
+        for (const n of nodes) {
+            const k: ANodeK = n.k;
+            const r: IhOut = match k {
+                .Elem(e: e) :> ihElem(g, sa, t, file, e, poss, own),
+                .Text(text: x) :> ihNone(),
+                .Interp(e: x) :> ihNone(),
+                .DeclNode(d: x) :> ihNone(),
+                .Effect(w: x) :> ihNone(),
+                .Run(b: rb0) :> ihNone(),
+                .Request(r: x) :> ihNone(),
+                .Css(c: x) :> ihNone(),
+                .Gather(f: lf) :> ihNodes(g, sa, t, file, rowsOfBlock(lf.body), poss, own)
+            };
+            out = ihJoin(out, r);
+        }
+        return out;
+    }
+
+    fn ihElem(g: Globals, sa: AS, t: IhTab, file: string, e: AElem, poss: string[], own: boolean) -> IhOut {
+        if (e.star) return ihStar(g, sa, t, file, e, poss);
+        if (e.tag == "each") return ihNodes(g, sa, t, file, e.kids, poss, own);
+        if (e.tag == "match") {
+            let am: IhOut = ihNone();
+            for (const k of e.kids) {
+                const arm: AElem | not = elemOfANode(k);
+                if (arm is given) am = ihJoin(am, ihNodes(g, sa, t, file, arm.kids, poss, own));
+            }
+            return am;
+        }
+        if (e.tag == "slot") return { sites: [], slots: poss, uses: [] };
+        if (e.tag == "errors" || e.tag == "db") return ihNone();
+        const d: DeclSrc | not = declNamed(g, file, e.tag);
+        if (d is given) return ihUseOf(g, sa, t, file, e, d, poss, own);
+        if (!isKnownElementName(e.tag)) return ihNodes(g, sa, t, file, e.kids, poss, own);
+        const tl: string = e.tag.toLowerCase();
+        let kp: string[] = [];
+        for (const p of poss) {
+            const ns: string = ihNsOf(p);
+            if (tl == "template" && isHtmlInNs(ns, tl)) {
+                kp = ihAdd(kp, [ihPos(htmlNs(), true)]);
+            } else {
+                for (const cn of mkChildNss(ns, e)) { kp = ihAdd(kp, [ihPos(cn, ihInert(p))]); }
+            }
+        }
+        return ihNodes(g, sa, t, file, e.kids, kp, own);
+    }
+
+    // A use `<d …>` in the positions `poss`: a site of `d` in each context; its `as=` handle (a renders'
+    // own walk); its slot content in the positions of `d`'s `<slot/>` sites, inert where the use is.
+    fn ihUseOf(g: Globals, sa: AS, t: IhTab, file: string, e: AElem, d: DeclSrc, poss: string[], own: boolean) -> IhOut {
+        let sites: string[] = [];
+        for (const p of poss) { sites = ihAdd(sites, [d.info.sym.id + "|" + ihNsOf(p)]); }
+        let uses: IhUse[] = [];
+        if (own) {
+            const as: AAttr | not = attrNamed(e.attrs, "as");
+            if (as is given) {
+                const name: string = bareName(as.value);
+                if (name != "") uses = [{ file: file, span: as.span, tag: e.tag, name: name, poss: poss }];
+            }
+        }
+        const out: IhOut = { sites: sites, slots: [], uses: uses };
+        if (e.kids.length == 0) return out;
+        let cp: string[] = [];
+        for (const p of poss) {
+            for (const q of ihSlotAt(t, d.info.sym.id, ihNsOf(p))) { cp = ihAdd(cp, [ihPos(ihNsOf(q), ihInert(q) || ihInert(p))]); }
+        }
+        return ihJoin(out, ihNodes(g, sa, t, file, e.kids, cp, own));
+    }
+
+    // `<*x/>`, as the resolver recorded it (mkStarFact): the shared instance is a site of `x` (print.scrml
+    // declNsUses .Star); a graph field's state-child bodies and an inlined renders are walked in place.
+    fn ihStar(g: Globals, sa: AS, t: IhTab, file: string, e: AElem, poss: string[]) -> IhOut {
+        const f0: ElemFact | not = elemFactNow(sa, e.nid);
+        if (f0 is not) return ihNone();
+        return ihStarFact(g, sa, t, file, f0, poss);
+    }
+
+    fn ihStarFact(g: Globals, sa: AS, t: IhTab, file: string, f: ElemFact, poss: string[]) -> IhOut {
+        return match f {
+            .MStar(decl: s, inst: i) :> ihStarSites(s, poss),
+            .MStateView(v: v) :> ihStateArms(g, sa, t, file, v, poss),
+            .MInline(v: v) :> ihNodes(g, sa, t, file, v.nodes, poss, false),
+            .MHtml :> ihNone(),
+            .MUse(decl: x) :> ihNone(),
+            .MEach(bind: x) :> ihNone(),
+            .MSlot :> ihNone(),
+            .MErrors(of: x) :> ihNone(),
+            .MDb :> ihNone(),
+            .MMatch(m: x) :> ihNone(),
+            .MSchema :> ihNone()
+        };
+    }
+
+    fn ihStarSites(s: Sym, poss: string[]) -> IhOut {
+        let sites: string[] = [];
+        for (const p of poss) { sites = ihAdd(sites, [s.id + "|" + ihNsOf(p)]); }
+        return { sites: sites, slots: [], uses: [] };
+    }
+
+    fn ihStateArms(g: Globals, sa: AS, t: IhTab, file: string, v: StateView, poss: string[]) -> IhOut {
+        let out: IhOut = ihNone();
+        for (const a of v.arms) { out = ihJoin(out, ihNodes(g, sa, t, file, a.body, poss, false)); }
+        return out;
+    }
+
+    /** The positions `id`'s `<slot/>` sites insert slot content at when its renders are in `ns` (live `ns` for none). */
+    fn ihSlotAt(t: IhTab, id: int, ns: string) -> string[] {
+        const r: int = t.ids.indexOf(id);
+        const k: int = mkNsList().indexOf(ns);
+        if (r < 0 || k < 0) return [ns];
+        const s: string[] = t.at[r * 5 + k];
+        if (s.length == 0) return [ns];
+        return s;
+    }
+
+    // The `<slot/>` table: a least fixed point (each entry only grows, by at most the ten positions), as
+    // mkSlotTable — the first declaration with the symbol, only one whose renders hold a `<slot/>`.
+    fn ihSlotTable(g: Globals, sa: AS) -> IhTab {
+        let ids: int[] = [];
+        let holders: DeclSrc[] = [];
+        let seen: int[] = [];
+        for (const d of g.decls) {
+            if (!d.isProgram && seen.indexOf(d.info.sym.id) < 0) {
+                seen = seen.concat([d.info.sym.id]);
+                if (mkHoldsSlot(rendersNodes(d))) {
+                    ids = ids.concat([d.info.sym.id]);
+                    holders = holders.concat([d]);
+                }
+            }
+        }
+        let at: string[][] = [];
+        for (const h of holders) {
+            for (const ns of mkNsList()) { at = at.concat([[]]); }
+        }
+        let changed: boolean = holders.length > 0;
+        let rounds: int = 0;
+        for (; changed && rounds <= holders.length * 10 + 1; ) {
+            changed = false;
+            rounds = rounds + 1;
+            let r: int = 0;
+            for (const h of holders) {
+                let k: int = 0;
+                for (const ns of mkNsList()) {
+                    const s: string[] = ihNodes(g, sa, { ids: ids, at: at }, h.file, rendersNodes(h), [ns], false).slots;
+                    const next: string[] = ihAdd(at[r * 5 + k], s);
+                    if (next.length != at[r * 5 + k].length) {
+                        at[r * 5 + k] = next;
+                        changed = true;
+                    }
+                    k = k + 1;
+                }
+                r = r + 1;
+            }
+        }
+        return { ids: ids, at: at };
+    }
+
+    // The contexts each declaration's renders are printed in (print.scrml declNsUses): the program's in
+    // HTML; a use or `<*x/>` site in a renders walked in context C adds C to `x`'s. A least fixed point.
+    // One row per declaration of `g.decls` (`ctx[i]`, in the same order).
+    fn ihCtxTable(g: Globals, sa: AS, t: IhTab) -> string[][] {
+        let ctx: string[][] = [];
+        for (const d of g.decls) {
+            if (d.isProgram) {
+                ctx = ctx.concat([[htmlNs()]]);
+            } else {
+                ctx = ctx.concat([[]]);
+            }
+        }
+        let changed: boolean = true;
+        let rounds: int = 0;
+        for (; changed && rounds <= g.decls.length * 5 + 1; ) {
+            changed = false;
+            rounds = rounds + 1;
+            let i: int = 0;
+            for (const d of g.decls) {
+                if (ctx[i].length > 0) {
+                    for (const site of ihNodes(g, sa, t, d.file, rendersNodes(d), ctx[i], false).sites) {
+                        const bar: int = site.indexOf("|");
+                        const id: string = site.substring(0, bar);
+                        const ns: string = site.substring(bar + 1);
+                        let j: int = 0;
+                        for (const x of g.decls) {
+                            if (!x.isProgram && ("" + x.info.sym.id) == id && ctx[j].indexOf(ns) < 0) {
+                                ctx[j] = ctx[j].concat([ns]);
+                                changed = true;
+                            }
+                            j = j + 1;
+                        }
+                    }
+                }
+                i = i + 1;
+            }
+        }
+        return ctx;
+    }
+
+    // Does `nodes` hold an element named `template` (any case) at any depth? (a cheap gate: no `<template>`, no inert content)
+    fn ihHasTpl(nodes: ANode[]) -> boolean {
+        for (const n of nodes) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given) {
+                if (e.tag.toLowerCase() == "template" || ihHasTpl(e.kids)) return true;
+            } else {
+                const k: ANodeK = n.k;
+                const h: boolean = match k {
+                    .Gather(f: lf) :> ihHasTpl(rowsOfBlock(lf.body)),
+                    // no-default-arm: one question of a node — can it hold an element
+                    _ :> false
+                };
+                if (h) return true;
+            }
+        }
+        return false;
+    }
+
+    fn inertHandleMsg(u: IhUse) -> string {
+        return "`as=" + u.name + "` on `<" + u.tag + ">` names a use inside an HTML `<template>`'s content, which is inert (SPEC §24.6): the use is never mounted wherever the `<template>` is printed, so the handle `@" + u.name + "` could never name a mounted instance — remove `as=" + u.name + "`, or move `<" + u.tag + ">` out of the `<template>`";
+    }
+
+    fn inertHandleDiags(g: Globals, st0: AS) -> AS {
+        if (g.handles.length == 0) return st0;
+        let any: boolean = false;
+        for (const ds of g.decls) {
+            if (!any && ihHasTpl(rendersNodes(ds))) any = true;
+            if (!any) {
+                for (const sb of stateBodyLists(ds)) { if (ihHasTpl(sb)) any = true; }
+            }
+        }
+        if (!any) return st0;
+        const t: IhTab = ihSlotTable(g, st0);
+        const ctx: string[][] = ihCtxTable(g, st0, t);
+        let st: AS = st0;
+        let i: int = 0;
+        for (const ds of g.decls) {
+            if (fileErrs(g.files, ds.file).length == 0) {
+                let poss: string[] = ctx[i];
+                if (poss.length == 0) poss = [htmlNs()];
+                for (const u of ihNodes(g, st0, t, ds.file, rendersNodes(ds), poss, true).uses) {
+                    let live: boolean = false;
+                    for (const p of u.poss) { if (!ihInert(p)) live = true; }
+                    if (!live && u.poss.length > 0) st = addDiag(st, u.file, u.span, "E-DECL-HANDLE-INERT", inertHandleMsg(u));
+                }
+            }
+            i = i + 1;
+        }
+        return st;
+    }
+
     fn mkMetaPre() -> string {
         return "a runtime `^{}` block renders a placeholder `<span data-scrml-meta>` where it stands — the place its `meta.emit` output goes (§22.12) — and that span is judged as one written here: ";
     }
@@ -64555,6 +64866,8 @@ ${
         st = phaseB(ra.g, st);
         // s474 (review of #1727): markup the HTML parser restructures (SPEC §24.5)
         st = markupParseDiags(ra.g, st);
+        // s485: an `as=` handle on a use inside an HTML `<template>`'s content (SPEC §24.6)
+        st = inertHandleDiags(ra.g, st);
         st = strayEffects(files, st);
         // s473 (§21.3.3 rule 15): a declared `:host` handle is not data
         st = hostCellDiags(ra.g, hostTypeDataDiags(ra.g.types, st));
