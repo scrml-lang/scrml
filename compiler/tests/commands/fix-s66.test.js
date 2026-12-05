@@ -22,7 +22,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, re
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fixS66, S66_RULES, astWrites, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside } from "../../src/commands/fix-s66.js";
+import { fixS66, S66_RULES, hasS66Opener, astWrites, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside } from "../../src/commands/fix-s66.js";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -1424,10 +1424,15 @@ describe("§18 r3 — idempotence of the int-reader refusal; `${}` in a no-progr
     expect(blocked(src, "feeds an `int`-typed reader").output).toBe(src);
   });
 
-  test("(r2 MED-A) a §66 opener reader typed `number` / admitting `number`, or one in a comment, is not an int reader", () => {
+  test("(r2 MED-A → r4) a §66 opener typed `number` / admitting `number`, or one in a comment, is not an int reader — but the file is half-migrated, so the cell is refused (r4), never `:number`", () => {
     for (const reader of ["let <c:number=@b/>", "let <c:int|number=@b/>", "// let <c:int=@b/>", "/* <c:int=@b/> */"]) {
-      const out = fix(wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`)).output;
-      expect(out).toContain("let <b:number=(5 + 3)/>");
+      const src = wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`);
+      const r = blocked(src, "already holds a §66 opener");
+      expect(r.output).toBe(src);
+    }
+    // the same readers in the legacy dialect: tree-complete, not int readers → `:number`
+    for (const reader of ["<c>: number = @b", "<c>: int | number = @b", "// <c>: int = @b"]) {
+      expect(fix(wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`)).output).toContain("let <b:number=(5 + 3)/>");
     }
   });
 
@@ -1438,5 +1443,81 @@ describe("§18 r3 — idempotence of the int-reader refusal; `${}` in a no-progr
     const r = blocked(src, "logic block inside a `< db>` state block");
     expect(r.output).toContain("${ <x> = 1 }");
     expect(r.output).not.toContain("<x:");
+  });
+});
+
+// S239 r3 HIGH-A / HIGH-B: openerIntReads is a TEXT scan (impl#1's tree cannot represent a §66
+// opener), and it missed two readers — a newline right after `=`, and every reader after a prose
+// `/*`. r4 makes soundness independent of the scan: in a file / project holding ANY §66 opener
+// (hasS66Opener, coarse by design), a cell whose §66.3 type is `int` is never written `:number` —
+// it is refused. The scan now only decides whether a cell can be PROMOTED to `:int`; a miss refuses.
+describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` (fail closed by construction)", () => {
+  const twice = (src) => {
+    const r1 = fix(src);
+    const r2 = fix(r1.output);
+    expect(r2.output).toBe(r1.output);
+    expect(r2.applied.filter((a) => a.rule !== "pre-migrate")).toEqual([]);
+    return r1;
+  };
+  const noIntAsNumber = (out) => {
+    for (const c of ["a", "b", "b2", "total", "tot"]) expect(out).not.toMatch(new RegExp(`<${c}:number=`));
+  };
+
+  test("NEGATIVE (r3 HIGH-A, cases9/mlval): a newline right after the reader's `=` — refused, run 1 and run 2", () => {
+    const src = wrapP(`<a> = 5\n<b> = @a + 1\n<b2> = 5 + 3\nlet <c:int=\n  (@b)/>\nlet <d:int=\n  @b2/>\n<p id="c">\${@c}\${@d}</p>`);
+    const r = twice(src);
+    expect(r.output).toBe(src);
+    noIntAsNumber(r.output);
+    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("already holds a §66 opener");
+  });
+
+  test("NEGATIVE (r3 HIGH-B, cases10/slashstar): a prose `/*` before the reader — refused, run 1 and run 2", () => {
+    const src = wrapP(`<a> = 5\n<b> = @a + 1\n<p>glob /* all</p>\nlet <c:int=@b/>\n<p id="c">\${@c}</p>`);
+    const r = twice(src);
+    expect(r.output).toBe(src);
+    noIntAsNumber(r.output);
+  });
+
+  test("NEGATIVE (r3 HIGH-B, the run-twice path): legacy reader after a prose `/*` — run 1 refuses `b` and rewrites `c`; run 2 still refuses `b`", () => {
+    const r = twice(wrapP(`<b> = 5 + 3\n<p>glob /* all</p>\n<c>: int = @b\n<p>\${@c}</p>`));
+    expect(r.output).toContain("<b> = 5 + 3");
+    expect(r.output).toContain("let <c:int=@b/>");
+    noIntAsNumber(r.output);
+  });
+
+  test("NEGATIVE: a prose `/* … */` span between readers hides them from the scan — the literal and the O35(d) cell are refused, never `:number`", () => {
+    const src = wrapP(`<b> = 5 + 3\n<a> = 5\n<p>glob /* all</p>\nlet <c:int=@b/>\nlet <d:int=@a/>\n<p>x */ y</p>\n<p>\${@c}\${@d}</p>`);
+    const r = twice(src);
+    expect(r.output).toBe(src);
+    noIntAsNumber(r.output);
+  });
+
+  test("a reader the scan DOES see still promotes an all-int literal cell to `:int` (multi-character names: `@total` is not `@tot`)", () => {
+    const r = twice(wrapP(`<tot> = 5\n<total> = 5\nlet <c:int=@total/>\n<p>\${@c}\${@tot}</p>`));
+    expect(r.output).toContain("<total:int=5/>");
+    expect(r.output).toContain("<tot> = 5"); // not an int reader's cell, half-migrated: refused
+    noIntAsNumber(r.output);
+    const r2 = twice(wrapP(`<tot> = 5\n<total> = 5\nlet <c:int=@tot/>\n<p>\${@c}\${@total}</p>`));
+    expect(r2.output).toContain("<tot:int=5/>");
+    expect(r2.output).toContain("<total> = 5");
+  });
+
+  test("over-refusal is the price: ANY §66 opener (even an unrelated `:string` one) refuses the `:number`-spelled int cells; a pure-legacy file still writes them", () => {
+    const legacy = wrapP(`<n> = 5\n<m> = 2 + 3\n<s> = "x"\n<p>\${@n}\${@m}\${@s}</p>`);
+    const out = fix(legacy).output;
+    expect(out).toContain("<n:number=5/>");
+    expect(out).toContain("<m:number=(2 + 3)/>");
+    const half = wrapP(`<n> = 5\n<m> = 2 + 3\nlet <s:string="x"/>\n<p>\${@n}\${@m}\${@s}</p>`);
+    const r = twice(half);
+    expect(r.output).toBe(half);
+    // non-int cells are unaffected: a `number` literal / a string is still written
+    const r3 = twice(wrapP(`<f> = 2.5\n<t> = "a"\nlet <s:string="x"/>\n<p>\${@f}\${@t}\${@s}</p>`));
+    expect(r3.output).toContain("<f:number=2.5/>");
+    expect(r3.output).toContain(`<t="a"/>`);
+  });
+
+  test("hasS66Opener: any opener shape counts; legacy declarations and markup do not", () => {
+    for (const t of ["<c:int=@b/>", "let <c:int=\n (@b)/>", "<c=@b/>", "let <c/>", "const <d/>", "export <e/>", "/* <c:int=1/> */", "< c : int = 1/>"]) expect(hasS66Opener(t)).toBe(true);
+    for (const t of ["<a> = 5", "const <d> = @a * 2", "<c>: int = @b", "<p class=\"x\">a /* b</p>", "<program>\n</program>", "< db src=\"t.db\">", "a < b ? c : d"]) expect(hasS66Opener(t)).toBe(false);
   });
 });
