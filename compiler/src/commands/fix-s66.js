@@ -1328,9 +1328,11 @@ function intReaderCells(files, resolver) {
  *     — then `=`, the last type character not a space (` =` is E-PARSE-OPENER-EQ-SPACED). A quote,
  *     `{` or `;` inside a type is E-PARSE-TAG / E-PARSE-TYPE, so `"scrml:store"`, `hover:bg-x"` and
  *     `.btn:hover {` are not counted. Nor are `bind:` `class:` `style:` `internal:` `on:` (§66.2.3 —
- *     namespaced attributes, never typed ones). A typed attribute with no value reads no cell.
+ *     namespaced attributes, never typed ones) or the channel handlers `onclient:` / `onserver:`
+ *     (the bootstrap reads those as scrml attributes, not typed ones — any other `on…:` name, e.g.
+ *     `onfoo:int=`, IS a typed attribute and counts). A typed attribute with no value reads no cell.
  */
-const S66_OPENER_RE = /<[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
+const S66_OPENER_RE = /<[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on|onclient|onserver):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
 export function hasS66Opener(src) {
   return S66_OPENER_RE.test(src ?? "");
 }
