@@ -34,6 +34,9 @@
 //   - `@apply <utility>…;` in a rule (§26.8.1, s486) → each utility's declarations
 //     from the utility table (tailwind.scrml), in source order, then the §26.8
 //     property-level last-wins over the `@apply` expansions (author declarations kept).
+//     §26.8.1 recognizes `@apply` in any letter case (ruled S486); impl#1's front end
+//     drops `@APPLY` before its AST (g-impl1-apply-uppercase-dropped-s486), so no node
+//     for it reaches this shim — what does reach it (`{ apply: […] }`) carries no case.
 //
 // FAIL-CLOSED (reported `not-yet`, never emitted):
 //   OPEN items — O17(c) a `<theme>` `@media (…)` auto-bind; O17(d) a `<theme>` in
