@@ -11,7 +11,7 @@
 // ast.scrml `newDiag` is the one Diag constructor and reads `severityOf`. The
 // code's prefix is not the severity (§34 makes E-DG-002 a Warning, many W- Info).
 //
-// 467 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
+// 470 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
 // generator's PROVISIONAL table: none); 36 without one (FAIL-CLOSED Error):
 //   E-ASSIGN-CONST — no §34 row
 //   E-ASSIGN-TARGET — no §34 row
@@ -106,6 +106,9 @@ ${
             "W-RENDER-SHADOWED" :> Severity.Info,
             "W-STYLE-CONFLICT-POSSIBLE" :> Severity.Info,
             // §34 Severity: Error
+            "E-APPLY-NON-INLINABLE-UTILITY" :> Severity.Error,
+            "E-APPLY-UNKNOWN-UTILITY" :> Severity.Error,
+            "E-APPLY-VARIANT-UNSUPPORTED" :> Severity.Error,
             "E-ARM-TAIL-VALUE" :> Severity.Error,
             "E-ASSIGN-004" :> Severity.Error,
             "E-ASSIGN-POSITION" :> Severity.Error,
