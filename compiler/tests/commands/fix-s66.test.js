@@ -1869,6 +1869,20 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     refusedInt(wrapP(`<count> = 0\n<p>the legacy form @count = 1.5 here \${@count}</p>`), "<count> = 0", "a write impl#1's tree cannot judge");
   });
 
+  test("HIGH-1 (b): writes inside `!{}` arms of a handler are read (impl#1's arm reader / parsed handler), not unjudged; an `@x is …` test is no write", () => {
+    const pre = "${\n    type LoadError:enum = { Empty }\n    function risky()! -> LoadError { fail LoadError.Empty; }\n}\n";
+    const btn = (w) => `<button id="g" onclick={ risky() !{ .Empty :> @r = ${w} }; }>g</button>`;
+    // int arm write + an `int` use → `:int`
+    let r = twice(`${pre}<r> = 0\n<s> = "abc"\n${btn("7")}\n<p id="x">\${@s.slice(0, @r)}</p>\n`);
+    expect(r.output).toContain("let <r:int=0/>");
+    // a fractional arm write is read as one: number-only + the `int` use → refused for both (not "cannot judge")
+    r = twice(`${pre}<r> = 0\n<s> = "abc"\n${btn("1.5")}\n<p id="x">\${@s.slice(0, @r)}</p>\n`);
+    expect(r.output).toContain("<r> = 0");
+    expect(reasons(r)).toContain("and a number-only use");
+    // a write-free `is` test held as raw text
+    expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`).output).toContain("<n:number=5/>");
+  });
+
   test("LOW-2: a `${…}` bound parameter in a `?{}` query is read, not an unjudged write; its expression is code", () => {
     const sel = (e) => `server function s() { return ?{\`SELECT name FROM t WHERE id = \${${e}}\`}.all(); }`;
     // a plain `${@b}` is neutral — with an `int` use elsewhere the cell is `:int` (was refused: "a write impl#1's tree cannot judge")
