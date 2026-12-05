@@ -1850,6 +1850,14 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     refusedInt(wrapP(`<v persist> = 0\nfunction g() { @v = @v + 1; }\n<button onclick=g()>g</button>\n<p>\${@v}</p>`), "<v persist> = 0", "a write-implying attribute");
   });
 
+  test("HIGH-1 (b): `bind:value` on the whole cell is a float write (impl#1 writes `Number(text)`) — number-only, not unclear", () => {
+    const input = `<input id="s" type="number" bind:value=@step min="1">`;
+    expect(clean(wrapP(`<step> = 1\n${input}\n<p>\${@step}</p>`))).toContain("let <step:number=1/>");
+    // with an `int` use too: both → refused; any other `bind:` stays a write of unknown kind (unclear)
+    refusedInt(wrapP(`<step> = 1\n<s> = "abc"\n${input}\n<p>\${@s.slice(0, @step)}</p>`), "<step> = 1", "and a number-only use");
+    refusedInt(wrapP(`<b> = 5 + 3\n<swatch bind:int=@b/>\n<p>x</p>`), "<b> = 5 + 3", "a write impl#1's tree cannot judge");
+  });
+
   test("LOW-2: a `${…}` bound parameter in a `?{}` query is read, not an unjudged write; its expression is code", () => {
     const sel = (e) => `server function s() { return ?{\`SELECT name FROM t WHERE id = \${${e}}\`}.all(); }`;
     // a plain `${@b}` is neutral — with an `int` use elsewhere the cell is `:int` (was refused: "a write impl#1's tree cannot judge")
