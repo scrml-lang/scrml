@@ -1108,17 +1108,17 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
     const guarded = isNode && n.kind === "call" && guardCallArmsRaw(n) !== null;
     if (guarded) walkEvents(exprGuardArmBodies(n), filePath, push, own, stack, true);
     // A raw string impl#1's parsers cannot read at all yields `unknown` for each `@name` in it — except
-    // a name the node's PARSED children hold as code (an `@x` identifier, a write node's target): the
-    // raw text is then the source impl#1 parsed those children from (an attribute's `raw` beside its
-    // `exprNode` / `handlerBlock`), and their events are the writes (S239 #2233 r1; the use walk's
-    // parsedMentions rule). A lexical write site they do not cover stays unknown (intWriteVerdict).
-    let held = null;
+    // a name ONE of the node's PARSED children holds as code at every occurrence (an `@x` identifier,
+    // a write node's target; heldAsCode): the raw text is then the source impl#1 parsed that child from
+    // (an attribute's `raw` beside its `exprNode` / `handlerBlock`), and its events are the writes
+    // (S239 #2233 r1). A lexical write site they do not cover stays unknown (intWriteVerdict).
+    const children = isNode ? Object.values(n).filter((z) => z && typeof z === "object") : [];
     for (const [k, v] of Object.entries(n)) {
       if (k === "span" || (body !== null && k === "raw") || (sqlQuery && k === "query") || (guarded && k === "args")) continue;
       if (typeof v === "string") {
         if (!v.includes("@")) continue;
         for (const ev of rawTextEvents(v, filePath, stack)) {
-          if (ev.unread && isNode && (held ??= codeMentions(Object.values(n).filter((z) => z && typeof z === "object"))).has(ev.name)) continue;
+          if (ev.unread && heldAsCode(children, v, ev.name)) continue;
           const { unread, ...e } = ev;
           push({ ...e, span: own });
         }
@@ -1136,20 +1136,32 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
  * reader). Text in strings is NOT code here (contrast deepMentions).
  */
 function codeMentions(obj) {
-  const out = new Set();
+  const out = new Map();
+  const add = (nm) => out.set(nm, (out.get(nm) ?? 0) + 1);
   const seen = new WeakSet();
   const visit = (n) => {
     if (!n || typeof n !== "object" || seen.has(n)) return;
     seen.add(n);
     if (Array.isArray(n)) { for (const x of n) visit(x); return; }
-    if ((n.kind === "ident" || n.type === "Identifier") && typeof n.name === "string" && n.name.startsWith("@")) out.add(n.name.slice(1));
-    if (n.kind === "state-decl" && typeof n.name === "string") out.add(n.name);
-    if ((n.kind === "reactive-array-mutation" || n.kind === "reactive-nested-assign") && typeof n.target === "string") out.add(n.target.replace(/^@/, ""));
+    if ((n.kind === "ident" || n.type === "Identifier") && typeof n.name === "string" && n.name.startsWith("@")) add(n.name.slice(1));
+    if (n.kind === "state-decl" && typeof n.name === "string") add(n.name);
+    if ((n.kind === "reactive-array-mutation" || n.kind === "reactive-nested-assign") && typeof n.target === "string") add(n.target.replace(/^@/, ""));
     if (n.kind === "call" && guardCallArmsRaw(n) !== null) visit(exprGuardArmBodies(n));
     for (const [k, v] of Object.entries(n)) if (k !== "span" && v && typeof v === "object") visit(v);
   };
   visit(obj);
   return out;
+}
+
+/**
+ * Does ONE parsed child of a node hold every occurrence of `@name` its unreadable raw text has? (Each
+ * child is a whole reading of the same text — an `exprNode`, a `handlerBlock` — so the counts are not
+ * summed across children: a reading that dropped an occurrence — `@i = @b @f = @b / 2` read as
+ * `@i = @b` — does not account for the `@b` it dropped.)
+ */
+function heldAsCode(children, raw, name) {
+  const want = mentionsIn(raw).filter((m) => m === name).length;
+  return children.some((c) => (codeMentions(c).get(name) ?? 0) >= want);
 }
 
 const EVENTS_MEMO = new WeakMap();
