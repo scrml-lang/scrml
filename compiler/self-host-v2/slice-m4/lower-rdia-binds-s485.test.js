@@ -13,7 +13,12 @@
 //
 // The pins are main's lists: rdia3 / rdiaf3 (the shapes, in a row and in a form), and dups — shared values
 // bound on several rungs and around the Star, so lists merged into one another hold keys the other has,
-// before and after, and in both orders. The timing guard holds rdia14 (row) and rdiaf13 (form) under an
+// before and after, and in both orders; rowxs — the topmost merge of a row / form meets a key it already
+// holds (it alone kills an addFields that skips the test against `xs`, which a merge above masks in dups;
+// the lane's fuzz kills it too). Mutants that survive, equivalent: dropping the test WITHIN `ys`, or its
+// tie order, or which equal key the binary search lands on — every `ys` a correct walk hands addFields is
+// itself an addFields result (or a one-to-one renaming / filtering of one), so has no repeated key; the
+// test stays so that addFields is main's function of its two lists by construction. The timing guard holds rdia14 (row) and rdiaf13 (form) under an
 // anchor the merge does not dominate.
 
 import { describe, test, expect, beforeAll } from "bun:test";
@@ -85,6 +90,13 @@ const DUPS = HEAD
   + R("a2", `<input bind:value=@e1/><input bind:value=@a2.v/><input bind:value=@e3/><u>t</u>`)
   + R("b2", `<input bind:value=@b2.v/><input bind:value=@e2/><input bind:value=@e1/><i if=o><a1/></i>`)
   + P(`<form onsubmit=save()><input bind:value=@e1/><*g/><button type="submit">go</button></form><each in=(["a"]) as=_r><input bind:value=@e3/><*g/><input bind:value=@e2/></each>`);
+// rowxs: two uses side by side in a row and in a form, the second binding a shared value the first does.
+// The row's (the form's) list is the topmost merge: no merge from an empty list above it re-dedups, so an
+// addFields that skips the test against `xs` names e1 twice here (in dups a merge above masks it).
+const ROWXS = HEAD
+  + R("p1", `<input bind:value=@e1/><input bind:value=@p1.v/><u>t</u>`)
+  + R("p2", `<input bind:value=@e2/><input bind:value=@e1/><u>t</u>`)
+  + P(`<each in=(["a"]) as=_r><p1/><p2/></each><form onsubmit=save()><p2/><p1/><button type="submit">go</button></form>`);
 
 // ---- pins -----------------------------------------------------------------------------------------
 // Computed on main 09d31a550 (before this change) with `reaches` above.
@@ -102,6 +114,12 @@ const BASE = {
     "a2 Reach program.e1@S(program) a2.v@L0 program.e3@S(program)",
     "b2 Reach b2.v@L0 program.e2@S(program) program.e1@S(program) program.e3@S(program)",
   ],
+  rowxs: [
+    "program Reach program.e1@S(program) program.e2@S(program)",
+    "program Gate program.e2@S(program) program.e1@S(program)",
+    "p1 Reach program.e1@S(program) p1.v@L0",
+    "p2 Reach program.e2@S(program) program.e1@S(program)",
+  ],
 };
 
 describe("lower-rdia-binds-s485: addFields' lists are main's", () => {
@@ -109,6 +127,7 @@ describe("lower-rdia-binds-s485: addFields' lists are main's", () => {
     rdia3: ["rdia3 — a bind-carrying diamond ladder under a Star in a row: every live rung instance, in walk order", rdia(3)],
     rdiaf3: ["rdiaf3 — the same ladder under a Star in a form: the form's Gate", rdiaf(3)],
     dups: ["dups — shared values bound on several rungs and around the Star: each field once, at its first occurrence", DUPS],
+    rowxs: ["rowxs — a use whose shared value an earlier use in the same row / form names: dropped (the merge's test against what is already listed)", ROWXS],
   };
   for (const [key, [name, src]] of Object.entries(PINS)) {
     test(name, () => {
