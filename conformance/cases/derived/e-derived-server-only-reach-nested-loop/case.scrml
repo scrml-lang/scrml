@@ -24,6 +24,6 @@ ${ import { hashPassword } from 'scrml:auth'; }
 // The emitted-ARTIFACT half of this contract is gated by
 // compiler/tests/conformance/conf-DERIVED-SERVER-ONLY-REACH-artifacts.test.js. This
 // case gates the code; that test gates the leak the code exists to prevent.
-<div>${ for (let it of @items) { lift <div>${ const <h> = hashPassword(@pw) }<span>${@h}</span></div> } }</div>
+<div>${ for (let it of @items) { lift <div>${ const <h> = hashPassword(@pw) }<span>${@h}</span></div>; } }</div>
 
 </program>
