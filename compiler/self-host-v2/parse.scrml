@@ -1869,6 +1869,17 @@ ${
     // the `else :>` reading above, or refused). `guards` carries each one's test
     // (`gconds`, parallel to `gheads`); every such site surfaces
     // W-GIVEN-PRESENCE-DEPRECATED (§42.2.3).
+    // s486-parse-followups (#2221 review NIT-1) — the one reason a `given` guard arm is
+    // not built, for its refusal. `lead` is pureSubject: a conservative syntactic
+    // whitelist, so a refused subject need not have an effect (`xs[0]`, `a + b`).
+    fn guardRefusedWhy(lead: boolean, afterPattern: boolean, last: boolean, namesSubj: boolean) -> string {
+        if (namesSubj) return "this one names the subject itself (a presence pattern, built only as the last arm, after a `not :>` arm)";
+        if (afterPattern) return "this one comes after a pattern arm (a presence guard between patterns: the SPEC does not state its coverage or order)";
+        if (last) return "this one has no arm after it";
+        if (!lead) return "this one's subject is not a name, a cell, `@.`, a literal, a variant or a member of one (the guard is tested before the subject is read, so the subject must be a read the bootstrap can see is plain)";
+        return "this one is not a leading guard arm";
+    }
+
     fn givenArms(arms: AArm[], gheads: GHead[], gconds: AExpr[], subj: string, lead: boolean, tp: TP) -> RArms {
         let t: TP = tp;
         let legacyOff: int[] = [];
@@ -1910,7 +1921,7 @@ ${
                 legacyOff = legacyOff.concat([g.idx]);
                 guards = guards.concat([gconds[gi]]);
             } else {
-                const msg: string = "a `given " + g.written + " :>` arm is in the bootstrap as the last arm after a `not :>` arm naming the subject itself, or as a leading arm — before every pattern arm, with an arm after it, not naming the subject — of a `match` whose subject is a name, a cell, a literal or a member of one; this one is a presence guard between patterns (or over a subject with an effect), which is not in the bootstrap yet (§42.2.3). Test presence before the match (`if (" + g.names[0] + " is given) { … }`), or, over a `T | not` subject, write `not :>` then `else :>`.";
+                const msg: string = "a `given " + g.written + " :>` arm is in the bootstrap as the last arm after a `not :>` arm naming the subject itself, or as a leading arm — before every pattern arm, with an arm after it, not naming the subject — of a `match` whose subject is a name, a cell, `@.`, a literal, a variant or a member of one; " + guardRefusedWhy(lead, g.idx != guards.length, last, namesSubj) + ", which is not in the bootstrap yet (§42.2.3). Test presence before the match (`if (" + g.names[0] + " is given) { … }`), or, over a `T | not` subject, write `not :>` then `else :>`.";
                 const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", msg, t.file, mkSpan(g.start, g.sepEnd));
                 t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
                 // the refused match keeps one arm — this one's, as a placeholder —
@@ -2408,6 +2419,15 @@ ${
                 const vb: RArmBlock | not = valueIfBrace(tp);
                 if (vb is given) return { body: AArmBody.ArmBlock(vb.b), lifted: false, bare: true, tp: vb.tp };
             }
+            // s486-parse-followups (#2221 review LOW-2) — the same for a brace that is ONE
+            // `match` led by a `given` guard arm: read as the value `match` (guardedMatchValue),
+            // not taken over by the statement reading (guardedMatchStmt), which would leave the
+            // brace no value. In a STATEMENT-position `match` / `!{}` armTails re-reads it as a
+            // statement list, as it does the value-`if` brace.
+            if (isWord(adv(tp), "match")) {
+                const gb: RArmBlock | not = guardMatchBrace(tp);
+                if (gb is given) return { body: AArmBody.ArmBlock(gb.b), lifted: false, bare: true, tp: gb.tp };
+            }
             if (!armObjectShape(tp)) {
                 const rb: RArmBlock = parseArmBlock(tp);
                 return { body: AArmBody.ArmBlock(rb.b), lifted: rb.lifted, bare: rb.bare, tp: rb.tp };
@@ -2587,6 +2607,40 @@ ${
         t = adv(t);
         const b: ABlock = { nid: t.nid, span: spanFrom(t, start), stmts: [es.s] };
         return { b: b, lifted: false, bare: true, tp: bumpId(t) };
+    }
+
+    // s486-parse-followups (#2221 review LOW-2) — at a `{` whose first token is `match`
+    // and whose `match` is led by a `given` guard arm (guardMatchAhead): the brace read as
+    // that ONE value `match` (parseMatch → guardedMatchValue), an optional `;`, then the
+    // brace's `}` — the block `[Eval(match …)]`. §18.5 / §7.2.2 rule 3: "a brace holding
+    // ONE expression is that expression". `not` when the brace holds anything else or the
+    // value reading has an error (a guard arm with statements, which only the statement
+    // reading builds); the caller then reads the brace as a block, as before.
+    fn guardMatchBrace(tp: TP) -> RArmBlock | not {
+        const m: TP = adv(tp);
+        if (!guardMatchAhead(m)) return not;
+        const start: int = cur(tp).start;
+        const h0: int = hardErrors(tp.diags);
+        const mStart: int = cur(m).start;
+        const inner: RExpr = parseMatch(m, mStart);
+        if (hardErrors(inner.tp.diags) != h0) return not;
+        const es: RStmt = mkS(inner.tp, mStart, AStmtK.Eval(inner.e));
+        let t: TP = es.tp;
+        if (isP(t, ";")) t = adv(t);
+        if (!isP(t, "}")) return not;
+        t = adv(t);
+        const b: ABlock = { nid: t.nid, span: spanFrom(t, start), stmts: [es.s] };
+        return { b: b, lifted: false, bare: true, tp: bumpId(t) };
+    }
+
+    // At `match`: does a `given` guard arm open its arm list (`match s { given x :> …`)?
+    // The test guardedMatchStmt makes before it takes a statement over (a speculative
+    // read of the subject; nothing it reports is kept).
+    fn guardMatchAhead(tp: TP) -> boolean {
+        const subj: RExpr = parseTernary(adv(tp));
+        if (!isP(subj.tp, "{")) return false;
+        const a0: TP = adv(subj.tp);
+        return isWord(a0, "given") && !sepAt(a0, 1);
     }
 
     // After a statement in an arm block: is it the block's last (only `;`s, then
@@ -4369,13 +4423,16 @@ ${
     // Is this `bare` arm a value-`if` brace (valueIfBrace: the block `[Eval(if …)]`,
     // written `{ if … }`)? A `{ e }` brace never starts with `if` (parseStmt reads a
     // statement `if` there), so the brace's first token decides.
+    // s486-parse-followups: or a value guard-`match` brace (guardMatchBrace, written
+    // `{ match … }`) — a `{ e }` brace never starts with `match` either (parseStmt reads
+    // a statement `match` there, which is block-like and never `bare`).
     fn valueIfArm(tp: TP, a: AArm) -> boolean {
         const b: ABlock | not = armBlockOf(a);
         if (b is not) return false;
         const i: int = tokIndexAt(tp, b.span.start);
         if (i < 0 || i + 1 >= tp.toks.length) return false;
         const w: PTok = tp.toks[i + 1];
-        return isNameTok(w) && w.v == "if";
+        return isNameTok(w) && (w.v == "if" || w.v == "match");
     }
 
     // The arm's brace read again as a statement-list block (parseArmBlock), from its
@@ -7417,6 +7474,16 @@ ${
             let ti: TP = inner.tp;
             if (isP(ti, ";")) ti = adv(ti);
             if (isP(ti, "}") && hardErrors(ti.diags) == h0) return { e: inner.e, tp: adv(ti) };
+        }
+        // s486-parse-followups (#2221 review LOW-2): a branch whose content is ONE `match`
+        // led by a `given` guard arm is that value `match` (guardMatchBrace), not the
+        // statement guardedMatchStmt would make of it
+        if (isWord(adv(tp), "match")) {
+            const gb: RArmBlock | not = guardMatchBrace(tp);
+            if (gb is given) {
+                const gx: AExpr | not = stmtExpr(gb.b.stmts[0]);
+                if (gx is given) return { e: gx, tp: gb.tp };
+            }
         }
         const hb: int = hardErrors(tp.diags);
         const rb: RArmBlock = parseArmBlock(tp);
