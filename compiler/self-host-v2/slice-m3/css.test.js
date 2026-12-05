@@ -188,11 +188,14 @@ describe("shim — legacy mappings (graded through the CSS seam)", () => {
       .btn { color: red; @apply px-4 text-white; }
       .card { @apply ring-2 shadow-lg; }
       .v { display: -webkit-box; display: flex; @apply p-4; @apply p-2; }
+      .e { @apply text-white; color: red; }
   }
   <button class="btn">Go</button>
 </program>
 `);
     expect(out).toContain("  .btn { color: red; padding-left: 1rem; padding-right: 1rem; color: #ffffff; }");
+    // r2 (review LOW-1r): a LATER author declaration never drops an earlier `@apply` one
+    expect(out).toContain("  .e { color: #ffffff; color: red; }");
     expect(out).toContain("  .v { display: -webkit-box; display: flex; padding: 0.5rem; }");
     const card = out.slice(out.indexOf(".card {"));
     expect(card.slice(0, card.indexOf("}")).match(/box-shadow:/g).length).toBe(1);
