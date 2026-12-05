@@ -3,10 +3,10 @@ ${
     function show(id: number) {
         @rows = @rows.map(r => {
             if (r.id == id) {
-                return { ...r, on: true }
+                return { ...r, on: true };
             }
-            return r
-        })
+            return r;
+        });
     }
 }
 <ul id="list">
