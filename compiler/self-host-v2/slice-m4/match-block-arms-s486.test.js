@@ -360,6 +360,14 @@ function f(k: K, b: bool) -> int {
     return r;
 }`))).toEqual([TWICE]);
   });
+  test("a `!{}` arm lifting on one path before a closing write: E-ERROR-012 alone, its `lift` not reported", () => {
+    expect(codes(prog(`function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }
+function f(k: K, b: bool) -> int {
+    let z = 0;
+    const r = bad(k) !{ .Big :> { if (b) { lift 1; } z = 2; }, .Bad(m) :> 0 };
+    return r + z;
+}`))).toEqual(["E-ERROR-012"]);
+  });
   test("a `lift` on a path that then leaves is not a second one", () => {
     expect(codes(prog(`function f(k: K, b: bool) -> int {
     const y = match k { .A :> { if (b) { return 9; } lift 2; }, else :> 3 };

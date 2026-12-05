@@ -25993,6 +25993,11 @@ ${
             return fallsThrough(env, a, cx, resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(lw))), b, st0));
         }
         if (a.lifted && lw.lifts.length > 1) return liftPathsDiag(env, a, b, liftNids(lw), st0);
+        // a nested `lift` before a closing write (`{ if (c) { lift 1; } x = 2; }`): as above, by its paths
+        if (!a.lifted && lw.lifts.length > 0 && bareTail(a, b) is not) {
+            if (!armLiftsVoid(lw)) return liftPathsDiag(env, a, b, liftNids(lw), st0);
+            return fallsThrough(env, a, cx, resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(lw))), b, st0));
+        }
         // s469 (§18.5, RULED S469 "block arms yield with `lift`"): a statement-holding
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
         // (resolved as before, so it adds no cascade)
