@@ -1850,6 +1850,18 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     refusedInt(wrapP(`<v persist> = 0\nfunction g() { @v = @v + 1; }\n<button onclick=g()>g</button>\n<p>\${@v}</p>`), "<v persist> = 0", "a write-implying attribute");
   });
 
+  test("LOW-2: a `${…}` bound parameter in a `?{}` query is read, not an unjudged write; its expression is code", () => {
+    const sel = (e) => `server function s() { return ?{\`SELECT name FROM t WHERE id = \${${e}}\`}.all(); }`;
+    // a plain `${@b}` is neutral — with an `int` use elsewhere the cell is `:int` (was refused: "a write impl#1's tree cannot judge")
+    let r = twice(wrapP(`<b> = 1\n<i>: int = 0\n${sel("@b")}\nfunction g() { @i = @b; }\n<button id="g" onclick=g()>g</button>\n<p id="x">\${@b}</p>`));
+    expect(r.output).toContain("<b:int=1/>");
+    // an `int` parameter inside the bound expression is an `int` use; a `/` inside it is number-only
+    r = twice(wrapP(`<b> = 1\nfunction pick(n: int) -> int { return n; }\n${sel("pick(@b)")}\n<p id="x">\${@b}</p>`));
+    expect(r.output).toContain("<b:int=1/>");
+    r = twice(wrapP(`<b> = 1\n${sel("@b / 2")}\n<p id="x">\${@b}</p>`));
+    expect(r.output).toContain("<b:number=1/>");
+  });
+
   test("LOW-1 (M4): a lambda's result flowing into an `int` cell is not neutral — never `:number`", () => {
     const r = twice(wrapP(`<b> = 5\n<i>: int = 0\nfunction g() { const k = () => @b; @i = k(); }\n<button id="g" onclick=g()>g</button>\n<p id="x">\${@b}</p>`));
     expect(r.output).not.toContain("<b:number");
