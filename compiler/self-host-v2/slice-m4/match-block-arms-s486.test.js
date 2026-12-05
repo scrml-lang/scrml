@@ -225,6 +225,44 @@ function logv() -> string { return @log; }`);
   });
 });
 
+// s486-analyze-voidarm (#2226 review LOW-2) — `armStmtLeaves`: an arm LEAVES only when every path
+// through it leaves (§18.4 "a block that leaves on every path"). An arm that leaves on some paths and
+// falls through on another is a void arm (E-TYPE-001 above) — never a leaving arm, whose type is not
+// counted: were it counted as leaving, `y` would hold `not` at run time on the falling path.
+describe("a leaving arm leaves on EVERY path (armStmtLeaves)", () => {
+  const VOID = "E-TYPE-001";
+  const F = (arm) => prog(`function f(k: K, c: bool) -> int {
+    const y: int = match k { .A :> ${arm}, else :> 3 };
+    return y + 100;
+}`);
+  test("an `if` whose one branch leaves and the other falls through is not leaving", () => {
+    expect(codes(F(`{ if (c) { return 1; } else { const z = 0; } }`))).toEqual([VOID]);
+    expect(codes(F(`{ if (c) { const z = 0; } else { return 1; } }`))).toEqual([VOID]);
+  });
+  test("an `if` with no `else` is not leaving", () => {
+    expect(codes(F(`{ const z = 0; if (c) { return 1; } }`))).toEqual([VOID]);
+  });
+  test("a loop that may complete is not leaving; one that never completes is", () => {
+    expect(codes(F(`{ for (const x of [1, 2]) { if (c) { return x; } } }`))).toEqual([VOID]);
+    expect(codes(F(`{ for { return 1; } }`))).toEqual([]);
+  });
+  test("both branches leaving, and nested: leaving", () => {
+    expect(codes(F(`{ if (c) { return 1; } else { return 2; } }`))).toEqual([]);
+    expect(codes(F(`{ const z = 0; if (c) { return 1; } else { if (z > 0) { return 2; } else { return 3; } } }`))).toEqual([]);
+  });
+  test("runtime: an arm leaving on both branches leaves; the other arms yield", async () => {
+    const src = prog(`function f(k: K, c: bool) -> int {
+    const y: int = match k { .A :> { if (c) { return 1; } else { return 2; } }, else :> 3 };
+    return y + 100;
+}
+function o1() -> int { return f(K.A, true); }
+function o2() -> int { return f(K.A, false); }
+function o3() -> int { return f(K.C, false); }`);
+    const { program } = await load(src, ["o1", "o2", "o3"]);
+    expect([program.o1(), program.o2(), program.o3()]).toEqual([1, 2, 103]);
+  });
+});
+
 describe("codes — the match's own rules are unchanged", () => {
   test("exhaustiveness: E-TYPE-020 for a missing variant, E-MATCH-012 for `T | not` with no `not` arm", () => {
     expect(codes(prog(`function f(k: K) -> string {
