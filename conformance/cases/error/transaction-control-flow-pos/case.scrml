@@ -17,7 +17,7 @@
                 fail E.Bad;
             }
         }
-        return 1
+        return 1;
     }
     function early(a: number)! -> E {
         transaction {
