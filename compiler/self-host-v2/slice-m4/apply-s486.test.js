@@ -166,6 +166,22 @@ describe("tailwind.scrml is impl#1's utility table (one registry)", () => {
     }
   });
 
+  // r2 (review MED-1r): §26.4.1 "Function arguments must have balanced parens", read as CSS reads
+  // them — a paren inside a quoted string is text. impl#1 counts it as a paren (a filed divergence,
+  // g-impl1-arbitrary-paren-in-string-s486), so `calc((')')` passes there with `calc(` left open.
+  test("a paren inside a quoted string does not balance the parens, E-TAILWIND-001 (§26.4.1; impl#1 accepts it)", () => {
+    for (const t of ["w-[calc((')')]", "w-[calc((\")\")]", "grid-cols-[repeat(2,(')')]", "h-[calc(1px_+_(\")\")]"]) {
+      const b = boot(t);
+      expect({ t, kind: b.kind }).toEqual({ t, kind: "unknown" });
+      expect(b.why).toContain("E-TAILWIND-001: unbalanced parens in `");
+      expect(b.why).toContain("a paren inside a CSS string is text");
+    }
+    for (const t of ["w-[calc((')')]", "w-[calc((\")\")]"]) expect({ t, kind: impl1(t).kind }).toEqual({ t, kind: "ok" });
+    // a paren in a string inside BALANCED parens is accepted by both (`'('` is text either way)
+    for (const t of ["w-[min('(',')')]", "content-['(']", "content-[')']"]) expect(boot(t).kind).toBe(impl1(t).kind);
+    expect(boot("w-[min('(',')')]").kind).toBe("ok");
+  });
+
   test("the non-inlinable keys are the space-* combinators and the prose family", () => {
     const nonInl = registryKeys.filter((k) => boot(k).kind === "non-inlinable");
     expect(nonInl.length).toBe(83);
@@ -375,6 +391,26 @@ describe("§26.8.2 / §26.8.3 — the E-APPLY-* codes", () => {
     expect(bs[0].message).toContain("E-TAILWIND-001: invalid character (backslash)");
   });
 
+  // r2 (review MED-1r): a quoted `)` inside nested parens leaves `calc(` open read as CSS (§26.4.1
+  // "Function arguments must have balanced parens"). With no `;` (§26.8.1's `;`-less last `@apply`)
+  // the token used to pass and print `width: calc((')');`, swallowing `.b`; with `;` it was refused
+  // only because the reader's paren-aware stop ran on past the `;`, naming the garbled token
+  // `w-[calc((')')];`. Both forms are now one E-APPLY-UNKNOWN-UTILITY naming the token itself.
+  test("a quoted paren inside nested parens is refused, with or without the `;` (§26.4.1)", () => {
+    for (const tok of ["w-[calc((')')]", "w-[calc((\")\")]"]) {
+      for (const semi of ["", ";"]) {
+        const ds = diagsOf(`        .a { @apply ${tok}${semi} }\n        .b { color: red; }`);
+        expect({ tok, semi, d: ds.map((d) => [d.code, d.at]) })
+          .toEqual({ tok, semi, d: [["E-APPLY-UNKNOWN-UTILITY", `@apply ${tok}`]] });
+        expect(ds[0].message).toContain("`@apply " + tok + "` — `" + tok + "` does not resolve");
+        expect(ds[0].message).toContain("E-TAILWIND-001: unbalanced parens in `" + tok.slice(tok.indexOf("[") + 1, -1) + "`");
+      }
+    }
+    // with the `;`, the rule's next declaration is read on as the rule's own
+    const ds = diagsOf("        .a { @apply w-[calc((')')]; color: red; }\n        .b { color: red; }");
+    expect(ds.map((d) => [d.code, d.at])).toEqual([["E-APPLY-UNKNOWN-UTILITY", "@apply w-[calc((')')]"]]);
+  });
+
   // r1 (review LOW-1): an unterminated string in the directive is one report at its quote — the same
   // the reader gives a hand-written declaration value — not 7 E-APPLY-* on a token list read on
   // through the rest of the block.
@@ -399,5 +435,26 @@ describe("§26.8.2 / §26.8.3 — the E-APPLY-* codes", () => {
 
   test("`@applyx` is another at-rule, not `@apply`", () => {
     expect(diagsOf("        .a { @applyx p-4; }").map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(diagsOf("        .a { @APPLYX p-4; }").map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+
+  // r2: §26.8.1 — `@apply` is recognized in any letter case
+  // (ruling:user-voice-scrml.md-S486-apply-case-insensitive). DISAGREEMENT (filed,
+  // g-impl1-apply-uppercase-dropped-s486): impl#1 drops `@APPLY p-4;` silently.
+  test("`@apply` in any letter case is `@apply` (§26.8.1)", () => {
+    const sheet = sheetOf(clean(P([
+      "        .a { @APPLY p-4; color: red; }",
+      "        .b { @Apply px-2 text-white }",
+      "        .c { @aPpLy p-4; @apply p-2; }",
+    ].join("\n"))));
+    expect(ruleBody(sheet, ".a")).toBe("padding: 1rem; color: red;");
+    expect(ruleBody(sheet, ".b")).toBe("padding-left: 0.5rem; padding-right: 0.5rem; color: #ffffff;");
+    // the dedup reads every letter case as `@apply`
+    expect(ruleBody(sheet, ".c")).toBe("padding: 0.5rem;");
+    // and every code the lowercase directive gets, it gets in any case
+    expect(diagsOf("        .x { @APPLY flexx; }").map((d) => [d.code, d.at])).toEqual([["E-APPLY-UNKNOWN-UTILITY", "@APPLY flexx"]]);
+    expect(diagsOf("        .x { @Apply hover:p-2; }").map((d) => d.code)).toEqual(["E-APPLY-VARIANT-UNSUPPORTED"]);
+    expect(diagsOf("        .a { @APPLY p-4 { color: red; } }").map((d) => d.code)).toEqual(["E-CSS-SYNTAX"]);
+    expect(diagsOf("        @APPLY p-4;\n        .a { color: red; }").map((d) => [d.code, d.at])).toEqual([["E-BOOTSTRAP-UNSUPPORTED", "@APPLY"]]);
   });
 });
