@@ -3250,10 +3250,6 @@ ${
         return t.cls == TC.Num || numLitWhy(t) != "";
     }
 
-    // The malformed-literal refusal's text after the literal (parsePrimary), and how a report
-    // is known to be one (readerLost).
-    fn numLitMark() -> string { return "` is not a numeric literal: "; }
-
     // s486-parse-next (#2235 review LOW-1) — has the reader lost its place before token `t`?
     // True when a generic token-level parse report (metaTokenCode: "expected an expression",
     // "expected `)`", …) was made at one of THIS token run's tokens before `t` (the reader
@@ -3264,22 +3260,24 @@ ${
     // cause. The earlier report is the one cause (the cascade rule of termAfter and
     // metaBodyErrors: "the body's FIRST report names the fault, and the reader's later ones are
     // its cascade"); the literal is read as a Recovered operand, never as a number, and the
-    // file is refused by that report. Not counted: a malformed-literal refusal itself (it is
-    // read whole, one token, so it moves nothing — two bad literals are two reports); a named
-    // refusal (it reads past its construct exactly); a report made by another reader (an
+    // file is refused by that report. Not counted (lostAt): a report at a malformed literal (it
+    // is read whole, one token, so it moves nothing — two bad literals are two reports); a
+    // named refusal (it reads past its construct exactly); a report made by another reader (an
     // element's attribute value between this run's tokens is its own run).
     fn readerLost(tp: TP, t: PTok) -> boolean {
         for (const d of tp.diags) {
-            if (d.severity == Severity.Error && metaTokenCode(d.code) && d.span.start < t.start && d.message.indexOf(numLitMark()) < 0 && runTokAt(tp, d.span.start)) return true;
+            if (d.severity == Severity.Error && metaTokenCode(d.code) && d.span.start < t.start && lostAt(tp, d.span.start)) return true;
         }
         return false;
     }
 
-    // Does one of the run's tokens before the current one start at `pos`?
-    fn runTokAt(tp: TP, pos: int) -> boolean {
+    // Does one of the run's tokens before the current one start at `pos`, and is it not a
+    // malformed literal?
+    fn lostAt(tp: TP, pos: int) -> boolean {
         let i: int = 0;
-        for (; i < tp.i && i < tp.toks.length; ) {
-            if (tp.toks[i].start == pos) return true;
+        for (const x of tp.toks) {
+            if (i >= tp.i) return false;
+            if (x.start == pos) return numLitWhy(x) == "";
             i = i + 1;
         }
         return false;
@@ -3332,7 +3330,7 @@ ${
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp, t)) return mkE(adv(tp), start, AExprK.Recovered);
-            const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + t.text + numLitMark() + numWhy + " (§7.2)", t);
+            const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + t.text + "` is not a numeric literal: " + numWhy + " (§7.2)", t);
             return mkE(adv(nb), start, AExprK.Recovered);
         }
         let ofHint = "";
