@@ -740,8 +740,9 @@ function scanRegion(toks, mode, edits, notes, want, probe = null, region = {}) {
       // whitespace, so the keyword is a member name) part here — where the statement ends is not known
       if ((last.text === "." || last.text === "?.") && (t.kind === "KEYWORD" || t.kind === "IDENT") && DOT_BREAK_HEADS.has(t.text)) unsure = unsure ?? j;
       if (continues(last, T(j - 2))) return false;
-      // (S486 (a): at a body top a `"…"` first on its line is a display-text literal — an item of its own, §40.8)
-      if (!startsStatement(t) && !(region.kind === "body" && t.kind === "STRING" && t.quote === "\"")) return false;
+      // (S486 (a): at a body top a `"…"` alone on its line is a display-text literal — an item of its own,
+      // §40.8; `"a,b".split(",")` starting a line is not)
+      if (!startsStatement(t) && !(region.kind === "body" && displayLiteralAt(j))) return false;
       if (!endsValue(last, T(j - 2))) return false;
       if (last.text === "return" && j - 1 === s) retSplit = true;
       return true;
@@ -786,12 +787,20 @@ function scanRegion(toks, mode, edits, notes, want, probe = null, region = {}) {
     // §7.2.2 rule 2 "an item delimited by its own closer" — no `;`:
     let closerItem = false;
     // S486 (a): a standalone `"…"` display-text literal at a body top (§40.8)
-    if (region.kind === "body" && end === s + 1 && head.kind === "STRING" && head.quote === "\"") closerItem = true;
+    if (region.kind === "body" && end === s + 1 && displayLiteralAt(s)) closerItem = true;
     // S486 (c): a lifecycle element that renders nothing (`<effect deps=[…]>${ … }</>`) standing alone in
     // a statement list. Not render markup: whether a bare `<p>…</p>` statement in a logic body takes `;`
     // is owner-pending, and it keeps today's behaviour.
     if (end === s + 1 && head.kind === "MARKUP" && LIFECYCLE_ITEM_TAGS.has(String(head.tag ?? "").toLowerCase())) closerItem = true;
     return { start: s, end, last: lastTok, terminated, legacy, blockLike, closerItem, clause, retSplit, unsure, bad: !!r.bad, head: hw };
+  }
+
+  /** Is toks[j] a `"…"` literal with nothing after it on its line (a §40.8 display-text literal at a body top)? */
+  function displayLiteralAt(j) {
+    const t = T(j);
+    if (!t || t.kind !== "STRING" || t.quote !== "\"") return false;
+    const nx = T(j + 1);
+    return !nx || nx.line > t.endLine || nx.text === ";";
   }
 
   /** Is toks[i] a statement label — `name:` before a loop or a block? */

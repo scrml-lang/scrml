@@ -401,6 +401,10 @@ describe("S486 — stmt-semi defects found over the conformance corpus (#2223)",
   test("(a) a standalone display-text literal at a body top is closer-delimited; the code beside it still takes `;`", () => {
     const src = "<program>\n\"Hello.\"\nconst a = 1\n\"Count is ${a} now.\"\n</program>\n";
     expect(fixed(src)).toBe("<program>\n\"Hello.\"\nconst a = 1;\n\"Count is ${a} now.\"\n</program>\n");
+    // a `"…"` that starts a line of code is not a display-text literal: it does not cut the line above
+    // (body-top/prose-before-code-line-rejected keeps its one `;`)
+    const code = "<program>\ncareful, world\n\"a,b\".split(\",\").forEach(x => console.log(x))\n<p id=\"z\">end</p>\n</program>\n";
+    expect(planTerminators(F, code).edits.map((e) => e.line)).toEqual([3]);
   });
 
   test("(b) `invariant (…) [label]` clauses after a declaration's closer take no `;` (invariant/accepted)", () => {
