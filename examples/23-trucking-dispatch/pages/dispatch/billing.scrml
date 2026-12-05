@@ -200,7 +200,7 @@
 
         on mount {
             ensureAndRefresh()
-        };
+        }
     }
 
     <!-- M5: customer-events channel — see channels/customer-events.scrml.
