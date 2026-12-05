@@ -285,6 +285,22 @@ describe("§7.2 / §66.3 — binary, octal and digit-separated numeric literals"
         @msg = \`\${a} \${b} \${c} \${d} \${e} \${f} \${g} \${h} \${i}\`;
     }`);
 
+  test("the lexer: one token, its text as written, its payload without separators", () => {
+    const kindOf = (k) => (typeof k === "object" && k !== null ? k.variant : k);
+    const toks = (src) => mods.lex.lexFrom(src, 0, mods.lex.LexStop?.Balanced ?? { variant: "Balanced" }).tokens
+      .filter((t) => kindOf(t.kind) !== "Eof").map((t) => [kindOf(t.kind), t.text, t.kind.data?.raw]);
+    expect(toks("0b101")).toEqual([["NumberLit", "0b101", "0b101"]]);
+    expect(toks("0O17")).toEqual([["NumberLit", "0O17", "0O17"]]);
+    expect(toks("1_000_000")).toEqual([["NumberLit", "1_000_000", "1000000"]]);
+    expect(toks("0xF_F")).toEqual([["NumberLit", "0xF_F", "0xFF"]]);
+    expect(toks("1_0.2_5e1_0")).toEqual([["NumberLit", "1_0.2_5e1_0", "10.25e10"]]);
+    expect(toks("0..1_0").map((t) => t[0])).toEqual(["NumberLit", "DotDot", "NumberLit"]);
+    expect(toks("1_").map((t) => t[1])).toEqual(["1", "_"]);
+    expect(toks("0_1").map((t) => t[1])).toEqual(["0", "_1"]);
+    expect(toks("0b2").map((t) => t[1])).toEqual(["0", "b2"]);
+    expect(toks("1e").map((t) => t[1])).toEqual(["1", "e"]);
+  });
+
   test("lexed as one numeric token each: no diagnostic", () => {
     expect(codes(NUMS)).toEqual([]);
   });
@@ -323,7 +339,7 @@ describe("§7.2 / §66.3 — binary, octal and digit-separated numeric literals"
 
   test("a malformed literal is refused (never read as another number)", () => {
     const bad = (v) => prog(`    function go() { const x: number = ${v}; @msg = \`\${x}\`; }`);
-    for (const v of ["1_", "1__0", "0_1", "0b2", "0o8", "0b", "0x", "0x_1", "1_.5", "1._5", "1e_5", "0b1_"]) {
+    for (const v of ["1_", "1__0", "0_1", "0b2", "0o8", "0b", "0x", "0x_1", "1_.5", "1._5", "1e_5", "0b1_", "1e", "1e+", "0x1__0", "0b1_2"]) {
       expect(errors(bad(v)).length, v).toBeGreaterThan(0);
     }
   });
