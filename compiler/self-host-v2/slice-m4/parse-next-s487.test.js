@@ -103,9 +103,17 @@ describe("#2250 NIT-1 — a `;` inside a bracket opened after the report does no
     });
   }
 
-  test("the report AT an opener counts that opener (`g(` reported, `;` inside, then a literal)", () => {
-    // `#` is reported; the `(` opened after it holds a `;` and a literal
-    const src = fnBody("const a = # + (() => { g(1, 2); return 1s; })();");
+  test("a report AT an opener counts that opener (`{` reported, a `;` inside it, then a literal)", () => {
+    const src = fnBody("const v = g(1 {g(1, 2); 1s});");
+    expect(errs(src).map((d) => d.message)).toContain("expected `)`, found `{`");
     expect(litMsgs(src)).toEqual([]);
+  });
+
+  test("a `;` inside a template slot is not a boundary, even when the slot opened before the report", () => {
+    // the `;` is reported (the slot holds one expression) inside the slot opened before the
+    // fault: the literal after the template is still the fault's statement
+    const src = fnBody("const a: string = `${ g(1 + ); }` + 1s;");
+    expect(litMsgs(src)).toEqual([]);
+    expect(errs(src).length).toBeGreaterThan(0);
   });
 });
