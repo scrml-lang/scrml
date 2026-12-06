@@ -533,11 +533,12 @@ ${
         if (ok == "0" && ch == 95) return "a `_` digit separator cannot follow a leading `0` — JavaScript allows no separator in a number that begins with `0`; drop the `0_` (`0_1` is `1`, `0_0` is `0`)";
         if (ch == 95) return "a `_` digit separator stands only between two digits (`1_000`)";
         // a BigInt literal: not built — the SPEC does not define the literal, and the `BigInt`
-        // global is OUT (Appendix D, S440 #4); an owner question, refused until it is ruled
+        // global is OUT (Appendix D, S440 #4)
         const intLit: boolean = radixOf(c0, peekCode(cur, 1)) != 10 || (ok.indexOf(".") < 0 && ok.indexOf("e") < 0 && ok.indexOf("E") < 0);
-        // s487-parse-lex (hand-off Q4): the message says the refusal is INTERIM — it stands
-        // because nothing defines the literal, not because a ruling excludes it
-        if (rest == "n" && intLit) return "a BigInt literal (`" + ok + "n`) is not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use `int` / `number` (INTERIM: refused until the SPEC rules on BigInt literals)";
+        // s487-parse-lex (hand-off Q4): the message says the refusal is INTERIM. The owner's
+        // S440 JS-WAT ruling #4 (user-voice-scrml.md) rejects "BigInt literals (until
+        // designed)", and the SPEC defines none: the refusal stands until the literal is designed
+        if (rest == "n" && intLit) return "a BigInt literal (`" + ok + "n`) is not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use `int` / `number` (INTERIM: refused until BigInt literals are designed, S440 ruling)";
         if ((ch == 101 || ch == 69) && radixOf(c0, peekCode(cur, 1)) == 10) return "an exponent needs digits after its `" + String.fromCharCode(ch) + "` (`1e3`, `1e-3`)";
         if (ch >= 128) return "`" + ok + "` is followed directly by " + shownTail(rest) + " — JavaScript does not allow a letter or any other character but a space, a line break or an operator right after a number; put a space or an operator between them";
         return "`" + ok + "` is followed directly by `" + shownText(rest) + "` — JavaScript does not allow a name or a letter right after a number; put a space or an operator between them";
