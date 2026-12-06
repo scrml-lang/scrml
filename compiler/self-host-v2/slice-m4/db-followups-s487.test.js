@@ -149,3 +149,86 @@ describe("item 2: a moved build's REFERENCING handle fails on first use, not the
     expect(await health(srv)).toEqual([200, { status: "ok" }]);
   }));
 });
+
+// ---------------------------------------------------------------------------
+// Item 3 — W-DB-PATH-RESOLVES-ELSEWHERE (scripts/scrml-boot.ts, beside tenantScan). SPEC §8.1.1 "A
+// path written for another base": "When a relative SQLite path resolves to a file that is missing or
+// holds no tables, but the same path resolved from the working directory, the build root (the
+// deepest directory containing every compiled file) or the project root (the nearest enclosing
+// directory holding `scrml.toml`, else the enclosing `.git` checkout) names a database that has
+// tables, the compiler SHALL warn (W-DB-PATH-RESOLVES-ELSEWHERE). The warning names both files and
+// states which one the program uses." §34: "Warning only: an unrelated database of the same name
+// elsewhere is legitimate."
+// ---------------------------------------------------------------------------
+const SQ = "?" + "{";
+const DB_READER = (path) => `<program>
+    <db src="${path}">
+        type Row:struct = { a: int }
+        <rows:Row[]=(${SQ}\`SELECT a FROM log\`}.all() !{ _ :> [] })/>
+    </db>
+    <main><p>\${@rows.length}</p></main>
+</program>
+`;
+describe("item 3: W-DB-PATH-RESOLVES-ELSEWHERE (§8.1.1)", () => {
+  let compileSource;
+  const W = "W-DB-PATH-RESOLVES-ELSEWHERE";
+  const warns = (r) => r.diagnostics.filter((d) => d.code === W);
+  const errCodes = (r) => r.diagnostics.filter((d) => d.severity === "error").map((d) => d.code);
+  // <project>/scrml.toml, <project>/src/app.scrml declaring `./data/app.db` (→ <project>/src/data/app.db);
+  // `atRoot` (DDL or null) seeds <project>/data/app.db — the same path read from the project root
+  const project = (tag, atRoot, atDecl = null, toml = true) => {
+    const p = freshDir(tag);
+    if (toml) writeFileSync(join(p, "scrml.toml"), "");
+    mkdirSync(join(p, "src"));
+    if (atRoot !== null) { mkdirSync(join(p, "data")); exec(join(p, "data", "app.db"), atRoot); }
+    if (atDecl !== null) { mkdirSync(join(p, "src", "data")); exec(join(p, "src", "data", "app.db"), atDecl); }
+    writeFileSync(join(p, "src", "app.scrml"), DB_READER("./data/app.db"));
+    return { p, entry: join(p, "src", "app.scrml"), used: join(p, "src", "data", "app.db"), alt: join(p, "data", "app.db") };
+  };
+  test("missing where the file resolves, tables under the project root: one warning naming both files and which one is used; compile still succeeds", async () => {
+    ({ compileSource } = await import("../../../scripts/scrml-boot.ts"));
+    const x = project("w-proj", ["CREATE TABLE log (a INTEGER)"]);
+    const r = await compileSource(x.entry);
+    expect(errCodes(r)).toEqual([]);
+    expect(r.ok).toBe(true);
+    const w = warns(r);
+    expect(w.length).toBe(1);
+    expect(w[0].severity).toBe("warning");
+    expect(w[0].file).toBe(x.entry);
+    expect(w[0].message).toContain(x.used);
+    expect(w[0].message).toContain(x.alt);
+    expect(w[0].message).toContain("does not exist");
+    expect(w[0].message).toContain("the project root");
+    expect(w[0].message).toContain("this program uses");
+    expect(w[0].message).toContain('"../data/app.db"');
+    expect(existsSync(x.used)).toBe(false);   // the compile creates nothing
+  }, 300000);
+  test("an EMPTY file where it resolves counts as holding no tables: warns too", async () => {
+    const x = project("w-empty", ["CREATE TABLE log (a INTEGER)"], []);
+    const w = warns(await compileSource(x.entry));
+    expect(w.length).toBe(1);
+    expect(w[0].message).toContain("has no tables");
+  }, 300000);
+  test("the working directory is a base too", async () => {
+    const x = project("w-cwd", null, null, false);
+    const cwdDir = freshDir("w-cwd-base");
+    mkdirSync(join(cwdDir, "data"));
+    exec(join(cwdDir, "data", "app.db"), ["CREATE TABLE log (a INTEGER)"]);
+    const was = process.cwd();
+    process.chdir(cwdDir);
+    let r;
+    try { r = await compileSource(x.entry); } finally { process.chdir(was); }
+    const w = warns(r);
+    expect(w.length).toBe(1);
+    expect(w[0].message).toContain("the working directory");
+    expect(w[0].message).toContain(join(cwdDir, "data", "app.db"));
+  }, 300000);
+  test("near-misses: the file where it resolves has tables; the other one is empty or missing — no warning", async () => {
+    const both = project("w-both", ["CREATE TABLE log (a INTEGER)"], ["CREATE TABLE log (a INTEGER)"]);
+    expect(warns(await compileSource(both.entry))).toEqual([]);
+    const altEmpty = project("w-alt-empty", []);
+    expect(warns(await compileSource(altEmpty.entry))).toEqual([]);
+    const none = project("w-none", null);
+    expect(warns(await compileSource(none.entry))).toEqual([]);
+  }, 300000);
+});
