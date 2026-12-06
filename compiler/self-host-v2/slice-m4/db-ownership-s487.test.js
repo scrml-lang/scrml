@@ -157,32 +157,51 @@ describe("run time: an OWNING handle (§8.1.1 Creation)", () => {
 });
 
 describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
+  // The USE itself: the host answers the tenant gate's catalogue question (host.tenantRelations), so
+  // the request reaches the query and the query's first open is what meets the missing file.
   test("missing file: nothing is opened or created at load; the first use fails loudly (path, db= value, declaring file) and creates no file", async () => {
     const root = freshDir("ref-missing");
     const file = join(root, "app.db");
     const logs = [];
-    const { value: srv, lines } = await capturingStderr(() => serverAt(referencer.server, referencer.core, root, logs));
+    const mod = await loadServer(referencer.server.js, referencer.core);
+    const { value: srv, lines } = await capturingStderr(() =>
+      mod.createServer({ root, log: (l) => logs.push(l), respond: plainRespond, tenantRelations: async () => [] }));
     expect(existsSync(file)).toBe(false);
     expect(lines.filter((l) => l.includes("created"))).toEqual([]);
+    // §47.14: one startup error naming the path and the declaring file
+    const startup = logs.filter((l) => l.includes("does not exist"));
+    expect(startup.length).toBe(1);
+    expect(startup[0]).toContain(file);
+    expect(startup[0]).toContain("app.scrml");
     const res = await post(srv, pathOf(referencer.server.routes, "add"), [1]);
-    expect(res.status).not.toBe(200);
+    // a `!` function: its envelope's open (txConnection) meets the missing file before BEGIN, so the
+    // route answers a host error — never an empty database's answer
+    expect(res.status).toBe(500);
+    expect(res.json).toEqual({ error: "Internal Server Error" });
     expect(existsSync(file)).toBe(false);   // never an empty stand-in database
     const loud = logs.filter((l) => l.includes("database file not found"));
     expect(loud.length).toBeGreaterThan(0);
-    expect(loud[0]).toContain(file);
-    expect(loud[0]).toContain('"./app.db"');
-    expect(loud[0]).toContain("app.scrml");
+    for (const l of loud) {
+      expect(l).toContain("database file not found: " + file);
+      expect(l).toContain('"./app.db"');
+      expect(l).toContain("app.scrml");
+    }
   });
-  test("the file seeded later (into the running server) is found on the next use", async () => {
+  // The default host: the tenant gate cannot inspect a missing database, so every request is 503
+  // (§14.8.10 item (3), "or a database cannot be inspected") and /_scrml/health re-checks.
+  test("default host: 503 while missing (the reason in the log); seeded into the running server, /_scrml/health re-checks and the next use works", async () => {
     const root = freshDir("ref-seeded-late");
     const file = join(root, "app.db");
     const logs = [];
     const srv = await serverAt(referencer.server, referencer.core, root, logs);
-    expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).not.toBe(200);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).toBe(503);
+    expect(logs.some((l) => l.includes("database file not found: " + file))).toBe(true);
+    expect((await post(srv, "/_scrml/health", [], { method: "GET" })).status).toBe(503);
     expect(existsSync(file)).toBe(false);
     const seed = new Database(file);
     seed.exec("CREATE TABLE log (a INTEGER)");
     seed.close();
+    expect((await post(srv, "/_scrml/health", [], { method: "GET" })).status).toBe(200);
     expect((await post(srv, pathOf(referencer.server.routes, "add"), [2])).status).toBe(200);
     const db = new Database(file, { readonly: true });
     try { expect(db.query("SELECT a FROM log").all()).toEqual([{ a: 2 }]); } finally { db.close(); }
@@ -200,15 +219,18 @@ describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
     const db = new Database(file, { readonly: true });
     try { expect(db.query("SELECT a FROM log").all()).toEqual([{ a: 3 }]); } finally { db.close(); }
   });
-  test("fail closed: a desc that does not say `owner: true` (an older artifact) is referencing", async () => {
-    const root = freshDir("ref-unknown");
-    const file = join(root, "app.db");
-    const js = referencer.server.js.replace(", owner: false }", " }");
-    expect(js).not.toBe(referencer.server.js);
+  test("fail closed: an owning program's desc WITHOUT `owner: true` (ownership unknown) does not create", async () => {
+    const root = freshDir("own-unknown");
+    const file = join(root, "data", "app.db");
+    const js = owner.server.js.replace(", owner: true }", " }");
+    expect(js).not.toBe(owner.server.js);
     const logs = [];
-    const srv = await serverAt({ js }, referencer.core, root, logs);
-    expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).not.toBe(200);
+    const { value: srv, lines } = await capturingStderr(() => serverAt({ js }, owner.core, root, logs));
     expect(existsSync(file)).toBe(false);
+    expect(lines.filter((l) => l.includes("created"))).toEqual([]);
+    expect((await post(srv, pathOf(owner.server.routes, "setup"), [])).status).not.toBe(200);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(root, "data"))).toBe(false);
   });
 });
 
