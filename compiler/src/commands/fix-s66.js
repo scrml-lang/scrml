@@ -1514,25 +1514,69 @@ function blankComments(src) {
 }
 
 /**
+ * `s[i]` opens an attribute-value string; the index just past its closing quote, or -1 when it has
+ * none. Unlike `skipString`, a `"…"` / `'…'` value runs ACROSS lines — a markup attribute value may
+ * (`<div title="…\n…">`) — so a line inside one is never read as an opener of its own (S239 #2254 NIT-2).
+ */
+function skipAttrString(s, i) {
+  const q = s[i];
+  if (q === "`") return skipString(s, i);
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === "\\") { j++; continue; }
+    if (s[j] === q) return j + 1;
+  }
+  return -1;
+}
+
+/** `scanOpener` with multi-line attribute-value strings (`skipAttrString`); null when one is unterminated. */
+function scanOpenerAttrs(src, i) {
+  if (src[i] !== "<") return null;
+  let j = i + 1;
+  while (j < src.length && /[A-Za-z0-9_$\-]/.test(src[j])) j++;
+  const nameEnd = j;
+  while (j < src.length) {
+    const ch = src[j];
+    if (ch === '"' || ch === "'" || ch === "`") { j = skipAttrString(src, j); if (j < 0) return null; continue; }
+    if (ch === "{" || ch === "(" || ch === "[") { j = skipBalanced(src, j); continue; }
+    if (ch === "/" && src[j + 1] === ">") return { nameEnd, end: j + 2, selfClosing: true };
+    if (ch === ">") return { nameEnd, end: j + 1, selfClosing: false };
+    j++;
+  }
+  return null;
+}
+
+/**
  * Every `reset-on=` attribute of a line-leading declaration opener (comments skipped):
  *   `attrs`  the grammar-exact ones: `{ start, end, open }` — `start..end` the attribute token with the
  *            whitespace before it (what is blanked), `open` the opener's own extent;
- *   `bad`    the offsets of the rest on a LEGACY opener (left unread, reported).
+ *   `bad`    the offsets of the rest on a LEGACY opener (left unread, reported);
+ *   `dup`    the `<` offset of each LEGACY opener that carries more than one `reset-on=` (§6.8.4's
+ *            `reset-on-attr` is one attribute — a repeated one is neither blanked nor carried: left
+ *            unread, reported; S239 #2254 NIT-3).
  * An opener is a declaration's when it is a legacy one (`>` then `=` / `: T =`) or a §66 one (`<x:` /
- * `<x=`); a `reset-on=` on any other element is not this rule's.
+ * `<x=`); a `reset-on=` on any other element is not this rule's. A line that starts inside an earlier
+ * opener (a multi-line attribute value) is not an opener (S239 #2254 NIT-2). The scan does not blank
+ * strings: `skipString` reads a `"…"` string as single-line, so blanking with it would not reach a
+ * multi-line attribute value (and would blank the value's closing line instead); the opener extent,
+ * read with multi-line attribute strings, is what excludes such a line.
  */
 export function resetOnAttrs(src) {
   const text = blankComments(src ?? "");
   const attrs = [];
   const bad = [];
+  const dup = [];
+  let coveredTo = 0;
   for (const m of text.matchAll(DECL_OPENER_LINE)) {
     const lt = m.index + m[0].lastIndexOf("<");
-    const op = scanOpener(text, lt);
+    if (lt < coveredTo) continue;
+    const op = scanOpenerAttrs(text, lt);
     if (!op) continue;
+    coveredTo = op.end;
     const s66 = text[op.nameEnd] === ":" || text[op.nameEnd] === "=";
     const legacy = !s66 && !op.selfClosing && /^[ \t]*(?::[^=\n]*)?=(?![=>])/.test(text.slice(op.end));
     if (!s66 && !legacy) continue;
     const inner = text.slice(op.nameEnd, op.end - (op.selfClosing ? 2 : 1));
+    const found = [];
     let j = 0;
     while (j < inner.length) {
       const ws = j;
@@ -1541,17 +1585,23 @@ export function resetOnAttrs(src) {
       const ts = j;
       while (j < inner.length && !/\s/.test(inner[j])) {
         const ch = inner[j];
-        if (ch === '"' || ch === "'" || ch === "`") { j = skipString(inner, j); continue; }
+        if (ch === '"' || ch === "'" || ch === "`") { const k = skipAttrString(inner, j); j = k < 0 ? inner.length : k; continue; }
         if (ch === "{" || ch === "(" || ch === "[") { j = skipBalanced(inner, j); continue; }
         j++;
       }
       const tok = inner.slice(ts, j);
-      if (attrName(tok) !== "reset-on") continue;
-      if (RESET_ON_ATTR.test(tok) && ws < ts) attrs.push({ start: op.nameEnd + ws, end: op.nameEnd + j, open: { start: lt, end: op.end } });
+      if (attrName(tok) === "reset-on") found.push({ ws, ts, te: j, tok });
+    }
+    if (found.length > 1) {
+      if (legacy) dup.push(lt); // a §66 opener is already §66: not this rule's
+      continue;
+    }
+    for (const { ws, ts, te, tok } of found) {
+      if (RESET_ON_ATTR.test(tok) && ws < ts) attrs.push({ start: op.nameEnd + ws, end: op.nameEnd + te, open: { start: lt, end: op.end } });
       else if (legacy) bad.push(op.nameEnd + ts); // a §66 opener is already §66: not this rule's to report
     }
   }
-  return { attrs, bad };
+  return { attrs, bad, dup };
 }
 
 /** `src` with each span blanked to spaces (newlines kept). */
@@ -3107,7 +3157,7 @@ export function fixS66(source, opts = {}) {
   // attribute of a declaration opener blanked (`rd` — every offset the same as `src`), so the legacy
   // declaration that carries it surfaces; the declaration site is still read from `src`, so the
   // attribute is carried into the §66 opener verbatim. `src` is what is written.
-  const resetOn = declMode ? resetOnAttrs(src) : { attrs: [], bad: [] };
+  const resetOn = declMode ? resetOnAttrs(src) : { attrs: [], bad: [], dup: [] };
   const rd = resetOn.attrs.length > 0 ? blankSpans(src, resetOn.attrs) : src;
 
   // The same memoized front-end reading moduleEdges / the CLI's project walk use (one parse per file).
@@ -3236,6 +3286,12 @@ export function fixS66(source, opts = {}) {
   for (const off of resetOn.bad) {
     block(src.lastIndexOf("const", off) > src.lastIndexOf("\n", off) ? "const-cell" : "rhs-decl", off,
       "`reset-on=` value outside §6.8.4's grammar (`reset-on=[@a, @b]` — `@`-names only, or `[]`): the declaration is not read, left untouched");
+  }
+  // A `reset-on=` written twice on one opener: §6.8.4's `reset-on-attr` is ONE list per declaration
+  // (S239 #2254 NIT-3) — reported once per opener, at its `<`.
+  for (const lt of resetOn.dup) {
+    block(src.lastIndexOf("const", lt) > src.lastIndexOf("\n", lt) ? "const-cell" : "rhs-decl", lt,
+      "`reset-on=` written more than once on one opener — §6.8.4's grammar has one `reset-on=[@a, @b]` list per declaration: the declaration is not read, left untouched");
   }
 
   walkAst(ast, (n, stack) => {

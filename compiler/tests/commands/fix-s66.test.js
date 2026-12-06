@@ -2536,4 +2536,42 @@ describe("§28 S487 r1 — every rewritten declaration is checked, by node, not 
       expect(r.blockers.map((b) => b.reason).join("\n")).toContain("impl#1 reads a legacy declaration differently in the restructured file");
     }
   });
+
+  // NIT-3: §6.8.4 "reset-on-attr ::= 'reset-on=' '[' '@' identifier (',' '@' identifier)* ']'" is ONE
+  // attribute per opener; two were each grammar-exact, so both were carried (the bootstrap refuses).
+  test("NIT-3: a legacy opener with `reset-on=` written twice is refused by name, once, and left untouched", () => {
+    const TWICE = "`reset-on=` written more than once on one opener";
+    const src = wrapP(`<a> = ""\n<b> = ""\n<pageNo reset-on=[@a] reset-on=[@b]> = 1\n<p>\${@pageNo}</p>`);
+    for (const [, opts] of MODES) {
+      const r = fixS66(src, opts);
+      expect(r.output).toContain("\n<pageNo reset-on=[@a] reset-on=[@b]> = 1\n");
+      expect(r.blockers.filter((b) => b.reason.includes(TWICE)).map((b) => b.line)).toEqual([4]);
+      expect(r.blockers.map((b) => b.reason).join("\n")).not.toContain("outside §6.8.4's grammar");
+      expect(fixS66(r.output, opts).output).toBe(r.output);
+    }
+    // a bad value among them is still the repeated-attribute refusal (one report for the opener)
+    expect(fix(wrapP(`<a> = ""\n<pageNo reset-on=[a] reset-on=[@a]> = 1\n<p>\${@pageNo}</p>`)).blockers.filter((b) => b.line === 3).map((b) => b.reason.slice(0, 45))).toEqual(["`reset-on=` written more than once on one ope"]);
+    // a §66 opener is §66 already: not this rule's
+    const { resetOnAttrs } = FIX_S66;
+    expect(resetOnAttrs(`let <p:int=1 reset-on=[@a] reset-on=[@b]/>\n`)).toEqual({ attrs: [], bad: [], dup: [] });
+    expect(resetOnAttrs(`<p reset-on=[@a] reset-on=[@b]> = 1\n`).dup).toEqual([0]);
+  });
+
+  // NIT-2: a line inside another element's multi-line attribute value is not an opener.
+  test("NIT-2: a `reset-on=` line inside a multi-line attribute string is not read as a declaration opener", () => {
+    const { resetOnAttrs } = FIX_S66;
+    for (const v of ["\n<x reset-on=[a]> = 1\n", "x > y\n<x reset-on=[a]> = 1\n", "\n<x reset-on=[@a]> = 1\n"]) {
+      const s = `<div title="${v}">hi</div>\n<y reset-on=[@a]> = 2\n`;
+      const got = resetOnAttrs(s);
+      expect(got.bad).toEqual([]);
+      expect(got.attrs.map((a) => s.slice(a.start, a.end))).toEqual([" reset-on=[@a]"]);
+      const src = wrapP(`<a> = ""\n<div title="${v}">hi</div>\n<y> = 2\n<p>\${@y}</p>`);
+      expect(reasons28(fix(src))).not.toContain("outside §6.8.4's grammar");
+    }
+    // a `'…'` value too; an UNTERMINATED value covers nothing (malformed markup) — the line after it is
+    // read as base read it
+    expect(resetOnAttrs(`<div title='\n<x reset-on=[a]> = 1\n'>hi</div>\n`).bad).toEqual([]);
+    expect(resetOnAttrs(`<div title="\n<x reset-on=[@a]> = 1\n`).attrs.length).toBe(1);
+  });
+  const reasons28 = (r) => r.blockers.map((b) => b.reason).join("\n");
 });
