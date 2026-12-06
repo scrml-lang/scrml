@@ -78,6 +78,13 @@ describe("#2250 LOW-1 — a `;` inside a bracket open at the report is not a sta
     expect(litMsgs(src).map((d) => d.span.start)).toEqual([src.indexOf("1s;")]);
   });
 
+  test("a bracket never closed does not hold the `;`: `(1; const b = 0x;` reports the later literal (#2240 gain G03 kept)", () => {
+    for (const s of ["const a = (1; const b: int = 0x;", "const a = [1; const b: int = 0x;"]) {
+      const src = fnBody(s);
+      expect(litMsgs(src).map((d) => d.span.start), s).toEqual([src.indexOf("0x;")]);
+    }
+  });
+
   test("a stray closer pops nothing: a `)` reported inside a callback's block does not close the call's `(`", () => {
     const src = fnBody("g((x: int) => { const a = 1 + ); const b = 1s; return 0; }, 1);");
     expect(litMsgs(src).map((d) => d.span.start)).toEqual([src.indexOf("1s;")]);

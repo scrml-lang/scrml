@@ -3350,7 +3350,9 @@ ${
     // or `[` (or a template slot) opened BEFORE the report is not one — `g(1 +; 2px)`,
     // `if (a +; 2px)`, `[1, 2; 3px]`: the reader is still lost in the faulting statement, and
     // the literal there is its cascade. The run's open brackets are kept as a string (`open`,
-    // one character per bracket, lostOpenStep).
+    // one character per bracket, lostOpenStep). A bracket that is never closed — the `}` of
+    // its statement list, or the run's end, comes first (`const a = (1; const b = 0x;`) — does
+    // not hold the `;`: the author left it open, and the `;` ends the statement (lostClosedAfter).
     fn readerLost(tp: TP) -> boolean {
         let at: int[] = [];
         for (const d of tp.diags) {
@@ -3363,7 +3365,7 @@ ${
         let i: int = 0;
         for (const x of tp.toks) {
             if (i >= tp.i) return lost;
-            const boundary: boolean = tk(x, ";") && (open.length == 0 || open.substring(open.length - 1, open.length) == "{");
+            const boundary: boolean = tk(x, ";") && (open.length == 0 || open.substring(open.length - 1, open.length) == "{" || !lostClosedAfter(tp.toks, i + 1, open.substring(open.length - 1, open.length)));
             if (at.indexOf(x.start) >= 0 && numLitWhy(x) == "") {
                 // the reported token is depth 0: a stray closer reported there (`= )`) is the
                 // fault, not a step out of the region
@@ -3378,6 +3380,29 @@ ${
             i = i + 1;
         }
         return lost;
+    }
+
+    // Is the innermost open bracket (`kind`: `(` `[` or `$`, a template slot) closed in `toks` at
+    // or after index `j`? Its closer at depth 0 — yes; a different closer first at depth 0 (the
+    // `}` of an enclosing statement list), or the run's end — no: it was left open.
+    fn lostClosedAfter(toks: PTok[], j: int, kind: string) -> boolean {
+        let d: int = 0;
+        let k: int = j;
+        for (; k < toks.length; ) {
+            const s: int = lostDepthStep(toks[k]);
+            if (s < 0 && d == 0) return lostCloses(toks[k], kind);
+            d = d + s;
+            k = k + 1;
+        }
+        return false;
+    }
+
+    // Does closer `x` close a bracket of `kind`?
+    fn lostCloses(x: PTok, kind: string) -> boolean {
+        if (kind == "$") return x.cls == TC.TIEnd;
+        if (kind == "(") return tk(x, ")");
+        if (kind == "[") return tk(x, "]");
+        return false;
     }
 
     // readerLost's open brackets after token `x`: an opener pushes its character (`(` `[` `{`,
