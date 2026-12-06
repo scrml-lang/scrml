@@ -33,17 +33,17 @@ SPEC §47 (Output Name Encoding) was found unimplemented in the bootstrap with n
 <!-- @generated:coverage-totals START (do not edit — `bun scripts/spec-coverage-check.ts --write`) -->
 | status | rows |
 |---|---:|
-| BUILT | 327 |
-| PARTIAL | 167 |
+| BUILT | 329 |
+| PARTIAL | 169 |
 | REFUSED-LOUD | 287 |
-| DEFERRED-RULED | 59 |
+| DEFERRED-RULED | 58 |
 | N/A | 222 |
-| SILENT-ACCEPT | 15 |
-| SILENT-ABSENT | 31 |
+| SILENT-ACCEPT | 14 |
+| SILENT-ABSENT | 29 |
 | UNVERIFIED | 9 |
 | **total** | **1117** |
 
-SILENT rows carrying a gap id: 46 of 46.
+SILENT rows carrying a gap id: 43 of 43.
 <!-- @generated:coverage-totals END -->
 
 ## How the six parts were merged
