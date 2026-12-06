@@ -307,21 +307,24 @@ describe("item 1 r2: the inspected file is the served file (MED-r1-1)", () => {
 // file awaiting its seed (health 503 `missing`, other routes served); it does not refuse the server.
 // ---------------------------------------------------------------------------
 const WRITER = `import { Database } from "bun:sqlite";
-const [file, mode, write] = process.argv.slice(2);
+const [file, mode, write, holdMs] = process.argv.slice(2);
 const db = new Database(file);
 db.exec("PRAGMA journal_mode = " + mode);
 db.exec("BEGIN EXCLUSIVE");
 if (write === "1") db.exec("INSERT INTO log (a) VALUES (2)");
 console.log("locked");
-for await (const _ of console) break;
+// a held lock ends on the parent's word, or by itself after holdMs (the parent's event loop is
+// blocked while its inspection waits on the lock)
+if (Number(holdMs) > 0) await new Promise((r) => setTimeout(r, Number(holdMs)));
+else for await (const _ of console) break;
 db.exec("COMMIT");
 db.close();
 console.log("done");
 `;
-async function lockHolder(file, mode, write) {
+async function lockHolder(file, mode, write, holdMs = 0) {
   const script = join(freshDir("lock-writer"), "writer.mjs");
   writeFileSync(script, WRITER);
-  const p = Bun.spawn([process.execPath, script, file, mode, write ? "1" : "0"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  const p = Bun.spawn([process.execPath, script, file, mode, write ? "1" : "0", String(holdMs)], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   const reader = p.stdout.getReader();
   let seen = "";
   const until = async (word) => {
@@ -361,13 +364,14 @@ describe("item 1 r2: a seed under a writer's lock is still seeding, not refused 
   test("the inspection waits on a lock (busy timeout, as the handle's own connection): a lock released within it admits the seed", async () => {
     const s = startMissing("r2-busy-wait");
     exec(s.file, ["PRAGMA journal_mode = PERSIST", ...CLEAN_DDL]);   // a -journal stays beside it: the locking read path
-    const w = await lockHolder(s.file, "PERSIST", false);
-    expect(existsSync(s.file + "-journal")).toBe(true);
-    const released = new Promise((r) => setTimeout(r, 300)).then(() => w.release());
+    const w = await lockHolder(s.file, "PERSIST", false, 400);
     try {
+      expect(existsSync(s.file + "-journal")).toBe(true);
+      const t0 = Date.now();
       expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(200);   // it waited on the lock
     } finally {
-      await released.catch(() => w.kill());
+      await w.release().catch(() => w.kill());
     }
   });
   test("a WAL commit during the read (the -wal moved) discards the read: still awaiting; the next check admits it", async () => {

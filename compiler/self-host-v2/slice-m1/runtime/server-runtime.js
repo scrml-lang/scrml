@@ -367,8 +367,10 @@ export function connection(host, desc) {
     // server started (server → markReferencedMissing). Until the tenant gate has inspected the file
     // (§14.8.10) every use fails as §8.1.1 requires, even after the file appears: a seeded file is
     // never served uninspected. s487-db-followups r1 (#2256 review MED-1): nothing opens it before
-    // then, not even the gate — the gate reads the file through a throwaway read-only connection
-    // that writes nothing (`inspectSeed`), so this connection opens on the file that passed.
+    // then — the gate first reads the file through a throwaway read-only connection that writes
+    // nothing (`inspectSeed`). r2 (review-r1 MED-r1-1): when that read passes, the gate opens THIS
+    // connection itself, on the file that passed, asks the catalogue again on it and only then
+    // hands it over (`admitSeed` → `adopt`) — so the inspected file is the served file.
     awaitingSeed: false,
     // the §14.8.10 backoff of a file awaiting its seed that was found empty (`seedWait`, `seedDue`)
     seedPrint: null,
@@ -378,6 +380,12 @@ export function connection(host, desc) {
       if (conn.awaitingSeed === true) throw unseededUse(host, conn.desc);
       if (sql === null) sql = connectWith(host, conn.desc);
       return sql;
+    },
+    // s487-db-followups r2: the connection the tenant gate opened and inspected (`admitSeed`)
+    // becomes this handle's connection — never reopened by path afterwards
+    adopt(opened) {
+      if (sql === null) sql = opened;
+      else opened.close();
     },
     log(line) { logLine(host, line); },
     // s474 (U1e): the §19.10.6 gate — one owner on the connection at a time
@@ -1830,19 +1838,34 @@ async function tenantRelations(host, conn) {
 //     creates nothing, and a hot journal it may not roll back is an error (could not be checked).
 // The file's fingerprint (identity, size and mtime of the file, its `-wal` and its `-journal`) is
 // taken before and after; a change in between discards the answer (the file is re-read at once).
+// r2 (review-r1 LOW-r1-1): the read waits on a lock as the handle's own connection does (the 5 s
+// busy timeout, `SQLITE_BUSY_TIMEOUT_MS`); a read that throws while the file moved, or that is still
+// locked out when the wait ends, finds a seed still being written — awaiting its seed (`missing`),
+// never "could not be checked" (which refuses the WHOLE server).
+//
+// r2 (review-r1 MED-r1-1) — the inspected file is the served file. A read that passed is not the
+// end: `admitSeed` then opens the handle's REAL connection, inside the same check, on the file that
+// passed — its main-file print (dev:ino, size, mtime) compared immediately before the open and again
+// right after it — and asks the catalogue a second time ON THAT CONNECTION. Only a connection that
+// answers clean is adopted (`conn.adopt`); it is the handle's connection from then on, so a file
+// put at the path afterwards is not what the handle reads. The open writes nothing to a file that has
+// not passed: the connection is the raw one (`openSqliteFile`, a referencing handle: `create: false`)
+// and its only statements before adoption are `PRAGMA busy_timeout` and two catalogue reads; the WAL
+// switch (`configured`) comes with its first use, after adoption.
 // ---------------------------------------------------------------------------
 export const SEED_INSPECT_TEST_HOOK = Symbol.for("scrml.test.seedInspect");
+export const SEED_ADMIT_TEST_HOOK = Symbol.for("scrml.test.seedAdmit");
 const RELATION_COUNT = "SELECT count(*) AS n FROM sqlite_master WHERE type IN ('table', 'view')";
+function statPrint(p) {
+  try {
+    const s = fsMod.statSync(p);
+    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
+  } catch {
+    return "-";
+  }
+}
 function fileFingerprint(filename) {
-  const one = (p) => {
-    try {
-      const s = fsMod.statSync(p);
-      return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
-    } catch {
-      return "-";
-    }
-  };
-  return `${one(filename)}|${one(filename + "-wal")}|${one(filename + "-journal")}`;
+  return `${statPrint(filename)}|${statPrint(filename + "-wal")}|${statPrint(filename + "-journal")}`;
 }
 // A SQLite URI for a path (https://sqlite.org/uri.html): `?`, `#` and `%` in it are escaped.
 function sqliteUri(filename, query) {
@@ -1850,8 +1873,24 @@ function sqliteUri(filename, query) {
   const encoded = path.split("/").map((seg) => encodeURIComponent(seg).replace(/%3A/gi, ":")).join("/");
   return "file:" + (/^[A-Za-z]:/.test(path) ? "/" : "") + encoded + query;
 }
-// → { names: null, print } — empty (or changed while it was read: print null), still awaiting;
-//   { names: [...], print } — its tenant relations (an empty list: clean). Throws when it cannot be read.
+// How long a seed inspection waits on a lock: the handle's own busy timeout (a host may shorten it:
+// `seedBusyWaitMs`, used by the tests).
+function seedBusyMs(host) {
+  return host !== null && typeof host === "object" && Number.isFinite(host.seedBusyWaitMs) && host.seedBusyWaitMs >= 0 ? host.seedBusyWaitMs : SQLITE_BUSY_TIMEOUT_MS;
+}
+// SQLite's "database is locked" (SQLITE_BUSY and its extended codes) — a writer holds the file.
+function isBusy(e) {
+  if (!e || typeof e !== "object") return false;
+  const code = typeof e.code === "string" ? e.code : "";
+  return code.startsWith("SQLITE_BUSY") || code.startsWith("ERR_SQLITE_BUSY") || e.errno === 5 || /database is locked/i.test(messageOf(e));
+}
+function catalogueNames(rows) {
+  return [...(rows ?? [])].map((r) => (r && r.name !== undefined && r.name !== null ? String(r.name) : "(unreadable catalogue row)"));
+}
+// → { names: null, print } — empty, or a writer still holds it (print: its fingerprint), or it
+//   changed while it was read (print null): still awaiting;
+//   { names: [...], print, main } — its tenant relations (an empty list: clean); `main`: the main
+//   file's print at the read. Throws when it cannot be read.
 async function inspectSeed(host, conn) {
   const hook = host !== null && typeof host === "object" ? host[SEED_INSPECT_TEST_HOOK] : undefined;
   if (typeof hook === "function") hook(conn.desc);
@@ -1865,8 +1904,10 @@ async function inspectSeed(host, conn) {
   const query = !hasWal && !pathExists(filename + "-journal") ? "?immutable=1" : "?mode=ro";
   const { Database, constants } = await import("bun:sqlite");
   let names = null;
-  const db = new Database(sqliteUri(filename, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+  let db = null;
   try {
+    db = new Database(sqliteUri(filename, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+    db.exec(`PRAGMA busy_timeout = ${seedBusyMs(host)}`);
     const row = db.query(RELATION_COUNT).get();
     const n = row ? Number(row.n) : NaN;
     if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
@@ -1874,14 +1915,61 @@ async function inspectSeed(host, conn) {
       if (host && typeof host.tenantRelations === "function") {
         names = [...(await host.tenantRelations(conn.desc))].map(String);
       } else {
-        names = db.query(TENANT_CATALOGUE.sqlite).all().map((r) => (r && r.name !== undefined && r.name !== null ? String(r.name) : "(unreadable catalogue row)"));
+        names = catalogueNames(db.query(TENANT_CATALOGUE.sqlite).all());
       }
     }
+  } catch (e) {
+    // a seed still being written: it moved under the read, or its writer still holds the lock
+    if (fileFingerprint(filename) !== before) return { names: null, print: null };
+    if (isBusy(e)) return { names: null, print: before };
+    throw e;
   } finally {
-    db.close();
+    if (db !== null) db.close();
   }
   if (fileFingerprint(filename) !== before) return { names: null, print: null };
-  return { names, print: before };
+  return { names, print: before, main: before.slice(0, before.indexOf("|")) };
+}
+// After `inspectSeed` passed a file (`seen.main`: its main-file print at that read): open the
+// handle's real connection on it and ask again there (above). → { names: null } — the path no
+// longer names the file that passed, it is empty now, or a writer holds it: still awaiting (re-read
+// at once); { names: [...] } — what the real connection's catalogue holds (an empty list: clean, and
+// the connection is adopted). Throws when the real connection cannot answer.
+async function admitSeed(host, conn, seen) {
+  const hook = host !== null && typeof host === "object" ? host[SEED_ADMIT_TEST_HOOK] : undefined;
+  const step = (phase) => { if (typeof hook === "function") hook(conn.desc, phase); };
+  step("inspected");
+  const filename = sqliteFilePath(host, conn.desc);
+  if (statPrint(filename) !== seen.main) return { names: null };
+  step("stat-checked");
+  const SQL = globalThis.Bun && globalThis.Bun.SQL;
+  if (typeof SQL !== "function") throw new Error("scrml server: no database driver — pass `host.connect(desc)` to createServer");
+  let raw = null;
+  let adopted = false;
+  try {
+    raw = openSqliteFile(SQL, host, conn.desc);
+    await raw.unsafe(`PRAGMA busy_timeout = ${seedBusyMs(host)}`);   // opens it
+    step("opened");
+    if (statPrint(filename) !== seen.main) return { names: null };
+    const counted = await raw.unsafe(RELATION_COUNT);
+    const n = counted && counted[0] ? Number(counted[0].n) : NaN;
+    if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
+    if (n === 0) return { names: null };
+    const names = host && typeof host.tenantRelations === "function"
+      ? [...(await host.tenantRelations(conn.desc))].map(String)
+      : catalogueNames(await raw.unsafe(TENANT_CATALOGUE.sqlite));
+    if (names.length === 0) {
+      conn.adopt(configured(raw));
+      adopted = true;
+    }
+    return { names };
+  } catch (e) {
+    if (statPrint(filename) !== seen.main || isBusy(e) || !isRegularFile(filename)) return { names: null };
+    throw e;
+  } finally {
+    if (raw !== null && !adopted) {
+      try { raw.close(); } catch { /* the handle never opened */ }
+    }
+  }
 }
 // A file awaiting its seed was found empty (print: its fingerprint) or changed while it was read
 // (print null): ordinary requests re-inspect it when it changes, or else under the §14.8.10 backoff
@@ -1952,6 +2040,13 @@ export function tenantGate(host, conns) {
           const seen = await inspectSeed(host, c);
           if (seen.names === null) { seedWait(c, seen.print); absent++; continue; }
           names = seen.names;
+          if (names.length === 0) {
+            // r2 (review-r1 MED-r1-1): it passed — open the handle's real connection on THAT file
+            // and ask again there; only a clean answer on it is adopted (`admitSeed`)
+            const real = await admitSeed(host, c, seen);
+            if (real.names === null) { seedWait(c, null); absent++; continue; }
+            names = real.names;
+          }
         } else {
           names = await tenantRelations(host, c);
         }
