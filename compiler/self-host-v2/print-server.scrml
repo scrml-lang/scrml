@@ -338,7 +338,10 @@ ${
         }
 
         // the databases (§8.1.1 / §44.2) — a SQLite path resolves against the build's source
-        // root, which is where the compile-time schema read found it (§47.14, SCRML_DATA_DIR: gap)
+        // root, which is where the compile-time schema read found it, or against SCRML_DATA_DIR
+        // when it is set (§47.14, server-runtime.js sqliteBase; the recorded root is the SOURCE
+        // root, not the §47.14 project root — g-boot-server-runtime-data-root-s473). An owning
+        // handle (`owner: true`) opens, and may create its file, as this module loads (s487)
         const conns: Db[] = dbsOf(p, queries);
         const envRefused: string[] = envelopeRefusal(p, reach, conns);
         if (envRefused.length > 0) return { js: "", refused: envRefused };
