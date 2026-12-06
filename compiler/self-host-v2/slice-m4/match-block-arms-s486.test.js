@@ -680,6 +680,23 @@ function f(k: K, b: bool) -> int {
     expect(codes(prog(`function g(k: K) { ${ALLV}; return; }`))).toEqual([]);
     expect(errs(prog(`function g(k: K) -> int { return ${ALLV}; }`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
   });
+  // s487-analyze-folds r1 (#2249 review LOW-1): another `return` of the function carries a value, so
+  // the function's inferred return type is non-void and §18.3 settles it — E-TYPE-001, not the
+  // INTERIM refusal (whose "declare `-> void`" would be the wrong fix)
+  test("the `return` of an undeclared function that returns a value elsewhere: E-TYPE-001", () => {
+    const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+    for (const other of [`if (c) { return 5; }`, `const h = match k { .A :> { if (c) { return 7; } lift 1; }, else :> 2 }; if (h > 1) { @log = "h"; }`]) {
+      const r = errs(prog(`function g(k: K, c: boolean) { ${other} return ${ALLV}; }`));
+      expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
+    }
+    // a lambda's own `return`, and a nested function's, carry no value of the function's: still the
+    // INTERIM refusal
+    for (const other of [`const fl = (x: int) => { return x + 1; }; if (fl(1) > 1) { @log = "l"; }`, `function inner(x: int) -> int { return x + 1; } if (inner(1) > 1) { @log = "i"; }`]) {
+      const r = errs(prog(`function g(k: K, c: boolean) { ${other} return ${ALLV}; }`));
+      expect(r.map((d) => d.code)).toEqual([UNSUP, UNSUP]);
+      expect(r[0].message).toContain("declares no return type");
+    }
+  });
   // NIT-1: a closing `lift` of markup is refused by the parser ("lifting MARKUP …"); the arm has one
   // path and one `lift`, so it takes no per-path report
   test("an arm whose one closing `lift` is markup: the markup refusal, no per-path message", () => {

@@ -24941,7 +24941,10 @@ ${
         // function that has an inferred non-void return type", and calls it valid "explicitly typed as
         // `-> void`" — it does not say what a function whose only `return` is that `match` infers. SPEC
         // is open there, so it is refused by name like the `-> void` case (fail closed), not E-TYPE-001.
-        if (env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand" && env.nest.lam < 0 && fnRetUndeclared(env)) return 3;
+        // s487-analyze-folds r1 (#2249 review LOW-1): only where no OTHER `return` of the function
+        // carries a value — one that does gives it an inferred non-void return type, which §18.3
+        // settles: "a type error (E-TYPE-001)".
+        if (env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand" && env.nest.lam < 0 && fnRetUndeclared(env) && !fnOtherValueReturn(env, e)) return 3;
         return 1;
     }
 
@@ -24951,6 +24954,20 @@ ${
         const fs: FnSrc | not = fnSrcOf(env.g, env.fx.fnSym);
         if (fs is not) return false;
         return fs.f.ret is not;
+    }
+
+    // Does the function the code stands in hold a `return <value>` other than `return e` (any depth,
+    // arm blocks included; a lambda's or a nested function's `return`s are their own — returnSites)?
+    // A `return f()` of a `void` function passes `void` on (retIsValue).
+    fn fnOtherValueReturn(env: Env, e: AExpr) -> boolean {
+        const fs: FnSrc | not = fnSrcOf(env.g, env.fx.fnSym);
+        if (fs is not) return false;
+        const sf: ScopedFn[] = fnsInScope(env.g.fns, env.g.te.link, fs.info.file);
+        for (const r of returnSites(fs.f.body)) {
+            const x: AExpr | not = r.e;
+            if (x is given && x.nid != e.nid && retIsValue(sf, env.g.voids, x)) return true;
+        }
+        return false;
     }
 
     fn allVoidMsg() -> string {
