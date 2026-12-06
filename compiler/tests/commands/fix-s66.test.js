@@ -2181,6 +2181,21 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     expect(reasons(r)).not.toContain("initializer not parsed by impl#1");
   });
 
+  test("an ANNOTATED `?{}` initializer is refused for its unverifiable extent, not for a missing `:T` (S487 NIT-1)", () => {
+    const src = `<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n<posts server>: any[] = ?{\`SELECT * FROM posts\`}.all()\n<p>\${@posts.length}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(reasons(r)).toContain("`?{…}` SQL initializer");
+    expect(reasons(r)).toContain("its `:any[]` is written");
+    expect(reasons(r)).toContain("not an ExprNode");
+    expect(reasons(r)).not.toContain("inferable set");
+    expect(reasons(r)).not.toContain("needs a written `:T`");
+    expect(r.output).toContain("<posts server>: any[] = ?{`SELECT * FROM posts`}.all()");
+    // the unannotated site keeps the inferable-set reason
+    const u = fix(src.replace("<posts server>: any[] =", "<posts server> ="));
+    expect(reasons(u)).toContain("outside §66.3 rule 5's inferable set");
+    expect(reasons(u)).not.toContain("is written");
+  });
+
   test("a `<Type> @name` state-type instance is reported as such (not 'declaration text not found')", () => {
     const src = `<program db="sqlite:./app.db">\n\${\n  <Account authority="server" table="users">\n    id: number\n    name: string\n  </>;\n  <Account> @accounts\n}\n<p>\${@accounts.length}</p>\n</program>\n`;
     const r = fix(src);

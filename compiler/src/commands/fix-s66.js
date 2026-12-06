@@ -2644,7 +2644,12 @@ function parseDeclSite(src, node, filePath) {
   // A `?{…}` initializer is held as `sqlNode`, not as an ExprNode: its value is the query's result,
   // whose type is the row type — outside §66.3 rule 5's inferable set ("Everything else is outside the
   // set"), and a `server` cell needs a written `:T` (rule 9). Not an extent the AST can verify either.
-  if (!target && node.sqlNode) return { blocked: "`?{…}` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `server` cell needs a written `:T`, rule 9); the row type is not mechanical (left untouched)" };
+  // With a `:T` WRITTEN, type is not why it stays: the extent is (S487 NIT-1) — the reason says so.
+  if (!target && node.sqlNode) {
+    const written = annotation || (typeof node.typeAnnotation === "string" && node.typeAnnotation.trim()) || null;
+    if (written) return { blocked: `\`?{…}\` SQL initializer — its \`:${written}\` is written, but impl#1 holds the initializer as a SQL node, not an ExprNode, so its extent cannot be verified against the AST (left untouched)` };
+    return { blocked: "`?{…}` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `server` cell needs a written `:T`, rule 9); the row type is not mechanical (left untouched)" };
+  }
   if (!target) return { blocked: "initializer not parsed by impl#1" };
   let k = exprStart;
   let depth = 0;
