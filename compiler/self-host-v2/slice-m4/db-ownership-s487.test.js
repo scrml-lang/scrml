@@ -25,10 +25,11 @@
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { join } from "node:path";
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
 import { compile, artifacts, loadServer, post, pathOf, plainRespond } from "./server-artifact-harness.js";
+import * as rt from "../slice-m1/runtime/server-runtime.js";
 
 const RUNTIME_DIR = join(import.meta.dir, "..", "slice-m1", "runtime");
 const SQ = "?" + "{";
@@ -53,9 +54,13 @@ ${E}
 </program>
 `;
 
-// REFERENCES ./app.db: no CREATE TABLE, no <schema>.
+// REFERENCES ./app.db: no CREATE TABLE, no <schema>. `ping` is a server function that never
+// touches the database (s487 r1: it serves while the referenced database is missing, §47.14).
 const REFERENCER = `<program db="./app.db">
 ${E}
+    server function ping() -> int {
+        return 7;
+    }
     function count()! E {
         const row = ${SQ}\`SELECT count(*) AS n FROM log\`}.get();
         return 1;
@@ -68,6 +73,7 @@ ${E}
     <main>
         <button onclick={ @r = count() !{ _ :> 0, }; }>c</button>
         <button onclick={ @r = add(1) !{ _ :> 0, }; }>a</button>
+        <button onclick={ @r = ping() !{ _ :> 0, }; }>p</button>
     </main>
 </program>
 `;
@@ -187,25 +193,6 @@ describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
       expect(l).toContain("app.scrml");
     }
   });
-  // The default host: the tenant gate cannot inspect a missing database, so every request is 503
-  // (§14.8.10 item (3), "or a database cannot be inspected") and /_scrml/health re-checks.
-  test("default host: 503 while missing (the reason in the log); seeded into the running server, /_scrml/health re-checks and the next use works", async () => {
-    const root = freshDir("ref-seeded-late");
-    const file = join(root, "app.db");
-    const logs = [];
-    const srv = await serverAt(referencer.server, referencer.core, root, logs);
-    expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).toBe(503);
-    expect(logs.some((l) => l.includes("database file not found: " + file))).toBe(true);
-    expect((await post(srv, "/_scrml/health", [], { method: "GET" })).status).toBe(503);
-    expect(existsSync(file)).toBe(false);
-    const seed = new Database(file);
-    seed.exec("CREATE TABLE log (a INTEGER)");
-    seed.close();
-    expect((await post(srv, "/_scrml/health", [], { method: "GET" })).status).toBe(200);
-    expect((await post(srv, pathOf(referencer.server.routes, "add"), [2])).status).toBe(200);
-    const db = new Database(file, { readonly: true });
-    try { expect(db.query("SELECT a FROM log").all()).toEqual([{ a: 2 }]); } finally { db.close(); }
-  });
   test("existing file: it works", async () => {
     const root = freshDir("ref-existing");
     const file = join(root, "app.db");
@@ -231,6 +218,185 @@ describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
     expect(lines.filter((l) => l.includes("created"))).toEqual([]);
     expect((await post(srv, pathOf(owner.server.routes, "setup"), [])).status).not.toBe(200);
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// s487 r1 (review MED-1) — a missing REFERENCED database on the default host. SPEC §47.14
+// "Referenced databases at startup": "its `/_scrml/health` route SHALL answer `503` until every one
+// exists as a regular file (a directory at the path does not count) … The server keeps running so
+// the database can be seeded into it, and each use of a still-missing database fails as §8.1.1
+// requires." §14.8.10 item (3): the whole-server refusal is "the §47.14 referenced-database startup
+// family, except that the WHOLE server refuses, because an undeclared tenant table fails open …
+// where a missing database fails closed." And a seeded file is never served uninspected.
+// ---------------------------------------------------------------------------
+const GET = { method: "GET" };
+async function health(srv) {
+  const h = await post(srv, "/_scrml/health", [], GET);
+  return [h.status, h.json];
+}
+function seed(file, ddl) {
+  const db = new Database(file);
+  for (const d of ddl) db.exec(d);
+  db.close();
+}
+function rows(file) {
+  const db = new Database(file, { readonly: true });
+  try { return db.query("SELECT a FROM log ORDER BY a").all(); } finally { db.close(); }
+}
+describe("run time: a missing REFERENCED database is not a whole-server refusal (§47.14, §14.8.10 (3))", () => {
+  test("missing: a route that never touches it serves (200); /_scrml/health answers 503 with counts only; each use fails per §8.1.1 and creates nothing", async () => {
+    const root = freshDir("med1-missing");
+    const file = join(root, "app.db");
+    const logs = [];
+    const srv = await serverAt(referencer.server, referencer.core, root, logs);
+    const ping = await post(srv, pathOf(referencer.server.routes, "ping"), []);
+    expect([ping.status, ping.json]).toEqual([200, 7]);
+    expect(await health(srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    const use = await post(srv, pathOf(referencer.server.routes, "add"), [1]);
+    expect(use.status).toBe(500);
+    expect(logs.some((l) => l.includes("database file not found: " + file))).toBe(true);
+    expect(logs.some((l) => l.includes("E-DEPLOY-DB-TENANT-UNDECLARED"))).toBe(false);   // not a tenant finding
+    expect(existsSync(file)).toBe(false);
+    // the health body never names the path (the route is public)
+    expect((await post(srv, "/_scrml/health", [], GET)).text).not.toContain(root);
+  });
+  test("seeded with a clean file: the next request inspects it first, then it is served; health 200", async () => {
+    const root = freshDir("med1-clean");
+    const file = join(root, "app.db");
+    const logs = [];
+    const srv = await serverAt(referencer.server, referencer.core, root, logs);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).toBe(500);
+    seed(file, ["CREATE TABLE log (a INTEGER)"]);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [2])).status).toBe(200);
+    expect(rows(file)).toEqual([{ a: 2 }]);
+    expect(await health(srv)).toEqual([200, { status: "ok" }]);
+  });
+  test("seeded with an undeclared tenant_id table: the WHOLE server answers 503 before any row of it is read or written", async () => {
+    const root = freshDir("med1-tenant");
+    const file = join(root, "app.db");
+    const logs = [];
+    const srv = await serverAt(referencer.server, referencer.core, root, logs);
+    expect((await post(srv, pathOf(referencer.server.routes, "ping"), [])).status).toBe(200);
+    seed(file, ["CREATE TABLE log (a INTEGER)", "INSERT INTO log (a) VALUES (1)", "CREATE TABLE orders (id INTEGER, tenant_id INTEGER)"]);
+    // the first request after the seeding inspects it: a route that never touches it is refused too
+    expect((await post(srv, pathOf(referencer.server.routes, "ping"), [])).status).toBe(503);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [9])).status).toBe(503);
+    expect(rows(file)).toEqual([{ a: 1 }]);   // the write never ran
+    const [hs, hb] = await health(srv);
+    expect([hs, hb.refused, hb.missing]).toEqual([503, 1, 0]);
+    expect(logs.filter((l) => l.includes("E-DEPLOY-DB-TENANT-UNDECLARED") && l.includes("`orders`")).length).toBe(1);
+    // fixed in place: health re-checks, and it is served without a restart
+    const db = new Database(file);
+    db.exec("ALTER TABLE orders RENAME COLUMN tenant_id TO org");
+    db.close();
+    expect((await health(srv))[0]).toBe(200);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [3])).status).toBe(200);
+    expect(rows(file)).toEqual([{ a: 1 }, { a: 3 }]);
+  });
+  test("a seeded file that has not been inspected yet is never used (the use fails; it is not opened)", () => {
+    const root = freshDir("med1-race");
+    const file = join(root, "app.db");
+    const host = { root, log: () => {}, respond: plainRespond };
+    const conn = rt.connection(host, { driver: "sqlite", target: "./app.db", file: "app.scrml", owner: false });
+    rt.server(host, [], [conn]);
+    expect(conn.awaitingSeed).toBe(true);
+    seed(file, ["CREATE TABLE orders (id INTEGER, tenant_id INTEGER)"]);
+    // between a request's admission and its use: the file is there, but uninspected
+    expect(() => conn.open()).toThrow(/has not yet passed the tenant check/);
+  });
+  test("a directory at the referenced path does not count: the startup line is printed, health 503, the use fails naming it", async () => {
+    const root = freshDir("low2-dir");
+    const file = join(root, "app.db");
+    mkdirSync(file);
+    const logs = [];
+    const srv = await serverAt(referencer.server, referencer.core, root, logs);
+    const startup = logs.filter((l) => l.includes("does not exist"));
+    expect(startup.length).toBe(1);
+    expect(startup[0]).toContain(file);
+    expect(startup[0]).toContain("a directory does not count");
+    expect(await health(srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect((await post(srv, pathOf(referencer.server.routes, "ping"), [])).status).toBe(200);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).toBe(500);
+    expect(logs.some((l) => l.includes("database file not found: " + file) && l.includes("a directory does not count"))).toBe(true);
+  });
+});
+
+// s487 r1 (review LOW-1) — §8.1.1 "When it creates the file, it SHALL say so": the notice is printed
+// only when the file is there. Bun.SQL defers its open failure to the first query, so a failed create
+// is checked for after construction, and the load fails, loudly.
+describe("run time: an owning handle whose create fails (§8.1.1)", () => {
+  const owning = { driver: "sqlite", target: "./app.db", file: "app.scrml", owner: true };
+  const load = (host) => { try { rt.connection(host, owning); return "loaded"; } catch (e) { return e; } };
+  test("its directory is not writable: the load fails naming the path; no creation notice", async () => {
+    const root = freshDir("low1-ro");
+    const src = join(root, "src");
+    mkdirSync(src);
+    chmodSync(src, 0o555);
+    try {
+      const { value, lines } = await capturingStderr(() => load({ root: src, log: () => {} }));
+      expect(value).toBeInstanceOf(Error);
+      expect(value.name).toBe("ScrmlDatabaseCreateFailed");
+      expect(value.message).toContain(join(src, "app.db"));
+      expect(value.message).toContain('"./app.db"');
+      expect(lines.filter((l) => l.includes("created new database"))).toEqual([]);
+      expect(existsSync(join(src, "app.db"))).toBe(false);
+    } finally {
+      chmodSync(src, 0o755);
+    }
+  });
+  test("a dangling symbolic link at the path (no SCRML_DATA_DIR): the load fails; no notice, nothing created", async () => {
+    const root = freshDir("low1-dangling");
+    symlinkSync(join(root, "gone", "t.db"), join(root, "app.db"));
+    const was = process.env.SCRML_DATA_DIR;
+    delete process.env.SCRML_DATA_DIR;
+    try {
+      const { value, lines } = await capturingStderr(() => load({ root, log: () => {} }));
+      expect(value).toBeInstanceOf(Error);
+      expect(value.name).toBe("ScrmlDatabaseCreateFailed");
+      expect(lines.filter((l) => l.includes("created new database"))).toEqual([]);
+      expect(existsSync(join(root, "gone"))).toBe(false);
+    } finally {
+      if (was !== undefined) process.env.SCRML_DATA_DIR = was;
+    }
+  });
+});
+
+// s487 r1 (review LOW-3) — two guarantees pinned (the reviewer's mutants M1 and M2 survived without them).
+describe("run time: pinned ownership guarantees (review LOW-3)", () => {
+  test("M1: the owner declared SECOND on a shared file still owns it — the shared connection creates the file when the owner loads", async () => {
+    const root = freshDir("m1-owner-second");
+    const file = join(root, "app.db");
+    const host = { root, log: () => {} };
+    const { value: got, lines } = await capturingStderr(() => {
+      const ref = rt.connection(host, { driver: "sqlite", target: "./app.db", file: "app.scrml", owner: false });
+      const existedAfterRef = existsSync(file);
+      const own = rt.connection(host, { driver: "sqlite", target: "./app.db", file: "app.scrml", owner: true });
+      return { ref, own, existedAfterRef };
+    });
+    expect(got.existedAfterRef).toBe(false);   // the referencing handle neither opens nor creates
+    expect(got.own).toBe(got.ref);             // one database, one connection
+    expect(got.ref.desc.owner).toBe(true);
+    expect(existsSync(file)).toBe(true);
+    expect(lines.filter((l) => l.includes("created new database " + file)).length).toBe(1);
+  });
+  test("M2: under SCRML_DATA_DIR an owned path through a dangling link inside it is refused (a link that cannot be resolved counts as outside); nothing is created", () => {
+    const root = freshDir("m2-dangling");
+    const data = join(root, "data");
+    mkdirSync(data);
+    mkdirSync(join(root, "elsewhere"));
+    symlinkSync(join(root, "elsewhere", "gone"), join(data, "sub"));   // dangling: elsewhere/gone does not exist
+    const was = process.env.SCRML_DATA_DIR;
+    process.env.SCRML_DATA_DIR = data;
+    try {
+      let err = null;
+      try { rt.connection({ root: join(root, "src"), log: () => {} }, { driver: "sqlite", target: "./sub/a.db", file: "app.scrml", owner: true }); } catch (e) { err = e; }
+      expect(err).not.toBe(null);
+      expect(err.message).toContain("refusing to create database " + join(data, "sub", "a.db"));
+      expect(existsSync(join(root, "elsewhere", "gone"))).toBe(false);
+    } finally {
+      if (was === undefined) delete process.env.SCRML_DATA_DIR; else process.env.SCRML_DATA_DIR = was;
+    }
   });
 });
 
