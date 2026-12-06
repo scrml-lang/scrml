@@ -31771,7 +31771,10 @@ ${
         return head + ": the HTML parser reads the content of `<" + raw + ">` as raw text (HTML §13.2.6.4.7), so the element and every hole in it never reach the page (SPEC §24.5) — move it out of the `<" + raw + ">` (an interpolated value inside one is fine)";
     }
 
-    fn mkNodes(g: Globals, sa: AS, file: string, nodes: ANode[], c: MkCx, m0: MkTab) -> MkOut {
+    fn mkNodes(g: Globals, sa: AS, file: string, nodes0: ANode[], c: MkCx, m0: MkTab) -> MkOut {
+        // (inside a raw-text / RCDATA element a `<db>` stays one written element, refused there as before)
+        let nodes: ANode[] = nodes0;
+        if (c.raw == "") nodes = mkInPlace(nodes0);
         if (c.root && isHtmlInNs(c.ns, "div")) return mkRootNodes(g, sa, file, nodes, c, m0);
         let out: MkFault[] = [];
         let m: MkTab = m0;
@@ -31781,6 +31784,40 @@ ${
             m = r.m;
         }
         return { fs: out, m: m };
+    }
+
+    // s487-analyze-next (#2249's inert walk, ihElem; lower.scrml `.MDb :> lowerNodes(c, e.kids)`): a
+    // `<db>` block renders its children IN PLACE (§4 S472: "only markup elements (d) and display-text
+    // literals (e) render, as markup"), so the page's parser reads them as children of the element the
+    // `<db>` stands in, beside its siblings — §24.5: "Markup the parser restructures can never appear on
+    // the page as written … So such markup SHALL be a compile error." They are walked as `nodes`' own
+    // members, here, so the "in template" root mode (mkRootNodes) and every open-element context see
+    // them where the page has them (a `<db>` inside a `<db>` too). `nodes` itself when it holds none.
+    fn mkInPlace(nodes: ANode[]) -> ANode[] {
+        let any: boolean = false;
+        for (const n of nodes) {
+            const e: AElem | not = mkDbOf(n);
+            if (e is given) any = true;
+        }
+        if (!any) return nodes;
+        let out: ANode[] = [];
+        for (const n of nodes) {
+            const e: AElem | not = mkDbOf(n);
+            if (e is given) {
+                out = out.concat(mkInPlace(e.kids));
+            } else {
+                out = out.concat([n]);
+            }
+        }
+        return out;
+    }
+
+    // The `<db>` block a node is, if it is one.
+    fn mkDbOf(n: ANode) -> AElem | not {
+        const e: AElem | not = elemOfANode(n);
+        if (e is not) return not;
+        if (e.star || e.tag != "db") return not;
+        return e;
     }
 
     // s475 — a template's ROOT in an HTML context. The template's content is
@@ -32721,7 +32758,9 @@ ${
         if (e.star) return mkStar(g, sa, file, e, c, m);
         if (e.tag == "each") return mkBranch(g, sa, file, e.kids, c, m);
         if (e.tag == "match") return mkMatch(g, sa, file, e, c, m);
-        if (e.tag == "slot" || e.tag == "errors" || e.tag == "db") return mkOutOf([], m);
+        if (e.tag == "slot" || e.tag == "errors") return mkOutOf([], m);
+        // a `<db>` block's children render in place (mkInPlace — mkNodes reads them there already)
+        if (e.tag == "db") return mkNodes(g, sa, file, e.kids, c, m);
         const d: DeclSrc | not = declNamed(g, file, e.tag);
         if (d is given) return mkUse(g, sa, file, e, d, c, m);
         // a tag that is no element (a field, a refused or unknown name) has its own diagnostic
