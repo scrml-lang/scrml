@@ -1,0 +1,28 @@
+// The after-`for` DECLARATION-position anchors of match-block/block-arm-tail-after-block-statement
+// (`#local-after-for`, `#fn-local-after-for`), split out (S486, #2229 review LOW-2): that case is
+// NOT-TWINNED on the bootstrap (its derived cells), so these anchors had no executor; this one has
+// only functions. impl#1 does not lower the shape (g-impl1-value-iife-arm-lift-unlowered-s486).
+
+// Plain local decl inside `fn` — the `lift` follows a `for` block statement with no separator.
+fn localAfterFor(k: int) -> int {
+    const r = match k {
+        1 :> { let a = 0; for (const i of [1, 2]) { a = 6; } lift a; },
+        _ :> 9
+    };
+    return r;
+}
+
+// Plain local decl inside `function` — the structured-body local-decl route.
+function fnLocalAfterFor(k: int) -> int {
+    const r = match k {
+        1 :> { let a = 0; for (const i of [1, 2]) { a = 7; } lift a; },
+        _ :> 9
+    };
+    return r;
+}
+
+<page><main>
+<p id="local-after-for">${ localAfterFor(1) }</p>
+<p id="fn-local-after-for">${ fnLocalAfterFor(1) }</p>
+<p id="local-after-for-else">${ localAfterFor(2) }</p>
+</main></page>
