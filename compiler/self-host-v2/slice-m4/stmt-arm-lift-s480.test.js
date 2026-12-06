@@ -157,7 +157,10 @@ describe("unchanged — what rule 7 does not reach", () => {
         ${txt}`, "4,5,6", "0,0,0");
   });
 
-  test("a statement-arm `lift` with no bound loop around it is refused by name", () => {
+  // s486-analyze-folds (#2221 review NIT-2): in a bare `function` body no bound loop takes it, so it is
+  // §10.4's "`lift` inside a bare `function name() { ... }` body SHALL be a compile error (E-SYNTAX-002)"
+  // — the code a guard arm's `lift` gets there too; elsewhere (a handler) the INTERIM refusal by name
+  test("a statement-arm `lift` with no bound loop around it: E-SYNTAX-002 in a bare `function`", () => {
     const src = prog(`        match e {
             .A :> { lift 1; },
             .B :> { },
@@ -165,8 +168,8 @@ describe("unchanged — what rule 7 does not reach", () => {
         }
         return "x";`);
     const r = run(src);
-    expect(r.diags.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(r.diags[0].message).toContain("nearest enclosing bound loop");
+    expect(r.diags.map((d) => d.code)).toEqual(["E-SYNTAX-002"]);
+    expect(r.diags[0].message).toContain("bare `function` body (§10.4)");
   });
 
   test("INTERIM — a Tier-0 `${ for … }` loop's statement-arm `lift` is still refused by name (its rows are not read)", () => {

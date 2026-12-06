@@ -400,10 +400,11 @@ describe("an all-`void` value `match` — the void-arm rule needs a value arm (�
     expect(r[0].message).not.toContain("unifies with no arm value");
     expect(src.slice(r[0].span.start, r[0].span.start + 5)).toBe("match");
   });
-  test("in a larger expression, a `return` of an unannotated function, an assignment: one E-TYPE-001 each", () => {
+  // s486-analyze-folds (#2229 r1 review LOW-3): the `return` of an UNANNOTATED function moved out — see
+  // "the `return` of a function that declares no return type" below
+  test("in a larger expression, an assignment: one E-TYPE-001 each", () => {
     for (const body of [
       `function show(x: int | not) -> int { return 1; }\nfunction f(k: K) -> int { return show(${ALLV}); }`,
-      `function f(k: K) { return ${ALLV}; }`,
       `function f(k: K) -> int { let y = 0; y = ${ALLV}; return y; }`,
     ]) {
       const r = errs(prog(body));
@@ -639,5 +640,133 @@ function logv() -> string { return @log; }`);
     const { program } = await load(SRC, ["o1", "logv"]);
     expect(program.o1()).toBe("4");
     expect(program.logv()).toBe("p");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// s487-analyze-folds (the held s486-analyze-folds items) — the #2229 r1 review follow-ups (LOW-1, LOW-3,
+// NIT-1, NIT-2) and #2221 review NIT-2.
+describe("s486-analyze-folds — one report per fault in a value arm", () => {
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+  // LOW-1: §18.5 "`lift` in an arm block designates that arm's value at most once on any path" — the
+  // path `lift`s before a bare tail are legal, so the bare tail's E-ARM-TAIL-VALUE is the one report
+  test("a bare tail after path `lift`s: E-ARM-TAIL-VALUE alone (match and `!{}`)", () => {
+    for (const arm of [`{ if (b) { lift 1; } else { lift 2; } note("x"); }`, `{ lift 1; note("x"); }`]) {
+      expect(errs(prog(`function note(s: string) -> string { return s; }
+function f(k: K, b: bool) -> int {
+    const y = match k { .A :> ${arm}, else :> 3 };
+    return y;
+}`)).map((d) => d.code)).toEqual(["E-ARM-TAIL-VALUE"]);
+    }
+    expect(errs(prog(`function note(s: string) -> string { return s; }
+function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }
+function f(k: K, b: bool) -> int {
+    const y = bad(k) !{ .Big :> { if (b) { lift 1; } else { lift 2; } note("x"); }, .Bad(m) :> 0 };
+    return y;
+}`)).map((d) => d.code)).toEqual(["E-ARM-TAIL-VALUE"]);
+  });
+  // LOW-3: §18.3 "Returning a `void` match expression from a function that has an inferred non-void
+  // return type is a type error (E-TYPE-001). If the function is explicitly typed as `-> void`, this is
+  // valid." — a function that declares no return type is neither; SPEC is open, so fail closed by name
+  test("the `return` of a function that declares no return type: refused by name per arm (INTERIM), not E-TYPE-001", () => {
+    const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+    const r = errs(prog(`function g(k: K) { return ${ALLV}; }`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP, UNSUP]);
+    expect(r[0].message).toContain("§18.3");
+    expect(r[0].message).toContain("inferred non-void return type");
+    expect(r[0].message).toContain("g-boot-return-void-match-s486");
+    expect(r[0].message).toContain("declares no return type");
+    // the statement form stays valid; a declared `-> int` is still a type error
+    expect(codes(prog(`function g(k: K) { ${ALLV}; return; }`))).toEqual([]);
+    expect(errs(prog(`function g(k: K) -> int { return ${ALLV}; }`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
+  });
+  // NIT-1: a closing `lift` of markup is refused by the parser ("lifting MARKUP …"); the arm has one
+  // path and one `lift`, so it takes no per-path report
+  test("an arm whose one closing `lift` is markup: the markup refusal, no per-path message", () => {
+    for (const other of [`<p>x</p>`, `{ lift <p>x</p>; }`]) {
+      const r = errs(`<program>\n${TYPES}let <kk:K=.A/>\n<div>\${match @kk { .A :> { lift <h1>hi</h1>; }, else :> ${other} }}</div>\n</program>\n`);
+      expect(r.some((d) => d.message.includes("lifting MARKUP"))).toBe(true);
+      expect(r.filter((d) => d.message.includes("on each path"))).toEqual([]);
+    }
+  });
+  // NIT-2: the per-path message names the `lift`-then-statements shape too (§10.1: `lift` does not end the block)
+  test("the per-path message fits `{ lift 1; s = 3; }`", () => {
+    const r = errs(prog(`function f(k: K) -> int {
+    let s = 0;
+    const y = match k { .A :> { lift 1; s = 3; }, else :> 3 };
+    return y + s;
+}`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("or by a `lift` followed by statements");
+  });
+});
+
+// #2221 review NIT-2 — a statement-position arm's `lift` with no bound loop: a guard arm and a plain arm
+// get ONE code. In a bare `function` body that is §10.4's: "`lift` inside a bare `function name() { ... }`
+// body SHALL be a compile error (E-SYNTAX-002)"; outside one (a handler) the bootstrap's INTERIM refusal.
+describe("s486-analyze-folds — a statement arm's `lift` with nowhere to go: one code for guard and plain arms", () => {
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error").map((d) => d.code);
+  const fnArm = (arm) => prog(`function f(n: int | not, k: K) {
+    match k {
+        ${arm},
+        .A :> { @log = "a"; },
+        else :> { @log = "z"; }
+    }
+}`);
+  test("in a bare `function` body: E-SYNTAX-002 for both", () => {
+    expect(errs(fnArm(`given n :> { lift n; }`))).toEqual(["E-SYNTAX-002"]);
+    expect(errs(fnArm(`.B(m) :> { lift m; }`))).toEqual(["E-SYNTAX-002"]);
+  });
+  test("in an event handler (no function): the INTERIM refusal", () => {
+    const hArm = (arm) => `<program>\n${TYPES}let <log:string=""/>\nlet <k:K=.A/>\n<button onclick={ match @k { ${arm}, .A :> { @log = "a"; }, else :> { @log = "z"; } }; }>go</button>\n</program>\n`;
+    expect(errs(hArm(`.B(m) :> { lift m; }`))).toEqual([UNSUP]);
+  });
+});
+
+// s487-analyze-folds — the #2229 r2 review LOWs.
+describe("s487-analyze-folds — #2229 r2 review LOW-1 / LOW-2", () => {
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+  const BAD = `function note(s: string) -> string { @log = @log + s; return s; }
+function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }`;
+  // LOW-1 (k3): the `!{}` value path's braceValueUnbuilt check. §7.2.2 rule 3: "a `{ … }` holding
+  // exactly ONE expression and no `;` at its own top level, written as the body of a `match` or `!{}`
+  // arm whose value is used (§18.5) … is that expression" — a `{ match … given … }` brace is that
+  // `match`, a value; its guard arm with statements is not built there: refused by name, not
+  // E-ERROR-012 ("produces no value")
+  test("a `!{}` value arm that is a `{ match … given … }` brace: refused by name (§7.2.2 rule 3), not E-ERROR-012", () => {
+    const r = errs(prog(`${BAD}
+function f(k: K, n: int | not) -> int { const r = bad(k) !{ .Big :> { match k { given n :> { note("g"); lift n; }, .A :> 2, else :> 3 } }, .Bad(m) :> 0 }; return r; }`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("§7.2.2 rule 3");
+  });
+  // LOW-1 (k2): braceValueUnbuilt is `a.bare` AND no one expression — a `!{}` arm `{ 6 }` is the
+  // one-expression brace (§7.2.2 rule 3), so it builds and yields 6
+  test("a `!{}` value arm `{ 6 }` builds and yields 6", async () => {
+    const { program } = await load(prog(`${BAD}
+function f(k: K) -> int { const r = bad(k) !{ .Big :> { 6 }, .Bad(m) :> 0 }; return r; }
+function fa() -> int { return f(K.A); }
+function fc() -> int { return f(K.C); }`), ["fa", "fc"]);
+    expect(program.fa()).toBe(6);
+    expect(program.fc()).toBe(1);
+  });
+  // LOW-2: a statement `match` led by a `given` guard arm, inside an arm whose value is used, is a
+  // statement `match` like its non-guard twin: its arm's `lift` is a statement arm's (§49.6 rule 7 —
+  // in a bare `function`, §10.4's E-SYNTAX-002), never a second `lift` of the enclosing arm (E-LIFT-002)
+  test("a guard `match` statement in a value arm: the same report as its non-guard twin", () => {
+    const twin = (inner, kw) => prog(`${BAD}
+${kw} f(k: K, n: int | not) -> int { const y = match k { .A :> { ${inner}; lift 5; }, else :> 0 }; return y; }`);
+    const guard = `match k { given n :> { lift n; }, .A :> 2, else :> 3 }`;
+    const plain = `match k { .A :> { lift 1; }, else :> 2 }`;
+    for (const kw of ["function", "fn"]) {
+      const g = errs(twin(guard, kw));
+      const p = errs(twin(plain, kw));
+      expect(g.map((d) => d.code)).toEqual(p.map((d) => d.code));
+      expect(g.map((d) => d.code)).not.toContain("E-LIFT-002");
+      expect(g[0].message).toBe(p[0].message);
+    }
+    expect(errs(twin(guard, "function")).map((d) => d.code)).toEqual(["E-SYNTAX-002"]);
+    expect(errs(twin(guard, "fn")).map((d) => d.code)).toEqual([UNSUP]);
+    // a guard `match` statement whose arms do not lift is unchanged (valid), and the arm's own `lift` is its value
+    expect(codes(twin(`match k { given n :> { note("g"); }, .A :> { note("a"); }, else :> { note("c"); } }`, "function"))).toEqual([]);
   });
 });

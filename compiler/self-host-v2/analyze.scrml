@@ -6954,6 +6954,50 @@ ${
 
     fn noHandles(st: AS) -> RHandles { return { hs: [], st: st }; }
 
+    // s487-analyze-folds (#2243 review NIT-1; gaps g-boot-field-renders-handle-unallocated-s486,
+    // g-boot-field-renders-handle-inert-unchecked-s486) — an `as=` on a use inside a user declaration's
+    // CHILD FIELD `renders` (`<kq …> let <f:…/> renders <div><kz as=h/></div> </>`). The handle pass
+    // (handlesIn) walks a declaration's own renders only, so no handle is minted or built for it: the
+    // attribute silently did nothing, live (no `rt.handle()`) or inside an HTML `<template>` (no
+    // E-DECL-HANDLE-INERT, §24.6). Refused by name until it is built (INTERIM, fail closed): building it
+    // binds the handle on the instance the field's renders is inlined into (the `<*f/>` site), and the
+    // §24.6 inert check then judges it at that site's positions.
+    fn fieldRendersHandleDiags(g0: ScopedStub[], d: ADecl, file: string, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const fd of childFields(d.body)) {
+            st = fieldAsUses(g0, rendersOf(fd), fd.name, file, st);
+            // a field's own child fields (refused today — E-BOOTSTRAP-UNSUPPORTED / E-DECL-STAR-PREDEFINED —
+            // so unobservable; kept for when nested fields land)
+            st = fieldRendersHandleDiags(g0, fd, file, st);
+        }
+        return st;
+    }
+
+    fn fieldAsUses(g0: ScopedStub[], nodes: ANode[], field: string, file: string, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const n of nodes) {
+            const k: ANodeK = n.k;
+            const kids: ANode[] = match k {
+                .Elem(e: e) :> e.kids,
+                .Gather(f: lf) :> gatherRows(lf),
+                .Text(text: t) :> [],
+                .Interp(e: x) :> [],
+                .DeclNode(d: x) :> [],
+                .Css(c: c) :> [],
+                .Effect(w: w) :> [],
+                .Run(b: rb0) :> [],
+                .Request(r: r) :> []
+            };
+            const e: AElem | not = elemOfANode(n);
+            if (e is given && !e.star && stubNamedDecl(g0, e.tag) is given) {
+                const as: AAttr | not = attrNamed(e.attrs, "as");
+                if (as is given) st = addDiag(st, file, as.span, "E-BOOTSTRAP-UNSUPPORTED", "`as=` on `<" + e.tag + ">` inside the `renders` of the field `" + field + "` is not in the bootstrap: a handle is built only for a use in a declaration's or the program's own markup, so this one would name nothing (and inside an HTML `<template>` it would be E-DECL-HANDLE-INERT, §24.6) — INTERIM, g-boot-field-renders-handle-unallocated-s486. Move the use into the declaration's own `renders`, or drop `as=`");
+            }
+            st = fieldAsUses(g0, kids, field, file, st);
+        }
+        return st;
+    }
+
     fn attrNamed(attrs: AAttr[], name: string) -> AAttr | not {
         for (const a of attrs) {
             if (a.name == name) return a;
@@ -9222,6 +9266,7 @@ ${
             fields = trustFields(fields, fileErrs(files, ds.file));
             const rh: RHandles = handlesIn(stubsInScope(rd.ds, lk, ds.file), rendersNodes(ds), { owner: ds.nid, conditional: false, file: ds.file }, st);
             st = rh.st;
+            if (d is given) st = fieldRendersHandleDiags(stubsInScope(rd.ds, lk, ds.file), d, ds.file, st);
             handles = handles.concat(rh.hs);
             let own: Sym[] = [];
             for (const h of rh.hs) {
@@ -22999,7 +23044,7 @@ ${
             .Local(name: n, mutable: m, ty: y, init: i) :> resolveLocal(env, s, n, m, y, i, st),
             .Return(e: e) :> keepEnv(env, resolveReturnExpr(env, e, st)),
             .Fail(f: f) :> keepEnv(env, resolveFail(env, s, f, st)),       // s451 (Ue, §19.3)
-            .If(cond: c, thenB: t, elseB: el) :> keepEnv(env, resolveIf(env, c, t, el, st)),
+            .If(cond: c, thenB: t, elseB: el) :> keepEnv(env, resolveIf(guardIfEnv(env, s), c, t, el, st)),
             .Given(name: n, subject: sub, body: b) :> keepEnv(env, resolveGiven(env, s, n, sub, b, st)),
             .For(f: lf) :> resolveForStmt(env, s, lf, st),              // s469: a bound loop binds its name after it (§49.6)
             .Break(label: x) :> keepEnv(env, st),
@@ -23009,6 +23054,34 @@ ${
             .EffectStmt(w: w) :> keepEnv(env, effectAsStatement(env, w, st)),
             .Defer(body: b, arrayLead: a, bare: bare) :> keepEnv(env, resolveDefer(env, s, b, a, bare, st))
         };
+    }
+
+    // s487-analyze-folds (#2229 r2 review LOW-2): a statement guard-`match` (guardMatchIf) inside an
+    // arm whose value is used is a statement `match`, so its guard arms' `lift`s go where a statement
+    // arm's do (armLift: LiftArmValue -> LiftInArm, §49.6 rule 7 / §10.4) — not to the enclosing
+    // arm's value, which would read one as "not the arm's closing statement". Elsewhere (no enclosing
+    // value arm) the `if` reading keeps the `lift` context it already has. So does the one `if` of a
+    // brace that IS the value `match` (braceValueDiag, §7.2.2 rule 3): its guard arms' `lift`s are
+    // the arm's own (`tails` holds them).
+    fn guardIfEnv(env: Env, s: AStmt) -> Env {
+        const l: LiftCtx = env.lift;
+        const inValueArm: boolean = match l {
+            .LiftArmValue(tails: x) :> true,
+            .LiftInArm :> false,
+            .NoLift :> false,
+            .LiftTo(into: i) :> false
+        };
+        if (!inValueArm || !guardMatchIf(s)) return env;
+        const tails: int[] = match l {
+            .LiftArmValue(tails: x) :> x,
+            .LiftInArm :> [],
+            .NoLift :> [],
+            .LiftTo(into: i) :> []
+        };
+        for (const n of liftNids(alStmtAsIf({ ins: [0], lifts: [], seconds: [] }, s))) {
+            if (tails.indexOf(n) >= 0) return env;
+        }
+        return withLift(env, LiftCtx.LiftInArm);
     }
 
     // s449 — an effect where a STATEMENT stands. Inside an effect body it is
@@ -24555,8 +24628,10 @@ ${
         // after the §19.16.2 `defer` rule, in the order armBlock judges them (one report)
         const dsp: AStmt | not = directDefer(b);
         if (dsp is given) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, dsp.span, "E-DEFER-UNSUPPORTED-SITE", "a `defer` directly in an arm whose result is used as a value (a `match` whose value is used) — the deferred block would capture the arm's result (§19.16.2). Use the `match` as a statement and keep the `defer` in its arm, or move the `defer` to the enclosing block"));
+        // s486 (#2229 r1 review LOW-1): the arm's path `lift`s are legal (§18.5) — resolved quietly, so
+        // E-ARM-TAIL-VALUE is the one report (plainRunBlock routes a bare tail here, its env LiftArmValue([]))
         const bare: AExpr | not = bareTail(a, b);
-        if (bare is given) return plain(not, addDiag(resolveBlock(env, b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
+        if (bare is given) return plain(not, addDiag(resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(armLiftsOf(a, b)))), b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
         // s486: a block that yields (`lift`) or leaves is admitted only where the `match` is a
         // statement's whole value (plainArmValueRun) — here it is not; a block that does
         // neither is a void arm (voidArmDiag; one that lifts on each path: liftPathsDiag).
@@ -24646,12 +24721,92 @@ ${
             .Fail(f: x) :> alLeave(w),
             .Break(label: x) :> alLeave(w),
             .Continue(label: x) :> alLeave(w),
-            .If(cond: c, thenB: t, elseB: el) :> alIf(w, t, el),
+            .If(cond: c, thenB: t, elseB: el) :> alGuardOrIf(w, s, t, el),
             .Given(name: n, subject: x, body: gb) :> alIf(w, gb, not),
             .For(f: lf) :> alFor(w, lf),
             // no-default-arm: one question of a statement — does it lift, leave or branch
             _ :> w
         };
+    }
+
+    // s487-analyze-folds (#2229 r2 review LOW-2): a STATEMENT `match` led by `given` guard arms
+    // reaches analyze as the `if` chain the parser reads it as (guardMatchIf) — a statement, like
+    // any statement `match`, whose arms yield nothing to this arm (§18.5: "In a STATEMENT position a
+    // block arm yields nothing"); its guard arms' `lift`s are not this arm's, so the walk passes it
+    // by as it passes a statement `match` (`_ :> w`). Before, a guard arm's `lift` was counted as one
+    // of this arm's, and `{ match k { given n :> { lift n; }, … }; lift 5; }` drew E-LIFT-002 where
+    // its non-guard twin draws the statement-arm refusal.
+    fn alGuardOrIf(w: ArmLifts, s: AStmt, t: ABlock, el: ABlock | not) -> ArmLifts {
+        if (guardMatchIf(s)) return w;
+        return alIf(w, t, el);
+    }
+
+    // The walk with a guard-`match` `if` read as the `if` it is built as — for the brace that IS
+    // that `match` (§7.2.2 rule 3, braceValueDiag), whose guard arms' `lift`s are the arm's value.
+    fn alStmtAsIf(w: ArmLifts, s: AStmt) -> ArmLifts {
+        if (w.ins.length == 0) return w;
+        const k: AStmtK = s.k;
+        return match k {
+            .If(cond: c, thenB: t, elseB: el) :> alIf(w, t, el),
+            // no-default-arm: one question of a statement — is it an `if`; anything else as alStmt
+            _ :> alStmt(w, s)
+        };
+    }
+
+    fn braceLiftsOf(b: ABlock) -> ArmLifts {
+        let w: ArmLifts = { ins: [0], lifts: [], seconds: [] };
+        for (const s of b.stmts) {
+            w = alStmtAsIf(w, s);
+        }
+        return w;
+    }
+
+    // Is `s` the parser's statement reading of a `match` led by `given` guard arms (parse.scrml
+    // guardedMatchStmt: `match s { given x :> A, rest }` read as `if (x is given) { A } else { match s
+    // { rest } }`)? That `if` is given the `match`'s own start, which the `match s { rest }` its
+    // `else` chain ends in shares; a written `if` starts at its `if` keyword, before every expression
+    // in it, so no written `if` passes this test. (The parser carries no other mark of the reading.)
+    fn guardMatchIf(s: AStmt) -> boolean {
+        const k: AStmtK = s.k;
+        const el: ABlock | not = match k {
+            .If(cond: c, thenB: t, elseB: e) :> e,
+            // no-default-arm: one question of a statement — is it an `if`
+            _ :> not
+        };
+        if (el is not) return false;
+        return guardRestStart(el) == s.span.start;
+    }
+
+    // The start of the `match s { rest }` a guard-`match` `if`'s `else` chain ends in, else -1.
+    fn guardRestStart(el: ABlock) -> int {
+        if (el.stmts.length != 1) return -1;
+        const s: AStmt = el.stmts[0];
+        const k: AStmtK = s.k;
+        return match k {
+            .If(cond: c, thenB: t, elseB: e) :> guardRestStartOr(e),
+            .Eval(e: x) :> matchStartOf(x),
+            // no-default-arm: one question of a statement — the chain's next link or its end
+            _ :> -1
+        };
+    }
+
+    fn guardRestStartOr(el: ABlock | not) -> int {
+        if (el is not) return -1;
+        return guardRestStart(el);
+    }
+
+    fn matchStartOf(x: AExpr) -> int {
+        const k: AExprK = x.k;
+        return match k {
+            .Handled(h: h) :> handledMatchStart(h, x.span.start),
+            // no-default-arm: one question of an expression — is it a `match`
+            _ :> -1
+        };
+    }
+
+    fn handledMatchStart(h: AHandled, at: int) -> int {
+        if (isMatchHow(h.how)) return at;
+        return -1;
     }
 
     fn alFor(w: ArmLifts, lf: AFor) -> ArmLifts {
@@ -24696,7 +24851,9 @@ ${
     }
 
     fn braceValueDiag(env: Env, a: AArm, b: ABlock, st0: AS) -> AS {
-        const w: ArmLifts = armLiftsOf(a, b);
+        // s487-analyze-folds: the brace is the guard `match` itself, so its guard arms' `lift`s are
+        // read through its `if` (braceLiftsOf), which armLiftsOf passes by as a statement `match`
+        const w: ArmLifts = braceLiftsOf(b);
         const st: AS = resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), b, st0);
         return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` is a brace holding ONE `match` (§7.2.2 rule 3: it is that `match`, a value), whose value is used here — but a `given` arm of that `match` with statements, or a leaving one, is not in the bootstrap where its value is used: Core's choice holds one expression per branch. Compute the value before the `match`, or use the `match` as a statement");
     }
@@ -24705,13 +24862,16 @@ ${
     // plainMatch): 0 — the `match` has a value arm beside it: E-TYPE-001 at the arm (voidArmMsg, the
     // ruling); 1 — every arm is `void` or leaves and the value is used: the `match` is reported ONCE
     // (allVoidMsg), the arm quietly; 2 — every arm is `void` or leaves and the `match` is the `return`
-    // operand of a `-> void` function, which §18.3 makes valid: refused by name (INTERIM, retVoidMsg).
+    // operand of a `-> void` function, which §18.3 makes valid: refused by name (INTERIM, retVoidMsg);
+    // 3 — the same `return` operand of a function that declares no return type, which §18.3 leaves
+    // open: refused by name too (INTERIM, retUndeclaredMsg — s486-analyze-folds, #2229 r1 LOW-3).
     // Either way the arm's `lift`s, on the paths that do lift, are resolved quietly (#2229 LOW-1: the
     // arm is not "legal but unbuilt").
     fn voidArmDiag(env: Env, a: AArm, b: ABlock, w: ArmLifts, vm: int, st0: AS) -> AS {
         const st: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), a, b, st0);
         if (vm == 1) return st;
         if (vm == 2) return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", retVoidMsg(a));
+        if (vm == 3) return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", retUndeclaredMsg(a));
         return addDiag(st, env.file, a.span, "E-TYPE-001", voidArmMsg(a));
     }
 
@@ -24755,7 +24915,21 @@ ${
         }
         if (anyValue || !anyVoid) return 0;
         if (env.fx.stmtCall == e.nid && env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand") return 2;
+        // s486 (lane s486-analyze-folds; #2229 r1 review LOW-3): the `return` operand of a function that
+        // DECLARES no return type. §18.3 makes `return` of a `void` match "a type error" only "from a
+        // function that has an inferred non-void return type", and calls it valid "explicitly typed as
+        // `-> void`" — it does not say what a function whose only `return` is that `match` infers. SPEC
+        // is open there, so it is refused by name like the `-> void` case (fail closed), not E-TYPE-001.
+        if (env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand" && env.nest.lam < 0 && fnRetUndeclared(env)) return 3;
         return 1;
+    }
+
+    // Does the function the code stands in declare no return type (`function g(…) { … }`)?
+    fn fnRetUndeclared(env: Env) -> boolean {
+        if (env.fx.fnSym < 0) return false;
+        const fs: FnSrc | not = fnSrcOf(env.g, env.fx.fnSym);
+        if (fs is not) return false;
+        return fs.f.ret is not;
     }
 
     fn allVoidMsg() -> string {
@@ -24766,9 +24940,19 @@ ${
         return "arm `" + patLabel(a.pat) + "` of a `match` returned from a `-> void` function produces no value, and no arm does: the `match` is `void`, which §18.3 makes valid there (\"If the function is explicitly typed as `-> void`, this is valid\"), but the bootstrap does not build it yet (g-boot-return-void-match-s486) — write the `match` as a statement, then `return;`";
     }
 
+    fn retUndeclaredMsg(a: AArm) -> string {
+        return "arm `" + patLabel(a.pat) + "` of a `match` returned from a function that declares no return type produces no value, and no arm does: the `match` is `void`. §18.3 makes that a type error only \"from a function that has an inferred non-void return type\" and valid \"if the function is explicitly typed as `-> void`\"; what this function infers is not settled, so the bootstrap refuses it by name (INTERIM, g-boot-return-void-match-s486) — write the `match` as a statement, then `return;` (and declare `-> void` if that is the intent)";
+    }
+
     // The arm that lifts on each path, reported once (its `lift`s resolved quietly: LiftArmValue).
+    // s486 (lane s486-analyze-folds; #2229 r1 review NIT-1): an arm whose one `lift` is its CLOSING
+    // statement but was not read as the arm's value (`a.lifted`) is a `lift` the parser refused and
+    // recovered — `lift <h1>…</h1>;`, reported there ("lifting MARKUP …") — so the arm takes no second,
+    // per-path report (it has one path and one `lift`). NIT-2: the message names `{ lift x; s = 1; }` too.
     fn liftPathsDiag(env: Env, a: AArm, b: ABlock, tails: int[], st: AS) -> AS {
-        return addDiag(resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(tails)), a, b, st), env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift`, and no other (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
+        const st1: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(tails)), a, b, st);
+        if (tails.length == 1 && closingRecoveredLift(b, tails[0])) return st1;
+        return addDiag(st1, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`), or by a `lift` followed by statements (`{ lift x; s = 1; }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift`, and no other (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
     }
 
     // s486 (ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: "Compile error
@@ -24781,6 +24965,35 @@ ${
     // §18.3's, voidMode).
     fn voidArmMsg(a: AArm) -> string {
         return "arm `" + patLabel(a.pat) + "` of a `match` whose value is used produces no value — its block neither yields with `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path, so its type is `void` (§18.5), which unifies with no arm value (§18.4, E-TYPE-001). End the arm with `lift <value>;` — `lift not;` for an explicit absent value — or use the `match` as a statement and write the result in each arm";
+    }
+
+    // Is statement `nid` the block's last statement, a `lift` whose operand the parser recovered?
+    fn closingRecoveredLift(b: ABlock, nid: int) -> boolean {
+        if (b.stmts.length == 0) return false;
+        const s: AStmt = b.stmts[b.stmts.length - 1];
+        if (s.nid != nid) return false;
+        const k: AStmtK = s.k;
+        return match k {
+            .Lift(what: w) :> recoveredLift(w),
+            // no-default-arm: one question of a statement — is it a `lift`
+            _ :> false
+        };
+    }
+
+    fn recoveredLift(w: ALift) -> boolean {
+        return match w {
+            .LiftExpr(e: x) :> isRecoveredExpr(x),
+            .LiftNode(n: x) :> false
+        };
+    }
+
+    fn isRecoveredExpr(x: AExpr) -> boolean {
+        const k: AExprK = x.k;
+        return match k {
+            .Recovered :> true,
+            // no-default-arm: one question of an expression — is it the parser's recovery node
+            _ :> false
+        };
     }
 
     // s486 — does every path through the arm block `b` leave the ARM: a `return` / `fail`
@@ -26033,12 +26246,17 @@ ${
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
         // (resolved as before, so it adds no cascade)
         let st1: AS = st0;
+        let env1: Env = env;
         const bare: AExpr | not = bareTail(a, b);
-        if (bare is given) st1 = addDiag(st0, env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg());
+        if (bare is given) {
+            st1 = addDiag(st0, env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg());
+            // s486 (#2229 r1 review LOW-1): its path `lift`s are legal (§18.5) — resolved quietly
+            env1 = withLift(env, LiftCtx.LiftArmValue(liftNids(lw)));
+        }
         // `{ statement* lift expression }`: the statements in order (their locals in
         // scope for the value), then the lifted expression as the arm's value
         let st: AS = st1;
-        let env2: Env = env;
+        let env2: Env = env1;
         let i = 0;
         for (; i < n - 1; ) {
             const r: RB = resolveStmt(env2, b.stmts[i], st);
@@ -28259,6 +28477,11 @@ ${
         // reported once, at the arm (liftPathsMsg) — not here
         if (valueArm && tails.indexOf(s.nid) >= 0) return st;
         if (valueArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in the block of a `match` / `!{}` arm whose value is used is not the arm's closing statement — §18.5: \"`lift` in an arm block designates that arm's value at most once on any path\" (a second `lift` on one path is E-LIFT-002, §10.1). The bootstrap builds an arm whose LAST statement is its one `lift` (`.B :> { log(); lift 2; }`); a `lift` inside a nested block of the arm is not in the bootstrap yet (g-boot-arm-lift-per-path-s486): compute the value into a local and end the arm with `lift` of it");
+        // s486 (lane s486-analyze-folds; #2221 review NIT-2): a statement arm's `lift` with no bound loop
+        // around it, in a bare `function` body, is §10.4's E-SYNTAX-002 ("`lift` inside a bare `function
+        // name() { ... }` body SHALL be a compile error (E-SYNTAX-002)") — the code a guard arm's `lift`
+        // (resolved outside armLift, NoLift) already gets below; one code for one fault
+        if (inArm && inBareFunction(env)) return addDiag(st, env.file, s.span, "E-SYNTAX-002", "`lift` is not valid inside a bare `function` body (§10.4) — a `function` returns its value. Bind the loop as a value and return it (`const xs = for (…) { … lift e; … }; return xs;`, §49.6), or `return` the value and lift it at the call site");
         if (inArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block appends to nothing: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7: `const xs = for (…) { match e { .A :> { lift 1; } … } };`), and none encloses this one (a Tier-0 `" + "$" + "{ for … }` loop's statement arms are not in the bootstrap yet)");
         // §10.4 / §49.6.2: "`lift` inside a loop body inside a bare `function` SHALL be a
         // compile error (E-SYNTAX-002) … unless the loop is bound" — a bare `function` body
@@ -31710,7 +31933,14 @@ ${
             return am;
         }
         if (e.tag == "slot") return { sites: [], slots: poss, uses: [], live: [], dead: [] };
-        if (e.tag == "errors" || e.tag == "db") return ihNone();
+        // s487-analyze-folds (#2243 review LOW-1): a `<db>` renders its children in place (lower.scrml
+        // `.MDb :> lowerNodes(c, e.kids)`, §4), so they keep the position it stands in, as an `<each>`'s
+        // do. Skipped, a LIVE validated control in them was "not reached" — the fail-closed default (it
+        // binds but adds no `novalidate`) — whenever the program held a `<template>` anywhere, against
+        // §55.17.2 rule 1: "The compiler SHALL add `novalidate` to every `<form>` whose markup contains a
+        // native control carrying an attribute lowered under §55.17.1" (its composed subtree).
+        if (e.tag == "db") return ihNodes(g, sa, t, file, e.kids, poss, own);
+        if (e.tag == "errors") return ihNone();
         const d: DeclSrc | not = declNamed(g, file, e.tag);
         if (d is given) return ihUseOf(g, sa, t, file, e, d, poss, own);
         if (!isKnownElementName(e.tag)) return ihNodes(g, sa, t, file, e.kids, poss, own);
@@ -32027,8 +32257,10 @@ ${
     // fills it with what it keeps) but adds no `novalidate` (elemCarries, the form-owner join's
     // `carries`): the gate stays, the browser's native constraints stay armed. Either way validation is
     // enforced. (What no walk reaches: markup printed nowhere — a declaration no site reaches — and markup
-    // ihElem does not descend into: a `<slot>`'s own children, the children of `<errors>` / `<db>`. On the
-    // #2239 review's 3,122 static programs no form's `novalidate`, gate or I-FORM-SUBMIT-GATED changed.)
+    // ihElem does not descend into: a `<slot>`'s own children, the children of `<errors>`. On the
+    // #2239 review's 3,122 static programs no form's `novalidate`, gate or I-FORM-SUBMIT-GATED changed.
+    // s487-analyze-folds, #2243 review LOW-1: a `<db>`'s children are walked in place — lower renders
+    // them there.)
     // The index: [] when the program holds no `<template>` (nothing is inert — everything counts, as
     // before); else one entry per nid up to the highest reached: 1 inert, -1 live, 0 not reached (and a
     // nid past the end is not reached).

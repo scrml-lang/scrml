@@ -37,23 +37,8 @@ ${
         return r
     }
 
-    // Plain local decl inside `fn` — tail after `for`.
-    fn localAfterFor(k: int) -> int {
-        const r = match k {
-            1 :> { let a = 0; for (const i of [1, 2]) { a = 6 } lift a; },
-            _ :> 9
-        }
-        return r
-    }
-
-    // Plain local decl inside `function` — the structured-body local-decl route.
-    function fnLocalAfterFor(k: int) -> int {
-        const r = match k {
-            1 :> { let a = 0; for (const i of [1, 2]) { a = 7 } lift a; },
-            _ :> 9
-        }
-        return r
-    }
+    // The after-`for` local-decl anchors (`fn` and `function`) moved to
+    // match-block/value-decl-block-arm-lift-after-for (S486, #2229 review LOW-2).
 }
 <page><main>
 <p id="after-for">${@afterFor}</p>
@@ -61,6 +46,4 @@ ${
 <p id="straight">${@straight}</p>
 <p id="ret-after-for">${ retAfterFor(1) }</p>
 <p id="multi-after-if">${ multiAfterIf(1, 2) }</p>
-<p id="local-after-for">${ localAfterFor(1) }</p>
-<p id="fn-local-after-for">${ fnLocalAfterFor(1) }</p>
 </main></page>

@@ -1,15 +1,15 @@
 {
   "id": "acceptance-arms-neg-lift-statement-arm",
-  "description": "E-BOOTSTRAP-UNSUPPORTED: a `lift` in a statement-position arm yields to nothing.",
+  "description": "E-SYNTAX-002: a `lift` in a statement-position arm yields to nothing — and this one stands in a bare `function` body (S486, lane s486-analyze-folds; #2221 review NIT-2: the code a guard arm's `lift` gets in the same place).",
   "language-version": "1.0",
-  "spec": "§18.5",
-  "rationale": "§18.5: \"In a STATEMENT position a block arm yields nothing and needs no `lift`.\"",
+  "spec": "§18.5 · §10.4",
+  "rationale": "§18.5: \"In a STATEMENT position a block arm yields nothing and needs no `lift`.\" No bound loop encloses the arm (§49.6 rule 7), so the `lift` stands in the bare `function` body: §10.4 \"`lift` inside a bare `function name() { ... }` body SHALL be a compile error (E-SYNTAX-002)\".",
   "expect": {
     "codes": [
-      "E-BOOTSTRAP-UNSUPPORTED"
+      "E-SYNTAX-002"
     ],
     "codeCounts": {
-      "E-BOOTSTRAP-UNSUPPORTED": 1
+      "E-SYNTAX-002": 1
     }
   }
 }
