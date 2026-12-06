@@ -93,3 +93,37 @@ describe("#2259 LOW-1 — a fix-it quotes the author's text as written", () => {
     expect(ms.filter((m) => m.includes(ZWNJ))).toEqual([]);
   });
 });
+
+describe("#2259 NIT-1 — `?.` before a digit is `?` then the number (ECMA-262 §12.8); §7.2.2 rule 4 decides the `?`", () => {
+  test("the lexer: `a?.5:1` is `?` then `.5`", () => {
+    expect(toks("a?.5:1")).toEqual([["Ident", "a"], ["Question", "?"], ["NumberLit", ".5"], ["Colon", ":"], ["NumberLit", "1"]]);
+  });
+
+  test("the lexer: `?.` before anything but a digit is the optional-chain punctuator", () => {
+    expect(toks("a?.b")).toEqual([["Ident", "a"], ["OptionalChain", "?."], ["Ident", "b"]]);
+    expect(toks("a?.[0]")).toEqual([["Ident", "a"], ["OptionalChain", "?."], ["LBracket", "["], ["NumberLit", "0"], ["RBracket", "]"]]);
+    expect(toks("a?.(x)")).toEqual([["Ident", "a"], ["OptionalChain", "?."], ["LParen", "("], ["Ident", "x"], ["RParen", ")"]]);
+  });
+
+  test("spaced `?` is the conditional: `@n > 0 ?.5:1` compiles clean", () => {
+    expect(msgs(P("    function f() -> number { return @n > 0 ?.5:1; }"))).toEqual([]);
+  });
+
+  test("glued `?` is propagation (§7.2.2 rule 4): `@n>0?.5:1` is refused, and the first report says to space the `?`", () => {
+    const es = errs(P("    function f() -> number { return @n>0?.5:1; }"));
+    expect(es.length > 0).toBe(true);
+    expect(es[0].code).toBe("E-STMT-MISSING-SEMICOLON");
+    expect(es[0].message).toContain("for the conditional, put a space before it: `c ? a : b`");
+  });
+
+  test("`?.` chains are unchanged: `a?.b` reads through a `T | not`", () => {
+    const src = `<program>
+    type Addr:struct = { city: string }
+    let <a:Addr | not=(not)/>
+    function f() -> string | not { return @a?.city; }
+    <main><p>ok</p></main>
+</program>
+`;
+    expect(msgs(src)).toEqual([]);
+  });
+});
