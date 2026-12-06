@@ -8,7 +8,7 @@
     // SQLite does not reserve `end`: the column named `end` is not the end of the trigger body.
     ${
         function go() {
-            ?{`INSERT INTO config (k, v) VALUES ('a', 'b')`}.run();
+            ?{`INSERT INTO config (k, v) VALUES ('a', 'b')`}.run() !{ _ :> { return "failed"; } };
             return "ok";
         }
     }

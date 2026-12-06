@@ -7,7 +7,7 @@
     // A write through the view runs the trigger body, which no query scopes.
     ${
         function go() {
-            ?{`UPDATE va SET name = 'pwned-by-A' WHERE id = 2`}.run();
+            ?{`UPDATE va SET name = 'pwned-by-A' WHERE id = 2`}.run() !{ _ :> { return "failed"; } };
             return "ok";
         }
     }

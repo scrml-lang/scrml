@@ -6,7 +6,7 @@
     // declares it, so the tenant floor would read it unscoped. Refused.
     ${
         function setup() {
-            ?{`CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY, amount INTEGER, tenant_id TEXT)`}.run();
+            ?{`CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY, amount INTEGER, tenant_id TEXT)`}.run() !{ _ :> { return 0; } };
             return 1;
         }
     }

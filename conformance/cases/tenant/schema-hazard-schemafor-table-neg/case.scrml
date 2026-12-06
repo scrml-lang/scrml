@@ -10,7 +10,7 @@ ${ import { schemaFor } from 'scrml:data';
     // The tenant table comes from schemaFor, expanded at compile time.
     ${
         function go() {
-            ?{`INSERT INTO config (k, v) VALUES ('a', 'b')`}.run();
+            ?{`INSERT INTO config (k, v) VALUES ('a', 'b')`}.run() !{ _ :> { return "failed"; } };
             return "ok";
         }
     }

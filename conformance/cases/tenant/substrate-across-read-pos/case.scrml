@@ -8,7 +8,7 @@
     // two fixes the §14.8.10 corollary warning names).
     ${
         function login(email: string) {
-            const u = ?{`SELECT id, tenant_id FROM users WHERE email = ${email}`}.acrossTenants().get();
+            const u = ?{`SELECT id, tenant_id FROM users WHERE email = ${email}`}.acrossTenants().get() !{ _ :> { return "failed"; } };
             if (u is not) {
                 return "bad";
             }

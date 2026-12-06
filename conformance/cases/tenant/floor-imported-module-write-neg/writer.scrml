@@ -1,4 +1,4 @@
 export function forge() {
-    ?{`INSERT INTO assets (name, tenant_id) VALUES ('planted', 'B')`}.run();
+    ?{`INSERT INTO assets (name, tenant_id) VALUES ('planted', 'B')`}.run() !{ _ :> { return "failed"; } };
     return "ok";
 }

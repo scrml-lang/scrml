@@ -7,7 +7,7 @@
     // The trigger fires on a write the tenant floor never scopes (config has no tenant_id).
     ${
         function go() {
-            ?{`INSERT INTO config (k, v) VALUES ('a', 'b')`}.run();
+            ?{`INSERT INTO config (k, v) VALUES ('a', 'b')`}.run() !{ _ :> { return "failed"; } };
             return "ok";
         }
     }

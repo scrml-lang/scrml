@@ -6,7 +6,7 @@
     // nothing to declare, nothing refused. The declared tenant table is still scoped.
     ${
         function setup() {
-            ?{`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY, msg TEXT)`}.run();
+            ?{`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY, msg TEXT)`}.run() !{ _ :> { return 0; } };
             return 1;
         }
         function mine() {
