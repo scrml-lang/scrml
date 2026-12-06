@@ -127,3 +127,38 @@ describe("#2259 NIT-1 — `?.` before a digit is `?` then the number (ECMA-262 �
     expect(msgs(src)).toEqual([]);
   });
 });
+
+describe("#2259 NIT-2 — an unparenthesized `in` in a counted head's initializer is not JavaScript", () => {
+  const inMsgs = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").map((d) => d.message);
+
+  test("`for (let i = \"a\" in {}; i; )`: named as the SyntaxError it is, never \"valid JavaScript\" (red on #2259)", () => {
+    const ms = inMsgs(fnBody('for (let i = "a" in {}; i; ) {}'));
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript");
+    expect(ms[0]).not.toContain("valid JavaScript");
+  });
+
+  test("the assignment initializer is the same (`for (i = k in o; …)`)", () => {
+    const ms = inMsgs(fnBody('let i = false; for (i = "a" in {}; i; ) {}'));
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("is not JavaScript");
+  });
+
+  test("parenthesized, it is the `in` operator: the INTERIM refusal as before", () => {
+    const ms = inMsgs(fnBody('for (let i = ("a" in {}); i; ) {}'));
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("it is valid JavaScript in a logic body (§7.2)");
+  });
+
+  test("in the condition (not the initializer) it is the operator, as before", () => {
+    const ms = inMsgs(fnBody('for (let i = 0; "a" in {}; i = i + 1) {}'));
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("it is valid JavaScript in a logic body (§7.2)");
+  });
+
+  test("outside a `for` head it is the operator, as before", () => {
+    const ms = inMsgs(fnBody('let i = "a" in {};'));
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("it is valid JavaScript in a logic body (§7.2)");
+  });
+});
