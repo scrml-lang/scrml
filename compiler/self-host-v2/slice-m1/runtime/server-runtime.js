@@ -366,10 +366,16 @@ export function connection(host, desc) {
     // s487 r1 (review MED-1): `awaitingSeed` — a referenced database that was missing when the
     // server started (server → markReferencedMissing). Until the tenant gate has inspected the file
     // (§14.8.10) every use fails as §8.1.1 requires, even after the file appears: a seeded file is
-    // never served uninspected. Only the gate's own catalogue question opens it (`inspecting`).
+    // never served uninspected. s487-db-followups r1 (#2256 review MED-1): nothing opens it before
+    // then, not even the gate — the gate reads the file through a throwaway read-only connection
+    // that writes nothing (`inspectSeed`), so this connection opens on the file that passed.
     awaitingSeed: false,
-    open(inspecting) {
-      if (conn.awaitingSeed === true && inspecting !== true) throw unseededUse(host, conn.desc);
+    // the §14.8.10 backoff of a file awaiting its seed that was found empty (`seedWait`, `seedDue`)
+    seedPrint: null,
+    seedDelay: 0,
+    seedNextAt: 0,
+    open() {
+      if (conn.awaitingSeed === true) throw unseededUse(host, conn.desc);
       if (sql === null) sql = connectWith(host, conn.desc);
       return sql;
     },
@@ -1760,13 +1766,12 @@ const TENANT_CATALOGUE = {
 };
 
 // s474 r1 (review F7): the catalogue questions pass the §19.10.6 gate like every other statement.
-// s487 r1: they are the one use of a database still `awaitingSeed` (`open(true)`) — the inspection
-// that has to pass before any other use reaches it.
+// (A database still `awaitingSeed` is never asked here: `inspectSeed` reads it without opening it.)
 async function gatedRun(conn, text) {
-  if (!gated(conn)) return conn.open(true)(sqlText([text]));
+  if (!gated(conn)) return conn.open()(sqlText([text]));
   await conn.gate.acquire();
   try {
-    return await conn.open(true)(sqlText([text]));
+    return await conn.open()(sqlText([text]));
   } finally {
     conn.gate.release();
   }
@@ -1792,16 +1797,113 @@ async function tenantRelations(host, conn) {
   return out;
 }
 
-// s487-db-followups (LOW-r1-1): whether a referenced SQLite file awaiting its seed holds no table or
-// view yet (§8.1.1 "holds no tables or views"). Asked of the file itself, through the connection the
-// inspection uses (`open(true)` — the gate's one use of a database still awaiting its seed), whatever
-// host answers the tenant question. A failure to answer throws: the caller counts it as a database
-// that could not be checked (unknown is not clean).
-async function holdsNoRelations(conn) {
-  const rows = await gatedRun(conn, "SELECT count(*) AS n FROM sqlite_master WHERE type IN ('table', 'view')");
-  const n = rows && rows[0] ? Number(rows[0].n) : NaN;
-  if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables it holds");
-  return n === 0;
+// ---------------------------------------------------------------------------
+// s487-db-followups (LOW-r1-1) + r1 (#2256 review MED-1, PA D2/D4) — the inspection of a referenced
+// SQLite file awaiting its seed (`awaitingSeed`, default host only: markReferencedMissing).
+//
+// Empty is §8.1.1's reading, verbatim: "a file that exists but holds no tables or views (e.g. created
+// by `touch`, or created by a run that has not reached its `CREATE TABLE` yet) SHALL be read at
+// compile time as if it were absent" — so the count is of tables AND views (a view-only file is not
+// empty). Such a file is still awaiting its seed (health 503 `missing`, each use fails); passing it
+// would latch the gate on a schema that is not there yet.
+//
+// The file is READ, never opened as the program's database: a referencing handle does not touch its
+// file before admission. Before r1 the question went through the handle's own cached connection,
+// which (1) stayed on the inode it first opened, so a seed by `mv` (or the WAL index of a `cp`) over
+// a file inspected while empty was never seen — "awaiting seed" stuck until a restart — and (2) set
+// WAL mode (`configured`), writing a 4 KB database and `-wal` / `-shm` into a file the program only
+// references. Now a throwaway bun:sqlite connection, opened READ-ONLY by URI, answers both
+// questions (empty? which tenant relations?) and is closed; the handle's own connection opens only
+// after admission, at the first use. The open mode is chosen so that nothing is created or written
+// beside the file:
+//   - 0 bytes: empty; nothing is opened at all.
+//   - no `-wal` and no `-journal` beside it: `immutable=1` (SQLite reads the main file only — no
+//     locks, no `-shm`). Exact, because without a WAL or a rollback journal the main file is the
+//     whole database; a writer that starts meanwhile changes the fingerprint (below), and the read
+//     is discarded.
+//   - a `-wal` with its `-shm` (a live WAL writer, or one that did not checkpoint): `mode=ro`, which
+//     reads through them — an immutable read would miss tables still in the WAL, and miss a tenant
+//     table (fail open). Both files exist already, so nothing is created.
+//   - a `-wal` with no `-shm`: SQLite would have to create the index to read it — not inspected
+//     (thrown: could not be checked, the §14.8.10 refusal, re-tried under its backoff).
+//   - a `-journal` only (a rollback writer mid-transaction, or a hot journal): `mode=ro`; a reader
+//     creates nothing, and a hot journal it may not roll back is an error (could not be checked).
+// The file's fingerprint (identity, size and mtime of the file, its `-wal` and its `-journal`) is
+// taken before and after; a change in between discards the answer (the file is re-read at once).
+// ---------------------------------------------------------------------------
+export const SEED_INSPECT_TEST_HOOK = Symbol.for("scrml.test.seedInspect");
+const RELATION_COUNT = "SELECT count(*) AS n FROM sqlite_master WHERE type IN ('table', 'view')";
+function fileFingerprint(filename) {
+  const one = (p) => {
+    try {
+      const s = fsMod.statSync(p);
+      return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
+    } catch {
+      return "-";
+    }
+  };
+  return `${one(filename)}|${one(filename + "-wal")}|${one(filename + "-journal")}`;
+}
+// A SQLite URI for a path (https://sqlite.org/uri.html): `?`, `#` and `%` in it are escaped.
+function sqliteUri(filename, query) {
+  const path = filename.split("\\").join("/");
+  const encoded = path.split("/").map((seg) => encodeURIComponent(seg).replace(/%3A/gi, ":")).join("/");
+  return "file:" + (/^[A-Za-z]:/.test(path) ? "/" : "") + encoded + query;
+}
+// → { names: null, print } — empty (or changed while it was read: print null), still awaiting;
+//   { names: [...], print } — its tenant relations (an empty list: clean). Throws when it cannot be read.
+async function inspectSeed(host, conn) {
+  const hook = host !== null && typeof host === "object" ? host[SEED_INSPECT_TEST_HOOK] : undefined;
+  if (typeof hook === "function") hook(conn.desc);
+  const filename = sqliteFilePath(host, conn.desc);
+  const before = fileFingerprint(filename);
+  if (fsMod.statSync(filename).size === 0) return { names: null, print: before };
+  const hasWal = pathExists(filename + "-wal");
+  if (hasWal && !pathExists(filename + "-shm")) {
+    throw new Error(`${filename} has a write-ahead log (-wal) but no shared-memory index (-shm) beside it, and reading it would create one — it is not read until a connection of its own has recovered it`);
+  }
+  const query = !hasWal && !pathExists(filename + "-journal") ? "?immutable=1" : "?mode=ro";
+  const { Database, constants } = await import("bun:sqlite");
+  let names = null;
+  const db = new Database(sqliteUri(filename, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+  try {
+    const row = db.query(RELATION_COUNT).get();
+    const n = row ? Number(row.n) : NaN;
+    if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
+    if (n > 0) {
+      if (host && typeof host.tenantRelations === "function") {
+        names = [...(await host.tenantRelations(conn.desc))].map(String);
+      } else {
+        names = db.query(TENANT_CATALOGUE.sqlite).all().map((r) => (r && r.name !== undefined && r.name !== null ? String(r.name) : "(unreadable catalogue row)"));
+      }
+    }
+  } finally {
+    db.close();
+  }
+  if (fileFingerprint(filename) !== before) return { names: null, print: null };
+  return { names, print: before };
+}
+// A file awaiting its seed was found empty (print: its fingerprint) or changed while it was read
+// (print null): ordinary requests re-inspect it when it changes, or else under the §14.8.10 backoff
+// ("on ordinary requests at most one check at a time under a bounded backoff (1 s doubling to
+// 30 s)"); /_scrml/health re-checks at once (`admit(true)`).
+function seedWait(c, print) {
+  c.seedPrint = print;
+  if (print === null) {
+    c.seedNextAt = 0;
+    return;
+  }
+  c.seedDelay = c.seedDelay === 0 ? 1000 : Math.min(c.seedDelay * 2, 30000);
+  c.seedNextAt = Date.now() + c.seedDelay;
+}
+function seedDue(host, c) {
+  if (!seededNow(host, c)) return false;
+  if (c.seedPrint === null || Date.now() >= c.seedNextAt) return true;
+  try {
+    return fileFingerprint(sqliteFilePath(host, c.desc)) !== c.seedPrint;
+  } catch {
+    return false;
+  }
 }
 
 // s487 r1 (review MED-1) — a MISSING referenced database is not a whole-server refusal. SPEC §47.14
@@ -1839,19 +1941,20 @@ export function tenantGate(host, conns) {
     let absent = 0;
     const passed = [];
     for (const c of conns) {
-      if (c.awaitingSeed === true && !seededNow(host, c)) { absent++; continue; }
+      if (c.awaitingSeed === true && !seededNow(host, c)) { c.seedPrint = null; absent++; continue; }
       const where = `${c.desc.driver}:${c.desc.target} (declared in ${c.desc.file})`;
       let names;
       try {
-        // s487-db-followups (#2251 review-r1 LOW-r1-1): a seeded file that holds no table or view
-        // yet (0 bytes, `touch`, a seed still running) is still awaiting its seed — §8.1.1 "An owned,
-        // empty database at compile time": "a file that exists but holds no tables or views … SHALL
-        // be read … as if it were absent". Passing it would latch the gate (`ok`) on a schema that is
-        // not there yet, and the tables seeded next would never be inspected. Asked BEFORE the
-        // tenant question, on the same connection: the tenant question then sees at least what this
-        // one saw, so a non-empty schema is never let through by an inspection of an emptier one.
-        if (c.awaitingSeed === true && await holdsNoRelations(c)) { absent++; continue; }
-        names = await tenantRelations(host, c);
+        if (c.awaitingSeed === true) {
+          // s487-db-followups (LOW-r1-1) + r1 (MED-1): read without opening it (`inspectSeed`) — a
+          // file that holds no table or view yet (0 bytes, `touch`, a seed still running) is still
+          // awaiting its seed; both questions are answered by one read of one state of the file
+          const seen = await inspectSeed(host, c);
+          if (seen.names === null) { seedWait(c, seen.print); absent++; continue; }
+          names = seen.names;
+        } else {
+          names = await tenantRelations(host, c);
+        }
       } catch (e) {
         found++;
         once(`x:${where}`, `scrml server: E-DEPLOY-DB-TENANT-UNDECLARED — the database ${where} could not be checked for an undeclared tenant relation (${messageOf(e)}); the server answers 503 until it can be (§14.8.10 item (3))`);
@@ -1864,7 +1967,11 @@ export function tenantGate(host, conns) {
       if (names.length === 0) passed.push(c);
     }
     // a seeded database is let through only by an inspection that passed
-    for (const c of passed) c.awaitingSeed = false;
+    for (const c of passed) {
+      c.awaitingSeed = false;
+      c.seedPrint = null;
+      c.seedDelay = 0;
+    }
     refused = found;
     missing = absent;
     refusing = found > 0;
@@ -1893,7 +2000,7 @@ export function tenantGate(host, conns) {
       if (ok) return true;
       if (pending === null) {
         const due = force || !checked
-          || (refusing ? Date.now() >= nextAt : conns.some((c) => c.awaitingSeed === true && seededNow(host, c)));
+          || (refusing ? Date.now() >= nextAt : conns.some((c) => c.awaitingSeed === true && seedDue(host, c)));
         if (due) run();
       }
       if (pending !== null) await pending;
