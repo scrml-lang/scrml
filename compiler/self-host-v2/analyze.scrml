@@ -24555,8 +24555,10 @@ ${
         // after the §19.16.2 `defer` rule, in the order armBlock judges them (one report)
         const dsp: AStmt | not = directDefer(b);
         if (dsp is given) return plain(not, addDiag(resolveArmStmts(env, a, b, st), env.file, dsp.span, "E-DEFER-UNSUPPORTED-SITE", "a `defer` directly in an arm whose result is used as a value (a `match` whose value is used) — the deferred block would capture the arm's result (§19.16.2). Use the `match` as a statement and keep the `defer` in its arm, or move the `defer` to the enclosing block"));
+        // s486 (#2229 r1 review LOW-1): the arm's path `lift`s are legal (§18.5) — resolved quietly, so
+        // E-ARM-TAIL-VALUE is the one report (plainRunBlock routes a bare tail here, its env LiftArmValue([]))
         const bare: AExpr | not = bareTail(a, b);
-        if (bare is given) return plain(not, addDiag(resolveBlock(env, b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
+        if (bare is given) return plain(not, addDiag(resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(armLiftsOf(a, b)))), b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
         // s486: a block that yields (`lift`) or leaves is admitted only where the `match` is a
         // statement's whole value (plainArmValueRun) — here it is not; a block that does
         // neither is a void arm (voidArmDiag; one that lifts on each path: liftPathsDiag).
@@ -26033,12 +26035,17 @@ ${
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
         // (resolved as before, so it adds no cascade)
         let st1: AS = st0;
+        let env1: Env = env;
         const bare: AExpr | not = bareTail(a, b);
-        if (bare is given) st1 = addDiag(st0, env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg());
+        if (bare is given) {
+            st1 = addDiag(st0, env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg());
+            // s486 (#2229 r1 review LOW-1): its path `lift`s are legal (§18.5) — resolved quietly
+            env1 = withLift(env, LiftCtx.LiftArmValue(liftNids(lw)));
+        }
         // `{ statement* lift expression }`: the statements in order (their locals in
         // scope for the value), then the lifted expression as the arm's value
         let st: AS = st1;
-        let env2: Env = env;
+        let env2: Env = env1;
         let i = 0;
         for (; i < n - 1; ) {
             const r: RB = resolveStmt(env2, b.stmts[i], st);

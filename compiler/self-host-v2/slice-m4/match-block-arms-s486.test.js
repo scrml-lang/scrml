@@ -641,3 +641,27 @@ function logv() -> string { return @log; }`);
     expect(program.logv()).toBe("p");
   });
 });
+
+// ---------------------------------------------------------------------------
+// s487-analyze-folds (the held s486-analyze-folds items) — the #2229 r1 review follow-ups (LOW-1, LOW-3,
+// NIT-1, NIT-2) and #2221 review NIT-2.
+describe("s486-analyze-folds — one report per fault in a value arm", () => {
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+  // LOW-1: §18.5 "`lift` in an arm block designates that arm's value at most once on any path" — the
+  // path `lift`s before a bare tail are legal, so the bare tail's E-ARM-TAIL-VALUE is the one report
+  test("a bare tail after path `lift`s: E-ARM-TAIL-VALUE alone (match and `!{}`)", () => {
+    for (const arm of [`{ if (b) { lift 1; } else { lift 2; } note("x"); }`, `{ lift 1; note("x"); }`]) {
+      expect(errs(prog(`function note(s: string) -> string { return s; }
+function f(k: K, b: bool) -> int {
+    const y = match k { .A :> ${arm}, else :> 3 };
+    return y;
+}`)).map((d) => d.code)).toEqual(["E-ARM-TAIL-VALUE"]);
+    }
+    expect(errs(prog(`function note(s: string) -> string { return s; }
+function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }
+function f(k: K, b: bool) -> int {
+    const y = bad(k) !{ .Big :> { if (b) { lift 1; } else { lift 2; } note("x"); }, .Bad(m) :> 0 };
+    return y;
+}`)).map((d) => d.code)).toEqual(["E-ARM-TAIL-VALUE"]);
+  });
+});
