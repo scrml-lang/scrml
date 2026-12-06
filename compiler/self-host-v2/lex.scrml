@@ -515,11 +515,12 @@ ${
     }
 
     // Why `text` (a whole token's text) is not a numeric literal, or "" when it does not
-    // begin with a digit or is one. Read by parse.scrml to name the refusal (scanNumber).
+    // begin with a digit (or a `.` and a digit) or is one. Read by parse.scrml to name the refusal (scanNumber).
     export fn malformedNumberWhy(text: string) -> string {
         const cur: Cursor = makeCursor(text);
         const c0: int = peekCode(cur, 0);
-        if (!isDigit(c0)) return "";
+        // s487-parse-next: a leading-dot number (`.5x`) is a number too
+        if (!isDigit(c0) && !(c0 == 46 && isDigit(peekCode(cur, 1)))) return "";
         if (c0 == 48 && isDigit(peekCode(cur, 1))) return "a `0` followed by a digit is a legacy octal-like literal, which JavaScript refuses in a module (strict code) — write `" + legacyFix(text) + "` (or `0o…` for an octal value)";
         const c: Cursor = numberEnd(cur);
         if (c.pos >= text.length) return "";
@@ -585,8 +586,23 @@ ${
         return hi;
     }
 
-    // `U+` and the code point in (at least four) upper-case hexadecimal digits.
-    fn codePointLabel(cp: int) -> string {
+    // s487-parse-next (#2250 review NIT-2): a found token as a parse message quotes it — one
+    // character that cannot be seen as itself (isInvisible, or a non-ASCII space or line break:
+    // `unexpected ` ` in the tag` reads as nothing) written as its JavaScript escape
+    // (`\u{3000}`), any other text as shownText shows it. Read by parse.scrml at the readers
+    // that quote one source character (the tag readers' `unexpected …`).
+    export fn shownFound(text: string) -> string {
+        const cp: int = codePointIn(text, 0);
+        const w: int = cp > 0xFFFF ? 2 : 1;
+        if (text.length == w && cp >= 128 && isTrivia(cp)) return "\\u{" + codePointLabel(cp).substring(2, codePointLabel(cp).length) + "}";
+        return shownText(text);
+    }
+
+    // `U+` and the code point in (at least four) upper-case hexadecimal digits; `U+????` for a
+    // value that is no code point (not a number, negative, past U+10FFFF) — `codePointIn` past
+    // the end of its string reads NaN, and the digit loop would never end on it.
+    export fn codePointLabel(cp: int) -> string {
+        if (!(cp >= 0 && cp <= 0x10FFFF)) return "U+????";
         const digits: string = "0123456789ABCDEF";
         let n: int = cp;
         let hex: string = "";
@@ -1269,6 +1285,7 @@ ${
         SawBlockComment,
         SawRegexSlash,
         SawBareVariant,
+        SawDotNumber,
         SawInterpClose,
         SawForeign,
         Ordinary,
@@ -1473,6 +1490,11 @@ ${
         // `.` stays a plain Dot. A `.` before a digit / `.` / anything-else also
         // falls through to Ordinary (number / Dot handling, unchanged).
         if (c0 == 46 && isIdentStart(c1) && regexAllowedAfter(last)) return .SawBareVariant;
+        // s487-parse-next — `.5`: a `.` before a digit in VALUE position begins a number
+        // (ECMAScript DecimalLiteral `. DecimalDigits`; §7.2: "All JavaScript that is valid in a
+        // Bun execution context is valid inside `${ }`"). In MEMBER position it stays a Dot
+        // (`a.5` is refused, as JavaScript refuses it); a variant is `.` + a NAME, never a digit.
+        if (c0 == 46 && isDigit(c1) && regexAllowedAfter(last)) return .SawDotNumber;
         if (c0 == 95 && foreignOpenLevel(cur) >= 0) return .SawForeign;
         return .Ordinary;
     }
@@ -1606,6 +1628,7 @@ ${
             .SawBlockComment   :> scanBlockCommentStep(st),
             .SawRegexSlash     :> scanRegexStep(st),
             .SawBareVariant    :> scanBareVariantStep(st),
+            .SawDotNumber      :> emitDotNumberStep(st),
             .SawBacktick       :> enterTemplateStep(st),
             .SawInterpClose    :> closeInterpStep(st),
             .SawForeign        :> scanForeignStep(st),
@@ -1618,7 +1641,7 @@ ${
     fn dispatchOffMode(st: LexState, ev: LexEvent) -> LexState {
         return match ev {
             .Ordinary | .SawLineComment | .SawBlockComment | .SawRegexSlash |
-                  .SawBareVariant | .SawBacktick | .SawInterpClose | .SawForeign :> deferAdvance(st),
+                  .SawBareVariant | .SawDotNumber | .SawBacktick | .SawInterpClose | .SawForeign :> deferAdvance(st),
             .SawQuote(kind: q) :> deferAdvance(st),
             .SawEof            :> st
         };
@@ -1648,6 +1671,14 @@ ${
             }
         }
         return dispatch(st2, ev);
+    }
+
+    // s487-parse-next — a leading-dot number (`.5`, classify's .SawDotNumber): one number token,
+    // read by scanNumber as a digit-led one is (a malformed one, `.5x`, is one `.Unknown`). A
+    // number opens and closes no bracket.
+    fn emitDotNumberStep(st: LexState) -> LexState {
+        const scan: Scan = scanNumber(st.cur);
+        return mkState(st.older, scan.cur, st.mode, st.tokens.concat([scan.tok]), st.bracketStack, st.interps, st.display);
     }
 
     fn emitOneToken(st: LexState) -> LexState {
