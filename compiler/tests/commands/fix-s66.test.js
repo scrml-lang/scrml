@@ -2324,3 +2324,92 @@ describe("§26b S487 — every conformance case source: run 2 == run 1", () => {
     }, 120000);
   }
 });
+
+// S487 lane s487-fix-translator2 item 2 — `reset-on=[…]` (SPEC §6.8.4). §6.8.4 Syntax:
+// "`<pageNo reset-on=[@query, @category]> = 1;  // legacy cell form (§6.2)`" /
+// "`let <pageNo:int=1 reset-on=[@query, @category]/>  // §66 form`";
+// "reset-on-attr ::= 'reset-on=' '[' '@' identifier (',' '@' identifier)* ']'".
+// impl#1 does not recognise the modifier (§6.8.4: "not implemented by impl#1"), so the declaration was
+// display text to it and every such case was NOT-TWINNED. The rule reads the declaration with the
+// attribute blanked and carries the attribute verbatim; it refuses every value outside the grammar.
+describe("§27 S487 — `reset-on=[…]` (§6.8.4)", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const GRAMMAR = "outside §6.8.4's grammar";
+
+  test("rule 5 \"a writable (`let`) scalar\": the reset cell is `let`, the list is carried verbatim, its entries are `let` (rule 2: \"mutable\")", () => {
+    const out = clean(wrapP(`<query> = ""\n<category> = "all"\n<pageNo reset-on=[@query, @category]> = 1\n<p>\${@pageNo}</p>`));
+    expect(out).toBe(wrapP(`let <query=""/>\nlet <category="all"/>\nlet <pageNo:number=1 reset-on=[@query, @category]/>\n<p>\${@pageNo}</p>`));
+  });
+
+  test("rule 5 \"On a … derived cell … E-RESET-ON-NOT-WRITABLE\": a `const` reset cell stays derived (the error is kept, not erased)", () => {
+    const out = clean(wrapP(`<query> = ""\n<n> = 1\nconst <twice reset-on=[@query]> = @n * 2\n<p>\${@twice}</p>`));
+    expect(out).toBe(wrapP(`let <query=""/>\n<n:number=1/>\n<twice:number=(@n * 2) reset-on=[@query]/>\n<p>\${@twice}</p>`));
+  });
+
+  test("rule 2 \"an empty list (`reset-on=[]`) is the same error\": `[]` is carried as written; rule 3 a self-listing cell too", () => {
+    expect(clean(wrapP(`<pageNo reset-on=[]> = 1\n<p>\${@pageNo}</p>`))).toContain("let <pageNo:number=1 reset-on=[]/>");
+    expect(clean(wrapP(`<pageNo reset-on=[@pageNo]> = 1\n<p>\${@pageNo}</p>`))).toContain("let <pageNo:number=1 reset-on=[@pageNo]/>");
+    // rule 3 "Chains … are legal": each entry is `let`, each reset cell is `let`
+    const chain = clean(wrapP(`<c> = 0\n<b reset-on=[@c]> = 0\n<a reset-on=[@b]> = 0\n<p>\${@a} \${@b} \${@c}</p>`));
+    expect(chain).toContain("let <c:number=0/>\nlet <b:number=0 reset-on=[@c]/>\nlet <a:number=0 reset-on=[@b]/>");
+  });
+
+  test("a value outside the grammar is refused — the declaration untouched, the reason named", () => {
+    for (const v of ["@query", "[@query.len]", "[query]", "[@query,]", "[@query @category]", "{@query}", "[@query, \"x\"]"]) {
+      const src = wrapP(`<query> = ""\n<category> = "all"\n<pageNo reset-on=${v}> = 1\n<p>\${@pageNo}</p>`);
+      const r = fix(src);
+      expect(reasons(r)).toContain(GRAMMAR);
+      expect(r.output).toContain(`<pageNo reset-on=${v}> = 1`);
+      expect(fix(r.output).output).toBe(r.output);
+    }
+  });
+
+  test("resetOnAttrs: declaration openers only, comments skipped, the §66 form read too", () => {
+    const { resetOnAttrs } = FIX_S66;
+    const one = (s) => resetOnAttrs(s).attrs.map((a) => s.slice(a.start, a.end));
+    expect(one(`<a reset-on=[@b]> = 1\n`)).toEqual([" reset-on=[@b]"]);
+    expect(one(`const <a reset-on=[@b]>: number = @c\n`)).toEqual([" reset-on=[@b]"]);
+    expect(one(`let <a:int=1 reset-on=[@b,@c]/>\n`)).toEqual([" reset-on=[@b,@c]"]);
+    // an element that declares nothing, a comment, a markup attribute — not a declaration's modifier
+    expect(one(`<div reset-on=[@b]>x</div>\n`)).toEqual([]);
+    expect(one(`// <a reset-on=[@b]> = 1\n`)).toEqual([]);
+    expect(one(`/* <a reset-on=[@b]> = 1 */\n`)).toEqual([]);
+    expect(one(`/*\n<a reset-on=[@b]> = 1\n*/\n<!--\n<a reset-on=[@b]> = 1\n-->\n`)).toEqual([]);
+    // a value outside the grammar on a LEGACY opener is `bad` (reported); on a §66 opener it is §66 already
+    expect(resetOnAttrs(`<a reset-on=[b]> = 1\n`).bad.length).toBe(1);
+    expect(resetOnAttrs(`let <a:int=1 reset-on=[b]/>\n`).bad.length).toBe(0);
+  });
+
+  // rule 6 (engine cells): the reset cell is already a §66 engine opener. Its `reset-on=` entry is a
+  // typeless read, so the legacy entry cell is decided from its own uses — unless the cell is
+  // mentioned anywhere else in §66 text impl#1 cannot read (then HALF_MIGRATED still refuses it).
+  const engine = (extra = "", attrs = "") => wrapP(`type Order:enum = { Draft, Placed }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]${attrs}>\n  <Draft rule=.Placed/>\n  <Placed rule=.Draft/>\n</>\n${extra}<p>\${@customer}</p>`);
+  test("rule 6: the entry of a §66 engine's `reset-on=` list is a typeless read — the legacy entry is decided (`let`, `:number`)", () => {
+    const out = clean(engine());
+    expect(out).toContain("let <customer:number=0/>\n<order:Order=.Draft single reset-on=[@customer]>");
+  });
+
+  test("rule 6: the entry mentioned elsewhere in §66 text (a §66 value, the engine's own opener) is still refused", () => {
+    const HALF = "may already hold a §66 declaration";
+    let r = fix(engine(`<half:number=(@customer / 2)/>\n`));
+    expect(reasons(r)).toContain(HALF);
+    expect(r.output).toContain("<customer> = 0");
+    r = fix(engine("", ` label=@customer`));
+    expect(reasons(r)).toContain(HALF);
+    // a typed attribute on an element that is not a §66 opener — never cleared
+    r = fix(engine(`<input value:number=@customer/>\n`));
+    expect(reasons(r)).toContain(HALF);
+    expect(r.output).toContain("<customer> = 0");
+    // a read in the engine's body, a call in its opener
+    r = fix(wrapP(`type Order:enum = { Draft, Placed }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed>\${@customer}</Draft>\n  <Placed rule=.Draft/>\n</>\n<p>\${@customer}</p>`));
+    expect(reasons(r)).toContain(HALF);
+    r = fix(engine("", ` label=(pick())`));
+    expect(reasons(r)).toContain(HALF);
+  });
+
+  test("INTERIM: a §66 declaration WITHOUT a `reset-on=` list keeps S486's over-refusal, even one that reads nothing", () => {
+    const r = fix(engine(`let <s:string="x"/>\n`));
+    expect(reasons(r)).toContain("may already hold a §66 declaration");
+    expect(r.output).toContain("<customer> = 0");
+  });
+});
