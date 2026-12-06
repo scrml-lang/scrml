@@ -376,7 +376,15 @@ ${
     fn expectP(tp: TP, s: string) -> TP {
         if (isP(tp, s)) return adv(tp);
         const t: PTok = cur(tp);
-        return diagAt(tp, "E-PARSE-EXPECTED", "expected `" + s + "`, found `" + shownFound(t.text) + "`" + gluedQHint(tp), t);
+        return diagAt(tp, "E-PARSE-EXPECTED", "expected `" + s + "`, found " + foundTok(t) + gluedQHint(tp), t);
+    }
+
+    // s487-parse-fixes (#2259 review NIT-3) — the token a message says it found: quoted (an
+    // invisible character escaped, lex.scrml shownFound), or, at the end of the tokens read (the
+    // end of the file, an empty arm body), "nothing" — never an empty quote "found ``".
+    fn foundTok(t: PTok) -> string {
+        if (t.cls == TC.End) return "nothing (the text ends here)";
+        return "`" + shownFound(t.text) + "`";
     }
 
     // s469 (§7.2.2 rule 4, adjacency decides a `?`) — a message note, no code of its
@@ -2222,6 +2230,18 @@ ${
             const rn: RExpr = mkE(adv(adv(tp)), a.start, AExprK.Num("-" + b.v));
             return { pat: APat.PLit(rn.e), tp: rn.tp };
         }
+        // s487-parse-fixes (#2259 review NIT-3) — `- 5 :>`: a `-` apart from its number. The
+        // negative literal pattern is the `-` against the number (`-5 :>`, above); this one is
+        // refused once, by name, at the `-`, and kept as that literal so the arm list reads on
+        // (before: "expected an arm pattern … found `-`", "expected `:>`", then the empty arm body
+        // as "expected an expression, found ``"). A leading-dot number is shown with its zero.
+        if (a.cls == TC.Punct && tk(a, "-") && b.cls == TC.Num && !touching(a, b) && numLitWhy(b) == "" && (sepAt(tp, 2) || altBarAt(tp, 2))) {
+            let lit: string = b.text;
+            if (dotNumTok(b)) lit = "0" + b.text;
+            const ds: TP = diagAt(tp, "E-PARSE-ARM", "a negative number as an arm's pattern is written with its `-` against the number — `-" + lit + " :>`, not `- " + b.text + " :>` (§18.16.1: a literal arm)", a);
+            const rs: RExpr = mkE(adv(adv(ds)), a.start, AExprK.Num("-" + b.v));
+            return { pat: APat.PLit(rs.e), tp: rs.tp };
+        }
         // s452 — a bare identifier as the WHOLE pattern (`err :>`, §18.2): a
         // pattern of its own, so analyze reports E-MATCH-BARE-BINDER by name
         // s482-as-adjacency (#2058 LOW-3): a contextual word (`as :>`) is a bare binder too
@@ -3491,7 +3511,9 @@ ${
             const pv: PTok = peekAt(tp, -1);
             if (isNameTok(pv) && pv.v == "of" && touching(pv, t) && inForHead(tp, tp.i - 1)) ofHint = " — a `" + t.text + "` touching `of` reads the name `of` (§49.2.4); for the loop operand, write `of " + t.text + "…` with a space";
         }
-        const bad: TP = diagAt(tp, "E-PARSE-EXPR", "expected an expression, found `" + shownFound(t.text) + "`" + ofHint, t);
+        // s487-parse-fixes (#2259 review NIT-3): foundTok — at the end of the tokens read there is
+        // no token to quote
+        const bad: TP = diagAt(tp, "E-PARSE-EXPR", "expected an expression, found " + foundTok(t) + ofHint, t);
         return mkE(adv(bad), start, AExprK.Recovered);
     }
 
