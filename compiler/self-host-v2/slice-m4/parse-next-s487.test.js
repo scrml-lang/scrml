@@ -117,3 +117,42 @@ describe("#2250 NIT-1 — a `;` inside a bracket opened after the report does no
     expect(errs(src).length).toBeGreaterThan(0);
   });
 });
+
+describe("#2250 NIT-2 — every parse message names an invisible character it prints", () => {
+  // the literal message already did (#2250); the found-token messages printed it raw
+  const raw = (msgs, ch) => msgs.filter((m) => m.includes(ch));
+
+  test("E-PARSE-EXPR `found` a zero-width space: escaped (red on #2250)", () => {
+    const ms = errs(fnBody("const t: int = 1 + ​;")).map((d) => d.message);
+    expect(ms).toContain("expected an expression, found `\\u{200B}`");
+    expect(raw(ms, "​")).toEqual([]);
+  });
+
+  test("a right-to-left override in a found token is escaped, never printed raw (red on #2250)", () => {
+    const ms = errs(fnBody("const t: int = 1 + ‮;")).map((d) => d.message);
+    expect(ms.some((m) => m.includes("`\\u{202E}`"))).toBe(true);
+    expect(raw(ms, "‮")).toEqual([]);
+  });
+
+  test("E-PARSE-TAG `unexpected … in the tag`: an ideographic space is named (red on #2250)", () => {
+    const ms = errs(P("    <p title=a　b>x</p>")).map((d) => d.message);
+    expect(ms).toContain("unexpected `\\u{3000}` in the tag `<p`");
+    expect(raw(ms, "　")).toEqual([]);
+  });
+
+  test("a visible found token is shown as itself", () => {
+    const ms = errs(fnBody("const t: int = 1 + é;")).map((d) => d.message);
+    expect(ms.some((m) => m.includes("`é`"))).toBe(true);
+  });
+
+  test("the literal message is unchanged (no double escape)", () => {
+    expect(litMsgs(fnBody("const t: int = 1‍;"))[0].message.startsWith("`1\\u{200D}` is not a numeric literal")).toBe(true);
+  });
+
+  test("codePointLabel is total: not-a-number and negative inputs return, never loop", () => {
+    expect(mods.lex.codePointLabel(NaN)).toBe("U+????");
+    expect(mods.lex.codePointLabel(-1)).toBe("U+????");
+    expect(mods.lex.codePointLabel(0x200B)).toBe("U+200B");
+    expect(mods.lex.codePointLabel(0xE0001)).toBe("U+E0001");
+  });
+});
