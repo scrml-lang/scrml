@@ -22999,7 +22999,7 @@ ${
             .Local(name: n, mutable: m, ty: y, init: i) :> resolveLocal(env, s, n, m, y, i, st),
             .Return(e: e) :> keepEnv(env, resolveReturnExpr(env, e, st)),
             .Fail(f: f) :> keepEnv(env, resolveFail(env, s, f, st)),       // s451 (Ue, §19.3)
-            .If(cond: c, thenB: t, elseB: el) :> keepEnv(env, resolveIf(env, c, t, el, st)),
+            .If(cond: c, thenB: t, elseB: el) :> keepEnv(env, resolveIf(guardIfEnv(env, s), c, t, el, st)),
             .Given(name: n, subject: sub, body: b) :> keepEnv(env, resolveGiven(env, s, n, sub, b, st)),
             .For(f: lf) :> resolveForStmt(env, s, lf, st),              // s469: a bound loop binds its name after it (§49.6)
             .Break(label: x) :> keepEnv(env, st),
@@ -23009,6 +23009,34 @@ ${
             .EffectStmt(w: w) :> keepEnv(env, effectAsStatement(env, w, st)),
             .Defer(body: b, arrayLead: a, bare: bare) :> keepEnv(env, resolveDefer(env, s, b, a, bare, st))
         };
+    }
+
+    // s487-analyze-folds (#2229 r2 review LOW-2): a statement guard-`match` (guardMatchIf) inside an
+    // arm whose value is used is a statement `match`, so its guard arms' `lift`s go where a statement
+    // arm's do (armLift: LiftArmValue -> LiftInArm, §49.6 rule 7 / §10.4) — not to the enclosing
+    // arm's value, which would read one as "not the arm's closing statement". Elsewhere (no enclosing
+    // value arm) the `if` reading keeps the `lift` context it already has. So does the one `if` of a
+    // brace that IS the value `match` (braceValueDiag, §7.2.2 rule 3): its guard arms' `lift`s are
+    // the arm's own (`tails` holds them).
+    fn guardIfEnv(env: Env, s: AStmt) -> Env {
+        const l: LiftCtx = env.lift;
+        const inValueArm: boolean = match l {
+            .LiftArmValue(tails: x) :> true,
+            .LiftInArm :> false,
+            .NoLift :> false,
+            .LiftTo(into: i) :> false
+        };
+        if (!inValueArm || !guardMatchIf(s)) return env;
+        const tails: int[] = match l {
+            .LiftArmValue(tails: x) :> x,
+            .LiftInArm :> [],
+            .NoLift :> [],
+            .LiftTo(into: i) :> []
+        };
+        for (const n of liftNids(alStmtAsIf({ ins: [0], lifts: [], seconds: [] }, s))) {
+            if (tails.indexOf(n) >= 0) return env;
+        }
+        return withLift(env, LiftCtx.LiftInArm);
     }
 
     // s449 — an effect where a STATEMENT stands. Inside an effect body it is
@@ -24648,12 +24676,92 @@ ${
             .Fail(f: x) :> alLeave(w),
             .Break(label: x) :> alLeave(w),
             .Continue(label: x) :> alLeave(w),
-            .If(cond: c, thenB: t, elseB: el) :> alIf(w, t, el),
+            .If(cond: c, thenB: t, elseB: el) :> alGuardOrIf(w, s, t, el),
             .Given(name: n, subject: x, body: gb) :> alIf(w, gb, not),
             .For(f: lf) :> alFor(w, lf),
             // no-default-arm: one question of a statement — does it lift, leave or branch
             _ :> w
         };
+    }
+
+    // s487-analyze-folds (#2229 r2 review LOW-2): a STATEMENT `match` led by `given` guard arms
+    // reaches analyze as the `if` chain the parser reads it as (guardMatchIf) — a statement, like
+    // any statement `match`, whose arms yield nothing to this arm (§18.5: "In a STATEMENT position a
+    // block arm yields nothing"); its guard arms' `lift`s are not this arm's, so the walk passes it
+    // by as it passes a statement `match` (`_ :> w`). Before, a guard arm's `lift` was counted as one
+    // of this arm's, and `{ match k { given n :> { lift n; }, … }; lift 5; }` drew E-LIFT-002 where
+    // its non-guard twin draws the statement-arm refusal.
+    fn alGuardOrIf(w: ArmLifts, s: AStmt, t: ABlock, el: ABlock | not) -> ArmLifts {
+        if (guardMatchIf(s)) return w;
+        return alIf(w, t, el);
+    }
+
+    // The walk with a guard-`match` `if` read as the `if` it is built as — for the brace that IS
+    // that `match` (§7.2.2 rule 3, braceValueDiag), whose guard arms' `lift`s are the arm's value.
+    fn alStmtAsIf(w: ArmLifts, s: AStmt) -> ArmLifts {
+        if (w.ins.length == 0) return w;
+        const k: AStmtK = s.k;
+        return match k {
+            .If(cond: c, thenB: t, elseB: el) :> alIf(w, t, el),
+            // no-default-arm: one question of a statement — is it an `if`; anything else as alStmt
+            _ :> alStmt(w, s)
+        };
+    }
+
+    fn braceLiftsOf(b: ABlock) -> ArmLifts {
+        let w: ArmLifts = { ins: [0], lifts: [], seconds: [] };
+        for (const s of b.stmts) {
+            w = alStmtAsIf(w, s);
+        }
+        return w;
+    }
+
+    // Is `s` the parser's statement reading of a `match` led by `given` guard arms (parse.scrml
+    // guardedMatchStmt: `match s { given x :> A, rest }` read as `if (x is given) { A } else { match s
+    // { rest } }`)? That `if` is given the `match`'s own start, which the `match s { rest }` its
+    // `else` chain ends in shares; a written `if` starts at its `if` keyword, before every expression
+    // in it, so no written `if` passes this test. (The parser carries no other mark of the reading.)
+    fn guardMatchIf(s: AStmt) -> boolean {
+        const k: AStmtK = s.k;
+        const el: ABlock | not = match k {
+            .If(cond: c, thenB: t, elseB: e) :> e,
+            // no-default-arm: one question of a statement — is it an `if`
+            _ :> not
+        };
+        if (el is not) return false;
+        return guardRestStart(el) == s.span.start;
+    }
+
+    // The start of the `match s { rest }` a guard-`match` `if`'s `else` chain ends in, else -1.
+    fn guardRestStart(el: ABlock) -> int {
+        if (el.stmts.length != 1) return -1;
+        const s: AStmt = el.stmts[0];
+        const k: AStmtK = s.k;
+        return match k {
+            .If(cond: c, thenB: t, elseB: e) :> guardRestStartOr(e),
+            .Eval(e: x) :> matchStartOf(x),
+            // no-default-arm: one question of a statement — the chain's next link or its end
+            _ :> -1
+        };
+    }
+
+    fn guardRestStartOr(el: ABlock | not) -> int {
+        if (el is not) return -1;
+        return guardRestStart(el);
+    }
+
+    fn matchStartOf(x: AExpr) -> int {
+        const k: AExprK = x.k;
+        return match k {
+            .Handled(h: h) :> handledMatchStart(h, x.span.start),
+            // no-default-arm: one question of an expression — is it a `match`
+            _ :> -1
+        };
+    }
+
+    fn handledMatchStart(h: AHandled, at: int) -> int {
+        if (isMatchHow(h.how)) return at;
+        return -1;
     }
 
     fn alFor(w: ArmLifts, lf: AFor) -> ArmLifts {
@@ -24698,7 +24806,9 @@ ${
     }
 
     fn braceValueDiag(env: Env, a: AArm, b: ABlock, st0: AS) -> AS {
-        const w: ArmLifts = armLiftsOf(a, b);
+        // s487-analyze-folds: the brace is the guard `match` itself, so its guard arms' `lift`s are
+        // read through its `if` (braceLiftsOf), which armLiftsOf passes by as a statement `match`
+        const w: ArmLifts = braceLiftsOf(b);
         const st: AS = resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), b, st0);
         return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` is a brace holding ONE `match` (§7.2.2 rule 3: it is that `match`, a value), whose value is used here — but a `given` arm of that `match` with statements, or a leaving one, is not in the bootstrap where its value is used: Core's choice holds one expression per branch. Compute the value before the `match`, or use the `match` as a statement");
     }

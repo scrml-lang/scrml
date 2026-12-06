@@ -722,3 +722,51 @@ describe("s486-analyze-folds — a statement arm's `lift` with nowhere to go: on
     expect(errs(hArm(`.B(m) :> { lift m; }`))).toEqual([UNSUP]);
   });
 });
+
+// s487-analyze-folds — the #2229 r2 review LOWs.
+describe("s487-analyze-folds — #2229 r2 review LOW-1 / LOW-2", () => {
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+  const BAD = `function note(s: string) -> string { @log = @log + s; return s; }
+function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }`;
+  // LOW-1 (k3): the `!{}` value path's braceValueUnbuilt check. §7.2.2 rule 3: "a `{ … }` holding
+  // exactly ONE expression and no `;` at its own top level, written as the body of a `match` or `!{}`
+  // arm whose value is used (§18.5) … is that expression" — a `{ match … given … }` brace is that
+  // `match`, a value; its guard arm with statements is not built there: refused by name, not
+  // E-ERROR-012 ("produces no value")
+  test("a `!{}` value arm that is a `{ match … given … }` brace: refused by name (§7.2.2 rule 3), not E-ERROR-012", () => {
+    const r = errs(prog(`${BAD}
+function f(k: K, n: int | not) -> int { const r = bad(k) !{ .Big :> { match k { given n :> { note("g"); lift n; }, .A :> 2, else :> 3 } }, .Bad(m) :> 0 }; return r; }`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("§7.2.2 rule 3");
+  });
+  // LOW-1 (k2): braceValueUnbuilt is `a.bare` AND no one expression — a `!{}` arm `{ 6 }` is the
+  // one-expression brace (§7.2.2 rule 3), so it builds and yields 6
+  test("a `!{}` value arm `{ 6 }` builds and yields 6", async () => {
+    const { program } = await load(prog(`${BAD}
+function f(k: K) -> int { const r = bad(k) !{ .Big :> { 6 }, .Bad(m) :> 0 }; return r; }
+function fa() -> int { return f(K.A); }
+function fc() -> int { return f(K.C); }`), ["fa", "fc"]);
+    expect(program.fa()).toBe(6);
+    expect(program.fc()).toBe(1);
+  });
+  // LOW-2: a statement `match` led by a `given` guard arm, inside an arm whose value is used, is a
+  // statement `match` like its non-guard twin: its arm's `lift` is a statement arm's (§49.6 rule 7 —
+  // in a bare `function`, §10.4's E-SYNTAX-002), never a second `lift` of the enclosing arm (E-LIFT-002)
+  test("a guard `match` statement in a value arm: the same report as its non-guard twin", () => {
+    const twin = (inner, kw) => prog(`${BAD}
+${kw} f(k: K, n: int | not) -> int { const y = match k { .A :> { ${inner}; lift 5; }, else :> 0 }; return y; }`);
+    const guard = `match k { given n :> { lift n; }, .A :> 2, else :> 3 }`;
+    const plain = `match k { .A :> { lift 1; }, else :> 2 }`;
+    for (const kw of ["function", "fn"]) {
+      const g = errs(twin(guard, kw));
+      const p = errs(twin(plain, kw));
+      expect(g.map((d) => d.code)).toEqual(p.map((d) => d.code));
+      expect(g.map((d) => d.code)).not.toContain("E-LIFT-002");
+      expect(g[0].message).toBe(p[0].message);
+    }
+    expect(errs(twin(guard, "function")).map((d) => d.code)).toEqual(["E-SYNTAX-002"]);
+    expect(errs(twin(guard, "fn")).map((d) => d.code)).toEqual([UNSUP]);
+    // a guard `match` statement whose arms do not lift is unchanged (valid), and the arm's own `lift` is its value
+    expect(codes(twin(`match k { given n :> { note("g"); }, .A :> { note("a"); }, else :> { note("c"); } }`, "function"))).toEqual([]);
+  });
+});
