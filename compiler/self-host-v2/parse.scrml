@@ -478,6 +478,10 @@ ${
     // =========================================================================
     fn binPrec(tp: TP) -> int {
         const t: PTok = cur(tp);
+        // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — the word operators `in` and
+        // `instanceof` stand at the relational level, with `<` (ECMAScript RelationalExpression);
+        // parseBinaryTop reads them and refuses them by name (wordOpRefusal)
+        if (isWordOp(t)) return 5;
         if (t.cls != TC.Punct) return 0;
         if (isCompoundAssign(tp)) return 0;
         // s449: `<effect deps=…` on the next line opens an element, not a comparison
@@ -716,7 +720,11 @@ ${
                     const dm: Diag = newDiag("E-EXPR-NULLISH-MIX", "`??` cannot be combined with `&&` or `||` without parentheses — say which is meant: `(a ?? b) || c` or `a ?? (b || c)` (§34)", t2.file, mkSpan(mixAt.start, mixAt.end));
                     t2 = { toks: t2.toks, i: t2.i, nid: t2.nid, diags: t2.diags.concat([dm]), file: t2.file, ns: t2.ns, inFn: t2.inFn };
                 }
-                left = mkE(t2, start, AExprK.Binary(binOpOf(opTok.text), left.e, rb.r.e));
+                if (isWordOp(opTok)) {
+                    left = mkE(wordOpRefusal(t2, opTok), start, AExprK.Recovered);
+                } else {
+                    left = mkE(t2, start, AExprK.Binary(binOpOf(opTok.text), left.e, rb.r.e));
+                }
                 last = opTok.text;
             }
         }
@@ -739,7 +747,36 @@ ${
             const inner: RExpr = parseUnary(adv(tp));
             return mkE(inner.tp, start, AExprK.Unary(UnOp.Neg, inner.e));
         }
+        // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — `typeof` is a unary operator
+        // (ECMAScript UnaryExpression: `typeof UnaryExpression`); read with its one operand and
+        // refused by name (wordOpRefusal)
+        if (isWord(tp, "typeof")) {
+            const op: PTok = cur(tp);
+            const inner: RExpr = parseUnary(adv(tp));
+            return mkE(wordOpRefusal(inner.tp, op), start, AExprK.Recovered);
+        }
         return parsePostfix(tp);
+    }
+
+    // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — the word operators `in` /
+    // `instanceof` (binary). A reserved word (strictReserved), so never a name where an
+    // operator may stand.
+    fn isWordOp(t: PTok) -> boolean {
+        if (t.cls != TC.Ident && t.cls != TC.Keyword) return false;
+        return t.v == "in" || t.v == "instanceof";
+    }
+
+    // §7.2: "All JavaScript that is valid in a Bun execution context is valid inside `${ }`,
+    // except the constructs §7.2.1 excludes" — and §7.2.1 excludes none of `typeof`, `in`,
+    // `instanceof`. The expression is READ at its ECMAScript precedence (so the program around it
+    // parses as written), but the bootstrap has no node for these operators (ast.scrml AExprK:
+    // analyze would have to type them — `typeof` a `string`, `in` / `instanceof` a `bool` —
+    // and print to emit them), so it is refused by name at the operator (INTERIM), the
+    // expression kept as a Recovered placeholder — never typed, never emitted as other JavaScript.
+    fn wordOpRefusal(tp: TP, op: PTok) -> TP {
+        let what: string = "a `string`";
+        if (op.v != "typeof") what = "a `bool`";
+        return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "the `" + op.v + "` operator is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2), and the expression is read, but the bootstrap cannot type it (its value is " + what + ") or emit it, so it is refused here by name rather than misread (INTERIM: g-boot-expr-typeof-in-operators-s487)", op);
     }
 
     fn parsePostfix(tp: TP) -> RExpr {
@@ -10834,6 +10871,20 @@ ${
             return { v: AAttrValue.NoValue, mp: d };
         }
         const r3: RExpr = parseAssign(tp3);
+        // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — §5.2: an unquoted value
+        // "continues across whitespace … before … the keyword tests `is` / `instanceof` / `in`",
+        // and is refused whole (trailingWordOperator). The expression reader now reads `in` /
+        // `instanceof` as operators, so where it read one at the value's top level the value is
+        // read again up to that word — exactly where the reader stopped before it read them —
+        // and refused as before. Not an event handler's word WITH a right operand: a handler's
+        // value is an expression, and that operator is the reader's refusal by name.
+        const cut: int = bareWordOpCut(tp3, r3.tp, handler);
+        if (cut >= 0) {
+            const rs: RExpr = parseAssign({ toks: tp3.toks.slice(0, cut).concat([endTokAt(tp3.toks[cut])]), i: tp3.i, nid: tp3.nid, diags: tp3.diags, file: tp3.file, ns: tp3.ns, inFn: tp3.inFn });
+            const owedW: string = operandlessEnd(tp3);
+            if (owedW != "") return operandlessValue(mp, tp3, handler, name, owedW);
+            return trailingWordOperator(mp, { toks: tp3.toks, i: cut, nid: rs.tp.nid, diags: rs.tp.diags, file: tp3.file, ns: tp3.ns, inFn: tp3.inFn }, handler, name);
+        }
         // s478 r1 — the operand-owed refusal applies only to a value that does
         // not parse whole: a complete postfix form (`bad()?`, §19.5.4
         // propagation) is an expression and keeps its own diagnostics.
@@ -11015,6 +11066,33 @@ ${
     //     expression the bootstrap does not parse: refused by name (the
     //     refusals.scrml §45.9 row), never a generic E-PARSE-TRAILING. A handler's
     //     `in` / `instanceof` with an operand keeps the expression parser's report.
+    // s487-parse-next — the index of the first `in` / `instanceof` the expression reader read
+    // as an operator (wordOpRefusal reported it) at the bare value's top level (no bracket
+    // open), else -1; -1 too for an event handler's word with a right operand (kept as read).
+    fn bareWordOpCut(tp: TP, after: TP, handler: boolean) -> int {
+        let depth: int = 0;
+        let k: int = 0;
+        for (const x of tp.toks) {
+            if (depth == 0 && isWordOp(x) && wordOpReported(tp.diags.length, after, x)) {
+                if (handler && peekAt({ toks: tp.toks, i: k, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn }, 1).cls != TC.End) return -1;
+                return k;
+            }
+            depth = depth + lostDepthStep(x);
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    // Did the reader refuse the word operator `x` (a report made after the first `d0`)?
+    fn wordOpReported(d0: int, after: TP, x: PTok) -> boolean {
+        let i: int = 0;
+        for (const d of after.diags) {
+            if (i >= d0 && d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == x.start && d.span.end == x.end) return true;
+            i = i + 1;
+        }
+        return false;
+    }
+
     fn wordOperatorAt(tp: TP) -> boolean {
         return isWord(tp, "in") || isWord(tp, "instanceof") || isWord(tp, "is") || isWord(tp, "and") || isWord(tp, "or");
     }
