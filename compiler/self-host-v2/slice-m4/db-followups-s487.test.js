@@ -341,6 +341,38 @@ describe("item 3: W-DB-PATH-RESOLVES-ELSEWHERE (§8.1.1)", () => {
     const none = project("w-none", null);
     expect(warns(await compileSource(none.entry))).toEqual([]);
   }, 300000);
+  // r1 (#2256 review LOW-3, PA D3): the scan reads the other bases' databases — files the program
+  // does not use — so it must write nothing beside them. A plain read-only open of a WAL-mode database
+  // creates its `-wal` / `-shm`.
+  test("a WAL-mode database at another base: warned about, and its directory is left exactly as it was", async () => {
+    const x = project("w-alt-wal", null);
+    mkdirSync(join(x.p, "data"));
+    const db = new Database(x.alt);
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("CREATE TABLE log (a INTEGER)");
+    db.close();
+    const dir = join(x.p, "data");
+    const listing = () => readdirSync(dir).sort().map((n) => `${n}:${statSync(join(dir, n)).size}`).join(" ");
+    const before = listing();
+    const hash = createHash("sha256").update(readFileSync(x.alt)).digest("hex");
+    const w = warns(await compileSource(x.entry));
+    expect(w.length).toBe(1);
+    expect(w[0].message).toContain(x.alt);
+    expect(listing()).toBe(before);
+    expect(createHash("sha256").update(readFileSync(x.alt)).digest("hex")).toBe(hash);
+  }, 300000);
+  // r1 (#2256 review N1): this sentence counts TABLES — "resolves to a file that is missing or holds no
+  // tables, but … names a database that has tables" — unlike the owned-empty sentence's "holds no
+  // tables or views".
+  test("tables, not views: a view-only alternate does not warn; a view-only used file does not suppress the warning", async () => {
+    const viewAlt = project("w-view-alt", ["CREATE VIEW v AS SELECT 1 AS one"]);
+    expect(warns(await compileSource(viewAlt.entry))).toEqual([]);
+    const viewUsed = project("w-view-used", ["CREATE TABLE log (a INTEGER)"], ["CREATE VIEW v AS SELECT 1 AS one"]);
+    const w = warns(await compileSource(viewUsed.entry));
+    expect(w.length).toBe(1);
+    expect(w[0].message).toContain("has no tables");
+    expect(w[0].message).toContain("which has 1 table.");
+  }, 300000);
 });
 
 // ---------------------------------------------------------------------------
