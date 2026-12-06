@@ -24989,43 +24989,59 @@ ${
     fn fnOtherValueReturn(env: Env, e: AExpr) -> boolean {
         const fs: FnSrc | not = fnSrcOf(env.g, env.fx.fnSym);
         if (fs is not) return false;
+        const sf: ScopedFn[] = fnsInScope(env.g.fns, env.g.te.link, fs.info.file);
+        const settled: int[] = settledFns(env.g);
         for (const r of returnSites(fs.f.body)) {
             const x: AExpr | not = r.e;
-            if (x is given && x.nid != e.nid && retSettles(env.g, fs, x, [fs.info.sym.id])) return true;
+            if (x is given && x.nid != e.nid && retSettles(sf, env.g.voids, settled, x)) return true;
         }
         return false;
     }
 
-    // Does `return x` in the function `fs` give it a settled non-void type? Not when `x` is `void`
-    // (retIsValue: absent, or a call of a void function), an all-`void` `match` (allVoidMatch), or a call
-    // of a function that declares no return type and whose own returns settle none except through a
-    // function in `seen` (the functions whose type is being asked: a cycle settles nothing).
-    fn retSettles(g: Globals, fs: FnSrc, x: AExpr, seen: int[]) -> boolean {
-        const sf: ScopedFn[] = fnsInScope(g.fns, g.te.link, fs.info.file);
-        if (!retIsValue(sf, g.voids, x)) return false;
+    // Does `return x` give its function a settled non-void type? Not when `x` is `void` (retIsValue:
+    // absent, or a call of a void function) or an all-`void` `match` (allVoidMatch); a call of one of
+    // the program's functions only when that function's type is settled (`settled`, settledFns).
+    fn retSettles(sf: ScopedFn[], voids: int[], settled: int[], x: AExpr) -> boolean {
+        if (!retIsValue(sf, voids, x)) return false;
         if (allVoidMatch(x)) return false;
         const c: AExpr | not = calleeOf(x.k);
         if (c is not) return true;
         const n: string = exprName(c);
         if (n == "") return true;
         for (const f of sf) {
-            if (f.local == n) return calleeSettles(g, f.id, seen);
+            if (f.local == n) return settled.indexOf(f.id) >= 0;
         }
         return true;
     }
 
-    // Does a call of the function `id` have a settled non-void type (retSettles)? A declared return type
-    // does (retIsValue has already set a `void` one aside); an undeclared one when one of its own
-    // `return`s settles one, `id` itself now among the functions asked about.
-    fn calleeSettles(g: Globals, id: int, seen: int[]) -> boolean {
-        if (seen.indexOf(id) >= 0) return false;
-        const cf: FnSrc | not = fnSrcOf(g, id);
-        if (cf is not) return true;
-        if (cf.f.ret is given) return true;
-        const seen2: int[] = seen.concat([id]);
-        for (const r of returnSites(cf.f.body)) {
+    // The functions whose type is a settled non-void one: a declared non-`void` return type, or (no
+    // declared type) a `return` that settles one (retSettles). The LEAST fixed point, from none, so a
+    // type that only a cycle of calls would give (`return g(…)` in `g`, or `g` → `h` → `g` with nothing
+    // else) is not settled — a function is in it only through a finite chain of calls ending in a value.
+    // As voidFns (whose dual this is), each file's functions in scope are read once (fnsInScopes).
+    fn settledFns(g: Globals) -> int[] {
+        const scoped: FileFns[] = fnsInScopes(g.fns, g.te.link);
+        let s: int[] = [];
+        let changed = true;
+        for (; changed; ) {
+            changed = false;
+            for (const f of g.fns) {
+                if (s.indexOf(f.info.sym.id) < 0 && fnSettles(g, scoped, s, f)) {
+                    s = s.concat([f.info.sym.id]);
+                    changed = true;
+                }
+            }
+        }
+        return s;
+    }
+
+    fn fnSettles(g: Globals, scoped: FileFns[], s: int[], f: FnSrc) -> boolean {
+        if (g.voids.indexOf(f.info.sym.id) >= 0) return false;
+        if (f.f.ret is given || isParseVariantFn(f.info)) return true;
+        const sf: ScopedFn[] = fnsInScopeOf(scoped, g.fns, g.te.link, f.info.file);
+        for (const r of returnSites(f.f.body)) {
             const y: AExpr | not = r.e;
-            if (y is given && retSettles(g, cf, y, seen2)) return true;
+            if (y is given && retSettles(sf, g.voids, s, y)) return true;
         }
         return false;
     }
