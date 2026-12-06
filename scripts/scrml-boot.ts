@@ -1309,6 +1309,14 @@ export function devAllowHostName(v: string): string | null {
 async function dev(file: string, opts: { outDir?: string; port: number; format: "pretty" | "line"; columns: ColumnUnit; allowHosts?: ReadonlySet<string> }) {
   const entryAbs = resolve(file);
   const log = (s: string) => console.error(s);
+  // s487 (SPEC §47.14): "`scrml dev` SHALL open each database at the file §8.1.1 names, beside the
+  // `.scrml` file that declares it. When `SCRML_DATA_DIR` is set in its environment, `scrml dev`
+  // SHALL say it is ignoring it and SHALL remove it before any server module loads." The server
+  // runtime reads SCRML_DATA_DIR (server-runtime.js sqliteDataDir), so dev removes it here.
+  if (process.env.SCRML_DATA_DIR !== undefined) {
+    log(`scrml-boot dev: ignoring SCRML_DATA_DIR=${process.env.SCRML_DATA_DIR} — dev opens each database beside the .scrml file that declares it (§47.14)`);
+    delete process.env.SCRML_DATA_DIR;
+  }
   const allowHosts: ReadonlySet<string> = opts.allowHosts ?? new Set();
   let current: CompileResult | null = null;
   let assets: Set<string> = new Set();
