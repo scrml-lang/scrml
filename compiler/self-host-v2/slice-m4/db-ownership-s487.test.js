@@ -222,6 +222,7 @@ describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
   test("fail closed: an owning program's desc WITHOUT `owner: true` (ownership unknown) does not create", async () => {
     const root = freshDir("own-unknown");
     const file = join(root, "data", "app.db");
+    mkdirSync(join(root, "data"));   // the directory is there: only the ownership rule stops the create
     const js = owner.server.js.replace(", owner: true }", " }");
     expect(js).not.toBe(owner.server.js);
     const logs = [];
@@ -230,7 +231,6 @@ describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
     expect(lines.filter((l) => l.includes("created"))).toEqual([]);
     expect((await post(srv, pathOf(owner.server.routes, "setup"), [])).status).not.toBe(200);
     expect(existsSync(file)).toBe(false);
-    expect(existsSync(join(root, "data"))).toBe(false);
   });
 });
 
