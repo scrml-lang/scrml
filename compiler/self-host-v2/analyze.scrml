@@ -24707,13 +24707,16 @@ ${
     // plainMatch): 0 — the `match` has a value arm beside it: E-TYPE-001 at the arm (voidArmMsg, the
     // ruling); 1 — every arm is `void` or leaves and the value is used: the `match` is reported ONCE
     // (allVoidMsg), the arm quietly; 2 — every arm is `void` or leaves and the `match` is the `return`
-    // operand of a `-> void` function, which §18.3 makes valid: refused by name (INTERIM, retVoidMsg).
+    // operand of a `-> void` function, which §18.3 makes valid: refused by name (INTERIM, retVoidMsg);
+    // 3 — the same `return` operand of a function that declares no return type, which §18.3 leaves
+    // open: refused by name too (INTERIM, retUndeclaredMsg — s486-analyze-folds, #2229 r1 LOW-3).
     // Either way the arm's `lift`s, on the paths that do lift, are resolved quietly (#2229 LOW-1: the
     // arm is not "legal but unbuilt").
     fn voidArmDiag(env: Env, a: AArm, b: ABlock, w: ArmLifts, vm: int, st0: AS) -> AS {
         const st: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), a, b, st0);
         if (vm == 1) return st;
         if (vm == 2) return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", retVoidMsg(a));
+        if (vm == 3) return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", retUndeclaredMsg(a));
         return addDiag(st, env.file, a.span, "E-TYPE-001", voidArmMsg(a));
     }
 
@@ -24757,7 +24760,21 @@ ${
         }
         if (anyValue || !anyVoid) return 0;
         if (env.fx.stmtCall == e.nid && env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand") return 2;
+        // s486 (lane s486-analyze-folds; #2229 r1 review LOW-3): the `return` operand of a function that
+        // DECLARES no return type. §18.3 makes `return` of a `void` match "a type error" only "from a
+        // function that has an inferred non-void return type", and calls it valid "explicitly typed as
+        // `-> void`" — it does not say what a function whose only `return` is that `match` infers. SPEC
+        // is open there, so it is refused by name like the `-> void` case (fail closed), not E-TYPE-001.
+        if (env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand" && env.nest.lam < 0 && fnRetUndeclared(env)) return 3;
         return 1;
+    }
+
+    // Does the function the code stands in declare no return type (`function g(…) { … }`)?
+    fn fnRetUndeclared(env: Env) -> boolean {
+        if (env.fx.fnSym < 0) return false;
+        const fs: FnSrc | not = fnSrcOf(env.g, env.fx.fnSym);
+        if (fs is not) return false;
+        return fs.f.ret is not;
     }
 
     fn allVoidMsg() -> string {
@@ -24766,6 +24783,10 @@ ${
 
     fn retVoidMsg(a: AArm) -> string {
         return "arm `" + patLabel(a.pat) + "` of a `match` returned from a `-> void` function produces no value, and no arm does: the `match` is `void`, which §18.3 makes valid there (\"If the function is explicitly typed as `-> void`, this is valid\"), but the bootstrap does not build it yet (g-boot-return-void-match-s486) — write the `match` as a statement, then `return;`";
+    }
+
+    fn retUndeclaredMsg(a: AArm) -> string {
+        return "arm `" + patLabel(a.pat) + "` of a `match` returned from a function that declares no return type produces no value, and no arm does: the `match` is `void`. §18.3 makes that a type error only \"from a function that has an inferred non-void return type\" and valid \"if the function is explicitly typed as `-> void`\"; what this function infers is not settled, so the bootstrap refuses it by name (INTERIM, g-boot-return-void-match-s486) — write the `match` as a statement, then `return;` (and declare `-> void` if that is the intent)";
     }
 
     // The arm that lifts on each path, reported once (its `lift`s resolved quietly: LiftArmValue).

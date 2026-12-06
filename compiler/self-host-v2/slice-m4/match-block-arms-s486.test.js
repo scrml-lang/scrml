@@ -400,10 +400,11 @@ describe("an all-`void` value `match` — the void-arm rule needs a value arm (�
     expect(r[0].message).not.toContain("unifies with no arm value");
     expect(src.slice(r[0].span.start, r[0].span.start + 5)).toBe("match");
   });
-  test("in a larger expression, a `return` of an unannotated function, an assignment: one E-TYPE-001 each", () => {
+  // s486-analyze-folds (#2229 r1 review LOW-3): the `return` of an UNANNOTATED function moved out — see
+  // "the `return` of a function that declares no return type" below
+  test("in a larger expression, an assignment: one E-TYPE-001 each", () => {
     for (const body of [
       `function show(x: int | not) -> int { return 1; }\nfunction f(k: K) -> int { return show(${ALLV}); }`,
-      `function f(k: K) { return ${ALLV}; }`,
       `function f(k: K) -> int { let y = 0; y = ${ALLV}; return y; }`,
     ]) {
       const r = errs(prog(body));
@@ -663,5 +664,20 @@ function f(k: K, b: bool) -> int {
     const y = bad(k) !{ .Big :> { if (b) { lift 1; } else { lift 2; } note("x"); }, .Bad(m) :> 0 };
     return y;
 }`)).map((d) => d.code)).toEqual(["E-ARM-TAIL-VALUE"]);
+  });
+  // LOW-3: §18.3 "Returning a `void` match expression from a function that has an inferred non-void
+  // return type is a type error (E-TYPE-001). If the function is explicitly typed as `-> void`, this is
+  // valid." — a function that declares no return type is neither; SPEC is open, so fail closed by name
+  test("the `return` of a function that declares no return type: refused by name per arm (INTERIM), not E-TYPE-001", () => {
+    const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+    const r = errs(prog(`function g(k: K) { return ${ALLV}; }`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP, UNSUP]);
+    expect(r[0].message).toContain("§18.3");
+    expect(r[0].message).toContain("inferred non-void return type");
+    expect(r[0].message).toContain("g-boot-return-void-match-s486");
+    expect(r[0].message).toContain("declares no return type");
+    // the statement form stays valid; a declared `-> int` is still a type error
+    expect(codes(prog(`function g(k: K) { ${ALLV}; return; }`))).toEqual([]);
+    expect(errs(prog(`function g(k: K) -> int { return ${ALLV}; }`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
   });
 });
