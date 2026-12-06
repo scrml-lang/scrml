@@ -707,12 +707,18 @@ ${
     }
 
 
-    // `{ driver: "sqlite", target: "./app.db", file: "app.scrml" }` — §8.1.1 / §44.2.
+    // `{ driver: "sqlite", target: "./app.db", file: "app.scrml", owner: true }` — §8.1.1 / §44.2.
+    // s487: `owner` — the declaring file declares schema for this database (analyze.scrml, §8.1.1
+    // "Ownership"). The runtime lets ONLY an owning handle create its SQLite file, at load, with a
+    // stderr notice; every other handle opens on first use and a missing file fails loudly
+    // (§8.1.1 "Creation" — server-runtime.js connectWith). The bit is always printed, `false`
+    // included: the runtime reads anything but `owner: true` as referencing (fail closed).
     fn dbJs(d: Db) -> JsExpr {
         return JsExpr.JObject([
             { key: "driver", value: jstr(driverName(d.driver)) },
             { key: "target", value: jstr(d.target) },
             { key: "file", value: jstr(d.file) },
+            { key: "owner", value: JsExpr.JBool(d.owner) },
         ]);
     }
 
