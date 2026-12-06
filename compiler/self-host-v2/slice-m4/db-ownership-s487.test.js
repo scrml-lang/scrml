@@ -180,10 +180,14 @@ describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
     expect(startup[0]).toContain(file);
     expect(startup[0]).toContain("app.scrml");
     const res = await post(srv, pathOf(referencer.server.routes, "add"), [1]);
-    // a `!` function: its envelope's open (txConnection) meets the missing file before BEGIN, so the
-    // route answers a host error — never an empty database's answer
+    // a `!` function: its envelope's open (txConnection) meets the missing file before BEGIN — never an
+    // empty database's answer. s487-db-followups (g-boot-envelope-setup-failure-not-failable-s487,
+    // SPEC §8.7): that is the failure of the body's query, `ConnectionLost`, propagated through the
+    // function's error channel (§19.8.2) to the caller's `!{}` handler — not a host error. The wire
+    // answer names no path (§19.8.4: the unit variant carries no driver text).
     expect(res.status).toBe(500);
-    expect(res.json).toEqual({ error: "Internal Server Error" });
+    expect(res.json).toEqual({ __scrml_error: true, type: "E", variant: "ConnectionLost", data: {} });
+    expect(res.text).not.toContain(root);
     expect(existsSync(file)).toBe(false);   // never an empty stand-in database
     const loud = logs.filter((l) => l.includes("database file not found"));
     expect(loud.length).toBeGreaterThan(0);
