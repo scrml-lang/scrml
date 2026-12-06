@@ -6954,6 +6954,50 @@ ${
 
     fn noHandles(st: AS) -> RHandles { return { hs: [], st: st }; }
 
+    // s487-analyze-folds (#2243 review NIT-1; gaps g-boot-field-renders-handle-unallocated-s486,
+    // g-boot-field-renders-handle-inert-unchecked-s486) — an `as=` on a use inside a user declaration's
+    // CHILD FIELD `renders` (`<kq …> let <f:…/> renders <div><kz as=h/></div> </>`). The handle pass
+    // (handlesIn) walks a declaration's own renders only, so no handle is minted or built for it: the
+    // attribute silently did nothing, live (no `rt.handle()`) or inside an HTML `<template>` (no
+    // E-DECL-HANDLE-INERT, §24.6). Refused by name until it is built (INTERIM, fail closed): building it
+    // binds the handle on the instance the field's renders is inlined into (the `<*f/>` site), and the
+    // §24.6 inert check then judges it at that site's positions.
+    fn fieldRendersHandleDiags(g0: ScopedStub[], d: ADecl, file: string, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const fd of childFields(d.body)) {
+            st = fieldAsUses(g0, rendersOf(fd), fd.name, file, st);
+            // a field's own child fields (refused today — E-BOOTSTRAP-UNSUPPORTED / E-DECL-STAR-PREDEFINED —
+            // so unobservable; kept for when nested fields land)
+            st = fieldRendersHandleDiags(g0, fd, file, st);
+        }
+        return st;
+    }
+
+    fn fieldAsUses(g0: ScopedStub[], nodes: ANode[], field: string, file: string, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const n of nodes) {
+            const k: ANodeK = n.k;
+            const kids: ANode[] = match k {
+                .Elem(e: e) :> e.kids,
+                .Gather(f: lf) :> gatherRows(lf),
+                .Text(text: t) :> [],
+                .Interp(e: x) :> [],
+                .DeclNode(d: x) :> [],
+                .Css(c: c) :> [],
+                .Effect(w: w) :> [],
+                .Run(b: rb0) :> [],
+                .Request(r: r) :> []
+            };
+            const e: AElem | not = elemOfANode(n);
+            if (e is given && !e.star && stubNamedDecl(g0, e.tag) is given) {
+                const as: AAttr | not = attrNamed(e.attrs, "as");
+                if (as is given) st = addDiag(st, file, as.span, "E-BOOTSTRAP-UNSUPPORTED", "`as=` on `<" + e.tag + ">` inside the `renders` of the field `" + field + "` is not in the bootstrap: a handle is built only for a use in a declaration's or the program's own markup, so this one would name nothing (and inside an HTML `<template>` it would be E-DECL-HANDLE-INERT, §24.6) — INTERIM, g-boot-field-renders-handle-unallocated-s486. Move the use into the declaration's own `renders`, or drop `as=`");
+            }
+            st = fieldAsUses(g0, kids, field, file, st);
+        }
+        return st;
+    }
+
     fn attrNamed(attrs: AAttr[], name: string) -> AAttr | not {
         for (const a of attrs) {
             if (a.name == name) return a;
@@ -9222,6 +9266,7 @@ ${
             fields = trustFields(fields, fileErrs(files, ds.file));
             const rh: RHandles = handlesIn(stubsInScope(rd.ds, lk, ds.file), rendersNodes(ds), { owner: ds.nid, conditional: false, file: ds.file }, st);
             st = rh.st;
+            if (d is given) st = fieldRendersHandleDiags(stubsInScope(rd.ds, lk, ds.file), d, ds.file, st);
             handles = handles.concat(rh.hs);
             let own: Sym[] = [];
             for (const h of rh.hs) {
