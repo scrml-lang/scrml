@@ -775,8 +775,14 @@ export function moduleEdges(filePath, source) {
 }
 
 /**
- * impl#1's front-end reading of a source: its top-level `<program>` count and the diagnostic codes
- * the block splitter + AST builder raise (shape lints excluded). null when the front end throws.
+ * impl#1's front-end reading of a source: its top-level `<program>` count, the diagnostic codes
+ * the block splitter + AST builder raise (shape lints excluded), and `decls` — how it reads each legacy
+ * declaration (name, `const`, shape, the token-joined initializer, the annotation), sorted. null when
+ * the front end throws.
+ * `decls` (S487 item 1): an unwrap can change what impl#1 reads a legacy declaration AS without a new
+ * front-end code — `<total> = ${ @names.length }` inside `${}` has the initializer `@names.length`; at a
+ * program body top impl#1 reads it with NO initializer. A structural rewrite must leave every legacy
+ * declaration read the same.
  */
 function frontEndReading(filePath, source) {
   try {
@@ -786,7 +792,12 @@ function frontEndReading(filePath, source) {
       const nodes = Array.isArray(built.ast?.nodes) ? built.ast.nodes : [];
       const codes = new Set();
       for (const e of [...(bs.errors ?? []), ...(built.errors ?? [])]) if (e && typeof e.code === "string" && !SHAPE_LINT_CODES.has(e.code)) codes.add(e.code);
-      return { programs: nodes.filter((n) => n.kind === "markup" && n.tag === "program").length, codes };
+      const decls = [];
+      walkAst(built.ast, (n) => {
+        if (n.kind !== "state-decl" || !n.structuralForm) return;
+        decls.push([n.name, n.isConst === true, n.shape ?? "", typeof n.init === "string" ? n.init : "", n.initExpr ? "parsed" : "unparsed", n.typeAnnotation ?? ""].map(String).join("\u0001"));
+      });
+      return { programs: nodes.filter((n) => n.kind === "markup" && n.tag === "program").length, codes, decls: decls.sort().join("\u0000") };
     }).result;
   } catch {
     return null;
@@ -3678,6 +3689,22 @@ export function fixS66(source, opts = {}) {
       const ed = declEdits.find((x) => x.start >= stmts[k].start && x.start < stmts[k].end);
       if (ed.start !== stmts[k].start || ed.end < stmts[k].end) return { reason: "a declaration's rewrite does not cover its whole statement" };
     }
+    // S487 item 1 (a): a statement that is an ITEM (impl#1 reads it as one of UNWRAP_ITEM_KINDS — a
+    // `type`, a `function`, an import, …) goes out with the declarations too. Left in a `${}` of its own,
+    // the next run unwraps it as an item-only block, so the first run's output was not its own fixpoint.
+    // The seed-order check above is unchanged: it judged every statement in the block, moved or not.
+    const body = Array.isArray(n.body) ? n.body : [];
+    const isItem = stmts.map((st) => {
+      const own = body.filter((x) => x && typeof x.span?.start === "number" && x.span.start >= st.start && x.span.start < st.end
+        && !(x.kind === "text" && !/\S/.test(x.value ?? "")));
+      return own.length > 0 && own.every((x) => UNWRAP_ITEM_KINDS.has(x.kind));
+    });
+    const withItems = layout(stmts.map((_, k) => moves[k] || isItem[k]), n, s, e, stmts);
+    return withItems.reason ? layout(moves, n, s, e, stmts) : withItems;
+  };
+
+  /** The split's edits: each run of statements `outside[k]` leaves the block, in place (S480). */
+  const layout = (moves, n, s, e, stmts) => {
     const lineStartOf = (off) => src.lastIndexOf("\n", off - 1) + 1;
     const blockLineStart = lineStartOf(s);
     const ind = /^[ \t]*$/.test(src.slice(blockLineStart, s)) ? src.slice(blockLineStart, s) : "";
@@ -3694,23 +3721,23 @@ export function fixS66(source, opts = {}) {
       const nl = src.indexOf("\n", stmts[b].end);
       if (nl < 0 || nl >= e - 1 && after) return { reason: "a declaration shares its line with the block's end" };
       if (!/^[ \t]*(\/\/[^\n]*)?$/.test(src.slice(stmts[b].end, nl))) return { reason: "a declaration shares its line with a statement after it" };
-      if (before) out.push({ start: ls0, end: ls0, text: `${ind}}\n`, rule: "unwrap-logic", detail: "split" });
+      if (before) out.push({ start: ls0, end: ls0, text: `${ind}}\n`, rule: "unwrap-logic", block: s, detail: "split" });
       else {
         // nothing before the run: the block's opener goes (as a plain unwrap deletes it)
         let os = s, oe = s + 2;
         const afterOpen = src.slice(oe).match(/^[ \t]*\n/);
         if (afterOpen) { oe += afterOpen[0].length; if (/^[ \t]*$/.test(src.slice(blockLineStart, s))) os = blockLineStart; }
         if (oe > ls0) return { reason: "the block's opener shares a line with a declaration" };
-        out.push({ start: os, end: oe, text: "", rule: "unwrap-logic", detail: "${" });
+        out.push({ start: os, end: oe, text: "", rule: "unwrap-logic", block: s, detail: "${" });
       }
-      if (after) out.push({ start: nl + 1, end: nl + 1, text: `${ind}\${\n`, rule: "unwrap-logic", detail: "split" });
+      if (after) out.push({ start: nl + 1, end: nl + 1, text: `${ind}\${\n`, rule: "unwrap-logic", block: s, detail: "split" });
       else {
         let cs = e - 1, ce = e;
         const closeLineStart = lineStartOf(cs);
         const afterClose = src.slice(ce).match(/^[ \t]*(\n|$)/);
         if (afterClose && /^[ \t]*$/.test(src.slice(closeLineStart, cs)) && closeLineStart > nl) { cs = closeLineStart; ce += afterClose[0].length; }
         if (cs <= nl) return { reason: "the block's closer shares a line with a declaration" };
-        out.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", detail: "}" });
+        out.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", block: s, detail: "}" });
       }
       k = b + 1;
     }
@@ -3767,8 +3794,8 @@ export function fixS66(source, opts = {}) {
     const closeLineStart = src.lastIndexOf("\n", cs - 1) + 1;
     const afterClose = src.slice(ce).match(/^[ \t]*(\n|$)/);
     if (afterClose && /^[ \t]*$/.test(src.slice(closeLineStart, cs)) && closeLineStart >= oe) { cs = closeLineStart; ce += afterClose[0].length; }
-    edits.push({ start: os, end: oe, text: "", rule: "unwrap-logic", detail: "${" });
-    edits.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", detail: "}" });
+    edits.push({ start: os, end: oe, text: "", rule: "unwrap-logic", block: s, detail: "${" });
+    edits.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", block: s, detail: "}" });
   }
 
   // ---- safety net: a legacy form impl#1's AST did not surface is reported, never left silently ----
@@ -3850,7 +3877,10 @@ export function fixS66(source, opts = {}) {
     const badCount = structural && (!after || after.programs !== 1);
     let changedCodes = null;
     let notVerifiable = null;
-    if (before && after && !badCount) {
+    // S487 item 1 (c): every legacy declaration impl#1 read before, it reads the same after (with or
+    // without `verify` — a lost initializer need not change a code)
+    const declsChanged = !!(before && after && !badCount && before.decls !== after.decls);
+    if (before && after && !badCount && !declsChanged) {
       if (opts.verify !== false) {
         const ra = compiledReading(filePath, src, opts.auxSources);
         const a = ra?.codes ?? null;
@@ -3871,15 +3901,45 @@ export function fixS66(source, opts = {}) {
         if (fresh.length) changedCodes = fresh.map((c) => `+${c}`);
       }
     }
-    if (!before || !after || badCount || changedCodes || notVerifiable) {
+    if (!before || !after || badCount || declsChanged || changedCodes || notVerifiable) {
       const what = structural ? (structural.kind === "wrap" ? "program-wrap" : "program-move") : "unwrap-logic";
       const why = badCount
         ? "the restructured file does not parse to one top-level `<program>` (malformed source)"
+        : declsChanged ? "impl#1 reads a legacy declaration differently in the restructured file (its initializer, shape or annotation)"
         : notVerifiable ?? `impl#1 reads the restructured file differently (${changedCodes ? changedCodes.join(", ") : "front-end failure"})`;
       block(what, 0, `${why} — not restructured, no \`\${}\` unwrapped`);
       structural = null;
       for (let i = edits.length - 1; i >= 0; i--) if (isStructEdit(edits[i])) edits.splice(i, 1);
     }
+  }
+  // ---- S480 / S487 item 1 (b): no §66 declaration is left standing inside a `${}` -----------------
+  // S480: "a §66 cell declaration may not stand inside a `${}` logic block". A declaration rewritten in
+  // a top-level `${}` leaves it only through that block's unwrap / split edits; when they were refused
+  // (seed order, a shared line) or withdrawn (impl#1 reads the restructured file differently), the
+  // rewrite is withdrawn too and reported. Left in place, the next run — which cannot read a §66 opener
+  // as a declaration — unwrapped the block, so a second run changed the first run's output.
+  const logicOf = (stack) => {
+    for (let i = stack.length - 1; i >= 0; i--) if (stack[i].kind === "logic" && !stack[i]._synthetic) return stack[i];
+    return null;
+  };
+  const leavesItsBlock = (L) => edits.some((ed) => ed.rule === "unwrap-logic" && ed.block === L.span?.start);
+  const IN_LOGIC = "a §66 declaration may not stand inside a `${}` logic block (S480), and this block is not unwrapped (reported above) — reported, untouched";
+  for (const [name, ce] of [...cellEdits]) {
+    const at = edits.indexOf(ce.ed);
+    if (at < 0) continue;
+    const L = logicOf(decls.find((d) => d.node === ce.node)?.stack ?? []);
+    if (!L || leavesItsBlock(L)) continue;
+    edits.splice(at, 1);
+    cellEdits.delete(name);
+    block(ce.rule, ce.off, IN_LOGIC);
+  }
+  for (const { node, stack } of engines) {
+    const at = edits.findIndex((ed) => ed.rule === "engine-simple" && ed.start === node.span?.start);
+    if (at < 0) continue;
+    const L = logicOf(stack);
+    if (!L || leavesItsBlock(L)) continue;
+    edits.splice(at, 1);
+    block("engine-simple", node.span.start, IN_LOGIC);
   }
   const output = assemble(() => true, structural);
   if (structural?.kind === "wrap") applied.push({ rule: "program-wrap", line: 1, detail: `wrapped the file in ${WRAP_OPENER}` });

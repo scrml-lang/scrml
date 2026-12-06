@@ -1894,8 +1894,10 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     r = twice(wrapP(`<b> = 5\n<i>: int = 0\n<f>: number = 0\n<button id="g" onclick=\${@i = @b @f = @b / 2}>g</button>\n<p id="x">\${@f}</p>`));
     expect(r.output).toContain("<b> = 5");
     expect(r.output).not.toContain("<b:int");
-    // a write-free `is` test held as raw text
-    expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`).output).toContain("<n:number=5/>");
+    // a write-free `is` test held as raw text. (S487 item 1 (b): impl#1 does not compile this file
+    // (E-EQ-005), so the CLI default refuses the wrap + split and — since a §66 opener may not stand
+    // inside `${}` (S480) — the declaration with it; `allowNonCompiling` reaches the decision itself.)
+    expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`, { allowNonCompiling: true }).output).toContain("    <n:number=5/>\n${\n    if (@n is 0)");
   });
 
   test("a component call site (an uppercase tag — impl#1's pre-NR test) makes an attribute unclear; an HTML element's does not", () => {
@@ -2228,4 +2230,97 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     expect(reasons(r)).toContain("`<Account> @accounts` — an instance of the state type `Account`");
     expect(reasons(r)).not.toContain("declaration text not found");
   });
+});
+
+// S487 lane s487-fix-translator2 item 1 — run 2 changed what run 1 wrote on 6 conformance case sources
+// (#2248 review, "Out of scope"). Three causes, each pinned here on the case's own shape:
+//   (a) the S480 split left an ITEM-only run (`type`, `function`) inside its own `${}`, which run 2 then
+//       unwrapped as a plain item-only block;
+//   (b) a rewritten §66 declaration stayed inside a top-level `${}` whose unwrap was refused or withdrawn
+//       — S480: "a §66 cell declaration may not stand inside a `${}` logic block" — and run 2, which
+//       cannot read the §66 opener as a declaration, unwrapped the block;
+//   (c) with `verify: false` the structural check missed an unwrap that changes how impl#1 READS a
+//       legacy declaration (`<total> = ${ @names.length }` in `${}` has an initializer, at a program
+//       body top it has none).
+describe("§26 S487 — idempotence on the conformance case sources", () => {
+  const NOVERIFY = { verify: false };
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const TWIN = { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true };
+  const runs = (src, opts) => {
+    const r1 = fixS66(src, { filePath: "t.scrml", rules: NO_TERMINATORS, ...opts });
+    const r2 = fixS66(r1.output, { filePath: "t.scrml", rules: NO_TERMINATORS, ...opts });
+    return { r1, r2 };
+  };
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+
+  test("(a) a split leaves no item-only run inside `${}` — the `type` before the declarations goes out with them", () => {
+    const src = "${\n    type K:enum = { A, B }\n    <k> : K = .A\n    <out> : string = \"init\"\n    match @k {\n        .A :> return,\n        .B :> @out = \"b\"\n    }\n}\n<button id=\"go\" onclick=${@out = \"clicked\"}>go</>\n<p id=\"out\">${@out}</>\n";
+    for (const opts of [NOVERIFY, TWIN]) {
+      const { r1, r2 } = runs(src, opts);
+      expect(r1.output).toContain("<program reset=\"none\">\n    type K:enum = { A, B }\n    <k:K=.A/>\n    let <out:string=\"init\"/>\n${\n    match @k {");
+      expect(r2.output).toBe(r1.output);
+    }
+  });
+
+  test("(a) ... and so does a `function` after them; a binding statement keeps its `${}`", () => {
+    const src = "${\n    const cfg = \"1\";\n    <msg> = \"\"\n    function go() {\n        @msg = \"\" + cfg;\n    }\n}\n<button id=\"go\" onclick=go()>go</>\n<p id=\"out\">${@msg}</p>\n";
+    const { r1, r2 } = runs(src, NOVERIFY);
+    expect(r1.output).toBe("<program reset=\"none\">\n${\n    const cfg = \"1\";\n}\n    let <msg=\"\"/>\n    function go() {\n        @msg = \"\" + cfg;\n    }\n<button id=\"go\" onclick=go()>go</>\n<p id=\"out\">${@msg}</p>\n</program>\n");
+    expect(r2.output).toBe(r1.output);
+  });
+
+  test("(b) a declaration in a `${}` the program-move cannot restructure is not rewritten inside it", () => {
+    const src = "${\n    <level>: number(0 < value < 10) = 5\n}\n<program><p>${@level}</p></program>\n";
+    for (const opts of [NOVERIFY, TWIN]) {
+      const { r1, r2 } = runs(src, opts);
+      expect(r1.output).toBe(src);
+      expect(reasons(r1)).toContain("may not stand inside a `${}` logic block");
+      expect(r2.output).toBe(r1.output);
+    }
+  });
+
+  test("(b) a declaration in a `${}` whose unwrap the seed-order guard refuses is not rewritten inside it", () => {
+    // type-state-codes/e-state-undeclared-nested-each-in-match-arm-pos: `@items` is a sequence `<each>`
+    // iterates (a written sequence, refused), so the seed-order guard refuses to move `<phase>` past it
+    const src = "${\n  type Phase:enum = { A, B }\n  <items> = [1, 2]\n  <phase>: Phase = Phase.A\n}\n<program>\n  <match for=Phase on=@phase>\n    <A>\n      <each in=@items>\n        <p>${@items.length}</p>\n      </each>\n    </>\n    <B> <div>b</div> </>\n  </match>\n</program>\n";
+    const { r1, r2 } = runs(src, NOVERIFY);
+    expect(r1.output).not.toContain("<phase:Phase");
+    expect(reasons(r1)).toContain("may not stand inside a `${}` logic block");
+    expect(r2.output).toBe(r1.output);
+  });
+
+  test("(c) verify:false — an unwrap that drops a legacy declaration's initializer in impl#1's reading is refused", () => {
+    const src = "${\n    <count> = 2\n    <names> = [\"a\", \"b\"]\n    <total> = ${ @names.length }\n    const <doubled> = ${ @count * 2 }\n}\n<p id=\"t\">Total: ${@total}</>\n";
+    const { r1, r2 } = runs(src, NOVERIFY);
+    expect(r1.output).toBe(src);
+    expect(reasons(r1)).toContain("impl#1 reads a legacy declaration differently");
+    expect(r2.output).toBe(r1.output);
+  });
+});
+
+// The standing idempotence check over every conformance case source (S487 item 1): run 2 == run 1 on
+// each `.scrml` under conformance/cases — the review rounds' settings (§66 rules, no terminators,
+// `verify: false`, so no impl#1 compile per run). One test per case category.
+describe("§26b S487 — every conformance case source: run 2 == run 1", () => {
+  const CASES = join(import.meta.dir, "../../../conformance/cases");
+  const walk = (d, out = []) => {
+    for (const f of readdirSync(d).sort()) {
+      const p = join(d, f);
+      if (statSync(p).isDirectory()) walk(p, out);
+      else if (p.endsWith(".scrml")) out.push(p);
+    }
+    return out;
+  };
+  for (const cat of readdirSync(CASES).sort().filter((c) => statSync(join(CASES, c)).isDirectory())) {
+    test(`conformance/cases/${cat}`, () => {
+      const bad = [];
+      for (const p of walk(join(CASES, cat))) {
+        const o = { filePath: p, rules: NO_TERMINATORS, verify: false };
+        const r1 = fixS66(readFileSync(p, "utf8"), o);
+        if (!r1.changed) continue;
+        if (fixS66(r1.output, o).output !== r1.output) bad.push(p.slice(CASES.length + 1));
+      }
+      expect(bad).toEqual([]);
+    }, 120000);
+  }
 });
