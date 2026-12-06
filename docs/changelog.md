@@ -2,6 +2,18 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S486 — 2026-12-05 → 12-06 (bryan · theRog): O38 ruled (program bodies are item positions), `@apply` in the bootstrap, `given` guards, block arms in value `match`, void value-arm error, numeric-literal hygiene, `scrml fix` decides `:int`/`:number` from uses, and the inert-`<template>` form-gate arc (incl. two validation fail-opens closed); ~22 PRs + bot regens; bootstrap conformance PASS 917 → 942
+
+Rulings are in user-voice §S486 (O38 item position; on-mount case migrate; given-after-pattern refused INTERIM; four `@apply` rulings; void value-arm E-TYPE-001; `scrml fix` int from uses; inert template not gated). PA calls on the owner veto list are in the S486 hand-off §3.
+
+Analyze: #2218 `as=` on an inert use is E-DECL-HANDLE-INERT · #2226 block/leaving arms in a value `match` + inert slot worklists (9.6 s → 3.7 s) · #2229 void arm beside a value arm = E-TYPE-001 + order-independent inert slot table · #2239 inert controls add no `novalidate` (closes a fail-open on main) · #2243 (pending at wrap) the state-child remainder.
+Parse / lex: #2221 `given` guards · #2227 bare `break`/`continue` arm, binary/octal/separator literals · #2235 malformed and legacy-octal literals refused by name · #2240 literal-report cascade guard.
+Lower / core / print: #2214 addFields not quadratic · #2232 form gates skip inert `<template>` content (one inert rule shared by print and lower) · #2237 §55.17.3 normative + `form="id"` exception.
+CSS: #2224 `@apply` (ported utility table; 3,826 keys = impl#1; quote/backslash reject; own-only dedup; any case).
+`scrml fix` (Track M): #2222 Shape 4 + O35(d) inference + item-position bodies · #2225 stmt-semi rule fixes · #2233 `:int`/`:number` from uses · #2242 locator + follow-ups.
+SPEC / conformance / docs: #2219 §66.5.4 O38 · #2223 on-mount case migration + `;` over 441 case files · #2230 cleanup.
+Process: `--no-verify` for lane commits granted until 2026-12-10 (settings allow rules + CLAUDE.md line). Lessons in the hand-off §8 (CI-red queued PR, semantic collisions between reviewed PRs, two PA misses).
+
 ## S485 — 2026-12-03 → 12-05 (bryan · theRog): holes inside HTML `<template>` content are inert (§24.6), a Star's arms read program state inside a component's render, analyze walks shared declarations once, `<template shadowrootmode>` refused (INTERIM)
 
 Rulings are in user-voice §S485: template content inert + SPEC sentence, shadowrootmode refuse, `as=` in inert content refused, struct synthesis in `scrml fix`, and the end-of-access speed-ups. PA-ruled readings are listed for owner veto in the hand-off §3.

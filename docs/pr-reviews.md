@@ -3101,3 +3101,34 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2210 verdict=carve-out by=S485-bryan date=2026-12-04 probe=bot post-merge regen of generated blocks -->
 <!-- @review pr=2211 verdict=finding by=S485-bryan date=2026-12-05 probe=S239 r0 FIX LOW (rationale false for over-refused shapes) at feb6b0700 (corpus 5537 0 newly rejected) → r1 CLEAN at 1bb5d8669; pa-ruled:S485-shadowroot-refuse-broad; reviews ~/.cache/scrml/review/s485-2211rev/, s485-2211r1rev/ -->
 <!-- @review pr=2212 verdict=finding by=S485-bryan date=2026-12-05 probe=S239 FIX small (F1 m7 test gap, F2 gate-reach → MED, F3 SPEC prov stale) at 817a8e31c (1000-prog Chromium fuzz 0 errors, DOM identical) → merged under ruling:user-voice-scrml.md-S485-speedups (LOW-only), items folded into lane s485-inert-handle-refuse; review ~/.cache/scrml/review/s485-2212rev/review.md -->
+<!-- @review pr=2213 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2214 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 FIX-ROUND (duplicate @gap marker, CI red) at 2b15b05b1 → ledger-only fix 97e8505e2 PA diff-checked (code identical to reviewed head); review ~/.cache/scrml/review/s485-2214rev/review.md -->
+<!-- @review pr=2215 verdict=carve-out by=S486-bryan date=2026-12-05 probe=wrap PR (S485 wrap) — hand-off, changelog, review markers, delta-log; no code path -->
+<!-- @review pr=2217 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2218 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 LOW/NIT only at 2048d50f2 (7,200 fuzz analyze/print agree 0/0; LOW-1 cubic cost → fixed #2226) — merged under S485-speedups; review ~/.cache/scrml/review/s486-2218rev/review.md -->
+<!-- @review pr=2219 verdict=finding by=S486-bryan date=2026-12-05 probe=SPEC-text PA diff-check: one false sentence (legacy <engine> narrowed to markup bodies) + leaked provenance fixed by PA at b49d3f3b8; carve-out (no code path) -->
+<!-- @review pr=2220 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2221 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 LOW-only at 2c04e6c1a (917→922, unruled reading pa-ruled given-arm-covers-nothing); review ~/.cache/scrml/review/s486-2221rev/review.md -->
+<!-- @review pr=2222 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 five rounds: r0 2 HIGH+MED → r1 HIGH → r2 MED → r3 2 HIGH → r4 HIGH → r5 no HIGH, MED-R5 landed with follow-up (#2233; veto list); reviews ~/.cache/scrml/review/s486-2222rev/review*.md -->
+<!-- @review pr=2223 verdict=carve-out by=S486-bryan date=2026-12-05 probe=conformance cases only: PA diff-check (950/950 lines identical after stripping `;`; mount case security assert kept) + PA fix 0b46bcdc0 (30 stray invariant `;`) + known-throws pin -->
+<!-- @review pr=2224 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 r0 MED (calc(') unclosed string) → r1 MED-1r (quote in nested parens) → r2 CLEAN; 3+1 owner rulings applied; reviews ~/.cache/scrml/review/s486-2224rev/review*.md -->
+<!-- @review pr=2225 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 r0 MED-1 (invariant call loses `;`) → r1 LOW-only; reviews ~/.cache/scrml/review/s486-2225rev/review*.md -->
+<!-- @review pr=2226 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 FINDINGS: own change clean (fuzz 8,700 identical, ~40 runtime probes), MED-1 PRE-EXISTING (#2218 slot table order) landed with follow-up #2229 (veto list); review ~/.cache/scrml/review/s486-2226rev/review.md -->
+<!-- @review pr=2227 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 LOW-only at d7a8079aa (76 literal forms vs JS eval); re-merged after DIRTY; review ~/.cache/scrml/review/s486-2227rev/review.md -->
+<!-- @review pr=2228 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2229 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 r0 MED-1 (void-arm rule widened ruling) → r1 LOW-only → merge-CI fix reviewed LOW-only (brace-value refusal §7.2.2 r3); reviews ~/.cache/scrml/review/s486-2229rev/review*.md -->
+<!-- @review pr=2230 verdict=carve-out by=S486-bryan date=2026-12-05 probe=examples `};` + gap text: PA diff-check (18 lines `};`→`}` impl#1 output byte-identical) -->
+<!-- @review pr=2231 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2232 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 LOW-only at cb065bf7a (1,439 gen programs 0 fail-open; print/lower agree 6,021); NB made novalidate fail-open reachable — fixed #2239/#2243; review ~/.cache/scrml/review/s486-2232rev/review.md -->
+<!-- @review pr=2233 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 r0 HIGH (quoted-attr template) → r1 HIGH (bind:value premise false — PA miss) → r2 CLEAN; reviews ~/.cache/scrml/review/s486-2233rev/review*.md -->
+<!-- @review pr=2234 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2235 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 LOW-only at 06d223f5e (80 false-refusal probes, 948/958 at-risk corpus identical); review ~/.cache/scrml/review/s486-2235rev/review.md -->
+<!-- @review pr=2236 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2237 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 r0 MED-1 (novalidate fail-open with analyze) → r1 text PA diff-check; merged after #2239; review ~/.cache/scrml/review/s486-2237rev/review.md -->
+<!-- @review pr=2238 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2239 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 FINDINGS: strict improvement (227 fail-open + 124 never-submit fixed), MED-1 pre-existing remainder landed with follow-up #2243 (veto list); review ~/.cache/scrml/review/s486-2239rev/review.md -->
+<!-- @review pr=2240 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 LOW-only at 827e774e8 (50 cascade probes, 959 corpus 0 flips); review ~/.cache/scrml/review/s486-2240rev/review.md -->
+<!-- @review pr=2241 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2242 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 CLEAN at 554b99108 (no wrong rewrite; idempotence 1,670 sources); review ~/.cache/scrml/review/s486-2242rev/review.md -->
+<!-- @review pr=2244 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2245 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
