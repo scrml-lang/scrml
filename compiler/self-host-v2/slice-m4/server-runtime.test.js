@@ -73,9 +73,12 @@ describe("a driver error is a SqlError VALUE (§19.8.1), with a server log line 
 describe("the default host: Bun.SQL, a relative SQLite path resolved against the DECLARING file's directory (§8.1.1)", () => {
   test("`./app.db` declared in `sub/app.scrml` under root R opens R/sub/app.db", async () => {
     const root = mkdtempSync(join(tmpdir(), "u1c-root-"));
-    const conn = srt.connection({ root }, { driver: "sqlite", target: "./app.db", file: "sub/app.scrml" });
-    // the directory must exist for SQLite to create the file
-    require("node:fs").mkdirSync(join(root, "sub"), { recursive: true });
+    // s487: the desc says `owner: true` — this handle creates a table, so its file owns the database,
+    // and §8.1.1 "Only an owning file's handle SHALL create a SQLite database file" (a desc without
+    // it is referencing and never creates: slice-m4/db-ownership-s487.test.js). An owning handle
+    // opens — creating the file and its directory — when it is built.
+    const conn = srt.connection({ root }, { driver: "sqlite", target: "./app.db", file: "sub/app.scrml", owner: true });
+    expect(existsSync(join(root, "sub", "app.db"))).toBe(true);
     expect(await srt.query(conn, "run", srt.sqlText(["CREATE TABLE t (a INTEGER)"]), [], [])).toBe(null);
     expect(existsSync(join(root, "sub", "app.db"))).toBe(true);
     try { rmSync(root, { recursive: true, force: true }); } catch {} // s471-slice-tmp-leak (Windows may hold the db open)
