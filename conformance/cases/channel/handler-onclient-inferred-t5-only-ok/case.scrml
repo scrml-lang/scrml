@@ -10,6 +10,6 @@
   </channel>
 
   <p>${@joined} ${fmt(2)}</p>
-  <button onclick=boot()>b</button>
+  <button onclick={ boot() !{ .Transport(_) :> return }; }>b</button>
 
 </program>

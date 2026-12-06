@@ -7,7 +7,7 @@
         return a.ok == 1;
     }
     <onMount>${
-        function inner(x) { return isOk(x); }
+        function inner(x) { return isOk(x) !{ .Transport(_) :> false }; }
         const any = [1, 2, 3].some(x => inner(x));
         @verdict = any ? "accepted" : "rejected";
     }</>
