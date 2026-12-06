@@ -782,7 +782,9 @@ export function moduleEdges(filePath, source) {
  * `decls` (S487 item 1): an unwrap can change what impl#1 reads a legacy declaration AS without a new
  * front-end code — `<total> = ${ @names.length }` inside `${}` has the initializer `@names.length`; at a
  * program body top impl#1 reads it with NO initializer. A structural rewrite must leave every legacy
- * declaration read the same.
+ * declaration read the same. The initializer TEXT (`init`) is in the key on its own account, not only
+ * via `parsed`: `<x> = @a <b>x</b>` inside `${}` reads `@a < b > x < / b >`, at a program body top
+ * `@a` followed by a `<b>` element — parsed both times, same annotation (S239 #2254 NIT-1, pinned §28).
  */
 function frontEndReading(filePath, source) {
   try {

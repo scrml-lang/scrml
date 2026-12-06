@@ -2524,4 +2524,16 @@ describe("§28 S487 r1 — every rewritten declaration is checked, by node, not 
       }
     }
   });
+
+  // NIT-1: the (c) reading key's initializer TEXT is load-bearing on its own. Inside `${}` impl#1
+  // reads `<x> = @a <b>x</b>` with the initializer `@a < b > x < / b >`; at a program body top it
+  // reads `@a` and then a `<b>` element — both parsed, no annotation, no new front-end code (the
+  // only code change is a LOST E-MARKUP-STATEMENT-NOT-RENDERED, which `verify: false` does not count).
+  test("NIT-1 (c): an unwrap that changes only the initializer TEXT impl#1 reads is refused (verify:false)", () => {
+    for (const src of ["${\n  <a> = 1\n  <x> = @a <b>x</b>\n}\n<p>${@x}</p>\n", "${\n  <a> = 1\n  <x> = @a <b>x</b>\n}\n<program><p>${@x}</p></program>\n"]) {
+      const r = fixS66(src, MODES[0][1]);
+      expect(r.output).toBe(src);
+      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("impl#1 reads a legacy declaration differently in the restructured file");
+    }
+  });
 });
