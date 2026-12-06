@@ -1894,8 +1894,10 @@ describe("§22 S486 r1 — quoted-attribute templates, unknown writes, scopes, M
     r = twice(wrapP(`<b> = 5\n<i>: int = 0\n<f>: number = 0\n<button id="g" onclick=\${@i = @b @f = @b / 2}>g</button>\n<p id="x">\${@f}</p>`));
     expect(r.output).toContain("<b> = 5");
     expect(r.output).not.toContain("<b:int");
-    // a write-free `is` test held as raw text
-    expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`).output).toContain("<n:number=5/>");
+    // a write-free `is` test held as raw text. (S487 item 1 (b): impl#1 does not compile this file
+    // (E-EQ-005), so the CLI default refuses the wrap + split and — since a §66 opener may not stand
+    // inside `${}` (S480) — the declaration with it; `allowNonCompiling` reaches the decision itself.)
+    expect(fix(`\${\n    <n> = 5\n    if (@n is 0) {\n        log("zero");\n    }\n}\n<p id="p">x</p>\n`, { allowNonCompiling: true }).output).toContain("    <n:number=5/>\n${\n    if (@n is 0)");
   });
 
   test("a component call site (an uppercase tag — impl#1's pre-NR test) makes an attribute unclear; an HTML element's does not", () => {
@@ -2201,6 +2203,41 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     expect(sameInitReading(p(`"a b"`), p(`"ab"`))).toBe(false);
   });
 
+  // S487 item 4 — the #2248 review NITs.
+  test("sameInitReading: the `%` escape is load-bearing — a literal `%20;` is never a space (#2248 review M1)", () => {
+    const p = (t) => parseExprToNode(t, "t.scrml", 0);
+    const { sameInitReading } = FIX_S66;
+    expect(sameInitReading(p('match @l { .A :> "a%20;b" }'), p('match @l { .A :> "a b" }'))).toBe(false);
+    expect(sameInitReading(p('match @l { .A :> "a%9;b" }'), p('match @l { .A :> "a\tb" }'))).toBe(false);
+    expect(sameInitReading(p('match @l { .A :> "a%20;b" }'), p('match @l { . A :> "a%20;b" }'))).toBe(true);
+  });
+
+  test("sameInitReading: a newline run inside an arm literal is already collapsed in impl#1's AST (#2248 review NIT-3) — the written twin keeps the source text", () => {
+    const p = (t) => parseExprToNode(t, "t.scrml", 0);
+    const { sameInitReading } = FIX_S66;
+    // the documented limit of "byte for byte": impl#1's rawArms hold `x y` for both
+    expect(sameInitReading(p("match @l { .A :> `x\n  y` }"), p("match @l { .A :> `x y` }"))).toBe(true);
+    // ... and it cannot reach the output: the locator writes the source slice
+    const r = fix(`${levelDecl}const <label>: string = match @level { .Low :> \`a\n  b\`, .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(r.output).toContain("<label:string=(match @level { .Low :> `a\n  b`, .High :> \"r\" })/>");
+  });
+
+  test("an annotated `?{}` initializer's reason names the SOURCE text's `:T` — impl#1 has no annotation the text lacks (#2248 review M3)", () => {
+    const db = (decl) => `<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n${decl}\n<p>\${@posts.length}</p>\n</program>\n`;
+    for (const decl of ["<posts server>: any[] = ?{`SELECT * FROM posts`}.all()", "<posts server> : any[] = ?{`SELECT * FROM posts`}.all()", "<posts server>\t:any[]=?{`SELECT * FROM posts`}.all()"]) {
+      expect(reasons(fix(db(decl)))).toContain("its `:any[]` is written");
+    }
+    // the shapes where the text and impl#1 could disagree: impl#1 surfaces NO declaration there
+    for (const decl of ["<posts server>\n: any[] = ?{`SELECT * FROM posts`}.all()", "<posts server>/* c */: any[] = ?{`SELECT * FROM posts`}.all()"]) {
+      const ast = buildAST(splitBlocks("t.scrml", db(decl))).ast;
+      const found = [];
+      const seen = new WeakSet();
+      const walk = (n) => { if (!n || typeof n !== "object" || seen.has(n)) return; seen.add(n); if (n.kind === "state-decl" && n.name === "posts") found.push(n); for (const v of Object.values(n)) walk(v); };
+      walk(ast);
+      expect(found).toEqual([]);
+    }
+  });
+
   test("a `?{}` initializer is reported as such (not 'not parsed')", () => {
     const r = fix(`<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n<posts server> = ?{\`SELECT * FROM posts\`}.all()\n<p>\${@posts.length}</p>\n</program>\n`);
     expect(reasons(r)).toContain("`?{…}` SQL initializer");
@@ -2227,5 +2264,428 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     const r = fix(src);
     expect(reasons(r)).toContain("`<Account> @accounts` — an instance of the state type `Account`");
     expect(reasons(r)).not.toContain("declaration text not found");
+  });
+});
+
+// S487 lane s487-fix-translator2 item 1 — run 2 changed what run 1 wrote on 6 conformance case sources
+// (#2248 review, "Out of scope"). Three causes, each pinned here on the case's own shape:
+//   (a) the S480 split left an ITEM-only run (`type`, `function`) inside its own `${}`, which run 2 then
+//       unwrapped as a plain item-only block;
+//   (b) a rewritten §66 declaration stayed inside a top-level `${}` whose unwrap was refused or withdrawn
+//       — S480: "a §66 cell declaration may not stand inside a `${}` logic block" — and run 2, which
+//       cannot read the §66 opener as a declaration, unwrapped the block;
+//   (c) with `verify: false` the structural check missed an unwrap that changes how impl#1 READS a
+//       legacy declaration (`<total> = ${ @names.length }` in `${}` has an initializer, at a program
+//       body top it has none).
+describe("§26 S487 — idempotence on the conformance case sources", () => {
+  const NOVERIFY = { verify: false };
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const TWIN = { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true };
+  const runs = (src, opts) => {
+    const r1 = fixS66(src, { filePath: "t.scrml", rules: NO_TERMINATORS, ...opts });
+    const r2 = fixS66(r1.output, { filePath: "t.scrml", rules: NO_TERMINATORS, ...opts });
+    return { r1, r2 };
+  };
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+
+  test("(a) a split leaves no item-only run inside `${}` — the `type` before the declarations goes out with them", () => {
+    const src = "${\n    type K:enum = { A, B }\n    <k> : K = .A\n    <out> : string = \"init\"\n    match @k {\n        .A :> return,\n        .B :> @out = \"b\"\n    }\n}\n<button id=\"go\" onclick=${@out = \"clicked\"}>go</>\n<p id=\"out\">${@out}</>\n";
+    for (const opts of [NOVERIFY, TWIN]) {
+      const { r1, r2 } = runs(src, opts);
+      expect(r1.output).toContain("<program reset=\"none\">\n    type K:enum = { A, B }\n    <k:K=.A/>\n    let <out:string=\"init\"/>\n${\n    match @k {");
+      expect(r2.output).toBe(r1.output);
+    }
+  });
+
+  test("(a) ... and so does a `function` after them; a binding statement keeps its `${}`", () => {
+    const src = "${\n    const cfg = \"1\";\n    <msg> = \"\"\n    function go() {\n        @msg = \"\" + cfg;\n    }\n}\n<button id=\"go\" onclick=go()>go</>\n<p id=\"out\">${@msg}</p>\n";
+    const { r1, r2 } = runs(src, NOVERIFY);
+    expect(r1.output).toBe("<program reset=\"none\">\n${\n    const cfg = \"1\";\n}\n    let <msg=\"\"/>\n    function go() {\n        @msg = \"\" + cfg;\n    }\n<button id=\"go\" onclick=go()>go</>\n<p id=\"out\">${@msg}</p>\n</program>\n");
+    expect(r2.output).toBe(r1.output);
+  });
+
+  test("(b) a declaration in a `${}` the program-move cannot restructure is not rewritten inside it", () => {
+    const src = "${\n    <level>: number(0 < value < 10) = 5\n}\n<program><p>${@level}</p></program>\n";
+    for (const opts of [NOVERIFY, TWIN]) {
+      const { r1, r2 } = runs(src, opts);
+      expect(r1.output).toBe(src);
+      expect(reasons(r1)).toContain("may not stand inside a `${}` logic block");
+      expect(r2.output).toBe(r1.output);
+    }
+  });
+
+  test("(b) a declaration in a `${}` whose unwrap the seed-order guard refuses is not rewritten inside it", () => {
+    // type-state-codes/e-state-undeclared-nested-each-in-match-arm-pos: `@items` is a sequence `<each>`
+    // iterates (a written sequence, refused), so the seed-order guard refuses to move `<phase>` past it
+    const src = "${\n  type Phase:enum = { A, B }\n  <items> = [1, 2]\n  <phase>: Phase = Phase.A\n}\n<program>\n  <match for=Phase on=@phase>\n    <A>\n      <each in=@items>\n        <p>${@items.length}</p>\n      </each>\n    </>\n    <B> <div>b</div> </>\n  </match>\n</program>\n";
+    const { r1, r2 } = runs(src, NOVERIFY);
+    expect(r1.output).not.toContain("<phase:Phase");
+    expect(reasons(r1)).toContain("may not stand inside a `${}` logic block");
+    expect(r2.output).toBe(r1.output);
+  });
+
+  test("(b) a no-`<program>` file the wrap leaves alone (no top-level markup but a `<match>`) keeps its legacy declaration in `${}`", () => {
+    const src = "${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n}\n<match for=Phase on=@phase>\n  <Idle>\n    <p>Idle</p>\n  </>\n  <Ready>\n    <p>Ready</p>\n  </>\n</match>\n";
+    for (const opts of [NOVERIFY, TWIN]) {
+      const { r1, r2 } = runs(src, opts);
+      expect(r1.output).toBe(src);
+      expect(reasons(r1)).toContain("may not stand inside a `${}` logic block");
+      expect(r2.output).toBe(r1.output);
+    }
+  });
+
+  test("(c) verify:false — an unwrap that drops a legacy declaration's initializer in impl#1's reading is refused", () => {
+    const src = "${\n    <count> = 2\n    <names> = [\"a\", \"b\"]\n    <total> = ${ @names.length }\n    const <doubled> = ${ @count * 2 }\n}\n<p id=\"t\">Total: ${@total}</>\n";
+    const { r1, r2 } = runs(src, NOVERIFY);
+    expect(r1.output).toBe(src);
+    expect(reasons(r1)).toContain("impl#1 reads a legacy declaration differently");
+    expect(r2.output).toBe(r1.output);
+  });
+});
+
+// The standing idempotence check over every conformance case source (S487 item 1): run 2 == run 1 on
+// each `.scrml` under conformance/cases — the review rounds' settings (§66 rules, no terminators,
+// `verify: false`, so no impl#1 compile per run). One test per case category.
+describe("§26b S487 — every conformance case source: run 2 == run 1", () => {
+  const CASES = join(import.meta.dir, "../../../conformance/cases");
+  const walk = (d, out = []) => {
+    for (const f of readdirSync(d).sort()) {
+      const p = join(d, f);
+      if (statSync(p).isDirectory()) walk(p, out);
+      else if (p.endsWith(".scrml")) out.push(p);
+    }
+    return out;
+  };
+  for (const cat of readdirSync(CASES).sort().filter((c) => statSync(join(CASES, c)).isDirectory())) {
+    test(`conformance/cases/${cat}`, () => {
+      const bad = [];
+      for (const p of walk(join(CASES, cat))) {
+        const o = { filePath: p, rules: NO_TERMINATORS, verify: false };
+        const r1 = fixS66(readFileSync(p, "utf8"), o);
+        if (!r1.changed) continue;
+        if (fixS66(r1.output, o).output !== r1.output) bad.push(p.slice(CASES.length + 1));
+      }
+      expect(bad).toEqual([]);
+    }, 120000);
+  }
+});
+
+// S487 lane s487-fix-translator2 item 2 — `reset-on=[…]` (SPEC §6.8.4). §6.8.4 Syntax:
+// "`<pageNo reset-on=[@query, @category]> = 1;  // legacy cell form (§6.2)`" /
+// "`let <pageNo:int=1 reset-on=[@query, @category]/>  // §66 form`";
+// "reset-on-attr ::= 'reset-on=' '[' '@' identifier (',' '@' identifier)* ']'".
+// impl#1 does not recognise the modifier (§6.8.4: "not implemented by impl#1"), so the declaration was
+// display text to it and every such case was NOT-TWINNED. The rule reads the declaration with the
+// attribute blanked and carries the attribute verbatim; it refuses every value outside the grammar.
+describe("§27 S487 — `reset-on=[…]` (§6.8.4)", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const GRAMMAR = "outside §6.8.4's grammar";
+
+  test("rule 5 \"a writable (`let`) scalar\": the reset cell is `let`, the list is carried verbatim, its entries are `let` (rule 2: \"mutable\")", () => {
+    const out = clean(wrapP(`<query> = ""\n<category> = "all"\n<pageNo reset-on=[@query, @category]> = 1\n<p>\${@pageNo}</p>`));
+    expect(out).toBe(wrapP(`let <query=""/>\nlet <category="all"/>\nlet <pageNo:number=1 reset-on=[@query, @category]/>\n<p>\${@pageNo}</p>`));
+  });
+
+  test("rule 5 \"On a … derived cell … E-RESET-ON-NOT-WRITABLE\": a `const` reset cell stays derived (the error is kept, not erased)", () => {
+    const out = clean(wrapP(`<query> = ""\n<n> = 1\nconst <twice reset-on=[@query]> = @n * 2\n<p>\${@twice}</p>`));
+    expect(out).toBe(wrapP(`let <query=""/>\n<n:number=1/>\n<twice:number=(@n * 2) reset-on=[@query]/>\n<p>\${@twice}</p>`));
+  });
+
+  test("rule 2 \"an empty list (`reset-on=[]`) is the same error\": `[]` is carried as written; rule 3 a self-listing cell too", () => {
+    expect(clean(wrapP(`<pageNo reset-on=[]> = 1\n<p>\${@pageNo}</p>`))).toContain("let <pageNo:number=1 reset-on=[]/>");
+    expect(clean(wrapP(`<pageNo reset-on=[@pageNo]> = 1\n<p>\${@pageNo}</p>`))).toContain("let <pageNo:number=1 reset-on=[@pageNo]/>");
+    // rule 3 "Chains … are legal": each entry is `let`, each reset cell is `let`
+    const chain = clean(wrapP(`<c> = 0\n<b reset-on=[@c]> = 0\n<a reset-on=[@b]> = 0\n<p>\${@a} \${@b} \${@c}</p>`));
+    expect(chain).toContain("let <c:number=0/>\nlet <b:number=0 reset-on=[@c]/>\nlet <a:number=0 reset-on=[@b]/>");
+  });
+
+  test("a value outside the grammar is refused — the declaration untouched, the reason named", () => {
+    for (const v of ["@query", "[@query.len]", "[query]", "[@query,]", "[@query @category]", "{@query}", "[@query, \"x\"]"]) {
+      const src = wrapP(`<query> = ""\n<category> = "all"\n<pageNo reset-on=${v}> = 1\n<p>\${@pageNo}</p>`);
+      const r = fix(src);
+      expect(reasons(r)).toContain(GRAMMAR);
+      expect(r.output).toContain(`<pageNo reset-on=${v}> = 1`);
+      expect(fix(r.output).output).toBe(r.output);
+    }
+  });
+
+  test("resetOnAttrs: declaration openers only, comments skipped, the §66 form read too", () => {
+    const { resetOnAttrs } = FIX_S66;
+    const one = (s) => resetOnAttrs(s).attrs.map((a) => s.slice(a.start, a.end));
+    expect(one(`<a reset-on=[@b]> = 1\n`)).toEqual([" reset-on=[@b]"]);
+    expect(one(`const <a reset-on=[@b]>: number = @c\n`)).toEqual([" reset-on=[@b]"]);
+    expect(one(`let <a:int=1 reset-on=[@b,@c]/>\n`)).toEqual([" reset-on=[@b,@c]"]);
+    // an element that declares nothing, a comment, a markup attribute — not a declaration's modifier
+    expect(one(`<div reset-on=[@b]>x</div>\n`)).toEqual([]);
+    expect(one(`// <a reset-on=[@b]> = 1\n`)).toEqual([]);
+    expect(one(`/* <a reset-on=[@b]> = 1 */\n`)).toEqual([]);
+    expect(one(`/*\n<a reset-on=[@b]> = 1\n*/\n<!--\n<a reset-on=[@b]> = 1\n-->\n`)).toEqual([]);
+    // a value outside the grammar on a LEGACY opener is `bad` (reported); on a §66 opener it is §66 already
+    expect(resetOnAttrs(`<a reset-on=[b]> = 1\n`).bad.length).toBe(1);
+    expect(resetOnAttrs(`let <a:int=1 reset-on=[b]/>\n`).bad.length).toBe(0);
+  });
+
+  // rule 6 (engine cells): the reset cell is already a §66 engine opener. Its `reset-on=` entry is a
+  // typeless read, so the legacy entry cell is decided from its own uses — unless the cell is
+  // mentioned anywhere else in §66 text impl#1 cannot read (then HALF_MIGRATED still refuses it).
+  const engine = (extra = "", attrs = "") => wrapP(`type Order:enum = { Draft, Placed }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]${attrs}>\n  <Draft rule=.Placed/>\n  <Placed rule=.Draft/>\n</>\n${extra}<p>\${@customer}</p>`);
+  test("rule 6: the entry of a §66 engine's `reset-on=` list is a typeless read — the legacy entry is decided (`let`, `:number`)", () => {
+    const out = clean(engine());
+    expect(out).toContain("let <customer:number=0/>\n<order:Order=.Draft single reset-on=[@customer]>");
+  });
+
+  test("rule 6: the entry mentioned elsewhere in §66 text (a §66 value, the engine's own opener) is still refused", () => {
+    const HALF = "may already hold a §66 declaration";
+    let r = fix(engine(`<half:number=(@customer / 2)/>\n`));
+    expect(reasons(r)).toContain(HALF);
+    expect(r.output).toContain("<customer> = 0");
+    r = fix(engine("", ` label=@customer`));
+    expect(reasons(r)).toContain(HALF);
+    // a typed attribute on an element that is not a §66 opener — never cleared
+    r = fix(engine(`<input value:number=@customer/>\n`));
+    expect(reasons(r)).toContain(HALF);
+    expect(r.output).toContain("<customer> = 0");
+    // a read in the engine's body, a call in its opener
+    r = fix(wrapP(`type Order:enum = { Draft, Placed }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed>\${@customer}</Draft>\n  <Placed rule=.Draft/>\n</>\n<p>\${@customer}</p>`));
+    expect(reasons(r)).toContain(HALF);
+    r = fix(engine("", ` label=(pick())`));
+    expect(reasons(r)).toContain(HALF);
+  });
+
+  test("INTERIM: a §66 declaration WITHOUT a `reset-on=` list keeps S486's over-refusal, even one that reads nothing", () => {
+    const r = fix(engine(`let <s:string="x"/>\n`));
+    expect(reasons(r)).toContain("may already hold a §66 declaration");
+    expect(r.output).toContain("<customer> = 0");
+  });
+});
+
+// S239 review of #2254 (r1). MED-1: the rewritten declarations were indexed by cell NAME, so of two
+// declarations of one name (a program cell and a `<page>` / `<channel>` body cell — legal scoping — or
+// two in one block, or in two blocks) the second overwrote the first, and the first escaped item 1 (b):
+// it stayed a §66 opener inside a `${}` with no blocker naming it (S480: "a §66 cell declaration may
+// not stand inside a `${}` logic block"; the bootstrap refuses it, E-BOOTSTRAP-UNSUPPORTED). The same
+// name index let MED-R5 miss the first of two same-named readers of a refused cell.
+describe("§28 S487 r1 — every rewritten declaration is checked, by node, not by name", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const IN_LOGIC = "may not stand inside a `${}` logic block";
+  const inLogicLines = (r) => r.blockers.filter((b) => b.reason.includes(IN_LOGIC)).map((b) => b.line).sort((a, b) => a - b);
+  /** The §66 openers (`<x=…/>`, `<x:T…/>`, `let <x…/>`) standing between a `${` line and its `}` line. */
+  const s66InLogic = (out) => {
+    let depth = 0;
+    const hits = [];
+    for (const l of out.split("\n")) {
+      if (/^\s*\$\{\s*$/.test(l)) { depth++; continue; }
+      if (depth && /^\s*\}\s*$/.test(l)) { depth--; continue; }
+      if (depth && /^\s*(?:let\s+)?<[A-Za-z_$][\w$]*(?::[^=\/>]+)?(?:=[^>]*)?\/>\s*$/.test(l)) hits.push(l.trim());
+    }
+    return hits;
+  };
+  // the seed-order guard refuses this `${}`'s unwrap (`@items` is a written sequence `<each>` iterates)
+  const scoped = (item) => `<program>\n\${\n  type Phase:enum = { A, B }\n  <title> = "t"\n  <items> = [1, 2]\n  <phase>: Phase = Phase.A\n}\n  <match for=Phase on=@phase>\n    <A>\n      <each in=@items>\n        <p>\${@items.length}\${@title}</p>\n      </each>\n    </>\n    <B> <div>b</div> </>\n  </match>\n${item}</program>\n`;
+  const phaseMatch = "<match for=Phase on=@phase>\n  <Idle>\n    <p>Idle ${@label}</p>\n  </>\n  <Ready>\n    <p>Ready</p>\n  </>\n</match>\n";
+  const SHAPES = {
+    pageScope: [scoped(`  <page route="/x">\n    <title> = "p"\n    <p>\${@title}</p>\n  </page>\n`), [4, 6]],
+    channelScope: [scoped(`  <channel name="c">\n    <title> = "p"\n  </channel>\n`), [4, 6]],
+    dupInBlock: ["${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"a\"\n  <label> = \"b\"\n}\n" + phaseMatch, [3, 4, 5]],
+    twoBlocks: ["${\n  <label> = \"a\"\n}\n${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"b\"\n}\n" + phaseMatch, [2, 6, 7]],
+  };
+  for (const [name, [src, lines]] of Object.entries(SHAPES)) {
+    for (const [mode, opts] of MODES) {
+      test(`${name} (${mode}): no §66 opener is left in a \`\${}\`, and each withdrawn declaration is named`, () => {
+        const r1 = fixS66(src, opts);
+        expect(s66InLogic(r1.output)).toEqual([]);
+        expect(inLogicLines(r1)).toEqual(lines);
+        expect(fixS66(r1.output, opts).output).toBe(r1.output);
+      });
+    }
+  }
+
+  test("pageScope / channelScope: the item-body declaration (outside any `${}`) is still rewritten", () => {
+    for (const [, opts] of MODES) {
+      expect(fixS66(SHAPES.pageScope[0], opts).output).toContain("  <page route=\"/x\">\n    let <title=\"p\"/>\n");
+      expect(fixS66(SHAPES.channelScope[0], opts).output).toContain("  <channel name=\"c\">\n    let <title=\"p\"/>\n");
+    }
+  });
+
+  test("MED-R5: both of two same-named readers of a refused cell are refused with it — in a `<page>` body or side by side", () => {
+    const READS = "reads `@b`, whose `int` / `number` type was refused";
+    const page = wrapP(`<b> = 5 + 3\n<h> = @b / 2\n<c>: int = @b\n<page route="/x">\n  <c>: int = @b + 1\n  <p>\${@c}</p>\n</page>\n<p>\${@h}\${@c}</p>`);
+    const side = wrapP(`<b> = 5 + 3\n<h> = @b / 2\n<c>: int = @b\n<c>: int = @b + 1\n<p>\${@h}\${@c}</p>`);
+    for (const [src, second] of [[page, 6], [side, 5]]) {
+      for (const [, opts] of MODES) {
+        const r = fixS66(src, opts);
+        expect(r.output).toContain("\n<c>: int = @b\n");
+        expect(r.output).not.toContain("<c:int");
+        expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3, 4, second]);
+      }
+    }
+    // with no untyped reader (`<h>`) the refusal does not grow, so there is no second pass to catch the
+    // first `<c>` late: the node lookup is all that withdraws it
+    const pageNoGrow = wrapP(`<b> = 5 + 3\n<c>: int = @b\n<page route="/x">\n  <c>: int = @b + 1\n  <p>\${@c}</p>\n</page>\n<p>\${@b / 2}\${@c}</p>`);
+    const sideNoGrow = wrapP(`<b> = 5 + 3\n<c>: int = @b\n<c>: int = @b + 1\n<p>\${@b / 2}\${@c}</p>`);
+    for (const [src, second] of [[pageNoGrow, 5], [sideNoGrow, 4]]) {
+      for (const [, opts] of MODES) {
+        const r = fixS66(src, opts);
+        expect(r.output).toContain("\n<c>: int = @b\n");
+        expect(r.output).not.toContain("<c:int");
+        expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3, second]);
+      }
+    }
+  });
+
+  // NIT-1: the (c) reading key's initializer TEXT is load-bearing on its own. Inside `${}` impl#1
+  // reads `<x> = @a <b>x</b>` with the initializer `@a < b > x < / b >`; at a program body top it
+  // reads `@a` and then a `<b>` element — both parsed, no annotation, no new front-end code (the
+  // only code change is a LOST E-MARKUP-STATEMENT-NOT-RENDERED, which `verify: false` does not count).
+  test("NIT-1 (c): an unwrap that changes only the initializer TEXT impl#1 reads is refused (verify:false)", () => {
+    for (const src of ["${\n  <a> = 1\n  <x> = @a <b>x</b>\n}\n<p>${@x}</p>\n", "${\n  <a> = 1\n  <x> = @a <b>x</b>\n}\n<program><p>${@x}</p></program>\n"]) {
+      const r = fixS66(src, MODES[0][1]);
+      expect(r.output).toBe(src);
+      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("impl#1 reads a legacy declaration differently in the restructured file");
+    }
+  });
+
+  // NIT-3: §6.8.4 "reset-on-attr ::= 'reset-on=' '[' '@' identifier (',' '@' identifier)* ']'" is ONE
+  // attribute per opener; two were each grammar-exact, so both were carried (the bootstrap refuses).
+  test("NIT-3: a legacy opener with `reset-on=` written twice is refused by name, once, and left untouched", () => {
+    const TWICE = "`reset-on=` written more than once on one opener";
+    const src = wrapP(`<a> = ""\n<b> = ""\n<pageNo reset-on=[@a] reset-on=[@b]> = 1\n<p>\${@pageNo}</p>`);
+    for (const [, opts] of MODES) {
+      const r = fixS66(src, opts);
+      expect(r.output).toContain("\n<pageNo reset-on=[@a] reset-on=[@b]> = 1\n");
+      expect(r.blockers.filter((b) => b.reason.includes(TWICE)).map((b) => b.line)).toEqual([4]);
+      expect(r.blockers.map((b) => b.reason).join("\n")).not.toContain("outside §6.8.4's grammar");
+      expect(fixS66(r.output, opts).output).toBe(r.output);
+    }
+    // a bad value among them is still the repeated-attribute refusal (one report for the opener)
+    expect(fix(wrapP(`<a> = ""\n<pageNo reset-on=[a] reset-on=[@a]> = 1\n<p>\${@pageNo}</p>`)).blockers.filter((b) => b.line === 3).map((b) => b.reason.slice(0, 45))).toEqual(["`reset-on=` written more than once on one ope"]);
+    // a §66 opener is §66 already: not this rule's
+    const { resetOnAttrs } = FIX_S66;
+    expect(resetOnAttrs(`let <p:int=1 reset-on=[@a] reset-on=[@b]/>\n`)).toEqual({ attrs: [], bad: [], dup: [] });
+    expect(resetOnAttrs(`<p reset-on=[@a] reset-on=[@b]> = 1\n`).dup).toEqual([0]);
+  });
+
+  // NIT-2: a line inside another element's multi-line attribute value is not an opener.
+  test("NIT-2: a `reset-on=` line inside a multi-line attribute string is not read as a declaration opener", () => {
+    const { resetOnAttrs } = FIX_S66;
+    for (const v of ["\n<x reset-on=[a]> = 1\n", "x > y\n<x reset-on=[a]> = 1\n", "\n<x reset-on=[@a]> = 1\n"]) {
+      const s = `<div title="${v}">hi</div>\n<y reset-on=[@a]> = 2\n`;
+      const got = resetOnAttrs(s);
+      expect(got.bad).toEqual([]);
+      expect(got.attrs.map((a) => s.slice(a.start, a.end))).toEqual([" reset-on=[@a]"]);
+      const src = wrapP(`<a> = ""\n<div title="${v}">hi</div>\n<y> = 2\n<p>\${@y}</p>`);
+      expect(reasons28(fix(src))).not.toContain("outside §6.8.4's grammar");
+    }
+    // a `'…'` value too; an UNTERMINATED value covers nothing (malformed markup) — the line after it is
+    // read as base read it
+    expect(resetOnAttrs(`<div title='\n<x reset-on=[a]> = 1\n'>hi</div>\n`).bad).toEqual([]);
+    expect(resetOnAttrs(`<div title="\n<x reset-on=[@a]> = 1\n`).attrs.length).toBe(1);
+  });
+  const reasons28 = (r) => r.blockers.map((b) => b.reason).join("\n");
+});
+
+// S239 review of #2254 (r2). The per-declaration tables (`refused`, `deferred`, `undecided`,
+// `twinTypes`, the O35(d) `inferred` memo) were keyed by cell NAME. MED-R1: the MED-R5 loop skipped
+// every reader whose own NAME was refused, so a same-named reader in another scope (a `<page>` body
+// `<h>: int = @b` beside a refused program `<h>`) kept `let <h:int=@b/>` — a typed rewrite resting on
+// the refused `@b`. LOW-R1: two declarations of a name one of which needs O35(d) inference made the
+// deferred loop read `inferred.get(name)` as undefined — fixS66 threw, and `scrml fix --s66` crashed.
+// Every table is now keyed by declaration node; a read reaches one only through the resolver.
+describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-named cell in another scope", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["verify", { filePath: "t.scrml", rules: NO_TERMINATORS }],
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const READS_B = "reads `@b`, whose `int` / `number` type was refused";
+  const TWO = "the name has two declarations";
+  const linesWith = (r, s) => r.blockers.filter((b) => b.reason.includes(s)).map((b) => b.line).sort((a, b) => a - b);
+  const idem = (r, opts) => {
+    const r2 = fixS66(r.output, opts);
+    expect(r2.output).toBe(r.output);
+    expect(fixS66(r2.output, opts).output).toBe(r.output);
+  };
+
+  // MED-R1 reproducers (S239 rs/r1b.json shadowA / shadowB / shadowC)
+  const SHADOW = {
+    shadowA: [wrapP(`<b> = 5 + 3\n<h> = 0\n<p>\${@b / 2}\${@h}</p>\n<page route="/x">\n  <h>: int = @b\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b\n", [6]],
+    shadowB: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b + 1\n", [6]],
+    shadowC: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<h2>: int = @b\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}\${@h2}</p>\n</page>`), "  <h>: int = @b + 1\n", [5, 7]],
+  };
+  for (const [name, [src, kept, lines]] of Object.entries(SHADOW)) {
+    for (const [mode, opts] of MODES) {
+      test(`MED-R1 ${name} (${mode}): a \`<page>\` reader named like a refused program cell is refused with \`@b\` — never typed`, () => {
+        const r = fixS66(src, opts);
+        expect(r.output).toContain(kept);
+        expect(r.output).not.toContain("<h:int");
+        expect(r.output).not.toContain("<h2:int");
+        expect(linesWith(r, READS_B)).toEqual(lines);
+        idem(r, opts);
+      });
+    }
+  }
+
+  // LOW-R1 reproducers (S239 rs/r1a.json r5_twoScopes / r5_dupReader; rs/r1b.json sideSame)
+  const TWO_DECLS = {
+    // program `<c>` reads the undecided `@b`; a `<page>` `<c>` is a string literal
+    r5_twoScopes: [wrapP(`<b> = 0\n<c> = @b * 2\n<p>\${@c}\${@b}</p>\n<button onclick=\${@b = @b / 3}>a</button>\n<page>\n  <c> = "x"\n  <p>\${@c}</p>\n</page>`), [3], [], ["\n<c> = @b * 2\n", '  <c="x"/>\n']],
+    // both `<c>` need O35(d) inference (the second was reported as "two declarations" and the first crashed)
+    r5_dupReader: [wrapP(`<b> = 0\n<c> = @b * 2\n<page>\n<c> = @b + 1\n<p>\${@c}</p>\n</page>\n<p>\${@c}</p>\n<button onclick=\${@b = foo()}>a</button>`), [3, 5], [], ["\n<c> = @b * 2\n", "\n<c> = @b + 1\n"]],
+    // two `<b>` side by side, the first one inferred: refused by name; its typed reader with it
+    sideSame: [wrapP(`<b> = 5 + 3\n<b>: int = 2\n<c>: int = @b\n<p>\${@b / 2}\${@c}</p>`), [2], [4], ["\n<b> = 5 + 3\n", "\n<c>: int = @b\n"]],
+  };
+  for (const [name, [src, twoLines, readLines, kept]] of Object.entries(TWO_DECLS)) {
+    for (const [mode, opts] of MODES) {
+      test(`LOW-R1 ${name} (${mode}): two declarations of a name, one inferred — reported by name, no throw`, () => {
+        const r = fixS66(src, opts);
+        for (const k of kept) expect(r.output).toContain(k);
+        expect(r.output).not.toContain("<c:int");
+        expect(linesWith(r, TWO)).toEqual(twoLines);
+        expect(linesWith(r, READS_B)).toEqual(readLines);
+        expect(linesWith(r, "did not surface")).toEqual([]);
+        idem(r, opts);
+      });
+    }
+  }
+
+  test("two undecided declarations of one name are each refused by name — neither falls to the safety net", () => {
+    for (const [, opts] of MODES) {
+      const r = fixS66(wrapP(`<n> = 0\n<n> = 1\n<p>\${@n}</p>`), opts);
+      expect(r.output).not.toContain("<n:");
+      expect(linesWith(r, TWO)).toEqual([2, 3]);
+      expect(linesWith(r, "did not surface")).toEqual([]);
+    }
+  });
+
+  test("a deferred declaration is typed from its own initializer whatever else the name declares", () => {
+    // the program `<s>` reads `@t`; the `<page>` `<s>` is a string literal: each is its own rewrite
+    const src = wrapP(`<t> = "a"\nconst <s> = @t + "!"\n<p>\${@s}</p>\n<page>\n  <s> = "x"\n  <p>\${@s}</p>\n</page>`);
+    for (const [, opts] of MODES) {
+      const r = fixS66(src, opts);
+      expect(r.output).toContain("\n<s:string=(@t + \"!\")/>\n");
+      expect(r.output).toContain('  <s="x"/>\n');
+      idem(r, opts);
+    }
+  });
+
+  test("CLI: `scrml fix --s66 --dry-run` on the LOW-R1 file exits 0 and prints the blockers (it threw a TypeError)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scrml-fix-"));
+    try {
+      const f = join(dir, "app.scrml");
+      writeFileSync(f, TWO_DECLS.r5_twoScopes[0]);
+      const o = { out: [], err: [] };
+      const code = runFixCommand([f, "--s66", "--dry-run"], { out: (s) => o.out.push(s), err: (s) => o.err.push(s) });
+      expect(code).toBe(0);
+      expect(o.err.join("\n")).toContain("app.scrml:3 rhs-decl: untyped `int`-valued cell");
+      expect(o.err.join("\n")).toContain(TWO);
+      expect(readFileSync(f, "utf8")).toBe(TWO_DECLS.r5_twoScopes[0]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

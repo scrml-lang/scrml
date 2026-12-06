@@ -2,6 +2,6 @@
 <program>
   <query> = ""
   <category> = "all"
-  <page reset-on=[@query, @category]> = 1
-  <p>${@page}</p>
+  <pageNo reset-on=[@query, @category]> = 1
+  <p>${@pageNo}</p>
 </program>

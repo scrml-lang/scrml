@@ -2,6 +2,6 @@
 <program>
   <query> = ""
   const <slug> = @query + "-"
-  <page reset-on=[@slug]> = 1
-  <p>${@page}</p>
+  <pageNo reset-on=[@slug]> = 1
+  <p>${@pageNo}</p>
 </program>
