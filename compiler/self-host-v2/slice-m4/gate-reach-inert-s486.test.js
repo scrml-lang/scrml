@@ -48,6 +48,10 @@ const after = () => $("#after").textContent;
 // ruling:user-voice-scrml.md-S486-inert-template-not-gated): a form whose only validated controls are inert
 // is NOT a gated form — analyze lists no gate for it, so nothing is printed (no `rt.gate`, no `novalidate`);
 // gateList reads that as the empty list ("nothing gates"), as it read the `() => []` gate before.
+// s486-analyze-next (#2239 review NIT-1): so an in-form case whose ONLY validated control is inert now pins
+// analyze (no gate listed), not lower.scrml's cut, which never sees that form. Lower's in-form cut is pinned by
+// "lower's own cut" below: the same inert markup beside a live validated control, so analyze lists the form and
+// lower must print a gate equal to the live control's alone.
 const gateList = (js) => {
   const m = /rt\.gate\(scope\$, n\$\w+, \(\) => \[(.*)\]\);/.exec(js);
   if (m === null) {
@@ -184,6 +188,42 @@ describe("the same rule for every list the gate reads — a bind in inert conten
       expect([site, decls.includes("<template>"), gateList(js) !== ""]).toEqual([site, decls.includes("<template>"), gated]);
     }
   });
+});
+
+// #2239 review NIT-1 — lower.scrml's in-form cut (#2237), at the lower/print layer. Each inert shape above stands
+// beside a live control bound to another validated value (`@pe`), so analyze lists the form as gated and lower prints
+// its gate: the gate must be exactly the live control's (the inert value cut), and an empty submit is blocked by the
+// live value alone.
+describe("lower's own cut — inert markup beside a live validated control (the form stays gated)", () => {
+  const EM = `let <email:string="" req length(>=5)/>\nlet <pe:string="" req/>`;
+  const LIVE = `<input class="pe" bind:value=@pe/>`;
+  const KS = `<ks note:string="n">\n    let <z:int=0/>\n</>\nrenders <span><input type="email" bind:value=@email/></span>`;
+  const WB = `<w note:string="w">\n    let <em:string="" req length(>=5)/>\n        renders <input type="email" bind:value=@em/>\n</>\nrenders <div><template><*em/></template></div>`;
+  const IN = `<x note:string="x">\n    let <z:int=0/>\n</>\nrenders <div><template><slot/></template></div>`;
+  const js = (decls, form) => mods.print.printProgram(clean(prog(`${EM}\n${decls}`, form)), "l.client.js", "scrml-runtime.js").js;
+  const only = () => gateList(js("", LIVE));
+  test("control: the live control alone — one entry", () => {
+    expect(only().match(/rt\.validity\(/g)).toHaveLength(1);
+    expect(only()).toContain("/* pe */");
+  });
+  for (const [name, decls, form] of [
+    ["tplbind", "", `<template><input type="email" bind:value=@email/></template>${LIVE}`],
+    ["gateinert2", W(`<div><template><kq/></template></div>`), `<*w/>${LIVE}`],
+    ["starbind", WB, `<*w/>${LIVE}`],
+    ["useshared", `${KS}\n${W(`<div><template><ks/></template></div>`)}`, `<w/>${LIVE}`],
+    ["starshared", `${KS}\n${W(`<div><template><ks/></template></div>`)}`, `<*w/>${LIVE}`],
+    ["slot content at an inert `<slot/>`", IN, `<x><input type="email" bind:value=@email/></x>${LIVE}`],
+  ]) {
+    test(`${name}: the gate names the live value only`, async () => {
+      const out = js(decls, form);
+      expect(gateList(out)).toBe(only());
+      await load(prog(`${EM}\n${decls}`, form));
+      expect(submit().defaultPrevented).toBe(true);
+      type($("input.pe"), "x");
+      expect(submit().defaultPrevented).toBe(false);
+      expect(after()).toBe("1");
+    });
+  }
 });
 
 describe("contexts: inert in EVERY context the renders is printed in (core.scrml mountedInert, the printer's rule)", () => {
