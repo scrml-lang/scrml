@@ -338,7 +338,10 @@ ${
         }
 
         // the databases (§8.1.1 / §44.2) — a SQLite path resolves against the build's source
-        // root, which is where the compile-time schema read found it (§47.14, SCRML_DATA_DIR: gap)
+        // root, which is where the compile-time schema read found it, or against SCRML_DATA_DIR
+        // when it is set (§47.14, server-runtime.js sqliteBase; the recorded root is the SOURCE
+        // root, not the §47.14 project root — g-boot-server-runtime-data-root-s473). An owning
+        // handle (`owner: true`) opens, and may create its file, as this module loads (s487)
         const conns: Db[] = dbsOf(p, queries);
         const envRefused: string[] = envelopeRefusal(p, reach, conns);
         if (envRefused.length > 0) return { js: "", refused: envRefused };
@@ -707,12 +710,18 @@ ${
     }
 
 
-    // `{ driver: "sqlite", target: "./app.db", file: "app.scrml" }` — §8.1.1 / §44.2.
+    // `{ driver: "sqlite", target: "./app.db", file: "app.scrml", owner: true }` — §8.1.1 / §44.2.
+    // s487: `owner` — the declaring file declares schema for this database (analyze.scrml, §8.1.1
+    // "Ownership"). The runtime lets ONLY an owning handle create its SQLite file, at load, with a
+    // stderr notice; every other handle opens on first use and a missing file fails loudly
+    // (§8.1.1 "Creation" — server-runtime.js connectWith). The bit is always printed, `false`
+    // included: the runtime reads anything but `owner: true` as referencing (fail closed).
     fn dbJs(d: Db) -> JsExpr {
         return JsExpr.JObject([
             { key: "driver", value: jstr(driverName(d.driver)) },
             { key: "target", value: jstr(d.target) },
             { key: "file", value: jstr(d.file) },
+            { key: "owner", value: JsExpr.JBool(d.owner) },
         ]);
     }
 

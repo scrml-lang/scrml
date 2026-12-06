@@ -1,0 +1,24 @@
+{
+  "id": "match-block-value-decl-block-arm-lift-after-for",
+  "description": "§18.5 — a value-position block arm in a DECLARATION position (a `const` initializer in a `fn` / `function` body) whose closing `lift` follows a `for` block statement with no separator before it (→ 6, 7). Split out (S486, lane s486-analyze-folds; #2229 review LOW-2) from match-block/block-arm-tail-after-block-statement (`#local-after-for`, `#fn-local-after-for`), which is NOT-TWINNED on the bootstrap (its derived cells) and xfail on impl#1, so the anchors had no executor; this case has only functions, so the bootstrap executes it.",
+  "language-version": "1.0",
+  "spec": "§18.5",
+  "rationale": "§18.5 (S469): \"A block arm in a VALUE position … yields its value with **`lift <expr>;`**\". Neither §18.5 nor JS requires a separator after a block-bodied statement, so `{ let a = 0; for (const i of [1, 2]) { a = 6; } lift a; }` is two statements and the closing `lift a` — the arm yields 6 (`fn`) and 7 (`function`); `localAfterFor(2)` takes the expression arm, 9. impl#1 reads the `lift` after a loop as an accumulation into the function's `~` and throws at run time (carried: g-impl1-value-iife-arm-lift-unlowered-s486).",
+  "expect": {
+    "codes": [],
+    "notCodes": ["E-CODEGEN-INVALID-LOGIC", "E-ARM-TAIL-VALUE", "E-TYPE-001", "E-MU-001"],
+    "domAnchored": [
+      { "selector": "#local-after-for", "text": "6" },
+      { "selector": "#fn-local-after-for", "text": "7" },
+      { "selector": "#local-after-for-else", "text": "9" }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-value-iife-arm-lift-unlowered-s486",
+      "fails": {
+        "runtime": "sha256:d609d7756269d3ce"
+      }
+    }
+  }
+}

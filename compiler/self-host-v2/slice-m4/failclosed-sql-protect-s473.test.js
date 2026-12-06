@@ -328,7 +328,8 @@ describe("1 — §14.8.10 item (3): the built server checks each database before
     expect(lines[0]).toContain("<schema>");
     // the public health route names only a count, and re-runs the check: fixed in place, served without a restart
     const h = await t.server.fetch(req("/_scrml/health"));
-    expect([h.status, JSON.parse(await h.text())]).toEqual([503, { error: "Service Unavailable", undeclared: 1 }]);
+    // s487 r1: `refused` (tenant findings) and `missing` (referenced databases not yet seeded) — counts only
+    expect([h.status, JSON.parse(await h.text())]).toEqual([503, { error: "Service Unavailable", refused: 1, missing: 0 }]);
     await t.sql.unsafe("ALTER TABLE orders RENAME COLUMN tenant_id TO org");
     expect((await t.server.fetch(req("/_scrml/health"))).status).toBe(200);
     const ok = await t.server.fetch(req(ROUTE.path));
@@ -372,7 +373,9 @@ describe("1 — §14.8.10 item (3): the built server checks each database before
   test("review r1 F7: a check that throws internally backs off (no re-check on every request) and stays 503", async () => {
     const s = await srt();
     let asked = 0;
-    const host = { respond, log: () => {}, tenantRelations: () => { asked++; throw new Error("internal"); } };
+    // s487 r1: the host opens its own driver (`connect`), so the database is inspected, not treated as a
+    // missing referenced file (§47.14 — that one is skipped by the gate until it is seeded)
+    const host = { respond, log: () => {}, connect: () => null, tenantRelations: () => { asked++; throw new Error("internal"); } };
     const conn = s.connection(host, { driver: "sqlite", target: "./x.db", file: "app.scrml" });
     const server = s.server(host, [s.route(ROUTE, async () => 7)], [conn]);
     expect((await server.fetch(req(ROUTE.path))).status).toBe(503);

@@ -152,16 +152,22 @@ describe("NIT-1 — the numLike call sites", () => {
     expect(litMsgs(src).length).toBe(1);
   });
 
-  test("a body-top `not 0x` line (notStmtIsCode): code, as `not 5` is — E-TYPE-045 at the `not`", () => {
-    // notStmtIsCode reaches its operand-token test only for a statement with no E-PARSE-*
-    // report of its own: here the literal's report is withheld (readerLost — the `)` before
-    // it), so the operand token decides, and a malformed number counts as a number does
-    for (const v of ["5", "0x"]) {
-      const src = `<program>\n    let <msg:string="none"/>\n    \${ const a = ); }\n    not ${v}\n    <p>\${@msg}</p>\n</program>\n`;
-      const es = errs(src);
-      expect(es.filter((d) => d.code == "E-TYPE-045").map((d) => d.span.start), v).toEqual([src.indexOf("not " + v)]);
-      expect(litMsgs(src), v).toEqual([]);
-    }
+  test("a body-top `not 0x` line after a faulty statement reads as it does alone (s487 LOW-1)", () => {
+    // s486 pinned E-TYPE-045 here because the literal's report was withheld (readerLost — the
+    // `)` before it). s487-parse-lex (#2240 review LOW-1): the `;` after `)` ends that window,
+    // so `not 0x` is its own statement with its own literal fault, and the line is what it is
+    // with no earlier fault — display text (§4.18.7); `not 5` keeps its E-TYPE-045
+    const at = (v, pre) => `<program>\n    let <msg:string="none"/>\n${pre}    not ${v}\n    <p>\${@msg}</p>\n</program>\n`;
+    const five = at("5", "    ${ const a = ); }\n");
+    expect(errs(five).filter((d) => d.code == "E-TYPE-045").map((d) => d.span.start)).toEqual([five.indexOf("not 5")]);
+    const alone = errs(at("0x", ""));
+    expect(alone.map((d) => d.code)).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+    const src = at("0x", "    ${ const a = ); }\n");
+    const es = errs(src);
+    expect(es.filter((d) => d.code == "E-TYPE-045")).toEqual([]);
+    const shown = es.filter((d) => d.code == "E-UNQUOTED-DISPLAY-TEXT");
+    expect(shown.length).toBe(1);
+    expect(shown[0].message).toContain("not 0x");
   });
 });
 
