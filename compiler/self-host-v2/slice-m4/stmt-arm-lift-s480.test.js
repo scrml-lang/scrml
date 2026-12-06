@@ -193,6 +193,29 @@ describe("unchanged — what rule 7 does not reach", () => {
     });
   }
 
+  // s487-analyze-next (#2249 r1 review NIT-A): the same holds two statement arms deeper — a statement arm
+  // inside a statement arm inside a value arm inside a bound loop. Each statement arm keeps the `outer` of
+  // the context it stands in (armLift: `.LiftInArm(outer: ou) :> LiftInArm(ou)`), so the innermost `lift`
+  // still knows the bound loop is there, past the value arm: the INTERIM refusal, not §10.4's E-SYNTAX-002
+  // (§49.6.2: "… (E-SYNTAX-002) … unless the loop is bound"). The middle arm plain, and a guard arm (read
+  // as the parser's `if` chain, guardIfEnv); the innermost arm is a plain one either way, so it goes
+  // through armLift's `LiftInArm` case.
+  for (const [label, arm] of [["plain", ".B(m) :>"], ["guard", "given n :>"]]) {
+    test(`a \`lift\` two statement arms deep inside a value arm inside a bound loop (${label} middle arm): not E-SYNTAX-002`, () => {
+      const src = `<program>
+    type K:enum = { A, B(n: int), C }
+    let <log:string=""/>
+    function f(k: K, n: int | not) -> int[] { const xs = for (const i of [1, 2]) { const y = match k { .A :> { match k { ${arm} { match k { .B(z) :> { lift 9; }, else :> { @log = "q"; } }; }, else :> { @log = "c"; } }; lift 5; }, else :> 0 }; lift y; }; return xs; }
+    <p>\${@log}</p>
+</program>
+`;
+      const errs = run(src).diags.filter((d) => d.code.startsWith("E-"));
+      expect(errs.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(errs[0].message).toContain("inside a loop");
+      expect(errs[0].message).toContain("the value arm between them");
+    });
+  }
+
   // …and with the same shape but NO loop around the value `match`, it is §10.4's E-SYNTAX-002 (both twins)
   for (const [label, arm] of [["plain", ".B(m) :> { lift 9; }"], ["guard", "given n :> { lift 9; }"]]) {
     test(`a statement-arm \`lift\` inside a value arm with no loop around it in a bare \`function\` (${label}): E-SYNTAX-002`, () => {
