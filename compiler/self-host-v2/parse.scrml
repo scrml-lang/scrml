@@ -18203,7 +18203,7 @@ ${
     fn shownDiags(ds: Diag[]) -> Diag[] {
         let out: Diag[] = [];
         for (const d of ds) {
-            out = out.concat([{ code: d.code, severity: d.severity, message: shownText(d.message), file: d.file, span: d.span }]);
+            out = out.concat([newDiag(d.code, shownText(d.message), d.file, d.span)]);
         }
         return out;
     }
