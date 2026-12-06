@@ -185,7 +185,7 @@ describe("item 1 r1: the inspection of a file awaiting its seed never touches it
     const before = listing(s.root);
     const hash = sum(s.file);
     expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
-    expect(listing(s.root)).toBe(before);   // admitted, but the handle has not opened it yet
+    expect(listing(s.root)).toBe(before);   // admitted; the handle's connection is open on it (r2) but has not written
     expect(sum(s.file)).toBe(hash);
   });
   test("a live WAL writer's uncheckpointed tables are seen (the inspection is not a stale snapshot)", async () => {
@@ -252,7 +252,8 @@ describe("item 1 r2: the inspected file is the served file (MED-r1-1)", () => {
   // The step between the passing read and the real connection, driven by the test hook
   // (`SEED_ADMIT_TEST_HOOK`, phases "inspected" → "stat-checked" → "opened").
   const swapAt = (tag, plan) => {
-    const s = startMissing(tag, { [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => { const f = plan[phase]; if (f) { delete plan[phase]; f(s); } } });
+    const s = startMissing(tag, { [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => { s.phases.push(phase); const f = plan[phase]; if (f) { delete plan[phase]; f(s); } } });
+    s.phases = [];
     return s;
   };
   const expectRefusedAfter = async (s) => {
@@ -267,6 +268,8 @@ describe("item 1 r2: the inspected file is the served file (MED-r1-1)", () => {
     const s = swapAt("r2-pre", { inspected: (x) => renameSync(t, x.file) });
     exec(s.file, CLEAN_DDL);
     expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(s.phases).toEqual(["inspected"]);   // the file that replaced it was never opened read-write
+    expect(readdirSync(s.root).sort()).toEqual(["app.db"]);
     await expectRefusedAfter(s);
   });
   test("swapped just after the open: the path no longer names the file that passed — closed, still awaiting, then refused", async () => {
