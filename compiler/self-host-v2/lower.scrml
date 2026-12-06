@@ -6658,19 +6658,214 @@ ${
         return -1;
     }
 
-    fn fieldsOut(fs: ValidityOf[], m: UseMemo) -> FieldsOut {
-        return { fs: fs, m: m };
+    // s487 (lane s487-lower-gates, gap g-boot-lower-gate-walk-stack-depth-s484): THE WALK IS ITERATIVE.
+    // It recursed once per declaration it entered (namedFields → viewFields → elFields → instFields →
+    // useFields → memoFields → rendersFields → namedFields …), so a guarded ring of declarations ~1,500
+    // deep ended in `RangeError: Maximum call stack size exceeded` inside `lower` (the #2196 review's
+    // bigring; 1,200 deep lowered, 1,600 did not, in the in-process harness). The entries into a
+    // renders — a use, a Star, a live kid — are now FRAMES on an explicit stack (`st`), and the call
+    // stack holds only the walk of ONE list's markup (gSteps, as deep as that markup's own nesting,
+    // which every other pass recurses over too).
+    //
+    // Why it is the same walk, step for step. A frame is one call of rendersFields (or the root list):
+    // gSteps lays the views it walks out in walk order — an element's own binds (ownFields) before its
+    // kids, a use's slot content before the use, each arm in order — as `.Fs` (a list of fields), `.Use`
+    // and `.Star` steps; the driver runs them in that order, and after them a live frame's kids
+    // (mountedInstances, with DeclReach.inert passed over), each kid in order. The memo `m` is threaded
+    // through every call in walk order, as before, so every skip, hit and store is the one the recursive
+    // walk made: useFields / memoFields / starFields / liveKidFields keep their tests and return the
+    // frame to run (one with its list already given — a hit, a skip, a refused entry — runs no step);
+    // a frame's end applies what the call that made it did after it returned (`gEnd`: memoFields' store
+    // rule, useFields' `walked`, liveKidFields' kid-memo store). The list is the same: every merge on the
+    // way up was addFields, which keeps a field's first occurrence, so folding each step's list into the
+    // frame's list in walk order (`gTaken`) gives the list the nested merges gave (addFields(addFields(a,
+    // b), c) is addFields(a, addFields(b, c)) for a list `a` that holds each key once, as every frame's
+    // list does: it starts empty); the kid merge keeps rendersFields' two rules (the link-free key test
+    // when `free`, else addFields).
+    type GStep:enum = { Fs(fs: ValidityOf[]), Use(decl: Sym), Star(decl: Sym, inst: InstRef) }
+    // `how`: what the call that made the frame does when it ends (gUse / gKid / gPlain); `did`: its
+    // declaration (-1: the root list); `phase` 0 runs `steps` (next: `at`), 1 runs `kids` (next: `k`);
+    // `free` / `keys`: rendersFields' kid merge; `key`, `held`, `start`, `lo`, `once`: memoFields' and
+    // useFields' state for the store rule; `kinst`: the kid instance a gKid frame stores its list for.
+    type GFrame:struct = { how: int, did: int, once: boolean, sub: Sub | not, seen: int[], steps: GStep[], at: int,
+                           fs: ValidityOf[], live: boolean, phase: int, kids: View[], inert: boolean[], k: int,
+                           free: boolean, keys: string, key: string, held: int, start: int, lo: int, kinst: InstRef }
+    // A call: the frame to run, and the memo after the call's own tests.
+    type GCall:struct = { f: GFrame, m: UseMemo }
+
+    fn gUse() -> int {
+        return 1;
     }
 
+    fn gKid() -> int {
+        return 2;
+    }
+
+    fn gPlain() -> int {
+        return 3;
+    }
+
+    fn gFrame(how: int, did: int, once: boolean, sub: Sub | not, seen: int[], steps: GStep[], fs: ValidityOf[], live: boolean,
+              kids: View[], inert: boolean[], free: boolean, key: string, held: int, start: int, lo: int, kinst: InstRef) -> GFrame {
+        return { how: how, did: did, once: once, sub: sub, seen: seen, steps: steps, at: 0, fs: fs, live: live, phase: 0,
+                 kids: kids, inert: inert, k: 0, free: free, keys: "", key: key, held: held, start: start, lo: lo, kinst: kinst };
+    }
+
+    // A frame whose list is given (no step to run): what a call that walks nothing returns.
+    fn gGiven(how: int, did: int, once: boolean, fs: ValidityOf[]) -> GFrame {
+        return gFrame(how, did, once, not, [], [], fs, false, [], [], false, "", 0, 0, 0, InstRef.Lexical(0));
+    }
+
+    // `f` moved on: its next step / kid, its list so far, its phase and kid keys.
+    fn gMoved(f: GFrame, at: int, fs: ValidityOf[], phase: int, k: int, keys: string) -> GFrame {
+        return { how: f.how, did: f.did, once: f.once, sub: f.sub, seen: f.seen, steps: f.steps, at: at, fs: fs, live: f.live,
+                 phase: phase, kids: f.kids, inert: f.inert, k: k, free: f.free, keys: keys, key: f.key, held: f.held,
+                 start: f.start, lo: f.lo, kinst: f.kinst };
+    }
+
+    // The fields `vs` names (`subst`, `seen`: as for a renders, Sub above), with the memo after the walk.
     fn namedFields(p: CoreProgram, r: DeclReach[], vs: View[], subst: Sub | not, seen: int[], m0: UseMemo) -> FieldsOut {
-        let out: ValidityOf[] = [];
         let m: UseMemo = m0;
-        for (const v of vs) {
-            const o: FieldsOut = viewFields(p, r, v, subst, seen, m);
-            out = addFields(out, o.fs);
-            m = o.m;
+        let st: GFrame[] = [gFrame(gPlain(), -1, false, subst, seen, gSteps(p, vs, subst), [], false, [], [], false, "", 0, 0, 0, InstRef.Lexical(0))];
+        let sp: int = 1;
+        let ret: ValidityOf[] = [];
+        let has: boolean = false;
+        for (; sp > 0; ) {
+            const f: GFrame = st[sp - 1];
+            let call: GCall | not = not;
+            if (has) {
+                has = false;
+                st[sp - 1] = gTaken(f, ret);
+            } else if (f.phase == 0 && f.at < f.steps.length) {
+                const s: GStep = f.steps[f.at];
+                st[sp - 1] = gMoved(f, f.at + 1, addFields(f.fs, stepFields(s)), 0, f.k, f.keys);
+                call = stepCall(p, r, s, f.seen, m);
+            } else if (f.phase == 0 && f.live) {
+                st[sp - 1] = gMoved(f, f.at, f.fs, 1, f.k, withFreeKeys("|", f.fs));
+            } else if (f.phase == 1 && f.k < f.kids.length) {
+                st[sp - 1] = gMoved(f, f.at, f.fs, 1, f.k + 1, f.keys);
+                if (f.k >= f.inert.length || !f.inert[f.k]) {
+                    const sub: Sub | not = f.sub;
+                    if (sub is given) call = kidFields(p, r, f.kids[f.k], sub, f.k, f.seen, m);
+                }
+            } else {
+                sp = sp - 1;
+                m = gEnd(f, m);
+                if (sp == 0) return { fs: f.fs, m: m };
+                ret = f.fs;
+                has = true;
+            }
+            if (call is given) {
+                m = call.m;
+                st[sp] = call.f;
+                sp = sp + 1;
+            }
         }
-        return { fs: out, m: m };
+        return { fs: [], m: m };
+    }
+
+    // A finished call's list `ys` merged into the frame that made it: in its kids phase by rendersFields'
+    // kid merge (below), otherwise by addFields.
+    fn gTaken(f: GFrame, ys: ValidityOf[]) -> GFrame {
+        if (f.phase == 1 && f.free) {
+            const known: string = f.keys;
+            const keep: ValidityOf[] = ys.filter(y => linkedField(y) || known.indexOf("|" + fieldKey(y) + "|") < 0);
+            return gMoved(f, f.at, f.fs.concat(keep), 1, f.k, withFreeKeys(known, keep));
+        }
+        return gMoved(f, f.at, addFields(f.fs, ys), f.phase, f.k, f.keys);
+    }
+
+    // What the call that made `f` did after its walk returned, on the memo: memoFields' store (s483, and
+    // the s484 r1 rule — DeclReach above) and useFields' `walked`; liveKidFields' kid-memo store.
+    fn gEnd(f: GFrame, m: UseMemo) -> UseMemo {
+        if (f.how == gUse()) {
+            let m1: UseMemo = m;
+            if (f.key != "") {
+                const back: UseMemo = skipped(m, f.lo);
+                m1 = back;
+                if (back.full.indexOf(f.did) < 0 && !(m.lo < f.start)) {
+                    const es: FieldMemo[] = back.es.concat([{ id: f.did, k: f.key, fs: f.fs }]);
+                    if (f.held + 1 >= useMemoCap()) {
+                        m1 = memoWith(back, es, back.full.concat([f.did]));
+                    } else {
+                        m1 = memoWith(back, es, back.full);
+                    }
+                }
+            }
+            if (f.once) m1 = walked(m1, f.did);
+            return m1;
+        }
+        if (f.how == gKid() && f.key != "") {
+            if (m.kfull.indexOf(f.did) >= 0) return m;
+            const ks: KidMemo[] = m.ks.concat([{ id: f.did, k: f.key, inst: f.kinst, fs: f.fs.filter(x => linkedField(x)) }]);
+            let kfull: int[] = m.kfull;
+            if (f.held + 1 >= useMemoCap()) kfull = kfull.concat([f.did]);
+            return kidMemoWith(m, ks, kfull);
+        }
+        return m;
+    }
+
+    // The steps of `vs` in walk order (the recursive walk's viewFields / elFields / instFields / armFields):
+    // an element's own binds, then its kids'; a use's slot content, then the use; each arm in order; a Star
+    // whose instance is nameable here. A row (`<each>`, a Tier-0 row) has a Reach of its own: no step.
+    fn gSteps(p: CoreProgram, vs: View[], subst: Sub | not) -> GStep[] {
+        let out: GStep[] = [];
+        for (const v of vs) { out = gStepsOf(p, v, subst, out); }
+        return out;
+    }
+
+    fn gStepsOf(p: CoreProgram, v: View, subst: Sub | not, out0: GStep[]) -> GStep[] {
+        let out: GStep[] = out0;
+        match v {
+            .El(attrs: attrs, kids: ks) :> {
+                const own: ValidityOf[] = ownFields(p, attrs, subst);
+                if (own.length > 0) out[out.length] = GStep.Fs(own);
+                for (const k of ks) { out = gStepsOf(p, k, subst, out); }
+            },
+            .Cond(arms: arms) :> {
+                for (const a of arms) {
+                    for (const b of a.body) { out = gStepsOf(p, b, subst, out); }
+                }
+            },
+            .Instance(decl: d, slot: sl) :> {
+                for (const b of sl) { out = gStepsOf(p, b, subst, out); }
+                out[out.length] = GStep.Use(d);
+            },
+            .Star(decl: d, inst: i) :> {
+                const inner: InstRef | not = nameable(p, i, subst);
+                if (inner is given) out[out.length] = GStep.Star(d, inner);
+            },
+            .Each :> {},
+            .Text :> {},
+            .RawText :> {},
+            .Dyn :> {},
+            .Slot :> {},
+            .Effect :> {},
+            .Run :> {},
+            .Init :> {},
+            .Request :> {},
+            .ResetOn :> {},
+            .Errors :> {},
+            .Reach :> {},
+            .Gather :> {}
+        }
+        return out;
+    }
+
+    fn stepFields(s: GStep) -> ValidityOf[] {
+        return match s {
+            .Fs(fs: fs) :> fs,
+            .Use(decl: d) :> [],
+            .Star(decl: d) :> []
+        };
+    }
+
+    fn stepCall(p: CoreProgram, r: DeclReach[], s: GStep, seen: int[], m: UseMemo) -> GCall | not {
+        return match s {
+            .Fs(fs: fs) :> not,
+            .Use(decl: d) :> useFields(p, r, d, seen, m),
+            .Star(decl: d, inst: i) :> starFields(p, r, d, i, seen, m)
+        };
     }
 
     // s484 (lane s484-lower-star-fans): each field's key is built once per call, and the keys seen so
@@ -6761,67 +6956,14 @@ ${
         };
     }
 
-    fn viewFields(p: CoreProgram, r: DeclReach[], v: View, subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
-        return match v {
-            .El(attrs: attrs, kids: ks) :> elFields(p, r, attrs, ks, subst, seen, m),
-            .Cond(arms: arms) :> armFields(p, r, arms, subst, seen, m),
-            .Instance(decl: d, slot: sl) :> instFields(p, r, d, sl, subst, seen, m),
-            .Star(decl: d, inst: i) :> starFields(p, r, d, i, subst, seen, m),
-            .Each(src: x) :> fieldsOut([], m),
-            .Text(text: x) :> fieldsOut([], m),
-            .RawText(text: x) :> fieldsOut([], m),
-            .Dyn(e: x) :> fieldsOut([], m),
-            .Slot :> fieldsOut([], m),
-            .Effect(deps: x) :> fieldsOut([], m),
-            .Run(body: x) :> fieldsOut([], m),
-            .Init(k: x) :> fieldsOut([], m),
-            .Request(deps: x) :> fieldsOut([], m),
-            .ResetOn(triggers: x) :> fieldsOut([], m),
-            .Errors(of: x) :> fieldsOut([], m),
-            .Reach(fields: fs) :> fieldsOut([], m),
-            .Gather(g: x) :> fieldsOut([], m)
-        };
-    }
-
-    // An element: its own binds, then its kids'.
-    fn elFields(p: CoreProgram, r: DeclReach[], attrs: Attr[], ks: View[], subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
-        const own: ValidityOf[] = ownFields(p, attrs, subst);
-        const o: FieldsOut = namedFields(p, r, ks, subst, seen, m);
-        return { fs: addFields(own, o.fs), m: o.m };
-    }
-
-    // A use: the slot content written at it (in this context), then the reach through it.
-    fn instFields(p: CoreProgram, r: DeclReach[], d: Sym, sl: View[], subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
-        const o1: FieldsOut = namedFields(p, r, sl, subst, seen, m);
-        const o2: FieldsOut = useFields(p, r, d, seen, o1.m);
-        return { fs: addFields(o1.fs, o2.fs), m: o2.m };
-    }
-
-    fn armFields(p: CoreProgram, r: DeclReach[], arms: CondArm[], subst: Sub | not, seen: int[], m0: UseMemo) -> FieldsOut {
-        let out: ValidityOf[] = [];
-        let m: UseMemo = m0;
-        for (const a of arms) {
-            const o: FieldsOut = namedFields(p, r, a.body, subst, seen, m);
-            out = addFields(out, o.fs);
-            m = o.m;
-        }
-        return { fs: out, m: m };
-    }
-
-    fn starFields(p: CoreProgram, r: DeclReach[], d: Sym, i: InstRef, subst: Sub | not, seen: int[], m: UseMemo) -> FieldsOut {
-        if (seen.indexOf(d.id) >= 0) return fieldsOut([], m);
-        const inner: InstRef | not = nameable(p, i, subst);
-        if (inner is not) return fieldsOut([], m);
-        return rendersFields(p, r, d, { decl: d, inst: inner, live: true }, seen, m);
-    }
-
     // s472 r1 (F1) — through a USE: its renders (and the uses it mounts, and
     // so on) in the not-yet-created mode — `.Lexical(0)` / its own handles /
     // its kids name nothing; a shared value bound there is named.
     // s483 (lane s483-lower-gate-memo): memoized — the key and why it is exact: FieldMemo above.
     // s484 (lane s484-lower-dense): a use node already walked in this root's walk is skipped where
     // that is exact (`once`) — why, and where: DeclReach above.
-    fn useFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> FieldsOut {
+    // s487: returns the frame to run (namedFields above); `walked` is applied when it ends (gEnd, `once`).
+    fn useFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> GCall {
         const once: boolean = seen.indexOf(d.id) < 0 && starFree(r, d);
         if (once) {
             const at: int = m.done.indexOf(d.id);
@@ -6830,14 +6972,18 @@ ${
                 // the memo first ("A memo hit at a skip", DeclReach above).
                 if (at < m.lo) {
                     const h: ValidityOf[] | not = memoHit(r, d, seen, m);
-                    if (h is given) return { fs: h, m: m };
+                    if (h is given) return { f: gGiven(gPlain(), d.id, false, h), m: m };
                 }
-                return { fs: [], m: skipped(m, at) };
+                return { f: gGiven(gPlain(), d.id, false, []), m: skipped(m, at) };
             }
         }
-        const o: FieldsOut = memoFields(p, r, d, seen, m);
-        if (once) return { fs: o.fs, m: walked(o.m, d) };
-        return o;
+        return memoFields(p, r, d, seen, m, once);
+    }
+
+    // A Star's node: walked live, unmemoized (liveKidFields below), unless its declaration is on the path.
+    fn starFields(p: CoreProgram, r: DeclReach[], d: Sym, inner: InstRef, seen: int[], m: UseMemo) -> GCall | not {
+        if (seen.indexOf(d.id) >= 0) return not;
+        return { f: rendersFields(p, r, gPlain(), d, { decl: d, inst: inner, live: true }, seen, "", 0, 0, 0, false, InstRef.Lexical(0)), m: m };
     }
 
     // Whether a walk of d's use node, finished in this root's walk, makes a later one name nothing new:
@@ -6860,29 +7006,26 @@ ${
         return not;
     }
 
-    // useFields' walk through the memo (s483).
-    fn memoFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo) -> FieldsOut {
+    // useFields' walk through the memo (s483). s487: the walk is the returned frame; its end (gEnd) applies
+    // the store rule below to its list, with `start` and the caller's `lo` kept in the frame.
+    fn memoFields(p: CoreProgram, r: DeclReach[], d: Sym, seen: int[], m: UseMemo, once: boolean) -> GCall {
         const sub: Sub = { decl: d, inst: InstRef.Lexical(0), live: false };
-        if (m.full.indexOf(d.id) >= 0) return rendersFields(p, r, d, sub, seen, m);
+        if (m.full.indexOf(d.id) >= 0) return { f: rendersFields(p, r, gUse(), d, sub, seen, "", 0, 0, 0, once, InstRef.Lexical(0)), m: m };
         const k: string = useKey(r, d, seen);
-        if (k == "") return rendersFields(p, r, d, sub, seen, m);
+        if (k == "") return { f: rendersFields(p, r, gUse(), d, sub, seen, "", 0, 0, 0, once, InstRef.Lexical(0)), m: m };
         let held: int = 0;
         for (const e of m.es) {
             if (e.id == d.id) {
-                if (e.k == k) return fieldsOut(e.fs, m);
+                if (e.k == k) return { f: gGiven(gUse(), d.id, once, e.fs), m: m };
                 held = held + 1;
             }
         }
         // `lo` from `start`: did this walk skip a node finished before it began? Then fold the caller's
         // `lo` back in (the least of the two), so the caller's own test still sees its earlier skips.
+        // When the walk ends (gEnd): back = skipped(its memo, the caller's lo); no store when d is `full`
+        // or the walk's `lo` dropped below `start`; else store, and `full` at useMemoCap() entries.
         const start: int = m.done.length;
-        const o: FieldsOut = rendersFields(p, r, d, sub, seen, lowAt(m, start));
-        const back: UseMemo = skipped(o.m, m.lo);
-        if (back.full.indexOf(d.id) >= 0) return { fs: o.fs, m: back };
-        if (o.m.lo < start) return { fs: o.fs, m: back };
-        const es: FieldMemo[] = back.es.concat([{ id: d.id, k: k, fs: o.fs }]);
-        if (held + 1 >= useMemoCap()) return { fs: o.fs, m: memoWith(back, es, back.full.concat([d.id])) };
-        return { fs: o.fs, m: memoWith(back, es, back.full) };
+        return { f: rendersFields(p, r, gUse(), d, sub, seen, k, held, start, m.lo, once, InstRef.Lexical(0)), m: lowAt(m, start) };
     }
 
     fn noMemo() -> UseMemo {
@@ -6908,9 +7051,9 @@ ${
         return { es: m.es, full: m.full, done: m.done, lo: lo, ks: m.ks, kfull: m.kfull };
     }
 
-    fn walked(m: UseMemo, d: Sym) -> UseMemo {
-        if (m.done.indexOf(d.id) >= 0) return m;
-        return { es: m.es, full: m.full, done: m.done.concat([d.id]), lo: m.lo, ks: m.ks, kfull: m.kfull };
+    fn walked(m: UseMemo, id: int) -> UseMemo {
+        if (m.done.indexOf(id) >= 0) return m;
+        return { es: m.es, full: m.full, done: m.done.concat([id]), lo: m.lo, ks: m.ks, kfull: m.kfull };
     }
 
     // At most this many keys per declaration are tried. Inside a dense render cycle (a ring of
@@ -6932,12 +7075,17 @@ ${
     // s486 (lane s486-gate-reach): the renders walked is the declaration's renders with its inert lists cut
     // (DeclReach.cut), and a kid inert in every context the renders is printed in (DeclReach.inert —
     // print.scrml does not construct its record) is passed over, its number kept (InertCx, gateDecls).
-    fn rendersFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m0: UseMemo) -> FieldsOut {
-        if (seen.indexOf(d.id) >= 0) return fieldsOut([], m0);
+    // s487: the walk is the frame returned (namedFields runs its steps, then — live — its kids); `how` … `kinst`
+    // are the calling function's (GFrame). A declaration on the path, not of p, or with no renders gives a
+    // frame with no step (its list is empty), which still ends as its caller's call does.
+    fn rendersFields(p: CoreProgram, r: DeclReach[], how: int, d: Sym, sub: Sub, seen: int[], key: string, held: int,
+                     start: int, lo: int, once: boolean, kinst: InstRef) -> GFrame {
+        const none: GFrame = gFrame(how, d.id, once, sub, seen, [], [], false, [], [], false, key, held, start, lo, kinst);
+        if (seen.indexOf(d.id) >= 0) return none;
         const x: Decl | not = declOf(p, d);
-        if (x is not) return fieldsOut([], m0);
+        if (x is not) return none;
         const whole: View[] | not = x.renders;
-        if (whole is not) return fieldsOut([], m0);
+        if (whole is not) return none;
         const at: int = reachAt(r, d.id);
         let rs: View[] = whole;
         let inert: boolean[] = [];
@@ -6946,46 +7094,30 @@ ${
             inert = r[at].inert;
         }
         const seen2: int[] = seen.concat([d.id]);
-        const o: FieldsOut = namedFields(p, r, rs, sub, seen2, m0);
-        let out: ValidityOf[] = o.fs;
-        let m: UseMemo = o.m;
         // s483 (lane s483-attr-trap; #2130 review INFO-1, gap g-boot-attr-forward-compile-exponential-s483):
         // a kid of a not-yet-created instance is itself a use — kidSub gives it the use's Sub, so
-        // kidFields would make exactly the call namedFields made already (viewFields `.Instance` →
-        // useFields, same `seen2`; every mounted instance is among the instances namedFields walks), and
+        // kidFields would make exactly the call the steps made already (gSteps `.Instance` →
+        // useFields, same `seen2`; every mounted instance is among the instances the steps walk), and
         // addFields keeps the first. Making it again doubled the work at every level: a chain of
         // components each rendering the next took time exponential in its depth (25 deep: 11 s; 30: over
-        // 300 s).
-        if (!sub.live) return { fs: out, m: m };
-        // s484 (lane s484-lower-star-fans): kid k's list is merged without a key test for its LINKED refs.
-        // When d is starFree, every linked ref in kid k's list is `.Kid(I, k, …)` wrapped in links
-        // (liveKidFields above) — never another kid's (another k). And when d's own renders holds no
-        // Star its views name an instance through (hasLiveStar with this Sub), the linked refs namedFields
-        // gave above are d's own: `I` itself and `.HandleOf(I, h)` — never `.Kid(I, …)`-rooted. So a linked
+        // 300 s). So a frame that is not live has no kids.
+        // s484 (lane s484-lower-star-fans): kid k's list is merged without a key test for its LINKED refs
+        // (`free`; gTaken). When d is starFree, every linked ref in kid k's list is `.Kid(I, k, …)` wrapped in
+        // links (liveKidFields above) — never another kid's (another k). And when d's own renders holds no
+        // Star its views name an instance through (hasLiveStar with this Sub), the linked refs the steps
+        // gave are d's own: `I` itself and `.HandleOf(I, h)` — never `.Kid(I, …)`-rooted. So a linked
         // field of kid k is new here. Its list is deduped already (addFields built it, or it is a stored
         // one, filtered and renamed one-to-one), so only its link-free fields (`.Shared`, another declaration's
         // `.Alias`) are tested, against the link-free keys so far. The same list as addFields, without
         // building and searching the long keys of the kids' fields (a chain of 400 Star kids each binding
         // its own field: `lower` 2.3 s with addFields here). Otherwise addFields, as before.
-        const free: boolean = starFree(r, d) && !hasLiveStar(p, rs, sub);
-        let keys: string = withFreeKeys("|", out);
-        let k = 0;
-        for (const v of mountedInstances(whole)) {
-            if (k >= inert.length || !inert[k]) {
-                const ko: FieldsOut = kidFields(p, r, v, sub, k, seen2, m);
-                if (free) {
-                    const known: string = keys;
-                    const keep: ValidityOf[] = ko.fs.filter(y => linkedField(y) || known.indexOf("|" + fieldKey(y) + "|") < 0);
-                    out = out.concat(keep);
-                    keys = withFreeKeys(keys, keep);
-                } else {
-                    out = addFields(out, ko.fs);
-                }
-                m = ko.m;
-            }
-            k = k + 1;
+        let kids: View[] = [];
+        let free: boolean = false;
+        if (sub.live) {
+            kids = mountedInstances(whole);
+            free = starFree(r, d) && !hasLiveStar(p, rs, sub);
         }
-        return { fs: out, m: m };
+        return gFrame(how, d.id, once, sub, seen2, gSteps(p, rs, sub), [], sub.live, kids, inert, free, key, held, start, lo, kinst);
     }
 
     // `keys` ("|"-separated, ending in "|") with the keys of the link-free fields of `fs` added.
@@ -7012,25 +7144,25 @@ ${
         };
     }
 
-    fn kidFields(p: CoreProgram, r: DeclReach[], v: View, sub: Sub, k: int, seen: int[], m: UseMemo) -> FieldsOut {
+    fn kidFields(p: CoreProgram, r: DeclReach[], v: View, sub: Sub, k: int, seen: int[], m: UseMemo) -> GCall | not {
         return match v {
             .Instance(decl: kd) :> liveKidFields(p, r, kd, kidSub(sub, k, kd), seen, m),
-            .El :> fieldsOut([], m),
-            .Text :> fieldsOut([], m),
-            .RawText :> fieldsOut([], m),
-            .Dyn :> fieldsOut([], m),
-            .Cond :> fieldsOut([], m),
-            .Each :> fieldsOut([], m),
-            .Slot :> fieldsOut([], m),
-            .Star :> fieldsOut([], m),
-            .Effect :> fieldsOut([], m),
-            .Run :> fieldsOut([], m),
-            .Init :> fieldsOut([], m),
-            .Request :> fieldsOut([], m),
-            .ResetOn :> fieldsOut([], m),
-            .Errors :> fieldsOut([], m),
-            .Reach :> fieldsOut([], m),
-            .Gather :> fieldsOut([], m)
+            .El :> not,
+            .Text :> not,
+            .RawText :> not,
+            .Dyn :> not,
+            .Cond :> not,
+            .Each :> not,
+            .Slot :> not,
+            .Star :> not,
+            .Effect :> not,
+            .Run :> not,
+            .Init :> not,
+            .Request :> not,
+            .ResetOn :> not,
+            .Errors :> not,
+            .Reach :> not,
+            .Gather :> not
         };
     }
 
@@ -7107,26 +7239,22 @@ ${
     // walked as before. A
     // Star's own node (starFields) is not memoized: its instance may have no links, and it is walked
     // once per `<*x/>`.
-    fn liveKidFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m: UseMemo) -> FieldsOut {
+    fn liveKidFields(p: CoreProgram, r: DeclReach[], d: Sym, sub: Sub, seen: int[], m: UseMemo) -> GCall {
         const n: int = links(sub.inst);
         if (!sub.live || n == 0 || seen.indexOf(d.id) >= 0 || m.kfull.indexOf(d.id) >= 0 || !starFree(r, d) || !mountFree(r, d)) {
-            return rendersFields(p, r, d, sub, seen, m);
+            return { f: rendersFields(p, r, gPlain(), d, sub, seen, "", 0, 0, 0, false, InstRef.Lexical(0)), m: m };
         }
         const k: string = kidKey(r, d);
-        if (k == "") return rendersFields(p, r, d, sub, seen, m);
+        if (k == "") return { f: rendersFields(p, r, gPlain(), d, sub, seen, "", 0, 0, 0, false, InstRef.Lexical(0)), m: m };
         let held: int = 0;
         for (const e of m.ks) {
             if (e.id == d.id) {
-                if (e.k == k) return fieldsOut(rebasedFields(e.fs, links(e.inst), sub.inst), m);
+                if (e.k == k) return { f: gGiven(gPlain(), d.id, false, rebasedFields(e.fs, links(e.inst), sub.inst)), m: m };
                 held = held + 1;
             }
         }
-        const o: FieldsOut = rendersFields(p, r, d, sub, seen, m);
-        if (o.m.kfull.indexOf(d.id) >= 0) return o;
-        const ks: KidMemo[] = o.m.ks.concat([{ id: d.id, k: k, inst: sub.inst, fs: o.fs.filter(f => linkedField(f)) }]);
-        let kfull: int[] = o.m.kfull;
-        if (held + 1 >= useMemoCap()) kfull = kfull.concat([d.id]);
-        return { fs: o.fs, m: kidMemoWith(o.m, ks, kfull) };
+        // stored when the walk ends (gEnd): its linked part, unless d is `kfull` by then; `kfull` at useMemoCap()
+        return { f: rendersFields(p, r, gKid(), d, sub, seen, k, held, 0, 0, false, sub.inst), m: m };
     }
 
     // The kid memo's key for a live walk of d: the declaration alone (liveKidFields above) — "" when d
