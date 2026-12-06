@@ -3298,7 +3298,8 @@ ${
                 // the reported token is depth 0: a stray closer reported there (`= )`) is the
                 // fault, not a step out of the region
                 lost = !tk(x, ";");
-                depth = Math.max(0, lostDepthStep(x));
+                depth = 0;
+                if (lostDepthStep(x) > 0) depth = 1;
             } else {
                 if (lost && depth <= 0 && tk(x, ";")) lost = false;
                 depth = depth + lostDepthStep(x);
