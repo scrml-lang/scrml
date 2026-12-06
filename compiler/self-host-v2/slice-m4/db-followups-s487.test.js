@@ -419,9 +419,11 @@ describe("item 4 (reverted): an envelope whose database cannot be opened is a se
   test("the gate is released after the refused envelope: the next envelope fails at once, not behind it", async () => {
     const m = missingRef("env-gate");
     await expect(rt.envelope(m.conn, async () => 1, true, "IMMEDIATE")).rejects.toThrow();
-    const t0 = Date.now();
-    await expect(rt.envelope(m.conn, async () => 1, true, "IMMEDIATE")).rejects.toThrow();
-    expect(Date.now() - t0).toBeLessThan(1000);
+    const second = rt.envelope(m.conn, async () => 1, true, "IMMEDIATE").then(() => "resolved", () => "rejected");
+    let timer;
+    const outcome = await Promise.race([second, new Promise((res) => { timer = setTimeout(() => res("still waiting on the gate"), 1000); })]);
+    clearTimeout(timer);
+    expect(outcome).toBe("rejected");
   });
   test("a BEGIN that fails is a server error (§8.9.2 Amendment S474 item 1): the call throws, nothing of the body runs", async () => {
     const issued = [];
