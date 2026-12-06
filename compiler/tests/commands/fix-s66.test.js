@@ -2324,6 +2324,16 @@ describe("§26 S487 — idempotence on the conformance case sources", () => {
     expect(r2.output).toBe(r1.output);
   });
 
+  test("(b) a no-`<program>` file the wrap leaves alone (no top-level markup but a `<match>`) keeps its legacy declaration in `${}`", () => {
+    const src = "${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n}\n<match for=Phase on=@phase>\n  <Idle>\n    <p>Idle</p>\n  </>\n  <Ready>\n    <p>Ready</p>\n  </>\n</match>\n";
+    for (const opts of [NOVERIFY, TWIN]) {
+      const { r1, r2 } = runs(src, opts);
+      expect(r1.output).toBe(src);
+      expect(reasons(r1)).toContain("may not stand inside a `${}` logic block");
+      expect(r2.output).toBe(r1.output);
+    }
+  });
+
   test("(c) verify:false — an unwrap that drops a legacy declaration's initializer in impl#1's reading is refused", () => {
     const src = "${\n    <count> = 2\n    <names> = [\"a\", \"b\"]\n    <total> = ${ @names.length }\n    const <doubled> = ${ @count * 2 }\n}\n<p id=\"t\">Total: ${@total}</>\n";
     const { r1, r2 } = runs(src, NOVERIFY);

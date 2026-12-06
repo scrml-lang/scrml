@@ -4107,15 +4107,16 @@ export function fixS66(source, opts = {}) {
   // ---- S480 / S487 item 1 (b): no §66 declaration is left standing inside a `${}` -----------------
   // S480: "a §66 cell declaration may not stand inside a `${}` logic block". A declaration rewritten in
   // a top-level `${}` leaves it only through that block's unwrap / split edits; when they were refused
-  // (seed order, a shared line) or withdrawn (impl#1 reads the restructured file differently), the
-  // rewrite is withdrawn too and reported. Left in place, the next run — which cannot read a §66 opener
+  // (seed order, a shared line), withdrawn (impl#1 reads the restructured file differently) or never
+  // planned (a no-`<program>` file that is not wrapped — e.g. one with no top-level markup but a
+  // `<match>`), the rewrite is withdrawn too and reported. Left in place, the next run — which cannot read a §66 opener
   // as a declaration — unwrapped the block, so a second run changed the first run's output.
   const logicOf = (stack) => {
     for (let i = stack.length - 1; i >= 0; i--) if (stack[i].kind === "logic" && !stack[i]._synthetic) return stack[i];
     return null;
   };
   const leavesItsBlock = (L) => edits.some((ed) => ed.rule === "unwrap-logic" && ed.block === L.span?.start);
-  const IN_LOGIC = "a §66 declaration may not stand inside a `${}` logic block (S480), and this block is not unwrapped (reported above) — reported, untouched";
+  const IN_LOGIC = "a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched";
   for (const [name, ce] of [...cellEdits]) {
     const at = edits.indexOf(ce.ed);
     if (at < 0) continue;
