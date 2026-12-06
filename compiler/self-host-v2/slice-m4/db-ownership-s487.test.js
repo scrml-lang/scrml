@@ -305,6 +305,24 @@ describe("run time: a missing REFERENCED database is not a whole-server refusal 
     // between a request's admission and its use: the file is there, but uninspected
     expect(() => conn.open()).toThrow(/has not yet passed the tenant check/);
   });
+  test("while its inspection is still running, a request already in flight cannot use it either", async () => {
+    const root = freshDir("med1-inflight");
+    const file = join(root, "app.db");
+    let release;
+    const held = new Promise((r) => { release = r; });
+    // the host answers the catalogue question, slowly: the inspection is in progress until `release`
+    const host = { root, log: () => {}, respond: plainRespond, tenantRelations: async () => { await held; return ["orders"]; } };
+    const conn = rt.connection(host, { driver: "sqlite", target: "./app.db", file: "app.scrml", owner: false });
+    const srv = rt.server(host, [], [conn]);
+    seed(file, ["CREATE TABLE orders (id INTEGER, tenant_id INTEGER)"]);
+    const probe = post(srv, "/_scrml/health", [], GET);   // starts the inspection
+    await Promise.resolve();
+    expect(() => conn.open()).toThrow(/has not yet passed the tenant check/);
+    release();
+    expect((await probe).status).toBe(503);
+    expect(conn.awaitingSeed).toBe(true);   // the inspection found an undeclared table: still never used
+    expect(() => conn.open()).toThrow(/has not yet passed the tenant check/);
+  });
   test("a directory at the referenced path does not count: the startup line is printed, health 503, the use fails naming it", async () => {
     const root = freshDir("low2-dir");
     const file = join(root, "app.db");
