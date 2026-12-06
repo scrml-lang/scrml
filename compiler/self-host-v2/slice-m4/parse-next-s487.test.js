@@ -156,3 +156,115 @@ describe("#2250 NIT-2 — every parse message names an invisible character it pr
     expect(mods.lex.codePointLabel(0xE0001)).toBe("U+E0001");
   });
 });
+
+describe("g-boot-expr-typeof-in-operators-s487 — `typeof`, `in`, `instanceof` are read, and refused by name", () => {
+  // §7.2: "All JavaScript that is valid in a Bun execution context is valid inside `${ }`, except
+  // the constructs §7.2.1 excludes" — §7.2.1 excludes none of the three. The bootstrap's analyzer
+  // and printer do not build them yet (ast.scrml has no node for them), so the parser reads each
+  // at its ECMAScript precedence and refuses it by name (E-BOOTSTRAP-UNSUPPORTED), never as a
+  // malformed program and never compiled to wrong JavaScript.
+  const D = (body) => `<program>
+    type E:enum = { Bad }
+    let <msg:string="none"/>
+    let <n:int=0/>
+    let <o:int=0/>
+${body}
+    <main><p>\${@msg}</p></main>
+</program>
+`;
+  const fb = (s) => D(`    function f() { ${s} }`);
+  const codes = (src) => errs(src).map((d) => d.code);
+  const refusals = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED");
+
+  for (const [s, op] of [
+    ["const t: string = typeof @n;", "typeof"],
+    ["const b: bool = \"a\" in @o;", "in"],
+    ["const b: bool = @n instanceof @o;", "instanceof"],
+    ["const b: bool = !(\"a\" in @o);", "in"],
+    ["const t: string = typeof (@n + 1);", "typeof"],
+  ]) {
+    test(`\`${s}\`: one refusal naming \`${op}\` and nothing else (red on main)`, () => {
+      const src = fb(s);
+      expect(codes(src), s).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      const r = refusals(src)[0];
+      expect(r.message).toContain("`" + op + "`");
+      expect(r.message).toContain("§7.2");
+      expect(r.span.start).toBe(src.indexOf(op + " ", src.indexOf("function f()")));
+    });
+  }
+
+  test("in a cell's own value and in a value `match` arm (red on main: E-PARSE-EXPECTED / E-PARSE-ARM)", () => {
+    for (const body of [
+      "    let <t:string=(typeof @n)/>",
+      "    let <b:bool=(\"a\" in @o)/>",
+      "    const t: string = match @n { 0 :> typeof @n, _ :> \"x\" };",
+    ]) {
+      const src = D(body.startsWith("    const") ? "    function f() { " + body.trim() + " }" : body);
+      expect(codes(src), body).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    }
+  });
+
+  // precedence (ECMAScript): `in` / `instanceof` at the relational level (with `<`), above `==`
+  // and below `+`; `typeof` a unary operator. Seen in the refused node's span: the refusal is
+  // reported once, at the operator, over the operand(s) its precedence gives it.
+  const exprSpan = (src) => {
+    const p = mods.parse.parseFile("t.scrml", src, 1);
+    const hits = [];
+    const walk = (x) => {
+      if (Array.isArray(x)) { x.forEach(walk); return; }
+      if (x === null || typeof x !== "object") return;
+      if (x.k !== undefined && kindName(x.k) === "Recovered" && x.span) hits.push(src.slice(x.span.start, x.span.end));
+      for (const v of Object.values(x)) walk(v);
+    };
+    walk(p.ast.items);
+    return hits;
+  };
+  const kindName = (k) => (typeof k === "object" && k !== null ? k.variant : k);
+
+  test("`in` binds tighter than `==` and looser than `+`", () => {
+    expect(exprSpan(fb("const b: bool = @n == 1 + 2 in @o;"))).toEqual(["1 + 2 in @o"]);
+    expect(exprSpan(fb("const b: bool = @n instanceof @o == true;"))).toEqual(["@n instanceof @o"]);
+  });
+
+  test("`typeof` takes one unary operand: `typeof @n + 1` refuses `typeof @n`", () => {
+    expect(exprSpan(fb("const t: string = typeof @n + \"x\";"))).toEqual(["typeof @n"]);
+  });
+
+  test("`in` is left-associative with `<`: `@n < 1 in @o` reads `(@n < 1) in @o`", () => {
+    expect(exprSpan(fb("const b: bool = @n < 1 in @o;"))).toEqual(["@n < 1 in @o"]);
+  });
+
+  test("`for (… in …)` is still E-CTRL-011 (§49 has one `for`, with `of`)", () => {
+    for (const s of ["for (const k in @o) { g(1, 2); }", "for (k in @o) { g(1, 2); }"]) {
+      expect(codes(fb(s)), s).toEqual(["E-CTRL-011"]);
+    }
+  });
+
+  test("an unquoted attribute value still stops at the keyword test: E-ATTR-UNQUOTED-OPERATOR (§5.2)", () => {
+    for (const [attr, w] of [["hidden=@n in @o", "in"], ["hidden=@n instanceof @o", "instanceof"]]) {
+      const ds = errs(D(`    <div><p ${attr}>x</p></div>`));
+      expect(ds.map((d) => d.code), attr).toEqual(["E-ATTR-UNQUOTED-OPERATOR"]);
+      expect(ds[0].message).toContain("`" + attr + "`");
+      expect(ds[0].message).toContain("and `" + w + "` after it");
+    }
+    const h = errs(D("    function g() { }\n    <div><button onclick=g() in>x</button></div>"));
+    expect(h.map((d) => d.code)).toEqual(["E-ATTR-UNQUOTED-OPERATOR"]);
+    expect(h[0].message).toContain("no right operand");
+  });
+
+  test("an event handler's value is an expression: `in` with an operand is the refusal by name", () => {
+    const h = errs(D("    function g() { }\n    <div><button onclick=g() in @o>x</button></div>"));
+    expect(h.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(h[0].message).toContain("`in`");
+  });
+
+  test("a parenthesized attribute value reads it (red on main: E-PARSE-EXPECTED)", () => {
+    expect(codes(D("    <div><p hidden=(@n in @o)>x</p></div>"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+
+  test("`in` is still a name where an operand stands: no operator there", () => {
+    // `in` is a reserved word: as an operand it is the parser's report, as before
+    expect(codes(fb("const b: bool = in;")).length).toBeGreaterThan(0);
+    expect(codes(fb("const b: bool = in;"))).not.toContain("E-BOOTSTRAP-UNSUPPORTED");
+  });
+});
