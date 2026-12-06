@@ -2523,6 +2523,18 @@ describe("§28 S487 r1 — every rewritten declaration is checked, by node, not 
         expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3, 4, second]);
       }
     }
+    // with no untyped reader (`<h>`) the refusal does not grow, so there is no second pass to catch the
+    // first `<c>` late: the node lookup is all that withdraws it
+    const pageNoGrow = wrapP(`<b> = 5 + 3\n<c>: int = @b\n<page route="/x">\n  <c>: int = @b + 1\n  <p>\${@c}</p>\n</page>\n<p>\${@b / 2}\${@c}</p>`);
+    const sideNoGrow = wrapP(`<b> = 5 + 3\n<c>: int = @b\n<c>: int = @b + 1\n<p>\${@b / 2}\${@c}</p>`);
+    for (const [src, second] of [[pageNoGrow, 5], [sideNoGrow, 4]]) {
+      for (const [, opts] of MODES) {
+        const r = fixS66(src, opts);
+        expect(r.output).toContain("\n<c>: int = @b\n");
+        expect(r.output).not.toContain("<c:int");
+        expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3, second]);
+      }
+    }
   });
 
   // NIT-1: the (c) reading key's initializer TEXT is load-bearing on its own. Inside `${}` impl#1
