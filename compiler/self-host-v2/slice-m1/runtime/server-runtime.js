@@ -382,10 +382,20 @@ export function connection(host, desc) {
       return sql;
     },
     // s487-db-followups r2: the connection the tenant gate opened and inspected (`admitSeed`)
-    // becomes this handle's connection — never reopened by path afterwards
+    // becomes this handle's connection — never reopened by path afterwards. s487-db-latent
+    // (#2256 review-r2 LOW-r2-1): it REPLACES any connection the handle still holds (closed), never
+    // the other way round — what the gate inspected is what the handle serves.
     adopt(opened) {
-      if (sql === null) sql = opened;
-      else opened.close();
+      if (sql !== null && sql !== opened) closeQuietly(sql);
+      sql = opened;
+    },
+    // s487-db-latent (LOW-r2-1): close and forget the cached connection — a handle marked awaiting
+    // its seed (markReferencedMissing) keeps nothing opened on a file that has not passed the gate
+    drop() {
+      if (sql === null) return;
+      const was = sql;
+      sql = null;
+      closeQuietly(was);
     },
     log(line) { logLine(host, line); },
     // s474 (U1e): the §19.10.6 gate — one owner on the connection at a time
@@ -1049,13 +1059,28 @@ function markReferencedMissing(host, conn) {
     // refused the WHOLE server. Should the recorded root appear (or the path resolve), the file is
     // inspected before its first use, as any seeded file is.
     conn.awaitingSeed = true;
+    conn.drop();
     logLine(host, `${messageOf(e)}; every use of it fails, and /_scrml/health answers 503, until it can be located and has passed the tenant check (§47.14, §14.8.10)`);
     return true;
   }
   if (isRegularFile(filename)) return false;
+  // s487-db-latent (#2256 review-r2 LOW-r2-1): a handle used before this `server()` (one host object
+  // reused across `server()` calls — a hot reload, a multi-module entry) holds a connection on the file
+  // that is gone. It is closed and dropped here, so the seed that later passes the gate is the file
+  // the handle serves (admitSeed → adopt), never the old, never-inspected one.
   conn.awaitingSeed = true;
+  conn.drop();
   logLine(host, `scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) is only referenced by this program and does not exist${pathExists(filename) ? " as a regular file (a directory does not count)" : ""}; every use of it fails, and /_scrml/health answers 503, until it is seeded and has passed the tenant check (§8.1.1, §47.14, §14.8.10)`);
   return true;
+}
+
+// Close a connection the handle no longer holds; a close that throws or rejects is not the caller's
+// failure (the connection is unreachable either way).
+function closeQuietly(s) {
+  try {
+    const p = s.close();
+    if (p && typeof p.then === "function") p.then(undefined, () => {});
+  } catch { /* already closed, or never opened */ }
 }
 
 // Whether a referenced database marked missing at startup is there now (a regular file).
