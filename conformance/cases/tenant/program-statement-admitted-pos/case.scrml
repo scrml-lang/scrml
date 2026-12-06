@@ -14,5 +14,5 @@
             return 1;
         }
     }
-    <button onclick=${ setup() }>setup</button>
+    <button onclick={ setup() !{ _ :> return }; }>setup</button>
 </program>
