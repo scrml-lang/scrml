@@ -158,3 +158,105 @@ describe("Q2 — a `form=\"id\"` control inside inert `<template>` content does 
     expect(run(src).diags.map((d) => d.code)).toContain("E-FORM-OWNER-UNRESOLVED");
   });
 });
+
+// s486-analyze-next (#2239 review MED-1, ~/.cache/scrml/review/s486-2239rev/nv/p9; probes P9 P10 Q6 P12) — a
+// `<template>` inside a CHILD FIELD's `renders`, shown through `<*em3/>`: the walk inlines that renders in place
+// (the same place lower.scrml lowers it), but the "does the program hold a `<template>`" gate read only the
+// declarations' renders and state-child bodies, so the index came back empty and the control counted: the form
+// got `novalidate` + `data-scrml-gated="kq.em3"` with nothing gated, and Chromium ran `save()` with the native
+// `required` `n` empty. Now no `novalidate` (§55.17.2 rule 2: "Every `novalidate` form is a gated form").
+describe("#2239 review MED-1 — a `<template>` in a child field's `renders`, reached through `<*em3/>`", () => {
+  const KF = (fieldRenders, renders = `<span><*em3/></span>`) => `<kq note:string="n">
+    let <em3:string="" req length(>=5)/>
+        renders ${fieldRenders}
+</>
+renders ${renders}`;
+  const FORM = (decls, inner) => `<program>
+let <calls:int=0/>
+${decls}
+function save() { @calls = @calls + 1; }
+<main id="o">
+<form id="f" onsubmit=save()><input name="n" required/>${inner}<button id="go" type="submit">s</button></form>
+<b id="after">\${@calls}</b>
+</main>
+</program>
+`;
+  async function nativeOnly(src) {
+    expect(gatedBy(clean(src))).toEqual([]);
+    await loadProgram(clean(src).core, "s486gi-" + seq++);
+    const f = $("form");
+    expect(f.hasAttribute("novalidate")).toBe(false);
+    expect(f.hasAttribute("data-scrml-gated")).toBe(false);
+    expect(f.checkValidity()).toBe(false);   // `n` is empty and `required`: the browser's own check blocks
+  }
+  const TPL = `<template><input type="email" bind:value=@em3/></template>`;
+  test("p9 — `<*kq/>` in the form: no `novalidate`, no `data-scrml-gated`, the native check stays", async () => {
+    await nativeOnly(FORM(KF(TPL), `<*kq/>`));
+  });
+  test("P10 — the same through a use `<kq/>`", async () => {
+    await nativeOnly(FORM(KF(TPL), `<kq/>`));
+  });
+  test("Q6 — the `<template>` nested in a `<span>` of the field's renders", async () => {
+    await nativeOnly(FORM(KF(`<span>${TPL}</span>`), `<*kq/>`));
+  });
+  test("control (nv/ctl) — the field's control live in a `<span>`: gated, `novalidate`, the empty value blocks", async () => {
+    const src = FORM(KF(`<span><input type="email" bind:value=@em3/></span>`), `<*kq/>`);
+    expect(gatedBy(clean(src))).toEqual(["this form's submit is gated by: kq.em3"]);
+    expect(await novalidate(src)).toBe(true);
+    submit();
+    expect($("#after").textContent).toBe("0");
+  });
+  test("P11 — the field's live control shown only by a `<*em3/>` inside a `<template>`: not counted", async () => {
+    await nativeOnly(FORM(KF(`<input type="email" bind:value=@em3/>`, `<span><template><*em3/></template></span>`), `<kq/>`));
+  });
+  // #2239 review LOW-1: the per-element "live wins" merge — the same control printed inside a `<template>` AND
+  // live — is load-bearing in the fail-OPEN direction (mutant M1 dropped it: the form lost its gate, an invalid
+  // live value submitted).
+  test("P12 — the field's control shown both inside a `<template>` and live: the live one gates", async () => {
+    const src = FORM(KF(`<input type="email" bind:value=@em3/>`, `<span><template><*em3/></template><*em3/></span>`), `<kq/>`);
+    expect(gatedBy(clean(src))).toEqual(["this form's submit is gated by: kq.em3"]);
+    expect(await novalidate(src)).toBe(true);
+    submit();
+    expect($("#after").textContent).toBe("0");
+    const live = [...document.querySelectorAll("input[type=email]")];
+    expect(live.length).toBe(1);
+    live[0].value = "abcdef";
+    live[0].dispatchEvent(new window.Event("input", { bubbles: true }));
+    submit();
+    expect($("#after").textContent).toBe("1");
+  });
+});
+
+// s486-analyze-next — an element no walk reaches, in a program holding a `<template>`, fails CLOSED: it binds
+// (the form is listed, so lower prints its gate) but adds no `novalidate` (the native checks stay armed). Either
+// answer alone fails open one way: "live" gives `novalidate` with nothing gated when lower cuts it; "inert" gives
+// no gate at all when lower keeps it. A declaration printed nowhere is such markup: its form keeps the gate,
+// and (unlike before) takes no `novalidate`.
+describe("an element no walk reaches: gated, no `novalidate` (fail closed)", () => {
+  const SRC = (tpl) => `<program>
+let <calls:int=0/>
+let <email:string="" req length(>=5)/>
+<dd note:string="d">
+    let <z:int=0/>
+</>
+renders <form id="g" onsubmit=save()><input type="email" bind:value=@email/><button type="submit">s</button></form>
+function save() { @calls = @calls + 1; }
+<main id="o">
+${tpl}
+<form id="f" onsubmit=save()><input name="n" required/><button id="go" type="submit">s</button></form>
+<b id="after">\${@calls}</b>
+</main>
+</program>
+`;
+  const formAttrs = (r) => {
+    const dd = r.core.decls.find((d) => d.sym.hint === "dd");
+    const form = dd.renders.find((v) => v.variant === "El" && v.data.tag === "form");
+    return form.data.attrs.map((a) => (a.variant === "Static" ? a.data.name : a.variant)).filter((n) => n === "Gate" || n === "novalidate");
+  };
+  test("`<dd>` is printed nowhere and the program holds a `<template>`: its form is gated, without `novalidate`", () => {
+    expect(formAttrs(clean(SRC(`<template><p>t</p></template>`)))).toEqual(["Gate"]);
+  });
+  test("control — no `<template>` in the program: nothing is inert, every element counts as before", () => {
+    expect(formAttrs(clean(SRC("")))).toEqual(["Gate", "novalidate"]);
+  });
+});

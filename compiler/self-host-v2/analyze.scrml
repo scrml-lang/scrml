@@ -31953,20 +31953,38 @@ ${
         return false;
     }
 
+    // Does any markup the walk can reach hold a `<template>`? Every declaration's renders, its state-child
+    // bodies and its fields' own `renders` (a `<*f/>` site inlines one in place — ihStarFact .MInline),
+    // child fields' included. s486 (lane s486-analyze-next; #2239 review MED-1): the gate read renders and
+    // state bodies only, so a `<template>` in a child field's `renders` (`let <em3 …/> renders
+    // <template>…</template>`, shown by `<*em3/>`) left the index empty and its control counted. The gate
+    // must answer yes whenever lower.scrml's (inertCx: a `template` in any Core renders, the inlined field
+    // markup included) does.
+    fn ihAnyTpl(g: Globals) -> boolean {
+        for (const ds of g.decls) {
+            if (ihHasTpl(rendersNodes(ds))) return true;
+            for (const sb of stateBodyLists(ds)) { if (ihHasTpl(sb)) return true; }
+            for (const fd of fieldDecls(ds)) { if (ihDeclHasTpl(fd)) return true; }
+        }
+        return false;
+    }
+
+    fn ihDeclHasTpl(d: ADecl) -> boolean {
+        if (ihHasTpl(rendersOf(d))) return true;
+        for (const c of d.body) {
+            for (const sc of stateChildOf(c)) { if (ihHasTpl(sc.body)) return true; }
+        }
+        for (const cf of childFields(d.body)) { if (ihDeclHasTpl(cf)) return true; }
+        return false;
+    }
+
     fn inertHandleMsg(u: IhUse) -> string {
         return "`as=" + u.name + "` on `<" + u.tag + ">` names a use inside an HTML `<template>`'s content, which is inert (SPEC §24.6): the use is never mounted wherever the `<template>` is printed, so the handle `@" + u.name + "` could never name a mounted instance — remove `as=" + u.name + "`, or move `<" + u.tag + ">` out of the `<template>`";
     }
 
     fn inertHandleDiags(g: Globals, st0: AS) -> AS {
         if (g.handles.length == 0) return st0;
-        let any: boolean = false;
-        for (const ds of g.decls) {
-            if (!any && ihHasTpl(rendersNodes(ds))) any = true;
-            if (!any) {
-                for (const sb of stateBodyLists(ds)) { if (ihHasTpl(sb)) any = true; }
-            }
-        }
-        if (!any) return st0;
+        if (!ihAnyTpl(g)) return st0;
         const t: IhTab = ihSlotTable(g, st0);
         const ctx: string[][] = ihCtxTable(g, st0, t);
         let st: AS = st0;
@@ -31995,18 +32013,27 @@ ${
     // content is NOT counted toward its form's gate, and a `form="id"` control there does not join one).
     // An element is inert when it is reached, and at inert positions only (core.scrml allInert), in the
     // walk inertHandleDiags makes — each declaration's renders in the contexts it is printed in (ihCtxTable),
-    // slot content at its `<slot/>` sites' positions (ihSlotTable). One that no walk reaches (a declaration
-    // printed nowhere, a state body only print reaches) is not judged inert: it counts, as before. The
-    // index: `ix[nid] == 1` for an inert element; [] when the program holds no `<template>`.
+    // slot content at its `<slot/>` sites' positions (ihSlotTable), a `<*f/>` field's `renders` / state
+    // arms in place at the site (ihStarFact).
+    // s486 (lane s486-analyze-next; #2239 review MED-1) — AN ELEMENT NO WALK REACHES fails CLOSED. The
+    // two answers it could get are each fail-open in one direction, because lower.scrml prints the gate
+    // only on a form analyze lists (noValidate: `gated`) and fills it by its own cut (gateDecls):
+    //  - "live" (it carries, and it binds): when lower cuts it, the form gets `novalidate` with nothing
+    //    gated — the author's native `required` turned off by nothing (§55.17.2 rule 2: every
+    //    `novalidate` form is a gated form);
+    //  - "inert" (neither): when lower keeps it, the form may get no gate at all — an invalid live value
+    //    submits.
+    // So an unreached element still BINDS (elemBound: the form is listed, lower prints the gate and
+    // fills it with what it keeps) but adds no `novalidate` (elemCarries, the form-owner join's
+    // `carries`): the gate stays, the browser's native constraints stay armed. Either way validation is
+    // enforced. (What no walk reaches: markup printed nowhere — a declaration no site reaches — and markup
+    // ihElem does not descend into: a `<slot>`'s own children, the children of `<errors>` / `<db>`. On the
+    // #2239 review's 3,122 static programs no form's `novalidate`, gate or I-FORM-SUBMIT-GATED changed.)
+    // The index: [] when the program holds no `<template>` (nothing is inert — everything counts, as
+    // before); else one entry per nid up to the highest reached: 1 inert, -1 live, 0 not reached (and a
+    // nid past the end is not reached).
     fn inertElemIndex(g: Globals, sa: AS) -> int[] {
-        let any: boolean = false;
-        for (const ds of g.decls) {
-            if (!any && ihHasTpl(rendersNodes(ds))) any = true;
-            if (!any) {
-                for (const sb of stateBodyLists(ds)) { if (ihHasTpl(sb)) any = true; }
-            }
-        }
-        if (!any) return [];
+        if (!ihAnyTpl(g)) return [];
         const t0: IhTab = ihSlotTable(g, sa);
         const ctx: string[][] = ihCtxTable(g, sa, t0);
         // the final table (`done`: its live default applies, as in inertHandleDiags), recording positions
@@ -32020,18 +32047,27 @@ ${
             dead = dead.concat(o.dead);
             i = i + 1;
         }
-        if (dead.length == 0) return [];
         let top: int = -1;
         for (const n of dead) { if (n > top) top = n; }
-        let ix: int[] = minusOnes(top + 1);
+        for (const n of live) { if (n > top) top = n; }
+        let ix: int[] = minusOnes(top + 1).map(x => 0);
         for (const n of dead) { if (n >= 0) ix[n] = 1; }
-        for (const n of live) { if (n >= 0 && n <= top) ix[n] = -1; }
+        // live wins: an element printed at some live position is shown there (#2239 review LOW-1, probe P12)
+        for (const n of live) { if (n >= 0) ix[n] = -1; }
         return ix;
     }
 
+    /** Is `nid` inside inert content (reached, at inert positions only)? It binds, carries and gates nothing. */
     fn inertAt(ix: int[], nid: int) -> boolean {
         if (nid < 0 || nid >= ix.length) return false;
         return ix[nid] == 1;
+    }
+
+    /** Is `nid` an element no walk reached in a program holding a `<template>`? It binds but carries nothing (inertElemIndex). */
+    fn unreachedAt(ix: int[], nid: int) -> boolean {
+        if (ix.length == 0 || nid < 0) return false;
+        if (nid >= ix.length) return true;
+        return ix[nid] == 0;
     }
 
     fn mkMetaPre() -> string {
@@ -65721,6 +65757,13 @@ ${
             // judged — an unresolved owner stays E-FORM-OWNER-UNRESOLVED, fail closed)
             let r: OwnerPass = judgeOwner(w, computedForm, c);
             if (inertAt(inert, c.e.nid)) r = { diags: r.diags, ext: [] };
+            // s486-analyze-next: a control no walk reached joins (its form keeps the gate) but adds no
+            // `novalidate` (fail closed — inertElemIndex)
+            if (unreachedAt(inert, c.e.nid)) {
+                let quiet: ExtCtl[] = [];
+                for (const x of r.ext) { quiet = quiet.concat([{ form: x.form, names: x.names, carries: false, span: x.span, file: x.file }]); }
+                r = { diags: r.diags, ext: quiet };
+            }
             diags = diags.concat(r.diags);
             ext = ext.concat(r.ext);
         }
@@ -66298,7 +66341,9 @@ ${
 
     fn elemCarries(cx: CarryCx, e: AElem, done: int[]) -> CarryOut {
         if (inertAt(cx.inert, e.nid)) return noCarry(done);   // s486-analyze-inert-gate: inert content (§24.6)
-        if (!ownsOtherForm(cx.t, e)) {
+        // s486-analyze-next: an element no walk reached carries no `novalidate` (fail closed — inertElemIndex);
+        // its kids and expansion keep their own verdicts
+        if (!ownsOtherForm(cx.t, e) && !unreachedAt(cx.inert, e.nid)) {
             for (const a of e.attrs) {
                 if (lowersAttrs(attrFact(cx.t.attrs, a.nid))) return { yes: true, done: done };
             }
