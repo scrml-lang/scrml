@@ -162,3 +162,40 @@ describe("#2259 NIT-2 — an unparenthesized `in` in a counted head's initialize
     expect(ms[0]).toContain("it is valid JavaScript in a logic body (§7.2)");
   });
 });
+
+describe("#2259 NIT-3 — a spaced minus in an arm head is refused by name (no \"found ``\")", () => {
+  const armProg = (ty, arms) => P(`    function f(v: ${ty}) -> int { return match v { ${arms} }; }`);
+
+  test("`- 5 :>`: one report, naming `-5 :>` (red on #2259: three reports, one \"found ``\")", () => {
+    expect(msgs(armProg("int", "- 5 :> 1, else :> 2"))).toEqual([
+      "E-PARSE-ARM: a negative number as an arm's pattern is written with its `-` against the number — `-5 :>`, not `- 5 :>` (§18.16.1: a literal arm)",
+    ]);
+  });
+
+  test("`- .5 :>`: one report, the literal written with its zero", () => {
+    expect(msgs(armProg("number", "- .5 :> 1, else :> 2"))).toEqual([
+      "E-PARSE-ARM: a negative number as an arm's pattern is written with its `-` against the number — `-0.5 :>`, not `- .5 :>` (§18.16.1: a literal arm)",
+    ]);
+  });
+
+  test("`-5 :>` is still the literal pattern", () => {
+    expect(msgs(armProg("int", "-5 :> 1, else :> 2"))).toEqual([]);
+  });
+
+  test("no message anywhere quotes an empty found token", () => {
+    for (const arms of ["- 5 :> 1, else :> 2", "5 :> , else :> 2", "- 5 | 1 :> 1, else :> 2"]) {
+      for (const m of msgs(armProg("int", arms))) expect(m).not.toContain("found ``");
+    }
+  });
+
+  test("an empty arm body says it found nothing (was \"found ``\")", () => {
+    expect(msgs(armProg("int", "5 :> "))).toEqual(["E-PARSE-EXPR: expected an expression, found nothing (the text ends here)"]);
+  });
+
+  test("the end of the file: `expected `}`, found nothing` (was \"found ``\")", () => {
+    const ms = msgs("<program>\n    function f() { const q: int = 1 +");
+    expect(ms).toContain("E-PARSE-EXPR: expected an expression, found nothing (the text ends here)");
+    expect(ms).toContain("E-PARSE-EXPECTED: expected `}`, found nothing (the text ends here)");
+    for (const m of ms) expect(m).not.toContain("found ``");
+  });
+});
