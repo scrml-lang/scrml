@@ -948,7 +948,10 @@ function isNumericInput(mk) {
 /**
  * The top-level markup nodes of a re-parsed component-definition body: the element every call site's
  * attributes are merged onto (component-expander.ts). Over-approximated — every top-level element of
- * the body, not only the one the expander picks — which only refuses more.
+ * the body, not only the one the expander picks (`expandComponentNode`: "The primary (first) root node
+ * receives the full treatment") — which only refuses more. impl#1's TAB captures one markup expression
+ * per definition today, so a re-parsed body has one root; the multi-root case is pinned by a test
+ * (S487 NIT-2) so a body that does carry several roots never turns one into a float write.
  */
 const MERGED_ROOTS = new WeakSet();
 

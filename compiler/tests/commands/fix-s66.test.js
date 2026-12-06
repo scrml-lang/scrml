@@ -2082,6 +2082,32 @@ describe("§24 S486 fix-engines — #2233 r2 LOWs pinned; a component root's `ty
     // a plain element is still impl#1's float write (positive control)
     expect(ws(`<program>\n<b> = 5\n<input type="number" bind:value=@b/>\n</program>\n`)).toContain("float");
   });
+
+  test("NIT-1 (S487 NIT-2, mutant M7): EVERY top-level element of a multi-root definition body is a merged root, not only the first", () => {
+    // impl#1's TAB captures ONE markup expression per definition today (component-expander.test.js §Q:
+    // "all TAB-produced component defs have exactly one root node") — `const X = <a/><b/>` leaves `<b/>`
+    // a sibling — while the expander's registry and `parseComponentBody` take every root (`nodes[]`).
+    // The over-approximation is pinned on a definition whose `raw` holds several roots, so a body with
+    // more than one root (a TAB change, or a cross-file body) can never turn a root into a float write.
+    const ws = (body) => {
+      const ast = buildAST(splitBlocks("t.scrml", `<program>\nconst NumIn = <span>a</span>\n<b> = 5\n<NumIn type="text"/>\n</program>\n`)).ast;
+      const seen = new Set();
+      const defs = [];
+      const walk = (x) => { if (!x || typeof x !== "object" || seen.has(x)) return; seen.add(x); if (x.kind === "component-def") defs.push(x); for (const v of Object.values(x)) walk(v); };
+      walk(ast);
+      expect(defs.length).toBe(1);
+      defs[0].raw = body;
+      return writeEvents(ast, "t.scrml").filter((e) => e.name === "b").map((e) => e.w);
+    };
+    const IN = `<input type="number" bind:value=@b/>`;
+    // the `bind:value` element as the 2nd of three roots (neither the first nor the last), the last, the first
+    for (const body of [`<span>a</span>${IN}<span>z</span>`, `<span>a</span>\n${IN}`, `${IN}\n<span>z</span>`, IN]) {
+      expect(ws(body)).not.toContain("float");
+      expect(ws(body)).toContain("unknown");
+    }
+    // a NESTED element is not a root: impl#1's float write stands there (positive control)
+    expect(ws(`<span>a</span><div>${IN}</div>`)).toContain("float");
+  });
 });
 
 // S486 fix-engines item 3 — the declaration locator. impl#1 builds a declaration's `initExpr` from its
