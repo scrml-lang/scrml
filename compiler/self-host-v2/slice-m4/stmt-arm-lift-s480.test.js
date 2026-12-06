@@ -172,6 +172,42 @@ describe("unchanged — what rule 7 does not reach", () => {
     expect(r.diags[0].message).toContain("bare `function` body (§10.4)");
   });
 
+  // s487-analyze-folds r1 (#2249 review MED-1): §49.6.2 "… (E-SYNTAX-002) … unless the loop is bound
+  // (rule 7: the `lift` goes to the bound loop)" — a statement `match` inside a VALUE arm inside a
+  // bound `for` in a bare `function` has a bound loop around it, so it is not §10.4's fault: it keeps
+  // the INTERIM refusal (the value arm between them is not routed through), by name, as on base. The
+  // guard twin (a `given` arm, read as the parser's `if` chain — guardIfEnv) reports the same.
+  for (const [label, arm] of [["plain", ".B(m) :> { lift 9; }"], ["guard", "given n :> { lift 9; }"]]) {
+    test(`a statement-arm \`lift\` inside a value arm inside a bound loop in a bare \`function\` (${label}): not E-SYNTAX-002`, () => {
+      const src = `<program>
+    type K:enum = { A, B(n: int), C }
+    let <log:string=""/>
+    function f(k: K, n: int | not) -> int[] { const xs = for (const i of [1, 2]) { const y = match k { .A :> { match k { ${arm}, .A :> { @log = "a"; }, else :> { @log = "c"; } }; lift 5; }, else :> 0 }; lift y; }; return xs; }
+    <p id="o">\${@log}</p>
+</program>
+`;
+      const errs = run(src).diags.filter((d) => d.code.startsWith("E-"));
+      expect(errs.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(errs[0].message).toContain("inside a loop");
+      expect(errs[0].message).toContain("§49.6 rule 7");
+    });
+  }
+
+  // …and with the same shape but NO loop around the value `match`, it is §10.4's E-SYNTAX-002 (both twins)
+  for (const [label, arm] of [["plain", ".B(m) :> { lift 9; }"], ["guard", "given n :> { lift 9; }"]]) {
+    test(`a statement-arm \`lift\` inside a value arm with no loop around it in a bare \`function\` (${label}): E-SYNTAX-002`, () => {
+      const src = `<program>
+    type K:enum = { A, B(n: int), C }
+    let <log:string=""/>
+    function f(k: K, n: int | not) -> int { const y = match k { .A :> { match k { ${arm}, .A :> { @log = "a"; }, else :> { @log = "c"; } }; lift 5; }, else :> 0 }; return y; }
+    <p id="o">\${@log}</p>
+</program>
+`;
+      const errs = run(src).diags.filter((d) => d.code.startsWith("E-"));
+      expect(errs.map((d) => d.code)).toEqual(["E-SYNTAX-002"]);
+    });
+  }
+
   test("INTERIM — a Tier-0 `${ for … }` loop's statement-arm `lift` is still refused by name (its rows are not read)", () => {
     const src = `<program>\n    type E:enum = { A, B }\n    <zs:int[]=([3, 4, 5])/>\n    <e:E=(E.A)/>\n    <main>\n        <ul>\${ for (y of @zs) { match @e { .A :> { lift <li>\${y}</li>; }, .B :> { lift <b>\${y}</b>; } } } }</ul>\n    </main>\n</program>\n`;
     const r = run(src);

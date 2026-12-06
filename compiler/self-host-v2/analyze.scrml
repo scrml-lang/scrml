@@ -9876,11 +9876,32 @@ ${
     // are resolved quietly — the arm is reported once, s486 #2226 review LOW-3);
     // `NoLift` anywhere else. A function body, a handler block and an effect
     // body start at NoLift (a loop does not reach across them, §49.4.3).
+    // s487-analyze-folds r1 (#2249 review MED-1): `outer` — a loop encloses the arm (liftOuter). On
+    // `LiftArmValue`: a bound or Tier-0 loop is outside the value arm. On `LiftInArm`: 0 — no loop;
+    // 1 — the arm is a statement arm of a Tier-0 loop (tier0ArmLift); 2 — a loop is outside a VALUE
+    // arm this statement arm stands in. An arm keeps it from the context it stands in, so a `lift` a
+    // value arm cuts off from its loop still knows the loop is there: §49.6.2's E-SYNTAX-002 is
+    // "unless the loop is bound" (resolveLift).
     type LiftCtx:enum = {
         NoLift,
         LiftTo(into: Sym, tier0: boolean),
-        LiftInArm,
-        LiftArmValue(tails: int[]),
+        LiftInArm(outer: int),
+        LiftArmValue(tails: int[], outer: boolean),
+    }
+
+    // Does a bound loop (or a Tier-0 loop) enclose this context — here, or outside an arm it is in?
+    fn liftOuter(l: LiftCtx) -> boolean {
+        return match l {
+            .LiftTo(into: i) :> true,
+            .NoLift :> false,
+            .LiftInArm(outer: ou) :> ou > 0,
+            .LiftArmValue(outer: ou) :> ou
+        };
+    }
+
+    // The block of an arm whose value is used, in `env` (`tails`: see LiftCtx).
+    fn armValueLift(env: Env, tails: int[]) -> LiftCtx {
+        return LiftCtx.LiftArmValue(tails, liftOuter(env.lift));
     }
 
     fn withLift(env: Env, l: LiftCtx) -> Env {
@@ -23067,21 +23088,21 @@ ${
         const l: LiftCtx = env.lift;
         const inValueArm: boolean = match l {
             .LiftArmValue(tails: x) :> true,
-            .LiftInArm :> false,
+            .LiftInArm(outer: ou) :> false,
             .NoLift :> false,
             .LiftTo(into: i) :> false
         };
         if (!inValueArm || !guardMatchIf(s)) return env;
         const tails: int[] = match l {
             .LiftArmValue(tails: x) :> x,
-            .LiftInArm :> [],
+            .LiftInArm(outer: ou) :> [],
             .NoLift :> [],
             .LiftTo(into: i) :> []
         };
         for (const n of liftNids(alStmtAsIf({ ins: [0], lifts: [], seconds: [] }, s))) {
             if (tails.indexOf(n) >= 0) return env;
         }
-        return withLift(env, LiftCtx.LiftInArm);
+        return withLift(env, LiftCtx.LiftInArm(viaValueArm(liftOuter(l))));
     }
 
     // s449 — an effect where a STATEMENT stands. Inside an effect body it is
@@ -24631,7 +24652,7 @@ ${
         // s486 (#2229 r1 review LOW-1): the arm's path `lift`s are legal (§18.5) — resolved quietly, so
         // E-ARM-TAIL-VALUE is the one report (plainRunBlock routes a bare tail here, its env LiftArmValue([]))
         const bare: AExpr | not = bareTail(a, b);
-        if (bare is given) return plain(not, addDiag(resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(armLiftsOf(a, b)))), b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
+        if (bare is given) return plain(not, addDiag(resolveBlock(withLift(env, armValueLift(env, liftNids(armLiftsOf(a, b)))), b, st), env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg()));
         // s486: a block that yields (`lift`) or leaves is admitted only where the `match` is a
         // statement's whole value (plainArmValueRun) — here it is not; a block that does
         // neither is a void arm (voidArmDiag; one that lifts on each path: liftPathsDiag).
@@ -24831,7 +24852,7 @@ ${
 
     // E-LIFT-002 at each second `lift` on a path (§10.1); the arm's `lift`s resolved quietly.
     fn liftTwiceDiag(env: Env, a: AArm, b: ABlock, w: ArmLifts, st0: AS) -> AS {
-        let st: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), a, b, st0);
+        let st: AS = resolveArmStmts(withLift(env, armValueLift(env, liftNids(w))), a, b, st0);
         for (const s of w.seconds) {
             st = addDiag(st, env.file, s.span, "E-LIFT-002", "a second `lift` on one path of arm `" + patLabel(a.pat) + "` — a path through this arm has already lifted its value: \"`lift` in an arm block designates that arm's value at most once on any path\" (§18.5; §10.1: two or more reachable `lift` statements on the same execution path are E-LIFT-002). Keep the one `lift` that designates the arm's value on each path");
         }
@@ -24854,7 +24875,7 @@ ${
         // s487-analyze-folds: the brace is the guard `match` itself, so its guard arms' `lift`s are
         // read through its `if` (braceLiftsOf), which armLiftsOf passes by as a statement `match`
         const w: ArmLifts = braceLiftsOf(b);
-        const st: AS = resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), b, st0);
+        const st: AS = resolveBlock(withLift(env, armValueLift(env, liftNids(w))), b, st0);
         return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` is a brace holding ONE `match` (§7.2.2 rule 3: it is that `match`, a value), whose value is used here — but a `given` arm of that `match` with statements, or a leaving one, is not in the bootstrap where its value is used: Core's choice holds one expression per branch. Compute the value before the `match`, or use the `match` as a statement");
     }
 
@@ -24868,7 +24889,7 @@ ${
     // Either way the arm's `lift`s, on the paths that do lift, are resolved quietly (#2229 LOW-1: the
     // arm is not "legal but unbuilt").
     fn voidArmDiag(env: Env, a: AArm, b: ABlock, w: ArmLifts, vm: int, st0: AS) -> AS {
-        const st: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(liftNids(w))), a, b, st0);
+        const st: AS = resolveArmStmts(withLift(env, armValueLift(env, liftNids(w))), a, b, st0);
         if (vm == 1) return st;
         if (vm == 2) return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", retVoidMsg(a));
         if (vm == 3) return addDiag(st, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", retUndeclaredMsg(a));
@@ -24950,7 +24971,7 @@ ${
     // recovered — `lift <h1>…</h1>;`, reported there ("lifting MARKUP …") — so the arm takes no second,
     // per-path report (it has one path and one `lift`). NIT-2: the message names `{ lift x; s = 1; }` too.
     fn liftPathsDiag(env: Env, a: AArm, b: ABlock, tails: int[], st: AS) -> AS {
-        const st1: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(tails)), a, b, st);
+        const st1: AS = resolveArmStmts(withLift(env, armValueLift(env, tails)), a, b, st);
         if (tails.length == 1 && closingRecoveredLift(b, tails[0])) return st1;
         return addDiag(st1, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`), or by a `lift` followed by statements (`{ lift x; s = 1; }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift`, and no other (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
     }
@@ -25072,7 +25093,7 @@ ${
         // §18.5: "`lift` in an arm block designates that arm's value" — a `lift` that is not the
         // block's closing one reaches no bound loop around the `match` (armLift's LiftInArm: it is
         // refused by name, as in a `!{}` value arm)
-        const env: Env = withLift(env0, LiftCtx.LiftArmValue([]));
+        const env: Env = withLift(env0, armValueLift(env0, []));
         const one: AExpr | not = oneEvalOf(b);
         if (one is given) return plainValueExpr(withWholePre(env, one.nid), one, want, st0);
         if (braceValueUnbuilt(a, b)) return plain(not, braceValueDiag(env, a, b, st0));
@@ -26167,17 +26188,23 @@ ${
     // arms stay refused — the parser does not read a lifted element inside an arm block there
     // (parseTier0's row pass), so its rows would be unread; a bound loop's arms go through.
     fn tier0ArmLift(i: Sym, t: boolean) -> LiftCtx {
-        if (t) return LiftCtx.LiftInArm;
+        if (t) return LiftCtx.LiftInArm(1);
         return LiftCtx.LiftTo(i, t);
     }
 
+    // A statement arm inside a value arm: is a loop outside that value arm (LiftCtx `outer` 2)?
+    fn viaValueArm(outer: boolean) -> int {
+        if (outer) return 2;
+        return 0;
+    }
+
     fn armLift(l: LiftCtx, cx: ArmCx) -> LiftCtx {
-        if (!cx.stmt) return LiftCtx.LiftArmValue([]);
+        if (!cx.stmt) return LiftCtx.LiftArmValue([], liftOuter(l));
         return match l {
             .LiftTo(into: i, tier0: t) :> tier0ArmLift(i, t),
-            .NoLift :> LiftCtx.LiftInArm,
-            .LiftInArm :> LiftCtx.LiftInArm,
-            .LiftArmValue(tails: x) :> LiftCtx.LiftInArm
+            .NoLift :> LiftCtx.LiftInArm(0),
+            .LiftInArm(outer: ou) :> LiftCtx.LiftInArm(ou),
+            .LiftArmValue(outer: ou) :> LiftCtx.LiftInArm(viaValueArm(ou))
         };
     }
 
@@ -26234,13 +26261,13 @@ ${
         if (lw.seconds.length > 0) return liftTwiceDiag(env, a, b, lw, st0);
         if (last is not) {
             if (!a.lifted && !armLiftsVoid(lw)) return liftPathsDiag(env, a, b, liftNids(lw), st0);
-            return fallsThrough(env, a, cx, resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(lw))), b, st0));
+            return fallsThrough(env, a, cx, resolveBlock(withLift(env, armValueLift(env, liftNids(lw))), b, st0));
         }
         if (a.lifted && lw.lifts.length > 1) return liftPathsDiag(env, a, b, liftNids(lw), st0);
         // a nested `lift` before a closing write (`{ if (c) { lift 1; } x = 2; }`): as above, by its paths
         if (!a.lifted && lw.lifts.length > 0 && bareTail(a, b) is not) {
             if (!armLiftsVoid(lw)) return liftPathsDiag(env, a, b, liftNids(lw), st0);
-            return fallsThrough(env, a, cx, resolveBlock(withLift(env, LiftCtx.LiftArmValue(liftNids(lw))), b, st0));
+            return fallsThrough(env, a, cx, resolveBlock(withLift(env, armValueLift(env, liftNids(lw))), b, st0));
         }
         // s469 (§18.5, RULED S469 "block arms yield with `lift`"): a statement-holding
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
@@ -26251,7 +26278,7 @@ ${
         if (bare is given) {
             st1 = addDiag(st0, env.file, bare.span, "E-ARM-TAIL-VALUE", armTailMsg());
             // s486 (#2229 r1 review LOW-1): its path `lift`s are legal (§18.5) — resolved quietly
-            env1 = withLift(env, LiftCtx.LiftArmValue(liftNids(lw)));
+            env1 = withLift(env, armValueLift(env, liftNids(lw)));
         }
         // `{ statement* lift expression }`: the statements in order (their locals in
         // scope for the value), then the lifted expression as the arm's value
@@ -27449,7 +27476,7 @@ ${
         return match l {
             .NoLift :> true,
             .LiftTo(into: x) :> false,
-            .LiftInArm :> false,
+            .LiftInArm(outer: ou) :> false,
             .LiftArmValue(tails: x) :> false
         };
     }
@@ -28440,30 +28467,30 @@ ${
         const tgt: Sym | not = match lc {
             .LiftTo(into: i, tier0: t) :> i,
             .NoLift :> not,
-            .LiftInArm :> not,
+            .LiftInArm(outer: ou) :> not,
             .LiftArmValue(tails: x) :> not
         };
         const tier0: boolean = match lc {
             .LiftTo(into: i, tier0: t) :> t,
             .NoLift :> false,
-            .LiftInArm :> false,
+            .LiftInArm(outer: ou) :> false,
             .LiftArmValue(tails: x) :> false
         };
         const inArm: boolean = match lc {
-            .LiftInArm :> true,
+            .LiftInArm(outer: ou) :> true,
             .LiftArmValue(tails: x) :> true,
             .NoLift :> false,
             .LiftTo(into: i) :> false
         };
         const tails: int[] = match lc {
             .LiftArmValue(tails: ts) :> ts,
-            .LiftInArm :> [],
+            .LiftInArm(outer: ou) :> [],
             .NoLift :> [],
             .LiftTo(into: i) :> []
         };
         const valueArm: boolean = match lc {
             .LiftArmValue(tails: x) :> true,
-            .LiftInArm :> false,
+            .LiftInArm(outer: ou) :> false,
             .NoLift :> false,
             .LiftTo(into: i) :> false
         };
@@ -28480,8 +28507,20 @@ ${
         // s486 (lane s486-analyze-folds; #2221 review NIT-2): a statement arm's `lift` with no bound loop
         // around it, in a bare `function` body, is §10.4's E-SYNTAX-002 ("`lift` inside a bare `function
         // name() { ... }` body SHALL be a compile error (E-SYNTAX-002)") — the code a guard arm's `lift`
-        // (resolved outside armLift, NoLift) already gets below; one code for one fault
-        if (inArm && inBareFunction(env)) return addDiag(st, env.file, s.span, "E-SYNTAX-002", "`lift` is not valid inside a bare `function` body (§10.4) — a `function` returns its value. Bind the loop as a value and return it (`const xs = for (…) { … lift e; … }; return xs;`, §49.6), or `return` the value and lift it at the call site");
+        // (resolved outside armLift, NoLift) already gets below; one code for one fault.
+        // s487-analyze-folds r1 (#2249 review MED-1): only where NO bound loop encloses it — §49.6.2:
+        // "… (E-SYNTAX-002) … unless the loop is bound (rule 7: the `lift` goes to the bound loop)".
+        // A statement arm inside a VALUE arm inside a bound loop (liftOuter) is not §10.4's fault;
+        // whether rule 7 reaches through the value arm is the INTERIM refusal below.
+        const outer: boolean = liftOuter(lc);
+        const pastValueArm: boolean = match lc {
+            .LiftInArm(outer: ou) :> ou == 2,
+            .LiftArmValue(tails: x) :> false,
+            .NoLift :> false,
+            .LiftTo(into: i) :> false
+        };
+        if (inArm && !outer && inBareFunction(env)) return addDiag(st, env.file, s.span, "E-SYNTAX-002", "`lift` is not valid inside a bare `function` body (§10.4) — a `function` returns its value. Bind the loop as a value and return it (`const xs = for (…) { … lift e; … }; return xs;`, §49.6), or `return` the value and lift it at the call site");
+        if (pastValueArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block is inside the block of an arm whose value is used, inside a loop: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7, \"through any statement loops, `if`s, `match` arms and `!{}` arms in between\"), but the value arm between them makes its own `lift` the arm's value (§18.5), and the bootstrap does not route a `lift` past one (INTERIM — which reading governs is not settled): compute the value into a local in the arm, and `lift` it in the loop body after the `match`");
         if (inArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block appends to nothing: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7: `const xs = for (…) { match e { .A :> { lift 1; } … } };`), and none encloses this one (a Tier-0 `" + "$" + "{ for … }` loop's statement arms are not in the bootstrap yet)");
         // §10.4 / §49.6.2: "`lift` inside a loop body inside a bare `function` SHALL be a
         // compile error (E-SYNTAX-002) … unless the loop is bound" — a bare `function` body
