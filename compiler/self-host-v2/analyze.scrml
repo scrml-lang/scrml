@@ -24943,7 +24943,9 @@ ${
         // is open there, so it is refused by name like the `-> void` case (fail closed), not E-TYPE-001.
         // s487-analyze-folds r1 (#2249 review LOW-1): only where no OTHER `return` of the function
         // carries a value — one that does gives it an inferred non-void return type, which §18.3
-        // settles: "a type error (E-TYPE-001)".
+        // settles: "a type error (E-TYPE-001)". (#2249 review NIT-2: `env.nest.lam < 0` is belt and
+        // braces — a block lambda's body also runs under noFailCtx, whose fnSym -1 makes
+        // fnRetUndeclared false; match-block-arms-s486 pins the behaviour.)
         if (env.fx.whole == e.nid && env.fx.wholeWhat == "a `return` operand" && env.nest.lam < 0 && fnRetUndeclared(env) && !fnOtherValueReturn(env, e)) return 3;
         return 1;
     }

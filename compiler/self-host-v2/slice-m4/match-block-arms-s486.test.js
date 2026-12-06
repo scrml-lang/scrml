@@ -697,6 +697,17 @@ function f(k: K, b: bool) -> int {
       expect(r[0].message).toContain("declares no return type");
     }
   });
+  // s487-analyze-folds r1 (#2249 review NIT-2): a block lambda's `return` is the lambda's, not the
+  // enclosing function's — the function's missing return type does not route it to the INTERIM
+  // refusal; the lambda's own refusals stand beside it. (voidMode's `env.nest.lam < 0` is one guard
+  // of this; the lambda body's cleared FailCtx — fnSym -1, so fnRetUndeclared is false — is the
+  // other, so dropping `lam < 0` alone is an equivalent mutant. This pins the behaviour.)
+  test("a block lambda's `return` of an all-`void` match inside an undeclared function: not the function's case", () => {
+    const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+    const r = errs(prog(`function g(k: K) { const fl = (x: int) => { return ${ALLV}; }; fl(1); return; }`));
+    expect(r.some((d) => d.message.includes("declares no return type"))).toBe(false);
+    expect(r.map((d) => d.code)).toContain("E-TYPE-001");
+  });
   // NIT-1: a closing `lift` of markup is refused by the parser ("lifting MARKUP …"); the arm has one
   // path and one `lift`, so it takes no per-path report
   test("an arm whose one closing `lift` is markup: the markup refusal, no per-path message", () => {
