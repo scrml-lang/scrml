@@ -2082,6 +2082,32 @@ describe("§24 S486 fix-engines — #2233 r2 LOWs pinned; a component root's `ty
     // a plain element is still impl#1's float write (positive control)
     expect(ws(`<program>\n<b> = 5\n<input type="number" bind:value=@b/>\n</program>\n`)).toContain("float");
   });
+
+  test("NIT-1 (S487 NIT-2, mutant M7): EVERY top-level element of a multi-root definition body is a merged root, not only the first", () => {
+    // impl#1's TAB captures ONE markup expression per definition today (component-expander.test.js §Q:
+    // "all TAB-produced component defs have exactly one root node") — `const X = <a/><b/>` leaves `<b/>`
+    // a sibling — while the expander's registry and `parseComponentBody` take every root (`nodes[]`).
+    // The over-approximation is pinned on a definition whose `raw` holds several roots, so a body with
+    // more than one root (a TAB change, or a cross-file body) can never turn a root into a float write.
+    const ws = (body) => {
+      const ast = buildAST(splitBlocks("t.scrml", `<program>\nconst NumIn = <span>a</span>\n<b> = 5\n<NumIn type="text"/>\n</program>\n`)).ast;
+      const seen = new Set();
+      const defs = [];
+      const walk = (x) => { if (!x || typeof x !== "object" || seen.has(x)) return; seen.add(x); if (x.kind === "component-def") defs.push(x); for (const v of Object.values(x)) walk(v); };
+      walk(ast);
+      expect(defs.length).toBe(1);
+      defs[0].raw = body;
+      return writeEvents(ast, "t.scrml").filter((e) => e.name === "b").map((e) => e.w);
+    };
+    const IN = `<input type="number" bind:value=@b/>`;
+    // the `bind:value` element as the 2nd of three roots (neither the first nor the last), the last, the first
+    for (const body of [`<span>a</span>${IN}<span>z</span>`, `<span>a</span>\n${IN}`, `${IN}\n<span>z</span>`, IN]) {
+      expect(ws(body)).not.toContain("float");
+      expect(ws(body)).toContain("unknown");
+    }
+    // a NESTED element is not a root: impl#1's float write stands there (positive control)
+    expect(ws(`<span>a</span><div>${IN}</div>`)).toContain("float");
+  });
 });
 
 // S486 fix-engines item 3 — the declaration locator. impl#1 builds a declaration's `initExpr` from its
@@ -2115,6 +2141,23 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     expect(r.output).toContain(`<label:string=(match @level { .Low :> "g",  .High :> "r" })/>`);
   });
 
+  test("a value `match` whose arm strings hold runs of whitespace is located, the strings byte-preserved (S487 LOW-1, LOW-2)", () => {
+    const r = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g  h",  .High :> "r   t" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(r.output).toContain(`<label:string=(match @level { .Low :> "g  h",  .High :> "r   t" })/>`);
+    expect(fix(r.output).output).toBe(r.output);
+    // a template literal arm: its spacing, interpolation included, is written as is (S487 LOW-2)
+    const tl = fix(`${levelDecl}<n>: number = 1\nconst <label>: string = match @level { .Low :> \`g  \${ @n +1 }  h\`, .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(tl)).not.toContain(NOT_VERIFIED);
+    expect(tl.output).toContain("<label:string=(match @level { .Low :> `g  ${ @n +1 }  h`, .High :> \"r\" })/>");
+    expect(fix(tl.output).output).toBe(tl.output);
+    // a raw TAB in an arm string: impl#1's token join re-spells it as the escape `\t` — a different text,
+    // so the extent is not verified and the site is left untouched (fails closed, as a re-quoted string does)
+    const t = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g\th", .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(t)).toContain(NOT_VERIFIED);
+    expect(t.output).toContain(`match @level { .Low :> "g\th", .High :> "r" }`);
+  });
+
   test("an escape-hatch initializer (`User{ … }` constructors) is located and reported as an escape hatch, not as an unverified extent", () => {
     const r = fix(`type User:struct = { id: int }\n<program>\n<users>: User[] = [ User{ id: 1 }, User{ id: 2 } ]\n<p>\${@users.length}</p>\n</program>\n`);
     expect(reasons(r)).not.toContain(NOT_VERIFIED);
@@ -2134,6 +2177,23 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     // whitespace INSIDE a string literal of an arm is the literal's value: it is kept, not squashed
     expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "xy" }`))).toBe(false);
     expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "x y" }`))).toBe(true);
+    // ... byte for byte: a RUN of whitespace is not one space, a tab is not a space (S487 LOW-1)
+    expect(sameInitReading(p(`match @l { .A :> "x  y" }`), p(`match @l { . A :> "x y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x\ty" }`), p(`match @l { . A :> "x y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> " x" }`), p(`match @l { . A :> "x" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x  y" }`), p(`match @l { . A :> "x  y" }`))).toBe(true);
+    // ... also when the text OUTSIDE the literals is spaced identically (no comparison path is looser)
+    expect(sameInitReading(p(`match @l { .A :> "x  y" }`), p(`match @l { .A :> "x y" }`))).toBe(false);
+    expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User{ name: "a b" } ]`))).toBe(false);
+    // a template literal and a single-quoted string are literals too: their spacing is kept (S487 LOW-2)
+    expect(sameInitReading(p("match @l { .A :> `x  y` }"), p("match @l { .A :> `x y` }"))).toBe(false);
+    expect(sameInitReading(p("match @l { .A :> `x y` }"), p("match @l { .A :> `xy` }"))).toBe(false);
+    expect(sameInitReading(p("match @l { .A :> `x  ${@n} y` }"), p("match @l { . A :> `x  ${@n} y` }"))).toBe(true);
+    expect(sameInitReading(p("match @l { .A :> `it's  x` }"), p("match @l { .A :> `it's x` }"))).toBe(false);
+    expect(sameInitReading(p("[ User{ name: `a  b` } ]"), p("[ User{ name: `a b` } ]"))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> 'x  y' }`), p(`match @l { .A :> 'x y' }`))).toBe(false);
+    expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User { name : "a b" } ]`))).toBe(false);
+    expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User { name : "a  b" } ]`))).toBe(true);
     // an escape hatch: the same text spaced differently, and a different text
     expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } ]`))).toBe(true);
     expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } , User { id : 2 } ]`))).toBe(false);
@@ -2145,6 +2205,21 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     const r = fix(`<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n<posts server> = ?{\`SELECT * FROM posts\`}.all()\n<p>\${@posts.length}</p>\n</program>\n`);
     expect(reasons(r)).toContain("`?{…}` SQL initializer");
     expect(reasons(r)).not.toContain("initializer not parsed by impl#1");
+  });
+
+  test("an ANNOTATED `?{}` initializer is refused for its unverifiable extent, not for a missing `:T` (S487 NIT-1)", () => {
+    const src = `<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n<posts server>: any[] = ?{\`SELECT * FROM posts\`}.all()\n<p>\${@posts.length}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(reasons(r)).toContain("`?{…}` SQL initializer");
+    expect(reasons(r)).toContain("its `:any[]` is written");
+    expect(reasons(r)).toContain("not an ExprNode");
+    expect(reasons(r)).not.toContain("inferable set");
+    expect(reasons(r)).not.toContain("needs a written `:T`");
+    expect(r.output).toContain("<posts server>: any[] = ?{`SELECT * FROM posts`}.all()");
+    // the unannotated site keeps the inferable-set reason
+    const u = fix(src.replace("<posts server>: any[] =", "<posts server> ="));
+    expect(reasons(u)).toContain("outside §66.3 rule 5's inferable set");
+    expect(reasons(u)).not.toContain("is written");
   });
 
   test("a `<Type> @name` state-type instance is reported as such (not 'declaration text not found')", () => {
