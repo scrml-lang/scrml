@@ -45,6 +45,13 @@ describe("§24.5 — a `<db>` block's children are judged where the page has the
     const r = errs(`<template>${DB}<tr><td>x</td></tr><td>y</td></db></template>`);
     expect(r.map((d) => d.code)).toEqual([REP]);
     expect(r[0].message).toContain("at the root of a template that starts with a `<tr>`");
+    // …across the `<db>`'s edge too: the root's first element outside it sets the mode its children are
+    // read in (they are the template root's own members on the page — mkInPlace)
+    for (const body of [`<template><tr><td>x</td></tr>${DB}<td>y</td></db></template>`, `<template>${DB}<tr><td>x</td></tr></db><td>y</td></template>`]) {
+      const r2 = errs(body);
+      expect(r2.map((d) => d.code)).toEqual([REP]);
+      expect(r2[0].message).toContain("at the root of a template that starts with a `<tr>`");
+    }
   });
   test("a declaration's renders used inside a `<tr>`: a `<td>` in its `<db>` is judged in the renders' own template", () => {
     expect(codes(`<k1 d:int=3>\n</> renders <span>${DB}<td>y</td></db></span>\n<table><tbody><tr><k1/></tr></tbody></table>`)).toEqual([REP]);
