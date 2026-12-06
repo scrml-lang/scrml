@@ -158,6 +158,17 @@ describe("item 1 r1: the inspection of a file awaiting its seed never touches it
     expect(listing(s.root)).toBe(before);
     expect(statSync(s.file).size).toBe(0);
   });
+  test("a non-empty FILE that holds no table or view (a 4 KB database, no schema) is still awaiting its seed, untouched", async () => {
+    const s = startMissing("schemaless");
+    seedFile(s.root, "app.db", ["PRAGMA user_version = 7"]);
+    expect(statSync(s.file).size).toBeGreaterThan(0);
+    const hash = sum(s.file);
+    const before = listing(s.root);
+    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(s.conn.awaitingSeed).toBe(true);
+    expect(listing(s.root)).toBe(before);
+    expect(sum(s.file)).toBe(hash);
+  });
   test("the inspection writes nothing: a refused WAL-mode seed keeps its bytes, and no -wal / -shm appears", async () => {
     const s = startMissing("no-touch-wal");
     seedFile(s.root, "app.db", ["CREATE TABLE orders (id INTEGER, tenant_id INTEGER)"], true);
