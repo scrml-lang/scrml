@@ -173,7 +173,17 @@ ${
     // Character classification — pure calculation over a single code point.
     // -------------------------------------------------------------------------
 
-    fn isWhitespace(c: int) -> boolean { return c == 32 || c == 9 || c == 11 || c == 12 || c == 160; }
+    // s487-parse-lex (#2240 review NIT-1) — ECMAScript's WhiteSpace and LineTerminator, so the
+    // code lexer refuses no valid JavaScript for its spacing. §7.2: "All JavaScript that is
+    // valid in a Bun execution context is valid inside `${ }`, except the constructs §7.2.1
+    // excludes" (§7.2.1 excludes no whitespace). ECMAScript WhiteSpace: TAB, VT, FF, ZWNBSP
+    // (U+FEFF) and every Unicode Space_Separator (Zs): SP, NBSP, U+1680, U+2000–U+200A,
+    // U+202F, U+205F, U+3000. LineTerminator: LF, CR, LS (U+2028), PS (U+2029). Not
+    // whitespace in JavaScript: NEL (U+0085), ZWSP (U+200B), U+180E (Cf since Unicode 6.3).
+    fn isWhitespace(c: int) -> boolean {
+        if (c < 128) return c == 32 || c == 9 || c == 11 || c == 12;
+        return c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+    }
     fn isNewline(c: int) -> boolean    { return c == 10 || c == 13 || c == 0x2028 || c == 0x2029; }
     fn isTrivia(c: int) -> boolean     { return isWhitespace(c) || isNewline(c); }
     fn isDigit(c: int) -> boolean      { return c >= 48 && c <= 57; }
@@ -478,9 +488,12 @@ ${
     // U+2029) is taken: a non-ASCII character that is not a letter (`1×2`) is no JavaScript
     // token after a number either (no punctuator is non-ASCII), so the source is refused
     // whichever it is, and it is refused once.
+    // s487-parse-lex (#2240 review NIT-1): the spaces and line breaks are isTrivia's — one list
+    // (the exclusions written out here were dead while isWhitespace was narrower: the number
+    // ended at U+3000, and the U+3000 was then refused as a token of its own).
     fn numTailCh(c: int) -> boolean {
         if (c < 128) return isIdentCont(c);
-        return !(c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF);
+        return !isTrivia(c);
     }
 
     // The rest of a malformed literal's run from `c`: identifier characters (numTailCh), and a
