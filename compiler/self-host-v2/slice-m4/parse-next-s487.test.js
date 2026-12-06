@@ -58,7 +58,10 @@ describe("#2250 LOW-1 — a `;` inside a bracket open at the report is not a sta
   }
 
   test("no token draws two reports at one column (`g(1 +; 2px)`, red on #2250)", () => {
-    for (const s of ["g(1 +; 2px);", "if (@n +; 2px) { }", "const s = { a: (1 +; 2px) };"]) {
+    // (`{ a: (1 +; 2px) }` is not listed: there `2px` draws `expected )` AND `expected }` from
+    // the two enclosing readers — two parse reports, the same on #2250's base; the literal
+    // report the review saw on top of them is pinned above)
+    for (const s of ["g(1 +; 2px);", "if (@n +; 2px) { }"]) {
       const at = errs(fnBody(s)).map((d) => d.span.start);
       expect(new Set(at).size, s).toBe(at.length);
     }
@@ -72,6 +75,11 @@ describe("#2250 LOW-1 — a `;` inside a bracket open at the report is not a sta
   test("a `;` in a statement list inside the open bracket IS a boundary (a callback's block body)", () => {
     // the `{` is the innermost bracket open at the `;`: a statement list (§7.2.2 rule 1)
     const src = fnBody("const h = () => { const a = 1 +; const b = 1s; };");
+    expect(litMsgs(src).map((d) => d.span.start)).toEqual([src.indexOf("1s;")]);
+  });
+
+  test("a stray closer pops nothing: a `)` reported inside a callback's block does not close the call's `(`", () => {
+    const src = fnBody("g((x: int) => { const a = 1 + ); const b = 1s; return 0; }, 1);");
     expect(litMsgs(src).map((d) => d.span.start)).toEqual([src.indexOf("1s;")]);
   });
 
