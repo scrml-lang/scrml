@@ -585,8 +585,23 @@ ${
         return hi;
     }
 
-    // `U+` and the code point in (at least four) upper-case hexadecimal digits.
-    fn codePointLabel(cp: int) -> string {
+    // s487-parse-next (#2250 review NIT-2): a found token as a parse message quotes it — one
+    // character that cannot be seen as itself (isInvisible, or a non-ASCII space or line break:
+    // `unexpected ` ` in the tag` reads as nothing) written as its JavaScript escape
+    // (`\u{3000}`), any other text as shownText shows it. Read by parse.scrml at the readers
+    // that quote one source character (the tag readers' `unexpected …`).
+    export fn shownFound(text: string) -> string {
+        const cp: int = codePointIn(text, 0);
+        const w: int = cp > 0xFFFF ? 2 : 1;
+        if (text.length == w && cp >= 128 && isTrivia(cp)) return "\\u{" + codePointLabel(cp).substring(2, codePointLabel(cp).length) + "}";
+        return shownText(text);
+    }
+
+    // `U+` and the code point in (at least four) upper-case hexadecimal digits; `U+????` for a
+    // value that is no code point (not a number, negative, past U+10FFFF) — `codePointIn` past
+    // the end of its string reads NaN, and the digit loop would never end on it.
+    export fn codePointLabel(cp: int) -> string {
+        if (!(cp >= 0 && cp <= 0x10FFFF)) return "U+????";
         const digits: string = "0123456789ABCDEF";
         let n: int = cp;
         let hex: string = "";

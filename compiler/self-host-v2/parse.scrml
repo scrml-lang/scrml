@@ -44,7 +44,7 @@
 // again, S440.)
 // =============================================================================
 ${
-    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, shownText } from "./lex.scrml";
+    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, shownText, shownFound } from "./lex.scrml";
     import { Severity } from "./severity.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
@@ -10617,6 +10617,16 @@ ${
         return s;
     }
 
+    // s487-parse-next (#2250 review NIT-2) — the source character at the reader, as a message
+    // quotes it (lex.scrml shownFound): the whole code point (a surrogate pair read as one), an
+    // invisible character or a non-ASCII space written as its escape (`\u{3000}`).
+    fn chShown(mp: MP) -> string {
+        if (mp.lim.dead) return "";
+        const hi: int = mp.src.charCodeAt(mp.pos);
+        const w: int = hi >= 0xD800 && hi <= 0xDBFF ? 2 : 1;
+        return shownFound(mp.src.substring(mp.pos, mp.pos + w));
+    }
+
     fn mEof(mp: MP) -> boolean { return mp.pos >= mp.src.length || mp.lim.dead; }
 
     // `#` followed by an opening brace: a CSS block (§5.6).
@@ -11738,7 +11748,7 @@ ${
             } else if (w.w == "to") {
                 m = mDiag(m, "E-PARSE-TYPE", "a lifecycle chain `(A to B to C)` is not v1 scrml — a lifecycle has two states (§14.12.6.4)", m.pos, w.mp.pos);
             } else {
-                m = mDiag(m, "E-PARSE-TYPE", "expected `)` to close the lifecycle type, found `" + chAt(m, 0) + "`", m.pos, m.pos + 1);
+                m = mDiag(m, "E-PARSE-TYPE", "expected `)` to close the lifecycle type, found `" + chShown(m) + "`", m.pos, m.pos + 1);
             }
             bad = true;
         }
@@ -12180,7 +12190,7 @@ ${
                 inv = inv.concat(ra.inv);
                 kws = kws.concat(ra.kws);
                 if (m.pos == before) {
-                    m = mDiag(m, "E-PARSE-TAG", "unexpected `" + chAt(m, 0) + "` in the tag `<" + nm.w + "`", m.pos, m.pos + 1);
+                    m = mDiag(m, "E-PARSE-TAG", "unexpected `" + chShown(m) + "` in the tag `<" + nm.w + "`", m.pos, m.pos + 1);
                     m = mAdv(m, 1);
                 }
             }
@@ -17140,7 +17150,7 @@ ${
             const bad2: int = atBody.pos;
             let to2: int = atBody.src.indexOf(">", bad2);
             if (to2 < 0) to2 = atBody.src.length - 1;
-            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chAt(atBody, 0) + "` in the `<onchange>` arm `<" + nm.w + "` — an arm is `<Variant(row) : expr>`, `<Variant(row)>…</>` or `<Variant/>` (§38.13.3, §18.0.1)", bad2, bad2 + 1), to2 + 1);
+            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chShown(atBody) + "` in the `<onchange>` arm `<" + nm.w + "` — an arm is `<Variant(row) : expr>`, `<Variant(row)>…</>` or `<Variant/>` (§38.13.3, §18.0.1)", bad2, bad2 + 1), to2 + 1);
         }
         const arm: AEpArm = { nid: m.nid, span: mkSpan(start, m.pos), variant: nm.w, parens: parens, binds: binds, body: body, selfClosing: selfClosing, fn: "" };
         return { arm: arm, mp: mBump(m) };
@@ -17618,7 +17628,7 @@ ${
             const bad2: int = atBody.pos;
             let to2: int = atBody.src.indexOf(">", bad2);
             if (to2 < 0) to2 = atBody.src.length - 1;
-            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chAt(atBody, 0) + "` in the `<endpoint>` arm `<" + nm.w + "` — an arm is `<Variant : expr>`, `<Variant(a, b) : expr>`, `<Variant/>` or `<Variant>expr</>` (§61.2)", bad2, bad2 + 1), to2 + 1);
+            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chShown(atBody) + "` in the `<endpoint>` arm `<" + nm.w + "` — an arm is `<Variant : expr>`, `<Variant(a, b) : expr>`, `<Variant/>` or `<Variant>expr</>` (§61.2)", bad2, bad2 + 1), to2 + 1);
         }
         const arm: AEpArm = { nid: m.nid, span: mkSpan(start, m.pos), variant: nm.w, parens: parens, binds: binds, body: body, selfClosing: selfClosing, fn: "" };
         return { arm: arm, mp: mBump(m) };
@@ -18102,7 +18112,22 @@ ${
         // (s469: not E-STMT-NO-EFFECT — a whole, well-formed statement: the body around
         // it IS what was written, so analyze still judges it, e.g. E-TYPE-043)
         for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT") errs = errs.concat([d.span]); }
-        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: r.mp.diags, nextId: r.mp.nid };
+        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: shownDiags(r.mp.diags), nextId: r.mp.nid };
+    }
+
+    // s487-parse-next (#2250 review NIT-2) — the parser's reports as they leave it: each
+    // message with every invisible character it quotes (a found token, a skipped run of source)
+    // written as its JavaScript escape (lex.scrml shownText: `found `\u{200B}``), never printed
+    // raw — a zero-width or bidirectional-control character in a message reads as nothing, or
+    // reorders the message around it. Applied once, here, so every reader's message is covered;
+    // the parser's own text holds no such character, and an escape is ASCII (applying it twice
+    // changes nothing).
+    fn shownDiags(ds: Diag[]) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of ds) {
+            out = out.concat([{ code: d.code, severity: d.severity, message: shownText(d.message), file: d.file, span: d.span }]);
+        }
+        return out;
     }
 
     // s481 (s481-boot-meta) — the markup a compile-time `^{}` block emitted (SPEC
@@ -18123,7 +18148,7 @@ ${
         const m0: MP = { src: src, pos: 0, nid: firstId, diags: [], file: path, hoist: [], dbFns: [], hosts: [], pages: [], eps: [], chans: [], onchs: [], schemaN: 0, tables: [], ns: { names: [], at: [], kw: [] }, lim: lim, slash: noSlash() };
         const r: RNodes = parseKids(m0, parent);
         const whole: boolean = r.mp.pos == src.length && r.mp.hoist.length == 0 && !r.mp.lim.dead;
-        return { nodes: r.nodes, diags: r.mp.diags, nextId: r.mp.nid, whole: whole, stop: r.mp.lim.why, attrs: r.mp.lim.attrs };
+        return { nodes: r.nodes, diags: shownDiags(r.mp.diags), nextId: r.mp.nid, whole: whole, stop: r.mp.lim.why, attrs: r.mp.lim.attrs };
     }
 
     // The offset where each line of `src` starts (s454 — FileAst.lines).
