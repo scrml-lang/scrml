@@ -1023,7 +1023,21 @@ function markReferencedMissing(host, conn) {
   if (desc.driver !== "sqlite" || desc.target === ":memory:" || desc.owner === true) return false;
   if (host && typeof host.connect === "function") return false;
   let filename;
-  try { filename = sqliteFilePath(host, desc); } catch (e) { logLine(host, messageOf(e)); return false; }
+  try {
+    filename = sqliteFilePath(host, desc);
+  } catch (e) {
+    // s487-db-followups (#2251 review-r1 LOW-r1-2) — a moved build (§47.14 "A moved build": "Opening
+    // the database SHALL fail with an error that names `SCRML_DATA_DIR` and the database's recorded
+    // path. … For a referencing handle it happens on first use."). The handle cannot locate its file,
+    // so the file is not there: it joins the referenced-database family — awaiting its seed, health
+    // 503 (`missing`), other routes served — and each use fails with that error (`conn.open` →
+    // unseededUse → sqliteFilePath). Before, it was left unmarked and the gate's own open failed, which
+    // refused the WHOLE server. Should the recorded root appear (or the path resolve), the file is
+    // inspected before its first use, as any seeded file is.
+    conn.awaitingSeed = true;
+    logLine(host, `${messageOf(e)}; every use of it fails, and /_scrml/health answers 503, until it can be located and has passed the tenant check (§47.14, §14.8.10)`);
+    return true;
+  }
   if (isRegularFile(filename)) return false;
   conn.awaitingSeed = true;
   logLine(host, `scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) is only referenced by this program and does not exist${pathExists(filename) ? " as a regular file (a directory does not count)" : ""}; every use of it fails, and /_scrml/health answers 503, until it is seeded and has passed the tenant check (§8.1.1, §47.14, §14.8.10)`);
