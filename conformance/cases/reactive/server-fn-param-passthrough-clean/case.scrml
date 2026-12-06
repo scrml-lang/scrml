@@ -1,10 +1,12 @@
+<program db="./app.db">
 ${
     <price> = 10
     const <total> = @price * 3
     function saveOrder(total:number) -> number {
-        result = ?{`INSERT INTO orders (amount) VALUES (${total}) RETURNING id`};
+        result = ?{`INSERT INTO orders (amount) VALUES (${total}) RETURNING id`} !{ _ :> { return 0; } };
         return result;
     }
 }
 <button id="save" onclick={ @price = saveOrder(@total) !{ .Transport(_) :> return }; }>Save</>
 <p id="t">Total: ${@total}</>
+</program>
