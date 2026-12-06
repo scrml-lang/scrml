@@ -232,3 +232,100 @@ describe("item 3: W-DB-PATH-RESOLVES-ELSEWHERE (§8.1.1)", () => {
     expect(warns(await compileSource(none.entry))).toEqual([]);
   }, 300000);
 });
+
+// ---------------------------------------------------------------------------
+// Item 4 — g-boot-envelope-setup-failure-not-failable-s487 (#2251 review LOW-4). SPEC §8.7: "At
+// runtime, `?{}` queries can fail (connection lost, constraint violation, invalid query) … Inside a
+// `!` function: SQL errors are propagated via the error channel (§19.8.2, unchanged). Handle with
+// `!{}` arms matching `.QueryFailed`, `.ConstraintViolation`, `.ConnectionLost`." §8.1.1 "Creation":
+// a referencing handle "opens on first use (its first query or method call) … When the file is still
+// missing at that point, that use SHALL fail loudly". So a database the envelope cannot open is the
+// failure of the body's first query — handled at that query's site, or propagated by it (§19.8.2) —
+// never a host error thrown past the program's handler. The envelope cannot build the FUNCTION's
+// failure value itself (§8.9.2 Amendment S474: the envelope runs "whatever its error type (not only
+// `! -> SqlError`)", and the printer does not hand the runtime the error type), so it runs the body
+// with a transaction that never opened: each statement in it fails as that query's own SqlError.
+// Nothing reaches the database, so there is nothing to commit or roll back.
+// ---------------------------------------------------------------------------
+describe("item 4: an envelope whose database cannot be opened fails at the body's queries (§8.7, §8.1.1)", () => {
+  const missingRef = (tag) => {
+    const root = freshDir(tag);
+    const logs = [];
+    const host = { root, log: (l) => logs.push(l), respond: plainRespond };
+    const conn = rt.connection(host, { ...REF });
+    return { root, file: join(root, "app.db"), logs, conn };
+  };
+  const INSERT = rt.sqlText(["INSERT INTO log (a) VALUES (1)"]);
+  test("a propagated query failure: the envelope RETURNS the failure (ConnectionLost), it does not throw; nothing is created", async () => {
+    const m = missingRef("env-prop");
+    let ran = 0;
+    const res = await rt.envelope(m.conn, async () => {
+      ran++;
+      const r = await rt.query(m.conn, "run", INSERT, [], []);
+      if (rt.failed(r)) return r;   // §19.8.2 implicit propagation
+      return 1;
+    }, true, "IMMEDIATE");
+    expect(ran).toBe(1);
+    expect(rt.failed(res)).toBe(true);
+    expect(res.error).toBe("ConnectionLost");
+    expect(existsSync(m.file)).toBe(false);
+    expect(m.logs.some((l) => l.includes("database file not found: " + m.file))).toBe(true);
+  });
+  test("a query handled at its site: the handler sees ConnectionLost and the body completes", async () => {
+    const m = missingRef("env-handled");
+    let seen = null;
+    const res = await rt.envelope(m.conn, async () => {
+      const r = await rt.query(m.conn, "all", rt.sqlText(["SELECT a FROM log"]), [], [], true);
+      seen = rt.failed(r) ? r.error : "ok";
+      return 7;
+    }, true, "DEFERRED");
+    expect(seen).toBe("ConnectionLost");
+    expect(res).toBe(7);
+  });
+  test("a nested `!` call and a `transaction { }` block inside it fail at their queries too, never throwing", async () => {
+    const m = missingRef("env-nested");
+    const res = await rt.envelope(m.conn, async () => {
+      const inner = await rt.envelope(m.conn, async () => {
+        const h = await rt.txBlock(m.conn);
+        let ok = false;
+        let r;
+        try {
+          r = await rt.query(m.conn, "run", INSERT, [], []);
+          ok = !rt.failed(r);
+        } finally {
+          await rt.txEnd(h, ok);
+        }
+        return r;
+      }, true, "IMMEDIATE");
+      return inner;
+    }, true, "IMMEDIATE");
+    expect(rt.failed(res)).toBe(true);
+    expect(res.error).toBe("ConnectionLost");
+  });
+  test("a BEGIN that fails is the queries' failure too (the driver's SqlError), and no statement reaches the database", async () => {
+    const issued = [];
+    const fake = (strings) => {
+      const text = Array.from(strings).join("?");
+      issued.push(text);
+      if (/^BEGIN/.test(text)) return Promise.reject(Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }));
+      return Promise.resolve([]);
+    };
+    const host = { log: () => {}, respond: plainRespond, connect: () => fake };
+    const conn = rt.connection(host, { driver: "sqlite", target: ":memory:", file: "app.scrml", owner: true });
+    const res = await rt.envelope(conn, async () => {
+      const r = await rt.query(conn, "run", INSERT, [], []);
+      if (rt.failed(r)) return r;
+      return 1;
+    }, true, "IMMEDIATE");
+    expect(rt.failed(res)).toBe(true);
+    expect(res.error).toEqual({ variant: "QueryFailed", data: ["database is locked"] });
+    expect(issued).toEqual(["BEGIN IMMEDIATE"]);
+  });
+  test("an unproven driver is still REFUSED by a throw (not a query failure): nothing runs", async () => {
+    const host = { log: () => {}, respond: plainRespond, connect: () => () => Promise.resolve([]) };
+    const conn = rt.connection(host, { driver: "mysql", target: "mysql://x", file: "app.scrml" });
+    let ran = 0;
+    await expect(rt.envelope(conn, async () => { ran++; return 1; }, true, "IMMEDIATE")).rejects.toThrow(/refused/);
+    expect(ran).toBe(0);
+  });
+});
