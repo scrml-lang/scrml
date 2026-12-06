@@ -23,6 +23,8 @@ import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents } from "../../src/commands/fix-s66.js";
+import * as FIX_S66 from "../../src/commands/fix-s66.js";
+import { parseExprToNode } from "../../src/expression-parser.ts";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -2082,3 +2084,73 @@ describe("§24 S486 fix-engines — #2233 r2 LOWs pinned; a component root's `ty
   });
 });
 
+// S486 fix-engines item 3 — the declaration locator. impl#1 builds a declaration's `initExpr` from its
+// TOKENS re-joined with spaces, so the raw-text fields of that reading (a value `match`'s `rawArms`, an
+// escape hatch's `raw`) differ from the source text in spacing only: the extent is verified with those
+// two fields compared whitespace-free (every other field exactly). A `?{}` initializer and a `<Type> @x`
+// state-type instance are not `<x> = v` initializers the locator can verify: each is reported for what it is.
+describe("§25 S486 fix-engines — the declaration locator reads impl#1's token-joined raw fields", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const NOT_VERIFIED = "initializer extent could not be verified";
+  const levelDecl = `type Level:enum = { Low, High }\n<program>\n<level>: Level = .Low\n`;
+
+  test("an untyped multi-line value `match` is located; it is reported for its real reason (outside §66.3 rule 5's set)", () => {
+    const r = fix(`${levelDecl}const <label> = match @level {\n    .Low :> "green",\n    .High :> "red"\n}\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(reasons(r)).toContain("outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr'");
+    expect(r.output).toContain("const <label> = match @level {");
+  });
+
+  test("an annotated value `match` is rewritten to the parenthesized opener expression (§66.2), idempotently", () => {
+    const src = `${levelDecl}const <label>: string = match @level {\n    .Low :> "green",\n    .High :> "red"\n}\n<p>\${@label}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(r.output).toContain(`<label:string=(match @level {\n    .Low :> "green",\n    .High :> "red"\n})/>`);
+    const r2 = fix(r.output);
+    expect(r2.output).toBe(r.output);
+  });
+
+  test("a one-line value `match` with irregular spacing is located too", () => {
+    const r = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g",  .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(r.output).toContain(`<label:string=(match @level { .Low :> "g",  .High :> "r" })/>`);
+  });
+
+  test("an escape-hatch initializer (`User{ … }` constructors) is located and reported as an escape hatch, not as an unverified extent", () => {
+    const r = fix(`type User:struct = { id: int }\n<program>\n<users>: User[] = [ User{ id: 1 }, User{ id: 2 } ]\n<p>\${@users.length}</p>\n</program>\n`);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(reasons(r)).toContain("initializer kind 'escape-hatch'");
+    expect(r.output).toContain("<users>: User[] = [ User{ id: 1 }, User{ id: 2 } ]");
+  });
+
+  test("sameInitReading: spacing in `rawArms` / an escape hatch's `raw` is ignored; any other difference is not", () => {
+    const p = (t) => parseExprToNode(t, "t.scrml", 0);
+    const { sameInitReading } = FIX_S66;
+    expect(sameInitReading(p(`match @l { .A :> "x", .B :> "y" }`), p(`match @l {\n. A :> "x" ,\n. B :> "y"\n}`))).toBe(true);
+    // a dropped or an added arm, a changed arm, a changed subject — never the same reading
+    expect(sameInitReading(p(`match @l { .A :> "x" }`), p(`match @l { . A :> "x" , . B :> "y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x", .B :> "y", .C :> "z" }`), p(`match @l { . A :> "x" , . B :> "y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x", .B :> "z" }`), p(`match @l { . A :> "x" , . B :> "y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @m { .A :> "x" }`), p(`match @l { . A :> "x" }`))).toBe(false);
+    // whitespace INSIDE a string literal of an arm is the literal's value: it is kept, not squashed
+    expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "xy" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "x y" }`))).toBe(true);
+    // an escape hatch: the same text spaced differently, and a different text
+    expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } ]`))).toBe(true);
+    expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } , User { id : 2 } ]`))).toBe(false);
+    // outside those two fields the comparison is exact: a string literal's spacing is its value
+    expect(sameInitReading(p(`"a b"`), p(`"ab"`))).toBe(false);
+  });
+
+  test("a `?{}` initializer is reported as such (not 'not parsed')", () => {
+    const r = fix(`<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n<posts server> = ?{\`SELECT * FROM posts\`}.all()\n<p>\${@posts.length}</p>\n</program>\n`);
+    expect(reasons(r)).toContain("`?{…}` SQL initializer");
+    expect(reasons(r)).not.toContain("initializer not parsed by impl#1");
+  });
+
+  test("a `<Type> @name` state-type instance is reported as such (not 'declaration text not found')", () => {
+    const src = `<program db="sqlite:./app.db">\n\${\n  <Account authority="server" table="users">\n    id: number\n    name: string\n  </>;\n  <Account> @accounts\n}\n<p>\${@accounts.length}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(reasons(r)).toContain("`<Account> @accounts` — an instance of the state type `Account`");
+    expect(reasons(r)).not.toContain("declaration text not found");
+  });
+});
