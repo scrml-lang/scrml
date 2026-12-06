@@ -2544,18 +2544,26 @@ const isSequenceType = (t) => typeof t === "string" && /\]\s*$/.test(t.trim());
  * an ExprNode carries: a value `match`'s `rawArms` and an escape hatch's `raw`. impl#1 builds `initExpr`
  * from the declaration's TOKENS re-joined with spaces (`init`: `. Low :> "green" ,`), so those fields
  * differ from the source's own text in spacing only (`.Low :> "green",`). They are compared with the
- * whitespace OUTSIDE string literals removed (a literal's spacing is its value, kept as written); every
- * other field is compared exactly. A wrong extent still fails: it adds or drops non-whitespace text,
- * which survives the squash.
+ * whitespace OUTSIDE string and template literals removed; a literal's spacing is its value, kept as
+ * written, byte for byte (a run of spaces is not one space, a tab is not a space). Every other field is
+ * compared exactly. A wrong extent still fails: it adds or drops non-whitespace text, which survives
+ * the squash.
+ *
+ * `deepEqualExprNode` itself compares those two fields through `normalizeWhitespace` (every run of
+ * whitespace to one space, string interiors included), so the squash leaves NO whitespace in its
+ * result: a whitespace character inside a literal is written as `%<hex>;` (its code point; `%` itself is
+ * written `%25` first, and no whitespace code point is 0x25 or begins with `25`), an injective spelling
+ * the re-normalization cannot touch. The comparison is
+ * therefore never looser than the squash.
  */
 export function sameInitReading(parsed, target) {
-  if (deepEqualExprNode(parsed, target)) return true;
+  const keep = (lit) => lit.replace(/%/g, "%25").replace(/\s/g, (w) => `%${w.codePointAt(0).toString(16)};`);
   const squash = (s) => {
     const t = String(s);
     let out = "";
     for (let i = 0; i < t.length;) {
       const ch = t[i];
-      if (ch === '"' || ch === "'" || ch === "`") { const e = skipString(t, i); out += t.slice(i, e); i = e; continue; }
+      if (ch === '"' || ch === "'" || ch === "`") { const e = skipString(t, i); out += keep(t.slice(i, e)); i = e; continue; }
       if (!/\s/.test(ch)) out += ch;
       i++;
     }

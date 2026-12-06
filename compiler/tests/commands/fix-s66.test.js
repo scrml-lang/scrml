@@ -2115,6 +2115,18 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     expect(r.output).toContain(`<label:string=(match @level { .Low :> "g",  .High :> "r" })/>`);
   });
 
+  test("a value `match` whose arm strings hold runs of whitespace is located, the strings byte-preserved (S487 LOW-1)", () => {
+    const r = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g  h",  .High :> "r   t" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(r.output).toContain(`<label:string=(match @level { .Low :> "g  h",  .High :> "r   t" })/>`);
+    expect(fix(r.output).output).toBe(r.output);
+    // a raw TAB in an arm string: impl#1's token join re-spells it as the escape `\t` — a different text,
+    // so the extent is not verified and the site is left untouched (fails closed, as a re-quoted string does)
+    const t = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g\th", .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(t)).toContain(NOT_VERIFIED);
+    expect(t.output).toContain(`match @level { .Low :> "g\th", .High :> "r" }`);
+  });
+
   test("an escape-hatch initializer (`User{ … }` constructors) is located and reported as an escape hatch, not as an unverified extent", () => {
     const r = fix(`type User:struct = { id: int }\n<program>\n<users>: User[] = [ User{ id: 1 }, User{ id: 2 } ]\n<p>\${@users.length}</p>\n</program>\n`);
     expect(reasons(r)).not.toContain(NOT_VERIFIED);
@@ -2134,6 +2146,16 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     // whitespace INSIDE a string literal of an arm is the literal's value: it is kept, not squashed
     expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "xy" }`))).toBe(false);
     expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "x y" }`))).toBe(true);
+    // ... byte for byte: a RUN of whitespace is not one space, a tab is not a space (S487 LOW-1)
+    expect(sameInitReading(p(`match @l { .A :> "x  y" }`), p(`match @l { . A :> "x y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x\ty" }`), p(`match @l { . A :> "x y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> " x" }`), p(`match @l { . A :> "x" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x  y" }`), p(`match @l { . A :> "x  y" }`))).toBe(true);
+    // ... also when the text OUTSIDE the literals is spaced identically (no comparison path is looser)
+    expect(sameInitReading(p(`match @l { .A :> "x  y" }`), p(`match @l { .A :> "x y" }`))).toBe(false);
+    expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User{ name: "a b" } ]`))).toBe(false);
+    expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User { name : "a b" } ]`))).toBe(false);
+    expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User { name : "a  b" } ]`))).toBe(true);
     // an escape hatch: the same text spaced differently, and a different text
     expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } ]`))).toBe(true);
     expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } , User { id : 2 } ]`))).toBe(false);
