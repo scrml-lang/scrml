@@ -2587,3 +2587,105 @@ describe("§28 S487 r1 — every rewritten declaration is checked, by node, not 
   });
   const reasons28 = (r) => r.blockers.map((b) => b.reason).join("\n");
 });
+
+// S239 review of #2254 (r2). The per-declaration tables (`refused`, `deferred`, `undecided`,
+// `twinTypes`, the O35(d) `inferred` memo) were keyed by cell NAME. MED-R1: the MED-R5 loop skipped
+// every reader whose own NAME was refused, so a same-named reader in another scope (a `<page>` body
+// `<h>: int = @b` beside a refused program `<h>`) kept `let <h:int=@b/>` — a typed rewrite resting on
+// the refused `@b`. LOW-R1: two declarations of a name one of which needs O35(d) inference made the
+// deferred loop read `inferred.get(name)` as undefined — fixS66 threw, and `scrml fix --s66` crashed.
+// Every table is now keyed by declaration node; a read reaches one only through the resolver.
+describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-named cell in another scope", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["verify", { filePath: "t.scrml", rules: NO_TERMINATORS }],
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const READS_B = "reads `@b`, whose `int` / `number` type was refused";
+  const TWO = "the name has two declarations";
+  const linesWith = (r, s) => r.blockers.filter((b) => b.reason.includes(s)).map((b) => b.line).sort((a, b) => a - b);
+  const idem = (r, opts) => {
+    const r2 = fixS66(r.output, opts);
+    expect(r2.output).toBe(r.output);
+    expect(fixS66(r2.output, opts).output).toBe(r.output);
+  };
+
+  // MED-R1 reproducers (S239 rs/r1b.json shadowA / shadowB / shadowC)
+  const SHADOW = {
+    shadowA: [wrapP(`<b> = 5 + 3\n<h> = 0\n<p>\${@b / 2}\${@h}</p>\n<page route="/x">\n  <h>: int = @b\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b\n", [6]],
+    shadowB: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b + 1\n", [6]],
+    shadowC: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<h2>: int = @b\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}\${@h2}</p>\n</page>`), "  <h>: int = @b + 1\n", [5, 7]],
+  };
+  for (const [name, [src, kept, lines]] of Object.entries(SHADOW)) {
+    for (const [mode, opts] of MODES) {
+      test(`MED-R1 ${name} (${mode}): a \`<page>\` reader named like a refused program cell is refused with \`@b\` — never typed`, () => {
+        const r = fixS66(src, opts);
+        expect(r.output).toContain(kept);
+        expect(r.output).not.toContain("<h:int");
+        expect(r.output).not.toContain("<h2:int");
+        expect(linesWith(r, READS_B)).toEqual(lines);
+        idem(r, opts);
+      });
+    }
+  }
+
+  // LOW-R1 reproducers (S239 rs/r1a.json r5_twoScopes / r5_dupReader; rs/r1b.json sideSame)
+  const TWO_DECLS = {
+    // program `<c>` reads the undecided `@b`; a `<page>` `<c>` is a string literal
+    r5_twoScopes: [wrapP(`<b> = 0\n<c> = @b * 2\n<p>\${@c}\${@b}</p>\n<button onclick=\${@b = @b / 3}>a</button>\n<page>\n  <c> = "x"\n  <p>\${@c}</p>\n</page>`), [3], [], ["\n<c> = @b * 2\n", '  <c="x"/>\n']],
+    // both `<c>` need O35(d) inference (the second was reported as "two declarations" and the first crashed)
+    r5_dupReader: [wrapP(`<b> = 0\n<c> = @b * 2\n<page>\n<c> = @b + 1\n<p>\${@c}</p>\n</page>\n<p>\${@c}</p>\n<button onclick=\${@b = foo()}>a</button>`), [3, 5], [], ["\n<c> = @b * 2\n", "\n<c> = @b + 1\n"]],
+    // two `<b>` side by side, the first one inferred: refused by name; its typed reader with it
+    sideSame: [wrapP(`<b> = 5 + 3\n<b>: int = 2\n<c>: int = @b\n<p>\${@b / 2}\${@c}</p>`), [2], [4], ["\n<b> = 5 + 3\n", "\n<c>: int = @b\n"]],
+  };
+  for (const [name, [src, twoLines, readLines, kept]] of Object.entries(TWO_DECLS)) {
+    for (const [mode, opts] of MODES) {
+      test(`LOW-R1 ${name} (${mode}): two declarations of a name, one inferred — reported by name, no throw`, () => {
+        const r = fixS66(src, opts);
+        for (const k of kept) expect(r.output).toContain(k);
+        expect(r.output).not.toContain("<c:int");
+        expect(linesWith(r, TWO)).toEqual(twoLines);
+        expect(linesWith(r, READS_B)).toEqual(readLines);
+        expect(linesWith(r, "did not surface")).toEqual([]);
+        idem(r, opts);
+      });
+    }
+  }
+
+  test("two undecided declarations of one name are each refused by name — neither falls to the safety net", () => {
+    for (const [, opts] of MODES) {
+      const r = fixS66(wrapP(`<n> = 0\n<n> = 1\n<p>\${@n}</p>`), opts);
+      expect(r.output).not.toContain("<n:");
+      expect(linesWith(r, TWO)).toEqual([2, 3]);
+      expect(linesWith(r, "did not surface")).toEqual([]);
+    }
+  });
+
+  test("a deferred declaration is typed from its own initializer whatever else the name declares", () => {
+    // the program `<s>` reads `@t`; the `<page>` `<s>` is a string literal: each is its own rewrite
+    const src = wrapP(`<t> = "a"\nconst <s> = @t + "!"\n<p>\${@s}</p>\n<page>\n  <s> = "x"\n  <p>\${@s}</p>\n</page>`);
+    for (const [, opts] of MODES) {
+      const r = fixS66(src, opts);
+      expect(r.output).toContain("\n<s:string=(@t + \"!\")/>\n");
+      expect(r.output).toContain('  <s="x"/>\n');
+      idem(r, opts);
+    }
+  });
+
+  test("CLI: `scrml fix --s66 --dry-run` on the LOW-R1 file exits 0 and prints the blockers (it threw a TypeError)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scrml-fix-"));
+    try {
+      const f = join(dir, "app.scrml");
+      writeFileSync(f, TWO_DECLS.r5_twoScopes[0]);
+      const o = { out: [], err: [] };
+      const code = runFixCommand([f, "--s66", "--dry-run"], { out: (s) => o.out.push(s), err: (s) => o.err.push(s) });
+      expect(code).toBe(0);
+      expect(o.err.join("\n")).toContain("app.scrml:3 rhs-decl: untyped `int`-valued cell");
+      expect(o.err.join("\n")).toContain(TWO);
+      expect(readFileSync(f, "utf8")).toBe(TWO_DECLS.r5_twoScopes[0]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
