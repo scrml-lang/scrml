@@ -6914,6 +6914,7 @@ ${
             init = ra.ss;
             t = ra.tp;
         }
+        t = forInitIn(t, tp.i + 1);
         t = expectP(t, ";");
         let cond: AExpr | not = not;
         if (!isP(t, ";")) {
@@ -6937,6 +6938,40 @@ ${
         const body: RBlock = parseLoopBody(closeHead(t));
         if (init.length == 0 && cond is not && step.length == 0) return forStmt(body.tp, start, label, AForHead.HForever, body.b);
         return forStmt(body.tp, start, label, AForHead.HCounted(init, cond, step), body.b);
+    }
+
+    // s487-parse-fixes (#2259 review NIT-2) — an `in` at the top level of a counted head's
+    // initializer (tokens `from` .. the reader) is not the `in` operator: ECMAScript reads that
+    // initializer without it (ForStatement: `for ( [LexicalDeclaration[~In]] Expression[~In]opt ;
+    // …`, ECMA-262 §14.7.4), so `for (let i = "a" in {}; i; )` is a SyntaxError in JavaScript.
+    // wordOpRefusal's report there ("valid JavaScript in a logic body") is reworded to say so.
+    // Inside a `(`, `[`, `{` or template slot the operator is allowed again ([+In]) and keeps
+    // its own report. (An arrow's concise body inherits [~In], so it stays at depth 0.)
+    fn forInitIn(tp: TP, from: int) -> TP {
+        let depth: int = 0;
+        let at: int = -1;
+        let i: int = from;
+        for (; i < tp.i && i < tp.toks.length; ) {
+            const x: PTok = tp.toks[i];
+            if (x.cls == TC.TIStart) depth = depth + 1;
+            if (x.cls == TC.TIEnd) depth = depth - 1;
+            if (x.cls == TC.Punct) {
+                if (tk(x, "(") || tk(x, "[") || tk(x, "{")) depth = depth + 1;
+                if (tk(x, ")") || tk(x, "]") || tk(x, "}")) depth = depth - 1;
+            }
+            if (at < 0 && depth == 0 && isWordOp(x) && x.v == "in") at = x.start;
+            i = i + 1;
+        }
+        if (at < 0) return tp;
+        let out: Diag[] = [];
+        for (const d of tp.diags) {
+            if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == at && d.message.startsWith("the `in` operator is not in the bootstrap yet")) {
+                out = out.concat([newDiag(d.code, "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript — ECMAScript reads that initializer without the `in` operator (so `for (let i = \"a\" in {}; i; )` is a JavaScript SyntaxError); to test a key, parenthesize it: `let i = (k in o)`. The `in` operator itself is not in the bootstrap yet (INTERIM: g-boot-expr-typeof-in-operators-s487)", d.file, d.span)]);
+            } else {
+                out = out.concat([d]);
+            }
+        }
+        return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: out, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
     // `let a = 0, b: int = 1` — each declarator its own Local statement.
