@@ -1,0 +1,17 @@
+{
+  "id": "match-block-value-decl-block-arm-lift-anchors",
+  "description": "§18.5 — a value-position block arm that yields with `lift` in a DECLARATION position (a `const` initializer in a `fn` body): a member READ (`lift o.n;` → 9) and a `lift` that follows an `if` block statement with no separator before it (→ 5). Split out (S486, lane s486-analyze-folds; #2229 review LOW-2) from match-block/member-assign-tail-voids-all-paths (`#raw-value`) and match-block/block-arm-tail-after-block-statement (its after-`if` shape): both of those cases are xfail on impl#1 as a whole (g-impl1-value-iife-arm-lift-unlowered-s486) and NOT-TWINNED on the bootstrap, so their anchors had no executor. impl#1 lowers these two declaration-position shapes correctly; the after-`for` and multi-subject shapes it does not (see match-block/value-decl-block-arm-lift-after-for and the gap).",
+  "language-version": "1.0",
+  "spec": "§18.5",
+  "rationale": "§18.5 (S469): \"A block arm in a VALUE position … yields its value with **`lift <expr>;`**\" and \"A block arm body's result type SHALL be the type of its `lift` operand\". A member read `o.n` is an expression, so `lift o.n;` yields 9; `declRawValue(2)` takes the expression arm, 5. Neither §18.5 nor JS requires a separator after a block-bodied statement, so `{ let a = 0; if (k < 2) { a = 5; } lift a; }` is two statements and the closing `lift a` — the arm yields 5; `declAfterIf(3)` takes the expression arm, 9.",
+  "expect": {
+    "codes": [],
+    "notCodes": ["E-CODEGEN-INVALID-LOGIC", "E-ARM-TAIL-VALUE", "E-TYPE-001", "E-MU-001"],
+    "domAnchored": [
+      { "selector": "#raw-value", "text": "9" },
+      { "selector": "#raw-value-else", "text": "5" },
+      { "selector": "#after-if", "text": "5" },
+      { "selector": "#after-if-else", "text": "9" }
+    ]
+  }
+}

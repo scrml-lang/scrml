@@ -5,15 +5,10 @@ ${
     // RAW-STRING path (literal-arm block `1 :> { … }`, via emit-logic.ts
     // _blockTailIsValueExpr). S486 r1: the member-assign tail arm (`{ …; o.n = 2; }`,
     // a §18.5 statement, so the arm is `void`) is E-TYPE-001 beside a value arm (§18.4,
-    // S486 ruling) — it moved to match-block/value-arm-void-tail-positions-neg. Kept
-    // here: the member READ, now yielded with `lift` (S469) — it must lift `o.n` → 9.
-    fn declRawValue(kk: int) -> int {
-        const r = match kk {
-            1 :> { const o = { n: 9 }; lift o.n; },
-            _ :> 5
-        };
-        return r;
-    }
+    // S486 ruling) — it moved to match-block/value-arm-void-tail-positions-neg. Its
+    // member-READ control (`lift o.n;` → 9, a `const` initializer) moved to
+    // match-block/value-decl-block-arm-lift-anchors, which impl#1 executes (S486,
+    // #2229 review LOW-2).
 
     // structuredBody IIFE path (emit-control-flow.ts emitMatchExpr) — a
     // `.Variant :> { … }` arm in a return position.
@@ -32,7 +27,6 @@ ${
     }
 }
 <page><main>
-<p id="raw-value">${ declRawValue(1) }</p>
 <p id="struct-value">${ retStructValue(.A) }</p>
 <p id="derived-value">${ @labelValue }</p>
 </main></page>

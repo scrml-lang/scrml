@@ -1,0 +1,29 @@
+// The DECLARATION-position runtime anchors of the block-arm `lift` cases that impl#1 lowers
+// correctly, split out (S486, #2229 review LOW-2) so they are executed by both implementations:
+// match-block/member-assign-tail-voids-all-paths (`#raw-value`) and the `if`-then-`lift` shape of
+// match-block/block-arm-tail-after-block-statement (`#after-if`, a single-subject `match`).
+
+// Literal-arm block, member READ lifted (`lift o.n;`) — the raw-string path.
+fn declRawValue(kk: int) -> int {
+    const r = match kk {
+        1 :> { const o = { n: 9 }; lift o.n; },
+        _ :> 5
+    };
+    return r;
+}
+
+// The `lift` follows an `if` block statement with no separator before it.
+fn declAfterIf(k: int) -> int {
+    const r = match k {
+        1 :> { let a = 0; if (k < 2) { a = 5; } lift a; },
+        _ :> 9
+    };
+    return r;
+}
+
+<page><main>
+<p id="raw-value">${ declRawValue(1) }</p>
+<p id="raw-value-else">${ declRawValue(2) }</p>
+<p id="after-if">${ declAfterIf(1) }</p>
+<p id="after-if-else">${ declAfterIf(3) }</p>
+</main></page>
