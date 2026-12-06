@@ -1954,9 +1954,10 @@ async function admitSeed(host, conn, seen) {
     const n = counted && counted[0] ? Number(counted[0].n) : NaN;
     if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
     if (n === 0) return { names: null };
-    const names = host && typeof host.tenantRelations === "function"
-      ? [...(await host.tenantRelations(conn.desc))].map(String)
-      : catalogueNames(await raw.unsafe(TENANT_CATALOGUE.sqlite));
+    // always this connection's own catalogue — even for a host that answers the question itself
+    // (`host.tenantRelations`, asked once already by `inspectSeed`): the point is what THIS
+    // connection reads, so a host's answer cannot stand in for it (fail closed)
+    const names = catalogueNames(await raw.unsafe(TENANT_CATALOGUE.sqlite));
     if (names.length === 0) {
       conn.adopt(configured(raw));
       adopted = true;
