@@ -6,7 +6,7 @@
 // rt.envelope / rt.query), so no program is compiled here.
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
 import { post, plainRespond } from "./server-artifact-harness.js";
@@ -91,4 +91,61 @@ describe("item 1: an empty seeded file is still awaiting its seed (§8.1.1 owned
     expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
     expect(s.conn.awaitingSeed).toBe(false);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Item 2 (#2251 review-r1 LOW-r1-2) — a moved build whose handle only REFERENCES its database.
+// SPEC §47.14 "A moved build": "When `SCRML_DATA_DIR` is not set and the recorded project root does
+// not exist where the program runs, the program SHALL NOT guess a location and SHALL NOT create a
+// database anywhere. Opening the database SHALL fail with an error that names `SCRML_DATA_DIR` and
+// the database's recorded path. For an owning handle (§8.1.1 *Creation*) this happens when the
+// module loads. For a referencing handle it happens on first use." So the failure is that use's —
+// not a whole-server refusal: it joins the §47.14 referenced-database family ("The server keeps
+// running … and each use of a still-missing database fails as §8.1.1 requires"; health 503).
+// ---------------------------------------------------------------------------
+function withoutDataDir(fn) {
+  const was = process.env.SCRML_DATA_DIR;
+  delete process.env.SCRML_DATA_DIR;
+  const restore = () => { if (was !== undefined) process.env.SCRML_DATA_DIR = was; };
+  try {
+    const r = fn();
+    if (r && typeof r.then === "function") return r.finally(restore);
+    restore();
+    return r;
+  } catch (e) {
+    restore();
+    throw e;
+  }
+}
+describe("item 2: a moved build's REFERENCING handle fails on first use, not the whole server (§47.14)", () => {
+  test("other routes serve; health 503 (missing, not refused); the use fails naming SCRML_DATA_DIR and the recorded path; nothing is created", () => withoutDataDir(async () => {
+    const gone = join(freshDir("moved-ref"), "no-such-root");
+    const logs = [];
+    const host = { root: gone, log: (l) => logs.push(l), respond: plainRespond };
+    const conn = rt.connection(host, { ...REF });
+    const srv = rt.server(host, [], [conn]);
+    // one startup line, naming SCRML_DATA_DIR
+    expect(logs.filter((l) => l.includes("SCRML_DATA_DIR") && l.includes("./app.db")).length).toBe(1);
+    expect(await ordinary(srv)).toBe(404);
+    expect(await health(srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(logs.some((l) => l.includes("E-DEPLOY-DB-TENANT-UNDECLARED"))).toBe(false);
+    let err = null;
+    try { conn.open(); } catch (e) { err = e; }
+    expect(err).not.toBeNull();
+    expect(String(err.message)).toContain("SCRML_DATA_DIR");
+    expect(String(err.message)).toContain("./app.db");
+    const q = await rt.query(conn, "all", rt.sqlText(["SELECT 1 AS one"]), [], [], true);
+    expect(rt.failed(q)).toBe(true);
+    expect(existsSync(gone)).toBe(false);
+  }));
+  test("the recorded root appears with a clean database: inspected, then served", () => withoutDataDir(async () => {
+    const root = join(freshDir("moved-ref-later"), "later-root");
+    const host = { root, log: () => {}, respond: plainRespond };
+    const conn = rt.connection(host, { ...REF });
+    const srv = rt.server(host, [], [conn]);
+    expect((await health(srv))[0]).toBe(503);
+    mkdirSync(root, { recursive: true });
+    exec(join(root, "app.db"), ["CREATE TABLE log (a INTEGER)"]);
+    expect(await health(srv)).toEqual([200, { status: "ok" }]);
+  }));
 });
