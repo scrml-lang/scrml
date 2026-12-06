@@ -324,6 +324,72 @@ describe("run time: SCRML_DATA_DIR is the data root (§47.14)", () => {
   });
 });
 
+// §47.14 "No creation outside the data root": an owning handle whose db= path is ABSOLUTE (the data
+// root does not move it) and outside SCRML_DATA_DIR does not create the file — the load fails, naming
+// the path, SCRML_DATA_DIR and the fix. "An existing file at that path still opens."
+describe("run time: no owned creation outside SCRML_DATA_DIR (§47.14)", () => {
+  let abs, absOwner;
+  beforeAll(() => {
+    abs = join(freshDir("abs-db"), "abs.db");
+    const core = compile(OWNER.replace('db="./data/app.db"', `db="${abs}"`)).core;
+    expect(core.dbs.map((d) => [d.target, d.owner])).toEqual([[abs, true]]);
+    absOwner = { core, server: artifacts(core).server };
+  }, 300000);
+  test("missing: the load fails, nothing is created", async () => {
+    const modPath = writeArtifact(absOwner.server, "art-abs");
+    const data = freshDir("abs-data");
+    const r = await child(modPath, freshDir("abs-root"), without({ SCRML_DATA_DIR: data }), null);
+    expect(r.out).toContain("LOAD-FAILED");
+    expect(r.out).toContain("refusing to create database " + abs);
+    expect(r.out).toContain("SCRML_DATA_DIR");
+    expect(existsSync(abs)).toBe(false);
+  });
+  test("existing: it opens", async () => {
+    const seed = new Database(abs);
+    seed.exec("CREATE TABLE log (a INTEGER)");
+    seed.close();
+    const modPath = writeArtifact(absOwner.server, "art-abs2");
+    const r = await child(modPath, freshDir("abs-root2"), without({ SCRML_DATA_DIR: freshDir("abs-data2") }), pathOf(absOwner.server.routes, "add"), [6]);
+    expect(r.out).toContain("STATUS 200");
+    rmSync(abs, { force: true });
+  });
+});
+
+// §47.14: "`scrml dev` SHALL open each database at the file §8.1.1 names … When `SCRML_DATA_DIR` is
+// set in its environment, `scrml dev` SHALL say it is ignoring it and SHALL remove it before any
+// server module loads." The real CLI, in a subprocess.
+describe("scrml-boot dev ignores SCRML_DATA_DIR (§47.14)", () => {
+  test("it says so, and the owning handle creates its file beside the declaring .scrml file", async () => {
+    const CLI = join(import.meta.dir, "..", "..", "..", "scripts", "scrml-boot.ts");
+    const dir = freshDir("dev");
+    const data = freshDir("dev-data");
+    writeFileSync(join(dir, "app.scrml"), OWNER);
+    const p = Bun.spawn([process.execPath, CLI, "dev", join(dir, "app.scrml"), "--port", "0"], {
+      env: { ...without({ SCRML_DATA_DIR: data }), NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+    });
+    const reader = p.stderr.getReader();
+    let log = "";
+    const until = async (re) => {
+      const end = Date.now() + 120000;
+      while (!re.test(log)) {
+        if (Date.now() > end) throw new Error("dev server: timed out waiting for " + re + "\n" + log);
+        const { value, done } = await reader.read();
+        if (done) throw new Error("dev server exited:\n" + log);
+        log += new TextDecoder().decode(value);
+      }
+    };
+    try {
+      await until(/✓ /);
+      expect(log).toContain("ignoring SCRML_DATA_DIR=" + data);
+      expect(existsSync(join(dir, "data", "app.db"))).toBe(true);
+      expect(existsSync(join(data, "data", "app.db"))).toBe(false);
+    } finally {
+      p.kill();
+      await p.exited;
+    }
+  }, 180000);
+});
+
 // A pinned fact this lane relies on (Bun 1.4.3): Bun.SQL on a missing SQLite path CREATES it at
 // construction — the defect's mechanism. If this ever stops holding, the referencing guard above is
 // still the one that decides, but the reason for it should be re-read.
