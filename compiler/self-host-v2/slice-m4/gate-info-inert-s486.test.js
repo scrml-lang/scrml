@@ -260,3 +260,30 @@ ${tpl}
     expect(formAttrs(clean(SRC("")))).toEqual(["Gate", "novalidate"]);
   });
 });
+
+// s487-analyze-folds (#2243 review LOW-1, ~/.cache/scrml/review/s486-2243rev/nv/U3-db) — a `<db>` renders its
+// children in place (lower.scrml `.MDb :> lowerNodes(c, e.kids)`), so the inert walk reads them in place too.
+// It skipped them: a LIVE validated control in `<db>` children was "not reached" whenever the program held a
+// `<template>` anywhere, and lost its form's `novalidate` (fail closed, but against §55.17.2 rule 1: "The
+// compiler SHALL add `novalidate` to every `<form>` whose markup contains a native control carrying an
+// attribute lowered under §55.17.1", and dependent on unrelated markup).
+describe("#2243 review LOW-1 — a control in `<db>` children is judged where the `<db>` stands", () => {
+  const DB = (inner) => `<form id="f" onsubmit=save()><input name="n" required/><db src="x.db">${inner}</db><button id="go" type="submit">s</button></form>`;
+  const LIVE = `<input type="email" bind:value=@email/>`;
+  test("live in `<db>` children, an unrelated `<template>` in the program: gated, with `novalidate`", async () => {
+    const src = TOP(DB(LIVE), `<template><p>x</p></template>`);
+    expect(gatedBy(clean(src))).toEqual(["this form's submit is gated by: email"]);
+    expect(await novalidate(src)).toBe(true);
+    expect($("form").getAttribute("data-scrml-gated")).toBe("email");
+  });
+  test("control — no `<template>` anywhere: the same (unchanged)", async () => {
+    const src = TOP(DB(LIVE));
+    expect(gatedBy(clean(src))).toEqual(["this form's submit is gated by: email"]);
+    expect(await novalidate(src)).toBe(true);
+  });
+  test("inside a `<template>` within `<db>` children: inert — not gated, no `novalidate`", async () => {
+    const src = TOP(DB(`<template>${LIVE}</template>`));
+    expect(gatedBy(clean(src))).toEqual([]);
+    expect(await novalidate(src)).toBe(false);
+  });
+});

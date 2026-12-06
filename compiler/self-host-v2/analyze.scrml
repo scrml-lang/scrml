@@ -31888,7 +31888,14 @@ ${
             return am;
         }
         if (e.tag == "slot") return { sites: [], slots: poss, uses: [], live: [], dead: [] };
-        if (e.tag == "errors" || e.tag == "db") return ihNone();
+        // s487-analyze-folds (#2243 review LOW-1): a `<db>` renders its children in place (lower.scrml
+        // `.MDb :> lowerNodes(c, e.kids)`, §4), so they keep the position it stands in, as an `<each>`'s
+        // do. Skipped, a LIVE validated control in them was "not reached" — the fail-closed default (it
+        // binds but adds no `novalidate`) — whenever the program held a `<template>` anywhere, against
+        // §55.17.2 rule 1: "The compiler SHALL add `novalidate` to every `<form>` whose markup contains a
+        // native control carrying an attribute lowered under §55.17.1" (its composed subtree).
+        if (e.tag == "db") return ihNodes(g, sa, t, file, e.kids, poss, own);
+        if (e.tag == "errors") return ihNone();
         const d: DeclSrc | not = declNamed(g, file, e.tag);
         if (d is given) return ihUseOf(g, sa, t, file, e, d, poss, own);
         if (!isKnownElementName(e.tag)) return ihNodes(g, sa, t, file, e.kids, poss, own);
@@ -32205,8 +32212,10 @@ ${
     // fills it with what it keeps) but adds no `novalidate` (elemCarries, the form-owner join's
     // `carries`): the gate stays, the browser's native constraints stay armed. Either way validation is
     // enforced. (What no walk reaches: markup printed nowhere — a declaration no site reaches — and markup
-    // ihElem does not descend into: a `<slot>`'s own children, the children of `<errors>` / `<db>`. On the
-    // #2239 review's 3,122 static programs no form's `novalidate`, gate or I-FORM-SUBMIT-GATED changed.)
+    // ihElem does not descend into: a `<slot>`'s own children, the children of `<errors>`. On the
+    // #2239 review's 3,122 static programs no form's `novalidate`, gate or I-FORM-SUBMIT-GATED changed.
+    // s487-analyze-folds, #2243 review LOW-1: a `<db>`'s children are walked in place — lower renders
+    // them there.)
     // The index: [] when the program holds no `<template>` (nothing is inert — everything counts, as
     // before); else one entry per nid up to the highest reached: 1 inert, -1 live, 0 not reached (and a
     // nid past the end is not reached).
