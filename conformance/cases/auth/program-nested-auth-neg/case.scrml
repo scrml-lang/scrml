@@ -4,9 +4,9 @@
             body: text }
 </>
 <program>
-function add(body: string) {
+function add(body: string)! -> SqlError {
     ?{`INSERT INTO notes (body) VALUES (${body})`}.run();
 }
-<button onclick={ add("x") !{ .Transport(_) :> return }; }>add</button>
+<button onclick={ add("x") !{ _ :> return }; }>add</button>
 </>
 </>

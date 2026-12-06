@@ -1,6 +1,6 @@
 <program db="sqlite:./notes.db" auth="required">
-function saveNote(body: string) {
+function saveNote(body: string)! -> SqlError {
     ?{`INSERT INTO notes (sid, body) VALUES (${@session.userId}, ${body})`}.run();
 }
-<button id="save" onclick={ saveNote("hi") !{ .Transport(_) :> return }; }>Save</>
+<button id="save" onclick={ saveNote("hi") !{ _ :> return }; }>Save</>
 </program>
