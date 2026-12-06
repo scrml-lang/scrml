@@ -531,23 +531,14 @@ function control(tx, text) {
 // reserved-connection path proven against a live MySQL server (then "mysql" joins TX_DRIVERS, with
 // the compile-time refusal lifted in the same change).
 const TX_DRIVERS = new Set(["sqlite", "postgres"]);
-// s487-db-followups: a refusal by the runtime itself (an unproven driver, a pooled handle with no
-// reserve()) is a host error, not a database failure — the envelope throws it (`envelope`), while a
-// database that cannot be opened is the failure of the body's queries (`TX_REFUSED`).
-const TX_REFUSED = Symbol("scrml.txRefused");
-function txRefusal(message) {
-  const e = new Error(message);
-  e[TX_REFUSED] = true;
-  return e;
-}
 async function txConnection(conn) {
   if (!TX_DRIVERS.has(conn.desc.driver)) {
-    throw txRefusal(`scrml server: a transaction on ${conn.desc.driver}:${conn.desc.file} is refused — the bootstrap runs a \`!\` envelope only on SQLite or Postgres (§19.10.6: a pooled driver's transaction needs a connection of its own, and the ${conn.desc.driver} path is not proven); nothing was run`);
+    throw new Error(`scrml server: a transaction on ${conn.desc.driver}:${conn.desc.file} is refused — the bootstrap runs a \`!\` envelope only on SQLite or Postgres (§19.10.6: a pooled driver's transaction needs a connection of its own, and the ${conn.desc.driver} path is not proven); nothing was run`);
   }
   const pool = conn.open();
   if (gated(conn)) return { sql: pool, done: async () => {} };
   if (typeof pool.reserve !== "function") {
-    throw txRefusal(`scrml server: ${conn.desc.driver}:${conn.desc.file} is a pooled database and its driver handle has no reserve() — a transaction needs a connection of its own (§19.10.6), so it is refused, never run on a shared connection`);
+    throw new Error(`scrml server: ${conn.desc.driver}:${conn.desc.file} is a pooled database and its driver handle has no reserve() — a transaction needs a connection of its own (§19.10.6), so it is refused, never run on a shared connection`);
   }
   const reserved = await pool.reserve();
   return {
@@ -720,57 +711,24 @@ export async function envelope(conn, run, standalone, begin) {
   await conn.gate.acquire();
   let handle = null;
   // `ended`: the transaction is known closed (COMMIT or ROLLBACK succeeded, or BEGIN never opened it)
-  // `unopened` (s487-db-followups): the error that kept this transaction from opening — see below
-  const tx = { conn, sql: null, open: true, broken: false, seq: 0, stack: [], ended: false, unopened: null };
+  const tx = { conn, sql: null, open: true, broken: false, seq: 0, stack: [], ended: false };
   try {
     try {
       handle = await txConnection(conn);
     } catch (e) {
       conn.log(`scrml server: no connection for a transaction on ${conn.desc.driver}:${conn.desc.file} — ${messageOf(e)}`);
-      if (e && e[TX_REFUSED] === true) throw e;
-      tx.unopened = e;
+      throw e;
     }
-    if (tx.unopened === null) {
-      tx.sql = handle.sql;
-      try {
-        await control(tx, beginText(conn, begin));
-      } catch (e) {
-        // "after a `BEGIN` that fails" the connection is released (the finally below). A failed
-        // opening STATEMENT stays a server error — SPEC §8.9.2 Amendment S474 item 1: "If the
-        // envelope's own opening statement fails (for example `BEGIN IMMEDIATE` returning SQLITE_BUSY
-        // after the busy timeout …) … the call SHALL NOT report success, whatever the function's
-        // declared error type. It SHALL be answered as a server error" — unlike a database that
-        // cannot be opened at all (below), where no statement of the envelope ever ran.
-        conn.log(`scrml server: BEGIN on ${conn.desc.driver}:${conn.desc.file} failed — ${messageOf(e)}`);
-        throw e;
-      }
+    tx.sql = handle.sql;
+    try {
+      await control(tx, beginText(conn, begin));
+    } catch (e) {
+      // "after a `BEGIN` that fails" the connection is released (the finally below)
+      conn.log(`scrml server: BEGIN on ${conn.desc.driver}:${conn.desc.file} failed — ${messageOf(e)}`);
+      throw e;
     }
     const store = new Map(als.getStore() ?? []);
     store.set(conn, tx);
-    // s487-db-followups (g-boot-envelope-setup-failure-not-failable-s487, #2251 review LOW-4) — the
-    // database could not be opened (no statement of the envelope ran: a referenced file that is
-    // missing, a moved build, a seed not yet inspected, a pool that cannot connect). SPEC §8.7: "Inside a `!` function: SQL errors
-    // are propagated via the error channel (§19.8.2, unchanged). Handle with `!{}` arms matching
-    // `.QueryFailed`, `.ConstraintViolation`, `.ConnectionLost`." and §8.1.1 "Creation": a referencing
-    // handle "opens on first use (its first query or method call) … When the file is still missing at
-    // that point, that use SHALL fail loudly". So the failure belongs to the body's queries, as it
-    // would outside an envelope: the body runs with a transaction that never opened, and every
-    // statement it issues on this database — its own, a callee's, a nested `!` call's, a
-    // `transaction { }` block's — fails as that query's SqlError (`unopenedFailure`: sqlErrorOf, so a
-    // missing file is `ConnectionLost`), handled at the query's site or propagated by it (§19.8.2).
-    // The envelope cannot build the FUNCTION's failure value itself: §8.9.2 Amendment S474 puts every
-    // `!` server body in the envelope "whatever its error type (not only `! -> SqlError`)", and the
-    // runtime is not given that type. Nothing reaches the database, so there is nothing to COMMIT or
-    // roll back: the body's result is the call's (a failure, or a success after the body handled
-    // every failed query itself); a throw out of it continues. A refusal by the runtime itself (an
-    // unproven driver, no reserve() — `TX_REFUSED`) still throws, before anything runs; so does a
-    // failed BEGIN (above — §8.9.2 Amendment S474 item 1 makes the opening statement's failure a server
-    // error). Reading (surfaced to PA): a connection that cannot be opened is not "the envelope's own
-    // opening statement" failing — no statement ran — but the database's first use (§8.1.1).
-    if (tx.unopened !== null) {
-      tx.ended = true;
-      return await als.run(store, run);
-    }
     let result;
     try {
       result = await als.run(store, run);
@@ -816,9 +774,6 @@ export async function envelope(conn, run, standalone, begin) {
 // other's. The one being ended must be the innermost open one; anything else throws (the enclosing
 // envelope then rolls everything back).
 async function savepoint(tx, run) {
-  // s487-db-followups: inside a transaction that never opened there is nothing to save or undo —
-  // the inner body runs as it is, and each of its statements fails at its query (envelope)
-  if (tx.unopened !== null) return run();
   if (tx.broken) throw brokenError(tx.conn);
   tx.seq = tx.seq + 1;
   const name = "scrml_sp_" + tx.seq;
@@ -871,9 +826,6 @@ async function savepoint(tx, run) {
 export async function txBlock(conn) {
   const tx = ownTx(conn);
   if (tx === null) throw new Error(`scrml server: a \`transaction { … }\` block on ${conn.desc.driver}:${conn.desc.file} ran outside its function's transaction — refused, nothing in it was run`);
-  // s487-db-followups: the envelope's transaction never opened — no savepoint; each statement of the
-  // block fails at its query (envelope), so nothing in it reaches the database
-  if (tx.unopened !== null) return { tx, name: null };
   if (tx.broken) throw brokenError(conn);
   tx.seq = tx.seq + 1;
   const name = "scrml_sp_" + tx.seq;
@@ -884,7 +836,6 @@ export async function txBlock(conn) {
 
 export async function txEnd(h, ok) {
   const { tx, name } = h;
-  if (name === null) return;   // s487-db-followups: no savepoint was taken (txBlock)
   if (!ok) {
     await undoSavepoint(tx, name);
     return;
@@ -1031,9 +982,9 @@ const SQLITE_CREATE_FAILED = "ScrmlDatabaseCreateFailed";
 // The loud failure of a referencing handle whose file is missing — a named error whose `code` is
 // SQLite's cannot-open. A non-envelope `?{}` whose site handles it sees `ConnectionLost`
 // (sqlErrorOf); inside a `!` function the envelope's transaction setup (`envelope` → txConnection)
-// meets it first, and (s487-db-followups) each query of the body then fails with it as
-// `ConnectionLost` — handled at its site or propagated to the caller's `!{}` (`unopenedFailure`).
-// Either way it lands in the server log with the failed use (runQuery, envelope, tenantGate).
+// meets it first and it is a host error — the route answers 500 and the `!{}` handler does not run
+// (g-boot-envelope-setup-failure-not-failable-s487). Either way it lands in the server log with the
+// failed use (runQuery, envelope, tenantGate).
 function missingDatabase(filename, desc) {
   let note = "";
   const dataDir = sqliteDataDir();
@@ -1248,7 +1199,6 @@ function logLine(host, line) {
 export async function query(conn, mode, text, params, slots, handled = false, row = null) {
   const tx = ownTx(conn);
   if (tx !== null) {
-    if (tx.unopened !== null) return unopenedFailure(conn, tx);
     if (tx.broken) throw brokenError(conn);
     if (handled === true) return statement(tx, mode, text, params, slots, row);
     return runQuery(conn, mode, text, params, slots, tx, row);
@@ -1260,18 +1210,6 @@ export async function query(conn, mode, text, params, slots, handled = false, ro
   } finally {
     conn.gate.release();
   }
-}
-
-// s487-db-followups — a statement inside an envelope whose transaction never opened (`envelope`):
-// it fails as the query would have failed had it opened the database itself (runQuery's catch) —
-// the same SqlError (sqlErrorOf: a missing file is `ConnectionLost`), the same log line, the same
-// note of the driver text for a production answer (§19.8.4) — and nothing is sent to the database.
-function unopenedFailure(conn, tx) {
-  const e = tx.unopened;
-  const err = sqlErrorOf(e);
-  conn.log(`scrml server: a query on ${conn.desc.driver}:${conn.desc.file} failed — its transaction could not be opened: ${messageOf(e)}`);
-  noteDriverText(e, err);
-  return failure(err);
 }
 
 async function runQuery(conn, mode, text, params, slots, tx, row = null) {

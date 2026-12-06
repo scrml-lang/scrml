@@ -234,20 +234,16 @@ describe("item 3: W-DB-PATH-RESOLVES-ELSEWHERE (§8.1.1)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Item 4 — g-boot-envelope-setup-failure-not-failable-s487 (#2251 review LOW-4). SPEC §8.7: "At
-// runtime, `?{}` queries can fail (connection lost, constraint violation, invalid query) … Inside a
-// `!` function: SQL errors are propagated via the error channel (§19.8.2, unchanged). Handle with
-// `!{}` arms matching `.QueryFailed`, `.ConstraintViolation`, `.ConnectionLost`." §8.1.1 "Creation":
-// a referencing handle "opens on first use (its first query or method call) … When the file is still
-// missing at that point, that use SHALL fail loudly". So a database the envelope cannot open is the
-// failure of the body's first query — handled at that query's site, or propagated by it (§19.8.2) —
-// never a host error thrown past the program's handler. The envelope cannot build the FUNCTION's
-// failure value itself (§8.9.2 Amendment S474: the envelope runs "whatever its error type (not only
-// `! -> SqlError`)", and the printer does not hand the runtime the error type), so it runs the body
-// with a transaction that never opened: each statement in it fails as that query's own SqlError.
-// Nothing reaches the database, so there is nothing to commit or roll back.
+// Item 4 — REVERTED in r1 (PA decision D1, PR #2256 review). An envelope whose database cannot be
+// opened stays a SERVER ERROR: SPEC §8.9.2 Amendment S474 item 1, "A failure of the envelope itself is
+// a server error": "If the envelope's own opening statement fails (for example `BEGIN IMMEDIATE`
+// returning SQLITE_BUSY after the busy timeout, ruling 5) … the call SHALL NOT report success,
+// whatever the function's declared error type. It SHALL be answered as a server error". Inside an
+// envelope the handle's first use IS the envelope's BEGIN. Whether SPEC §8.7 (".ConnectionLost" at a
+// `!{}` arm) should win instead is OPEN for an owner ruling (g-boot-envelope-setup-failure-not-failable-s487).
+// These tests pin the current behaviour: the envelope throws, the body never runs, nothing is created.
 // ---------------------------------------------------------------------------
-describe("item 4: an envelope whose database cannot be opened fails at the body's queries (§8.7, §8.1.1)", () => {
+describe("item 4 (reverted): an envelope whose database cannot be opened is a server error (§8.9.2 Amendment S474 item 1)", () => {
   const missingRef = (tag) => {
     const root = freshDir(tag);
     const logs = [];
@@ -256,58 +252,25 @@ describe("item 4: an envelope whose database cannot be opened fails at the body'
     return { root, file: join(root, "app.db"), logs, conn };
   };
   const INSERT = rt.sqlText(["INSERT INTO log (a) VALUES (1)"]);
-  test("a propagated query failure: the envelope RETURNS the failure (ConnectionLost), it does not throw; nothing is created", async () => {
-    const m = missingRef("env-prop");
+  test("a missing referenced database: the envelope throws, the body does no work, nothing is created", async () => {
+    const m = missingRef("env-missing");
     let ran = 0;
-    const res = await rt.envelope(m.conn, async () => {
+    await expect(rt.envelope(m.conn, async () => {
       ran++;
-      const r = await rt.query(m.conn, "run", INSERT, [], []);
-      if (rt.failed(r)) return r;   // §19.8.2 implicit propagation
-      return 1;
-    }, true, "IMMEDIATE");
-    expect(ran).toBe(1);
-    expect(rt.failed(res)).toBe(true);
-    expect(res.error).toBe("ConnectionLost");
+      return await rt.query(m.conn, "run", INSERT, [], [], true);
+    }, true, "IMMEDIATE")).rejects.toThrow(/database file not found/);
+    expect(ran).toBe(0);
     expect(existsSync(m.file)).toBe(false);
-    expect(m.logs.some((l) => l.includes("database file not found: " + m.file))).toBe(true);
+    expect(m.logs.some((l) => l.includes("no connection for a transaction"))).toBe(true);
   });
-  test("a query handled at its site: the handler sees ConnectionLost and the body completes", async () => {
-    const m = missingRef("env-handled");
-    let seen = null;
-    const res = await rt.envelope(m.conn, async () => {
-      const r = await rt.query(m.conn, "all", rt.sqlText(["SELECT a FROM log"]), [], [], true);
-      seen = rt.failed(r) ? r.error : "ok";
-      return 7;
-    }, true, "DEFERRED");
-    expect(seen).toBe("ConnectionLost");
-    expect(res).toBe(7);
+  test("the gate is released after the refused envelope: the next envelope fails at once, not behind it", async () => {
+    const m = missingRef("env-gate");
+    await expect(rt.envelope(m.conn, async () => 1, true, "IMMEDIATE")).rejects.toThrow();
+    const t0 = Date.now();
+    await expect(rt.envelope(m.conn, async () => 1, true, "IMMEDIATE")).rejects.toThrow();
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
-  test("a nested `!` call and a `transaction { }` block inside it fail at their queries too, never throwing", async () => {
-    const m = missingRef("env-nested");
-    const res = await rt.envelope(m.conn, async () => {
-      const inner = await rt.envelope(m.conn, async () => {
-        const h = await rt.txBlock(m.conn);
-        let ok = false;
-        let r;
-        try {
-          r = await rt.query(m.conn, "run", INSERT, [], []);
-          ok = !rt.failed(r);
-        } finally {
-          await rt.txEnd(h, ok);
-        }
-        return r;
-      }, true, "IMMEDIATE");
-      return inner;
-    }, true, "IMMEDIATE");
-    expect(rt.failed(res)).toBe(true);
-    expect(res.error).toBe("ConnectionLost");
-  });
-  // §8.9.2 Amendment S474 item 1 keeps a failed OPENING STATEMENT a server error: "If the envelope's
-  // own opening statement fails (for example `BEGIN IMMEDIATE` returning SQLITE_BUSY after the busy
-  // timeout, ruling 5) … the call SHALL NOT report success, whatever the function's declared error
-  // type. It SHALL be answered as a server error". Only a database that cannot be opened at all (no
-  // statement of the envelope ran) becomes the body's query failure.
-  test("a BEGIN that fails is still a server error (§8.9.2 Amendment S474 item 1): the call throws, nothing of the body runs", async () => {
+  test("a BEGIN that fails is a server error (§8.9.2 Amendment S474 item 1): the call throws, nothing of the body runs", async () => {
     const issued = [];
     const fake = (strings) => {
       const text = Array.from(strings).join("?");
@@ -322,7 +285,7 @@ describe("item 4: an envelope whose database cannot be opened fails at the body'
     expect(ran).toBe(0);
     expect(issued).toEqual(["BEGIN IMMEDIATE"]);
   });
-  test("an unproven driver is still REFUSED by a throw (not a query failure): nothing runs", async () => {
+  test("an unproven driver is REFUSED by a throw: nothing runs", async () => {
     const host = { log: () => {}, respond: plainRespond, connect: () => () => Promise.resolve([]) };
     const conn = rt.connection(host, { driver: "mysql", target: "mysql://x", file: "app.scrml" });
     let ran = 0;
