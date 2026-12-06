@@ -680,4 +680,23 @@ function f(k: K, b: bool) -> int {
     expect(codes(prog(`function g(k: K) { ${ALLV}; return; }`))).toEqual([]);
     expect(errs(prog(`function g(k: K) -> int { return ${ALLV}; }`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
   });
+  // NIT-1: a closing `lift` of markup is refused by the parser ("lifting MARKUP …"); the arm has one
+  // path and one `lift`, so it takes no per-path report
+  test("an arm whose one closing `lift` is markup: the markup refusal, no per-path message", () => {
+    for (const other of [`<p>x</p>`, `{ lift <p>x</p>; }`]) {
+      const r = errs(`<program>\n${TYPES}let <kk:K=.A/>\n<div>\${match @kk { .A :> { lift <h1>hi</h1>; }, else :> ${other} }}</div>\n</program>\n`);
+      expect(r.some((d) => d.message.includes("lifting MARKUP"))).toBe(true);
+      expect(r.filter((d) => d.message.includes("on each path"))).toEqual([]);
+    }
+  });
+  // NIT-2: the per-path message names the `lift`-then-statements shape too (§10.1: `lift` does not end the block)
+  test("the per-path message fits `{ lift 1; s = 3; }`", () => {
+    const r = errs(prog(`function f(k: K) -> int {
+    let s = 0;
+    const y = match k { .A :> { lift 1; s = 3; }, else :> 3 };
+    return y + s;
+}`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("or by a `lift` followed by statements");
+  });
 });

@@ -24790,8 +24790,14 @@ ${
     }
 
     // The arm that lifts on each path, reported once (its `lift`s resolved quietly: LiftArmValue).
+    // s486 (lane s486-analyze-folds; #2229 r1 review NIT-1): an arm whose one `lift` is its CLOSING
+    // statement but was not read as the arm's value (`a.lifted`) is a `lift` the parser refused and
+    // recovered — `lift <h1>…</h1>;`, reported there ("lifting MARKUP …") — so the arm takes no second,
+    // per-path report (it has one path and one `lift`). NIT-2: the message names `{ lift x; s = 1; }` too.
     fn liftPathsDiag(env: Env, a: AArm, b: ABlock, tails: int[], st: AS) -> AS {
-        return addDiag(resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(tails)), a, b, st), env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift`, and no other (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
+        const st1: AS = resolveArmStmts(withLift(env, LiftCtx.LiftArmValue(tails)), a, b, st);
+        if (tails.length == 1 && closingRecoveredLift(b, tails[0])) return st1;
+        return addDiag(st1, env.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "arm `" + patLabel(a.pat) + "` of a `match` / `!{}` whose value is used yields its value by a `lift` on each path (`{ if (c) { lift x; } else { lift y; } }`), or by a `lift` followed by statements (`{ lift x; s = 1; }`) — §18.5 admits it (\"`lift` in an arm block designates that arm's value at most once on any path\"), but the bootstrap builds only an arm whose LAST statement is its one `lift`, and no other (g-boot-arm-lift-per-path-s486): compute the value into a local on each path and end the arm with `lift` of it (`{ let v = y; if (c) { v = x; } lift v; }`)");
     }
 
     // s486 (ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: "Compile error
@@ -24804,6 +24810,35 @@ ${
     // §18.3's, voidMode).
     fn voidArmMsg(a: AArm) -> string {
         return "arm `" + patLabel(a.pat) + "` of a `match` whose value is used produces no value — its block neither yields with `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path, so its type is `void` (§18.5), which unifies with no arm value (§18.4, E-TYPE-001). End the arm with `lift <value>;` — `lift not;` for an explicit absent value — or use the `match` as a statement and write the result in each arm";
+    }
+
+    // Is statement `nid` the block's last statement, a `lift` whose operand the parser recovered?
+    fn closingRecoveredLift(b: ABlock, nid: int) -> boolean {
+        if (b.stmts.length == 0) return false;
+        const s: AStmt = b.stmts[b.stmts.length - 1];
+        if (s.nid != nid) return false;
+        const k: AStmtK = s.k;
+        return match k {
+            .Lift(what: w) :> recoveredLift(w),
+            // no-default-arm: one question of a statement — is it a `lift`
+            _ :> false
+        };
+    }
+
+    fn recoveredLift(w: ALift) -> boolean {
+        return match w {
+            .LiftExpr(e: x) :> isRecoveredExpr(x),
+            .LiftNode(n: x) :> false
+        };
+    }
+
+    fn isRecoveredExpr(x: AExpr) -> boolean {
+        const k: AExprK = x.k;
+        return match k {
+            .Recovered :> true,
+            // no-default-arm: one question of an expression — is it the parser's recovery node
+            _ :> false
+        };
     }
 
     // s486 — does every path through the arm block `b` leave the ARM: a `return` / `fail`
