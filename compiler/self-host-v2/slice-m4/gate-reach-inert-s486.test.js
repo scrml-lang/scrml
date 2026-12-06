@@ -44,9 +44,16 @@ function submit() {
 }
 const after = () => $("#after").textContent;
 // the gate's list of validity reads, as printed
+// s486-analyze-inert-gate (#2237 review MED-1, §55.17.2 rule 2 "Every `novalidate` form is a gated form" +
+// ruling:user-voice-scrml.md-S486-inert-template-not-gated): a form whose only validated controls are inert
+// is NOT a gated form — analyze lists no gate for it, so nothing is printed (no `rt.gate`, no `novalidate`);
+// gateList reads that as the empty list ("nothing gates"), as it read the `() => []` gate before.
 const gateList = (js) => {
   const m = /rt\.gate\(scope\$, n\$\w+, \(\) => \[(.*)\]\);/.exec(js);
-  expect(m).not.toBeNull();
+  if (m === null) {
+    expect(js).not.toContain("rt.gate(");
+    return "";
+  }
   return m[1];
 };
 

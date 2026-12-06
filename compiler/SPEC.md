@@ -50252,9 +50252,13 @@ other form, and it does not count toward that form's `novalidate` ("Inert `<temp
 > `g-boot-gate-reach-inert-every-context-s486` (LOW) — it judges a use inert when it is so at EVERY place its
 > declaration's renders is printed, not where the form shows it, so a declaration also printed where the use is live
 > (SVG, or the other arm of a bound `annotation-xml` `encoding`) still gates (fail closed); `g-boot-gate-info-counts-inert-s486`
-> — analyze's I-FORM-SUBMIT-GATED, the `data-scrml-gated` marker (§55.17.6, one per gated form) and `novalidate`
-> (§55.17.2) counted such a control, a `form="id"` one included, though the emitted gate does not read it; the
-> `novalidate` half fails open (above). Its fix is analyze.scrml's (lane s486-analyze-folds). **Direction of change:**
+> (MED, narrowed) — analyze's I-FORM-SUBMIT-GATED, the `data-scrml-gated` marker (§55.17.6, one per gated form) and
+> `novalidate` (§55.17.2) counted such a control, a `form="id"` one included, though the emitted gate does not read it,
+> and the `novalidate` half failed open (above). PR #2239 (lane s486-analyze-folds): `compiler/self-host-v2/analyze.scrml`
+> `inertElemIndex` judges inert content by the same rule, so such a control adds no `novalidate` and no
+> I-FORM-SUBMIT-GATED entry. Still open (the #2239 review MED-1, `~/.cache/scrml/review/s486-2239rev/nv/p9/`): a
+> `<template>` in a state child's `renders` reached through `<*x/>` is not walked by that index, so the form still gets
+> `novalidate` with nothing gated and a hand-written `required` fails open (Chromium). **Direction of change:**
 > bootstrap semantics-changed (a submit that was always blocked now runs when the visible fields are valid); impl#1:
 > Nominal (no gate).
 

@@ -47,7 +47,7 @@ ${
              DeclKind, HostCall, HostFn, HostBind, HostSrc, HostArg, HostProp, SeqFn, BindKind, Validator, SurfaceProp, ValidityOf, Persist, PersistStore, Timing, IdleWatch, CoreProgram,
              SqlKind, SqlTables, SqlColumns, Db, Driver, DbLoad, Envelope, CoreTool, CoreEndpoint, CoreEpArm, CoreChannel,
              CssPart, CssDecl, StyleRule, CssImport, ScopeSheet, SimpleSel, Combinator, Compound, ComplexSel,
-             mkSym, noGrants, replaceGrant, typeDefSym, validityInst, validityDecl, plainHead, declScopeKey } from "./core.scrml";
+             mkSym, noGrants, replaceGrant, typeDefSym, validityInst, validityDecl, plainHead, declScopeKey, allInert } from "./core.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
              AAttrValue, AAttr, AElem, ANode, ANodeK, ADeclAttr, AStateChild, ADeclChild, ADecl, AInvariant, AValArg, AValidator,
@@ -3839,6 +3839,9 @@ ${
             .Foreign(f: fb0) :> ""
         };
         if (raw == "" || raw.length > 5) return false;
+        // s486 (#2227 review LOW-1, g-boot-int-attr-literal-form-s486): digits as WRITTEN — the token's
+        // payload has its `_` separators removed (lex.scrml), so a source extent longer than it is `7_878`
+        if (e.span.end - e.span.start != raw.length) return false;
         for (const ch of raw.split("")) {
             if ("0123456789".indexOf(ch) < 0) return false;
         }
@@ -31365,10 +31368,13 @@ ${
     // name), in a declaration's or the program's own renders, slot content included.
     type IhUse:struct = { file: string, span: ASpan, tag: string, name: string, poss: string[] }
     // sites: "<declaration Sym id>|<context>" of the uses / `<*x/>` reached; slots: the positions of the
-    // `<slot/>` sites reached; uses: the `as=` uses reached (when the walk is a renders' own, `own`)
-    type IhOut:struct = { sites: string[], slots: string[], uses: IhUse[] }
-    // the `<slot/>` table: one row per slot-holding declaration (`ids`), five entries a row (mkNsList order)
-    type IhTab:struct = { ids: int[], at: string[][] }
+    // `<slot/>` sites reached; uses: the `as=` uses reached (when the walk is a renders' own, `own`);
+    // live / dead: the elements reached at some live position / at inert positions only (recorded only
+    // when `t.rec` — inertElemIndex's walk; s486-analyze-inert-gate)
+    type IhOut:struct = { sites: string[], slots: string[], uses: IhUse[], live: int[], dead: int[] }
+    // the `<slot/>` table: one row per slot-holding declaration (`ids`), five entries a row (mkNsList order);
+    // `rec`: the walk records each element's positions (IhOut live / dead)
+    type IhTab:struct = { ids: int[], at: string[][], rec: boolean }
 
     fn ihPos(ns: string, inert: boolean) -> string {
         if (inert) return ns + "!";
@@ -31392,11 +31398,19 @@ ${
     }
 
     fn ihNone() -> IhOut {
-        return { sites: [], slots: [], uses: [] };
+        return { sites: [], slots: [], uses: [], live: [], dead: [] };
     }
 
     fn ihJoin(a: IhOut, b: IhOut) -> IhOut {
-        return { sites: ihAdd(a.sites, b.sites), slots: ihAdd(a.slots, b.slots), uses: a.uses.concat(b.uses) };
+        return { sites: ihAdd(a.sites, b.sites), slots: ihAdd(a.slots, b.slots), uses: a.uses.concat(b.uses), live: a.live.concat(b.live), dead: a.dead.concat(b.dead) };
+    }
+
+    // `o` with element `e`, reached at `poss`, recorded (t.rec): dead when every position is inert (core.scrml
+    // allInert — the rule print.scrml applies to the records it does not construct), else live.
+    fn ihRec(t: IhTab, e: AElem, poss: string[], o: IhOut) -> IhOut {
+        if (!t.rec) return o;
+        if (allInert(poss)) return { sites: o.sites, slots: o.slots, uses: o.uses, live: o.live, dead: o.dead.concat([e.nid]) };
+        return { sites: o.sites, slots: o.slots, uses: o.uses, live: o.live.concat([e.nid]), dead: o.dead };
     }
 
     fn ihNodes(g: Globals, sa: AS, t: IhTab, file: string, nodes: ANode[], poss: string[], own: boolean) -> IhOut {
@@ -31405,7 +31419,7 @@ ${
         for (const n of nodes) {
             const k: ANodeK = n.k;
             const r: IhOut = match k {
-                .Elem(e: e) :> ihElem(g, sa, t, file, e, poss, own),
+                .Elem(e: e) :> ihRec(t, e, poss, ihElem(g, sa, t, file, e, poss, own)),
                 .Text(text: x) :> ihNone(),
                 .Interp(e: x) :> ihNone(),
                 .DeclNode(d: x) :> ihNone(),
@@ -31431,7 +31445,7 @@ ${
             }
             return am;
         }
-        if (e.tag == "slot") return { sites: [], slots: poss, uses: [] };
+        if (e.tag == "slot") return { sites: [], slots: poss, uses: [], live: [], dead: [] };
         if (e.tag == "errors" || e.tag == "db") return ihNone();
         const d: DeclSrc | not = declNamed(g, file, e.tag);
         if (d is given) return ihUseOf(g, sa, t, file, e, d, poss, own);
@@ -31462,7 +31476,7 @@ ${
                 if (name != "") uses = [{ file: file, span: as.span, tag: e.tag, name: name, poss: poss }];
             }
         }
-        const out: IhOut = { sites: sites, slots: [], uses: uses };
+        const out: IhOut = { sites: sites, slots: [], uses: uses, live: [], dead: [] };
         if (e.kids.length == 0) return out;
         let cp: string[] = [];
         for (const p of poss) {
@@ -31498,7 +31512,7 @@ ${
     fn ihStarSites(s: Sym, poss: string[]) -> IhOut {
         let sites: string[] = [];
         for (const p of poss) { sites = ihAdd(sites, [s.id + "|" + ihNsOf(p)]); }
-        return { sites: sites, slots: [], uses: [] };
+        return { sites: sites, slots: [], uses: [], live: [], dead: [] };
     }
 
     fn ihStateArms(g: Globals, sa: AS, t: IhTab, file: string, v: StateView, poss: string[]) -> IhOut {
@@ -31563,7 +31577,7 @@ ${
             let grew: boolean = false;
             let k: int = 0;
             for (const ns of mkNsList()) {
-                const o: IhOut = ihNodes(g, sa, { ids: ids, at: at }, h.file, rendersNodes(h), [ns], false);
+                const o: IhOut = ihNodes(g, sa, { ids: ids, at: at, rec: false }, h.file, rendersNodes(h), [ns], false);
                 const next: string[] = ihAdd(at[row * 5 + k], o.slots);
                 if (next.length != at[row * 5 + k].length) {
                     at[row * 5 + k] = next;
@@ -31584,7 +31598,7 @@ ${
                 }
             }
         }
-        return { ids: ids, at: at };
+        return { ids: ids, at: at, rec: false };
     }
 
     // The contexts each declaration's renders are printed in (print.scrml declNsUses): the program's in
@@ -31699,6 +31713,53 @@ ${
             i = i + 1;
         }
         return st;
+    }
+
+    // s486 (lane s486-analyze-inert-gate; gap g-boot-gate-info-counts-inert-s486) — THE ELEMENTS IN INERT
+    // CONTENT, for the validator pass (I-FORM-SUBMIT-GATED, `novalidate`, the form-owner join). SPEC §24.6
+    // item 1: "A dynamic value written inside [an HTML `<template>`'s] content is inert … The compiled page
+    // SHALL NOT update, wire or mount an inert value"; §55.17.3 step 1 gates "every value that carries
+    // validators … whose `bind:` is on a native control inside the form"; ruling
+    // user-voice-scrml.md-S486-inert-template-not-gated ("your recs": a control inside inert `<template>`
+    // content is NOT counted toward its form's gate, and a `form="id"` control there does not join one).
+    // An element is inert when it is reached, and at inert positions only (core.scrml allInert), in the
+    // walk inertHandleDiags makes — each declaration's renders in the contexts it is printed in (ihCtxTable),
+    // slot content at its `<slot/>` sites' positions (ihSlotTable). One that no walk reaches (a declaration
+    // printed nowhere, a state body only print reaches) is not judged inert: it counts, as before. The
+    // index: `ix[nid] == 1` for an inert element; [] when the program holds no `<template>`.
+    fn inertElemIndex(g: Globals, sa: AS) -> int[] {
+        let any: boolean = false;
+        for (const ds of g.decls) {
+            if (!any && ihHasTpl(rendersNodes(ds))) any = true;
+            if (!any) {
+                for (const sb of stateBodyLists(ds)) { if (ihHasTpl(sb)) any = true; }
+            }
+        }
+        if (!any) return [];
+        const t0: IhTab = ihSlotTable(g, sa);
+        const ctx: string[][] = ihCtxTable(g, sa, t0);
+        const t: IhTab = { ids: t0.ids, at: t0.at, rec: true };
+        let live: int[] = [];
+        let dead: int[] = [];
+        let i: int = 0;
+        for (const ds of g.decls) {
+            const o: IhOut = ihNodes(g, sa, t, ds.file, rendersNodes(ds), ctx[i], false);
+            live = live.concat(o.live);
+            dead = dead.concat(o.dead);
+            i = i + 1;
+        }
+        if (dead.length == 0) return [];
+        let top: int = -1;
+        for (const n of dead) { if (n > top) top = n; }
+        let ix: int[] = minusOnes(top + 1);
+        for (const n of dead) { if (n >= 0) ix[n] = 1; }
+        for (const n of live) { if (n >= 0 && n <= top) ix[n] = -1; }
+        return ix;
+    }
+
+    fn inertAt(ix: int[], nid: int) -> boolean {
+        if (nid < 0 || nid >= ix.length) return false;
+        return ix[nid] == 1;
     }
 
     fn mkMetaPre() -> string {
@@ -64072,6 +64133,9 @@ ${
             _ :> ""
         };
         if (raw == "" || raw.length > 9) return -1;
+        // s486 (#2227 review LOW-1, g-boot-int-attr-literal-form-s486): digits as WRITTEN — the token's
+        // payload has its `_` separators removed (lex.scrml), so a source extent longer than it is `1_000`
+        if (e.span.end - e.span.start != raw.length) return -1;
         let n: int = 0;
         let i = 0;
         for (; i < raw.length; ) {
@@ -64102,6 +64166,9 @@ ${
             _ :> ""
         };
         if (raw == "" || raw.length > 2) return -1;
+        // s486 (#2227 review LOW-1, g-boot-int-attr-literal-form-s486): digits as WRITTEN — the token's
+        // payload has its `_` separators removed (lex.scrml), so a source extent longer than it is `1_0`
+        if (e.span.end - e.span.start != raw.length) return -1;
         // a bare integer literal: `0`, or a decimal with no leading zero (`07` / `00` are refused, as `032` is)
         if (raw.length == 2 && raw.charCodeAt(0) == 48) return -1;
         let n: int = 0;
@@ -65142,7 +65209,7 @@ ${
         // s449: the no-write rule over every accepted effect (§6.7.4)
         const effectDiags: Diag[] = effectPass(ra.g, bound, st.effects, sum).concat(requestPass(bound, sum)).concat(requestWarnPass(ra.g, bound));
         // s444 Phase B: dead validators (RULED S442 (5)) and the forms that take `novalidate` (RULED S442 (3))
-        const vp: ValPass = validatorPass(ra.g, bound);
+        const vp: ValPass = validatorPass(ra.g, bound, inertElemIndex(ra.g, st));
         // s468: static executable attribute values (§5.2 S464) and impure `fn` bodies (§48.3.3)
         const sinkDiags: Diag[] = staticExecPass(ra.g, bound).concat(fnWritePass(ra.g, sum)).concat(fileScopePass(ra.g, bound, sum)).concat(fallOffPass(ra.g, bound)).concat(invReachPass(ra.g, bound, st.diags)).concat(txRulesPass(ra.g)).concat(selfMountPass(ra.g, bound)).concat(starThroughPass(ra.g, bound)).concat(css.diags).concat(styleOverlaps(ra.g));
         // s483 r3 (#2128 r2 re-review H7): the `fn`s that read something live, for the typer's useInvs
@@ -65280,7 +65347,7 @@ ${
     type ValPass:struct = { diags: Diag[], forms: int[], gated: GateInfo[] }
     type BindKey:struct = { decl: int, idx: int }
 
-    fn validatorPass(g: Globals, t: Tables) -> ValPass {
+    fn validatorPass(g: Globals, t: Tables, inert: int[]) -> ValPass {
         let keys: BindKey[] = [];
         for (const k of t.attrs.facts) { keys = keys.concat(bindKeyOf(k)); }
         let seeds: BindKey[] = [];
@@ -65308,7 +65375,7 @@ ${
         let forms: int[] = [];
         let gated: GateInfo[] = [];
         for (const ds of g.decls) {
-            const cx: CarryCx = { g: g, t: t, uses: uses, seen: [], slot: ds.info.sym.id, slotSeen: [] };
+            const cx: CarryCx = { g: g, t: t, uses: uses, seen: [], slot: ds.info.sym.id, slotSeen: [], inert: inert };
             for (const n of declMarkup(ds)) {
                 forms = forms.concat(formsIn(cx, n));
                 for (const gi of gatesIn(cx, n)) { gated = gated.concat([{ form: gi.form, values: gi.values, span: gi.span, file: ds.file }]); }
@@ -65316,7 +65383,7 @@ ${
         }
         // s472 — a control outside its form that names it with `form="id"` joins
         // that form's gate (and its `novalidate`), RULED S472 (formOwnerPass).
-        const owners: OwnerPass = formOwnerPass(g, t);
+        const owners: OwnerPass = formOwnerPass(g, t, inert);
         diags = diags.concat(owners.diags);
         for (const x of owners.ext) {
             let found = false;
@@ -65364,7 +65431,7 @@ ${
     type ExtCtl:struct = { form: int, names: string[], carries: boolean, span: ASpan, file: string }
     type OwnerPass:struct = { diags: Diag[], ext: ExtCtl[] }
 
-    fn formOwnerPass(g: Globals, t: Tables) -> OwnerPass {
+    fn formOwnerPass(g: Globals, t: Tables, inert: int[]) -> OwnerPass {
         let w: OwnerWalk = { ids: [], ctls: [] };
         for (const ds of g.decls) {
             const isProg: boolean = ds.info.sym.id == t.program.id;
@@ -65377,7 +65444,11 @@ ${
             if (s.isForm && s.dynamic) computedForm = true;
         }
         for (const c of w.ctls) {
-            const r: OwnerPass = judgeOwner(w, computedForm, c);
+            // s486-analyze-inert-gate (ruling user-voice-scrml.md-S486-inert-template-not-gated, Q2): a `form="id"`
+            // control inside inert `<template>` content does not join that form's gate (its `form=` is still
+            // judged — an unresolved owner stays E-FORM-OWNER-UNRESOLVED, fail closed)
+            let r: OwnerPass = judgeOwner(w, computedForm, c);
+            if (inertAt(inert, c.e.nid)) r = { diags: r.diags, ext: [] };
             diags = diags.concat(r.diags);
             ext = ext.concat(r.ext);
         }
@@ -65606,6 +65677,9 @@ ${
     }
 
     fn elemBound(cx: CarryCx, e: AElem, all: boolean, done: int[]) -> BoundOut {
+        // s486-analyze-inert-gate: inert content (§24.6) is not in the form — its binds, its expansion, its kids.
+        // `done` stays exact: the index is fixed for the pass, so an expansion still depends only on d and S.
+        if (inertAt(cx.inert, e.nid)) return noBound(done);
         let out: string[] = [];
         // s472: a control naming its form owner (`form=`) is bound in THAT form (formOwnerPass)
         if (!ownsOtherForm(cx.t, e)) {
@@ -65720,7 +65794,7 @@ ${
         let dn: int[] = done;
         for (const u of cx.uses) {
             if (u.decl == cx.slot) {
-                const ux: CarryCx = { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen, slot: u.owner, slotSeen: cx.slotSeen.concat([cx.slot]) };
+                const ux: CarryCx = { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen, slot: u.owner, slotSeen: cx.slotSeen.concat([cx.slot]), inert: cx.inert };
                 const b: BoundOut = nodesBound(ux, u.kids, all, dn);
                 out = addNames(out, b.names);
                 dn = b.done;
@@ -65816,8 +65890,9 @@ ${
     // (a renders may reach itself); `slot` — the declaration whose uses fill a
     // `<slot/>` met here (-1: none — inside a use's expansion the slot is that
     // use's own children, which the traversal visits as the use's kids);
-    // `slotSeen` — the declarations whose slot content is being visited.
-    type CarryCx:struct = { g: Globals, t: Tables, uses: UseSite[], seen: int[], slot: int, slotSeen: int[] }
+    // `slotSeen` — the declarations whose slot content is being visited; `inert` — inertElemIndex's index
+    // (s486-analyze-inert-gate): an element in inert `<template>` content binds, carries and gates nothing.
+    type CarryCx:struct = { g: Globals, t: Tables, uses: UseSite[], seen: int[], slot: int, slotSeen: int[], inert: int[] }
 
     fn bindKeyOf(k: AttrKind) -> BindKey[] {
         return match k {
@@ -65950,6 +66025,7 @@ ${
     }
 
     fn elemCarries(cx: CarryCx, e: AElem, done: int[]) -> CarryOut {
+        if (inertAt(cx.inert, e.nid)) return noCarry(done);   // s486-analyze-inert-gate: inert content (§24.6)
         if (!ownsOtherForm(cx.t, e)) {
             for (const a of e.attrs) {
                 if (lowersAttrs(attrFact(cx.t.attrs, a.nid))) return { yes: true, done: done };
@@ -66012,7 +66088,7 @@ ${
     // Into a declaration's renders through a Star / a use: that renders' own
     // `<slot/>` is the use's children (visited as its kids) — no slot owner.
     fn intoDecl(cx: CarryCx, d: Sym) -> CarryCx {
-        return { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen.concat([d.id]), slot: -1, slotSeen: cx.slotSeen };
+        return { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen.concat([d.id]), slot: -1, slotSeen: cx.slotSeen, inert: cx.inert };
     }
 
     fn slotCarries(cx: CarryCx, done: int[]) -> CarryOut {
@@ -66020,7 +66096,7 @@ ${
         let dn: int[] = done;
         for (const u of cx.uses) {
             if (u.decl == cx.slot) {
-                const ux: CarryCx = { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen, slot: u.owner, slotSeen: cx.slotSeen.concat([cx.slot]) };
+                const ux: CarryCx = { g: cx.g, t: cx.t, uses: cx.uses, seen: cx.seen, slot: u.owner, slotSeen: cx.slotSeen.concat([cx.slot]), inert: cx.inert };
                 const c: CarryOut = nodesCarry(ux, u.kids, dn);
                 if (c.yes) return c;
                 dn = c.done;
