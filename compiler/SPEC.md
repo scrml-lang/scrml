@@ -50214,7 +50214,9 @@ value with no validators is not judged by this rule.
 > live), `g-boot-gate-info-counts-inert-s486` (the I-FORM-SUBMIT-GATED list and `novalidate` still counted such a control —
 > resolved S486, lane s486-analyze-inert-gate: `compiler/self-host-v2/analyze.scrml` `inertElemIndex` judges inert content by the
 > same rule, and such a control adds no `novalidate`, since §55.17.2 rule 2 makes every `novalidate` form a gated form — a
-> `novalidate` with nothing gated turned off the author's native validation, #2237 review MED-1).
+> `novalidate` with nothing gated turned off the author's native validation, #2237 review MED-1; reopened and resolved again
+> S486, lane s486-analyze-next, #2239 review MED-1: a `<template>` in a child field's `renders` shown through `<*f/>` is judged
+> too, and markup no walk reaches binds but adds no `novalidate` — fail closed).
 > **Direction of change:** bootstrap semantics-changed (a submit that was always blocked now runs when the visible fields are
 > valid); impl#1: Nominal (no gate).
 
