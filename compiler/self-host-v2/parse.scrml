@@ -3270,27 +3270,52 @@ ${
     // cause. The earlier report is the one cause (the cascade rule of termAfter and
     // metaBodyErrors: "the body's FIRST report names the fault, and the reader's later ones are
     // its cascade"); the literal is read as a Recovered operand, never as a number, and the
-    // file is refused by that report. Not counted (lostAt): a report at a malformed literal (it
-    // is read whole, one token, so it moves nothing — two bad literals are two reports); a
-    // named refusal (it reads past its construct exactly); a report made by another reader (an
-    // element's attribute value between this run's tokens is its own run).
-    fn readerLost(tp: TP, t: PTok) -> boolean {
+    // file is refused by that report. Not counted: a report at a malformed literal (it is read
+    // whole, one token, so it moves nothing — two bad literals are two reports); a named refusal
+    // (it reads past its construct exactly); a report made by another reader (an element's
+    // attribute value between this run's tokens is its own run).
+    // s487-parse-lex (#2240 review LOW-1): the window ENDS at a `;` at the reported token's own
+    // bracket depth or shallower — the statement boundary (§7.2.2 rule 1: "A statement also ends
+    // at a `;` (rule 6) and at the `}` that closes its enclosing statement list"). A literal in a
+    // later statement is its own fault and is reported (`const a = 1 +; const b = 1s;`: two
+    // reports). A `;` inside a bracket or a template slot opened after the report does not end
+    // it: `#{ padding: 4px; margin: 2px; }` read as code is still one region. The report's own
+    // token counts — a report AT a `;` (`1 +;`) ends there. One forward scan of the run's tokens
+    // before the current one (so a report after it never counts); every token-level code is an
+    // Error (severity.scrml), so a report found is a refusal.
+    fn readerLost(tp: TP) -> boolean {
+        let at: int[] = [];
         for (const d of tp.diags) {
-            if (d.severity == Severity.Error && metaTokenCode(d.code) && d.span.start < t.start && lostAt(tp, d.span.start)) return true;
+            if (metaTokenCode(d.code)) at = at.concat([d.span.start]);
         }
-        return false;
-    }
-
-    // Does one of the run's tokens before the current one start at `pos`, and is it not a
-    // malformed literal?
-    fn lostAt(tp: TP, pos: int) -> boolean {
+        if (at.length == 0) return false;
+        let lost: boolean = false;
+        let depth: int = 0;
         let i: int = 0;
         for (const x of tp.toks) {
-            if (i >= tp.i) return false;
-            if (x.start == pos) return numLitWhy(x) == "";
+            if (i >= tp.i) return lost;
+            if (at.indexOf(x.start) >= 0 && numLitWhy(x) == "") {
+                // the reported token is depth 0: a stray closer reported there (`= )`) is the
+                // fault, not a step out of the region
+                lost = !tk(x, ";");
+                depth = Math.max(0, lostDepthStep(x));
+            } else {
+                if (lost && depth <= 0 && tk(x, ";")) lost = false;
+                depth = depth + lostDepthStep(x);
+            }
             i = i + 1;
         }
-        return false;
+        return lost;
+    }
+
+    // A token's step to readerLost's bracket depth: an opening `(` `[` `{` or a template slot's
+    // `${` is +1; a closer (`)` `]` `}`, or the slot's `}`) is -1.
+    fn lostDepthStep(x: PTok) -> int {
+        if (x.cls == TC.TIStart) return 1;
+        if (x.cls == TC.TIEnd) return -1;
+        if (tk(x, "(") || tk(x, "[") || tk(x, "{")) return 1;
+        if (tk(x, ")") || tk(x, "]") || tk(x, "}")) return -1;
+        return 0;
     }
 
     fn parsePrimary(tp: TP) -> RExpr {
@@ -3339,7 +3364,7 @@ ${
         // `4px`), and the earlier report is the one cause
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
-            if (readerLost(tp, t)) return mkE(adv(tp), start, AExprK.Recovered);
+            if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
             const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + t.text + "` is not a numeric literal: " + numWhy + " (§7.2)", t);
             return mkE(adv(nb), start, AExprK.Recovered);
         }
