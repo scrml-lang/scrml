@@ -103,3 +103,106 @@ describe("item 1: a handle marked awaiting its seed drops its cached connection;
     expect(await tablesOf(conn)).toEqual(["second"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Item 2 — the compile-time tenant scan (scripts/scrml-boot.ts `tenantScan`) reads the program's OWN
+// database, so it must write nothing beside it. SPEC §14.8.10 item (2): "A SQLite database file the
+// compiler opens at compile time … is scanned whole … each relation carrying a `tenant_id` column …
+// that is not in the tenant set is `E-TENANT-UNDECLARED`, as is a relation whose columns cannot be
+// read (unknown is not clean)". `new Database(path, { readonly: true })` creates `-wal` / `-shm`
+// beside a WAL-mode file (measured, Bun 1.4.3). The scan now reads by the no-write rules #2256 built
+// for `inspectSeed` and the W-DB-PATH scan: `immutable=1` with no `-wal` and no `-journal` beside it,
+// `mode=ro` through a `-wal` that has its `-shm`, and a `-wal` without its `-shm` is not read at all
+// (reading it would create the index) — unknown, so still `E-TENANT-UNDECLARED` (fail closed).
+// ---------------------------------------------------------------------------
+const SQ = "?" + "{";
+const DB_READER = (path) => `<program>
+    <db src="${path}">
+        type Row:struct = { a: int }
+        <rows:Row[]=(${SQ}\`SELECT a FROM log\`}.all() !{ _ :> [] })/>
+    </db>
+    <main><p>\${@rows.length}</p></main>
+</program>
+`;
+describe("item 2: the compile-time tenant scan writes nothing beside the database (§14.8.10 item (2))", () => {
+  let compileSource;
+  const tenantErrs = (r) => r.diagnostics.filter((d) => d.code === "E-TENANT-UNDECLARED");
+  const project = (tag) => {
+    const p = freshDir(tag);
+    mkdirSync(join(p, "data"));
+    writeFileSync(join(p, "app.scrml"), DB_READER("./data/app.db"));
+    return { p, entry: join(p, "app.scrml"), db: join(p, "data", "app.db"), dir: join(p, "data") };
+  };
+  const walDb = (file, ddl) => {
+    const db = new Database(file);
+    db.exec("PRAGMA journal_mode = WAL");
+    for (const d of ["CREATE TABLE log (a INTEGER)", ...ddl]) db.exec(d);
+    db.close();   // a clean close: checkpointed, no -wal / -shm left
+  };
+  test("a WAL-mode database (no -wal beside it) holding a tenant table: found, and the directory is left exactly as it was", async () => {
+    ({ compileSource } = await import("../../../scripts/scrml-boot.ts"));
+    const x = project("scan-wal-clean");
+    walDb(x.db, ["CREATE TABLE inv (id INTEGER, tenant_id TEXT)"]);
+    const before = listing(x.dir);
+    const hash = sum(x.db);
+    const r = await compileSource(x.entry);
+    const e = tenantErrs(r);
+    expect(e.length).toBe(1);
+    expect(e[0].message).toContain("`inv`");
+    expect(listing(x.dir)).toBe(before);
+    expect(sum(x.db)).toBe(hash);
+  }, 300000);
+  test("a clean WAL-mode database: no finding, nothing written", async () => {
+    const x = project("scan-wal-ok");
+    walDb(x.db, []);
+    const before = listing(x.dir);
+    const hash = sum(x.db);
+    const r = await compileSource(x.entry);
+    expect(tenantErrs(r)).toEqual([]);
+    expect(listing(x.dir)).toBe(before);
+    expect(sum(x.db)).toBe(hash);
+  }, 300000);
+  test("a live WAL writer's uncheckpointed tenant table is seen (read through -wal / -shm), and nothing is written", async () => {
+    const x = project("scan-wal-live");
+    walDb(x.db, []);
+    const w = new Database(x.db);
+    try {
+      w.exec("PRAGMA wal_autocheckpoint = 0");
+      w.exec("CREATE TABLE inv (id INTEGER, tenant_id TEXT)");   // only in the -wal
+      expect(existsSync(x.db + "-wal") && existsSync(x.db + "-shm")).toBe(true);
+      const before = listing(x.dir);
+      const hash = sum(x.db);
+      const walHash = sum(x.db + "-wal");
+      const e = tenantErrs(await compileSource(x.entry));
+      expect(e.length).toBe(1);
+      expect(e[0].message).toContain("`inv`");
+      expect(listing(x.dir)).toBe(before);
+      expect(sum(x.db)).toBe(hash);
+      expect(sum(x.db + "-wal")).toBe(walHash);
+    } finally {
+      w.close();
+    }
+  }, 300000);
+  test("a -wal without its -shm is not read (it would create one): unknown is not clean — refused, nothing created", async () => {
+    const x = project("scan-wal-noshm");
+    walDb(x.db, []);
+    writeFileSync(x.db + "-wal", "");   // a write-ahead log whose index is gone
+    const before = listing(x.dir);
+    const hash = sum(x.db);
+    const e = tenantErrs(await compileSource(x.entry));
+    expect(e.length).toBe(1);
+    expect(e[0].message).toContain("-shm");
+    expect(listing(x.dir)).toBe(before);
+    expect(sum(x.db)).toBe(hash);
+  }, 300000);
+  test("a rollback-journal database: still scanned, byte-identical, nothing beside it", async () => {
+    const x = project("scan-delete");
+    exec(x.db, ["PRAGMA journal_mode = DELETE", "CREATE TABLE log (a INTEGER)", "CREATE TABLE inv (id INTEGER, TENANT_ID TEXT)"]);
+    const before = listing(x.dir);
+    const hash = sum(x.db);
+    const e = tenantErrs(await compileSource(x.entry));
+    expect(e.length).toBe(1);
+    expect(listing(x.dir)).toBe(before);
+    expect(sum(x.db)).toBe(hash);
+  }, 300000);
+});

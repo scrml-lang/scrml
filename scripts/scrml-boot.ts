@@ -537,28 +537,33 @@ function tenantScan(core: any, root: string, sources: Map<string, string>): Diag
       out.push(diag(`\`${shown(path)}\` (a SQLite database path) is not a regular file, so the compiler could not check it for a \`tenant_id\` relation outside the compilation's tenant set — unknown is not clean (§14.8.10 item (2))`));
       continue;
     }
-    let found: string[] = [];
-    try {
-      const db = new Database(path, { readonly: true });
+    // s487-db-latent (#2256 review-r2 residual): this is the program's OWN database, so the scan writes
+    // nothing beside it — `{ readonly: true }` creates `-wal` / `-shm` beside a WAL-mode file (measured,
+    // Bun 1.4.3). The read follows the no-write rules of the W-DB-PATH scan and the runtime's
+    // `inspectSeed` (`sqliteNoWriteUri`); a file that changed while it was read (a writer meanwhile:
+    // `sqliteFilePrint`) is read again, and one that keeps changing, or that cannot be read without
+    // writing beside it (a `-wal` with no `-shm`), is unknown — and unknown is not clean.
+    let scanned: { found: string[]; unreadable: Diagnostic[] } | null = null;
+    let failure = "";
+    for (let attempt = 0; attempt < 3 && scanned === null; attempt++) {
+      const before = sqliteFilePrint(path);
+      let got: { found: string[]; unreadable: Diagnostic[] };
       try {
-        const rels = db.query("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name").all() as Array<{ name: string; type: string }>;
-        for (const r of rels) {
-          let cols: Array<{ name: string }>;
-          try {
-            cols = db.query("SELECT name FROM pragma_table_xinfo(?)").all(r.name) as Array<{ name: string }>;
-          } catch (e: any) {
-            out.push(diag(`the ${r.type} \`${r.name}\` in the SQLite database \`${shown(path)}\` has columns the compiler cannot read (${String(e?.message ?? e)}) — unknown is not clean: it may carry a \`tenant_id\` column outside the compilation's tenant set. ${fix}`));
-            continue;
-          }
-          if (cols.some((c) => String(c.name).toLowerCase() === "tenant_id")) found.push(`${r.type} \`${r.name}\``);
-        }
-      } finally {
-        db.close();
+        got = scanTenantRelations(path, (rel, why) => diag(`the ${rel} in the SQLite database \`${shown(path)}\` has columns the compiler cannot read (${why}) — unknown is not clean: it may carry a \`tenant_id\` column outside the compilation's tenant set. ${fix}`));
+      } catch (e: any) {
+        failure = String(e?.message ?? e);
+        if (sqliteFilePrint(path) === before) break;
+        continue;
       }
-    } catch (e: any) {
-      out.push(diag(`the SQLite database \`${shown(path)}\` exists but the compiler cannot read its tables (${String(e?.message ?? e)}) — unknown is not clean: it may hold a \`tenant_id\` relation outside the compilation's tenant set (§14.8.10 item (2))`));
+      if (sqliteFilePrint(path) === before) scanned = got;
+      else failure = "it changed while it was read: a writer is active";
+    }
+    if (scanned === null) {
+      out.push(diag(`the SQLite database \`${shown(path)}\` exists but the compiler cannot read its tables (${failure}) — unknown is not clean: it may hold a \`tenant_id\` relation outside the compilation's tenant set (§14.8.10 item (2))`));
       continue;
     }
+    out.push(...scanned.unreadable);
+    const found = scanned.found;
     for (const f of found) {
       out.push(diag(`the ${f} in the SQLite database \`${shown(path)}\` carries a \`tenant_id\` column and is not in the compilation's tenant set (§14.8.10 item (2), S456): the tenant floor would not scope it, so the built server would serve every tenant's rows to every request. ${fix}`));
     }
@@ -598,6 +603,55 @@ function sqliteUri(path: string, query: string): string {
   const encoded = p.split("/").map((seg) => encodeURIComponent(seg).replace(/%3A/gi, ":")).join("/");
   return "file:" + (/^[A-Za-z]:/.test(p) ? "/" : "") + encoded + query;
 }
+// The read-only URI that reads `path` without creating or writing anything beside it (above); null
+// for a `-wal` with no `-shm` (reading it would create the index). s487-db-latent: shared by the
+// W-DB-PATH scan and `tenantScan`.
+function sqliteNoWriteUri(path: string): string | null {
+  const hasWal = existsSync(path + "-wal");
+  if (hasWal && !existsSync(path + "-shm")) return null;
+  return sqliteUri(path, !hasWal && !existsSync(path + "-journal") ? "?immutable=1" : "?mode=ro");
+}
+function sqliteStatPrint(p: string): string {
+  try {
+    const s = statSync(p);
+    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}`;
+  } catch {
+    return "-";
+  }
+}
+// The identity, size and mtime of the file, its `-wal` and its `-journal` (as the runtime's
+// `fileFingerprint`): a change across a read means a writer ran meanwhile — an `immutable=1` read
+// may then have seen a torn state, so it is discarded.
+function sqliteFilePrint(path: string): string {
+  return `${sqliteStatPrint(path)}|${sqliteStatPrint(path + "-wal")}|${sqliteStatPrint(path + "-journal")}`;
+}
+// s487-db-latent — the relations of the SQLite file `path` that carry a `tenant_id` column (as
+// "table `t`" / "view `v`"), read without writing beside the file, and a diagnostic for each relation
+// whose columns cannot be read. Throws when the file cannot be read (or only by writing beside it).
+function scanTenantRelations(path: string, unreadableRel: (rel: string, why: string) => Diagnostic): { found: string[]; unreadable: Diagnostic[] } {
+  const found: string[] = [];
+  const unreadable: Diagnostic[] = [];
+  if (statSync(path).size === 0) return { found, unreadable };   // an empty database; nothing to open
+  const uri = sqliteNoWriteUri(path);
+  if (uri === null) throw new Error("it has a write-ahead log (-wal) but no shared-memory index (-shm) beside it, and reading it would create one");
+  const db = new Database(uri, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+  try {
+    const rels = db.query("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name").all() as Array<{ name: string; type: string }>;
+    for (const r of rels) {
+      let cols: Array<{ name: string }>;
+      try {
+        cols = db.query("SELECT name FROM pragma_table_xinfo(?)").all(r.name) as Array<{ name: string }>;
+      } catch (e: any) {
+        unreadable.push(unreadableRel(`${r.type} \`${r.name}\``, String(e?.message ?? e)));
+        continue;
+      }
+      if (cols.some((c) => String(c.name).toLowerCase() === "tenant_id")) found.push(`${r.type} \`${r.name}\``);
+    }
+  } finally {
+    db.close();
+  }
+  return { found, unreadable };
+}
 function sqliteTableCount(path: string): number {
   // -1: missing, not a regular file, or unreadable without writing beside it; 0: no table; n ≥ 1
   let size: number;
@@ -609,11 +663,10 @@ function sqliteTableCount(path: string): number {
     return -1;
   }
   if (size === 0) return 0;   // an empty file is an empty database; nothing to open
-  const hasWal = existsSync(path + "-wal");
-  if (hasWal && !existsSync(path + "-shm")) return -1;
-  const query = !hasWal && !existsSync(path + "-journal") ? "?immutable=1" : "?mode=ro";
+  const uri = sqliteNoWriteUri(path);
+  if (uri === null) return -1;
   try {
-    const db = new Database(sqliteUri(path, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+    const db = new Database(uri, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
     try {
       const r = db.query("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get() as { n: number } | null;
       return r ? Number(r.n) : -1;
