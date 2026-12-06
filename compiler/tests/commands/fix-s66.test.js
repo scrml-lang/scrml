@@ -2041,3 +2041,44 @@ describe("§23b S486 r2 — commentSpans trusts a comment's span only over its o
     expect(commentSpans({ nodes: [good, bad] }, source)).toEqual([{ start: 0, end: 9 }]);
   });
 });
+
+// S239 re-review of #2233 r2 — LOW-1 (mutant MR2), LOW-2 (mutant MR4), NIT-1. impl#1's `isNumericInput`
+// (emit-bindings.ts) reads the FIRST `type` attribute with a literal value; an attribute value's `raw` has
+// two readings (`exprNode`, `handlerBlock`); a component definition's root takes each call site's
+// attributes (component-expander.ts: "all other caller attrs override def attrs").
+describe("§24 S486 fix-engines — #2233 r2 LOWs pinned; a component root's `type` is the call site's", () => {
+  const CANNOT_JUDGE = "a write impl#1's tree cannot judge";
+
+  test("LOW-1 (MR2): the FIRST literal `type` wins — `type=\"text\" type=\"number\"` is a string write → refused", () => {
+    const r = refusedInt(wrapP(`<b> = 5\n<input id="in" type="text" type="number" bind:value=@b/>\n<p id="x">\${@b + 1}</p>`), "<b> = 5", CANNOT_JUDGE);
+    expect(r.output).not.toContain("<b:number");
+    // and the reverse order is impl#1's float write (positive control)
+    expect(fix(wrapP(`<b> = 5\n<input id="in" type="number" type="text" bind:value=@b/>\n<p id="x">\${@b + 1}</p>`)).output).toContain("<b:number=5/>");
+  });
+
+  test("LOW-2 (MR4): a multi-statement handler no other reader parses is read through its `handlerBlock` reading → decided", () => {
+    // `if (@k is .A)` — impl#1's statement reader (acorn + the scrml plugin) and its one-expression
+    // reader both refuse the text; impl#1's handler parser reads it as `handlerBlock`, which holds every
+    // `@b` / `@i` of it. Without that reading the text is unread → every mention unknown → refused.
+    // (`@i = @b; @i = @b` is readable by the statement reader, so it does not reach the reading.)
+    const src = `type K:enum = { A, B }\n<program>\n<b> = 5\n<i> = 0\n<k>: K = .B\n<button id="x" onclick=\${@i = @b; if (@k is .A) { @i = 1 }}>go</button>\n<p id="y">\${@b + 1}\${@i}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(r.blockers.map((b) => b.reason).join("\n")).not.toContain("`int` vs `number` is not mechanical");
+    expect(r.output).toContain("<b:number=5/>");
+    expect(r.output).toContain("let <i:number=0/>");
+  });
+
+  test("NIT-1: a component definition's root `bind:value` on `type=\"number\"` is not a float write (a call site's `type` overrides it)", () => {
+    const ws = (src) => writeEvents(buildAST(splitBlocks("t.scrml", src)).ast, "t.scrml").filter((e) => e.name === "b").map((e) => e.w);
+    const def = `const NumIn = <input type="number" bind:value=@b/>`;
+    expect(ws(`<program>\n${def}\n<b> = 5\n<NumIn type="text"/>\n</program>\n`)).not.toContain("float");
+    expect(ws(`<program>\n${def}\n<b> = 5\n<NumIn type="text"/>\n</program>\n`)).toContain("unknown");
+    // the exported form is the same body
+    expect(ws(`<program>\nexport const NumIn = <input type="number" bind:value=@b/>\n<b> = 5\n</program>\n`)).not.toContain("float");
+    // a component call site is not judged by its own `type` either (the root's merges with it)
+    expect(ws(`<program>\n<b> = 5\n<NumIn type="number" bind:value=@b/>\n</program>\n`)).not.toContain("float");
+    // a plain element is still impl#1's float write (positive control)
+    expect(ws(`<program>\n<b> = 5\n<input type="number" bind:value=@b/>\n</program>\n`)).toContain("float");
+  });
+});
+
