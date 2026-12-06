@@ -24980,15 +24980,70 @@ ${
     // Does the function the code stands in hold a `return <value>` other than `return e` (any depth,
     // arm blocks included; a lambda's or a nested function's `return`s are their own — returnSites)?
     // A `return f()` of a `void` function passes `void` on (retIsValue).
+    // s487-analyze-next (#2249 r1 review, LOW residual): only a `return` whose value SETTLES a non-void
+    // inferred type counts (retSettles) — §18.3 makes the `void` match "a type error (E-TYPE-001)" only
+    // "from a function that has an inferred non-void return type". A second all-`void` `match`
+    // (`void`, §18.4 rule 4) does not give the function one, nor does a call whose type is the
+    // function's own (`return g(…)` in `g`, or through other functions that declare no return type
+    // back to it): the inferred type depends on itself. Those keep the INTERIM refusal (voidMode 3).
     fn fnOtherValueReturn(env: Env, e: AExpr) -> boolean {
         const fs: FnSrc | not = fnSrcOf(env.g, env.fx.fnSym);
         if (fs is not) return false;
-        const sf: ScopedFn[] = fnsInScope(env.g.fns, env.g.te.link, fs.info.file);
         for (const r of returnSites(fs.f.body)) {
             const x: AExpr | not = r.e;
-            if (x is given && x.nid != e.nid && retIsValue(sf, env.g.voids, x)) return true;
+            if (x is given && x.nid != e.nid && retSettles(env.g, fs, x, [fs.info.sym.id])) return true;
         }
         return false;
+    }
+
+    // Does `return x` in the function `fs` give it a settled non-void type? Not when `x` is `void`
+    // (retIsValue: absent, or a call of a void function), an all-`void` `match` (allVoidMatch), or a call
+    // of a function that declares no return type and whose own returns settle none except through a
+    // function in `seen` (the functions whose type is being asked: a cycle settles nothing).
+    fn retSettles(g: Globals, fs: FnSrc, x: AExpr, seen: int[]) -> boolean {
+        const sf: ScopedFn[] = fnsInScope(g.fns, g.te.link, fs.info.file);
+        if (!retIsValue(sf, g.voids, x)) return false;
+        if (allVoidMatch(x)) return false;
+        const c: AExpr | not = calleeOf(x.k);
+        if (c is not) return true;
+        const n: string = exprName(c);
+        if (n == "") return true;
+        for (const f of sf) {
+            if (f.local == n) return calleeSettles(g, f.id, seen);
+        }
+        return true;
+    }
+
+    // Does a call of the function `id` have a settled non-void type (retSettles)? A declared return type
+    // does (retIsValue has already set a `void` one aside); an undeclared one when one of its own
+    // `return`s settles one, `id` itself now among the functions asked about.
+    fn calleeSettles(g: Globals, id: int, seen: int[]) -> boolean {
+        if (seen.indexOf(id) >= 0) return false;
+        const cf: FnSrc | not = fnSrcOf(g, id);
+        if (cf is not) return true;
+        if (cf.f.ret is given) return true;
+        const seen2: int[] = seen.concat([id]);
+        for (const r of returnSites(cf.f.body)) {
+            const y: AExpr | not = r.e;
+            if (y is given && retSettles(g, cf, y, seen2)) return true;
+        }
+        return false;
+    }
+
+    // Is `x` a plain `match` whose arms are all `void` (voidMode's test: no arm with a value, some `void`)?
+    fn allVoidMatch(x: AExpr) -> boolean {
+        const h: AHandled | not = handledOf(x.k);
+        if (h is not) return false;
+        const arms: AArm[] | not = matchArmsOf(h.how);
+        if (arms is not) return false;
+        let anyValue = false;
+        let anyVoid = false;
+        for (const a of arms) {
+            const k: int = armValueKind(a);
+            if (k == 0) anyValue = true;
+            if (k == 1) anyVoid = true;
+        }
+        return !anyValue && anyVoid;
     }
 
     fn allVoidMsg() -> string {

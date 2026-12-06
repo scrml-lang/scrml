@@ -697,6 +697,34 @@ function f(k: K, b: bool) -> int {
       expect(r[0].message).toContain("declares no return type");
     }
   });
+  // s487-analyze-next (#2249 r1 review, LOW residual): §18.3's E-TYPE-001 needs "an inferred non-void
+  // return type". The other `return` does not settle one when it is itself an all-`void` `match`
+  // (§18.4 rule 4: type `void`), or a call whose type is the function's own (`return g(…)` in `g`,
+  // directly or through a function that declares no return type): SPEC does not say what those infer,
+  // so they stay the INTERIM refusal per arm. Never accepted.
+  test("the other `return` is a second all-`void` match, or the function's own type: the INTERIM refusal, not E-TYPE-001", () => {
+    const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+    for (const [pre, other] of [
+      ["", `if (c) { return ${ALLV}; }`],
+      ["", `if (c) { return g(k, false); }`],
+      [`function h(k: K, c: boolean) { return g(k, c); }\n`, `if (c) { return h(k, false); }`],
+    ]) {
+      const r = errs(prog(`${pre}function g(k: K, c: boolean) { ${other} return ${ALLV}; }`));
+      expect(r.map((d) => d.code).filter((c) => c === "E-TYPE-001")).toEqual([]);
+      expect(r.length).toBeGreaterThan(0);
+      expect(r.every((d) => d.code === UNSUP && d.message.includes("declares no return type"))).toBe(true);
+    }
+    // …but a call that settles a value — a declared `-> int`, or an undeclared function that returns
+    // one (even beside a call back into `g`) — gives `g` an inferred non-void type: E-TYPE-001
+    for (const [pre, other] of [
+      [`function h(k: K) -> int { return 1; }\n`, `if (c) { return h(k); }`],
+      [`function h(k: K, c: boolean) { if (c) { return g(k, c); } return 7; }\n`, `if (c) { return h(k, false); }`],
+      ["", `if (c) { return g(k, false); } if (k is .A) { return 5; }`],
+    ]) {
+      const r = errs(prog(`${pre}function g(k: K, c: boolean) { ${other} return ${ALLV}; }`));
+      expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
+    }
+  });
   // s487-analyze-folds r1 (#2249 review NIT-2): a block lambda's `return` is the lambda's, not the
   // enclosing function's — the function's missing return type does not route it to the INTERIM
   // refusal; the lambda's own refusals stand beside it. (voidMode's `env.nest.lam < 0` is one guard
