@@ -416,29 +416,15 @@ describe("server-runtime.js envelope — the exits a scrml program cannot reach 
     expect(await rt.query(db, "run", ins, [9], [0])).toBeNull();
     expect(await rowsOf()).toEqual([9]);
   });
-  // s487-db-followups (g-boot-envelope-setup-failure-not-failable-s487): a failed BEGIN is no longer a
-  // host error thrown past the program's `!{}` handler. SPEC §8.7: "Inside a `!` function: SQL errors
-  // are propagated via the error channel (§19.8.2, unchanged). Handle with `!{}` arms matching
-  // `.QueryFailed`, `.ConstraintViolation`, `.ConnectionLost`." The body runs with a transaction that
-  // never opened, and each of its statements fails as that query's SqlError — nothing reaches the
-  // database (no INSERT is sent, nothing is committed); the gate is released.
-  test("a failed BEGIN: the body's queries fail with its SqlError (no statement is sent), the call returns that failure, the gate is released", async () => {
+  test("a failed BEGIN: the call throws, nothing runs, the gate is released", async () => {
     await fresh();
     const db = conn();
     failOn = "BEGIN";
+    let ran = false;
     let threw = null;
-    let res;
-    try {
-      res = await rt.envelope(db, async () => {
-        const r = await rt.query(db, "run", ins, [1], [0]);
-        if (rt.failed(r)) return r;
-        return 1;
-      }, true, "IMMEDIATE");
-    } catch (e) { threw = e; }
-    expect(threw).toBeNull();
-    expect(rt.failed(res)).toBe(true);
-    expect(res.error).toBe("ConnectionLost");   // SQLITE_IOERR (sqlErrorOf)
-    expect(seen).toEqual(["BEGIN IMMEDIATE"]);   // the INSERT never reached the driver
+    try { await rt.envelope(db, async () => { ran = true; return 1; }, true, "IMMEDIATE"); } catch (e) { threw = e; }
+    expect(threw).not.toBeNull();
+    expect(ran).toBe(false);
     expect(await rt.query(db, "run", ins, [3], [0])).toBeNull();
     expect(await rowsOf()).toEqual([3]);
   });

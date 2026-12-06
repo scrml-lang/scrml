@@ -735,20 +735,21 @@ export async function envelope(conn, run, standalone, begin) {
       try {
         await control(tx, beginText(conn, begin));
       } catch (e) {
-        // "after a `BEGIN` that fails" the connection is released — at once here (the body below
-        // never uses it), else by the finally below
+        // "after a `BEGIN` that fails" the connection is released (the finally below). A failed
+        // opening STATEMENT stays a server error — SPEC §8.9.2 Amendment S474 item 1: "If the
+        // envelope's own opening statement fails (for example `BEGIN IMMEDIATE` returning SQLITE_BUSY
+        // after the busy timeout …) … the call SHALL NOT report success, whatever the function's
+        // declared error type. It SHALL be answered as a server error" — unlike a database that
+        // cannot be opened at all (below), where no statement of the envelope ever ran.
         conn.log(`scrml server: BEGIN on ${conn.desc.driver}:${conn.desc.file} failed — ${messageOf(e)}`);
-        tx.unopened = e;
-        tx.sql = null;
-        const h = handle;
-        handle = null;
-        await h.done(false);
+        throw e;
       }
     }
     const store = new Map(als.getStore() ?? []);
     store.set(conn, tx);
     // s487-db-followups (g-boot-envelope-setup-failure-not-failable-s487, #2251 review LOW-4) — the
-    // database could not be opened, or its BEGIN failed. SPEC §8.7: "Inside a `!` function: SQL errors
+    // database could not be opened (no statement of the envelope ran: a referenced file that is
+    // missing, a moved build, a seed not yet inspected, a pool that cannot connect). SPEC §8.7: "Inside a `!` function: SQL errors
     // are propagated via the error channel (§19.8.2, unchanged). Handle with `!{}` arms matching
     // `.QueryFailed`, `.ConstraintViolation`, `.ConnectionLost`." and §8.1.1 "Creation": a referencing
     // handle "opens on first use (its first query or method call) … When the file is still missing at
@@ -762,7 +763,10 @@ export async function envelope(conn, run, standalone, begin) {
     // runtime is not given that type. Nothing reaches the database, so there is nothing to COMMIT or
     // roll back: the body's result is the call's (a failure, or a success after the body handled
     // every failed query itself); a throw out of it continues. A refusal by the runtime itself (an
-    // unproven driver, no reserve() — `TX_REFUSED`) still throws, before anything runs.
+    // unproven driver, no reserve() — `TX_REFUSED`) still throws, before anything runs; so does a
+    // failed BEGIN (above — §8.9.2 Amendment S474 item 1 makes the opening statement's failure a server
+    // error). Reading (surfaced to PA): a connection that cannot be opened is not "the envelope's own
+    // opening statement" failing — no statement ran — but the database's first use (§8.1.1).
     if (tx.unopened !== null) {
       tx.ended = true;
       return await als.run(store, run);
