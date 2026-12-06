@@ -1,5 +1,5 @@
 ${
     <n> = 0
-    let x = while (@n < 3) { @n = @n + 1; };
+    let x = for (@n < 3) { @n = @n + 1; };
 }
 <p>x</>

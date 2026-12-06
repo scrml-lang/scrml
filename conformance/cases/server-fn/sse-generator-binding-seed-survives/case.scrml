@@ -1,7 +1,7 @@
 ${
     type Phase:enum = { Idle  Active }
     server function* tick() {
-        while (true) { yield { state: Phase.Active, n: 1 }; }
+        for (;;) { yield { state: Phase.Active, n: 1 }; }
     }
     <status> = { state: Phase.Idle, n: 0 }
     @status = tick();

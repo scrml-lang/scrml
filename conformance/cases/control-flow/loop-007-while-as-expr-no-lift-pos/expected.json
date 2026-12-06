@@ -1,13 +1,33 @@
 {
   "id": "loop-007-while-as-expr-no-lift-pos",
-  "description": "§49.4.4 — `let x = while (...) { ... }` with a body that does NOT lift puts a `while` in an expression position and SHALL fire E-LOOP-007. This is the §49.9 worked shape (`let x = while (true) { 5 }` // Error E-LOOP-007) generalized to a real counting loop. Twins with loop-007-while-as-expr-pos (which lifts): together they pin that E-LOOP-007 fires on ANY `while` bound as a decl's value, with or without a `lift` token in the body — the trigger is the expression-position binding, NOT the presence of `lift`. W-PROGRAM-001 co-fires incidentally (no `<program>` shell); not asserted.",
+  "description": "§49.4.4 — a loop bound as a declaration's value (`let x = for (@n < 3) { … };`, the value form) whose body does NOT lift SHALL fire E-LOOP-007. This is the §49.9 worked shape (a bound loop with no `lift`) on a real counting loop. Migrated S487 (s487-case-migrate) from the retired `let x = while (…) { … }` to the condition head `for (cond)`, the loop the retired `while` spelled (§49.3.1); the check it pins — a bound loop with no reachable `lift` — is unchanged. XFAIL on impl#1: it does not build `for (cond)` and refuses it with E-IMPL1-RULED-FORM-UNSUPPORTED (g-impl1-for-cond-unbuilt-s478), so it never reaches the E-LOOP-007 check. W-PROGRAM-001 co-fires incidentally (no `<program>` shell); not asserted.",
   "language-version": "1.0",
   "spec": "§49.4.4, §49.9",
   "source-test": "compiler/src/type-system.ts",
-  "rationale": "§49.4.4: 'A bare `while` statement SHALL NOT be used as an expression. The compiler SHALL reject any attempt to use a `while` statement in an expression position (e.g., `let x = while (...) { ... }`) without the `lift` accumulator pattern (§49.6). The error is E-LOOP-007.' §49.9 gives the SPEC's own worked example `let x = while (true) { 5 }  // Error E-LOOP-007` — no `lift`, and it IS an Error. The sole exception (§49.4.4 second clause + §49.6.1) is a STATEMENT `while` whose lifted values are consumed by a following `let result = ~`; there the decl's init is `~`, not an escape-hatch `while(...){...}`. This case binds the `while` itself as `x`'s value with no `~` consumption, so it is an expression-position `while` and SHALL be rejected. FIX HISTORY (ss75->fix, 2026-07-16): checkWhileAsExpr previously required a `\\blift\\b` token in the body (a workaround for an ast-builder misparse that folded a following while-stmt into a preceding decl's init). That misparse no longer reproduces at HEAD — a `while` statement after a complete let/const decl parses as a separate statement across every init shape tested — so the narrowing was dropped and §49.9's own no-lift example now fires as §49.4.4 mandates.",
+  "rationale": "§49.4.4: \"A `for` bound by a `for-binding` (§49.2.1) is the value form (§49.6). It SHALL contain a `lift` reachable on some path, or the compiler SHALL reject it with **E-LOOP-007**.\" This case binds the loop as `x`'s value and its body never lifts, so it SHALL be rejected. §49.4.1 (S469): \"A `while` statement SHALL be rejected with **`E-LOOP-WHILE-RETIRED`**, whose fix-it is `for (cond) { … }` (the same head, the keyword renamed)\" — the source was migrated to that fix-it (Track M step 2, S480 ruling: \"migrate the showcase corpus … to the ruled dialect, keeping an impl#1 dual-compile check\"). The twin case loop-007-while-as-expr-pos (a bound `while` whose body lifts) is NOT migrated: under §49.6 a bound loop that lifts is the legal value form, so that case pins the retired form itself. FIX HISTORY (ss75->fix, 2026-07-16): impl#1's checkWhileAsExpr previously required a `\\blift\\b` token in the body (a workaround for an ast-builder misparse that folded a following while-stmt into a preceding decl's init); the narrowing was dropped.",
   "expect": {
-    "codes": ["E-LOOP-007"],
-    "notCodes": ["E-LOOP-001", "E-LOOP-002"],
-    "severity": { "E-LOOP-007": "error" }
+    "codes": [
+      "E-LOOP-007"
+    ],
+    "notCodes": [
+      "E-LOOP-001",
+      "E-LOOP-002"
+    ],
+    "severity": {
+      "E-LOOP-007": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-for-cond-unbuilt-s478",
+      "fails": {
+        "codes": [
+          "emitted:E-DG-002=1",
+          "emitted:E-IMPL1-RULED-FORM-UNSUPPORTED=1",
+          "missing:E-LOOP-007",
+          "severity:code 'E-LOOP-007' did not fire (expected severity error)"
+        ]
+      }
+    }
   }
 }
