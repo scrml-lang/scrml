@@ -3296,12 +3296,17 @@ export function fixS66(source, opts = {}) {
    * use-analysis section). name → { node, rule, off, site, writeAttr, opener(type) → text }.
    */
   const undecided = new Map();
-  /** Every rewritten declaration's edit, by cell name — withdrawn when a reader decision refuses it. */
-  const cellEdits = new Map(); // name → { ed, node, rule, off }
+  /**
+   * Every rewritten declaration's edit, by declaration NODE — withdrawn when a reader decision or the
+   * S480 `${}` check refuses it. Keyed by node, not by cell name: two declarations of one name (a
+   * program cell and a `<page>` / `<channel>` body cell, or two in one block) are two edits, and a
+   * name key let the second overwrite the first, which then escaped every withdrawal (S239 #2254 MED-1).
+   */
+  const cellEdits = new Map(); // node → { ed, node, rule, off }
   const pushCellEdit = (node, rule, off, start, end, text) => {
     const ed = { start, end, text, rule, detail: text };
     edits.push(ed);
-    cellEdits.set(node.name, { ed, node, rule, off });
+    cellEdits.set(node, { ed, node, rule, off });
   };
   const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
   /** Cells written with NO `:T` (a derived cycle, §66.3 rule 8): an inferred node of the int decision. */
@@ -3496,7 +3501,7 @@ export function fixS66(source, opts = {}) {
     const untypedCell = (fi, name) => {
       const d = untypedWritten.get(name);
       const r = d ? resolver.resolveCell(fi, name) : null;
-      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === d && cellEdits.get(name)?.node === d;
+      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === d && cellEdits.has(d);
     };
     /** The type this run writes for a decided file-0 cell (literal-inferred, annotated or O35(d)). */
     const writtenType = (name) => {
@@ -3509,7 +3514,7 @@ export function fixS66(source, opts = {}) {
       if (!r || r.decls.length !== 1) return null;
       const d = r.decls[0];
       if (typeof d.typeAnnotation === "string" && d.typeAnnotation.trim()) return d.typeAnnotation.trim();
-      return r.file === 0 && cellEdits.get(name)?.node === d ? writtenType(name) : null;
+      return r.file === 0 && cellEdits.has(d) ? writtenType(name) : null;
     };
     // struct field types (a `type-decl` declared once across the project) and type aliases
     const typeRaw = new Map();
@@ -3650,19 +3655,21 @@ export function fixS66(source, opts = {}) {
     // matters (anything but a neutral use) is refused with it — transitively (S239 r5 MED-R5). The
     // chain stops at a withdrawn declaration whose type is DECLARED (`<c>: int = @a`): its readers
     // read that declared type, not the refused decision (S239 #2233 LOW-3).
+    // `withdrawn` and the edit lookup are by declaration NODE (S239 #2254 MED-1: a name key missed the
+    // first of two same-named rewritten declarations).
     const withdrawn = new Set();
     for (let grew = refused.size > 0; grew;) {
       grew = false;
       for (const ev of walks[0].events) {
-        if (ev.pseudo || !ev.decl || !refused.has(ev.name) || refused.has(ev.decl.name) || withdrawn.has(ev.decl.name)) continue;
+        if (ev.pseudo || !ev.decl || !refused.has(ev.name) || refused.has(ev.decl.name) || withdrawn.has(ev.decl)) continue;
         const r = resolver.resolveCell(0, ev.name);
         if (!r || r.file !== 0) continue;
-        const ce = cellEdits.get(ev.decl.name);
-        if (!ce || ce.node !== ev.decl || classify(ev, 0).cls === "neutral") continue;
+        const ce = cellEdits.get(ev.decl);
+        if (!ce || classify(ev, 0).cls === "neutral") continue;
         edits.splice(edits.indexOf(ce.ed), 1);
-        cellEdits.delete(ev.decl.name);
+        cellEdits.delete(ev.decl);
         block(ce.rule, ce.off, `reads \`@${ev.name}\`, whose \`int\` / \`number\` type was refused, where that type matters — decided together with it (S239 r5 MED-R5): reported, untouched`);
-        withdrawn.add(ev.decl.name);
+        withdrawn.add(ev.decl);
         const declared = typeof ev.decl.typeAnnotation === "string" && ev.decl.typeAnnotation.trim() !== "";
         if (!declared) { refused.add(ev.decl.name); grew = true; }
       }
@@ -4117,13 +4124,15 @@ export function fixS66(source, opts = {}) {
   };
   const leavesItsBlock = (L) => edits.some((ed) => ed.rule === "unwrap-logic" && ed.block === L.span?.start);
   const IN_LOGIC = "a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched";
-  for (const [name, ce] of [...cellEdits]) {
+  // By declaration node (S239 #2254 MED-1): every rewritten declaration is checked, including the
+  // first of two that share a name.
+  for (const [node, ce] of [...cellEdits]) {
     const at = edits.indexOf(ce.ed);
     if (at < 0) continue;
-    const L = logicOf(decls.find((d) => d.node === ce.node)?.stack ?? []);
+    const L = logicOf(decls.find((d) => d.node === node)?.stack ?? []);
     if (!L || leavesItsBlock(L)) continue;
     edits.splice(at, 1);
-    cellEdits.delete(name);
+    cellEdits.delete(node);
     block(ce.rule, ce.off, IN_LOGIC);
   }
   for (const { node, stack } of engines) {

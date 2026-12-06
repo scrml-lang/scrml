@@ -2458,3 +2458,70 @@ describe("§27 S487 — `reset-on=[…]` (§6.8.4)", () => {
     expect(r.output).toContain("<customer> = 0");
   });
 });
+
+// S239 review of #2254 (r1). MED-1: the rewritten declarations were indexed by cell NAME, so of two
+// declarations of one name (a program cell and a `<page>` / `<channel>` body cell — legal scoping — or
+// two in one block, or in two blocks) the second overwrote the first, and the first escaped item 1 (b):
+// it stayed a §66 opener inside a `${}` with no blocker naming it (S480: "a §66 cell declaration may
+// not stand inside a `${}` logic block"; the bootstrap refuses it, E-BOOTSTRAP-UNSUPPORTED). The same
+// name index let MED-R5 miss the first of two same-named readers of a refused cell.
+describe("§28 S487 r1 — every rewritten declaration is checked, by node, not by name", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const IN_LOGIC = "may not stand inside a `${}` logic block";
+  const inLogicLines = (r) => r.blockers.filter((b) => b.reason.includes(IN_LOGIC)).map((b) => b.line).sort((a, b) => a - b);
+  /** The §66 openers (`<x=…/>`, `<x:T…/>`, `let <x…/>`) standing between a `${` line and its `}` line. */
+  const s66InLogic = (out) => {
+    let depth = 0;
+    const hits = [];
+    for (const l of out.split("\n")) {
+      if (/^\s*\$\{\s*$/.test(l)) { depth++; continue; }
+      if (depth && /^\s*\}\s*$/.test(l)) { depth--; continue; }
+      if (depth && /^\s*(?:let\s+)?<[A-Za-z_$][\w$]*(?::[^=\/>]+)?(?:=[^>]*)?\/>\s*$/.test(l)) hits.push(l.trim());
+    }
+    return hits;
+  };
+  // the seed-order guard refuses this `${}`'s unwrap (`@items` is a written sequence `<each>` iterates)
+  const scoped = (item) => `<program>\n\${\n  type Phase:enum = { A, B }\n  <title> = "t"\n  <items> = [1, 2]\n  <phase>: Phase = Phase.A\n}\n  <match for=Phase on=@phase>\n    <A>\n      <each in=@items>\n        <p>\${@items.length}\${@title}</p>\n      </each>\n    </>\n    <B> <div>b</div> </>\n  </match>\n${item}</program>\n`;
+  const phaseMatch = "<match for=Phase on=@phase>\n  <Idle>\n    <p>Idle ${@label}</p>\n  </>\n  <Ready>\n    <p>Ready</p>\n  </>\n</match>\n";
+  const SHAPES = {
+    pageScope: [scoped(`  <page route="/x">\n    <title> = "p"\n    <p>\${@title}</p>\n  </page>\n`), [4, 6]],
+    channelScope: [scoped(`  <channel name="c">\n    <title> = "p"\n  </channel>\n`), [4, 6]],
+    dupInBlock: ["${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"a\"\n  <label> = \"b\"\n}\n" + phaseMatch, [3, 4, 5]],
+    twoBlocks: ["${\n  <label> = \"a\"\n}\n${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"b\"\n}\n" + phaseMatch, [2, 6, 7]],
+  };
+  for (const [name, [src, lines]] of Object.entries(SHAPES)) {
+    for (const [mode, opts] of MODES) {
+      test(`${name} (${mode}): no §66 opener is left in a \`\${}\`, and each withdrawn declaration is named`, () => {
+        const r1 = fixS66(src, opts);
+        expect(s66InLogic(r1.output)).toEqual([]);
+        expect(inLogicLines(r1)).toEqual(lines);
+        expect(fixS66(r1.output, opts).output).toBe(r1.output);
+      });
+    }
+  }
+
+  test("pageScope / channelScope: the item-body declaration (outside any `${}`) is still rewritten", () => {
+    for (const [, opts] of MODES) {
+      expect(fixS66(SHAPES.pageScope[0], opts).output).toContain("  <page route=\"/x\">\n    let <title=\"p\"/>\n");
+      expect(fixS66(SHAPES.channelScope[0], opts).output).toContain("  <channel name=\"c\">\n    let <title=\"p\"/>\n");
+    }
+  });
+
+  test("MED-R5: both of two same-named readers of a refused cell are refused with it — in a `<page>` body or side by side", () => {
+    const READS = "reads `@b`, whose `int` / `number` type was refused";
+    const page = wrapP(`<b> = 5 + 3\n<h> = @b / 2\n<c>: int = @b\n<page route="/x">\n  <c>: int = @b + 1\n  <p>\${@c}</p>\n</page>\n<p>\${@h}\${@c}</p>`);
+    const side = wrapP(`<b> = 5 + 3\n<h> = @b / 2\n<c>: int = @b\n<c>: int = @b + 1\n<p>\${@h}\${@c}</p>`);
+    for (const [src, second] of [[page, 6], [side, 5]]) {
+      for (const [, opts] of MODES) {
+        const r = fixS66(src, opts);
+        expect(r.output).toContain("\n<c>: int = @b\n");
+        expect(r.output).not.toContain("<c:int");
+        expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3, 4, second]);
+      }
+    }
+  });
+});
