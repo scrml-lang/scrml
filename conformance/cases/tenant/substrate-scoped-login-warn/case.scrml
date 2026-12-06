@@ -8,7 +8,7 @@
     // login fails. The identity substrate must not be tenant-scoped (§14.8.10 corollary).
     ${
         function login(email: string) {
-            const u = ?{`SELECT id, tenant_id FROM users WHERE email = ${email}`}.get();
+            const u = ?{`SELECT id, tenant_id FROM users WHERE email = ${email}`}.get() !{ _ :> not };
             if (u is not) {
                 return "bad";
             }

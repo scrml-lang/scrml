@@ -10,7 +10,7 @@
             return 1;
         }
         function mine() {
-            return ?{`SELECT name FROM assets`}.all();
+            return ?{`SELECT name FROM assets`}.all() !{ _ :> [] };
         }
     }
     <button onclick=${ setup() }>setup</button>
