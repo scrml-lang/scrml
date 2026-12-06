@@ -1007,7 +1007,7 @@ function unseededUse(host, desc) {
   let filename;
   try { filename = sqliteFilePath(host, desc); } catch (e) { return e; }
   if (!isRegularFile(filename)) return missingDatabase(filename, desc);
-  const e = new Error(`scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) was missing when the server started and has not yet passed the tenant check (§14.8.10 item (3)); this use fails, and the next request inspects it first (§8.1.1, §47.14)`);
+  const e = new Error(`scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) was missing when the server started and has not yet passed the tenant check (§14.8.10 item (3)) — a file that holds no table or view yet still awaits its seed; this use fails, and the next request inspects it first (§8.1.1, §47.14)`);
   e.name = SQLITE_FILE_MISSING;
   e.code = "SQLITE_CANTOPEN";
   return e;
@@ -1778,6 +1778,18 @@ async function tenantRelations(host, conn) {
   return out;
 }
 
+// s487-db-followups (LOW-r1-1): whether a referenced SQLite file awaiting its seed holds no table or
+// view yet (§8.1.1 "holds no tables or views"). Asked of the file itself, through the connection the
+// inspection uses (`open(true)` — the gate's one use of a database still awaiting its seed), whatever
+// host answers the tenant question. A failure to answer throws: the caller counts it as a database
+// that could not be checked (unknown is not clean).
+async function holdsNoRelations(conn) {
+  const rows = await gatedRun(conn, "SELECT count(*) AS n FROM sqlite_master WHERE type IN ('table', 'view')");
+  const n = rows && rows[0] ? Number(rows[0].n) : NaN;
+  if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables it holds");
+  return n === 0;
+}
+
 // s487 r1 (review MED-1) — a MISSING referenced database is not a whole-server refusal. SPEC §47.14
 // "Referenced databases at startup": "its `/_scrml/health` route SHALL answer `503` until every one
 // exists as a regular file … The server keeps running so the database can be seeded into it, and each
@@ -1791,7 +1803,8 @@ async function tenantRelations(host, conn) {
 // be read) found then refuses the whole server, before any row of it is read.
 // The health body names counts only (the route is public): `refused` — tenant findings, i.e.
 // undeclared `tenant_id` relations plus databases that could not be inspected — and `missing` —
-// referenced databases not yet present (or present but not yet inspected).
+// referenced databases not yet present (or present but not yet inspected, or holding no table or
+// view yet — s487-db-followups, LOW-r1-1).
 export function tenantGate(host, conns) {
   let ok = conns.length === 0;   // every database present and inspected clean (latched, the §14.8.10 Limit)
   let checked = false;           // a check has completed
@@ -1816,6 +1829,14 @@ export function tenantGate(host, conns) {
       const where = `${c.desc.driver}:${c.desc.target} (declared in ${c.desc.file})`;
       let names;
       try {
+        // s487-db-followups (#2251 review-r1 LOW-r1-1): a seeded file that holds no table or view
+        // yet (0 bytes, `touch`, a seed still running) is still awaiting its seed — §8.1.1 "An owned,
+        // empty database at compile time": "a file that exists but holds no tables or views … SHALL
+        // be read … as if it were absent". Passing it would latch the gate (`ok`) on a schema that is
+        // not there yet, and the tables seeded next would never be inspected. Asked BEFORE the
+        // tenant question, on the same connection: the tenant question then sees at least what this
+        // one saw, so a non-empty schema is never let through by an inspection of an emptier one.
+        if (c.awaitingSeed === true && await holdsNoRelations(c)) { absent++; continue; }
         names = await tenantRelations(host, c);
       } catch (e) {
         found++;
