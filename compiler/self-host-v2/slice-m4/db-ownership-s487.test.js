@@ -1,0 +1,403 @@
+// db-ownership-s487.test.js — s487-db-ownership: SQLite ownership on the bootstrap (SPEC §8.1.1,
+// with the §47.14 data root). Closes the shapes of g-boot-sqlite-ownership-creation-unprinted-s473
+// that the printer and the runtime can decide.
+//
+// The governing sentences (SPEC §8.1.1 "Creation"):
+//   "Only an owning file's handle SHALL create a SQLite database file. An owning handle opens when
+//    its module loads. When it creates the file, it SHALL say so in one line on standard error,
+//    naming the absolute path, the `db=` / `src=` value and the declaring file. Every other handle
+//    is *referencing*. A referencing handle SHALL NOT create the file and SHALL NOT open it when its
+//    module loads. It opens on first use (its first query or method call), so the order in which
+//    modules load never decides whether it finds the file. When the file is still missing at that
+//    point, that use SHALL fail loudly, naming the resolved absolute path, the `db=` / `src=` value
+//    and the declaring file. An empty stand-in database is never created."
+// and §47.14 "Data root": "At runtime the program SHALL resolve each recorded relative path against
+//    ONE data root: the `SCRML_DATA_DIR` environment variable when it is set, otherwise the recorded
+//    project root." · "No creation outside the data root. When `SCRML_DATA_DIR` is set, an owning
+//    handle whose file is missing SHALL NOT create it at a path outside `SCRML_DATA_DIR`."
+//
+// Before this lane (base 08db0808d): analyze computed `Db.owner` and print-server.scrml dropped it;
+// server-runtime.js `connectWith` opened `new SQL("sqlite://…")` for EVERY handle, so a referencing
+// handle whose file was missing got a fresh 0-byte database and its query "succeeded" against it.
+//
+// Everything below RUNS: the server artifact is printed by print-server.scrml, loaded, and opens a
+// real SQLite file (Bun.SQL, the default host — no injected `connect`) in a temp dir under TMPDIR.
+
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { join } from "node:path";
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { Database } from "bun:sqlite";
+import { compile, artifacts, loadServer, post, pathOf, plainRespond } from "./server-artifact-harness.js";
+
+const RUNTIME_DIR = join(import.meta.dir, "..", "slice-m1", "runtime");
+const SQ = "?" + "{";
+const E = "    type E:enum = { QueryFailed(message: string), ConstraintViolation(field: string), ConnectionLost }\n";
+
+// OWNS ./data/app.db: a query in it creates a table there (§8.1.1 "Ownership").
+const OWNER = `<program db="./data/app.db">
+${E}
+    function setup()! E {
+        ${SQ}\`CREATE TABLE IF NOT EXISTS log (a INTEGER)\`}.run();
+        return 1;
+    }
+    function add(a: int)! E {
+        ${SQ}\`INSERT INTO log (a) VALUES (\${a})\`}.run();
+        return 1;
+    }
+    let <r:int=0/>
+    <main>
+        <button onclick={ @r = setup() !{ _ :> 0, }; }>s</button>
+        <button onclick={ @r = add(1) !{ _ :> 0, }; }>a</button>
+    </main>
+</program>
+`;
+
+// REFERENCES ./app.db: no CREATE TABLE, no <schema>.
+const REFERENCER = `<program db="./app.db">
+${E}
+    function count()! E {
+        const row = ${SQ}\`SELECT count(*) AS n FROM log\`}.get();
+        return 1;
+    }
+    function add(a: int)! E {
+        ${SQ}\`INSERT INTO log (a) VALUES (\${a})\`}.run();
+        return 1;
+    }
+    let <r:int=0/>
+    <main>
+        <button onclick={ @r = count() !{ _ :> 0, }; }>c</button>
+        <button onclick={ @r = add(1) !{ _ :> 0, }; }>a</button>
+    </main>
+</program>
+`;
+
+const scratch = [];
+afterAll(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
+function freshDir(tag) {
+  const d = mkdtempSync(join(tmpdir(), `s487-db-own-${tag}-`));
+  scratch.push(d);
+  return d;
+}
+
+let owner, referencer;
+beforeAll(() => {
+  owner = { core: compile(OWNER).core };
+  owner.server = artifacts(owner.core).server;
+  referencer = { core: compile(REFERENCER).core };
+  referencer.server = artifacts(referencer.core).server;
+}, 300000);
+
+// Capture what the runtime writes to standard error (console.error) while `fn` runs.
+async function capturingStderr(fn) {
+  const lines = [];
+  const was = console.error;
+  console.error = (...a) => { lines.push(a.map(String).join(" ")); };
+  try {
+    const value = await fn();
+    return { value, lines };
+  } finally {
+    console.error = was;
+  }
+}
+
+// Load the artifact and build a server over the DEFAULT host (Bun.SQL), resolved against `root`.
+async function serverAt(art, core, root, logs) {
+  const mod = await loadServer(art.js, core);
+  return mod.createServer({ root, log: (l) => logs.push(l), respond: plainRespond });
+}
+
+describe("compile time: the owner bit reaches the server artifact", () => {
+  test("analyze decides ownership per declaring file (Core `Db.owner`)", () => {
+    expect(owner.core.dbs.map((d) => d.owner)).toEqual([true]);
+    expect(referencer.core.dbs.map((d) => d.owner)).toEqual([false]);
+  });
+  test("print-server prints it in each handle's desc", () => {
+    expect(owner.server.refused).toEqual([]);
+    expect(referencer.server.refused).toEqual([]);
+    expect(owner.server.js).toMatch(/rt\.connection\(host\$, \{ driver: "sqlite", target: "\.\/data\/app\.db", file: "app\.scrml", owner: true \}\)/);
+    expect(referencer.server.js).toMatch(/rt\.connection\(host\$, \{ driver: "sqlite", target: "\.\/app\.db", file: "app\.scrml", owner: false \}\)/);
+  });
+});
+
+describe("run time: an OWNING handle (§8.1.1 Creation)", () => {
+  test("the file is created when the module loads (createServer), with one stderr line naming the absolute path, the db= value and the declaring file", async () => {
+    const root = freshDir("owner");
+    const file = join(root, "data", "app.db");
+    const logs = [];
+    const { value: srv, lines } = await capturingStderr(() => serverAt(owner.server, owner.core, root, logs));
+    // opened at load: no request has been made, and the file (and its directory) exist
+    expect(existsSync(file)).toBe(true);
+    const notices = lines.filter((l) => l.includes("created"));
+    expect(notices.length).toBe(1);
+    expect(notices[0]).toContain(file);
+    expect(notices[0]).toContain('"./data/app.db"');
+    expect(notices[0]).toContain("app.scrml");
+    // and it works: the owner creates its table and writes
+    expect((await post(srv, pathOf(owner.server.routes, "setup"), [])).status).toBe(200);
+    expect((await post(srv, pathOf(owner.server.routes, "add"), [5])).status).toBe(200);
+    const db = new Database(file, { readonly: true });
+    try { expect(db.query("SELECT a FROM log").all()).toEqual([{ a: 5 }]); } finally { db.close(); }
+  });
+  test("an existing file is opened as it is, with no creation notice", async () => {
+    const root = freshDir("owner-existing");
+    mkdirSync(join(root, "data"));
+    const file = join(root, "data", "app.db");
+    const seed = new Database(file);
+    seed.exec("CREATE TABLE log (a INTEGER)");
+    seed.exec("INSERT INTO log (a) VALUES (7)");
+    seed.close();
+    const logs = [];
+    const { value: srv, lines } = await capturingStderr(() => serverAt(owner.server, owner.core, root, logs));
+    expect(lines.filter((l) => l.includes("created"))).toEqual([]);
+    expect((await post(srv, pathOf(owner.server.routes, "add"), [8])).status).toBe(200);
+    const db = new Database(file, { readonly: true });
+    try { expect(db.query("SELECT a FROM log ORDER BY a").all()).toEqual([{ a: 7 }, { a: 8 }]); } finally { db.close(); }
+  });
+});
+
+describe("run time: a REFERENCING handle (§8.1.1 Creation)", () => {
+  // The USE itself: the host answers the tenant gate's catalogue question (host.tenantRelations), so
+  // the request reaches the query and the query's first open is what meets the missing file.
+  test("missing file: nothing is opened or created at load; the first use fails loudly (path, db= value, declaring file) and creates no file", async () => {
+    const root = freshDir("ref-missing");
+    const file = join(root, "app.db");
+    const logs = [];
+    const mod = await loadServer(referencer.server.js, referencer.core);
+    const { value: srv, lines } = await capturingStderr(() =>
+      mod.createServer({ root, log: (l) => logs.push(l), respond: plainRespond, tenantRelations: async () => [] }));
+    expect(existsSync(file)).toBe(false);
+    expect(lines.filter((l) => l.includes("created"))).toEqual([]);
+    // §47.14: one startup error naming the path and the declaring file
+    const startup = logs.filter((l) => l.includes("does not exist"));
+    expect(startup.length).toBe(1);
+    expect(startup[0]).toContain(file);
+    expect(startup[0]).toContain("app.scrml");
+    const res = await post(srv, pathOf(referencer.server.routes, "add"), [1]);
+    // a `!` function: its envelope's open (txConnection) meets the missing file before BEGIN, so the
+    // route answers a host error — never an empty database's answer
+    expect(res.status).toBe(500);
+    expect(res.json).toEqual({ error: "Internal Server Error" });
+    expect(existsSync(file)).toBe(false);   // never an empty stand-in database
+    const loud = logs.filter((l) => l.includes("database file not found"));
+    expect(loud.length).toBeGreaterThan(0);
+    for (const l of loud) {
+      expect(l).toContain("database file not found: " + file);
+      expect(l).toContain('"./app.db"');
+      expect(l).toContain("app.scrml");
+    }
+  });
+  // The default host: the tenant gate cannot inspect a missing database, so every request is 503
+  // (§14.8.10 item (3), "or a database cannot be inspected") and /_scrml/health re-checks.
+  test("default host: 503 while missing (the reason in the log); seeded into the running server, /_scrml/health re-checks and the next use works", async () => {
+    const root = freshDir("ref-seeded-late");
+    const file = join(root, "app.db");
+    const logs = [];
+    const srv = await serverAt(referencer.server, referencer.core, root, logs);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).toBe(503);
+    expect(logs.some((l) => l.includes("database file not found: " + file))).toBe(true);
+    expect((await post(srv, "/_scrml/health", [], { method: "GET" })).status).toBe(503);
+    expect(existsSync(file)).toBe(false);
+    const seed = new Database(file);
+    seed.exec("CREATE TABLE log (a INTEGER)");
+    seed.close();
+    expect((await post(srv, "/_scrml/health", [], { method: "GET" })).status).toBe(200);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [2])).status).toBe(200);
+    const db = new Database(file, { readonly: true });
+    try { expect(db.query("SELECT a FROM log").all()).toEqual([{ a: 2 }]); } finally { db.close(); }
+  });
+  test("existing file: it works", async () => {
+    const root = freshDir("ref-existing");
+    const file = join(root, "app.db");
+    const seed = new Database(file);
+    seed.exec("CREATE TABLE log (a INTEGER)");
+    seed.close();
+    const logs = [];
+    const srv = await serverAt(referencer.server, referencer.core, root, logs);
+    expect((await post(srv, pathOf(referencer.server.routes, "add"), [3])).status).toBe(200);
+    expect((await post(srv, pathOf(referencer.server.routes, "count"), [])).status).toBe(200);
+    const db = new Database(file, { readonly: true });
+    try { expect(db.query("SELECT a FROM log").all()).toEqual([{ a: 3 }]); } finally { db.close(); }
+  });
+  test("fail closed: an owning program's desc WITHOUT `owner: true` (ownership unknown) does not create", async () => {
+    const root = freshDir("own-unknown");
+    const file = join(root, "data", "app.db");
+    mkdirSync(join(root, "data"));   // the directory is there: only the ownership rule stops the create
+    const js = owner.server.js.replace(", owner: true }", " }");
+    expect(js).not.toBe(owner.server.js);
+    const logs = [];
+    const { value: srv, lines } = await capturingStderr(() => serverAt({ js }, owner.core, root, logs));
+    expect(existsSync(file)).toBe(false);
+    expect(lines.filter((l) => l.includes("created"))).toEqual([]);
+    expect((await post(srv, pathOf(owner.server.routes, "setup"), [])).status).not.toBe(200);
+    expect(existsSync(file)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SCRML_DATA_DIR (§47.14) — in a child process, so the variable is the process's own, as a
+// deployed server sees it. The artifact and its runtimes are written to `art`; the child imports
+// it and builds a server over the default host with `root` (the recorded source root).
+// ---------------------------------------------------------------------------
+function writeArtifact(art, tag) {
+  const dir = freshDir(tag);
+  copyFileSync(join(RUNTIME_DIR, "runtime.js"), join(dir, "runtime.js"));
+  copyFileSync(join(RUNTIME_DIR, "server-runtime.js"), join(dir, "scrml-server-runtime.js"));
+  writeFileSync(join(dir, "app.server.js"), art.js);
+  return join(dir, "app.server.js");
+}
+async function child(modPath, root, env, route, args = []) {
+  const script = [
+    `const mod = await import(${JSON.stringify(modPath)});`,
+    `const respond = (status, headers, body) => ({ status, text: async () => body ?? "" });`,
+    `let srv;`,
+    `try { srv = mod.createServer({ root: ${JSON.stringify(root)}, respond }); } catch (e) { console.log("LOAD-FAILED " + e.message); process.exit(0); }`,
+    `console.log("LOADED");`,
+    ...(route === null ? [] : [
+      `const h = new Map([["content-type", "application/json"], ["cookie", "scrml_csrf=t"], ["x-csrf-token", "t"]]);`,
+      `const req = { url: "http://localhost" + ${JSON.stringify(route)}, method: "POST", headers: { get: (n) => h.get(String(n).toLowerCase()) ?? null }, text: async () => ${JSON.stringify(JSON.stringify(args))} };`,
+      `const res = await srv.fetch(req);`,
+      `console.log("STATUS " + res.status);`,
+    ]),
+  ].join("\n");
+  const p = Bun.spawn([process.execPath, "-e", script], { env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  await p.exited;
+  return { out, err };
+}
+const without = (env) => { const e = { ...process.env }; delete e.SCRML_DATA_DIR; return { ...e, ...env }; };
+
+describe("run time: SCRML_DATA_DIR is the data root (§47.14)", () => {
+  test("an owning handle creates its file under SCRML_DATA_DIR (relative path kept), not under the recorded root — stderr says so", async () => {
+    const modPath = writeArtifact(owner.server, "art-owner");
+    const root = freshDir("dd-root");
+    const data = freshDir("dd-data");
+    const r = await child(modPath, root, without({ SCRML_DATA_DIR: data }), pathOf(owner.server.routes, "setup"));
+    expect(r.out).toContain("LOADED");
+    expect(r.out).toContain("STATUS 200");
+    expect(existsSync(join(data, "data", "app.db"))).toBe(true);
+    expect(existsSync(join(root, "data", "app.db"))).toBe(false);
+    expect(r.err).toContain("created");
+    expect(r.err).toContain(join(data, "data", "app.db"));
+  });
+  test("without SCRML_DATA_DIR the recorded root is used (and stderr carries the creation line)", async () => {
+    const modPath = writeArtifact(owner.server, "art-owner2");
+    const root = freshDir("nodd-root");
+    const r = await child(modPath, root, without({}), null);
+    expect(r.out).toContain("LOADED");
+    expect(existsSync(join(root, "data", "app.db"))).toBe(true);
+    expect(r.err).toContain(join(root, "data", "app.db"));
+  });
+  test("a referencing handle looks under SCRML_DATA_DIR: missing there → loud failure, nothing created anywhere", async () => {
+    const modPath = writeArtifact(referencer.server, "art-ref");
+    const root = freshDir("ddr-root");
+    const data = freshDir("ddr-data");
+    // a database at the recorded root must NOT be used once SCRML_DATA_DIR is set
+    const seed = new Database(join(root, "app.db"));
+    seed.exec("CREATE TABLE log (a INTEGER)");
+    seed.close();
+    const r = await child(modPath, root, without({ SCRML_DATA_DIR: data }), pathOf(referencer.server.routes, "add"), [1]);
+    expect(r.out).toContain("LOADED");
+    expect(r.out).not.toContain("STATUS 200");
+    expect(existsSync(join(data, "app.db"))).toBe(false);
+    expect(r.err).toContain("database file not found: " + join(data, "app.db"));
+  });
+  test("a referencing handle finds its file under SCRML_DATA_DIR", async () => {
+    const modPath = writeArtifact(referencer.server, "art-ref2");
+    const root = freshDir("ddr2-root");
+    const data = freshDir("ddr2-data");
+    const seed = new Database(join(data, "app.db"));
+    seed.exec("CREATE TABLE log (a INTEGER)");
+    seed.close();
+    const r = await child(modPath, root, without({ SCRML_DATA_DIR: data }), pathOf(referencer.server.routes, "add"), [4]);
+    expect(r.out).toContain("STATUS 200");
+    const db = new Database(join(data, "app.db"), { readonly: true });
+    try { expect(db.query("SELECT a FROM log").all()).toEqual([{ a: 4 }]); } finally { db.close(); }
+  });
+  test("a moved build (recorded root gone, no SCRML_DATA_DIR): an owning handle fails at load naming SCRML_DATA_DIR, and creates nothing", async () => {
+    const modPath = writeArtifact(owner.server, "art-moved");
+    const gone = join(freshDir("moved"), "no-such-root");
+    const r = await child(modPath, gone, without({}), null);
+    expect(r.out).toContain("LOAD-FAILED");
+    expect(r.out).toContain("SCRML_DATA_DIR");
+    expect(existsSync(gone)).toBe(false);
+  });
+});
+
+// §47.14 "No creation outside the data root": an owning handle whose db= path is ABSOLUTE (the data
+// root does not move it) and outside SCRML_DATA_DIR does not create the file — the load fails, naming
+// the path, SCRML_DATA_DIR and the fix. "An existing file at that path still opens."
+describe("run time: no owned creation outside SCRML_DATA_DIR (§47.14)", () => {
+  let abs, absOwner;
+  beforeAll(() => {
+    abs = join(freshDir("abs-db"), "abs.db");
+    const core = compile(OWNER.replace('db="./data/app.db"', `db="${abs}"`)).core;
+    expect(core.dbs.map((d) => [d.target, d.owner])).toEqual([[abs, true]]);
+    absOwner = { core, server: artifacts(core).server };
+  }, 300000);
+  test("missing: the load fails, nothing is created", async () => {
+    const modPath = writeArtifact(absOwner.server, "art-abs");
+    const data = freshDir("abs-data");
+    const r = await child(modPath, freshDir("abs-root"), without({ SCRML_DATA_DIR: data }), null);
+    expect(r.out).toContain("LOAD-FAILED");
+    expect(r.out).toContain("refusing to create database " + abs);
+    expect(r.out).toContain("SCRML_DATA_DIR");
+    expect(existsSync(abs)).toBe(false);
+  });
+  test("existing: it opens", async () => {
+    const seed = new Database(abs);
+    seed.exec("CREATE TABLE log (a INTEGER)");
+    seed.close();
+    const modPath = writeArtifact(absOwner.server, "art-abs2");
+    const r = await child(modPath, freshDir("abs-root2"), without({ SCRML_DATA_DIR: freshDir("abs-data2") }), pathOf(absOwner.server.routes, "add"), [6]);
+    expect(r.out).toContain("STATUS 200");
+    rmSync(abs, { force: true });
+  });
+});
+
+// §47.14: "`scrml dev` SHALL open each database at the file §8.1.1 names … When `SCRML_DATA_DIR` is
+// set in its environment, `scrml dev` SHALL say it is ignoring it and SHALL remove it before any
+// server module loads." The real CLI, in a subprocess.
+describe("scrml-boot dev ignores SCRML_DATA_DIR (§47.14)", () => {
+  test("it says so, and the owning handle creates its file beside the declaring .scrml file", async () => {
+    const CLI = join(import.meta.dir, "..", "..", "..", "scripts", "scrml-boot.ts");
+    const dir = freshDir("dev");
+    const data = freshDir("dev-data");
+    writeFileSync(join(dir, "app.scrml"), OWNER);
+    const p = Bun.spawn([process.execPath, CLI, "dev", join(dir, "app.scrml"), "--port", "0"], {
+      env: { ...without({ SCRML_DATA_DIR: data }), NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+    });
+    const reader = p.stderr.getReader();
+    let log = "";
+    const until = async (re) => {
+      const end = Date.now() + 120000;
+      while (!re.test(log)) {
+        if (Date.now() > end) throw new Error("dev server: timed out waiting for " + re + "\n" + log);
+        const { value, done } = await reader.read();
+        if (done) throw new Error("dev server exited:\n" + log);
+        log += new TextDecoder().decode(value);
+      }
+    };
+    try {
+      await until(/✓ /);
+      expect(log).toContain("ignoring SCRML_DATA_DIR=" + data);
+      expect(existsSync(join(dir, "data", "app.db"))).toBe(true);
+      expect(existsSync(join(data, "data", "app.db"))).toBe(false);
+    } finally {
+      p.kill();
+      await p.exited;
+    }
+  }, 180000);
+});
+
+// A pinned fact this lane relies on (Bun 1.4.3): Bun.SQL on a missing SQLite path CREATES it at
+// construction — the defect's mechanism. If this ever stops holding, the referencing guard above is
+// still the one that decides, but the reason for it should be re-read.
+test("Bun.SQL creates a missing SQLite file when it is constructed (the mechanism of the defect)", () => {
+  const d = freshDir("mech");
+  const f = join(d, "x.db");
+  const s = new Bun.SQL("sqlite://" + f);
+  expect(existsSync(f)).toBe(true);
+  expect(statSync(f).size).toBe(0);
+  s.close();
+});

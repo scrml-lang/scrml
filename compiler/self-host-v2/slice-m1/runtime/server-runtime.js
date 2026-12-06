@@ -349,12 +349,22 @@ export function connection(host, desc) {
     s2r.set(spellKey, key);
   }
   const reg = connRegistry(host);
-  if (key !== null && reg.has(key)) return reg.get(key);
+  if (key !== null && reg.has(key)) {
+    const shared = reg.get(key);
+    // s487: two scopes on one database file share one connection; when the later one is the
+    // OWNING handle (§8.1.1 — its file declares the schema), the shared connection is owned:
+    // it carries the owning desc and opens now, as an owning handle does at load
+    if (desc.owner === true && shared.desc.owner !== true) {
+      shared.desc = desc;
+      shared.open();
+    }
+    return shared;
+  }
   let sql = null;
   const conn = {
     desc,
     open() {
-      if (sql === null) sql = connectWith(host, desc);
+      if (sql === null) sql = connectWith(host, conn.desc);
       return sql;
     },
     log(line) { logLine(host, line); },
@@ -365,6 +375,11 @@ export function connection(host, desc) {
     closeWaitMs: host !== null && typeof host === "object" && Number.isFinite(host.reservedCloseWaitMs) && host.reservedCloseWaitMs >= 0 ? host.reservedCloseWaitMs : RESERVED_CLOSE_WAIT_MS,
   };
   if (key !== null) reg.set(key, conn);
+  // s487 (SPEC §8.1.1 "Creation"): "An owning handle opens when its module loads" — here, at
+  // createServer (a server) or at module load (a tool's module-level host$); a failure to open it
+  // (a moved build, a refused path outside SCRML_DATA_DIR) stops the load. A referencing handle
+  // "SHALL NOT open it when its module loads. It opens on first use" (`open` above, lazily).
+  if (desc.owner === true) conn.open();
   return conn;
 }
 
@@ -894,9 +909,160 @@ function connectWith(host, desc) {
   if (typeof SQL !== "function") throw new Error("scrml server: no database driver — pass `host.connect(desc)` to createServer");
   if (desc.driver === "sqlite") {
     if (desc.target === ":memory:") return new SQL(":memory:");
-    return configured(new SQL("sqlite://" + resolveSqlitePath(host, desc)));
+    return configured(openSqliteFile(SQL, host, desc));
   }
   return new SQL(desc.target);
+}
+
+// ---------------------------------------------------------------------------
+// s487 — SPEC §8.1.1 "Creation" over the §47.14 data root, for the DEFAULT host's SQLite file
+// (a host that injects `connect(desc)` opens its own driver; `desc.owner` tells it which handle
+// may create). Bun.SQL CREATES a missing SQLite file when it is constructed (measured, Bun 1.4.3:
+// a 0-byte file, and the query then "succeeds" against it) — the defect this closes.
+//   "Only an owning file's handle SHALL create a SQLite database file. An owning handle opens when
+//    its module loads. When it creates the file, it SHALL say so in one line on standard error,
+//    naming the absolute path, the `db=` / `src=` value and the declaring file. Every other handle
+//    is *referencing*. A referencing handle SHALL NOT create the file … When the file is still
+//    missing at that point, that use SHALL fail loudly, naming the resolved absolute path, the
+//    `db=` / `src=` value and the declaring file. An empty stand-in database is never created."
+// Fail closed: only `owner: true` (printed by print-server.scrml from analyze's `Db.owner`) may
+// create; an absent or any other value is referencing. A referencing handle opens with
+// `create: false`, so a file removed between the check and the open is still never created.
+// ---------------------------------------------------------------------------
+const SQLITE_FILE_MISSING = "ScrmlDatabaseMissing";
+function openSqliteFile(SQL, host, desc) {
+  const filename = sqliteFilePath(host, desc);
+  if (desc.owner === true) {
+    if (!fileExists(filename)) {
+      // §47.14 "No creation outside the data root": with SCRML_DATA_DIR set, a missing owned file
+      // is not created outside it (only a path recorded absolute can be — the data root does not
+      // move it). An existing file there still opens.
+      const dataDir = sqliteDataDir();
+      if (dataDir !== null && !insideDir(filename, dataDir)) {
+        throw new Error(`scrml server: refusing to create database ${filename}: SCRML_DATA_DIR is set (${dataDir}) but this path is not inside it (or cannot be resolved: a symbolic link on it is dangling or loops). "${desc.target}" in ${desc.file} is an absolute path (or one a link routes out), which SCRML_DATA_DIR does not move, so the database would live outside the data volume. Fix: move the db= path inside the project and rebuild, or set SCRML_DATA_DIR to a directory that contains it (read when the program starts; no rebuild needed) (§47.14)`);
+      }
+      const dir = filename.slice(0, filename.lastIndexOf("/")) || "/";
+      try {
+        fsMod.mkdirSync(dir, { recursive: true });
+      } catch (e) {
+        throw new Error(`scrml server: cannot create database ${filename} (declared as "${desc.target}" in ${desc.file}): its directory ${dir} could not be created (${e && e.code ? e.code : messageOf(e)})`);
+      }
+      const sql = new SQL({ adapter: "sqlite", filename, create: true, readwrite: true });
+      globalThis.console.error(`scrml: created new database ${filename} (declared as "${desc.target}" in ${desc.file}, which declares its schema)`);
+      return sql;
+    }
+    return new SQL({ adapter: "sqlite", filename, create: true, readwrite: true });
+  }
+  if (!fileExists(filename)) throw missingDatabase(filename, desc);
+  try {
+    return new SQL({ adapter: "sqlite", filename, create: false, readwrite: true });
+  } catch (e) {
+    if (!fileExists(filename)) throw missingDatabase(filename, desc);
+    throw e;
+  }
+}
+
+// The loud failure of a referencing handle whose file is missing — a named error (its `code` is
+// SQLite's cannot-open, so a `?{}` whose site handles it sees `ConnectionLost`, sqlErrorOf) that
+// also lands in the server log with the failed use (runQuery, tenantGate).
+function missingDatabase(filename, desc) {
+  let note = "";
+  const dataDir = sqliteDataDir();
+  if (dataDir !== null && desc.target.startsWith("/") && !insideDir(desc.target, dataDir)) {
+    note = ` (SCRML_DATA_DIR=${dataDir} does not apply: the path is absolute.)`;
+  }
+  const e = new Error(`scrml server: database file not found: ${filename} — declared as "${desc.target}" in ${desc.file}, which only references it (it declares no CREATE TABLE or <schema> for it), so it is never created: create the file, run the program that declares its schema first, or correct the path (§8.1.1)` + note);
+  e.name = SQLITE_FILE_MISSING;
+  e.code = "SQLITE_CANTOPEN";
+  return e;
+}
+
+// s487: one startup error line for a referencing default-host SQLite file that is not there.
+function referencedMissingAtStartup(host, conn) {
+  const desc = conn.desc;
+  if (desc.driver !== "sqlite" || desc.target === ":memory:" || desc.owner === true) return;
+  if (host && typeof host.connect === "function") return;   // the host opens its own driver
+  let filename;
+  try { filename = sqliteFilePath(host, desc); } catch (e) { logLine(host, messageOf(e)); return; }
+  if (!fileExists(filename)) {
+    logLine(host, `scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) is only referenced by this program and does not exist; every use of it fails, and the server answers 503, until it is seeded (§8.1.1, §47.14)`);
+  }
+}
+
+function fileExists(p) {
+  try { fsMod.statSync(p); return true; } catch { return false; }
+}
+
+// §47.14 "Data root": "the `SCRML_DATA_DIR` environment variable when it is set, otherwise the
+// recorded project root" (here: `host.root`, the build's source root — g-boot-server-runtime-data-
+// root-s473 records that the bootstrap records the SOURCE root, not the §47.14 project root).
+// "A relative `SCRML_DATA_DIR` resolves against the running program's working directory." Read
+// when a path is resolved, never cached: it is the process's own. `scrml dev` ignores it (§47.14) —
+// the boot dev host removes it from the environment before any server module loads.
+function sqliteDataDir() {
+  const env = globalThis.process && globalThis.process.env;
+  const raw = env ? env.SCRML_DATA_DIR : undefined;
+  if (typeof raw !== "string" || raw === "") return null;
+  return lexical(raw.startsWith("/") ? raw : globalThis.process.cwd() + "/" + raw);
+}
+
+// The data root a relative path resolves against: SCRML_DATA_DIR, else `host.root` (else, for a
+// host that records none, the working directory — the pre-§47.14 behaviour, kept for such hosts).
+function sqliteBase(host) {
+  const dataDir = sqliteDataDir();
+  if (dataDir !== null) return { root: dataDir, recorded: false };
+  if (host && typeof host.root === "string") return { root: host.root, recorded: true };
+  return { root: globalThis.process ? globalThis.process.cwd() : ".", recorded: false };
+}
+
+// The absolute file a default-host handle opens. §47.14 "A moved build": "When `SCRML_DATA_DIR`
+// is not set and the recorded project root does not exist where the program runs, the program
+// SHALL NOT guess a location and SHALL NOT create a database anywhere. Opening the database SHALL
+// fail with an error that names `SCRML_DATA_DIR` and the database's recorded path."
+function sqliteFilePath(host, desc) {
+  const base = sqliteBase(host);
+  if (!desc.target.startsWith("/") && base.recorded && !fileExists(base.root)) {
+    throw new Error(`scrml server: cannot locate database "${desc.target}" (declared in ${desc.file}): SCRML_DATA_DIR is not set and the root recorded at build (${base.root}) does not exist here — this build was moved. Set SCRML_DATA_DIR to the directory that holds your databases (§47.14)`);
+  }
+  return resolveSqlitePath(host, desc);
+}
+
+// True when absolute `p` lies inside absolute directory `dir`, compared by REAL path (§47.14:
+// "'Inside' is decided on real paths (symlinks resolved; a path that does not exist yet through
+// its nearest existing ancestor), and a path that cannot be resolved counts as outside").
+function insideDir(p, dir) {
+  const f = realOrNull(p);
+  const d = realOrNull(dir);
+  if (f === null || d === null) return false;
+  return f === d || f.startsWith(d === "/" ? "/" : d + "/");
+}
+
+// The real path of absolute `p`; a path that does not exist yet resolves through its nearest
+// existing ancestor. null when it cannot be resolved: §47.14 "A symbolic link that exists but whose
+// target cannot be resolved (it is missing, or the links loop) is not a path that does not exist
+// yet: it is a path that cannot be resolved" — nor is an unreadable path.
+function realOrNull(p) {
+  if (fsMod === null) return null;
+  let head = lexical(p);
+  let tail = "";
+  for (;;) {
+    try {
+      const r = fsMod.realpathSync(head);
+      return ((r === "/" ? "" : r) + tail) || "/";
+    } catch (e) {
+      if (!e || e.code !== "ENOENT") return null;
+    }
+    try {
+      fsMod.lstatSync(head);
+      return null;   // an entry is there but does not resolve: a dangling symbolic link
+    } catch (e) {
+      if (!e || (e.code !== "ENOENT" && e.code !== "ENOTDIR")) return null;
+    }
+    if (head === "/") return null;
+    const cut = head.lastIndexOf("/");
+    tail = head.slice(cut) + tail;
+    head = head.slice(0, cut) || "/";
+  }
 }
 
 // S474 #1703 r1 (review F3) — the SQLite defaults impl#1 applies to the handle its
@@ -929,7 +1095,7 @@ function configured(sql) {
 function resolveSqlitePath(host, desc) {
   const t = desc.target;
   if (t.startsWith("/")) return t;
-  const root = host && typeof host.root === "string" ? host.root : (globalThis.process ? globalThis.process.cwd() : ".");
+  const root = sqliteBase(host).root;   // s487: SCRML_DATA_DIR ?? host.root ?? the working directory (§47.14)
   const dir = desc.file.includes("/") ? desc.file.slice(0, desc.file.lastIndexOf("/")) : "";
   const parts = [root, dir, t].filter((s) => s !== "");
   return parts.join("/").replace(/\/\.\//g, "/");
@@ -1637,6 +1803,11 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
     byEndpoint.get(ep.path).set(ep.method, ep);
   }
   const gate = tenantGate(host, [...new Set(conns)]);   // s474 r1: two scopes on one database are one connection
+  // s487 (§47.14 "Referenced databases at startup"): "At startup it SHALL print one error per
+  // missing one, naming the path and the declaring file". The server keeps running so the file can
+  // be seeded into it; until then the tenant gate cannot inspect it and answers 503 (§14.8.10
+  // item (3), "or a database cannot be inspected"), re-checking on each /_scrml/health request.
+  for (const c of new Set(conns)) referencedMissingAtStartup(host, c);
   const byChannel = new Map();
   for (const ch of channels) byChannel.set(CHANNEL_PREFIX + ch.name, ch);
   const websocket = channelSockets(host, channels, host[CHANNEL_LOG_TEST_HOOK] ?? {});
