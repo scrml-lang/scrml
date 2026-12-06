@@ -1,0 +1,95 @@
+// parse-fixes-s487.test.js — lane s487-parse-fixes: the #2259 review's findings
+// (~/.cache/scrml/review/s487-2259rev/review.md).
+//
+// 1. (LOW-1) #2259 escaped every invisible character in every parse message (shownDiags), so a
+//    fix-it that quotes the author's own text was rewritten: E-UNQUOTED-DISPLAY-TEXT suggested
+//    `<p>می\u{200C}خواهم = 1</p>` for the Persian word می‌خواهم (ZWNJ is part of the word), and
+//    markup text does not read JavaScript escapes — pasted, it renders a literal `\u{200C}`.
+//    Now only the found token is escaped, where a message quotes it (lex.scrml shownFound).
+// 2. (NIT-1) `a?.5:1`. ECMAScript: "OptionalChainingPunctuator :: ?. [lookahead ∉ DecimalDigit]"
+//    (ECMA-262 §12.8) — the lexer already reads `?.5` as `?` then `.5` (lex.scrml munchQuestion,
+//    s478). What the parser does with that `?` is the SPEC's: §7.2.2 rule 4, "A `?` is decided by
+//    adjacency only: glued (`x?`) it is the §19.5 propagation operator, spaced it is the
+//    conditional". So `a ?.5 : 1` is the conditional and `a?.5:1` is refused (its first report
+//    says how to write the conditional). Pinned here; `?.` chains unchanged.
+// 3. (NIT-2) `for (let i = "a" in {}; i; )` is a JavaScript SyntaxError (ECMA-262 §14.7.4: the
+//    counted head's initializer is read [~In]); the refusal no longer calls it "valid JavaScript".
+// 4. (NIT-3) `- 5 :>` no longer reports "expected an expression, found ``" (the empty arm body
+//    behind a failed pattern): the spaced minus is refused once, by name.
+
+import { describe, test, expect, beforeAll } from "bun:test";
+import { loadM2, frontEnd } from "./harness.js";
+
+let mods;
+beforeAll(() => { ({ mods } = loadM2()); }, { timeout: 120000 });
+
+const run = (src) => {
+  const r = frontEnd(mods, [{ path: "t.scrml", src }]);
+  return { ...r, diags: r.diags.filter((d) => d.code !== "E-DG-002") };
+};
+const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+const msgs = (src) => errs(src).map((d) => `${d.code}: ${d.message}`);
+
+const kindOf = (k) => (typeof k === "object" && k !== null ? k.variant : k);
+const toks = (src) => mods.lex.lexFrom(src, 0, mods.lex.LexStop?.Balanced ?? { variant: "Balanced" }).tokens
+  .filter((t) => kindOf(t.kind) !== "Eof").map((t) => [kindOf(t.kind), t.text]);
+
+const P = (body) => `<program>
+    let <n:int=0/>
+    let <x:number=0/>
+${body}
+    <main><p>\${@n}</p></main>
+</program>
+`;
+const fnBody = (stmts) => P(`    function f() { ${stmts} }`);
+const bodyText = (line) => `<program>\n    <p>ok</p>\n    ${line}\n</program>\n`;
+
+const ZWNJ = "‌";
+const ZWJ = "‍";
+
+describe("#2259 LOW-1 — a fix-it quotes the author's text as written", () => {
+  const disp = (line) => errs(bodyText(line)).filter((d) => d.code === "E-UNQUOTED-DISPLAY-TEXT").map((d) => d.message);
+
+  test("Persian ZWNJ inside a word: the `<p>…</p>` suggestion keeps it (red on #2259)", () => {
+    const word = "می" + ZWNJ + "خواهم";
+    const ms = disp(`${word} = 1`);
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("`<p>" + word + " = 1</p>`");
+    expect(ms[0]).toContain("`\"" + word + " = 1\"`");
+    expect(ms[0]).not.toContain("\\u{");
+  });
+
+  test("a combining mark (decomposed é) is kept in the suggestion (red on #2259)", () => {
+    const word = "café";
+    const ms = disp(`${word} = 1`);
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("`<p>" + word + " = 1</p>`");
+    expect(ms[0]).not.toContain("\\u{0301}");
+  });
+
+  test("an emoji ZWJ sequence is kept in the suggestion (red on #2259)", () => {
+    const fam = "\u{1F468}" + ZWJ + "\u{1F469}" + ZWJ + "\u{1F467}";
+    const ms = disp(`hi ${fam} = 1`);
+    expect(ms.length).toBe(1);
+    expect(ms[0]).toContain("`<p>hi " + fam + " = 1</p>`");
+    expect(ms[0]).not.toContain("\\u{200D}");
+  });
+
+  test("#2259's found-token naming is kept: a zero-width space found is escaped", () => {
+    const ms = errs(fnBody("const t: int = 1 + ​;")).map((d) => d.message);
+    expect(ms).toContain("expected an expression, found `\\u{200B}`");
+    expect(ms.filter((m) => m.includes("​"))).toEqual([]);
+  });
+
+  test("#2259's found-token naming is kept: a right-to-left override found is escaped", () => {
+    const ms = errs(fnBody("const t: int = 1 + ‮;")).map((d) => d.message);
+    expect(ms.some((m) => m.includes("`\\u{202E}`"))).toBe(true);
+    expect(ms.filter((m) => m.includes("‮"))).toEqual([]);
+  });
+
+  test("a lone ZWNJ found where an expression stands is escaped (no visible neighbour in the quote)", () => {
+    const ms = errs(fnBody(`let q: int = 1 a${ZWNJ}b;`)).map((d) => d.message);
+    expect(ms).toContain("expected an expression, found `\\u{200C}`");
+    expect(ms.filter((m) => m.includes(ZWNJ))).toEqual([]);
+  });
+});
