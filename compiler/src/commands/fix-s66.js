@@ -3345,13 +3345,18 @@ export function fixS66(source, opts = {}) {
   const HALF_MIGRATED = "the file / project may already hold a §66 declaration (an opener or a typed attribute), and impl#1's tree does not show what one reads — an `int` use or a `/` on the cell may be hidden there";
 
   // ---- declarations ----------------------------------------------------------------------------
-  // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
-  // typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
-  const twinTypes = new Map();
+  // Every per-declaration table below is keyed by declaration NODE, never by cell name (S239 #2254
+  // r1 MED-R1 / LOW-R1): two declarations of one name — a program cell and a `<page>` / `<channel>`
+  // body cell, or two side by side — are two entries. A read `@name` reaches one only through the
+  // resolver, and only when the name has ONE declaration; a name with two is refused or reported at
+  // the read (`resolveCell(…).decls.length !== 1`), never decided from whichever entry was last.
+  // The type each rewritten cell's opener carries (written or literal-inferred), by declaration — what
+  // a typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
+  const twinTypes = new Map(); // node → type
   /**
    * UNDECIDED cells (S486): an untyped cell whose §66.3 type is `int` but which impl#1 runs as a JS
    * number — `:int` or `:number` is decided from its uses after every declaration is read (see the
-   * use-analysis section). name → { node, rule, off, site, writeAttr, opener(type) → text }.
+   * use-analysis section). node → { node, rule, off, site, writeAttr, opener(type) → text }.
    */
   const undecided = new Map();
   /**
@@ -3366,9 +3371,9 @@ export function fixS66(source, opts = {}) {
     edits.push(ed);
     cellEdits.set(node, { ed, node, rule, off });
   };
-  const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
+  const deferred = new Map(); // node → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
   /** Cells written with NO `:T` (a derived cycle, §66.3 rule 8): an inferred node of the int decision. */
-  const untypedWritten = new Map(); // name → node
+  const untypedWritten = new Set(); // node
   for (const { node, stack } of decls) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
@@ -3436,8 +3441,9 @@ export function fixS66(source, opts = {}) {
       // a literal derived value: the inferred type is fine (string / bool)
     }
     if (cls.infer) {
-      if (deferred.has(node.name)) { block(rule, off, `two declarations of \`${node.name}\` (O35(d) inference reads one)`); continue; }
-      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr });
+      // rule 5 types a declaration from ITS OWN initializer — a second declaration of the name changes
+      // nothing here; a READ of the name is what two declarations make ambiguous (ctx.cellType)
+      deferred.set(node, { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr });
       continue;
     }
     const type = cls.type ?? site.annotation ?? null;
@@ -3452,12 +3458,12 @@ export function fixS66(source, opts = {}) {
     // An untyped INTEGER literal (§66.3 rule 3: `int`) that impl#1 runs as a JS number: `:int` or
     // `:number` is decided from its uses, after the loop (S486 ruling — the use-analysis section).
     if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) {
-      undecided.set(node.name, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf });
+      undecided.set(node, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf });
       continue;
     }
     pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
     const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
-    if (type || litType) twinTypes.set(node.name, type ?? litType);
+    if (type || litType) twinTypes.set(node, type ?? litType);
   }
 
   // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
@@ -3488,25 +3494,29 @@ export function fixS66(source, opts = {}) {
       const rt = f.returnTypeAnnotation.trim();
       return rt && !/!/.test(rt) ? rt : null;
     };
-    const inferred = new Map();
-    const visiting = [];
+    const inferred = new Map(); // deferred node → its type (`fin`)
+    const visiting = []; // deferred nodes
     const ctx = { enums, payloads: enumPayloads, fnReturn, cellType: null };
+    /** A deferred declaration's type, from its own initializer (memoized; a cycle is not stored). */
+    const finOf = (node) => {
+      if (inferred.has(node)) return inferred.get(node);
+      const at = visiting.indexOf(node);
+      if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), node].map((m) => "@" + m.name).join(" → ")}`, cycle: visiting.slice(at) };
+      visiting.push(node);
+      const res = inferOwnValueType(node.initExpr, ctx);
+      visiting.pop();
+      const fin = res.outside ? res : { type: res.type, undecided: res.type === "int" && (!!res.jsNumber || hasVars(res)) };
+      inferred.set(node, fin);
+      return fin;
+    };
     ctx.cellType = (name) => {
       const r = resolver.resolveCell(0, name);
       if (!r || r.file !== 0 || r.decls.length !== 1) return { outside: `\`@${name}\` (not one declaration in this file)` };
-      if (undecided.get(name)?.node === r.decls[0]) return { type: "int", vars: [name] };
-      if (twinTypes.has(name)) return { type: baseType(twinTypes.get(name)) };
-      const dd = deferred.get(name);
-      if (!dd || dd.node !== r.decls[0]) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
-      if (inferred.has(name)) return asRead(name, inferred.get(name));
-      const at = visiting.indexOf(name);
-      if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), name].map((m) => "@" + m).join(" → ")}`, cycle: visiting.slice(at) };
-      visiting.push(name);
-      const res = inferOwnValueType(dd.node.initExpr, ctx);
-      visiting.pop();
-      const fin = res.outside ? res : { type: res.type, undecided: res.type === "int" && (!!res.jsNumber || hasVars(res)) };
-      inferred.set(name, fin);
-      return asRead(name, fin);
+      const d = r.decls[0];
+      if (undecided.has(d)) return { type: "int", vars: [name] };
+      if (twinTypes.has(d)) return { type: baseType(twinTypes.get(d)) };
+      if (!deferred.has(d)) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
+      return asRead(name, finOf(d));
     };
     // How a reader sees an inferred cell: an undecided one is an `int` whose spelling is still open —
     // a reader of it carries it in `vars` (is `int` only if it is).
@@ -3514,18 +3524,18 @@ export function fixS66(source, opts = {}) {
       if (fin.outside) return fin;
       return fin.undecided ? { type: "int", vars: [name] } : { type: fin.type };
     };
-    for (const [name, d] of deferred) {
-      const { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
-      ctx.cellType(name);
-      const res = inferred.get(name);
+    for (const [node, d] of deferred) {
+      const { site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
+      const name = node.name;
+      const res = finOf(node); // its own initializer, whatever else declares the name (S239 #2254 LOW-R1)
       let type = null;
       if (res.outside) {
         // Rule 8: "A cycle outranks this rule" — on a cycle of derived values E-DERIVED-CIRCULAR-DEP
         // is reported and E-DECL-TYPE-NOT-INFERABLE is not, so a cycle of `const` cells is written untyped.
         const cyc = res.cycle;
-        const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
+        const derivedCycle = !!cyc && cyc.includes(node) && cyc.every((m) => deferred.has(m) && m.isConst);
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
-        untypedWritten.set(name, node); // written with no `:T`: the bootstrap infers it from its initializer
+        untypedWritten.add(node); // written with no `:T`: the bootstrap infers it from its initializer
       } else {
         if (isLet && isSequenceType(res.type)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
         type = res.type;
@@ -3533,7 +3543,7 @@ export function fixS66(source, opts = {}) {
       const openerOf = (t) => `${isLet ? "let " : ""}<${name}${t ? `:${t}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
       // A §66.3-`int` value impl#1 runs as a JS number (S239 r4 HIGH-C refused it outright): `:int` or
       // `:number` from its uses, together with the undecided cells it reads (S486 ruling).
-      if (!res.outside && res.undecided) { undecided.set(name, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf }); continue; }
+      if (!res.outside && res.undecided) { undecided.set(node, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf }); continue; }
       pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
     }
 
@@ -3549,22 +3559,28 @@ export function fixS66(source, opts = {}) {
    * type matters (S239 r5 MED-R5: never typed on an assumption the tool refused to make).
    */
   function decideUndecided(fnDecls, inferred) {
+    /** The ONE file-0 declaration `@name` in cellFiles[fi] resolves to (null: none, or two). */
+    const oneDecl = (fi, name) => {
+      const r = resolver.resolveCell(fi, name);
+      return r && r.file === 0 && r.decls.length === 1 ? r.decls[0] : null;
+    };
+    /** The undecided declaration `@name` in cellFiles[fi] reads (null when it reads none). */
+    const ownNode = (fi, name) => {
+      const d = oneDecl(fi, name);
+      return d && undecided.has(d) ? d : null;
+    };
     /** Is `@name` in cellFiles[fi] this file's undecided cell `name`? */
-    const own = (fi, name) => {
-      const u = undecided.get(name);
-      const r = u ? resolver.resolveCell(fi, name) : null;
-      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === u.node;
+    const own = (fi, name) => !!ownNode(fi, name);
+    /** The cell this run writes with no `:T` (an inferred node) `@name` in cellFiles[fi] reads (or null). */
+    const untypedNode = (fi, name) => {
+      const d = oneDecl(fi, name);
+      return d && untypedWritten.has(d) && cellEdits.has(d) ? d : null;
     };
-    /** Is `@name` in cellFiles[fi] a cell this run writes with no `:T` (an inferred node)? */
-    const untypedCell = (fi, name) => {
-      const d = untypedWritten.get(name);
-      const r = d ? resolver.resolveCell(fi, name) : null;
-      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === d && cellEdits.has(d);
-    };
-    /** The type this run writes for a decided file-0 cell (literal-inferred, annotated or O35(d)). */
-    const writtenType = (name) => {
-      if (twinTypes.has(name)) return twinTypes.get(name);
-      const f = inferred.get(name);
+    const untypedCell = (fi, name) => !!untypedNode(fi, name);
+    /** The type this run writes for a decided file-0 declaration (literal-inferred, annotated or O35(d)). */
+    const writtenType = (d) => {
+      if (twinTypes.has(d)) return twinTypes.get(d);
+      const f = inferred.get(d);
       return f && !f.outside && !f.undecided ? f.type : null;
     };
     const declaredType = (fi, name) => {
@@ -3572,7 +3588,7 @@ export function fixS66(source, opts = {}) {
       if (!r || r.decls.length !== 1) return null;
       const d = r.decls[0];
       if (typeof d.typeAnnotation === "string" && d.typeAnnotation.trim()) return d.typeAnnotation.trim();
-      return r.file === 0 && cellEdits.has(d) ? writtenType(name) : null;
+      return r.file === 0 && cellEdits.has(d) ? writtenType(d) : null;
     };
     // struct field types (a `type-decl` declared once across the project) and type aliases
     const typeRaw = new Map();
@@ -3604,7 +3620,8 @@ export function fixS66(source, opts = {}) {
         case "type": return intOnly(s.type) ? { cls: "int", why: `a position typed \`${s.type}\`` } : { cls: "neutral" };
         case "node": return { cls: "edge", to: pkey(fi, s.id), why: "flows into a local / a function's inferred return" };
         case "cell": {
-          if ((undecided.has(s.name) && own(fi, s.name)) || untypedCell(fi, s.name)) return { cls: "edge", to: s.name, why: `flows into \`@${s.name}\`` };
+          const to = ownNode(fi, s.name) ?? untypedNode(fi, s.name);
+          if (to) return { cls: "edge", to, why: `flows into \`@${s.name}\`` };
           const t = declaredType(fi, s.name);
           if (!t) return { cls: "unclear", why: `flows into \`@${s.name}\`, a cell whose type this run does not write` };
           return intOnly(t) ? { cls: "int", why: `flows into the \`${t}\` cell \`@${s.name}\`` } : { cls: "neutral" };
@@ -3636,15 +3653,17 @@ export function fixS66(source, opts = {}) {
     // The decision graph: every undecided cell, and every local / untyped function return of every
     // project file (inferred nodes — the bootstrap types them from what flows into them).
     const loopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
-    const cells = new Map([...undecided.keys()].map((n) => [n, { uses: [] }]));
-    for (const name of untypedWritten.keys()) if (untypedCell(0, name)) cells.set(name, { uses: [], inferred: true });
+    // An undecided / untyped cell's key is its declaration NODE (two same-named ones are two nodes).
+    const cellLabel = (n) => `\`@${n.name}\``;
+    const cells = new Map([...undecided.keys()].map((n) => [n, { uses: [], label: cellLabel(n) }]));
+    for (const n of untypedWritten) if (untypedNode(0, n.name) === n) cells.set(n, { uses: [], label: cellLabel(n), inferred: true });
     walks.forEach((w, fi) => {
       for (const l of w.locals) cells.set(pkey(fi, l.id), { uses: [], label: `the local \`${l.name}\``, inferred: true });
       for (const name of w.fns.keys()) cells.set(pkey(fi, `fn:${name}`), { uses: [], label: `the inferred return of \`${name}()\``, inferred: true });
     });
-    for (const [name] of undecided) {
-      const u = cells.get(name).uses;
-      if (resolver.resolveCell(0, name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
+    for (const [node] of undecided) {
+      const u = cells.get(node).uses;
+      if (resolver.resolveCell(0, node.name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
       if (halfMigrated && !halfMigratedClear) u.push({ cls: "unclear", why: HALF_MIGRATED });
       if (usesMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
       if (loopHeads) u.push({ cls: "unclear", why: "the file / project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop" });
@@ -3652,7 +3671,7 @@ export function fixS66(source, opts = {}) {
     }
     cellFiles.forEach((f, fi) => {
       const { events, locals, fns } = walks[fi];
-      const nodeOf = (ev) => (ev.pseudo ? pkey(fi, ev.name) : own(fi, ev.name) || untypedCell(fi, ev.name) ? ev.name : null);
+      const nodeOf = (ev) => (ev.pseudo ? pkey(fi, ev.name) : ownNode(fi, ev.name) ?? untypedNode(fi, ev.name));
       for (const ev of events) {
         const key = nodeOf(ev);
         if (!key || !cells.has(key)) continue;
@@ -3664,10 +3683,10 @@ export function fixS66(source, opts = {}) {
       // (its own declaration head aside), whose return is a node only when every mention is a call.
       const covered = (key, at) => events.some((e) => nodeOf(e) === key && e.span && at >= e.span.start && at < e.span.end);
       const uncover = (key, at) => cells.get(key).uses.push({ cls: "unclear", why: `a mention impl#1's tree does not account for${where(fi, at)}` });
-      for (const name of [...undecided.keys(), ...untypedWritten.keys()]) {
-        if (!own(fi, name) && !untypedCell(fi, name)) continue;
-        const miss = lexicalMentions(f.source, name).find((at) => !covered(name, at));
-        if (miss !== undefined) uncover(name, miss);
+      for (const n of [...undecided.keys(), ...untypedWritten]) {
+        if (ownNode(fi, n.name) !== n && untypedNode(fi, n.name) !== n) continue;
+        const miss = lexicalMentions(f.source, n.name).find((at) => !covered(n, at));
+        if (miss !== undefined) uncover(n, miss);
       }
       for (const l of locals) {
         const key = pkey(fi, l.id);
@@ -3692,19 +3711,19 @@ export function fixS66(source, opts = {}) {
     // the ruling's number-only bucket is "`/`, float write", and "unclear → refuse" (S239 #2233 HIGH-1).
     // (`debounced=` / `throttled=` time the program's own writes; `reset-on=` writes the initializer;
     // `pinned` writes nothing — their writes are judged like any other.)
-    for (const [name, u] of undecided) {
-      const v = u.outsideAttr ? "unknown" : intWriteVerdict(name, cellFiles, resolver, own);
-      if (v === "not-int") cells.get(name).uses.push({ cls: "number", why: "a write whose value is not provably an integer" });
-      else if (v !== "int") cells.get(name).uses.push({ cls: "unclear", why: u.outsideAttr ? "a `server` / `persist` cell (its value comes from outside this program's writes)" : "a write impl#1's tree cannot judge" });
+    for (const [node, u] of undecided) {
+      const v = u.outsideAttr ? "unknown" : intWriteVerdict(node.name, cellFiles, resolver, own);
+      if (v === "not-int") cells.get(node).uses.push({ cls: "number", why: "a write whose value is not provably an integer" });
+      else if (v !== "int") cells.get(node).uses.push({ cls: "unclear", why: u.outsideAttr ? "a `server` / `persist` cell (its value comes from outside this program's writes)" : "a write impl#1's tree cannot judge" });
     }
 
     const decided = decideIntCells(cells);
-    const refused = new Set();
-    for (const [name, u] of undecided) {
-      const d = decided.get(name);
+    const refused = new Set(); // declaration nodes
+    for (const [node, u] of undecided) {
+      const d = decided.get(node);
       if (d.refused) {
         block(u.rule, u.off, `untyped \`int\`-valued cell (§66.3) that impl#1 runs as a JS number — \`:int\` or \`:number\` is decided from its uses (S486 ruling), and here \`int\` vs \`number\` is not mechanical: ${d.refused} — reported, untouched (write \`:int\` or \`:number\`)`);
-        refused.add(name);
+        refused.add(node);
         continue;
       }
       pushCellEdit(u.node, u.rule, u.off, u.site.start, u.site.end, u.opener(d.type));
@@ -3715,19 +3734,23 @@ export function fixS66(source, opts = {}) {
     // read that declared type, not the refused decision (S239 #2233 LOW-3).
     // The edit is looked up by declaration NODE (S239 #2254 MED-1: a name key missed the first of two
     // same-named rewritten declarations); a withdrawn declaration has no edit left, so it is withdrawn once.
+    // `refused` holds declaration NODES (S239 #2254 r1 MED-R1: a name set skipped a same-named reader in
+    // another scope, which kept a typed rewrite of a refused cell). A read `@x` depends on a refused
+    // declaration when ANY declaration `@x` resolves to is refused — with two, the read is not pinned to
+    // one, so it is refused with either (over-refusal is safe; a typed guess is not).
     for (let grew = refused.size > 0; grew;) {
       grew = false;
       for (const ev of walks[0].events) {
-        if (ev.pseudo || !ev.decl || !refused.has(ev.name) || refused.has(ev.decl.name)) continue;
+        if (ev.pseudo || !ev.decl) continue;
         const r = resolver.resolveCell(0, ev.name);
-        if (!r || r.file !== 0) continue;
+        if (!r || r.file !== 0 || !r.decls.some((d) => refused.has(d))) continue;
         const ce = cellEdits.get(ev.decl);
         if (!ce || classify(ev, 0).cls === "neutral") continue;
         edits.splice(edits.indexOf(ce.ed), 1);
         cellEdits.delete(ev.decl);
         block(ce.rule, ce.off, `reads \`@${ev.name}\`, whose \`int\` / \`number\` type was refused, where that type matters — decided together with it (S239 r5 MED-R5): reported, untouched`);
         const declared = typeof ev.decl.typeAnnotation === "string" && ev.decl.typeAnnotation.trim() !== "";
-        if (!declared) { refused.add(ev.decl.name); grew = true; }
+        if (!declared) { refused.add(ev.decl); grew = true; }
       }
     }
   }
