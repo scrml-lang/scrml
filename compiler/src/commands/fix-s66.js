@@ -942,6 +942,13 @@ function isNumericInput(mk) {
   return t === "number" || t === "range";
 }
 
+/**
+ * The top-level markup nodes of a re-parsed component-definition body: the element every call site's
+ * attributes are merged onto (component-expander.ts). Over-approximated — every top-level element of
+ * the body, not only the one the expander picks — which only refuses more.
+ */
+const MERGED_ROOTS = new WeakSet();
+
 /** Write events of one AST node (AST statement or ExprNode), structurally. */
 function nodeEvents(n, push) {
   const unknown = (names) => { for (const x of names) if (x) push({ name: x, w: "unknown" }); };
@@ -963,8 +970,16 @@ function nodeEvents(n, push) {
       // literal value is exactly `number` / `range` (any tag; case-sensitive; a dynamic `type=@t` is not
       // one). Every other `bind:value` on an untyped cell writes `event.target.value` — a STRING — so it
       // stays a write of unknown kind → unclear → refused (S239 #2233 r2 HIGH-1).
+      // A component definition's ROOT element is not what impl#1 writes from: the component expander
+      // merges each call site's attributes onto it, the caller's winning (component-expander.ts — "all
+      // other caller attrs override def attrs"), so a call site's `type="text"` turns the definition's
+      // `type="number"` into a string write. Its `type` is not known here → the write is of unknown
+      // kind (S239 #2233 r2 NIT-1). The same holds at a component's CALL SITE (a capitalized tag): its
+      // `type` meets the definition root's there, and a declared prop `value` / `type` is consumed as the
+      // component's input instead of reaching the element — not judged here either.
       const whole = a.value && a.value.kind === "variable-ref" && typeof a.value.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(a.value.name);
-      if (whole && (a.name === "bind:valueAsNumber" || (a.name === "bind:value" && isNumericInput(n)))) { push({ name: a.value.name.slice(1), w: "float" }); continue; }
+      const mergedType = MERGED_ROOTS.has(n) || /^[A-Z]/.test(n.tag ?? "");
+      if (whole && !mergedType && (a.name === "bind:valueAsNumber" || (a.name === "bind:value" && isNumericInput(n)))) { push({ name: a.value.name.slice(1), w: "float" }); continue; }
       unknown(deepMentions(a.value));
       if (a.value && typeof a.value.name === "string") unknown([a.value.name.replace(/^@/, "").split(/[.[]/)[0]]);
     }
@@ -1060,7 +1075,7 @@ function componentBodyOf(n) {
  * (component-expander.ts `parseComponentBody` — what the expander instantiates). A parse error, or
  * a `@name` of the body that the re-parsed nodes no longer mention (dropped text), → `unknown`.
  */
-function componentEvents(body, name, filePath, stack) {
+function componentEvents(body, name, filePath, stack, merged = false) {
   const unknownAll = () => [...new Set(mentionsIn(body))].map((nm) => ({ name: nm, w: "unknown" }));
   let r;
   try {
@@ -1069,6 +1084,8 @@ function componentEvents(body, name, filePath, stack) {
     return unknownAll();
   }
   if (!r || !Array.isArray(r.nodes) || (r.errors ?? []).length > 0) return unknownAll();
+  // a component definition's body: its root takes each call site's attributes (MERGED_ROOTS)
+  if (merged) for (const n of r.nodes) if (n && n.kind === "markup") MERGED_ROOTS.add(n);
   const seen = new Set();
   for (const n of r.nodes) deepMentions(n, seen);
   const out = [...new Set(mentionsIn(body))].filter((nm) => !seen.has(nm)).map((nm) => ({ name: nm, w: "unknown" }));
@@ -1106,7 +1123,7 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
     if (isNode) nodeEvents(n, (ev) => push({ ...ev, span: own }));
     // A component definition's markup body is read with impl#1's component-body parser.
     const body = isNode ? componentBodyOf(n) : null;
-    if (body !== null) for (const ev of componentEvents(body, n.name ?? n.exportedName, filePath, stack)) push({ ...ev, span: own });
+    if (body !== null) for (const ev of componentEvents(body, n.name ?? n.exportedName, filePath, stack, true)) push({ ...ev, span: own });
     // A `?{…}` query's text is SQL; each `${…}` in it is a bound parameter — an expression, read with
     // impl#1's parsers (impl#1 binds it; the SQL text around it is not scrml code) — S239 #2233 LOW-2.
     const sqlQuery = isNode && n.kind === "sql" && typeof n.query === "string";
