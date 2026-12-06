@@ -1,0 +1,27 @@
+{
+  "id": "match-block-value-arm-void-tail-positions-neg",
+  "description": "§18.4 / §18.5 (S486): a value `match` block arm whose last statement is a statement — a member assignment (`o.n = 2;`) or a block statement (`for (…) { … }`) — neither yields with `lift` nor leaves, so its type is `void`; beside the value arm `_ :> 5` that is E-TYPE-001, once per arm, in every position: a literal-arm `const` initializer, a variant-arm `return` operand, and a derived cell (twice). Split from match-block/member-assign-tail-voids-all-paths (`#raw-void`, `#struct-void`, `#derived-void`) and match-block/block-arm-tail-after-block-statement (`#void-arm`), whose anchors expected the arm to \"render empty\" under the pre-S469 §18.5 text.",
+  "language-version": "1.0",
+  "spec": "§18.4",
+  "rationale": "§18.5: \"A block arm body's result type SHALL be the type of its `lift` operand; a block arm with no `lift` has result type `void`.\" §18.4 (S486, ruling:user-voice-scrml.md-S486-value-match-void-arm-error, owner: \"Compile error (Recommended)\"): in a value position a block arm that neither yields with `lift` nor leaves on every path, beside a value arm, SHALL be a compile error (E-TYPE-001), reported at that arm. A member assignment and a `for` are statements, never the arm's value, so each of the four arms is reported: `codeCounts` pins one report per arm in each lowering position. impl#1 compiles a plain value `match`'s void arm (its value the seed) and does not read the §66 declaration form, so its failure signature also lists that parse cascade (xfail, carried: g-impl1-value-match-void-arm-accepted-s486).",
+  "provenance": "ruling:user-voice-scrml.md-S486-value-match-void-arm-error · review:#2229 (LOW-2)",
+  "expect": {
+    "codes": ["E-TYPE-001"],
+    "codeCounts": { "E-TYPE-001": 4 },
+    "notCodes": ["E-ARM-TAIL-VALUE", "E-CODEGEN-INVALID-LOGIC"]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-value-match-void-arm-accepted-s486",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-TYPE-001' fired 0 time(s), expected exactly 4",
+          "emitted:E-ATTR-001=1",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-STATE-UNDECLARED=2",
+          "missing:E-TYPE-001"
+        ]
+      }
+    }
+  }
+}

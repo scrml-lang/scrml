@@ -2434,6 +2434,16 @@ ${
             if (isWord(adv(tp), "match")) {
                 const gb: RArmBlock | not = guardMatchBrace(tp);
                 if (gb is given) return { body: AArmBody.ArmBlock(gb.b), lifted: false, bare: true, tp: gb.tp };
+                // s486-analyze-voidarm (#2229 CI): the brace is still ONE guard-`match` whose value
+                // reading the bootstrap does not build (a guard arm with statements). It is read as
+                // the statement list (as before) but kept `bare` — a brace that is one expression —
+                // so where its value is used analyze refuses it by name (braceValueUnbuilt) rather
+                // than judging the desugared statements a `void` arm (§7.2.2 rule 3: it is the
+                // `match`, a value). In a statement position armTails re-reads it as a statement list.
+                if (guardMatchAhead(adv(tp))) {
+                    const rg: RArmBlock = parseArmBlock(tp);
+                    if (rg.b.stmts.length == 1 && !rg.lifted) return { body: AArmBody.ArmBlock(rg.b), lifted: false, bare: true, tp: rg.tp };
+                }
             }
             if (!armObjectShape(tp)) {
                 const rb: RArmBlock = parseArmBlock(tp);
@@ -3250,6 +3260,39 @@ ${
         return t.cls == TC.Num || numLitWhy(t) != "";
     }
 
+    // s486-parse-next (#2235 review LOW-1) — has the reader lost its place before token `t`?
+    // True when a generic token-level parse report (metaTokenCode: "expected an expression",
+    // "expected `)`", …) was made at one of THIS token run's tokens before `t` (the reader
+    // reports those at the token it stopped on, diagAt). After one, the reader may be taking
+    // markup or CSS for code — `${ <val debounced=1s> = 0 }`, the legacy declaration read as
+    // code, or `${ const c = #{ padding: 4px; }; }` — and a duration (`1s`, §6.13.3) or a CSS
+    // length (`4px`) is then not a malformed JavaScript literal: to say so blames the wrong
+    // cause. The earlier report is the one cause (the cascade rule of termAfter and
+    // metaBodyErrors: "the body's FIRST report names the fault, and the reader's later ones are
+    // its cascade"); the literal is read as a Recovered operand, never as a number, and the
+    // file is refused by that report. Not counted (lostAt): a report at a malformed literal (it
+    // is read whole, one token, so it moves nothing — two bad literals are two reports); a
+    // named refusal (it reads past its construct exactly); a report made by another reader (an
+    // element's attribute value between this run's tokens is its own run).
+    fn readerLost(tp: TP, t: PTok) -> boolean {
+        for (const d of tp.diags) {
+            if (d.severity == Severity.Error && metaTokenCode(d.code) && d.span.start < t.start && lostAt(tp, d.span.start)) return true;
+        }
+        return false;
+    }
+
+    // Does one of the run's tokens before the current one start at `pos`, and is it not a
+    // malformed literal?
+    fn lostAt(tp: TP, pos: int) -> boolean {
+        let i: int = 0;
+        for (const x of tp.toks) {
+            if (i >= tp.i) return false;
+            if (x.start == pos) return numLitWhy(x) == "";
+            i = i + 1;
+        }
+        return false;
+    }
+
     fn parsePrimary(tp: TP) -> RExpr {
         const t: PTok = cur(tp);
         const start: int = t.start;
@@ -3291,8 +3334,12 @@ ${
         // binding named `of` elsewhere (`return of./2;`) has no loop operand to misdirect to.
         // s486-parse-literals: a malformed numeric literal is one token (lex.scrml scanNumber),
         // refused here once, at the literal, with its reason
+        // s486-parse-next (#2235 review LOW-1): not after the reader lost its place (readerLost) —
+        // the run is then text the reader took for code (a duration `1s` §6.13, a CSS length
+        // `4px`), and the earlier report is the one cause
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
+            if (readerLost(tp, t)) return mkE(adv(tp), start, AExprK.Recovered);
             const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + t.text + "` is not a numeric literal: " + numWhy + " (§7.2)", t);
             return mkE(adv(nb), start, AExprK.Recovered);
         }

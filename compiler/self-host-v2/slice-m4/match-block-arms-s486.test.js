@@ -22,8 +22,10 @@
 // initializer, a `return` operand, an assignment statement's value — and the value of such an arm):
 // it is lowered as the statement form, the taken arm's statements run in order and only its, and its
 // value is written to one local the statement reads. Elsewhere (an argument, an operand, an
-// interpolation, a `lift` operand) it stays refused (INTERIM), as does an arm that neither yields
-// nor leaves (§18.5's `void` arm beside value arms — not decided here).
+// interpolation, a `lift` operand) it stays refused (INTERIM). An arm that neither yields nor leaves
+// is E-TYPE-001 (ruling:user-voice-scrml.md-S486-value-match-void-arm-error, §18.4 — lane
+// s486-analyze-voidarm); an arm that lifts on each path is §18.5-legal and not built (INTERIM,
+// g-boot-arm-lift-per-path-s486).
 
 import { describe, test, expect, beforeAll, afterEach } from "bun:test";
 import { loadM2 } from "./harness.js";
@@ -100,7 +102,7 @@ function g(xs: int[]) -> int {
   });
 });
 
-describe("codes — still refused (INTERIM) inside a larger expression, and an arm that neither yields nor leaves", () => {
+describe("codes — still refused (INTERIM) inside a larger expression", () => {
   test("an argument / an operand / an interpolation: E-BOOTSTRAP-UNSUPPORTED naming the whole-value positions", () => {
     const arg = prog(`function show(s: string) -> string { return s; }
 function f(k: K) -> string {
@@ -120,21 +122,15 @@ function f(k: K) -> string {
     return ys;
 }`))).toEqual([UNSUP]);
   });
-  test("a statement-holding arm that neither lifts nor leaves (§18.5 `void`) is refused in a whole-value position too", () => {
-    const src = prog(`function f(k: K) -> string {
-    const y = match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" };
-    return y;
-}`);
-    expect(codes(src)).toEqual([UNSUP]);
-    expect(diag(src, UNSUP).message).toContain("neither ends in `lift <expr>;` nor leaves");
-  });
-  test("§18.5: a `lift` that is not the arm block's closing one is refused — it never appends to a bound loop around the `match`", () => {
+  // s486-analyze-voidarm r1 (#2229 review NIT-1): a branch `lift` before the closing one is a second
+  // `lift` on that path — E-LIFT-002 (§10.1), not a refusal by name; it still appends to no loop
+  test("§18.5: a `lift` before the arm block's closing one on its path is E-LIFT-002 — it never appends to a bound loop around the `match`", () => {
     const inFn = prog(`function f(k: K, c: bool) -> int {
     const v = match k { .A :> { if (c) { lift 1; } lift 2; }, else :> 3 };
     return v;
 }`);
-    expect(codes(inFn)).toEqual([UNSUP]);
-    expect(diag(inFn, UNSUP).message).toContain("appends to nothing");
+    expect(codes(inFn)).toEqual(["E-LIFT-002"]);
+    expect(diag(inFn, "E-LIFT-002").message).toContain("at most once on any path");
     const inLoop = prog(`function g(xs: int[], c: bool) -> int[] {
     const ys = for (const x of xs) {
         const v = match x { 1 :> { if (c) { lift 100; } lift 2; }, _ :> x };
@@ -142,8 +138,15 @@ function f(k: K) -> string {
     };
     return ys;
 }`);
-    expect(codes(inLoop)).toEqual([UNSUP]);
-    expect(diag(inLoop, UNSUP).message).toContain("appends to nothing");
+    expect(codes(inLoop)).toEqual(["E-LIFT-002"]);
+  });
+  test("a `lift` in a statement loop inside a value arm is still refused by name", () => {
+    const src = prog(`function f(k: K, xs: int[]) -> int {
+    const v = match k { .A :> { for (const z of xs) { lift z; } lift 2; }, else :> 3 };
+    return v;
+}`);
+    expect(codes(src)).toEqual([UNSUP]);
+    expect(diag(src, UNSUP).message).toContain("is not the arm's closing statement");
   });
   test("a bare tail after a statement stays E-ARM-TAIL-VALUE; a direct `defer` stays E-DEFER-UNSUPPORTED-SITE", () => {
     expect(codes(prog(`function f(k: K) -> string {
@@ -154,6 +157,305 @@ function f(k: K) -> string {
     const y = match k { .A :> { defer { @log = "d"; } lift "a"; }, else :> "z" };
     return y;
 }`))).toEqual(["E-DEFER-UNSUPPORTED-SITE"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// s486-analyze-voidarm — ruling:user-voice-scrml.md-S486-value-match-void-arm-error (owner: "Compile
+// error (Recommended)"). SPEC §18.4 (S486): "In a value position … a block arm that neither yields with
+// `lift` nor leaves on every path SHALL be a compile error (E-TYPE-001)"; an explicit absent value is
+// `lift not;`.
+describe("E-TYPE-001 — a value `match` arm that neither yields nor leaves (§18.4, S486 ruling)", () => {
+  const VOID = "E-TYPE-001";
+  test("in a whole-value position: one E-TYPE-001, at the arm, naming it and suggesting `lift not;`", () => {
+    const src = prog(`function f(k: K) -> string {
+    const y = match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" };
+    return y;
+}`);
+    const r = run(src).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([VOID]);
+    expect(r[0].message).toContain("arm `.A` of a `match` whose value is used produces no value");
+    expect(r[0].message).toContain("`lift not;`");
+    // at the arm (its pattern starts the span)
+    expect(src.slice(r[0].span.start, r[0].span.start + 2)).toBe(".A");
+  });
+  test("every whole-value position: a `let`, a `return` operand, an assignment to a local and to a cell", () => {
+    for (const body of [
+      `let y = match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" };\n    return y;`,
+      `return match k { .B(n) :> { const d = n; @log = "d"; }, else :> "z" };`,
+      `let y = "";\n    y = match k { .C :> { @log = "c"; @log = "d"; }, else :> "z" };\n    return y;`,
+      `@out = match k { .A :> { @log = "a"; @log = "b"; }, else :> "z" };\n    return @out;`,
+    ]) {
+      expect(codes(prog(`function f(k: K) -> string {\n    ${body}\n}`))).toEqual([VOID]);
+    }
+  });
+  test("inside a larger expression it is the same type error (not an INTERIM refusal)", () => {
+    expect(codes(prog(`function show(s: string) -> string { return s; }
+function f(k: K) -> string {
+    return show(match k { .A :> { @log = "x"; @log = "y"; }, else :> "z" });
+}`))).toEqual([VOID]);
+  });
+  test("a literal subject and a `T | not` subject", () => {
+    expect(codes(prog(`function f(n: int) -> string {
+    const y = match n { 1 :> { @log = "1"; @log = "2"; }, _ :> "z" };
+    return y;
+}`))).toEqual([VOID]);
+    expect(codes(prog(`function f(s: string | not) -> string {
+    const y = match s { not :> { @log = "n"; @log = "m"; }, else :> "q" };
+    return y;
+}`))).toEqual([VOID]);
+  });
+  test("each void arm is reported, once each", () => {
+    const r = run(prog(`function f(k: K) -> string {
+    const y = match k { .A :> { @log = "a"; @log = "b"; }, .B(n) :> { @log = "b"; @log = "c"; }, .C :> "c" };
+    return y;
+}`)).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([VOID, VOID]);
+    expect(r[0].message).toContain("arm `.A`");
+    expect(r[1].message).toContain("arm `.B");
+  });
+  test("`lift not;` is the explicit absent value: the arm yields `not` (`T | not`)", async () => {
+    const src = prog(`function f(k: K) -> string | not {
+    const y = match k { .A :> { @log = "a"; lift not; }, else :> "z" };
+    return y;
+}
+function o1() -> string { const v = f(K.A); if (v is given) { return v; } return "absent"; }
+function o2() -> string { const v = f(K.C); if (v is given) { return v; } return "absent"; }
+function logv() -> string { return @log; }`);
+    const { program } = await load(src, ["o1", "o2", "logv"]);
+    expect(program.o1()).toBe("absent");
+    expect(program.logv()).toBe("a");
+    expect(program.o2()).toBe("z");
+  });
+  test("a statement `match` keeps its void arms (§18.5: in a statement position a block arm yields nothing)", () => {
+    expect(codes(prog(`function f(k: K) {
+    match k { .A :> { @log = "x"; @log = "y"; }, else :> { @log = "z"; } };
+}`))).toEqual([]);
+  });
+});
+
+// s486-analyze-voidarm (#2226 review LOW-2) — `armStmtLeaves`: an arm LEAVES only when every path
+// through it leaves (§18.4 "a block that leaves on every path"). An arm that leaves on some paths and
+// falls through on another is a void arm (E-TYPE-001 above) — never a leaving arm, whose type is not
+// counted: were it counted as leaving, `y` would hold `not` at run time on the falling path.
+describe("a leaving arm leaves on EVERY path (armStmtLeaves)", () => {
+  const VOID = "E-TYPE-001";
+  const F = (arm) => prog(`function f(k: K, c: bool) -> int {
+    const y: int = match k { .A :> ${arm}, else :> 3 };
+    return y + 100;
+}`);
+  test("an `if` whose one branch leaves and the other falls through is not leaving", () => {
+    expect(codes(F(`{ if (c) { return 1; } else { const z = 0; } }`))).toEqual([VOID]);
+    expect(codes(F(`{ if (c) { const z = 0; } else { return 1; } }`))).toEqual([VOID]);
+  });
+  test("an `if` with no `else` is not leaving", () => {
+    expect(codes(F(`{ const z = 0; if (c) { return 1; } }`))).toEqual([VOID]);
+  });
+  test("a loop that may complete is not leaving; one that never completes is", () => {
+    expect(codes(F(`{ for (const x of [1, 2]) { if (c) { return x; } } }`))).toEqual([VOID]);
+    expect(codes(F(`{ for { return 1; } }`))).toEqual([]);
+  });
+  test("both branches leaving, and nested: leaving", () => {
+    expect(codes(F(`{ if (c) { return 1; } else { return 2; } }`))).toEqual([]);
+    expect(codes(F(`{ const z = 0; if (c) { return 1; } else { if (z > 0) { return 2; } else { return 3; } } }`))).toEqual([]);
+  });
+  test("runtime: an arm leaving on both branches leaves; the other arms yield", async () => {
+    const src = prog(`function f(k: K, c: bool) -> int {
+    const y: int = match k { .A :> { if (c) { return 1; } else { return 2; } }, else :> 3 };
+    return y + 100;
+}
+function o1() -> int { return f(K.A, true); }
+function o2() -> int { return f(K.A, false); }
+function o3() -> int { return f(K.C, false); }`);
+    const { program } = await load(src, ["o1", "o2", "o3"]);
+    expect([program.o1(), program.o2(), program.o3()]).toEqual([1, 2, 103]);
+  });
+});
+
+// s486-analyze-voidarm (#2226 review LOW-3) — §18.5: "`lift` in an arm block designates that arm's value
+// at most once on any path". An arm that lifts on each path (`{ if (c) { lift q; } else { lift 2; } }`)
+// is legal; the bootstrap builds only an arm whose LAST statement is its one `lift`, so it is refused
+// by name, once, at the arm (INTERIM, g-boot-arm-lift-per-path-s486) — not as a void arm, and not once
+// per `lift`.
+describe("a `lift` on each path of an arm: one INTERIM refusal (§18.5)", () => {
+  test("in a whole-value position: one E-BOOTSTRAP-UNSUPPORTED citing §18.5 and the gap", () => {
+    const r = run(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { lift q; } else { lift 2; } }, else :> 0 };
+    return v;
+}`)).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("at most once on any path");
+    expect(r[0].message).toContain("g-boot-arm-lift-per-path-s486");
+    expect(r[0].message).toContain("arm `.A`");
+  });
+  test("a leaving branch beside a lifting one, and nested `if`s, are the same shape", () => {
+    expect(codes(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { return 9; } else { lift q; } }, else :> 0 };
+    return v;
+}`))).toEqual([UNSUP]);
+    expect(codes(prog(`function f(k: K, c: bool, d: bool) -> int {
+    const v = match k { .A :> { const q = 1; if (c) { if (d) { lift 1; } else { lift q; } } else { lift 2; } }, else :> 0 };
+    return v;
+}`))).toEqual([UNSUP]);
+  });
+  test("inside a larger expression too: one report", () => {
+    const r = run(prog(`function show(n: int) -> int { return n; }
+function f(k: K, c: bool) -> int {
+    return show(match k { .A :> { const q = 1; if (c) { lift q; } else { lift 2; } }, else :> 0 });
+}`)).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+  });
+  // s486-analyze-voidarm r1 (#2229 review LOW-1): the arm is reported void ONCE — its `lift`s are
+  // not "legal but unbuilt" (the arm is a type error), so they are resolved quietly
+  test("a `lift` on only one path is a void arm: E-TYPE-001 alone, its `lift` not reported", () => {
+    for (const arm of [
+      `{ const q = 1; if (c) { lift q; } else { const z = 2; } }`,
+      // an `if` with no `else`: its false path yields nothing
+      `{ const q = 1; if (c) { lift q; } }`,
+      `{ @log = "a"; if (c) { lift 1; } }`,
+      // a statement after the `if`: the lifting path continues, the other still yields nothing
+      `{ if (c) { lift 1; } @log = "x"; }`,
+    ]) {
+      const r = run(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> ${arm}, else :> 0 };
+    return v;
+}`)).diags.filter((d) => d.severity === "Error");
+      expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
+      expect(r[0].message).toContain("arm `.A`");
+    }
+  });
+  test("a `lift` on each path, followed by statements, lifts on each path (§10.1: `lift` does not end the block)", () => {
+    expect(codes(prog(`function f(k: K, c: bool) -> int {
+    const v = match k { .A :> { if (c) { lift 1; } else { lift 2; } @log = "x"; }, else :> 0 };
+    return v;
+}`))).toEqual([UNSUP]);
+  });
+});
+
+// s486-analyze-voidarm r1 (#2229 review NIT-1) — §10.1: "If a single arm body contains two or more
+// reachable `lift` statements on the same execution path, the compiler SHALL emit E-LIFT-002."
+describe("E-LIFT-002 — two `lift`s on one path of a value arm (§10.1, §18.5)", () => {
+  const TWICE = "E-LIFT-002";
+  test("a branch `lift` then the closing `lift`: E-LIFT-002 alone, at the second", () => {
+    const src = prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { if (b) { lift 1; } lift 2; }, else :> 3 };
+    return y;
+}`);
+    const r = run(src).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([TWICE]);
+    expect(src.slice(r[0].span.start, r[0].span.end)).toContain("2");
+  });
+  test("a `lift` on each branch, then the closing `lift`; two in a row; in a `!{}` arm", () => {
+    expect(codes(prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { if (b) { lift 1; } else { lift 2; } lift 3; }, else :> 3 };
+    return y;
+}`))).toEqual([TWICE]);
+    expect(codes(prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { const q = 1; if (b) { lift q; lift 2; } else { lift 3; } }, else :> 3 };
+    return y;
+}`))).toEqual([TWICE]);
+    expect(codes(prog(`function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }
+function f(k: K, b: bool) -> int {
+    const r = bad(k) !{ .Big :> { if (b) { lift 1; } lift 2; }, .Bad(m) :> 0 };
+    return r;
+}`))).toEqual([TWICE]);
+  });
+  test("a `!{}` arm lifting on one path before a closing write: E-ERROR-012 alone, its `lift` not reported", () => {
+    expect(codes(prog(`function bad(k: K)! -> E { if (k is .A) { fail E.Big; } return 1; }
+function f(k: K, b: bool) -> int {
+    let z = 0;
+    const r = bad(k) !{ .Big :> { if (b) { lift 1; } z = 2; }, .Bad(m) :> 0 };
+    return r + z;
+}`))).toEqual(["E-ERROR-012"]);
+  });
+  test("a `lift` on a path that then leaves is not a second one", () => {
+    expect(codes(prog(`function f(k: K, b: bool) -> int {
+    const y = match k { .A :> { if (b) { return 9; } lift 2; }, else :> 3 };
+    return y;
+}`))).toEqual([]);
+  });
+});
+
+// s486-analyze-voidarm r1 (#2229 review MED-1) — the ruling (user-voice S486, "a void block arm in a
+// value `match` is a compile error") is about ONE `void` arm beside value arms. §18.4 rule 4: "If all
+// arms produce `void`, the match expression has type `void` and is treated as a statement (§18.3)";
+// §18.3: "It SHALL NOT be assigned to a variable (E-TYPE-001: void not assignable)", and of `return
+// match` with all-`void` arms: "If the function is explicitly typed as `-> void`, this is valid."
+describe("an all-`void` value `match` — the void-arm rule needs a value arm (§18.3, §18.4 rule 4)", () => {
+  const VOID = "E-TYPE-001";
+  const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+  test("`return` of it in a `-> void` function is not a type error: refused by name per arm (INTERIM)", () => {
+    const r = errs(prog(`function g(k: K) -> void { return ${ALLV}; }`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP, UNSUP]);
+    expect(r[0].message).toContain("§18.3");
+    expect(r[0].message).toContain("g-boot-return-void-match-s486");
+    expect(r[0].message).toContain("arm `.A`");
+  });
+  test("its value assigned: ONE E-TYPE-001, at the `match`, \"void not assignable\" (§18.3)", () => {
+    const src = prog(`function f(k: K) -> int { const y = ${ALLV}; return 1; }`);
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([VOID]);
+    expect(r[0].message).toContain("void not assignable");
+    expect(r[0].message).not.toContain("unifies with no arm value");
+    expect(src.slice(r[0].span.start, r[0].span.start + 5)).toBe("match");
+  });
+  test("in a larger expression, a `return` of an unannotated function, an assignment: one E-TYPE-001 each", () => {
+    for (const body of [
+      `function show(x: int | not) -> int { return 1; }\nfunction f(k: K) -> int { return show(${ALLV}); }`,
+      `function f(k: K) { return ${ALLV}; }`,
+      `function f(k: K) -> int { let y = 0; y = ${ALLV}; return y; }`,
+    ]) {
+      const r = errs(prog(body));
+      expect(r.map((d) => d.code)).toEqual([VOID]);
+      expect(r[0].message).toContain("void not assignable");
+    }
+  });
+  test("a leaving arm beside `void` arms is not a value arm: still all-`void`", () => {
+    const r = errs(prog(`function f(k: K) -> int {
+    const y = match k { .A :> { @log = "a"; @log = "b"; }, .B(n) :> return n, else :> { @log = "c"; @log = "d"; } };
+    return 1;
+}`));
+    expect(r.map((d) => d.code)).toEqual([VOID]);
+    expect(r[0].message).toContain("void not assignable");
+  });
+  test("one value arm beside them: each `void` arm is reported (the ruling)", () => {
+    const r = errs(prog(`function f(k: K) -> int {
+    const y = match k { .A :> { @log = "a"; @log = "b"; }, .B(n) :> 2, else :> { @log = "c"; @log = "d"; } };
+    return y;
+}`));
+    expect(r.map((d) => d.code)).toEqual([VOID, VOID]);
+    expect(r[0].message).toContain("unifies with no arm value");
+  });
+  // #2229 CI (with #2227): a brace that is ONE guard-`match` is that `match` (§7.2.2 rule 3) — a value
+  // arm, never `void`; its unbuilt value reading (a guard arm with statements) is refused by name
+  test("a `{ match … given … }` arm brace whose guard arm holds statements: refused by name, not E-TYPE-001", () => {
+    const r = errs(prog(`function f(k: K, n: int | not) -> int {
+    return match k {
+        .A :> { match k { given n :> { @log = "x"; lift n; }, .A :> 2, else :> 3 } },
+        else :> 0
+    };
+}`));
+    expect(r.map((d) => d.code)).toEqual([UNSUP]);
+    expect(r[0].message).toContain("§7.2.2 rule 3");
+  });
+  test("a statement `match` with all-`void` arms is unchanged (valid)", () => {
+    expect(codes(prog(`function f(k: K) -> int { ${ALLV}; return 1; }`))).toEqual([]);
+  });
+});
+
+// s486-analyze-voidarm (#2226 review NIT-1) — a loop head's `let` is not a block `let`: the refusal
+// names the positions without contradicting itself.
+describe("a run-form `match` in a `for` head's `let`", () => {
+  test("is refused, and the message says a loop head's initializer is not a whole-value position", () => {
+    const src = prog(`function f(k: K) -> int {
+    let s = 0;
+    for (let i = match k { .A :> { @log = "i"; lift 1; }, else :> 2 }; i < 4; i = i + 1) { s = s + i; }
+    return s;
+}`);
+    expect(codes(src)).toEqual([UNSUP]);
+    const m = diag(src, UNSUP).message;
+    expect(m).toContain("a block's `let` / `const` initializer (not a loop head's");
   });
 });
 

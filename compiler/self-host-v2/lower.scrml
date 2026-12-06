@@ -6023,8 +6023,8 @@ ${
 
     fn gateDecls(p: CoreProgram) -> Decl[] {
         let out: Decl[] = [];
-        const ext: ExtField[] = programExt(p);
         const cx: InertCx = inertCx(p);
+        const ext: ExtField[] = programExt(p, cx);
         const r: DeclReach[] = declReaches(p, cx);
         let m: UseMemo = noMemo();
         for (const d of p.decls) {
@@ -7213,13 +7213,19 @@ ${
     // arms, a use's slot content; never a row, a Star or another renders) and
     // each such control's fields are given to the form whose static `id` is
     // that literal — when exactly one element of the program's renders carries it.
+    // s486 (RULED, ruling:user-voice-scrml.md-S486-inert-template-not-gated; SPEC §55.17.3 "The HTML form
+    // owner"): a control inside an HTML `<template>`'s content (§24.6) does not join the gate of the form its
+    // `form` attribute names — S472's "mounted or not" covers a control the page can mount (`if=`-hidden),
+    // never one that is never in the page. So the walk reads the program's renders with its inert content cut
+    // (cutAt, the one rule the rest of the gate pass reads — core.scrml inertPruned); an `if=` arm is kept.
+    // The id count (uniqueExt) still reads the uncut renders, as analyze formOwnerPass counts.
     type ExtField:struct = { id: string, fields: ValidityOf[] }
 
-    fn programExt(p: CoreProgram) -> ExtField[] {
+    fn programExt(p: CoreProgram, cx: InertCx) -> ExtField[] {
         for (const d of p.decls) {
             if (isProgramKind(d.kind)) {
                 const rs: View[] | not = d.renders;
-                if (rs is given) return uniqueExt(rs, extIn(p, rs));
+                if (rs is given) return uniqueExt(rs, extIn(p, cutAt(cx, rs, rootPos(cx, d))));
             }
         }
         return [];

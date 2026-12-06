@@ -399,6 +399,9 @@ const ITEM_BODY_TAGS = new Set(["channel", "page", "db", "theme"]);
 const PLAIN_EXPR_KINDS = new Set([
   "ident", "lit", "member", "index", "call", "binary", "unary", "ternary", "array", "object",
   "new", "cast", "lambda", "map-lit",
+  // a value `match` (§18) is an expression: `<x:T=(match @k { … })/>` (§66.2: an opener expression
+  // other than a literal or an `@ref` is parenthesized); untyped, it is outside §66.3 rule 5's set
+  "match-expr",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -942,6 +945,13 @@ function isNumericInput(mk) {
   return t === "number" || t === "range";
 }
 
+/**
+ * The top-level markup nodes of a re-parsed component-definition body: the element every call site's
+ * attributes are merged onto (component-expander.ts). Over-approximated — every top-level element of
+ * the body, not only the one the expander picks — which only refuses more.
+ */
+const MERGED_ROOTS = new WeakSet();
+
 /** Write events of one AST node (AST statement or ExprNode), structurally. */
 function nodeEvents(n, push) {
   const unknown = (names) => { for (const x of names) if (x) push({ name: x, w: "unknown" }); };
@@ -963,8 +973,16 @@ function nodeEvents(n, push) {
       // literal value is exactly `number` / `range` (any tag; case-sensitive; a dynamic `type=@t` is not
       // one). Every other `bind:value` on an untyped cell writes `event.target.value` — a STRING — so it
       // stays a write of unknown kind → unclear → refused (S239 #2233 r2 HIGH-1).
+      // A component definition's ROOT element is not what impl#1 writes from: the component expander
+      // merges each call site's attributes onto it, the caller's winning (component-expander.ts — "all
+      // other caller attrs override def attrs"), so a call site's `type="text"` turns the definition's
+      // `type="number"` into a string write. Its `type` is not known here → the write is of unknown
+      // kind (S239 #2233 r2 NIT-1). The same holds at a component's CALL SITE (a capitalized tag): its
+      // `type` meets the definition root's there, and a declared prop `value` / `type` is consumed as the
+      // component's input instead of reaching the element — not judged here either.
       const whole = a.value && a.value.kind === "variable-ref" && typeof a.value.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(a.value.name);
-      if (whole && (a.name === "bind:valueAsNumber" || (a.name === "bind:value" && isNumericInput(n)))) { push({ name: a.value.name.slice(1), w: "float" }); continue; }
+      const mergedType = MERGED_ROOTS.has(n) || /^[A-Z]/.test(n.tag ?? "");
+      if (whole && !mergedType && (a.name === "bind:valueAsNumber" || (a.name === "bind:value" && isNumericInput(n)))) { push({ name: a.value.name.slice(1), w: "float" }); continue; }
       unknown(deepMentions(a.value));
       if (a.value && typeof a.value.name === "string") unknown([a.value.name.replace(/^@/, "").split(/[.[]/)[0]]);
     }
@@ -1060,7 +1078,7 @@ function componentBodyOf(n) {
  * (component-expander.ts `parseComponentBody` — what the expander instantiates). A parse error, or
  * a `@name` of the body that the re-parsed nodes no longer mention (dropped text), → `unknown`.
  */
-function componentEvents(body, name, filePath, stack) {
+function componentEvents(body, name, filePath, stack, merged = false) {
   const unknownAll = () => [...new Set(mentionsIn(body))].map((nm) => ({ name: nm, w: "unknown" }));
   let r;
   try {
@@ -1069,6 +1087,8 @@ function componentEvents(body, name, filePath, stack) {
     return unknownAll();
   }
   if (!r || !Array.isArray(r.nodes) || (r.errors ?? []).length > 0) return unknownAll();
+  // a component definition's body: its root takes each call site's attributes (MERGED_ROOTS)
+  if (merged) for (const n of r.nodes) if (n && n.kind === "markup") MERGED_ROOTS.add(n);
   const seen = new Set();
   for (const n of r.nodes) deepMentions(n, seen);
   const out = [...new Set(mentionsIn(body))].filter((nm) => !seen.has(nm)).map((nm) => ({ name: nm, w: "unknown" }));
@@ -1106,7 +1126,7 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
     if (isNode) nodeEvents(n, (ev) => push({ ...ev, span: own }));
     // A component definition's markup body is read with impl#1's component-body parser.
     const body = isNode ? componentBodyOf(n) : null;
-    if (body !== null) for (const ev of componentEvents(body, n.name ?? n.exportedName, filePath, stack)) push({ ...ev, span: own });
+    if (body !== null) for (const ev of componentEvents(body, n.name ?? n.exportedName, filePath, stack, true)) push({ ...ev, span: own });
     // A `?{…}` query's text is SQL; each `${…}` in it is a bound parameter — an expression, read with
     // impl#1's parsers (impl#1 binds it; the SQL text around it is not scrml code) — S239 #2233 LOW-2.
     const sqlQuery = isNode && n.kind === "sql" && typeof n.query === "string";
@@ -2519,12 +2539,56 @@ const isSequenceType = (t) => typeof t === "string" && /\]\s*$/.test(t.trim());
 // ---------------------------------------------------------------------------
 
 /**
+ * Is `parsed` (the source text of a candidate initializer extent, read by impl#1's expression parser)
+ * the reading impl#1's AST holds (`initExpr`)? `deepEqualExprNode`, except for the two RAW-TEXT fields
+ * an ExprNode carries: a value `match`'s `rawArms` and an escape hatch's `raw`. impl#1 builds `initExpr`
+ * from the declaration's TOKENS re-joined with spaces (`init`: `. Low :> "green" ,`), so those fields
+ * differ from the source's own text in spacing only (`.Low :> "green",`). They are compared with the
+ * whitespace OUTSIDE string literals removed (a literal's spacing is its value, kept as written); every
+ * other field is compared exactly. A wrong extent still fails: it adds or drops non-whitespace text,
+ * which survives the squash.
+ */
+export function sameInitReading(parsed, target) {
+  if (deepEqualExprNode(parsed, target)) return true;
+  const squash = (s) => {
+    const t = String(s);
+    let out = "";
+    for (let i = 0; i < t.length;) {
+      const ch = t[i];
+      if (ch === '"' || ch === "'" || ch === "`") { const e = skipString(t, i); out += t.slice(i, e); i = e; continue; }
+      if (!/\s/.test(ch)) out += ch;
+      i++;
+    }
+    return out;
+  };
+  const seen = new WeakMap();
+  const norm = (n) => {
+    if (!n || typeof n !== "object") return n;
+    if (seen.has(n)) return seen.get(n);
+    const out = Array.isArray(n) ? [] : {};
+    seen.set(n, out);
+    for (const [k, v] of Object.entries(n)) {
+      if (k === "rawArms" && n.kind === "match-expr" && Array.isArray(v)) out[k] = [squash(v.join(""))];
+      else if (k === "raw" && n.kind === "escape-hatch" && typeof v === "string") out[k] = squash(v);
+      else out[k] = norm(v);
+    }
+    return out;
+  };
+  return deepEqualExprNode(norm(parsed), norm(target));
+}
+
+/**
  * Locate and parse the legacy declaration text for a `state-decl` node. Returns
  * { start, end, attrsText, annotation, exprStart, exprEnd } or { blocked: reason }.
  */
 function parseDeclSite(src, node, filePath) {
   const name = node.name;
   const s0 = node.span?.start ?? -1;
+  // `<Type> @name` — an instance of a §52 state type (`stateType`): not a `<name> = v` cell, and no
+  // §66.21 row rewrites it (its type is a legacy state-constructor definition, not a §66 declaration).
+  if (typeof node.stateType === "string" && node.stateType) {
+    return { blocked: `\`<${node.stateType}> @${name}\` — an instance of the state type \`${node.stateType}\` (§52), not a \`<${name}> = v\` cell: no §66.21 rule rewrites it (left untouched)` };
+  }
   const re = new RegExp(`<${name.replace(/\$/g, "\\$")}(?![\\w$\\-])`, "g");
   let best = -1;
   for (const m of src.matchAll(re)) {
@@ -2569,6 +2633,10 @@ function parseDeclSite(src, node, filePath) {
   const exprStart = j;
   // Candidate ends: each depth-0 newline / `;` / enclosing closer, verified against the AST.
   const target = node.initExpr;
+  // A `?{…}` initializer is held as `sqlNode`, not as an ExprNode: its value is the query's result,
+  // whose type is the row type — outside §66.3 rule 5's inferable set ("Everything else is outside the
+  // set"), and a `server` cell needs a written `:T` (rule 9). Not an extent the AST can verify either.
+  if (!target && node.sqlNode) return { blocked: "`?{…}` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `server` cell needs a written `:T`, rule 9); the row type is not mechanical (left untouched)" };
   if (!target) return { blocked: "initializer not parsed by impl#1" };
   let k = exprStart;
   let depth = 0;
@@ -2578,7 +2646,7 @@ function parseDeclSite(src, node, filePath) {
     if (!text) return null;
     try {
       const { result: parsed } = captureTrailingContentWarnings(() => parseExprToNode(text, filePath, exprStart));
-      if (parsed && !hasLostTrailingContent(parsed) && deepEqualExprNode(parsed, target)) return exprStart + text.length;
+      if (parsed && !hasLostTrailingContent(parsed) && sameInitReading(parsed, target)) return exprStart + text.length;
     } catch { /* not this extent */ }
     return null;
   };

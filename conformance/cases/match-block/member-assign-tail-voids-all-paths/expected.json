@@ -1,19 +1,41 @@
 {
   "id": "match-block-member-assign-tail-voids-all-paths",
-  "description": "§18.5 — a block arm whose TAIL is a member/index-assignment statement (`{ …; o.n = 2 }`) yields VOID, and this decision is IDENTICAL across all three block-arm tail lowering positions: the raw-string path (literal-arm `1 :> { }` via emit-logic.ts _blockTailIsValueExpr), the structuredBody IIFE path (`.Variant :> { }` return position via emit-control-flow.ts emitMatchExpr), and the structuredBody tilde path (`.Variant :> { }` derived cell via emit-logic.ts emitMatchExprToTilde). Pre-fix the two _blockTailIsValueExpr-fed positions LIFTED the space-normalized `o . n = 2` as a chained assignment (raw-void and derived-void rendered \"2\") while the IIFE path VOIDED it (struct-void empty) — a source-identical arm with three-way-divergent meaning. This case is the differential: on base raw-void=\"2\", derived-void=\"2\", struct-void=\"\"; post-fix all three are empty (void), while the value-tail controls (member READ `o.n`) all lift to \"9\".",
+  "description": "§18.5 — a block arm whose TAIL is a member/index-assignment statement (`{ …; o.n = 2 }`) yields VOID, and this decision is IDENTICAL across all three block-arm tail lowering positions: the raw-string path (literal-arm `1 :> { }` via emit-logic.ts _blockTailIsValueExpr), the structuredBody IIFE path (`.Variant :> { }` return position via emit-control-flow.ts emitMatchExpr), and the structuredBody tilde path (`.Variant :> { }` derived cell via emit-logic.ts emitMatchExprToTilde). Pre-fix the two _blockTailIsValueExpr-fed positions LIFTED the space-normalized `o . n = 2` as a chained assignment (raw-void and derived-void rendered \"2\") while the IIFE path VOIDED it (struct-void empty) — a source-identical arm with three-way-divergent meaning. This case is the differential: on base raw-void=\"2\", derived-void=\"2\", struct-void=\"\"; post-fix all three are empty (void), while the value-tail controls (member READ `o.n`) all lift to \"9\". (S486 r1: S469 made the value tails `lift o.n;`; the three void arms — `#raw-void`, `#struct-void`, `#derived-void`, which expected \"render empty\" — are E-TYPE-001 beside a value arm (§18.4, ruling:user-voice-scrml.md-S486-value-match-void-arm-error) and moved to match-block/value-arm-void-tail-positions-neg. This case keeps the value-tail controls: the member READ lifts to \"9\" in all three lowering positions.)",
   "language-version": "1.0",
   "spec": "§18.5",
-  "rationale": "§18.5: a block arm `{ statement* expression? }` yields its LAST expression; a block whose tail is a decl/assignment/lift/fail statement (or is empty) yields void. A member/index-assignment (`o.n = 2`, `xs[0] = 9`) is a statement, so its arm is void — the assigned value SHALL NOT become the arm result. The rule is ONE classifier (_blockTailIsValueExpr), so every lowering position makes the same call: the void arm renders nothing; a value tail (member READ `o.n`) lifts unchanged.",
+  "rationale": "§18.5 (S469): a block arm in a value position yields its value with `lift <expr>;`, and a member READ (`lift o.n;`) is that value — `9` in the raw-string path, the structuredBody IIFE path and the structuredBody tilde path alike. A member/index-assignment (`o.n = 2`) is a statement, never the arm's value: in a value position such an arm is `void` and, beside a value arm, E-TYPE-001 (§18.4, S486) — pinned in match-block/value-arm-void-tail-positions-neg. impl#1's value-IIFE lowering (a `return match` operand, a derived cell) does not lower a block arm's closing `lift` (it emits `lift o . n` verbatim — E-CODEGEN-INVALID-LOGIC — or, after a block statement, reads the lifted local as unused — E-MU-001), so the S469 spelling is xfail on impl#1 (carried: g-impl1-value-iife-arm-lift-unlowered-s486); a `const` initializer's arm lifts there (match-block/value-decl-block-arm-keyword-prefixed-tail).",
   "expect": {
     "codes": [],
-    "notCodes": ["E-CODEGEN-INVALID-LOGIC"],
+    "notCodes": [
+      "E-CODEGEN-INVALID-LOGIC",
+      "E-ARM-TAIL-VALUE",
+      "E-TYPE-001"
+    ],
     "domAnchored": [
-      { "selector": "#raw-void", "text": "" },
-      { "selector": "#raw-value", "text": "9" },
-      { "selector": "#struct-void", "text": "" },
-      { "selector": "#struct-value", "text": "9" },
-      { "selector": "#derived-void", "text": "" },
-      { "selector": "#derived-value", "text": "9" }
+      {
+        "selector": "#raw-value",
+        "text": "9"
+      },
+      {
+        "selector": "#struct-value",
+        "text": "9"
+      },
+      {
+        "selector": "#derived-value",
+        "text": "9"
+      }
     ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-value-iife-arm-lift-unlowered-s486",
+      "fails": {
+        "codes": [
+          "emitted:E-CODEGEN-INVALID-LOGIC=1",
+          "forbidden:E-CODEGEN-INVALID-LOGIC"
+        ],
+        "runtime": "sha256:3e0ca8db12cf1f7a"
+      }
+    }
   }
 }

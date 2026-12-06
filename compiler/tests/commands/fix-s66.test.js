@@ -23,6 +23,8 @@ import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents } from "../../src/commands/fix-s66.js";
+import * as FIX_S66 from "../../src/commands/fix-s66.js";
+import { parseExprToNode } from "../../src/expression-parser.ts";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -2039,5 +2041,116 @@ describe("§23b S486 r2 — commentSpans trusts a comment's span only over its o
     expect(commentSpans({ nodes: [good] }, source)).toEqual([{ start: 0, end: 9 }]);
     expect(commentSpans({ nodes: [bad] }, source)).toEqual([]);
     expect(commentSpans({ nodes: [good, bad] }, source)).toEqual([{ start: 0, end: 9 }]);
+  });
+});
+
+// S239 re-review of #2233 r2 — LOW-1 (mutant MR2), LOW-2 (mutant MR4), NIT-1. impl#1's `isNumericInput`
+// (emit-bindings.ts) reads the FIRST `type` attribute with a literal value; an attribute value's `raw` has
+// two readings (`exprNode`, `handlerBlock`); a component definition's root takes each call site's
+// attributes (component-expander.ts: "all other caller attrs override def attrs").
+describe("§24 S486 fix-engines — #2233 r2 LOWs pinned; a component root's `type` is the call site's", () => {
+  const CANNOT_JUDGE = "a write impl#1's tree cannot judge";
+
+  test("LOW-1 (MR2): the FIRST literal `type` wins — `type=\"text\" type=\"number\"` is a string write → refused", () => {
+    const r = refusedInt(wrapP(`<b> = 5\n<input id="in" type="text" type="number" bind:value=@b/>\n<p id="x">\${@b + 1}</p>`), "<b> = 5", CANNOT_JUDGE);
+    expect(r.output).not.toContain("<b:number");
+    // and the reverse order is impl#1's float write (positive control)
+    expect(fix(wrapP(`<b> = 5\n<input id="in" type="number" type="text" bind:value=@b/>\n<p id="x">\${@b + 1}</p>`)).output).toContain("<b:number=5/>");
+  });
+
+  test("LOW-2 (MR4): a multi-statement handler no other reader parses is read through its `handlerBlock` reading → decided", () => {
+    // `if (@k is .A)` — impl#1's statement reader (acorn + the scrml plugin) and its one-expression
+    // reader both refuse the text; impl#1's handler parser reads it as `handlerBlock`, which holds every
+    // `@b` / `@i` of it. Without that reading the text is unread → every mention unknown → refused.
+    // (`@i = @b; @i = @b` is readable by the statement reader, so it does not reach the reading.)
+    const src = `type K:enum = { A, B }\n<program>\n<b> = 5\n<i> = 0\n<k>: K = .B\n<button id="x" onclick=\${@i = @b; if (@k is .A) { @i = 1 }}>go</button>\n<p id="y">\${@b + 1}\${@i}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(r.blockers.map((b) => b.reason).join("\n")).not.toContain("`int` vs `number` is not mechanical");
+    expect(r.output).toContain("<b:number=5/>");
+    expect(r.output).toContain("let <i:number=0/>");
+  });
+
+  test("NIT-1: a component definition's root `bind:value` on `type=\"number\"` is not a float write (a call site's `type` overrides it)", () => {
+    const ws = (src) => writeEvents(buildAST(splitBlocks("t.scrml", src)).ast, "t.scrml").filter((e) => e.name === "b").map((e) => e.w);
+    const def = `const NumIn = <input type="number" bind:value=@b/>`;
+    expect(ws(`<program>\n${def}\n<b> = 5\n<NumIn type="text"/>\n</program>\n`)).not.toContain("float");
+    expect(ws(`<program>\n${def}\n<b> = 5\n<NumIn type="text"/>\n</program>\n`)).toContain("unknown");
+    // the exported form is the same body
+    expect(ws(`<program>\nexport const NumIn = <input type="number" bind:value=@b/>\n<b> = 5\n</program>\n`)).not.toContain("float");
+    // a component call site is not judged by its own `type` either (the root's merges with it)
+    expect(ws(`<program>\n<b> = 5\n<NumIn type="number" bind:value=@b/>\n</program>\n`)).not.toContain("float");
+    // a plain element is still impl#1's float write (positive control)
+    expect(ws(`<program>\n<b> = 5\n<input type="number" bind:value=@b/>\n</program>\n`)).toContain("float");
+  });
+});
+
+// S486 fix-engines item 3 — the declaration locator. impl#1 builds a declaration's `initExpr` from its
+// TOKENS re-joined with spaces, so the raw-text fields of that reading (a value `match`'s `rawArms`, an
+// escape hatch's `raw`) differ from the source text in spacing only: the extent is verified with those
+// two fields compared whitespace-free (every other field exactly). A `?{}` initializer and a `<Type> @x`
+// state-type instance are not `<x> = v` initializers the locator can verify: each is reported for what it is.
+describe("§25 S486 fix-engines — the declaration locator reads impl#1's token-joined raw fields", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const NOT_VERIFIED = "initializer extent could not be verified";
+  const levelDecl = `type Level:enum = { Low, High }\n<program>\n<level>: Level = .Low\n`;
+
+  test("an untyped multi-line value `match` is located; it is reported for its real reason (outside §66.3 rule 5's set)", () => {
+    const r = fix(`${levelDecl}const <label> = match @level {\n    .Low :> "green",\n    .High :> "red"\n}\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(reasons(r)).toContain("outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr'");
+    expect(r.output).toContain("const <label> = match @level {");
+  });
+
+  test("an annotated value `match` is rewritten to the parenthesized opener expression (§66.2), idempotently", () => {
+    const src = `${levelDecl}const <label>: string = match @level {\n    .Low :> "green",\n    .High :> "red"\n}\n<p>\${@label}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(r.output).toContain(`<label:string=(match @level {\n    .Low :> "green",\n    .High :> "red"\n})/>`);
+    const r2 = fix(r.output);
+    expect(r2.output).toBe(r.output);
+  });
+
+  test("a one-line value `match` with irregular spacing is located too", () => {
+    const r = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g",  .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(r.output).toContain(`<label:string=(match @level { .Low :> "g",  .High :> "r" })/>`);
+  });
+
+  test("an escape-hatch initializer (`User{ … }` constructors) is located and reported as an escape hatch, not as an unverified extent", () => {
+    const r = fix(`type User:struct = { id: int }\n<program>\n<users>: User[] = [ User{ id: 1 }, User{ id: 2 } ]\n<p>\${@users.length}</p>\n</program>\n`);
+    expect(reasons(r)).not.toContain(NOT_VERIFIED);
+    expect(reasons(r)).toContain("initializer kind 'escape-hatch'");
+    expect(r.output).toContain("<users>: User[] = [ User{ id: 1 }, User{ id: 2 } ]");
+  });
+
+  test("sameInitReading: spacing in `rawArms` / an escape hatch's `raw` is ignored; any other difference is not", () => {
+    const p = (t) => parseExprToNode(t, "t.scrml", 0);
+    const { sameInitReading } = FIX_S66;
+    expect(sameInitReading(p(`match @l { .A :> "x", .B :> "y" }`), p(`match @l {\n. A :> "x" ,\n. B :> "y"\n}`))).toBe(true);
+    // a dropped or an added arm, a changed arm, a changed subject — never the same reading
+    expect(sameInitReading(p(`match @l { .A :> "x" }`), p(`match @l { . A :> "x" , . B :> "y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x", .B :> "y", .C :> "z" }`), p(`match @l { . A :> "x" , . B :> "y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x", .B :> "z" }`), p(`match @l { . A :> "x" , . B :> "y" }`))).toBe(false);
+    expect(sameInitReading(p(`match @m { .A :> "x" }`), p(`match @l { . A :> "x" }`))).toBe(false);
+    // whitespace INSIDE a string literal of an arm is the literal's value: it is kept, not squashed
+    expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "xy" }`))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> "x y" }`), p(`match @l { . A :> "x y" }`))).toBe(true);
+    // an escape hatch: the same text spaced differently, and a different text
+    expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } ]`))).toBe(true);
+    expect(sameInitReading(p(`[ User{ id: 1 } ]`), p(`[ User { id : 1 } , User { id : 2 } ]`))).toBe(false);
+    // outside those two fields the comparison is exact: a string literal's spacing is its value
+    expect(sameInitReading(p(`"a b"`), p(`"ab"`))).toBe(false);
+  });
+
+  test("a `?{}` initializer is reported as such (not 'not parsed')", () => {
+    const r = fix(`<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n<posts server> = ?{\`SELECT * FROM posts\`}.all()\n<p>\${@posts.length}</p>\n</program>\n`);
+    expect(reasons(r)).toContain("`?{…}` SQL initializer");
+    expect(reasons(r)).not.toContain("initializer not parsed by impl#1");
+  });
+
+  test("a `<Type> @name` state-type instance is reported as such (not 'declaration text not found')", () => {
+    const src = `<program db="sqlite:./app.db">\n\${\n  <Account authority="server" table="users">\n    id: number\n    name: string\n  </>;\n  <Account> @accounts\n}\n<p>\${@accounts.length}</p>\n</program>\n`;
+    const r = fix(src);
+    expect(reasons(r)).toContain("`<Account> @accounts` — an instance of the state type `Account`");
+    expect(reasons(r)).not.toContain("declaration text not found");
   });
 });

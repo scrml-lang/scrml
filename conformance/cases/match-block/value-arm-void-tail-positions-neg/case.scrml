@@ -1,0 +1,44 @@
+<program>
+    // Split from match-block/member-assign-tail-voids-all-paths and
+    // match-block/block-arm-tail-after-block-statement (S486 r1): their void anchors
+    // expected the arm to "render empty" (the pre-S469 §18.5 reading). Each arm below
+    // holds statements and never yields with `lift`, so its type is `void` (§18.5), and
+    // beside the value arm `_ :> 5` it is E-TYPE-001 (§18.4, S486 ruling) — once per arm,
+    // in every lowering position: a literal-arm `const`, a variant-arm `return`, a derived
+    // cell, and an arm whose last statement is a block statement (`for`).
+    type K:enum = { A, B }
+    type O:struct = { n: int }
+    let <k:K=.A/>
+
+    // a member-assignment tail is a statement, never the arm's value
+    function declRaw(kk: int) -> int {
+        const r = match kk {
+            1 :> { let o: O = { n: 1 }; o.n = 2; },
+            _ :> 5
+        };
+        return r;
+    }
+
+    function retStruct(kk: K) -> int {
+        return match kk {
+            .A :> { let o: O = { n: 1 }; o.n = 2; },
+            _  :> 5
+        };
+    }
+
+    <labelVoid:int=(match @k {
+        .A :> { let o: O = { n: 1 }; o.n = 2; },
+        _  :> 5
+    })/>
+
+    // a block statement as the arm's last statement: no value after it
+    <afterForVoid:int=(match @k {
+        .A :> { let v = 0; for (const i of [1, 2]) { v = v + i; } },
+        _  :> 9
+    })/>
+
+    <p id="raw-void">${ declRaw(1) }</p>
+    <p id="struct-void">${ retStruct(.A) }</p>
+    <p id="derived-void">${ @labelVoid }</p>
+    <p id="for-void">${ @afterForVoid }</p>
+</program>
