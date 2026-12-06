@@ -9882,11 +9882,30 @@ ${
     // arm this statement arm stands in. An arm keeps it from the context it stands in, so a `lift` a
     // value arm cuts off from its loop still knows the loop is there: §49.6.2's E-SYNTAX-002 is
     // "unless the loop is bound" (resolveLift).
+    // s487-analyze-next (#2249 r1 review NIT-B): `lam` — the block lambda the enclosing loop stands in
+    // (Env.nest.lam when the loop was entered; -1: none, or no loop). A block lambda does not reset the
+    // `lift` context, so a `lift` whose own Env.nest.lam differs has a block lambda between it and the
+    // loop (liftPastLambda) — resolveLift names that boundary in its refusal.
     type LiftCtx:enum = {
         NoLift,
-        LiftTo(into: Sym, tier0: boolean),
-        LiftInArm(outer: int),
-        LiftArmValue(tails: int[], outer: boolean),
+        LiftTo(into: Sym, tier0: boolean, lam: int),
+        LiftInArm(outer: int, lam: int),
+        LiftArmValue(tails: int[], outer: boolean, lam: int),
+    }
+
+    // The block lambda the enclosing loop stands in (LiftCtx `lam`; -1: none, or no loop).
+    fn liftLam(l: LiftCtx) -> int {
+        return match l {
+            .LiftTo(lam: m) :> m,
+            .NoLift :> -1,
+            .LiftInArm(lam: m) :> m,
+            .LiftArmValue(lam: m) :> m
+        };
+    }
+
+    // Does a block lambda stand between a `lift` here and the loop around it (LiftCtx `lam`)?
+    fn liftPastLambda(env: Env) -> boolean {
+        return liftOuter(env.lift) && env.nest.lam != liftLam(env.lift);
     }
 
     // Does a bound loop (or a Tier-0 loop) enclose this context — here, or outside an arm it is in?
@@ -9901,7 +9920,7 @@ ${
 
     // The block of an arm whose value is used, in `env` (`tails`: see LiftCtx).
     fn armValueLift(env: Env, tails: int[]) -> LiftCtx {
-        return LiftCtx.LiftArmValue(tails, liftOuter(env.lift));
+        return LiftCtx.LiftArmValue(tails, liftOuter(env.lift), liftLam(env.lift));
     }
 
     fn withLift(env: Env, l: LiftCtx) -> Env {
@@ -23102,7 +23121,7 @@ ${
         for (const n of liftNids(alStmtAsIf({ ins: [0], lifts: [], seconds: [] }, s))) {
             if (tails.indexOf(n) >= 0) return env;
         }
-        return withLift(env, LiftCtx.LiftInArm(viaValueArm(liftOuter(l))));
+        return withLift(env, LiftCtx.LiftInArm(viaValueArm(liftOuter(l)), liftLam(l)));
     }
 
     // s449 — an effect where a STATEMENT stands. Inside an effect body it is
@@ -26206,9 +26225,9 @@ ${
     // INTERIM (g-bootstrap-loop-value-form-residue-s469): a Tier-0 `${ for … }` loop's statement
     // arms stay refused — the parser does not read a lifted element inside an arm block there
     // (parseTier0's row pass), so its rows would be unread; a bound loop's arms go through.
-    fn tier0ArmLift(i: Sym, t: boolean) -> LiftCtx {
-        if (t) return LiftCtx.LiftInArm(1);
-        return LiftCtx.LiftTo(i, t);
+    fn tier0ArmLift(i: Sym, t: boolean, m: int) -> LiftCtx {
+        if (t) return LiftCtx.LiftInArm(1, m);
+        return LiftCtx.LiftTo(i, t, m);
     }
 
     // A statement arm inside a value arm: is a loop outside that value arm (LiftCtx `outer` 2)?
@@ -26218,12 +26237,12 @@ ${
     }
 
     fn armLift(l: LiftCtx, cx: ArmCx) -> LiftCtx {
-        if (!cx.stmt) return LiftCtx.LiftArmValue([], liftOuter(l));
+        if (!cx.stmt) return LiftCtx.LiftArmValue([], liftOuter(l), liftLam(l));
         return match l {
-            .LiftTo(into: i, tier0: t) :> tier0ArmLift(i, t),
-            .NoLift :> LiftCtx.LiftInArm(0),
-            .LiftInArm(outer: ou) :> LiftCtx.LiftInArm(ou),
-            .LiftArmValue(outer: ou) :> LiftCtx.LiftInArm(viaValueArm(ou))
+            .LiftTo(into: i, tier0: t, lam: m) :> tier0ArmLift(i, t, m),
+            .NoLift :> LiftCtx.LiftInArm(0, -1),
+            .LiftInArm(outer: ou, lam: m) :> LiftCtx.LiftInArm(ou, m),
+            .LiftArmValue(outer: ou, lam: m) :> LiftCtx.LiftInArm(viaValueArm(ou), m)
         };
     }
 
@@ -28248,7 +28267,7 @@ ${
         st = addLoc(st, env.file, b.nid, rs.s, b.name, b.span);   // s480: a loop bound as a value (§7.3.5)
         if (annot is given) st = addAnnot(st, rs.s, annot);
         const n0: int = st.lifts.length;
-        st = resolveFor(withLift(env, LiftCtx.LiftTo(rs.s, false)), s, f, st);
+        st = resolveFor(withLift(env, LiftCtx.LiftTo(rs.s, false, env.nest.lam)), s, f, st);
         const lr: LiftsOf = liftsInto(st, n0, rs.s);
         if (lr.count == 0 || !liftReachable(f.body)) st = addDiag(st, env.file, f.span, "E-LOOP-007", "The loop bound to `" + b.name + "` lifts nothing on any path, so its value is always an empty tape. Add `lift <value>;` where the loop produces an element, or write the loop as a statement (§49.4.4, §49.6)");
         if (boundLoopExitless(f)) st = addDiag(st, env.file, f.span, "E-LOOP-008", "The loop bound to `" + b.name + "` never ends: its head never stops it, and no path in its body reaches a `break` that leaves it, a `return`, a `fail` or a `?` — so its value is never produced and this code never continues (a `break` inside an inner loop leaves only that loop). Add `if (<done>) { break; }` where the loop has lifted its last element, or give it a head that ends (`for (x of xs)`, `for (cond)`) (§49.6 rule 10)");
@@ -28539,6 +28558,11 @@ ${
             .LiftTo(into: i) :> false
         };
         if (inArm && !outer && inBareFunction(env)) return addDiag(st, env.file, s.span, "E-SYNTAX-002", "`lift` is not valid inside a bare `function` body (§10.4) — a `function` returns its value. Bind the loop as a value and return it (`const xs = for (…) { … lift e; … }; return xs;`, §49.6), or `return` the value and lift it at the call site");
+        // s487-analyze-next (#2249 r1 review NIT-B): a block lambda between the `lift` and the loop is the
+        // nearer boundary (§49.4.3: "An arrow function inside a loop body does not participate in the
+        // enclosing loop's break/continue scope"; §49.6 rule 10: "a `break`, `return` or `?` inside a nested
+        // function or an arrow function belongs to that function") — named, not the value arm. Same refusal, same code.
+        if (pastValueArm && liftPastLambda(env)) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block is inside a block lambda (`(…) => { … }`) that stands inside the loop: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7), but the lambda's body is a function of its own (§49.4.3: an arrow function inside a loop body does not take part in the loop's control), and the bootstrap does not route a `lift` out of a block lambda's body (INTERIM — a `lift` in the body of a block-bodied callback is not in the bootstrap): compute the value in the lambda and `return` it, and `lift` the call's result in the loop body");
         if (pastValueArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block is inside the block of an arm whose value is used, inside a loop: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7, \"through any statement loops, `if`s, `match` arms and `!{}` arms in between\"), but the value arm between them makes its own `lift` the arm's value (§18.5), and the bootstrap does not route a `lift` past one (INTERIM — which reading governs is not settled): compute the value into a local in the arm, and `lift` it in the loop body after the `match`");
         if (inArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block appends to nothing: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7: `const xs = for (…) { match e { .A :> { lift 1; } … } };`), and none encloses this one (a Tier-0 `" + "$" + "{ for … }` loop's statement arms are not in the bootstrap yet)");
         // §10.4 / §49.6.2: "`lift` inside a loop body inside a bare `function` SHALL be a
@@ -28678,7 +28702,7 @@ ${
         let st: AS = addBind(rs.st, n.nid, BindFact.BBind(rs.s));
         const fs: AStmt = forAsStmt(f);
         const n0: int = st.lifts.length;
-        st = resolveFor(withLift(env, LiftCtx.LiftTo(rs.s, true)), fs, f, st);
+        st = resolveFor(withLift(env, LiftCtx.LiftTo(rs.s, true, env.nest.lam)), fs, f, st);
         if (liftsInto(st, n0, rs.s).count == 0 || !liftReachable(f.body)) st = addDiag(st, env.file, f.span, "E-LOOP-007", "This `" + "$" + "{ for … }` loop lifts nothing, so it always renders nothing. Add `lift <li>…</li>;` (or `lift <value>;`) where the loop produces a row, or compute the loop in a function (§17.4, §49.4.4)");
         if (boundLoopExitless(f)) st = addDiag(st, env.file, f.span, "E-LOOP-008", "This `" + "$" + "{ for … }` loop never ends: its head never stops it, and no path in its body reaches a `break` that leaves it — so the page never finishes rendering (a `break` inside an inner loop leaves only that loop). Add `if (<done>) { break; }` after the last row, or give it a head that ends (`for (x of xs)`, `for (cond)`) (§49.6 rule 10, §17.4)");
         if (boundLoopStranded(f)) st = addDiag(st, env.file, f.span, "E-LOOP-008", "This `" + "$" + "{ for … }` loop never finishes a row: every path through its body runs into an inner loop that never ends (`for { }`, `for (;;)`, `for (true)` with no `break` of its own), and no path reaches a `continue` of this loop or a `break` that leaves it — so the page never finishes rendering. Give the inner loop a `break` (`if (<done>) { break; }`), or leave this loop from it (`break <label>`, `continue <label>`) (§49.6 rule 10, §17.4, S473)");

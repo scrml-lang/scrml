@@ -216,6 +216,40 @@ describe("unchanged — what rule 7 does not reach", () => {
     });
   }
 
+  // s487-analyze-next (#2249 r1 review NIT-B): when a BLOCK LAMBDA stands between the `lift` and the bound
+  // loop — the lambda in the loop around the value `match`, or inside the value arm — the lambda is the
+  // nearer boundary (§49.4.3: "An arrow function inside a loop body does not participate in the enclosing
+  // loop's break/continue scope"), so the refusal names it, not "the value arm between them". Refusal and
+  // code unchanged (the block-callback INTERIM refusals report as before).
+  const lamProg = (fbody) => `<program>
+    type K:enum = { A, B(n: int), C }
+    let <log:string=""/>
+    function f(k: K, n: int | not) -> int[] { ${fbody} }
+    <p>\${@log}</p>
+</program>
+`;
+  const inner = `match k { .B(m) :> { lift 9; }, .A :> { @log = "a"; }, else :> { @log = "c"; } }`;
+  for (const [label, fbody] of [
+    ["the lambda around the value `match`", `const xs = for (const i of [1, 2]) { const g = (q: int) => { const y = match k { .A :> { ${inner}; lift 5; }, else :> 0 }; return y; }; lift g(i); }; return xs;`],
+    ["the lambda inside the value arm", `const xs = for (const i of [1, 2]) { const y = match k { .A :> { const g = (q: int) => { ${inner}; return 0; }; lift g(1); }, else :> 0 }; lift y; }; return xs;`],
+  ]) {
+    test(`a statement-arm \`lift\` with a block lambda between it and the bound loop (${label}): the refusal names the lambda`, () => {
+      const r = run(lamProg(fbody));
+      const lifts = r.diags.filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.startsWith("this `lift` in a statement-position"));
+      expect(lifts.length).toBe(1);
+      expect(lifts[0].message).toContain("inside a block lambda");
+      expect(lifts[0].message).not.toContain("the value arm between them");
+      expect(r.diags.filter((d) => d.code.startsWith("E-") && d.code !== "E-BOOTSTRAP-UNSUPPORTED")).toEqual([]);
+    });
+  }
+  // …and a lambda that holds the whole loop is not between them: the value-arm message stays
+  test("a block lambda AROUND the bound loop is not between the `lift` and the loop: the value-arm refusal", () => {
+    const r = run(lamProg(`const g = (q: int) => { const xs = for (const i of [1, 2]) { const y = match k { .A :> { ${inner}; lift 5; }, else :> 0 }; lift y; }; return 0; }; return [g(1)];`));
+    const lifts = r.diags.filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.startsWith("this `lift` in a statement-position"));
+    expect(lifts.length).toBe(1);
+    expect(lifts[0].message).toContain("the value arm between them");
+  });
+
   // …and with the same shape but NO loop around the value `match`, it is §10.4's E-SYNTAX-002 (both twins)
   for (const [label, arm] of [["plain", ".B(m) :> { lift 9; }"], ["guard", "given n :> { lift 9; }"]]) {
     test(`a statement-arm \`lift\` inside a value arm with no loop around it in a bare \`function\` (${label}): E-SYNTAX-002`, () => {
