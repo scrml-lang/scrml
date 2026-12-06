@@ -147,3 +147,66 @@ describe("s486 — the context and slot tables are worklists", () => {
     expect(ms[1] < limit ? "under" : `${ms[1].toFixed(0)} ms, limit ${limit.toFixed(0)}`).toBe("under");
   }, 300000);
 });
+
+// s486 (lane s486-analyze-voidarm, #2226 review MED-1 / LOW-1) — the slot table is a least fixed point:
+// while it is computed a holder's entry is read RAW (print.scrml slotNsEntry), and the live default applies
+// only to the final table (print.scrml slotNsSet). Reading the defaulted entry inside the iteration put a
+// live guess into a reader declared BEFORE the holder it passes its slot to; entries only grow, so the
+// verdict depended on declaration order. These pin both orders, and — with the raw read — the worklist's
+// requeue (without it the reader's entry never grows, and the final default makes the content live).
+describe("s486 — the slot table does not depend on declaration order", () => {
+  const D0 = `<d0 t:string="c">\n</> renders <div><d1><slot/></d1></div>`;
+  const D1 = `<d1 t:string="c">\n</> renders <div><template><slot/></template></div>`;
+  const D1L = `<d1 t:string="c">\n</> renders <div><slot/></div>`;
+  test("the reader declared before the holder (adverse order): refused", () => {
+    expect(codes(KQ + "\n" + D0 + "\n" + D1, `<d0><kq as=h/></d0>`)).toEqual([CODE]);
+  });
+  test("the holder declared before the reader: refused", () => {
+    expect(codes(KQ + "\n" + D1 + "\n" + D0, `<d0><kq as=h/></d0>`)).toEqual([CODE]);
+  });
+  test("the holder's slot live: kept in both orders", () => {
+    expect(codes(KQ + "\n" + D0 + "\n" + D1L, `<d0><kq as=h/></d0>`)).toEqual([]);
+    expect(codes(KQ + "\n" + D1L + "\n" + D0, `<d0><kq as=h/></d0>`)).toEqual([]);
+  });
+  // n declarations, each passing its slot on to the next one DECLARED AFTER it — every reader before its
+  // holder, so each entry is empty when first read and fills only through the requeue
+  const revChain = (n, inert) => {
+    let decls = "";
+    for (let i = n - 1; i >= 1; i--) decls += `<s${i} t:string="c">\n</> renders <div><s${i - 1}><slot/></s${i - 1}></div>\n`;
+    return decls + `<s0 t:string="c">\n</> renders <div>${inert ? "<template><slot/></template>" : "<slot/>"}</div>\n`;
+  };
+  test("a 40-deep pass-on chain declared reader-first: refused when the last slot is inert, kept when it is live", () => {
+    expect(codes(KQ + "\n" + revChain(40, true), `<s39><kq as=h/></s39>`)).toEqual([CODE]);
+    expect(codes(KQ + "\n" + revChain(40, false), `<s39><kq as=h/></s39>`)).toEqual([]);
+  });
+});
+
+// s486-analyze-voidarm r1 (#2229 review LOW-3) — the FINAL table's live default (IhTab.done, ihSlotAt):
+// a guarded pass-on ring d0 ↔ d1 has no `<slot/>` site the walk reaches as a real insertion point, so its
+// entries stay empty through the fixed point; only the final table's default (`[ns]`, print.scrml
+// slotNsSet: a holder whose walk finds no site prints the content in `ns`) places the slot content — here
+// inside a `<template>`, so the `as=` use is inert. Without the default (`done` never set) the content is
+// walked in no position and the use is wrongly kept.
+describe("s486 r1 — the final table's live default places a ring's slot content", () => {
+  const RING = `<program>
+<kq t:string="c">
+  let <q:int=7/>
+</> renders <i>\${q}</i>
+<d0 t:string="c" depth:int=0>
+</> renders <div><d1 depth=(depth - 1) if=(depth > 0)><slot/></d1></div>
+<d1 t:string="c" depth:int=0>
+</> renders <div><d0 depth=(depth - 1) if=(depth > 0)><slot/></d0></div>
+<top t:string="c">
+</> renders <div><template><d0 depth=3><kq as=h/></d0></template></div>
+<main><top/></main>
+</program>
+`;
+  test("a guarded d0 ↔ d1 ring used inside a <template>: refused", () => {
+    const r = frontEnd(mods, [{ path: "ring.scrml", src: RING }]);
+    expect(r.diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([CODE]);
+  });
+  test("the same ring used outside a <template>: kept", () => {
+    const r = frontEnd(mods, [{ path: "ring.scrml", src: RING.replace("<template><d0 depth=3><kq as=h/></d0></template>", "<d0 depth=3><kq as=h/></d0>") }]);
+    expect(r.diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([]);
+  });
+});

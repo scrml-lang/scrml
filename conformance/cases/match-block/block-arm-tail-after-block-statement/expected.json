@@ -1,21 +1,56 @@
 {
   "id": "match-block-block-arm-tail-after-block-statement",
-  "description": "§18.5 TAIL-SHAPE axis — a block arm's tail expression is lifted as the arm's value when it FOLLOWS a block-bodied statement (`for`, `if`) with no `;` or newline between the closing brace and the tail, in every value position. The straight-line tail is carried as the control, and a block-bodied statement with NO trailing expression is carried as the void counter-gate. This axis was unenumerated before: #469/#470 unified the tail CLASSIFIER but both of their cases used straight-line arm bodies, so the raw-string routes' segmenter — which split only on `;` and newline at depth 0 — swallowed the tail into a segment headed by `for`/`if`, classified it a statement, and the value-returning IIFE fell off its end.",
+  "description": "§18.5 TAIL-SHAPE axis — a block arm's tail expression is lifted as the arm's value when it FOLLOWS a block-bodied statement (`for`, `if`) with no `;` or newline between the closing brace and the tail, in every value position. The straight-line tail is carried as the control. This axis was unenumerated before: #469/#470 unified the tail CLASSIFIER but both of their cases used straight-line arm bodies, so the raw-string routes' segmenter — which split only on `;` and newline at depth 0 — swallowed the tail into a segment headed by `for`/`if`, classified it a statement, and the value-returning IIFE fell off its end. (S486 r1: S469 made the tails `lift <x>;` — the subject, a value statement following a block-bodied statement with no separator before it, is unchanged; the void counter-gate `#void-arm`, which expected \"render empty\", is E-TYPE-001 beside a value arm (§18.4, ruling:user-voice-scrml.md-S486-value-match-void-arm-error) and moved to match-block/value-arm-void-tail-positions-neg.)",
   "language-version": "1.0",
   "spec": "§18.5",
-  "rationale": "§18.5: an arm body is `{ statement* expression? }` and its result is its LAST expression. Neither §18.5 nor JS requires a separator after a block-bodied statement, so `{ let a = 0; for (…) { a = 1 } a }` has TWO leading statements and the tail `a` — the same decomposition as the `;`-separated spelling. The arm must therefore yield 1 (after-for), 2 (after-if) and 3 (straight-line control) identically whether it sits in a derived cell (the raw-string IIFE path), a return statement, a multi-scrutinee decl (§18.19), a `fn` local decl, or a `function` local decl. The void counter-gate is the other direction and is equally normative: a block whose last segment is NOT a value expression yields §18.5 void, so `{ let v = 0; for (…) { v = 8 } }` renders EMPTY — the fix must not lift a tail that is not there. `undefined` is not a scrml value (§42.1.1), so an arm that falls off its end is always wrong.",
+  "rationale": "§18.5 (S469): a value-position block arm yields with `lift <expr>;`. Neither §18.5 nor JS requires a separator after a block-bodied statement, so `{ let a = 0; for (…) { a = 1 } lift a; }` has two leading statements and the closing `lift a` — the same decomposition as the `;`-separated spelling. The arm must therefore yield 1 (after-for), 2 (after-if) and 3 (straight-line control) identically whether it sits in a derived cell (the raw-string IIFE path), a return statement, a multi-scrutinee decl (§18.19), a `fn` local decl, or a `function` local decl. `undefined` is not a scrml value (§42.1.1), so an arm that falls off its end is always wrong. The void direction (an arm whose last statement is the `for`) is E-TYPE-001 in a value position beside a value arm (§18.4, S486) — pinned in match-block/value-arm-void-tail-positions-neg. impl#1's value-IIFE lowering (a `return match` operand, a derived cell) does not lower a block arm's closing `lift` (it emits `lift o . n` verbatim — E-CODEGEN-INVALID-LOGIC — or, after a block statement, reads the lifted local as unused — E-MU-001), so the S469 spelling is xfail on impl#1 (carried: g-impl1-value-iife-arm-lift-unlowered-s486); a `const` initializer's arm lifts there (match-block/value-decl-block-arm-keyword-prefixed-tail).",
   "expect": {
     "codes": [],
-    "notCodes": ["E-CODEGEN-INVALID-LOGIC"],
+    "notCodes": [
+      "E-CODEGEN-INVALID-LOGIC",
+      "E-ARM-TAIL-VALUE",
+      "E-TYPE-001"
+    ],
     "domAnchored": [
-      { "selector": "#after-for", "text": "1" },
-      { "selector": "#after-if", "text": "2" },
-      { "selector": "#straight", "text": "3" },
-      { "selector": "#void-arm", "text": "" },
-      { "selector": "#ret-after-for", "text": "4" },
-      { "selector": "#multi-after-if", "text": "5" },
-      { "selector": "#local-after-for", "text": "6" },
-      { "selector": "#fn-local-after-for", "text": "7" }
+      {
+        "selector": "#after-for",
+        "text": "1"
+      },
+      {
+        "selector": "#after-if",
+        "text": "2"
+      },
+      {
+        "selector": "#straight",
+        "text": "3"
+      },
+      {
+        "selector": "#ret-after-for",
+        "text": "4"
+      },
+      {
+        "selector": "#multi-after-if",
+        "text": "5"
+      },
+      {
+        "selector": "#local-after-for",
+        "text": "6"
+      },
+      {
+        "selector": "#fn-local-after-for",
+        "text": "7"
+      }
     ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-value-iife-arm-lift-unlowered-s486",
+      "fails": {
+        "codes": [
+          "emitted:E-MU-001=1"
+        ],
+        "runtime": "sha256:74ed026988e42da1"
+      }
+    }
   }
 }

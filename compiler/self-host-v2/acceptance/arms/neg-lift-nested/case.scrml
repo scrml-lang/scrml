@@ -1,4 +1,4 @@
-// §18.5: the bootstrap reads `lift` only as an arm block's LAST statement.
+// §10.1 / §18.5: two `lift`s on one path of a value arm (`m == "x"`) are E-LIFT-002.
 <program>
     type LoadError:enum = { NotFound(id: string), Timeout }
     let <out:string=""/>
