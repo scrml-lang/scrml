@@ -302,7 +302,12 @@ describe("item 4: an envelope whose database cannot be opened fails at the body'
     expect(rt.failed(res)).toBe(true);
     expect(res.error).toBe("ConnectionLost");
   });
-  test("a BEGIN that fails is the queries' failure too (the driver's SqlError), and no statement reaches the database", async () => {
+  // §8.9.2 Amendment S474 item 1 keeps a failed OPENING STATEMENT a server error: "If the envelope's
+  // own opening statement fails (for example `BEGIN IMMEDIATE` returning SQLITE_BUSY after the busy
+  // timeout, ruling 5) … the call SHALL NOT report success, whatever the function's declared error
+  // type. It SHALL be answered as a server error". Only a database that cannot be opened at all (no
+  // statement of the envelope ran) becomes the body's query failure.
+  test("a BEGIN that fails is still a server error (§8.9.2 Amendment S474 item 1): the call throws, nothing of the body runs", async () => {
     const issued = [];
     const fake = (strings) => {
       const text = Array.from(strings).join("?");
@@ -312,13 +317,9 @@ describe("item 4: an envelope whose database cannot be opened fails at the body'
     };
     const host = { log: () => {}, respond: plainRespond, connect: () => fake };
     const conn = rt.connection(host, { driver: "sqlite", target: ":memory:", file: "app.scrml", owner: true });
-    const res = await rt.envelope(conn, async () => {
-      const r = await rt.query(conn, "run", INSERT, [], []);
-      if (rt.failed(r)) return r;
-      return 1;
-    }, true, "IMMEDIATE");
-    expect(rt.failed(res)).toBe(true);
-    expect(res.error).toEqual({ variant: "QueryFailed", data: ["database is locked"] });
+    let ran = 0;
+    await expect(rt.envelope(conn, async () => { ran++; return 1; }, true, "IMMEDIATE")).rejects.toThrow(/database is locked/);
+    expect(ran).toBe(0);
     expect(issued).toEqual(["BEGIN IMMEDIATE"]);
   });
   test("an unproven driver is still REFUSED by a throw (not a query failure): nothing runs", async () => {
