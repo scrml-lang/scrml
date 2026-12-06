@@ -1822,7 +1822,8 @@ async function tenantRelations(host, conn) {
 // WAL mode (`configured`), writing a 4 KB database and `-wal` / `-shm` into a file the program only
 // references. Now a throwaway bun:sqlite connection, opened READ-ONLY by URI, answers both
 // questions (empty? which tenant relations?) and is closed; the handle's own connection opens only
-// after admission, at the first use. The open mode is chosen so that nothing is created or written
+// once that read passed (r2: inside the same check, `admitSeed` below). The open mode is chosen so
+// that nothing is created or written
 // beside the file:
 //   - 0 bytes: empty; nothing is opened at all.
 //   - no `-wal` and no `-journal` beside it: `immutable=1` (SQLite reads the main file only — no
