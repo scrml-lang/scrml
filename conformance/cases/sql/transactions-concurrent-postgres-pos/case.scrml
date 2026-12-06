@@ -1,7 +1,7 @@
 <program db="postgres://app:secret@localhost:5432/ledger" transactions="concurrent">
     ${
         function record(note: string) {
-            ?{`INSERT INTO entries (note) VALUES (${note})`}.run();
+            ?{`INSERT INTO entries (note) VALUES (${note})`}.run() !{ _ :> { return 0; } };
             return 1;
         }
     }
