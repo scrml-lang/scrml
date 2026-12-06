@@ -50,7 +50,7 @@ describe("LOW-1 — a `;` at the report's depth ends readerLost's window", () =>
     const src = fnBody("const a = 1 +; const b = 1s;");
     expect(errs(src).map((d) => d.message.slice(0, 40))).toEqual([
       "expected an expression, found `;`",
-      "`1s` is not a numeric literal: `1` is fol",
+      "`1s` is not a numeric literal: `1` is fo",
     ]);
     expect(litMsgs(src)[0].span.start).toBe(src.indexOf("1s;"));
   });
@@ -156,6 +156,12 @@ describe("NIT-2 — an invisible character after a number is named", () => {
       expect(m[0].message, name).toContain("`1` is followed directly by " + name);
       expect(m[0].message, name).not.toContain(String.fromCodePoint(cp));
     }
+  });
+
+  test("the literal itself is quoted with the invisible character escaped (`1\\u{200D}`)", () => {
+    expect(litMsgs(fnBody("const t: int = 1‍;"))[0].message.startsWith("`1\\u{200D}` is not a numeric literal")).toBe(true);
+    expect(litMsgs(fnBody("const t: int = 1a​b;"))[0].message.startsWith("`1a\\u{200B}b` is not a numeric literal: `1` is followed directly by `a\\u{200B}b`")).toBe(true);
+    expect(litMsgs(fnBody("const t: int = 1\u{E0041};"))[0].message).toContain("`1\\u{E0041}` is not a numeric literal: `1` is followed directly by U+E0041 —");
   });
 
   test("an unnamed invisible code point is still named by its number", () => {

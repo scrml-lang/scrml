@@ -537,8 +537,112 @@ ${
         const intLit: boolean = radixOf(c0, peekCode(cur, 1)) != 10 || (ok.indexOf(".") < 0 && ok.indexOf("e") < 0 && ok.indexOf("E") < 0);
         if (rest == "n" && intLit) return "a BigInt literal (`" + ok + "n`) is not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use `int` / `number`";
         if ((ch == 101 || ch == 69) && radixOf(c0, peekCode(cur, 1)) == 10) return "an exponent needs digits after its `" + String.fromCharCode(ch) + "` (`1e3`, `1e-3`)";
-        if (ch >= 128) return "`" + ok + "` is followed directly by `" + rest + "` — JavaScript does not allow a letter or any other character but a space, a line break or an operator right after a number; put a space or an operator between them";
-        return "`" + ok + "` is followed directly by `" + rest + "` — JavaScript does not allow a name or a letter right after a number; put a space or an operator between them";
+        if (ch >= 128) return "`" + ok + "` is followed directly by " + shownTail(rest) + " — JavaScript does not allow a letter or any other character but a space, a line break or an operator right after a number; put a space or an operator between them";
+        return "`" + ok + "` is followed directly by `" + shownText(rest) + "` — JavaScript does not allow a name or a letter right after a number; put a space or an operator between them";
+    }
+
+    // s487-parse-lex (#2240 review NIT-2) — the text after a number, as the message shows it:
+    // quoted (`` `é` ``), or, when its first character cannot be seen (a zero-width or format
+    // character, a C1 control, a combining mark that would draw onto the quote), that character
+    // NAMED by its code point (`U+200D ZERO WIDTH JOINER`) — never printed raw.
+    fn shownTail(rest: string) -> string {
+        const cp: int = codePointIn(rest, 0);
+        if (!isInvisible(cp)) return "`" + shownText(rest) + "`";
+        const name: string = invisibleName(cp);
+        if (name == "") return codePointLabel(cp);
+        return codePointLabel(cp) + " " + name;
+    }
+
+    // A malformed literal's text as a message quotes it: each invisible character (isInvisible)
+    // written as its JavaScript escape (`1\u{200D}`), every other character as itself. Read by
+    // parse.scrml (the E-PARSE-EXPR literal refusal).
+    export fn shownText(text: string) -> string {
+        let out: string = "";
+        let i: int = 0;
+        for (; i < text.length; ) {
+            const cp: int = codePointIn(text, i);
+            const w: int = cp > 0xFFFF ? 2 : 1;
+            if (isInvisible(cp)) {
+                out = out + "\\u{" + codePointLabel(cp).substring(2, codePointLabel(cp).length) + "}";
+            } else {
+                out = out + text.substring(i, i + w);
+            }
+            i = i + w;
+        }
+        return out;
+    }
+
+    // The code point at `i` in `s` (a surrogate pair read as one).
+    fn codePointIn(s: string, i: int) -> int {
+        const hi: int = s.charCodeAt(i);
+        if (hi >= 0xD800 && hi <= 0xDBFF && i + 1 < s.length) {
+            const lo: int = s.charCodeAt(i + 1);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) return (hi - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000;
+        }
+        return hi;
+    }
+
+    // `U+` and the code point in (at least four) upper-case hexadecimal digits.
+    fn codePointLabel(cp: int) -> string {
+        const digits: string = "0123456789ABCDEF";
+        let n: int = cp;
+        let hex: string = "";
+        for (; n > 0 || hex.length < 4; ) {
+            const d: int = n % 16;
+            hex = digits.substring(d, d + 1) + hex;
+            n = Math.floor(n / 16);
+        }
+        return "U+" + hex;
+    }
+
+    // A non-ASCII character that draws nothing of its own where it stands: a C1 control, a
+    // format (Cf) character, a variation selector, a Hangul filler, a lone surrogate, or a
+    // combining mark (it draws onto the character before it — here, the message's quote).
+    fn isInvisible(cp: int) -> boolean {
+        if (cp >= 0x80 && cp <= 0x9F) return true;
+        if (cp == 0xAD || cp == 0x34F || cp == 0x61C || cp == 0x115F || cp == 0x1160 || cp == 0x3164 || cp == 0xFFA0 || cp == 0xFEFF) return true;
+        if (cp >= 0x300 && cp <= 0x36F) return true;
+        if (cp >= 0x180B && cp <= 0x180F) return true;
+        if (cp >= 0x1AB0 && cp <= 0x1AFF) return true;
+        if (cp >= 0x1DC0 && cp <= 0x1DFF) return true;
+        if (cp >= 0x200B && cp <= 0x200F) return true;
+        if (cp >= 0x202A && cp <= 0x202E) return true;
+        if (cp >= 0x2060 && cp <= 0x206F) return true;
+        if (cp >= 0x20D0 && cp <= 0x20FF) return true;
+        if (cp >= 0xD800 && cp <= 0xDFFF) return true;
+        if (cp >= 0xFE00 && cp <= 0xFE0F) return true;
+        if (cp >= 0xFE20 && cp <= 0xFE2F) return true;
+        if (cp >= 0xFFF9 && cp <= 0xFFFB) return true;
+        if (cp >= 0xE0000 && cp <= 0xE0FFF) return true;
+        return false;
+    }
+
+    // The Unicode name of the invisible characters a source is likeliest to carry, else "".
+    fn invisibleName(cp: int) -> string {
+        if (cp == 0x85) return "NEXT LINE";
+        if (cp == 0xAD) return "SOFT HYPHEN";
+        if (cp == 0x300) return "COMBINING GRAVE ACCENT";
+        if (cp == 0x301) return "COMBINING ACUTE ACCENT";
+        if (cp == 0x34F) return "COMBINING GRAPHEME JOINER";
+        if (cp == 0x61C) return "ARABIC LETTER MARK";
+        if (cp == 0x180E) return "MONGOLIAN VOWEL SEPARATOR";
+        if (cp == 0x200B) return "ZERO WIDTH SPACE";
+        if (cp == 0x200C) return "ZERO WIDTH NON-JOINER";
+        if (cp == 0x200D) return "ZERO WIDTH JOINER";
+        if (cp == 0x200E) return "LEFT-TO-RIGHT MARK";
+        if (cp == 0x200F) return "RIGHT-TO-LEFT MARK";
+        if (cp == 0x202A) return "LEFT-TO-RIGHT EMBEDDING";
+        if (cp == 0x202B) return "RIGHT-TO-LEFT EMBEDDING";
+        if (cp == 0x202C) return "POP DIRECTIONAL FORMATTING";
+        if (cp == 0x202D) return "LEFT-TO-RIGHT OVERRIDE";
+        if (cp == 0x202E) return "RIGHT-TO-LEFT OVERRIDE";
+        if (cp == 0x2060) return "WORD JOINER";
+        if (cp == 0x2066) return "LEFT-TO-RIGHT ISOLATE";
+        if (cp == 0x2067) return "RIGHT-TO-LEFT ISOLATE";
+        if (cp == 0x2068) return "FIRST STRONG ISOLATE";
+        if (cp == 0x2069) return "POP DIRECTIONAL ISOLATE";
+        if (cp == 0xFE0F) return "VARIATION SELECTOR-16";
+        return "";
     }
 
     // `017` -> `17` (the digits after the leading zeros); `00` -> `0`.
