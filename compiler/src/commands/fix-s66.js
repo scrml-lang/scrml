@@ -2724,8 +2724,11 @@ const isSequenceType = (t) => typeof t === "string" && /\]\s*$/.test(t.trim());
  * an ExprNode carries: a value `match`'s `rawArms` and an escape hatch's `raw`. impl#1 builds `initExpr`
  * from the declaration's TOKENS re-joined with spaces (`init`: `. Low :> "green" ,`), so those fields
  * differ from the source's own text in spacing only (`.Low :> "green",`). They are compared with the
- * whitespace OUTSIDE string and template literals removed; a literal's spacing is its value, kept as
- * written, byte for byte (a run of spaces is not one space, a tab is not a space). Every other field is
+ * whitespace OUTSIDE string and template literals removed; a literal's spacing is its value, kept byte
+ * for byte AS FAR AS impl#1's AST KEEPS IT (a run of spaces is not one space, a tab is not a space — but
+ * `parseExprToNode` already collapses a newline run inside a match-arm literal before this comparison
+ * sees it: `"x\n  y"` and `"x y"` give the same `rawArms`, #2248 review NIT-3; harmless, because the
+ * locator then writes the SOURCE slice, never the AST's text). Every other field is
  * compared exactly. A wrong extent still fails: it adds or drops non-whitespace text, which survives
  * the squash.
  *
@@ -2825,9 +2828,13 @@ function parseDeclSite(src, node, filePath) {
   // whose type is the row type — outside §66.3 rule 5's inferable set ("Everything else is outside the
   // set"), and a `server` cell needs a written `:T` (rule 9). Not an extent the AST can verify either.
   // With a `:T` WRITTEN, type is not why it stays: the extent is (S487 NIT-1) — the reason says so.
+  // The `:T` is the site's own text: impl#1 sets `typeAnnotation` on a `?{}` legacy declaration only from
+  // a `:` token right after the opener (ast-builder.js `scan.typedDecl` → `collectTypeAnnotation`), which
+  // the scan above reads too (after spaces / tabs); a newline or a comment between `>` and `:` makes
+  // impl#1 surface no declaration at all (probed S487 item 4, #2248 review M3) — so no fallback to
+  // `node.typeAnnotation` is reachable, and none is kept.
   if (!target && node.sqlNode) {
-    const written = annotation || (typeof node.typeAnnotation === "string" && node.typeAnnotation.trim()) || null;
-    if (written) return { blocked: `\`?{…}\` SQL initializer — its \`:${written}\` is written, but impl#1 holds the initializer as a SQL node, not an ExprNode, so its extent cannot be verified against the AST (left untouched)` };
+    if (annotation) return { blocked: `\`?{…}\` SQL initializer — its \`:${annotation}\` is written, but impl#1 holds the initializer as a SQL node, not an ExprNode, so its extent cannot be verified against the AST (left untouched)` };
     return { blocked: "`?{…}` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `server` cell needs a written `:T`, rule 9); the row type is not mechanical (left untouched)" };
   }
   if (!target) return { blocked: "initializer not parsed by impl#1" };

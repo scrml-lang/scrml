@@ -2203,6 +2203,41 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     expect(sameInitReading(p(`"a b"`), p(`"ab"`))).toBe(false);
   });
 
+  // S487 item 4 — the #2248 review NITs.
+  test("sameInitReading: the `%` escape is load-bearing — a literal `%20;` is never a space (#2248 review M1)", () => {
+    const p = (t) => parseExprToNode(t, "t.scrml", 0);
+    const { sameInitReading } = FIX_S66;
+    expect(sameInitReading(p('match @l { .A :> "a%20;b" }'), p('match @l { .A :> "a b" }'))).toBe(false);
+    expect(sameInitReading(p('match @l { .A :> "a%9;b" }'), p('match @l { .A :> "a\tb" }'))).toBe(false);
+    expect(sameInitReading(p('match @l { .A :> "a%20;b" }'), p('match @l { . A :> "a%20;b" }'))).toBe(true);
+  });
+
+  test("sameInitReading: a newline run inside an arm literal is already collapsed in impl#1's AST (#2248 review NIT-3) — the written twin keeps the source text", () => {
+    const p = (t) => parseExprToNode(t, "t.scrml", 0);
+    const { sameInitReading } = FIX_S66;
+    // the documented limit of "byte for byte": impl#1's rawArms hold `x y` for both
+    expect(sameInitReading(p("match @l { .A :> `x\n  y` }"), p("match @l { .A :> `x y` }"))).toBe(true);
+    // ... and it cannot reach the output: the locator writes the source slice
+    const r = fix(`${levelDecl}const <label>: string = match @level { .Low :> \`a\n  b\`, .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(r.output).toContain("<label:string=(match @level { .Low :> `a\n  b`, .High :> \"r\" })/>");
+  });
+
+  test("an annotated `?{}` initializer's reason names the SOURCE text's `:T` — impl#1 has no annotation the text lacks (#2248 review M3)", () => {
+    const db = (decl) => `<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n${decl}\n<p>\${@posts.length}</p>\n</program>\n`;
+    for (const decl of ["<posts server>: any[] = ?{`SELECT * FROM posts`}.all()", "<posts server> : any[] = ?{`SELECT * FROM posts`}.all()", "<posts server>\t:any[]=?{`SELECT * FROM posts`}.all()"]) {
+      expect(reasons(fix(db(decl)))).toContain("its `:any[]` is written");
+    }
+    // the shapes where the text and impl#1 could disagree: impl#1 surfaces NO declaration there
+    for (const decl of ["<posts server>\n: any[] = ?{`SELECT * FROM posts`}.all()", "<posts server>/* c */: any[] = ?{`SELECT * FROM posts`}.all()"]) {
+      const ast = buildAST(splitBlocks("t.scrml", db(decl))).ast;
+      const found = [];
+      const seen = new WeakSet();
+      const walk = (n) => { if (!n || typeof n !== "object" || seen.has(n)) return; seen.add(n); if (n.kind === "state-decl" && n.name === "posts") found.push(n); for (const v of Object.values(n)) walk(v); };
+      walk(ast);
+      expect(found).toEqual([]);
+    }
+  });
+
   test("a `?{}` initializer is reported as such (not 'not parsed')", () => {
     const r = fix(`<program db="sqlite:./app.db">\n<db src="app.db" tables="posts"></db>\n<posts server> = ?{\`SELECT * FROM posts\`}.all()\n<p>\${@posts.length}</p>\n</program>\n`);
     expect(reasons(r)).toContain("`?{…}` SQL initializer");
