@@ -215,6 +215,181 @@ describe("item 1 r1: the inspection of a file awaiting its seed never touches it
 });
 
 // ---------------------------------------------------------------------------
+// Item 1, r2 (PR #2256 review-r1 MED-r1-1) — the INSPECTED file is the SERVED file. r1 read a seed
+// through a throwaway connection and opened the handle's own connection at its first use: a file
+// `mv`ed over the path after a passing check (health 200) but before that first use was served
+// uninspected. r2 opens the handle's real connection INSIDE the passing check, on the file that passed
+// (its identity, size and mtime compared immediately before and after the open), and asks the
+// catalogue again ON THAT CONNECTION; only then is it adopted. Whatever replaces the path later is not
+// what this connection reads (§14.8.10: the check "sees the database as it is when the check runs").
+// ---------------------------------------------------------------------------
+const TABLES = rt.sqlText(["SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"]);
+const tablesOf = async (conn) => (await rt.query(conn, "all", TABLES, [], [])).map((r) => r.name);
+const sideDb = (tag, ddl) => {
+  const f = join(freshDir(tag), "side.db");
+  exec(f, ddl);
+  return f;
+};
+const CLEAN_DDL = ["CREATE TABLE log (a INTEGER)", "INSERT INTO log (a) VALUES (1)"];
+const TENANT_DDL = ["CREATE TABLE inv (id INTEGER, tenant_id TEXT)"];
+describe("item 1 r2: the inspected file is the served file (MED-r1-1)", () => {
+  test("health-triggered pass, then a tenant file is mv'd over the path: the first use reads the file that passed", async () => {
+    const s = startMissing("r2-health-swap");
+    expect(await ordinary(s.srv)).toBe(404);
+    exec(s.file, CLEAN_DDL);
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    renameSync(sideDb("r2-health-swap-t", TENANT_DDL), s.file);
+    expect(await tablesOf(s.conn)).toEqual(["log"]);
+  });
+  test("request-triggered pass, then a tenant file is mv'd over the path: the first use reads the file that passed", async () => {
+    const s = startMissing("r2-request-swap");
+    exec(s.file, CLEAN_DDL);
+    expect(await ordinary(s.srv)).toBe(404);   // this request's check passes it
+    expect(s.conn.awaitingSeed).toBe(false);
+    renameSync(sideDb("r2-request-swap-t", TENANT_DDL), s.file);
+    expect(await tablesOf(s.conn)).toEqual(["log"]);
+  });
+  // The step between the passing read and the real connection, driven by the test hook
+  // (`SEED_ADMIT_TEST_HOOK`, phases "inspected" → "stat-checked" → "opened").
+  const swapAt = (tag, plan) => {
+    const s = startMissing(tag, { [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => { const f = plan[phase]; if (f) { delete plan[phase]; f(s); } } });
+    return s;
+  };
+  const expectRefusedAfter = async (s) => {
+    expect(s.conn.awaitingSeed).toBe(true);
+    expect(() => s.conn.open()).toThrow(/has not yet passed the tenant check/);
+    expect(await ordinary(s.srv)).toBe(503);   // re-inspected: the tenant file refuses the WHOLE server
+    const [hs, hb] = await health(s.srv);
+    expect([hs, hb.refused, hb.missing]).toEqual([503, 1, 0]);
+  };
+  test("swapped after the passing read, before the open: not opened — still awaiting, then re-inspected and refused", async () => {
+    const t = sideDb("r2-pre-t", TENANT_DDL);
+    const s = swapAt("r2-pre", { inspected: (x) => renameSync(t, x.file) });
+    exec(s.file, CLEAN_DDL);
+    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    await expectRefusedAfter(s);
+  });
+  test("swapped just after the open: the path no longer names the file that passed — closed, still awaiting, then refused", async () => {
+    const t = sideDb("r2-post-t", TENANT_DDL);
+    const s = swapAt("r2-post", { opened: (x) => renameSync(t, x.file) });
+    exec(s.file, CLEAN_DDL);
+    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    await expectRefusedAfter(s);
+  });
+  test("swapped in for the open and back after it (same inode): the catalogue asked ON the real connection refuses it", async () => {
+    const dir = freshDir("r2-aba-side");
+    const t = sideDb("r2-aba-t", TENANT_DDL);
+    const parked = join(dir, "clean.db");
+    const s = swapAt("r2-aba", {
+      "stat-checked": (x) => { renameSync(x.file, parked); renameSync(t, x.file); },
+      opened: (x) => { renameSync(x.file, t); renameSync(parked, x.file); },
+    });
+    exec(s.file, CLEAN_DDL);
+    const [hs, hb] = await health(s.srv);
+    expect([hs, hb.refused, hb.missing]).toEqual([503, 1, 0]);
+    expect(s.conn.awaitingSeed).toBe(true);
+    expect(s.logs.some((l) => l.includes("E-DEPLOY-DB-TENANT-UNDECLARED") && l.includes("`inv`"))).toBe(true);
+  });
+  test("the passing check opens the handle without switching a rollback-journal seed to WAL; the first use does", async () => {
+    const s = startMissing("r2-nowal");
+    exec(s.file, CLEAN_DDL);
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(existsSync(s.file + "-wal")).toBe(false);
+    expect(await tablesOf(s.conn)).toEqual(["log"]);
+    expect(existsSync(s.file + "-wal")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Item 1, r2 (review-r1 LOW-r1-1 / LOW-r1-2) — a seed being written is "still seeding", never
+// "could not be checked". The inspection's connection waits on a lock as the handle's own does (the
+// 5 s busy timeout), and a read that is still locked out — or a file that moved under it — leaves the
+// file awaiting its seed (health 503 `missing`, other routes served); it does not refuse the server.
+// ---------------------------------------------------------------------------
+const WRITER = `import { Database } from "bun:sqlite";
+const [file, mode, write] = process.argv.slice(2);
+const db = new Database(file);
+db.exec("PRAGMA journal_mode = " + mode);
+db.exec("BEGIN EXCLUSIVE");
+if (write === "1") db.exec("INSERT INTO log (a) VALUES (2)");
+console.log("locked");
+for await (const _ of console) break;
+db.exec("COMMIT");
+db.close();
+console.log("done");
+`;
+async function lockHolder(file, mode, write) {
+  const script = join(freshDir("lock-writer"), "writer.mjs");
+  writeFileSync(script, WRITER);
+  const p = Bun.spawn([process.execPath, script, file, mode, write ? "1" : "0"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  const reader = p.stdout.getReader();
+  let seen = "";
+  const until = async (word) => {
+    while (!seen.includes(word)) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`lock writer exited before "${word}"`);
+      seen += new TextDecoder().decode(value);
+    }
+  };
+  await until("locked");
+  return {
+    async release() {
+      p.stdin.write("go\n");
+      await p.stdin.flush();
+      await until("done");
+      await p.exited;
+    },
+    kill() { try { p.kill(); } catch { /* gone */ } },
+  };
+}
+describe("item 1 r2: a seed under a writer's lock is still seeding, not refused (LOW-r1-1, LOW-r1-2)", () => {
+  test("a DELETE-mode writer holding its write lock past the busy wait: health 503 missing (not refused), other routes serve; admitted once it commits", async () => {
+    const s = startMissing("r2-busy-delete", { seedBusyWaitMs: 50 });
+    exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
+    const w = await lockHolder(s.file, "DELETE", true);
+    try {
+      expect(existsSync(s.file + "-journal")).toBe(true);
+      expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+      expect(await ordinary(s.srv)).toBe(404);
+      expect(s.logs.some((l) => l.includes("could not be checked"))).toBe(false);
+    } finally {
+      await w.release();
+    }
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(await tablesOf(s.conn)).toEqual(["log"]);
+  });
+  test("the inspection waits on a lock (busy timeout, as the handle's own connection): a lock released within it admits the seed", async () => {
+    const s = startMissing("r2-busy-wait");
+    exec(s.file, ["PRAGMA journal_mode = PERSIST", ...CLEAN_DDL]);   // a -journal stays beside it: the locking read path
+    const w = await lockHolder(s.file, "PERSIST", false);
+    expect(existsSync(s.file + "-journal")).toBe(true);
+    const released = new Promise((r) => setTimeout(r, 300)).then(() => w.release());
+    try {
+      expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    } finally {
+      await released.catch(() => w.kill());
+    }
+  });
+  test("a WAL commit during the read (the -wal moved) discards the read: still awaiting; the next check admits it", async () => {
+    let calls = 0;
+    let w = null;
+    const s = startMissing("r2-discard", {
+      tenantRelations: () => { calls++; if (calls === 1) w.exec("INSERT INTO log (a) VALUES (3)"); return []; },
+    });
+    w = new Database(s.file);
+    try {
+      w.exec("PRAGMA journal_mode = WAL");
+      for (const d of CLEAN_DDL) w.exec(d);
+      expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+      expect(s.conn.awaitingSeed).toBe(true);
+      expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    } finally {
+      w.close();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Item 2 (#2251 review-r1 LOW-r1-2) — a moved build whose handle only REFERENCES its database.
 // SPEC §47.14 "A moved build": "When `SCRML_DATA_DIR` is not set and the recorded project root does
 // not exist where the program runs, the program SHALL NOT guess a location and SHALL NOT create a
