@@ -57,7 +57,7 @@ describe("item 5 — a leading-dot number is the number (§7.2, ECMAScript Decim
   }
 
   test("it runs as the number it is: `.5`, `1 - .5`, `.25e1`, a cell's own value, a handler", async () => {
-    const src = fb("const a: number[] = [1 - .5, .25e1, -.5]; @msg = \"\" + a[0] + \" \" + a[1] + \" \" + a[2]; @x = @x + .5;");
+    const src = fb("const a: number[] = [1 - .5, .25e1, -.5]; @msg = `${a[0]} ${a[1]} ${a[2]}`; @x = @x + .5;");
     const r = run(src);
     expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
     expect(mods.check.checkCore(r.core)).toEqual([]);

@@ -2188,6 +2188,25 @@ ${
         // s482 — or one alternate of an alternation (`not | .A`, `"a" | "b"`, `1 | -1`, §18.2):
         // followed by a `|` (altBarAt) as well as by the separator
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not" && (sepAt(tp, 1) || altBarAt(tp, 1))) return { pat: APat.PNot, tp: adv(tp) };
+        // s487-parse-next — a leading-dot number (`.5 :>`, `-.5 :>`) as the pattern stands where a
+        // `.Variant` does (§18): refused by name (INTERIM) and kept as the literal pattern it is
+        // (the file is refused by the report; analysis reads the arm as the number, so nothing
+        // cascades), so the arm list reads on; `0.5 :>` is the literal pattern. A malformed one
+        // (`.5x :>`) is the literal arm's, below: refused once with its reason.
+        const neg: boolean = tk(a, "-") && touching(a, b);
+        let dn: PTok = a;
+        let dw: int = 1;
+        if (neg) {
+            dn = b;
+            dw = 2;
+        }
+        if (dn.cls == TC.Num && dotNumTok(dn) && (sepAt(tp, dw) || altBarAt(tp, dw))) {
+            let sign: string = "";
+            if (neg) sign = "-";
+            const dd: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "a leading-dot number `" + sign + dn.text + "` as an arm's pattern stands where a `.Variant` does (§18), and the bootstrap does not read it there (INTERIM) — write it with its leading zero: `" + sign + "0" + dn.text + " :>`", dn);
+            const rd: RExpr = mkE(advN(dd, dw), a.start, AExprK.Num(sign + dn.v));
+            return { pat: APat.PLit(rd.e), tp: rd.tp };
+        }
         // s469 — a literal arm (§18.16.1: a string, number or boolean literal)
         // s486-parse-literals: a malformed numeric literal (`0x :>`, `017 :>`) is read where a
         // literal is, so parsePrimary refuses it once, at the literal (numLitWhy)
@@ -3295,6 +3314,12 @@ ${
     // (and refused by parsePrimary) rather than ending the construct before it.
     fn numLike(t: PTok) -> boolean {
         return t.cls == TC.Num || numLitWhy(t) != "";
+    }
+
+    // s487-parse-next — a leading-dot number literal (`.5`, lex.scrml .SawDotNumber), well-formed
+    // or not.
+    fn dotNumTok(t: PTok) -> boolean {
+        return numLike(t) && t.text.substring(0, 1) == ".";
     }
 
     // s486-parse-next (#2235 review LOW-1) — has the reader lost its place before token `t`?
