@@ -363,7 +363,13 @@ export function connection(host, desc) {
   let sql = null;
   const conn = {
     desc,
-    open() {
+    // s487 r1 (review MED-1): `awaitingSeed` — a referenced database that was missing when the
+    // server started (server → markReferencedMissing). Until the tenant gate has inspected the file
+    // (§14.8.10) every use fails as §8.1.1 requires, even after the file appears: a seeded file is
+    // never served uninspected. Only the gate's own catalogue question opens it (`inspecting`).
+    awaitingSeed: false,
+    open(inspecting) {
+      if (conn.awaitingSeed === true && inspecting !== true) throw unseededUse(host, conn.desc);
       if (sql === null) sql = connectWith(host, conn.desc);
       return sql;
     },
@@ -933,7 +939,7 @@ const SQLITE_FILE_MISSING = "ScrmlDatabaseMissing";
 function openSqliteFile(SQL, host, desc) {
   const filename = sqliteFilePath(host, desc);
   if (desc.owner === true) {
-    if (!fileExists(filename)) {
+    if (!isRegularFile(filename)) {
       // §47.14 "No creation outside the data root": with SCRML_DATA_DIR set, a missing owned file
       // is not created outside it (only a path recorded absolute can be — the data root does not
       // move it). An existing file there still opens.
@@ -948,48 +954,93 @@ function openSqliteFile(SQL, host, desc) {
         throw new Error(`scrml server: cannot create database ${filename} (declared as "${desc.target}" in ${desc.file}): its directory ${dir} could not be created (${e && e.code ? e.code : messageOf(e)})`);
       }
       const sql = new SQL({ adapter: "sqlite", filename, create: true, readwrite: true });
+      // s487 r1 (review LOW-1): Bun.SQL defers an open failure to the first query (a directory
+      // that is not writable, a dangling link on the path, a directory AT the path), so the notice
+      // §8.1.1 requires — "When it creates the file, it SHALL say so" — is printed only once the
+      // file is there. When it is not, nothing was created: the load fails, loudly, here.
+      if (!isRegularFile(filename)) {
+        try { sql.close(); } catch { /* the handle never opened */ }
+        const e = new Error(`scrml server: could not create database ${filename} (declared as "${desc.target}" in ${desc.file}, which declares its schema): no file is there after opening it — ${pathExists(filename) ? "something that is not a regular file (a directory?) is at that path" : `its directory ${dir} is not writable, or a symbolic link on the path does not resolve`}. Nothing was created (§8.1.1)`);
+        e.name = SQLITE_CREATE_FAILED;
+        throw e;
+      }
       globalThis.console.error(`scrml: created new database ${filename} (declared as "${desc.target}" in ${desc.file}, which declares its schema)`);
       return sql;
     }
     return new SQL({ adapter: "sqlite", filename, create: true, readwrite: true });
   }
-  if (!fileExists(filename)) throw missingDatabase(filename, desc);
+  if (!isRegularFile(filename)) throw missingDatabase(filename, desc);
   try {
     return new SQL({ adapter: "sqlite", filename, create: false, readwrite: true });
   } catch (e) {
-    if (!fileExists(filename)) throw missingDatabase(filename, desc);
+    if (!isRegularFile(filename)) throw missingDatabase(filename, desc);
     throw e;
   }
 }
+const SQLITE_CREATE_FAILED = "ScrmlDatabaseCreateFailed";
 
-// The loud failure of a referencing handle whose file is missing — a named error (its `code` is
-// SQLite's cannot-open, so a `?{}` whose site handles it sees `ConnectionLost`, sqlErrorOf) that
-// also lands in the server log with the failed use (runQuery, tenantGate).
+// The loud failure of a referencing handle whose file is missing — a named error whose `code` is
+// SQLite's cannot-open. A non-envelope `?{}` whose site handles it sees `ConnectionLost`
+// (sqlErrorOf); inside a `!` function the envelope's transaction setup (`envelope` → txConnection)
+// meets it first and it is a host error — the route answers 500 and the `!{}` handler does not run
+// (g-boot-envelope-setup-failure-not-failable-s487). Either way it lands in the server log with the
+// failed use (runQuery, envelope, tenantGate).
 function missingDatabase(filename, desc) {
   let note = "";
   const dataDir = sqliteDataDir();
   if (dataDir !== null && desc.target.startsWith("/") && !insideDir(desc.target, dataDir)) {
     note = ` (SCRML_DATA_DIR=${dataDir} does not apply: the path is absolute.)`;
   }
-  const e = new Error(`scrml server: database file not found: ${filename} — declared as "${desc.target}" in ${desc.file}, which only references it (it declares no CREATE TABLE or <schema> for it), so it is never created: create the file, run the program that declares its schema first, or correct the path (§8.1.1)` + note);
+  // §47.14: "a directory at the path does not count"
+  const dirThere = pathExists(filename) ? " (something that is not a regular file is at that path — a directory does not count)" : "";
+  const e = new Error(`scrml server: database file not found: ${filename}${dirThere} — declared as "${desc.target}" in ${desc.file}, which only references it (it declares no CREATE TABLE or <schema> for it), so it is never created: create the file, run the program that declares its schema first, or correct the path (§8.1.1)` + note);
   e.name = SQLITE_FILE_MISSING;
   e.code = "SQLITE_CANTOPEN";
   return e;
 }
 
-// s487: one startup error line for a referencing default-host SQLite file that is not there.
-function referencedMissingAtStartup(host, conn) {
-  const desc = conn.desc;
-  if (desc.driver !== "sqlite" || desc.target === ":memory:" || desc.owner === true) return;
-  if (host && typeof host.connect === "function") return;   // the host opens its own driver
+// s487 r1 (review MED-1): a use of a referenced database that was missing at startup and has not
+// passed the tenant check since (conn.awaitingSeed). Still missing → the §8.1.1 failure; there now
+// but not yet inspected → the same named failure, saying so: the next request (or a
+// `/_scrml/health` probe) inspects it before any use is let through (tenantGate).
+function unseededUse(host, desc) {
   let filename;
-  try { filename = sqliteFilePath(host, desc); } catch (e) { logLine(host, messageOf(e)); return; }
-  if (!fileExists(filename)) {
-    logLine(host, `scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) is only referenced by this program and does not exist; every use of it fails, and the server answers 503, until it is seeded (§8.1.1, §47.14)`);
-  }
+  try { filename = sqliteFilePath(host, desc); } catch (e) { return e; }
+  if (!isRegularFile(filename)) return missingDatabase(filename, desc);
+  const e = new Error(`scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) was missing when the server started and has not yet passed the tenant check (§14.8.10 item (3)); this use fails, and the next request inspects it first (§8.1.1, §47.14)`);
+  e.name = SQLITE_FILE_MISSING;
+  e.code = "SQLITE_CANTOPEN";
+  return e;
 }
 
-function fileExists(p) {
+// s487 (§47.14 "Referenced databases at startup"): one startup error line for a referencing
+// default-host SQLite file that is not there as a regular file — and (r1, review MED-1) the
+// connection is marked `awaitingSeed`, so no use reaches the file until the tenant gate has
+// inspected it. True when marked. A host that injects `connect(desc)` opens its own driver: the
+// gate inspects it as before (a database it cannot inspect refuses the whole server).
+function markReferencedMissing(host, conn) {
+  const desc = conn.desc;
+  if (desc.driver !== "sqlite" || desc.target === ":memory:" || desc.owner === true) return false;
+  if (host && typeof host.connect === "function") return false;
+  let filename;
+  try { filename = sqliteFilePath(host, desc); } catch (e) { logLine(host, messageOf(e)); return false; }
+  if (isRegularFile(filename)) return false;
+  conn.awaitingSeed = true;
+  logLine(host, `scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) is only referenced by this program and does not exist${pathExists(filename) ? " as a regular file (a directory does not count)" : ""}; every use of it fails, and /_scrml/health answers 503, until it is seeded and has passed the tenant check (§8.1.1, §47.14, §14.8.10)`);
+  return true;
+}
+
+// Whether a referenced database marked missing at startup is there now (a regular file).
+function seededNow(host, conn) {
+  try { return isRegularFile(sqliteFilePath(host, conn.desc)); } catch { return false; }
+}
+
+// §47.14: a database "exists as a regular file (a directory at the path does not count)".
+// statSync follows links: a link to a regular file counts.
+function isRegularFile(p) {
+  try { return fsMod.statSync(p).isFile(); } catch { return false; }
+}
+function pathExists(p) {
   try { fsMod.statSync(p); return true; } catch { return false; }
 }
 
@@ -1021,7 +1072,7 @@ function sqliteBase(host) {
 // fail with an error that names `SCRML_DATA_DIR` and the database's recorded path."
 function sqliteFilePath(host, desc) {
   const base = sqliteBase(host);
-  if (!desc.target.startsWith("/") && base.recorded && !fileExists(base.root)) {
+  if (!desc.target.startsWith("/") && base.recorded && !pathExists(base.root)) {
     throw new Error(`scrml server: cannot locate database "${desc.target}" (declared in ${desc.file}): SCRML_DATA_DIR is not set and the root recorded at build (${base.root}) does not exist here — this build was moved. Set SCRML_DATA_DIR to the directory that holds your databases (§47.14)`);
   }
   return resolveSqlitePath(host, desc);
@@ -1695,11 +1746,13 @@ const TENANT_CATALOGUE = {
 };
 
 // s474 r1 (review F7): the catalogue questions pass the §19.10.6 gate like every other statement.
+// s487 r1: they are the one use of a database still `awaitingSeed` (`open(true)`) — the inspection
+// that has to pass before any other use reaches it.
 async function gatedRun(conn, text) {
-  if (!gated(conn)) return conn.open()(sqlText([text]));
+  if (!gated(conn)) return conn.open(true)(sqlText([text]));
   await conn.gate.acquire();
   try {
-    return await conn.open()(sqlText([text]));
+    return await conn.open(true)(sqlText([text]));
   } finally {
     conn.gate.release();
   }
@@ -1725,17 +1778,41 @@ async function tenantRelations(host, conn) {
   return out;
 }
 
+// s487 r1 (review MED-1) — a MISSING referenced database is not a whole-server refusal. SPEC §47.14
+// "Referenced databases at startup": "its `/_scrml/health` route SHALL answer `503` until every one
+// exists as a regular file … The server keeps running so the database can be seeded into it, and each
+// use of a still-missing database fails as §8.1.1 requires"; §14.8.10 item (3) sets its whole-server
+// refusal apart from that family: "except that the WHOLE server refuses, because an undeclared tenant
+// table fails open … where a missing database fails closed". So a connection marked `awaitingSeed`
+// (markReferencedMissing) is skipped while its file is not there: health answers 503 (`missing`),
+// every other route serves, and each use of it fails (`conn.open` → unseededUse). Fail closed once it
+// appears: an ordinary request that finds it there runs the check FIRST (one at a time), and only an
+// inspection that passes clears `awaitingSeed`; an undeclared tenant table (or a catalogue that cannot
+// be read) found then refuses the whole server, before any row of it is read.
+// The health body names counts only (the route is public): `refused` — tenant findings, i.e.
+// undeclared `tenant_id` relations plus databases that could not be inspected — and `missing` —
+// referenced databases not yet present (or present but not yet inspected).
 export function tenantGate(host, conns) {
-  let ok = conns.length === 0;
+  let ok = conns.length === 0;   // every database present and inspected clean (latched, the §14.8.10 Limit)
+  let checked = false;           // a check has completed
+  let refusing = false;          // a present database is refused: the WHOLE server answers 503
   let pending = null;
   let delay = 0;
   let nextAt = 0;
-  let count = 0;
+  let refused = 0;
+  let missing = 0;
   const logged = new Set();
   const once = (key, line) => { if (!logged.has(key)) { logged.add(key); logLine(host, line); } };
+  const backoff = () => {
+    delay = delay === 0 ? 1000 : Math.min(delay * 2, 30000);
+    nextAt = Date.now() + delay;
+  };
   async function check() {
     let found = 0;
+    let absent = 0;
+    const passed = [];
     for (const c of conns) {
+      if (c.awaitingSeed === true && !seededNow(host, c)) { absent++; continue; }
       const where = `${c.desc.driver}:${c.desc.target} (declared in ${c.desc.file})`;
       let names;
       try {
@@ -1749,30 +1826,43 @@ export function tenantGate(host, conns) {
         found++;
         once(`t:${where}:${n}`, `scrml server: E-DEPLOY-DB-TENANT-UNDECLARED — the database ${where} has the relation \`${n}\` carrying a \`tenant_id\` column outside the compilation's tenant set (empty on the bootstrap: a <schema> tenant_id column and <db tables=> are refused there), so its rows would reach every request. The server answers 503 until it is fixed: declare it in <schema> so the tenant floor scopes it, or rename the column (§14.8.10 item (3))`);
       }
+      if (names.length === 0) passed.push(c);
     }
-    count = found;
-    if (found === 0) {
-      ok = true;
-    } else {
-      delay = delay === 0 ? 1000 : Math.min(delay * 2, 30000);
-      nextAt = Date.now() + delay;
-    }
-    return ok;
+    // a seeded database is let through only by an inspection that passed
+    for (const c of passed) c.awaitingSeed = false;
+    refused = found;
+    missing = absent;
+    refusing = found > 0;
+    checked = true;
+    if (found === 0 && absent === 0) ok = true;
+    if (refusing) backoff();
+  }
+  function run() {
+    // s473 r1 (F7): a check that itself throws backs off too (it fails closed either way)
+    pending = check().catch((e) => {
+      logLine(host, `scrml server: the tenant check failed — ${messageOf(e)}`);
+      refusing = true;
+      checked = true;
+      backoff();
+    }).finally(() => { pending = null; });
+    return pending;
   }
   return {
-    get count() { return count; },
+    get count() { return refused; },
+    get missing() { return missing; },
+    // true when the server is healthy: every database present and inspected clean
+    get healthy() { return ok; },
+    // `force` (a /_scrml/health request): re-check now. Resolves true when ORDINARY requests are
+    // served — no present database is refused (a still-missing referenced one fails at its use).
     async admit(force) {
       if (ok) return true;
-      if (pending !== null) return pending;
-      if (!force && Date.now() < nextAt) return false;
-      // s473 r1 (F7): a check that itself throws backs off too (it fails closed either way)
-      pending = check().catch((e) => {
-        logLine(host, `scrml server: the tenant check failed — ${messageOf(e)}`);
-        delay = delay === 0 ? 1000 : Math.min(delay * 2, 30000);
-        nextAt = Date.now() + delay;
-        return false;
-      }).finally(() => { pending = null; });
-      return pending;
+      if (pending === null) {
+        const due = force || !checked
+          || (refusing ? Date.now() >= nextAt : conns.some((c) => c.awaitingSeed === true && seededNow(host, c)));
+        if (due) run();
+      }
+      if (pending !== null) await pending;
+      return checked && !refusing;
     },
   };
 }
@@ -1805,9 +1895,9 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
   const gate = tenantGate(host, [...new Set(conns)]);   // s474 r1: two scopes on one database are one connection
   // s487 (§47.14 "Referenced databases at startup"): "At startup it SHALL print one error per
   // missing one, naming the path and the declaring file". The server keeps running so the file can
-  // be seeded into it; until then the tenant gate cannot inspect it and answers 503 (§14.8.10
-  // item (3), "or a database cannot be inspected"), re-checking on each /_scrml/health request.
-  for (const c of new Set(conns)) referencedMissingAtStartup(host, c);
+  // be seeded into it: /_scrml/health answers 503 until it is there and inspected, other routes
+  // serve, and each use of it fails (§8.1.1) — r1, review MED-1 (tenantGate).
+  for (const c of new Set(conns)) markReferencedMissing(host, c);
   const byChannel = new Map();
   for (const ch of channels) byChannel.set(CHANNEL_PREFIX + ch.name, ch);
   const websocket = channelSockets(host, channels, host[CHANNEL_LOG_TEST_HOOK] ?? {});
@@ -1824,7 +1914,7 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
           admitted = false;
         }
         if (path === "/_scrml/health") {
-          return admitted ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { error: "Service Unavailable", undeclared: gate.count });
+          return admitted && gate.healthy ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { error: "Service Unavailable", refused: gate.count, missing: gate.missing });
         }
         if (!admitted) return jsonResponse(host, 503, FIXED[503]);
       }
