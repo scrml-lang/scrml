@@ -73,7 +73,7 @@
  * why and what was measured.
  */
 
-import { Database } from "bun:sqlite";
+import { Database, constants } from "bun:sqlite";
 import {
   closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync,
 } from "node:fs";
@@ -582,14 +582,40 @@ function tenantScan(core: any, root: string, sources: Map<string, string>): Diag
  * the first one that names a database with tables is reported, and the message suggests the path
  * relative to the declaring file. Only a regular file is opened (read-only): a FIFO would block the
  * compile, so anything else counts as not a database here.
+ *
+ * r1 (#2256 review N1): the sentence counts TABLES ("holds no tables" / "has tables"), not views —
+ * unlike the owned-empty sentence's "holds no tables or views" (the runtime's `inspectSeed`).
+ * r1 (#2256 review LOW-3, PA D3): the files read here are mostly NOT the program's database, so the
+ * read writes nothing beside them. `{ readonly: true }` does not ensure that: opening a WAL-mode
+ * database creates its `-wal` / `-shm` (measured, Bun 1.4.3). The read is by URI, read-only:
+ * `immutable=1` when no `-wal` and no `-journal` is beside the file (the main file is then the whole
+ * database; no lock, no `-shm`), `mode=ro` through a `-wal` that has its `-shm` (a live writer:
+ * an immutable read would miss what is still in the WAL), and not at all for a `-wal` without its
+ * `-shm` (reading it would create one) — that counts as unreadable here.
  */
-function sqliteRelationCount(path: string): number {
-  // -1: missing, not a regular file, or unreadable; 0: no table or view; n ≥ 1
-  try { if (!statSync(path).isFile()) return -1; } catch { return -1; }
+function sqliteUri(path: string, query: string): string {
+  const p = path.split("\\").join("/");
+  const encoded = p.split("/").map((seg) => encodeURIComponent(seg).replace(/%3A/gi, ":")).join("/");
+  return "file:" + (/^[A-Za-z]:/.test(p) ? "/" : "") + encoded + query;
+}
+function sqliteTableCount(path: string): number {
+  // -1: missing, not a regular file, or unreadable without writing beside it; 0: no table; n ≥ 1
+  let size: number;
   try {
-    const db = new Database(path, { readonly: true });
+    const st = statSync(path);
+    if (!st.isFile()) return -1;
+    size = st.size;
+  } catch {
+    return -1;
+  }
+  if (size === 0) return 0;   // an empty file is an empty database; nothing to open
+  const hasWal = existsSync(path + "-wal");
+  if (hasWal && !existsSync(path + "-shm")) return -1;
+  const query = !hasWal && !existsSync(path + "-journal") ? "?immutable=1" : "?mode=ro";
+  try {
+    const db = new Database(sqliteUri(path, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
     try {
-      const r = db.query("SELECT count(*) AS n FROM sqlite_master WHERE type IN ('table', 'view')").get() as { n: number } | null;
+      const r = db.query("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get() as { n: number } | null;
       return r ? Number(r.n) : -1;
     } finally {
       db.close();
@@ -628,7 +654,7 @@ function dbPathElsewhereScan(core: any, root: string, sources: Map<string, strin
     const key = `${declaring}\0${used}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const usedCount = sqliteRelationCount(used);
+    const usedCount = sqliteTableCount(used);
     if (usedCount > 0) continue;
     const bases: Array<[string, string | null]> = [
       ["the working directory", cwd],
@@ -639,7 +665,7 @@ function dbPathElsewhereScan(core: any, root: string, sources: Map<string, strin
       if (base === null) continue;
       const alt = resolve(base, t);
       if (alt === used) continue;
-      const altCount = sqliteRelationCount(alt);
+      const altCount = sqliteTableCount(alt);
       if (altCount <= 0) continue;
       let suggestion = relative(dirname(declaring), alt).split(sep).join("/");
       if (!suggestion.startsWith(".")) suggestion = "./" + suggestion;
@@ -647,7 +673,7 @@ function dbPathElsewhereScan(core: any, root: string, sources: Map<string, strin
       const at = src !== undefined && src.indexOf(t) >= 0 ? lineCol(src, src.indexOf(t)) : undefined;
       out.push({
         severity: "warning", code: "W-DB-PATH-RESOLVES-ELSEWHERE",
-        message: `\`${t}\` in ${shown(declaring)} resolves against the directory of that file (§8.1.1) to \`${used}\`, which ${usedCount < 0 ? "does not exist" : "has no tables"} — that is the database this program uses. Resolved from ${label} (\`${base}\`) the same path names \`${alt}\`, which has ${altCount} table${altCount === 1 ? "" : "s"} or view${altCount === 1 ? "" : "s"}. If that is your database, write the path relative to this file: \`"${suggestion}"\`.`,
+        message: `\`${t}\` in ${shown(declaring)} resolves against the directory of that file (§8.1.1) to \`${used}\`, which ${usedCount < 0 ? "does not exist" : "has no tables"} — that is the database this program uses. Resolved from ${label} (\`${base}\`) the same path names \`${alt}\`, which has ${altCount} table${altCount === 1 ? "" : "s"}. If that is your database, write the path relative to this file: \`"${suggestion}"\`.`,
         file: declaring, line: at?.line, col: at?.col,
       });
       break;
