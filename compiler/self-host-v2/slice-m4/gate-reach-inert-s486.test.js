@@ -210,3 +210,144 @@ renders <g><foreignObject><*email/></foreignObject></g>`;
     expect(out).not.toContain("never constructed");
   });
 });
+
+// ---------------------------------------------------------------------------
+// S486 (lane s486-gate-template-rule) — the #2232 review's LOW-2: two parts of the inert rule its tests did not
+// pin (a mutant of each survived them). M1: an element INSIDE template content keeps its children inert
+// (core.scrml childPositions, `posInert(p) ||`). M2: a use standing in inert content passes on inert slot
+// content (core.scrml slotContentPos, `|| posInert(p)`).
+// ---------------------------------------------------------------------------
+describe("pins — the inert flag is carried down (review LOW-2 mutants M1, M2)", () => {
+  test("M1 — a use nested in elements inside the content (`<template><span><b><kq/></b></span></template>`) is not named; the live kid is kids[1]", async () => {
+    const { js, rt } = await load(prog(W(`<div><template><span><b><kq/></b></span></template><kq/></div>`), `<*w/>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(shared_w\w*\(\)\.kids\[1 \/\* kq \*\/\], 1 \/\* email \*\/\)$/);
+    expect(instancesOf(rt, "kq").length).toBe(1);
+    type($("input"), "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+
+  test("M2 — content passed on out of a `<template>` (`y` renders `<template><x><slot/></x></template>`, x's `<slot/>` live): inert, nothing gates", async () => {
+    const X = `<x note:string="x">\n    let <z:int=0/>\n</>\nrenders <div><slot/></div>`;
+    const Y = `<y note:string="y">\n    let <z:int=0/>\n</>\nrenders <template><x><slot/></x></template>`;
+    const { js } = await load(prog(`let <email:string="" req length(>=5)/>\n${X}\n${Y}`, `<y><input type="email" bind:value=@email/></y>`));
+    expect(gateList(js)).toBe("");
+    expect(document.querySelectorAll("input").length).toBe(0);
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S486 (lane s486-gate-template-rule) — RULED (ruling:user-voice-scrml.md-S486-inert-template-not-gated), SPEC
+// §55.17.3 "The HTML form owner": a control inside an HTML `<template>`'s content does not join the gate of the
+// form its `form` attribute names either; S472's "mounted or not" stays for a control the page can mount (an
+// `if=`-hidden one). The #2232 review's LOW-1: lower.scrml programExt walked the program's markup with no inert
+// cut, so a `form="f"` control in a `<template>` kept f blocked forever (no input in the page, blocked empty and
+// "filled").
+// ---------------------------------------------------------------------------
+describe("the HTML form owner (`form=\"id\"`) and inert content (§55.17.3, S486 ruling Q2)", () => {
+  const owner = (outside) => `<program>
+let <calls:int=0/>
+let <show:boolean=false/>
+let <email:string="" req length(>=5)/>
+function save() { @calls = @calls + 1; }
+<main id="o">
+<form id="f" onsubmit=save()><button type="submit">s</button></form>
+${outside}
+<b id="after">\${@calls}</b>
+</main>
+</program>
+`;
+  const CTL = `<input type="email" form="f" bind:value=@email/>`;
+
+  test("Q2 repro — a `form=\"f\"` control inside a `<template>` outside f: f's gate is empty and the submit runs", async () => {
+    const { js } = await load(owner(`<template>${CTL}</template>`));
+    expect(gateList(js)).toBe("");
+    expect(document.querySelectorAll("input").length).toBe(0);
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+
+  test("…nested in elements and an `if=` arm inside the content: still inert, still not joined", async () => {
+    const { js } = await load(owner(`<template><div><p if=@show>${CTL}</p></div></template>`));
+    expect(gateList(js)).toBe("");
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+
+  test("…a `form=\"f\"` control in f's OWN `<template>` content joins nothing either", async () => {
+    const src = owner("").replace(`<form id="f" onsubmit=save()>`, `<form id="f" onsubmit=save()><template>${CTL}</template>`);
+    const { js } = await load(src);
+    expect(gateList(js)).toBe("");
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+
+  test("S472 \"mounted or not\" kept — an `if=`-hidden `form=\"f\"` control still joins f: blocked while required and empty", async () => {
+    const { js } = await load(owner(`<div if=@show>${CTL}</div>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
+    expect(document.querySelectorAll("input").length).toBe(0);
+    expect(submit().defaultPrevented).toBe(true);
+    expect(after()).toBe("0");
+  });
+
+  test("control — the same control live outside f joins it: blocked empty, runs when filled", async () => {
+    const { js } = await load(owner(CTL));
+    expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
+    expect(submit().defaultPrevented).toBe(true);
+    expect(after()).toBe("0");
+    type($("input"), "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+
+  test("a `template` in SVG is a foreign element: a `form=\"f\"` control in its `foreignObject` stays live and joins f", async () => {
+    const { js } = await load(owner(`<svg><template><foreignObject>${CTL}</foreignObject></template></svg>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
+  });
+
+  test("an HTML `<template>` back in HTML (`<svg><foreignObject><template>…`) is inert: not joined (printed gate; happy-dom refuses this page)", () => {
+    const js = mods.print.printProgram(clean(owner(`<svg><foreignObject><template>${CTL}</template></foreignObject></svg>`)), "o.client.js", "scrml-runtime.js").js;
+    expect(gateList(js)).toBe("");
+  });
+
+  // #2237 review LOW-1: programExt's cut also reads the `<slot/>` position table (core.scrml slotContentPos), so
+  // slot content is judged where the used declaration's `<slot/>` stands. Mutant M2 (programExt handed an EMPTY
+  // slot-position table) passed every test above and returned these shapes to blocked-forever (fail closed).
+  const withX = (renders, outside) =>
+    owner(outside).replace(`function save()`, `<x note:string="x">\n    let <z:int=0/>\n</>\nrenders ${renders}\nfunction save()`);
+  const printed = (src) => mods.print.printProgram(clean(src), "o.client.js", "scrml-runtime.js").js;
+
+  test("M2 pin (A10) — a `form=\"f\"` control in slot content placed at an inert `<slot/>` (`<div><template><slot/></template></div>`): not joined, the submit runs", async () => {
+    const { js } = await load(withX(`<div><template><slot/></template></div>`, `<x>${CTL}</x>`));
+    expect(gateList(js)).toBe("");
+    expect(document.querySelectorAll("input").length).toBe(0);
+    expect(submit().defaultPrevented).toBe(false);
+    expect(after()).toBe("1");
+  });
+
+  test("…control: the same slot content at a live `<slot/>` joins f (blocked empty, runs when filled)", async () => {
+    const { js } = await load(withX(`<div><slot/></div>`, `<x>${CTL}</x>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
+    expect(submit().defaultPrevented).toBe(true);
+    expect(after()).toBe("0");
+    type($("input"), "valid@example.com");
+    submit();
+    expect(after()).toBe("1");
+  });
+
+  // B2 / B3: `x` renders `<template><slot/></template>` and is used once in HTML (its `<template>` is HTML: the
+  // slot inert) and once in SVG (a foreign `template`: the slot live). Slot content is judged per use.
+  test("M2 pin (B2) — x used in HTML and in SVG, the control in the SVG use's slot content: live there, joins f", () => {
+    const js = printed(withX(`<template><slot/></template>`,
+      `<x><i>a</i></x><svg><x><foreignObject>${CTL}</foreignObject></x></svg>`));
+    expect(gateList(js)).toMatch(/^rt\.validity\(inst\$, \d+ \/\* email \*\/\)$/);
+  });
+
+  test("M2 pin (B3) — the same pair, the control in the HTML use's slot content: inert there, not joined", () => {
+    const js = printed(withX(`<template><slot/></template>`,
+      `<x>${CTL}</x><svg><x><foreignObject><i>a</i></foreignObject></x></svg>`));
+    expect(gateList(js)).toBe("");
+  });
+});
