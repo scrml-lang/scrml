@@ -4520,3 +4520,15 @@ flagged `(deputy)`, observation-only, recording an agent that landed while the P
 [4130] find · S485 coverage breakdown: UNSUPPORTED 491 = long flat tail (49 clusters, max clean unlock ~14); NOT-TWINNED 628, 426 translator-only; fix-s66 best yield · ~/.cache/scrml/review/s485-unsupported-breakdown/breakdown.md · → hand-off §7
 [4131] lesson · S485: lane agents refuse --no-verify relayed by the PA (CLAUDE.md needs explicit user auth); merge-queue entry shows autoMergeRequest null (not a drop); check every SPEC clause against both impls · → hand-off §8
 [4132] state · S485 wrap: main d6edb1c32 + wrap PR; conformance 917/3/0 (fresh, cc8e7a94d); in flight: lane s485-inert-handle-refuse, PR #2214 under review; next = coverage lanes A/B/C per breakdown · ACCESS ENDS ~2026-12-10
+[4133] ruling · S486-o38-item-position (owner-delegated "your rec on O38"): program/page/channel/db/theme bodies are item positions · → SPEC §66.5.4 #2219 · @adv:O38
+[4134] ruling · S486-on-mount-case-migrate · S486-given-after-pattern-refused (INTERIM) · → #2223 · @as:ruled
+[4135] ruling · S486 @apply ×4: `;` optional, quote/backslash reject, own-only dedup, any case · → #2224
+[4136] ruling · S486-value-match-void-arm-error (beside a value arm only) · → #2229
+[4137] ruling · S486-fix-literal-int-from-uses · → #2233
+[4138] ruling · S486-inert-template-not-gated ("your recs"): inert <template> controls not gated; form="id" exception to S472 · → #2237 #2239 #2243
+[4139] pa-ruled · S486 veto list: given-guard-arm-covers-nothing (#2221); landed-with-preexisting-MED #2226 #2239 #2222(MED-R5); accepted PASS→NT drops (#2222 r4/r5, #2233); #2229 case split; §55.17.2 PARTIAL · → hand-off §3
+[4140] land · S486 analyze: #2218 #2226 #2229 #2239 (#2243 pending) · parse/lex: #2221 #2227 #2235 #2240 · lower/print: #2214 #2232 #2237 · css: #2224 · scrml fix: #2222 #2225 #2233 #2242 · spec/conformance: #2219 #2223 #2230 · @as:landed
+[4141] find · S486: two validation fail-opens (inert template control → novalidate + empty gate; state-child renders via <*x/>) closed by #2239 #2243; #2232 made the first reachable (PA merged it LOW-only — lesson)
+[4142] find · S486 coverage: breakdown.md NT rows "engine-self" are §51.3 named machines (not <E/> mounts), "ast-mismatch" mostly not locator bugs · → owner Qs hand-off §4
+[4143] lesson · S486: a merge-queued PR can be CI-red for hours (#2229) — check statusCheckRollup; reviewed PRs collide semantically after merge-main (#2229×#2227) — full slices after every merge-main; PA accepted a lane premise unverified (#2233 bind:value) — verify against impl#1's emitter
+[4144] state · S486 wrap: main + wrap PR; bootstrap conformance PASS 942 / FAIL 12; in flight #2243; next = analyze held items + parse/translator/lower lanes per hand-off §7; owner Qs §4 (named machines, untyped value match, markup `;`, BigInt, O-1)
