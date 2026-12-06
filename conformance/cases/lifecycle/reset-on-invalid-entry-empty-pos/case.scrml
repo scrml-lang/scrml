@@ -1,5 +1,5 @@
 // §6.8.4 rule 2 — an empty list.
 <program>
-  <page reset-on=[]> = 1
-  <p>${@page}</p>
+  <pageNo reset-on=[]> = 1
+  <p>${@pageNo}</p>
 </program>
