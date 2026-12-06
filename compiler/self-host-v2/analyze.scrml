@@ -28322,6 +28322,11 @@ ${
         // reported once, at the arm (liftPathsMsg) — not here
         if (valueArm && tails.indexOf(s.nid) >= 0) return st;
         if (valueArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in the block of a `match` / `!{}` arm whose value is used is not the arm's closing statement — §18.5: \"`lift` in an arm block designates that arm's value at most once on any path\" (a second `lift` on one path is E-LIFT-002, §10.1). The bootstrap builds an arm whose LAST statement is its one `lift` (`.B :> { log(); lift 2; }`); a `lift` inside a nested block of the arm is not in the bootstrap yet (g-boot-arm-lift-per-path-s486): compute the value into a local and end the arm with `lift` of it");
+        // s486 (lane s486-analyze-folds; #2221 review NIT-2): a statement arm's `lift` with no bound loop
+        // around it, in a bare `function` body, is §10.4's E-SYNTAX-002 ("`lift` inside a bare `function
+        // name() { ... }` body SHALL be a compile error (E-SYNTAX-002)") — the code a guard arm's `lift`
+        // (resolved outside armLift, NoLift) already gets below; one code for one fault
+        if (inArm && inBareFunction(env)) return addDiag(st, env.file, s.span, "E-SYNTAX-002", "`lift` is not valid inside a bare `function` body (§10.4) — a `function` returns its value. Bind the loop as a value and return it (`const xs = for (…) { … lift e; … }; return xs;`, §49.6), or `return` the value and lift it at the call site");
         if (inArm) return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "this `lift` in a statement-position `match` / `!{}` arm block appends to nothing: a statement arm's `lift` goes to the nearest enclosing bound loop (§49.6 rule 7: `const xs = for (…) { match e { .A :> { lift 1; } … } };`), and none encloses this one (a Tier-0 `" + "$" + "{ for … }` loop's statement arms are not in the bootstrap yet)");
         // §10.4 / §49.6.2: "`lift` inside a loop body inside a bare `function` SHALL be a
         // compile error (E-SYNTAX-002) … unless the loop is bound" — a bare `function` body

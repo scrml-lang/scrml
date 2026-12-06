@@ -700,3 +700,25 @@ function f(k: K, b: bool) -> int {
     expect(r[0].message).toContain("or by a `lift` followed by statements");
   });
 });
+
+// #2221 review NIT-2 — a statement-position arm's `lift` with no bound loop: a guard arm and a plain arm
+// get ONE code. In a bare `function` body that is §10.4's: "`lift` inside a bare `function name() { ... }`
+// body SHALL be a compile error (E-SYNTAX-002)"; outside one (a handler) the bootstrap's INTERIM refusal.
+describe("s486-analyze-folds — a statement arm's `lift` with nowhere to go: one code for guard and plain arms", () => {
+  const errs = (src) => run(src).diags.filter((d) => d.severity === "Error").map((d) => d.code);
+  const fnArm = (arm) => prog(`function f(n: int | not, k: K) {
+    match k {
+        ${arm},
+        .A :> { @log = "a"; },
+        else :> { @log = "z"; }
+    }
+}`);
+  test("in a bare `function` body: E-SYNTAX-002 for both", () => {
+    expect(errs(fnArm(`given n :> { lift n; }`))).toEqual(["E-SYNTAX-002"]);
+    expect(errs(fnArm(`.B(m) :> { lift m; }`))).toEqual(["E-SYNTAX-002"]);
+  });
+  test("in an event handler (no function): the INTERIM refusal", () => {
+    const hArm = (arm) => `<program>\n${TYPES}let <log:string=""/>\nlet <k:K=.A/>\n<button onclick={ match @k { ${arm}, .A :> { @log = "a"; }, else :> { @log = "z"; } }; }>go</button>\n</program>\n`;
+    expect(errs(hArm(`.B(m) :> { lift m; }`))).toEqual([UNSUP]);
+  });
+});
