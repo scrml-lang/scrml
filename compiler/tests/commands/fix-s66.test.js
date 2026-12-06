@@ -2115,11 +2115,16 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     expect(r.output).toContain(`<label:string=(match @level { .Low :> "g",  .High :> "r" })/>`);
   });
 
-  test("a value `match` whose arm strings hold runs of whitespace is located, the strings byte-preserved (S487 LOW-1)", () => {
+  test("a value `match` whose arm strings hold runs of whitespace is located, the strings byte-preserved (S487 LOW-1, LOW-2)", () => {
     const r = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g  h",  .High :> "r   t" }\n<p>\${@label}</p>\n</program>\n`);
     expect(reasons(r)).not.toContain(NOT_VERIFIED);
     expect(r.output).toContain(`<label:string=(match @level { .Low :> "g  h",  .High :> "r   t" })/>`);
     expect(fix(r.output).output).toBe(r.output);
+    // a template literal arm: its spacing, interpolation included, is written as is (S487 LOW-2)
+    const tl = fix(`${levelDecl}<n>: number = 1\nconst <label>: string = match @level { .Low :> \`g  \${ @n +1 }  h\`, .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(tl)).not.toContain(NOT_VERIFIED);
+    expect(tl.output).toContain("<label:string=(match @level { .Low :> `g  ${ @n +1 }  h`, .High :> \"r\" })/>");
+    expect(fix(tl.output).output).toBe(tl.output);
     // a raw TAB in an arm string: impl#1's token join re-spells it as the escape `\t` — a different text,
     // so the extent is not verified and the site is left untouched (fails closed, as a re-quoted string does)
     const t = fix(`${levelDecl}const <label>: string = match @level { .Low :> "g\th", .High :> "r" }\n<p>\${@label}</p>\n</program>\n`);
@@ -2154,6 +2159,13 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
     // ... also when the text OUTSIDE the literals is spaced identically (no comparison path is looser)
     expect(sameInitReading(p(`match @l { .A :> "x  y" }`), p(`match @l { .A :> "x y" }`))).toBe(false);
     expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User{ name: "a b" } ]`))).toBe(false);
+    // a template literal and a single-quoted string are literals too: their spacing is kept (S487 LOW-2)
+    expect(sameInitReading(p("match @l { .A :> `x  y` }"), p("match @l { .A :> `x y` }"))).toBe(false);
+    expect(sameInitReading(p("match @l { .A :> `x y` }"), p("match @l { .A :> `xy` }"))).toBe(false);
+    expect(sameInitReading(p("match @l { .A :> `x  ${@n} y` }"), p("match @l { . A :> `x  ${@n} y` }"))).toBe(true);
+    expect(sameInitReading(p("match @l { .A :> `it's  x` }"), p("match @l { .A :> `it's x` }"))).toBe(false);
+    expect(sameInitReading(p("[ User{ name: `a  b` } ]"), p("[ User{ name: `a b` } ]"))).toBe(false);
+    expect(sameInitReading(p(`match @l { .A :> 'x  y' }`), p(`match @l { .A :> 'x y' }`))).toBe(false);
     expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User { name : "a b" } ]`))).toBe(false);
     expect(sameInitReading(p(`[ User{ name: "a  b" } ]`), p(`[ User { name : "a  b" } ]`))).toBe(true);
     // an escape hatch: the same text spaced differently, and a different text
