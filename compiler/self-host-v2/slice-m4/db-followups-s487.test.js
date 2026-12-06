@@ -6,7 +6,8 @@
 // rt.envelope / rt.query), so no program is compiled here.
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
 import { post, plainRespond } from "./server-artifact-harness.js";
@@ -90,6 +91,115 @@ describe("item 1: an empty seeded file is still awaiting its seed (§8.1.1 owned
     exec(s.file, ["CREATE VIEW v AS SELECT 1 AS one"]);
     expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
     expect(s.conn.awaitingSeed).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Item 1, r1 (PR #2256 review MED-1, PA decision D2) — the inspection of a referenced file that is
+// still awaiting its seed must not touch the file. Before r1 the emptiness question went through
+// the handle's own cached connection (`conn.open(true)`): the connection stayed on the OLD inode, so
+// a seed by `mv` / `cp` over a `touch`ed file was never seen (health 503 forever), and opening it set
+// WAL mode, turning the 0-byte file into a 4 KB database with `-wal` / `-shm` beside it. A
+// referencing handle never opens its file before admission: the inspection reads it through a
+// throwaway read-only connection that creates and writes nothing, and the handle's own connection
+// opens only after the inspection passed.
+// ---------------------------------------------------------------------------
+describe("item 1 r1: the inspection of a file awaiting its seed never touches it (MED-1)", () => {
+  const seedFile = (dir, name, ddl, wal = false) => {
+    const f = join(dir, name);
+    const db = new Database(f);
+    if (wal) db.exec("PRAGMA journal_mode = WAL");
+    for (const d of ddl) db.exec(d);
+    db.close();
+    return f;
+  };
+  const listing = (dir) => readdirSync(dir).sort().map((n) => `${n}:${statSync(join(dir, n)).size}`).join(" ");
+  const sum = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
+  test("touch → request → mv a clean seed over it: admitted at the next check, and the seed's rows are served", async () => {
+    const s = startMissing("mv-seed");
+    writeFileSync(s.file, "");
+    expect(await ordinary(s.srv)).toBe(404);
+    expect((await health(s.srv))[0]).toBe(503);
+    const side = freshDir("mv-seed-src");
+    renameSync(seedFile(side, "seed.db", ["CREATE TABLE log (a INTEGER)", "INSERT INTO log (a) VALUES (9)"]), s.file);
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(s.conn.awaitingSeed).toBe(false);
+    expect(await rt.query(s.conn, "all", rt.sqlText(["SELECT a FROM log"]), [], [])).toEqual([{ a: 9 }]);
+  });
+  test("touch → request → cp a clean seed over it (same inode, new bytes): admitted at the next ORDINARY request", async () => {
+    const s = startMissing("cp-seed");
+    writeFileSync(s.file, "");
+    expect(await ordinary(s.srv)).toBe(404);
+    expect((await health(s.srv))[0]).toBe(503);
+    const side = freshDir("cp-seed-src");
+    copyFileSync(seedFile(side, "seed.db", ["CREATE TABLE log (a INTEGER)", "INSERT INTO log (a) VALUES (4)"]), s.file);
+    expect(await ordinary(s.srv)).toBe(404);   // the file changed since it was found empty: inspected at once, no backoff
+    expect(s.conn.awaitingSeed).toBe(false);
+    expect(await rt.query(s.conn, "all", rt.sqlText(["SELECT a FROM log"]), [], [])).toEqual([{ a: 4 }]);
+  });
+  test("touch → request → mv a seed carrying an undeclared tenant table: the WHOLE server refuses", async () => {
+    const s = startMissing("mv-tenant");
+    writeFileSync(s.file, "");
+    expect(await ordinary(s.srv)).toBe(404);
+    const side = freshDir("mv-tenant-src");
+    renameSync(seedFile(side, "seed.db", ["CREATE TABLE orders (id INTEGER, tenant_id INTEGER)"]), s.file);
+    expect(await ordinary(s.srv)).toBe(503);
+    const [hs, hb] = await health(s.srv);
+    expect([hs, hb.refused, hb.missing]).toEqual([503, 1, 0]);
+    expect(s.conn.awaitingSeed).toBe(true);
+  });
+  test("the inspection writes nothing: a 0-byte file stays 0 bytes with nothing beside it", async () => {
+    const s = startMissing("no-touch-empty");
+    writeFileSync(s.file, "");
+    const before = listing(s.root);
+    expect(await ordinary(s.srv)).toBe(404);
+    expect((await health(s.srv))[0]).toBe(503);
+    expect((await health(s.srv))[0]).toBe(503);
+    expect(listing(s.root)).toBe(before);
+    expect(statSync(s.file).size).toBe(0);
+  });
+  test("the inspection writes nothing: a refused WAL-mode seed keeps its bytes, and no -wal / -shm appears", async () => {
+    const s = startMissing("no-touch-wal");
+    seedFile(s.root, "app.db", ["CREATE TABLE orders (id INTEGER, tenant_id INTEGER)"], true);
+    const before = listing(s.root);
+    const hash = sum(s.file);
+    expect(await ordinary(s.srv)).toBe(503);
+    expect((await health(s.srv))[0]).toBe(503);
+    expect(listing(s.root)).toBe(before);
+    expect(sum(s.file)).toBe(hash);
+  });
+  test("a rollback-journal seed that holds only a view stays byte-identical through the inspection that admits it", async () => {
+    const s = startMissing("no-touch-view");
+    seedFile(s.root, "app.db", ["CREATE VIEW v AS SELECT 1 AS one"]);
+    const before = listing(s.root);
+    const hash = sum(s.file);
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(listing(s.root)).toBe(before);   // admitted, but the handle has not opened it yet
+    expect(sum(s.file)).toBe(hash);
+  });
+  test("a live WAL writer's uncheckpointed tables are seen (the inspection is not a stale snapshot)", async () => {
+    const s = startMissing("live-wal");
+    const w = new Database(s.file);
+    try {
+      w.exec("PRAGMA journal_mode = WAL");
+      w.exec("CREATE TABLE orders (id INTEGER, tenant_id INTEGER)");
+      expect(existsSync(s.file + "-wal")).toBe(true);
+      const [hs, hb] = await health(s.srv);
+      expect([hs, hb.refused, hb.missing]).toEqual([503, 1, 0]);
+    } finally {
+      w.close();
+    }
+  });
+  test("while the file stays empty, ordinary requests re-inspect under the §14.8.10 backoff; health re-checks at once", async () => {
+    let inspections = 0;
+    const s = startMissing("empty-backoff", { [rt.SEED_INSPECT_TEST_HOOK]: () => { inspections++; } });
+    writeFileSync(s.file, "");
+    expect(await ordinary(s.srv)).toBe(404);
+    expect(inspections).toBe(1);
+    for (let i = 0; i < 5; i++) expect(await ordinary(s.srv)).toBe(404);
+    expect(inspections).toBe(1);             // unchanged and inside the 1 s backoff: not inspected again
+    expect((await health(s.srv))[0]).toBe(503);
+    expect(inspections).toBe(2);             // health forces a check
   });
 });
 
