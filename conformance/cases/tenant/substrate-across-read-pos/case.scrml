@@ -17,5 +17,5 @@
             return "ok";
         }
     }
-    <button onclick=${ login("a@x") }>log in</button>
+    <button onclick=${ login("a@x") !{ .Transport(_) :> return } }>log in</button>
 </program>

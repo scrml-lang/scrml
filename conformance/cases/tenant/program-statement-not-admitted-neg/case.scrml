@@ -10,5 +10,5 @@
             return 1;
         }
     }
-    <button onclick=${ setup() }>setup</button>
+    <button onclick=${ setup() !{ .Transport(_) :> return } }>setup</button>
 </program>

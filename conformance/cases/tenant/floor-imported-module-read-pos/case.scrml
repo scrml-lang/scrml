@@ -6,5 +6,5 @@
     ${
         import { listAssets } from './admin.scrml';
     }
-    <button onclick=${ listAssets() }>list</button>
+    <button onclick=${ listAssets() !{ .Transport(_) :> return } }>list</button>
 </program>
