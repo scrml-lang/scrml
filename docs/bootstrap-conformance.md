@@ -7,30 +7,30 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2042 of 2042 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2044 of 2044 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 942 | 46.1% |
+| PASS | 943 | 46.1% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 12 | 0.6% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 615 | 30.1% |
-| UNSUPPORTED | 473 | 23.2% |
+| UNSUPPORTED | 474 | 23.2% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 954; of those, 942 hold (98.7%). Runtime half executed on the bootstrap for 324 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 955; of those, 943 hold (98.7%). Runtime half executed on the bootstrap for 325 case(s).
 
-- **Vacuous** passes: 20 of 942 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **922**.
+- **Vacuous** passes: 20 of 943 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **923**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 12; the other 11 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 473.
+UNSUPPORTED by reason: bootstrap-unsupported 474.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **938** — PASS 570 · FAIL 12 · UNSUPPORTED 356. Twin holds 570 (non-vacuous 555). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **940** — PASS 571 · FAIL 12 · UNSUPPORTED 357. Twin holds 571 (non-vacuous 556). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 7 replace a twin's expectations · 14 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -212,7 +212,7 @@ NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
 | loop | 8 | 3 | · | 1 | · | 2 | 2 | · | · |
 | maps | 13 | · | · | · | · | 13 | · | · | · |
 | markup-handler | 89 | 31 | · | · | · | 55 | 3 | · | · |
-| match-block | 25 | 17 | · | · | · | 6 | 2 | · | · |
+| match-block | 27 | 18 | · | · | · | 6 | 3 | · | · |
 | match-codes | 35 | 26 | · | · | · | · | 9 | · | · |
 | match-identifier | 1 | · | · | · | · | 1 | · | · | · |
 | match-leave | 46 | 28 | · | · | · | 9 | 9 | · | · |
@@ -283,7 +283,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (942)
+### PASS / CODES-ONLY (943)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -841,6 +841,7 @@ none
 - `match-block/s478-match-in-ul-no-wrapper` — PASS · TWIN
 - `match-block/value-arm-void-tail-positions-neg` — PASS
 - `match-block/value-decl-block-arm-keyword-prefixed-tail` — PASS · TWIN
+- `match-block/value-decl-block-arm-lift-after-for` — PASS · TWIN (also emitted, unasserted: W-UNUSED-BINDING)
 - `match-block/value-decl-block-arm-raw` — PASS · TWIN
 - `match-block/value-decl-block-arm-variant` — PASS · TWIN
 - `match-block/value-decl-block-arm-void-tail-neg` — PASS · TWIN
@@ -1228,7 +1229,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (473)
+### UNSUPPORTED (474)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1454,6 +1455,7 @@ none
 - `markup-handler/s457-unquoted-member-chain-condition` — twin · bootstrap-unsupported: member access `.ok` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `match-block/inline-markup-match` — twin · bootstrap-unsupported: lifting MARKUP is in the bootstrap only in a Tier-0 `${ for (…) { … lift <li>…</li>; … } }` in markup (§17.4) — here the nearest bound loop builds a tape of values; markup is not a value in the bootst
 - `match-block/member-access-subset-dead-arm` — twin · bootstrap-unsupported: the validator `oneOf` on the field `role` is a refinement checked wherever a value of the type is built (§53.6.1: E-CONTRACT-001 at compile time, E-CONTRACT-001-RT at run time) — an enum subset (§53.1
+- `match-block/value-decl-block-arm-lift-anchors` — twin · bootstrap-unsupported: member access `.n` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `match-codes/e-match-effect-forbidden-neg` — twin · bootstrap-unsupported: markup standing as a statement in a `${ … }` logic block (bare markup, an implied-`lift` arm, §10) is not in the bootstrap — write the markup in the body, under `if=` (§17.1) or `<each>` (§17.7)
 - `match-codes/e-match-effect-forbidden-pos` — twin · bootstrap-unsupported: markup standing as a statement in a `${ … }` logic block (bare markup, an implied-`lift` arm, §10) is not in the bootstrap — write the markup in the body, under `if=` (§17.1) or `<each>` (§17.7)
 - `match-codes/e-match-on-required-neg` — twin · bootstrap-unsupported: markup standing as a statement in a `${ … }` logic block (bare markup, an implied-`lift` arm, §10) is not in the bootstrap — write the markup in the body, under `if=` (§17.1) or `<each>` (§17.7)
