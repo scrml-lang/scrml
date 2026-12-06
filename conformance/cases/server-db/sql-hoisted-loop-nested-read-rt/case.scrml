@@ -14,7 +14,7 @@
     // §8.10 Tier 2: the loop body's single keyed `?{}` read is rewritten to one
     // `WHERE IN (…)` pre-fetch + a per-iteration Map lookup WHEREVER it sits in the
     // body — inside an `if`, an `else`, an `else if`, a nested `if`, an inner loop.
-    function inIf(items) {
+    function inIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -26,7 +26,7 @@
         }
         return out.join(",");
     }
-    function inElse(items) {
+    function inElse(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -38,7 +38,7 @@
         }
         return out.join(",");
     }
-    function elseIf(items) {
+    function elseIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -50,7 +50,7 @@
         }
         return out.join(",");
     }
-    function nestedIf(items) {
+    function nestedIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -62,7 +62,7 @@
         }
         return out.join(",");
     }
-    function innerLoop(items) {
+    function innerLoop(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             for (const k of [1]) {
@@ -72,7 +72,7 @@
         }
         return out.join(",");
     }
-    function allInIf(items) {
+    function allInIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {

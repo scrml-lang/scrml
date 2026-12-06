@@ -31,7 +31,7 @@
     <dupkey> = "init"
     <dupkeyall> = "init"
     <join> = "init"
-    function f_strlit(items) {
+    function f_strlit(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT id, 'a FROM b' AS t, body FROM notes WHERE id = ${it.id}`}.get();
@@ -39,7 +39,7 @@
         }
         return out.join(",");
     }
-    function f_count(items) {
+    function f_count(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT count(*) AS n FROM notes WHERE owner = ${it.id}`}.get();
@@ -47,7 +47,7 @@
         }
         return out.join(",");
     }
-    function f_max(items) {
+    function f_max(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT max(id) AS m FROM notes WHERE owner = ${it.id}`}.get();
@@ -55,7 +55,7 @@
         }
         return out.join(",");
     }
-    function f_groupby(items) {
+    function f_groupby(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const rows = ?{`SELECT owner, count(*) AS n FROM notes WHERE owner = ${it.id} GROUP BY owner`}.all();
@@ -63,7 +63,7 @@
         }
         return out.join(",");
     }
-    function f_limit(items) {
+    function f_limit(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT body FROM notes WHERE owner = ${it.id} ORDER BY id LIMIT 1`}.get();
@@ -71,7 +71,7 @@
         }
         return out.join(",");
     }
-    function f_orkind(items) {
+    function f_orkind(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const rows = ?{`SELECT body FROM notes WHERE owner = ${it.id} OR kind = 'y'`}.all();
@@ -79,7 +79,7 @@
         }
         return out.join(",");
     }
-    function f_union(items) {
+    function f_union(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const rows = ?{`SELECT body FROM notes WHERE owner = ${it.id} UNION SELECT body FROM notes WHERE kind = 'y'`}.all();
@@ -87,7 +87,7 @@
         }
         return out.join(",");
     }
-    function f_secondinterp(items) {
+    function f_secondinterp(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const rows = ?{`SELECT body FROM notes WHERE id = ${it.id} OR id = ${it.alt}`}.all();
@@ -95,7 +95,7 @@
         }
         return out.join(",");
     }
-    function f_aliascollide(items) {
+    function f_aliascollide(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT body AS __scrml_batch_key FROM notes WHERE id = ${it.id}`}.get();
@@ -104,7 +104,7 @@
         }
         return out.join(",");
     }
-    function f_splice(items) {
+    function f_splice(items)! -> SqlError {
         let out = [];
         for (const it of items.splice(0, 1)) {
             const row = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.get();
@@ -112,7 +112,7 @@
         }
         return out.join(",");
     }
-    function f_dupkey(items) {
+    function f_dupkey(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.get();
@@ -121,7 +121,7 @@
         }
         return out.join(",");
     }
-    function f_dupkeyall(items) {
+    function f_dupkeyall(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const rows = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.all();
@@ -132,7 +132,7 @@
         }
         return out.join(",");
     }
-    function f_join(items) {
+    function f_join(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT n.body, t.label FROM notes n JOIN tags t ON t.note_id = n.id WHERE n.id = ${it.id} AND t.label <> 'zz' ORDER BY t.label`}.get();
