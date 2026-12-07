@@ -2324,7 +2324,8 @@ export function engineHooks(scope, c, table, timers, hooks) {
       let failed = false;
       for (const run of due) {
         if (this.disposed) return;
-        try { run(); } catch (err) { if (!failed) { failed = true; first = err; } else reportLater(err); }
+        // a hook's reads subscribe nothing: it runs on a move, never on what it reads
+        try { untrack(run); } catch (err) { if (!failed) { failed = true; first = err; } else reportLater(err); }
       }
       if (failed) throw first;
     },
