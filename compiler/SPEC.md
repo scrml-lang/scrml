@@ -42403,7 +42403,10 @@ scalar-typed payloads — the binding's type is the declared field type per §14
 - Bindings introduced by any of the three forms SHALL be in scope throughout the
   state-child body — markup interpolation, nested logic blocks, event-handler attribute
   values, `<onTransition>` / `<onTimeout>` element children, and the body of any
-  nested `<engine>` declaration (per §51.0.Q.1 composite state-children).
+  nested `<engine>` declaration (per §51.0.Q.1 composite state-children). *(S487:)* They SHALL
+  also be in scope in the `given (…)` guards of the state-child's own `rule=` / `internal:rule=`
+  targets, where they bind the FROM-state's payload (§51.0.F.2 rule 6;
+  ruling:user-voice-scrml.md-S487-guarded-edge-given; Nominal / spec-ahead).
 - The type of each bound local SHALL be the declared type of the corresponding payload
   field in the variant's declaration (per §14.4, §14.3.2, and §18.7).
 - Positional binding (bare-attribute and parenthesized-without-`field:`-LHS forms)
@@ -42785,6 +42788,11 @@ Three accepted forms:
 | **Multi-target** | `rule=(.A \| .B \| .C)` | Any of the listed variants |
 | **Wildcard** | `rule=*` | Any variant of the type (escape hatch; loses static guarantees) |
 
+**Each target MAY carry a guard (S487, §51.0.F.2).** `rule=(.Todo given (@currentUser.isAdmin))`,
+`rule=(.A given (e) [label] | .B)`, `rule=(* given (e))`: a target written with `given (expr)` is an edge that
+admits the write only when `expr` is true at the transition. A guarded target is written inside the parentheses
+even when it is the only one. The three forms above are unchanged; §51.0.F.2 states the guarded form in full.
+
 **The forms are written unquoted (S478 open-Qs ruling (user-voice) item 30).** A `rule=` value written
 QUOTED on a state-child — a quoted target form, `rule=".Loading"`, `rule="(.A | .B)"`, `rule="*"` — is
 none of the three forms and is not an alias of one; it SHALL be `E-ENGINE-RULE-QUOTED` (Error), whose
@@ -42952,6 +42960,143 @@ The symmetry the runtime already encodes: `_scrml_engine_history_capture_on_exit
 the exit-side mirror of this section's no-op-on-self-write. "Re-asserting where you are"
 fires nothing on either side; "arriving" (construction via the opener `effect=`, or a
 genuine cross-state edge) is what fires.
+
+##### 51.0.F.2 Guarded targets — `given (…)` on a `rule=` edge (S487)
+
+> **Provenance:** ruling:user-voice-scrml.md-S487-guarded-edge-given — owner, verbatim: *"your rec on the guarded
+> edge, go"*; the adopted PA rec: *"a `given (…)` guard on the state-child's edge — `<Done rule=(.Todo given
+> (@currentUser.isAdmin))/>` — so the §51.3 named arrow body (guards + payload bindings) maps mechanically under
+> `scrml fix` and can then be retired through §63"*; the record adds: *"Details not in the rec (payload-binding
+> spelling on the state-child, guard semantics carried from §51.3/§51.5, codes) are drafted by the SPEC lane from
+> §51.3 semantics and surfaced for veto, not silently decided."* · background:
+> ruling:user-voice-scrml.md-S487-q1d-named-machine-keep-until-guarded-edge (the §51.3 arrow body is kept live
+> because §66 had no guarded edge and no payload binding on a rule) · **Direction of change:** newly-accepting (a
+> `given` inside a `rule=` value was a parse error before). Every detail below that the ruling does not name — the
+> target-side binding spelling, what a guard may read, the guarded wildcard, the failure code, the evaluation
+> order, the reset-on= reading, the unparenthesized-guard code — is a PA drafting from §51.3 / §51.5, open to owner
+> veto (prov=pa-ruled:S487-guarded-edge-details). **Nominal / spec-ahead:** neither implementation builds it yet
+> (bootstrap: `g-boot-guarded-edge-unbuilt-s487`; impl#1 carries it: `g-impl1-guarded-edge-unimplemented-s487`).
+
+A target in a `rule=` value (or an `internal:rule=` value, §51.0.O, which takes the same forms) MAY carry a
+**guard**: `given (expr)`, optionally followed by a `[label]`. The guarded target is still an edge of the graph,
+and the edge admits a write only when the guard is true at the transition. This is the §51.3 machine-rule
+`guard-clause` (§51.3.2), moved onto the state-child that owns the edge.
+
+```scrml
+type Column:enum = { Todo, InProgress, Done }
+
+<column:Column=.Todo single>
+    <Todo       rule=.InProgress/>
+    <InProgress rule=(.Done | .Todo)/>
+    <Done       rule=(.Todo given (@currentUser.isAdmin) [adminReopen]
+                    | .InProgress given (@currentUser.isAdmin))/>
+</>
+```
+
+This is §51.3.5 Example 1's `AdminFlow` machine written as a §66 graph: `.Done => .Todo given @currentUser.isAdmin`
+is the guarded target `.Todo given (@currentUser.isAdmin)` on the `<Done>` state-child.
+
+**Grammar** (the value of `rule=` / `internal:rule=` on a state-child; the unguarded forms are §51.0.F's):
+
+```
+rule-value      ::= target-ref                                   // single-target, unguarded: rule=.V
+                  | '*'                                          // wildcard, unguarded: rule=*
+                  | '(' rule-alt ( '|' rule-alt )* ')'           // multi-target; any alternative may be guarded
+                  | '(' '*' edge-guard ')'                       // guarded wildcard
+rule-alt        ::= target-ref
+                  | target-ref target-binding? edge-guard
+target-ref      ::= '.' VariantName
+target-binding  ::= '(' binding-list ')'                         // §51.3.2 / §18.7 binding-list
+edge-guard      ::= 'given' '(' expr ')' clause-label?
+clause-label    ::= '[' identifier ']'                           // §51.3.2
+```
+
+1. **Parentheses are required around a guarded target, even a single one.** `rule=(.Todo given (e))`, never
+   `rule=.Todo given (e)`. The unparenthesized `rule=` value is a bareword attribute value, and an attribute
+   boundary is whitespace at depth 0 (§5.2.3; a word that can begin an attribute is not part of the value before
+   it, §5.2 S457): the `given` after it would be read as the NEXT attribute of the opener — a bareword payload
+   binding by §51.0.B.1 — and `(e)` would be stray text. A bareword `given` attribute on a state-child
+   opener SHALL be **`E-ENGINE-RULE-GUARD-UNPARENTHESIZED`** (§34, Error), whose message shows the parenthesized
+   spelling; it is never read as a payload binding. A one-alternative list `rule=(.V given (e))` is single-target
+   for every rule that asks (`effect=`, §51.0.H, is legal beside it; `E-ENGINE-EFFECT-AMBIGUOUS` does not fire).
+   *Migration (the §51.0.B reserved-name clause):* a positional payload binding whose LOCAL name is `given`
+   (`<Done given>`) is now refused by this code; rename the local (`<Done n>`) — positional locals are free names
+   (§51.0.B.1), so no field has to change.
+2. **Each target carries its own guard.** In `rule=(.A given (p) | .B)` only `.A` is guarded; `.B` is an
+   unguarded edge. There is no list-wide guard (the §51.3.2 alternation rule that applies one guard to every
+   expanded pair has no spelling here: write the guard on each target that needs it).
+3. **A target appears at most once in one `rule=` value.** `rule=(.A given (p) | .A given (q))` is
+   `E-ENGINE-014` (the duplicate-transition-pair code, §51.3.2): write one guard, `given (p || q)`.
+4. **The wildcard MAY be guarded:** `rule=(* given (e))` admits any target, each only when `e` is true. The guard is
+   optional, as it is on every target. *(Parity note: §51.3.2's `wildcard-rule` `* => *` REQUIRES a guard, but that
+   rule is the struct-governing form whose guards are cross-field invariants — §66.13.5 carries that capability.
+   On a state-child, an unguarded `rule=*` is already legal (§51.0.F), so requiring a guard would refuse programs
+   that compile today.)* A guarded wildcard stands alone: it is not combined with listed targets.
+
+**Semantics — carried from §51.3.2 and §51.5.2.**
+
+5. **When the guard is evaluated.** At the moment of the transition attempt (§51.3.2: *"The guard is evaluated at
+   the moment of the transition attempt"*), as part of transition validation — step 1 of the §51.7.1 order, before
+   the assignment is applied and before any transition effect (`effect=`, `<onTransition>`), history capture
+   (§51.0.N), timer arm / clear (§51.0.M) or watchdog reset (§51.0.R). Only the guard of the edge the write
+   takes is evaluated — the target equal to the written value's variant, or the wildcard. Every transition that is
+   judged against `rule=` judges the guard of its edge: a direct write and `.advance(.X)` (§51.0.F, §51.0.G), a
+   write a `(state × message)` arm chooses (§51.0.G.1), an `<onTimeout>` / `<onIdle>` fire (§51.0.M, §51.0.R), a
+   `reset-on=` reset (§6.8.4), and a held write of a `debounced=` / `throttled=` engine cell, which is judged when it
+   commits (§6.13.5). A self-write that §51.0.F.1 makes a no-op is not a transition and evaluates no guard.
+6. **What a guard may read.** The guard is a boolean expression (§51.3.2: *"A `given` clause SHALL be a boolean
+   expression"*) in the scope of the state-child that owns the edge — the scope its body and its `<onTransition>`
+   children see — and it MAY read reactive `@` cells and other runtime state (§51.3.2: *"`given` guards in machine
+   rules SHALL be permitted to reference reactive `@variables`, server-derived values, and other runtime state"*).
+   In that scope it also sees: (a) the **from-state's payload** through the state-child's own opener bindings
+   (§51.0.B.1 — the bindings are in scope in its `rule=` guards as in its body; at evaluation the cell still holds
+   the from-state, so they bind the current payload); and (b) the **incoming payload** through the target's
+   `target-binding` (rule 8). `self` is not bound (the §51.3.2 struct `self.*` guard is the §66.13.5 invariant), and
+   `event` is not in scope (§51.6: it exists only in effect blocks — E-ENGINE-008).
+7. **A false guard refuses the write.** At run time the transition is rejected with **`E-ENGINE-001-RT`** — the
+   §51.5.2 step 4 code (*"If a `given` guard is attached to the matching rule, evaluates the guard expression. If it
+   returns false, throws E-ENGINE-001-RT with the guard expression source text included in the message"*) — and the
+   message names the `[label]` when one is written (§51.3.2: *"When a labeled guard fails at runtime,
+   E-ENGINE-001-RT SHALL include the label text"*), else the guard's source text. The cell keeps its prior value,
+   and no effect, history capture, timer or watchdog action of that transition happens. Wherever the sections in
+   rule 5 say what a refused transition does (a refused `<onIdle>` fire "never happened", §51.0.R; a refused timed
+   commit is a §19.17 trap, §6.13.5), a guard refusal does the same; only the code differs — a target that is not
+   an edge at all stays `E-ENGINE-INVALID-TRANSITION`. `.advance(.X)` throws it with the §51.0.G assertion framing.
+   **At compile time** a guarded target IS an edge: a write to it is not `E-ENGINE-INVALID-TRANSITION`, inside the
+   state-child body or anywhere else. The guard itself is never discharged statically: the compiler SHALL emit the
+   runtime guard check for every write that may take a guarded edge (§51.5.2: *"The compiler SHALL emit a runtime
+   guard for every transition that cannot be statically proven legal or illegal"*), even where the from-state and
+   the target are both static. **A `reset-on=` target reached only through guarded edges is not admitted for
+   `E-RESET-ON-ENGINE-REFUSED` (§6.8.4):** that check proves the reset write always succeeds, and a guard can refuse
+   it, so it needs an unguarded edge (or an unguarded `rule=*`) from every other state.
+8. **Payload bindings on the target.** A guarded target MAY carry a `target-binding` — the §51.3.2 `binding-group`
+   on the To side, written exactly as the §51.0.B.1 parenthesized form: `.Delivered(carrier) given (carrier != "")`,
+   `.Firing(shot: s) given (s.power > 0)`. The bindings expose the INCOMING variant's payload fields (the value
+   being written) as typed locals, and they are in scope in THAT target's guard only. Positional and named binding,
+   `_` discards and partial named binding follow §18.7, as the parenthesized opener form does (§51.0.B.1):
+   positional arity mismatch or mixed forms → `E-TYPE-021`, an unknown field name → `E-TYPE-022`, any binding on a
+   unit variant → `E-ENGINE-PAYLOAD-ON-UNIT-VARIANT`. A target-binding on an UNGUARDED target is not in the grammar
+   (it would bind names nothing reads): a binding is written only where a guard reads it. The FROM side is the
+   state-child's own opener binding (§51.0.B.1), one set for all of the state-child's edges.
+
+```scrml
+type Shipment:enum = { Packed, Shipped(carrier: string), Delivered(signedBy: string) }
+
+<shipment:Shipment=.Packed single>
+    <Packed rule=(.Shipped(c) given (c != "") [needsCarrier])/>
+    <Shipped(carrier) rule=(.Delivered(signedBy: who) given (who != "" && carrier != "test"))/>
+    <Delivered/>
+</>
+```
+
+`<Shipped(carrier)>` binds the FROM payload (§51.0.B.1); `.Delivered(signedBy: who)` binds the incoming payload.
+`@shipment = .Shipped("")` from `.Packed` is `E-ENGINE-001-RT` naming `needsCarrier`; `@shipment = .Shipped("ups")`
+is admitted.
+
+**How a guard differs from its neighbours.** A guard is per EDGE and may read state outside the value; a
+declaration invariant (§66.13.5) is declaration-wide, reads only the value's own fields, and an `@` read there is
+`E-CONTRACT-003`. A guard decides whether the WRITE happens; `<onTransition if=expr>` (§51.0.H) decides only
+whether that handler runs once the write has happened.
 
 #### 51.0.G `.advance(.X)` — explicit, throws-on-failure transition (Move 13)
 
