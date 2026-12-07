@@ -2890,8 +2890,14 @@ describe("§32 S487 — a legacy declaration split by a line break or a comment 
   }
 
   test("markup whose text starts with `=` / `:` is not a declaration (the front end parsed it as an element)", () => {
+    // a comment is read whole: `//` to its line's end, `/* … */` to its first `*/` — no `=` inside one
+    // is a declaration's (S486 review probe h6 p-comment-write: `<p id="x">// x ${@b = 2.5}</p>`)
     for (const src of [wrapP("<div>\n= 3\n</div>"), wrapP("<span>\n: a = b\n</span>"), wrapP("<p>a</p>\n: not a decl = 3")]) {
       expect(lines32(fix(src))).toEqual([]);
+    }
+    for (const src of [wrapP(`<b> = 5\n<i>: int = 0\nfunction g() { @i = @b; }\n<button id="g" onclick=g()>g</button>\n<p id="x">// x \${@b = 2.5}</p>`),
+      wrapP(`<b> = 5\n<p id="x">/* a */ x \${@b = 2.5} */</p>`)]) {
+      expect(fix(src).blockers.filter((b) => b.reason.includes("a line break or a comment"))).toEqual([]);
     }
   });
 });

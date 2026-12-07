@@ -832,9 +832,11 @@ function maskComments(src) {
  * A legacy declaration statement (line-leading), for the after-the-fact safety net. Between the
  * opener's `>` and its `:` / `=` it reads any whitespace — line breaks included — and comments
  * (group 3): `<x server>\n: int = 5` and `<x server>/* c *\/: int = 5` surface no declaration in
- * impl#1 (S487 fix-translator3 item 3), so a same-line-only scan left them unreported.
+ * impl#1 (S487 fix-translator3 item 3), so a same-line-only scan left them unreported. Each comment
+ * is read whole — a `//` one to its line's end, a block one to its FIRST `*\/` — so no backtracking
+ * finds an `=` inside one (`<p>// x ${@b = 2.5}</p>` is not a declaration).
  */
-const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*)(?:[ \t][^<>\n]*)?>((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*)(?::[^=\n]*)?=(?![=>])/gm;
+const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*)(?:[ \t][^<>\n]*)?>((?:\s|\/\*(?:(?!\*\/)[\s\S])*\*\/|\/\/[^\n]*(?=\n|$))*)(?::[^=\n]*)?=(?![=>])/gm;
 // ---------------------------------------------------------------------------
 // The write set — read from impl#1's tree (S239 re-review r4, the root fix)
 //
