@@ -344,3 +344,98 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
     expect(calls).toBe(2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Item 4 (#2256 review-r2 NIT, "unverified") — closing the real connection `admitSeed` opened but
+// did NOT adopt must not write to the file. Measured (Bun 1.4.3): when it is the last connection on a
+// WAL file whose `-wal` is non-empty (a writer that crashed before its checkpoint), its close
+// checkpoints the WAL into the main file and deletes `-wal` / `-shm` (a.db 4096 → 8192 bytes, new
+// bytes) — a write to a file that has not passed the tenant gate. Now a read-only connection holds
+// the file across that close (SQLite checkpoints on close only when no other connection is open, and
+// a read-only connection never checkpoints), so the file and its `-wal` are left as they were.
+// ---------------------------------------------------------------------------
+const CRASHER = `import { Database } from "bun:sqlite";
+const d = new Database(process.argv[2]);
+d.exec("PRAGMA journal_mode = WAL");
+d.exec("PRAGMA wal_autocheckpoint = 0");
+d.exec("CREATE TABLE log (a INTEGER)");
+d.exec("INSERT INTO log (a) VALUES (1)");
+process.kill(process.pid, "SIGKILL");
+`;
+// appends to an existing WAL database without checkpointing, then dies (a crashed writer): the main
+// file is not touched, only its -wal grows
+const APPENDER = `import { Database } from "bun:sqlite";
+const d = new Database(process.argv[2]);
+d.exec("PRAGMA wal_autocheckpoint = 0");
+d.exec("CREATE TABLE inv (id INTEGER, tenant_id TEXT)");
+process.kill(process.pid, "SIGKILL");
+`;
+function crashedWal(file, source = CRASHER) {
+  const script = join(freshDir("crasher"), "crash.mjs");
+  writeFileSync(script, source);
+  Bun.spawnSync([process.execPath, script, file]);
+}
+describe("item 4: a real connection that is not adopted is closed without checkpointing the -wal", () => {
+  // The non-adopted close that follows a READ on the real connection: between the passing inspection
+  // and the real connection's catalogue read, a writer that then crashed appended a tenant table to the
+  // -wal (the main file, and so its print, unchanged). The real connection reads it and is refused.
+  test("a tenant table appended to the -wal after the inspection: refused, and the main file, -wal and -shm are left as they were", async () => {
+    let appended = false;
+    let s = null;
+    let before = null;
+    s = startMissing("noadopt-wal", {
+      [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => {
+        if (phase === "opened" && !appended) {
+          appended = true;
+          crashedWal(s.file, APPENDER);
+          before = { listing: listing(s.root), main: sum(s.file), wal: sum(s.file + "-wal") };
+        }
+      },
+    });
+    crashedWal(s.file);   // a clean seed whose rows are still in its -wal
+    expect(statSync(s.file + "-wal").size).toBeGreaterThan(0);
+    const [hs, hb] = await health(s.srv);
+    expect([hs, hb.refused, hb.missing]).toEqual([503, 1, 0]);   // the real connection read the tenant table
+    expect(appended).toBe(true);
+    expect(s.logs.some((l) => l.includes("E-DEPLOY-DB-TENANT-UNDECLARED") && l.includes("`inv`"))).toBe(true);
+    expect(s.conn.awaitingSeed).toBe(true);
+    await sleep(50);   // a Bun.SQL close settles asynchronously
+    expect(listing(s.root)).toBe(before.listing);   // -wal / -shm not deleted
+    expect(sum(s.file)).toBe(before.main);          // nothing checkpointed into the main file
+    expect(sum(s.file + "-wal")).toBe(before.wal);
+  });
+  test("a crashed-WAL seed whose admission is abandoned right after the open: main file, -wal and -shm unchanged", async () => {
+    let bumped = false;
+    let s = null;
+    s = startMissing("noadopt-open", {
+      // after the open, the path no longer matches the print that passed (a touch): not adopted, closed
+      [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => { if (phase === "opened" && !bumped) { bumped = true; utimesSync(s.file, new Date(), new Date(Date.now() + 5000)); } },
+    });
+    crashedWal(s.file);
+    expect(statSync(s.file + "-wal").size).toBeGreaterThan(0);
+    const before = listing(s.root);
+    const main = sum(s.file);
+    const wal = sum(s.file + "-wal");
+    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(bumped).toBe(true);
+    await sleep(50);
+    expect(listing(s.root)).toBe(before);
+    expect(sum(s.file)).toBe(main);
+    expect(sum(s.file + "-wal")).toBe(wal);
+    // the next check admits it and serves the WAL's rows
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(await rt.query(s.conn, "all", rt.sqlText(["SELECT a FROM log"]), [], [])).toEqual([{ a: 1 }]);
+  });
+  test("a rollback-journal seed abandoned after the open: nothing is created beside it, bytes unchanged", async () => {
+    let bumped = false;
+    const s = startMissing("noadopt-delete", {
+      [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => { if (phase === "opened" && !bumped) { bumped = true; utimesSync(s.file, new Date(), new Date(Date.now() + 5000)); } },
+    });
+    exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
+    const main = sum(s.file);
+    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    await sleep(20);
+    expect(readdirSync(s.root).sort()).toEqual(["app.db"]);
+    expect(sum(s.file)).toBe(main);
+  });
+});

@@ -2020,9 +2020,30 @@ async function admitSeed(host, conn, seen) {
     if (statPrint(filename) !== seen.main || isBusy(e) || !isRegularFile(filename)) return { names: null };
     throw e;
   } finally {
-    if (raw !== null && !adopted) {
-      try { raw.close(); } catch { /* the handle never opened */ }
+    if (raw !== null && !adopted) await closeUnadopted(filename, raw);
+  }
+}
+// s487-db-latent (item 4, #2256 review-r2 NIT) — close a real connection that was NOT adopted without
+// writing to the file. SQLite checkpoints a WAL into the main file, and deletes `-wal` / `-shm`, when
+// the LAST connection on it closes — measured: a refused file's close after its catalogue read moved
+// a crashed writer's `-wal` (holding the tenant table) into the main file (4,096 → 12,288 bytes) and
+// deleted both side files. It does so only when it can take the file's exclusive lock, i.e. when no
+// other connection is open on it, and a read-only connection never checkpoints. So when a non-empty
+// `-wal` (with its `-shm`) is beside the file, a read-only connection holds a read on it across the
+// close and is closed after it. An empty `-wal` carries nothing to move, so a plain close (which
+// removes the side files the open itself created) writes nothing to the main file.
+async function closeUnadopted(filename, raw) {
+  let guard = null;
+  try {
+    if (fsMod.statSync(filename + "-wal").size > 0 && pathExists(filename + "-shm")) {
+      const { Database, constants } = await import("bun:sqlite");
+      guard = new Database(sqliteUri(filename, "?mode=ro"), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+      guard.query(RELATION_COUNT).get();   // a read: the guard's lock is taken
     }
+  } catch { /* no -wal, or the guard could not read (another connection holds the file: not the last) */ }
+  try { await raw.close(); } catch { /* the handle never opened */ }
+  if (guard !== null) {
+    try { guard.close(); } catch { /* closed */ }
   }
 }
 // A file awaiting its seed was found empty (print: its fingerprint) or changed while it was read
