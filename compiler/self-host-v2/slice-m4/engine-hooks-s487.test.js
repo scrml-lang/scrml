@@ -170,3 +170,156 @@ describe("back half — transition hooks (§51.0.H) through rt.engineHooks", () 
     });
   }, { timeout: 60000 });
 });
+
+// ---------------------------------------------------------------------------
+// FRONT HALF — the readers and the static rules, then the whole path run.
+// ---------------------------------------------------------------------------
+const PH = `type Phase:enum = { Idle, Loading, Done, TimedOut }\nlet <log:int=0/>\n`;
+const ENG = (loading, extra = "") =>
+  P(`${PH}<phase:Phase=.Idle single>\n<Idle rule=.Loading></>\n${loading}\n<Done rule=.Idle></>\n<TimedOut rule=.Idle></>\n</>\nfunction load() { @phase = .Loading; }\nfunction finish() { @phase = .Done; }\n${extra}`,
+    `<p id="s">\${@phase}</p><p id="l">\${@log}</p><button id="go" onclick=load()>go</button><button id="fin" onclick=finish()>f</button>`);
+const progField = (r, name) => {
+  const prog = r.core.decls.find((d) => d.sym.id === r.core.program.id);
+  return prog.fields.find((f) => f.sym.hint === name);
+};
+const clean = (src) => {
+  const r = run(src);
+  expect(r.diags.filter((d) => d.code.startsWith("E-"))).toEqual([]);
+  return r;
+};
+
+describe("`<onTimeout>` (§51.0.M) — the static rules", () => {
+  test("a legal timer compiles clean and lowers to graph.timers (ms folded, by variant index)", () => {
+    const r = clean(ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTimeout after=30s to=.TimedOut/>\n"Loading..."\n</>`));
+    expect(progField(r, "phase").graph.timers).toEqual([{ state: 1, ms: 30000, to: 3 }]);
+  });
+  test("two timers on one state-child are two entries", () => {
+    const r = clean(ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTimeout after=1s to=.Done/>\n<onTimeout after=2s to=.TimedOut/>\n</>`));
+    expect(progField(r, "phase").graph.timers).toEqual([{ state: 1, ms: 1000, to: 2 }, { state: 1, ms: 2000, to: 3 }]);
+  });
+  test("to= not in the state-child's rule= set → E-ENGINE-INVALID-TRANSITION", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout after=30s to=.TimedOut/>\n</>`))).toEqual(["E-ENGINE-INVALID-TRANSITION"]);
+  });
+  test("to= not a variant → E-ENGINE-INVALID-TRANSITION", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout after=30s to=.Gone/>\n</>`))).toEqual(["E-ENGINE-INVALID-TRANSITION"]);
+  });
+  test("in plain markup → E-STRUCTURAL-ELEMENT-MISPLACED, alone (its attributes are not read as HTML)", () => {
+    expect(codes(P(`let <x:int=0/>`, `<onTimeout after=30s to=.Idle/><p>\${@x}</p>`))).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
+  });
+  test("deeper inside a state-child's markup (not its direct child) → E-STRUCTURAL-ELEMENT-MISPLACED", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<div><onTimeout after=30s to=.Done/></div>\n</>`))).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
+  });
+  test("a malformed duration → E-SYNTAX-DURATION; a computed one → refused by name", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout after=30sec to=.Done/>\n</>`))).toEqual(["E-SYNTAX-DURATION"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout after=\${@log}ms to=.Done/>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("no after= / no to= / name= / a body → refused by name, never ignored", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout to=.Done/>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout after=1s/>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout name=auto after=1s to=.Done/>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout after=1s to=.Done>"x"</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("on a debounced= engine → refused by name (the fire's composition with a held write is not ruled)", () => {
+    const src = P(`${PH}<phase:Phase=.Idle single debounced=100ms>\n<Idle rule=.Loading></>\n<Loading rule=.Done>\n<onTimeout after=1s to=.Done/>\n</>\n<Done rule=.Idle></>\n<TimedOut rule=.Idle></>\n</>\nfunction load() { @phase = .Loading; }`,
+      `<p>\${@phase}</p><button onclick=load()>go</button>`);
+    expect(codes(src)).toContain("E-BOOTSTRAP-UNSUPPORTED");
+  });
+});
+
+describe("`effect=` (§51.0.H Form 1) — the static rules", () => {
+  test("on a single-target state-child: a hook from the state to its target", () => {
+    const r = clean(ENG(`<Loading rule=.Done effect=\${ @log = @log + 1 }></>`));
+    expect(progField(r, "phase").graph.hooks.map((h) => [h.from, h.to])).toEqual([[1, 2]]);
+  });
+  test("multi-target rule= → E-ENGINE-EFFECT-AMBIGUOUS", () => {
+    expect(codes(ENG(`<Loading rule=(.Done | .TimedOut) effect=\${ @log = @log + 1 }></>`))).toEqual(["E-ENGINE-EFFECT-AMBIGUOUS"]);
+  });
+  test("a bare value, a braced block, an empty ${} → E-ENGINE-EFFECT-NOT-INTERPOLATED (not a silent no-op)", () => {
+    expect(codes(ENG(`<Loading rule=.Done effect=load()></>`))).toEqual(["E-ENGINE-EFFECT-NOT-INTERPOLATED"]);
+    expect(codes(ENG(`<Loading rule=.Done effect={ @log = 1; @log = 2; }></>`))).toEqual(["E-ENGINE-EFFECT-NOT-INTERPOLATED"]);
+    expect(codes(ENG(`<Loading rule=.Done effect=\${}></>`))).toEqual(["E-ENGINE-EFFECT-NOT-INTERPOLATED"]);
+  });
+  test("on a plain element it stays refused by name (an engine's logic block is a state-child's only)", () => {
+    expect(codes(P(`let <x:int=0/>`, `<div effect=\${ @x = 1 }>\${@x}</div>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("on a state-child with no rule= target → refused by name (it could never run)", () => {
+    expect(codes(P(`${PH}<phase:Phase=.Idle single>\n<Idle rule=.Loading></>\n<Loading rule=.Done></>\n<Done effect=\${ @log = 1 }></>\n<TimedOut rule=.Idle></>\n</>`, `<p>\${@phase}</p>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+});
+
+describe("`<onTransition>` (§51.0.H Form 2) — the static rules", () => {
+  test("to= in the FROM state-child, from= in the TARGET state-child: one hook each, by the edge", () => {
+    const r = clean(ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTransition to=.Done>\${ @log = @log + 1 }</>\n<onTransition from=.Idle>\${ @log = @log + 10; @log = @log + 100; }</>\n</>`));
+    expect(progField(r, "phase").graph.hooks.map((h) => [h.from, h.to])).toEqual([[1, 2], [0, 1]]);
+  });
+  test("neither to= nor from= → E-ONTRANSITION-NO-TARGET", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition>\${ @log = 1 }</>\n</>`))).toEqual(["E-ONTRANSITION-NO-TARGET"]);
+  });
+  test("a self-TARGET to= → E-ENGINE-INVALID-TRANSITION (§51.0.F.1 trichotomy)", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Loading>\${ @log = 1 }</>\n</>`))).toEqual(["E-ENGINE-INVALID-TRANSITION"]);
+  });
+  test("to= / from= naming no edge → E-ENGINE-INVALID-TRANSITION", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.TimedOut>\${ @log = 1 }</>\n</>`))).toEqual(["E-ENGINE-INVALID-TRANSITION"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition from=.Done>\${ @log = 1 }</>\n</>`))).toEqual(["E-ENGINE-INVALID-TRANSITION"]);
+  });
+  test("once / if= / both to= and from= / text in the body → refused by name", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done once>\${ @log = 1 }</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done if=(@log == 0)>\${ @log = 1 }</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done from=.Idle>\${ @log = 1 }</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>"done"</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("in plain markup → E-STRUCTURAL-ELEMENT-MISPLACED", () => {
+    expect(codes(P(`let <x:int=0/>`, `<onTransition to=.Idle>\${ @x = 1 }</><p>\${@x}</p>`))).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
+  });
+  test("its body is analyzed as a handler's: an undeclared cell, a type error are reported", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>\${ @nope = 1 }</>\n</>`))).toEqual(["E-STATE-UNDECLARED"]);
+    expect(codes(ENG(`<Loading rule=.Done effect=\${ @nope = 1 }></>`))).toEqual(["E-STATE-UNDECLARED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>\${ @log = "x" }</>\n</>`)).length).toBeGreaterThan(0);
+  });
+  test("a hook that writes an engine, or calls a function that writes state → refused by name (E-TRANSITION-WRITE-CYCLE not built)", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>\${ @phase = .Idle }</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>\${ bump() }</>\n</>`, `function bump() { @log = @log + 1; }`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("a hook that writes a plain cell compiles", () => {
+    clean(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>\${ @log = @log + 1 }</>\n</>`));
+  });
+});
+
+describe("the whole path — source to runtime", () => {
+  test("entering fires from=; the timer armed on entry fires to=, and its move fires to= hooks", async () => {
+    const r = clean(ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTimeout after=1s to=.TimedOut/>\n<onTransition from=.Idle>\${ @log = @log + 10 }</>\n<onTransition to=.TimedOut>\${ @log = @log + 100 }</>\n"Loading..."\n</>`));
+    await withClock(r.core, "fh-1", async (clock) => {
+      expect(text("#s")).toBe("Idle");
+      click(document.querySelector("#go"));
+      expect(text("#s")).toBe("Loading");
+      expect(text("#l")).toBe("10");
+      await clock.advance(999);
+      expect(text("#s")).toBe("Loading");
+      await clock.advance(1);
+      expect(text("#s")).toBe("TimedOut");
+      expect(text("#l")).toBe("110");
+    });
+  }, { timeout: 60000 });
+  test("effect= runs on leaving its state toward its target, once per move; a move out before the deadline clears the timer", async () => {
+    const r = clean(ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTimeout after=1s to=.TimedOut/>\n<onTransition to=.Done>\${ @log = @log + 1 }</>\n</>`));
+    await withClock(r.core, "fh-2", async (clock) => {
+      click(document.querySelector("#go"));
+      expect(text("#l")).toBe("0");
+      await clock.advance(500);
+      click(document.querySelector("#fin"));
+      expect(text("#s")).toBe("Done");
+      expect(text("#l")).toBe("1");
+      await clock.advance(5000);
+      expect(text("#s")).toBe("Done");
+    });
+  }, { timeout: 60000 });
+  test("effect= end to end", async () => {
+    const r = clean(ENG(`<Loading rule=.Done effect=\${ @log = @log + 5 }></>`));
+    await withClock(r.core, "fh-3", async () => {
+      click(document.querySelector("#go"));
+      click(document.querySelector("#fin"));
+      expect(text("#s")).toBe("Done");
+      expect(text("#l")).toBe("5");
+    });
+  }, { timeout: 60000 });
+});
