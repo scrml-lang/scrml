@@ -53,6 +53,20 @@ describe("§24.5 — a `<db>` block's children are judged where the page has the
       expect(r2[0].message).toContain("at the root of a template that starts with a `<tr>`");
     }
   });
+  // s487-analyze-next2 (#2257 review LOW-1): a `<db>` NESTED in a `<db>` at a template root. The open-`<p>`
+  // test above is caught by mkElemAt's own fallback, so it does not pin that mkInPlace flattens at every
+  // depth; here only the recursion reaches the inner `<db>`'s `<tr>` (one-level flattening read the root
+  // as starting with the inner `<db>`, not the `<tr>`, and the program compiled clean).
+  test("a `<db>` inside a `<db>` at a template root (and a renders root) is flattened at every depth", () => {
+    const E = `<db src="b.db">`;
+    const r = errs(`<template>${DB}${E}<tr><td>x</td></tr></db><td>y</td></db></template>`);
+    expect(r.map((d) => d.code)).toEqual([REP]);
+    expect(r[0].message).toContain("at the root of a template that starts with a `<tr>`");
+    expect(codes(`<template>${DB}${E}<col/></db>"t"<div/></db></template>`)).toEqual([REP]);
+    // three deep, each inner `<db>` holding one child
+    expect(codes(`<template>${DB}${E}<db src="c.db"><tr><td>x</td></tr></db></db><td>y</td></db></template>`)).toEqual([REP]);
+    expect(codes(`<k1 d:int=3>\n</> renders ${DB}${E}<tr><td>y</td></tr></db><td>z</td></db>\n<table><tbody><k1/></tbody></table>`)).toEqual([REP]);
+  });
   test("a declaration's renders used inside a `<tr>`: a `<td>` in its `<db>` is judged in the renders' own template", () => {
     expect(codes(`<k1 d:int=3>\n</> renders <span>${DB}<td>y</td></db></span>\n<table><tbody><tr><k1/></tr></tbody></table>`)).toEqual([REP]);
   });
