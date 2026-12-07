@@ -36,7 +36,6 @@
 [esm] conformance/cases/control-flow/ctrl-switch-forbidden-fn-body-pos/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/control-flow/ctrl-switch-forbidden-logic-block-pos/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/control-flow/if-chain-program-first-true-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved
-[esm] conformance/cases/control-flow/loop-007-while-as-expr-no-lift-pos/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/control-flow/loop-007-while-as-expr-pos/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/defer/ambiguous-lead-neg/case.scrml  # emit-client-esm: Assigning to rvalue
 [esm] conformance/cases/defer/control-flow-neg/case.scrml  # emit-client-esm: Unsyntactic break
