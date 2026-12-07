@@ -48,7 +48,7 @@ ${
     import { Severity } from "./severity.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
-             AAttrValue, AAttr, AElem, ANode, ANodeK, ADeclAttr, AStateChild, ADeclChild, ADecl, AInvariant, AValArg, AValidator,
+             AAttrValue, AAttr, AElem, ANode, ANodeK, ADeclAttr, AStateChild, ARuleBind, AEdgeGuard, ADeclChild, ADecl, AInvariant, AValArg, AValidator,
              AProgram, AItem, AItemK, AConst, FileAst, ADbFn, AHostBind, APage, AEndpoint, AEpArm, AChannel, AOnchange, Diag, ASql, ASqlMode,
              AHow, AHandled, AArm, APat, ABind, AArmBody, AFail, AFor, AForHead, AIterSrc, AForBound, ALift, ACss, AForeign, mkSpan, newDiag, stdlibPathPrefix,
              HView, HChain, HTargetParts, hostView, hostChainOf, hostRootGlobal, hostTargetParts, isHyphenWordExpr, metaCallee, metaOf, AMeta, patAlts } from "./ast.scrml";
@@ -16356,7 +16356,25 @@ ${
     }
 
     fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean) -> RChild {
-        const ro: ROpener = parseOpener(mp);
+        // s487 (s487-guarded-build) — §51.0.B.1's parenthesized opener binding `<Shipped(carrier) …>`
+        // (a state-child: no declaration opener has a `(` after its name): read by the rule-binder
+        // reader (positional or named, §18.7), and the opener read past it as an arm's is — the
+        // arm reader's own report on the `( … )` (a named entry is not a `<match>` arm form) is
+        // withdrawn, the binding being this reader's.
+        const bindAt: int = openerBindAt(mp);
+        let obinds: ARuleBind[] = [];
+        let mo: MP = mp;
+        let bindEnd: int = -1;
+        if (bindAt >= 0) {
+            const ob: RRuleBinds = parseRuleBinds(regionTP(mAt(mp, bindAt), LexStop.Balanced), "`<" + openerNameAt(mp) + "(…)>`");
+            obinds = ob.binds;
+            const bm: MP = backToMarkup(mp, ob.tp);
+            bindEnd = bm.pos;
+            mo = mAt(bm, mp.pos);
+        }
+        const ro0: RArmOpener = parseOpenerB(mo, bindAt >= 0);
+        let ro: ROpener = { o: ro0.o, mp: ro0.mp };
+        if (bindAt >= 0) ro = { o: ro0.o, mp: withDiagsOf(ro0.mp, dropDiagsIn(ro0.mp.diags, mo.diags.length, bindAt, bindEnd)) };
         const o: Opener = ro.o;
         if (isDeclOpener(o)) {
             const od: Opener = isLet ? withLet(o) : o;
@@ -16364,6 +16382,10 @@ ${
             return { c: ADeclChild.ChildField(rd.d), mp: rd.mp };
         }
         let m: MP = keywordOnUse(ro.mp, o, exported, isLet);
+        // s487 (s487-guarded-build) — the guarded `rule=` value (§51.0.F.2) and the bareword `given`
+        // attribute (rule 1), read before the body (their node ids precede it).
+        const rg: RGuardedRules = guardedRules(m, o);
+        m = rg.mp;
         // O5 RULED (1i): a state-child's body is that variant's markup — a
         // `:`-shorthand expression (§4.14) or a bare body up to its closer.
         let body: ANode[] = [];
@@ -16380,7 +16402,7 @@ ${
         // every `<onTimeout>` / `<onTransition>` standing directly in the body, and its
         // `effect=${ … }` (AStateChild.hooks). Not on `<onIdle>` (the watchdog takes no body).
         let hooks: ANode[] = [];
-        let attrs: AAttr[] = o.attrs;
+        let attrs: AAttr[] = rg.attrs;
         if (o.name != "onIdle") {
             let kept: ANode[] = [];
             for (const n of body) {
@@ -16391,12 +16413,13 @@ ${
                 }
             }
             body = kept;
-            const re: REffectHook = effectHook(m, o);
+            const re: REffectHook = effectHook(m, { start: o.start, star: o.star, isLet: o.isLet, name: o.name, ty: o.ty, own: o.own, typed: o.typed, attrs: attrs, selfClosing: o.selfClosing, short: o.short, vals: o.vals });
             m = re.mp;
             attrs = re.attrs;
             hooks = re.hooks.concat(hooks);
         }
-        const sc: AStateChild = { nid: m.nid, span: mkSpan(o.start, m.pos), name: o.name, attrs: attrs, body: body, hooks: hooks };
+        const sc: AStateChild = { nid: m.nid, span: mkSpan(o.start, m.pos), name: o.name, attrs: attrs, body: body, hooks: hooks,
+                                  binds: obinds, parens: bindAt >= 0, guards: rg.guards };
         // s478 — `<onIdle …/>` (§51.0.R) is the value's watchdog, not a state-child
         if (o.name == "onIdle") return { c: ADeclChild.Idle(sc), mp: mBump(m) };
         return { c: ADeclChild.StateChild(sc), mp: mBump(m) };
@@ -16485,6 +16508,346 @@ ${
             if (!mine) out = out.concat([d]);
         }
         return out;
+    }
+
+    // =========================================================================
+    // s487 (lane s487-guarded-build) — §51.0.F.2 GUARDED `rule=` TARGETS, read on a state-child.
+    // Grammar (§51.0.F.2):
+    //   rule-value ::= target-ref | '*' | '(' rule-alt ( '|' rule-alt )* ')' | '(' '*' edge-guard ')'
+    //   rule-alt ::= target-ref | target-ref target-binding? edge-guard
+    //   target-binding ::= '(' binding-list ')'   edge-guard ::= 'given' '(' expr ')' clause-label?
+    //   clause-label ::= '[' identifier ']'
+    // The attribute-value reader takes `( … )` as ONE expression (§5.2.4), which a guarded target is
+    // not; a parenthesized `rule=` / `internal:rule=` value that holds a `given`, a target binding
+    // (`.V(`) or a `*` is re-read here from its source, the value reader's reports on it withdrawn.
+    // The attribute keeps the plain alternation of its targets (`.A | .B`), so the graph's edges are
+    // read as before; each guarded target is an AEdgeGuard of the state-child. A value this reader
+    // cannot read keeps a Recovered value (no edge report cascades from it — analyze ruleHasRecovered).
+    // Rule 1: "A bareword `given` attribute on a state-child opener SHALL be
+    // E-ENGINE-RULE-GUARD-UNPARENTHESIZED … whose message shows the parenthesized spelling; it is
+    // never read as a payload binding."
+    // Rule 4 (the guarded wildcard `rule=(* given (e))`) is refused by name (INTERIM): the bootstrap
+    // does not read the unguarded `rule=*` either (g-boot-rule-quoted-spelling-s478).
+    // =========================================================================
+    type RGuardedRules:struct = { attrs: AAttr[], guards: AEdgeGuard[], mp: MP }
+
+    fn guardedRules(mp: MP, o: Opener) -> RGuardedRules {
+        let m: MP = mp;
+        let attrs: AAttr[] = [];
+        let guards: AEdgeGuard[] = [];
+        // the stray `( … )` after a bareword `given` (rule 1: "`(e)` would be stray text") — the
+        // opener reader's reports on it and whatever it read there are withdrawn: the one report is
+        // E-ENGINE-RULE-GUARD-UNPARENTHESIZED
+        let strayFrom: int = -1;
+        let strayTo: int = -1;
+        for (const a of o.attrs) {
+            if (a.name == "given" && strayFrom < 0) {
+                const sa: int = skipBlanksTo(m.src, a.span.end, m.src.length);
+                if (m.src.charAt(sa) == "(") {
+                    const close: int = closeParenAt(m.src, sa);
+                    if (close > sa) {
+                        strayFrom = sa;
+                        strayTo = close + 1;
+                    }
+                }
+            }
+        }
+        if (strayFrom >= 0) m = withDiagsOf(m, dropDiagsIn(m.diags, 0, strayFrom, strayTo));
+        for (const a of o.attrs) {
+            if (strayFrom >= 0 && a.span.start >= strayFrom && a.span.start < strayTo) {
+                // read out of the stray guard text — not an attribute
+            } else if (a.name == "given") {
+                m = unparenGuardDiag(m, o, a);
+            } else if (a.name == "rule" || a.name == "internal:rule") {
+                const vstart: int = attrValueStart(m.src, a.span.start, a.span.end);
+                if (vstart < a.span.end && m.src.substring(vstart, vstart + 1) == "(" && guardedAhead(regionTP(mAt(m, vstart), LexStop.Balanced))) {
+                    const at: int = m.pos;
+                    const m1: MP = withDiagsOf(m, dropDiagsIn(m.diags, 0, vstart, a.span.end));
+                    const rr: RRuleVal = readGuardedRule(regionTP(mAt(m1, vstart), LexStop.Balanced), m.src, o.name, a.name == "rule");
+                    m = mAt(backToMarkup(m1, rr.tp), at);
+                    attrs = attrs.concat([{ nid: a.nid, span: a.span, name: a.name, value: AAttrValue.Paren(rr.value) }]);
+                    if (a.name == "rule") guards = guards.concat(rr.guards);
+                } else {
+                    attrs = attrs.concat([a]);
+                }
+            } else {
+                attrs = attrs.concat([a]);
+            }
+        }
+        return { attrs: attrs, guards: guards, mp: m };
+    }
+
+    // §51.0.F.2 rule 1 — `<Done rule=.Todo given (@admin)/>`: the guard without its parentheses.
+    fn unparenGuardDiag(mp: MP, o: Opener, g: AAttr) -> MP {
+        let ruleText: string = ".Target";
+        for (const a of o.attrs) {
+            if (a.name == "rule") {
+                const vs: int = attrValueStart(mp.src, a.span.start, a.span.end);
+                if (vs < a.span.end) ruleText = mp.src.substring(vs, a.span.end).trim();
+            }
+        }
+        let guardText: string = "(…)";
+        let i: int = g.span.end;
+        for (;;) { if (!(i < mp.src.length && isSpaceCh(mp.src.charAt(i)))) { break; } i = i + 1; }
+        if (mp.src.charAt(i) == "(") {
+            const close: int = closeParenAt(mp.src, i);
+            if (close > i) guardText = mp.src.substring(i, close + 1);
+        }
+        return mDiag(mp, "E-ENGINE-RULE-GUARD-UNPARENTHESIZED", "`given` on the state-child `<" + o.name + ">` is a guard written without its parentheses — a bareword `rule=` value ends at whitespace (§5.2.3), so `given` would be read as the next attribute of the opener, never as a payload binding. Put the guarded target inside parentheses: `rule=(" + ruleText + " given " + guardText + ")` (§51.0.F.2 rule 1). A positional payload binding whose local is named `given` is refused too: rename the local", g.span.start, g.span.end);
+    }
+
+    // The index of the `)` matching the `(` at `i` (strings skipped), or -1.
+    fn closeParenAt(src: string, i: int) -> int {
+        let depth: int = 0;
+        let j: int = i;
+        let q: string = "";
+        for (; j < src.length; ) {
+            const c: string = src.charAt(j);
+            if (q != "") {
+                if (c == "\\") {
+                    j = j + 1;
+                } else if (c == q) {
+                    q = "";
+                }
+            } else if (c == "\"" || c == "'" || c == "`") {
+                q = c;
+            } else if (c == "(") {
+                depth = depth + 1;
+            } else if (c == ")") {
+                depth = depth - 1;
+                if (depth == 0) return j;
+            } else if (c == ">" || c == "\n") {
+                if (depth <= 1 && c == ">") return -1;
+            }
+            j = j + 1;
+        }
+        return -1;
+    }
+
+    // Does the parenthesized value at `tp` hold a guard, a target binding or a `*` at its top level?
+    fn guardedAhead(tp: TP) -> boolean {
+        let depth: int = 0;
+        let i: int = 0;
+        for (; i < tp.toks.length; ) {
+            const t: PTok = tp.toks[i];
+            if (t.cls == TC.End) return false;
+            if (tk(t, "(") || tk(t, "[") || tk(t, "{")) {
+                depth = depth + 1;
+            } else if (tk(t, ")") || tk(t, "]") || tk(t, "}")) {
+                depth = depth - 1;
+            } else if (depth == 1 && (t.cls == TC.Ident || t.cls == TC.Keyword) && t.v == "given") {
+                return true;
+            } else if (depth == 1 && tk(t, "*")) {
+                return true;
+            } else if (depth == 1 && t.cls == TC.Variant && i + 1 < tp.toks.length && tk(tp.toks[i + 1], "(")) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // The diagnostics in `ds` from index `from` on, less those inside [start, end].
+    fn dropDiagsIn(ds: Diag[], from: int, start: int, end: int) -> Diag[] {
+        let out: Diag[] = [];
+        let i: int = 0;
+        for (const d of ds) {
+            const inside: boolean = d.span.start >= start && d.span.end <= end;
+            if (i < from || !inside) out = out.concat([d]);
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // `value`: the attribute's value as the graph reads it — the alternation of the targets, or a
+    // Recovered expression when the value could not be read (the report is made here).
+    type RRuleVal:struct = { value: AExpr, guards: AEdgeGuard[], tp: TP }
+
+    fn readGuardedRule(tp0: TP, src: string, owner: string, isRule: boolean) -> RRuleVal {
+        const open: PTok = cur(tp0);
+        let t: TP = adv(tp0);
+        let names: AExpr[] = [];
+        let guards: AEdgeGuard[] = [];
+        let ok = true;
+        let star = false;
+        let going = true;
+        for (; going; ) {
+            const c: PTok = cur(t);
+            if (isP(t, "*")) {
+                star = true;
+                t = adv(t);
+                if (isWord(t, "given")) {
+                    const rgd: RGuard = readEdgeGuard(t, src, c.start, true, "", [], false);
+                    t = rgd.tp;
+                    ok = ok && rgd.ok;
+                }
+            } else if (c.cls == TC.Variant) {
+                const rv: RExpr = mkE(adv(t), c.start, AExprK.Variant(c.v));
+                names = names.concat([rv.e]);
+                t = rv.tp;
+                let binds: ARuleBind[] = [];
+                let parens = false;
+                if (isP(t, "(")) {
+                    const rb: RRuleBinds = parseRuleBinds(t, "`." + c.v + "(…)`");
+                    binds = rb.binds;
+                    parens = true;
+                    t = rb.tp;
+                    ok = ok && rb.ok;
+                }
+                if (isWord(t, "given")) {
+                    const rg: RGuard = readEdgeGuard(t, src, c.start, false, c.v, binds, parens);
+                    t = rg.tp;
+                    ok = ok && rg.ok;
+                    if (rg.g is given) guards = guards.concat([rg.g]);
+                } else if (parens && ok) {
+                    t = diagAt(t, "E-PARSE-EXPECTED", "expected `given (…)` after the target binding `." + c.v + "(…)` in the `rule=` value of `<" + owner + ">` — a target binding is written only on a GUARDED target, where its guard reads it (§51.0.F.2 rule 8: \"A target-binding on an UNGUARDED target is not in the grammar\")", cur(t));
+                    ok = false;
+                }
+            } else {
+                t = diagAt(t, "E-PARSE-EXPECTED", "expected a target `.Variant` in the `rule=` value of `<" + owner + ">`, found " + foundTok(c) + " — §51.0.F.2: `rule=(.A | .B given (expr) [label])`", c);
+                ok = false;
+            }
+            if (!ok) {
+                going = false;
+            } else if (isP(t, "|")) {
+                t = adv(t);
+            } else if (isP(t, ")")) {
+                t = adv(t);
+                going = false;
+            } else {
+                t = diagAt(t, "E-PARSE-EXPECTED", "expected `|` or `)` in the `rule=` value of `<" + owner + ">`, found " + foundTok(cur(t)) + " — each target is `.Variant`, optionally followed by `given (expr)` and a `[label]` (§51.0.F.2)", cur(t));
+                ok = false;
+                going = false;
+            }
+        }
+        if (ok && !atEnd(t)) {
+            t = expectRegionEnd(t);
+            ok = false;
+        }
+        if (ok && star) {
+            const what: string = isRule ? "rule=" : "internal:rule=";
+            t = diagAt(t, "E-BOOTSTRAP-UNSUPPORTED", "the wildcard `*` in the `" + what + "` value of `<" + owner + ">` is not in the bootstrap yet (INTERIM) — the guarded wildcard `" + what + "(* given (e))` (§51.0.F.2 rule 4) and the unguarded `" + what + "*` (§51.0.F) are not read (g-boot-rule-quoted-spelling-s478); list the targets this state may move to, each with its own guard: `" + what + "(.A given (e) | .B given (e))`", open);
+            ok = false;
+        }
+        if (!ok || names.length == 0) {
+            const rr: RExpr = mkE(t, open.start, AExprK.Recovered);
+            return { value: rr.e, guards: [], tp: rr.tp };
+        }
+        let e: AExpr = names[0];
+        let tt: TP = t;
+        let k: int = 1;
+        for (; k < names.length; ) {
+            const rb: RExpr = mkE(tt, open.start, AExprK.Binary(BinOp.Pipe, e, names[k]));
+            e = rb.e;
+            tt = rb.tp;
+            k = k + 1;
+        }
+        return { value: e, guards: guards, tp: tt };
+    }
+
+    // `given ( expr ) [label]?` at `tp` (on the word `given`), for the target that starts at
+    // `start`: the AEdgeGuard, with its analysis node (`<span ontransition=${ expr; }>`).
+    type RGuard:struct = { g: AEdgeGuard | not, ok: boolean, tp: TP }
+
+    fn readEdgeGuard(tp: TP, src: string, start: int, star: boolean, target: string, binds: ARuleBind[], parens: boolean) -> RGuard {
+        let t: TP = adv(tp);
+        if (!isP(t, "(")) {
+            return { g: not, ok: false, tp: diagAt(t, "E-PARSE-EXPECTED", "expected `(` after `given` — a guard is written in parentheses, `given (expr)` (§51.0.F.2 grammar `edge-guard ::= 'given' '(' expr ')' clause-label?`)", cur(t)) };
+        }
+        const first: int = t.i + 1;
+        const r: RExpr = parseAssign(adv(t));
+        let text: string = "";
+        if (r.tp.i > first) text = src.substring(t.toks[first].start, t.toks[r.tp.i - 1].end);
+        if (!isP(r.tp, ")")) return { g: not, ok: false, tp: expectP(r.tp, ")") };
+        t = adv(r.tp);
+        let label: string = "";
+        if (isP(t, "[")) {
+            const lt: PTok = peekAt(t, 1);
+            if (lt.cls != TC.Ident || !tk(peekAt(t, 2), "]")) {
+                return { g: not, ok: false, tp: diagAt(t, "E-PARSE-EXPECTED", "expected a label `[name]` after the guard — `given (expr) [label]` (§51.0.F.2 `clause-label ::= '[' identifier ']'`)", lt) };
+            }
+            label = lt.v;
+            t = adv(adv(adv(t)));
+        }
+        const end: int = t.toks[t.i - 1].end;
+        const sp: ASpan = mkSpan(start, end);
+        // the analysis node: <span ontransition=${ expr; }>, five fresh ids
+        const n0: int = t.nid;
+        const stmt: AStmt = { nid: n0, span: r.e.span, k: AStmtK.Eval(r.e) };
+        const blk: ABlock = { nid: n0 + 1, span: r.e.span, stmts: [stmt] };
+        const at: AAttr = { nid: n0 + 2, span: sp, name: "ontransition", value: AAttrValue.Braced(blk, "") };
+        const el: AElem = { nid: n0 + 3, span: sp, star: false, tag: "span", attrs: [at], kids: [], binds: [], parens: false };
+        const node: ANode = { nid: n0 + 4, span: sp, k: ANodeK.Elem(el) };
+        const g: AEdgeGuard = { nid: n0 + 5, span: sp, star: star, target: target, binds: binds, parens: parens, e: r.e, label: label, text: text, node: node };
+        return { g: g, ok: true, tp: bumpId(bumpId(bumpId(bumpId(bumpId(bumpId(t)))))) };
+    }
+
+    // `( binder (, binder)* )` at `tp` (on the `(`): a binder is a name (or `_`), positional, or
+    // `field: name` (§18.7 — the §51.0.B.1 parenthesized form). Mixing is analyze's (E-TYPE-021).
+    type RRuleBinds:struct = { binds: ARuleBind[], ok: boolean, tp: TP }
+
+    fn parseRuleBinds(tp: TP, what: string) -> RRuleBinds {
+        let t: TP = adv(tp);
+        let out: ARuleBind[] = [];
+        if (isP(t, ")")) return { binds: out, ok: true, tp: adv(t) };
+        let ok = true;
+        let going = true;
+        for (; going; ) {
+            const a: PTok = cur(t);
+            if (a.cls != TC.Ident) {
+                t = diagAt(t, "E-PARSE-EXPECTED", "expected a binder name (or `_`) in " + what + ", found " + foundTok(a) + " — one name per payload field, or `field: name` (§18.7)", a);
+                ok = false;
+                going = false;
+            } else {
+                t = adv(t);
+                let field: string = "";
+                let name: string = a.v;
+                let end: int = a.end;
+                let named = true;
+                if (isP(t, ":")) {
+                    const b: PTok = peekAt(t, 1);
+                    if (b.cls != TC.Ident) {
+                        t = diagAt(adv(t), "E-PARSE-EXPECTED", "expected the local name after `" + a.v + ":` in " + what + ", found " + foundTok(b) + " — `field: name` (§18.7)", b);
+                        ok = false;
+                        going = false;
+                        named = false;
+                    } else {
+                        field = a.v;
+                        name = b.v;
+                        end = b.end;
+                        t = adv(adv(t));
+                    }
+                }
+                if (named) {
+                    out = out.concat([{ nid: t.nid, span: mkSpan(a.start, end), field: field, name: name }]);
+                    t = bumpId(t);
+                    if (isP(t, ",")) {
+                        t = adv(t);
+                    } else if (isP(t, ")")) {
+                        t = adv(t);
+                        going = false;
+                    } else {
+                        t = diagAt(t, "E-PARSE-EXPECTED", "expected `,` or `)` in " + what + ", found " + foundTok(cur(t)) + " (§18.7)", cur(t));
+                        ok = false;
+                        going = false;
+                    }
+                }
+            }
+        }
+        return { binds: out, ok: ok, tp: t };
+    }
+
+    // s487 — the `(` right after a state-child opener's tag name (`<Shipped(carrier) …>`), or -1.
+    fn openerBindAt(mp: MP) -> int {
+        if (chAt(mp, 0) != "<") return -1;
+        const nm: RWord = readName(mAdv(mp, 1));
+        if (nm.w == "" || !isIdentStartCh(nm.w.substring(0, 1))) return -1;
+        if (chAt(nm.mp, 0) != "(") return -1;
+        return nm.mp.pos;
+    }
+
+    fn openerNameAt(mp: MP) -> string {
+        return readName(mAdv(mp, 1)).w;
     }
 
     // ---- items: a file or `<program>` body ----------------------------------
