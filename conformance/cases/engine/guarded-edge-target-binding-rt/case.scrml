@@ -1,0 +1,13 @@
+// §51.0.F.2 rule 8 (S487) — a guard reads the INCOMING payload through the target's binding group
+// (`.Shipped(c)`): `.Shipped("")` is refused, and the cell stays `.Packed`.
+<program>
+    type Shipment:enum = { Packed, Shipped(carrier: string) }
+    <shipment:Shipment=.Packed single>
+        <Packed rule=(.Shipped(c) given (c != "") [needsCarrier])/>
+        <Shipped/>
+    </>
+    function shipBlank() { @shipment = .Shipped(""); }
+    <main>
+        <button id="ship-blank" onclick=shipBlank()>a</button>
+    </main>
+</program>

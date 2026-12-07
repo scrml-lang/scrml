@@ -1,0 +1,17 @@
+// §51.0.F.2 rule 6 (S487) — a guard reads the FROM payload through the state-child's opener binding
+// (`<Shipped(carrier)>`, §51.0.B.1) and the incoming payload through the target's (`.Delivered(who)`).
+// `.Shipped("ups")` is admitted; `.Delivered("ups")` is then refused (who == carrier).
+<program>
+    type Shipment:enum = { Packed, Shipped(carrier: string), Delivered(signedBy: string) }
+    <shipment:Shipment=.Packed single>
+        <Packed rule=(.Shipped(c) given (c != ""))/>
+        <Shipped(carrier) rule=(.Delivered(who) given (who != carrier) [notSelfSigned])/>
+        <Delivered/>
+    </>
+    function shipUps() { @shipment = .Shipped("ups"); }
+    function signUps() { @shipment = .Delivered("ups"); }
+    <main>
+        <button id="ship-ups" onclick=shipUps()>a</button>
+        <button id="sign-ups" onclick=signUps()>b</button>
+    </main>
+</program>

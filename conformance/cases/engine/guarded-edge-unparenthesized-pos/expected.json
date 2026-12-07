@@ -1,0 +1,33 @@
+{
+  "id": "engine-guarded-edge-unparenthesized-pos",
+  "description": "§51.0.F.2 rule 1 (S487): `<Done rule=.Todo given (@admin)/>` — the guard written without parentheses. The bareword value ends at whitespace, so `given` would be the next attribute; it is E-ENGINE-RULE-GUARD-UNPARENTHESIZED, never a payload binding. Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "language-version": "1.0",
+  "spec": "§51.0.F.2, §34",
+  "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
+  "rationale": "§51.0.F.2 rule 1: \"A bareword `given` attribute on a state-child opener SHALL be E-ENGINE-RULE-GUARD-UNPARENTHESIZED (§34, Error) … it is never read as a payload binding.\"",
+  "expect": {
+    "codes": [
+      "E-ENGINE-RULE-GUARD-UNPARENTHESIZED"
+    ],
+    "notCodes": [],
+    "severity": {
+      "E-ENGINE-RULE-GUARD-UNPARENTHESIZED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-guarded-edge-unimplemented-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=3",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:E-ENGINE-RULE-GUARD-UNPARENTHESIZED",
+          "severity:code 'E-ENGINE-RULE-GUARD-UNPARENTHESIZED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+// §51.0.F.2 rule 7 (S487) — at compile time a guarded target IS an edge: a literal write to it inside the
+// from-state's own body is not E-ENGINE-INVALID-TRANSITION (the guard is checked at run time).
+<program>
+    type Column:enum = { Todo, Done }
+    let <admin:bool=false/>
+    <column:Column=.Done single>
+        <Todo rule=.Done/>
+        <Done rule=(.Todo given (@admin))>
+            <button id="reopen" onclick=${@column = .Todo}>Reopen</button>
+        </>
+    </>
+    <main><*column/></main>
+</program>

@@ -1,0 +1,15 @@
+// §51.0.F.2 (S487) — a guarded `rule=` target refuses the write when its guard is false at the
+// transition: E-ENGINE-001-RT at run time, and the cell keeps its prior value.
+<program>
+    type Column:enum = { Todo, Done }
+    let <admin:bool=false/>
+    <column:Column=.Done single>
+        <Todo rule=.Done/>
+        <Done rule=(.Todo given (@admin) [adminReopen])/>
+    </>
+    function reopen() { @column = .Todo; }
+    <main>
+        <p id="s">${@column}</p>
+        <button id="reopen" onclick=reopen()>Reopen</button>
+    </main>
+</program>
