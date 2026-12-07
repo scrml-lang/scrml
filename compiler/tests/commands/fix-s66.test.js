@@ -2689,3 +2689,90 @@ describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-
     }
   });
 });
+
+// S487 fix-translator3 item 1 — the wider S486 lift. A §66 declaration hides from impl#1 what it
+// READS; one whose initializer reads nothing (a literal / a declared enum's variant, flag attributes,
+// no body reads) hides no `int` / `/` use of any legacy cell, so it no longer half-migrates the file
+// (the same argument as #2254's `reset-on=` lift). Any §66 declaration that may read something keeps
+// S486's over-refusal — INTERIM (pinned below).
+describe("§30 S487 — a §66 declaration that reads nothing does not half-migrate the file", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons30 = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const twice30 = (src, opts) => {
+    const r1 = fix(src, opts);
+    const r2 = fix(r1.output, opts);
+    expect(r2.output).toBe(r1.output);
+    const r3 = fix(r2.output, opts);
+    expect(r3.output).toBe(r2.output);
+    return r1;
+  };
+
+  test("a literal-valued §66 opener (`let <s:string=\"x\"/>`, `<k:int=7/>`, `<f:bool=true/>`) — the undecided cells are decided", () => {
+    for (const s66 of [`let <s:string="x"/>`, `<k:int=7/>`, `let <f:bool=true/>`, `let <z:number=-1.5/>`, `const <q:string='y'/>`, `let <e/>`]) {
+      const r = twice30(wrapP(`<n> = 5\n<m> = 2 + 3\n${s66}\n<p>\${@n}\${@m}</p>`));
+      expect([s66, reasons30(r)]).toEqual([s66, ""]);
+      expect(r.output).toContain("<n:number=5/>");
+      expect(r.output).toContain("<m:number=(2 + 3)/>");
+      expect(r.output).toContain(s66);
+    }
+  });
+
+  test("an int use is still read from the legacy tree: `:int` where it holds", () => {
+    const r = twice30(wrapP(`<n> = 5\n<c>: int = @n\nlet <k:int=7/>\n<p>\${@c}\${@k}</p>`));
+    expect(reasons30(r)).toBe("");
+    expect(r.output).toContain("<n:int=5/>");
+    expect(r.output).toContain("let <c:int=@n/>");
+  });
+
+  test("a declared enum's variant (`.A`, `Phase.A`) and flag attributes read nothing", () => {
+    for (const s66 of ["let <ph:Phase=.A/>", "let <ph:Phase=Phase.A/>", "<ph:Phase=.A server/>"]) {
+      const r = twice30(wrapP(`type Phase:enum = { A, B }\n<n> = 5\n${s66}\n<p>\${@n}</p>`));
+      expect([s66, reasons30(r)]).toEqual([s66, ""]);
+      expect(r.output).toContain("<n:number=5/>");
+    }
+  });
+
+  test("a legacy write INTO a literal-valued §66 cell is still unclear (impl#1 does not see its type) — refused", () => {
+    const r = twice30(wrapP(`<n> = 5\nlet <k:int=7/>\nfunction f() { @k = @n }\n<button onclick=f()>x</button>\n<p>\${@k}\${@n}</p>`));
+    expect(reasons30(r)).toContain("flows into `@k`, a cell whose type this run does not write");
+    expect(r.output).toContain("<n> = 5");
+  });
+
+  test("a `/` beside a literal-valued §66 cell is a number-only use: `:number`", () => {
+    const r = twice30(wrapP(`<n> = 5\nlet <k:int=7/>\n<p>\${@n / 2}\${@k}</p>`));
+    expect(reasons30(r)).toBe("");
+    expect(r.output).toContain("<n:number=5/>");
+  });
+
+  test("INTERIM (S486 over-refusal kept): a §66 declaration that may read something still half-migrates the file", () => {
+    const readers = [
+      "let <k:int=@n/>",                 // reads a cell
+      "let <k:int=q/>",                  // a bare name: a local / const that may hold a cell's value
+      "let <k:int=g()/>",                // a call
+      "let <k:Cfg=Cfg.max/>",            // a member of something that is not a declared enum
+      "let <k:int=(1 + 2)/>",            // a parenthesised expression
+      "let <xs:int[]=[]/>",              // `[` — coarse on purpose
+      "let <s:string=`a${@n}`/>",        // a template
+      "let <s:string=\"x\" label=@n/>",  // an attribute that reads
+      "let <s:string=\"a@b\"/>",         // an `@` anywhere in the opener
+      "<swatch n:int=5/>",               // a typed attribute (§66.2.2 (ii)): its callers' values are hidden
+      "<k:int=7>\n  ${@n}\n</k>",        // a body read
+      "/* <c:int=@n/> */",               // a comment counts (raw text)
+    ];
+    for (const s66 of readers) {
+      const src = wrapP(`<n> = 5\nconst q = 1\nfunction g() { return 2 }\n${s66}\n<p>\${@n}</p>`);
+      const r = fix(src);
+      expect([s66, reasons30(r)]).toEqual([s66, expect.stringContaining(HALF)]);
+      expect(r.output).toContain("<n> = 5");
+    }
+  });
+
+  test("one reading §66 declaration anywhere in the project keeps the over-refusal, however many read nothing", () => {
+    const src = wrapP(`<n> = 5\nlet <s:string="x"/>\nlet <t:int=1/>\n<p>\${@n}</p>`);
+    expect(fix(src).output).toContain("<n:number=5/>");
+    const r = fix(src, { auxSources: { "lib.scrml": "let <c:int=@a/>\n" } });
+    expect(reasons30(r)).toContain(HALF);
+    expect(r.output).toContain("<n> = 5");
+    expect(fix(src, { auxSources: { "lib.scrml": "let <c:int=1/>\n" } }).output).toContain("<n:number=5/>");
+  });
+});
