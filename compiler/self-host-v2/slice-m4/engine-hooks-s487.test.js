@@ -342,3 +342,21 @@ describe("a `debounced=` engine — its `<onTransition>` runs at the commit (§6
     });
   }, { timeout: 60000 });
 });
+
+// "They are features of a transition graph, so a per-instance graph gets per-instance timers,
+// disposed with the instance" (kickstarter §4.12; §66.13.4 — a child field's graph is per instance).
+describe("a per-instance graph (a component's child field) — its timers and hooks are each instance's own", () => {
+  test("each card arms its own timer at construction; each hook writes its own card's field", async () => {
+    const src = P(`type Phase:enum = { Idle, Loading, Done }\n<card title:string>\nlet <hits:int=0/>\n<status:Phase=.Idle>\n<Idle rule=.Loading>\n<onTimeout after=1s to=.Loading/>\n</>\n<Loading rule=.Done>\n<onTransition from=.Idle>\${ @card.hits = @card.hits + 1 }</>\n</>\n<Done rule=.Idle/>\n</>\n</>\nrenders <article><p class="st">\${status}</p><p class="h">\${hits}</p></article>`,
+      `<card title="One"/><card title="Two"/>`);
+    const r = clean(src);
+    await withClock(r.core, "fh-comp", async (clock) => {
+      const st = () => [...document.querySelectorAll(".st")].map((e) => e.textContent);
+      const h = () => [...document.querySelectorAll(".h")].map((e) => e.textContent);
+      expect(st()).toEqual(["Idle", "Idle"]);
+      await clock.advance(1000);
+      expect(st()).toEqual(["Loading", "Loading"]);
+      expect(h()).toEqual(["1", "1"]);
+    });
+  }, { timeout: 60000 });
+});
