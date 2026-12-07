@@ -1680,7 +1680,7 @@ ${
                     // also emit E-SYNTAX-011 when a `|` after an arm pattern is followed by
                     // something that is not a pattern (`.Admin | p.active :> …`): that is the
                     // same guard, spelled with a pipe."
-                    t = diagAt(t, "E-SYNTAX-011", "a match arm has no guard clause in v1 (§18.10): `| " + cur(adv(t)).text + "…` after the arm's pattern is a guard, not a second pattern — match the variant, then branch inside the arm body", c);
+                    t = diagAt(t, "E-SYNTAX-011", "a match arm has no guard clause in v1 (§18.10): `| " + shownFound(cur(adv(t)).text) + "…` after the arm's pattern is a guard, not a second pattern — match the variant, then branch inside the arm body", c);
                     // s482: the head runs on past a line that ends in `|` (skipAltHead), as an alternation's does
                     t = skipAltHead(t, c.line);
                     if (sepAt(t, 0)) t = adv(t);
@@ -10772,7 +10772,10 @@ ${
     fn parseCssNode(mp: MP) -> RCss {
         const r: CssParsed = parseCssBlock(mp.src, mp.pos, mp.nid);
         let m: MP = { src: mp.src, pos: r.end, nid: r.nid, diags: mp.diags, file: mp.file, hoist: mp.hoist, dbFns: mp.dbFns, hosts: mp.hosts, pages: mp.pages, eps: mp.eps, chans: mp.chans, onchs: mp.onchs, schemaN: mp.schemaN, tables: mp.tables, ns: mp.ns, lim: mp.lim, slash: mp.slash };
-        for (const e of r.errs) { m = mDiag(m, e.code, e.text, e.start, e.end); }
+        // s487-parse-q8 (#2263 review LOW-1): css-syntax.scrml's messages quote the CSS source they
+        // stopped at (a found-text quote), so an invisible character in it is named (lex.scrml
+        // shownText: `\u{200B} color`), never printed as nothing
+        for (const e of r.errs) { m = mDiag(m, e.code, shownText(e.text), e.start, e.end); }
         const n: ANode = { nid: m.nid, span: r.css.span, k: ANodeK.Css(r.css) };
         return { n: n, mp: mBump(m) };
     }
@@ -12810,8 +12813,10 @@ ${
         return m;
     }
 
+    // s487-parse-q8 (#2263 review LOW-1): the character after the backslash is the one found,
+    // named as every found character is (lex.scrml shownFound: `\\u{200B}`), never printed raw.
     fn malformedEscMsg(esc: string) -> string {
-        return "malformed escape `" + esc + "` in a display-text literal: the escapes are `\\\"`, `\\\\` and `\\" + interpOpen() + "` — write `\\\\` for a literal backslash (§4.18.3)";
+        return "malformed escape `" + esc.substring(0, 1) + shownFound(esc.substring(1, esc.length)) + "` in a display-text literal: the escapes are `\\\"`, `\\\\` and `\\" + interpOpen() + "` — write `\\\\` for a literal backslash (§4.18.3)";
     }
 
     type RCook:struct = { text: string, mp: MP }
