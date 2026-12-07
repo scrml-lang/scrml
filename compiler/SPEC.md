@@ -42999,8 +42999,8 @@ type Column:enum = { Todo, InProgress, Done }
 <column:Column=.Todo single>
     <Todo       rule=.InProgress/>
     <InProgress rule=(.Done | .Todo)/>
-    <Done       rule=(.Todo given (@currentUser.isAdmin) [adminReopen]
-                    | .InProgress given (@currentUser.isAdmin))/>
+    <Done       rule=(.Todo given (@currentUser.isAdmin) [adminReopen] |
+                      .InProgress given (@currentUser.isAdmin))/>
 </>
 ```
 
@@ -45501,7 +45501,7 @@ binding on struct fields; bind the enclosing `@var` to a machine instead).
 | Code | Condition | Phase |
 |------|-----------|-------|
 | E-ENGINE-001 | Illegal transition: no rule permits `From => To` in the governing machine or type-level transitions block | Compile (static) |
-| E-ENGINE-001-RT | Illegal transition at runtime: no rule permits `From => To`, or `given` guard evaluated to false (S487: including a guarded `rule=` target, §51.0.F.2) | Runtime |
+| E-ENGINE-001-RT | Illegal transition at runtime: no rule permits `From => To`, or `given` guard evaluated to false (S487: including a guarded `rule=` target, §51.0.F.2 — that trigger Nominal / not yet emitted; emitted at `compiler/src/codegen/emit-machines.ts` for the §51.3 triggers) | Runtime |
 | ~~E-ENGINE-003~~ | ~~Duplicate machine name in the same file scope~~ — **RETIRED S307 — keyword-gated; `E-ENGINE-VAR-DUPLICATE` owns the surviving form** | — |
 | E-ENGINE-004 | Machine `for` clause references an unknown type or a primitive type (enum and struct types are valid `for` targets) | Compile |
 | E-ENGINE-005 | Machine body is empty (no transition rules declared) AND the governed state type has no state-local transitions (§54.3). Amended 2026-04-20 (S32) — see §51.15.1. | Compile |
@@ -45509,7 +45509,7 @@ binding on struct fields; bind the enclosing `@var` to a machine instead).
 | ~~E-ENGINE-007~~ | ~~Assignment to `event.from` or `event.to` inside an effect block (`event` is read-only)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | ~~E-ENGINE-008~~ | ~~Reference to `event` outside an effect block (`event` is not in scope)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | ~~E-ENGINE-009~~ | ~~Machine binding on a `lin` variable (incompatible with linear type semantics)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
-| E-ENGINE-010 | `given` guard inside a type-level `transitions {}` block (~~guards require `<machine>`~~ S487: guards live on engine edges — §51.3 rules or §51.0.F.2 guarded `rule=` targets) | Compile |
+| E-ENGINE-010 | `given` guard inside a type-level `transitions {}` block (~~guards require `<machine>`~~ S487: guards live on engine edges — §51.3 rules or §51.0.F.2 guarded `rule=` targets; emitted at `compiler/src/type-system.ts`) | Compile |
 | ~~E-ENGINE-011~~ | ~~Type-level effect block references a reactive variable outside the enum's file scope~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | ~~E-ENGINE-012~~ | ~~Machine binding on a struct field (not yet supported; bind the enclosing `@var` instead)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | E-ENGINE-013 | `self.fieldName` in a struct-governing machine guard references an undefined field | Compile |
