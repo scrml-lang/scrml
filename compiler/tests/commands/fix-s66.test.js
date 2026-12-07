@@ -2491,31 +2491,35 @@ describe("§28 S487 r1 — every rewritten declaration is checked, by node, not 
   // the seed-order guard refuses this `${}`'s unwrap (`@items` is a written sequence `<each>` iterates)
   const scoped = (item) => `<program>\n\${\n  type Phase:enum = { A, B }\n  <title> = "t"\n  <items> = [1, 2]\n  <phase>: Phase = Phase.A\n}\n  <match for=Phase on=@phase>\n    <A>\n      <each in=@items>\n        <p>\${@items.length}\${@title}</p>\n      </each>\n    </>\n    <B> <div>b</div> </>\n  </match>\n${item}</program>\n`;
   const phaseMatch = "<match for=Phase on=@phase>\n  <Idle>\n    <p>Idle ${@label}</p>\n  </>\n  <Ready>\n    <p>Ready</p>\n  </>\n</match>\n";
+  // S487 fix-translator3 item 2: each shape declares one name twice at file scope (§7.6, E-SCOPE-010):
+  // that name is reported once (dupLine) and BOTH declarations stay legacy; the rest is withdrawn as before
   const SHAPES = {
-    pageScope: [scoped(`  <page route="/x">\n    <title> = "p"\n    <p>\${@title}</p>\n  </page>\n`), [4, 6]],
-    channelScope: [scoped(`  <channel name="c">\n    <title> = "p"\n  </channel>\n`), [4, 6]],
-    dupInBlock: ["${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"a\"\n  <label> = \"b\"\n}\n" + phaseMatch, [3, 4, 5]],
-    twoBlocks: ["${\n  <label> = \"a\"\n}\n${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"b\"\n}\n" + phaseMatch, [2, 6, 7]],
+    pageScope: [scoped(`  <page route="/x">\n    <title> = "p"\n    <p>\${@title}</p>\n  </page>\n`), [6], 4],
+    channelScope: [scoped(`  <channel name="c">\n    <title> = "p"\n  </channel>\n`), [6], 4],
+    dupInBlock: ["${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"a\"\n  <label> = \"b\"\n}\n" + phaseMatch, [3], 4],
+    twoBlocks: ["${\n  <label> = \"a\"\n}\n${\n  type Phase:enum = { Idle, Ready }\n  <phase>: Phase = .Idle\n  <label> = \"b\"\n}\n" + phaseMatch, [6], 2],
   };
-  for (const [name, [src, lines]] of Object.entries(SHAPES)) {
+  const dupLinesOf = (r) => r.blockers.filter((b) => b.reason.includes("E-SCOPE-010")).map((b) => b.line);
+  for (const [name, [src, lines, dupLine]] of Object.entries(SHAPES)) {
     for (const [mode, opts] of MODES) {
       test(`${name} (${mode}): no §66 opener is left in a \`\${}\`, and each withdrawn declaration is named`, () => {
         const r1 = fixS66(src, opts);
         expect(s66InLogic(r1.output)).toEqual([]);
         expect(inLogicLines(r1)).toEqual(lines);
+        expect(dupLinesOf(r1)).toEqual([dupLine]);
         expect(fixS66(r1.output, opts).output).toBe(r1.output);
       });
     }
   }
 
-  test("pageScope / channelScope: the item-body declaration (outside any `${}`) is still rewritten", () => {
+  test("pageScope / channelScope: the item-body declaration of the duplicated name is left untouched with the program one (§7.6)", () => {
     for (const [, opts] of MODES) {
-      expect(fixS66(SHAPES.pageScope[0], opts).output).toContain("  <page route=\"/x\">\n    let <title=\"p\"/>\n");
-      expect(fixS66(SHAPES.channelScope[0], opts).output).toContain("  <channel name=\"c\">\n    let <title=\"p\"/>\n");
+      expect(fixS66(SHAPES.pageScope[0], opts).output).toContain("  <page route=\"/x\">\n    <title> = \"p\"\n");
+      expect(fixS66(SHAPES.channelScope[0], opts).output).toContain("  <channel name=\"c\">\n    <title> = \"p\"\n");
     }
   });
 
-  test("MED-R5: both of two same-named readers of a refused cell are refused with it — in a `<page>` body or side by side", () => {
+  test("MED-R5: two same-named readers of a refused cell — in a `<page>` body or side by side — are never typed (item 2: both untouched, §7.6)", () => {
     const READS = "reads `@b`, whose `int` / `number` type was refused";
     const page = wrapP(`<b> = 5 + 3\n<h> = @b / 2\n<c>: int = @b\n<page route="/x">\n  <c>: int = @b + 1\n  <p>\${@c}</p>\n</page>\n<p>\${@h}\${@c}</p>`);
     const side = wrapP(`<b> = 5 + 3\n<h> = @b / 2\n<c>: int = @b\n<c>: int = @b + 1\n<p>\${@h}\${@c}</p>`);
@@ -2524,19 +2528,18 @@ describe("§28 S487 r1 — every rewritten declaration is checked, by node, not 
         const r = fixS66(src, opts);
         expect(r.output).toContain("\n<c>: int = @b\n");
         expect(r.output).not.toContain("<c:int");
-        expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3, 4, second]);
+        expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3]);
+        expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010")).map((b) => [b.line, b.reason.includes(`lines 4, ${second}`)])).toEqual([[4, true]]);
       }
     }
-    // with no untyped reader (`<h>`) the refusal does not grow, so there is no second pass to catch the
-    // first `<c>` late: the node lookup is all that withdraws it
     const pageNoGrow = wrapP(`<b> = 5 + 3\n<c>: int = @b\n<page route="/x">\n  <c>: int = @b + 1\n  <p>\${@c}</p>\n</page>\n<p>\${@b / 2}\${@c}</p>`);
     const sideNoGrow = wrapP(`<b> = 5 + 3\n<c>: int = @b\n<c>: int = @b + 1\n<p>\${@b / 2}\${@c}</p>`);
-    for (const [src, second] of [[pageNoGrow, 5], [sideNoGrow, 4]]) {
+    for (const src of [pageNoGrow, sideNoGrow]) {
       for (const [, opts] of MODES) {
         const r = fixS66(src, opts);
         expect(r.output).toContain("\n<c>: int = @b\n");
         expect(r.output).not.toContain("<c:int");
-        expect(r.blockers.filter((b) => b.reason.includes(READS)).map((b) => b.line).sort((a, b) => a - b)).toEqual([3, second]);
+        expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010")).map((b) => b.line)).toEqual([3]);
       }
     }
   });
@@ -2617,9 +2620,11 @@ describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-
 
   // MED-R1 reproducers (S239 rs/r1b.json shadowA / shadowB / shadowC)
   const SHADOW = {
-    shadowA: [wrapP(`<b> = 5 + 3\n<h> = 0\n<p>\${@b / 2}\${@h}</p>\n<page route="/x">\n  <h>: int = @b\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b\n", [6]],
-    shadowB: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b + 1\n", [6]],
-    shadowC: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<h2>: int = @b\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}\${@h2}</p>\n</page>`), "  <h>: int = @b + 1\n", [5, 7]],
+    // S487 fix-translator3 item 2: `h` is declared twice at file scope (§7.6) — both stay legacy, one
+    // E-SCOPE-010 blocker; only `h2` is a MED-R5 withdrawal now
+    shadowA: [wrapP(`<b> = 5 + 3\n<h> = 0\n<p>\${@b / 2}\${@h}</p>\n<page route="/x">\n  <h>: int = @b\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b\n", []],
+    shadowB: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}</p>\n</page>`), "  <h>: int = @b + 1\n", []],
+    shadowC: [wrapP(`<b> = 5 + 3\n<h> = 1\n<p>\${@b / 2}\${@h / 2}</p>\n<h2>: int = @b\n<page route="/x">\n  <h>: int = @b + 1\n  <p>\${@h}\${@h2}</p>\n</page>`), "  <h>: int = @b + 1\n", [5]],
   };
   for (const [name, [src, kept, lines]] of Object.entries(SHADOW)) {
     for (const [mode, opts] of MODES) {
@@ -2629,6 +2634,7 @@ describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-
         expect(r.output).not.toContain("<h:int");
         expect(r.output).not.toContain("<h2:int");
         expect(linesWith(r, READS_B)).toEqual(lines);
+        expect(linesWith(r, "E-SCOPE-010")).toEqual([3]);
         idem(r, opts);
       });
     }
@@ -2637,19 +2643,23 @@ describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-
   // LOW-R1 reproducers (S239 rs/r1a.json r5_twoScopes / r5_dupReader; rs/r1b.json sideSame)
   const TWO_DECLS = {
     // program `<c>` reads the undecided `@b`; a `<page>` `<c>` is a string literal
-    r5_twoScopes: [wrapP(`<b> = 0\n<c> = @b * 2\n<p>\${@c}\${@b}</p>\n<button onclick=\${@b = @b / 3}>a</button>\n<page>\n  <c> = "x"\n  <p>\${@c}</p>\n</page>`), [3], [], ["\n<c> = @b * 2\n", '  <c="x"/>\n']],
+    // S487 fix-translator3 item 2: every pair below is a §7.6 duplicate (E-SCOPE-010) — reported ONCE
+    // by name at its first line, every declaration of it untouched; no throw; never half legacy / half §66
+    r5_twoScopes: [wrapP(`<b> = 0\n<c> = @b * 2\n<p>\${@c}\${@b}</p>\n<button onclick=\${@b = @b / 3}>a</button>\n<page>\n  <c> = "x"\n  <p>\${@c}</p>\n</page>`), [3], [], ["\n<c> = @b * 2\n", '  <c> = "x"\n']],
     // both `<c>` need O35(d) inference (the second was reported as "two declarations" and the first crashed)
-    r5_dupReader: [wrapP(`<b> = 0\n<c> = @b * 2\n<page>\n<c> = @b + 1\n<p>\${@c}</p>\n</page>\n<p>\${@c}</p>\n<button onclick=\${@b = foo()}>a</button>`), [3, 5], [], ["\n<c> = @b * 2\n", "\n<c> = @b + 1\n"]],
-    // two `<b>` side by side, the first one inferred: refused by name; its typed reader with it
-    sideSame: [wrapP(`<b> = 5 + 3\n<b>: int = 2\n<c>: int = @b\n<p>\${@b / 2}\${@c}</p>`), [2], [4], ["\n<b> = 5 + 3\n", "\n<c>: int = @b\n"]],
+    r5_dupReader: [wrapP(`<b> = 0\n<c> = @b * 2\n<page>\n<c> = @b + 1\n<p>\${@c}</p>\n</page>\n<p>\${@c}</p>\n<button onclick=\${@b = foo()}>a</button>`), [3], [], ["\n<c> = @b * 2\n", "\n<c> = @b + 1\n"]],
+    // two `<b>` side by side: both untouched; the reader keeps its own written `int` (no type is assumed)
+    sideSame: [wrapP(`<b> = 5 + 3\n<b>: int = 2\n<c>: int = @b\n<p>\${@b / 2}\${@c}</p>`), [2], [], ["\n<b> = 5 + 3\n<b>: int = 2\n", "\nlet <c:int=@b/>\n"]],
   };
-  for (const [name, [src, twoLines, readLines, kept]] of Object.entries(TWO_DECLS)) {
+  const DUP = "E-SCOPE-010";
+  for (const [name, [src, dupLines, readLines, kept]] of Object.entries(TWO_DECLS)) {
     for (const [mode, opts] of MODES) {
       test(`LOW-R1 ${name} (${mode}): two declarations of a name, one inferred — reported by name, no throw`, () => {
         const r = fixS66(src, opts);
         for (const k of kept) expect(r.output).toContain(k);
-        expect(r.output).not.toContain("<c:int");
-        expect(linesWith(r, TWO)).toEqual(twoLines);
+        if (name !== "sideSame") expect(r.output).not.toContain("<c:int");
+        expect(linesWith(r, DUP)).toEqual(dupLines);
+        expect(linesWith(r, TWO)).toEqual([]);
         expect(linesWith(r, READS_B)).toEqual(readLines);
         expect(linesWith(r, "did not surface")).toEqual([]);
         idem(r, opts);
@@ -2657,22 +2667,23 @@ describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-
     }
   }
 
-  test("two undecided declarations of one name are each refused by name — neither falls to the safety net", () => {
+  test("two undecided declarations of one name are reported once by name (§7.6) — neither falls to the safety net", () => {
     for (const [, opts] of MODES) {
       const r = fixS66(wrapP(`<n> = 0\n<n> = 1\n<p>\${@n}</p>`), opts);
       expect(r.output).not.toContain("<n:");
-      expect(linesWith(r, TWO)).toEqual([2, 3]);
+      expect(linesWith(r, DUP)).toEqual([2]);
       expect(linesWith(r, "did not surface")).toEqual([]);
     }
   });
 
-  test("a deferred declaration is typed from its own initializer whatever else the name declares", () => {
-    // the program `<s>` reads `@t`; the `<page>` `<s>` is a string literal: each is its own rewrite
+  test("a deferred declaration beside a same-named one is not rewritten (§7.6 duplicate) — the other cells still are", () => {
     const src = wrapP(`<t> = "a"\nconst <s> = @t + "!"\n<p>\${@s}</p>\n<page>\n  <s> = "x"\n  <p>\${@s}</p>\n</page>`);
     for (const [, opts] of MODES) {
       const r = fixS66(src, opts);
-      expect(r.output).toContain("\n<s:string=(@t + \"!\")/>\n");
-      expect(r.output).toContain('  <s="x"/>\n');
+      expect(r.output).toContain("\nconst <s> = @t + \"!\"\n");
+      expect(r.output).toContain('  <s> = "x"\n');
+      expect(r.output).toContain('<t="a"/>');
+      expect(linesWith(r, DUP)).toEqual([3]);
       idem(r, opts);
     }
   });
@@ -2685,8 +2696,8 @@ describe("§29 S487 r2 — the per-declaration tables are keyed by node: a same-
       const o = { out: [], err: [] };
       const code = runFixCommand([f, "--s66", "--dry-run"], { out: (s) => o.out.push(s), err: (s) => o.err.push(s) });
       expect(code).toBe(0);
-      expect(o.err.join("\n")).toContain("app.scrml:3 rhs-decl: untyped `int`-valued cell");
-      expect(o.err.join("\n")).toContain(TWO);
+      expect(o.err.join("\n")).toContain("app.scrml:3 rhs-decl: 2 declarations of `c` at file scope (lines 3, 7)");
+      expect(o.err.join("\n")).toContain("app.scrml:2 rhs-decl: untyped `int`-valued cell");
       expect(readFileSync(f, "utf8")).toBe(TWO_DECLS.r5_twoScopes[0]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

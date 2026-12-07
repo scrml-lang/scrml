@@ -3321,8 +3321,32 @@ export function fixS66(source, opts = {}) {
       "`reset-on=` written more than once on one opener — §6.8.4's grammar has one `reset-on=[@a, @b]` list per declaration: the declaration is not read, left untouched");
   }
 
+  /**
+   * Is a declaration at FILE SCOPE (SPEC §7.6; §66.2.5: a `<page>` / `<channel>` / `<db>` / `<theme>`
+   * body cell is "readable program-wide")? An item position, outside every compound cell, function,
+   * engine and component body.
+   */
+  const fileScopeAt = (stack) => atDepth0(stack)
+    && !stack.some((a) => a.kind === "state-decl" || a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
+  /**
+   * A §66 cell opener impl#1's tree holds as a markup element (`<s="b"/>`, `<s:int=1/>`, `let <s/>`)
+   * at file scope — a declaration of `s`, not a use of the tag. offset → name.
+   */
+  const s66FileOpeners = new Map();
+  const isS66CellOpener = (n, off) => {
+    const at = off + 1 + n.tag.length;
+    if (src.slice(off, at) !== `<${n.tag}`) return false;
+    if (src[at] === ":" || src[at] === "=") return true;
+    return src.startsWith("/>", at) && /\b(?:let|const)[ \t]+$/.test(src.slice(src.lastIndexOf("\n", off - 1) + 1, off));
+  };
+
   walkAst(ast, (n, stack) => {
     const off = n.span?.start ?? 0;
+    if (n.kind === "markup" && typeof n.tag === "string" && n.span && isS66CellOpener(n, off) && fileScopeAt(stack)) {
+      markupStarts.add(off);
+      s66FileOpeners.set(off, n.tag);
+      return;
+    }
     if (n.kind === "state-decl" && n.structuralForm && !n._isReactiveAssign) decls.push({ node: n, stack: [...stack] });
     else if (n.kind === "engine-decl") engines.push({ node: n, stack: [...stack] });
     else if (n.kind === "component-def" && declMode) block("component-const", off, "component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)");
@@ -3335,6 +3359,29 @@ export function fixS66(source, opts = {}) {
   });
 
   const cellNames = new Set(decls.map((d) => d.node.name));
+  // ---- a duplicated file-scope cell name (SPEC §7.6) --------------------------------------------
+  // §7.6: "A file-scope name is bound once in its file, whatever it names (S473). … two declarations of
+  // one name — SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope). A program cell
+  // (`<count:int=0/>`) is a file-scope binding too (§7.6.1)." The file does not compile whichever
+  // declaration is rewritten, so the tool names the real problem — ONE blocker per name — and leaves
+  // EVERY declaration of it untouched (S239 #2254 r2 NIT-R2): never half legacy / half §66, and a
+  // rewritten one would vanish from impl#1's tree (a §66 opener is markup to it), so run 2 would read
+  // the name as declared once and decide differently from run 1.
+  const scopeDecls = new Map(); // name → [offset]
+  const addScope = (name, off) => scopeDecls.set(name, [...(scopeDecls.get(name) ?? []), off]);
+  for (const { node, stack } of decls) if (fileScopeAt(stack)) addScope(node.name, node.span?.start ?? 0);
+  for (const [off, name] of s66FileOpeners) if (cellNames.has(name)) addScope(name, off);
+  const dupNames = new Set();
+  const dupLines = new Set();
+  for (const [name, offs] of declMode ? scopeDecls : []) {
+    if (offs.length < 2) continue;
+    offs.sort((a, b) => a - b);
+    dupNames.add(name);
+    for (const o of offs) dupLines.add(lineOf(src, o));
+    const first = decls.find((d) => (d.node.span?.start ?? 0) === offs[0]);
+    block(first?.node.isConst ? "const-cell" : "rhs-decl", offs[0],
+      `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
+  }
   const engineNames = new Set(engines.map((e) => e.node.varName).filter(Boolean));
   for (const [tag, off] of declMode ? tagUses : []) {
     if (cellNames.has(tag) || engineNames.has(tag)) block("render-by-tag", off, `markup tag \`<${tag}>\` shares a cell's name — render-by-tag (→ \`<*${tag}/>\`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6)`);
@@ -3407,6 +3454,7 @@ export function fixS66(source, opts = {}) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
     if (!enabled.has(rule)) continue;
+    if (dupNames.has(node.name) && fileScopeAt(stack)) continue; // reported once, by name (§7.6, above)
     const parentDecl = stack.some((a) => a.kind === "state-decl");
     if (parentDecl) { block(rule, off, "field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)"); continue; }
     if (Array.isArray(node.children) && node.children.length > 0) {
@@ -4106,7 +4154,8 @@ export function fixS66(source, opts = {}) {
   }
 
   // ---- safety net: a legacy form impl#1's AST did not surface is reported, never left silently ----
-  const covered = (off) => edits.some((ed) => off >= ed.start && off < ed.end) || blockers.some((b) => b.line === lineOf(src, off));
+  const covered = (off) => edits.some((ed) => off >= ed.start && off < ed.end) || blockers.some((b) => b.line === lineOf(src, off))
+    || dupLines.has(lineOf(src, off)); // a duplicated name's declarations: reported once, by name (§7.6)
   for (const m of declMode ? src.matchAll(LEGACY_DECL_LINE) : []) {
     const tag = m[2];
     const lt = m.index + m[0].indexOf("<");
