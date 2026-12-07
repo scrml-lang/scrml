@@ -271,6 +271,23 @@ describe("`<onTransition>` (§51.0.H Form 2) — the static rules", () => {
   test("in plain markup → E-STRUCTURAL-ELEMENT-MISPLACED", () => {
     expect(codes(P(`let <x:int=0/>`, `<onTransition to=.Idle>\${ @x = 1 }</><p>\${@x}</p>`))).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
   });
+  // §18.0.2 / §34: "`<onTransition>` element used inside a `<match>` block" → E-MATCH-ONTRANSITION-FORBIDDEN
+  // — in an arm's body too, nested included (conformance match-codes/e-match-ontransition-forbidden-pos);
+  // §51.0.M: an `<onTimeout>` "Inside a `<match>` block-form state-child → `E-STRUCTURAL-ELEMENT-MISPLACED`".
+  const MT = (arm) => P(`type Phase:enum = { Idle, Loading }\nlet <c:int=0/>\nlet <phase:Phase=.Idle/>`,
+    `<match for=Phase on=@phase>\n<Idle>${arm}<p>i \${@c}</p></>\n<Loading><p>l</p></>\n</match>`);
+  test("in a <match> arm's body → E-MATCH-ONTRANSITION-FORBIDDEN, alone; nested deeper too", () => {
+    expect(codes(MT(`<onTransition to=.Loading>\${ @c = 1 }</>`))).toEqual(["E-MATCH-ONTRANSITION-FORBIDDEN"]);
+    expect(codes(MT(`<div><section><onTransition to=.Loading>\${ @c = 1 }</></section></div>`))).toEqual(["E-MATCH-ONTRANSITION-FORBIDDEN"]);
+  });
+  test("at a <match> arm position → E-MATCH-ONTRANSITION-FORBIDDEN (unchanged)", () => {
+    // (a second report, E-VALUE-WRITES-STATE on the body's write, predates this lane — base ce5188d72 too)
+    expect(codes(P(`type Phase:enum = { Idle, Loading }\nlet <c:int=0/>\nlet <phase:Phase=.Idle/>`,
+      `<match for=Phase on=@phase>\n<onTransition to=.Loading>\${ @c = 1 }</>\n<Idle><p>i \${@c}</p></>\n<Loading><p>l</p></>\n</match>`))).toContain("E-MATCH-ONTRANSITION-FORBIDDEN");
+  });
+  test("an <onTimeout> in a <match> arm's body stays E-STRUCTURAL-ELEMENT-MISPLACED (§51.0.M)", () => {
+    expect(codes(MT(`<onTimeout after=1s to=.Loading/>`))).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
+  });
   test("its body is analyzed as a handler's: an undeclared cell, a type error are reported", () => {
     expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>\${ @nope = 1 }</>\n</>`))).toEqual(["E-STATE-UNDECLARED"]);
     expect(codes(ENG(`<Loading rule=.Done effect=\${ @nope = 1 }></>`))).toEqual(["E-STATE-UNDECLARED"]);

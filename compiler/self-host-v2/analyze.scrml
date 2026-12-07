@@ -31568,8 +31568,11 @@ ${
         // grammatical only as a child of an engine state-child". One standing directly in a
         // state-child's body is a hook (parse.scrml parseDeclChild moves it to AStateChild.hooks;
         // graphOf judges it), so one reached HERE is elsewhere: in markup, deeper inside a
-        // state-child's markup, or in a `<match>` arm (`<onTransition>` there is
-        // E-MATCH-ONTRANSITION-FORBIDDEN, judged before). Its contents are not judged (one report).
+        // state-child's markup, or (`<onTimeout>` only) in a `<match>` arm's body — §51.0.M
+        // "Inside a `<match>` block-form state-child → `E-STRUCTURAL-ELEMENT-MISPLACED`". An
+        // `<onTransition>` anywhere in a `<match>` never reaches here: §18.0.2 makes it
+        // E-MATCH-ONTRANSITION-FORBIDDEN (matchBlockArm at an arm position, matchArmKids in an
+        // arm's body, which takes it out of the body). Its contents are not judged (one report).
         if (!e.star && (e.tag == "onTimeout" || e.tag == "onTransition")) {
             let owner2: string = "an engine state-child's body, directly — `<Loading rule=(.Done | .TimedOut)> <onTimeout after=30s to=.TimedOut/> … </>` (§51.0.M)";
             if (e.tag == "onTransition") owner2 = "an engine state-child's body, directly — `<Big rule=(.Fire | .Small)> <onTransition to=.Fire>" + dollarBrace() + " … }</> … </>` (§51.0.H)";
@@ -38918,8 +38921,40 @@ ${
         if (ra.idx >= 0 && covered.indexOf(ra.idx) >= 0 && !wildBefore) st = addDiag(st, env.file, ae.span, "E-TYPE-023", "a second arm for the same variant — the first `<" + ae.tag + ">` arm already takes it, so this one is unreachable (§18.14.2 E-TYPE-023: duplicate match arm)");
         if (isWild && !wildBefore && allCovered(covered, vs.length)) st = addDiag(st, env.file, ae.span, "W-MATCH-001", "the wildcard arm `<_>` is unreachable: every variant of " + en + " already has an arm (§18.6)");
         st = addFail(st, ae.nid, FailFact.FArm(ra.idx, ra.alts));
-        st = resolveNodes(ra.env, ae.kids, st);
+        const mk: RArmKids = matchArmKids(env, ae.kids, st);
+        st = resolveNodes(ra.env, mk.kids, mk.st);
         return { idx: ra.idx, ok: true, st: st };
+    }
+
+    // s487 r1 (#2269 review MED-1) — §18.0.2: "`<onTransition>` | **FORBIDDEN**
+    // (`E-MATCH-ONTRANSITION-FORBIDDEN`)"; §34: "`<onTransition>` element used inside a `<match>`
+    // block" — anywhere in it: at an arm position (matchBlockArm) or in an arm's body, at any depth
+    // (conformance match-codes/e-match-ontransition-forbidden-pos puts it in the body). Each one in
+    // an arm's body is reported here with that code and taken out of the body before it is
+    // resolved, so the markup walk (resolveElem) does not report it a second time as
+    // E-STRUCTURAL-ELEMENT-MISPLACED. `<onTimeout>` stays that walk's: §51.0.M "Inside a `<match>`
+    // block-form state-child → `E-STRUCTURAL-ELEMENT-MISPLACED`". `effect=` in a body is an
+    // attribute of a plain element — §18.0.2's `E-MATCH-EFFECT-FORBIDDEN` is "`effect=` attribute
+    // used on a state-child inside a `<match>` block", the arm opener (matchBlockArm).
+    type RArmKids:struct = { kids: ANode[], st: AS }
+
+    fn matchArmKids(env: Env, kids: ANode[], st0: AS) -> RArmKids {
+        let st: AS = st0;
+        let out: ANode[] = [];
+        for (const n of kids) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given && !e.star && e.tag == "onTransition") {
+                st = addDiag(st, env.file, e.span, "E-MATCH-ONTRANSITION-FORBIDDEN", "`<onTransition>` is engine-only. The match-block is read-only on its matched-on value; promote to `<engine>` to use transition handlers (§18.0.2)");
+            } else if (e is given && e.kids.length > 0) {
+                const r: RArmKids = matchArmKids(env, e.kids, st);
+                st = r.st;
+                const el: AElem = { nid: e.nid, span: e.span, star: e.star, tag: e.tag, attrs: e.attrs, kids: r.kids, binds: e.binds, parens: e.parens };
+                out = out.concat([{ nid: n.nid, span: n.span, k: ANodeK.Elem(el) }]);
+            } else {
+                out = out.concat([n]);
+            }
+        }
+        return { kids: out, st: st };
     }
 
     fn allCovered(covered: int[], n: int) -> boolean {
@@ -38942,7 +38977,8 @@ ${
     // its body is still checked once, without a cascade on its binder names.
     fn resolveMatchArmBody(env: Env, ae: AElem, st: AS) -> AS {
         const rb: RBinds = bindArm(withSubject(withWhole(env, -1), -1), ae.binds, [], st);
-        return resolveNodes(rb.env, ae.kids, markMarkupArmLocs(rb.st, st.locs.length));
+        const mk: RArmKids = matchArmKids(env, ae.kids, markMarkupArmLocs(rb.st, st.locs.length));
+        return resolveNodes(rb.env, mk.kids, mk.st);
     }
 
     fn resolveArmsUntyped(env: Env, e: AElem, st0: AS) -> AS {
