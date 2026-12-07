@@ -1068,7 +1068,19 @@ ${
     // s478 — `idle`: the graph's `<onIdle after= to=>` watchdog (§51.0.R) — `ms`
     // of silence (no committed transition), then a write of variant `to`.
     export type IdleWatch:struct = { ms: int, to: int }
-    export type TransitionGraph:struct = { enumSym: Sym, edges: Edge[], idle: IdleWatch | not }
+    // s487 — `timers`: the `<onTimeout after= to=>` per-state timers (§51.0.M): a timer of the
+    // state-child of variant `state` is "armed on entry to the state-child and cleared on exit",
+    // re-armed fresh on re-entry (§51.12.4), and `ms` after its arming it writes variant `to`
+    // through the ordinary graph write (the `rule=` edge check). One entry per `<onTimeout>`; two
+    // of one state are independent timers.
+    export type StateTimer:struct = { state: int, ms: int, to: int }
+    // s487 — `hooks`: the transition hooks (§51.0.H): `body` runs when the field COMMITS a move
+    // from variant `from` to variant `to` (after the commit, §51.12.5 "runs after the state
+    // commits"). A state-child's `effect=` (Form 1) and `<onTransition to=.X>` fire on LEAVING the
+    // state-child's variant (`from` = it); `<onTransition from=.X>` fires on ENTERING it (`to` = it).
+    // A self-write is no move (§51.0.F.1) and fires nothing.
+    export type TransitionHook:struct = { from: int, to: int, body: Block }
+    export type TransitionGraph:struct = { enumSym: Sym, edges: Edge[], idle: IdleWatch | not, timers: StateTimer[], hooks: TransitionHook[] }
 
     // s451 — `persist="local" | "session"` + `key=` (§6.14): browser
     // persistence is a LIFETIME property of a client-owned cell (§6.14 — not a
