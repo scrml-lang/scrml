@@ -1,19 +1,17 @@
 ${ type Light:enum = { Red, Green } }
 ${ type Mood:enum  = { Calm, Tense } }
 <program>
-< engine name=Signal for=Light>
-  .Red => .Green
-  .Green => .Red
+<engine for=Light initial=.Red>
+  <Red rule=.Green/>
+  <Green rule=.Red/>
   audit @slog
 </>
-< engine name=Feeling for=Mood>
-  .Calm => .Tense
-  .Tense => .Calm
+<engine for=Mood initial=.Calm>
+  <Calm rule=.Tense/>
+  <Tense rule=.Calm/>
 </>
-<sig>: Signal = .Red
-<mood>: Feeling = .Calm
 <slog> = []
-${ function r() { replay(@sig, @slog); } }
-<p id="s">${@sig} ${@mood} ${@slog.length}</p>
+${ function r() { replay(@light, @slog); } }
+<p id="s">${@light} ${@mood} ${@slog.length}</p>
 <button id="b" onclick=r()>replay</button>
 </program>

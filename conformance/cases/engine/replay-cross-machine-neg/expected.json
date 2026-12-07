@@ -1,6 +1,6 @@
 {
   "id": "engine-replay-cross-machine-neg",
-  "description": "The same two machines where the replay target is `@sig` — the reactive governed by the log's OWN machine. Isolates the cross-machine condition from replay itself.",
+  "description": "The same two engines where the replay target is `@light` — the cell governed by the log's OWN engine (the `for=Light` engine declares `audit @slog`). Isolates the cross-machine condition from replay itself. Source migrated S487 (ruling:user-voice-scrml.md-S487-q1-named-machine-cases (a)) from the §51.3 named machine (`< engine name=Signal for=Light>` + arrow rules + a machine-typed cell `<sig>: Signal`) to the unnamed §51.0 engine (`<engine for=Light initial=.Red>` with `rule=` state-children, auto-declared cell `@light`, §51.0.C); replay works on an `<engine>`-declared cell (§51.0.L) and `audit` is read from the state-child body (§51.11.2). What the case tests is unchanged.",
   "language-version": "1.0",
   "spec": "§51.14.6",
   "rationale": "§51.14.6 — when the log IS some machine M's `audit` target, its entries carry M's variant names. Replaying them into a reactive governed by a DIFFERENT machine would commit variant names that need not exist in the target's enum, producing nonsensical state through a path that bypasses the ordinary write guard. A hand-built (non-audit) log is deliberately left alone — the check fires only when the log's owning machine is known.",

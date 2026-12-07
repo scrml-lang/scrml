@@ -1,13 +1,12 @@
 ${ type Light:enum = { Red, Green } }
 <program>
-< engine name=Signal for=Light>
-  .Red => .Green
-  .Green => .Red
+<engine for=Light initial=.Red>
+  <Red rule=.Green/>
+  <Green rule=.Red/>
   audit @slog
 </>
-<sig>: Signal = .Red
 <slog> = []
-${ function r() { replay(@sig, 42); } }
-<p id="s">${@sig} ${@slog.length}</p>
+${ function r() { replay(@light, 42); } }
+<p id="s">${@light} ${@slog.length}</p>
 <button id="b" onclick=r()>replay</button>
 </program>
