@@ -50,7 +50,7 @@ ${
              mkSym, noGrants, replaceGrant, typeDefSym, validityInst, validityDecl, plainHead, declScopeKey, allInert } from "./core.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
-             AAttrValue, AAttr, AElem, ANode, ANodeK, ADeclAttr, AStateChild, ADeclChild, ADecl, AInvariant, AValArg, AValidator,
+             AAttrValue, AAttr, AElem, ANode, ANodeK, ADeclAttr, AStateChild, ARuleBind, AEdgeGuard, ADeclChild, ADecl, AInvariant, AValArg, AValidator,
              AProgram, AItem, AItemK, AConst, FileAst, ADbFn, AHostBind, APage, AEndpoint, AEpArm, AChannel, AOnchange, Diag, ASql, ASqlMode,
              AHow, AHandled, AArm, APat, ABind, AArmBody, AFail, AFor, AForHead, AIterSrc, AForBound, ALift, AForeign,
              ACss, ACssItem, ACssRule, ACssDecl, ACssPart, ACssRef, mkSpan, newDiag,
@@ -97,6 +97,7 @@ ${
         grants: GrantSet,
         graph: TransitionGraph | not,
         hooks: HookSrc[],       // s487: its transition hooks' sources (§51.0.H) — lower makes graph.hooks of them
+        guards: GuardSrc[],     // s487 (s487-guarded-build): its guarded edges (§51.0.F.2) — lower makes graph.guards of them
         exported: boolean,
         wcap: Sym | not,
         init: AAttrValue,
@@ -113,6 +114,18 @@ ${
     // `effect=` / `<onTransition>`; lower makes TransitionGraph.hooks of these (the block lowered as
     // a handler's is). The analysis walks the same block as a handler's (stateNodes).
     export type HookSrc:struct = { from: int, to: int, body: ABlock, file: string }
+
+    // s487 (lane s487-guarded-build) — a guarded `rule=` edge's source (§51.0.F.2): the edge
+    // `from` → `to` (variant indices), its `[label]` ("" none) and the guard's source text, the
+    // guard expression `e` and its analysis node (AEdgeGuard.node — resolved and typed with `binds`
+    // in scope, analyze resolveGuards / typeGuards; walked as handler code by every other pass,
+    // stateNodes), written in `file`. lower makes TransitionGraph.guards of these.
+    // `binds`: the names the guard sees beyond the state-child's scope (§51.0.F.2 rule 6) — the
+    // state-child's opener binding (`from` true: the FROM payload, §51.0.B.1) and the target's
+    // binding (`from` false: the INCOMING payload, rule 8); `field` the payload field each takes,
+    // `ty` its type (`not` when unresolved). A `_` binder is not listed.
+    export type GuardBindSrc:struct = { b: ARuleBind, from: boolean, field: string, idx: int, ty: Type | not }
+    export type GuardSrc:struct = { from: int, to: int, label: string, text: string, e: AExpr, node: ANode, binds: GuardBindSrc[], file: string, span: ASpan }
 
     // s462 — O35(d), RULED S462 ("go on the package", SPEC §66.3 rules 5–10).
     // Where a field's type came from, decided in phase A (ownOrigin) and
@@ -5866,7 +5879,7 @@ ${
         const rv: RVals = fieldVals(te.file, name, ty, mode, vals, where, st);
         st = rv.st;
         const f: FieldInfo = {
-            nid: nid, span: span, annotated: aty is given, trusted: resolved, typeSpan: typeSpanOf(aty), sym: rs.s, ty: ty, mode: mode, role: role, grants: fieldGrantSet(grantRep, grantEdits), graph: rg.graph, hooks: rg.hooks,
+            nid: nid, span: span, annotated: aty is given, trusted: resolved, typeSpan: typeSpanOf(aty), sym: rs.s, ty: ty, mode: mode, role: role, grants: fieldGrantSet(grantRep, grantEdits), graph: rg.graph, hooks: rg.hooks, guards: rg.guards,
             exported: exported, wcap: wcap, init: init, reads: reads, shrink: shrinkOf(aty), vals: rv.vs, valsWritten: vals.length,
             origin: origin, life: life,
         };
@@ -6292,7 +6305,7 @@ ${
         return i;
     }
 
-    type RGraph:struct = { graph: TransitionGraph | not, st: AS, hooks: HookSrc[] }
+    type RGraph:struct = { graph: TransitionGraph | not, st: AS, hooks: HookSrc[], guards: GuardSrc[] }
 
     // L18 / §66.13.2: state-children with `rule=` make the field's value a graph
     // (O52 ruled: a state-child names a variant of the field's enum).
@@ -6307,11 +6320,11 @@ ${
         if (children.length == 0) {
             // s478: §51.0.R "Placement: ONLY at engine-root scope (sibling of state-children)"
             for (const x of idles) { st = addDiag(st, te.file, x.span, "E-IDLE-MISPLACED", "`<onIdle>` in `" + name + "`, which has no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)"); }
-            return { graph: not, st: st, hooks: [] };
+            return { graph: not, st: st, hooks: [], guards: [] };
         }
         const es: Sym | not = isEnumType(g, ty);
         if (es is not) {
-            return { graph: not, st: addDiag(st, te.file, children[0].span, "E-DECL-STATE-CHILD", "state-children need an enum-valued field (§66.13.2)"), hooks: [] };
+            return { graph: not, st: addDiag(st, te.file, children[0].span, "E-DECL-STATE-CHILD", "state-children need an enum-valued field (§66.13.2)"), hooks: [], guards: [] };
         }
         let edges: Edge[] = [];
         let seen: int[] = [];
@@ -6381,13 +6394,21 @@ ${
                         }
                     } else if (a.name == "rule") {
                         const names: string[] = ruleNames(a.value);
+                        let written: string[] = [];
                         for (const n of names) {
                             const ti: int = variantIndex(g, es, n);
-                            if (ti < 0) {
+                            if (written.indexOf(n) >= 0) {
+                                // s487 (s487-guarded-build) — §51.0.F.2 rule 3: "A target appears at most
+                                // once in one `rule=` value. `rule=(.A given (p) | .A given (q))` is
+                                // E-ENGINE-014 … write one guard, `given (p || q)`" (§34: "the message names
+                                // the state-child and shows the merged guard"). Reported once per repeat.
+                                st = addDiag(st, te.file, a.span, "E-ENGINE-014", "`." + n + "` is written twice in the `rule=` value of the state-child `<" + c.name + ">` — a target appears at most once in one `rule=` value (§51.0.F.2 rule 3); " + mergedGuardText(c, n));
+                            } else if (ti < 0) {
                                 st = addDiag(st, te.file, a.span, "E-DECL-STATE-CHILD", "`rule=." + n + "`: not a variant of `" + es.hint + "`");
                             } else {
                                 targets = targets.concat([ti]);
                             }
+                            written = written.concat([n]);
                         }
                     } else {
                         // s451: any other attribute on a state-child (`show=`,
@@ -6442,7 +6463,139 @@ ${
                 hooks = hooks.concat(rh.hooks);
             }
         }
-        return { graph: { enumSym: es, edges: edges, idle: idle, timers: timers, hooks: [] }, st: st, hooks: hooks };
+        // s487 (s487-guarded-build) — each state-child's guarded targets (§51.0.F.2), read once the
+        // edges are known
+        let guards: GuardSrc[] = [];
+        for (const c of children) {
+            const go: int = variantIndex(g, es, c.name);
+            if (go >= 0) {
+                const rgd: RGuards = guardsOf(te, g, es, c, go, st);
+                st = rgd.st;
+                guards = guards.concat(rgd.guards);
+            }
+        }
+        return { graph: { enumSym: es, edges: edges, idle: idle, timers: timers, hooks: [], guards: [] }, st: st, hooks: hooks, guards: guards };
+    }
+
+    // =========================================================================
+    // s487 (lane s487-guarded-build) — A STATE-CHILD'S GUARDED TARGETS (§51.0.F.2; AStateChild.guards,
+    // parse.scrml readGuardedRule) and the opener binding its guards read (§51.0.B.1).
+    //   Rule 7: "At compile time a guarded target IS an edge" — the target is in the `rule=`
+    //     alternation the graph reads (graphOf), so no static check refuses a write to it; the guard
+    //     is checked at run time on every write (transitionCheck never makes a transition Static).
+    //   Rule 8: "Positional and named binding, `_` discards and partial named binding follow §18.7,
+    //     as the parenthesized opener form does (§51.0.B.1): positional arity mismatch or mixed forms
+    //     → E-TYPE-021, an unknown field name → E-TYPE-022, any binding on a unit variant →
+    //     E-ENGINE-PAYLOAD-ON-UNIT-VARIANT." The opener binding is held to the same (§51.0.B.1).
+    //   Rule 6 (a): the opener binding is "in scope in its `rule=` guards as in its body". Its BODY
+    //     half (the binding read by the state-child's markup and hooks) is not built: a state-child
+    //     with an opener binding AND a body or a transition hook is refused by name (INTERIM).
+    // =========================================================================
+    type RGuards:struct = { guards: GuardSrc[], st: AS }
+
+    fn guardsOf(te: TypeEnv, g: TypeInfo[], es: Sym, c: AStateChild, origin: int, st0: AS) -> RGuards {
+        let st: AS = st0;
+        const vs: VariantDef[] = enumVariantsByType(g, es);
+        let fromBinds: GuardBindSrc[] = [];
+        if (c.parens) {
+            if (c.body.length > 0 || c.hooks.length > 0) {
+                st = addDiag(st, te.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "the payload binding `<" + c.name + "(…)>` is read by the state-child's `rule=` guards only in the bootstrap (INTERIM) — its markup body and transition hooks do not see it yet (§51.0.B.1); move the body out of `<" + c.name + "(…)>`, or drop the binding");
+            }
+            const rb: RBindSrc = bindSrcs(te, es, vs, origin, c.binds, true, "the opener binding of `<" + c.name + "(…)>`", c.span, st);
+            st = rb.st;
+            fromBinds = rb.binds;
+        }
+        let out: GuardSrc[] = [];
+        for (const gd of c.guards) {
+            const to: int = variantIndex(g, es, gd.target);
+            if (to >= 0) {
+                let binds: GuardBindSrc[] = fromBinds;
+                if (gd.parens) {
+                    const rb2: RBindSrc = bindSrcs(te, es, vs, to, gd.binds, false, "the target binding `." + gd.target + "(…)` in the `rule=` of `<" + c.name + ">`", gd.span, st);
+                    st = rb2.st;
+                    binds = binds.concat(rb2.binds);
+                }
+                out = out.concat([{ from: origin, to: to, label: gd.label, text: gd.text, e: gd.e, node: gd.node, binds: binds, file: te.file, span: gd.span }]);
+            }
+        }
+        return { guards: out, st: st };
+    }
+
+    fn enumVariantsByType(g: TypeInfo[], es: Sym) -> VariantDef[] {
+        const ti: TypeInfo | not = typeInfoOf(g, es);
+        if (ti is not) return [];
+        return enumVariants(ti.def);
+    }
+
+    type RBindSrc:struct = { binds: GuardBindSrc[], st: AS }
+
+    // §18.7 over variant `vi`'s payload: positional (one name or `_` per field, in order) or named
+    // (`field: name`, any subset); never mixed.
+    fn bindSrcs(te: TypeEnv, es: Sym, vs: VariantDef[], vi: int, bs: ARuleBind[], from: boolean, what: string, at: ASpan, st0: AS) -> RBindSrc {
+        let st: AS = st0;
+        if (vi < 0 || vi >= vs.length) return { binds: [], st: st };
+        const v: VariantDef = vs[vi];
+        const fs: FieldDef[] = v.fields;
+        if (fs.length == 0) {
+            st = addDiag(st, te.file, at, "E-ENGINE-PAYLOAD-ON-UNIT-VARIANT", what + " binds a payload, but `." + v.sym.hint + "` is a unit variant of `" + es.hint + "` — it has no fields to bind (§51.0.B.1, §51.0.F.2 rule 8). Remove the binding, or give `" + v.sym.hint + "` fields in the type (§14.4)");
+            return { binds: [], st: st };
+        }
+        let named: int = 0;
+        for (const b of bs) { if (b.field != "") named = named + 1; }
+        if (named > 0 && named < bs.length) {
+            return { binds: [], st: addDiag(st, te.file, at, "E-TYPE-021", what + " mixes positional and named binders — bind every field positionally (`." + v.sym.hint + "(a, b)`), or name the fields you bind (`." + v.sym.hint + "(" + fs[0].sym.hint + ": x)`), not both (§18.7)") };
+        }
+        let out: GuardBindSrc[] = [];
+        if (named == 0) {
+            if (bs.length != fs.length) {
+                return { binds: [], st: addDiag(st, te.file, at, "E-TYPE-021", what + ": `." + v.sym.hint + "` carries " + fs.length + " value(s) but the binding binds " + bs.length + " — bind one name (or `_`) per payload field, in declaration order (§18.7)") };
+            }
+            let i: int = 0;
+            for (const b of bs) {
+                if (b.name != "_") out = out.concat([{ b: b, from: from, field: fs[i].sym.hint, idx: i, ty: fs[i].ty }]);
+                i = i + 1;
+            }
+            return { binds: out, st: st };
+        }
+        for (const b of bs) {
+            let fi: int = -1;
+            let j: int = 0;
+            for (const f of fs) {
+                if (f.sym.hint == b.field) fi = j;
+                j = j + 1;
+            }
+            if (fi < 0) {
+                st = addDiag(st, te.file, b.span, "E-TYPE-022", what + ": `." + v.sym.hint + "` has no payload field `" + b.field + "` — its fields are " + variantFieldNames(fs) + " (§18.7)");
+            } else if (b.name != "_") {
+                out = out.concat([{ b: b, from: from, field: fs[fi].sym.hint, idx: fi, ty: fs[fi].ty }]);
+            }
+        }
+        return { binds: out, st: st };
+    }
+
+    fn variantFieldNames(fs: FieldDef[]) -> string {
+        let out: string[] = [];
+        for (const f of fs) { out = out.concat(["`" + f.sym.hint + "`"]); }
+        return out.join(", ");
+    }
+
+    // §51.0.F.2 rule 3 / §34 E-ENGINE-014: the one guard the repeated target's guards make —
+    // `given (p || q)`; an unguarded repeat already admits every write.
+    fn mergedGuardText(c: AStateChild, n: string) -> string {
+        let texts: string[] = [];
+        let unguarded: int = 0;
+        let total: int = 0;
+        for (const a of c.attrs) {
+            if (a.name == "rule") {
+                for (const x of ruleNames(a.value)) { if (x == n) total = total + 1; }
+            }
+        }
+        for (const gd of c.guards) {
+            if (gd.target == n) texts = texts.concat([gd.text.indexOf("?") >= 0 ? "(" + gd.text + ")" : gd.text]);
+        }
+        unguarded = total - texts.length;
+        if (unguarded > 0) return "write `." + n + "` once — an unguarded `." + n + "` already admits every write to it";
+        return "write one guard: `." + n + " given (" + texts.join(" || ") + ")`";
     }
 
     // =========================================================================
@@ -6688,7 +6841,18 @@ ${
     // write summary, placement, `lin`, and the db and seed-order walks judge a hook body exactly
     // as a handler body, with no pass of their own. (An `<onTimeout>` has no body.) The node ids
     // are the hook's own (its node, element and Run): no other walk reaches the hook elements.
+    // s487 (s487-guarded-build): and each guarded target's guard (§51.0.F.2), as the block of an
+    // `ontransition` handler (AEdgeGuard.node) — so every pass judges a guard as handler code of the
+    // state-child's scope. The binder and the typer reach the guards through stateNodesBare +
+    // resolveGuards / typeGuards instead: a guard sees its bindings (§51.0.F.2 rule 6), bound there.
     fn stateNodes(sc: AStateChild) -> ANode[] {
+        if (sc.guards.length == 0) return stateNodesBare(sc);
+        let out: ANode[] = stateNodesBare(sc);
+        for (const gd of sc.guards) { out = out.concat([gd.node]); }
+        return out;
+    }
+
+    fn stateNodesBare(sc: AStateChild) -> ANode[] {
         if (sc.hooks.length == 0) return sc.body;
         return sc.body.concat(hookHandlerNodes(sc));
     }
@@ -6736,6 +6900,30 @@ ${
     // summary writes ANY cell or cannot be proven (the summary keeps one witness per function, so
     // which cells it writes is not listed — fail closed), and a call nothing resolves.
     // =========================================================================
+    // s487 (lane s487-guarded-build) — a §51.0.F.2 guard is evaluated "At the moment of the
+    // transition attempt … as part of transition validation" (rule 5), synchronously, before the write
+    // commits. A guard that WAITS (it calls the server, §13.2, or a client function that does) has no
+    // such evaluation — the write would have to wait for it, which nothing specifies: refused by name
+    // (INTERIM). Read off the suspension plan (a waiting sub-expression has a temporary or a
+    // suspension point).
+    fn guardWaitPass(t: Tables) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of t.decls) {
+            for (const f of d.fields) {
+                for (const gs of f.guards) {
+                    if (guardExprWaits(t.server.plan, gs.e)) out = out.concat([mkDiag(gs.file, gs.span, "E-BOOTSTRAP-UNSUPPORTED", "this `given` guard waits — it calls the server (§13.2), directly or through a function — and a guard is evaluated at the transition attempt, before the write commits (§51.0.F.2 rule 5); a guard that waits is not built (INTERIM). Read a cell the server fills instead")]);
+                }
+            }
+        }
+        return out;
+    }
+
+    fn guardExprWaits(p: SuspendPlan, e: AExpr) -> boolean {
+        if (tempOf(p, e.nid) is given || suspendAtOf(p, e.nid) is given) return true;
+        for (const x of exprKids(e)) { if (guardExprWaits(p, x)) return true; }
+        return false;
+    }
+
     fn hookWritePass(t: Tables, sum: Summary) -> Diag[] {
         let out: Diag[] = [];
         const resetting: string[] = resetReachLabels(t);
@@ -9151,7 +9339,7 @@ ${
         for (const f of fs) {
             out = out.concat([{ nid: f.nid, span: f.span, annotated: f.annotated, trusted: f.trusted && typeTrusted(errs, f.typeSpan),
                                 typeSpan: f.typeSpan, sym: f.sym, ty: f.ty, mode: f.mode, role: f.role, grants: f.grants,
-                                graph: f.graph, hooks: f.hooks, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads, shrink: f.shrink, vals: f.vals, valsWritten: f.valsWritten,
+                                graph: f.graph, hooks: f.hooks, guards: f.guards, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads, shrink: f.shrink, vals: f.vals, valsWritten: f.valsWritten,
                                 origin: f.origin, life: f.life }]);
         }
         return out;
@@ -10041,7 +10229,7 @@ ${
         let o: TypeOrigin = o0;
         if (keep) o = cur;
         return { nid: f.nid, span: f.span, annotated: f.annotated, trusted: f.trusted, typeSpan: f.typeSpan, sym: f.sym, ty: f.ty, mode: f.mode,
-                 role: f.role, grants: f.grants, graph: f.graph, hooks: f.hooks, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads,
+                 role: f.role, grants: f.grants, graph: f.graph, hooks: f.hooks, guards: f.guards, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads,
                  shrink: f.shrink, vals: f.vals, valsWritten: f.valsWritten, origin: o, life: f.life };
     }
 
@@ -37623,7 +37811,7 @@ ${
         let out: ANode[][] = [];
         for (const fd of fieldDecls(ds)) {
             for (const c of fd.body) {
-                for (const sc of stateChildOf(c)) { out = out.concat([stateNodes(sc)]); }
+                for (const sc of stateChildOf(c)) { out = out.concat([stateNodesBare(sc)]); }   // s487: guards are resolveGuards'
             }
         }
         return out;
@@ -42083,6 +42271,29 @@ ${
         return file;
     }
 
+    // s487 (lane s487-guarded-build) — the §51.0.F.2 guards of `ds`'s graph fields, each resolved in
+    // the state-child's scope (`renv`, the scope its body sees) with its bindings bound (rule 6:
+    // "(a) the from-state's payload through the state-child's own opener bindings … (b) the incoming
+    // payload through the target's target-binding"; rule 8: "in scope in THAT target's guard only"):
+    // a minted local each, typed by the payload field it takes. `self` and `event` are not bound
+    // (rule 6) — the guard's node is a handler block whose listener names no event (`ev` "").
+    fn resolveGuards(renv: Env, ds: DeclSrc, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const f of ds.info.fields) {
+            for (const gs of f.guards) {
+                let env: Env = renv;
+                for (const gb of gs.binds) {
+                    const b: ARuleBind = gb.b;
+                    const rb: RSym = mint(reservedName(st, renv.file, b.span, b.name), b.name);
+                    st = addBind(rb.st, b.nid, BindFact.BBind(rb.s));
+                    env = withLocal(env, { name: b.name, s: rb.s, ty: gb.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+                }
+                st = resolveNodes(env, [gs.node], st);
+            }
+        }
+        return st;
+    }
+
     fn phaseB(g: Globals, st0: AS) -> AS {
         let st: AS = st0;
         // s483 (Q21 lane 1): each `type X:struct`'s invariants (§66.13.5)
@@ -42105,6 +42316,8 @@ ${
                 // program context, so resolveDb cannot see it — judged here
                 if (ds.isProgram) st = refuseStateChildDbFns(g, ds.file, sb, st);
             }
+            // s487 (s487-guarded-build): each §51.0.F.2 guard, in the same context, with its bindings
+            st = resolveGuards(renv, ds, st);
             // s442: a child field's own renders (§66.4 rule 2), in the same context;
             // s444: with `@<field>` naming that field of this instance (O54 = (a))
             if (ds.p is not) {
@@ -52062,12 +52275,48 @@ ${
     // s442: the markup a field carries — its state-child bodies (O5 (1i)) and
     // its own `renders` (a child declaration's, §66.4 rule 2) — typed where
     // the binder resolved it (the declaring declaration's context).
+    // s487 (lane s487-guarded-build) — the §51.0.F.2 guards of the graph field declared at `nid`,
+    // each typed with its bindings (resolveGuards bound them) at their payload field types. Rule 6:
+    // "The guard is a boolean expression (§51.3.2: *"A `given` clause SHALL be a boolean
+    // expression"*)" — judged as a condition is (§42.4, E-COND-NOT-BOOLEAN: a non-`bool`, or a value
+    // whose type does not resolve), and a bare `T | not` presence test, which a condition admits, is
+    // NOT a boolean expression: E-COND-NOT-BOOLEAN too, naming `x is given`. The guard's node
+    // (its handler block) is not typed again.
+    fn typeGuards(env: TEnv, nid: int, ts0: TypeState) -> TypeState {
+        let ts: TypeState = ts0;
+        for (const d of env.t.decls) {
+            for (const f of d.fields) {
+                if (f.nid == nid) {
+                    for (const gs of f.guards) {
+                        let aenv: TEnv = env;
+                        for (const gb of gs.binds) {
+                            const bs: Sym | not = bindSym(bindFact(env.t.binds, gb.b.nid));
+                            let bvt: VType = VType.Unknown;
+                            const bty: Type | not = gb.ty;
+                            if (bty is given) bvt = known(bty);
+                            if (bs is given) aenv = tWithLocal(aenv, bs, bvt);
+                        }
+                        const r: RVT = typeExpr(aenv, gs.e, ts);
+                        const n0: int = r.ts.diags.length;
+                        ts = checkCond(aenv, gs.e, r.vt, "a `given` guard", r.ts);
+                        const kt: Type | not = knownOf(r.vt);
+                        if (ts.diags.length == n0 && kt is given && maybeInner(kt) is given) {
+                            ts = report(ts, aenv, gs.e.span, "E-COND-NOT-BOOLEAN", "this `given` guard is `" + typeName(kt) + "`, a presence test — a guard is a boolean expression (§51.0.F.2 rule 6, §51.3.2: \"A `given` clause SHALL be a boolean expression\"): say what you test, `x is given` (is it present?)");
+                        }
+                    }
+                }
+            }
+        }
+        return ts;
+    }
+
     fn typeFieldMarkup(env: TEnv, fds: ADecl[], ts0: TypeState) -> TypeState {
         let ts: TypeState = ts0;
         for (const fd of fds) {
             for (const c of fd.body) {
-                for (const sc of stateChildOf(c)) { ts = typeNodes(env, stateNodes(sc), ts); }
+                for (const sc of stateChildOf(c)) { ts = typeNodes(env, stateNodesBare(sc), ts); }
             }
+            ts = typeGuards(env, fd.nid, ts);   // s487 (s487-guarded-build): §51.0.F.2 guards, with their bindings
             const r: AElem | not = fd.renders;
             if (r is given) ts = typeElem(env, r, ts);
             ts = typeValidatorArgs(env, fd.validators, ts);
@@ -54875,7 +55124,7 @@ ${
             return { e: { target: target, triggers: triggers, span: a.span }, st: st };
         }
         if (gr is given) {
-            const refused: string = engineRefusals(g, gr, f.init);
+            const refused: string = engineRefusals(g, gr, f.init, f.guards);
             if (refused != "") {
                 st = addDiag(st, prog.file, a.span, "E-RESET-ON-ENGINE-REFUSED", "`reset-on=` on `@" + d.name + "` resets it along its `rule=` graph, and every state other than the reset target must admit the target: " + refused + " (§6.8.4 rule 6) — add the target to those states' `rule=`");
                 ok = false;
@@ -55051,7 +55300,11 @@ ${
     // Rule 6: the states that refuse the reset target(s), as a message ("" — none).
     // The target is the initializer's variant; a non-literal initializer makes
     // every variant a possible target (fail closed).
-    fn engineRefusals(g: Globals, gr: TransitionGraph, init: AAttrValue) -> string {
+    // s487 (s487-guarded-build) — §51.0.F.2 rule 7: "A `reset-on=` target reached only through
+    // guarded edges is not admitted for `E-RESET-ON-ENGINE-REFUSED` (§6.8.4): that check proves the
+    // reset write always succeeds, and a guard can refuse it, so it needs an unguarded edge (or an
+    // unguarded `rule=*`) from every other state." A guarded target (`guards`) does not admit.
+    fn engineRefusals(g: Globals, gr: TransitionGraph, init: AAttrValue, guards: GuardSrc[]) -> string {
         const ti: TypeInfo | not = typeInfoOf(g.types, gr.enumSym);
         if (ti is not) return "";
         const vs: VariantDef[] = enumVariants(ti.def);
@@ -55074,6 +55327,8 @@ ${
             for (const tgt of targets) {
                 if (tgt != s && admits.indexOf(tgt) < 0) {
                     out = out.concat(["`." + v.sym.hint + "` has " + ruleText(vs, admits) + "; it does not admit the reset target `." + vs[tgt].sym.hint + "`"]);
+                } else if (tgt != s && guardedEdge(guards, s, tgt)) {
+                    out = out.concat(["`." + v.sym.hint + "` reaches the reset target `." + vs[tgt].sym.hint + "` only through a GUARDED edge (`." + vs[tgt].sym.hint + " given (…)`), which a guard can refuse, so it does not admit the reset (§51.0.F.2 rule 7) — give `<" + v.sym.hint + ">` an unguarded edge to `." + vs[tgt].sym.hint + "`"]);
                 }
             }
             s = s + 1;
@@ -55090,6 +55345,11 @@ ${
             .Dur(text: s) :> "",
             .Braced(b: b) :> ""
         };
+    }
+
+    fn guardedEdge(guards: GuardSrc[], from: int, to: int) -> boolean {
+        for (const gs of guards) { if (gs.from == from && gs.to == to) return true; }
+        return false;
     }
 
     fn edgeTargets(gr: TransitionGraph, origin: int) -> int[] {
@@ -66585,7 +66845,7 @@ ${
                             names: bound.names, values: bound.values, effects: bound.effects, binds: bound.binds,
                             elems: bound.elems, attrs: bound.attrs, fails: bound.fails, annots: bound.annots, unresolved: bound.unresolved, typing: typed.typing,
                             novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: sf, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: invHostFns(bound) };
-        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
+        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardWaitPass(t)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
         // s471: the linear pass (§35) — after the typer (§35.5: "after type resolution and
         // route inference"; a non-exhaustive `match`'s E-TYPE-020 is in `base0`, §35.4.3)
         const base: Diag[] = base0.concat(linPass(ra.g, t, base0));

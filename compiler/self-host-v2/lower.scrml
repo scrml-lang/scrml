@@ -30,7 +30,7 @@
 ${
     import { Sym, Type, TypeDef, FieldRef, InstRef, Place, Literal, PrimOp, Pattern, Expr, MatchArm, SeqFn, BindKind,
              EditKind, Check, Stmt, Block, Attr, ConstructAttr, CondArm, View, EffectDep, RequestState, ReqClass, FieldMode, FieldRole,
-             GrantSet, TransitionGraph, TransitionHook, Field, DeclKind, WiringAttr, Decl, Param, Fn, HostFn, CoreProgram, Validator, SurfaceProp, ValidityOf, Persist, Timing,
+             GrantSet, TransitionGraph, TransitionHook, EdgeGuard, GuardBind, Field, DeclKind, WiringAttr, Decl, Param, Fn, HostFn, CoreProgram, Validator, SurfaceProp, ValidityOf, Persist, Timing,
              ServerFn, SqlMode, Db, SqlQuery, SqlKind, SqlTables, SqlColumns, Failable, OkArm, ErrArm, VariantDef,
              LoopHead, EachHead, RangeHead, HostCall, CssUnit, CssDecl, CoreCss, CssVar, Gather, Lifted, GatherRow, PathStep,
              CoreConst, CoreHead, CoreMeta, HeadTitle, ForeignSlice, TypeNote, OuterCell, CoreChannel, block, litStr, mkSym, typeDefSym, readField, mountedInstances, declScopeKey,
@@ -3367,12 +3367,24 @@ ${
     fn graphCore(c: LC, f: FieldInfo) -> TransitionGraph | not {
         const g: TransitionGraph | not = f.graph;
         if (g is not) return not;
-        if (f.hooks.length == 0) return g;
+        if (f.hooks.length == 0 && f.guards.length == 0) return g;
         let hooks: TransitionHook[] = [];
         for (const h of f.hooks) {
             hooks = hooks.concat([{ from: h.from, to: h.to, body: cpsBody(bracedHandlerBlock(c, h.body, ""), []) }]);
         }
-        return { enumSym: g.enumSym, edges: g.edges, idle: g.idle, timers: g.timers, hooks: hooks };
+        // s487 (s487-guarded-build) — each guarded edge's test (§51.0.F.2), lowered as the analysis
+        // read it (analyze resolveGuards / typeGuards), in the same context as the hooks; its
+        // bindings are the binder's minted locals (a `_` binds nothing and is not listed).
+        let guards: EdgeGuard[] = [];
+        for (const gs of f.guards) {
+            let binds: GuardBind[] = [];
+            for (const gb of gs.binds) {
+                const s: Sym | not = letSym(bindFact(c.t.binds, gb.b.nid));
+                if (s is given) binds = binds.concat([{ sym: s, from: gb.from, idx: gb.idx }]);
+            }
+            guards = guards.concat([{ from: gs.from, to: gs.to, label: gs.label, text: gs.text, binds: binds, test: lowerExpr(c, gs.e) }]);
+        }
+        return { enumSym: g.enumSym, edges: g.edges, idle: g.idle, timers: g.timers, hooks: hooks, guards: guards };
     }
 
     // s451 — the field's accepted `persist=` (§6.14; analyze persistPass).

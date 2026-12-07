@@ -1080,7 +1080,17 @@ ${
     // state-child's variant (`from` = it); `<onTransition from=.X>` fires on ENTERING it (`to` = it).
     // A self-write is no move (§51.0.F.1) and fires nothing.
     export type TransitionHook:struct = { from: int, to: int, body: Block }
-    export type TransitionGraph:struct = { enumSym: Sym, edges: Edge[], idle: IdleWatch | not, timers: StateTimer[], hooks: TransitionHook[] }
+    // s487 (lane s487-guarded-build) — `guards`: the guarded edges (§51.0.F.2): the edge `from` →
+    // `to` (variant indices; the target is also in `edges`, a guarded target IS an edge) admits a
+    // write only when `test` is true at the transition attempt — before the commit, every hook,
+    // history capture, timer and watchdog action (rule 5) — else the write is refused with
+    // E-ENGINE-001-RT naming `label` (else `text`, the guard's source) and the cell keeps its value
+    // (rule 7). `binds`: the locals `test` reads beyond the declaration's scope (rule 6) — `sym`
+    // bound to payload field `idx` (declared order) of the cell's CURRENT value (`from` true: the from-state,
+    // §51.0.B.1 opener binding) or of the value being written (`from` false: the target binding).
+    export type GuardBind:struct = { sym: Sym, from: boolean, idx: int }
+    export type EdgeGuard:struct = { from: int, to: int, label: string, text: string, binds: GuardBind[], test: Expr }
+    export type TransitionGraph:struct = { enumSym: Sym, edges: Edge[], idle: IdleWatch | not, timers: StateTimer[], hooks: TransitionHook[], guards: EdgeGuard[] }
 
     // s451 — `persist="local" | "session"` + `key=` (§6.14): browser
     // persistence is a LIFETIME property of a client-owned cell (§6.14 — not a

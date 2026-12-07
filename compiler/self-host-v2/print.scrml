@@ -5451,6 +5451,7 @@ ${
             body = body.concat([JsStmt.SAssign(fieldCell(jid("inst$"), d, i), fieldCtorGiven(fctx, d, f, i, init, usePn, givenSeedField(ctx.pix, d, i, f)))]);
             body = body.concat(idleWatchJs(fctx, d, f, i));
             body = body.concat(engineHooksJs(fctx, d, f, i));
+            body = body.concat(edgeGuardsJs(fctx, d, f, i));
             i = i + 1;
         }
         let k = 0;
@@ -5563,6 +5564,36 @@ ${
         return [sexpr(rtCall(fctx, "engineHooks", [jmember(jid("inst$"), "scope"), fieldCell(jid("inst$"), d, i), edges, JsExpr.JObject(timers), JsExpr.JArray(hooks)]))];
     }
 
+    // s487 (lane s487-guarded-build) — a graph field's guarded edges (§51.0.F.2):
+    // `rt.edgeGuards(<cell>, [{ from: "<tag>", to: "<tag>", label: "…", text: "…", test: (cur$, nv$) => { … } }, …])`
+    // — set on the cell with the record, so every judgement of the field's `rule=` (runtime
+    // `checkEdge`: a write, a timed commit, an `<onTimeout>` / `<onIdle>` fire) evaluates the taken
+    // edge's guard. `test` binds the guard's payload locals (a §51.0.B.1 opener binding off the
+    // CURRENT value `cur$`, a target binding off the value being written `nv$`; THE ENUM VALUE SHAPE:
+    // `data` is positional) and returns the guard. Printed where the record is built, so `.Lexical(0)`
+    // is that record (`inst$`), as a hook's body is. Only on a field with a write capability.
+    fn edgeGuardsJs(fctx: Ctx, d: Decl, f: Field, i: int) -> JsStmt[] {
+        const g: TransitionGraph | not = f.graph;
+        if (g is not || f.wcap is not) return [];
+        if (g.guards.length == 0) return [];
+        let gs: JsExpr[] = [];
+        for (const gd of g.guards) {
+            let body: JsStmt[] = [];
+            for (const b of gd.binds) {
+                let src: JsExpr = jid("nv$");
+                if (b.from) src = jid("cur$");
+                body = body.concat([JsStmt.SConst(symName(fctx, b.sym), JsExpr.JIndex(jmember(src, "data"), jnum(b.idx)))]);
+            }
+            body = body.concat([JsStmt.SReturn(exprJs(fctx, gd.test))]);
+            gs = gs.concat([JsExpr.JObject([{ key: "from", value: jstr(variantTag(fctx, g.enumSym, gd.from)) },
+                                            { key: "to", value: jstr(variantTag(fctx, g.enumSym, gd.to)) },
+                                            { key: "label", value: jstr(gd.label) },
+                                            { key: "text", value: jstr(gd.text) },
+                                            { key: "test", value: JsExpr.JArrow(["cur$", "nv$"], body) }])]);
+        }
+        return [sexpr(rtCall(fctx, "edgeGuards", [fieldCell(jid("inst$"), d, i), JsExpr.JArray(gs)]))];
+    }
+
     // s487 — the engine timers and hooks the printer does not build, refused by name rather than
     // printed wrong (analyze refuses each first; this keeps the printer fail-closed on a Core that
     // carries one anyway): on a field with no write capability (a DERIVED value — §51.0.J; its
@@ -5575,6 +5606,9 @@ ${
         for (const d of p.decls) {
             for (const f of d.fields) {
                 const g: TransitionGraph | not = f.graph;
+                // s487 (s487-guarded-build): a guarded edge on a field with no write capability would
+                // never be judged (edgeGuardsJs sets it on a written cell) — analyze refuses `rule=` there
+                if (g is given && g.guards.length > 0 && f.wcap is not) out = out.concat(["E-BOOTSTRAP-UNSUPPORTED: the engine `" + d.sym.hint + "." + f.sym.hint + "` has a guarded `rule=` edge (§51.0.F.2) but no write capability — not built (INTERIM)"]);
                 if (g is given && (g.timers.length > 0 || g.hooks.length > 0)) {
                     const at: string = "the engine `" + d.sym.hint + "." + f.sym.hint + "`";
                     if (f.wcap is not) out = out.concat(["E-BOOTSTRAP-UNSUPPORTED: " + at + " is a derived value with `<onTimeout>` / `effect=` / `<onTransition>` (§51.0.J) — not built (INTERIM)"]);
