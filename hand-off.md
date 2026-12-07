@@ -29,7 +29,8 @@
 - **PA decisions (veto list):** bidi controls escaped in every diagnostic, ZWNJ/ZWJ/combining kept as written (#2263 review); #2260 loop-007-separate reverted to `while` as an impl#1 parser pin (M1).
 
 ## 3. OWNER QUESTION (open)
-1. **Q1(d): retire the §51.3 named machine arrow-body form now (§63: ledger row, W-lint, reserved E-code, fix rule or §63.4 designer-card waiver — 4 sample files), or keep it live?** PA rec: retire. §34 currently EXEMPTS it and recommends it; O5 retired `name=` at S435 but nothing implements it.
+- **Q1(d) RESOLVED (post-wrap):** owner "retire it if unneccessary" → PA checked: it IS necessary — §66 `rule=` has no guarded edge (`.Done => .Todo given @currentUser.isAdmin`, §51.3.5; the §66.13.5 invariant cannot read `@cells`) and no payload binding groups. **KEPT LIVE (INTERIM)**; cite `ruling:user-voice-scrml.md-S487-q1d-named-machine-keep-until-guarded-edge`.
+1. **NEW (design): the §66 spelling of a guarded transition edge** (+ payload bindings). Once it exists, the §51.3 arrow body maps mechanically under `scrml fix` and can be retired through §63. PA rec: a `given (…)` guard on the state-child edge, e.g. `<Done rule=(.Todo given (@currentUser.isAdmin))/>`.
 
 ## 4. PA misses (lessons)
 - **Accepted a lane's "safe shortcut" on an argument that covered only one database** (#2262 admit fast path: answer from last verdict while a check runs). `check()` re-asks every connection, so it served an admitted db the running check had just found a tenant table in → HIGH. Judge a "serve from last verdict" shortcut against EVERY resource the check touches.
