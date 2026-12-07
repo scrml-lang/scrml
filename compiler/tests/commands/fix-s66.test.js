@@ -2840,6 +2840,12 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     channelScope: [wrapP(`<s> = "a"\n<p>\${@s}</p>\n<channel name="c">\n  <s> = "b"\n</channel>`), "s", [2, 5], ["\n<s> = \"a\"\n", "  <s> = \"b\"\n"]],
     // a legacy cell beside a §66 opener of its name (a half-migrated file)
     beside66: [wrapP(`<s> = "a"\n<s="b"/>\n<p>\${@s}</p>`), "s", [2, 3], ["\n<s> = \"a\"\n<s=\"b\"/>\n"]],
+    // #2267 NIT-1 — a same-file `const` / `let` / function / type of the cell's name (§7.6: "a cell beside a
+    // `function` or a `type` of its name in its file is the same error")
+    constDup: [wrapP(`\${ const v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    letDup: [wrapP(`\${ let v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    fnDup: [wrapP(`\${ function v() { return 1 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    typeDup: [wrapP(`\${ type v:enum = { A, B } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
   };
   for (const [name, [src, cell, lines, kept]] of Object.entries(CASES)) {
     for (const [mode, opts] of MODES) {
@@ -2858,6 +2864,12 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
       });
     }
   }
+
+  test("#2267 NIT-1: a `const` of the cell's name INSIDE a function is not a file-scope binding — the cell is rewritten", () => {
+    const r = fix(wrapP(`\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}\${f()}</p>`));
+    expect(dupBlockers(r)).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+  });
 
   test("the other cells of the file are still rewritten", () => {
     const r = fix(wrapP(`<a> = "z"\n<n> = 0\n<n> = 1\n<p>\${@n}\${@a}</p>`));
@@ -3069,7 +3081,7 @@ describe("§34 S487 — an untyped value `match` is typed from its arms", () => 
 // guarded `rule=` targets (SPEC §66.21 `<engine>` row, the S487 mapping steps (1)–(6); §51.0.F.2;
 // ruling:user-voice-scrml.md-S487-guarded-edge-given). The four shapes §66.21 lists as not mapping
 // one-to-one, and every shape impl#1 reads differently from what it says, are refused by name.
-describe("§30 S487 — engine-machine: a §51.3 arrow body → state-children with guarded edges", () => {
+describe("§35 S487 — engine-machine: a §51.3 arrow body → state-children with guarded edges", () => {
   const phase3 = "type Phase:enum = { Idle, Busy, Done }\n";
   const machine = (rules, cell = "<ph>: Flow = .Idle\n", extra = "", type = phase3) =>
     wrapP(`${type}< engine name=Flow for=Phase>\n${rules}\n</>\n${cell}${extra}<p>\${@ph}</p>`);

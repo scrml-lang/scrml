@@ -3830,6 +3830,18 @@ export function fixS66(source, opts = {}) {
       addScope(local, off);
     }
   });
+  // A same-file `const` / `let` / `function` / `type` of a cell's name is a file-scope binding too: §7.6
+  // "a cell beside a `function` or a `type` of its name in its file is the same error" (S239 #2267 NIT-1
+  // — counted imports only, so `${ const v = 1 }` + `<v> = "x"` rewrote the cell with no blocker and
+  // the bootstrap then raised E-SCOPE-010).
+  const otherOffs = new Map(); // offset → what it declares
+  const OTHER_KINDS = { "const-decl": "a `const`", "let-decl": "a `let`", "function-decl": "a function", "type-decl": "a type" };
+  walkAst(ast, (n, stack) => {
+    if (!OTHER_KINDS[n.kind] || typeof n.name !== "string" || !cellNames.has(n.name) || !fileScopeAt(stack)) return;
+    const off = n.span?.start ?? 0;
+    otherOffs.set(off, OTHER_KINDS[n.kind]);
+    addScope(n.name, off);
+  });
   const dupNames = new Set();
   const dupLines = new Set();
   for (const [name, offs] of declMode ? scopeDecls : []) {
@@ -3838,7 +3850,8 @@ export function fixS66(source, opts = {}) {
     dupNames.add(name);
     for (const o of offs) if (!importOffs.has(o)) dupLines.add(lineOf(src, o));
     const first = decls.find((d) => (d.node.span?.start ?? 0) === offs[0]);
-    const imported = offs.some((o) => importOffs.has(o)) ? ", one an import (§41.7)" : "";
+    const imported = (offs.some((o) => importOffs.has(o)) ? ", one an import (§41.7)" : "")
+      + [...new Set(offs.filter((o) => otherOffs.has(o)).map((o) => otherOffs.get(o)))].map((w) => `, one ${w}`).join("");
     block(first?.node.isConst ? "const-cell" : "rhs-decl", offs[0],
       `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}${imported}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
   }
