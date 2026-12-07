@@ -828,8 +828,13 @@ function maskComments(src) {
   return { text: out, restore: (t) => t.replace(/\u0001(\d+)\u0001/g, (_, n) => saved[Number(n)]) };
 }
 
-/** A legacy declaration statement (line-leading), for the after-the-fact safety net. */
-const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*)(?:[ \t][^<>\n]*)?>[ \t]*(?::[^=\n]*)?=(?![=>])/gm;
+/**
+ * A legacy declaration statement (line-leading), for the after-the-fact safety net. Between the
+ * opener's `>` and its `:` / `=` it reads any whitespace — line breaks included — and comments
+ * (group 3): `<x server>\n: int = 5` and `<x server>/* c *\/: int = 5` surface no declaration in
+ * impl#1 (S487 fix-translator3 item 3), so a same-line-only scan left them unreported.
+ */
+const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*)(?:[ \t][^<>\n]*)?>((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*)(?::[^=\n]*)?=(?![=>])/gm;
 // ---------------------------------------------------------------------------
 // The write set — read from impl#1's tree (S239 re-review r4, the root fix)
 //
@@ -4162,7 +4167,8 @@ export function fixS66(source, opts = {}) {
     if (markupStarts.has(lt)) continue; // an element the front end parsed as markup (`<span>=</span>`)
     const off = m.index + m[0].indexOf(m[1] ? "const" : "<");
     if (covered(off) || covered(m.index + m[0].indexOf("<"))) continue;
-    block(m[1] ? "const-cell" : "rhs-decl", off, "legacy declaration impl#1's front end did not surface as a declaration (left untouched)");
+    const split = /\n|\/\*|\/\//.test(m[3] ?? "") ? " — a line break or a comment stands between its `>` and its `:` / `=`" : "";
+    block(m[1] ? "const-cell" : "rhs-decl", off, `legacy declaration impl#1's front end did not surface as a declaration${split} (left untouched)`);
   }
   for (const m of declMode ? src.matchAll(/<engine\b/g) : []) {
     if (!covered(m.index)) block("engine-simple", m.index, "`<engine>` impl#1's front end did not surface as an engine declaration (left untouched)");

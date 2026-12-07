@@ -2873,7 +2873,7 @@ describe("§32 S487 — a legacy declaration split by a line break or a comment 
     rawCmt: ["<x server>/* c */: int = 5\n<p>${@x}</p>\n", [1]],
     rawNlEq: ["<x>\n= 5\n<p>${@x}</p>\n", [1]],
     rawLineCmt: ["<x server> // c\n: int = 5\n<p>${@x}</p>\n", [1]],
-    rawConstNl: ["const <x>\n: int = 5\n<p>${@x}</p>\n", [1]],
+    constNl: [wrapP("const <x>\n: int = 5\n<p>${@x}</p>"), [2]],
     logicCmt: [wrapP("${\n  <x server>/* c */: int = 5\n}\n<p>${@x}</p>"), [3]],
     rawLogicCmt: ["${\n  <x server>/* c */: int = 5\n}\n<p>${@x}</p>\n", [2]],
     logicCmtMid: [wrapP("${\n  <y> = 1\n  <x server>/* c */: int = 5\n  <z> = 2\n}\n<p>${@x}${@y}${@z}</p>"), [4]],
