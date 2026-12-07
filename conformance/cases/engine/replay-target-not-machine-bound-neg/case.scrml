@@ -1,5 +1,6 @@
 ${ type Light:enum = { Red, Green } }
 <program>
+<!-- retired-ok: engine-element — deliberate: ruling:user-voice-scrml.md-S487-q1-named-machine-cases (a) migrates this replay case to the unnamed engine form (for= + initial= + rule= state-children); replay and audit are tested on an engine (§51.0.L, §51.11.2) -->
 <engine for=Light initial=.Red>
   <Red rule=.Green/>
   <Green rule=.Red/>
