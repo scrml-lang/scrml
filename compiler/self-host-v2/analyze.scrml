@@ -61950,11 +61950,18 @@ ${
 
     // s478 — every expression node of a block, at any depth: nested blocks, handling-form
     // arms, lambda bodies (a node reached twice is reported once by its caller).
+    // s487-analyze-next2: each block a statement holds is walked ONCE. This walked nestedBlocks(s) as
+    // well as stmtKidBlocks(s), and every block nestedBlocks lists is also one of these two: an `if`'s /
+    // `given`'s / `defer`'s blocks and a loop's `init` and body are stmtKidBlocks', and the rest — the
+    // arm blocks of the statement's expressions (`.Eval` / `.Local` / `.Return` / `.Lift`, a loop head's
+    // expressions; allExprBlocks ⊆ exprBlocksIn at each sub-expression) — allExprsOf walks from
+    // stmtExprs(s). So each block was walked two or three times per level: a body nested N deep cost
+    // 2^N on programs that compile clean (16 nested `if`s ~1.3 s, 16 nested statement `match`es ~2 s,
+    // each level ×2). The set of expressions returned is unchanged; only the repeats are gone.
     fn allExprsIn(b: ABlock) -> AExpr[] {
         let out: AExpr[] = [];
         for (const s of b.stmts) {
             for (const e of stmtExprs(s)) { out = out.concat(allExprsOf(e)); }
-            for (const nb of nestedBlocks(s)) { out = out.concat(allExprsIn(nb)); }
             for (const kb of stmtKidBlocks(s)) { out = out.concat(allExprsIn(kb)); }
             const lf: AFn | not = localFnOf(s);
             if (lf is given) out = out.concat(allExprsIn(lf.body));

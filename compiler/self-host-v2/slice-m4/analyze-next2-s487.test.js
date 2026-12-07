@@ -133,3 +133,43 @@ describe("s487-analyze-next2 — a binder list of the wrong arity types no binde
     expect(errs(prog(`.To(a, t, m) :> t,\n        .No :> -1`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
   });
 });
+
+// s487-analyze-next2 (found measuring the lane's cost): allExprsIn walked each block a statement holds
+// two or three times (nestedBlocks AND stmtKidBlocks, and the arm blocks allExprsOf already walks), so a
+// body nested N deep cost 2^N on programs that compile clean — 16 nested `if`s ~1.3 s, 16 nested statement
+// `match`es ~2 s, doubling per level (22 levels: over a minute). Now each block once: 22 levels of either
+// compile in well under a second (lane: 0.05 s at 24). Bound 5 s, ~2^6 below the old cost at 22.
+describe("s487-analyze-next2 — the expression walk visits each nested block once", () => {
+  const nest = (n, wrap) => {
+    let inner = `{ @log = "z"; }`;
+    for (let i = 0; i < n; i++) inner = wrap(inner);
+    return `<program>\ntype K:enum = { A, B(n: int), C }\nlet <log:string=""/>\nfunction f(k: K) { match k { .A :> ${inner}, else :> { @log = "q"; } } }\n<p>\${@log}</p>\n<button onclick=\${f(.A)}>go</button>\n</program>\n`;
+  };
+  for (const [label, wrap] of [
+    ["`if`", (x) => `{ @log = "x"; if (k is .A) ${x} else { @log = "c"; } }`],
+    ["statement `match`", (x) => `{ @log = "x"; match k { .B(m) :> ${x}, .A :> { @log = "a"; }, else :> { @log = "c"; } }; }`],
+  ]) {
+    test(`22 nested ${label}s compile clean in under 5 s`, () => {
+      const t0 = performance.now();
+      const r = errs(nest(22, wrap));
+      expect(performance.now() - t0).toBeLessThan(5000);
+      expect(r.map((d) => d.code)).toEqual([]);
+    }, 120000);
+  }
+});
+
+// …and the walk still reaches every block once: a trap site only inside an `if` / `given` / loop body
+// of a called function keeps the construct's initializer refused (E-FILE-SCOPE-INIT-IN-CONSTRUCT, the
+// trap-site walk is one of allExprsIn's callers — fnTrapSites).
+describe("s487-analyze-next2 — a trap site in a nested block is still seen", () => {
+  const prog = (fn) => `<program>\n\${ const items: int[] = []; }\n\${ ${fn} }\n<p id="a" if=(items.length > 0)>\${ const first: int = firstIn(items); }in</p>\n<p id="z">end</p>\n</program>\n`;
+  for (const [label, fn] of [
+    ["an `if` body", `function firstIn(xs: int[]) -> int { if (xs.length > 0) { return xs[0]; } return 0; }`],
+    ["an `else` body", `function firstIn(xs: int[]) -> int { if (xs.length == 0) { return 0; } else { return xs[0]; } }`],
+    ["a loop body", `function firstIn(xs: int[]) -> int { let s = 0; for (const x of xs) { s = xs[0]; } return s; }`],
+  ]) {
+    test(`an index read only in ${label}: E-FILE-SCOPE-INIT-IN-CONSTRUCT`, () => {
+      expect(errs(prog(fn)).map((d) => d.code)).toEqual(["E-FILE-SCOPE-INIT-IN-CONSTRUCT"]);
+    });
+  }
+});
