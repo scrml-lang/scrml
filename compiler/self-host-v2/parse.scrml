@@ -2196,26 +2196,13 @@ ${
         // s482 — or one alternate of an alternation (`not | .A`, `"a" | "b"`, `1 | -1`, §18.2):
         // followed by a `|` (altBarAt) as well as by the separator
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not" && (sepAt(tp, 1) || altBarAt(tp, 1))) return { pat: APat.PNot, tp: adv(tp) };
-        // s487-parse-next — a leading-dot number (`.5 :>`, `-.5 :>`) as the pattern stands where a
-        // `.Variant` does (§18): refused by name (INTERIM) and kept as the literal pattern it is
-        // (the file is refused by the report; analysis reads the arm as the number, so nothing
-        // cascades), so the arm list reads on; `0.5 :>` is the literal pattern. A malformed one
-        // (`.5x :>`) is the literal arm's, below: refused once with its reason.
-        const neg: boolean = tk(a, "-") && touching(a, b);
-        let dn: PTok = a;
-        let dw: int = 1;
-        if (neg) {
-            dn = b;
-            dw = 2;
-        }
-        if (dn.cls == TC.Num && dotNumTok(dn) && (sepAt(tp, dw) || altBarAt(tp, dw))) {
-            let sign: string = "";
-            if (neg) sign = "-";
-            const dd: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "a leading-dot number `" + sign + dn.text + "` as an arm's pattern stands where a `.Variant` does (§18), and the bootstrap does not read it there (INTERIM) — write it with its leading zero: `" + sign + "0" + dn.text + " :>`", dn);
-            const rd: RExpr = mkE(advN(dd, dw), a.start, AExprK.Num(sign + dn.v));
-            return { pat: APat.PLit(rd.e), tp: rd.tp };
-        }
         // s469 — a literal arm (§18.16.1: a string, number or boolean literal)
+        // s487-parse-q8 (owner ruling Q8) — a leading-dot number (`.5 :>`, `-.5 :>`) is one too:
+        // §18.16.2 "Number literal arms are numeric literals in arm-pattern position", and the
+        // lexer reads `.5` as ONE number token (lex.scrml .SawDotNumber), never `.` + a name, so it
+        // never meets the `.Variant` reads above (§14.4: "Enum variant names SHALL begin with an
+        // uppercase letter"). Read here and by the `-` arm below as the number it is (analyze keys
+        // a number arm by its value, litInfo: `.5` and `0.5` are one pattern).
         // s486-parse-literals: a malformed numeric literal (`0x :>`, `017 :>`) is read where a
         // literal is, so parsePrimary refuses it once, at the literal (numLitWhy)
         if ((a.cls == TC.Str || numLike(a) || ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false"))) && (sepAt(tp, 1) || altBarAt(tp, 1))) {
