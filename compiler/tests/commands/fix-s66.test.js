@@ -2780,3 +2780,71 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
     expect(fix(src, { auxSources: { "lib.scrml": "let <c:int=1/>\n" } }).output).toContain("<n:number=5/>");
   });
 });
+
+// S487 fix-translator3 item 2 (#2254 r2 NIT-R2). SPEC §7.6: "A file-scope name is bound once in its
+// file, whatever it names (S473). … two declarations of one name — SHALL be a compile error
+// (E-SCOPE-010: duplicate binding in file scope). A program cell (`<count:int=0/>`) is a file-scope
+// binding too (§7.6.1)." A `<page>` / `<channel>` body cell is file scope too (§66.2.5: "readable
+// program-wide"). The tool names the real problem — ONE blocker per duplicated name — and leaves every
+// declaration of it untouched (never half legacy / half §66: a rewritten one would vanish from impl#1's
+// tree, so run 2 would read the name differently).
+describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 blocker, every declaration untouched", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["verify", { filePath: "t.scrml", rules: NO_TERMINATORS }],
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const DUP = "E-SCOPE-010";
+  const dupBlockers = (r) => r.blockers.filter((b) => b.reason.includes(DUP));
+  const idem = (r, opts) => {
+    const r2 = fixS66(r.output, opts);
+    expect(r2.output).toBe(r.output);
+    expect(fixS66(r2.output, opts).output).toBe(r.output);
+  };
+  const CASES = {
+    // same scope, literal values
+    sameScope: [wrapP(`<n> = 0\n<n> = 1\n<p>\${@n}</p>`), "n", [2, 3], ["\n<n> = 0\n<n> = 1\n"]],
+    // a program cell and a `<page>` body cell (#2254 r2 J2 lane_example)
+    pageScope: [wrapP(`<t> = "a"\nconst <s> = @t + "!"\n<p>\${@s}</p>\n<page>\n  <s> = "x"\n  <p>\${@s}</p>\n</page>`), "s", [3, 6], ["\nconst <s> = @t + \"!\"\n", "  <s> = \"x\"\n"]],
+    // a `<channel>` body cell
+    channelScope: [wrapP(`<s> = "a"\n<p>\${@s}</p>\n<channel name="c">\n  <s> = "b"\n</channel>`), "s", [2, 5], ["\n<s> = \"a\"\n", "  <s> = \"b\"\n"]],
+    // a legacy cell beside a §66 opener of its name (a half-migrated file)
+    beside66: [wrapP(`<s> = "a"\n<s="b"/>\n<p>\${@s}</p>`), "s", [2, 3], ["\n<s> = \"a\"\n<s=\"b\"/>\n"]],
+  };
+  for (const [name, [src, cell, lines, kept]] of Object.entries(CASES)) {
+    for (const [mode, opts] of MODES) {
+      test(`${name} (${mode}): one blocker citing §7.6 / E-SCOPE-010, both declarations untouched, idempotent`, () => {
+        const r = fixS66(src, opts);
+        for (const k of kept) expect(r.output).toContain(k);
+        expect(r.output).not.toMatch(new RegExp(`<${cell}:`));
+        const d = dupBlockers(r);
+        expect(d.length).toBe(1);
+        expect(d[0].line).toBe(lines[0]);
+        expect(d[0].reason).toContain("§7.6");
+        expect(d[0].reason).toContain("rename one");
+        expect(d[0].reason).toContain(`lines ${lines.join(", ")}`);
+        expect(r.blockers.filter((b) => b.reason.includes("did not surface"))).toEqual([]);
+        idem(r, opts);
+      });
+    }
+  }
+
+  test("the other cells of the file are still rewritten", () => {
+    const r = fix(wrapP(`<a> = "z"\n<n> = 0\n<n> = 1\n<p>\${@n}\${@a}</p>`));
+    expect(r.output).toContain(`<a="z"/>`);
+    expect(r.output).toContain("<n> = 0\n<n> = 1");
+    expect(dupBlockers(r).length).toBe(1);
+  });
+
+  test("a same-named cell OUTSIDE file scope (a compound's field, a free-text body) is not a file-scope duplicate", () => {
+    const r = fix(wrapP(`<n> = 0\n<div>\n  <n> = 1\n</div>\n<p>\${@n}</p>`));
+    expect(dupBlockers(r)).toEqual([]);
+  });
+
+  test("a reader of a duplicated name is not typed from either declaration", () => {
+    const r = fix(wrapP(`<n> = 0\n<n> = 1\n<c> = @n + 1\n<p>\${@c}</p>`));
+    expect(r.output).toContain("<c> = @n + 1");
+    expect(dupBlockers(r).length).toBe(1);
+  });
+});
