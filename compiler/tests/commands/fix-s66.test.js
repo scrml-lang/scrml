@@ -2968,3 +2968,79 @@ describe("§33 S487 — cross-file same-name cells", () => {
     });
   }
 });
+
+// S487 fix-translator3 item 5 — an untyped value `match` (ruling:user-voice-scrml.md-S487-q2-untyped-match).
+// §66.3 rule 5 types an untyped own value from its initializer; a value `match` (§18) is typed as the
+// ternary (e) is: each arm's value by the existing inference, joined to ONE base type. Integer arms go
+// through the S486 decide-from-uses rule; a `{ … }` arm counts only when its tail is determined under
+// rule 5 (a `const` local of the block with an inferable initializer, or an inferable expression);
+// ANY undetermined arm refuses — never a guess. The written `:T` is an ordinary checked annotation.
+describe("§34 S487 — an untyped value `match` is typed from its arms", () => {
+  const OUT = "non-literal initializer outside §66.3 rule 5's inferable set";
+  const reasons34 = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const twice34 = (src) => {
+    const r1 = fix(src);
+    const r2 = fix(r1.output);
+    expect(r2.output).toBe(r1.output);
+    expect(fix(r2.output).output).toBe(r1.output);
+    return r1;
+  };
+  const lvl = (arms, extra = "") => wrapP(`type Level:enum = { Low, Mid, High }\n<level>: Level = .Low\nconst <label> = match @level {\n${arms}\n}\n${extra}<button onclick=\${@level = Level.High}>r</button>\n<p>\${@label}</p>`);
+
+  test("string-literal arms → `:string`", () => {
+    const r = twice34(lvl(`    .Low :> "green",\n    .Mid :> "amber",\n    .High :> "red"`));
+    expect(reasons34(r)).toBe("");
+    expect(r.output).toContain("<label:string=(match @level {");
+  });
+
+  test("one-line arms, a wildcard arm, an enum-variant result", () => {
+    let r = twice34(lvl(`.Low :> "idle", _ :> "other"`));
+    expect(r.output).toContain("<label:string=(match @level {");
+    r = twice34(lvl(`.Low :> Level.Mid, _ :> Level.High`));
+    expect(r.output).toContain("<label:Level=(match @level {");
+  });
+
+  test("integer-literal arms go through the S486 decide-from-uses rule", () => {
+    // display only → `:number`
+    expect(twice34(lvl(`.Low :> 1, _ :> 2`)).output).toContain("<label:number=(match @level {");
+    // an `int` use → `:int`
+    expect(twice34(lvl(`.Low :> 1, _ :> 2`, "<c>: int = @label\n<p>${@c}</p>\n")).output).toContain("<label:int=(match @level {");
+    // int and number arms join to `number`
+    expect(twice34(lvl(`.Low :> 1, _ :> 2.5`)).output).toContain("<label:number=(match @level {");
+  });
+
+  test("a block arm whose tail is a `const` local with an inferable initializer", () => {
+    const r = twice34(lvl(`    .Low :> { const c = "green"; c; },\n    .High :> { const c = "red"; c; },\n    _ :> "gray"`));
+    expect(reasons34(r)).toBe("");
+    expect(r.output).toContain("<label:string=(match @level {");
+    expect(twice34(lvl(`.Low :> { "a"; }, _ :> "b"`)).output).toContain("<label:string=(match @level {");
+  });
+
+  test("REFUSED: any arm whose type is not determined — never a guess", () => {
+    const arms = [
+      `.Low :> "a", _ :> 1`,                                   // two base types
+      `.Low :> { let c = "a"; c; }, _ :> "b"`,                 // an unannotated `let` tail
+      `.Low :> { const o = { n: 1 }; o.n; }, _ :> 2`,          // a member of an object literal
+      `.Low :> { const c = "a"; @level = Level.Mid; c; }, _ :> "b"`, // a statement that is not a `const`
+      `.Low :> { const c = "a"; }, _ :> "b"`,                  // no tail value
+      `.Low :> { const c = "a"; d; }, _ :> "b"`,               // a tail naming no local of the block
+      `.Low :> pick(), _ :> "b"`,                              // an undeclared call
+      `.Low :> not, _ :> "b"`,                                 // \`not\`
+      `.Low :> .Mid, _ :> .High`,                              // a bare variant (several enums may own it)
+      `.Low :> "a" // c\n, _ :> "b"`,                          // a comment in an arm
+    ];
+    for (const a of arms) {
+      const src = lvl(a);
+      const r = fix(src);
+      expect([a, reasons34(r)]).toEqual([a, expect.stringContaining(OUT)]);
+      expect([a, r.output.includes("const <label> = match @level {")]).toEqual([a, true]);
+    }
+  });
+
+  test("REFUSED: an arm reading an undecided `int` cell keeps it unparsed text — the cell and the match are refused", () => {
+    const src = wrapP(`type Level:enum = { Low, High }\n<level>: Level = .Low\n<n> = 5\nconst <label> = match @level { .Low :> @n + 1, _ :> 2 }\n<p>\${@label}\${@n}</p>`);
+    const r = twice34(src);
+    expect(r.output).not.toMatch(/<label:(int|number)/);
+    expect(r.output).not.toMatch(/<n:(int|number)/);
+  });
+});
