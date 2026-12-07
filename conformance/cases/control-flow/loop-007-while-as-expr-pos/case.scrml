@@ -1,5 +1,8 @@
-${
-    <n> = 0
-    let x = for (@n < 3) { @n = @n + 1; lift @n; };
-}
-<p>x</>
+<program>
+    let <n:int=0/>
+    function count() -> int {
+        const xs = for (@n < 3) { @n = @n + 1; lift @n; };
+        return xs.length;
+    }
+    <p>x</p>
+</program>
