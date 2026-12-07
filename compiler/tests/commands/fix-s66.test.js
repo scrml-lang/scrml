@@ -2772,6 +2772,7 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
       "let <s:string=\"a@b\"/>",         // an `@` anywhere in the opener
       "<swatch n:int=5/>",               // a typed attribute (§66.2.2 (ii)): its callers' values are hidden
       "<k:int=7>\n  ${@n}\n</k>",        // a body read
+      "<k:int=7>\n  <A label=g(q)/>\n</k>", // a call in the body
       "/* <c:int=@n/> */",               // a comment counts (raw text)
     ];
     for (const s66 of readers) {

@@ -1672,7 +1672,8 @@ const NO_READ_VALUE = /^(?:-?\d[\w.]*|"[^"\n\\]*"|'[^'\n\\]*'|true|false|not|\.[
  *   - with its grammar-exact `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or
  *     backtick, and reads as `<name[:T][=V] flag…>` where `V` (and each flag's `=V`) is NO_READ_VALUE —
  *     a qualified `T.X` only for a `T` some source declares `type T:enum`;
- *   - its body (to its closer) holds no `@` and no `${`.
+ *   - its body (to its closer) holds no `@`, no `${`, no `(` and no backtick (no call can pass a value
+ *     anywhere from it — a name it passed is covered by the use walk's coverage, this is belt-and-braces).
  * ⚠ INTERIM: any OTHER §66 declaration — one that may read something — keeps S486's over-refusal for
  * the whole project (its reads are not in impl#1's tree); deciding through it needs a reader of §66
  * text, which impl#1 does not have.
@@ -1716,7 +1717,7 @@ function s66ReadsNothing(sources) {
       const end = elementEnd(s, op);
       if (end < 0) return false;
       const body = s.slice(op.end, end);
-      if (/@|\$\{/.test(body)) return false;
+      if (/[@(`]|\$\{/.test(body)) return false;
       opens.push({ start, end: op.end });
     }
   }
