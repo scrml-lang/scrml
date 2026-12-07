@@ -41704,7 +41704,7 @@ Reactive variable assignment-as-expression compiles to the reactive setter. The 
 
 ### 50.8 Warning and Error Codes
 
-#### 50.8.1 W-ASSIGN-001 — Assignment in Condition Without Double Parentheses
+#### 50.8.1 ~~W-ASSIGN-001~~ E-ASSIGN-POSITION — Assignment in Condition Without Double Parentheses (S473 D10)
 
 **Trigger:** `=` appears as the root (outermost) expression of a `for` (condition head), `if`, or `else-if` condition without being wrapped in an additional pair of parentheses.
 
