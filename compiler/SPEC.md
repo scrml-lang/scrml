@@ -43107,6 +43107,7 @@ clause-label    ::= '[' identifier ']'                           // §51.3.2
    > for veto, not silently decided"*) · supersedes: nothing struck — rule 6 said what a guard may read and was
    > silent on writes · **Direction of change:** newly-rejecting against the S487 text (a writing guard it admitted);
    > no program regresses, since no implementation built guarded edges before #2281.
+
 7. **A false guard refuses the write.** At run time the transition is rejected with **`E-ENGINE-001-RT`** — the
    §51.5.2 step 4 code (*"If a `given` guard is attached to the matching rule, evaluates the guard expression. If it
    returns false, throws E-ENGINE-001-RT with the guard expression source text included in the message"*) — and the
