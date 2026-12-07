@@ -40,3 +40,29 @@ describe("s487-analyze-next2 — the settled-type fixed point runs once a progra
     expect(tn).toBeLessThan(1.6 * t1);
   }, 300000);
 });
+
+// #2260 review L4 (g-boot-across-tenants-query-not-failable-s487): `?{…}.acrossTenants().get() !{…}` drew
+// E-ERROR-013 ("a `!{}` handler on an expression that cannot fail"). SPEC §8.1.2 lists the chain: "any
+// `?{}` … with any chain (`.all()` / `.get()` / `.run()` / `.acrossTenants()` / none)"; §19.8.3: "A `?{}`
+// query is a **failable expression everywhere**"; E-ERROR-013 (§34) excludes it: "… not a `?{}`". The
+// parser leaves a chain through `.acrossTenants()` as method calls on the query: analyze reads them as the
+// query (no E-ERROR-013) and refuses the opt-out by name (the tenant floor is not built — INTERIM).
+describe("s487-analyze-next2 — a `?{}` chained through `.acrossTenants()` is the query", () => {
+  const prog = (fn) => `<program db="./app.db">\n    <schema>\n        ?{\`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)\`}\n    </>\n    \${\n${fn}\n    }\n    <button onclick=\${ f() !{ .Transport(_) :> return } }>go</button>\n</program>\n`;
+  const H = `!{ _ :> { return 0; } }`;
+  test("a handler on `?{…}.acrossTenants().get()` / `.run()` / bare: no E-ERROR-013; the opt-out refused by name, once", () => {
+    for (const chain of [".acrossTenants().get()", ".acrossTenants().run()", ".acrossTenants()", ".get().acrossTenants()"]) {
+      const r = errs(prog(`function f() -> int { const u = ?{\`SELECT id FROM notes\`}${chain} ${H}; return 1; }`));
+      expect(r.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(r[0].message).toContain("`.acrossTenants()` is the §14.8.10 tenant opt-out");
+    }
+  });
+  test("a method on the query's VALUE is not the query: the handler on it is still E-ERROR-013", () => {
+    // `.all().filter(…)` — the handler stands on the filter's result (and the query itself is unhandled)
+    expect(errs(prog(`function f() -> int { const u = ?{\`SELECT id FROM notes\`}.all().filter(x => true) ${H}; return 1; }`)).map((d) => d.code).sort()).toEqual(["E-ERROR-002", "E-ERROR-013"]);
+    const r = errs(prog(`function f() -> int { const u = ?{\`SELECT id FROM notes\`}.acrossTenants().all().filter(x => true) ${H}; return 1; }`));
+    expect(r.map((d) => d.code).sort()).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-ERROR-013"]);
+    // an unknown method is not a chain word: the generic refusal and E-ERROR-013, as before
+    expect(errs(prog(`function f() -> int { const u = ?{\`SELECT id FROM notes\`}.foo().get() ${H}; return 1; }`)).map((d) => d.code).sort()).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-ERROR-013"]);
+  });
+});

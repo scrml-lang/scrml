@@ -12188,6 +12188,9 @@ ${
                 const evl: LocalB | not = eventLocalOf(env, m.obj);
                 if (evl is given) return resolveEventCall(env, e, m, evl, args, st0);
             }
+            // s487-analyze-next2 (#2260 review L4): a `?{}` chain through `.acrossTenants()`, by name
+            const scw: string = sqlChainWhy(e);
+            if (scw != "") return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", scw, st0);
             if (m is given) {
                 // s473 (§21.3.3 rule 15): a method call on a declared `:host` handle is
                 // E-HOST-HANDLE-MEMBER (the receiver is peeked: its resolution is redone below)
@@ -26356,6 +26359,9 @@ ${
     // that did not resolve was reported (E-SCOPE-001 — the bootstrap has no
     // built-in `parseVariant`): no second report.
     fn deadHandler(env: Env, e: AExpr, subj: AExpr, st: AS) -> AS {
+        // s487-analyze-next2 (#2260 review L4): `?{…}.acrossTenants().get()` is a `?{}` query — the
+        // handler's "or a `?{}` query" (ruling 3) — refused by name where it stands (sqlChainWhy)
+        if (sqlChainWords(subj) is given) return st;
         const c: AExpr | not = calleeOf(subj.k);
         if (c is not) {
             const what: string = subjectLabel(subj);
@@ -26376,6 +26382,33 @@ ${
         let label: string = n;
         if (label == "") label = subjectLabel(c);
         return addDiag(st, env.file, e.span, "E-ERROR-013", deadHandlerMsg(label));
+    }
+
+    // s487-analyze-next2 (#2260 review L4; g-boot-across-tenants-query-not-failable-s487): the chain
+    // words of a call chain on a `?{}` made only of §8.1.2's chain — "any `?{}` … with any chain
+    // (`.all()` / `.get()` / `.run()` / `.acrossTenants()` / none)" — innermost first, else `not`. The
+    // parser absorbs `.all()` / `.get()` / `.run()` / `.nobatch()` into the `?{}` node (§8.3), so a
+    // chain that reaches analyze as method calls went through `.acrossTenants()`. A `?{}` with such a
+    // chain IS the query: §19.8.3 "A `?{}` query is a **failable expression everywhere**". Any other
+    // method (a tape method on its rows, `.filter(…)`) is a call on the query's VALUE: not one.
+    fn sqlChainWords(e: AExpr) -> string[] | not {
+        if (sqlOfK(e.k) is given) return [];
+        const c: AExpr | not = calleeOf(e.k);
+        if (c is not) return not;
+        const m: MethodCall | not = memberCall(c);
+        if (m is not) return not;
+        if (!(m.method == "acrossTenants" || m.method == "all" || m.method == "get" || m.method == "run" || m.method == "nobatch")) return not;
+        const inner: string[] | not = sqlChainWords(m.obj);
+        if (inner is not) return not;
+        return inner.concat([m.method]);
+    }
+
+    // The refusal of a `?{}` chain through `.acrossTenants()` (sqlChainWords), else "".
+    fn sqlChainWhy(e: AExpr) -> string {
+        const ws: string[] | not = sqlChainWords(e);
+        if (ws is not) return "";
+        if (ws.indexOf("acrossTenants") < 0) return "";
+        return "`?{…}." + ws.join("().") + "()` — `.acrossTenants()` is the §14.8.10 tenant opt-out on a `?{}` query (§8.1.2: \"with any chain (`.all()` / `.get()` / `.run()` / `.acrossTenants()` / none)\"), and it is not in the bootstrap (INTERIM): the tenant isolation floor it opts a query out of is not built, so neither is the opt-out";
     }
 
     fn deadHandlerMsg(name: string) -> string {
