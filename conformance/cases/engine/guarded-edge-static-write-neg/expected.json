@@ -1,6 +1,6 @@
 {
   "id": "engine-guarded-edge-static-write-neg",
-  "description": "§51.0.F.2 rule 7 (S487): inside `<Done rule=(.Todo given (@admin))>` the literal write `@column = .Todo` takes a guarded edge, which IS an edge at compile time: no E-ENGINE-INVALID-TRANSITION (the guard is checked at run time). Spec-ahead (Nominal): no xfail — impl#1 (which does not implement §66 or the guarded edge, g-impl1-guarded-edge-unimplemented-s487) emits other codes but neither of these, so this absence case holds there vacuously; the bootstrap owes the real reading (g-boot-guarded-edge-unbuilt-s487).",
+  "description": "§51.0.F.2 rule 7 (S487): inside `<Done rule=(.Todo given (@admin))>` the literal write `@column = .Todo` takes a guarded edge, which IS an edge at compile time: no E-ENGINE-INVALID-TRANSITION (the guard is checked at run time). Spec-ahead (Nominal): no xfail — impl#1 (which does not implement §66 or the guarded edge, g-impl1-guarded-edge-unimplemented-s487) emits other codes but neither of these, so this absence case holds there vacuously; the bootstrap gives the real reading (S487 lane s487-guarded-build; g-boot-guarded-edge-unbuilt-s487 resolved).",
   "language-version": "1.0",
   "spec": "§51.0.F.2, §51.0.F",
   "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
