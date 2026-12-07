@@ -59,7 +59,7 @@ const COL = (done, extra = "", main = "") => P(
 const SHIP = (packed, shipped, extra = "") => P(
   `type Shipment:enum = { Packed, Shipped(carrier: string), Delivered(signedBy: string, at: int) }\n<shipment:Shipment=.Packed single>\n${packed}\n${shipped}\n<Delivered/>\n</>\n` +
   `function ship(c: string) { @shipment = .Shipped(c); }\nfunction sign(w: string) { @shipment = .Delivered(w, 1); }\n${extra}`,
-  `<p id="s">\${@shipment}</p>`);
+  `<p id="s">\${@shipment is .Packed ? "Packed" : (@shipment is .Shipped ? "Shipped" : "Delivered")}</p>`);
 
 describe("parse — the guarded `rule=` value (§51.0.F.2 grammar)", () => {
   test("a guarded target compiles; the graph's edge set holds it, and graph.guards carries label + source text", () => {
@@ -225,45 +225,62 @@ describe("runtime — the guard at the transition attempt", () => {
   }, { timeout: 60000 });
   test("rule 5: an <onTimeout> fire takes the guarded edge too — refused (reported, never thrown into the timer) and the state stays", async () => {
     const r = clean(COL(`<Done rule=(.Todo given (@admin) [adminReopen])>\n<onTimeout after=1s to=.Todo/>\n</>`));
+    // a refused fire is reported (runtime reportLater → `reportError`, which happy-dom lacks): record it
+    const reported = [];
+    const hadReport = Object.prototype.hasOwnProperty.call(globalThis, "reportError");
+    const prevReport = globalThis.reportError;
+    globalThis.reportError = (e) => { reported.push(e); };
     const clock = new FakeClock();
     clock.install();
     try {
       await loadProgram(r.core, "ge-timer", []);
       await clock.advance(1000);
-      await new Promise((res) => setTimeout(res, 0));
-      const pe = takePageErrors().map((e) => String(e && e.message ? e.message : e));
+      const pe = takePageErrors().concat(reported).map((e) => String(e && e.message ? e.message : e));
+      expect(pe.join(" ")).toContain("E-ENGINE-001-RT");
       expect(pe.join(" ")).toContain("adminReopen");
       expect(text("#s")).toBe("Done");
     } finally {
       clock.restore();
+      if (hadReport) globalThis.reportError = prevReport;
+      else delete globalThis.reportError;
     }
   }, { timeout: 60000 });
   test("rule 5: a debounced engine judges the guard at the commit, against the state then", async () => {
-    const src = P(`type Column:enum = { Todo, Done }\nlet <admin:bool=false/>\n<column:Column=.Done single debounced=1s>\n<Todo rule=.Done/>\n<Done rule=(.Todo given (@admin))/>\n</>\nfunction reopen() { @column = .Todo; }\nfunction grant() { @admin = true; }`,
-      `<p id="s">\${@column}</p><p>\${@admin}</p>`);
+    const src = P(`type Column:enum = { Todo, Done }\nlet <admin:bool=false/>\n<column:Column=.Done single debounced=1s>\n<Todo rule=.Done/>\n<Done rule=(.Todo given (@admin))/>\n</>\nfunction reopen() { @column = .Todo; }\nfunction close() { @column = .Done; }\nfunction grant() { @admin = true; }\nfunction revoke() { @admin = false; }`,
+      `<p id="s">\${@column}</p><p>\${@admin}</p><button id="reopen" onclick=reopen()>r</button><button id="close" onclick=close()>c</button><button id="grant" onclick=grant()>g</button><button id="revoke" onclick=revoke()>v</button>`);
     const r = clean(src);
+    const reported = [];
+    const hadReport = Object.prototype.hasOwnProperty.call(globalThis, "reportError");
+    const prevReport = globalThis.reportError;
+    globalThis.reportError = (e) => { reported.push(e); };
     const clock = new FakeClock();
     clock.install();
     try {
-      const { program } = await loadProgram(r.core, "ge-timed", ["reopen", "grant"]);
-      program.reopen();                    // held; the guard is false NOW but is judged at the commit
-      program.grant();
+      await loadProgram(r.core, "ge-timed", []);
+      click(document.querySelector("#reopen"));   // held; the guard is false NOW but is judged at the commit
+      click(document.querySelector("#grant"));
       await clock.advance(1000);
+      expect(reported.map((e) => String(e && e.message ? e.message : e))).toEqual([]);
       expect(text("#s")).toBe("Todo");
+      // and a commit whose guard is false then is refused (reported from the timer), the cell kept
+      click(document.querySelector("#close"));
+      await clock.advance(1000);
+      expect(text("#s")).toBe("Done");
+      click(document.querySelector("#revoke"));
+      click(document.querySelector("#reopen"));
+      await clock.advance(1000);
+      expect(reported.map((e) => String(e && e.message ? e.message : e)).join(" ")).toContain("E-ENGINE-001-RT");
+      expect(text("#s")).toBe("Done");
     } finally {
       clock.restore();
+      if (hadReport) globalThis.reportError = prevReport;
+      else delete globalThis.reportError;
     }
   }, { timeout: 60000 });
   test("a component's child-field graph: each instance's guard reads its own field", async () => {
     const src = P(`type Phase:enum = { Open, Closed }\n<card title:string>\nlet <locked:bool=false/>\nlet <st:Phase=.Open>\n<Open rule=.Closed/>\n<Closed rule=(.Open given (!locked))/>\n</>\n</>\nrenders <article><p class="st">\${st}</p><button class="close" onclick=\${@card.st = .Closed}>c</button><button class="lock" onclick=\${@card.locked = true}>l</button><button class="open" onclick=\${@card.st = .Open}>o</button></article>`,
       `<card title="One"/><card title="Two"/>`);
-    const r = run(src);
-    const e = r.diags.filter((d) => d.code.startsWith("E-"));
-    if (e.length > 0) {
-      // fail closed: a refusal BY NAME is acceptable for a shape the bootstrap does not build
-      expect(e.every((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" || d.code.startsWith("E-PARSE"))).toBe(true);
-      return;
-    }
+    const r = clean(src);
     await loadProgram(r.core, "ge-comp", []);
     const st = () => [...document.querySelectorAll(".st")].map((x) => x.textContent);
     const all = (c) => [...document.querySelectorAll(c)];
@@ -271,9 +288,10 @@ describe("runtime — the guard at the transition attempt", () => {
     click(all(".close")[1]);
     click(all(".lock")[0]);
     expect(st()).toEqual(["Closed", "Closed"]);
-    all(".open")[0].dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    let caught = "";
+    try { all(".open")[0].dispatchEvent(new window.MouseEvent("click", { bubbles: true })); } catch (x) { caught = String(x && x.message ? x.message : x); }
     const pe = takePageErrors().map((x) => String(x && x.message ? x.message : x));
-    expect(pe.join(" ")).toContain("E-ENGINE-001-RT");
+    expect(pe.concat([caught]).join(" ")).toContain("E-ENGINE-001-RT");
     click(all(".open")[1]);
     expect(st()).toEqual(["Closed", "Open"]);
   }, { timeout: 60000 });

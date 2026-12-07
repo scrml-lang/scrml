@@ -6538,17 +6538,17 @@ ${
         const fs: FieldDef[] = v.fields;
         if (fs.length == 0) {
             st = addDiag(st, te.file, at, "E-ENGINE-PAYLOAD-ON-UNIT-VARIANT", what + " binds a payload, but `." + v.sym.hint + "` is a unit variant of `" + es.hint + "` — it has no fields to bind (§51.0.B.1, §51.0.F.2 rule 8). Remove the binding, or give `" + v.sym.hint + "` fields in the type (§14.4)");
-            return { binds: [], st: st };
+            return { binds: untypedBinds(bs, from), st: st };
         }
         let named: int = 0;
         for (const b of bs) { if (b.field != "") named = named + 1; }
         if (named > 0 && named < bs.length) {
-            return { binds: [], st: addDiag(st, te.file, at, "E-TYPE-021", what + " mixes positional and named binders — bind every field positionally (`." + v.sym.hint + "(a, b)`), or name the fields you bind (`." + v.sym.hint + "(" + fs[0].sym.hint + ": x)`), not both (§18.7)") };
+            return { binds: untypedBinds(bs, from), st: addDiag(st, te.file, at, "E-TYPE-021", what + " mixes positional and named binders — bind every field positionally (`." + v.sym.hint + "(a, b)`), or name the fields you bind (`." + v.sym.hint + "(" + fs[0].sym.hint + ": x)`), not both (§18.7)") };
         }
         let out: GuardBindSrc[] = [];
         if (named == 0) {
             if (bs.length != fs.length) {
-                return { binds: [], st: addDiag(st, te.file, at, "E-TYPE-021", what + ": `." + v.sym.hint + "` carries " + fs.length + " value(s) but the binding binds " + bs.length + " — bind one name (or `_`) per payload field, in declaration order (§18.7)") };
+                return { binds: untypedBinds(bs, from), st: addDiag(st, te.file, at, "E-TYPE-021", what + ": `." + v.sym.hint + "` carries " + fs.length + " value(s) but the binding binds " + bs.length + " — bind one name (or `_`) per payload field, in declaration order (§18.7)") };
             }
             let i: int = 0;
             for (const b of bs) {
@@ -6566,11 +6566,23 @@ ${
             }
             if (fi < 0) {
                 st = addDiag(st, te.file, b.span, "E-TYPE-022", what + ": `." + v.sym.hint + "` has no payload field `" + b.field + "` — its fields are " + variantFieldNames(fs) + " (§18.7)");
+                out = out.concat(untypedBinds([b], from));   // bound untyped: no E-SCOPE-001 cascades from the refused binder
             } else if (b.name != "_") {
                 out = out.concat([{ b: b, from: from, field: fs[fi].sym.hint, idx: fi, ty: fs[fi].ty }]);
             }
         }
         return { binds: out, st: st };
+    }
+
+    // A refused binding's names, bound untyped (type `not`), so the guard that reads them draws no
+    // E-SCOPE-001 cascade — the refusal is the one report (the program does not compile, so `idx` is
+    // never read).
+    fn untypedBinds(bs: ARuleBind[], from: boolean) -> GuardBindSrc[] {
+        let out: GuardBindSrc[] = [];
+        for (const b of bs) {
+            if (b.name != "_") out = out.concat([{ b: b, from: from, field: b.field, idx: -1, ty: not }]);
+        }
+        return out;
     }
 
     fn variantFieldNames(fs: FieldDef[]) -> string {
