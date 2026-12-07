@@ -25,6 +25,7 @@
 // =============================================================================
 ${
     import { Severity, severityOf } from "./severity.scrml";
+    import { bidiShown } from "./lex.scrml";
     import { ComplexSel } from "./core.scrml";
     import { SchemaTable } from "./schema.scrml";
 
@@ -750,8 +751,10 @@ ${
     export type Diag:struct = { code: string, severity: Severity, message: string, file: string, span: ASpan }
 
     // The ONE Diag constructor (s451): the severity is derived from the code.
+    // s487-parse-q8 (PA decision, #2263 review): a bidi control in the message is escaped here,
+    // whichever phase built it (lex.scrml bidiShown).
     export fn newDiag(code: string, message: string, file: string, span: ASpan) -> Diag {
-        return { code: code, severity: severityOf(code), message: message, file: file, span: span };
+        return { code: code, severity: severityOf(code), message: bidiShown(message), file: file, span: span };
     }
 
     export fn mkSpan(start: int, end: int) -> ASpan { return { start: start, end: end }; }

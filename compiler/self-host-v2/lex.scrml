@@ -576,6 +576,29 @@ ${
         return out;
     }
 
+    // s487-parse-q8 (PA decision on the #2263 review, Observation 2) — a message as every
+    // diagnostic carries it (ast.scrml newDiag, the one Diag constructor): each bidi control —
+    // U+202A–202E (the embeddings, the overrides, PDF) and U+2066–2069 (the isolates) — written
+    // as its escape (`\u{202E}`), everything else as written. Printed raw, one reorders the rest of
+    // the message (the Trojan-Source shape), so it is escaped in author text too: a fix-it, an
+    // attribute value, an import path. ZWNJ / ZWJ / combining marks are not touched (a Persian or
+    // Indic word keeps its joiners); a found token's invisible characters are shownFound's.
+    export fn bidiShown(text: string) -> string {
+        let out: string = "";
+        let from: int = 0;
+        let i: int = 0;
+        for (; i < text.length; ) {
+            const c: int = text.charCodeAt(i);
+            if ((c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)) {
+                out = out + text.substring(from, i) + "\\u{" + codePointLabel(c).substring(2, 6) + "}";
+                from = i + 1;
+            }
+            i = i + 1;
+        }
+        if (from == 0) return text;
+        return out + text.substring(from, text.length);
+    }
+
     // The code point at `i` in `s` (a surrogate pair read as one).
     fn codePointIn(s: string, i: int) -> int {
         const hi: int = s.charCodeAt(i);
