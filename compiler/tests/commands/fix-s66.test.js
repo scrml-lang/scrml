@@ -2747,6 +2747,13 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
     }
   });
 
+  test("a §66 engine whose body holds a parenthesised variant set (`rule=(.A | .B)`, §51) reads nothing — not a call (conformance reset-on-engine-refused-*)", () => {
+    const src = wrapP(`type Order:enum = { Draft, Placed, Shipped }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed/>\n  <Placed rule=(.Shipped | .Draft)/>\n  <Shipped/>\n</>\n<p>\${@customer}</p>`);
+    expect(twice30(src).output).toContain("let <customer:number=0/>");
+    // a call in the body still keeps the over-refusal
+    expect(reasons30(fix(src.replace("<Shipped/>", "<Shipped label=pick()/>")))).toContain(HALF);
+  });
+
   test("a legacy write INTO a literal-valued §66 cell is still unclear (impl#1 does not see its type) — refused", () => {
     const r = twice30(wrapP(`<n> = 5\nlet <k:int=7/>\nfunction f() { @k = @n }\n<button onclick=f()>x</button>\n<p>\${@k}\${@n}</p>`));
     expect(reasons30(r)).toContain("flows into `@k`, a cell whose type this run does not write");
