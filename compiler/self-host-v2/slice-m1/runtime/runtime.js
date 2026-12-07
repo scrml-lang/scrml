@@ -2314,7 +2314,10 @@ export function idleWatch(scope, c, table, ms, to) {
 //     that moves the engine again queues the next move's hooks behind its own). §51.0.F.1: a
 //     self-write is no move — "No `<onTransition>` handler fires … No timer rearm or clear" —
 //     so a commit that leaves the value equal (a payload variant written again unchanged) fires
-//     nothing.
+//     nothing. A payload CHANGE on a self-edge (`rule=(.Wait | …)`, `.Wait(1)` → `.Wait(2)`) is a
+//     real transition (the edge check admits it as one): it fires the state's self-edge hooks and
+//     clears and re-arms its timers — §51.12.7 "Re-entering a variant … SHALL clear the existing
+//     timer and arm a fresh one".
 // Owned by `scope`: disposing the instance clears its timers and drops its queued hooks.
 // ---------------------------------------------------------------------------
 export function engineHooks(scope, c, table, timers, hooks) {

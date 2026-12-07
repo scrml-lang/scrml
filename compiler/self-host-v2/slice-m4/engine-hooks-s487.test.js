@@ -279,6 +279,11 @@ describe("`<onTransition>` (§51.0.H Form 2) — the static rules", () => {
     expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done from=.Idle>\${ @log = 1 }</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>"done"</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
   });
+  test("§4.15's bare-body (effect statements) and `:`-shorthand bodies → refused by name (gap residue item 9)", () => {
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>@log = 1</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    // (the `:` reader takes one expression, so the `= 1` is also E-PARSE-TRAILING)
+    expect(codes(ENG(`<Loading rule=.Done>\n<onTransition to=.Done : @log = 1>\n</>`))).toContain("E-BOOTSTRAP-UNSUPPORTED");
+  });
   test("in plain markup → E-STRUCTURAL-ELEMENT-MISPLACED", () => {
     expect(codes(P(`let <x:int=0/>`, `<onTransition to=.Idle>\${ @x = 1 }</><p>\${@x}</p>`))).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
   });
