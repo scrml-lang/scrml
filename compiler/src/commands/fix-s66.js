@@ -3378,16 +3378,32 @@ export function fixS66(source, opts = {}) {
   const addScope = (name, off) => scopeDecls.set(name, [...(scopeDecls.get(name) ?? []), off]);
   for (const { node, stack } of decls) if (fileScopeAt(stack)) addScope(node.name, node.span?.start ?? 0);
   for (const [off, name] of s66FileOpeners) if (cellNames.has(name)) addScope(name, off);
+  // An IMPORTED name is a file-scope binding too: §7.6 (S474) "a file that imports a name and also
+  // declares it is E-SCOPE-010 (the import-vs-local rule above, whatever the import's source)" — a cell
+  // named like one of this file's named imports (its LOCAL name, an alias included) is a duplicate.
+  // (A same-named cell in another file, not imported, is that file's own: names are per file, S474.)
+  const importOffs = new Set();
+  walkAst(ast, (n) => {
+    if (n.kind !== "import-decl" || !Array.isArray(n.specifiers)) return;
+    for (const sp of n.specifiers) {
+      const local = typeof sp?.local === "string" ? sp.local.replace(/^@/, "") : "";
+      if (!cellNames.has(local)) continue;
+      const off = n.span?.start ?? 0;
+      importOffs.add(off);
+      addScope(local, off);
+    }
+  });
   const dupNames = new Set();
   const dupLines = new Set();
   for (const [name, offs] of declMode ? scopeDecls : []) {
     if (offs.length < 2) continue;
     offs.sort((a, b) => a - b);
     dupNames.add(name);
-    for (const o of offs) dupLines.add(lineOf(src, o));
+    for (const o of offs) if (!importOffs.has(o)) dupLines.add(lineOf(src, o));
     const first = decls.find((d) => (d.node.span?.start ?? 0) === offs[0]);
+    const imported = offs.some((o) => importOffs.has(o)) ? ", one an import (§41.7)" : "";
     block(first?.node.isConst ? "const-cell" : "rhs-decl", offs[0],
-      `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
+      `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}${imported}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
   }
   const engineNames = new Set(engines.map((e) => e.node.varName).filter(Boolean));
   for (const [tag, off] of declMode ? tagUses : []) {

@@ -2901,3 +2901,58 @@ describe("§32 S487 — a legacy declaration split by a line break or a comment 
     }
   });
 });
+
+// S487 fix-translator3 item 4 — cross-file (auxSources) same-name cells. SPEC §7.6 (S474): "Two user
+// files of one program MAY declare, and MAY export, the same name … a file that imports a name and also
+// declares it is E-SCOPE-010 (the import-vs-local rule above, whatever the import's source)". So a cell
+// named like a cell / function in ANOTHER file is that file's own (decided from its own declaration);
+// a cell named like one of the file's own IMPORTS is a file-scope duplicate — reported once, untouched.
+describe("§33 S487 — cross-file same-name cells", () => {
+  const LIB = "/tmp/x/lib.scrml";
+  const fx = (src, lib, opts = {}) => fix(src, { filePath: "/tmp/x/t.scrml", auxSources: { [LIB]: lib }, ...opts });
+  const dup = (r) => r.blockers.filter((b) => b.reason.includes("E-SCOPE-010"));
+
+  test("a same-named cell in another file, not imported: each file's own — decided from this file's uses", () => {
+    const r = fx(wrapP(`<x> = 5\n<p>\${@x}</p>`), `<x> = 2\n<p>\${@x / 2}</p>\n`);
+    expect(r.blockers).toEqual([]);
+    expect(r.output).toContain("<x:number=5/>");
+    // the WRITE verdict reads events by name across the project (over-inclusion only makes it
+    // stricter): the other file's `@x / 2` counts against this `x` — with an `int` use here, refused
+    const r2 = fx(wrapP(`<x> = 5\n<c>: int = @x\n<p>\${@c}</p>`), `<x> = 2\n<p>\${@x / 2}</p>\n`);
+    expect(r2.output).toContain("\n<x> = 5\n<c>: int = @x\n");
+    expect(r2.blockers.map((b) => b.reason).join("\n")).toContain("a write whose value is not provably an integer");
+    expect(fx(wrapP(`<x> = 5\n<c>: int = @x\n<p>\${@c}</p>`), `<x> = 2\n<p>\${@x}</p>\n`).output).toContain("<x:int=5/>");
+  });
+
+  test("a write to the other file's same-named cell is read by name (stricter, never laxer): `let`", () => {
+    const r = fx(wrapP(`<x> = 5\n<p>\${@x}</p>`), `<x> = 2\nfunction h() { @x = 1.5 }\n<p>\${@x}</p>\n`);
+    expect(r.output).toContain("let <x:number=5/>");
+  });
+
+  test("a §66 opener of the name in another file is not a duplicate here (names are per file)", () => {
+    const r = fx(wrapP(`<x> = 5\n<p>\${@x}</p>`), `<x=2/>\n`);
+    expect(dup(r)).toEqual([]);
+    expect(r.output).toContain("<x:number=5/>");
+  });
+
+  for (const [what, lib, imp] of [
+    ["a const", "${ export const x = 2 }\n", "import { x } from \"./lib.scrml\""],
+    ["a function", "${ export function x() { return 1 } }\n", "import { x } from \"./lib.scrml\""],
+    ["a cell", "${ export <x> = 2 }\n", "import { x } from \"./lib.scrml\""],
+    ["an aliased import", "${ export function y() { return 1 } }\n", "import { y as x } from \"./lib.scrml\""],
+  ]) {
+    test(`a cell named like an import of ${what}: one §7.6 blocker, the declaration untouched`, () => {
+      for (const verify of [true, false]) {
+        const src = wrapP(`${imp}\n<x> = "s"\n<p>\${@x}</p>`);
+        const r = fx(src, lib, { verify });
+        expect(r.output).toContain('\n<x> = "s"\n');
+        const d = dup(r);
+        expect(d.length).toBe(1);
+        expect(d[0].line).toBe(2);
+        expect(d[0].reason).toContain("lines 2, 3");
+        expect(d[0].reason).toContain("an import");
+        expect(fx(r.output, lib, { verify }).output).toBe(r.output);
+      }
+    });
+  }
+});
