@@ -1,13 +1,13 @@
 ${ type Light:enum = { Red, Green } }
 <program>
-< engine name=Signal for=Light>
-  .Red => .Green
-  .Green => .Red
+<!-- retired-ok: engine-element — deliberate: ruling:user-voice-scrml.md-S487-q1-named-machine-cases (a) migrates this replay case to the unnamed engine form (for= + initial= + rule= state-children); replay and audit are tested on an engine (§51.0.L, §51.11.2) -->
+<engine for=Light initial=.Red>
+  <Red rule=.Green/>
+  <Green rule=.Red/>
   audit @slog
 </>
-<sig>: Signal = .Red
 <slog> = []
 ${ function r() { replay(42, @slog); } }
-<p id="s">${@sig} ${@slog.length}</p>
+<p id="s">${@light} ${@slog.length}</p>
 <button id="b" onclick=r()>replay</button>
 </program>

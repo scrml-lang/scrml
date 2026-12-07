@@ -10701,6 +10701,13 @@ At runtime, `?{}` queries can fail (connection lost, constraint violation, inval
 - Inside a `!` function: SQL errors are propagated via the error channel (§19.8.2, unchanged). Handle with `!{}` arms matching `.QueryFailed`, `.ConstraintViolation`, `.ConnectionLost`.
 - Outside a `!` function: the query SHALL be handled at the site — a `!{}` handler or a `match` — exactly like a call to a `!` function; an unhandled `?{}` there is **E-ERROR-002** (§19.8.3).
 - "No row" is not a failure: `.get()` on zero rows returns `not` and `.all()` returns `[]`, in every context (§19.8.3).
+- *(S487.)* Inside a §8.9.2 envelope the database is opened by the envelope's opening statement, before any `?{}`
+  of the body runs; a database that cannot be opened there is a server error (§8.9.2 "Amendment S474" item 1), so
+  `.ConnectionLost` arms apply only to the body's queries, never to the envelope's open.
+
+> **Provenance (S487 bullet):** ruling:user-voice-scrml.md-S487-q7-unopenable-db-500 — *"add a §8.7 sentence that
+> `.ConnectionLost` arms cover the body's queries only"* · supersedes: nothing · direction of change: none
+> (clarifying; the bootstrap answers 500 already).
 
 > **Provenance:** ruling:user-voice-scrml.md S451 "your recs. R11 b" · supersedes: *"Outside a `!` function: failed `.get()` returns `not`, failed `.all()` returns `[]`. No error is raised."* · **Direction of change: newly-rejecting** (an unhandled `?{}` outside a `!` function was accepted; it is now E-ERROR-002). Measured migration: §19.8.3.
 
@@ -10809,6 +10816,16 @@ When two or more `?{}` calls in a server handler are coalescing candidates, the 
 >    envelope it then rolls back. For a streamed response, the stream ends with its terminal `__scrml_error`
 >    event, `kind: "EnvelopeFailed"` (item 6, "How a failed stream ends"). The failed `COMMIT` is followed by the
 >    `ROLLBACK` §19.10.6 requires.
+>    *(S487.)* **A database the envelope cannot open — including a referencing handle's missing file (§8.1.1) —
+>    is a failure of its opening statement**, and is answered as above: a server error (HTTP 500 for a route),
+>    never the handler's success response and never a `SqlError` value the body's own handlers or the caller's
+>    `!{}` arms see. The open fails before any `?{}` of the body runs (§8.7).
+>    *(**Provenance:** ruling:user-voice-scrml.md-S487-q7-unopenable-db-500 — *"Applied: server error (500). Name
+>    the case in §8.9.2 Amendment S474 item 1 ("a database the envelope cannot open — including a referencing
+>    handle's missing file (§8.1.1) — is a failure of its opening statement"); add a §8.7 sentence that
+>    `.ConnectionLost` arms cover the body's queries only"* · supersedes: nothing (it names a case of the
+>    confirmed S475 reading above) · direction of change: none for the bootstrap (it answers 500 already);
+>    impl#1 diverges — `g-impl1-envelope-failure-reported-success-s474`.)*
 > 2. **`.nobatch()` keeps only its batching meaning (§8.9.5).** It excludes a query from §8.9.1 candidate sets and
 >    from §8.10 loop hoisting. It SHALL NOT remove the query from the transitive query set, and it SHALL NOT
 >    suppress, narrow or end the envelope. No source form removes the envelope from a `!` server body today.
@@ -48355,6 +48372,21 @@ Normative statements:
 > The runtime check SHALL halt execution and produce E-CONTRACT-001-RT before the assignment
 > is applied.
 > The prior value of the variable SHALL be preserved when E-CONTRACT-001-RT fires.
+> *(S487.)* Only the guarded assignment is withheld. Cell writes the halted handler (or a function it called)
+> made BEFORE the halt STAND: they are not rolled back, and they are notified as if the handler had ended — the
+> §6.5.12 handler-level batch (S473 D23) notifies "when the handler returns", and a handler halted by
+> E-CONTRACT-001-RT never returns, so the halt is where its batch is notified. Database writes made inside a §8.9.2
+> coalescing envelope roll back as that section requires. (Compare §19.17's unit-of-execution rule: the halt
+> ends the event handler, render, effect or request it was raised in, and nothing after it there runs.)
+
+> **Provenance:** ruling:user-voice-scrml.md-S487-q6-refine-trap-writes-stand — *"Applied (a): cell writes made
+> before an E-CONTRACT-001-RT halt STAND and are notified as if the handler had ended (both implementations
+> already do this; conformance `refinement/shared-collection-delta-reject-rt` already pins it); database writes
+> inside a §8.9.2 envelope roll back per that section. Write it into §53.11."* · supersedes: nothing (the four
+> E-CONTRACT-001-RT sentences spoke of the guarded variable only; this states what they left implicit) ·
+> direction of change: none (both implementations already behave this way; measured on the bootstrap S487 with the
+> g-boot-refine-trap-cell-writes-persist-s478 repro: `@a = 1; take(@v)` with `take(n: number(>0))`, `@v = -5` →
+> E-CONTRACT-001-RT, `@a` = 1 and rendered, `@b` unchanged).
 
 ### E-CONTRACT-002: Named shape not found in registry
 
@@ -57259,10 +57291,15 @@ named (§63.2); scheduling is a later §62 version event (§63.3), gated on a ve
 | Right-hand-side declaration `<x> = v`, `<x>: T = v`, and Shape 2 `<x attrs> = <input …/>` | `W-DECL-LEGACY-RHS` — a **hard** deprecation warning with clear deprecation terms (its severity and terms within §63: ⚑ O12), **for a cell holding a scalar or a struct only**. **A struct cell loses this window too, eventually (O62 RULED S469, §66.12.4):** with the struct-contract work, not now. **A cell holding a tape has NO Stage-1 window (S469, §66.12.4):** there is no transitional all-permissions grant, and the cell is `E-DECL-LEGACY-RHS` at once (impl#1 accepts it as a carried, labelled legacy divergence, §66.12.4) | `E-DECL-LEGACY-RHS` (reserved for scalar / struct cells; **in force now** for a tape cell) | Rewrite to the opener form with the **MINIMAL grant inferred from the cell's actual writes**: never written **and its initializer reads no cell** → locked `<x:T=v/>`; a written scalar, **or a never-written scalar whose initializer reads a cell** → `let <x:T=v/>` (S447 position, §66.2.5; amended S449 — below); a written sequence → the least set of §66.12 axes its writes use. Shape 2 → a child/own-value declaration with a `renders` (bind and validator wiring: ⚑ O25). |
 | `const <x> = expr` (top level and in-compound) | `W-CONST-CELL-DEPRECATED` | `E-CONST-CELL-DEPRECATED` | `<x:T=(expr)/>` — the locked declaration; derived exactly when `expr` reads cells (§66.9). (`W-CONST-AT-DEPRECATED` for `const @name` is unchanged.) |
 | Component `const X = <root props={…}>…</>` | `W-COMPONENT-CONST-DEPRECATED` | `E-COMPONENT-CONST-DEPRECATED` | `props={a: T, b?: T, c: T = d}` → typed attributes with inline defaults; the root element → the `renders` clause; `${...}` children → `<slot/>`; `bind` props → `export let <f:T=v/>` CHILD fields (§66.4 rule 6, S447). **Owed (S435):** count the component files the codemod cannot rewrite mechanically (snippet slots, lambda slot-fill — ⚑ O9); those stay soft until a rule or a designer-card waiver covers them (§63.4). |
-| `<engine for=T initial=.X …>` | `W-ENGINE-ELEMENT-DEPRECATED` | `E-ENGINE-ELEMENT-DEPRECATED` | `<engine for=T initial=.X>` → `<t:T=.X single>` with state-children carried verbatim, followed by `<*t/>` at the engine's site when its state-children have bodies (§66.5.4, O38: the declaration in an item position renders only where referenced) (⚑ O52: how state-children fit the marker, and whether their `:`-shorthand bodies survive). The rule covers only what §66.13 rules; the rest of the §51.0 surface waits on ⚑ O5, so the rule is partial and the form cannot be scheduled (§63.4) until it is complete. A struct engine's guard `<engine for=Struct> * => * given (self.a < self.b) [l]` maps mechanically to the declaration invariant `invariant (a < b) [l]` on the struct's type (§66.13.5: `self.` dropped — bare field names); that mapping is part of THIS row's rule (a sub-rule, written when the engine rule is built) and is counted by this row's ledger entry (one detector, `<engine\b`) — not a row of its own *(s483-invariant-3)*. |
+| `<engine for=T initial=.X …>` | `W-ENGINE-ELEMENT-DEPRECATED` | `E-ENGINE-ELEMENT-DEPRECATED` | `<engine for=T initial=.X>` → `<t:T=.X single>` with state-children carried verbatim, followed by `<*t/>` at the engine's site when its state-children have bodies (§66.5.4, O38: the declaration in an item position renders only where referenced) (⚑ O52: how state-children fit the marker, and whether their `:`-shorthand bodies survive). The rule covers only what §66.13 rules; ~~the rest of the §51.0 surface waits on ⚑ O5~~ *(stale — corrected S487: O5 was ruled S435, §66.13.4: "`rule=` unchanged; `effect=` / `<onTransition>` / `history` / `internal:rule=` / `<onTimeout>` / `<onIdle>` carry over as features of a field's transition graph … `var=` / `name=` / §51.0.C auto-naming RETIRE (the declaration's name is the variable); `derived=` RETIRES (a locked declaration with a reactive initializer is derived, §66.9)")* the rest of the §51.0 surface has its ruled §66 mapping (O5) but no `scrml fix` rule yet — a named engine (`name=`, and a §51.3 arrow body, which the translator does not learn, ruling:user-voice-scrml.md-S487-q1-named-machine-cases) and a `derived=` engine (the typed locked `match`, §51.0.J) among it — so the rule is partial and the form cannot be scheduled (§63.4) until it is complete. A struct engine's guard `<engine for=Struct> * => * given (self.a < self.b) [l]` maps mechanically to the declaration invariant `invariant (a < b) [l]` on the struct's type (§66.13.5: `self.` dropped — bare field names); that mapping is part of THIS row's rule (a sub-rule, written when the engine rule is built) and is counted by this row's ledger entry (one detector, `<engine\b`) — not a row of its own *(s483-invariant-3)*. |
 | Tier-3 positional `<x>: T = (a, b, c)` | `W-POSITIONAL-STRUCT-DEPRECATED` | `E-POSITIONAL-STRUCT-DEPRECATED` | Rewrite to a by-name struct value in the predefined type's field order. ⚑ O48: impl#1 miscompiles this form today (D3), so "parses identically" preserves a silent miscompile through the window; with ~0 corpus uses a §63.4 designer-card removal is available — whether to use it is not ruled. |
 | `<theme>` `name = value;` body and `.Variant { }` blocks | `W-THEME-BODY-DEPRECATED` | `E-THEME-BODY-DEPRECATED` | Each token line → a token declaration inside `<theme>`; each variant re-binding → a derived `match` over the mode cell (§66.17). Blocked on the narrowed ⚑ O17 (hyphenated names / non-string values, whether `for=` stays permitted, the `@media` auto-bind). |
 | Render-by-tag `<x/>` as a view of a shared cell | **none — SAME-ARC** | none | `<x/>` → `<*x/>`, applied in the SAME arc as the grammar change. There is no window in which `<x/>` silently changes meaning (§66.6.6). |
+
+> **Provenance (S487, `<engine>` row):** ruling:user-voice-scrml.md-S487-q1-named-machine-cases — *"fix the stale
+> "waits on O5" wording in §66.21 row 4 + fix-s66"*; O5 itself: ruling:user-voice-scrml.md S435 "⭐ RULED — O5:
+> re-homing the engine surface under `single`" — *"yes, table, 1i, 2ii"* · supersedes: the row's "the rest of the
+> §51.0 surface waits on ⚑ O5" · direction of change: none (wording; the rule stays partial).
 
 > **Amendment S449 — the right-hand-side rule: "never written → locked" needs an initializer that reads no cell.**
 > **Provenance:** ruling:user-voice-scrml.md S449 "RULED — \"your recs.\" — corpus-dialect rulings 1–6" — *"your

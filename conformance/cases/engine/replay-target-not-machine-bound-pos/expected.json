@@ -1,6 +1,6 @@
 {
   "id": "engine-replay-target-not-machine-bound-pos",
-  "description": "`replay(42, @slog)` passes a numeric literal where §51.14 requires an `@`-ref machine-bound reactive. E-REPLAY-001 fires (§34: Error).",
+  "description": "`replay(42, @slog)` passes a numeric literal where §51.14 requires an `@`-ref machine-bound reactive. E-REPLAY-001 fires (§34: Error). Source migrated S487 (ruling:user-voice-scrml.md-S487-q1-named-machine-cases (a)) from the §51.3 named machine (`< engine name=Signal for=Light>` + arrow rules + a machine-typed cell `<sig>: Signal`) to the unnamed §51.0 engine (`<engine for=Light initial=.Red>` with `rule=` state-children, auto-declared cell `@light`, §51.0.C); replay works on an `<engine>`-declared cell (§51.0.L) and `audit` is read from the state-child body (§51.11.2). What the case tests is unchanged.",
   "language-version": "1.0",
   "spec": "§51.14",
   "rationale": "§51.14 — `replay(@target, @log)` re-applies recorded transition entries to a machine-governed reactive. The first argument must be an `@`-ref to a machine-bound reactive, because replay commits VARIANT values through that machine's rule set; a non-reactive first argument has no variant domain to replay into.",

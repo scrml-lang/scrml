@@ -3,5 +3,5 @@ type Article:enum = { Draft, Published(publishedAt: string) }
 
 <phase>: (.Draft to .Published) = Article.Draft
 
-${ if (@phase is .Draft) { <p>draft</p>; } }
+${ if (@phase is .Draft) { <p>draft</p> } }
 </program>

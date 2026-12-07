@@ -1,6 +1,6 @@
 {
   "id": "engine-replay-log-not-reactive-pos",
-  "description": "`replay(@sig, 42)` passes a numeric literal where §51.14 requires an `@`-ref reactive array. E-REPLAY-002 fires (§34: Error).",
+  "description": "`replay(@light, 42)` passes a numeric literal where §51.14 requires an `@`-ref reactive array. E-REPLAY-002 fires (§34: Error). Source migrated S487 (ruling:user-voice-scrml.md-S487-q1-named-machine-cases (a)) from the §51.3 named machine (`< engine name=Signal for=Light>` + arrow rules + a machine-typed cell `<sig>: Signal`) to the unnamed §51.0 engine (`<engine for=Light initial=.Red>` with `rule=` state-children, auto-declared cell `@light`, §51.0.C); replay works on an `<engine>`-declared cell (§51.0.L) and `audit` is read from the state-child body (§51.11.2). What the case tests is unchanged.",
   "language-version": "1.0",
   "spec": "§51.14",
   "rationale": "§51.14 — the second argument to `replay` is the audit LOG: a reactive array carrying §51.11 transition entries. A non-reactive second argument carries no entries to replay, so the call is rejected rather than replaying an empty or ill-shaped sequence.",

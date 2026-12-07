@@ -3,5 +3,5 @@ ${
     let role: Role = .Admin;
 }
 <program>
-    ${ if (role is .Admin) { <p id="p">admin</>; } }
+    ${ if (role is .Admin) { <p id="p">admin</> } }
 </>
