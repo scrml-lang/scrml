@@ -30,7 +30,7 @@
 ${
     import { Sym, Type, TypeDef, FieldRef, InstRef, Place, Literal, PrimOp, Pattern, Expr, MatchArm, SeqFn, BindKind,
              EditKind, Check, Stmt, Block, Attr, ConstructAttr, CondArm, View, EffectDep, RequestState, ReqClass, FieldMode, FieldRole,
-             GrantSet, TransitionGraph, Field, DeclKind, WiringAttr, Decl, Param, Fn, HostFn, CoreProgram, Validator, SurfaceProp, ValidityOf, Persist, Timing,
+             GrantSet, TransitionGraph, TransitionHook, Field, DeclKind, WiringAttr, Decl, Param, Fn, HostFn, CoreProgram, Validator, SurfaceProp, ValidityOf, Persist, Timing,
              ServerFn, SqlMode, Db, SqlQuery, SqlKind, SqlTables, SqlColumns, Failable, OkArm, ErrArm, VariantDef,
              LoopHead, EachHead, RangeHead, HostCall, CssUnit, CssDecl, CoreCss, CssVar, Gather, Lifted, GatherRow, PathStep,
              CoreConst, CoreHead, CoreMeta, HeadTitle, ForeignSlice, TypeNote, OuterCell, CoreChannel, block, litStr, mkSym, typeDefSym, readField, mountedInstances, declScopeKey,
@@ -3354,9 +3354,25 @@ ${
         }
         return {
             sym: f.sym, ty: f.ty, init: init, mode: f.mode, role: f.role,
-            grants: f.grants, graph: f.graph, exported: f.exported, wcap: f.wcap, vals: valCores(f.vals),
+            grants: f.grants, graph: graphCore(c, f), exported: f.exported, wcap: f.wcap, vals: valCores(f.vals),
             persist: persistCore(c, f), timing: timingOf(c.t, f.sym),
         };
+    }
+
+    // s487 — the field's transition graph with its hooks' bodies lowered (§51.0.H; analyze
+    // graphOf read them, FieldInfo.hooks): each block lowered as an event handler's braced block
+    // is — the same reading the analysis gave it (analyze stateNodes walks it as a handler's) —
+    // in the declaration's own context, where the record that owns the field is `.Lexical(0)`, as
+    // its initializer is. A hook that suspends is refused by the printer (engineHookRefusal).
+    fn graphCore(c: LC, f: FieldInfo) -> TransitionGraph | not {
+        const g: TransitionGraph | not = f.graph;
+        if (g is not) return not;
+        if (f.hooks.length == 0) return g;
+        let hooks: TransitionHook[] = [];
+        for (const h of f.hooks) {
+            hooks = hooks.concat([{ from: h.from, to: h.to, body: cpsBody(bracedHandlerBlock(c, h.body, ""), []) }]);
+        }
+        return { enumSym: g.enumSym, edges: g.edges, idle: g.idle, timers: g.timers, hooks: hooks };
     }
 
     // s451 — the field's accepted `persist=` (§6.14; analyze persistPass).

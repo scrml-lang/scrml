@@ -1,4 +1,4 @@
-// NERDME.md "Engines, matches & iteration" (Tier 2) — ruled; spec-ahead on the bootstrap (<onTimeout>).
+// NERDME.md "Engines, matches & iteration" (Tier 2) — ruled; compiles on the bootstrap (<onTimeout>, s487).
 <program>
 
 type Door:enum = { Closed, Opening, Open }

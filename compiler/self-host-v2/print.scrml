@@ -5450,6 +5450,7 @@ ${
             }
             body = body.concat([JsStmt.SAssign(fieldCell(jid("inst$"), d, i), fieldCtorGiven(fctx, d, f, i, init, usePn, givenSeedField(ctx.pix, d, i, f)))]);
             body = body.concat(idleWatchJs(fctx, d, f, i));
+            body = body.concat(engineHooksJs(fctx, d, f, i));
             i = i + 1;
         }
         let k = 0;
@@ -5529,6 +5530,62 @@ ${
         if (w is not) return [];
         const edges: JsExpr = jid(nameOf(fctx.names, NameKey.Edges(d.sym.id, i)));
         return [sexpr(rtCall(fctx, "idleWatch", [jmember(jid("inst$"), "scope"), fieldCell(jid("inst$"), d, i), edges, jnum(w.ms), jstr(variantTag(fctx, g.enumSym, w.to))]))];
+    }
+
+    // s487 — a graph field's per-state timers and transition hooks (§51.0.M `<onTimeout>`,
+    // §51.0.H `effect=` / `<onTransition>`): `rt.engineHooks(inst$.scope, <cell>, <edges>,
+    // { "<state>": [{ ms, to: "<tag>" }, …], … }, [{ from: "<tag>", to: "<tag>", run: () => { … } }, …])`
+    // — started with the record (its timers armed on the initial variant once the construction has
+    // settled the seed, runtime `engineHooks`), owned by the instance's scope. A hook's body is
+    // printed where the record is built, so `.Lexical(0)` is that record (`inst$`), as an
+    // initializer's is. Only on a field with a write capability (engineHookRefusal refuses the rest).
+    fn engineHooksJs(fctx: Ctx, d: Decl, f: Field, i: int) -> JsStmt[] {
+        const g: TransitionGraph | not = f.graph;
+        if (g is not || f.wcap is not) return [];
+        if (g.timers.length == 0 && g.hooks.length == 0) return [];
+        const edges: JsExpr = jid(nameOf(fctx.names, NameKey.Edges(d.sym.id, i)));
+        let states: int[] = [];
+        for (const t of g.timers) { if (states.indexOf(t.state) < 0) states = states.concat([t.state]); }
+        let timers: JsProp[] = [];
+        for (const st of states) {
+            let entries: JsExpr[] = [];
+            for (const t of g.timers) {
+                if (t.state == st) entries = entries.concat([JsExpr.JObject([{ key: "ms", value: jnum(t.ms) }, { key: "to", value: jstr(variantTag(fctx, g.enumSym, t.to)) }])]);
+            }
+            timers = timers.concat([{ key: variantTag(fctx, g.enumSym, st), value: JsExpr.JArray(entries) }]);
+        }
+        let hooks: JsExpr[] = [];
+        for (const h of g.hooks) {
+            hooks = hooks.concat([JsExpr.JObject([{ key: "from", value: jstr(variantTag(fctx, g.enumSym, h.from)) },
+                                                  { key: "to", value: jstr(variantTag(fctx, g.enumSym, h.to)) },
+                                                  { key: "run", value: JsExpr.JArrow([], blockJs(fctx, h.body)) }])]);
+        }
+        return [sexpr(rtCall(fctx, "engineHooks", [jmember(jid("inst$"), "scope"), fieldCell(jid("inst$"), d, i), edges, JsExpr.JObject(timers), JsExpr.JArray(hooks)]))];
+    }
+
+    // s487 — the engine timers and hooks the printer does not build, refused by name rather than
+    // printed wrong (analyze refuses each first; this keeps the printer fail-closed on a Core that
+    // carries one anyway): on a field with no write capability (a DERIVED value — §51.0.J; its
+    // transitions are its source's recomputes, which the runtime watch does not observe), timers on
+    // a `debounced=` / `throttled=` engine (a fire's composition with the held write is not ruled,
+    // §6.13.5), and a hook body that waits (§51.7.1 — a hook that suspends at a server call is
+    // governed by newest-run-wins, not built).
+    fn engineHookRefusal(p: CoreProgram) -> string[] {
+        let out: string[] = [];
+        for (const d of p.decls) {
+            for (const f of d.fields) {
+                const g: TransitionGraph | not = f.graph;
+                if (g is given && (g.timers.length > 0 || g.hooks.length > 0)) {
+                    const at: string = "the engine `" + d.sym.hint + "." + f.sym.hint + "`";
+                    if (f.wcap is not) out = out.concat(["E-BOOTSTRAP-UNSUPPORTED: " + at + " is a derived value with `<onTimeout>` / `effect=` / `<onTransition>` (§51.0.J) — not built (INTERIM)"]);
+                    if (f.timing is given && g.timers.length > 0) out = out.concat(["E-BOOTSTRAP-UNSUPPORTED: " + at + " is `debounced=` / `throttled=` and has an `<onTimeout>` — the timer fire's composition with a held write (§6.13.5) is not built (INTERIM)"]);
+                    for (const h of g.hooks) {
+                        if (suspends(h.body)) out = out.concat(["E-BOOTSTRAP-UNSUPPORTED: a transition hook of " + at + " waits (it calls the server, §13.2) — a hook that suspends is governed by newest-run-wins (§51.7.1), which is not built (INTERIM)"]);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     // Does any `InitOf(d, _, idx)` appear in the program?
@@ -6139,7 +6196,7 @@ ${
         if (holdsQuery(p) && p.server.length == 0) {
             out = out.concat(["E-BOOTSTRAP-UNSUPPORTED: this program holds a `?{}` query outside a server function — the client printer has no SQL (a query stands only in a server function, check.scrml C-S2)"]);
         }
-        return out.concat(channelRefusal(p));
+        return out.concat(channelRefusal(p)).concat(engineHookRefusal(p));
     }
 
     // =========================================================================
@@ -9802,7 +9859,7 @@ ${
     // the fields whose value the client holds by construction: a `<db>` cell (its load's answer,
     // §8.1.3), a `<channel>`'s synced cell (§38.4 — sent to other clients), a §25.7 CSS bridge's cell
     // (cssVarStmts reads it in the client), and an engine field with an `<onIdle>` watchdog (the
-    // runtime reads it, §51.0.R).
+    // runtime reads it, §51.0.R) or per-state timers / transition hooks (s487, §51.0.M / §51.0.H).
     fn bodyCands(p: CoreProgram) -> int[] {
         const pd: Decl | not = programDeclOf(p);
         if (pd is not) return [];
@@ -9961,10 +10018,12 @@ ${
         return { sym: d.sym, key: d.key, kind: d.kind, single: d.single, fields: d.fields, renders: dropGivenViews(rs, dr), wiring: d.wiring, handles: d.handles, invs: d.invs, invReads: d.invReads };
     }
 
+    // s487: or per-state timers / transition hooks (§51.0.M, §51.0.H) — the runtime reads the
+    // engine's value for those too (runtime `engineHooks`)
     fn idleWatched(f: Field) -> boolean {
         const g: TransitionGraph | not = f.graph;
         if (g is not) return false;
-        return g.idle is given;
+        return g.idle is given || g.timers.length > 0 || g.hooks.length > 0;
     }
 
     // A derived body cell (no write capability, not a constant — its formula reads a cell; §66.9

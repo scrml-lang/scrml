@@ -44,7 +44,7 @@
 ${
     import { Sym, Type, SeqAt, LengthGrant, SeqGrants, FieldDef, VariantDef, TypeDef, FieldRef, InstRef,
              Literal, PrimOp, EditKind, Check, FieldMode, FieldRole, GrantSet, Edge, TransitionGraph,
-             DeclKind, HostCall, HostFn, HostBind, HostSrc, HostArg, HostProp, SeqFn, BindKind, Validator, SurfaceProp, ValidityOf, Persist, PersistStore, Timing, IdleWatch, CoreProgram,
+             DeclKind, HostCall, HostFn, HostBind, HostSrc, HostArg, HostProp, SeqFn, BindKind, Validator, SurfaceProp, ValidityOf, Persist, PersistStore, Timing, IdleWatch, StateTimer, CoreProgram,
              SqlKind, SqlTables, SqlColumns, Db, Driver, DbLoad, Envelope, CoreTool, CoreEndpoint, CoreEpArm, CoreChannel,
              CssPart, CssDecl, StyleRule, CssImport, ScopeSheet, SimpleSel, Combinator, Compound, ComplexSel,
              mkSym, noGrants, replaceGrant, typeDefSym, validityInst, validityDecl, plainHead, declScopeKey, allInert } from "./core.scrml";
@@ -96,6 +96,7 @@ ${
         role: FieldRole,
         grants: GrantSet,
         graph: TransitionGraph | not,
+        hooks: HookSrc[],       // s487: its transition hooks' sources (§51.0.H) — lower makes graph.hooks of them
         exported: boolean,
         wcap: Sym | not,
         init: AAttrValue,
@@ -106,6 +107,12 @@ ${
         origin: TypeOrigin,     // s462: where `ty` came from (§66.3 rules 3, 5–10) — what the typer reports
         life: boolean,          // s475 (s475-boot-lifecycle-reads): an accepted presence-lifecycle `(not to T)` program cell — its reads need a discrimination (E-TYPE-001, §13.9.3 / §14.12.10), its writes follow `not → T` (§66.11.6)
     }
+
+    // s487 — a transition hook's source (§51.0.H): the move it runs on (`from` → `to`, by variant
+    // index) and its statement block, written in `file`. graphOf reads it off a state-child's
+    // `effect=` / `<onTransition>`; lower makes TransitionGraph.hooks of these (the block lowered as
+    // a handler's is). The analysis walks the same block as a handler's (stateNodes).
+    export type HookSrc:struct = { from: int, to: int, body: ABlock, file: string }
 
     // s462 — O35(d), RULED S462 ("go on the package", SPEC §66.3 rules 5–10).
     // Where a field's type came from, decided in phase A (ownOrigin) and
@@ -5827,6 +5834,15 @@ ${
         // already (checkWrite).
         if (life) grantRep = true;
 
+        // s487 — §51.0.M: an `<onTimeout>` "Inside a derived engine's state-child (§51.0.J) — **legal**
+        // … the timer can only fire when the source expression's value reaches `to=`'s variant"; what a
+        // derived value's hooks run on (its recomputes) is not ruled. Neither is built: refused by name
+        // (INTERIM) — the runtime watch observes a written cell, not a recompute.
+        const rgg: TransitionGraph | not = rg.graph;
+        if (mode == FieldMode.Derived && rgg is given && (rgg.timers.length > 0 || rg.hooks.length > 0)) {
+            st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<onTimeout>` / `effect=` / `<onTransition>` on `" + name + "`, a DERIVED value (a locked declaration whose initializer reads a cell, §51.0.J): its moves are its source's recomputes, and the bootstrap does not build timers or transition hooks on them yet (INTERIM) — declare it `let` for an engine the program writes");
+        }
+
         let wcap: Sym | not = not;
         if (grantsAny(fieldGrantSet(grantRep, grantEdits))) {
             const rw: RSym = mint(st, name);
@@ -5846,7 +5862,7 @@ ${
         const rv: RVals = fieldVals(te.file, name, ty, mode, vals, where, st);
         st = rv.st;
         const f: FieldInfo = {
-            nid: nid, span: span, annotated: aty is given, trusted: resolved, typeSpan: typeSpanOf(aty), sym: rs.s, ty: ty, mode: mode, role: role, grants: fieldGrantSet(grantRep, grantEdits), graph: rg.graph,
+            nid: nid, span: span, annotated: aty is given, trusted: resolved, typeSpan: typeSpanOf(aty), sym: rs.s, ty: ty, mode: mode, role: role, grants: fieldGrantSet(grantRep, grantEdits), graph: rg.graph, hooks: rg.hooks,
             exported: exported, wcap: wcap, init: init, reads: reads, shrink: shrinkOf(aty), vals: rv.vs, valsWritten: vals.length,
             origin: origin, life: life,
         };
@@ -6272,7 +6288,7 @@ ${
         return i;
     }
 
-    type RGraph:struct = { graph: TransitionGraph | not, st: AS }
+    type RGraph:struct = { graph: TransitionGraph | not, st: AS, hooks: HookSrc[] }
 
     // L18 / §66.13.2: state-children with `rule=` make the field's value a graph
     // (O52 ruled: a state-child names a variant of the field's enum).
@@ -6287,11 +6303,11 @@ ${
         if (children.length == 0) {
             // s478: §51.0.R "Placement: ONLY at engine-root scope (sibling of state-children)"
             for (const x of idles) { st = addDiag(st, te.file, x.span, "E-IDLE-MISPLACED", "`<onIdle>` in `" + name + "`, which has no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)"); }
-            return { graph: not, st: st };
+            return { graph: not, st: st, hooks: [] };
         }
         const es: Sym | not = isEnumType(g, ty);
         if (es is not) {
-            return { graph: not, st: addDiag(st, te.file, children[0].span, "E-DECL-STATE-CHILD", "state-children need an enum-valued field (§66.13.2)") };
+            return { graph: not, st: addDiag(st, te.file, children[0].span, "E-DECL-STATE-CHILD", "state-children need an enum-valued field (§66.13.2)"), hooks: [] };
         }
         let edges: Edge[] = [];
         let seen: int[] = [];
@@ -6408,7 +6424,394 @@ ${
             }
             k = k + 1;
         }
-        return { graph: { enumSym: es, edges: edges, idle: idle }, st: st };
+        // s487 — each state-child's transition surface (§51.0.M `<onTimeout>`, §51.0.H `effect=` /
+        // `<onTransition>`), read once every edge is known (a `from=` names an edge INTO the
+        // state-child, out of another one).
+        let timers: StateTimer[] = [];
+        let hooks: HookSrc[] = [];
+        for (const c of children) {
+            const ho: int = variantIndex(g, es, c.name);
+            if (ho >= 0) {
+                const rh: RHooks = hooksOf(te, g, es, c, ho, edges, st);
+                st = rh.st;
+                timers = timers.concat(rh.timers);
+                hooks = hooks.concat(rh.hooks);
+            }
+        }
+        return { graph: { enumSym: es, edges: edges, idle: idle, timers: timers, hooks: [] }, st: st, hooks: hooks };
+    }
+
+    // =========================================================================
+    // s487 — A STATE-CHILD'S TRANSITION SURFACE (AStateChild.hooks; parse.scrml parseDeclChild).
+    // §51.0.M `<onTimeout after=DURATION to=.Variant/>`: "`after=DURATION` | REQUIRED" · "`to=.Variant`
+    //   | REQUIRED | Target variant on timer fire. MUST be a legal target per the surrounding
+    //   state-child's `rule=` (single/multi/wildcard)" — "`rule=(.A | .B)` + `<onTimeout to=.C/>` —
+    //   `E-ENGINE-INVALID-TRANSITION` (timer target not in `rule=` set)", "Validated **compile-time**".
+    //   `name=` (§51.0.M.1) with `cancelTimer("name")` is not built: refused by name (INTERIM). The
+    //   SPEC names no code for a missing `after=` / `to=`: refused by name.
+    // §51.0.H Form 1, `effect=`: "Legal ONLY when `rule=` is single-target. Combining `effect=` with a
+    //   multi-target `rule=` is ambiguous (which target triggers it?) — `E-ENGINE-EFFECT-AMBIGUOUS`";
+    //   it fires "when LEAVING that state" toward that target. On a state with no `rule=` target it
+    //   could never run: refused by name.
+    // §51.0.H Form 2, `<onTransition>`: "`to=.Variant` | Target — fires when leaving this from-state
+    //   TOWARD `.Variant`" · "`from=.Variant` | Source — placed in TARGET state-child to fire on
+    //   incoming transitions FROM `.Variant`"; §34 E-ONTRANSITION-NO-TARGET: "exactly one of `to=` /
+    //   `from=` MUST appear" (neither: that code; both: refused by name). The edge it names must
+    //   exist: §51.0.F.1 "A self-TARGET `<onTransition to=.Loading>` inside `<Loading>` is a hard
+    //   `E-ENGINE-INVALID-TRANSITION` … there is no `.Loading → .Loading` edge" — the same code for a
+    //   `to=` / `from=` naming any edge the graph lacks. `once` / `if=` are not built: refused by name
+    //   (INTERIM).
+    // =========================================================================
+    type RHooks:struct = { timers: StateTimer[], hooks: HookSrc[], st: AS }
+
+    // The targets of the edges out of `origin`.
+    fn hookEdgeTargets(edges: Edge[], origin: int) -> int[] {
+        let out: int[] = [];
+        for (const e of edges) {
+            if (e.origin == origin) out = out.concat(e.targets);
+        }
+        return out;
+    }
+
+    fn hookElem(n: ANode) -> AElem | not {
+        const k: ANodeK = n.k;
+        return match k {
+            .Elem(e: e) :> e,
+            .Text(text: x) :> not,
+            .Interp(e: x) :> not,
+            .DeclNode(d: x) :> not,
+            .Effect(w: x) :> not,
+            .Request(r: x) :> not,
+            .Css(c: x) :> not,
+            .Gather(f: x) :> not,
+            .Run(b: x, meta: mt) :> not
+        };
+    }
+
+    fn runBlockOf(n: ANode) -> ABlock | not {
+        const k: ANodeK = n.k;
+        return match k {
+            .Run(b: b, meta: mt) :> b,
+            .Elem(e: x) :> not,
+            .Text(text: x) :> not,
+            .Interp(e: x) :> not,
+            .DeclNode(d: x) :> not,
+            .Effect(w: x) :> not,
+            .Request(r: x) :> not,
+            .Css(c: x) :> not,
+            .Gather(f: x) :> not
+        };
+    }
+
+    // A hook element's statement block: its one Run child (parse.scrml finishOnTransition /
+    // effectHook) — `not` for an empty `<onTransition>` (it runs nothing) or one the parser refused.
+    fn hookBody(e: AElem) -> ABlock | not {
+        if (e.kids.length != 1) return not;
+        return runBlockOf(e.kids[0]);
+    }
+
+    // `.V` as a variant of `es` (its index), else -1.
+    fn hookVariant(g: TypeInfo[], es: Sym, v: AAttrValue) -> int {
+        const names: string[] = ruleNames(v);
+        if (names.length == 1 && isSingleVariant(v)) return variantIndex(g, es, names[0]);
+        return -1;
+    }
+
+    fn variantText(g: TypeInfo[], es: Sym, ix: int[]) -> string {
+        const ti: TypeInfo | not = typeInfoOf(g, es);
+        if (ti is not || ix.length == 0) return "no `rule=` — it has no outgoing edge";
+        return ruleText(enumVariants(ti.def), ix);
+    }
+
+    fn hooksOf(te: TypeEnv, g: TypeInfo[], es: Sym, c: AStateChild, origin: int, edges: Edge[], st0: AS) -> RHooks {
+        let st: AS = st0;
+        let timers: StateTimer[] = [];
+        let hooks: HookSrc[] = [];
+        const targets: int[] = hookEdgeTargets(edges, origin);
+        const here: string = "`<" + c.name + ">`";
+        for (const n of c.hooks) {
+            const e: AElem | not = hookElem(n);
+            if (e is given && e.tag == "effect=") {
+                const b: ABlock | not = hookBody(e);
+                if (targets.length > 1) {
+                    st = addDiag(st, te.file, e.span, "E-ENGINE-EFFECT-AMBIGUOUS", "`effect=` on the state-child " + here + ", whose `rule=` names more than one target (" + variantText(g, es, targets) + ") — which move would run it? `effect=` is legal only on a single-target `rule=` (§51.0.H); write one `<onTransition to=.V>" + dollarBrace() + " … }</>` per target instead");
+                } else if (targets.length == 0) {
+                    st = addDiag(st, te.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`effect=` on the state-child " + here + ", which has no `rule=` target — `effect=` runs on leaving the state toward its single `rule=` target (§51.0.H), and " + here + " leaves on no move, so it could never run; give " + here + " a `rule=`, or remove the `effect=`");
+                } else if (b is given) {
+                    hooks = hooks.concat([{ from: origin, to: targets[0], body: b, file: te.file }]);
+                }
+            } else if (e is given && e.tag == "onTransition") {
+                const rt: RHooks = transitionHook(te, g, es, c, e, origin, edges, targets, st);
+                st = rt.st;
+                hooks = hooks.concat(rt.hooks);
+            } else if (e is given) {
+                const rm: RHooks = timeoutHook(te, g, es, c, e, origin, targets, st);
+                st = rm.st;
+                timers = timers.concat(rm.timers);
+            }
+        }
+        return { timers: timers, hooks: hooks, st: st };
+    }
+
+    fn transitionHook(te: TypeEnv, g: TypeInfo[], es: Sym, c: AStateChild, e: AElem, origin: int, edges: Edge[], targets: int[], st0: AS) -> RHooks {
+        let st: AS = st0;
+        let ok = true;
+        let toV: int = -1;
+        let fromV: int = -1;
+        let sawTo = false;
+        let sawFrom = false;
+        for (const a of e.attrs) {
+            if ((a.name == "to" && !sawTo) || (a.name == "from" && !sawFrom)) {
+                const v: int = hookVariant(g, es, a.value);
+                if (a.name == "to") {
+                    sawTo = true;
+                    toV = v;
+                } else {
+                    sawFrom = true;
+                    fromV = v;
+                }
+                if (v < 0) {
+                    st = addDiag(st, te.file, a.span, "E-ENGINE-INVALID-TRANSITION", "`<onTransition " + a.name + "=…>` in `<" + c.name + ">` does not name a variant of `" + es.hint + "` as `." + "Variant` — the hook fires on a move of the graph, and the edge it names must exist (§51.0.H)");
+                    ok = false;
+                }
+            } else if (a.name == "to" || a.name == "from") {
+                // a second `to=` / `from=`: the parser reported it, "written twice" (one report)
+                ok = false;
+            } else if (a.name == "once" || a.name == "if") {
+                st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + a.name + "` on `<onTransition>` (§51.0.H) is not in the bootstrap yet (INTERIM) — the hook would run on every matching move; drop it, or test the condition inside the hook's block");
+                ok = false;
+            } else {
+                st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + a.name + "` on `<onTransition>` is not one of its attributes — `to=`, `from=` (once each), `once`, `if=` (§51.0.H); the attribute would be ignored");
+                ok = false;
+            }
+        }
+        if (!sawTo && !sawFrom) {
+            st = addDiag(st, te.file, e.span, "E-ONTRANSITION-NO-TARGET", "`<onTransition>` in `<" + c.name + ">` has neither `to=` nor `from=` — it names no move to run on (§51.0.H). Add `to=.Variant` (fires on leaving `." + c.name + "` toward it) or `from=.Variant` (fires on entering `." + c.name + "` from it)");
+            ok = false;
+        }
+        if (sawTo && sawFrom) {
+            st = addDiag(st, te.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`<onTransition>` in `<" + c.name + ">` has both `to=` and `from=` — exactly one of them names its move (§34 E-ONTRANSITION-NO-TARGET, §51.0.H); split it into two hooks");
+            ok = false;
+        }
+        if (ok && sawTo && targets.indexOf(toV) < 0) {
+            let why: string = "there is no `." + c.name + " → ." + variantName(g, es, toV) + "` edge: from `." + c.name + "` the contract is " + variantText(g, es, targets);
+            if (toV == origin) why = "it is a self-TARGET — `to=` fires on LEAVING `." + c.name + "` toward `." + c.name + "`, and there is no such edge (§51.0.F.1; a self-write moves nothing). For an effect on entering `." + c.name + "`, place `<onTransition from=.X>` here, per incoming edge";
+            st = addDiag(st, te.file, e.span, "E-ENGINE-INVALID-TRANSITION", "`<onTransition to=." + variantName(g, es, toV) + ">` in `<" + c.name + ">` names no move of the graph: " + why + " (§51.0.H, §51.0.F). Change `to=`, or add the target to `<" + c.name + ">`'s `rule=`");
+            ok = false;
+        }
+        if (ok && sawFrom && hookEdgeTargets(edges, fromV).indexOf(origin) < 0) {
+            st = addDiag(st, te.file, e.span, "E-ENGINE-INVALID-TRANSITION", "`<onTransition from=." + variantName(g, es, fromV) + ">` in `<" + c.name + ">` names no move of the graph: there is no `." + variantName(g, es, fromV) + " → ." + c.name + "` edge — from `." + variantName(g, es, fromV) + "` the contract is " + variantText(g, es, hookEdgeTargets(edges, fromV)) + " (§51.0.H, §51.0.F). Change `from=`, or add `." + c.name + "` to `<" + variantName(g, es, fromV) + ">`'s `rule=`");
+            ok = false;
+        }
+        const b: ABlock | not = hookBody(e);
+        if (e.kids.length > 0 && b is not) {
+            // the parser read the body as markup (finishOnTransition): not a logic block
+            st = addDiag(st, te.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "the body of `<onTransition>` in `<" + c.name + ">` is not one `" + dollarBrace() + " … }` logic block — it holds the statements the move runs (§51.0.H: `<onTransition to=.Done>" + dollarBrace() + " … }</>`); text or markup there is not read");
+            ok = false;
+        }
+        if (!ok || b is not) return { timers: [], hooks: [], st: st };
+        if (sawTo) return { timers: [], hooks: [{ from: origin, to: toV, body: b, file: te.file }], st: st };
+        return { timers: [], hooks: [{ from: fromV, to: origin, body: b, file: te.file }], st: st };
+    }
+
+    fn timeoutHook(te: TypeEnv, g: TypeInfo[], es: Sym, c: AStateChild, e: AElem, origin: int, targets: int[], st0: AS) -> RHooks {
+        let st: AS = st0;
+        let ok = true;
+        let ms: int = 0;
+        let toV: int = -1;
+        let sawAfter = false;
+        let sawTo = false;
+        for (const a of e.attrs) {
+            if (a.name == "after" && !sawAfter) {
+                sawAfter = true;
+                const n0: int = st.diags.length;
+                st = durationDiag(te.file, "`<onTimeout>`", a, st);
+                if (st.diags.length > n0) {
+                    ok = false;
+                } else {
+                    ms = durationOf(a.value).ms;
+                }
+            } else if (a.name == "to" && !sawTo) {
+                sawTo = true;
+                toV = hookVariant(g, es, a.value);
+                if (toV < 0) {
+                    st = addDiag(st, te.file, a.span, "E-ENGINE-INVALID-TRANSITION", "`<onTimeout to=…>` in `<" + c.name + ">` does not name a variant of `" + es.hint + "` as `." + "Variant` — the timer's target MUST be a legal target of `<" + c.name + ">`'s `rule=` (§51.0.M)");
+                    ok = false;
+                } else if (targets.indexOf(toV) < 0) {
+                    st = addDiag(st, te.file, a.span, "E-ENGINE-INVALID-TRANSITION", "`<onTimeout to=." + variantName(g, es, toV) + ">` in `<" + c.name + ">`: `." + variantName(g, es, toV) + "` is not in `<" + c.name + ">`'s `rule=` set — from `." + c.name + "` the contract is " + variantText(g, es, targets) + ". The timer's target MUST be a legal target per the state-child's `rule=` (§51.0.M); change `to=`, or add it to the `rule=`");
+                    ok = false;
+                }
+            } else if (a.name == "after" || a.name == "to") {
+                // a second `after=` / `to=`: the parser reported it, "written twice" (one report)
+                ok = false;
+            } else if (a.name == "name") {
+                st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`name=` on `<onTimeout>` — a named timer and its `cancelTimer(\"…\")` (§51.0.M.1) are not in the bootstrap yet (INTERIM); without the name the timer still arms on entry and clears on exit");
+                ok = false;
+            } else {
+                st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + a.name + "` on `<onTimeout>` is not one of its attributes — `after=` and `to=`, once each (§51.0.M; `name=` §51.0.M.1); the attribute would be ignored");
+                ok = false;
+            }
+        }
+        if (!sawAfter) {
+            st = addDiag(st, te.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`<onTimeout>` in `<" + c.name + ">` has no `after=` — the time before it fires is REQUIRED (§51.0.M) and the SPEC names no code for its absence: `<onTimeout after=30s to=.X/>`");
+            ok = false;
+        }
+        if (!sawTo) {
+            st = addDiag(st, te.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`<onTimeout>` in `<" + c.name + ">` has no `to=` — its target variant is REQUIRED (§51.0.M) and the SPEC names no code for its absence: `<onTimeout after=30s to=.X/>`");
+            ok = false;
+        }
+        if (e.kids.length > 0) {
+            st = addDiag(st, te.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "a body in `<onTimeout>` is not in the bootstrap — the timer is written self-closing, `<onTimeout after=… to=…/>` (§51.0.M)");
+            ok = false;
+        }
+        if (!ok) return { timers: [], hooks: [], st: st };
+        return { timers: [{ state: origin, ms: ms, to: toV }], hooks: [], st: st };
+    }
+
+    fn variantName(g: TypeInfo[], es: Sym, ix: int) -> string {
+        const ti: TypeInfo | not = typeInfoOf(g, es);
+        if (ti is not) return "?";
+        const vs: VariantDef[] = enumVariants(ti.def);
+        if (ix < 0 || ix >= vs.length) return "?";
+        return vs[ix].sym.hint;
+    }
+
+    // s487 — the nodes the analysis walks for a state-child: its markup, and each transition
+    // hook's statement block (§51.0.H — `effect=`, `<onTransition>`) as an event handler's: "a §7
+    // logic-context block" that runs on a committed move as a handler runs on an event. Each is
+    // the block of an `ontransition` handler on a `<span>` that is never rendered or lowered —
+    // lower reads the hooks from FieldInfo.hooks, the same blocks — so the binder, the typer, the
+    // write summary, placement, `lin`, and the db and seed-order walks judge a hook body exactly
+    // as a handler body, with no pass of their own. (An `<onTimeout>` has no body.) The node ids
+    // are the hook's own (its node, element and Run): no other walk reaches the hook elements.
+    fn stateNodes(sc: AStateChild) -> ANode[] {
+        if (sc.hooks.length == 0) return sc.body;
+        return sc.body.concat(hookHandlerNodes(sc));
+    }
+
+    // Did the state-child's written body hold a hook element (`<onTimeout>` / `<onTransition>`;
+    // an `effect=` is an attribute, not body content)?
+    fn hooksInBody(sc: AStateChild) -> boolean {
+        for (const n of sc.hooks) {
+            const e: AElem | not = hookElem(n);
+            if (e is given && e.tag != "effect=") return true;
+        }
+        return false;
+    }
+
+    fn hookHandlerNodes(sc: AStateChild) -> ANode[] {
+        let out: ANode[] = [];
+        for (const n of sc.hooks) {
+            const e: AElem | not = hookElem(n);
+            if (e is given && e.kids.length == 1) {
+                const run: ANode = e.kids[0];
+                const b: ABlock | not = runBlockOf(run);
+                if (b is given) {
+                    const at: AAttr = { nid: run.nid, span: run.span, name: "ontransition", value: AAttrValue.Braced(b, "") };
+                    const el: AElem = { nid: e.nid, span: e.span, star: false, tag: "span", attrs: [at], kids: [], binds: [], parens: false };
+                    out = out.concat([{ nid: n.nid, span: n.span, k: ANodeK.Elem(el) }]);
+                }
+            }
+        }
+        return out;
+    }
+
+    // =========================================================================
+    // s487 — E-TRANSITION-WRITE-CYCLE (§6.7.4, §51.0.H; §34: "Nominal / not yet emitted") is not
+    // built: "nodes are the states of every transition-graph cell and every other cell; edges run
+    // from a state to every node a transition handler run on entering it (a state-child `effect=`,
+    // an `<onTransition>`) may write by its write summary", and "**Reset edges:** from every node of
+    // a cell A to the reset target of every cell B whose `reset-on=` lists A". A plain cell's only
+    // out-edges are those reset edges — and a reset of an engine is "a real transition" (§6.8.4
+    // rule 6), so a write of a cell an engine is `reset-on=` (directly, or down a chain of plain
+    // cells' `reset-on=` rules) moves the engine as a write of the engine would. A hook whose
+    // writes reach no engine by either route adds edges only into cells with no path to an engine,
+    // so no cycle can run through it. Until the check is built, a hook whose write summary may
+    // reach a transition-graph cell is refused by name (INTERIM): a direct write of one, a direct
+    // write of a cell whose change resets one (resetReachLabels), a call of a scrml function whose
+    // summary writes ANY cell or cannot be proven (the summary keeps one witness per function, so
+    // which cells it writes is not listed — fail closed), and a call nothing resolves.
+    // =========================================================================
+    fn hookWritePass(t: Tables, sum: Summary) -> Diag[] {
+        let out: Diag[] = [];
+        const resetting: string[] = resetReachLabels(t);
+        for (const d of t.decls) {
+            for (const f of d.fields) {
+                for (const h of f.hooks) {
+                    const scan: BodyScan = scanBlock({ t: t, file: h.file }, h.body, emptyScan());
+                    for (const w of scan.writes) {
+                        if (isGraphCellLabel(t, w.cell)) {
+                            out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "this transition hook writes `" + w.cell + "`, an engine (a `rule=` graph) — a hook that moves an engine can close a cycle of transition handlers, and the bootstrap does not build that check (E-TRANSITION-WRITE-CYCLE, §6.7.4 / §51.0.H) yet (INTERIM). Move the write to an event handler, or make the move a time edge: `<onTimeout after=… to=…/>`", w.file, w.span)]);
+                        } else if (resetting.indexOf(w.cell) >= 0) {
+                            out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "this transition hook writes `" + w.cell + "`, and an engine (a `rule=` graph) is `reset-on=` it (directly, or down a `reset-on=` chain) — the write resets the engine, a real transition (§6.8.4 rule 6), so the hook moves an engine and can close a cycle of transition handlers through that reset edge (§6.7.4); the bootstrap does not build that check (E-TRANSITION-WRITE-CYCLE, §6.7.4 / §51.0.H) yet (INTERIM). Move the write to an event handler, or drop `" + w.cell + "` from the `reset-on=`", w.file, w.span)]);
+                        }
+                    }
+                    for (const r of scan.refs) {
+                        const i: int = nodeIdx(sum.nodes, r.sym);
+                        let bad: boolean = i < 0;
+                        if (!bad) bad = writeWitness(sum, i) is given || openWitness(sum, i) is given;
+                        if (bad) out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "this transition hook calls `" + r.name + "`, which writes reactive state (or reaches a call nothing resolves) — the bootstrap cannot yet prove the hook moves no engine, and a hook that does can close a cycle of transition handlers (E-TRANSITION-WRITE-CYCLE, §6.7.4 / §51.0.H — not built, INTERIM). Write the cells in the hook itself, or call it from an event handler", r.file, r.span)]);
+                    }
+                    for (const u of scan.unproven) {
+                        out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "this transition hook makes a call the analysis cannot resolve (" + u.what + ") — the bootstrap cannot yet prove the hook moves no engine (E-TRANSITION-WRITE-CYCLE, §6.7.4 / §51.0.H — not built, INTERIM)", u.file, u.span)]);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // s487 r1 (#2269 review HIGH-1) — the cells (cellLabel's spelling) whose change resets a cell
+    // with a transition graph: §6.7.4's reset edges run from a `reset-on=` entry to the cell that
+    // lists it, and the reset of a plain cell is itself a change, so the set is closed backwards
+    // along every accepted rule (t.resets — program cells; a declaration field's `reset-on=` is
+    // refused, openerWordDiags) from the graph cells.
+    fn resetReachLabels(t: Tables) -> string[] {
+        let out: string[] = [];
+        for (const d of t.decls) {
+            if (d.sym.id == t.program.id) {
+                let graphs: int[] = [];
+                let k: int = 0;
+                for (const f of d.fields) {
+                    if (f.graph is given) graphs = graphs.concat([k]);
+                    k = k + 1;
+                }
+                const reach: int[] = resetReachFrom(t.resets, graphs);
+                for (const i of reach) {
+                    if (i >= 0 && i < d.fields.length && graphs.indexOf(i) < 0) {
+                        const w: Sym | not = d.fields[i].wcap;
+                        if (w is given) out = out.concat([cellLabel(t, w)]);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // `into` grown by every trigger of a rule whose target it holds, to a fixed point (a round only
+    // adds, and the field indices are finite).
+    fn resetReachFrom(rs: ResetOnInfo[], into: int[]) -> int[] {
+        let out: int[] = into;
+        for (const r of rs) {
+            if (into.indexOf(r.target) >= 0) {
+                for (const x of r.triggers) {
+                    if (out.indexOf(x) < 0) out = out.concat([x]);
+                }
+            }
+        }
+        if (out.length == into.length) return out;
+        return resetReachFrom(rs, out);
+    }
+
+    // Is `label` (cellLabel's spelling) a cell with a transition graph?
+    fn isGraphCellLabel(t: Tables, label: string) -> boolean {
+        for (const d of t.decls) {
+            for (const f of d.fields) {
+                const w: Sym | not = f.wcap;
+                if (f.graph is given && w is given && cellLabel(t, w) == label) return true;
+            }
+        }
+        return false;
     }
 
     fn idleOf(c: ADeclChild) -> AStateChild[] {
@@ -8744,7 +9147,7 @@ ${
         for (const f of fs) {
             out = out.concat([{ nid: f.nid, span: f.span, annotated: f.annotated, trusted: f.trusted && typeTrusted(errs, f.typeSpan),
                                 typeSpan: f.typeSpan, sym: f.sym, ty: f.ty, mode: f.mode, role: f.role, grants: f.grants,
-                                graph: f.graph, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads, shrink: f.shrink, vals: f.vals, valsWritten: f.valsWritten,
+                                graph: f.graph, hooks: f.hooks, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads, shrink: f.shrink, vals: f.vals, valsWritten: f.valsWritten,
                                 origin: f.origin, life: f.life }]);
         }
         return out;
@@ -9632,7 +10035,7 @@ ${
         let o: TypeOrigin = o0;
         if (keep) o = cur;
         return { nid: f.nid, span: f.span, annotated: f.annotated, trusted: f.trusted, typeSpan: f.typeSpan, sym: f.sym, ty: f.ty, mode: f.mode,
-                 role: f.role, grants: f.grants, graph: f.graph, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads,
+                 role: f.role, grants: f.grants, graph: f.graph, hooks: f.hooks, exported: f.exported, wcap: f.wcap, init: f.init, reads: f.reads,
                  shrink: f.shrink, vals: f.vals, valsWritten: f.valsWritten, origin: o, life: f.life };
     }
 
@@ -14920,7 +15323,7 @@ ${
         for (const c0 of d.body) {
             const c: ADeclChild = c0;
             const ns: ANode[] = match c {
-                .StateChild(s: s) :> s.body,
+                .StateChild(s: s) :> stateNodes(s),
                 .ChildField(d: cd) :> declStateMarkup(cd),
                 .Idle(s: x) :> []
             };
@@ -21304,6 +21707,8 @@ ${
         const gr: TransitionGraph | not = fi.graph;
         if (gr is given) {
             if (gr.idle is given) return "is an engine field with an `<onIdle>` watchdog — every client's own watchdog would fire the same transition, and the bootstrap does not decide whose counts";
+            // s487 — the same for per-state timers and transition hooks (§51.0.M, §51.0.H)
+            if (gr.timers.length > 0 || fi.hooks.length > 0) return "is an engine field with `<onTimeout>` / `effect=` / `<onTransition>` — every client would run its own timers and hooks on the same synced move, and the bootstrap does not decide whose run counts";
             // #1937 fix r1 (MED-1): a `let` graph field also grants `replace` (§66.9 rule 2), and
             // its `reset(@f)` is a replace (§66.11.2) the bootstrap writes without an edge check —
             // while every receiver judges the frame by §66.13.2 ("A write to such a field is valid
@@ -31163,6 +31568,22 @@ ${
         // `E-STRUCTURAL-ELEMENT-MISPLACED` (§4.15)". parse.scrml endpointItem reads every
         // `<endpoint>` at an item position; this one is in markup. Its arms are not judged.
         if (!e.star && e.tag == "endpoint") return addDiag(st, env.file, e.span, "E-STRUCTURAL-ELEMENT-MISPLACED", "`<endpoint>` inside markup — an `<endpoint>` is grammatical only as a direct child of the top-level `<program>` (§61.2, §4.15); move it out of the enclosing element");
+        // s487 — §51.0.M `<onTimeout>`: "Legal only inside an `<engine>` state-child body (sibling
+        // of `<onTransition>`). Outside an engine state-child → `E-STRUCTURAL-ELEMENT-MISPLACED`";
+        // §4.15: "`<onTransition>` is grammatical only as a child of `<engine>`; `<onTimeout>` is
+        // grammatical only as a child of an engine state-child". One standing directly in a
+        // state-child's body is a hook (parse.scrml parseDeclChild moves it to AStateChild.hooks;
+        // graphOf judges it), so one reached HERE is elsewhere: in markup, deeper inside a
+        // state-child's markup, or (`<onTimeout>` only) in a `<match>` arm's body — §51.0.M
+        // "Inside a `<match>` block-form state-child → `E-STRUCTURAL-ELEMENT-MISPLACED`". An
+        // `<onTransition>` anywhere in a `<match>` never reaches here: §18.0.2 makes it
+        // E-MATCH-ONTRANSITION-FORBIDDEN (matchBlockArm at an arm position, matchArmKids in an
+        // arm's body, which takes it out of the body). Its contents are not judged (one report).
+        if (!e.star && (e.tag == "onTimeout" || e.tag == "onTransition")) {
+            let owner2: string = "an engine state-child's body, directly — `<Loading rule=(.Done | .TimedOut)> <onTimeout after=30s to=.TimedOut/> … </>` (§51.0.M)";
+            if (e.tag == "onTransition") owner2 = "an engine state-child's body, directly — `<Big rule=(.Fire | .Small)> <onTransition to=.Fire>" + dollarBrace() + " … }</> … </>` (§51.0.H)";
+            return addDiag(st, env.file, e.span, "E-STRUCTURAL-ELEMENT-MISPLACED", "`<" + e.tag + ">` here is outside an engine state-child — it is grammatical only in " + owner2 + " (§4.15)");
+        }
         const owner: string = structuralOwner(e.tag);
         if (owner != "") {
             return addDiag(st, env.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + e.tag + ">` is a scrml structural element (" + owner + "), not an HTML element (§4.15, §24.4) — it is not in the bootstrap");
@@ -32392,7 +32813,7 @@ ${
     fn ihDeclHasTpl(d: ADecl) -> boolean {
         if (ihHasTpl(rendersOf(d))) return true;
         for (const c of d.body) {
-            for (const sc of stateChildOf(c)) { if (ihHasTpl(sc.body)) return true; }
+            for (const sc of stateChildOf(c)) { if (ihHasTpl(stateNodes(sc))) return true; }
         }
         for (const cf of childFields(d.body)) { if (ihDeclHasTpl(cf)) return true; }
         return false;
@@ -35580,7 +36001,10 @@ ${
         if (g is given) {
             for (const c of children) {
                 const v: int = variantIndex(env.g.types, g.enumSym, c.name);
-                if (v >= 0 && c.body.length > 0) arms = arms.concat([{ variant: v, body: c.body }]);
+                // s487: a body that held only `<onTimeout>` / `<onTransition>` (moved to the
+                // state-child's hooks, parse.scrml parseDeclChild) is still a written body — its
+                // markup is empty; the judgement of "has a body" is the source's, as before
+                if (v >= 0 && (c.body.length > 0 || hooksInBody(c))) arms = arms.concat([{ variant: v, body: c.body }]);
             }
             if (arms.length > 0) {
                 let armGroups: RGroup[] = [];
@@ -37073,7 +37497,7 @@ ${
         let out: ANode[][] = [];
         for (const fd of fieldDecls(ds)) {
             for (const c of fd.body) {
-                for (const sc of stateChildOf(c)) { out = out.concat([sc.body]); }
+                for (const sc of stateChildOf(c)) { out = out.concat([stateNodes(sc)]); }
             }
         }
         return out;
@@ -37083,7 +37507,7 @@ ${
         let out: ANode[] = [];
         for (const fd of fieldDecls(ds)) {
             for (const c of fd.body) {
-                for (const sc of stateChildOf(c)) { out = out.concat(sc.body); }
+                for (const sc of stateChildOf(c)) { out = out.concat(stateNodes(sc)); }
             }
         }
         return out;
@@ -38503,8 +38927,40 @@ ${
         if (ra.idx >= 0 && covered.indexOf(ra.idx) >= 0 && !wildBefore) st = addDiag(st, env.file, ae.span, "E-TYPE-023", "a second arm for the same variant — the first `<" + ae.tag + ">` arm already takes it, so this one is unreachable (§18.14.2 E-TYPE-023: duplicate match arm)");
         if (isWild && !wildBefore && allCovered(covered, vs.length)) st = addDiag(st, env.file, ae.span, "W-MATCH-001", "the wildcard arm `<_>` is unreachable: every variant of " + en + " already has an arm (§18.6)");
         st = addFail(st, ae.nid, FailFact.FArm(ra.idx, ra.alts));
-        st = resolveNodes(ra.env, ae.kids, st);
+        const mk: RArmKids = matchArmKids(env, ae.kids, st);
+        st = resolveNodes(ra.env, mk.kids, mk.st);
         return { idx: ra.idx, ok: true, st: st };
+    }
+
+    // s487 r1 (#2269 review MED-1) — §18.0.2: "`<onTransition>` | **FORBIDDEN**
+    // (`E-MATCH-ONTRANSITION-FORBIDDEN`)"; §34: "`<onTransition>` element used inside a `<match>`
+    // block" — anywhere in it: at an arm position (matchBlockArm) or in an arm's body, at any depth
+    // (conformance match-codes/e-match-ontransition-forbidden-pos puts it in the body). Each one in
+    // an arm's body is reported here with that code and taken out of the body before it is
+    // resolved, so the markup walk (resolveElem) does not report it a second time as
+    // E-STRUCTURAL-ELEMENT-MISPLACED. `<onTimeout>` stays that walk's: §51.0.M "Inside a `<match>`
+    // block-form state-child → `E-STRUCTURAL-ELEMENT-MISPLACED`". `effect=` in a body is an
+    // attribute of a plain element — §18.0.2's `E-MATCH-EFFECT-FORBIDDEN` is "`effect=` attribute
+    // used on a state-child inside a `<match>` block", the arm opener (matchBlockArm).
+    type RArmKids:struct = { kids: ANode[], st: AS }
+
+    fn matchArmKids(env: Env, kids: ANode[], st0: AS) -> RArmKids {
+        let st: AS = st0;
+        let out: ANode[] = [];
+        for (const n of kids) {
+            const e: AElem | not = elemOfANode(n);
+            if (e is given && !e.star && e.tag == "onTransition") {
+                st = addDiag(st, env.file, e.span, "E-MATCH-ONTRANSITION-FORBIDDEN", "`<onTransition>` is engine-only. The match-block is read-only on its matched-on value; promote to `<engine>` to use transition handlers (§18.0.2)");
+            } else if (e is given && e.kids.length > 0) {
+                const r: RArmKids = matchArmKids(env, e.kids, st);
+                st = r.st;
+                const el: AElem = { nid: e.nid, span: e.span, star: e.star, tag: e.tag, attrs: e.attrs, kids: r.kids, binds: e.binds, parens: e.parens };
+                out = out.concat([{ nid: n.nid, span: n.span, k: ANodeK.Elem(el) }]);
+            } else {
+                out = out.concat([n]);
+            }
+        }
+        return { kids: out, st: st };
     }
 
     fn allCovered(covered: int[], n: int) -> boolean {
@@ -38527,7 +38983,8 @@ ${
     // its body is still checked once, without a cascade on its binder names.
     fn resolveMatchArmBody(env: Env, ae: AElem, st: AS) -> AS {
         const rb: RBinds = bindArm(withSubject(withWhole(env, -1), -1), ae.binds, [], st);
-        return resolveNodes(rb.env, ae.kids, markMarkupArmLocs(rb.st, st.locs.length));
+        const mk: RArmKids = matchArmKids(env, ae.kids, markMarkupArmLocs(rb.st, st.locs.length));
+        return resolveNodes(rb.env, mk.kids, mk.st);
     }
 
     fn resolveArmsUntyped(env: Env, e: AElem, st0: AS) -> AS {
@@ -51483,7 +51940,7 @@ ${
         let ts: TypeState = ts0;
         for (const fd of fds) {
             for (const c of fd.body) {
-                for (const sc of stateChildOf(c)) { ts = typeNodes(env, sc.body, ts); }
+                for (const sc of stateChildOf(c)) { ts = typeNodes(env, stateNodes(sc), ts); }
             }
             const r: AElem | not = fd.renders;
             if (r is given) ts = typeElem(env, r, ts);
@@ -54976,6 +55433,10 @@ ${
         // watchdog firing applies immediately … It cancels any write still waiting" — the
         // runtime `idleWatch` fire bypasses the wrapper (`idleFire`).
         if (attrNamed(d.mods, "persist") is given) return "a `persist=` cell: its cross-tab sync is a server-origin write, which SHALL bypass the timing wrapper and cancel a pending local write (§6.13.1, §6.7.7.3 rule 6) — not built; drop one of the two";
+        // s487 — an `<onTimeout>` on a timed engine: how its fire composes with a held write is
+        // ruled for `<onIdle>` only (§51.0.R; S479 item 2) — not for `<onTimeout>`; not built
+        const tg: TransitionGraph | not = f.graph;
+        if (tg is given && tg.timers.length > 0) return "an engine with an `<onTimeout>` (§51.0.M): how a timer's fire composes with a write the timing rule holds is ruled for `<onIdle>` only (§51.0.R) — not built; drop one of the two";
         if (dbCellRecord(g, f.nid) is given) return "a `<db>` cell: its load is a server-origin write, which SHALL bypass the timing wrapper (§6.13.1) — not built";
         if (isPendingDecl(g, f.nid)) return "a pending cell: its load is a server-origin write, which SHALL bypass the timing wrapper (§6.13.1) — not built";
         for (const r of reqs) {
@@ -55090,7 +55551,7 @@ ${
             const ch: ADeclChild = c;
             const kids: ANode[] = match ch {
                 .ChildField(d: x) :> [],
-                .StateChild(s: s) :> s.body,
+                .StateChild(s: s) :> stateNodes(s),
                 .Idle(s: s) :> s.body
             };
             for (const n of kids) { st = holdInNode(file, n, declared, shadow, st); }
@@ -56084,7 +56545,7 @@ ${
     fn dbsInStateChild(g: Globals, file: string, sc: AStateChild, scope: int, acc0: RDbs) -> RDbs {
         let acc: RDbs = acc0;
         for (const a of sc.attrs) { acc = withSites(acc, sqlsInValue(a.value), scope); }
-        for (const n of sc.body) { acc = dbsInNode(g, file, n, scope, acc); }
+        for (const n of stateNodes(sc)) { acc = dbsInNode(g, file, n, scope, acc); }
         return acc;
     }
 
@@ -62870,7 +63331,7 @@ ${
         let a: CssAcc = a0;
         for (const fd of fds) {
             for (const c of fd.body) {
-                for (const sc of stateChildOf(c)) { a = cssNodes(g, prog, at, file, sc.body, a); }
+                for (const sc of stateChildOf(c)) { a = cssNodes(g, prog, at, file, stateNodes(sc), a); }
             }
             for (const r of cssDeclRenders(fd)) { a = cssNodes(g, prog, at, file, [{ nid: -1, span: r.span, k: ANodeK.Elem(r) }], a); }
             a = cssFieldMarkup(g, prog, at, file, childFields(fd.body), a);
@@ -65939,7 +66400,7 @@ ${
         const sum: Summary = summarize(ra.g, bound);
         st = rulesPass(sum, bound, st);
         // s449: the no-write rule over every accepted effect (§6.7.4)
-        const effectDiags: Diag[] = effectPass(ra.g, bound, st.effects, sum).concat(requestPass(bound, sum)).concat(requestWarnPass(ra.g, bound));
+        const effectDiags: Diag[] = effectPass(ra.g, bound, st.effects, sum).concat(requestPass(bound, sum)).concat(requestWarnPass(ra.g, bound)).concat(hookWritePass(bound, sum));
         // s444 Phase B: dead validators (RULED S442 (5)) and the forms that take `novalidate` (RULED S442 (3))
         const vp: ValPass = validatorPass(ra.g, bound, inertElemIndex(ra.g, st));
         // s468: static executable attribute values (§5.2 S464) and impure `fn` bodies (§48.3.3)

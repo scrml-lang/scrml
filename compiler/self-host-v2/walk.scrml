@@ -11,7 +11,7 @@
 ${
     import { Sym, Type, Place, InstRef, Literal, Pattern, Expr, MatchArm, EditKind, Stmt, Block, PathStep, Failable, OkArm, ErrArm, LoopHead, Gather, Lifted, GatherRow,
              Attr, View, CondArm, ConstructAttr, EffectDep, RequestState, Field, Decl, Fn, ServerFn, CoreProgram, CoreConst,
-             ValidityOf, validityInst, Persist } from "./core.scrml";
+             ValidityOf, validityInst, Persist, TransitionGraph } from "./core.scrml";
 
     // Every Core node kind, as one sum. Types, Syms and Literals are leaves of
     // the walk (they carry no Expr/Stmt/View below them).
@@ -102,6 +102,17 @@ ${
         return maybeExpr(ps.invs);
     }
 
+    // s487 — a graph field's transition-hook bodies (§51.0.H; TransitionGraph.hooks): code the
+    // field runs, so every fold over the program (the functions it calls, the cells it writes)
+    // sees it
+    fn graphHooks(f: Field) -> Node[] {
+        const g: TransitionGraph | not = f.graph;
+        if (g is not) return [];
+        let out: Node[] = [];
+        for (const h of g.hooks) { out = out.concat([Node.NBlock(h.body)]); }
+        return out;
+    }
+
     fn maybeBlock(b: Block | not) -> Node[] {
         if (b is not) return [];
         return [Node.NBlock(b)];
@@ -145,7 +156,7 @@ ${
         return match n {
             .NProgram(p: p) :> programKids(p),
             .NDecl(d: d) :> declKids(d),
-            .NField(f: f) :> maybeExpr(f.init).concat(persistInvs(f)),
+            .NField(f: f) :> maybeExpr(f.init).concat(persistInvs(f)).concat(graphHooks(f)),
             .NFn(f: f) :> [Node.NBlock(f.body)],
             .NServerFn(f: f) :> [Node.NBlock(f.body)],
             .NBlock(b: b) :> stmtNodes(b.stmts),

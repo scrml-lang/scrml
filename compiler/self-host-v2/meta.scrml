@@ -576,7 +576,8 @@ ${
     fn mStateChild(c: MC, s: AStateChild, parent: string) -> RStateChild {
         const ra: RAttrs = mAttrs(c, s.attrs);
         const rb: RNodes = mNodes(ra.c, s.body, s.name, false);
-        return { s: { nid: s.nid, span: s.span, name: s.name, attrs: ra.attrs, body: rb.nodes }, c: rb.c };
+        const rh: RNodes = mNodes(rb.c, s.hooks, s.name, false);     // s487: its `<onTimeout>` / `<onTransition>` / `effect=`
+        return { s: { nid: s.nid, span: s.span, name: s.name, attrs: ra.attrs, body: rb.nodes, hooks: rh.nodes }, c: rh.c };
     }
 
     fn mValArg(c: MC, a: AValArg) -> RValArg {

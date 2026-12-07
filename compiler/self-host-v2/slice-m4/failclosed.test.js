@@ -33,7 +33,7 @@ const inMain = (markup) => `<program>\n let <n:int=0/>\n <main>${markup}</main>\
 // E-STRUCTURAL-ELEMENT-MISPLACED (§4.15).
 const STRUCTURAL = [
   "poll", "timer", "timeout", "machine", "errorBoundary", "channel", "onchange", "auth",
-  "engine", "onTransition", "onTimeout", "empty", "render", "outlet", "column",
+  "engine", "empty", "render", "outlet", "column",
   "formFor", "tableFor", "if", "else", "component", "snippet", "partial", "foreign", "api", "markup",
   "defaults", "keyboard", "mouse", "gamepad",
 ];
@@ -52,6 +52,15 @@ describe("(1) a scrml structural element is never an HTML element", () => {
     expect(d.map((x) => x.code)).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
     expect(d[0].message).toContain("`<onchange>`");
   });
+  // s487 (lane s487-engine-stack): `<onTimeout>` / `<onTransition>` are built — directly in an engine
+  // state-child's body they are its hooks; anywhere else §51.0.M / §4.15 E-STRUCTURAL-ELEMENT-MISPLACED.
+  for (const tag of ["onTimeout", "onTransition"]) {
+    test(`s487: an \`<${tag}>\` inside markup is never an HTML element — E-STRUCTURAL-ELEMENT-MISPLACED (§4.15, §51.0.M / §51.0.H)`, () => {
+      const d = run(inMain(`<${tag} x="1"><p>inside</p></${tag}>`)).diags;
+      expect(d.map((x) => x.code)).toEqual(["E-STRUCTURAL-ELEMENT-MISPLACED"]);
+      expect(d[0].message).toContain(`\`<${tag}>\``);
+    });
+  }
   test("s478: an `<onIdle>` inside markup is never an HTML element — E-IDLE-MISPLACED (§51.0.R)", () => {
     const d = run(inMain(`<onIdle x="1"><p>inside</p></onIdle>`)).diags;
     expect(d.map((x) => x.code)).toEqual(["E-IDLE-MISPLACED"]);

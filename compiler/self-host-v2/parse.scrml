@@ -13673,12 +13673,67 @@ ${
         if (o.selfClosing || isVoidTag(o.name)) return elemFrom(o, [], mp);
         // s478 — a block-form `<match>` (§18.0.1): its body is a list of ARMS
         if (!o.star && o.name == "match") return finishMatch(o, mp);
+        // s487 — an `<onTransition>`'s body is its logic block (§51.0.H)
+        if (!o.star && o.name == "onTransition") return finishOnTransition(o, mp);
         if (isRawContentOpener(o)) return finishRaw(o, mp);
         // s472 (S472 ruling Q3): a `<db>` body is a code-default ITEM body
         if (isDbOpener(o)) return finishDb(o, mp);
         // FRAGMENT MODE: the children are one level deeper (bounded — no recursion past it)
         const kids: RNodes = parseKids(fragDepth(mp, 1), o.name);
         return elemFrom(o, kids.nodes, fragDepth(kids.mp, -1));
+    }
+
+    // ---- s487: an engine's transition hooks (SPEC §51.0.H) ---------------------
+    // Form 2: "`<onTransition to=.Fire>${ playSound("fire"); animateFlame(); }</>`" — the
+    // body is ONE `${ … }` logic block, read as statements (the element's one child, a Run;
+    // an interpolation in markup would be a value position, §6.15, that may not write). Any
+    // other content is read as markup after it, and judged with the element: a hook's is
+    // refused by name (analyze transitionHook); a misplaced element is reported once, for
+    // its place. An empty body is a hook with no statements. Where the element stands is
+    // judged later: directly in a state-child body parseDeclChild moves it to the
+    // state-child's hooks; anywhere else the analyzer reports E-STRUCTURAL-ELEMENT-MISPLACED.
+    fn finishOnTransition(o: Opener, mp: MP) -> RElem {
+        let m: MP = skipTrivia(mp);
+        let kids: ANode[] = [];
+        if (atInterp(m)) {
+            const rl: RLogic = logicBlockAt(m);
+            kids = [{ nid: rl.mp.nid, span: rl.b.span, k: ANodeK.Run(rl.b, "") }];
+            m = skipTrivia(mBump(rl.mp));
+        }
+        if (mLooking(m, "</")) return elemFrom(o, kids, parseCloser(m, o.name));
+        if (mEof(m)) return elemFrom(o, kids, mDiag(m, "E-PARSE-UNCLOSED", "`<" + o.name + ">` is never closed", o.start, m.pos));
+        const rest: RNodes = parseKids(m, o.name);
+        return elemFrom(o, kids.concat(rest.nodes), rest.mp);
+    }
+
+    // s487 — a `${ … }` read as a STATEMENT block (an engine hook's body: `<onTransition>`'s
+    // and a state-child's `effect=`, §51.0.H — "a §7 logic-context block (a full, possibly
+    // multi-statement body …)"). `mp` is at the `$`. As an event handler's `${ … }` is read
+    // (parseDollarValue): a value that parses whole as one expression is that expression's
+    // statement (`${ @n = @n + 1 }`); else the statement list. Empty (`${}`): no statements.
+    // A hook body is a lowered body (§19.16.3 rule 4), as a handler's is.
+    type RLogic:struct = { b: ABlock, mp: MP }
+
+    fn logicBlockAt(mp: MP) -> RLogic {
+        const start: int = mp.pos;
+        const tp: TP = withInFn(regionTP(mAdv(mp, 1), LexStop.Balanced), 2);
+        if (isP(tp, "{") && isP(adv(tp), "}")) {
+            const me: MP = backToMarkup(mp, endOfRegion(tp));
+            return { b: { nid: me.nid, span: mkSpan(start, me.pos), stmts: [] }, mp: mBump(me) };
+        }
+        const stmtLed: boolean = isWord(adv(tp), "if") || isWord(adv(tp), "match");
+        let one: RExpr | not = not;
+        if (!stmtLed) one = oneExprIn(tp);
+        if (one is not && !stmtLed && !parenHasStatements(tp) && !stmtKeywordAt(adv(tp))) one = exprWithErrors(tp);
+        if (one is given) {
+            const after: MP = backToMarkup(mp, one.tp);
+            const sn: int = after.nid;
+            const bk: ABlock = { nid: sn + 1, span: mkSpan(start, after.pos), stmts: [{ nid: sn, span: one.e.span, k: AStmtK.Eval(one.e) }] };
+            return { b: bk, mp: mBump(mBump(after)) };
+        }
+        const b: RBlock = parseBlock(tp);
+        const t: TP = expectRegionEnd(b.tp);
+        return { b: b.b, mp: backToMarkup(mp, t) };
     }
 
     // ---- s478: the block-form `<match for=Type on=expr>` (SPEC §18.0.1) --------
@@ -16321,10 +16376,115 @@ ${
             body = kids.nodes;
             m = kids.mp;
         }
-        const sc: AStateChild = { nid: m.nid, span: mkSpan(o.start, m.pos), name: o.name, attrs: o.attrs, body: body };
+        // s487 — the state-child's transition surface (§51.0.M, §51.0.H), out of its markup:
+        // every `<onTimeout>` / `<onTransition>` standing directly in the body, and its
+        // `effect=${ … }` (AStateChild.hooks). Not on `<onIdle>` (the watchdog takes no body).
+        let hooks: ANode[] = [];
+        let attrs: AAttr[] = o.attrs;
+        if (o.name != "onIdle") {
+            let kept: ANode[] = [];
+            for (const n of body) {
+                if (isHookNode(n)) {
+                    hooks = hooks.concat([n]);
+                } else {
+                    kept = kept.concat([n]);
+                }
+            }
+            body = kept;
+            const re: REffectHook = effectHook(m, o);
+            m = re.mp;
+            attrs = re.attrs;
+            hooks = re.hooks.concat(hooks);
+        }
+        const sc: AStateChild = { nid: m.nid, span: mkSpan(o.start, m.pos), name: o.name, attrs: attrs, body: body, hooks: hooks };
         // s478 — `<onIdle …/>` (§51.0.R) is the value's watchdog, not a state-child
         if (o.name == "onIdle") return { c: ADeclChild.Idle(sc), mp: mBump(m) };
         return { c: ADeclChild.StateChild(sc), mp: mBump(m) };
+    }
+
+    // s487 — an `<onTimeout>` / `<onTransition>` element (§51.0.M, §51.0.H).
+    fn isHookNode(n: ANode) -> boolean {
+        const k: ANodeK = n.k;
+        return match k {
+            .Elem(e: e) :> !e.star && (e.tag == "onTimeout" || e.tag == "onTransition"),
+            .Text(text: x) :> false,
+            .Interp(e: x) :> false,
+            .DeclNode(d: x) :> false,
+            .Effect(w: x) :> false,
+            .Request(r: x) :> false,
+            .Css(c: x) :> false,
+            .Gather(f: x) :> false,
+            .Run(b: x, meta: mt) :> false
+        };
+    }
+
+    // s487 — a state-child's `effect=` (§51.0.H Form 1): "a logic-context expression that runs
+    // when the transition fires" — "The `${...}` logic-block form is REQUIRED (S182)". The value
+    // reader (parseDollarValue) cannot tell a state-child from an element and refused it by name;
+    // here, on a state-child, the `${ … }` is read as its statement block (logicBlockAt) and that
+    // refusal withdrawn. The block becomes a hook: an Elem named `effect=` (a name no tag
+    // spells) whose one child is the block's Run, at the attribute's span; the attribute leaves
+    // `attrs`. Any other spelling — a bare value (`effect=load()`), `effect={ … }`, `effect=(…)`,
+    // an empty `${}` — is E-ENGINE-EFFECT-NOT-INTERPOLATED ("NOT a silent no-op"), replacing a
+    // refusal of the same value.
+    type REffectHook:struct = { attrs: AAttr[], hooks: ANode[], mp: MP }
+
+    fn effectHook(mp: MP, o: Opener) -> REffectHook {
+        let m: MP = mp;
+        let attrs: AAttr[] = [];
+        let hooks: ANode[] = [];
+        for (const a of o.attrs) {
+            if (a.name != "effect") {
+                attrs = attrs.concat([a]);
+            } else {
+                const vstart: int = attrValueStart(m.src, a.span.start, a.span.end);
+                m = withDiagsOf(m, dropEffectRefusal(m.diags, vstart));
+                let ok = false;
+                if (m.src.substring(vstart, vstart + 2) == dollarOpen()) {
+                    const at: int = m.pos;
+                    const rl: RLogic = logicBlockAt(mAt(m, vstart));
+                    if (rl.b.stmts.length > 0) {
+                        ok = true;
+                        const rn: MP = rl.mp;
+                        const run: ANode = { nid: rn.nid, span: rl.b.span, k: ANodeK.Run(rl.b, "") };
+                        const el: AElem = { nid: rn.nid + 1, span: a.span, star: false, tag: "effect=", attrs: [], kids: [run], binds: [], parens: false };
+                        hooks = hooks.concat([{ nid: rn.nid + 2, span: a.span, k: ANodeK.Elem(el) }]);
+                        m = mAt(mBump(mBump(mBump(rn))), at);
+                    } else {
+                        m = mAt(rl.mp, at);
+                    }
+                }
+                if (!ok) m = mDiag(m, "E-ENGINE-EFFECT-NOT-INTERPOLATED", "`effect=` on the state-child `<" + o.name + ">` is a logic block, so its `" + dollarOpen() + "…}` form is REQUIRED (§51.0.H) — wrap the statements: `effect=" + dollarOpen() + " load(); }`; the bare handler sugar (`onclick=load()`) does not extend to `effect=`, and an empty block runs nothing", a.span.start, a.span.end);
+            }
+        }
+        return { attrs: attrs, hooks: hooks, mp: m };
+    }
+
+    // s487 r1 (#2269 review NIT-3) — where an attribute's value starts: past its name and the `=`,
+    // and any blanks on either side of it — read off the source, not assumed (`effect=` spelled
+    // with no blanks is `start + 7`). `end` if the attribute has no `=`.
+    fn attrValueStart(src: string, start: int, end: int) -> int {
+        const eq: int = src.indexOf("=", start);
+        if (eq < 0 || eq >= end) return end;
+        return skipBlanksTo(src, eq + 1, end);
+    }
+
+    fn skipBlanksTo(src: string, i: int, end: int) -> int {
+        if (i >= end) return end;
+        const c: string = src.charAt(i);
+        if (c == " " || c == "\t" || c == "\n" || c == "\r") return skipBlanksTo(src, i + 1, end);
+        return i;
+    }
+
+    // The value reader's refusals of an `effect=` value starting at `vstart` (parseDollarValue,
+    // multiStatementValue), withdrawn on a state-child, which reads the value itself.
+    fn dropEffectRefusal(ds: Diag[], vstart: int) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of ds) {
+            const mine: boolean = d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == vstart && d.message.indexOf("`effect=") == 0;
+            if (!mine) out = out.concat([d]);
+        }
+        return out;
     }
 
     // ---- items: a file or `<program>` body ----------------------------------

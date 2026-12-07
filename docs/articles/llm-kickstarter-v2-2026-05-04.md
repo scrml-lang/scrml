@@ -744,7 +744,6 @@ Engines have a temporal vocabulary for "fire a transition after N ms." Two scope
 
 **`<onTimeout after=DURATION to=.Variant/>`** — per-state-child timer. Self-closing. Lives inside a state-child body; fires after the duration if that state is still current. The `to=` target is validated against the state-child's `rule=` (must be in set, or `rule=*`).
 
-<!-- gate: spec-ahead [E-BOOTSTRAP-UNSUPPORTED] — the bootstrap has no <onTimeout> yet -->
 ```scrml
 <program>
 
