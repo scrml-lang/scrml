@@ -141,6 +141,10 @@ describe("analyze — the static rules", () => {
     expect(progField(r, "shipment").graph.guards[0].binds.map((b) => [b.from, b.idx])).toEqual([[true, 0], [false, 0]]);
     expect(codes(SHIP(`<Packed(x) rule=(.Shipped(c) given (c != x))/>`, `<Shipped rule=.Delivered/>`))).toEqual(["E-ENGINE-PAYLOAD-ON-UNIT-VARIANT"]);
   });
+  test("§51.0.B.1: the opener's positional arity is E-ENGINE-PAYLOAD-ARITY-MISMATCH; a local named for a reserved attribute is E-ENGINE-PAYLOAD-RESERVED-COLLISION", () => {
+    expect(codes(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(a, b) rule=(.Delivered(w, _) given (w != a))/>`))).toEqual(["E-ENGINE-PAYLOAD-ARITY-MISMATCH"]);
+    expect(codes(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(rule) rule=(.Delivered(w, _) given (w != rule))/>`))).toEqual(["E-ENGINE-PAYLOAD-RESERVED-COLLISION"]);
+  });
   test("INTERIM: an opener binding on a state-child with a body is refused by name (the body does not see it yet)", () => {
     const e = errs(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=.Delivered>\n<p>x</p>\n</>`));
     expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);

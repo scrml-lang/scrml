@@ -1,0 +1,8 @@
+{
+  "expect": {
+    "codes": ["E-ENGINE-PAYLOAD-RESERVED-COLLISION", "E-TEXT-NON-PRIMITIVE"],
+    "notCodes": [],
+    "severity": { "E-ENGINE-PAYLOAD-RESERVED-COLLISION": "error", "E-TEXT-NON-PRIMITIVE": "error" }
+  },
+  "reason": "S487 (s487-guarded-build — the §51.0.B.1 parenthesized opener binding `<Done(rule)>` is read by the bootstrap, for §51.0.F.2 rule 6 (a)): the §66 twin is graded on every Error it emits (twin-extra-error). Until the opener binding was read the twin stopped at the named refusal (`rule` written twice, UNSUPPORTED) and never reached the case's own code; now E-ENGINE-PAYLOAD-RESERVED-COLLISION fires as the case asserts (§51.0.B.1: \"When the parser-extracted payload-binding name (any form) collides with a reserved state-child attribute name, the compiler SHALL fire E-ENGINE-PAYLOAD-RESERVED-COLLISION\"). The twin's `<p id=\"s\">${@phase}</>` also draws E-TEXT-NON-PRIMITIVE, the SPEC's own rule for that interpolation (§14.13.2 — `Phase` has a payload variant, `Done(rule: number)`, so its value has no one honest text). The legacy contract (the collision code only) is unchanged."
+}

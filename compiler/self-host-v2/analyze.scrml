@@ -6501,6 +6501,14 @@ ${
             if (c.body.length > 0 || c.hooks.length > 0) {
                 st = addDiag(st, te.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "the payload binding `<" + c.name + "(…)>` is read by the state-child's `rule=` guards only in the bootstrap (INTERIM) — its markup body and transition hooks do not see it yet (§51.0.B.1); move the body out of `<" + c.name + "(…)>`, or drop the binding");
             }
+            // §51.0.B.1: "When the parser-extracted payload-binding name (any form) collides with a
+            // reserved state-child attribute name, the compiler SHALL fire
+            // E-ENGINE-PAYLOAD-RESERVED-COLLISION" (`rule`, `effect`, `history`, `internal:rule`)
+            for (const b of c.binds) {
+                if (b.name == "rule" || b.name == "effect" || b.name == "history" || b.name == "internal") {
+                    st = addDiag(st, te.file, b.span, "E-ENGINE-PAYLOAD-RESERVED-COLLISION", "the payload binding `" + b.name + "` on the state-child `<" + c.name + "(…)>` collides with the reserved state-child attribute `" + b.name + "` (§51.0.B.1) — bind the field positionally to a local that does not shadow it (`<" + c.name + "(" + b.name + "Value)>`), or rename the payload field at its variant declaration (§14.4)");
+                }
+            }
             const rb: RBindSrc = bindSrcs(te, es, vs, origin, c.binds, true, "the opener binding of `<" + c.name + "(…)>`", c.span, st);
             st = rb.st;
             fromBinds = rb.binds;
@@ -6548,7 +6556,7 @@ ${
         let out: GuardBindSrc[] = [];
         if (named == 0) {
             if (bs.length != fs.length) {
-                return { binds: untypedBinds(bs, from), st: addDiag(st, te.file, at, "E-TYPE-021", what + ": `." + v.sym.hint + "` carries " + fs.length + " value(s) but the binding binds " + bs.length + " — bind one name (or `_`) per payload field, in declaration order (§18.7)") };
+                return { binds: untypedBinds(bs, from), st: addDiag(st, te.file, at, from ? "E-ENGINE-PAYLOAD-ARITY-MISMATCH" : "E-TYPE-021", what + ": `." + v.sym.hint + "` carries " + fs.length + " value(s) but the binding binds " + bs.length + " — bind one name (or `_`) per payload field, in declaration order (§18.7; §51.0.B.1: the opener's positional form binds every field)") };
             }
             let i: int = 0;
             for (const b of bs) {
