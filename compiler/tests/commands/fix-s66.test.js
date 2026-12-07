@@ -426,7 +426,7 @@ describe("§6 canonical §66 input is left alone", () => {
     expect(r.blockers).toEqual([]);
   });
   test("S66_RULES is the stable rule-id list", () => {
-    expect([...S66_RULES]).toEqual(["pre-migrate", "arm-pipe", "client-server-call", "sql-failable", "is-some", "given-presence", "variant-colons", "stmt-semi", "arm-comma", "loop-while", "loop-do-while", "rhs-decl", "const-cell", "engine-simple", "program-wrap", "program-move", "unwrap-logic"]);
+    expect([...S66_RULES]).toEqual(["pre-migrate", "arm-pipe", "client-server-call", "sql-failable", "is-some", "given-presence", "variant-colons", "stmt-semi", "arm-comma", "loop-while", "loop-do-while", "rhs-decl", "const-cell", "engine-simple", "engine-machine", "program-wrap", "program-move", "unwrap-logic"]);
   });
   test("a rules subset applies only those rules", () => {
     const r = fix("${\n    <count> = 0\n}\n<p>${@count}</p>\n", { rules: ["program-wrap"] });
@@ -3055,5 +3055,123 @@ describe("§34 S487 — an untyped value `match` is typed from its arms", () => 
     const r = twice34(src);
     expect(r.output).not.toMatch(/<label:(int|number)/);
     expect(r.output).not.toMatch(/<n:(int|number)/);
+  });
+});
+
+// S487 lane s487-fix-translator4 item 1 — the §51.3 named machine's arrow body → §66 state-children with
+// guarded `rule=` targets (SPEC §66.21 `<engine>` row, the S487 mapping steps (1)–(6); §51.0.F.2;
+// ruling:user-voice-scrml.md-S487-guarded-edge-given). The four shapes §66.21 lists as not mapping
+// one-to-one, and every shape impl#1 reads differently from what it says, are refused by name.
+describe("§30 S487 — engine-machine: a §51.3 arrow body → state-children with guarded edges", () => {
+  const phase3 = "type Phase:enum = { Idle, Busy, Done }\n";
+  const machine = (rules, cell = "<ph>: Flow = .Idle\n", extra = "", type = phase3) =>
+    wrapP(`${type}< engine name=Flow for=Phase>\n${rules}\n</>\n${cell}${extra}<p>\${@ph}</p>`);
+  const reasons = (r) => r.blockers.map((b) => `${b.rule}: ${b.reason}`).join("\n");
+
+  test("steps (1) (2) (6): one state-child per variant, `=>` → `rule=` targets, alternation expanded; the bound cell carries the graph", () => {
+    const out = clean(machine("  .Idle => .Busy\n  .Busy => .Done | .Idle", undefined, "function go() { @ph = .Busy; }\n<button onclick=go()>go</button>\n"));
+    expect(out).toContain("let <ph:Phase=.Idle single>\n    <Idle rule=.Busy/>\n    <Busy rule=(.Done | .Idle)/>\n    <Done/>\n</>");
+    expect(out).not.toContain("engine");
+    expect(out).not.toContain("Flow");
+  });
+
+  test("a never-written cell stays locked (the rhs-decl grant is carried); `.A | .B => .C` expands on the From side", () => {
+    const out = clean(machine("  .Idle | .Busy => .Done"));
+    expect(out).toContain("<ph:Phase=.Idle single>\n    <Idle rule=.Done/>\n    <Busy rule=.Done/>\n    <Done/>\n</>");
+    expect(out).not.toContain("let <ph");
+  });
+
+  test("steps (3) (4) (5): guards gain their target, labels kept, From bindings → the opener (padded), To bindings → target-binding, effect → <onTransition to=>", () => {
+    const type = "type Phase:enum = { A(x: int), B, C(y: int, z: string), D }\n";
+    const src = wrapP(`${type}< engine name=Flow for=Phase>\n  .A(x) => .C given (x > 0) [lab]\n  .C(q) => .D given (q > 1) { @log = q }\n  .D => .A(n) given (n > 0)\n  .B => .D\n</>\n<ph>: Flow = .B\n<log>: number = 0\n<p>\${@ph}\${@log}</p>`);
+    const out = clean(src);
+    expect(out).toContain([
+      "<ph:Phase=.B single>",
+      "    <A(x) rule=(.C given (x > 0) [lab])/>",
+      "    <B rule=.D/>",
+      "    <C(q, _) rule=(.D given (q > 1))>",
+      "        <onTransition to=.D>${ @log = q }</>",
+      "    </>",
+      "    <D rule=(.A(n) given (n > 0))/>",
+      "</>",
+    ].join("\n"));
+  });
+
+  test("a named From binding is carried as named; rules from one variant that bind the same group share the opener", () => {
+    const type = "type Phase:enum = { A(x: int, w: int), B, C }\n";
+    const src = wrapP(`${type}< engine name=Flow for=Phase>\n  .A(w: k) => .B given (k > 0)\n  .A(w: k) => .C given (k < 0)\n</>\n<ph>: Flow = .B\n<p>\${@ph}</p>`);
+    expect(clean(src)).toContain("    <A(w: k) rule=(.B given (k > 0) | .C given (k < 0))/>");
+  });
+
+  const REFUSALS = [
+    ["(a) an effect reading a From AND a To binding", "type Phase:enum = { A(x: int), B(y: int) }\n", "  .A(x) => .B(y) given (y > 0) { @log = x + y }", "(a)"],
+    ["(b) an effect reading `event`", phase3, "  .Idle => .Busy { @log = event }", "(b)"],
+    ["an effect reading only a To binding", "type Phase:enum = { A(x: int), B(y: int) }\n", "  .A => .B(y) given (y > 0) { @log = y }", "To-side binding"],
+    ["an unparenthesized guard (impl#1 drops it)", phase3, "  .Idle => .Busy given @log > 0", "drops"],
+    ["a guard with nested parentheses (impl#1 drops it)", phase3, "  .Idle => .Busy given (f(1) > 0)", "drops"],
+    ["a To binding on an unguarded rule", "type Phase:enum = { A(x: int), B(y: int) }\n", "  .A => .B(y)", "unguarded"],
+    ["a comment in the body", phase3, "  // note\n  .Idle => .Busy", "comment"],
+    ["a temporal rule (§51.12)", phase3, "  .Idle after 5s => .Busy", "§51.12"],
+    ["a wildcard rule", phase3, "  * => .Idle", "wildcard"],
+    ["mismatched alternation bindings (E-ENGINE-016)", "type Phase:enum = { A(x: int), B, C }\n", "  .A(x) | .B => .C", "E-ENGINE-016"],
+    ["an unknown variant (E-ENGINE-004)", phase3, "  .Idle => .Gone", "E-ENGINE-004"],
+    ["a binding on a unit variant (E-ENGINE-015)", phase3, "  .Idle(n) => .Busy given (n > 0)", "E-ENGINE-015"],
+    ["two rules from one variant binding different names (the step (4) rename is not built)", "type Phase:enum = { A(x: int), B, C }\n", "  .A(x) => .B given (x > 0)\n  .A(k) => .C given (k > 0)", "rename"],
+    ["an opener binding that would shadow a name another rule's guard reads", "type Phase:enum = { A(x: int), B, C }\nconst x = 3\n", "  .A(x) => .B given (x > 0)\n  .A => .C given (x > 1)", "shadow"],
+    ["a guard reading `self`", phase3, "  .Idle => .Busy given (self.n > 0)", "self"],
+  ];
+  for (const [label, type, rules, needle] of REFUSALS) {
+    test(`REFUSED: ${label} — engine and bound cell untouched, named, idempotent`, () => {
+      const cell = "<ph>: Flow = .Idle\n";
+      const src = machine(rules, type === phase3 ? cell : cell.replace(".Idle", type.includes("A(x: int), B(y") ? ".A(1)" : ".B"), "<log> = 0\n", type);
+      const r = fix(src);
+      expect(reasons(r)).toContain("engine-machine");
+      expect(reasons(r)).toContain(needle);
+      expect(r.output).toContain("< engine name=Flow for=Phase>".replace("< ", "<"));
+      expect(r.output).toContain(": Flow = ");
+      expect(fix(r.output).output).toBe(r.output);
+    });
+  }
+
+  test("REFUSED (c): one machine bound by two cells", () => {
+    const r = fix(machine("  .Idle => .Busy", "<ph>: Flow = .Idle\n<qh>: Flow = .Busy\n", "<p>${@qh}</p>\n"));
+    expect(reasons(r)).toContain("(c)");
+    expect(r.output).toContain("<engine name=Flow for=Phase>");
+    expect(r.output).toContain("<ph>: Flow = .Idle");
+  });
+
+  test("REFUSED: a machine bound by no cell (a graph with no declaration to carry it)", () => {
+    const r = fix(wrapP(`${phase3}< engine name=Flow for=Phase>\n  .Idle => .Busy\n</>\n<p>x</p>`));
+    expect(reasons(r)).toContain("bound by no cell");
+    expect(r.output).toContain("<engine name=Flow for=Phase>");
+  });
+
+  test("REFUSED: a derived machine (§51.9 → typed locked `match`, not this rule) and extra opener attributes", () => {
+    const r = fix(wrapP(`type L:enum = { Red, Green }\ntype M:enum = { Off, On }\n< engine name=Sig for=L>\n  .Red => .Green\n</>\n<sig>: Sig = .Red\n< engine name=Proj for=M derived=@sig>\n  .Red => .Off\n  .Green => .On\n</>\n<p>\${@sig}</p>`));
+    expect(reasons(r)).toContain("derived=");
+    // the source machine itself translates
+    expect(r.output).toContain("<sig:L=.Red single>\n    <Red rule=.Green/>\n    <Green/>\n</>");
+    expect(r.output).toContain("<engine name=Proj for=M derived=@sig>");
+  });
+
+  test("REFUSED: a struct-governed machine (§66.21 step (7) → the §66.13.5 invariant — not built in this rule)", () => {
+    const r = fix(wrapP(`type Doc:struct = { a: int, b: int }\n< engine name=DocFlow for=Doc>\n  * => * given (self.a < self.b) [ord]\n</>\n<d>: DocFlow = { a: 1, b: 2 }\n<p>\${@d.a}</p>`));
+    expect(reasons(r)).toContain("engine-machine");
+    expect(reasons(r)).toContain("struct");
+    expect(r.output).toContain("<engine name=DocFlow for=Doc>");
+  });
+
+  test("REFUSED: the machine's name is used beyond the engine and its one binding", () => {
+    const r = fix(machine("  .Idle => .Busy", undefined, "function f(p: Flow) { return p }\n"));
+    expect(reasons(r)).toContain("used elsewhere");
+  });
+
+  test("idempotent: fix twice == fix once (run 2 makes no edit)", () => {
+    const src = machine("  .Idle => .Busy given (@n > 0)\n  .Busy => .Done", undefined, "<n> = 1\n");
+    const r1 = fix(src);
+    expect(reasons(r1)).not.toContain("engine-machine");
+    const r2 = fix(r1.output);
+    expect(r2.output).toBe(r1.output);
+    expect(r2.applied.filter((a) => a.rule === "engine-machine")).toEqual([]);
   });
 });
