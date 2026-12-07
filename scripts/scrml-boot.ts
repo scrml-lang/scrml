@@ -73,7 +73,7 @@
  * why and what was measured.
  */
 
-import { Database } from "bun:sqlite";
+import { Database, constants } from "bun:sqlite";
 import {
   closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync,
 } from "node:fs";
@@ -566,6 +566,122 @@ function tenantScan(core: any, root: string, sources: Map<string, string>): Diag
   return out;
 }
 
+/**
+ * s487-db-followups — SPEC §8.1.1 "A path written for another base": "When a relative SQLite path
+ * resolves to a file that is missing or holds no tables, but the same path resolved from the working
+ * directory, the build root (the deepest directory containing every compiled file) or the project
+ * root (the nearest enclosing directory holding `scrml.toml`, else the enclosing `.git` checkout) names
+ * a database that has tables, the compiler SHALL warn (W-DB-PATH-RESOLVES-ELSEWHERE). The warning
+ * names both files and states which one the program uses." §34: "Warning only: an unrelated database
+ * of the same name elsewhere is legitimate." It never changes acceptance.
+ *
+ * A compile-time fact, so it is the driver's (like tenantScan; the bootstrap front end does no I/O),
+ * read from analyze's `core.dbs` (`Db.target` — the path, any `sqlite:` / `sqlite://` already dropped
+ * — and `Db.file`, the declaring file relative to the source root). Mirrors impl#1
+ * (`compiler/src/protect-analyzer.ts` `checkDbPathsResolvingElsewhere`): the bases in that order,
+ * the first one that names a database with tables is reported, and the message suggests the path
+ * relative to the declaring file. Only a regular file is opened (read-only): a FIFO would block the
+ * compile, so anything else counts as not a database here.
+ *
+ * r1 (#2256 review N1): the sentence counts TABLES ("holds no tables" / "has tables"), not views —
+ * unlike the owned-empty sentence's "holds no tables or views" (the runtime's `inspectSeed`).
+ * r1 (#2256 review LOW-3, PA D3): the files read here are mostly NOT the program's database, so the
+ * read writes nothing beside them. `{ readonly: true }` does not ensure that: opening a WAL-mode
+ * database creates its `-wal` / `-shm` (measured, Bun 1.4.3). The read is by URI, read-only:
+ * `immutable=1` when no `-wal` and no `-journal` is beside the file (the main file is then the whole
+ * database; no lock, no `-shm`), `mode=ro` through a `-wal` that has its `-shm` (a live writer:
+ * an immutable read would miss what is still in the WAL), and not at all for a `-wal` without its
+ * `-shm` (reading it would create one) — that counts as unreadable here.
+ */
+function sqliteUri(path: string, query: string): string {
+  const p = path.split("\\").join("/");
+  const encoded = p.split("/").map((seg) => encodeURIComponent(seg).replace(/%3A/gi, ":")).join("/");
+  return "file:" + (/^[A-Za-z]:/.test(p) ? "/" : "") + encoded + query;
+}
+function sqliteTableCount(path: string): number {
+  // -1: missing, not a regular file, or unreadable without writing beside it; 0: no table; n ≥ 1
+  let size: number;
+  try {
+    const st = statSync(path);
+    if (!st.isFile()) return -1;
+    size = st.size;
+  } catch {
+    return -1;
+  }
+  if (size === 0) return 0;   // an empty file is an empty database; nothing to open
+  const hasWal = existsSync(path + "-wal");
+  if (hasWal && !existsSync(path + "-shm")) return -1;
+  const query = !hasWal && !existsSync(path + "-journal") ? "?immutable=1" : "?mode=ro";
+  try {
+    const db = new Database(sqliteUri(path, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+    try {
+      const r = db.query("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get() as { n: number } | null;
+      return r ? Number(r.n) : -1;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return -1;
+  }
+}
+
+// §8.1.1's project root of the declaring file: "the nearest enclosing directory holding `scrml.toml`,
+// else the enclosing `.git` checkout" (null when neither). Two walks, so a `.git` nearer than a
+// `scrml.toml` does not win (projectRootOf, which keys the output, takes whichever marker is nearer).
+function declaredProjectRoot(dir: string): string | null {
+  for (const marker of ["scrml.toml", ".git"]) {
+    let d = dir;
+    for (;;) {
+      if (existsSync(join(d, marker))) return d;
+      const up = dirname(d);
+      if (up === d) break;
+      d = up;
+    }
+  }
+  return null;
+}
+
+function dbPathElsewhereScan(core: any, root: string, sources: Map<string, string>): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const seen = new Set<string>();
+  const cwd = process.cwd();
+  for (const d of core.dbs ?? []) {
+    if (d.driver !== "Sqlite") continue;
+    const t = String(d.target);
+    if (t === "" || t === ":memory:" || isAbsolute(t)) continue;
+    const declaring = join(root, ...String(d.file).split("/"));
+    const used = resolve(dirname(declaring), t);
+    const key = `${declaring}\0${used}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const usedCount = sqliteTableCount(used);
+    if (usedCount > 0) continue;
+    const bases: Array<[string, string | null]> = [
+      ["the working directory", cwd],
+      ["the build root", root],
+      ["the project root", declaredProjectRoot(dirname(declaring))],
+    ];
+    for (const [label, base] of bases) {
+      if (base === null) continue;
+      const alt = resolve(base, t);
+      if (alt === used) continue;
+      const altCount = sqliteTableCount(alt);
+      if (altCount <= 0) continue;
+      let suggestion = relative(dirname(declaring), alt).split(sep).join("/");
+      if (!suggestion.startsWith(".")) suggestion = "./" + suggestion;
+      const src = sources.get(declaring);
+      const at = src !== undefined && src.indexOf(t) >= 0 ? lineCol(src, src.indexOf(t)) : undefined;
+      out.push({
+        severity: "warning", code: "W-DB-PATH-RESOLVES-ELSEWHERE",
+        message: `\`${t}\` in ${shown(declaring)} resolves against the directory of that file (§8.1.1) to \`${used}\`, which ${usedCount < 0 ? "does not exist" : "has no tables"} — that is the database this program uses. Resolved from ${label} (\`${base}\`) the same path names \`${alt}\`, which has ${altCount} table${altCount === 1 ? "" : "s"}. If that is your database, write the path relative to this file: \`"${suggestion}"\`.`,
+        file: declaring, line: at?.line, col: at?.col,
+      });
+      break;
+    }
+  }
+  return out;
+}
+
 export async function compileSource(
   entry: string,
   opts: { overlay?: ReadonlyMap<string, string>; rebuild?: boolean; log?: (s: string) => void; stdlibRoot?: string; dev?: boolean } = {},
@@ -645,6 +761,8 @@ export async function compileSource(
   }
   // s473: §14.8.10 item (2) — a SQLite file the compile can open is scanned for undeclared tenant tables
   diagnostics.push(...tenantScan(fe.core, root, sources));
+  // s487-db-followups: §8.1.1 "A path written for another base" — a warning, never a refusal
+  diagnostics.push(...dbPathElsewhereScan(fe.core, root, sources));
   if (diagnostics.some((d) => d.severity === "error")) return result(false);
   // s477 — a `kind="tool"` program (SPEC §64) is one runnable module, not a page.
   if (fe.core.tool != null) return compileTool(boot, fe.core, entryAbs, root, relToAbs, sources, diagnostics, result, opts.stdlibRoot ?? STDLIB_ROOT);

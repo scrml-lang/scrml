@@ -44,7 +44,7 @@
 // again, S440.)
 // =============================================================================
 ${
-    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, shownText } from "./lex.scrml";
+    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, shownText, shownFound } from "./lex.scrml";
     import { Severity } from "./severity.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
@@ -478,6 +478,10 @@ ${
     // =========================================================================
     fn binPrec(tp: TP) -> int {
         const t: PTok = cur(tp);
+        // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — the word operators `in` and
+        // `instanceof` stand at the relational level, with `<` (ECMAScript RelationalExpression);
+        // parseBinaryTop reads them and refuses them by name (wordOpRefusal)
+        if (isWordOp(t)) return 5;
         if (t.cls != TC.Punct) return 0;
         if (isCompoundAssign(tp)) return 0;
         // s449: `<effect deps=…` on the next line opens an element, not a comparison
@@ -716,7 +720,11 @@ ${
                     const dm: Diag = newDiag("E-EXPR-NULLISH-MIX", "`??` cannot be combined with `&&` or `||` without parentheses — say which is meant: `(a ?? b) || c` or `a ?? (b || c)` (§34)", t2.file, mkSpan(mixAt.start, mixAt.end));
                     t2 = { toks: t2.toks, i: t2.i, nid: t2.nid, diags: t2.diags.concat([dm]), file: t2.file, ns: t2.ns, inFn: t2.inFn };
                 }
-                left = mkE(t2, start, AExprK.Binary(binOpOf(opTok.text), left.e, rb.r.e));
+                if (isWordOp(opTok)) {
+                    left = mkE(wordOpRefusal(t2, opTok), start, AExprK.Recovered);
+                } else {
+                    left = mkE(t2, start, AExprK.Binary(binOpOf(opTok.text), left.e, rb.r.e));
+                }
                 last = opTok.text;
             }
         }
@@ -739,7 +747,36 @@ ${
             const inner: RExpr = parseUnary(adv(tp));
             return mkE(inner.tp, start, AExprK.Unary(UnOp.Neg, inner.e));
         }
+        // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — `typeof` is a unary operator
+        // (ECMAScript UnaryExpression: `typeof UnaryExpression`); read with its one operand and
+        // refused by name (wordOpRefusal)
+        if (isWord(tp, "typeof")) {
+            const op: PTok = cur(tp);
+            const inner: RExpr = parseUnary(adv(tp));
+            return mkE(wordOpRefusal(inner.tp, op), start, AExprK.Recovered);
+        }
         return parsePostfix(tp);
+    }
+
+    // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — the word operators `in` /
+    // `instanceof` (binary). A reserved word (strictReserved), so never a name where an
+    // operator may stand.
+    fn isWordOp(t: PTok) -> boolean {
+        if (t.cls != TC.Ident && t.cls != TC.Keyword) return false;
+        return t.v == "in" || t.v == "instanceof";
+    }
+
+    // §7.2: "All JavaScript that is valid in a Bun execution context is valid inside `${ }`,
+    // except the constructs §7.2.1 excludes" — and §7.2.1 excludes none of `typeof`, `in`,
+    // `instanceof`. The expression is READ at its ECMAScript precedence (so the program around it
+    // parses as written), but the bootstrap has no node for these operators (ast.scrml AExprK:
+    // analyze would have to type them — `typeof` a `string`, `in` / `instanceof` a `bool` —
+    // and print to emit them), so it is refused by name at the operator (INTERIM), the
+    // expression kept as a Recovered placeholder — never typed, never emitted as other JavaScript.
+    fn wordOpRefusal(tp: TP, op: PTok) -> TP {
+        let what: string = "a `string`";
+        if (op.v != "typeof") what = "a `bool`";
+        return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "the `" + op.v + "` operator is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2), and the expression is read, but the bootstrap cannot type it (its value is " + what + ") or emit it, so it is refused here by name rather than misread (INTERIM: g-boot-expr-typeof-in-operators-s487)", op);
     }
 
     fn parsePostfix(tp: TP) -> RExpr {
@@ -2151,6 +2188,25 @@ ${
         // s482 — or one alternate of an alternation (`not | .A`, `"a" | "b"`, `1 | -1`, §18.2):
         // followed by a `|` (altBarAt) as well as by the separator
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not" && (sepAt(tp, 1) || altBarAt(tp, 1))) return { pat: APat.PNot, tp: adv(tp) };
+        // s487-parse-next — a leading-dot number (`.5 :>`, `-.5 :>`) as the pattern stands where a
+        // `.Variant` does (§18): refused by name (INTERIM) and kept as the literal pattern it is
+        // (the file is refused by the report; analysis reads the arm as the number, so nothing
+        // cascades), so the arm list reads on; `0.5 :>` is the literal pattern. A malformed one
+        // (`.5x :>`) is the literal arm's, below: refused once with its reason.
+        const neg: boolean = tk(a, "-") && touching(a, b);
+        let dn: PTok = a;
+        let dw: int = 1;
+        if (neg) {
+            dn = b;
+            dw = 2;
+        }
+        if (dn.cls == TC.Num && dotNumTok(dn) && (sepAt(tp, dw) || altBarAt(tp, dw))) {
+            let sign: string = "";
+            if (neg) sign = "-";
+            const dd: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "a leading-dot number `" + sign + dn.text + "` as an arm's pattern stands where a `.Variant` does (§18), and the bootstrap does not read it there (INTERIM) — write it with its leading zero: `" + sign + "0" + dn.text + " :>`", dn);
+            const rd: RExpr = mkE(advN(dd, dw), a.start, AExprK.Num(sign + dn.v));
+            return { pat: APat.PLit(rd.e), tp: rd.tp };
+        }
         // s469 — a literal arm (§18.16.1: a string, number or boolean literal)
         // s486-parse-literals: a malformed numeric literal (`0x :>`, `017 :>`) is read where a
         // literal is, so parsePrimary refuses it once, at the literal (numLitWhy)
@@ -3260,6 +3316,12 @@ ${
         return t.cls == TC.Num || numLitWhy(t) != "";
     }
 
+    // s487-parse-next — a leading-dot number literal (`.5`, lex.scrml .SawDotNumber), well-formed
+    // or not.
+    fn dotNumTok(t: PTok) -> boolean {
+        return numLike(t) && t.text.substring(0, 1) == ".";
+    }
+
     // s486-parse-next (#2235 review LOW-1) — has the reader lost its place before token `t`?
     // True when a generic token-level parse report (metaTokenCode: "expected an expression",
     // "expected `)`", …) was made at one of THIS token run's tokens before `t` (the reader
@@ -3283,6 +3345,14 @@ ${
     // token counts — a report AT a `;` (`1 +;`) ends there. One forward scan of the run's tokens
     // before the current one (so a report after it never counts); every token-level code is an
     // Error (severity.scrml), so a report found is a refusal.
+    // s487-parse-next (#2250 review LOW-1): a `;` is a statement boundary only where the
+    // innermost bracket open in the run is a `{` (a statement list) or none. A `;` inside a `(`
+    // or `[` (or a template slot) opened BEFORE the report is not one — `g(1 +; 2px)`,
+    // `if (a +; 2px)`, `[1, 2; 3px]`: the reader is still lost in the faulting statement, and
+    // the literal there is its cascade. The run's open brackets are kept as a string (`open`,
+    // one character per bracket, lostOpenStep). A bracket that is never closed — the `}` of
+    // its statement list, or the run's end, comes first (`const a = (1; const b = 0x;`) — does
+    // not hold the `;`: the author left it open, and the `;` ends the statement (lostClosedAfter).
     fn readerLost(tp: TP) -> boolean {
         let at: int[] = [];
         for (const d of tp.diags) {
@@ -3291,22 +3361,69 @@ ${
         if (at.length == 0) return false;
         let lost: boolean = false;
         let depth: int = 0;
+        let open: string = "";
         let i: int = 0;
         for (const x of tp.toks) {
             if (i >= tp.i) return lost;
+            const boundary: boolean = tk(x, ";") && (open.length == 0 || open.substring(open.length - 1, open.length) == "{" || !lostClosedAfter(tp.toks, i + 1, open.substring(open.length - 1, open.length)));
             if (at.indexOf(x.start) >= 0 && numLitWhy(x) == "") {
                 // the reported token is depth 0: a stray closer reported there (`= )`) is the
                 // fault, not a step out of the region
-                lost = !tk(x, ";");
+                lost = !boundary;
                 depth = 0;
                 if (lostDepthStep(x) > 0) depth = 1;
             } else {
-                if (lost && depth <= 0 && tk(x, ";")) lost = false;
+                if (lost && depth <= 0 && boundary) lost = false;
                 depth = depth + lostDepthStep(x);
             }
+            open = lostOpenStep(open, x);
             i = i + 1;
         }
         return lost;
+    }
+
+    // Is the innermost open bracket (`kind`: `(` `[` or `$`, a template slot) closed in `toks` at
+    // or after index `j`? Its closer at depth 0 — yes; a different closer first at depth 0 (the
+    // `}` of an enclosing statement list), or the run's end — no: it was left open.
+    fn lostClosedAfter(toks: PTok[], j: int, kind: string) -> boolean {
+        let d: int = 0;
+        let k: int = j;
+        for (; k < toks.length; ) {
+            const s: int = lostDepthStep(toks[k]);
+            if (s < 0 && d == 0) return lostCloses(toks[k], kind);
+            d = d + s;
+            k = k + 1;
+        }
+        return false;
+    }
+
+    // Does closer `x` close a bracket of `kind`?
+    fn lostCloses(x: PTok, kind: string) -> boolean {
+        if (kind == "$") return x.cls == TC.TIEnd;
+        if (kind == "(") return tk(x, ")");
+        if (kind == "[") return tk(x, "]");
+        return false;
+    }
+
+    // readerLost's open brackets after token `x`: an opener pushes its character (`(` `[` `{`,
+    // and `$` for a template slot's `${`); a closer pops the innermost bracket when it is the
+    // one it closes, and is otherwise stray (the brackets are left as they are).
+    fn lostOpenStep(open: string, x: PTok) -> string {
+        if (x.cls == TC.TIStart) return open + "$";
+        if (tk(x, "(") || tk(x, "[") || tk(x, "{")) return open + x.text;
+        let want: string = "";
+        if (x.cls == TC.TIEnd) {
+            want = "$";
+        } else if (tk(x, ")")) {
+            want = "(";
+        } else if (tk(x, "]")) {
+            want = "[";
+        } else if (tk(x, "}")) {
+            want = "{";
+        }
+        if (want == "" || open.length == 0) return open;
+        if (open.substring(open.length - 1, open.length) != want) return open;
+        return open.substring(0, open.length - 1);
     }
 
     // A token's step to readerLost's bracket depth: an opening `(` `[` `{` or a template slot's
@@ -10587,6 +10704,16 @@ ${
         return s;
     }
 
+    // s487-parse-next (#2250 review NIT-2) — the source character at the reader, as a message
+    // quotes it (lex.scrml shownFound): the whole code point (a surrogate pair read as one), an
+    // invisible character or a non-ASCII space written as its escape (`\u{3000}`).
+    fn chShown(mp: MP) -> string {
+        if (mp.lim.dead) return "";
+        const hi: int = mp.src.charCodeAt(mp.pos);
+        const w: int = hi >= 0xD800 && hi <= 0xDBFF ? 2 : 1;
+        return shownFound(mp.src.substring(mp.pos, mp.pos + w));
+    }
+
     fn mEof(mp: MP) -> boolean { return mp.pos >= mp.src.length || mp.lim.dead; }
 
     // `#` followed by an opening brace: a CSS block (§5.6).
@@ -10794,6 +10921,20 @@ ${
             return { v: AAttrValue.NoValue, mp: d };
         }
         const r3: RExpr = parseAssign(tp3);
+        // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — §5.2: an unquoted value
+        // "continues across whitespace … before … the keyword tests `is` / `instanceof` / `in`",
+        // and is refused whole (trailingWordOperator). The expression reader now reads `in` /
+        // `instanceof` as operators, so where it read one at the value's top level the value is
+        // read again up to that word — exactly where the reader stopped before it read them —
+        // and refused as before. Not an event handler's word WITH a right operand: a handler's
+        // value is an expression, and that operator is the reader's refusal by name.
+        const cut: int = bareWordOpCut(tp3, r3.tp, handler);
+        if (cut >= 0) {
+            const rs: RExpr = parseAssign({ toks: tp3.toks.slice(0, cut).concat([endTokAt(tp3.toks[cut])]), i: tp3.i, nid: tp3.nid, diags: tp3.diags, file: tp3.file, ns: tp3.ns, inFn: tp3.inFn });
+            const owedW: string = operandlessEnd(tp3);
+            if (owedW != "") return operandlessValue(mp, tp3, handler, name, owedW);
+            return trailingWordOperator(mp, { toks: tp3.toks, i: cut, nid: rs.tp.nid, diags: rs.tp.diags, file: tp3.file, ns: tp3.ns, inFn: tp3.inFn }, handler, name);
+        }
         // s478 r1 — the operand-owed refusal applies only to a value that does
         // not parse whole: a complete postfix form (`bad()?`, §19.5.4
         // propagation) is an expression and keeps its own diagnostics.
@@ -10975,6 +11116,33 @@ ${
     //     expression the bootstrap does not parse: refused by name (the
     //     refusals.scrml §45.9 row), never a generic E-PARSE-TRAILING. A handler's
     //     `in` / `instanceof` with an operand keeps the expression parser's report.
+    // s487-parse-next — the index of the first `in` / `instanceof` the expression reader read
+    // as an operator (wordOpRefusal reported it) at the bare value's top level (no bracket
+    // open), else -1; -1 too for an event handler's word with a right operand (kept as read).
+    fn bareWordOpCut(tp: TP, after: TP, handler: boolean) -> int {
+        let depth: int = 0;
+        let k: int = 0;
+        for (const x of tp.toks) {
+            if (depth == 0 && isWordOp(x) && wordOpReported(tp.diags.length, after, x)) {
+                if (handler && peekAt({ toks: tp.toks, i: k, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn }, 1).cls != TC.End) return -1;
+                return k;
+            }
+            depth = depth + lostDepthStep(x);
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    // Did the reader refuse the word operator `x` (a report made after the first `d0`)?
+    fn wordOpReported(d0: int, after: TP, x: PTok) -> boolean {
+        let i: int = 0;
+        for (const d of after.diags) {
+            if (i >= d0 && d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == x.start && d.span.end == x.end) return true;
+            i = i + 1;
+        }
+        return false;
+    }
+
     fn wordOperatorAt(tp: TP) -> boolean {
         return isWord(tp, "in") || isWord(tp, "instanceof") || isWord(tp, "is") || isWord(tp, "and") || isWord(tp, "or");
     }
@@ -11708,7 +11876,7 @@ ${
             } else if (w.w == "to") {
                 m = mDiag(m, "E-PARSE-TYPE", "a lifecycle chain `(A to B to C)` is not v1 scrml — a lifecycle has two states (§14.12.6.4)", m.pos, w.mp.pos);
             } else {
-                m = mDiag(m, "E-PARSE-TYPE", "expected `)` to close the lifecycle type, found `" + chAt(m, 0) + "`", m.pos, m.pos + 1);
+                m = mDiag(m, "E-PARSE-TYPE", "expected `)` to close the lifecycle type, found `" + chShown(m) + "`", m.pos, m.pos + 1);
             }
             bad = true;
         }
@@ -12150,7 +12318,7 @@ ${
                 inv = inv.concat(ra.inv);
                 kws = kws.concat(ra.kws);
                 if (m.pos == before) {
-                    m = mDiag(m, "E-PARSE-TAG", "unexpected `" + chAt(m, 0) + "` in the tag `<" + nm.w + "`", m.pos, m.pos + 1);
+                    m = mDiag(m, "E-PARSE-TAG", "unexpected `" + chShown(m) + "` in the tag `<" + nm.w + "`", m.pos, m.pos + 1);
                     m = mAdv(m, 1);
                 }
             }
@@ -17110,7 +17278,7 @@ ${
             const bad2: int = atBody.pos;
             let to2: int = atBody.src.indexOf(">", bad2);
             if (to2 < 0) to2 = atBody.src.length - 1;
-            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chAt(atBody, 0) + "` in the `<onchange>` arm `<" + nm.w + "` — an arm is `<Variant(row) : expr>`, `<Variant(row)>…</>` or `<Variant/>` (§38.13.3, §18.0.1)", bad2, bad2 + 1), to2 + 1);
+            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chShown(atBody) + "` in the `<onchange>` arm `<" + nm.w + "` — an arm is `<Variant(row) : expr>`, `<Variant(row)>…</>` or `<Variant/>` (§38.13.3, §18.0.1)", bad2, bad2 + 1), to2 + 1);
         }
         const arm: AEpArm = { nid: m.nid, span: mkSpan(start, m.pos), variant: nm.w, parens: parens, binds: binds, body: body, selfClosing: selfClosing, fn: "" };
         return { arm: arm, mp: mBump(m) };
@@ -17588,7 +17756,7 @@ ${
             const bad2: int = atBody.pos;
             let to2: int = atBody.src.indexOf(">", bad2);
             if (to2 < 0) to2 = atBody.src.length - 1;
-            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chAt(atBody, 0) + "` in the `<endpoint>` arm `<" + nm.w + "` — an arm is `<Variant : expr>`, `<Variant(a, b) : expr>`, `<Variant/>` or `<Variant>expr</>` (§61.2)", bad2, bad2 + 1), to2 + 1);
+            m = mAt(mDiag(atBody, "E-PARSE-TAG", "unexpected `" + chShown(atBody) + "` in the `<endpoint>` arm `<" + nm.w + "` — an arm is `<Variant : expr>`, `<Variant(a, b) : expr>`, `<Variant/>` or `<Variant>expr</>` (§61.2)", bad2, bad2 + 1), to2 + 1);
         }
         const arm: AEpArm = { nid: m.nid, span: mkSpan(start, m.pos), variant: nm.w, parens: parens, binds: binds, body: body, selfClosing: selfClosing, fn: "" };
         return { arm: arm, mp: mBump(m) };
@@ -18072,7 +18240,22 @@ ${
         // (s469: not E-STMT-NO-EFFECT — a whole, well-formed statement: the body around
         // it IS what was written, so analyze still judges it, e.g. E-TYPE-043)
         for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT") errs = errs.concat([d.span]); }
-        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: r.mp.diags, nextId: r.mp.nid };
+        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: shownDiags(r.mp.diags), nextId: r.mp.nid };
+    }
+
+    // s487-parse-next (#2250 review NIT-2) — the parser's reports as they leave it: each
+    // message with every invisible character it quotes (a found token, a skipped run of source)
+    // written as its JavaScript escape (lex.scrml shownText: `found `\u{200B}``), never printed
+    // raw — a zero-width or bidirectional-control character in a message reads as nothing, or
+    // reorders the message around it. Applied once, here, so every reader's message is covered;
+    // the parser's own text holds no such character, and an escape is ASCII (applying it twice
+    // changes nothing).
+    fn shownDiags(ds: Diag[]) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of ds) {
+            out = out.concat([newDiag(d.code, shownText(d.message), d.file, d.span)]);
+        }
+        return out;
     }
 
     // s481 (s481-boot-meta) — the markup a compile-time `^{}` block emitted (SPEC
@@ -18093,7 +18276,7 @@ ${
         const m0: MP = { src: src, pos: 0, nid: firstId, diags: [], file: path, hoist: [], dbFns: [], hosts: [], pages: [], eps: [], chans: [], onchs: [], schemaN: 0, tables: [], ns: { names: [], at: [], kw: [] }, lim: lim, slash: noSlash() };
         const r: RNodes = parseKids(m0, parent);
         const whole: boolean = r.mp.pos == src.length && r.mp.hoist.length == 0 && !r.mp.lim.dead;
-        return { nodes: r.nodes, diags: r.mp.diags, nextId: r.mp.nid, whole: whole, stop: r.mp.lim.why, attrs: r.mp.lim.attrs };
+        return { nodes: r.nodes, diags: shownDiags(r.mp.diags), nextId: r.mp.nid, whole: whole, stop: r.mp.lim.why, attrs: r.mp.lim.attrs };
     }
 
     // The offset where each line of `src` starts (s454 — FileAst.lines).

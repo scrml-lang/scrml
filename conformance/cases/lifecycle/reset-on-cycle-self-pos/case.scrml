@@ -1,5 +1,5 @@
 // §6.8.4 rule 3 — a self-listing cell.
 <program>
-  <page reset-on=[@page]> = 1
-  <p>${@page}</p>
+  <pageNo reset-on=[@pageNo]> = 1
+  <p>${@pageNo}</p>
 </program>

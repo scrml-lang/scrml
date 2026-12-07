@@ -775,8 +775,16 @@ export function moduleEdges(filePath, source) {
 }
 
 /**
- * impl#1's front-end reading of a source: its top-level `<program>` count and the diagnostic codes
- * the block splitter + AST builder raise (shape lints excluded). null when the front end throws.
+ * impl#1's front-end reading of a source: its top-level `<program>` count, the diagnostic codes
+ * the block splitter + AST builder raise (shape lints excluded), and `decls` — how it reads each legacy
+ * declaration (name, `const`, shape, the token-joined initializer, the annotation), sorted. null when
+ * the front end throws.
+ * `decls` (S487 item 1): an unwrap can change what impl#1 reads a legacy declaration AS without a new
+ * front-end code — `<total> = ${ @names.length }` inside `${}` has the initializer `@names.length`; at a
+ * program body top impl#1 reads it with NO initializer. A structural rewrite must leave every legacy
+ * declaration read the same. The initializer TEXT (`init`) is in the key on its own account, not only
+ * via `parsed`: `<x> = @a <b>x</b>` inside `${}` reads `@a < b > x < / b >`, at a program body top
+ * `@a` followed by a `<b>` element — parsed both times, same annotation (S239 #2254 NIT-1, pinned §28).
  */
 function frontEndReading(filePath, source) {
   try {
@@ -786,7 +794,12 @@ function frontEndReading(filePath, source) {
       const nodes = Array.isArray(built.ast?.nodes) ? built.ast.nodes : [];
       const codes = new Set();
       for (const e of [...(bs.errors ?? []), ...(built.errors ?? [])]) if (e && typeof e.code === "string" && !SHAPE_LINT_CODES.has(e.code)) codes.add(e.code);
-      return { programs: nodes.filter((n) => n.kind === "markup" && n.tag === "program").length, codes };
+      const decls = [];
+      walkAst(built.ast, (n) => {
+        if (n.kind !== "state-decl" || !n.structuralForm) return;
+        decls.push([n.name, n.isConst === true, n.shape ?? "", typeof n.init === "string" ? n.init : "", n.initExpr ? "parsed" : "unparsed", n.typeAnnotation ?? ""].map(String).join("\u0001"));
+      });
+      return { programs: nodes.filter((n) => n.kind === "markup" && n.tag === "program").length, codes, decls: decls.sort().join("\u0000") };
     }).result;
   } catch {
     return null;
@@ -1458,6 +1471,222 @@ function admitsIntNotNumber(t) {
 const S66_OPENER_RE = /<[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on|onclient|onserver):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
 export function hasS66Opener(src) {
   return S66_OPENER_RE.test(src ?? "");
+}
+
+// ---------------------------------------------------------------------------
+// `reset-on=[…]` (SPEC §6.8.4, S487 item 2)
+//
+// §6.8.4 Syntax: "`<pageNo reset-on=[@query, @category]> = 1;  // legacy cell form (§6.2)`" /
+// "`let <pageNo:int=1 reset-on=[@query, @category]/>  // §66 form`", and
+// "reset-on-attr ::= 'reset-on=' '[' '@' identifier (',' '@' identifier)* ']'".
+// impl#1 implements none of it (§6.8.4 status: "**not implemented by impl#1**"): its legacy-declaration
+// recognizer has no `reset-on=` modifier, so `<x reset-on=[@a]> = v` is body text to it and the
+// declaration never surfaces. The rule reads such a declaration through a copy of the file in which
+// each grammar-exact `reset-on=[…]` attribute of a declaration opener is blanked (spaces, offsets
+// kept): impl#1 surfaces the declaration that is left, the existing rules translate and verify it, and
+// the attribute is carried into the §66 opener VERBATIM (CARRIED_ATTRS — it is a modifier, §6.8.4: "it
+// stays INSIDE the opener"). An entry inside the list is a READ that carries no type (rule 2's entries
+// are cells, not values). An attribute outside the grammar is never blanked: its declaration stays
+// unread and is reported.
+// ---------------------------------------------------------------------------
+
+/** One `reset-on=` attribute token in the §6.8.4 grammar; `[]` too (rule 2's error case — carried as written). */
+const RESET_ON_ATTR = /^reset-on=\[[ \t]*(?:@[A-Za-z_$][\w$]*(?:[ \t]*,[ \t]*@[A-Za-z_$][\w$]*)*)?[ \t]*\]$/;
+/** A line-leading declaration opener: legacy `<x …> = v` / `const <x …> = v`, or a §66 `<x:T=…` / `let <x=…`. */
+const DECL_OPENER_LINE = /^[ \t]*(?:(?:export|let|const)[ \t]+)*<([A-Za-z_$][\w$]*)/gm;
+
+/** `src` with every comment blanked to spaces (newlines kept): every offset is unchanged. */
+function blankComments(src) {
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '"' || ch === "`") { const j = skipString(src, i); out += src.slice(i, j); i = j; continue; }
+    let end = -1;
+    if (ch === "/" && src[i + 1] === "/" && src[i - 1] !== ":") { end = src.indexOf("\n", i); if (end === -1) end = src.length; }
+    else if (ch === "/" && src[i + 1] === "*") { end = src.indexOf("*/", i + 2); end = end === -1 ? src.length : end + 2; }
+    else if (src.startsWith("<!--", i)) { end = src.indexOf("-->", i + 4); end = end === -1 ? src.length : end + 3; }
+    if (end !== -1) { out += src.slice(i, end).replace(/[^\n]/g, " "); i = end; continue; }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * `s[i]` opens an attribute-value string; the index just past its closing quote, or -1 when it has
+ * none. Unlike `skipString`, a `"…"` / `'…'` value runs ACROSS lines — a markup attribute value may
+ * (`<div title="…\n…">`) — so a line inside one is never read as an opener of its own (S239 #2254 NIT-2).
+ */
+function skipAttrString(s, i) {
+  const q = s[i];
+  if (q === "`") return skipString(s, i);
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === "\\") { j++; continue; }
+    if (s[j] === q) return j + 1;
+  }
+  return -1;
+}
+
+/** `scanOpener` with multi-line attribute-value strings (`skipAttrString`); null when one is unterminated. */
+function scanOpenerAttrs(src, i) {
+  if (src[i] !== "<") return null;
+  let j = i + 1;
+  while (j < src.length && /[A-Za-z0-9_$\-]/.test(src[j])) j++;
+  const nameEnd = j;
+  while (j < src.length) {
+    const ch = src[j];
+    if (ch === '"' || ch === "'" || ch === "`") { j = skipAttrString(src, j); if (j < 0) return null; continue; }
+    if (ch === "{" || ch === "(" || ch === "[") { j = skipBalanced(src, j); continue; }
+    if (ch === "/" && src[j + 1] === ">") return { nameEnd, end: j + 2, selfClosing: true };
+    if (ch === ">") return { nameEnd, end: j + 1, selfClosing: false };
+    j++;
+  }
+  return null;
+}
+
+/**
+ * Every `reset-on=` attribute of a line-leading declaration opener (comments skipped):
+ *   `attrs`  the grammar-exact ones: `{ start, end, open }` — `start..end` the attribute token with the
+ *            whitespace before it (what is blanked), `open` the opener's own extent;
+ *   `bad`    the offsets of the rest on a LEGACY opener (left unread, reported);
+ *   `dup`    the `<` offset of each LEGACY opener that carries more than one `reset-on=` (§6.8.4's
+ *            `reset-on-attr` is one attribute — a repeated one is neither blanked nor carried: left
+ *            unread, reported; S239 #2254 NIT-3).
+ * An opener is a declaration's when it is a legacy one (`>` then `=` / `: T =`) or a §66 one (`<x:` /
+ * `<x=`); a `reset-on=` on any other element is not this rule's. A line that starts inside an earlier
+ * opener (a multi-line attribute value) is not an opener (S239 #2254 NIT-2). The scan does not blank
+ * strings: `skipString` reads a `"…"` string as single-line, so blanking with it would not reach a
+ * multi-line attribute value (and would blank the value's closing line instead); the opener extent,
+ * read with multi-line attribute strings, is what excludes such a line.
+ */
+export function resetOnAttrs(src) {
+  const text = blankComments(src ?? "");
+  const attrs = [];
+  const bad = [];
+  const dup = [];
+  let coveredTo = 0;
+  for (const m of text.matchAll(DECL_OPENER_LINE)) {
+    const lt = m.index + m[0].lastIndexOf("<");
+    if (lt < coveredTo) continue;
+    const op = scanOpenerAttrs(text, lt);
+    if (!op) continue;
+    coveredTo = op.end;
+    const s66 = text[op.nameEnd] === ":" || text[op.nameEnd] === "=";
+    const legacy = !s66 && !op.selfClosing && /^[ \t]*(?::[^=\n]*)?=(?![=>])/.test(text.slice(op.end));
+    if (!s66 && !legacy) continue;
+    const inner = text.slice(op.nameEnd, op.end - (op.selfClosing ? 2 : 1));
+    const found = [];
+    let j = 0;
+    while (j < inner.length) {
+      const ws = j;
+      while (j < inner.length && /\s/.test(inner[j])) j++;
+      if (j >= inner.length) break;
+      const ts = j;
+      while (j < inner.length && !/\s/.test(inner[j])) {
+        const ch = inner[j];
+        if (ch === '"' || ch === "'" || ch === "`") { const k = skipAttrString(inner, j); j = k < 0 ? inner.length : k; continue; }
+        if (ch === "{" || ch === "(" || ch === "[") { j = skipBalanced(inner, j); continue; }
+        j++;
+      }
+      const tok = inner.slice(ts, j);
+      if (attrName(tok) === "reset-on") found.push({ ws, ts, te: j, tok });
+    }
+    if (found.length > 1) {
+      if (legacy) dup.push(lt); // a §66 opener is already §66: not this rule's
+      continue;
+    }
+    for (const { ws, ts, te, tok } of found) {
+      if (RESET_ON_ATTR.test(tok) && ws < ts) attrs.push({ start: op.nameEnd + ws, end: op.nameEnd + te, open: { start: lt, end: op.end } });
+      else if (legacy) bad.push(op.nameEnd + ts); // a §66 opener is already §66: not this rule's to report
+    }
+  }
+  return { attrs, bad, dup };
+}
+
+/** `src` with each span blanked to spaces (newlines kept). */
+function blankSpans(src, spans) {
+  let out = "";
+  let cur = 0;
+  for (const sp of [...spans].sort((a, b) => a.start - b.start)) {
+    out += src.slice(cur, sp.start) + src.slice(sp.start, sp.end).replace(/[^\n]/g, " ");
+    cur = sp.end;
+  }
+  return out + src.slice(cur);
+}
+
+/**
+ * The end of the element whose opener `op` starts at `lt` (just past its closer), or -1 when the
+ * scanner cannot close it. Nesting-aware over tag openers / closers only; a void element written
+ * without `/>` deepens it, which only widens the extent (stricter for the caller).
+ */
+function elementEnd(s, op) {
+  if (op.selfClosing) return op.end;
+  let depth = 1;
+  let j = op.end;
+  while (j < s.length) {
+    if (s.startsWith("</", j)) {
+      const gt = s.indexOf(">", j);
+      if (gt < 0) return -1;
+      depth--;
+      j = gt + 1;
+      if (depth === 0) return j;
+      continue;
+    }
+    if (s[j] === "<" && /[A-Za-z_$]/.test(s[j + 1] ?? "")) {
+      const o = scanOpener(s, j);
+      if (!o) return -1;
+      if (!o.selfClosing) depth++;
+      j = o.end;
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+
+/**
+ * Is every §66 declaration in `sources` one that reads NOTHING but `reset-on=[…]` entries (S487 item 2 —
+ * the §6.8.4 rule 6 engine cases)? A §66 declaration hides from impl#1 what it reads, so an undecided
+ * `int`-valued cell is refused wherever one stands (HALF_MIGRATED). A `reset-on=` entry is a read that
+ * carries no type (§6.8.4 rule 2: an entry is a cell, not a value), so it hides no `int` use.
+ * True ONLY when, in every source:
+ *   - every S66_OPENER_RE match lies inside a `<`-led §66 opener the scanner closes;
+ *   - each such opener carries a grammar-exact `reset-on=[…]` (any other §66 opener keeps the S486
+ *     over-refusal — INTERIM: an opener that reads nothing at all hides nothing either; lifting that is
+ *     a policy change on S486's rule, not this rule's);
+ *   - with its `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or backtick (its value is a
+ *     literal or a variant, its other attributes flags), and its body (to its closer) holds no `@` and no
+ *     `${` — nothing in the element can read a cell, call a function or flow a value anywhere.
+ * Raw text, nothing masked (a comment counts): coarse on purpose — a false negative only refuses.
+ */
+function s66ReadsOnlyResetOnEntries(sources) {
+  const re = new RegExp(S66_OPENER_RE.source, "g");
+  for (const s of sources) {
+    if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
+    const lists = resetOnAttrs(s).attrs;
+    const opens = [];
+    for (let m = re.exec(s); m; m = (re.lastIndex = m.index + 1, re.exec(s))) {
+      if (opens.some((o) => m.index >= o.start && m.index < o.end)) continue;
+      // `<`-led: an opener `<c:` / `<c=` (either alternative that starts at the `<`), or `let <c/>`;
+      // a typed attribute's own text may hold a `<` (`x:Array<int>=`) — that is not an opener
+      const lt = m[0].startsWith("<") ? 0 : /^(?:let|const|export)\s/.test(m[0]) ? m[0].indexOf("<") : -1;
+      if (lt < 0) return false;
+      const start = m.index + lt;
+      const op = scanOpener(s, start);
+      if (!op) return false;
+      const own = lists.filter((l) => l.open.start === start);
+      if (own.length === 0) return false;
+      const opener = blankSpans(s, own).slice(start + 1, op.end);
+      if (/[@(\[{`]/.test(opener)) return false;
+      const end = elementEnd(s, op);
+      if (end < 0) return false;
+      const body = s.slice(op.end, end);
+      if (/@|\$\{/.test(body)) return false;
+      opens.push({ start, end: op.end });
+    }
+  }
+  return true;
 }
 
 /**
@@ -2547,8 +2776,11 @@ const isSequenceType = (t) => typeof t === "string" && /\]\s*$/.test(t.trim());
  * an ExprNode carries: a value `match`'s `rawArms` and an escape hatch's `raw`. impl#1 builds `initExpr`
  * from the declaration's TOKENS re-joined with spaces (`init`: `. Low :> "green" ,`), so those fields
  * differ from the source's own text in spacing only (`.Low :> "green",`). They are compared with the
- * whitespace OUTSIDE string and template literals removed; a literal's spacing is its value, kept as
- * written, byte for byte (a run of spaces is not one space, a tab is not a space). Every other field is
+ * whitespace OUTSIDE string and template literals removed; a literal's spacing is its value, kept byte
+ * for byte AS FAR AS impl#1's AST KEEPS IT (a run of spaces is not one space, a tab is not a space — but
+ * `parseExprToNode` already collapses a newline run inside a match-arm literal before this comparison
+ * sees it: `"x\n  y"` and `"x y"` give the same `rawArms`, #2248 review NIT-3; harmless, because the
+ * locator then writes the SOURCE slice, never the AST's text). Every other field is
  * compared exactly. A wrong extent still fails: it adds or drops non-whitespace text, which survives
  * the squash.
  *
@@ -2648,9 +2880,13 @@ function parseDeclSite(src, node, filePath) {
   // whose type is the row type — outside §66.3 rule 5's inferable set ("Everything else is outside the
   // set"), and a `server` cell needs a written `:T` (rule 9). Not an extent the AST can verify either.
   // With a `:T` WRITTEN, type is not why it stays: the extent is (S487 NIT-1) — the reason says so.
+  // The `:T` is the site's own text: impl#1 sets `typeAnnotation` on a `?{}` legacy declaration only from
+  // a `:` token right after the opener (ast-builder.js `scan.typedDecl` → `collectTypeAnnotation`), which
+  // the scan above reads too (after spaces / tabs); a newline or a comment between `>` and `:` makes
+  // impl#1 surface no declaration at all (probed S487 item 4, #2248 review M3) — so no fallback to
+  // `node.typeAnnotation` is reachable, and none is kept.
   if (!target && node.sqlNode) {
-    const written = annotation || (typeof node.typeAnnotation === "string" && node.typeAnnotation.trim()) || null;
-    if (written) return { blocked: `\`?{…}\` SQL initializer — its \`:${written}\` is written, but impl#1 holds the initializer as a SQL node, not an ExprNode, so its extent cannot be verified against the AST (left untouched)` };
+    if (annotation) return { blocked: `\`?{…}\` SQL initializer — its \`:${annotation}\` is written, but impl#1 holds the initializer as a SQL node, not an ExprNode, so its extent cannot be verified against the AST (left untouched)` };
     return { blocked: "`?{…}` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `server` cell needs a written `:T`, rule 9); the row type is not mechanical (left untouched)" };
   }
   if (!target) return { blocked: "initializer not parsed by impl#1" };
@@ -2917,10 +3153,17 @@ export function fixS66(source, opts = {}) {
     blockers.push(...lr.blockers);
   }
 
+  // §6.8.4 `reset-on=[…]` (S487 item 2): impl#1 READS the file with each grammar-exact `reset-on=`
+  // attribute of a declaration opener blanked (`rd` — every offset the same as `src`), so the legacy
+  // declaration that carries it surfaces; the declaration site is still read from `src`, so the
+  // attribute is carried into the §66 opener verbatim. `src` is what is written.
+  const resetOn = declMode ? resetOnAttrs(src) : { attrs: [], bad: [], dup: [] };
+  const rd = resetOn.attrs.length > 0 ? blankSpans(src, resetOn.attrs) : src;
+
   // The same memoized front-end reading moduleEdges / the CLI's project walk use (one parse per file).
-  let ast = frontEndMemo(filePath, src)?.ast ?? null;
+  let ast = frontEndMemo(filePath, rd)?.ast ?? null;
   if (!ast) try {
-    ast = parseAst(filePath, src);
+    ast = parseAst(filePath, rd);
   } catch (e) {
     blockers.push({ rule: "parse", line: 0, reason: `impl#1 front end threw: ${String(e?.message ?? e).split("\n")[0]}`, snippet: "" });
     return { output: source, changed: false, applied: [], blockers, infos };
@@ -2961,7 +3204,7 @@ export function fixS66(source, opts = {}) {
   // could hold an import / `use` / re-export (a coarse text superset — a false hit only refuses more);
   // an unreadable file, an unresolved import or an edge outside the project does.
   let usesUnknown = projectUnknown;
-  for (const [p, s] of [[filePath, src], ...project]) {
+  for (const [p, s] of [[filePath, rd], ...project]) {
     const base = p === filePath ? resolve(filePath) : absKey(filePath, p);
     const me = moduleEdges(base, s);
     if (!me.ok || me.unresolved.length > 0) {
@@ -3038,6 +3281,18 @@ export function fixS66(source, opts = {}) {
   const usesMeta = [src, ...project.map(([, s]) => s)].some((s) => typeof s === "string" && /\^\{/.test(s))
     || scanOnly.some(([p, s]) => typeof s === "string" && /\^\{/.test(s) && importsThis(p, s));
   const markupStarts = new Set();
+  // A `reset-on=` outside §6.8.4's grammar ("'reset-on=' '[' '@' identifier (',' '@' identifier)* ']'"):
+  // its declaration is not read, and it is reported for what it is.
+  for (const off of resetOn.bad) {
+    block(src.lastIndexOf("const", off) > src.lastIndexOf("\n", off) ? "const-cell" : "rhs-decl", off,
+      "`reset-on=` value outside §6.8.4's grammar (`reset-on=[@a, @b]` — `@`-names only, or `[]`): the declaration is not read, left untouched");
+  }
+  // A `reset-on=` written twice on one opener: §6.8.4's `reset-on-attr` is ONE list per declaration
+  // (S239 #2254 NIT-3) — reported once per opener, at its `<`.
+  for (const lt of resetOn.dup) {
+    block(src.lastIndexOf("const", lt) > src.lastIndexOf("\n", lt) ? "const-cell" : "rhs-decl", lt,
+      "`reset-on=` written more than once on one opener — §6.8.4's grammar has one `reset-on=[@a, @b]` list per declaration: the declaration is not read, left untouched");
+  }
 
   walkAst(ast, (n, stack) => {
     const off = n.span?.start ?? 0;
@@ -3066,43 +3321,59 @@ export function fixS66(source, opts = {}) {
   // Per-cell resolution over the project's ASTs (files[0] = this file): which declaration each
   // `@name` in each file refers to. `int`-ness is read from THAT declaration only (S239 r3 HIGH 2).
   const cellFiles = [
-    { path: resolve(filePath), ast, source: src },
+    { path: resolve(filePath), ast, source: rd },
     ...project.map(([p, s], k) => ({ path: absKey(filePath, p), ast: projectAsts[k], source: s })),
     ...scanOnly.map(([p, s], k) => ({ path: absKey(filePath, p), ast: scanOnlyAsts[k], source: s })),
   ].filter((f) => f.ast);
   // The write set: every write event impl#1's trees yield, in every project file (writeEvents).
   const writes = new Set();
   for (const f of cellFiles) for (const w of astWrites(f.ast, f.path)) writes.add(w);
-  const allSources = [src, ...project.map(([, s]) => s), ...scanOnly.map(([, s]) => s)];
-  const lifecycleCells = new Set(allSources.flatMap((s) => [...lifecycleNamedCells(s)]));
+  const allSources = [rd, ...project.map(([, s]) => s), ...scanOnly.map(([, s]) => s)];
+  // the files as written: a `reset-on=[…]` entry must be writable (§6.8.4 rule 2: "a declared, mutable,
+  // non-derived reactive cell") — lifecycleNamedCells reads the lists `rd` blanks
+  const rawSources = [src, ...allSources.slice(1)];
+  const lifecycleCells = new Set(rawSources.flatMap((s) => [...lifecycleNamedCells(s)]));
   const resolver = cellResolver(cellFiles);
   // A §66 declaration (opener / typed attribute) may stand in some project file: impl#1's tree does
   // not show what it reads, so a cell's uses are incomplete there and no undecided `int`-valued cell is
   // written — neither `:int` nor `:number` (hasS66Opener; S239 r3 → r4; S486 item 3). A file the tool
   // itself half-migrated is one of these, so a second run refuses what the first one refused.
   const halfMigrated = allSources.some(hasS66Opener);
+  // ... unless every §66 declaration reads nothing but `reset-on=[…]` entries — typeless reads (S487
+  // item 2, §6.8.4 rule 6: a §66 engine resetting on a legacy cell)
+  const halfMigratedClear = halfMigrated && s66ReadsOnlyResetOnEntries(rawSources);
   const HALF_MIGRATED = "the file / project may already hold a §66 declaration (an opener or a typed attribute), and impl#1's tree does not show what one reads — an `int` use or a `/` on the cell may be hidden there";
 
   // ---- declarations ----------------------------------------------------------------------------
-  // The type each rewritten cell's opener carries (written or literal-inferred), by name — what a
-  // typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
-  const twinTypes = new Map();
+  // Every per-declaration table below is keyed by declaration NODE, never by cell name (S239 #2254
+  // r1 MED-R1 / LOW-R1): two declarations of one name — a program cell and a `<page>` / `<channel>`
+  // body cell, or two side by side — are two entries. A read `@name` reaches one only through the
+  // resolver, and only when the name has ONE declaration; a name with two is refused or reported at
+  // the read (`resolveCell(…).decls.length !== 1`), never decided from whichever entry was last.
+  // The type each rewritten cell's opener carries (written or literal-inferred), by declaration — what
+  // a typed `@ref` (§66.3 rule 5 (b)) reads; and the untyped non-literal own values, typed after the loop.
+  const twinTypes = new Map(); // node → type
   /**
    * UNDECIDED cells (S486): an untyped cell whose §66.3 type is `int` but which impl#1 runs as a JS
    * number — `:int` or `:number` is decided from its uses after every declaration is read (see the
-   * use-analysis section). name → { node, rule, off, site, writeAttr, opener(type) → text }.
+   * use-analysis section). node → { node, rule, off, site, writeAttr, opener(type) → text }.
    */
   const undecided = new Map();
-  /** Every rewritten declaration's edit, by cell name — withdrawn when a reader decision refuses it. */
-  const cellEdits = new Map(); // name → { ed, node, rule, off }
+  /**
+   * Every rewritten declaration's edit, by declaration NODE — withdrawn when a reader decision or the
+   * S480 `${}` check refuses it. Keyed by node, not by cell name: two declarations of one name (a
+   * program cell and a `<page>` / `<channel>` body cell, or two in one block) are two edits, and a
+   * name key let the second overwrite the first, which then escaped every withdrawal (S239 #2254 MED-1).
+   */
+  const cellEdits = new Map(); // node → { ed, node, rule, off }
   const pushCellEdit = (node, rule, off, start, end, text) => {
     const ed = { start, end, text, rule, detail: text };
     edits.push(ed);
-    cellEdits.set(node.name, { ed, node, rule, off });
+    cellEdits.set(node, { ed, node, rule, off });
   };
-  const deferred = new Map(); // name → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
+  const deferred = new Map(); // node → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
   /** Cells written with NO `:T` (a derived cycle, §66.3 rule 8): an inferred node of the int decision. */
-  const untypedWritten = new Map(); // name → node
+  const untypedWritten = new Set(); // node
   for (const { node, stack } of decls) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
@@ -3170,8 +3441,9 @@ export function fixS66(source, opts = {}) {
       // a literal derived value: the inferred type is fine (string / bool)
     }
     if (cls.infer) {
-      if (deferred.has(node.name)) { block(rule, off, `two declarations of \`${node.name}\` (O35(d) inference reads one)`); continue; }
-      deferred.set(node.name, { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr });
+      // rule 5 types a declaration from ITS OWN initializer — a second declaration of the name changes
+      // nothing here; a READ of the name is what two declarations make ambiguous (ctx.cellType)
+      deferred.set(node, { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr });
       continue;
     }
     const type = cls.type ?? site.annotation ?? null;
@@ -3186,12 +3458,12 @@ export function fixS66(source, opts = {}) {
     // An untyped INTEGER literal (§66.3 rule 3: `int`) that impl#1 runs as a JS number: `:int` or
     // `:number` is decided from its uses, after the loop (S486 ruling — the use-analysis section).
     if (!site.annotation && type === "number" && cls.kind === "literal" && isIntLiteralExpr(node.initExpr)) {
-      undecided.set(node.name, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf });
+      undecided.set(node, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf });
       continue;
     }
     pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
     const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
-    if (type || litType) twinTypes.set(node.name, type ?? litType);
+    if (type || litType) twinTypes.set(node, type ?? litType);
   }
 
   // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
@@ -3222,25 +3494,29 @@ export function fixS66(source, opts = {}) {
       const rt = f.returnTypeAnnotation.trim();
       return rt && !/!/.test(rt) ? rt : null;
     };
-    const inferred = new Map();
-    const visiting = [];
+    const inferred = new Map(); // deferred node → its type (`fin`)
+    const visiting = []; // deferred nodes
     const ctx = { enums, payloads: enumPayloads, fnReturn, cellType: null };
+    /** A deferred declaration's type, from its own initializer (memoized; a cycle is not stored). */
+    const finOf = (node) => {
+      if (inferred.has(node)) return inferred.get(node);
+      const at = visiting.indexOf(node);
+      if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), node].map((m) => "@" + m.name).join(" → ")}`, cycle: visiting.slice(at) };
+      visiting.push(node);
+      const res = inferOwnValueType(node.initExpr, ctx);
+      visiting.pop();
+      const fin = res.outside ? res : { type: res.type, undecided: res.type === "int" && (!!res.jsNumber || hasVars(res)) };
+      inferred.set(node, fin);
+      return fin;
+    };
     ctx.cellType = (name) => {
       const r = resolver.resolveCell(0, name);
       if (!r || r.file !== 0 || r.decls.length !== 1) return { outside: `\`@${name}\` (not one declaration in this file)` };
-      if (undecided.get(name)?.node === r.decls[0]) return { type: "int", vars: [name] };
-      if (twinTypes.has(name)) return { type: baseType(twinTypes.get(name)) };
-      const dd = deferred.get(name);
-      if (!dd || dd.node !== r.decls[0]) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
-      if (inferred.has(name)) return asRead(name, inferred.get(name));
-      const at = visiting.indexOf(name);
-      if (at >= 0) return { outside: `the cycle ${[...visiting.slice(at), name].map((m) => "@" + m).join(" → ")}`, cycle: visiting.slice(at) };
-      visiting.push(name);
-      const res = inferOwnValueType(dd.node.initExpr, ctx);
-      visiting.pop();
-      const fin = res.outside ? res : { type: res.type, undecided: res.type === "int" && (!!res.jsNumber || hasVars(res)) };
-      inferred.set(name, fin);
-      return asRead(name, fin);
+      const d = r.decls[0];
+      if (undecided.has(d)) return { type: "int", vars: [name] };
+      if (twinTypes.has(d)) return { type: baseType(twinTypes.get(d)) };
+      if (!deferred.has(d)) return { outside: `\`@${name}\` (its declaration is not rewritten)` };
+      return asRead(name, finOf(d));
     };
     // How a reader sees an inferred cell: an undecided one is an `int` whose spelling is still open —
     // a reader of it carries it in `vars` (is `int` only if it is).
@@ -3248,18 +3524,18 @@ export function fixS66(source, opts = {}) {
       if (fin.outside) return fin;
       return fin.undecided ? { type: "int", vars: [name] } : { type: fin.type };
     };
-    for (const [name, d] of deferred) {
-      const { node, site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
-      ctx.cellType(name);
-      const res = inferred.get(name);
+    for (const [node, d] of deferred) {
+      const { site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
+      const name = node.name;
+      const res = finOf(node); // its own initializer, whatever else declares the name (S239 #2254 LOW-R1)
       let type = null;
       if (res.outside) {
         // Rule 8: "A cycle outranks this rule" — on a cycle of derived values E-DERIVED-CIRCULAR-DEP
         // is reported and E-DECL-TYPE-NOT-INFERABLE is not, so a cycle of `const` cells is written untyped.
         const cyc = res.cycle;
-        const derivedCycle = !!cyc && cyc.includes(name) && cyc.every((m) => deferred.get(m)?.node.isConst);
+        const derivedCycle = !!cyc && cyc.includes(node) && cyc.every((m) => deferred.has(m) && m.isConst);
         if (!derivedCycle) { block(rule, off, `non-literal initializer outside §66.3 rule 5's inferable set: ${res.outside} (O35(d) — needs a \`:T\`)`); continue; }
-        untypedWritten.set(name, node); // written with no `:T`: the bootstrap infers it from its initializer
+        untypedWritten.add(node); // written with no `:T`: the bootstrap infers it from its initializer
       } else {
         if (isLet && isSequenceType(res.type)) { block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)"); continue; }
         type = res.type;
@@ -3267,7 +3543,7 @@ export function fixS66(source, opts = {}) {
       const openerOf = (t) => `${isLet ? "let " : ""}<${name}${t ? `:${t}` : ""}=${cls.valueText}${attrToks.length ? " " + attrToks.join(" ") : ""}/>`;
       // A §66.3-`int` value impl#1 runs as a JS number (S239 r4 HIGH-C refused it outright): `:int` or
       // `:number` from its uses, together with the undecided cells it reads (S486 ruling).
-      if (!res.outside && res.undecided) { undecided.set(name, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf }); continue; }
+      if (!res.outside && res.undecided) { undecided.set(node, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf }); continue; }
       pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
     }
 
@@ -3283,22 +3559,28 @@ export function fixS66(source, opts = {}) {
    * type matters (S239 r5 MED-R5: never typed on an assumption the tool refused to make).
    */
   function decideUndecided(fnDecls, inferred) {
+    /** The ONE file-0 declaration `@name` in cellFiles[fi] resolves to (null: none, or two). */
+    const oneDecl = (fi, name) => {
+      const r = resolver.resolveCell(fi, name);
+      return r && r.file === 0 && r.decls.length === 1 ? r.decls[0] : null;
+    };
+    /** The undecided declaration `@name` in cellFiles[fi] reads (null when it reads none). */
+    const ownNode = (fi, name) => {
+      const d = oneDecl(fi, name);
+      return d && undecided.has(d) ? d : null;
+    };
     /** Is `@name` in cellFiles[fi] this file's undecided cell `name`? */
-    const own = (fi, name) => {
-      const u = undecided.get(name);
-      const r = u ? resolver.resolveCell(fi, name) : null;
-      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === u.node;
+    const own = (fi, name) => !!ownNode(fi, name);
+    /** The cell this run writes with no `:T` (an inferred node) `@name` in cellFiles[fi] reads (or null). */
+    const untypedNode = (fi, name) => {
+      const d = oneDecl(fi, name);
+      return d && untypedWritten.has(d) && cellEdits.has(d) ? d : null;
     };
-    /** Is `@name` in cellFiles[fi] a cell this run writes with no `:T` (an inferred node)? */
-    const untypedCell = (fi, name) => {
-      const d = untypedWritten.get(name);
-      const r = d ? resolver.resolveCell(fi, name) : null;
-      return !!r && r.file === 0 && r.decls.length === 1 && r.decls[0] === d && cellEdits.get(name)?.node === d;
-    };
-    /** The type this run writes for a decided file-0 cell (literal-inferred, annotated or O35(d)). */
-    const writtenType = (name) => {
-      if (twinTypes.has(name)) return twinTypes.get(name);
-      const f = inferred.get(name);
+    const untypedCell = (fi, name) => !!untypedNode(fi, name);
+    /** The type this run writes for a decided file-0 declaration (literal-inferred, annotated or O35(d)). */
+    const writtenType = (d) => {
+      if (twinTypes.has(d)) return twinTypes.get(d);
+      const f = inferred.get(d);
       return f && !f.outside && !f.undecided ? f.type : null;
     };
     const declaredType = (fi, name) => {
@@ -3306,7 +3588,7 @@ export function fixS66(source, opts = {}) {
       if (!r || r.decls.length !== 1) return null;
       const d = r.decls[0];
       if (typeof d.typeAnnotation === "string" && d.typeAnnotation.trim()) return d.typeAnnotation.trim();
-      return r.file === 0 && cellEdits.get(name)?.node === d ? writtenType(name) : null;
+      return r.file === 0 && cellEdits.has(d) ? writtenType(d) : null;
     };
     // struct field types (a `type-decl` declared once across the project) and type aliases
     const typeRaw = new Map();
@@ -3338,7 +3620,8 @@ export function fixS66(source, opts = {}) {
         case "type": return intOnly(s.type) ? { cls: "int", why: `a position typed \`${s.type}\`` } : { cls: "neutral" };
         case "node": return { cls: "edge", to: pkey(fi, s.id), why: "flows into a local / a function's inferred return" };
         case "cell": {
-          if ((undecided.has(s.name) && own(fi, s.name)) || untypedCell(fi, s.name)) return { cls: "edge", to: s.name, why: `flows into \`@${s.name}\`` };
+          const to = ownNode(fi, s.name) ?? untypedNode(fi, s.name);
+          if (to) return { cls: "edge", to, why: `flows into \`@${s.name}\`` };
           const t = declaredType(fi, s.name);
           if (!t) return { cls: "unclear", why: `flows into \`@${s.name}\`, a cell whose type this run does not write` };
           return intOnly(t) ? { cls: "int", why: `flows into the \`${t}\` cell \`@${s.name}\`` } : { cls: "neutral" };
@@ -3370,23 +3653,25 @@ export function fixS66(source, opts = {}) {
     // The decision graph: every undecided cell, and every local / untyped function return of every
     // project file (inferred nodes — the bootstrap types them from what flows into them).
     const loopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
-    const cells = new Map([...undecided.keys()].map((n) => [n, { uses: [] }]));
-    for (const name of untypedWritten.keys()) if (untypedCell(0, name)) cells.set(name, { uses: [], inferred: true });
+    // An undecided / untyped cell's key is its declaration NODE (two same-named ones are two nodes).
+    const cellLabel = (n) => `\`@${n.name}\``;
+    const cells = new Map([...undecided.keys()].map((n) => [n, { uses: [], label: cellLabel(n) }]));
+    for (const n of untypedWritten) if (untypedNode(0, n.name) === n) cells.set(n, { uses: [], label: cellLabel(n), inferred: true });
     walks.forEach((w, fi) => {
       for (const l of w.locals) cells.set(pkey(fi, l.id), { uses: [], label: `the local \`${l.name}\``, inferred: true });
       for (const name of w.fns.keys()) cells.set(pkey(fi, `fn:${name}`), { uses: [], label: `the inferred return of \`${name}()\``, inferred: true });
     });
-    for (const [name] of undecided) {
-      const u = cells.get(name).uses;
-      if (resolver.resolveCell(0, name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
-      if (halfMigrated) u.push({ cls: "unclear", why: HALF_MIGRATED });
+    for (const [node] of undecided) {
+      const u = cells.get(node).uses;
+      if (resolver.resolveCell(0, node.name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
+      if (halfMigrated && !halfMigratedClear) u.push({ cls: "unclear", why: HALF_MIGRATED });
       if (usesMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
       if (loopHeads) u.push({ cls: "unclear", why: "the file / project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop" });
       if (usesUnknown) u.push({ cls: "unclear", why: `a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}` });
     }
     cellFiles.forEach((f, fi) => {
       const { events, locals, fns } = walks[fi];
-      const nodeOf = (ev) => (ev.pseudo ? pkey(fi, ev.name) : own(fi, ev.name) || untypedCell(fi, ev.name) ? ev.name : null);
+      const nodeOf = (ev) => (ev.pseudo ? pkey(fi, ev.name) : ownNode(fi, ev.name) ?? untypedNode(fi, ev.name));
       for (const ev of events) {
         const key = nodeOf(ev);
         if (!key || !cells.has(key)) continue;
@@ -3398,10 +3683,10 @@ export function fixS66(source, opts = {}) {
       // (its own declaration head aside), whose return is a node only when every mention is a call.
       const covered = (key, at) => events.some((e) => nodeOf(e) === key && e.span && at >= e.span.start && at < e.span.end);
       const uncover = (key, at) => cells.get(key).uses.push({ cls: "unclear", why: `a mention impl#1's tree does not account for${where(fi, at)}` });
-      for (const name of [...undecided.keys(), ...untypedWritten.keys()]) {
-        if (!own(fi, name) && !untypedCell(fi, name)) continue;
-        const miss = lexicalMentions(f.source, name).find((at) => !covered(name, at));
-        if (miss !== undefined) uncover(name, miss);
+      for (const n of [...undecided.keys(), ...untypedWritten]) {
+        if (ownNode(fi, n.name) !== n && untypedNode(fi, n.name) !== n) continue;
+        const miss = lexicalMentions(f.source, n.name).find((at) => !covered(n, at));
+        if (miss !== undefined) uncover(n, miss);
       }
       for (const l of locals) {
         const key = pkey(fi, l.id);
@@ -3426,19 +3711,19 @@ export function fixS66(source, opts = {}) {
     // the ruling's number-only bucket is "`/`, float write", and "unclear → refuse" (S239 #2233 HIGH-1).
     // (`debounced=` / `throttled=` time the program's own writes; `reset-on=` writes the initializer;
     // `pinned` writes nothing — their writes are judged like any other.)
-    for (const [name, u] of undecided) {
-      const v = u.outsideAttr ? "unknown" : intWriteVerdict(name, cellFiles, resolver, own);
-      if (v === "not-int") cells.get(name).uses.push({ cls: "number", why: "a write whose value is not provably an integer" });
-      else if (v !== "int") cells.get(name).uses.push({ cls: "unclear", why: u.outsideAttr ? "a `server` / `persist` cell (its value comes from outside this program's writes)" : "a write impl#1's tree cannot judge" });
+    for (const [node, u] of undecided) {
+      const v = u.outsideAttr ? "unknown" : intWriteVerdict(node.name, cellFiles, resolver, own);
+      if (v === "not-int") cells.get(node).uses.push({ cls: "number", why: "a write whose value is not provably an integer" });
+      else if (v !== "int") cells.get(node).uses.push({ cls: "unclear", why: u.outsideAttr ? "a `server` / `persist` cell (its value comes from outside this program's writes)" : "a write impl#1's tree cannot judge" });
     }
 
     const decided = decideIntCells(cells);
-    const refused = new Set();
-    for (const [name, u] of undecided) {
-      const d = decided.get(name);
+    const refused = new Set(); // declaration nodes
+    for (const [node, u] of undecided) {
+      const d = decided.get(node);
       if (d.refused) {
         block(u.rule, u.off, `untyped \`int\`-valued cell (§66.3) that impl#1 runs as a JS number — \`:int\` or \`:number\` is decided from its uses (S486 ruling), and here \`int\` vs \`number\` is not mechanical: ${d.refused} — reported, untouched (write \`:int\` or \`:number\`)`);
-        refused.add(name);
+        refused.add(node);
         continue;
       }
       pushCellEdit(u.node, u.rule, u.off, u.site.start, u.site.end, u.opener(d.type));
@@ -3447,21 +3732,25 @@ export function fixS66(source, opts = {}) {
     // matters (anything but a neutral use) is refused with it — transitively (S239 r5 MED-R5). The
     // chain stops at a withdrawn declaration whose type is DECLARED (`<c>: int = @a`): its readers
     // read that declared type, not the refused decision (S239 #2233 LOW-3).
-    const withdrawn = new Set();
+    // The edit is looked up by declaration NODE (S239 #2254 MED-1: a name key missed the first of two
+    // same-named rewritten declarations); a withdrawn declaration has no edit left, so it is withdrawn once.
+    // `refused` holds declaration NODES (S239 #2254 r1 MED-R1: a name set skipped a same-named reader in
+    // another scope, which kept a typed rewrite of a refused cell). A read `@x` depends on a refused
+    // declaration when ANY declaration `@x` resolves to is refused — with two, the read is not pinned to
+    // one, so it is refused with either (over-refusal is safe; a typed guess is not).
     for (let grew = refused.size > 0; grew;) {
       grew = false;
       for (const ev of walks[0].events) {
-        if (ev.pseudo || !ev.decl || !refused.has(ev.name) || refused.has(ev.decl.name) || withdrawn.has(ev.decl.name)) continue;
+        if (ev.pseudo || !ev.decl) continue;
         const r = resolver.resolveCell(0, ev.name);
-        if (!r || r.file !== 0) continue;
-        const ce = cellEdits.get(ev.decl.name);
-        if (!ce || ce.node !== ev.decl || classify(ev, 0).cls === "neutral") continue;
+        if (!r || r.file !== 0 || !r.decls.some((d) => refused.has(d))) continue;
+        const ce = cellEdits.get(ev.decl);
+        if (!ce || classify(ev, 0).cls === "neutral") continue;
         edits.splice(edits.indexOf(ce.ed), 1);
-        cellEdits.delete(ev.decl.name);
+        cellEdits.delete(ev.decl);
         block(ce.rule, ce.off, `reads \`@${ev.name}\`, whose \`int\` / \`number\` type was refused, where that type matters — decided together with it (S239 r5 MED-R5): reported, untouched`);
-        withdrawn.add(ev.decl.name);
         const declared = typeof ev.decl.typeAnnotation === "string" && ev.decl.typeAnnotation.trim() !== "";
-        if (!declared) { refused.add(ev.decl.name); grew = true; }
+        if (!declared) { refused.add(ev.decl); grew = true; }
       }
     }
   }
@@ -3602,7 +3891,7 @@ export function fixS66(source, opts = {}) {
     const last = moves.lastIndexOf(true);
     if (last < 0) return null;
     const first = moves.indexOf(true);
-    if (seedUnits === undefined) seedUnits = seedPrefixUnits(filePath, src);
+    if (seedUnits === undefined) seedUnits = seedPrefixUnits(filePath, rd);
     if (seedUnits === null) return "the file's code units cannot be read, so what runs on either side of its declarations' seeds cannot be placed";
     // depth-0 `${ … }` blocks: their `let` / `const` statements are file-scope bindings (module init)
     const fileScope = new Set(unwrapCandidates.filter((x) => x && x.kind === "logic").map((x) => x.span?.start));
@@ -3666,7 +3955,7 @@ export function fixS66(source, opts = {}) {
   };
 
   const splitAroundDecls = (n, s, e) => {
-    const stmts = logicBlockStatements(filePath, src, s);
+    const stmts = logicBlockStatements(filePath, rd, s);
     if (!stmts || stmts.length === 0) return { reason: "its statements cannot be placed" };
     const declEdits = edits.filter((ed) => (ed.rule === "rhs-decl" || ed.rule === "const-cell") && ed.start >= s && ed.end <= e);
     if (declEdits.length === 0) return { reason: "no declaration in it is rewritten" };
@@ -3678,6 +3967,22 @@ export function fixS66(source, opts = {}) {
       const ed = declEdits.find((x) => x.start >= stmts[k].start && x.start < stmts[k].end);
       if (ed.start !== stmts[k].start || ed.end < stmts[k].end) return { reason: "a declaration's rewrite does not cover its whole statement" };
     }
+    // S487 item 1 (a): a statement that is an ITEM (impl#1 reads it as one of UNWRAP_ITEM_KINDS — a
+    // `type`, a `function`, an import, …) goes out with the declarations too. Left in a `${}` of its own,
+    // the next run unwraps it as an item-only block, so the first run's output was not its own fixpoint.
+    // The seed-order check above is unchanged: it judged every statement in the block, moved or not.
+    const body = Array.isArray(n.body) ? n.body : [];
+    const isItem = stmts.map((st) => {
+      const own = body.filter((x) => x && typeof x.span?.start === "number" && x.span.start >= st.start && x.span.start < st.end
+        && !(x.kind === "text" && !/\S/.test(x.value ?? "")));
+      return own.length > 0 && own.every((x) => UNWRAP_ITEM_KINDS.has(x.kind));
+    });
+    const withItems = layout(stmts.map((_, k) => moves[k] || isItem[k]), n, s, e, stmts);
+    return withItems.reason ? layout(moves, n, s, e, stmts) : withItems;
+  };
+
+  /** The split's edits: each run of statements `outside[k]` leaves the block, in place (S480). */
+  const layout = (moves, n, s, e, stmts) => {
     const lineStartOf = (off) => src.lastIndexOf("\n", off - 1) + 1;
     const blockLineStart = lineStartOf(s);
     const ind = /^[ \t]*$/.test(src.slice(blockLineStart, s)) ? src.slice(blockLineStart, s) : "";
@@ -3694,23 +3999,23 @@ export function fixS66(source, opts = {}) {
       const nl = src.indexOf("\n", stmts[b].end);
       if (nl < 0 || nl >= e - 1 && after) return { reason: "a declaration shares its line with the block's end" };
       if (!/^[ \t]*(\/\/[^\n]*)?$/.test(src.slice(stmts[b].end, nl))) return { reason: "a declaration shares its line with a statement after it" };
-      if (before) out.push({ start: ls0, end: ls0, text: `${ind}}\n`, rule: "unwrap-logic", detail: "split" });
+      if (before) out.push({ start: ls0, end: ls0, text: `${ind}}\n`, rule: "unwrap-logic", block: s, detail: "split" });
       else {
         // nothing before the run: the block's opener goes (as a plain unwrap deletes it)
         let os = s, oe = s + 2;
         const afterOpen = src.slice(oe).match(/^[ \t]*\n/);
         if (afterOpen) { oe += afterOpen[0].length; if (/^[ \t]*$/.test(src.slice(blockLineStart, s))) os = blockLineStart; }
         if (oe > ls0) return { reason: "the block's opener shares a line with a declaration" };
-        out.push({ start: os, end: oe, text: "", rule: "unwrap-logic", detail: "${" });
+        out.push({ start: os, end: oe, text: "", rule: "unwrap-logic", block: s, detail: "${" });
       }
-      if (after) out.push({ start: nl + 1, end: nl + 1, text: `${ind}\${\n`, rule: "unwrap-logic", detail: "split" });
+      if (after) out.push({ start: nl + 1, end: nl + 1, text: `${ind}\${\n`, rule: "unwrap-logic", block: s, detail: "split" });
       else {
         let cs = e - 1, ce = e;
         const closeLineStart = lineStartOf(cs);
         const afterClose = src.slice(ce).match(/^[ \t]*(\n|$)/);
         if (afterClose && /^[ \t]*$/.test(src.slice(closeLineStart, cs)) && closeLineStart > nl) { cs = closeLineStart; ce += afterClose[0].length; }
         if (cs <= nl) return { reason: "the block's closer shares a line with a declaration" };
-        out.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", detail: "}" });
+        out.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", block: s, detail: "}" });
       }
       k = b + 1;
     }
@@ -3750,7 +4055,7 @@ export function fixS66(source, opts = {}) {
     // statement before the block — refused when one of them writes what an initializer reads.
     const ownDecls = edits.filter((ed) => (ed.rule === "rhs-decl" || ed.rule === "const-cell") && ed.start >= s && ed.end <= e);
     if (ownDecls.length > 0) {
-      const stmts = logicBlockStatements(filePath, src, s);
+      const stmts = logicBlockStatements(filePath, rd, s);
       const hazard = !stmts ? "its statements cannot be placed, so the order its declarations' initializers read in cannot be checked"
         : seedHazard(s, stmts, stmts.map((st) => ownDecls.some((ed) => ed.start >= st.start && ed.start < st.end)));
       if (hazard) {
@@ -3767,8 +4072,8 @@ export function fixS66(source, opts = {}) {
     const closeLineStart = src.lastIndexOf("\n", cs - 1) + 1;
     const afterClose = src.slice(ce).match(/^[ \t]*(\n|$)/);
     if (afterClose && /^[ \t]*$/.test(src.slice(closeLineStart, cs)) && closeLineStart >= oe) { cs = closeLineStart; ce += afterClose[0].length; }
-    edits.push({ start: os, end: oe, text: "", rule: "unwrap-logic", detail: "${" });
-    edits.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", detail: "}" });
+    edits.push({ start: os, end: oe, text: "", rule: "unwrap-logic", block: s, detail: "${" });
+    edits.push({ start: cs, end: ce, text: "", rule: "unwrap-logic", block: s, detail: "}" });
   }
 
   // ---- safety net: a legacy form impl#1's AST did not surface is reported, never left silently ----
@@ -3850,7 +4155,10 @@ export function fixS66(source, opts = {}) {
     const badCount = structural && (!after || after.programs !== 1);
     let changedCodes = null;
     let notVerifiable = null;
-    if (before && after && !badCount) {
+    // S487 item 1 (c): every legacy declaration impl#1 read before, it reads the same after (with or
+    // without `verify` — a lost initializer need not change a code)
+    const declsChanged = !!(before && after && !badCount && before.decls !== after.decls);
+    if (before && after && !badCount && !declsChanged) {
       if (opts.verify !== false) {
         const ra = compiledReading(filePath, src, opts.auxSources);
         const a = ra?.codes ?? null;
@@ -3871,15 +4179,48 @@ export function fixS66(source, opts = {}) {
         if (fresh.length) changedCodes = fresh.map((c) => `+${c}`);
       }
     }
-    if (!before || !after || badCount || changedCodes || notVerifiable) {
+    if (!before || !after || badCount || declsChanged || changedCodes || notVerifiable) {
       const what = structural ? (structural.kind === "wrap" ? "program-wrap" : "program-move") : "unwrap-logic";
       const why = badCount
         ? "the restructured file does not parse to one top-level `<program>` (malformed source)"
+        : declsChanged ? "impl#1 reads a legacy declaration differently in the restructured file (its initializer, shape or annotation)"
         : notVerifiable ?? `impl#1 reads the restructured file differently (${changedCodes ? changedCodes.join(", ") : "front-end failure"})`;
       block(what, 0, `${why} — not restructured, no \`\${}\` unwrapped`);
       structural = null;
       for (let i = edits.length - 1; i >= 0; i--) if (isStructEdit(edits[i])) edits.splice(i, 1);
     }
+  }
+  // ---- S480 / S487 item 1 (b): no §66 declaration is left standing inside a `${}` -----------------
+  // S480: "a §66 cell declaration may not stand inside a `${}` logic block". A declaration rewritten in
+  // a top-level `${}` leaves it only through that block's unwrap / split edits; when they were refused
+  // (seed order, a shared line), withdrawn (impl#1 reads the restructured file differently) or never
+  // planned (a no-`<program>` file that is not wrapped — e.g. one with no top-level markup but a
+  // `<match>`), the rewrite is withdrawn too and reported. Left in place, the next run — which cannot read a §66 opener
+  // as a declaration — unwrapped the block, so a second run changed the first run's output.
+  const logicOf = (stack) => {
+    for (let i = stack.length - 1; i >= 0; i--) if (stack[i].kind === "logic" && !stack[i]._synthetic) return stack[i];
+    return null;
+  };
+  const leavesItsBlock = (L) => edits.some((ed) => ed.rule === "unwrap-logic" && ed.block === L.span?.start);
+  const IN_LOGIC = "a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched";
+  // By declaration node (S239 #2254 MED-1): every rewritten declaration is checked, including the
+  // first of two that share a name.
+  for (const [node, ce] of [...cellEdits]) {
+    const at = edits.indexOf(ce.ed);
+    if (at < 0) continue;
+    const L = logicOf(decls.find((d) => d.node === node)?.stack ?? []);
+    if (!L || leavesItsBlock(L)) continue;
+    edits.splice(at, 1);
+    cellEdits.delete(node);
+    block(ce.rule, ce.off, IN_LOGIC);
+  }
+  for (const { node, stack } of engines) {
+    const at = edits.findIndex((ed) => ed.rule === "engine-simple" && ed.start === node.span?.start);
+    if (at < 0) continue;
+    const L = logicOf(stack);
+    if (!L || leavesItsBlock(L)) continue;
+    edits.splice(at, 1);
+    block("engine-simple", node.span.start, IN_LOGIC);
   }
   const output = assemble(() => true, structural);
   if (structural?.kind === "wrap") applied.push({ rule: "program-wrap", line: 1, detail: `wrapped the file in ${WRAP_OPENER}` });
