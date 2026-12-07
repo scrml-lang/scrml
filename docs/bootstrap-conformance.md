@@ -11,26 +11,26 @@ Scope: **2044 of 2044 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 960 | 47.0% |
+| PASS | 968 | 47.4% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 11 | 0.5% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 607 | 29.7% |
-| UNSUPPORTED | 466 | 22.8% |
+| UNSUPPORTED | 458 | 22.4% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 971; of those, 960 hold (98.9%). Runtime half executed on the bootstrap for 329 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 979; of those, 968 hold (98.9%). Runtime half executed on the bootstrap for 333 case(s).
 
-- **Vacuous** passes: 20 of 960 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **940**.
+- **Vacuous** passes: 20 of 968 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **948**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 11; the other 11 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 466.
+UNSUPPORTED by reason: bootstrap-unsupported 458.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 587 · FAIL 11 · UNSUPPORTED 349. Twin holds 587 (non-vacuous 572). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 595 · FAIL 11 · UNSUPPORTED 341. Twin holds 595 (non-vacuous 580). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 7 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -193,7 +193,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | each | 26 | 1 | · | · | · | 25 | · | · | · |
 | element-refusal | 39 | 27 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 101 | 32 | · | · | · | 50 | 19 | · | · |
+| engine | 101 | 37 | · | · | · | 50 | 14 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 10 | 7 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
@@ -206,7 +206,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | hostmethod | 1 | 1 | · | · | · | · | · | · | · |
 | input | 2 | · | · | · | · | · | 2 | · | · |
 | invariant | 37 | 37 | · | · | · | · | · | · | · |
-| lifecycle | 69 | 43 | · | · | · | 15 | 11 | · | · |
+| lifecycle | 69 | 46 | · | · | · | 15 | 8 | · | · |
 | linear | 16 | 6 | · | · | · | · | 10 | · | · |
 | loop | 8 | 4 | · | · | · | 2 | 2 | · | · |
 | maps | 13 | · | · | · | · | 13 | · | · | · |
@@ -280,7 +280,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (960)
+### PASS / CODES-ONLY (968)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -580,10 +580,15 @@ none
 - `engine/initial-invalid-variant-pos` — PASS · TWIN
 - `engine/match-in-state-child-warns` — PASS · TWIN
 - `engine/mount-not-engine-pos` — PASS · TWIN
+- `engine/on-timeout` — PASS · TWIN
+- `engine/on-timeout-no-advance` — PASS · TWIN
 - `engine/onidle-duplicate-pos` — PASS · TWIN
 - `engine/onidle-invalid-variant-pos` — PASS · TWIN
 - `engine/onidle-legal-neg` — PASS · TWIN
 - `engine/onidle-misplaced-pos` — PASS · TWIN
+- `engine/ontimeout-invalid-target-pos` — PASS · TWIN
+- `engine/ontimeout-legal-neg` — PASS · TWIN
+- `engine/ontimeout-misplaced-markup-pos` — PASS · TWIN
 - `engine/ontimeout-misplaced-pos` — PASS · TWIN
 - `engine/phase-advance` — PASS · TWIN
 - `engine/rule-invalid-variant-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
@@ -762,11 +767,14 @@ none
 - `lifecycle/effect-no-deps-empty-list-pos` — PASS · TWIN
 - `lifecycle/effect-no-deps-neg` — PASS · TWIN
 - `lifecycle/effect-no-deps-pos` — PASS · TWIN
+- `lifecycle/effect-on-leave` — PASS · TWIN (also emitted, unasserted: E-DG-002)
+- `lifecycle/effect-ontransition-coexist` — PASS · TWIN
 - `lifecycle/effect-write-unproven-neg` — PASS · TWIN
 - `lifecycle/effect-writes-state-direct-pos` — PASS · TWIN
 - `lifecycle/effect-writes-state-function-value-pos` — PASS · TWIN
 - `lifecycle/effect-writes-state-neg` — PASS · TWIN
 - `lifecycle/effect-writes-state-transitive-pos` — PASS · TWIN
+- `lifecycle/on-transition-from` — PASS · TWIN
 - `lifecycle/pending-cell-cell-free-helper-loads-once-rt` — PASS
 - `lifecycle/pending-cell-helper-reset-then-write-wins-rt` — PASS (also emitted, unasserted: W-UNUSED-BINDING)
 - `lifecycle/pending-cell-reset-on-cycle-pos` — PASS
@@ -1243,7 +1251,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (466)
+### UNSUPPORTED (458)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1367,17 +1375,12 @@ none
 - `engine/internal-rule-not-composite-pos` — twin · bootstrap-unsupported: `internal:rule` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
 - `engine/mount-not-engine-neg` — twin · bootstrap-unsupported: a component written as a constant (`const Name = <…>`, §21.2 Form 2) — §66.15 writes a component as a declaration; neither form is in the bootstrap at logic-block level
 - `engine/msg-without-accepts-pos` — twin · bootstrap-unsupported: engine message arms (`.Msg :> …` in a `<Closed>` state-child body, §51.0.S.2.3) are not in the bootstrap
-- `engine/on-timeout` — twin · bootstrap-unsupported: `<onTimeout>` is a scrml structural element (§51.0.M), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
-- `engine/on-timeout-no-advance` — twin · bootstrap-unsupported: `<onTimeout>` is a scrml structural element (§51.0.M), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
-- `engine/ontimeout-invalid-target-pos` — twin · bootstrap-unsupported: `<onTimeout>` is a scrml structural element (§51.0.M), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
-- `engine/ontimeout-legal-neg` — twin · bootstrap-unsupported: `<onTimeout>` is a scrml structural element (§51.0.M), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
-- `engine/ontimeout-misplaced-markup-pos` — twin · bootstrap-unsupported: `<onTimeout>` is a scrml structural element (§51.0.M), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
-- `engine/ontransition-no-target-neg` — twin · bootstrap-unsupported: `<onTransition>` is a scrml structural element (§51.0.H), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
-- `engine/ontransition-no-target-pos` — twin · bootstrap-unsupported: `<onTransition>` is a scrml structural element (§51.0.H), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
+- `engine/ontransition-no-target-neg` — twin · bootstrap-unsupported: `log(…)` is a language built-in (§20.6: "`log(...args)` SHALL be a compiler-managed built-in") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-in
+- `engine/ontransition-no-target-pos` — twin · bootstrap-unsupported: `log(…)` is a language built-in (§20.6: "`log(...args)` SHALL be a compiler-managed built-in") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-in
 - `engine/payload-arity-mismatch-pos` — twin · bootstrap-unsupported: `id` on the state-child `<Dragging>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
 - `engine/payload-reserved-collision-pos` — twin · bootstrap-unsupported: `rule` is written twice on `<Done>` — the bootstrap reads one, so the other would be silently dropped; the SPEC names no rule for a repeated attribute, so it is refused: write it once
 - `engine/payload-unit-variant-pos` — twin · bootstrap-unsupported: `bogus` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
-- `engine/self-target-ontransition-pos` — twin · bootstrap-unsupported: `<onTransition>` is a scrml structural element (§51.0.H), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
+- `engine/self-target-ontransition-pos` — twin · bootstrap-unsupported: `log(…)` is a language built-in (§20.6: "`log(...args)` SHALL be a compiler-managed built-in") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-in
 - `engine/transitions-unknown-variant-neg` — twin · bootstrap-unsupported: `enum transitions block` (§14.4.0) is not in the bootstrap yet; it is refused here by name rather than misread — the engine form `<x:T=.V single>` with state-children carries the transition graph in t
 - `engine/transitions-unknown-variant-pos` — twin · bootstrap-unsupported: `enum transitions block` (§14.4.0) is not in the bootstrap yet; it is refused here by name rather than misread — the engine form `<x:T=.V single>` with state-children carries the transition graph in t
 - `engine/type-level-transitions-guard-neg` — twin · bootstrap-unsupported: `enum transitions block` (§14.4.0) is not in the bootstrap yet; it is refused here by name rather than misread — the engine form `<x:T=.V single>` with state-children carries the transition graph in t
@@ -1441,9 +1444,6 @@ none
 - `input/input-001-pos` — bootstrap-unsupported: `<keyboard>` is a scrml structural element (§36 input state), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `lifecycle/cleanup-error-call-expression` — bootstrap-unsupported: statements in a `${ … }` logic block inside markup are not in the bootstrap — they run once per mount of the element's scope (§7.6) in a render position, which may not write a cell (§17.3); move them 
 - `lifecycle/cleanup-happy-arrow-and-reference` — bootstrap-unsupported: statements in a `${ … }` logic block inside markup are not in the bootstrap — they run once per mount of the element's scope (§7.6) in a render position, which may not write a cell (§17.3); move them 
-- `lifecycle/effect-on-leave` — twin · bootstrap-unsupported: `effect=${…}` — an engine's `effect=` logic block (§51.0.H) is not in the bootstrap; on any other element `effect=` is a plain attribute, written `effect=(…)` (one expression, §5.2.4)
-- `lifecycle/effect-ontransition-coexist` — twin · bootstrap-unsupported: `effect=${…}` — an engine's `effect=` logic block (§51.0.H) is not in the bootstrap; on any other element `effect=` is a plain attribute, written `effect=(…)` (one expression, §5.2.4)
-- `lifecycle/on-transition-from` — twin · bootstrap-unsupported: `<onTransition>` is a scrml structural element (§51.0.H), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `lifecycle/pending-cell-locked-through-call-derived-pos` — bootstrap-unsupported: `who` is derived (a locked declaration whose initializer calls `cur()`, which the bootstrap counts as reading cells, §66.9 rule 3), and a derived cell cannot carry a lifecycle type — a lifecycle const
 - `lifecycle/request-data-is-some-if-attr-rt` — twin · bootstrap-unsupported: an index read `xs[i]` is in the bootstrap on a value of tape type (`T[…]`) — this value's type is not known to be one; annotate it
 - `lifecycle/request-data-is-some-value-bool-class-attr-rt` — twin · bootstrap-unsupported: an index read `xs[i]` is in the bootstrap on a value of tape type (`T[…]`) — this value's type is not known to be one; annotate it
