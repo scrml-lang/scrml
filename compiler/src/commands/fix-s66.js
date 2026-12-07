@@ -2824,7 +2824,8 @@ function parseWholeExpr(text, ctx) {
  *     so a legacy bare tail after a statement is refused).
  * Refused — never a guess — when any arm is anything else: a leaving arm (`return`, `fail`, `break`,
  * `continue`), an unannotated `let` / an annotated local, any other statement, a member of an object
- * literal, an arm holding a comment, an arm whose result type is undetermined, or arms of two base types.
+ * literal, an arm whose result type is undetermined, or arms of two base types. (An arm holding a comment is
+ * refused too, belt-and-braces: impl#1 strips comments from `rawArms`, so none reaches the check today.)
  */
 function inferMatchValueType(e, ctx) {
   const out = (why) => ({ outside: why });
@@ -2833,7 +2834,10 @@ function inferMatchValueType(e, ctx) {
   let acc = null;
   for (const raw of arms) {
     const arm = raw.trim().replace(/,\s*$/, "");
-    if (/\/\/|\/\*/.test(arm)) return out("a value `match` arm holding a comment");
+    // Belt-and-braces (#2267 NIT-3): impl#1 strips comments from `rawArms`, so this is unreachable today
+    // for a real comment; it is kept in case that changes, and reads only outside string literals (a
+    // `"http://…"` arm is a string, not a comment — it was refused).
+    if (/\/\/|\/\*/.test(blankStrings(arm))) return out("a value `match` arm holding a comment");
     const halves = splitTopLevel(arm, ":>");
     if (!halves || halves.length < 2) return out(`the value \`match\` arm \`${arm.slice(0, 40)}\``);
     const result = halves.slice(1).join(":>").trim();

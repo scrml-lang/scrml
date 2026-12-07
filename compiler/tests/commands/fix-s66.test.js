@@ -3026,6 +3026,12 @@ describe("§34 S487 — an untyped value `match` is typed from its arms", () => 
     expect(r.output).toContain("<label:string=(match @level {");
   });
 
+  test("#2267 NIT-3: a `//` or `/*` inside a string arm is not a comment — the arms are typed `:string`", () => {
+    const r = twice34(lvl(`    .Low :> "http://a",\n    .Mid :> "a /* b",\n    .High :> "c"`));
+    expect(reasons34(r)).toBe("");
+    expect(r.output).toContain("<label:string=(match @level {");
+  });
+
   test("one-line arms, a wildcard arm, an enum-variant result", () => {
     let r = twice34(lvl(`.Low :> "idle", _ :> "other"`));
     expect(r.output).toContain("<label:string=(match @level {");
