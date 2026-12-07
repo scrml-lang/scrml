@@ -12,7 +12,7 @@
     function firstOn(items) {
         for (const it of items) {
             if (it.on) {
-                return ?{`SELECT id, body FROM notes WHERE id = ${it.id}`}.get();
+                return ?{`SELECT id, body FROM notes WHERE id = ${it.id}`}.get() !{ _ :> not };
             }
         }
         return not;

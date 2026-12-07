@@ -2,7 +2,7 @@
     // Every admitted program-body form (S456 round 3): a spelled CREATE TABLE, ADD COLUMN,
     // an fts5 table with closed options, an index, a closed-list PRAGMA, transaction control, DML.
     ${
-        function setup() {
+        function setup()! -> SqlError {
             ?{`CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, msg TEXT NOT NULL DEFAULT '')`}.run();
             const cols = ?{`PRAGMA table_info(log)`}.all();
             if (cols.filter(c => c.name == "extra").length == 0) { ?{`ALTER TABLE log ADD COLUMN extra TEXT NOT NULL DEFAULT ''`}.run(); }
@@ -14,5 +14,5 @@
             return 1;
         }
     }
-    <button onclick=${ setup() }>setup</button>
+    <button onclick={ setup() !{ _ :> return }; }>setup</button>
 </program>

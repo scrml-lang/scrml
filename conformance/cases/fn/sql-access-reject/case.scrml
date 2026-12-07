@@ -1,7 +1,7 @@
 <program db="./test.db">
 ${
     fn loadName(id: int) {
-        let row = ?{`SELECT name FROM users WHERE id = ${id}`}.get();
+        let row = ?{`SELECT name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
         return row.name;
     }
 }

@@ -7,7 +7,7 @@ ${
     <trace> = ""
     <busy> = false
 
-    function save(id: number) {
+    function save(id: number)! -> SqlError {
         @busy = true;
         @trace = @trace + "start;";
         defer @trace = @trace + "D;";
@@ -19,7 +19,7 @@ ${
     }
 }
 <errorBoundary fallback={<p id="err">save failed</p>}>
-    <button id="go" onclick={ save(1) !{ .Transport(_) :> return }; }>Go</>
+    <button id="go" onclick={ save(1) !{ _ :> return }; }>Go</>
 </>
 <p id="out">${@trace}</p>
 <p id="busy">${@busy}</p>

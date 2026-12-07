@@ -6,7 +6,7 @@
     // so nothing scopes it. Refused.
     ${
         function stage() {
-            ?{`CREATE TEMP TABLE staging (id INTEGER, name TEXT, tenant_id TEXT)`}.run();
+            ?{`CREATE TEMP TABLE staging (id INTEGER, name TEXT, tenant_id TEXT)`}.run() !{ _ :> { return 0; } };
             return 1;
         }
     }

@@ -15,7 +15,7 @@
     // §8.10 Tier 2: the pre-fetch over `gone` (declared, never created) FAILS. The
     // failure is raised by the first read that runs — where the per-iteration query
     // would have failed — so a loop whose read is never reached does not fail.
-    function unreached() {
+    function unreached()! -> SqlError {
         let out = [];
         for (const it of [{ id: 7, on: false }, { id: 8, on: false }]) {
             if (it.on) {

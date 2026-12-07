@@ -6,7 +6,7 @@
     // The delete names no tenant table; the cascade reaches one.
     ${
         function go() {
-            ?{`DELETE FROM config WHERE k = 'c'`}.run();
+            ?{`DELETE FROM config WHERE k = 'c'`}.run() !{ _ :> { return "failed"; } };
             return "ok";
         }
     }

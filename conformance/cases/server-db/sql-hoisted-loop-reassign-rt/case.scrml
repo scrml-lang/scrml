@@ -19,7 +19,7 @@
     // (`row = ?{…}.get()`, a keywordless assignment) — directly in the body, inside
     // an `if`, and on a binding declared OUTSIDE the loop; unhandled and handled.
     // The hoisted lookup assigns the binding; it is never re-declared.
-    function direct(items) {
+    function direct(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -28,7 +28,7 @@
         }
         return out.join(",");
     }
-    function inIf(items) {
+    function inIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -39,7 +39,7 @@
         }
         return out.join(",");
     }
-    function outer(items) {
+    function outer(items)! -> SqlError {
         let out = [];
         let row = not;
         for (const it of items) {

@@ -19,7 +19,7 @@
     // (`id AS note_id`), or table-qualified (`n.id`) — and each row is exactly the
     // row the per-iteration query returns (no extra column). `.get()` is the FIRST
     // row the per-key query returns, in its own ORDER BY.
-    function bodyOnly(items) {
+    function bodyOnly(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.get();
@@ -27,7 +27,7 @@
         }
         return out.join(",");
     }
-    function viaAlias(items) {
+    function viaAlias(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT id AS note_id, body FROM notes WHERE id = ${it.id}`}.get();
@@ -35,7 +35,7 @@
         }
         return out.join(",");
     }
-    function viaQualified(items) {
+    function viaQualified(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT n.body FROM notes n WHERE n.id = ${it.id}`}.get();
@@ -43,7 +43,7 @@
         }
         return out.join(",");
     }
-    function firstTag(items) {
+    function firstTag(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT label FROM tags WHERE note_id = ${it.id} ORDER BY label`}.get();

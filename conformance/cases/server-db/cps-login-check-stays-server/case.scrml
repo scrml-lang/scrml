@@ -12,16 +12,16 @@
     // The login idiom: the query writes the cell, and the check that consumes the
     // row (including the stored hash) decides the cell's final value. Both run in
     // the server half of the split; only the final value comes back (§19.9.9.7).
-    function loginA(pass: string) {
+    function loginA(pass: string)! -> SqlError {
         @a = ?{`SELECT name, pw FROM users WHERE name = 'bob'`}.get();
         if (!vp(pass, @a.pw)) { @a = "REJECTED"; } else { @a = "WELCOME " + @a.name; }
     }
-    function loginB(pass: string) {
+    function loginB(pass: string)! -> SqlError {
         @b = ?{`SELECT name, pw FROM users WHERE name = 'bob'`}.get();
         if (!vp(pass, @b.pw)) { @b = "REJECTED"; } else { @b = "WELCOME " + @b.name; }
     }
-    <button id="wrong" onclick={ loginA("wrong-password"); }>wrong</button>
-    <button id="right" onclick={ loginB("right-password"); }>right</button>
+    <button id="wrong" onclick={ loginA("wrong-password") !{ _ :> return }; }>wrong</button>
+    <button id="right" onclick={ loginB("right-password") !{ _ :> return }; }>right</button>
     <p id="a">${@a}</p>
     <p id="b">${@b}</p>
 </program>

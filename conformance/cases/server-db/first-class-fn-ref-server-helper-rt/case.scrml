@@ -3,8 +3,7 @@ ${
     <total> = 0
     function sumAmounts(rows) {
         let s = 0;
-        let i = 0;
-        while (i < rows.length) { s = s + rows[i].amount; i = i + 1; }
+        for (row of rows) { s = s + row.amount; }
         return s;
     }
     function loadTotal() {

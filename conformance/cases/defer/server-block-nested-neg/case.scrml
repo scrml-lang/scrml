@@ -4,7 +4,7 @@
 </schema>
 ${
     <busy> = false
-    function save(id: number) {
+    function save(id: number)! -> SqlError {
         @busy = true;
         if (id > 0) {
             defer @busy = false;
@@ -14,7 +14,7 @@ ${
     function pureHelper(x: number) {
         return x + 1;
     }
-    function other(id: number) {
+    function other(id: number)! -> SqlError {
         @busy = true;
         defer @busy = false;
         if (id > 0) {
@@ -23,7 +23,7 @@ ${
         ?{`UPDATE tasks SET done = 1 WHERE id = ${id}`}.run();
     }
 }
-<button id="go" onclick={ save(1) !{ .Transport(_) :> return }; }>go</button>
-<button id="go2" onclick={ other(1) !{ .Transport(_) :> return }; }>go2</button>
+<button id="go" onclick={ save(1) !{ _ :> return }; }>go</button>
+<button id="go2" onclick={ other(1) !{ _ :> return }; }>go2</button>
 <p id="out">${@busy}</p>
 </program>
