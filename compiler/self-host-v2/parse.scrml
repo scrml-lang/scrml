@@ -6956,8 +6956,16 @@ ${
     // wordOpRefusal's report there ("valid JavaScript in a logic body") is reworded to say so.
     // Inside a `(`, `[`, `{` or template slot the operator is allowed again ([+In]) and keeps
     // its own report. (An arrow's concise body inherits [~In], so it stays at depth 0.)
+    // s487-parse-q8 (#2263 review NIT-1): so is a conditional's MIDDLE operand —
+    // `ConditionalExpression[In] : ShortCircuitExpression[?In] ? AssignmentExpression[+In] :
+    // AssignmentExpression[?In]` (ECMA-262 §13.14) — from a spaced `?` (the conditional; a glued
+    // one is propagation, §7.2.2 rule 4) to its `:`; `mid` counts the open ones. A `:` with none
+    // open is a type annotation's. (#2263 SPEC note) The report is E-PARSE-FOR-HEAD (§34): the
+    // form is a JavaScript syntax error for good, not an unbuilt feature (it was
+    // E-BOOTSTRAP-UNSUPPORTED, INTERIM).
     fn forInitIn(tp: TP, from: int) -> TP {
         let depth: int = 0;
+        let mid: int = 0;
         let at: int = -1;
         let i: int = from;
         for (; i < tp.i && i < tp.toks.length; ) {
@@ -6967,15 +6975,17 @@ ${
             if (x.cls == TC.Punct) {
                 if (tk(x, "(") || tk(x, "[") || tk(x, "{")) depth = depth + 1;
                 if (tk(x, ")") || tk(x, "]") || tk(x, "}")) depth = depth - 1;
+                if (depth == 0 && tk(x, "?") && i > from && !touching(tp.toks[i - 1], x)) mid = mid + 1;
+                if (depth == 0 && tk(x, ":") && mid > 0) mid = mid - 1;
             }
-            if (at < 0 && depth == 0 && isWordOp(x) && x.v == "in") at = x.start;
+            if (at < 0 && depth == 0 && mid == 0 && isWordOp(x) && x.v == "in") at = x.start;
             i = i + 1;
         }
         if (at < 0) return tp;
         let out: Diag[] = [];
         for (const d of tp.diags) {
             if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == at && d.message.startsWith("the `in` operator is not in the bootstrap yet")) {
-                out = out.concat([newDiag(d.code, "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript — ECMAScript reads that initializer without the `in` operator (so `for (let i = \"a\" in {}; i; )` is a JavaScript SyntaxError); to test a key, parenthesize it: `let i = (k in o)`. The `in` operator itself is not in the bootstrap yet (INTERIM: g-boot-expr-typeof-in-operators-s487)", d.file, d.span)]);
+                out = out.concat([newDiag("E-PARSE-FOR-HEAD", "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript — ECMAScript reads that initializer without the `in` operator (so `for (let i = \"a\" in {}; i; )` is a JavaScript SyntaxError, §49.2.1); to test a key, parenthesize it: `let i = (k in o)` (the `in` operator itself is not in the bootstrap yet: g-boot-expr-typeof-in-operators-s487)", d.file, d.span)]);
             } else {
                 out = out.concat([d]);
             }

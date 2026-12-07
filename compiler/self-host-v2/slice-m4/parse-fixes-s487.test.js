@@ -131,15 +131,19 @@ describe("#2259 NIT-1 — `?.` before a digit is `?` then the number (ECMA-262 �
 describe("#2259 NIT-2 — an unparenthesized `in` in a counted head's initializer is not JavaScript", () => {
   const inMsgs = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").map((d) => d.message);
 
+  // s487-parse-q8: the head's report is E-PARSE-FOR-HEAD (was E-BOOTSTRAP-UNSUPPORTED, INTERIM)
+  const headMsgs = (src) => errs(src).filter((d) => d.code === "E-PARSE-FOR-HEAD").map((d) => d.message);
+
   test("`for (let i = \"a\" in {}; i; )`: named as the SyntaxError it is, never \"valid JavaScript\" (red on #2259)", () => {
-    const ms = inMsgs(fnBody('for (let i = "a" in {}; i; ) {}'));
+    expect(inMsgs(fnBody('for (let i = "a" in {}; i; ) {}'))).toEqual([]);
+    const ms = headMsgs(fnBody('for (let i = "a" in {}; i; ) {}'));
     expect(ms.length).toBe(1);
     expect(ms[0]).toContain("unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript");
     expect(ms[0]).not.toContain("valid JavaScript");
   });
 
   test("the assignment initializer is the same (`for (i = k in o; …)`)", () => {
-    const ms = inMsgs(fnBody('let i = false; for (i = "a" in {}; i; ) {}'));
+    const ms = headMsgs(fnBody('let i = false; for (i = "a" in {}; i; ) {}'));
     expect(ms.length).toBe(1);
     expect(ms[0]).toContain("is not JavaScript");
   });
