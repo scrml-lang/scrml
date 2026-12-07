@@ -323,3 +323,22 @@ describe("the whole path — source to runtime", () => {
     });
   }, { timeout: 60000 });
 });
+
+// §51.0.F / §6.13.5: "A timed engine judges `rule=` at commit … `<onTransition>` (§51.0.H) runs, at the
+// commit" — the hook observes the committed write, not the held one (gap g-boot-timed-engine-residue-s479
+// part 2).
+describe("a `debounced=` engine — its `<onTransition>` runs at the commit (§6.13.5)", () => {
+  test("a held write fires nothing; its commit fires the hook once", async () => {
+    const src = P(`${PH}<phase:Phase=.Idle single debounced=1s>\n<Idle rule=.Loading>\n<onTransition to=.Loading>\${ @log = @log + 1 }</>\n</>\n<Loading rule=.Done></>\n<Done rule=.Idle></>\n<TimedOut rule=.Idle></>\n</>\nfunction load() { @phase = .Loading; }`,
+      `<p id="s">\${@phase}</p><p id="l">\${@log}</p><button id="go" onclick=load()>go</button>`);
+    const r = clean(src);
+    await withClock(r.core, "fh-timed", async (clock) => {
+      click(document.querySelector("#go"));
+      expect(text("#s")).toBe("Idle");
+      expect(text("#l")).toBe("0");
+      await clock.advance(1000);
+      expect(text("#s")).toBe("Loading");
+      expect(text("#l")).toBe("1");
+    });
+  }, { timeout: 60000 });
+});
