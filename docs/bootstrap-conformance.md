@@ -11,30 +11,30 @@ Scope: **2044 of 2044 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 957 | 46.8% |
+| PASS | 960 | 47.0% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 10 | 0.5% |
+| FAIL | 11 | 0.5% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 611 | 29.9% |
+| NOT-TWINNED | 607 | 29.7% |
 | UNSUPPORTED | 466 | 22.8% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 967; of those, 957 hold (99.0%). Runtime half executed on the bootstrap for 326 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 971; of those, 960 hold (98.9%). Runtime half executed on the bootstrap for 329 case(s).
 
-- **Vacuous** passes: 20 of 957 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **937**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 10; the other 10 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 960 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **940**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 11; the other 11 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
 UNSUPPORTED by reason: bootstrap-unsupported 466.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **943** — PASS 584 · FAIL 10 · UNSUPPORTED 349. Twin holds 584 (non-vacuous 569). Every twin verdict above is included in the bucket table.
-- `dialect.s66` overrides: 7 replace a twin's expectations · 14 exclude a case.
+Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 587 · FAIL 11 · UNSUPPORTED 349. Twin holds 587 (non-vacuous 572). Every twin verdict above is included in the bucket table.
+- `dialect.s66` overrides: 7 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 74 — rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -43,13 +43,11 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 - 51 — rhs-decl: compound cell with child declarations (Tier 2 — `…` rewrite owed)
 - 51 — rhs-decl: field of a compound cell (Tier 2 — `…` rewrite owed)
 - 49 — rhs-decl: `…` initializer needs a type (CTX — O35)
-- 36 — rhs-decl: a §66 declaration may not stand inside a `…` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `…` to unwrap it into — reported, untouched
 - 36 — rhs-decl: empty `…` needs an element type (CTX — O35)
+- 35 — rhs-decl: a §66 declaration may not stand inside a `…` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `…` to unwrap it into — reported, untouched
 - 21 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (its statements cannot be placed) — not unwrapped
-- 18 — engine-simple: `…` names the engine itself (§51.0.X — cross-file `…` mounting); §66.21 row 4 rewrites only `…` / `…` — left untouched
+- 20 — excluded by dialect.s66
 - 17 — spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
-- 14 — excluded by dialect.s66
-- 12 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `…`)
 - 12 — engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - 12 — rhs-decl: `…` — an instance of the state type `…` (§52), not a `…` cell: no §66.21 rule rewrites it (left untouched)
 - 11 — rhs-decl: declaration in a `…` logic block inside a `…` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
@@ -58,6 +56,7 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 - 8 — rhs-decl: object literal needs a struct type (CTX)
 - 8 — theme-body: `…` body (§66.17 — blocked on O17)
 - 7 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — needs a `…`)
+- 6 — engine-simple: `…` names the engine itself (§51.0.X — cross-file `…` mounting); §66.21 row 4 rewrites only `…` / `…` — left untouched
 - 6 — engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - 6 — engine-simple: nested engine (→ enum-valued child field, structural)
 - 6 — program-wrap: impl#1 reads the restructured file differently (+E-FOREIGN-LANG-IN-PROGRAM) — not restructured, no `…` unwrapped
@@ -73,6 +72,8 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 - 4 — rhs-decl: `…` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `…` cell needs a written `…`, rule 9); the row type is not mechanical (left untouched)
 - 4 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 5) — reported, untouched (write `…` or `…`)
 - 4 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 3 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 2 is not provably free of writes and calls — moving it could change the value it reads
+- 4 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 4 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order); a moved initializer is not provably free of writes and calls, so no code may change sides of its seed — and the statement on line 3 would (moving it could change the value either one reads)
+- 3 — const-cell: a §66 declaration may not stand inside a `…` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `…` to unwrap it into — reported, untouched
 - 3 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the member path `…` (O35(d) — needs a `…`)
 - 3 — engine-simple: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 3 — program-move: `…` outside `…` (where it renders is not mechanical)
@@ -84,8 +85,10 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 - 3 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the field `…` of an object literal (its struct type is not resolved here) (line 5) — reported, untouched (write `…` or `…`)
 - 3 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (no declaration in it is rewritten) — not unwrapped
 - 3 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order); a moved initializer is not provably free of writes and calls, so no code may change sides of its seed — and the statement on line 5 would (moving it could change the value either one reads)
+- 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a value `…` block arm whose value is a bare tail after a statement (E-ARM-TAIL-VALUE in the §66 dialect — `…` it, §18.5) (O35(d) — needs a `…`)
 - 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the call `…` (no declared, client-side, non-failable `…`) (O35(d) — needs a `…`)
 - 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the operator `…` (O35(d) — needs a `…`)
+- 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the statement `…` in a value `…` block arm (only `…` locals with an inferable initializer) (O35(d) — needs a `…`)
 - 2 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` with no declared parameter type (line 8) — reported, untouched (write `…` or `…`)
 - 2 — engine-simple: engine surface beyond the simple rule: effect (⚑ O5 surface)
 - 2 — engine-simple: engine surface beyond the simple rule: if (⚑ O5 surface)
@@ -105,7 +108,9 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 - 1 — const-cell: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — const-cell: initializer extent could not be verified against impl#1's AST
 - 1 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: `…` (its declaration is not rewritten) (O35(d) — needs a `…`)
+- 1 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'object' (O35(d) — needs a `…`)
 - 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 6) — reported, untouched (write `…` or `…`)
+- 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the file / project holds a §49 loop head (`…` / `…`) impl#1 does not read as a loop — reported, untouched (write `…` or `…`)
 - 1 — engine-simple: `…` impl#1's front end did not surface as an engine declaration (left untouched)
 - 1 — engine-simple: engine surface beyond the simple rule: effect, derived (⚑ O5 surface)
 - 1 — inline-typed-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
@@ -160,9 +165,7 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 - 1 — unwrap-logic: impl#1 reads the restructured file differently (+E-TYPE-046) — not restructured, no `…` unwrapped
 - 1 — unwrap-logic: impl#1 reads the restructured file differently (+W-INTERP-IN-RAW-CONTENT) — not restructured, no `…` unwrapped
 - 1 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (the declaration on line 5 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the file-scope binding on line 23 is not provably free of writes and calls — moving it could change the value it reads) — not unwrapped
-- 1 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 10 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 5 is not provably free of writes and calls — moving it could change the value it reads
 - 1 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 2 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the file-scope binding on line 4 is not provably free of writes and calls — moving it could change the value it reads
-- 1 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 4 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order); a moved initializer is not provably free of writes and calls, so no code may change sides of its seed — and the statement on line 3 would (moving it could change the value either one reads)
 - 1 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 4 is not provably free of writes and calls — moving it could change the value it reads
 - 1 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 5 is not provably free of writes and calls — moving it could change the value it reads
 - 1 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 7 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order); a moved initializer is not provably free of writes and calls, so no code may change sides of its seed — and the statement on line 6 would (moving it could change the value either one reads)
@@ -190,7 +193,7 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 | each | 26 | 1 | · | · | · | 25 | · | · | · |
 | element-refusal | 39 | 27 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 101 | 31 | · | · | · | 51 | 19 | · | · |
+| engine | 101 | 32 | · | · | · | 50 | 19 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 10 | 7 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
@@ -208,10 +211,10 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 | loop | 8 | 4 | · | · | · | 2 | 2 | · | · |
 | maps | 13 | · | · | · | · | 13 | · | · | · |
 | markup-handler | 89 | 31 | · | · | · | 55 | 3 | · | · |
-| match-block | 27 | 18 | · | · | · | 6 | 3 | · | · |
+| match-block | 27 | 19 | · | · | · | 5 | 3 | · | · |
 | match-codes | 35 | 26 | · | · | · | 6 | 3 | · | · |
-| match-identifier | 1 | · | · | · | · | 1 | · | · | · |
-| match-leave | 46 | 28 | · | · | · | 9 | 9 | · | · |
+| match-identifier | 1 | · | · | 1 | · | · | · | · | · |
+| match-leave | 46 | 29 | · | · | · | 8 | 9 | · | · |
 | md | 18 | 1 | · | · | · | 3 | 14 | · | · |
 | meta | 67 | 64 | · | · | · | 3 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
@@ -241,7 +244,7 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (10)
+### FAIL (11)
 
 - `channel/handler-onclient-arity` (twin · twin-extra-error)
   - twin emitted unasserted error(s): E-CHANNEL-HANDLER-SHADOW, E-PARAM-TYPE-REQUIRED
@@ -261,6 +264,10 @@ NOT-TWINNED by reason (611 cases; a case counts once per distinct reason):
   - E-LOOP-WHILE-RETIRED: `while` is not a scrml loop — write `for (cond) { … }`: a `for` with a condition head runs while the condition is true (§49.1, §49.4.1)
 - `defer/outside-function-when-body-neg` (twin · twin-extra-error)
   - twin emitted unasserted error(s): E-EFFECT-WRITES-STATE, E-PARAM-TYPE-REQUIRED
+- `match-identifier/giti-016` (twin · parse-reject)
+  - E-PARSE-LOCAL: expected a name after `let` / `const`
+  - E-PARSE-EXPR: expected an expression, found `/(\d+)/`
+  - E-PARSE-EXPECTED: expected `{` to open the `match` arms, found `given`
 - `reactive/server-fn-derived-read-error` (twin · codes)
   - missing E-REACTIVE-003
   - severity: E-REACTIVE-003 did not fire (expected error)
@@ -273,7 +280,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (957)
+### PASS / CODES-ONLY (960)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -566,6 +573,7 @@ none
 - `endpoint/typed-attr-declaration-neg` — PASS
 - `endpoint/wildcard-exhaustive` — PASS
 - `engine/e-engine-rule-quoted-pos` — PASS
+- `engine/engine-derived` — PASS · TWIN
 - `engine/engine-var-duplicate-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `engine/engine-var-duplicate-pos` — PASS · TWIN
 - `engine/initial-invalid-variant-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
@@ -848,6 +856,7 @@ none
 - `match-block/value-decl-block-arm-raw` — PASS · TWIN
 - `match-block/value-decl-block-arm-variant` — PASS · TWIN
 - `match-block/value-decl-block-arm-void-tail-neg` — PASS · TWIN
+- `match-block/value-form-derived` — PASS · TWIN
 - `match-block/wildcard` — PASS · TWIN
 - `match-codes/e-match-012-tnot-else-exhaustive-neg` — PASS · TWIN
 - `match-codes/e-match-012-tnot-missing-not-arm-pos` — PASS · TWIN
@@ -892,6 +901,7 @@ none
 - `match-leave/failable-stmt-arm-braced-fail-propagates` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/failable-stmt-arm-braced-return-leaves-fn` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `match-leave/given-arm-body-lowered` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED)
+- `match-leave/given-arm-in-derived-match` — PASS · TWIN (also emitted, unasserted: E-DG-002, W-GIVEN-PRESENCE-DEPRECATED)
 - `match-leave/given-arm-in-expression-position-match` — PASS · TWIN (also emitted, unasserted: E-DG-002, W-GIVEN-PRESENCE-DEPRECATED)
 - `match-leave/given-arm-in-lambda-body-reads-param-no-false-scope-error` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED)
 - `match-leave/given-arm-legacy-arrow-keeps-body` — PASS · TWIN (also emitted, unasserted: W-GIVEN-PRESENCE-DEPRECATED, W-MATCH-ARROW-LEGACY)
@@ -1702,7 +1712,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (611)
+### NOT-TWINNED (607)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -1901,7 +1911,6 @@ none
 - `engine/derived-machine-unprojected-variant-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
 - `engine/derived-machine-write-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
 - `engine/derived-machine-write-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/engine-derived` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
 - `engine/external-transition-resets-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/history-fresh-reset-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/history-restore-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
@@ -1911,12 +1920,12 @@ none
 - `engine/initial-cell-undeclared-neg` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/initial-cell-undeclared-pos` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/internal-transition-preserves-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
-- `engine/machine-alternation-binding-parity-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/machine-alternation-binding-parity-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/machine-guard-undefined-self-field-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/machine-guard-undefined-self-field-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/machine-rule-binding-unit-variant-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/machine-rule-binding-unit-variant-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
+- `engine/machine-alternation-binding-parity-neg` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
+- `engine/machine-alternation-binding-parity-pos` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
+- `engine/machine-guard-undefined-self-field-neg` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
+- `engine/machine-guard-undefined-self-field-pos` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
+- `engine/machine-rule-binding-unit-variant-neg` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
+- `engine/machine-rule-binding-unit-variant-pos` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
 - `engine/message-dispatch` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `engine/message-effect` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@total` has a use whose type is not mec
 - `engine/message-payload` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
@@ -1924,12 +1933,12 @@ none
 - `engine/msg-unknown-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `engine/nested-engine-inner-transition-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/payload-binding-neg` — not mechanical: program-move: `text` outside `<program>` (where it renders is not mechanical)
-- `engine/replay-cross-machine-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/replay-cross-machine-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/replay-log-not-reactive-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/replay-log-not-reactive-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/replay-target-not-machine-bound-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/replay-target-not-machine-bound-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
+- `engine/replay-cross-machine-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `engine/replay-cross-machine-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `engine/replay-log-not-reactive-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `engine/replay-log-not-reactive-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `engine/replay-target-not-machine-bound-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `engine/replay-target-not-machine-bound-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `engine/s437-braceless-else-in-effect-bodies` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@n` has a use whose type is not mechani
 - `engine/statechild-component-generic-closer-in-element-rt` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `equality/map-key-comparable-clean` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
@@ -2082,19 +2091,17 @@ none
 - `markup-handler/s462-handler-if-else-template-cell-true` — excluded (dialect.s66): impl#1-only newline-shape guard (S469 PA call, dpa-073 F5): this case pins how impl#1 splits a braceless if / else written on one line with NO `;` — a newline-terminated shape the bootstrap refuses by construction (E
 - `markup-handler/s462-handler-nested-if-else` — excluded (dialect.s66): impl#1-only newline-shape guard (S469 PA call, dpa-073 F5): this case pins how impl#1 splits a braceless if / else written on one line with NO `;` — a newline-terminated shape the bootstrap refuses by construction (E
 - `markup-handler/s462-handler-while-body-if-else` — excluded (dialect.s66): impl#1-only newline-shape guard (S469 PA call, dpa-073 F5): this case pins how impl#1 splits a braceless if / else written on one line with NO `;` — a newline-terminated shape the bootstrap refuses by construction (E
-- `match-block/block-arm-nested-assignment-fidelity` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
-- `match-block/block-arm-tail-after-block-statement` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
-- `match-block/member-assign-tail-voids-all-paths` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
-- `match-block/value-form-block-arm-all-paths` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
-- `match-block/value-form-block-arm-derived-reactive` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
-- `match-block/value-form-derived` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
+- `match-block/block-arm-nested-assignment-fidelity` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the statement `let a = 0` in a value `match` block arm (only `const` locals with an inferable initializer) (O35(d) — needs a `:T`) · const-cell: non-l
+- `match-block/block-arm-tail-after-block-statement` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the statement `let a = 0` in a value `match` block arm (only `const` locals with an inferable initializer) (O35(d) — needs a `:T`) · const-cell: non-l
+- `match-block/member-assign-tail-voids-all-paths` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'object' (O35(d) — needs a `:T`)
+- `match-block/value-form-block-arm-all-paths` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a value `match` block arm whose value is a bare tail after a statement (E-ARM-TAIL-VALUE in the §66 dialect — `lift` it, §18.5) (O35(d) — needs a `:T`
+- `match-block/value-form-block-arm-derived-reactive` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a value `match` block arm whose value is a bare tail after a statement (E-ARM-TAIL-VALUE in the §66 dialect — `lift` it, §18.5) (O35(d) — needs a `:T`
 - `match-codes/e-match-effect-forbidden-neg` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `match-codes/e-match-effect-forbidden-pos` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `match-codes/e-match-on-required-neg` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `match-codes/e-match-on-required-pos` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `match-codes/e-match-ontransition-forbidden-neg` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `match-codes/e-match-ontransition-forbidden-pos` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
-- `match-identifier/giti-016` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`)
 - `match-leave/arm-body-ends-at-line-break-neg` — excluded (dialect.s66): impl#1-legacy newline shape (S469, dpa-073 F5): pins how impl#1 ends a single-expression arm body at a line break. The arm `.A :> return;` is followed by an orphan `"orphan",` line at arm level, which impl#1 reports 
 - `match-leave/dpa068-engine-msg-arm-bare-return-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `match-leave/dpa068-stmt-bare-return-newline-list` — excluded (dialect.s66): impl#1-only guard (s469-impl1-arm-commas): the arm list is written NEWLINE-separated on purpose, to keep impl#1's carried newline-list reading covered after the conformance comma migration; the bootstrap enforces the
@@ -2102,7 +2109,6 @@ none
 - `match-leave/engine-msg-arm-inner-loop-and-default-param-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `match-leave/engine-msg-arm-return-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
 - `match-leave/expr-arm-continuation-joins` — excluded (dialect.s66): impl#1-legacy newline shape (S469, dpa-073 F5): pins impl#1's continuation of a single-expression arm body past a line break that ends in `+` (`.Boom(m) :> "a:" +⏎ m,`). The arm-comma codemod (f0c9d4bb7) gave the arm
-- `match-leave/given-arm-in-derived-match` — not mechanical: const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr' (O35(d) — needs a `:T`) · unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaratio
 - `match-leave/top-level-raw-and-handler-arm-return-neg` — not mechanical: unwrap-logic: top-level `${}` holding a legacy declaration also holds a `match-stmt` statement, which impl#1 reads differently outside `${}` (S441), and the block cannot be split around the declarations (the declaration on l
 - `md/component-body-md` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `md/component-text-slot-in-each` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -2221,9 +2227,9 @@ none
 - `refinement/shared-collection-delta-reject-rt` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · rhs-decl: written sequence — its grants are the l
 - `refinement/ssr-seed-legit-accept-neg` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadNames(…)` (no declared, client-side, non
 - `refinement/ssr-seed-refused-keeps-initial-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadNames(…)` (no declared, client-side, non
-- `refinement/subset-dead-arm-pos` — not mechanical: rhs-decl: type `Role oneOf([.Admin, .Editor])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · const-cell: non-lite
-- `refinement/subset-narrowed-exhaustive-neg` — not mechanical: rhs-decl: type `Role oneOf([.Admin, .Editor])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · const-cell: non-lite
-- `refinement/subset-notin-dead-arm-pos` — not mechanical: rhs-decl: type `Role notIn([.Guest])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · const-cell: non-literal initi
+- `refinement/subset-dead-arm-pos` — not mechanical: rhs-decl: type `Role oneOf([.Admin, .Editor])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · unwrap-logic: top-le
+- `refinement/subset-narrowed-exhaustive-neg` — not mechanical: rhs-decl: type `Role oneOf([.Admin, .Editor])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · unwrap-logic: top-le
+- `refinement/subset-notin-dead-arm-pos` — not mechanical: rhs-decl: type `Role notIn([.Guest])` has a space at its top level that is not a union's `|` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only) · unwrap-logic: top-level `${}`
 - `refinement/union-nonprimitive-member-accept-neg` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `refinement/union-shaped-member-reject-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants) · unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 6 would be seeded when the p
 - `server-db/cps-batch-field-write-refused` — not mechanical: rhs-decl: object literal needs a struct type (CTX)
