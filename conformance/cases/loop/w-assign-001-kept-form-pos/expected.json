@@ -1,0 +1,13 @@
+{
+  "id": "loop-w-assign-001-kept-form-pos",
+  "description": "§50 KEPT form, clean — an assignment in its own parentheses as the whole `if` condition (`if ((ok = 2 > 1))`) compiles with no E-ASSIGN-POSITION, no retired W-ASSIGN-001 and no other error, and its value is the assigned value (the branch runs, and `ok` stays bound to true after it: 10). Companion to loop/w-assign-001-severity-pos (S487, s487-case-lows; #2265 review L3): that case pins the single-parenthesized `if (x = 5)` refused with E-ASSIGN-POSITION, and this one pins that the double-parenthesized form is NOT, so a compiler that emits E-ASSIGN-POSITION for every value-position assignment cannot pass both. The condition is a `bool` (`2 > 1`) so E-COND-NOT-BOOLEAN (§42.4) stays out of the way. The bootstrap builds the kept form for a `let` local target (S474, s474-boot-key-and-assign-head; g-boot-assign-as-expression-unbuilt-s473 is narrowed to the cell target), so it PASSES there, runtime half included; dropping the inner parentheses makes it emit E-ASSIGN-POSITION and fail the case (mutation-checked). impl#1 accepts §50 whole and passes too.",
+  "language-version": "1.0",
+  "spec": "§50, §50.2.3, §34",
+  "rationale": "§50 (S473 D10 amendment): 'In scrml, an assignment is an expression in exactly one place: wrapped in its own parentheses inside a `for (…)` / `if (…)` / `else if (…)` condition head (`for ((m = re.exec(str)) is given)`, `if ((x = e))`). Anywhere else an assignment used as a value is `E-ASSIGN-POSITION`. The result of the kept assignment expression is the assigned value.' §34 row E-ASSIGN-POSITION: 'An assignment used as a value anywhere except the kept form — an assignment in its own parentheses inside a `for (…)` / `if (…)` / `else if (…)` condition head'. Provenance: ruling:user-voice-scrml.md S473 D10 '§50 keeps only the double-parenthesized assignment-in-condition head; other assignment-as-expression forms are refused.' · D29 'E-ASSIGN-POSITION follows D10.'",
+  "expect": {
+    "codes": [],
+    "notCodes": ["E-ASSIGN-POSITION", "W-ASSIGN-001"],
+    "notCodePrefixes": ["E-"],
+    "domAnchored": [{ "selector": "#o", "text": "10" }]
+  }
+}

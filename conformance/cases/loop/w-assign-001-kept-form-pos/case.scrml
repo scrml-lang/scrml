@@ -1,0 +1,12 @@
+<program>
+    function pick() -> int {
+        let ok = false;
+        let n = 0;
+        if ((ok = 2 > 1)) {
+            n = 1;
+        }
+        if (ok) { n = n * 10; }
+        return n;
+    }
+    <p id="o">${pick()}</p>
+</program>
