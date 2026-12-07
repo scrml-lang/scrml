@@ -3132,3 +3132,26 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2242 verdict=finding by=S486-bryan date=2026-12-05 probe=S239 CLEAN at 554b99108 (no wrong rewrite; idempotence 1,670 sources); review ~/.cache/scrml/review/s486-2242rev/review.md -->
 <!-- @review pr=2244 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
 <!-- @review pr=2245 verdict=carve-out by=S486-bryan date=2026-12-05 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2246 verdict=carve-out by=S487-bryan date=2026-12-07 probe=wrap PR (docs only) -->
+<!-- @review pr=2247 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2248 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 FINDINGS LOW/NIT at 2de2fc688; LOW-1/2 gap-text fixed by PA; ~/.cache/scrml/review/s487-2248rev/review.md -->
+<!-- @review pr=2249 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 r0 MED-1+LOW-1 → r1 10714c743 re-review CLEAN; ~/.cache/scrml/review/s487-2249rev/review-r1.md -->
+<!-- @review pr=2250 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 LOW-only at ef66aa15e; ~/.cache/scrml/review/s487-2250rev/review.md -->
+<!-- @review pr=2251 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 r0 MED (ruling-resolved per SPEC) → r1 353db2492 CLEAN; ~/.cache/scrml/review/s487-2251rev/review-r1.md -->
+<!-- @review pr=2252 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2253 verdict=clean by=S487-bryan date=2026-12-07 probe=S239 CLEAN at e4c944b0e (13.7k-program gate-list identity); ~/.cache/scrml/review/s487-2253rev/review.md -->
+<!-- @review pr=2254 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 r0 MED → r1 MED → r2 be087b365 CLEAN; ~/.cache/scrml/review/s487-2254rev/review-r2.md -->
+<!-- @review pr=2255 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2256 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 r0 2 MED → r1 MED regression → r2 41c6fe613 LOW-only; ~/.cache/scrml/review/s487-2256rev/review-r2.md -->
+<!-- @review pr=2257 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 LOW-only at dc3d5efaf; ~/.cache/scrml/review/s487-2257rev/review.md -->
+<!-- @review pr=2258 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2259 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 LOW-only at f4322f6e5; ~/.cache/scrml/review/s487-2259rev/review.md -->
+<!-- @review pr=2260 verdict=finding by=S487-bryan date=2026-12-07 probe=case review 1 MED + 4 LOW → PA text-only fix 611fe8f6a (diff-checked, impl#1 1789/255/0); ~/.cache/scrml/review/s487-2260rev/review.md -->
+<!-- @review pr=2261 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2262 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 r0 HIGH (admit fast path) → r1 d293993f1 revert, PA diff-checked; ~/.cache/scrml/review/s487-2262rev/review.md -->
+<!-- @review pr=2263 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 LOW-only at 592e45040; ~/.cache/scrml/review/s487-2263rev/review.md -->
+<!-- @review pr=2264 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2265 verdict=finding by=S487-bryan date=2026-12-07 probe=case review LOW-only at 00fefdf57; ~/.cache/scrml/review/s487-2265rev/review.md -->
+<!-- @review pr=2266 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
+<!-- @review pr=2267 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 LOW-only at f4301d382; ~/.cache/scrml/review/s487-2267rev/review.md -->
+<!-- @review pr=2268 verdict=carve-out by=S487-bryan date=2026-12-07 probe=SPEC/case/gap text only; PA read SPEC hunks vs rulings; impl#1+bootstrap verdicts unchanged -->

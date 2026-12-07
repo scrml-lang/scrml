@@ -2,6 +2,16 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S487 — 2026-12-06 → 12-07 (bryan · theRog): bootstrap SQLite ownership + data root (§8.1.1/§47.14) with a per-database seed gate, parse/lex hygiene (ECMAScript whitespace, invisible chars named, typeof/in/instanceof read, `.5`), analyze folds, iterative lower gate walk, translator rounds (reset-on, idempotence, node-keyed tables, untyped value `match`, §7.6 duplicates), conformance case migration (Track M), seven owner rulings applied after full re-verification; 16 PRs + bot regens; bootstrap conformance PASS 942 → ~960 (+8 pending in #2269)
+
+- **Bootstrap SQLite:** #2251 ownership (only an owning handle creates; referencing handle fails loudly; SCRML_DATA_DIR) · #2256 seed gate (empty/half seed stays awaiting; inspected file IS the served file — admitSeed; moved build per-use; W-DB-PATH-RESOLVES-ELSEWHERE; item 4 reverted to 500 per ruling Q7 — the PR title is stale) · #2262 adopt replaces, tenantScan no-write read, async seed busy wait, un-adopted close without checkpoint (its admit fast path reverted after a HIGH).
+- **Bootstrap parse/lex:** #2250 readerLost `;` window, ECMAScript WhiteSpace, invisible chars named, BigInt INTERIM · #2259 bracket rule, typeof/in/instanceof parsed then refused by name, `.5` in value position · #2263 fix-its quoted as written, `a?.5:1` pinned to §7.2.2 rule 4.
+- **Bootstrap analyze/lower:** #2249 held folds + #2229/#2243 residuals · #2257 `<db>` in the §24.5 fault walk, §18.3 settles rule · #2253 iterative lower gate walk.
+- **`scrml fix` (Track M):** #2248 · #2254 (conformance idempotence, §6.8.4 reset-on rule, node-keyed tables; PASS 942→953) · #2267 (reads-nothing §66 lift, §7.6 duplicates, untyped value `match` → `:T`; +3 PASS).
+- **Conformance cases:** #2260 + #2265 (while/do-while/`?{}`/client→server-call migrations; W-ASSIGN-001 → E-ASSIGN-POSITION in §50.8.1) · #2268 rulings applied (SPEC §53.11, §8.9.2 item 1, §8.7, §66.21; Q1/Q3/Q5 cases + gaps).
+- **Rulings (user-voice §S487):** Q1 named-machine cases, Q2 untyped match, Q3 markup-branch style, Q5 closed-region not a gap, Q6 refinement-trap writes stand, Q7 unopenable db = 500, Q8 `.5 :>` SPEC-admitted (build owed). Open: Q1(d) retire the §51.3 named arrow body.
+- **In flight:** #2269 engine `<onTimeout>`/`<onTransition>`/`effect=` (+8 PASS; r1 in re-review).
+
 ## S486 — 2026-12-05 → 12-06 (bryan · theRog): O38 ruled (program bodies are item positions), `@apply` in the bootstrap, `given` guards, block arms in value `match`, void value-arm error, numeric-literal hygiene, `scrml fix` decides `:int`/`:number` from uses, and the inert-`<template>` form-gate arc (incl. two validation fail-opens closed); ~22 PRs + bot regens; bootstrap conformance PASS 917 → 942
 
 Rulings are in user-voice §S486 (O38 item position; on-mount case migrate; given-after-pattern refused INTERIM; four `@apply` rulings; void value-arm E-TYPE-001; `scrml fix` int from uses; inert template not gated). PA calls on the owner veto list are in the S486 hand-off §3.
