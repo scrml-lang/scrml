@@ -2125,11 +2125,14 @@ describe("§25 S486 fix-engines — the declaration locator reads impl#1's token
   const NOT_VERIFIED = "initializer extent could not be verified";
   const levelDecl = `type Level:enum = { Low, High }\n<program>\n<level>: Level = .Low\n`;
 
-  test("an untyped multi-line value `match` is located; it is reported for its real reason (outside §66.3 rule 5's set)", () => {
+  test("an untyped multi-line value `match` is located; typed from its arms (S487 item 5) or reported for its real reason", () => {
     const r = fix(`${levelDecl}const <label> = match @level {\n    .Low :> "green",\n    .High :> "red"\n}\n<p>\${@label}</p>\n</program>\n`);
     expect(reasons(r)).not.toContain(NOT_VERIFIED);
-    expect(reasons(r)).toContain("outside §66.3 rule 5's inferable set: an initializer of kind 'match-expr'");
-    expect(r.output).toContain("const <label> = match @level {");
+    expect(r.output).toContain(`<label:string=(match @level {\n    .Low :> "green",\n    .High :> "red"\n})/>`);
+    const r2 = fix(`${levelDecl}const <label> = match @level {\n    .Low :> "green",\n    .High :> 1\n}\n<p>\${@label}</p>\n</program>\n`);
+    expect(reasons(r2)).not.toContain(NOT_VERIFIED);
+    expect(reasons(r2)).toContain("outside §66.3 rule 5's inferable set: value `match` arms of types `string` and `int`");
+    expect(r2.output).toContain("const <label> = match @level {");
   });
 
   test("an annotated value `match` is rewritten to the parenthesized opener expression (§66.2), idempotently", () => {
@@ -3032,7 +3035,8 @@ describe("§34 S487 — an untyped value `match` is typed from its arms", () => 
     for (const a of arms) {
       const src = lvl(a);
       const r = fix(src);
-      expect([a, reasons34(r)]).toEqual([a, expect.stringContaining(OUT)]);
+      // (the comment shape is refused earlier: the declaration locator cannot verify its extent)
+      expect([a, reasons34(r)]).toEqual([a, expect.stringContaining(a.includes("//") ? "could not be verified" : OUT)]);
       expect([a, r.output.includes("const <label> = match @level {")]).toEqual([a, true]);
     }
   });

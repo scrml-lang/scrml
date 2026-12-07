@@ -2759,9 +2759,114 @@ function inferOwnValueType(e, ctx) {
       }
       return out("a call whose return type is not declared");
     }
+    case "match-expr":
+      return inferMatchValueType(e, ctx);
     default:
       return out(`an initializer of kind '${e.kind}'`);
   }
+}
+
+/**
+ * Split `text` at each top-level occurrence of `sep` (outside strings and `(…)` / `[…]` / `{…}`).
+ * Returns null when a string or a bracket does not close.
+ */
+function splitTopLevel(text, sep) {
+  const parts = [];
+  let from = 0;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const j = skipString(text, i);
+      if (j <= i || j > text.length) return null;
+      i = j;
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      const j = skipBalanced(text, i);
+      if (j <= i || j > text.length || !")]}".includes(text[j - 1])) return null;
+      i = j;
+      continue;
+    }
+    if (ch === ")" || ch === "]" || ch === "}") return null;
+    if (text.startsWith(sep, i)) { parts.push(text.slice(from, i)); i += sep.length; from = i; continue; }
+    i++;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
+/** One expression's text read by impl#1's expression parser — null unless it reads ALL of it. */
+function parseWholeExpr(text, ctx) {
+  let e = null;
+  try {
+    e = captureTrailingContentWarnings(() => parseExprToNode(text, ctx?.filePath ?? "t.scrml", 0)).result;
+  } catch { e = null; }
+  return e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e) ? e : null;
+}
+
+/**
+ * §66.3 rule 5 for an untyped value `match` (§18) — ruling:user-voice-scrml.md-S487-q2-untyped-match:
+ * each arm's value is typed by the existing inference and the arms are joined to ONE base type, as the
+ * ternary (e) is (`int` with `number` → `number`; an `int` result stays undecided — decided from the
+ * cell's uses, S486). impl#1 keeps a value match's arms as raw text (`rawArms`), so each arm is read
+ * here: `PATTERN :> RESULT`, split at its first top-level `:>`; the RESULT is
+ *   - an expression impl#1's expression parser reads whole, typed by inferOwnValueType; or
+ *   - a `{ … }` block whose statements are `const NAME = EXPR` locals (EXPR inferable) and whose tail is
+ *     an inferable expression or the NAME of one of those locals (the block's value, §18.5).
+ * Refused — never a guess — when any arm is anything else: a leaving arm (`return`, `fail`, `break`,
+ * `continue`), an unannotated `let` / an annotated local, any other statement, a member of an object
+ * literal, an arm holding a comment, an arm whose result type is undetermined, or arms of two base types.
+ */
+function inferMatchValueType(e, ctx) {
+  const out = (why) => ({ outside: why });
+  const arms = Array.isArray(e.rawArms) ? e.rawArms : null;
+  if (!arms || arms.length === 0 || !arms.every((a) => typeof a === "string")) return out("a value `match` whose arms impl#1 did not keep");
+  let acc = null;
+  for (const raw of arms) {
+    const arm = raw.trim().replace(/,\s*$/, "");
+    if (/\/\/|\/\*/.test(arm)) return out("a value `match` arm holding a comment");
+    const halves = splitTopLevel(arm, ":>");
+    if (!halves || halves.length < 2) return out(`the value \`match\` arm \`${arm.slice(0, 40)}\``);
+    const result = halves.slice(1).join(":>").trim();
+    const t = inferArmResult(result, ctx);
+    if (t.outside) return t;
+    if (!acc) { acc = t; continue; }
+    const j = joinBase(acc.type, t.type);
+    if (!j) return out(`value \`match\` arms of types \`${acc.type}\` and \`${t.type}\``);
+    acc = { type: j, jsNumber: j === "int" && !!(acc.jsNumber && t.jsNumber), vars: j === "int" ? unionVars(acc, t) : undefined };
+  }
+  return acc;
+}
+
+/** The type of one value-`match` arm's RESULT text (inferMatchValueType). */
+function inferArmResult(result, ctx) {
+  const out = (why) => ({ outside: why });
+  if (/^(?:return|fail|break|continue)\b/.test(result)) return out("a leaving value `match` arm");
+  if (!result.startsWith("{")) {
+    const x = parseWholeExpr(result, ctx);
+    return x ? inferOwnValueType(x, ctx) : out(`the value \`match\` arm result \`${result.slice(0, 40)}\``);
+  }
+  if (!result.endsWith("}") || skipBalanced(result, 0) !== result.length) return out("a value `match` block arm impl#1's text does not close");
+  const stmts = splitTopLevel(result.slice(1, -1), ";");
+  if (!stmts) return out("a value `match` block arm impl#1's text does not close");
+  const body = stmts.map((st) => st.trim()).filter((st) => st !== "");
+  if (body.length === 0) return out("a value `match` block arm with no tail value");
+  const locals = new Map();
+  for (const st of body.slice(0, -1)) {
+    const m = st.match(/^const\s+([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+)$/);
+    if (!m) return out(`the statement \`${st.slice(0, 40)}\` in a value \`match\` block arm (only \`const\` locals with an inferable initializer)`);
+    const x = parseWholeExpr(m[2], ctx);
+    if (!x) return out(`the local \`${m[1]}\` in a value \`match\` block arm`);
+    const t = inferOwnValueType(x, ctx);
+    if (t.outside) return t;
+    locals.set(m[1], t);
+  }
+  const tail = body[body.length - 1];
+  if (/^(?:const|let|lin|function|fn|return|fail|break|continue)\b/.test(tail)) return out("a value `match` block arm with no tail value");
+  if (/^[A-Za-z_$][\w$]*$/.test(tail)) return locals.get(tail) ?? out(`the tail \`${tail}\` of a value \`match\` block arm (not a \`const\` local of the block)`);
+  const x = parseWholeExpr(tail, ctx);
+  return x ? inferOwnValueType(x, ctx) : out(`the tail \`${tail.slice(0, 40)}\` of a value \`match\` block arm`);
 }
 
 /** Does a type expression contain whitespace outside every bracket (`string | not`)? */
