@@ -12363,6 +12363,15 @@ ${
             } else if (fragOn(m) && fragAttr(m, nRead).lim.dead) {
                 // FRAGMENT MODE: one attribute more than an element / the output may hold
                 m = fragAttr(m, nRead);
+            } else if (chAt(m, 0) == "(" && afterBareGiven(attrs, m) && strayGuardEnd(m.src, m.pos) > m.pos) {
+                // s487 r1 (#2281 review LOW-3) — `rule=.B given (@n > 2) [x]`: the guard a bareword
+                // `given` carries (§51.0.F.2 rule 1), and its `[label]`, read as ONE stray span —
+                // a `>` inside its parentheses is content, not the end of the opener. One E-PARSE-TAG
+                // over the span; a state-child withdraws it for E-ENGINE-RULE-GUARD-UNPARENTHESIZED
+                // (guardedRules), any other opener keeps it (fail closed, no cascade).
+                const se: int = strayGuardEnd(m.src, m.pos);
+                m = mDiag(m, "E-PARSE-TAG", "unexpected `(` in the tag `<" + nm.w + "` — a `given (…)` guard belongs inside a parenthesized `rule=(… given (…))` value (§51.0.F.2 rule 1)", m.pos, se);
+                m = mAt(m, se);
             } else {
                 const before: int = m.pos;
                 const ra: RAttrScan = scanAttr(fragAttr(m, nRead));
@@ -16544,10 +16553,10 @@ ${
             if (a.name == "given" && strayFrom < 0) {
                 const sa: int = skipBlanksTo(m.src, a.span.end, m.src.length);
                 if (m.src.charAt(sa) == "(") {
-                    const close: int = closeParenAt(m.src, sa);
-                    if (close > sa) {
+                    const se: int = strayGuardEnd(m.src, sa);
+                    if (se > sa) {
                         strayFrom = sa;
-                        strayTo = close + 1;
+                        strayTo = se;   // s487 r1 (#2281 LOW-3): its `[label]` too
                     }
                 }
             }
@@ -16590,14 +16599,30 @@ ${
         let i: int = g.span.end;
         for (;;) { if (!(i < mp.src.length && isSpaceCh(mp.src.charAt(i)))) { break; } i = i + 1; }
         if (mp.src.charAt(i) == "(") {
-            const close: int = closeParenAt(mp.src, i);
+            const close: int = closeGuardParenAt(mp.src, i);
             if (close > i) guardText = mp.src.substring(i, close + 1);
         }
         return mDiag(mp, "E-ENGINE-RULE-GUARD-UNPARENTHESIZED", "`given` on the state-child `<" + o.name + ">` is a guard written without its parentheses — a bareword `rule=` value ends at whitespace (§5.2.3), so `given` would be read as the next attribute of the opener, never as a payload binding. Put the guarded target inside parentheses: `rule=(" + ruleText + " given " + guardText + ")` (§51.0.F.2 rule 1). A positional payload binding whose local is named `given` is refused too: rename the local", g.span.start, g.span.end);
     }
 
-    // The index of the `)` matching the `(` at `i` (strings skipped), or -1.
-    fn closeParenAt(src: string, i: int) -> int {
+    // s487 r1 (#2281 review LOW-3) — the end of the stray guard `( … )` at `i` after a bareword
+    // `given`, and its `[label]` when one follows: one past the `)` (or the `]`), or -1. Inside the
+    // parentheses a `>` is content (`given (@n > 2)`); a `/>` or a `</` still ends the search
+    // (an unclosed guard does not swallow the markup after it).
+    fn strayGuardEnd(src: string, i: int) -> int {
+        const close: int = closeGuardParenAt(src, i);
+        if (close < 0) return -1;
+        const lb: int = skipBlanksTo(src, close + 1, src.length);
+        if (src.charAt(lb) == "[") {
+            const rb: int = src.indexOf("]", lb);
+            const nl: int = src.indexOf("\n", lb);
+            const gt: int = src.indexOf(">", lb);
+            if (rb > lb && (nl < 0 || rb < nl) && (gt < 0 || rb < gt)) return rb + 1;
+        }
+        return close + 1;
+    }
+
+    fn closeGuardParenAt(src: string, i: int) -> int {
         let depth: int = 0;
         let j: int = i;
         let q: string = "";
@@ -16616,12 +16641,22 @@ ${
             } else if (c == ")") {
                 depth = depth - 1;
                 if (depth == 0) return j;
-            } else if (c == ">" || c == "\n") {
-                if (depth <= 1 && c == ">") return -1;
+            } else if (c == "/" && src.charAt(j + 1) == ">") {
+                return -1;
+            } else if (c == "<" && src.charAt(j + 1) == "/") {
+                return -1;
             }
             j = j + 1;
         }
         return -1;
+    }
+
+    // Was the last attribute the opener read a bareword `given`, with only blanks since it?
+    fn afterBareGiven(attrs: AAttr[], m: MP) -> boolean {
+        if (attrs.length == 0) return false;
+        const a: AAttr = attrs[attrs.length - 1];
+        if (a.name != "given") return false;
+        return skipBlanksTo(m.src, a.span.end, m.src.length) == m.pos;
     }
 
     // Does the parenthesized value at `tp` hold a guard, a target binding or a `*` at its top level?

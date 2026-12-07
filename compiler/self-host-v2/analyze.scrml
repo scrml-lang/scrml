@@ -6413,7 +6413,13 @@ ${
                     } else {
                         // s451: any other attribute on a state-child (`show=`,
                         // `title=`, …) was read by nothing — silently ignored.
-                        st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + a.name + "` on the state-child `<" + c.name + ">` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored");
+                        // s487 r1 (#2281 review LOW-2): a bareword `<V field>` or named `<V field=local>`
+                        // opener binding (§51.0.B.1) is this attribute too — named as such (INTERIM,
+                        // g-boot-guarded-edge-residue-s487); its local is bound untyped for the guards
+                        // (openerAttrBinds), so the refusal is the one report
+                        let more: string = "";
+                        if (openerAttrLocal(a) != "") more = " — if it is a bareword (`<" + c.name + " " + a.name + ">`) or named (`<" + c.name + " " + a.name + "=local>`) payload binding (§51.0.B.1), only the parenthesized form `<" + c.name + "(local)>` is built in the bootstrap (INTERIM)";
+                        st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + a.name + "` on the state-child `<" + c.name + ">` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored" + more);
                     }
                 }
                 edges = edges.concat([{ origin: origin, targets: targets }]);
@@ -6512,6 +6518,11 @@ ${
             const rb: RBindSrc = bindSrcs(te, es, vs, origin, c.binds, true, "the opener binding of `<" + c.name + "(…)>`", c.span, st);
             st = rb.st;
             fromBinds = rb.binds;
+        } else {
+            // s487 r1 (#2281 review LOW-2) — a bareword / named opener binding is refused where the
+            // graph reads the attribute (graphOf, INTERIM); its local is bound untyped here so the
+            // guard that reads it draws no E-SCOPE-001 cascade
+            fromBinds = openerAttrBinds(c);
         }
         let out: GuardSrc[] = [];
         for (const gd of c.guards) {
@@ -6521,7 +6532,19 @@ ${
                 if (gd.parens) {
                     const rb2: RBindSrc = bindSrcs(te, es, vs, to, gd.binds, false, "the target binding `." + gd.target + "(…)` in the `rule=` of `<" + c.name + ">`", gd.span, st);
                     st = rb2.st;
-                    binds = binds.concat(rb2.binds);
+                    // s487 r1 (#2281 review LOW-4) — the same local bound by the opener (the FROM
+                    // payload) and by this target binding (the INCOMING payload): which one the guard
+                    // reads is not specified (a SPEC question is filed) — refused by name (INTERIM,
+                    // fail closed), and the target's binder is dropped so no second report cascades
+                    let tbinds: GuardBindSrc[] = [];
+                    for (const tb of rb2.binds) {
+                        if (bindNamed(fromBinds, tb.b.name)) {
+                            st = addDiag(st, te.file, tb.b.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + tb.b.name + "` is bound twice for the guard of `<" + c.name + ">` → `." + gd.target + "`: by the opener binding (the payload the cell holds, §51.0.B.1) and by the target binding (the payload being written, §51.0.F.2 rule 8) — which one the guard reads is not settled, so the bootstrap refuses it (INTERIM). Rename one of the two locals");
+                        } else {
+                            tbinds = tbinds.concat([tb]);
+                        }
+                    }
+                    binds = binds.concat(tbinds);
                 }
                 out = out.concat([{ from: origin, to: to, label: gd.label, text: gd.text, e: gd.e, node: gd.node, binds: binds, file: te.file, span: gd.span }]);
             }
@@ -6591,6 +6614,35 @@ ${
             if (b.name != "_") out = out.concat([{ b: b, from: from, field: b.field, idx: -1, ty: not }]);
         }
         return out;
+    }
+
+    // s487 r1 (#2281 review LOW-2) — the local a state-child attribute would bind if it is a
+    // §51.0.B.1 bareword (`<Shipped carrier>` binds `carrier`) or named (`<Shipped carrier=c>` binds
+    // `c`) opener binding; "" for any other attribute (`rule=`, a namespaced or valued one).
+    fn openerAttrLocal(a: AAttr) -> string {
+        if (a.name == "rule" || a.name == "given" || a.name.indexOf(":") >= 0) return "";
+        return match a.value {
+            .NoValue :> a.name,
+            .Bare(e: e) :> exprName(e),
+            .Paren(e: e) :> "",
+            .Quoted(v: s) :> "",
+            .Dur(text: s) :> "",
+            .Braced(b: b) :> ""
+        };
+    }
+
+    fn openerAttrBinds(c: AStateChild) -> GuardBindSrc[] {
+        let out: GuardBindSrc[] = [];
+        for (const a of c.attrs) {
+            const n: string = openerAttrLocal(a);
+            if (n != "" && n != "_") out = out.concat([{ b: { nid: a.nid, span: a.span, field: a.name, name: n }, from: true, field: a.name, idx: -1, ty: not }]);
+        }
+        return out;
+    }
+
+    fn bindNamed(bs: GuardBindSrc[], name: string) -> boolean {
+        for (const b of bs) { if (b.b.name == name) return true; }
+        return false;
     }
 
     fn variantFieldNames(fs: FieldDef[]) -> string {
@@ -6942,6 +6994,87 @@ ${
         if (tempOf(p, e.nid) is given || suspendAtOf(p, e.nid) is given) return true;
         for (const x of exprKids(e)) { if (guardExprWaits(p, x)) return true; }
         return false;
+    }
+
+    // s487 r1 (#2281 review HIGH-1, pa-ruled:S487-guarded-edge-r1 item 1: "a guard may READ anything
+    // and WRITE nothing") — a §51.0.F.2 guard is evaluated "as part of transition validation — step
+    // 1 of the §51.7.1 order, before the assignment is applied" (rule 5), and "The cell keeps its
+    // prior value, and no effect … of that transition happens" (rule 7). A guard that writes breaks
+    // both: a write of the engine it guards commits a nested transition under the check (the outer
+    // write then lands from a state that has no edge to its target — a `rule=` bypass — or recurses
+    // without end), and a write of any other cell is kept when the guard refuses. SPEC states no
+    // purity rule for a guard (§51.0.F.2 V4), so a guard that writes — directly, or through a call
+    // whose write summary writes ANY cell or cannot be proven (hookWritePass's test), or through a
+    // call nothing resolves — is refused by name (E-BOOTSTRAP-UNSUPPORTED, INTERIM; no §34 code
+    // fits: E-PURE-* are `fn` bodies, E-DECL-INVARIANT-IMPURE is §66.13.5). Reads stay free:
+    // a cell, a derived cell whose formula writes nothing, a pure call.
+    fn guardWritePass(t: Tables, sum: Summary) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of t.decls) {
+            for (const f of d.fields) {
+                for (const gs of f.guards) {
+                    const what: string = "the `given (" + gs.text + ")` guard of " + guardEdgeText(t, f, gs);
+                    const scan: BodyScan = scanExpr({ t: t, file: gs.file }, gs.e, emptyScan());
+                    for (const w of scan.writes) {
+                        out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", what + " writes `" + w.cell + "` — a guard is a test made before the write commits (§51.0.F.2 rules 5 and 7): it may read any state and write none (INTERIM — not built). Make the write in the handler that moves the engine, before it writes the engine", w.file, w.span)]);
+                    }
+                    for (const r of scan.refs) {
+                        const i: int = nodeIdx(sum.nodes, r.sym);
+                        let why: string = "";
+                        if (i < 0) {
+                            why = "a call the analysis cannot follow";
+                        } else {
+                            const ww: Witness | not = writeWitness(sum, i);
+                            const uw: UWitness | not = openWitness(sum, i);
+                            if (ww is given) {
+                                why = "it writes `" + ww.site.cell + "` (" + ww.chain.join(" → ") + ")";
+                            } else if (uw is given) {
+                                why = "it reaches a call the analysis cannot resolve (" + uw.chain.join(" → ") + ": " + uw.site.what + ")";
+                            }
+                        }
+                        if (why != "") out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", what + " calls `" + r.name + "`, and " + why + " — a guard is a test made before the write commits (§51.0.F.2 rules 5 and 7): it may read any state and write none (INTERIM — not built). Call a function that only reads, or make the write in the handler", r.file, r.span)]);
+                    }
+                    for (const u of scan.unproven) {
+                        out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", what + " makes a call the analysis cannot resolve (" + u.what + "), so it cannot be proven to write nothing — a guard may read any state and write none (§51.0.F.2 rules 5 and 7; INTERIM — not built)", u.file, u.span)]);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // `@column`'s edge `.Done → .Todo`, as a message names it.
+    fn guardEdgeText(t: Tables, f: FieldInfo, gs: GuardSrc) -> string {
+        const gr: TransitionGraph | not = f.graph;
+        if (gr is not) return "`" + f.sym.hint + "`";
+        const vs: VariantDef[] = enumVariantsByType(t.types, gr.enumSym);
+        if (gs.from < 0 || gs.from >= vs.length || gs.to < 0 || gs.to >= vs.length) return "`" + f.sym.hint + "`";
+        return "the edge `." + vs[gs.from].sym.hint + " → ." + vs[gs.to].sym.hint + "` of `" + f.sym.hint + "`";
+    }
+
+    // s487 r1 (#2281 review MED-1, pa-ruled:S487-guarded-edge-r1 item 2) — a guarded edge on a cell a
+    // `<channel>` syncs (§38). Rule 5: "Every transition that is judged against `rule=` judges the
+    // guard of its edge" — and the §38 receiver check (3) is such a judgement, made by every receiver
+    // and by the relay's fold, which cannot run a client's guard; whose state the guard reads (the
+    // sender's or the receiver's) is not specified. Refused by name (INTERIM; g-boot-guarded-edge-
+    // residue-s487, the SPEC question filed there), at each guarded edge.
+    fn guardChannelPass(t: Tables, chans: CoreChannel[]) -> Diag[] {
+        let synced: int[] = [];
+        for (const ch of chans) {
+            for (const cs of ch.cells) { synced = synced.concat([cs.id]); }
+        }
+        if (synced.length == 0) return [];
+        let out: Diag[] = [];
+        for (const d of t.decls) {
+            for (const f of d.fields) {
+                if (synced.indexOf(f.sym.id) >= 0) {
+                    for (const gs of f.guards) {
+                        out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "the `given (" + gs.text + ")` guard of " + guardEdgeText(t, f, gs) + ": `" + f.sym.hint + "` is synced by a `<channel>` (§38), and every receiver and the relay judge a synced move against `rule=` (receiver check (3)) without the sender's guard state — a guarded edge on a channel cell is not built (INTERIM). Guard the write in the handler that makes it (`if (…) { @" + f.sym.hint + " = … }`), or keep the engine out of the channel", gs.file, gs.span)]);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     fn hookWritePass(t: Tables, sum: Summary) -> Diag[] {
@@ -66813,7 +66946,7 @@ ${
         const sum: Summary = summarize(ra.g, bound);
         st = rulesPass(sum, bound, st);
         // s449: the no-write rule over every accepted effect (§6.7.4)
-        const effectDiags: Diag[] = effectPass(ra.g, bound, st.effects, sum).concat(requestPass(bound, sum)).concat(requestWarnPass(ra.g, bound)).concat(hookWritePass(bound, sum));
+        const effectDiags: Diag[] = effectPass(ra.g, bound, st.effects, sum).concat(requestPass(bound, sum)).concat(requestWarnPass(ra.g, bound)).concat(hookWritePass(bound, sum)).concat(guardWritePass(bound, sum));
         // s444 Phase B: dead validators (RULED S442 (5)) and the forms that take `novalidate` (RULED S442 (3))
         const vp: ValPass = validatorPass(ra.g, bound, inertElemIndex(ra.g, st));
         // s468: static executable attribute values (§5.2 S464) and impure `fn` bodies (§48.3.3)
@@ -66865,7 +66998,7 @@ ${
                             names: bound.names, values: bound.values, effects: bound.effects, binds: bound.binds,
                             elems: bound.elems, attrs: bound.attrs, fails: bound.fails, annots: bound.annots, unresolved: bound.unresolved, typing: typed.typing,
                             novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: sf, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: invHostFns(bound) };
-        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardWaitPass(t)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
+        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardWaitPass(t)).concat(guardChannelPass(t, chs.chans)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
         // s471: the linear pass (§35) — after the typer (§35.5: "after type resolution and
         // route inference"; a non-exhaustive `match`'s E-TYPE-020 is in `base0`, §35.4.3)
         const base: Diag[] = base0.concat(linPass(ra.g, t, base0));
