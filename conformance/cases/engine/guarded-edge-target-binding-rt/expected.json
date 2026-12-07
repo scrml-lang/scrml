@@ -1,0 +1,36 @@
+{
+  "id": "engine-guarded-edge-target-binding-rt",
+  "description": "§51.0.F.2 rule 8 (S487): `<Packed rule=(.Shipped(c) given (c != \"\") [needsCarrier])/>` binds the INCOMING payload in the guard. Click #ship-blank writes `.Shipped(\"\")`: the guard reads c = \"\", the write is refused (E-ENGINE-001-RT naming needsCarrier) and the cell stays .Packed. Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "language-version": "1.0",
+  "spec": "§51.0.F.2",
+  "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
+  "rationale": "§51.0.F.2 rule 8: \"The bindings expose the INCOMING variant's payload fields (the value being written) as typed locals, and they are in scope in THAT target's guard only\"; rule 7 (refusal).",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-INVALID-TRANSITION",
+      "E-ENGINE-PAYLOAD-ON-UNIT-VARIANT"
+    ],
+    "input": [
+      {
+        "click": "#ship-blank"
+      }
+    ],
+    "state": {
+      "shipment": "Packed"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-guarded-edge-unimplemented-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=1",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-VARIANT-AMBIGUOUS=1"
+        ],
+        "runtime": "sha256:2acf2162b1cf1318"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+// §51.0.F.2 (S487) — the same guarded edge admits the write once its guard reads true: the guard is
+// evaluated at the moment of the transition attempt, against the cell's current value.
+<program>
+    type Column:enum = { Todo, Done }
+    let <admin:bool=false/>
+    <column:Column=.Done single>
+        <Todo rule=.Done/>
+        <Done rule=(.Todo given (@admin) [adminReopen])/>
+    </>
+    function reopen() { @column = .Todo; }
+    function grant() { @admin = true; }
+    <main>
+        <p id="s">${@column}</p>
+        <button id="grant" onclick=grant()>Grant</button>
+        <button id="reopen" onclick=reopen()>Reopen</button>
+    </main>
+</program>

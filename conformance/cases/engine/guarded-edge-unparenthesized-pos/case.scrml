@@ -1,0 +1,11 @@
+// §51.0.F.2 rule 1 (S487) — a guard written without the parentheses: the bareword `rule=` value ends at
+// whitespace, so `given` is not part of it. It is E-ENGINE-RULE-GUARD-UNPARENTHESIZED, never a payload binding.
+<program>
+    type Column:enum = { Todo, Done }
+    let <admin:bool=false/>
+    <column:Column=.Done single>
+        <Todo rule=.Done/>
+        <Done rule=.Todo given (@admin)/>
+    </>
+    <main><p id="s">${@column}</p></main>
+</program>
