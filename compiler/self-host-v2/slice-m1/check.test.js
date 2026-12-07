@@ -217,7 +217,7 @@ describe("F7 — `Check.Static` on a transition only when Core proves the edge (
     // Make `.Opened` terminal: Closed → Opened only.
     const dropdown = decl(core, "dropdown");
     const open = field(core, "dropdown", "open");
-    const graph = { enumSym: open.graph.enumSym, edges: [{ origin: 0, targets: [1] }, { origin: 1, targets: [] }] };
+    const graph = { ...open.graph, edges: [{ origin: 0, targets: [1] }, { origin: 1, targets: [] }] };
     const fields = dropdown.fields.map((f) => (f === open ? { ...open, graph } : f));
     const core2 = withDecl(core, "dropdown", { ...dropdown, fields });
     const bad = withStmts(core2, [C.Stmt.Write(wOpen, inst, C.EditKind.Transition, C.litVariant(sOpenness, 0), C.Check.Static)]);

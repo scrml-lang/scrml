@@ -178,7 +178,7 @@ ${
             graph: { enumSym: sOpenness, edges: [
                 { origin: CLOSED, targets: [OPENED] },
                 { origin: OPENED, targets: [CLOSED] },
-            ], idle: not },
+            ], idle: not, timers: [], hooks: [] },
             exported: true, wcap: wOpen, vals: [], persist: not, timing: not,
         };
 

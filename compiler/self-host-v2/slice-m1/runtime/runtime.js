@@ -100,6 +100,9 @@ let batchDepth = 0;
 // until the outermost one ends.
 let constructing = 0;
 let owed = [];
+// s487 — the engine watches (`engineHooks`) started inside a construction: each reads its cell's
+// value only once the outermost construction has settled the owed seeds (`construct`).
+let owedWatches = [];
 const SEEDING = Symbol("seeding");
 const queue = new Set();
 // `<effect>` bodies (§6.7.4) wait until the render / structure effects of the
@@ -1717,6 +1720,10 @@ export function construct(inst, body) {
     owed = [];
     // s482: a held seed is computed at its place in the program body's run (`seed`), not here
     for (const c of due) if (c.pending !== null && !c.held) c.settle();
+    // s487: an engine's timers and transition hooks start from the value its seed settled to
+    const watches = owedWatches;
+    owedWatches = [];
+    for (const w of watches) w.start();
   }
   return inst;
 }
@@ -2273,6 +2280,116 @@ export function idleWatch(scope, c, table, ms, to) {
     w.timer = null;
   });
   w.arm();
+  return w;
+}
+
+// ---------------------------------------------------------------------------
+// s487 — an engine's per-state timers and transition hooks (SPEC §51.0.M `<onTimeout>`,
+// §51.0.H `effect=` / `<onTransition>`). The compiler emits
+// `engineHooks(inst$.scope, <cell>, <edges>, <timers>, <hooks>)` with the record when the graph
+// has either: `timers` maps a state's variant tag to its `[{ ms, to }]`; `hooks` lists
+// `{ from, to, run }` by variant tag.
+//   §51.0.M "The timer is armed on entry to the state-child and cleared on exit (whether by
+//     `rule=` transition, `<onTimeout>` fire, or external write)" · "re-entering the state-child
+//     re-arms a fresh timer" (§51.12.4) · "Multiple `<onTimeout>` children per state-child are
+//     legal — each arms an independent timer". §51.12.7: "The initial-value assignment … SHALL
+//     arm a timer for the initial variant" — armed when the record's construction has settled
+//     the cell's seed (`construct`). The fire is the ordinary graph write (`transition`: the
+//     `rule=` edge check, then `set`) — §51.12.7 "the resulting transition SHALL pass through the
+//     normal transition pipeline"; a refused edge is reported, never thrown into a timer frame.
+//   §51.0.H: `effect=` / `<onTransition to=>` fire on LEAVING their state toward `to`,
+//     `<onTransition from=>` on ENTERING their state from `from`; "transitions caused by
+//     `<onTimeout>` ARE legal transition events and trigger matching `<onTransition>` handlers"
+//     (§51.0.M). §51.12.5: the effect "runs after the state commits" — so the watch observes the
+//     cell (every COMMITTED change, whatever wrote it) and queues the matching hooks to run once
+//     the update has rendered, in the order the moves committed (one runner per cell: a hook
+//     that moves the engine again queues the next move's hooks behind its own). §51.0.F.1: a
+//     self-write is no move — "No `<onTransition>` handler fires … No timer rearm or clear" —
+//     so a commit that leaves the value equal (a payload variant written again unchanged) fires
+//     nothing.
+// Owned by `scope`: disposing the instance clears its timers and drops its queued hooks.
+// ---------------------------------------------------------------------------
+export function engineHooks(scope, c, table, timers, hooks) {
+  requireScope(scope, "an engine's timers and transition hooks");
+  // the compiler refuses timers on a `debounced=` / `throttled=` engine (their fire's composition
+  // with the timing rule is not built) — fail closed if one reaches here anyway
+  if (c.timing !== null && Object.keys(timers).length > 0) throw new Error("engineHooks: `<onTimeout>` on a debounced= / throttled= engine is not built (§51.0.M, §6.13.5)");
+  const runner = {
+    disposed: false,
+    due: [],
+    run() {
+      const due = this.due;
+      this.due = [];
+      let first = null;
+      let failed = false;
+      for (const run of due) {
+        if (this.disposed) return;
+        try { run(); } catch (err) { if (!failed) { failed = true; first = err; } else reportLater(err); }
+      }
+      if (failed) throw first;
+    },
+  };
+  const w = {
+    disposed: false,
+    started: false,
+    last: undefined,
+    armed: [],
+    start() {
+      if (this.disposed || this.started) return;
+      this.started = true;
+      this.last = c.peek();
+      this.arm(variantTag(this.last));
+    },
+    arm(tag) {
+      for (const t of timers[tag] ?? []) {
+        const h = setTimeout(() => this.fire(h, t.to), t.ms);
+        this.armed.push(h);
+      }
+    },
+    clear() {
+      for (const h of this.armed) clearTimeout(h);
+      this.armed = [];
+    },
+    fire(h, to) {
+      this.armed = this.armed.filter((x) => x !== h);
+      if (this.disposed) return;
+      try {
+        batch(() => transition(c, table, to));
+      } catch (err) {
+        reportLater(err);
+      }
+    },
+    markStale() {
+      if (this.disposed || !this.started) return;
+      const prev = this.last;
+      const cur = c.peek();
+      if (cur === prev || JSON.stringify(cur) === JSON.stringify(prev)) return;   // §51.0.F.1: no move
+      this.last = cur;
+      const from = variantTag(prev);
+      const to = variantTag(cur);
+      this.clear();
+      this.arm(to);
+      let queued = false;
+      for (const hk of hooks) {
+        if (hk.from === from && hk.to === to) {
+          runner.due.push(hk.run);
+          queued = true;
+        }
+      }
+      if (queued) effectQueue.add(runner);
+    },
+  };
+  c.observers.add(w);
+  scope.own(() => {
+    w.disposed = true;
+    runner.disposed = true;
+    runner.due = [];
+    effectQueue.delete(runner);
+    c.observers.delete(w);
+    w.clear();
+  });
+  if (constructing > 0) owedWatches.push(w);
+  else w.start();
   return w;
 }
 

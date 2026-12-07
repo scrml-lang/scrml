@@ -6408,7 +6408,7 @@ ${
             }
             k = k + 1;
         }
-        return { graph: { enumSym: es, edges: edges, idle: idle }, st: st };
+        return { graph: { enumSym: es, edges: edges, idle: idle, timers: [], hooks: [] }, st: st };
     }
 
     fn idleOf(c: ADeclChild) -> AStateChild[] {
