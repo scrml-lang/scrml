@@ -382,10 +382,20 @@ export function connection(host, desc) {
       return sql;
     },
     // s487-db-followups r2: the connection the tenant gate opened and inspected (`admitSeed`)
-    // becomes this handle's connection — never reopened by path afterwards
+    // becomes this handle's connection — never reopened by path afterwards. s487-db-latent
+    // (#2256 review-r2 LOW-r2-1): it REPLACES any connection the handle still holds (closed), never
+    // the other way round — what the gate inspected is what the handle serves.
     adopt(opened) {
-      if (sql === null) sql = opened;
-      else opened.close();
+      if (sql !== null && sql !== opened) closeQuietly(sql);
+      sql = opened;
+    },
+    // s487-db-latent (LOW-r2-1): close and forget the cached connection — a handle marked awaiting
+    // its seed (markReferencedMissing) keeps nothing opened on a file that has not passed the gate
+    drop() {
+      if (sql === null) return;
+      const was = sql;
+      sql = null;
+      closeQuietly(was);
     },
     log(line) { logLine(host, line); },
     // s474 (U1e): the §19.10.6 gate — one owner on the connection at a time
@@ -1049,13 +1059,28 @@ function markReferencedMissing(host, conn) {
     // refused the WHOLE server. Should the recorded root appear (or the path resolve), the file is
     // inspected before its first use, as any seeded file is.
     conn.awaitingSeed = true;
+    conn.drop();
     logLine(host, `${messageOf(e)}; every use of it fails, and /_scrml/health answers 503, until it can be located and has passed the tenant check (§47.14, §14.8.10)`);
     return true;
   }
   if (isRegularFile(filename)) return false;
+  // s487-db-latent (#2256 review-r2 LOW-r2-1): a handle used before this `server()` (one host object
+  // reused across `server()` calls — a hot reload, a multi-module entry) holds a connection on the file
+  // that is gone. It is closed and dropped here, so the seed that later passes the gate is the file
+  // the handle serves (admitSeed → adopt), never the old, never-inspected one.
   conn.awaitingSeed = true;
+  conn.drop();
   logLine(host, `scrml server: the database ${filename} (declared as "${desc.target}" in ${desc.file}) is only referenced by this program and does not exist${pathExists(filename) ? " as a regular file (a directory does not count)" : ""}; every use of it fails, and /_scrml/health answers 503, until it is seeded and has passed the tenant check (§8.1.1, §47.14, §14.8.10)`);
   return true;
+}
+
+// Close a connection the handle no longer holds; a close that throws or rejects is not the caller's
+// failure (the connection is unreachable either way).
+function closeQuietly(s) {
+  try {
+    const p = s.close();
+    if (p && typeof p.then === "function") p.then(undefined, () => {});
+  } catch { /* already closed, or never opened */ }
 }
 
 // Whether a referenced database marked missing at startup is there now (a regular file).
@@ -1840,7 +1865,8 @@ async function tenantRelations(host, conn) {
 // The file's fingerprint (identity, size and mtime of the file, its `-wal` and its `-journal`) is
 // taken before and after; a change in between discards the answer (the file is re-read at once).
 // r2 (review-r1 LOW-r1-1): the read waits on a lock as the handle's own connection does (the 5 s
-// busy timeout, `SQLITE_BUSY_TIMEOUT_MS`); a read that throws while the file moved, or that is still
+// busy timeout, `SQLITE_BUSY_TIMEOUT_MS` — s487-db-latent item 3: spent in short slices with an
+// `await` between them, `seedRetry`, so the wait does not stall the event loop); a read that throws while the file moved, or that is still
 // locked out when the wait ends, finds a seed still being written — awaiting its seed (`missing`),
 // never "could not be checked" (which refuses the WHOLE server).
 //
@@ -1885,6 +1911,30 @@ function isBusy(e) {
   const code = typeof e.code === "string" ? e.code : "";
   return code.startsWith("SQLITE_BUSY") || code.startsWith("ERR_SQLITE_BUSY") || e.errno === 5 || /database is locked/i.test(messageOf(e));
 }
+// s487-db-latent (item 3) — the wait on a lock does not hold the event loop. A SQLite busy wait is
+// synchronous: one 5 s `busy_timeout` blocked the whole process (every route, timer and socket)
+// while a writer held the file — measured, a DELETE-mode writer holding its lock 7 s: a 5,005 ms
+// stall, and an ordinary request issued 100 ms in answered after 5,011 ms. The inspection's
+// statements now wait in short slices (`busy_timeout` SEED_BUSY_SLICE_MS), retried with an `await`
+// between attempts until the same total (`seedBusyMs`) is spent; the outcome is unchanged — still
+// locked out when it is spent: awaiting its seed (`missing`).
+const SEED_BUSY_SLICE_MS = 50;
+const SEED_BUSY_PAUSE_MS = 10;
+function seedSliceMs(host) {
+  return Math.min(SEED_BUSY_SLICE_MS, seedBusyMs(host));
+}
+// Run `step` (a statement of the inspection) until it is not refused as busy or `deadline` passes.
+async function seedRetry(deadline, step) {
+  for (;;) {
+    try {
+      return await step();
+    } catch (e) {
+      const left = deadline - Date.now();
+      if (!isBusy(e) || left <= 0) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(SEED_BUSY_PAUSE_MS, left)));
+    }
+  }
+}
 function catalogueNames(rows) {
   return [...(rows ?? [])].map((r) => (r && r.name !== undefined && r.name !== null ? String(r.name) : "(unreadable catalogue row)"));
 }
@@ -1908,15 +1958,16 @@ async function inspectSeed(host, conn) {
   let db = null;
   try {
     db = new Database(sqliteUri(filename, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
-    db.exec(`PRAGMA busy_timeout = ${seedBusyMs(host)}`);
-    const row = db.query(RELATION_COUNT).get();
+    const deadline = Date.now() + seedBusyMs(host);
+    db.exec(`PRAGMA busy_timeout = ${seedSliceMs(host)}`);   // item 3: short slices, retried (seedRetry)
+    const row = await seedRetry(deadline, () => db.query(RELATION_COUNT).get());
     const n = row ? Number(row.n) : NaN;
     if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
     if (n > 0) {
       if (host && typeof host.tenantRelations === "function") {
         names = [...(await host.tenantRelations(conn.desc))].map(String);
       } else {
-        names = catalogueNames(db.query(TENANT_CATALOGUE.sqlite).all());
+        names = catalogueNames(await seedRetry(deadline, () => db.query(TENANT_CATALOGUE.sqlite).all()));
       }
     }
   } catch (e) {
@@ -1948,17 +1999,18 @@ async function admitSeed(host, conn, seen) {
   let adopted = false;
   try {
     raw = openSqliteFile(SQL, host, conn.desc);
-    await raw.unsafe(`PRAGMA busy_timeout = ${seedBusyMs(host)}`);   // opens it
+    const deadline = Date.now() + seedBusyMs(host);
+    await raw.unsafe(`PRAGMA busy_timeout = ${seedSliceMs(host)}`);   // opens it; item 3: short slices (seedRetry)
     step("opened");
     if (statPrint(filename) !== seen.main) return { names: null };
-    const counted = await raw.unsafe(RELATION_COUNT);
+    const counted = await seedRetry(deadline, () => raw.unsafe(RELATION_COUNT));
     const n = counted && counted[0] ? Number(counted[0].n) : NaN;
     if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
     if (n === 0) return { names: null };
     // always this connection's own catalogue — even for a host that answers the question itself
     // (`host.tenantRelations`, asked once already by `inspectSeed`): the point is what THIS
     // connection reads, so a host's answer cannot stand in for it (fail closed)
-    const names = catalogueNames(await raw.unsafe(TENANT_CATALOGUE.sqlite));
+    const names = catalogueNames(await seedRetry(deadline, () => raw.unsafe(TENANT_CATALOGUE.sqlite)));
     if (names.length === 0) {
       conn.adopt(configured(raw));
       adopted = true;
@@ -1968,9 +2020,30 @@ async function admitSeed(host, conn, seen) {
     if (statPrint(filename) !== seen.main || isBusy(e) || !isRegularFile(filename)) return { names: null };
     throw e;
   } finally {
-    if (raw !== null && !adopted) {
-      try { raw.close(); } catch { /* the handle never opened */ }
+    if (raw !== null && !adopted) await closeUnadopted(filename, raw);
+  }
+}
+// s487-db-latent (item 4, #2256 review-r2 NIT) — close a real connection that was NOT adopted without
+// writing to the file. SQLite checkpoints a WAL into the main file, and deletes `-wal` / `-shm`, when
+// the LAST connection on it closes — measured: a refused file's close after its catalogue read moved
+// a crashed writer's `-wal` (holding the tenant table) into the main file (4,096 → 12,288 bytes) and
+// deleted both side files. It does so only when it can take the file's exclusive lock, i.e. when no
+// other connection is open on it, and a read-only connection never checkpoints. So when a non-empty
+// `-wal` (with its `-shm`) is beside the file, a read-only connection holds a read on it across the
+// close and is closed after it. An empty `-wal` carries nothing to move, so a plain close (which
+// removes the side files the open itself created) writes nothing to the main file.
+async function closeUnadopted(filename, raw) {
+  let guard = null;
+  try {
+    if (fsMod.statSync(filename + "-wal").size > 0 && pathExists(filename + "-shm")) {
+      const { Database, constants } = await import("bun:sqlite");
+      guard = new Database(sqliteUri(filename, "?mode=ro"), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
+      guard.query(RELATION_COUNT).get();   // a read: the guard's lock is taken
     }
+  } catch { /* no -wal, or the guard could not read (another connection holds the file: not the last) */ }
+  try { await raw.close(); } catch { /* the handle never opened */ }
+  if (guard !== null) {
+    try { guard.close(); } catch { /* closed */ }
   }
 }
 // A file awaiting its seed was found empty (print: its fingerprint) or changed while it was read
@@ -2100,6 +2173,12 @@ export function tenantGate(host, conns) {
           || (refusing ? Date.now() >= nextAt : conns.some((c) => c.awaitingSeed === true && seedDue(host, c)));
         if (due) run();
       }
+      // s487-db-latent r1 (review HIGH-1): a request that finds a check running WAITS for it — it is
+      // not answered on the last verdict. `check()` re-asks every connection, the admitted ones too,
+      // so a running check can be the one that refuses a database already serving rows; answering on
+      // the previous verdict would serve that tenant table for the whole check (up to 5 s per database
+      // awaiting its seed). The wait costs latency only: the inspection's busy waits are 50 ms slices
+      // with an `await` between them, so the event loop stays free.
       if (pending !== null) await pending;
       return checked && !refusing;
     },
