@@ -2757,6 +2757,17 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
     }
   });
 
+  test("#2267 NIT-2: `T.X` counts as a variant only for a `type T:enum` in CODE — one in a comment or a string does not clear it", () => {
+    for (const decoy of ["// type Phase:enum = { A, B }\n", "/* type Phase:enum = { A } */\n", "\${ const note = \"type Phase:enum\" }\n"]) {
+      const r = fix(wrapP(`${decoy}\${ const Phase = { A: 5 } }\n<n> = 5\nlet <ph:int=Phase.A/>\n<p>\${@n}\${@ph}</p>`));
+      expect([decoy, reasons30(r)]).toEqual([decoy, expect.stringContaining(HALF)]);
+      expect(r.output).toContain("<n> = 5");
+    }
+    // the real declaration still clears it
+    const ok = fix(wrapP(`type Phase:enum = { A, B }\n<n> = 5\nlet <ph:Phase=Phase.A/>\n<p>\${@n}</p>`));
+    expect(reasons30(ok)).toBe("");
+  });
+
   test("a §66 engine whose body holds a parenthesised variant set (`rule=(.A | .B)`, §51) reads nothing — not a call (conformance reset-on-engine-refused-*)", () => {
     const src = wrapP(`type Order:enum = { Draft, Placed, Shipped }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed/>\n  <Placed rule=(.Shipped | .Draft)/>\n  <Shipped/>\n</>\n<p>\${@customer}</p>`);
     expect(twice30(src).output).toContain("let <customer:number=0/>");

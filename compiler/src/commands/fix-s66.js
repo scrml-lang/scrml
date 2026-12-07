@@ -1672,21 +1672,26 @@ const NO_READ_VALUE = /^(?:-?\d[\w.]*|"[^"\n\\]*"|'[^'\n\\]*'|true|false|not|\.[
  *     on another element — a component's attribute whose callers' values are hidden — never clears);
  *   - with its grammar-exact `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or
  *     backtick, and reads as `<name[:T][=V] flag…>` where `V` (and each flag's `=V`) is NO_READ_VALUE —
- *     a qualified `T.X` only for a `T` some source declares `type T:enum`;
+ *     a qualified `T.X` only for a `T` some source declares `type T:enum` IN CODE (comments and string
+ *     literals blanked, #2267 NIT-2). Still a text test, not a resolution of `T`: a `type T:enum` in a
+ *     project file this one does not import counts too — the use walk's coverage is the guard there;
  *   - its body (to its closer) holds no `@`, no `${`, no call (`name(`) and no backtick (no call can pass
  *     a value anywhere from it — a name it passed is covered by the use walk's coverage, this is
  *     belt-and-braces); a parenthesised variant set (`rule=(.Shipped | .Draft)`, §51) is not a call.
  * ⚠ INTERIM: any OTHER §66 declaration — one that may read something — keeps S486's over-refusal for
  * the whole project (its reads are not in impl#1's tree); deciding through it needs a reader of §66
  * text, which impl#1 does not have.
- * Raw text, nothing masked (a comment counts): coarse on purpose — a false negative only refuses.
+ * The OPENERS are read as raw text, nothing masked (a comment counts): coarse on purpose — a false negative
+ * only refuses. The enum names are not (a comment there would be a false POSITIVE, which clears).
  */
 function s66ReadsNothing(sources) {
   const re = new RegExp(S66_OPENER_RE.source, "g");
   const enumNames = new Set();
   for (const s of sources) {
     if (typeof s !== "string") continue;
-    for (const m of s.matchAll(/\btype\s+([A-Za-z_$][\w$]*)\s*:\s*enum\b/g)) enumNames.add(m[1]);
+    // comments and string literals blanked first (#2267 NIT-2): `type T:enum` in a comment or a string
+    // declares nothing, so `T.X` on a const object `T` is not cleared by it
+    for (const m of blankStrings(blankComments(s)).matchAll(/\btype\s+([A-Za-z_$][\w$]*)\s*:\s*enum\b/g)) enumNames.add(m[1]);
   }
   const noRead = (v) => {
     const m = NO_READ_VALUE.exec(v);
