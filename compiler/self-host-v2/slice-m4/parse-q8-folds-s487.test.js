@@ -108,6 +108,24 @@ describe("#2263 LOW-1 — a found character is escaped in the three messages tha
     expect(ds.length).toBeGreaterThan(0);
     for (const d of ds) expect(d.message).not.toContain("\\u{");
   });
+
+  // r1 (#2276 review LOW-2, PA decision): only the FOUND text is escaped; author text quoted
+  // around it keeps its ZWJ / combining marks (the review's c5 reproducers)
+  const ZWJ = "‍";
+  const ACUTE = "́";
+  const cssErrs = (css) => errs(`<program>\n    <p>x</p>\n    ${css}\n</program>\n`).filter((d) => d.code === "E-CSS-SYNTAX").map((d) => d.message);
+  for (const [name, css, want] of [
+    ["a ZWJ emoji in a selector", `#{ [title="a👨${ZWJ}👩"] >>> b { color: red; } }`, `the selector \`[title="a👨${ZWJ}👩"] >>> b\` does not parse: unexpected \`>\``],
+    ["a combining acute in a selector", `#{ [title="cafe${ACUTE}"] >>> b { color: red; } }`, `the selector \`[title="cafe${ACUTE}"] >>> b\``],
+    ["a combining acute in a name before a missing `;`", `#{ p { color: red cafe${ACUTE}: blue; } }`, `a \`;\` is missing before \`cafe${ACUTE}\``],
+  ]) {
+    test(`E-CSS-SYNTAX: ${name} is quoted as written (red before r1)`, () => {
+      const ms = cssErrs(css);
+      expect(ms.length).toBe(1);
+      expect(ms[0]).toContain(want);
+      expect(ms[0]).not.toContain("\\u{");
+    });
+  }
 });
 
 describe("PA decision — bidi controls are escaped in every message, author text included", () => {

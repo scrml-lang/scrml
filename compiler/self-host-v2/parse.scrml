@@ -10792,10 +10792,10 @@ ${
     fn parseCssNode(mp: MP) -> RCss {
         const r: CssParsed = parseCssBlock(mp.src, mp.pos, mp.nid);
         let m: MP = { src: mp.src, pos: r.end, nid: r.nid, diags: mp.diags, file: mp.file, hoist: mp.hoist, dbFns: mp.dbFns, hosts: mp.hosts, pages: mp.pages, eps: mp.eps, chans: mp.chans, onchs: mp.onchs, schemaN: mp.schemaN, tables: mp.tables, ns: mp.ns, lim: mp.lim, slash: mp.slash };
-        // s487-parse-q8 (#2263 review LOW-1): css-syntax.scrml's messages quote the CSS source they
-        // stopped at (a found-text quote), so an invisible character in it is named (lex.scrml
-        // shownText: `\u{200B} color`), never printed as nothing
-        for (const e of r.errs) { m = mDiag(m, e.code, shownText(e.text), e.start, e.end); }
+        // s487-parse-q8 (#2263 review LOW-1; r1 #2276 LOW-2): css-syntax.scrml names a found
+        // character at its own found-text quotes (lex.scrml shownFound: `\u{200B} color`); the
+        // author text around them (a selector, a property name) is passed through as written
+        for (const e of r.errs) { m = mDiag(m, e.code, e.text, e.start, e.end); }
         const n: ANode = { nid: m.nid, span: r.css.span, k: ANodeK.Css(r.css) };
         return { n: n, mp: mBump(m) };
     }
