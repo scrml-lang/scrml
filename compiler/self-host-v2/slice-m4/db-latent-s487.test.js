@@ -192,6 +192,7 @@ describe("item 2: the compile-time tenant scan writes nothing beside the databas
     const e = tenantErrs(await compileSource(x.entry));
     expect(e.length).toBe(1);
     expect(e[0].message).toContain("-shm");
+    expect(e[0].message).toContain("open the database once with sqlite3");   // r1 (review LOW-1): the remedy
     expect(listing(x.dir)).toBe(before);
     expect(sum(x.db)).toBe(hash);
   }, 300000);

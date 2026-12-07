@@ -633,7 +633,7 @@ function scanTenantRelations(path: string, unreadableRel: (rel: string, why: str
   const unreadable: Diagnostic[] = [];
   if (statSync(path).size === 0) return { found, unreadable };   // an empty database; nothing to open
   const uri = sqliteNoWriteUri(path);
-  if (uri === null) throw new Error("it has a write-ahead log (-wal) but no shared-memory index (-shm) beside it, and reading it would create one");
+  if (uri === null) throw new Error("it has a write-ahead log (-wal) but no shared-memory index (-shm) beside it, and reading it would create one; to recover, open the database once with sqlite3 (e.g. `sqlite3 <file> \"PRAGMA quick_check\"`, which rebuilds the index and checkpoints the log) or restore the -shm that was copied without it, then compile again");
   const db = new Database(uri, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
   try {
     const rels = db.query("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name").all() as Array<{ name: string; type: string }>;
