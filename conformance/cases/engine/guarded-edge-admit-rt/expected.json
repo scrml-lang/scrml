@@ -1,0 +1,47 @@
+{
+  "id": "engine-guarded-edge-admit-rt",
+  "description": "§51.0.F.2 (S487): the same guarded edge after #grant sets @admin true. Click #reopen: the guard is evaluated at the transition attempt, reads true, and the write .Done -> .Todo is admitted. Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "language-version": "1.0",
+  "spec": "§51.0.F.2",
+  "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
+  "rationale": "§51.0.F.2 rule 5: the guard is evaluated \"At the moment of the transition attempt\"; rule 6: it \"MAY read reactive `@` cells\" (§51.3.2).",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-INVALID-TRANSITION"
+    ],
+    "input": [
+      {
+        "click": "#grant"
+      },
+      {
+        "click": "#reopen"
+      }
+    ],
+    "state": {
+      "column": "Todo",
+      "admin": true
+    },
+    "domAnchored": [
+      {
+        "selector": "#s",
+        "text": "Todo"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-guarded-edge-unimplemented-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=2",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "emitted:E-VARIANT-AMBIGUOUS=1"
+        ],
+        "runtime": "sha256:b7624df35ef5d3f8"
+      }
+    }
+  }
+}

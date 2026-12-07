@@ -13553,7 +13553,17 @@ is backwards-compatible.
 - The `transitions {}` block, when present, SHALL appear after all variant declarations and
   SHALL be the last item in the enum body.
 - An enum type that has a `transitions {}` block SHALL NOT permit a `given` guard inside
-  that block. Guards require a `<machine>` declaration (§51.3, E-ENGINE-010).
+  that block. ~~Guards require a `<machine>` declaration (§51.3, E-ENGINE-010).~~ Guards live on
+  an engine's edges: a §51.3 named machine rule, or a guarded `rule=` target on a state-child
+  (§51.0.F.2) (E-ENGINE-010).
+
+  > **Amendment S487 — guards are no longer machine-only.** A `rule=` target on a state-child MAY
+  > carry `given (expr)` (§51.0.F.2), so "Guards require a `<machine>` declaration" is no longer
+  > true; the rule it states for a `transitions {}` block (no guard there, E-ENGINE-010) is
+  > unchanged.
+  > **Provenance:** ruling:user-voice-scrml.md-S487-guarded-edge-given — *"your rec on the guarded
+  > edge, go"* · supersedes: the struck sentence above · **Direction of change:** inert here (the
+  > newly-accepting change is §51.0.F.2's).
 - An enum type without a `transitions {}` block is unrestricted. The absence of the block
   SHALL NOT generate any warning or error.
 
@@ -32272,7 +32282,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-RESET-ON-INVALID-ENTRY | §6.8.4 | A `reset-on=[…]` entry is not a declared, mutable, non-derived reactive cell in scope at the declaration (an undeclared name, a non-`@` name, a derived cell), or the list is empty (`reset-on=[]`). The same entry rule `<effect deps=[…]>` follows (`E-LIFECYCLE-007`'s condition). **Amended S449** (rec pack item 6 = (a), ruling:user-voice-scrml.md S449 item 7): a field path (`reset-on=[@lineItem.sku]` — it names the SHARED instance's field, not this row's) or an `<each>` row alias is this code; per-instance resets wait for instance-self naming (O54). **Provenance:** ruling:user-voice-scrml.md S447 "`when` → outside-world effects only, spelled `<effect>`" — *"your recs, except expound 3b, specifically why the engine restriction."* (Call 1: *"Page-reset → a `reset-on=[@a, @b]` modifier on the cell being reset"*). **Nominal / not yet emitted**; lands with the bootstrap (`g-bootstrap-effect-reset-on-owed`). | Error |
 | E-RESET-ON-CYCLE | §6.8.4 | The static `reset-on=` graph (entry → reset cell) has a cycle — `a` resets on `b` and `b` resets on `a`, or a cell lists itself. The message names every cell on the cycle. Chains are legal; the acyclic graph makes reset chains terminate by construction. **Provenance:** ruling:user-voice-scrml.md S447 "3b: `reset-on=` IS allowed on engine cells, checked against `rule=`" — *"the new rec for engine reset, yes."* (*"The rest of 3b stands: `reset-on=` cycles are a compile error"*). **Nominal / not yet emitted**; lands with the bootstrap. | Error |
 | E-RESET-ON-NOT-WRITABLE | §6.8.4 | `reset-on=` on a cell whose write contract does not admit the reset write — a locked cell (no `replace` grant; §66.11), a derived cell (`const <x>`, a §66 locked cell with a reactive initializer), or a `derived=` engine. The reset is `reset(@self)`, a `replace`. Resolution: make the cell writable (`let`), or drop `reset-on=`. **Provenance:** ruling:user-voice-scrml.md S447 "3b: `reset-on=` IS allowed on engine cells, checked against `rule=`" — *"the new rec for engine reset, yes."* (*"legal only on writable cells"*). **Nominal / not yet emitted**; lands with the bootstrap. | Error |
-| E-RESET-ON-ENGINE-REFUSED | §6.8.4, §51.0.F | `reset-on=` on a cell that carries a transition graph (an engine variable, a §66.13.2 enum value with `rule=` state-children), where some state other than the reset target does not admit the target in its `rule=` (`rule=*` admits all). The reset target is `default=` if present, else the initial value; a non-literal target means every variant its type admits must be admitted (fail closed). The message SHALL name every refusing state and the target. The target state itself needs no self-edge (a self-write is a no-op, §51.0.F.1). When legal, the reset is a real transition: `<onTransition>` handlers fire. **Provenance:** ruling:user-voice-scrml.md S447 "3b: `reset-on=` IS allowed on engine cells, checked against `rule=`" — *"the new rec for engine reset, yes."* (*"EVERY state must admit the reset target in its `rule=`, else a compile error naming the refusing state; the reset is a real transition, so `<onTransition>` handlers fire"*) · supersedes: the DD §14 3b lean *"forbidden on engine cells"* (never ruled). **Nominal / not yet emitted**; lands with the bootstrap. | Error |
+| E-RESET-ON-ENGINE-REFUSED | §6.8.4, §51.0.F | `reset-on=` on a cell that carries a transition graph (an engine variable, a §66.13.2 enum value with `rule=` state-children), where some state other than the reset target does not admit the target in its `rule=` (`rule=*` admits all). The reset target is `default=` if present, else the initial value; a non-literal target means every variant its type admits must be admitted (fail closed). The message SHALL name every refusing state and the target. The target state itself needs no self-edge (a self-write is a no-op, §51.0.F.1). When legal, the reset is a real transition: `<onTransition>` handlers fire. **S487 (§51.0.F.2 rule 7):** a GUARDED target (`rule=(.Idle given (e))`) does not admit the reset target for this check — the guard can refuse the reset at run time — so every other state needs an unguarded edge to it (or an unguarded `rule=*`); Nominal / not yet emitted (`g-boot-guarded-edge-unbuilt-s487`), ruling:user-voice-scrml.md-S487-guarded-edge-given, the reading a PA drafting open to veto (prov=pa-ruled:S487-guarded-edge-details). **Provenance:** ruling:user-voice-scrml.md S447 "3b: `reset-on=` IS allowed on engine cells, checked against `rule=`" — *"the new rec for engine reset, yes."* (*"EVERY state must admit the reset target in its `rule=`, else a compile error naming the refusing state; the reset is a real transition, so `<onTransition>` handlers fire"*) · supersedes: the DD §14 3b lean *"forbidden on engine cells"* (never ruled). **Nominal / not yet emitted**; lands with the bootstrap. | Error |
 | E-RESET-ON-SHARED-CELL | §6.8.4, §52, §38 | `reset-on=` on a cell that is §52 server-authoritative or `<channel>`-synced — N clients would each reset (and broadcast) one shared cell. A shared cell MAY be an entry (a trigger) of a client-local cell's `reset-on=`. Resolution: reset the shared state in the server function that changes the trigger (the writer), or reset a client-local cell. **Provenance:** ruling:user-voice-scrml.md S449 "⭐⭐ RULED — \"your recs.\" on the S449 eight-question queue" — *"your recs."* (item 7: *"**`<effect>` OPEN items — accept the rec pack** (`docs/deep-dives/effect-open-items-rec-pack-2026-10-02.md`) incl. 7-9 = **(a)** server load wins + compile error on the silent-loss combination …"*) — pack item 5 = (a)). Supersedes §6.8.4's interim "legal exactly where `reset(@x)` is legal" reading. **Nominal / not yet emitted**; lands with the bootstrap. | Error |
 | W-LIFECYCLE-CANDIDATE | §1.5 | A `<program>` body, component body, or file scope has more than 2 reactive boolean cells gating the same UI region. Consider promoting to a `<match>` block (Tier 1) or `<engine>` (Tier 2) for structural exhaustiveness. | Warning |
 | W-MATCH-RULE-INERT | §18.0.2 | `rule=` declared on a state-child inside a `<match>` block. Rules are legal-but-inert in match (read-only on the matched-on value); promote to `<engine>` (Tier 2) to activate enforcement. | Warning |
@@ -32335,12 +32345,13 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-ENGINE-RULE-INVALID-VARIANT | §51.0.F | A `rule=` value references a variant (`rule=.X` or one of `rule=(.A \| .B)`) that is not in the engine's `for=Type` variants. The `rule=` contract is over the engine type's variants; foreign-type variants are rejected. (Catalog addition S68 — A1b B15.) | Error |
 | E-ENGINE-RULE-LEGACY-SYNTAX | §51.0.F, §51.3 | The legacy event-arrow rule grammar appears on the `<engine>` keyword (state-engine form, §51.0.C). TWO fire-sites: **(a) `rule=` attribute** — a `rule=` value uses the legacy event-arrow form (`rule="event -> Variant"`); on `<engine>`, `rule=` must use one of the three §51.0.F target-only forms: single-target (`rule=.NextVariant`), multi-target (`rule=(.A \| .B \| .C)`), or wildcard (`rule=*`). **(b) whole-body arrow form** — the engine body is a machine-style arrow-rule block (`.From => .To`) instead of state-children. This is NOT valid on the `<engine for=T initial=...>` state-engine form: such a body has no state-child opener, so it half-compiles (the `__scrml_transitions` table emits, but the §51.0.C auto-declared cell init does NOT), leaving the governed cell `undefined` at mount and any driven `<match on=@var>` rendering empty. Rewrite each variant as a state-child carrying its outgoing `rule=`. Whole-body event-arrow rules belong to the named/legacy `<machine>` surface (§51.3, deprecated) — declare `<engine name=Name for=T>` (or the deprecated `<machine name=Name for=T>`, W-DEPRECATED-001) and bind a variable to it via `@var: Name` if a machine is intended. Fire-site (a) also covers a quoted `->` value on a §66 state-child (§51.0.F, S478 #1947 review F2 — the bootstrap emits it there; the reading is kept by ruling:user-voice-scrml.md S479 "⭐ RULED — S478 hand-off §3.A and §3.B, PA recs adopted" item 3). Otherwise both fire-sites are §51.0.C `<engine>`-keyword-only: the `<machine>` keyword and the `<engine name=...>` named-machine form (§51.3.2) and derived engines (§51.0.J / §51.9 projection bodies) are EXEMPT. (Catalog addition S68 — A1b B15; whole-body fire-site added 6nz B2 2026-06-24.) (The S478 quoted `->` on a §66 state-child is emitted at `compiler/self-host-v2/analyze.scrml`.) | Error |
 | E-ENGINE-RULE-QUOTED | §51.0.F | A `rule=` value on a state-child is a quoted target form (`rule=".V"`, `rule="(.A \| .B)"`, `rule="*"`). The three §51.0.F forms are unquoted; a quoted value is not an alias of one. A quoted value holding `->` is E-ENGINE-RULE-LEGACY-SYNTAX (fire-site (a)) instead. Fix: drop the quotes (`rule=.V`). Provenance: S478 open-Qs ruling (user-voice) item 30 ("an error with a named code"); code name confirmed by ruling:user-voice-scrml.md S479 "⭐ RULED — S478 hand-off §3.A and §3.B, PA recs adopted" item 2. Emitted by the bootstrap (`compiler/self-host-v2/analyze.scrml` graphOf); impl#1 Nominal. Direction of change: newly-rejecting (the bootstrap refused it by name before). | Error |
+| E-ENGINE-RULE-GUARD-UNPARENTHESIZED | §51.0.F.2 | A bareword `given` attribute on an engine state-child opener — the guard of a `rule=` / `internal:rule=` target written without the parentheses (`<Done rule=.Todo given (@admin)>`). A bareword `rule=` value ends at whitespace (§5.2.3), so `given` would otherwise be read as the next attribute: a positional payload binding (§51.0.B.1), with `(…)` stray text after it. It is never read as a payload binding. The message shows the parenthesized spelling, `rule=(.Todo given (@admin))`. Migration: a positional payload binding whose LOCAL name is `given` is refused too; rename the local (positional locals are free names). Provenance: ruling:user-voice-scrml.md-S487-guarded-edge-given (the spelling); the code is a PA drafting open to owner veto (prov=pa-ruled:S487-guarded-edge-details). Direction of change: newly-rejecting only for a positional binding local named `given` (before: a binding; the unparenthesized guard itself never compiled). **Nominal / not yet emitted** — bootstrap `g-boot-guarded-edge-unbuilt-s487`; impl#1 carries, `g-impl1-guarded-edge-unimplemented-s487`. | Error |
 | E-HISTORY-NO-INNER-ENGINE | §51.0.N, §51.0.Q | The `history` attribute appears on a state-child whose body does not contain a nested `<engine>`. `history` is meaningful only on composite state-children (those with an inner engine to track). Either add a nested `<engine>` to the body, or remove `history`. (Catalog addition S67 — DD-Harel Approach C Hybrid, Insight 23 grammar decision #2.) | Error |
 | E-INTERNAL-BODY-TOP-DROPPED | §40.8 | (S441 round 4 — the body-top coverage invariant.) **Internal compiler error, fail-closed.** After a `<program>` / `<page>` / `<channel>` body-top run is parsed and checked, a non-whitespace, non-comment byte of it is in neither (a) a statement the compiler compiles nor (b) an error diagnostic: the compiler would otherwise have dropped it silently. **Fire condition:** the post-parse coverage check (§40.8 S441 bullet) finds such a byte. The diagnostic names the text and its line, states that this is a compiler bug, and names both declared-prose forms (`<p>…</p>`, `"…"`) in case the text was meant for display. It is never the intended response to a source shape — any occurrence is a defect in the parser path that dropped the text. *(S441 round 5.)* "Compiles" is the statement's own grammar extent (§40.8: an `import` ends at its specifier string, a `type` alias where its type expression ends, …), not the tokens its parse consumed; a statement that compiles nothing (`404`, `import stuff`) is `E-UNQUOTED-DISPLAY-TEXT`, not this code. A `;` is the statement separator (§7.2.2 rule 6 — *superseding* the S441 round-5 "a `;` is source formatting"; provenance: ruling:user-voice-scrml.md S446 "dpa-063 Call 4 = PA recs", 4b (i) "a line-final `;` is legal (it is the same-line separator)"); it is a covered byte, never text. **Does NOT fire** when the run already carries an error diagnostic — that error stops the build, so nothing can ship silently. On `--parser=scrml-native` it fires for a statement whose TRANSLATION into the shared AST lost text — an expression the native bridge turns into an empty escape-hatch, e.g. a tagged template (``tag`x` ``) or a comma sequence inside a call argument (`go((a(), 7))`); pre-existing native bridge gaps, so the text would otherwise vanish. Emitted by `compiler/src/ast-builder.js` `assertBodyTopCoverage` (default front end) and `compiler/native-parser/parse-markup.js` `assertBodyTopCoverageNative` (`--parser=scrml-native`). | Error |
 | E-INTERNAL-DB-HANDLE-UNRESOLVED | §8.1.1 | **Internal compiler error, fail-closed.** In a file that declares two or more databases, a lowering reached a `?{}` (or another database query) without being told which database handle it runs on. Each `?{}` runs on its nearest enclosing database scope (§8.1.1); rather than fall back to the file's first database — the wrong-database class — the lowering emits the never-declared handle `_scrml_sql_UNRESOLVED` and the build is refused. A single-database file never reaches it (its fallback is that one database). Any occurrence is a compiler defect; another error reported for the same query (e.g. E-SQL-004) names the cause. Emitted by `compiler/src/codegen/emit-server.ts` `generateServerJs` and `compiler/src/codegen/emit-tool.ts` `buildDbHandleHeader`; the sentinel is `UNRESOLVED_SQL_HANDLE` in `compiler/src/codegen/sql-handle-name.ts`. *(Catalog addition S452 — the code landed with #1264, `6003a542f`, without a row. Provenance: spec:§8.1.1 · review:S451 nav-map N-S451-3; direction of change: inert — catalogues an existing impl#1 diagnostic.)* | Error |
 | E-INTERNAL-SESSION-AMBIENT-SERVER | §6.6.9, §20.5 | **Internal compiler error, fail-closed.** A server-mode lowering of an expression (structured `emitIdent`, the text rewriter, the post-emit rewrite or the AST rewriter) met an ambient `@session` read that the front end did not refuse with E-SESSION-AMBIENT-SERVER. The read is NOT lowered to the request body: the lowering emits the undefined identifier `_scrml_server_session_refused` instead and the build is refused (no output is written). **Does NOT fire** when the run already carries E-SESSION-AMBIENT-SERVER — those are the same reads. Any occurrence is a compiler defect (a server context the front-end check does not cover). Emitted by `compiler/src/codegen/server-session-guard.ts`, drained by `compiler/src/codegen/emit-server.ts` and `compiler/src/codegen/index.ts`. Provenance: ruling:user-voice-scrml.md S449 item 1 (the brief's fail-closed codegen assertion). | Error |
 | E-INTERNAL-RULE-NOT-COMPOSITE | §51.0.O, §51.0.Q | The `internal:rule=` prefix appears on a state-child that is not composite (no nested `<engine>` body). The internal-vs-external distinction is meaningful only when there is an inner engine whose lifecycle would be preserved on internal transitions. Use canonical `rule=` on non-composite state-children. (Catalog addition S67 — DD-Harel Approach C Hybrid, Insight 23 grammar decision #4.) | Error |
-| E-ENGINE-PAYLOAD-ON-UNIT-VARIANT | §51.0.B.1 | Payload-binding attributes appear on an engine state-child whose variant is a unit variant (no payload fields per §14.4). Unit variants have no fields to bind; the bindings are a developer mistake (typically a payload field was removed from the variant declaration but the bindings on the state-child were not updated). Either add fields to the variant declaration (`Variant(field:type, ...)` per §14.4) or remove the binding attributes from the state-child opener. (Catalog addition S98 — §51.0.B.1 amendment.) | Error |
+| E-ENGINE-PAYLOAD-ON-UNIT-VARIANT | §51.0.B.1 | Payload-binding attributes appear on an engine state-child whose variant is a unit variant (no payload fields per §14.4). Unit variants have no fields to bind; the bindings are a developer mistake (typically a payload field was removed from the variant declaration but the bindings on the state-child were not updated). Either add fields to the variant declaration (`Variant(field:type, ...)` per §14.4) or remove the binding attributes from the state-child opener. (Catalog addition S98 — §51.0.B.1 amendment.) **S487 (§51.0.F.2 rule 8):** also a `target-binding` on a guarded `rule=` target whose variant is a unit variant (`rule=(.Done(x) given (x))` with `Done` a unit variant); this trigger is Nominal / not yet emitted (`g-boot-guarded-edge-unbuilt-s487`; impl#1 carries, `g-impl1-guarded-edge-unimplemented-s487`), ruling:user-voice-scrml.md-S487-guarded-edge-given. | Error |
 | E-ENGINE-PAYLOAD-ARITY-MISMATCH | §51.0.B.1 | The number of payload-binding attributes on an engine state-child does not match the variant's payload field count (per §14.4). In the bare-attribute and positional-parenthesized forms, all fields MUST be bound; too few or too many bindings fire this code. Also fires when the bare-attribute or named form contains mixed positional + named bindings within the same state-child opener (the §18.7 mixed-form prohibition extends to this locus). Distinct from §18.7's `E-TYPE-021` because the diagnostic surface differs (state-child attribute list vs match arm pattern); in the parenthesized form `E-TYPE-021` fires for arity / mixed-form (per §18.7 inheritance) and `E-ENGINE-PAYLOAD-ARITY-MISMATCH` is reserved for the attribute-list-based forms. Resolution: list all payload field bindings in declaration order, OR use the named form to bind a subset by field name. (Catalog addition S98 — §51.0.B.1 amendment.) | Error |
 | E-ENGINE-PAYLOAD-RESERVED-COLLISION | §51.0.B.1 | A payload-binding name on an engine state-child collides with a reserved state-child attribute name (`rule`, `effect`, `history`, `internal:rule` — per §51.0.B / §51.0.F / §51.0.H / §51.0.N / §51.0.O). The reserved attribute interpretation takes precedence in the bare-attribute form, so the bareword would be consumed as the reserved attribute and the payload field would silently fail to bind. Resolution: either rename the payload field at its enum variant declaration site (§14.4), OR use the parenthesized form's positional binding with a non-colliding local name (`<Variant(rule_local)>` — binds the field positionally to a local that does not shadow the reserved name). (Catalog addition S98 — §51.0.B.1 amendment.) | Error |
 | E-ENGINE-ACCEPTS-NOT-ENUM | §51.0.S | `accepts=` opener attribute value does not resolve to a declared `:enum` type. (Catalog addition S154 — §51.0.S event-payload-transition.) | Error |
@@ -32551,9 +32562,9 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | ~~E-ENGINE-003~~ | §51 | **RETIRED S307 (2026-07-31)** — the ONLY genuinely keyword-gated diagnostic in the E-ENGINE family. It fired solely when `decl.legacyMachineKeyword === true` (S182 Fix 2 made it mutually exclusive with `E-ENGINE-VAR-DUPLICATE`, one duplicate code per declaration FORM); with `<machine>` removed it has no trigger. `E-ENGINE-VAR-DUPLICATE` (§51.0.C) owns the surviving duplicate-declaration form and carries its own conformance pair. | — |
 | E-ENGINE-004 | §51 | Machine/engine `for=` clause references an unknown type, or references a primitive type. Only enum and struct types are valid `for=` targets — primitive value constraints use inline predicates (§53) instead. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
 | E-ENGINE-005 | §51 | Machine body is empty (no transition rules declared) AND the governed state type has no state-local transitions (§54.3). Amended 2026-04-20 (S32) — see §51.15.1: empty body is legal in aggregated-derived mode when state-local transitions exist. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
-| E-ENGINE-010 | §51 | `given` guard inside a type-level `transitions {}` block. Guards require an explicit `<machine>` (or modern `<engine>`) declaration. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
+| E-ENGINE-010 | §51, §14.4.0, §51.0.F.2 | `given` guard inside a type-level `transitions {}` block. ~~Guards require an explicit `<machine>` (or modern `<engine>`) declaration.~~ **Amended S487:** a guard lives on an engine EDGE — a §51.3 named-machine rule, or a guarded `rule=` target on a state-child (`rule=(.Todo given (@currentUser.isAdmin))`, §51.0.F.2); the code's trigger (a guard inside `transitions {}`) is unchanged. Provenance: ruling:user-voice-scrml.md-S487-guarded-edge-given — *"your rec on the guarded edge, go"* · supersedes: the struck sentence · direction of change: inert for this code. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
 | E-ENGINE-013 | §51 | `self.fieldName` in a struct-governing machine guard references an undefined field on the governed struct type. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
-| E-ENGINE-014 | §51 | Duplicate `(from, to)` transition pair in a machine body (including pairs produced by `\|` alternation). Each direct transition must be declared exactly once. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
+| E-ENGINE-014 | §51, §51.0.F.2 | Duplicate `(from, to)` transition pair in a machine body (including pairs produced by `\|` alternation). Each direct transition must be declared exactly once. **S487 (§51.0.F.2 rule 3):** also a target written twice in one state-child's `rule=` / `internal:rule=` value (`rule=(.A given (p) \| .A given (q))`); the message names the state-child and shows the merged guard `given (p \|\| q)` — this trigger is Nominal / not yet emitted (bootstrap `g-boot-guarded-edge-unbuilt-s487`; impl#1 carries, `g-impl1-guarded-edge-unimplemented-s487`). Provenance: ruling:user-voice-scrml.md-S487-guarded-edge-given (the code reuse is a PA drafting open to veto, prov=pa-ruled:S487-guarded-edge-details). (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
 | E-ENGINE-015 | §51 | Machine rule binds a variant field that doesn't exist, or binds a field on a unit variant. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
 | E-ENGINE-016 | §51 | Machine rule uses `\|` alternation with mismatched variant payload bindings — the bound names/types must align across the alternatives. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
 | E-ENGINE-017 | §51.9 | Assignment to a derived-machine projected variable. Projections are read-only — the source variable is the only writable form. (Catalog addition S78 audit; emitted at `compiler/src/type-system.ts`.) | Error |
@@ -32711,7 +32722,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | ~~E-ENGINE-009~~ | §51.5 | **STRUCK S307 (2026-07-31) — never implemented.** Machine binding declared on a `lin` variable. Catalogued at S84 Wave 2 #5 with a `§51.5 line NNNNN` prose anchor that is now ~7,800 lines stale; a three-pattern sweep (bare grep · dynamic-construction probe · whole-repo excl. dist/node_modules) found the code in `compiler/SPEC.md` and NOWHERE else. A catalogued code that cannot fire is a false claim in the versioned contract (§62.2), and it inflates the freeze denominator exactly as the retired-vs-uncatalogued probe trap did at S305. | — |
 | ~~E-ENGINE-011~~ | §51.5 | **STRUCK S307 (2026-07-31) — never implemented.** A type-level effect block references a reactive variable outside the governed enum type's file scope. Catalogued at S84 Wave 2 #5 with a `§51.5 line NNNNN` prose anchor that is now ~7,800 lines stale; a three-pattern sweep (bare grep · dynamic-construction probe · whole-repo excl. dist/node_modules) found the code in `compiler/SPEC.md` and NOWHERE else. A catalogued code that cannot fire is a false claim in the versioned contract (§62.2), and it inflates the freeze denominator exactly as the retired-vs-uncatalogued probe trap did at S305. | — |
 | ~~E-ENGINE-012~~ | §51.5 | **STRUCK S307 (2026-07-31) — never implemented.** Machine binding declared on a struct field (e. Catalogued at S84 Wave 2 #5 with a `§51.5 line NNNNN` prose anchor that is now ~7,800 lines stale; a three-pattern sweep (bare grep · dynamic-construction probe · whole-repo excl. dist/node_modules) found the code in `compiler/SPEC.md` and NOWHERE else. A catalogued code that cannot fire is a false claim in the versioned contract (§62.2), and it inflates the freeze denominator exactly as the retired-vs-uncatalogued probe trap did at S305. | — |
-| E-ENGINE-001-RT | §51.5.1 | Runtime: a runtime-thrown illegal-transition error from `E-ENGINE-001` — the statically-unknowable from-state was illegal under the machine's rules. Carries the labeled-guard failure detail in the message. (Catalog addition S84 Wave 2 #5; full prose at §51.5 lines 21916, 22175, 22195.) | Runtime |
+| E-ENGINE-001-RT | §51.5.1, §51.5.2, §51.0.F.2 | Runtime: a runtime-thrown illegal-transition error from `E-ENGINE-001` — the statically-unknowable from-state was illegal under the machine's rules. Carries the labeled-guard failure detail in the message. **S487 (§51.0.F.2 rule 7):** also the refusal of a write that takes a GUARDED `rule=` edge of a state-child whose `given (…)` is false at the transition (direct write, `.advance`, a message arm's write, an `<onTimeout>` / `<onIdle>` fire, a `reset-on=` reset, a timed commit); the message names the `[label]`, else the guard's source text; the cell keeps its prior value. A target that is not an edge stays E-ENGINE-INVALID-TRANSITION. This trigger is Nominal / not yet emitted (bootstrap `g-boot-guarded-edge-unbuilt-s487`; impl#1 carries, `g-impl1-guarded-edge-unimplemented-s487`). Provenance: ruling:user-voice-scrml.md-S487-guarded-edge-given; the code is §51.5.2 step 4's (PA drafting open to veto, prov=pa-ruled:S487-guarded-edge-details). (Catalog addition S84 Wave 2 #5; full prose at §51.5 lines 21916, 22175, 22195.) | Runtime |
 | E-SQL-001 | §8.1 | The compiler-emitted output contains `${...}` string interpolation inside a SQL template string. This is a compiler defect, not user error — the developer cannot write this in scrml source; all `${}` interpolations in a `?{}` block are rewritten to bound parameters. Surfaced if a compiler pass produces non-conformant output. (Catalog addition S84 Wave 2 #5; full prose at §8.1 lines 5376, 5521.) **Fire site (S456 fix round F1):** the §8.1.2 defence-in-depth guard reads each emitted driver call with a JavaScript parser; a tagged template whose SQL text (quasis) differs from the text between the parameters the compiler read — SQL text no check read would reach the database — is this code and the site throws instead of sending. Still a compiler-defect invariant (the one-reader rule makes the extents agree by construction), not a user-reachable error. *(Supersedes: "Reserved / spec-ahead, S263 — no fire site"; provenance: review:s456-S239-one-statement-F1.)* (Emitted by `compiler/src/codegen/sql-one-statement-guard.ts` `judgeDriverCall`, called from `compiler/src/codegen/emit-logic.ts` and `compiler/src/codegen/rewrite.ts`.) | Error |
 | E-SQL-002 | §8.1.1 | A SQL template string (after `?N` placeholder substitution) is syntactically invalid SQL. Validated at compile time against the driver's parser. (Catalog addition S84 Wave 2 #5; full prose at §8.1.1 line 5597.) **(Reserved / spec-ahead, S263 — no fire site: no compile-time SQL parser exists — Bun.SQL validates at runtime, so the "validated at compile time" claim is aspirational/spec-ahead infra. Excluded from the freeze fireable set.)** | Error |
 | E-SQL-003 | §8.4 / §8.4.1 | The `?{}` template body is a runtime expression rather than a literal string template. SQL template bodies must remain literal at compile time so the compiler can validate and bind parameters; fragment reuse goes through the call graph, not runtime template assembly. **TWO shapes fire it.** (a) An all-interpolation body — `?{`${sqlString}`}` — with no literal SQL: a runtime-assembled query Bun.SQL cannot parameter-bind. (b) **A BARE IDENTIFIER — `?{q}` (added S290).** The body is taken as literal SQL TEXT, so `const q = "SELECT …"; ?{q}` emitted ``_scrml_sql`q``` — the identifier as the query — and compiled exit 0 with no diagnostic, failing only at runtime. Shape (b) is a CONFORMANCE RESTORATION, not a widening: §8.4 has always said *"Developers SHALL NOT construct SQL strings dynamically in JavaScript and pass them to `?{}`"*, which names it exactly; the detector merely keyed on `interpolations >= 1` and never reached it. Single-word SQL statements (`VACUUM` / `ANALYZE` / `BEGIN` / `COMMIT` / `END` / `ROLLBACK` / `CHECKPOINT`) are allowlisted so they keep compiling. Adopter-reported (scrml-site). (Catalog addition S84 Wave 2 #5; shape (b) S290. Governing prose: §8.4 + §8.4.1 — the prior `§8.1.1 lines 5619, 5643` cite was stale, §8.1.1 is driver resolution.) | Error |
@@ -42403,7 +42414,10 @@ scalar-typed payloads — the binding's type is the declared field type per §14
 - Bindings introduced by any of the three forms SHALL be in scope throughout the
   state-child body — markup interpolation, nested logic blocks, event-handler attribute
   values, `<onTransition>` / `<onTimeout>` element children, and the body of any
-  nested `<engine>` declaration (per §51.0.Q.1 composite state-children).
+  nested `<engine>` declaration (per §51.0.Q.1 composite state-children). *(S487:)* They SHALL
+  also be in scope in the `given (…)` guards of the state-child's own `rule=` / `internal:rule=`
+  targets, where they bind the FROM-state's payload (§51.0.F.2 rule 6;
+  ruling:user-voice-scrml.md-S487-guarded-edge-given; Nominal / spec-ahead).
 - The type of each bound local SHALL be the declared type of the corresponding payload
   field in the variant's declaration (per §14.4, §14.3.2, and §18.7).
 - Positional binding (bare-attribute and parenthesized-without-`field:`-LHS forms)
@@ -42785,6 +42799,11 @@ Three accepted forms:
 | **Multi-target** | `rule=(.A \| .B \| .C)` | Any of the listed variants |
 | **Wildcard** | `rule=*` | Any variant of the type (escape hatch; loses static guarantees) |
 
+**Each target MAY carry a guard (S487, §51.0.F.2).** `rule=(.Todo given (@currentUser.isAdmin))`,
+`rule=(.A given (e) [label] | .B)`, `rule=(* given (e))`: a target written with `given (expr)` is an edge that
+admits the write only when `expr` is true at the transition. A guarded target is written inside the parentheses
+even when it is the only one. The three forms above are unchanged; §51.0.F.2 states the guarded form in full.
+
 **The forms are written unquoted (S478 open-Qs ruling (user-voice) item 30).** A `rule=` value written
 QUOTED on a state-child — a quoted target form, `rule=".Loading"`, `rule="(.A | .B)"`, `rule="*"` — is
 none of the three forms and is not an alias of one; it SHALL be `E-ENGINE-RULE-QUOTED` (Error), whose
@@ -42952,6 +42971,143 @@ The symmetry the runtime already encodes: `_scrml_engine_history_capture_on_exit
 the exit-side mirror of this section's no-op-on-self-write. "Re-asserting where you are"
 fires nothing on either side; "arriving" (construction via the opener `effect=`, or a
 genuine cross-state edge) is what fires.
+
+##### 51.0.F.2 Guarded targets — `given (…)` on a `rule=` edge (S487)
+
+> **Provenance:** ruling:user-voice-scrml.md-S487-guarded-edge-given — owner, verbatim: *"your rec on the guarded
+> edge, go"*; the adopted PA rec: *"a `given (…)` guard on the state-child's edge — `<Done rule=(.Todo given
+> (@currentUser.isAdmin))/>` — so the §51.3 named arrow body (guards + payload bindings) maps mechanically under
+> `scrml fix` and can then be retired through §63"*; the record adds: *"Details not in the rec (payload-binding
+> spelling on the state-child, guard semantics carried from §51.3/§51.5, codes) are drafted by the SPEC lane from
+> §51.3 semantics and surfaced for veto, not silently decided."* · background:
+> ruling:user-voice-scrml.md-S487-q1d-named-machine-keep-until-guarded-edge (the §51.3 arrow body is kept live
+> because §66 had no guarded edge and no payload binding on a rule) · **Direction of change:** newly-accepting (a
+> `given` inside a `rule=` value was a parse error before). Every detail below that the ruling does not name — the
+> target-side binding spelling, what a guard may read, the guarded wildcard, the failure code, the evaluation
+> order, the reset-on= reading, the unparenthesized-guard code — is a PA drafting from §51.3 / §51.5, open to owner
+> veto (prov=pa-ruled:S487-guarded-edge-details). **Nominal / spec-ahead:** neither implementation builds it yet
+> (bootstrap: `g-boot-guarded-edge-unbuilt-s487`; impl#1 carries it: `g-impl1-guarded-edge-unimplemented-s487`).
+
+A target in a `rule=` value (or an `internal:rule=` value, §51.0.O, which takes the same forms) MAY carry a
+**guard**: `given (expr)`, optionally followed by a `[label]`. The guarded target is still an edge of the graph,
+and the edge admits a write only when the guard is true at the transition. This is the §51.3 machine-rule
+`guard-clause` (§51.3.2), moved onto the state-child that owns the edge.
+
+```scrml
+type Column:enum = { Todo, InProgress, Done }
+
+<column:Column=.Todo single>
+    <Todo       rule=.InProgress/>
+    <InProgress rule=(.Done | .Todo)/>
+    <Done       rule=(.Todo given (@currentUser.isAdmin) [adminReopen] |
+                      .InProgress given (@currentUser.isAdmin))/>
+</>
+```
+
+This is §51.3.5 Example 1's `AdminFlow` machine written as a §66 graph: `.Done => .Todo given @currentUser.isAdmin`
+is the guarded target `.Todo given (@currentUser.isAdmin)` on the `<Done>` state-child.
+
+**Grammar** (the value of `rule=` / `internal:rule=` on a state-child; the unguarded forms are §51.0.F's):
+
+```
+rule-value      ::= target-ref                                   // single-target, unguarded: rule=.V
+                  | '*'                                          // wildcard, unguarded: rule=*
+                  | '(' rule-alt ( '|' rule-alt )* ')'           // multi-target; any alternative may be guarded
+                  | '(' '*' edge-guard ')'                       // guarded wildcard
+rule-alt        ::= target-ref
+                  | target-ref target-binding? edge-guard
+target-ref      ::= '.' VariantName
+target-binding  ::= '(' binding-list ')'                         // §51.3.2 / §18.7 binding-list
+edge-guard      ::= 'given' '(' expr ')' clause-label?
+clause-label    ::= '[' identifier ']'                           // §51.3.2
+```
+
+1. **Parentheses are required around a guarded target, even a single one.** `rule=(.Todo given (e))`, never
+   `rule=.Todo given (e)`. The unparenthesized `rule=` value is a bareword attribute value, and an attribute
+   boundary is whitespace at depth 0 (§5.2.3; a word that can begin an attribute is not part of the value before
+   it, §5.2 S457): the `given` after it would be read as the NEXT attribute of the opener — a bareword payload
+   binding by §51.0.B.1 — and `(e)` would be stray text. A bareword `given` attribute on a state-child
+   opener SHALL be **`E-ENGINE-RULE-GUARD-UNPARENTHESIZED`** (§34, Error), whose message shows the parenthesized
+   spelling; it is never read as a payload binding. A one-alternative list `rule=(.V given (e))` is single-target
+   for every rule that asks (`effect=`, §51.0.H, is legal beside it; `E-ENGINE-EFFECT-AMBIGUOUS` does not fire).
+   *Migration (the §51.0.B reserved-name clause):* a positional payload binding whose LOCAL name is `given`
+   (`<Done given>`) is now refused by this code; rename the local (`<Done n>`) — positional locals are free names
+   (§51.0.B.1), so no field has to change.
+2. **Each target carries its own guard.** In `rule=(.A given (p) | .B)` only `.A` is guarded; `.B` is an
+   unguarded edge. There is no list-wide guard (the §51.3.2 alternation rule that applies one guard to every
+   expanded pair has no spelling here: write the guard on each target that needs it).
+3. **A target appears at most once in one `rule=` value.** `rule=(.A given (p) | .A given (q))` is
+   `E-ENGINE-014` (the duplicate-transition-pair code, §51.3.2): write one guard, `given (p || q)`.
+4. **The wildcard MAY be guarded:** `rule=(* given (e))` admits any target, each only when `e` is true. The guard is
+   optional, as it is on every target. *(Parity note: §51.3.2's `wildcard-rule` `* => *` REQUIRES a guard, but that
+   rule is the struct-governing form whose guards are cross-field invariants — §66.13.5 carries that capability.
+   On a state-child, an unguarded `rule=*` is already legal (§51.0.F), so requiring a guard would refuse programs
+   that compile today.)* A guarded wildcard stands alone: it is not combined with listed targets.
+
+**Semantics — carried from §51.3.2 and §51.5.2.**
+
+5. **When the guard is evaluated.** At the moment of the transition attempt (§51.3.2: *"The guard is evaluated at
+   the moment of the transition attempt"*), as part of transition validation — step 1 of the §51.7.1 order, before
+   the assignment is applied and before any transition effect (`effect=`, `<onTransition>`), history capture
+   (§51.0.N), timer arm / clear (§51.0.M) or watchdog reset (§51.0.R). Only the guard of the edge the write
+   takes is evaluated — the target equal to the written value's variant, or the wildcard. Every transition that is
+   judged against `rule=` judges the guard of its edge: a direct write and `.advance(.X)` (§51.0.F, §51.0.G), a
+   write a `(state × message)` arm chooses (§51.0.G.1), an `<onTimeout>` / `<onIdle>` fire (§51.0.M, §51.0.R), a
+   `reset-on=` reset (§6.8.4), and a held write of a `debounced=` / `throttled=` engine cell, which is judged when it
+   commits (§6.13.5). A self-write that §51.0.F.1 makes a no-op is not a transition and evaluates no guard.
+6. **What a guard may read.** The guard is a boolean expression (§51.3.2: *"A `given` clause SHALL be a boolean
+   expression"*) in the scope of the state-child that owns the edge — the scope its body and its `<onTransition>`
+   children see — and it MAY read reactive `@` cells and other runtime state (§51.3.2: *"`given` guards in machine
+   rules SHALL be permitted to reference reactive `@variables`, server-derived values, and other runtime state"*).
+   In that scope it also sees: (a) the **from-state's payload** through the state-child's own opener bindings
+   (§51.0.B.1 — the bindings are in scope in its `rule=` guards as in its body; at evaluation the cell still holds
+   the from-state, so they bind the current payload); and (b) the **incoming payload** through the target's
+   `target-binding` (rule 8). `self` is not bound (the §51.3.2 struct `self.*` guard is the §66.13.5 invariant), and
+   `event` is not in scope (§51.6: it exists only in effect blocks — E-ENGINE-008).
+7. **A false guard refuses the write.** At run time the transition is rejected with **`E-ENGINE-001-RT`** — the
+   §51.5.2 step 4 code (*"If a `given` guard is attached to the matching rule, evaluates the guard expression. If it
+   returns false, throws E-ENGINE-001-RT with the guard expression source text included in the message"*) — and the
+   message names the `[label]` when one is written (§51.3.2: *"When a labeled guard fails at runtime,
+   E-ENGINE-001-RT SHALL include the label text"*), else the guard's source text. The cell keeps its prior value,
+   and no effect, history capture, timer or watchdog action of that transition happens. Wherever the sections in
+   rule 5 say what a refused transition does (a refused `<onIdle>` fire "never happened", §51.0.R; a refused timed
+   commit is a §19.17 trap, §6.13.5), a guard refusal does the same; only the code differs — a target that is not
+   an edge at all stays `E-ENGINE-INVALID-TRANSITION`. `.advance(.X)` throws it with the §51.0.G assertion framing.
+   **At compile time** a guarded target IS an edge: a write to it is not `E-ENGINE-INVALID-TRANSITION`, inside the
+   state-child body or anywhere else. The guard itself is never discharged statically: the compiler SHALL emit the
+   runtime guard check for every write that may take a guarded edge (§51.5.2: *"The compiler SHALL emit a runtime
+   guard for every transition that cannot be statically proven legal or illegal"*), even where the from-state and
+   the target are both static. **A `reset-on=` target reached only through guarded edges is not admitted for
+   `E-RESET-ON-ENGINE-REFUSED` (§6.8.4):** that check proves the reset write always succeeds, and a guard can refuse
+   it, so it needs an unguarded edge (or an unguarded `rule=*`) from every other state.
+8. **Payload bindings on the target.** A guarded target MAY carry a `target-binding` — the §51.3.2 `binding-group`
+   on the To side, written exactly as the §51.0.B.1 parenthesized form: `.Delivered(carrier) given (carrier != "")`,
+   `.Firing(shot: s) given (s.power > 0)`. The bindings expose the INCOMING variant's payload fields (the value
+   being written) as typed locals, and they are in scope in THAT target's guard only. Positional and named binding,
+   `_` discards and partial named binding follow §18.7, as the parenthesized opener form does (§51.0.B.1):
+   positional arity mismatch or mixed forms → `E-TYPE-021`, an unknown field name → `E-TYPE-022`, any binding on a
+   unit variant → `E-ENGINE-PAYLOAD-ON-UNIT-VARIANT`. A target-binding on an UNGUARDED target is not in the grammar
+   (it would bind names nothing reads): a binding is written only where a guard reads it. The FROM side is the
+   state-child's own opener binding (§51.0.B.1), one set for all of the state-child's edges.
+
+```scrml
+type Shipment:enum = { Packed, Shipped(carrier: string), Delivered(signedBy: string) }
+
+<shipment:Shipment=.Packed single>
+    <Packed rule=(.Shipped(c) given (c != "") [needsCarrier])/>
+    <Shipped(carrier) rule=(.Delivered(signedBy: who) given (who != "" && carrier != "test"))/>
+    <Delivered/>
+</>
+```
+
+`<Shipped(carrier)>` binds the FROM payload (§51.0.B.1); `.Delivered(signedBy: who)` binds the incoming payload.
+`@shipment = .Shipped("")` from `.Packed` is `E-ENGINE-001-RT` naming `needsCarrier`; `@shipment = .Shipped("ups")`
+is admitted.
+
+**How a guard differs from its neighbours.** A guard is per EDGE and may read state outside the value; a
+declaration invariant (§66.13.5) is declaration-wide, reads only the value's own fields, and an `@` read there is
+`E-CONTRACT-003`. A guard decides whether the WRITE happens; `<onTransition if=expr>` (§51.0.H) decides only
+whether that handler runs once the write has happened.
 
 #### 51.0.G `.advance(.X)` — explicit, throws-on-failure transition (Move 13)
 
@@ -44907,6 +45063,14 @@ loop, or conditional. It MAY be declared inside a `${}` logic block at file scop
   E-ENGINE-015 with the message form `Variant '.{Variant}' is a unit variant and has
   no fields to bind`.
 
+> **Cross-reference S487 — the same capability on a §66 edge.** `given` guards and To-side payload bindings are
+> no longer machine-only: a state-child's `rule=` target carries them (§51.0.F.2 — `rule=(.Todo given
+> (@currentUser.isAdmin))`, `rule=(.Delivered(who) given (who != ""))`), and From-side bindings are the
+> state-child's opener bindings (§51.0.B.1). How each rule shape of this section maps onto that form, and which
+> shapes do not map one-to-one, is stated in §66.21 (the `<engine …>` row). This section stays live (INTERIM) until
+> the `scrml fix` rule for the mapping is verified-landed (§63.4). *(ruling:user-voice-scrml.md-S487-guarded-edge-given;
+> ruling:user-voice-scrml.md-S487-q1d-named-machine-keep-until-guarded-edge.)*
+
 #### 51.3.3 Machine Binding — `@var: MachineName`
 
 A reactive variable is bound to a machine at its declaration site using the type annotation
@@ -45337,7 +45501,7 @@ binding on struct fields; bind the enclosing `@var` to a machine instead).
 | Code | Condition | Phase |
 |------|-----------|-------|
 | E-ENGINE-001 | Illegal transition: no rule permits `From => To` in the governing machine or type-level transitions block | Compile (static) |
-| E-ENGINE-001-RT | Illegal transition at runtime: no rule permits `From => To`, or `given` guard evaluated to false | Runtime |
+| E-ENGINE-001-RT | Illegal transition at runtime: no rule permits `From => To`, or `given` guard evaluated to false (S487: including a guarded `rule=` target, §51.0.F.2 — that trigger Nominal / not yet emitted; emitted at `compiler/src/codegen/emit-machines.ts` for the §51.3 triggers) | Runtime |
 | ~~E-ENGINE-003~~ | ~~Duplicate machine name in the same file scope~~ — **RETIRED S307 — keyword-gated; `E-ENGINE-VAR-DUPLICATE` owns the surviving form** | — |
 | E-ENGINE-004 | Machine `for` clause references an unknown type or a primitive type (enum and struct types are valid `for` targets) | Compile |
 | E-ENGINE-005 | Machine body is empty (no transition rules declared) AND the governed state type has no state-local transitions (§54.3). Amended 2026-04-20 (S32) — see §51.15.1. | Compile |
@@ -45345,7 +45509,7 @@ binding on struct fields; bind the enclosing `@var` to a machine instead).
 | ~~E-ENGINE-007~~ | ~~Assignment to `event.from` or `event.to` inside an effect block (`event` is read-only)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | ~~E-ENGINE-008~~ | ~~Reference to `event` outside an effect block (`event` is not in scope)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | ~~E-ENGINE-009~~ | ~~Machine binding on a `lin` variable (incompatible with linear type semantics)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
-| E-ENGINE-010 | `given` guard inside a type-level `transitions {}` block (guards require `<machine>`) | Compile |
+| E-ENGINE-010 | `given` guard inside a type-level `transitions {}` block (~~guards require `<machine>`~~ S487: guards live on engine edges — §51.3 rules or §51.0.F.2 guarded `rule=` targets; emitted at `compiler/src/type-system.ts`) | Compile |
 | ~~E-ENGINE-011~~ | ~~Type-level effect block references a reactive variable outside the enum's file scope~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | ~~E-ENGINE-012~~ | ~~Machine binding on a struct field (not yet supported; bind the enclosing `@var` instead)~~ — **STRUCK S307 — catalogued but NEVER implemented (three-pattern sweep: SPEC.md only)** | — |
 | E-ENGINE-013 | `self.fieldName` in a struct-governing machine guard references an undefined field | Compile |
@@ -55978,7 +56142,10 @@ type Openness:enum = { Closed, Opened }
 ```
 
 A write to such a field is valid iff it follows an edge of the graph from the current state (the §51.0.F `rule=`
-contract, compile-time where the from-state is static, runtime otherwise). "Exhaustive" (Q1's *"if possible"*)
+contract, compile-time where the from-state is static, runtime otherwise). An edge MAY carry a guard —
+`<Done rule=(.Todo given (@currentUser.isAdmin))/>` — and then the write is valid only if the guard is also true
+when the write is made (§51.0.F.2; checked at run time, `E-ENGINE-001-RT` when false). *(S487,
+ruling:user-voice-scrml.md-S487-guarded-edge-given; Nominal / spec-ahead.)* "Exhaustive" (Q1's *"if possible"*)
 applies to enum-typed fields: the graph's coverage of the enum and its edges are checkable; a non-enum field
 (a `value: string`) gets typed writes along its own contract, without exhaustiveness.
 
@@ -56150,6 +56317,12 @@ invariant-clause ::= 'invariant' '(' expression ')' ( '[' identifier ']' )?
    type INHERITS that type's invariants (`let <trip:Range=(…)/>` is bound by `Range`'s); a cell cannot add one
    of its own (that would be an anonymous subtype — declare a named one). To bound one scalar value, use a
    refinement type (`int(>=0)`, §53). The message names both.
+
+> **An invariant is not an edge guard (S487).** An invariant is DECLARATION-WIDE: it bounds every write to the
+> value, from any state, and reads only the value's own fields (an `@` read is `E-CONTRACT-003`, rule 6). A guard
+> on a transition edge (§51.0.F.2, `rule=(.Todo given (@currentUser.isAdmin))`) is PER EDGE: it bounds only the
+> writes that take that edge, and it MAY read state outside the value (`@` cells). A condition that must hold in
+> every state belongs here; a condition on one move belongs on the edge. *(ruling:user-voice-scrml.md-S487-guarded-edge-given.)*
 
 **Scope — what an invariant may read.** Inside the expression, the value's own attributes and child fields are
 bound as **bare, read-only names** — the §66.5.2 `renders` reading — and nested fields are reached by path
@@ -57291,7 +57464,7 @@ named (§63.2); scheduling is a later §62 version event (§63.3), gated on a ve
 | Right-hand-side declaration `<x> = v`, `<x>: T = v`, and Shape 2 `<x attrs> = <input …/>` | `W-DECL-LEGACY-RHS` — a **hard** deprecation warning with clear deprecation terms (its severity and terms within §63: ⚑ O12), **for a cell holding a scalar or a struct only**. **A struct cell loses this window too, eventually (O62 RULED S469, §66.12.4):** with the struct-contract work, not now. **A cell holding a tape has NO Stage-1 window (S469, §66.12.4):** there is no transitional all-permissions grant, and the cell is `E-DECL-LEGACY-RHS` at once (impl#1 accepts it as a carried, labelled legacy divergence, §66.12.4) | `E-DECL-LEGACY-RHS` (reserved for scalar / struct cells; **in force now** for a tape cell) | Rewrite to the opener form with the **MINIMAL grant inferred from the cell's actual writes**: never written **and its initializer reads no cell** → locked `<x:T=v/>`; a written scalar, **or a never-written scalar whose initializer reads a cell** → `let <x:T=v/>` (S447 position, §66.2.5; amended S449 — below); a written sequence → the least set of §66.12 axes its writes use. Shape 2 → a child/own-value declaration with a `renders` (bind and validator wiring: ⚑ O25). |
 | `const <x> = expr` (top level and in-compound) | `W-CONST-CELL-DEPRECATED` | `E-CONST-CELL-DEPRECATED` | `<x:T=(expr)/>` — the locked declaration; derived exactly when `expr` reads cells (§66.9). (`W-CONST-AT-DEPRECATED` for `const @name` is unchanged.) |
 | Component `const X = <root props={…}>…</>` | `W-COMPONENT-CONST-DEPRECATED` | `E-COMPONENT-CONST-DEPRECATED` | `props={a: T, b?: T, c: T = d}` → typed attributes with inline defaults; the root element → the `renders` clause; `${...}` children → `<slot/>`; `bind` props → `export let <f:T=v/>` CHILD fields (§66.4 rule 6, S447). **Owed (S435):** count the component files the codemod cannot rewrite mechanically (snippet slots, lambda slot-fill — ⚑ O9); those stay soft until a rule or a designer-card waiver covers them (§63.4). |
-| `<engine for=T initial=.X …>` | `W-ENGINE-ELEMENT-DEPRECATED` | `E-ENGINE-ELEMENT-DEPRECATED` | `<engine for=T initial=.X>` → `<t:T=.X single>` with state-children carried verbatim, followed by `<*t/>` at the engine's site when its state-children have bodies (§66.5.4, O38: the declaration in an item position renders only where referenced) (⚑ O52: how state-children fit the marker, and whether their `:`-shorthand bodies survive). The rule covers only what §66.13 rules; ~~the rest of the §51.0 surface waits on ⚑ O5~~ *(stale — corrected S487: O5 was ruled S435, §66.13.4: "`rule=` unchanged; `effect=` / `<onTransition>` / `history` / `internal:rule=` / `<onTimeout>` / `<onIdle>` carry over as features of a field's transition graph … `var=` / `name=` / §51.0.C auto-naming RETIRE (the declaration's name is the variable); `derived=` RETIRES (a locked declaration with a reactive initializer is derived, §66.9)")* the rest of the §51.0 surface has its ruled §66 mapping (O5) but no `scrml fix` rule yet — a named engine (`name=`, and a §51.3 arrow body, which the translator does not learn, ruling:user-voice-scrml.md-S487-q1-named-machine-cases) and a `derived=` engine (the typed locked `match`, §51.0.J) among it — so the rule is partial and the form cannot be scheduled (§63.4) until it is complete. A struct engine's guard `<engine for=Struct> * => * given (self.a < self.b) [l]` maps mechanically to the declaration invariant `invariant (a < b) [l]` on the struct's type (§66.13.5: `self.` dropped — bare field names); that mapping is part of THIS row's rule (a sub-rule, written when the engine rule is built) and is counted by this row's ledger entry (one detector, `<engine\b`) — not a row of its own *(s483-invariant-3)*. |
+| `<engine for=T initial=.X …>` | `W-ENGINE-ELEMENT-DEPRECATED` | `E-ENGINE-ELEMENT-DEPRECATED` | `<engine for=T initial=.X>` → `<t:T=.X single>` with state-children carried verbatim, followed by `<*t/>` at the engine's site when its state-children have bodies (§66.5.4, O38: the declaration in an item position renders only where referenced) (⚑ O52: how state-children fit the marker, and whether their `:`-shorthand bodies survive). The rule covers only what §66.13 rules; ~~the rest of the §51.0 surface waits on ⚑ O5~~ *(stale — corrected S487: O5 was ruled S435, §66.13.4: "`rule=` unchanged; `effect=` / `<onTransition>` / `history` / `internal:rule=` / `<onTimeout>` / `<onIdle>` carry over as features of a field's transition graph … `var=` / `name=` / §51.0.C auto-naming RETIRE (the declaration's name is the variable); `derived=` RETIRES (a locked declaration with a reactive initializer is derived, §66.9)")* the rest of the §51.0 surface has its ruled §66 mapping (O5) but no `scrml fix` rule yet — a named engine (`name=`, and a §51.3 arrow body, which the translator does not learn, ruling:user-voice-scrml.md-S487-q1-named-machine-cases) and a `derived=` engine (the typed locked `match`, §51.0.J) among it — so the rule is partial and the form cannot be scheduled (§63.4) until it is complete. A struct engine's guard `<engine for=Struct> * => * given (self.a < self.b) [l]` maps mechanically to the declaration invariant `invariant (a < b) [l]` on the struct's type (§66.13.5: `self.` dropped — bare field names); that mapping is part of THIS row's rule (a sub-rule, written when the engine rule is built) and is counted by this row's ledger entry (one detector, `<engine\b`) — not a row of its own *(s483-invariant-3)*. **S487 — the §51.3 arrow body now HAS a §66 mapping** (§51.0.F.2, guarded `rule=` targets): for `<engine name=N for=T>` with arrow rules — (1) one state-child per variant of `T` (a variant that is no rule's From gets a state-child with no `rule=`); (2) each `.From => .To` rule is the target `.To` in `<From>`'s `rule=`; `\|` alternation on either side expands to its cross product (§51.3.2), and a guard written once for an alternated rule is copied onto each expanded target; (3) `given (g) [l]` is the target's edge guard `.To given (g) [l]` (a guard written without parentheses, as §51.3.5 Example 1 does, gains them); (4) a To-side `binding-group` is the target's `target-binding`; a From-side `binding-group` is the From state-child's opener binding (§51.0.B.1), ONE set per state-child, so rules from one variant that bind different local names are renamed within each guard, and a positional group shorter than the payload is padded with `_` (§18.7 arity); (5) an effect block is `<onTransition to=.To>${ … }</>` in `<From>` (§51.0.H; `once` / `if=` are not used), or `effect=${ … }` when `<From>` has a single target; it sees the From-side bindings through the opener; (6) the machine binding `@x: N = seed` is the declaration `<x:T=seed single>` carrying the graph (§66.13.3); (7) the struct guard `* => * given (self.…)` is the invariant mapping above. **Shapes that do NOT map one-to-one** (the fix rule refuses them by name until a ruling): (a) an effect block that reads BOTH a From-side and a To-side binding — a `to=` hook in `<From>` sees the From payload, a `from=` hook in `<To>` sees the To payload (its opener binding), and no hook sees both (a binding group on the hook's `to=` would close this; not specified); (b) an effect block that reads `event` (§51.6), which has no hook spelling; (c) one machine bound by two or more cells (`@a: N`, `@b: N`) — a §66 graph belongs to one declaration, and whether the fix duplicates it per cell or moves it onto a declaration type (§66.8) is not ruled; (d) the §51.3.4 override of a type-level `transitions {}` — moot, S473 D8 dropped that block. The `scrml fix` rule for this mapping is OWED, not written (`g-fix-s66-arrow-body-to-guarded-edges-s487`), and the guarded edge is unbuilt (`g-boot-guarded-edge-unbuilt-s487`); so this row's rule is still partial and the form still cannot be scheduled (§63.4). Nothing is scheduled here. |
 | Tier-3 positional `<x>: T = (a, b, c)` | `W-POSITIONAL-STRUCT-DEPRECATED` | `E-POSITIONAL-STRUCT-DEPRECATED` | Rewrite to a by-name struct value in the predefined type's field order. ⚑ O48: impl#1 miscompiles this form today (D3), so "parses identically" preserves a silent miscompile through the window; with ~0 corpus uses a §63.4 designer-card removal is available — whether to use it is not ruled. |
 | `<theme>` `name = value;` body and `.Variant { }` blocks | `W-THEME-BODY-DEPRECATED` | `E-THEME-BODY-DEPRECATED` | Each token line → a token declaration inside `<theme>`; each variant re-binding → a derived `match` over the mode cell (§66.17). Blocked on the narrowed ⚑ O17 (hyphenated names / non-string values, whether `for=` stays permitted, the `@media` auto-bind). |
 | Render-by-tag `<x/>` as a view of a shared cell | **none — SAME-ARC** | none | `<x/>` → `<*x/>`, applied in the SAME arc as the grammar change. There is no window in which `<x/>` silently changes meaning (§66.6.6). |
@@ -57300,6 +57473,15 @@ named (§63.2); scheduling is a later §62 version event (§63.3), gated on a ve
 > "waits on O5" wording in §66.21 row 4 + fix-s66"*; O5 itself: ruling:user-voice-scrml.md S435 "⭐ RULED — O5:
 > re-homing the engine surface under `single`" — *"yes, table, 1i, 2ii"* · supersedes: the row's "the rest of the
 > §51.0 surface waits on ⚑ O5" · direction of change: none (wording; the rule stays partial).
+>
+> **Provenance (S487, `<engine>` row — the arrow-body mapping):** ruling:user-voice-scrml.md-S487-guarded-edge-given —
+> *"your rec on the guarded edge, go"* (the adopted rec: *"so the §51.3 named arrow body (guards + payload bindings)
+> maps mechanically under `scrml fix` and can then be retired through §63"*); background
+> ruling:user-voice-scrml.md-S487-q1d-named-machine-keep-until-guarded-edge (*"KEEP LIVE — do not retire now (INTERIM).
+> Retirement becomes owed when §66 gains a guarded `rule=` edge (with payload bindings)"*). The mapping steps and the
+> non-mapping list are a PA drafting open to owner veto (prov=pa-ruled:S487-guarded-edge-details) · supersedes:
+> nothing (the row's "a §51.3 arrow body, which the translator does not learn" still holds: the rule is owed) ·
+> direction of change: none (no program changes; nothing is scheduled).
 
 > **Amendment S449 — the right-hand-side rule: "never written → locked" needs an initializer that reads no cell.**
 > **Provenance:** ruling:user-voice-scrml.md S449 "RULED — \"your recs.\" — corpus-dialect rulings 1–6" — *"your

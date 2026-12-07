@@ -1,0 +1,33 @@
+{
+  "id": "engine-guarded-edge-duplicate-target-pos",
+  "description": "§51.0.F.2 rule 3 (S487): `rule=(.Todo given (@admin) | .Todo given (@owner))` writes the target twice: E-ENGINE-014 (write one guard, `given (@admin || @owner)`). Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "language-version": "1.0",
+  "spec": "§51.0.F.2, §34",
+  "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
+  "rationale": "§51.0.F.2 rule 3: \"A target appears at most once in one `rule=` value. `rule=(.A given (p) | .A given (q))` is E-ENGINE-014\".",
+  "expect": {
+    "codes": [
+      "E-ENGINE-014"
+    ],
+    "notCodes": [],
+    "severity": {
+      "E-ENGINE-014": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-guarded-edge-unimplemented-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=2",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-SCOPE-001=2",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:E-ENGINE-014",
+          "severity:code 'E-ENGINE-014' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

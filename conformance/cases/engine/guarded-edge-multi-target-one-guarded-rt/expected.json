@@ -1,0 +1,47 @@
+{
+  "id": "engine-guarded-edge-multi-target-one-guarded-rt",
+  "description": "§51.0.F.2 rule 2 (S487): `<Review rule=(.Draft | .Published given (@approved))/>` with @approved false. Click #publish: refused (guard false), the cell stays .Review. Click #back: the unguarded .Draft edge admits it. (Had the publish been admitted, .Published has no edges and #back would be refused; the final .Draft shows both halves.) Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "language-version": "1.0",
+  "spec": "§51.0.F.2",
+  "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
+  "rationale": "§51.0.F.2 rule 2: \"Each target carries its own guard. In `rule=(.A given (p) | .B)` only `.A` is guarded; `.B` is an unguarded edge.\"",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-INVALID-TRANSITION"
+    ],
+    "input": [
+      {
+        "click": "#publish"
+      },
+      {
+        "click": "#back"
+      }
+    ],
+    "state": {
+      "phase": "Draft"
+    },
+    "domAnchored": [
+      {
+        "selector": "#s",
+        "text": "Draft"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-guarded-edge-unimplemented-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=2",
+          "emitted:E-COMPONENT-035=3",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "emitted:E-VARIANT-AMBIGUOUS=2"
+        ],
+        "runtime": "sha256:b7624df35ef5d3f8"
+      }
+    }
+  }
+}

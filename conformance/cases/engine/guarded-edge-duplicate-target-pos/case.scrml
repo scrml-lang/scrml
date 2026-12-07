@@ -1,0 +1,12 @@
+// §51.0.F.2 rule 3 (S487) — a target written twice in one `rule=` value is E-ENGINE-014; the two guards
+// are written as one, `given (p || q)`.
+<program>
+    type Column:enum = { Todo, Done }
+    let <admin:bool=false/>
+    let <owner:bool=false/>
+    <column:Column=.Done single>
+        <Todo rule=.Done/>
+        <Done rule=(.Todo given (@admin) | .Todo given (@owner))/>
+    </>
+    <main><p id="s">${@column}</p></main>
+</program>

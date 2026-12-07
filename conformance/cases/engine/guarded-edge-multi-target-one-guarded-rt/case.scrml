@@ -1,0 +1,19 @@
+// §51.0.F.2 rule 2 (S487) — each target carries its own guard: in `rule=(.Draft | .Published given (…))`
+// only `.Published` is guarded. With the guard false, the write to `.Published` is refused and the write
+// to the unguarded `.Draft` is admitted.
+<program>
+    type Phase:enum = { Draft, Review, Published }
+    let <approved:bool=false/>
+    <phase:Phase=.Review single>
+        <Draft rule=.Review/>
+        <Review rule=(.Draft | .Published given (@approved))/>
+        <Published/>
+    </>
+    function publish() { @phase = .Published; }
+    function back() { @phase = .Draft; }
+    <main>
+        <p id="s">${@phase}</p>
+        <button id="publish" onclick=publish()>Publish</button>
+        <button id="back" onclick=back()>Back</button>
+    </main>
+</program>

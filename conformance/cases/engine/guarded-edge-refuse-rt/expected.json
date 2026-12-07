@@ -1,0 +1,44 @@
+{
+  "id": "engine-guarded-edge-refuse-rt",
+  "description": "§51.0.F.2 (S487): `<Done rule=(.Todo given (@admin) [adminReopen])/>` with @admin false. Click #reopen: the write takes the guarded edge, the guard is false, the write is refused (runtime E-ENGINE-001-RT naming adminReopen, a trap of the click handler) and the cell keeps .Done. Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "language-version": "1.0",
+  "spec": "§51.0.F.2",
+  "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
+  "rationale": "§51.0.F.2 rule 7: \"A false guard refuses the write. At run time the transition is rejected with E-ENGINE-001-RT … The cell keeps its prior value\"; §51.5.2 step 4.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-INVALID-TRANSITION"
+    ],
+    "input": [
+      {
+        "click": "#reopen"
+      }
+    ],
+    "state": {
+      "column": "Done"
+    },
+    "domAnchored": [
+      {
+        "selector": "#s",
+        "text": "Done"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-guarded-edge-unimplemented-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=2",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "emitted:E-VARIANT-AMBIGUOUS=1"
+        ],
+        "runtime": "sha256:b7624df35ef5d3f8"
+      }
+    }
+  }
+}

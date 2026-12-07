@@ -1,0 +1,43 @@
+{
+  "id": "engine-guarded-edge-from-binding-rt",
+  "description": "§51.0.F.2 rule 6 (S487): `<Shipped(carrier) rule=(.Delivered(who) given (who != carrier) [notSelfSigned])/>` — the guard reads the FROM payload through the opener binding and the incoming payload through the target's. #ship-ups is admitted (.Shipped(\"ups\")); #sign-ups writes .Delivered(\"ups\"), who == carrier, refused: the cell stays .Shipped(\"ups\"). Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "language-version": "1.0",
+  "spec": "§51.0.F.2, §51.0.B.1",
+  "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
+  "rationale": "§51.0.F.2 rule 6 (a): \"the from-state's payload through the state-child's own opener bindings (§51.0.B.1 — the bindings are in scope in its `rule=` guards as in its body; at evaluation the cell still holds the from-state, so they bind the current payload)\"; §51.0.B.1 S487 bullet.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-ENGINE-INVALID-TRANSITION"
+    ],
+    "input": [
+      {
+        "click": "#ship-ups"
+      },
+      {
+        "click": "#sign-ups"
+      }
+    ],
+    "state": {
+      "shipment": {
+        "variant": "Shipped",
+        "data": {
+          "carrier": "ups"
+        }
+      }
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-guarded-edge-unimplemented-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=1",
+          "emitted:E-COMPONENT-035=3",
+          "emitted:E-VARIANT-AMBIGUOUS=2"
+        ],
+        "runtime": "sha256:1ecda0f4aad36634"
+      }
+    }
+  }
+}
