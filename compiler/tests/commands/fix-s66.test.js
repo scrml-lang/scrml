@@ -3012,21 +3012,29 @@ describe("§34 S487 — an untyped value `match` is typed from its arms", () => 
     expect(twice34(lvl(`.Low :> 1, _ :> 2.5`)).output).toContain("<label:number=(match @level {");
   });
 
-  test("a block arm whose tail is a `const` local with an inferable initializer", () => {
-    const r = twice34(lvl(`    .Low :> { const c = "green"; c; },\n    .High :> { const c = "red"; c; },\n    _ :> "gray"`));
+  test("a block arm: one expression, or `const` locals then a `lift` of an inferable value / one of those locals", () => {
+    const r = twice34(lvl(`    .Low :> { const c = "green"; lift c; },\n    .High :> { const c = "red"; lift c; },\n    _ :> "gray"`));
     expect(reasons34(r)).toBe("");
     expect(r.output).toContain("<label:string=(match @level {");
     expect(twice34(lvl(`.Low :> { "a"; }, _ :> "b"`)).output).toContain("<label:string=(match @level {");
+    expect(twice34(lvl(`.Low :> { "a" }, _ :> { const k = 1; lift "b"; }`)).output).toContain("<label:string=(match @level {");
+  });
+
+  test("REFUSED: a bare tail after a statement (§18.5: E-ARM-TAIL-VALUE in the §66 dialect — conformance value-form-block-arm-*)", () => {
+    const r = fix(lvl(`    .Low :> { const c = "green"; c; },\n    .High :> { const c = "red"; c; },\n    _ :> "gray"`));
+    expect(reasons34(r)).toContain("a bare tail after a statement (E-ARM-TAIL-VALUE");
+    expect(r.output).toContain("const <label> = match @level {");
   });
 
   test("REFUSED: any arm whose type is not determined — never a guess", () => {
     const arms = [
       `.Low :> "a", _ :> 1`,                                   // two base types
-      `.Low :> { let c = "a"; c; }, _ :> "b"`,                 // an unannotated `let` tail
-      `.Low :> { const o = { n: 1 }; o.n; }, _ :> 2`,          // a member of an object literal
-      `.Low :> { const c = "a"; @level = Level.Mid; c; }, _ :> "b"`, // a statement that is not a `const`
+      `.Low :> { let c = "a"; lift c; }, _ :> "b"`,            // an unannotated `let` tail
+      `.Low :> { const o = { n: 1 }; lift o.n; }, _ :> 2`,     // a member of an object literal
+      `.Low :> { const c = "a"; @level = Level.Mid; lift c; }, _ :> "b"`, // a statement that is not a `const`
       `.Low :> { const c = "a"; }, _ :> "b"`,                  // no tail value
-      `.Low :> { const c = "a"; d; }, _ :> "b"`,               // a tail naming no local of the block
+      `.Low :> { const c = "a"; lift d; }, _ :> "b"`,          // a tail naming no local of the block
+      `.Low :> { const c = "a"; lift; }, _ :> "b"`,            // a bare `lift`
       `.Low :> pick(), _ :> "b"`,                              // an undeclared call
       `.Low :> not, _ :> "b"`,                                 // \`not\`
       `.Low :> .Mid, _ :> .High`,                              // a bare variant (several enums may own it)

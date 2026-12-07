@@ -2812,8 +2812,10 @@ function parseWholeExpr(text, ctx) {
  * cell's uses, S486). impl#1 keeps a value match's arms as raw text (`rawArms`), so each arm is read
  * here: `PATTERN :> RESULT`, split at its first top-level `:>`; the RESULT is
  *   - an expression impl#1's expression parser reads whole, typed by inferOwnValueType; or
- *   - a `{ … }` block whose statements are `const NAME = EXPR` locals (EXPR inferable) and whose tail is
- *     an inferable expression or the NAME of one of those locals (the block's value, §18.5).
+ *   - a `{ … }` block holding ONE expression (`{ e }` / `{ e; }`, that expression), or `const NAME = EXPR`
+ *     locals (EXPR inferable) then `lift` of an inferable expression or of one of those locals' NAME
+ *     (§18.5: once the block holds a statement its value is `lift`ed — a bare tail is E-ARM-TAIL-VALUE,
+ *     so a legacy bare tail after a statement is refused).
  * Refused — never a guess — when any arm is anything else: a leaving arm (`return`, `fail`, `break`,
  * `continue`), an unannotated `let` / an annotated local, any other statement, a member of an object
  * literal, an arm holding a comment, an arm whose result type is undetermined, or arms of two base types.
@@ -2862,8 +2864,16 @@ function inferArmResult(result, ctx) {
     if (t.outside) return t;
     locals.set(m[1], t);
   }
-  const tail = body[body.length - 1];
-  if (/^(?:const|let|lin|function|fn|return|fail|break|continue)\b/.test(tail)) return out("a value `match` block arm with no tail value");
+  let tail = body[body.length - 1];
+  // §18.5 (RULED S469; the one-expression brace, SPEC.md ~:8748): a brace holding ONE expression (`{ e }` / `{ e; }`) is that
+  // expression; once it holds a statement its value must be `lift`ed — "a bare tail after a statement is
+  // E-ARM-TAIL-VALUE". A legacy bare tail there is not a §66 program as written: refused, not rewritten.
+  if (body.length > 1) {
+    const lifted = tail.match(/^lift\s+([\s\S]+)$/);
+    if (!lifted) return out("a value `match` block arm whose value is a bare tail after a statement (E-ARM-TAIL-VALUE in the §66 dialect — `lift` it, §18.5)");
+    tail = lifted[1].trim();
+  }
+  if (/^(?:const|let|lin|function|fn|return|fail|break|continue|lift)\b/.test(tail)) return out("a value `match` block arm with no tail value");
   if (/^[A-Za-z_$][\w$]*$/.test(tail)) return locals.get(tail) ?? out(`the tail \`${tail}\` of a value \`match\` block arm (not a \`const\` local of the block)`);
   const x = parseWholeExpr(tail, ctx);
   return x ? inferOwnValueType(x, ctx) : out(`the tail \`${tail.slice(0, 40)}\` of a value \`match\` block arm`);
