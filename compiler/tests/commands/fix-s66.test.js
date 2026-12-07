@@ -2849,8 +2849,12 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
   });
 
   test("a same-named cell OUTSIDE file scope (a compound's field, a free-text body) is not a file-scope duplicate", () => {
-    const r = fix(wrapP(`<n> = 0\n<div>\n  <n> = 1\n</div>\n<p>\${@n}</p>`));
-    expect(dupBlockers(r)).toEqual([]);
+    // impl#1 reads `<div>\n  <n> = 1\n</div>` as a compound cell `div` with a field `n`; a `${}` in a
+    // `<div>` body holds a declaration in a free-text body (§4.18.1) — neither is file scope
+    for (const inner of ["<div>\n  <n> = 1\n</div>", "<div>\n${ <n> = 2 }\n</div>"]) {
+      const r = fix(wrapP(`<n> = 0\n${inner}\n<p>\${@n}</p>`));
+      expect([inner, dupBlockers(r)]).toEqual([inner, []]);
+    }
   });
 
   test("a reader of a duplicated name is not typed from either declaration", () => {
