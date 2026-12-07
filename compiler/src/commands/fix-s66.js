@@ -4309,8 +4309,9 @@ export function fixS66(source, opts = {}) {
     for (const a of auxAsts) walkAst(a, (n) => { if (n.kind === "state-decl" && typeof n.typeAnnotation === "string" && n.typeAnnotation.trim() === name) elsewhere++; });
     return { here, elsewhere };
   };
-  const isArrowBody = (node) => typeof node.rulesRaw === "string" && /=>/.test(node.rulesRaw)
-    && !(node.bodyChildren ?? []).some((c) => c && c.kind === "markup");
+  // an arrow body, or a §51.9 derived machine (`derived=@src`, whose projection body may be empty)
+  const isArrowBody = (node) => !(node.bodyChildren ?? []).some((c) => c && c.kind === "markup")
+    && ((typeof node.rulesRaw === "string" && /=>/.test(node.rulesRaw)) || (typeof node.sourceVar === "string" && node.sourceVar !== ""));
   const machineEngine = (node, stack) => {
     const start = node.span?.start ?? -1;
     const N = typeof node.engineName === "string" ? node.engineName : "";
