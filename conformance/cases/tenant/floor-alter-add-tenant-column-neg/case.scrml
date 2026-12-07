@@ -10,5 +10,5 @@
             return ?{`SELECT body FROM all_notes`}.all() !{ _ :> [] };
         }
     }
-    <button onclick=${ everyone() }>all</button>
+    <button onclick=${ everyone() !{ .Transport(_) :> return } }>all</button>
 </program>

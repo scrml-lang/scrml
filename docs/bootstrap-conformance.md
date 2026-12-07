@@ -11,26 +11,26 @@ Scope: **2044 of 2044 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 954 | 46.7% |
+| PASS | 955 | 46.7% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 12 | 0.6% |
+| FAIL | 11 | 0.5% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 612 | 29.9% |
 | UNSUPPORTED | 466 | 22.8% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 966; of those, 954 hold (98.8%). Runtime half executed on the bootstrap for 326 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 966; of those, 955 hold (98.9%). Runtime half executed on the bootstrap for 326 case(s).
 
-- **Vacuous** passes: 20 of 954 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **934**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 12; the other 11 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 955 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **935**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 11; the other 10 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
 UNSUPPORTED by reason: bootstrap-unsupported 466.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **943** — PASS 582 · FAIL 12 · UNSUPPORTED 349. Twin holds 582 (non-vacuous 567). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **943** — PASS 583 · FAIL 11 · UNSUPPORTED 349. Twin holds 583 (non-vacuous 568). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 7 replace a twin's expectations · 14 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -96,7 +96,6 @@ NOT-TWINNED by reason (612 cases; a case counts once per distinct reason):
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a component attribute (its declared type is not resolved here) (line 11) — reported, untouched (write `…` or `…`)
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a component attribute (its declared type is not resolved here) (line 14) — reported, untouched (write `…` or `…`)
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` with no declared parameter type (line 8) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
-- 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an expression impl#1 keeps as raw text (an escape hatch) (line 3) — reported, untouched (write `…` or `…`)
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an expression impl#1 keeps as raw text (an escape hatch) (line 9) — reported, untouched (write `…` or `…`)
 - 2 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 13 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 11 is not provably free of writes and calls — moving it could change the value it reads
 - 1 — const-cell: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
@@ -141,6 +140,7 @@ NOT-TWINNED by reason (612 cases; a case counts once per distinct reason):
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` (line 7) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…`, which is not one file-scope function of this file (line 9) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an expression impl#1 keeps as raw text (an escape hatch) (line 12) — reported, untouched (write `…` or `…`)
+- 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an expression impl#1 keeps as raw text (an escape hatch) (line 3) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an expression impl#1 keeps as raw text (an escape hatch) (line 5) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an expression impl#1 keeps as raw text (an escape hatch) (line 6) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an expression impl#1 keeps as raw text (an escape hatch) (line 7) — reported, untouched (write `…` or `…`)
@@ -153,6 +153,7 @@ NOT-TWINNED by reason (612 cases; a case counts once per distinct reason):
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 6) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 8) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the field `…` of an object literal (its struct type is not resolved here) (line 7) — reported, untouched (write `…` or `…`)
+- 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the file / project holds a §49 loop head (`…` / `…`) impl#1 does not read as a loop — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: the inferred return of `…` has a use whose type is not mechanical — a mention impl#1's tree does not account for (line 3) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: the inferred return of `…` has a use whose type is not mechanical — a mention impl#1's tree does not account for (line 4) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: the inferred return of `…` has a use whose type is not mechanical — the receiver of `…` (line 14) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
@@ -227,7 +228,7 @@ NOT-TWINNED by reason (612 cases; a case counts once per distinct reason):
 | print | 1 | 1 | · | · | · | · | · | · | · |
 | protect | 81 | · | · | · | · | 47 | 34 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
-| reactive | 135 | 91 | · | 2 | · | 31 | 11 | · | · |
+| reactive | 135 | 92 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | · | · | 23 | 16 | · | · |
 | route-region | 1 | · | · | · | · | · | 1 | · | · |
 | schema | 13 | 8 | · | · | · | · | 5 | · | · |
@@ -242,7 +243,7 @@ NOT-TWINNED by reason (612 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (12)
+### FAIL (11)
 
 - `channel/handler-onclient-arity` (twin · twin-extra-error)
   - twin emitted unasserted error(s): E-CHANNEL-HANDLER-SHADOW, E-PARAM-TYPE-REQUIRED
@@ -269,8 +270,6 @@ NOT-TWINNED by reason (612 cases; a case counts once per distinct reason):
 - `reactive/server-fn-derived-read-error` (twin · codes)
   - missing E-REACTIVE-003
   - severity: E-REACTIVE-003 did not fire (expected error)
-- `reactive/server-fn-param-passthrough-clean` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-ERROR-002, E-SQL-004
 
 ### CRASH (0)
 
@@ -280,7 +279,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (954)
+### PASS / CODES-ONLY (955)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -307,7 +306,7 @@ none
 - `auth/auth-attr-unrecognized-literal-no-login-lint-pos` — PASS
 - `auth/i-auth-redirect-unresolved-neg` — PASS · VACUOUS
 - `auth/program-nested-app-attr-pos` — PASS
-- `auth/program-nested-auth-pos` — PASS (also emitted, unasserted: E-ERROR-002)
+- `auth/program-nested-auth-pos` — PASS
 - `auth/program-nested-auth-through-div-pos` — PASS
 - `auth/program-two-top-level-same-file-pos` — PASS
 - `auth/w-auth-content-not-gated-neg` — PASS · VACUOUS
@@ -1122,6 +1121,7 @@ none
 - `reactive/server-copy-chain-rt` — PASS
 - `reactive/server-copy-markup-and-server-rt` — PASS
 - `reactive/server-fn-mutual-recursion-clean` — PASS
+- `reactive/server-fn-param-passthrough-clean` — PASS · TWIN
 - `reactive/server-fn-rawvar-read-error` — PASS · TWIN
 - `reactive/shape4-canonical-empty` — PASS · TWIN
 - `reactive/tape-bound-append-rt` — PASS
@@ -1620,7 +1620,7 @@ none
 - `server-db/event-control-after-await-alias-neg` — twin · bootstrap-unsupported: `event` used as a value — the listener's event `event` is typed `Event` here (Appendix H.6, by its attribute); it is in the bootstrap only as a read of a scalar member of that interface (`event.type`,
 - `server-db/event-control-after-await-bracket-neg` — twin · bootstrap-unsupported: only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` / `.join(sep)` on a tape, and the str
 - `server-db/event-control-after-await-closure-neg` — twin · bootstrap-unsupported: `event.preventDefault(…)` inside a lambda in the handler — the listener's event `event` is typed `Event` here (Appendix H.6, by its attribute); it is in the bootstrap only as a read of a scalar member
-- `server-db/first-class-fn-ref-server-helper-rt` — twin · bootstrap-unsupported: `sumAmounts` names a function without calling it — the bootstrap types a function VALUE by its signature, and `sumAmounts` does not write one it can read: every parameter's type, and the return type (
+- `server-db/first-class-fn-ref-server-helper-rt` — twin · bootstrap-unsupported: member access `.amount` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/inline-handler-server-call-sort-neg` — twin · bootstrap-unsupported: `.sort(…)` on a value whose type the compiler cannot resolve — give it a tape type
 - `server-db/nested-helper-server-fn-some-runtime` — twin · bootstrap-unsupported: a call of `inner`, which waits for the server (§13.2: it calls a server function), stands in a lambda (`xs.map(x => …)`) — an awaited combinator (§13.2) is not in the bootstrap; it arrives with the §1
 - `server-db/nested-helper-server-fn-sort-neg` — bootstrap-unsupported: `.log(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` /

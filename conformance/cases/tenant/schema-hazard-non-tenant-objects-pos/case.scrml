@@ -17,6 +17,6 @@
             return ?{`SELECT k, v FROM cfg_view`}.all() !{ _ :> [] };
         }
     }
-    <button onclick=${ mine() }>mine</button>
-    <button onclick=${ settings() }>settings</button>
+    <button onclick=${ mine() !{ .Transport(_) :> return } }>mine</button>
+    <button onclick=${ settings() !{ .Transport(_) :> return } }>settings</button>
 </program>

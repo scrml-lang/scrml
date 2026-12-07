@@ -10,5 +10,5 @@
             return ?{`SELECT id, name FROM all_assets`}.all() !{ _ :> [] };
         }
     }
-    <button onclick=${ go() }>go</button>
+    <button onclick=${ go() !{ .Transport(_) :> return } }>go</button>
 </program>

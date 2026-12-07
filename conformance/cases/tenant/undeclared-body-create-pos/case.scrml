@@ -13,6 +13,6 @@
             return ?{`SELECT name FROM assets`}.all() !{ _ :> [] };
         }
     }
-    <button onclick=${ setup() }>setup</button>
-    <button onclick=${ mine() }>mine</button>
+    <button onclick=${ setup() !{ .Transport(_) :> return } }>setup</button>
+    <button onclick=${ mine() !{ .Transport(_) :> return } }>mine</button>
 </program>

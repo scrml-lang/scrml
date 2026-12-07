@@ -376,7 +376,15 @@ ${
     fn expectP(tp: TP, s: string) -> TP {
         if (isP(tp, s)) return adv(tp);
         const t: PTok = cur(tp);
-        return diagAt(tp, "E-PARSE-EXPECTED", "expected `" + s + "`, found `" + t.text + "`" + gluedQHint(tp), t);
+        return diagAt(tp, "E-PARSE-EXPECTED", "expected `" + s + "`, found " + foundTok(t) + gluedQHint(tp), t);
+    }
+
+    // s487-parse-fixes (#2259 review NIT-3) — the token a message says it found: quoted (an
+    // invisible character escaped, lex.scrml shownFound), or, at the end of the tokens read (the
+    // end of the file, an empty arm body), "nothing" — never an empty quote "found ``".
+    fn foundTok(t: PTok) -> string {
+        if (t.cls == TC.End) return "nothing (the text ends here)";
+        return "`" + shownFound(t.text) + "`";
     }
 
     // s469 (§7.2.2 rule 4, adjacency decides a `?`) — a message note, no code of its
@@ -1400,7 +1408,7 @@ ${
     fn parseMatch(tp: TP, start: int) -> RExpr {
         const subj: RExpr = parseTernary(adv(tp));
         if (!isP(subj.tp, "{")) {
-            const d: TP = diagAt(subj.tp, "E-PARSE-EXPECTED", "expected `{` to open the `match` arms, found `" + cur(subj.tp).text + "`", cur(subj.tp));
+            const d: TP = diagAt(subj.tp, "E-PARSE-EXPECTED", "expected `{` to open the `match` arms, found `" + shownFound(cur(subj.tp).text) + "`", cur(subj.tp));
             return mkE(d, start, AExprK.Recovered);
         }
         const arms: RArms = parseArms(subj.tp, false, subjectName(subj.e), pureSubject(subj.e));
@@ -1678,7 +1686,7 @@ ${
                     if (sepAt(t, 0)) t = adv(t);
                     if (isP(t, ">")) t = adv(t);
                 } else if (!isGiven || !gh.bad) {
-                    t = diagAt(t, "E-PARSE-ARM", "expected `:>` after the arm's pattern, found `" + c.text + "`", c);
+                    t = diagAt(t, "E-PARSE-ARM", "expected `:>` after the arm's pattern, found `" + shownFound(c.text) + "`", c);
                 }
                 if (isGiven) gheads = gheads.concat([gh]);
                 const rb: RArmBody = parseArmBody(t, !guard);
@@ -1801,7 +1809,7 @@ ${
             return { idx: idx, names: names, written: written, bad: false, start: gtok.start, sepEnd: se, tp: t };
         }
         let found: string = "the end of the line";
-        if (c.line == gtok.line && c.cls != TC.End) found = "`" + c.text + "`";
+        if (c.line == gtok.line && c.cls != TC.End) found = "`" + shownFound(c.text) + "`";
         if (names.length > 0 && c.cls == TC.Punct && tk(c, "=") && c.line == gtok.line) {
             t = diagAt(t, "E-SYNTAX-045", "a `given` head narrows `" + written + "` in place — it takes no `= <expr>` (§42.2.3: no variable is rebound to a new name). Declare the value first (`let " + names[0] + " = <expr>`), then name it after `given`.", c);
         } else if (arm) {
@@ -2222,6 +2230,18 @@ ${
             const rn: RExpr = mkE(adv(adv(tp)), a.start, AExprK.Num("-" + b.v));
             return { pat: APat.PLit(rn.e), tp: rn.tp };
         }
+        // s487-parse-fixes (#2259 review NIT-3) — `- 5 :>`: a `-` apart from its number. The
+        // negative literal pattern is the `-` against the number (`-5 :>`, above); this one is
+        // refused once, by name, at the `-`, and kept as that literal so the arm list reads on
+        // (before: "expected an arm pattern … found `-`", "expected `:>`", then the empty arm body
+        // as "expected an expression, found ``"). A leading-dot number is shown with its zero.
+        if (a.cls == TC.Punct && tk(a, "-") && b.cls == TC.Num && !touching(a, b) && numLitWhy(b) == "" && (sepAt(tp, 2) || altBarAt(tp, 2))) {
+            let lit: string = b.text;
+            if (dotNumTok(b)) lit = "0" + b.text;
+            const ds: TP = diagAt(tp, "E-PARSE-ARM", "a negative number as an arm's pattern is written with its `-` against the number — `-" + lit + " :>`, not `- " + b.text + " :>` (§18.16.1: a literal arm)", a);
+            const rs: RExpr = mkE(adv(adv(ds)), a.start, AExprK.Num("-" + b.v));
+            return { pat: APat.PLit(rs.e), tp: rs.tp };
+        }
         // s452 — a bare identifier as the WHOLE pattern (`err :>`, §18.2): a
         // pattern of its own, so analyze reports E-MATCH-BARE-BINDER by name
         // s482-as-adjacency (#2058 LOW-3): a contextual word (`as :>`) is a bare binder too
@@ -2254,7 +2274,7 @@ ${
             for (;;) { if (!(!atEnd(t) && !isP(t, "}") && !(isP(t, ":") && tk(peekAt(t, 1), ">")) && !isP(t, "=>"))) { break; } t = adv(t); }
             return { pat: APat.PWild, tp: t };
         }
-        return { pat: APat.PWild, tp: diagAt(tp, "E-PARSE-ARM", "expected an arm pattern (`.Variant`, `.Variant(a, b)`, `not`, a literal, `_` or `else`), found `" + a.text + "`", a) };
+        return { pat: APat.PWild, tp: diagAt(tp, "E-PARSE-ARM", "expected an arm pattern (`.Variant`, `.Variant(a, b)`, `not`, a literal, `_` or `else`), found `" + shownFound(a.text) + "`", a) };
     }
 
     // s482 (s482-match-alternation) — `|` at token offset `k`: the separator between two
@@ -2402,7 +2422,7 @@ ${
                 if (!(!isP(t, ")") && !atEnd(t))) { break; }
                 const b: PTok = cur(t);
                 if (!bindNameTok(b)) {
-                    t = adv(diagAt(t, "E-PARSE-ARM", "expected a binder name (or `_`) in the pattern's `(…)`, found `" + b.text + "`", b));
+                    t = adv(diagAt(t, "E-PARSE-ARM", "expected a binder name (or `_`) in the pattern's `(…)`, found `" + shownFound(b.text) + "`", b));
                 } else {
                     if (binderRepeated(binds, b.v)) t = diagAt(t, "E-SCOPE-REDECLARE", binderDupMsg(b.v, qual + sep + name + "(…)"), b);
                     binds = binds.concat([{ nid: t.nid, span: mkSpan(b.start, b.end), name: b.v }]);
@@ -2523,7 +2543,7 @@ ${
             const start: int = cur(sub).start;
             const rf: RStmt = parseStmt(sub);
             let ft: TP = rf.tp;
-            if (!atEnd(ft)) ft = diagAt(ft, "E-PARSE-ARM", "unexpected `" + cur(ft).text + "` after the arm's `" + kw + "`", cur(ft));
+            if (!atEnd(ft)) ft = diagAt(ft, "E-PARSE-ARM", "unexpected `" + shownFound(cur(ft).text) + "` after the arm's `" + kw + "`", cur(ft));
             const fb: ABlock = { nid: ft.nid, span: spanFrom(ft, start), stmts: [rf.s] };
             return { body: AArmBody.ArmBlock(fb), lifted: false, bare: false, tp: { toks: tp.toks, i: end, nid: ft.nid + 1, diags: ft.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn } };
         }
@@ -2543,7 +2563,7 @@ ${
         let st: TP = r.tp;
         if (!atEnd(st)) {
             const x: PTok = cur(st);
-            st = diagAt(st, "E-PARSE-ARM", "unexpected `" + x.text + "` in an arm — an arm holds one expression or a `{ … }` block", x);
+            st = diagAt(st, "E-PARSE-ARM", "unexpected `" + shownFound(x.text) + "` in an arm — an arm holds one expression or a `{ … }` block", x);
         }
         return { body: AArmBody.ArmExpr(r.e), lifted: false, bare: false, tp: { toks: tp.toks, i: end, nid: st.nid, diags: st.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn } };
     }
@@ -3117,7 +3137,7 @@ ${
         if (atEnd(t)) return mkE(sql008(t, open), start, AExprK.Recovered);
         if (!(cur(t).cls == TC.Punct && tk(cur(t), "}"))) {
             const extra: PTok = cur(t);
-            const d: TP = diagAt(t, "E-SQL-003", sqlShapeHead() + " ONE backtick SQL template — found `" + extra.text + "` after it (§8.1: `?{` `…` `}`). The SQL text is fixed at compile time; bind values with `${…}` inside the template (§8.2), and reuse SQL by extracting a function (§8.4.1)", extra);
+            const d: TP = diagAt(t, "E-SQL-003", sqlShapeHead() + " ONE backtick SQL template — found `" + shownFound(extra.text) + "` after it (§8.1: `?{` `…` `}`). The SQL text is fixed at compile time; bind values with `${…}` inside the template (§8.2), and reuse SQL by extracting a function (§8.4.1)", extra);
             const past: RSkip = skipToSqlClose(d, open);
             if (!past.closed) return mkE(past.tp, start, AExprK.Recovered);
             const rc: RSqlChain = parseSqlChain(past.tp, emptySqlChain());
@@ -3183,7 +3203,7 @@ ${
         const found: PTok = cur(t0);
         const past: RSkip = skipToSqlClose(t0, open);
         if (!past.closed) return mkE(past.tp, start, AExprK.Recovered);
-        const d: TP = diagAt(past.tp, "E-SQL-003", sqlShapeHead() + " a backtick SQL template (`?{`SELECT …`}`) — found `" + found.text + "` (§8.1). The SQL text is fixed at compile time; a runtime value is bound with `${…}` inside the template (§8.2), never assembled into the SQL", found);
+        const d: TP = diagAt(past.tp, "E-SQL-003", sqlShapeHead() + " a backtick SQL template (`?{`SELECT …`}`) — found `" + shownFound(found.text) + "` (§8.1). The SQL text is fixed at compile time; a runtime value is bound with `${…}` inside the template (§8.2), never assembled into the SQL", found);
         const rc: RSqlChain = parseSqlChain(d, emptySqlChain());
         return mkE(rc.tp, start, AExprK.Recovered);
     }
@@ -3491,7 +3511,9 @@ ${
             const pv: PTok = peekAt(tp, -1);
             if (isNameTok(pv) && pv.v == "of" && touching(pv, t) && inForHead(tp, tp.i - 1)) ofHint = " — a `" + t.text + "` touching `of` reads the name `of` (§49.2.4); for the loop operand, write `of " + t.text + "…` with a space";
         }
-        const bad: TP = diagAt(tp, "E-PARSE-EXPR", "expected an expression, found `" + t.text + "`" + ofHint, t);
+        // s487-parse-fixes (#2259 review NIT-3): foundTok — at the end of the tokens read there is
+        // no token to quote
+        const bad: TP = diagAt(tp, "E-PARSE-EXPR", "expected an expression, found " + foundTok(t) + ofHint, t);
         return mkE(adv(bad), start, AExprK.Recovered);
     }
 
@@ -4008,7 +4030,7 @@ ${
                     slots = slots.concat([r.e]);
                     t = r.tp;
                     if (cur(t).cls != TC.TIEnd && !atEnd(t)) {
-                        t = diagAt(t, "E-PARSE-TEMPLATE", "a template slot holds ONE expression — found `" + cur(t).text + "` after it (§14.13.3); compute the value first and put the result in the slot" + gluedQHint(t), cur(t));
+                        t = diagAt(t, "E-PARSE-TEMPLATE", "a template slot holds ONE expression — found `" + shownFound(cur(t).text) + "` after it (§14.13.3); compute the value first and put the result in the slot" + gluedQHint(t), cur(t));
                         t = skipToSlotEnd(t);
                     }
                 }
@@ -4401,7 +4423,7 @@ ${
                     t = diagAt(t, "E-PARSE-OBJECT", "a number `" + nameTok.text + "` is not a field name — an object literal is a struct value, built by field name (§66.18), and a struct field is named by an identifier (§14.3 `field: type`); write the field's name (`name: value`)", nameTok);
                     keyRefused = true;
                 } else if (nameTok.cls != TC.Ident && nameTok.cls != TC.Keyword && nameTok.cls != TC.Str) {
-                    t = diagAt(t, "E-PARSE-OBJECT", "expected a field name, found `" + nameTok.text + "`", nameTok);
+                    t = diagAt(t, "E-PARSE-OBJECT", "expected a field name, found `" + shownFound(nameTok.text) + "`", nameTok);
                 }
                 t = expectP(adv(t), ":");
                 const v: RExpr = parseAssign(t);
@@ -4911,7 +4933,7 @@ ${
         if (tp.i > 0) {
             const last: PTok = tp.toks[tp.i - 1];
             at = last.end;
-            if (last.text.length <= 24 && last.text.indexOf("\n") < 0) after = " after `" + last.text + "`";
+            if (last.text.length <= 24 && last.text.indexOf("\n") < 0) after = " after `" + shownFound(last.text) + "`";
         }
         // (one report per place: a statement that already reported its own
         // missing `;` here — the split `return`, or a split continuation
@@ -5171,7 +5193,7 @@ ${
                 let gt: TP = gm.tp;
                 if (gt.i > 0 && continuesAfterBlock(gt)) {
                     const gx: PTok = cur(gt);
-                    gt = diagAt(gt, "E-PARSE-TRAILING", "unexpected `" + gx.text + "` after a statement `match`: a `match` that starts a statement ends at its `}` (dpa-073 F3) — to use its value in an expression, write the expression around it: `(match … { … }) " + gx.text + " …`, or start the statement with something else (`const v = match … { … };`)", gx);
+                    gt = diagAt(gt, "E-PARSE-TRAILING", "unexpected `" + shownFound(gx.text) + "` after a statement `match`: a `match` that starts a statement ends at its `}` (dpa-073 F3) — to use its value in an expression, write the expression around it: `(match … { … }) " + gx.text + " …`, or start the statement with something else (`const v = match … { … };`)", gx);
                     gt = parseAssign(gt).tp;
                 }
                 return { s: gm.s, tp: gt };
@@ -5180,7 +5202,7 @@ ${
             let mt: TP = rm.tp;
             if (mt.i > 0 && continuesAfterBlock(mt)) {
                 const x: PTok = cur(mt);
-                mt = diagAt(mt, "E-PARSE-TRAILING", "unexpected `" + x.text + "` after a statement `match`: a `match` that starts a statement ends at its `}` (dpa-073 F3) — to use its value in an expression, write the expression around it: `(match … { … }) " + x.text + " …`, or start the statement with something else (`const v = match … { … };`)", x);
+                mt = diagAt(mt, "E-PARSE-TRAILING", "unexpected `" + shownFound(x.text) + "` after a statement `match`: a `match` that starts a statement ends at its `}` (dpa-073 F3) — to use its value in an expression, write the expression around it: `(match … { … }) " + x.text + " …`, or start the statement with something else (`const v = match … { … };`)", x);
                 const rr: RExpr = parseAssign(mt);
                 mt = rr.tp;
             }
@@ -5439,7 +5461,7 @@ ${
             const bad: TP = diagAt(r.tp, "E-PARSE-WHEN", "a dep-list entry is `@name` (§6.7.4)", t);
             return { e: r.e, tp: bad };
         }
-        const d: TP = diagAt(tp, "E-PARSE-WHEN", "a dep-list entry is `@name` (§6.7.4), found `" + t.text + "`", t);
+        const d: TP = diagAt(tp, "E-PARSE-WHEN", "a dep-list entry is `@name` (§6.7.4), found `" + shownFound(t.text) + "`", t);
         return mkE(adv(d), t.start, AExprK.Recovered);
     }
 
@@ -5660,7 +5682,7 @@ ${
             t = adv(t);
         } else {
             const bo: PTok = cur(t);
-            t = diagAt(t, "E-PARSE-EXPECTED", "expected `of` after the destructuring binder, found `" + bo.text + "`", bo);
+            t = diagAt(t, "E-PARSE-EXPECTED", "expected `of` after the destructuring binder, found `" + shownFound(bo.text) + "`", bo);
         }
         const src: RSrc = parseIterSrc(t);
         let ht: TP = src.tp;
@@ -5696,7 +5718,7 @@ ${
     fn parseLoopBody(tp: TP) -> RBlock {
         if (isP(tp, "{")) return parseBlock(tp);
         const t: PTok = cur(tp);
-        const d: TP = diagAt(tp, "E-PARSE-EXPECTED", "a `for` body is a block — expected `{`, found `" + t.text + "` (§49.2.1 `loop-body ::= '{' loop-statement* '}'`)", t);
+        const d: TP = diagAt(tp, "E-PARSE-EXPECTED", "a `for` body is a block — expected `{`, found `" + shownFound(t.text) + "` (§49.2.1 `loop-body ::= '{' loop-statement* '}'`)", t);
         return parseBlockOrStmt(d);
     }
 
@@ -5725,7 +5747,7 @@ ${
         let t2: TP = cond.tp;
         if (!isP(t2, ")")) {
             const bad: PTok = cur(t2);
-            t2 = diagAt(t2, "E-PARSE-EXPECTED", "expected `)` to end the `for` condition, found `" + bad.text + "`", bad);
+            t2 = diagAt(t2, "E-PARSE-EXPECTED", "expected `)` to end the `for` condition, found `" + shownFound(bad.text) + "`", bad);
             t2 = toHeadClose(t2);       // forward from t2: its diagnostics and node ids are kept
         }
         // past the `)` only when there is one (toHeadClose stops at a depth-0 `{`
@@ -6617,7 +6639,7 @@ ${
         const start: int = cur(tp).start;
         if (!isP(tp, "{")) {
             // §17.6.10: every branch is braced (`'{' expression '}'`)
-            const d: TP = diagAt(tp, "E-PARSE-EXPECTED", "expected `{` to open a branch of the `if`, found `" + cur(tp).text + "` — every branch of a `" + interpOpen() + " if … }` in markup is braced (§17.6.10): `if (c) { <p>…</p> } else { … }`", cur(tp));
+            const d: TP = diagAt(tp, "E-PARSE-EXPECTED", "expected `{` to open a branch of the `if`, found `" + shownFound(cur(tp).text) + "` — every branch of a `" + interpOpen() + " if … }` in markup is braced (§17.6.10): `if (c) { <p>…</p> } else { … }`", cur(tp));
             const rb: RBlock = parseBlockOrStmt(d);
             return { b: rb.b, tp: rb.tp, single: false };
         }
@@ -6822,7 +6844,7 @@ ${
         let t: TP = tp;
         if (!atEnd(t)) {
             const bad: PTok = cur(t);
-            t = diagAt(t, "E-PARSE-EXPECTED", "expected `)` to end the `for` head, found `" + bad.text + "`", bad);
+            t = diagAt(t, "E-PARSE-EXPECTED", "expected `)` to end the `for` head, found `" + shownFound(bad.text) + "`", bad);
         }
         t = toHeadClose(t);
         if (isP(t, ")")) return adv(t);
@@ -6914,6 +6936,7 @@ ${
             init = ra.ss;
             t = ra.tp;
         }
+        t = forInitIn(t, tp.i + 1);
         t = expectP(t, ";");
         let cond: AExpr | not = not;
         if (!isP(t, ";")) {
@@ -6937,6 +6960,40 @@ ${
         const body: RBlock = parseLoopBody(closeHead(t));
         if (init.length == 0 && cond is not && step.length == 0) return forStmt(body.tp, start, label, AForHead.HForever, body.b);
         return forStmt(body.tp, start, label, AForHead.HCounted(init, cond, step), body.b);
+    }
+
+    // s487-parse-fixes (#2259 review NIT-2) — an `in` at the top level of a counted head's
+    // initializer (tokens `from` .. the reader) is not the `in` operator: ECMAScript reads that
+    // initializer without it (ForStatement: `for ( [LexicalDeclaration[~In]] Expression[~In]opt ;
+    // …`, ECMA-262 §14.7.4), so `for (let i = "a" in {}; i; )` is a SyntaxError in JavaScript.
+    // wordOpRefusal's report there ("valid JavaScript in a logic body") is reworded to say so.
+    // Inside a `(`, `[`, `{` or template slot the operator is allowed again ([+In]) and keeps
+    // its own report. (An arrow's concise body inherits [~In], so it stays at depth 0.)
+    fn forInitIn(tp: TP, from: int) -> TP {
+        let depth: int = 0;
+        let at: int = -1;
+        let i: int = from;
+        for (; i < tp.i && i < tp.toks.length; ) {
+            const x: PTok = tp.toks[i];
+            if (x.cls == TC.TIStart) depth = depth + 1;
+            if (x.cls == TC.TIEnd) depth = depth - 1;
+            if (x.cls == TC.Punct) {
+                if (tk(x, "(") || tk(x, "[") || tk(x, "{")) depth = depth + 1;
+                if (tk(x, ")") || tk(x, "]") || tk(x, "}")) depth = depth - 1;
+            }
+            if (at < 0 && depth == 0 && isWordOp(x) && x.v == "in") at = x.start;
+            i = i + 1;
+        }
+        if (at < 0) return tp;
+        let out: Diag[] = [];
+        for (const d of tp.diags) {
+            if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == at && d.message.startsWith("the `in` operator is not in the bootstrap yet")) {
+                out = out.concat([newDiag(d.code, "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript — ECMAScript reads that initializer without the `in` operator (so `for (let i = \"a\" in {}; i; )` is a JavaScript SyntaxError); to test a key, parenthesize it: `let i = (k in o)`. The `in` operator itself is not in the bootstrap yet (INTERIM: g-boot-expr-typeof-in-operators-s487)", d.file, d.span)]);
+            } else {
+                out = out.concat([d]);
+            }
+        }
+        return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: out, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
     // `let a = 0, b: int = 1` — each declarator its own Local statement.
@@ -7348,7 +7405,7 @@ ${
                 t = sc.tp;
                 bad = true;
             } else if (!isNameTok(k)) {
-                const dp: TP = diagAt(t, "E-STMT-PATTERN-PROPERTY", "expected a property name in an object-destructuring pattern, found `" + k.text + "`", k);
+                const dp: TP = diagAt(t, "E-STMT-PATTERN-PROPERTY", "expected a property name in an object-destructuring pattern, found `" + shownFound(k.text) + "`", k);
                 const sr: RDPat = skipPatternElem(dp, src, false);
                 steps = steps.concat(sr.steps);
                 t = sr.tp;
@@ -7379,7 +7436,7 @@ ${
                         t = sv.tp;
                         bad = true;
                     } else {
-                        const db: TP = diagAt(t, "E-STMT-BINDING-NAME", "expected a name to bind the field `" + k.v + "` to, found `" + v.text + "`", v);
+                        const db: TP = diagAt(t, "E-STMT-BINDING-NAME", "expected a name to bind the field `" + k.v + "` to, found `" + shownFound(v.text) + "`", v);
                         const sr: RDPat = skipPatternElem(db, src, false);
                         steps = steps.concat(sr.steps);
                         t = sr.tp;
@@ -7410,7 +7467,7 @@ ${
             t = adv(t);
         } else {
             const u: PTok = cur(t);
-            t = diagAt(t, "E-STMT-UNCLOSED-PATTERN", "expected `}` to close an object-destructuring pattern, found `" + u.text + "`", u);
+            t = diagAt(t, "E-STMT-UNCLOSED-PATTERN", "expected `}` to close an object-destructuring pattern, found `" + shownFound(u.text) + "`", u);
             bad = true;
         }
         return { steps: steps, tp: t, bad: bad };
@@ -7673,7 +7730,7 @@ ${
             // §17.6.1: every branch of an if-as-expression is braced (`arm-body ::=
             // '{' … '}'`). Read past as one expression (so the `else` that may
             // follow is still the value `if`'s).
-            const d: TP = diagAt(tp, "E-PARSE-EXPECTED", "expected `{` to open a branch of an `if` used as a value, found `" + cur(tp).text + "` — every branch of a value `if` is braced (§17.6.1 `arm-body ::= '{' … '}'`): `if (c) { a } else { b }`", cur(tp));
+            const d: TP = diagAt(tp, "E-PARSE-EXPECTED", "expected `{` to open a branch of an `if` used as a value, found `" + shownFound(cur(tp).text) + "` — every branch of a value `if` is braced (§17.6.1 `arm-body ::= '{' … '}'`): `if (c) { a } else { b }`", cur(tp));
             const rx: RExpr = parseAssign(d);
             return mkE(rx.tp, start, AExprK.Recovered);
         }
@@ -7892,7 +7949,7 @@ ${
         const f: PTok = cur(tp);
         const start: int = f.start;
         const nx: PTok = peekAt(tp, 1);
-        let found: string = "`" + nx.text + "`";
+        let found: string = "`" + shownFound(nx.text) + "`";
         if (nx.cls == TC.End) found = "the end of the block";
         const d: TP = diagAt(tp, "E-PARSE-EXPECTED", "expected the failure after `fail` (`fail .Variant;`, `fail ErrorType.Variant(…);`, §19.3.1), found " + found + " — at the start of a statement `fail` is the keyword, and the name `fail` is reserved there (§7.2.2 rule 10)", f);
         if (nx.cls == TC.End || tk(nx, ";") || tk(nx, "}")) {
@@ -8091,7 +8148,7 @@ ${
         if (bad || !sepFound) {
             bad = true;
             let found: string = "the end of the line";
-            if (c.line == headLine && c.cls != TC.End) found = "`" + c.text + "`";
+            if (c.line == headLine && c.cls != TC.End) found = "`" + shownFound(c.text) + "`";
             t = diagAt(t, "E-SYNTAX-044", "a `given` head is a list of names followed by `:>` (`given x, y :> { … }`, §42.2.3); found " + found + " instead. To run code when a condition holds, write `if (<cond>) { … }`; to run it when a value is present, write `if (x is given) { … }`.", c);
             let skipping: boolean = true;
             for (; skipping; ) {
@@ -8119,7 +8176,7 @@ ${
             bad = true;
             const bt: PTok = cur(t);
             let bfound: string = "the end of the line";
-            if (bt.line == headLine && bt.cls != TC.End) bfound = "`" + bt.text + "`";
+            if (bt.line == headLine && bt.cls != TC.End) bfound = "`" + shownFound(bt.text) + "`";
             t = diagAt(t, "E-SYNTAX-044", "a `given` guard must be `given <names> :> { … }` — its body is a `{ … }` block (§42.2.3); found " + bfound + " after `:>`. Without the braces the body would run whether or not the names are present. Write `if (" + tests + ") { … }`.", bt);
         }
         if (bad && !isP(t, "{")) {
@@ -8175,7 +8232,7 @@ ${
         if (isWord(tp, "fn") && isP(adv(tp), "(")) return parseRetiredFnKw(tp, start);
         let t: TP = tp;
         if (nameTok.cls != TC.Ident && nameTok.cls != TC.Keyword) {
-            t = diagAt(t, "E-PARSE-TYPE", "expected a type, found `" + nameTok.text + "`", nameTok);
+            t = diagAt(t, "E-PARSE-TYPE", "expected a type, found `" + shownFound(nameTok.text) + "`", nameTok);
         }
         // s475 r1: `m.T` — a namespace import's member type (no value shadows a type)
         const nh: NsHead = nsHeadAt(t, 0);
@@ -8462,7 +8519,7 @@ ${
         }
         if (t.k == "end") return refErr(i, "E-CONTRACT-002", "the predicate ends where a comparison or a shape is expected");
         if (t.k == "bad") return refErr(i, "E-CONTRACT-002", "an unexpected " + t.v);
-        return refErr(i, "E-CONTRACT-002", "an unexpected `" + t.v + "`");
+        return refErr(i, "E-CONTRACT-002", "an unexpected `" + shownFound(t.v) + "`");
     }
 
     // Does each part of `p` fit the base type? A comparison judges a number; a
@@ -8489,7 +8546,7 @@ ${
         const shown: string = base + "(" + pred + ")";
         const ts: RefTok[] = refToks(pred);
         let r: RRef = refOr(ts, 0);
-        if (r.code == "" && r.i < ts.length) r = refErr(r.i, "E-CONTRACT-002", "text is left over after the predicate, at `" + refAt(ts, r.i).v + "`");
+        if (r.code == "" && r.i < ts.length) r = refErr(r.i, "E-CONTRACT-002", "text is left over after the predicate, at `" + shownFound(refAt(ts, r.i).v) + "`");
         if (r.code == "E-CONTRACT-003" && r.msg.substring(0, 6) == "IDENT:") {
             const nm2: string = r.msg.substring(6);
             return { code: r.code, p: r.p, msg: "the inline predicate `" + shown + "` references the name `" + nm2 + "` — an inline predicate is stateless: its only subject is the incoming value (§53.2.1: \"No external identifiers MAY appear — if they do, the compiler SHALL emit `E-CONTRACT-003`\"; §53.3.1: it SHALL NOT access \"Any function parameter or outer binding\"). Write the bound as a number literal (`" + base + "(<=100)`). A type's rule checks only its own value; to compare against another cell, write a derived check (e.g. `<over=(@cell > @limit)/>`, where `@cell` is the refined cell and `@limit` the cell it is compared against) and use it in markup or the handler that changes the value. To relate two fields of one struct (a sibling field), state a declaration invariant on the struct's declaration instead: `invariant (start < end)` (§66.13.5)" };
@@ -9138,7 +9195,7 @@ ${
             if (isP(t, ",")) {
                 t = adv(t);
             } else if (!isP(t, ")")) {
-                t = diagAt(t, "E-PARSE-TYPE", "expected `,` or `)` in a function type's parameter list, found `" + cur(t).text + "`", cur(t));
+                t = diagAt(t, "E-PARSE-TYPE", "expected `,` or `)` in a function type's parameter list, found `" + shownFound(cur(t).text) + "`", cur(t));
                 for (;;) { if (!(!isP(t, ")") && !atEnd(t))) { break; } t = adv(t); }
             }
         }
@@ -9192,7 +9249,7 @@ ${
             fromT = { nid: t.nid, span: mkSpan(ft.start, ft.end), k: ATypeK.TName(ft.v) };
             t = bumpId(adv(t));
         } else {
-            t = diagAt(t, "E-PARSE-TYPE", "expected a lifecycle's first state after `(` — `(not to T)` (§14.12), found `" + ft.text + "`", ft);
+            t = diagAt(t, "E-PARSE-TYPE", "expected a lifecycle's first state after `(` — `(not to T)` (§14.12), found `" + shownFound(ft.text) + "`", ft);
             bad = true;
         }
         let toT: AType = { nid: t.nid, span: mkSpan(ft.start, ft.end), k: ATypeK.TName("") };
@@ -9205,7 +9262,7 @@ ${
                 arrow = true;
                 t = adv(adv(t));
             } else {
-                t = diagAt(t, "E-PARSE-TYPE", "expected `to` in the lifecycle type — `(not to T)` (§14.12.2), found `" + a.text + "`", a);
+                t = diagAt(t, "E-PARSE-TYPE", "expected `to` in the lifecycle type — `(not to T)` (§14.12.2), found `" + shownFound(a.text) + "`", a);
                 bad = true;
             }
         }
@@ -9239,7 +9296,7 @@ ${
             } else if (isWord(t, "to")) {
                 t = diagAt(t, "E-PARSE-TYPE", "a lifecycle chain `(A to B to C)` is not v1 scrml — a lifecycle has two states (§14.12.6.4)", c);
             } else {
-                t = diagAt(t, "E-PARSE-TYPE", "expected `)` to close the lifecycle type, found `" + c.text + "`", c);
+                t = diagAt(t, "E-PARSE-TYPE", "expected `)` to close the lifecycle type, found `" + shownFound(c.text) + "`", c);
             }
             bad = true;
         }
@@ -9431,7 +9488,7 @@ ${
             if (isWord(ts, "function")) return parseFn(ts, start, exported, false, true);
             if (isWord(ts, "fn")) return parseFn(ts, start, exported, true, true);
             const bs: PTok = cur(ts);
-            const ds: TP = diagAt(ts, "E-PARSE-ITEM", "`server` here modifies a function declaration (`server function name(…) { … }`, deprecated — §52.10); found `" + bs.text + "`", bs);
+            const ds: TP = diagAt(ts, "E-PARSE-ITEM", "`server` here modifies a function declaration (`server function name(…) { … }`, deprecated — §52.10); found `" + shownFound(bs.text) + "`", bs);
             return { items: [], tp: skipToLineEnd(ds) };
         }
         // s472: a file-scope constant (§7.6, §21.2) — and (s479) the file-scope `let`
@@ -9449,7 +9506,7 @@ ${
             return mkItem(bumpId(rw.tp), start, AItemK.MarkupItem(n));
         }
         const bad: PTok = cur(t);
-        const d: TP = diagAt(t, "E-PARSE-ITEM", "expected `import`, `type`, `const`, `function` or `fn` in a logic block, found `" + bad.text + "` (other statements at logic-block level are not in the bootstrap)", bad);
+        const d: TP = diagAt(t, "E-PARSE-ITEM", "expected `import`, `type`, `const`, `function` or `fn` in a logic block, found `" + shownFound(bad.text) + "` (other statements at logic-block level are not in the bootstrap)", bad);
         return { items: [], tp: skipToLineEnd(d) };
     }
 
@@ -9711,7 +9768,7 @@ ${
             t = adv(t);
             const tag: PTok = cur(t);
             if (tag.cls != TC.Ident && tag.cls != TC.Keyword) {
-                const dt: TP = diagAt(t, "E-PARSE-IMPORT", "expected a host-tag after `import:` (`import:host { … } from \"…\"`, §21.3.1), found `" + tag.text + "`", tag);
+                const dt: TP = diagAt(t, "E-PARSE-IMPORT", "expected a host-tag after `import:` (`import:host { … } from \"…\"`, §21.3.1), found `" + shownFound(tag.text) + "`", tag);
                 return { items: [], tp: skipToLineEnd(dt) };
             }
             host = tag.v;
@@ -9801,7 +9858,7 @@ ${
                 needComma = false;
                 t = adv(t);
             } else if (needComma) {
-                t = diagAt(t, "E-PARSE-IMPORT", "expected `,` or `}` after an import specifier, found `" + n.text + "` — specifiers are separated by commas (`import { a, b as c } from \"…\"`, §21.3)", n);
+                t = diagAt(t, "E-PARSE-IMPORT", "expected `,` or `}` after an import specifier, found `" + shownFound(n.text) + "` — specifiers are separated by commas (`import { a, b as c } from \"…\"`, §21.3)", n);
                 for (;;) { if (!(!atEnd(t) && !isP(t, ",") && !isP(t, "}"))) { break; } t = adv(t); }
             } else if (n.cls == TC.Ident || n.cls == TC.Keyword) {
                 let bound: PTok = n;
@@ -9823,7 +9880,7 @@ ${
                         bound = loc;
                         t = adv(adv(t));
                     } else {
-                        t = adv(diagAt(t, "E-PARSE-IMPORT", "expected the local name after `as`, found `" + loc.text + "` (`import { " + n.text + " as localName } from \"…\"`)", loc));
+                        t = adv(diagAt(t, "E-PARSE-IMPORT", "expected the local name after `as`, found `" + shownFound(loc.text) + "` (`import { " + n.text + " as localName } from \"…\"`)", loc));
                     }
                 }
                 // §21.8.1 `import { name pinned }` — not in the bootstrap (named, not read as a name)
@@ -9834,7 +9891,7 @@ ${
                 t = bumpId(t);
                 needComma = true;
             } else {
-                t = adv(diagAt(t, "E-PARSE-IMPORT", "expected an imported name, found `" + n.text + "`", n));
+                t = adv(diagAt(t, "E-PARSE-IMPORT", "expected an imported name, found `" + shownFound(n.text) + "`", n));
             }
         }
         t = expectP(t, "}");
@@ -9893,7 +9950,7 @@ ${
                     needComma = false;
                     t = adv(t);
                 } else if (needComma) {
-                    t = diagAt(t, "E-PARSE-EXPORT", "expected `,` or `}` after an export specifier, found `" + n.text + "` — specifiers are separated by commas (`export { a, b as c } from \"…\"`, §21.4)", n);
+                    t = diagAt(t, "E-PARSE-EXPORT", "expected `,` or `}` after an export specifier, found `" + shownFound(n.text) + "` — specifiers are separated by commas (`export { a, b as c } from \"…\"`, §21.4)", n);
                     for (;;) { if (!(!atEnd(t) && !isP(t, ",") && !isP(t, "}"))) { break; } t = adv(t); }
                 } else if (n.cls == TC.Ident) {
                     let bound: PTok = n;
@@ -9908,7 +9965,7 @@ ${
                         } else {
                             // a keyword is no exported name here — `default` included (§21.4: a re-export
                             // "SHALL NOT re-export `default`"; no scrml form has a default, §21.2)
-                            t = adv(adv(diagAt(t, "E-PARSE-EXPORT", "expected the exported name after `as`, found `" + loc.text + "` (`export { " + n.text + " as otherName } …`; a keyword is not an exported name)", loc)));
+                            t = adv(adv(diagAt(t, "E-PARSE-EXPORT", "expected the exported name after `as`, found `" + shownFound(loc.text) + "` (`export { " + n.text + " as otherName } …`; a keyword is not an exported name)", loc)));
                             bind = false;
                         }
                     }
@@ -9916,7 +9973,7 @@ ${
                     t = bumpId(t);
                     needComma = true;
                 } else {
-                    t = adv(diagAt(t, "E-PARSE-EXPORT", "expected an exported name, found `" + n.text + "`", n));
+                    t = adv(diagAt(t, "E-PARSE-EXPORT", "expected an exported name, found `" + shownFound(n.text) + "`", n));
                 }
             }
             t = expectP(t, "}");
@@ -10021,7 +10078,7 @@ ${
         } else {
             // s479 — the refused declaration's rest is skipped (declRestEnd), not read as
             // statements at a body top (its region is one declaration, LexStop.Decl)
-            t = declRestEnd(diagAt(t, "E-PARSE-TYPE", "expected `:enum` or `:struct`, found `:" + kind.text + "`", kind));
+            t = declRestEnd(diagAt(t, "E-PARSE-TYPE", "expected `:enum` or `:struct`, found `:" + shownFound(kind.text) + "`", kind));
         }
         const td: ATypeDecl = { nid: t.nid, span: spanFrom(t, start), exported: exported, name: nameTok.v, body: body };
         return mkItem(bumpId(t), start, AItemK.TypeItem(td));
@@ -10394,7 +10451,7 @@ ${
                 vs = vs.concat([{ nid: t.nid, span: spanFrom(t, n.start), name: n.v, fields: fields }]);
                 t = bumpId(t);
             } else {
-                if (!tk(n, ",")) t = diagAt(t, "E-PARSE-TYPE", "expected a variant name, found `" + n.text + "`", n);
+                if (!tk(n, ",")) t = diagAt(t, "E-PARSE-TYPE", "expected a variant name, found `" + shownFound(n.text) + "`", n);
                 t = adv(t);
                 // s478 (#1867 review F4) — the rest of a variant whose name failed to parse
                 // (`Étoile`: the lexer stops at `É`, leaving `toile` touching it) is part of
@@ -10431,7 +10488,7 @@ ${
             }
             const n: PTok = cur(t);
             if (n.cls != TC.Ident && n.cls != TC.Keyword) {
-                t = diagAt(t, "E-PARSE-TYPE", "expected a field name, found `" + n.text + "`", n);
+                t = diagAt(t, "E-PARSE-TYPE", "expected a field name, found `" + shownFound(n.text) + "`", n);
                 t = adv(t);
             } else {
                 t = expectP(adv(t), ":");
@@ -10871,7 +10928,7 @@ ${
     fn expectRegionEnd(tp: TP) -> TP {
         if (atEnd(tp)) return tp;
         const t: PTok = cur(tp);
-        return diagAt(tp, "E-PARSE-TRAILING", "unexpected `" + t.text + "` after the expression", t);
+        return diagAt(tp, "E-PARSE-TRAILING", "unexpected `" + shownFound(t.text) + "` after the expression", t);
     }
 
     // ---- attribute values ---------------------------------------------------
@@ -12377,7 +12434,7 @@ ${
                 const nc: string = chAt(after, 0);
                 if (w.w != "" && isKeyword(w.w) && (nc == "," || nc == ")")) {
                     // §18.0: one AST with the plain match — a reserved word is no binder (the plain reader's E-PARSE-ARM)
-                    m = mAt(mDiag(m, "E-PARSE-ARM", "expected a binder name (or `_`) in the pattern's `(…)`, found `" + w.w + "`", m.pos, w.mp.pos), after.pos);
+                    m = mAt(mDiag(m, "E-PARSE-ARM", "expected a binder name (or `_`) in the pattern's `(…)`, found `" + shownFound(w.w) + "`", m.pos, w.mp.pos), after.pos);
                     if (nc == ",") m = mAdv(m, 1);
                 } else if (w.w != "" && isIdentStartCh(w.w.substring(0, 1)) && (nc == "," || nc == ")")) {
                     const dup: boolean = binderRepeated(out, w.w);
@@ -15068,7 +15125,7 @@ ${
         }
         if (!atEnd(t)) {
             const rest: PTok = cur(t);
-            return hostMalformed(mp, at, end, "unexpected `" + rest.text + "` in a binding line");
+            return hostMalformed(mp, at, end, "unexpected `" + shownFound(rest.text) + "` in a binding line");
         }
         const fnNid: int = t.nid;
         t = bumpId(t);
@@ -15557,7 +15614,7 @@ ${
                 if (!isP(t, "{")) {
                     const bt: PTok = cur(t);
                     let bfound: string = "the end of the line";
-                    if (bt.cls != TC.End && !(isP(t, "}") && atEnd(adv(t)))) bfound = "`" + bt.text + "`";
+                    if (bt.cls != TC.End && !(isP(t, "}") && atEnd(adv(t)))) bfound = "`" + shownFound(bt.text) + "`";
                     t = diagAt(t, "E-SYNTAX-044", "a `given` guard must be `given <names> :> { … }` — its body is a `{ … }` block (§42.2.3); found " + bfound + " after `:>`. Without the braces the body would show whether or not the names are present.", bt);
                 } else {
                     return markupGivenBuilt(mp, tp, start, gh);
@@ -18384,23 +18441,19 @@ ${
         // (s469: not E-STMT-NO-EFFECT — a whole, well-formed statement: the body around
         // it IS what was written, so analyze still judges it, e.g. E-TYPE-043)
         for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT") errs = errs.concat([d.span]); }
-        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: shownDiags(r.mp.diags), nextId: r.mp.nid };
+        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: r.mp.diags, nextId: r.mp.nid };
     }
 
-    // s487-parse-next (#2250 review NIT-2) — the parser's reports as they leave it: each
-    // message with every invisible character it quotes (a found token, a skipped run of source)
-    // written as its JavaScript escape (lex.scrml shownText: `found `\u{200B}``), never printed
-    // raw — a zero-width or bidirectional-control character in a message reads as nothing, or
-    // reorders the message around it. Applied once, here, so every reader's message is covered;
-    // the parser's own text holds no such character, and an escape is ASCII (applying it twice
-    // changes nothing).
-    fn shownDiags(ds: Diag[]) -> Diag[] {
-        let out: Diag[] = [];
-        for (const d of ds) {
-            out = out.concat([newDiag(d.code, shownText(d.message), d.file, d.span)]);
-        }
-        return out;
-    }
+    // s487-parse-fixes (#2259 review LOW-1) — the parser's reports leave it as written. A found
+    // token is escaped where its message quotes it (`found `" + shownFound(t.text) + "``,
+    // `unexpected …`, `insert `;` after …`: lex.scrml shownFound writes a zero-width,
+    // bidirectional-control or non-ASCII-space character as its JavaScript escape, so
+    // `found `\u{200B}`` never reads as `found ``). Text a message offers as a rewrite (the
+    // E-UNQUOTED-DISPLAY-TEXT `<p>…</p>` suggestion) is the author's own text and is never
+    // escaped: markup text does not read JavaScript escapes, so a Persian ZWNJ (`می‌خواهم`), a
+    // combining mark (`café` decomposed) or an emoji ZWJ sequence written as `\u{…}` there would
+    // paste as the literal escape. (#2259 escaped every message whole, here — that rewrote the
+    // suggestions.)
 
     // s481 (s481-boot-meta) — the markup a compile-time `^{}` block emitted (SPEC
     // §22.4.1: "Both `emit(html)` and `emit.raw(html)` output SHALL pass through the
@@ -18420,7 +18473,7 @@ ${
         const m0: MP = { src: src, pos: 0, nid: firstId, diags: [], file: path, hoist: [], dbFns: [], hosts: [], pages: [], eps: [], chans: [], onchs: [], schemaN: 0, tables: [], ns: { names: [], at: [], kw: [] }, lim: lim, slash: noSlash() };
         const r: RNodes = parseKids(m0, parent);
         const whole: boolean = r.mp.pos == src.length && r.mp.hoist.length == 0 && !r.mp.lim.dead;
-        return { nodes: r.nodes, diags: shownDiags(r.mp.diags), nextId: r.mp.nid, whole: whole, stop: r.mp.lim.why, attrs: r.mp.lim.attrs };
+        return { nodes: r.nodes, diags: r.mp.diags, nextId: r.mp.nid, whole: whole, stop: r.mp.lim.why, attrs: r.mp.lim.attrs };
     }
 
     // The offset where each line of `src` starts (s454 — FileAst.lines).

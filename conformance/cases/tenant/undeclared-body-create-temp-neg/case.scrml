@@ -10,5 +10,5 @@
             return 1;
         }
     }
-    <button onclick=${ stage() }>stage</button>
+    <button onclick=${ stage() !{ .Transport(_) :> return } }>stage</button>
 </program>

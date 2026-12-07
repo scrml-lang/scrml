@@ -179,7 +179,6 @@
       "conformance/cases/control-flow/loop-007-separate-while-after-decl-neg/case.scrml": 1,
       "conformance/cases/control-flow/loop-007-while-as-expr-neg/case.scrml": 1,
       "conformance/cases/control-flow/loop-007-while-as-expr-no-lift-pos/case.scrml": 1,
-      "conformance/cases/control-flow/loop-007-while-as-expr-pos/case.scrml": 1,
       "conformance/cases/control-flow/markup-if-arm-reads-rerender-pos/case.scrml": 3,
       "conformance/cases/control-flow/markup-statement-not-rendered-neg/case.scrml": 1,
       "conformance/cases/control-flow/markup-statement-not-rendered-pos/case.scrml": 1,
@@ -2195,8 +2194,6 @@
       "files": {
         "compiler/SPEC.md": 3,
         "conformance/cases/control-flow/loop-007-separate-while-after-decl-neg/case.scrml": 1,
-        "conformance/cases/control-flow/loop-007-while-as-expr-neg/case.scrml": 1,
-        "conformance/cases/control-flow/loop-007-while-as-expr-pos/case.scrml": 1,
         "conformance/cases/markup-handler/s462-handler-while-body-if-else/case.scrml": 1,
         "samples/compilation-tests/control-007-while.scrml": 1,
         "samples/compilation-tests/gauntlet-r10-solid-spreadsheet.scrml": 1,
@@ -2231,7 +2228,6 @@
       "since": "2026-11-24",
       "why": "S469 retirement; gauntlet samples + one conformance positive (w-assign-001-severity-pos) to migrate [conformance 1, samples 2]",
       "files": {
-        "conformance/cases/loop/w-assign-001-severity-pos/case.scrml": 1,
         "samples/compilation-tests/gauntlet-s19-phase2-control-flow/phase2-do-while-064.scrml": 1,
         "samples/compilation-tests/gauntlet-s19-phase2-control-flow/phase2-do-while-assign-expr-106.scrml": 1
       }
