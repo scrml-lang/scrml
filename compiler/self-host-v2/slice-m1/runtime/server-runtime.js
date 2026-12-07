@@ -2172,16 +2172,13 @@ export function tenantGate(host, conns) {
         const due = force || !checked
           || (refusing ? Date.now() >= nextAt : conns.some((c) => c.awaitingSeed === true && seedDue(host, c)));
         if (due) run();
-      } else if (!force && checked && !refusing) {
-        // s487-db-latent (item 3): a check is already running (another request started it) and the
-        // last one that completed served ordinary requests — this request is answered on that
-        // verdict, not held behind an inspection that may wait seconds on a writer's lock. The request
-        // that started the check still waits for it (above: "the next request inspects it first"),
-        // as does /_scrml/health and any request while nothing has passed (`!checked`) or the server
-        // refuses. Nothing is let through that was not before: a database awaiting its seed still
-        // fails every use (`conn.open` → unseededUse) until the check that passes it clears the mark.
-        return true;
       }
+      // s487-db-latent r1 (review HIGH-1): a request that finds a check running WAITS for it — it is
+      // not answered on the last verdict. `check()` re-asks every connection, the admitted ones too,
+      // so a running check can be the one that refuses a database already serving rows; answering on
+      // the previous verdict would serve that tenant table for the whole check (up to 5 s per database
+      // awaiting its seed). The wait costs latency only: the inspection's busy waits are 50 ms slices
+      // with an `await` between them, so the event loop stays free.
       if (pending !== null) await pending;
       return checked && !refusing;
     },

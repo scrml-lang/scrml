@@ -270,7 +270,7 @@ async function lockHolder(file) {
   };
 }
 describe("item 3: the inspection's lock wait keeps the event loop answering; the outcome is unchanged", () => {
-  test("a DELETE-mode writer holds its lock past the wait: health 503 missing after ~the wait, the loop never stalls, and an ordinary request issued meanwhile answers at once", async () => {
+  test("a DELETE-mode writer holds its lock past the wait: health 503 missing after ~the wait, the loop never stalls, and an ordinary request issued meanwhile waits for the check (r1: latency, not a stall)", async () => {
     const s = startMissing("busy-loop", { seedBusyWaitMs: 1500 });
     expect(await ordinary(s.srv)).toBe(404);   // the first check completed: the server serves
     exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
@@ -292,7 +292,10 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
       expect(h).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
       expect(healthMs).toBeGreaterThanOrEqual(1200);   // it did wait on the lock, about the whole wait
       expect(healthMs).toBeLessThan(4000);
-      expect(ordinaryMs).toBeLessThan(400);            // not held behind the inspection
+      // r1 (review HIGH-1): the request finds the check running and waits for it — answered on the
+      // check's verdict, not the last one; the wait is latency only (the timer below kept firing)
+      expect(ordinaryMs).toBeGreaterThanOrEqual(900);
+      expect(ordinaryMs).toBeLessThan(4000);
       expect(maxLag).toBeLessThan(400);                // no synchronous stall
       expect(s.logs.some((l) => l.includes("could not be checked"))).toBe(false);
       expect(s.conn.awaitingSeed).toBe(true);
@@ -343,6 +346,58 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
     expect((await hp)[0]).toBe(503);
     expect(calls).toBe(2);
   });
+});
+
+// r1 (PR #2262 review HIGH-1) — a request that finds a check running is NOT answered on the last
+// verdict. `check()` re-asks every connection, the admitted ones too, and while any referenced
+// database is still missing nothing is latched — so a running check can be the one that refuses a
+// database ALREADY serving rows. The reverted fast path answered such a request 404 (admitted) for the
+// whole check while a route reading A got its tenant row; #2256 r2 (and now) answers 503.
+// SPEC §14.8.10 item (3): "While any is outside the set, or a database cannot be inspected, the
+// server SHALL NOT serve".
+describe("r1 (HIGH-1): a request during a running check waits for its verdict — an admitted database the check refuses is not served", () => {
+  test("A clean + B missing; A gains a tenant table; B seeded under BEGIN EXCLUSIVE: requests during the check answer 503, the loop stays free", async () => {
+    const root = freshDir("adm-during");
+    const fA = join(root, "a.db");
+    const fB = join(root, "b.db");
+    exec(fA, CLEAN_DDL);
+    const logs = [];
+    const host = { root, log: (l) => logs.push(l), respond: plainRespond, seedBusyWaitMs: 3000 };
+    const A = rt.connection(host, { ...REF, target: "./a.db" });
+    const B = rt.connection(host, { ...REF, target: "./b.db" });
+    const srv = rt.server(host, [], [A, B]);
+    expect(await ordinary(srv)).toBe(404);   // A passes, B is marked missing: ordinary requests serve
+    expect(B.awaitingSeed).toBe(true);
+    exec(fA, ["CREATE TABLE inv (id INTEGER, tenant_id TEXT)", "INSERT INTO inv VALUES (1, 'tenant-1-secret')"]);
+    const b = new Database(fB);
+    b.exec("PRAGMA journal_mode = DELETE");
+    b.exec("CREATE TABLE items (a INTEGER)");
+    b.exec("BEGIN EXCLUSIVE");
+    b.exec("INSERT INTO items VALUES (1)");
+    let released = false;
+    const release = () => { if (!released) { released = true; b.exec("COMMIT"); b.close(); } };
+    try {
+      let last = performance.now();
+      let maxLag = 0;
+      const iv = setInterval(() => { const n = performance.now(); maxLag = Math.max(maxLag, n - last - 5); last = n; }, 5);
+      const starter = ordinary(srv);   // B is there now: this request runs the check (A refused, B waits)
+      await sleep(100);
+      const during = ordinary(srv);
+      await sleep(500);
+      const later = ordinary(srv);
+      setTimeout(release, 400);        // the seeder commits within the inspection's wait
+      const got = await Promise.all([starter, during, later]);
+      clearInterval(iv);
+      expect(got).toEqual([503, 503, 503]);
+      expect(maxLag).toBeLessThan(400);
+    } finally {
+      release();
+    }
+    expect(logs.filter((l) => l.includes("E-DEPLOY-DB-TENANT-UNDECLARED") && l.includes("`inv`")).length).toBe(1);
+    expect(await ordinary(srv)).toBe(503);
+    const [hs, hb] = await health(srv);
+    expect([hs, hb.refused]).toEqual([503, 1]);
+  }, 20000);
 });
 
 // ---------------------------------------------------------------------------
