@@ -7,11 +7,11 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2052 of 2052 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2053 of 2053 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 968 | 47.2% |
+| PASS | 969 | 47.2% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 16 | 0.8% |
 | LEGACY | 0 | 0.0% |
@@ -20,9 +20,9 @@ Scope: **2052 of 2052 cases attempted** — every attempted case reached the pur
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 984; of those, 968 hold (98.4%). Runtime half executed on the bootstrap for 333 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 985; of those, 969 hold (98.4%). Runtime half executed on the bootstrap for 334 case(s).
 
-- **Vacuous** passes: 20 of 968 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **948**.
+- **Vacuous** passes: 20 of 969 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **949**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 16; the other 15 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -208,7 +208,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | invariant | 37 | 37 | · | · | · | · | · | · | · |
 | lifecycle | 69 | 46 | · | · | · | 15 | 8 | · | · |
 | linear | 16 | 6 | · | · | · | · | 10 | · | · |
-| loop | 8 | 4 | · | · | · | 2 | 2 | · | · |
+| loop | 9 | 5 | · | · | · | 2 | 2 | · | · |
 | maps | 13 | · | · | · | · | 13 | · | · | · |
 | markup-handler | 89 | 31 | · | · | · | 55 | 3 | · | · |
 | match-block | 27 | 19 | · | · | · | 5 | 3 | · | · |
@@ -297,7 +297,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (968)
+### PASS / CODES-ONLY (969)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -832,6 +832,7 @@ none
 - `loop/loop-001-break-outside` — PASS · TWIN
 - `loop/loop-002-continue-outside` — PASS · TWIN
 - `loop/loop-006-neg` — PASS · TWIN (also emitted, unasserted: W-UNUSED-BINDING)
+- `loop/w-assign-001-kept-form-pos` — PASS
 - `loop/w-assign-001-severity-pos` — PASS · TWIN
 - `markup-handler/inline-block-handler-assign-led-order` — PASS · TWIN
 - `markup-handler/inline-block-handler-call-first` — PASS · TWIN
