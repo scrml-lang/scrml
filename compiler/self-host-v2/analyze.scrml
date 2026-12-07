@@ -6601,6 +6601,11 @@ ${
             ok = false;
         }
         const b: ABlock | not = hookBody(e);
+        if (e.kids.length > 0 && b is not) {
+            // the parser read the body as markup (finishOnTransition): not a logic block
+            st = addDiag(st, te.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "the body of `<onTransition>` in `<" + c.name + ">` is not one `" + dollarBrace() + " … }` logic block — it holds the statements the move runs (§51.0.H: `<onTransition to=.Done>" + dollarBrace() + " … }</>`); text or markup there is not read");
+            ok = false;
+        }
         if (!ok || b is not) return { timers: [], hooks: [], st: st };
         if (sawTo) return { timers: [], hooks: [{ from: origin, to: toV, body: b, file: te.file }], st: st };
         return { timers: [], hooks: [{ from: fromV, to: origin, body: b, file: te.file }], st: st };

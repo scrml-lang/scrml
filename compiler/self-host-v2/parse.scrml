@@ -13630,10 +13630,11 @@ ${
     // Form 2: "`<onTransition to=.Fire>${ playSound("fire"); animateFlame(); }</>`" — the
     // body is ONE `${ … }` logic block, read as statements (the element's one child, a Run;
     // an interpolation in markup would be a value position, §6.15, that may not write). Any
-    // other content is refused by name and read as markup (recovery). An empty body is a
-    // hook with no statements. Where the element stands is judged later: directly in a
-    // state-child body parseDeclChild moves it to the state-child's hooks; anywhere else
-    // the analyzer reports E-STRUCTURAL-ELEMENT-MISPLACED.
+    // other content is read as markup after it, and judged with the element: a hook's is
+    // refused by name (analyze transitionHook); a misplaced element is reported once, for
+    // its place. An empty body is a hook with no statements. Where the element stands is
+    // judged later: directly in a state-child body parseDeclChild moves it to the
+    // state-child's hooks; anywhere else the analyzer reports E-STRUCTURAL-ELEMENT-MISPLACED.
     fn finishOnTransition(o: Opener, mp: MP) -> RElem {
         let m: MP = skipTrivia(mp);
         let kids: ANode[] = [];
@@ -13644,10 +13645,8 @@ ${
         }
         if (mLooking(m, "</")) return elemFrom(o, kids, parseCloser(m, o.name));
         if (mEof(m)) return elemFrom(o, kids, mDiag(m, "E-PARSE-UNCLOSED", "`<" + o.name + ">` is never closed", o.start, m.pos));
-        const bad: int = m.pos;
         const rest: RNodes = parseKids(m, o.name);
-        const md: MP = mDiag(rest.mp, "E-BOOTSTRAP-UNSUPPORTED", "an `<onTransition>` body is one `" + dollarOpen() + " … }` logic block — the statements the transition runs (§51.0.H: `<onTransition to=.Done>" + dollarOpen() + " … }</>`); text or markup in it is not read", bad, rest.mp.pos);
-        return elemFrom(o, kids.concat(rest.nodes), md);
+        return elemFrom(o, kids.concat(rest.nodes), rest.mp);
     }
 
     // s487 — a `${ … }` read as a STATEMENT block (an engine hook's body: `<onTransition>`'s
