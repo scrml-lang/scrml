@@ -828,8 +828,15 @@ function maskComments(src) {
   return { text: out, restore: (t) => t.replace(/\u0001(\d+)\u0001/g, (_, n) => saved[Number(n)]) };
 }
 
-/** A legacy declaration statement (line-leading), for the after-the-fact safety net. */
-const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*)(?:[ \t][^<>\n]*)?>[ \t]*(?::[^=\n]*)?=(?![=>])/gm;
+/**
+ * A legacy declaration statement (line-leading), for the after-the-fact safety net. Between the
+ * opener's `>` and its `:` / `=` it reads any whitespace — line breaks included — and comments
+ * (group 3): `<x server>\n: int = 5` and `<x server>/* c *\/: int = 5` surface no declaration in
+ * impl#1 (S487 fix-translator3 item 3), so a same-line-only scan left them unreported. Each comment
+ * is read whole — a `//` one to its line's end, a block one to its FIRST `*\/` — so no backtracking
+ * finds an `=` inside one (`<p>// x ${@b = 2.5}</p>` is not a declaration).
+ */
+const LEGACY_DECL_LINE = /^[ \t]*(?:export[ \t]+)?(const[ \t]+)?<([A-Za-z_][\w]*)(?:[ \t][^<>\n]*)?>((?:\s|\/\*(?:(?!\*\/)[\s\S])*\*\/|\/\/[^\n]*(?=\n|$))*)(?::[^=\n]*)?=(?![=>])/gm;
 // ---------------------------------------------------------------------------
 // The write set — read from impl#1's tree (S239 re-review r4, the root fix)
 //
@@ -1645,23 +1652,45 @@ function elementEnd(s, op) {
   return -1;
 }
 
+/** A §66 opener's value that reads nothing (S487 fix-translator3 item 1): a number, a one-line string, a
+ *  bool, `not`, or a bare variant `.X` — a qualified variant `T.X` is checked against the enum names. */
+const NO_READ_VALUE = /^(?:-?\d[\w.]*|"[^"\n\\]*"|'[^'\n\\]*'|true|false|not|\.[A-Za-z_$][\w$]*|([A-Za-z_$][\w$]*)\.[A-Za-z_$][\w$]*)$/;
+
 /**
- * Is every §66 declaration in `sources` one that reads NOTHING but `reset-on=[…]` entries (S487 item 2 —
- * the §6.8.4 rule 6 engine cases)? A §66 declaration hides from impl#1 what it reads, so an undecided
- * `int`-valued cell is refused wherever one stands (HALF_MIGRATED). A `reset-on=` entry is a read that
- * carries no type (§6.8.4 rule 2: an entry is a cell, not a value), so it hides no `int` use.
+ * Is every §66 declaration in `sources` one that reads NOTHING — no cell, no local, no function — save
+ * `reset-on=[…]` entries? A §66 declaration hides from impl#1 what it reads (impl#1's tree holds it as
+ * a markup element), so an undecided `int`-valued cell is refused wherever one MAY stand (HALF_MIGRATED,
+ * S486). One that reads nothing hides no `int` use and no `/` of any legacy cell:
+ *   - a `reset-on=` entry is a read that carries no type (§6.8.4 rule 2: an entry is a cell, not a
+ *     value — S487 item 2, the §6.8.4 rule 6 engine cases, #2254);
+ *   - a literal / a declared enum's variant reads nothing at all (S487 fix-translator3 item 1 — the same
+ *     argument, wider). What flows INTO such a cell is still in impl#1's tree, and a cell impl#1 does
+ *     not see declared is a sink "whose type this run does not write" (classify → unclear): refused.
  * True ONLY when, in every source:
- *   - every S66_OPENER_RE match lies inside a `<`-led §66 opener the scanner closes;
- *   - each such opener carries a grammar-exact `reset-on=[…]` (any other §66 opener keeps the S486
- *     over-refusal — INTERIM: an opener that reads nothing at all hides nothing either; lifting that is
- *     a policy change on S486's rule, not this rule's);
- *   - with its `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or backtick (its value is a
- *     literal or a variant, its other attributes flags), and its body (to its closer) holds no `@` and no
- *     `${` — nothing in the element can read a cell, call a function or flow a value anywhere.
+ *   - every S66_OPENER_RE match lies inside a `<`-led §66 opener the scanner closes (a typed attribute
+ *     on another element — a component's attribute whose callers' values are hidden — never clears);
+ *   - with its grammar-exact `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or
+ *     backtick, and reads as `<name[:T][=V] flag…>` where `V` (and each flag's `=V`) is NO_READ_VALUE —
+ *     a qualified `T.X` only for a `T` some source declares `type T:enum`;
+ *   - its body (to its closer) holds no `@`, no `${`, no call (`name(`) and no backtick (no call can pass
+ *     a value anywhere from it — a name it passed is covered by the use walk's coverage, this is
+ *     belt-and-braces); a parenthesised variant set (`rule=(.Shipped | .Draft)`, §51) is not a call.
+ * ⚠ INTERIM: any OTHER §66 declaration — one that may read something — keeps S486's over-refusal for
+ * the whole project (its reads are not in impl#1's tree); deciding through it needs a reader of §66
+ * text, which impl#1 does not have.
  * Raw text, nothing masked (a comment counts): coarse on purpose — a false negative only refuses.
  */
-function s66ReadsOnlyResetOnEntries(sources) {
+function s66ReadsNothing(sources) {
   const re = new RegExp(S66_OPENER_RE.source, "g");
+  const enumNames = new Set();
+  for (const s of sources) {
+    if (typeof s !== "string") continue;
+    for (const m of s.matchAll(/\btype\s+([A-Za-z_$][\w$]*)\s*:\s*enum\b/g)) enumNames.add(m[1]);
+  }
+  const noRead = (v) => {
+    const m = NO_READ_VALUE.exec(v);
+    return !!m && (!m[1] || enumNames.has(m[1]));
+  };
   for (const s of sources) {
     if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
     const lists = resetOnAttrs(s).attrs;
@@ -1676,13 +1705,20 @@ function s66ReadsOnlyResetOnEntries(sources) {
       const op = scanOpener(s, start);
       if (!op) return false;
       const own = lists.filter((l) => l.open.start === start);
-      if (own.length === 0) return false;
       const opener = blankSpans(s, own).slice(start + 1, op.end);
       if (/[@(\[{`]/.test(opener)) return false;
+      const head = opener.slice(0, opener.length - (op.selfClosing ? 2 : 1)).match(/^\s*[A-Za-z_$][\w$]*\s*(?::\s*([^=]*?))?\s*(?:=\s*("[^"]*"|'[^']*'|[^\s]+))?((?:\s+[\s\S]*)?)$/);
+      if (!head) return false;
+      if (head[1] !== undefined && !/^[A-Za-z_$][\w$.]*(?:\s*\|\s*[A-Za-z_$][\w$.]*)*\s*\??$/.test(head[1])) return false;
+      if (head[2] !== undefined && !noRead(head[2])) return false;
+      for (const tok of splitAttrTokens(head[3] ?? "")) {
+        const fm = tok.match(/^[A-Za-z_$][\w$-]*(?:=(.*))?$/s);
+        if (!fm || (fm[1] !== undefined && !noRead(fm[1]))) return false;
+      }
       const end = elementEnd(s, op);
       if (end < 0) return false;
       const body = s.slice(op.end, end);
-      if (/@|\$\{/.test(body)) return false;
+      if (/[@`]|\$\{|[\w$]\s*\(/.test(body)) return false;
       opens.push({ start, end: op.end });
     }
   }
@@ -2723,9 +2759,125 @@ function inferOwnValueType(e, ctx) {
       }
       return out("a call whose return type is not declared");
     }
+    case "match-expr":
+      return inferMatchValueType(e, ctx);
     default:
       return out(`an initializer of kind '${e.kind}'`);
   }
+}
+
+/**
+ * Split `text` at each top-level occurrence of `sep` (outside strings and `(…)` / `[…]` / `{…}`).
+ * Returns null when a string or a bracket does not close.
+ */
+function splitTopLevel(text, sep) {
+  const parts = [];
+  let from = 0;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const j = skipString(text, i);
+      if (j <= i || j > text.length) return null;
+      i = j;
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      const j = skipBalanced(text, i);
+      if (j <= i || j > text.length || !")]}".includes(text[j - 1])) return null;
+      i = j;
+      continue;
+    }
+    if (ch === ")" || ch === "]" || ch === "}") return null;
+    if (text.startsWith(sep, i)) { parts.push(text.slice(from, i)); i += sep.length; from = i; continue; }
+    i++;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
+/** One expression's text read by impl#1's expression parser — null unless it reads ALL of it. */
+function parseWholeExpr(text, ctx) {
+  let e = null;
+  try {
+    e = captureTrailingContentWarnings(() => parseExprToNode(text, ctx?.filePath ?? "t.scrml", 0)).result;
+  } catch { e = null; }
+  return e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e) ? e : null;
+}
+
+/**
+ * §66.3 rule 5 for an untyped value `match` (§18) — ruling:user-voice-scrml.md-S487-q2-untyped-match:
+ * each arm's value is typed by the existing inference and the arms are joined to ONE base type, as the
+ * ternary (e) is (`int` with `number` → `number`; an `int` result stays undecided — decided from the
+ * cell's uses, S486). impl#1 keeps a value match's arms as raw text (`rawArms`), so each arm is read
+ * here: `PATTERN :> RESULT`, split at its first top-level `:>`; the RESULT is
+ *   - an expression impl#1's expression parser reads whole, typed by inferOwnValueType; or
+ *   - a `{ … }` block holding ONE expression (`{ e }` / `{ e; }`, that expression), or `const NAME = EXPR`
+ *     locals (EXPR inferable) then `lift` of an inferable expression or of one of those locals' NAME
+ *     (§18.5: once the block holds a statement its value is `lift`ed — a bare tail is E-ARM-TAIL-VALUE,
+ *     so a legacy bare tail after a statement is refused).
+ * Refused — never a guess — when any arm is anything else: a leaving arm (`return`, `fail`, `break`,
+ * `continue`), an unannotated `let` / an annotated local, any other statement, a member of an object
+ * literal, an arm holding a comment, an arm whose result type is undetermined, or arms of two base types.
+ */
+function inferMatchValueType(e, ctx) {
+  const out = (why) => ({ outside: why });
+  const arms = Array.isArray(e.rawArms) ? e.rawArms : null;
+  if (!arms || arms.length === 0 || !arms.every((a) => typeof a === "string")) return out("a value `match` whose arms impl#1 did not keep");
+  let acc = null;
+  for (const raw of arms) {
+    const arm = raw.trim().replace(/,\s*$/, "");
+    if (/\/\/|\/\*/.test(arm)) return out("a value `match` arm holding a comment");
+    const halves = splitTopLevel(arm, ":>");
+    if (!halves || halves.length < 2) return out(`the value \`match\` arm \`${arm.slice(0, 40)}\``);
+    const result = halves.slice(1).join(":>").trim();
+    const t = inferArmResult(result, ctx);
+    if (t.outside) return t;
+    if (!acc) { acc = t; continue; }
+    const j = joinBase(acc.type, t.type);
+    if (!j) return out(`value \`match\` arms of types \`${acc.type}\` and \`${t.type}\``);
+    acc = { type: j, jsNumber: j === "int" && !!(acc.jsNumber && t.jsNumber), vars: j === "int" ? unionVars(acc, t) : undefined };
+  }
+  return acc;
+}
+
+/** The type of one value-`match` arm's RESULT text (inferMatchValueType). */
+function inferArmResult(result, ctx) {
+  const out = (why) => ({ outside: why });
+  // belt-and-braces: impl#1's expression parser does not read a leaving arm whole either (parseWholeExpr)
+  if (/^(?:return|fail|break|continue)\b/.test(result)) return out("a leaving value `match` arm");
+  if (!result.startsWith("{")) {
+    const x = parseWholeExpr(result, ctx);
+    return x ? inferOwnValueType(x, ctx) : out(`the value \`match\` arm result \`${result.slice(0, 40)}\``);
+  }
+  if (!result.endsWith("}") || skipBalanced(result, 0) !== result.length) return out("a value `match` block arm impl#1's text does not close");
+  const stmts = splitTopLevel(result.slice(1, -1), ";");
+  if (!stmts) return out("a value `match` block arm impl#1's text does not close");
+  const body = stmts.map((st) => st.trim()).filter((st) => st !== "");
+  if (body.length === 0) return out("a value `match` block arm with no tail value");
+  const locals = new Map();
+  for (const st of body.slice(0, -1)) {
+    const m = st.match(/^const\s+([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+)$/);
+    if (!m) return out(`the statement \`${st.slice(0, 40)}\` in a value \`match\` block arm (only \`const\` locals with an inferable initializer)`);
+    const x = parseWholeExpr(m[2], ctx);
+    if (!x) return out(`the local \`${m[1]}\` in a value \`match\` block arm`);
+    const t = inferOwnValueType(x, ctx);
+    if (t.outside) return t;
+    locals.set(m[1], t);
+  }
+  let tail = body[body.length - 1];
+  // §18.5 (RULED S469; the one-expression brace, SPEC.md ~:8748): a brace holding ONE expression (`{ e }` / `{ e; }`) is that
+  // expression; once it holds a statement its value must be `lift`ed — "a bare tail after a statement is
+  // E-ARM-TAIL-VALUE". A legacy bare tail there is not a §66 program as written: refused, not rewritten.
+  if (body.length > 1) {
+    const lifted = tail.match(/^lift\s+([\s\S]+)$/);
+    if (!lifted) return out("a value `match` block arm whose value is a bare tail after a statement (E-ARM-TAIL-VALUE in the §66 dialect — `lift` it, §18.5)");
+    tail = lifted[1].trim();
+  }
+  if (/^(?:const|let|lin|function|fn|return|fail|break|continue|lift)\b/.test(tail)) return out("a value `match` block arm with no tail value");
+  if (/^[A-Za-z_$][\w$]*$/.test(tail)) return locals.get(tail) ?? out(`the tail \`${tail}\` of a value \`match\` block arm (not a \`const\` local of the block)`);
+  const x = parseWholeExpr(tail, ctx);
+  return x ? inferOwnValueType(x, ctx) : out(`the tail \`${tail.slice(0, 40)}\` of a value \`match\` block arm`);
 }
 
 /** Does a type expression contain whitespace outside every bracket (`string | not`)? */
@@ -3294,8 +3446,32 @@ export function fixS66(source, opts = {}) {
       "`reset-on=` written more than once on one opener — §6.8.4's grammar has one `reset-on=[@a, @b]` list per declaration: the declaration is not read, left untouched");
   }
 
+  /**
+   * Is a declaration at FILE SCOPE (SPEC §7.6; §66.2.5: a `<page>` / `<channel>` / `<db>` / `<theme>`
+   * body cell is "readable program-wide")? An item position, outside every compound cell, function,
+   * engine and component body.
+   */
+  const fileScopeAt = (stack) => atDepth0(stack)
+    && !stack.some((a) => a.kind === "state-decl" || a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
+  /**
+   * A §66 cell opener impl#1's tree holds as a markup element (`<s="b"/>`, `<s:int=1/>`, `let <s/>`)
+   * at file scope — a declaration of `s`, not a use of the tag. offset → name.
+   */
+  const s66FileOpeners = new Map();
+  const isS66CellOpener = (n, off) => {
+    const at = off + 1 + n.tag.length;
+    if (src.slice(off, at) !== `<${n.tag}`) return false;
+    if (src[at] === ":" || src[at] === "=") return true;
+    return src.startsWith("/>", at) && /\b(?:let|const)[ \t]+$/.test(src.slice(src.lastIndexOf("\n", off - 1) + 1, off));
+  };
+
   walkAst(ast, (n, stack) => {
     const off = n.span?.start ?? 0;
+    if (n.kind === "markup" && typeof n.tag === "string" && n.span && isS66CellOpener(n, off) && fileScopeAt(stack)) {
+      markupStarts.add(off);
+      s66FileOpeners.set(off, n.tag);
+      return;
+    }
     if (n.kind === "state-decl" && n.structuralForm && !n._isReactiveAssign) decls.push({ node: n, stack: [...stack] });
     else if (n.kind === "engine-decl") engines.push({ node: n, stack: [...stack] });
     else if (n.kind === "component-def" && declMode) block("component-const", off, "component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)");
@@ -3308,6 +3484,45 @@ export function fixS66(source, opts = {}) {
   });
 
   const cellNames = new Set(decls.map((d) => d.node.name));
+  // ---- a duplicated file-scope cell name (SPEC §7.6) --------------------------------------------
+  // §7.6: "A file-scope name is bound once in its file, whatever it names (S473). … two declarations of
+  // one name — SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope). A program cell
+  // (`<count:int=0/>`) is a file-scope binding too (§7.6.1)." The file does not compile whichever
+  // declaration is rewritten, so the tool names the real problem — ONE blocker per name — and leaves
+  // EVERY declaration of it untouched (S239 #2254 r2 NIT-R2): never half legacy / half §66, and a
+  // rewritten one would vanish from impl#1's tree (a §66 opener is markup to it), so run 2 would read
+  // the name as declared once and decide differently from run 1.
+  const scopeDecls = new Map(); // name → [offset]
+  const addScope = (name, off) => scopeDecls.set(name, [...(scopeDecls.get(name) ?? []), off]);
+  for (const { node, stack } of decls) if (fileScopeAt(stack)) addScope(node.name, node.span?.start ?? 0);
+  for (const [off, name] of s66FileOpeners) if (cellNames.has(name)) addScope(name, off);
+  // An IMPORTED name is a file-scope binding too: §7.6 (S474) "a file that imports a name and also
+  // declares it is E-SCOPE-010 (the import-vs-local rule above, whatever the import's source)" — a cell
+  // named like one of this file's named imports (its LOCAL name, an alias included) is a duplicate.
+  // (A same-named cell in another file, not imported, is that file's own: names are per file, S474.)
+  const importOffs = new Set();
+  walkAst(ast, (n) => {
+    if (n.kind !== "import-decl" || !Array.isArray(n.specifiers)) return;
+    for (const sp of n.specifiers) {
+      const local = typeof sp?.local === "string" ? sp.local.replace(/^@/, "") : "";
+      if (!cellNames.has(local)) continue;
+      const off = n.span?.start ?? 0;
+      importOffs.add(off);
+      addScope(local, off);
+    }
+  });
+  const dupNames = new Set();
+  const dupLines = new Set();
+  for (const [name, offs] of declMode ? scopeDecls : []) {
+    if (offs.length < 2) continue;
+    offs.sort((a, b) => a - b);
+    dupNames.add(name);
+    for (const o of offs) if (!importOffs.has(o)) dupLines.add(lineOf(src, o));
+    const first = decls.find((d) => (d.node.span?.start ?? 0) === offs[0]);
+    const imported = offs.some((o) => importOffs.has(o)) ? ", one an import (§41.7)" : "";
+    block(first?.node.isConst ? "const-cell" : "rhs-decl", offs[0],
+      `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}${imported}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
+  }
   const engineNames = new Set(engines.map((e) => e.node.varName).filter(Boolean));
   for (const [tag, off] of declMode ? tagUses : []) {
     if (cellNames.has(tag) || engineNames.has(tag)) block("render-by-tag", off, `markup tag \`<${tag}>\` shares a cell's name — render-by-tag (→ \`<*${tag}/>\`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6)`);
@@ -3339,9 +3554,11 @@ export function fixS66(source, opts = {}) {
   // written — neither `:int` nor `:number` (hasS66Opener; S239 r3 → r4; S486 item 3). A file the tool
   // itself half-migrated is one of these, so a second run refuses what the first one refused.
   const halfMigrated = allSources.some(hasS66Opener);
-  // ... unless every §66 declaration reads nothing but `reset-on=[…]` entries — typeless reads (S487
-  // item 2, §6.8.4 rule 6: a §66 engine resetting on a legacy cell)
-  const halfMigratedClear = halfMigrated && s66ReadsOnlyResetOnEntries(rawSources);
+  // ... unless every §66 declaration reads nothing — a literal / a declared enum's variant, save
+  // `reset-on=[…]` entries, which are typeless reads (S487 item 2, §6.8.4 rule 6: a §66 engine
+  // resetting on a legacy cell; S487 fix-translator3 item 1: one that reads nothing at all). ⚠ INTERIM
+  // (s66ReadsNothing): a §66 declaration that may READ something keeps S486's over-refusal.
+  const halfMigratedClear = halfMigrated && s66ReadsNothing(rawSources);
   const HALF_MIGRATED = "the file / project may already hold a §66 declaration (an opener or a typed attribute), and impl#1's tree does not show what one reads — an `int` use or a `/` on the cell may be hidden there";
 
   // ---- declarations ----------------------------------------------------------------------------
@@ -3378,6 +3595,7 @@ export function fixS66(source, opts = {}) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
     if (!enabled.has(rule)) continue;
+    if (dupNames.has(node.name) && fileScopeAt(stack)) continue; // reported once, by name (§7.6, above)
     const parentDecl = stack.some((a) => a.kind === "state-decl");
     if (parentDecl) { block(rule, off, "field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)"); continue; }
     if (Array.isArray(node.children) && node.children.length > 0) {
@@ -4077,14 +4295,16 @@ export function fixS66(source, opts = {}) {
   }
 
   // ---- safety net: a legacy form impl#1's AST did not surface is reported, never left silently ----
-  const covered = (off) => edits.some((ed) => off >= ed.start && off < ed.end) || blockers.some((b) => b.line === lineOf(src, off));
+  const covered = (off) => edits.some((ed) => off >= ed.start && off < ed.end) || blockers.some((b) => b.line === lineOf(src, off))
+    || dupLines.has(lineOf(src, off)); // a duplicated name's declarations: reported once, by name (§7.6)
   for (const m of declMode ? src.matchAll(LEGACY_DECL_LINE) : []) {
     const tag = m[2];
     const lt = m.index + m[0].indexOf("<");
     if (markupStarts.has(lt)) continue; // an element the front end parsed as markup (`<span>=</span>`)
     const off = m.index + m[0].indexOf(m[1] ? "const" : "<");
     if (covered(off) || covered(m.index + m[0].indexOf("<"))) continue;
-    block(m[1] ? "const-cell" : "rhs-decl", off, "legacy declaration impl#1's front end did not surface as a declaration (left untouched)");
+    const split = /\n|\/\*|\/\//.test(m[3] ?? "") ? " — a line break or a comment stands between its `>` and its `:` / `=`" : "";
+    block(m[1] ? "const-cell" : "rhs-decl", off, `legacy declaration impl#1's front end did not surface as a declaration${split} (left untouched)`);
   }
   for (const m of declMode ? src.matchAll(/<engine\b/g) : []) {
     if (!covered(m.index)) block("engine-simple", m.index, "`<engine>` impl#1's front end did not surface as an engine declaration (left untouched)");
