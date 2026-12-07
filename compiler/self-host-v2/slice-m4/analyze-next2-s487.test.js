@@ -66,3 +66,23 @@ describe("s487-analyze-next2 — a `?{}` chained through `.acrossTenants()` is t
     expect(errs(prog(`function f() -> int { const u = ?{\`SELECT id FROM notes\`}.foo().get() ${H}; return 1; }`)).map((d) => d.code).sort()).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-ERROR-013"]);
   });
 });
+
+// #2259 review NIT (analyze side): a literal arm the parser could not read (`0x :>`, `.5x :>`, `1x :>`) is
+// reported there (E-PARSE-EXPR) and left as the parser's recovery node; the literal-arm kind check read
+// that node as "an enum" and added "E-TYPE-001 the literal arm `this expression` is an enum" (E-TYPE-028
+// over an enum subject) — a fault the author did not write. One report per fault.
+describe("s487-analyze-next2 — an unreadable literal arm is reported once, by the parser", () => {
+  const prog = (body) => `<program>\n    type K:enum = { A, B }\n    let <n:number=0/>\n    let <s:string=""/>\n    let <k:K=.A/>\n    function f() { ${body} }\n    <button onclick=\${f()}>\${@n}</button>\n</program>\n`;
+  test("`0x` / `.5x` / `1x` arms over a number, a string and an enum subject: E-PARSE-EXPR only", () => {
+    for (const [subj, arm] of [["@n", "0x"], ["@n", ".5x"], ["@n", "1x"], ["@s", "1x"], ["@k", "0x"]]) {
+      expect(errs(prog(`@n = match ${subj} { ${arm} :> 1, else :> 2 };`)).map((d) => d.code)).toEqual(["E-PARSE-EXPR"]);
+    }
+    // a statement match, and two unreadable arms beside a good one: one report each, no duplicate-arm report
+    expect(errs(prog(`match @n { 0x :> { @n = 1; }, else :> { @n = 2; } }`)).map((d) => d.code)).toEqual(["E-PARSE-EXPR"]);
+    expect(errs(prog(`@n = match @n { 1 :> 1, 0x :> 2, 1x :> 3, else :> 4 };`)).map((d) => d.code)).toEqual(["E-PARSE-EXPR", "E-PARSE-EXPR"]);
+  });
+  test("a readable literal of the wrong kind is still E-TYPE-001 / E-TYPE-028", () => {
+    expect(errs(prog(`@n = match @n { "a" :> 1, else :> 2 };`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
+    expect(errs(prog(`@n = match @k { 1 :> 1, else :> 2 };`)).map((d) => d.code)).toEqual(["E-TYPE-028"]);
+  });
+});

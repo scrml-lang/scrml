@@ -25003,6 +25003,11 @@ ${
         if (lit is given) {
             st = resolveExpr(armEnv, lit, not, st).st;
             const li: LitInfo = litInfo(lit);
+            // s487-analyze-next2 (#2259 review NIT): a literal the parser could not read (`0x :>`, `.5x :>`,
+            // `1x :>` — E-PARSE-EXPR, reported where it stands) is its recovery node, kind 0: it is no
+            // enum or literal of any kind, so judging its kind against the subject reported a fault the
+            // author did not write ("the literal arm `this expression` is an enum"). One report per fault.
+            if (isRecoveredExpr(lit)) return rparm(-6, li.key, armEnv, st);
             if (sk.code == "" && sk.kind == 0) {
                 const en: Sym | not = sk.es;
                 let nm: string = "an enum";
