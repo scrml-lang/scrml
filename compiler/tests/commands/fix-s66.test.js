@@ -1556,16 +1556,19 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     }
   });
 
-  test("over-refusal is the price: ANY §66 opener (even an unrelated `:string` one) refuses the `:number`-spelled int cells; a pure-legacy file still writes them", () => {
+  test("over-refusal is the price (INTERIM): ANY §66 opener that may read (even an unrelated `:string` one) refuses the `:number`-spelled int cells; a pure-legacy file still writes them", () => {
     const legacy = wrapP(`<n> = 5\n<m> = 2 + 3\n<s> = "x"\n<p>\${@n}\${@m}\${@s}</p>`);
     const out = fix(legacy).output;
     expect(out).toContain("<n:number=5/>");
     expect(out).toContain("<m:number=(2 + 3)/>"); // S486: O35(d) `int` with only neutral uses → `:number`
-    const half = wrapP(`<n> = 5\n<m> = 2 + 3\nlet <s:string="x"/>\n<p>\${@n}\${@m}\${@s}</p>`);
+    // S487 fix-translator3 item 1: a §66 opener that reads nothing (`let <s:string="x"/>`) no longer
+    // half-migrates (§30); one that reads a cell still does
+    const half = wrapP(`<n> = 5\n<m> = 2 + 3\n<u> = "x"\nlet <s:string=@u/>\n<p>\${@n}\${@m}\${@s}</p>`);
     const r = twice(half);
-    expect(r.output).toBe(half);
+    expect(r.output).toContain("<n> = 5\n<m> = 2 + 3\n");
+    expect(r.output).not.toMatch(/<[nm]:/);
     // non-int cells are unaffected: a `number` literal / a string is still written
-    const r3 = twice(wrapP(`<f> = 2.5\n<t> = "a"\nlet <s:string="x"/>\n<p>\${@f}\${@t}\${@s}</p>`));
+    const r3 = twice(wrapP(`<f> = 2.5\n<t> = "a"\nlet <s:string=@t/>\n<p>\${@f}\${@t}\${@s}</p>`));
     expect(r3.output).toContain("<f:number=2.5/>");
     expect(r3.output).toContain(`<t="a"/>`);
   });
@@ -1742,8 +1745,8 @@ describe("§21 S486 — `:int` or `:number` from the cell's uses (literal + O35(
     expect(clean(wrapP(`<b> = 5\nfunction g() {\n  // bump @b\n  @b = @b + 1\n}\n<button onclick=g()>g</button>\n<p>\${@b}</p>`))).toContain("let <b:number=5/>");
   });
 
-  test("a half-migrated file (any §66 declaration) still refuses every undecided cell — run 2 sees the same", () => {
-    const r = twice(wrapP(`<b> = 5\n<c>: int = @b\nlet <s:string="x"/>\n<p>\${@c}\${@s}</p>`));
+  test("a half-migrated file (any §66 declaration that may read — INTERIM) still refuses every undecided cell — run 2 sees the same", () => {
+    const r = twice(wrapP(`<b> = 5\n<c>: int = @b\nlet <s:string=pick()/>\n<p>\${@c}\${@s}</p>`));
     expect(r.output).toContain("<b> = 5");
     expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
   });
@@ -2452,10 +2455,11 @@ describe("§27 S487 — `reset-on=[…]` (§6.8.4)", () => {
     expect(reasons(r)).toContain(HALF);
   });
 
-  test("INTERIM: a §66 declaration WITHOUT a `reset-on=` list keeps S486's over-refusal, even one that reads nothing", () => {
-    const r = fix(engine(`let <s:string="x"/>\n`));
+  test("INTERIM: a §66 declaration WITHOUT a `reset-on=` list that may read keeps S486's over-refusal; one that reads nothing does not (S487 fix-translator3 item 1)", () => {
+    const r = fix(engine(`let <s:string=pick()/>\n`));
     expect(reasons(r)).toContain("may already hold a §66 declaration");
     expect(r.output).toContain("<customer> = 0");
+    expect(clean(engine(`let <s:string="x"/>\n`))).toContain("let <customer:number=0/>");
   });
 });
 

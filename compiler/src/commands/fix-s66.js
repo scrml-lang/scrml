@@ -1645,23 +1645,43 @@ function elementEnd(s, op) {
   return -1;
 }
 
+/** A §66 opener's value that reads nothing (S487 fix-translator3 item 1): a number, a one-line string, a
+ *  bool, `not`, or a bare variant `.X` — a qualified variant `T.X` is checked against the enum names. */
+const NO_READ_VALUE = /^(?:-?\d[\w.]*|"[^"\n\\]*"|'[^'\n\\]*'|true|false|not|\.[A-Za-z_$][\w$]*|([A-Za-z_$][\w$]*)\.[A-Za-z_$][\w$]*)$/;
+
 /**
- * Is every §66 declaration in `sources` one that reads NOTHING but `reset-on=[…]` entries (S487 item 2 —
- * the §6.8.4 rule 6 engine cases)? A §66 declaration hides from impl#1 what it reads, so an undecided
- * `int`-valued cell is refused wherever one stands (HALF_MIGRATED). A `reset-on=` entry is a read that
- * carries no type (§6.8.4 rule 2: an entry is a cell, not a value), so it hides no `int` use.
+ * Is every §66 declaration in `sources` one that reads NOTHING — no cell, no local, no function — save
+ * `reset-on=[…]` entries? A §66 declaration hides from impl#1 what it reads (impl#1's tree holds it as
+ * a markup element), so an undecided `int`-valued cell is refused wherever one MAY stand (HALF_MIGRATED,
+ * S486). One that reads nothing hides no `int` use and no `/` of any legacy cell:
+ *   - a `reset-on=` entry is a read that carries no type (§6.8.4 rule 2: an entry is a cell, not a
+ *     value — S487 item 2, the §6.8.4 rule 6 engine cases, #2254);
+ *   - a literal / a declared enum's variant reads nothing at all (S487 fix-translator3 item 1 — the same
+ *     argument, wider). What flows INTO such a cell is still in impl#1's tree, and a cell impl#1 does
+ *     not see declared is a sink "whose type this run does not write" (classify → unclear): refused.
  * True ONLY when, in every source:
- *   - every S66_OPENER_RE match lies inside a `<`-led §66 opener the scanner closes;
- *   - each such opener carries a grammar-exact `reset-on=[…]` (any other §66 opener keeps the S486
- *     over-refusal — INTERIM: an opener that reads nothing at all hides nothing either; lifting that is
- *     a policy change on S486's rule, not this rule's);
- *   - with its `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or backtick (its value is a
- *     literal or a variant, its other attributes flags), and its body (to its closer) holds no `@` and no
- *     `${` — nothing in the element can read a cell, call a function or flow a value anywhere.
+ *   - every S66_OPENER_RE match lies inside a `<`-led §66 opener the scanner closes (a typed attribute
+ *     on another element — a component's attribute whose callers' values are hidden — never clears);
+ *   - with its grammar-exact `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or
+ *     backtick, and reads as `<name[:T][=V] flag…>` where `V` (and each flag's `=V`) is NO_READ_VALUE —
+ *     a qualified `T.X` only for a `T` some source declares `type T:enum`;
+ *   - its body (to its closer) holds no `@` and no `${`.
+ * ⚠ INTERIM: any OTHER §66 declaration — one that may read something — keeps S486's over-refusal for
+ * the whole project (its reads are not in impl#1's tree); deciding through it needs a reader of §66
+ * text, which impl#1 does not have.
  * Raw text, nothing masked (a comment counts): coarse on purpose — a false negative only refuses.
  */
-function s66ReadsOnlyResetOnEntries(sources) {
+function s66ReadsNothing(sources) {
   const re = new RegExp(S66_OPENER_RE.source, "g");
+  const enumNames = new Set();
+  for (const s of sources) {
+    if (typeof s !== "string") continue;
+    for (const m of s.matchAll(/\btype\s+([A-Za-z_$][\w$]*)\s*:\s*enum\b/g)) enumNames.add(m[1]);
+  }
+  const noRead = (v) => {
+    const m = NO_READ_VALUE.exec(v);
+    return !!m && (!m[1] || enumNames.has(m[1]));
+  };
   for (const s of sources) {
     if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
     const lists = resetOnAttrs(s).attrs;
@@ -1676,9 +1696,16 @@ function s66ReadsOnlyResetOnEntries(sources) {
       const op = scanOpener(s, start);
       if (!op) return false;
       const own = lists.filter((l) => l.open.start === start);
-      if (own.length === 0) return false;
       const opener = blankSpans(s, own).slice(start + 1, op.end);
       if (/[@(\[{`]/.test(opener)) return false;
+      const head = opener.slice(0, opener.length - (op.selfClosing ? 2 : 1)).match(/^\s*[A-Za-z_$][\w$]*\s*(?::\s*([^=]*?))?\s*(?:=\s*("[^"]*"|'[^']*'|[^\s]+))?((?:\s+[\s\S]*)?)$/);
+      if (!head) return false;
+      if (head[1] !== undefined && !/^[A-Za-z_$][\w$.]*(?:\s*\|\s*[A-Za-z_$][\w$.]*)*\s*\??$/.test(head[1])) return false;
+      if (head[2] !== undefined && !noRead(head[2])) return false;
+      for (const tok of splitAttrTokens(head[3] ?? "")) {
+        const fm = tok.match(/^[A-Za-z_$][\w$-]*(?:=(.*))?$/s);
+        if (!fm || (fm[1] !== undefined && !noRead(fm[1]))) return false;
+      }
       const end = elementEnd(s, op);
       if (end < 0) return false;
       const body = s.slice(op.end, end);
@@ -3339,9 +3366,11 @@ export function fixS66(source, opts = {}) {
   // written — neither `:int` nor `:number` (hasS66Opener; S239 r3 → r4; S486 item 3). A file the tool
   // itself half-migrated is one of these, so a second run refuses what the first one refused.
   const halfMigrated = allSources.some(hasS66Opener);
-  // ... unless every §66 declaration reads nothing but `reset-on=[…]` entries — typeless reads (S487
-  // item 2, §6.8.4 rule 6: a §66 engine resetting on a legacy cell)
-  const halfMigratedClear = halfMigrated && s66ReadsOnlyResetOnEntries(rawSources);
+  // ... unless every §66 declaration reads nothing — a literal / a declared enum's variant, save
+  // `reset-on=[…]` entries, which are typeless reads (S487 item 2, §6.8.4 rule 6: a §66 engine
+  // resetting on a legacy cell; S487 fix-translator3 item 1: one that reads nothing at all). ⚠ INTERIM
+  // (s66ReadsNothing): a §66 declaration that may READ something keeps S486's over-refusal.
+  const halfMigratedClear = halfMigrated && s66ReadsNothing(rawSources);
   const HALF_MIGRATED = "the file / project may already hold a §66 declaration (an opener or a typed attribute), and impl#1's tree does not show what one reads — an `int` use or a `/` on the cell may be hidden there";
 
   // ---- declarations ----------------------------------------------------------------------------
