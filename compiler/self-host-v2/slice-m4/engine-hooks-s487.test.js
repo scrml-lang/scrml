@@ -283,6 +283,37 @@ describe("`<onTransition>` (§51.0.H Form 2) — the static rules", () => {
   test("a hook that writes a plain cell compiles", () => {
     clean(ENG(`<Loading rule=.Done>\n<onTransition to=.Done>\${ @log = @log + 1 }</>\n</>`));
   });
+  // §6.7.4: "**Reset edges:** from every node of a cell A to the reset target of every cell B whose
+  // `reset-on=` lists A" — a write of a cell an engine is `reset-on=` moves the engine (§6.8.4 rule 6
+  // "the reset is a real transition"), so a hook writing one is refused as a hook writing the engine.
+  const RS = `type Phase:enum = { Idle, Loading, Done }\nlet <q:int=0/>\nlet <r:int=0/>\nlet <log:int=0/>\n`;
+  const RSP = (eng, extra = "", main = "") => P(`${RS}${eng}\nfunction load() { @phase = .Loading; }\n${extra}`,
+    `<p id="s">\${@phase}</p><p id="q">\${@q}</p><p>\${@r}</p><p>\${@log}</p><button id="go" onclick=load()>go</button>${main}`);
+  test("R1: a hook writing a cell the engine is reset-on= (a reset edge into the engine) → refused by name", () => {
+    expect(codes(RSP(`<phase:Phase=.Idle single reset-on=[@q]>\n<Idle rule=.Loading></>\n<Loading rule=(.Done | .Idle)>\n<onTransition from=.Idle>\${ @q = @q + 1 }</>\n</>\n<Done rule=.Idle></>\n</>`)))
+      .toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("R1b: the §6.7.4 cycle (phase,Idle) → q → reset → (phase,Idle) → refused by name, never compiled", () => {
+    const r = run(RSP(`<phase:Phase=.Idle single reset-on=[@q]>\n<Idle rule=.Loading>\n<onTransition from=.Loading>\${ @q = @q + 1 }</>\n</>\n<Loading rule=(.Done | .Idle)></>\n<Done rule=.Idle></>\n</>`));
+    const e = r.diags.filter((d) => d.code.startsWith("E-"));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e[0].message).toContain("reset-on=");
+  });
+  test("a hook writing a reset-on= source of ANOTHER engine → refused; through a reset chain (q resets r, r resets the engine) too", () => {
+    const other = `<other:Phase=.Idle single reset-on=[@q]>\n<Idle rule=.Loading></>\n<Loading rule=(.Done | .Idle)></>\n<Done rule=.Idle></>\n</>\nfunction kick() { @other = .Loading; }\n`;
+    expect(codes(RSP(`${other}<phase:Phase=.Idle single>\n<Idle rule=.Loading></>\n<Loading rule=.Done>\n<onTransition from=.Idle>\${ @q = 1 }</>\n</>\n<Done rule=.Idle></>\n</>`, "", `<p>\${@other}</p><button onclick=kick()>k</button>`)))
+      .toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    const chain = `let <mid:int=0 reset-on=[@q]/>\n<other:Phase=.Idle single reset-on=[@mid]>\n<Idle rule=.Loading></>\n<Loading rule=(.Done | .Idle)></>\n<Done rule=.Idle></>\n</>\nfunction kick() { @other = .Loading; @mid = 2; }\n`;
+    expect(codes(RSP(`${chain}<phase:Phase=.Idle single>\n<Idle rule=.Loading></>\n<Loading rule=.Done>\n<onTransition from=.Idle>\${ @q = 1 }</>\n</>\n<Done rule=.Idle></>\n</>`, "", `<p>\${@other}</p><p>\${@mid}</p><button onclick=kick()>k</button>`)))
+      .toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("a hook writing a cell only a PLAIN cell is reset-on= still compiles (no reset edge reaches an engine)", () => {
+    clean(RSP(`let <plain:int=0 reset-on=[@q]/>\n<phase:Phase=.Idle single>\n<Idle rule=.Loading></>\n<Loading rule=.Done>\n<onTransition from=.Idle>\${ @q = @q + 1 }</>\n</>\n<Done rule=.Idle></>\n</>`, "", `<p>\${@plain}</p>`));
+  });
+  test("the via-function form (a hook calling a function that writes the reset-on= source) stays refused", () => {
+    expect(codes(RSP(`<phase:Phase=.Idle single reset-on=[@q]>\n<Idle rule=.Loading></>\n<Loading rule=(.Done | .Idle)>\n<onTransition from=.Idle>\${ bump() }</>\n</>\n<Done rule=.Idle></>\n</>`, `function bump() { @q = @q + 1; }`)))
+      .toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
 });
 
 describe("the whole path — source to runtime", () => {
@@ -357,6 +388,27 @@ describe("a per-instance graph (a component's child field) — its timers and ho
       await clock.advance(1000);
       expect(st()).toEqual(["Loading", "Loading"]);
       expect(h()).toEqual(["1", "1"]);
+    });
+  }, { timeout: 60000 });
+});
+
+// §51.0.F.1: a self-write "fires nothing" — "No timer rearm or clear". A payload variant written
+// again with an EQUAL payload is a fresh object (`Object.is` differs) but the same value: no move.
+describe("a payload-equal write of the current state is a self-write (§51.0.F.1)", () => {
+  test("`.Wait(1)` written at t=0 and again at t=600: the timer armed at t=0 fires at t=1000", async () => {
+    const src = P(`type Phase:enum = { Idle, Wait(n: int), Done }\nlet <log:int=0/>\n<phase:Phase=.Idle single>\n<Idle rule=.Wait></>\n<Wait rule=.Done>\n<onTimeout after=1s to=.Done/>\n<onTransition from=.Idle>\${ @log = @log + 1 }</>\n</>\n<Done rule=.Idle></>\n</>\nfunction w1() { @phase = .Wait(1); }`,
+      `<p id="s">\${@phase is .Done}</p><p id="l">\${@log}</p><button id="w" onclick=w1()>w</button>`);
+    const r = clean(src);
+    await withClock(r.core, "fh-payload-eq", async (clock) => {
+      click(document.querySelector("#w"));
+      expect(text("#l")).toBe("1");
+      await clock.advance(600);
+      click(document.querySelector("#w"));         // .Wait(1) → .Wait(1): no move, no hook, no re-arm
+      expect(text("#l")).toBe("1");
+      await clock.advance(399);
+      expect(text("#s")).toBe("false");
+      await clock.advance(1);
+      expect(text("#s")).toBe("true");
     });
   }, { timeout: 60000 });
 });

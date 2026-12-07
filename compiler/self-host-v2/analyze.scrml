@@ -6714,22 +6714,31 @@ ${
     // s487 — E-TRANSITION-WRITE-CYCLE (§6.7.4, §51.0.H; §34: "Nominal / not yet emitted") is not
     // built: "nodes are the states of every transition-graph cell and every other cell; edges run
     // from a state to every node a transition handler run on entering it (a state-child `effect=`,
-    // an `<onTransition>`) may write by its write summary". A hook that writes no transition-graph
-    // cell adds edges only into plain cells — and a plain cell's only out-edges are `reset-on=`
-    // resets (§6.8.4), which never target an engine (E-RESET-ON-ENGINE-REFUSED) — so no cycle can
-    // run through it. Until the check is built, a hook whose write summary may reach a
-    // transition-graph cell is refused by name (INTERIM): a direct write of one, a call of a scrml
-    // function whose summary writes ANY cell or cannot be proven (the summary keeps one witness per
-    // function, so which cells it writes is not listed — fail closed), and a call nothing resolves.
+    // an `<onTransition>`) may write by its write summary", and "**Reset edges:** from every node of
+    // a cell A to the reset target of every cell B whose `reset-on=` lists A". A plain cell's only
+    // out-edges are those reset edges — and a reset of an engine is "a real transition" (§6.8.4
+    // rule 6), so a write of a cell an engine is `reset-on=` (directly, or down a chain of plain
+    // cells' `reset-on=` rules) moves the engine as a write of the engine would. A hook whose
+    // writes reach no engine by either route adds edges only into cells with no path to an engine,
+    // so no cycle can run through it. Until the check is built, a hook whose write summary may
+    // reach a transition-graph cell is refused by name (INTERIM): a direct write of one, a direct
+    // write of a cell whose change resets one (resetReachLabels), a call of a scrml function whose
+    // summary writes ANY cell or cannot be proven (the summary keeps one witness per function, so
+    // which cells it writes is not listed — fail closed), and a call nothing resolves.
     // =========================================================================
     fn hookWritePass(t: Tables, sum: Summary) -> Diag[] {
         let out: Diag[] = [];
+        const resetting: string[] = resetReachLabels(t);
         for (const d of t.decls) {
             for (const f of d.fields) {
                 for (const h of f.hooks) {
                     const scan: BodyScan = scanBlock({ t: t, file: h.file }, h.body, emptyScan());
                     for (const w of scan.writes) {
-                        if (isGraphCellLabel(t, w.cell)) out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "this transition hook writes `" + w.cell + "`, an engine (a `rule=` graph) — a hook that moves an engine can close a cycle of transition handlers, and the bootstrap does not build that check (E-TRANSITION-WRITE-CYCLE, §6.7.4 / §51.0.H) yet (INTERIM). Move the write to an event handler, or make the move a time edge: `<onTimeout after=… to=…/>`", w.file, w.span)]);
+                        if (isGraphCellLabel(t, w.cell)) {
+                            out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "this transition hook writes `" + w.cell + "`, an engine (a `rule=` graph) — a hook that moves an engine can close a cycle of transition handlers, and the bootstrap does not build that check (E-TRANSITION-WRITE-CYCLE, §6.7.4 / §51.0.H) yet (INTERIM). Move the write to an event handler, or make the move a time edge: `<onTimeout after=… to=…/>`", w.file, w.span)]);
+                        } else if (resetting.indexOf(w.cell) >= 0) {
+                            out = out.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", "this transition hook writes `" + w.cell + "`, and an engine (a `rule=` graph) is `reset-on=` it (directly, or down a `reset-on=` chain) — the write resets the engine, a real transition (§6.8.4 rule 6), so the hook moves an engine and can close a cycle of transition handlers through that reset edge (§6.7.4); the bootstrap does not build that check (E-TRANSITION-WRITE-CYCLE, §6.7.4 / §51.0.H) yet (INTERIM). Move the write to an event handler, or drop `" + w.cell + "` from the `reset-on=`", w.file, w.span)]);
+                        }
                     }
                     for (const r of scan.refs) {
                         const i: int = nodeIdx(sum.nodes, r.sym);
@@ -6744,6 +6753,48 @@ ${
             }
         }
         return out;
+    }
+
+    // s487 r1 (#2269 review HIGH-1) — the cells (cellLabel's spelling) whose change resets a cell
+    // with a transition graph: §6.7.4's reset edges run from a `reset-on=` entry to the cell that
+    // lists it, and the reset of a plain cell is itself a change, so the set is closed backwards
+    // along every accepted rule (t.resets — program cells; a declaration field's `reset-on=` is
+    // refused, openerWordDiags) from the graph cells.
+    fn resetReachLabels(t: Tables) -> string[] {
+        let out: string[] = [];
+        for (const d of t.decls) {
+            if (d.sym.id == t.program.id) {
+                let graphs: int[] = [];
+                let k: int = 0;
+                for (const f of d.fields) {
+                    if (f.graph is given) graphs = graphs.concat([k]);
+                    k = k + 1;
+                }
+                const reach: int[] = resetReachFrom(t.resets, graphs);
+                for (const i of reach) {
+                    if (i >= 0 && i < d.fields.length && graphs.indexOf(i) < 0) {
+                        const w: Sym | not = d.fields[i].wcap;
+                        if (w is given) out = out.concat([cellLabel(t, w)]);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // `into` grown by every trigger of a rule whose target it holds, to a fixed point (a round only
+    // adds, and the field indices are finite).
+    fn resetReachFrom(rs: ResetOnInfo[], into: int[]) -> int[] {
+        let out: int[] = into;
+        for (const r of rs) {
+            if (into.indexOf(r.target) >= 0) {
+                for (const x of r.triggers) {
+                    if (out.indexOf(x) < 0) out = out.concat([x]);
+                }
+            }
+        }
+        if (out.length == into.length) return out;
+        return resetReachFrom(rs, out);
     }
 
     // Is `label` (cellLabel's spelling) a cell with a transition graph?
