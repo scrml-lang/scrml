@@ -3278,13 +3278,46 @@ function identMentions(text) {
       while (j < text.length && /[\w$]/.test(text[j])) j++;
       const before = text.slice(0, i).replace(/\s+$/, "");
       const prev = before[before.length - 1];
-      if (prev !== "." && prev !== "@") out.add(text.slice(i, j));
+      // a spread `...x` READS `x`: only a single `.` is member access (S239 #2280 HIGH-1)
+      if ((prev !== "." || before.endsWith("...")) && prev !== "@") out.add(text.slice(i, j));
       i = j;
       continue;
     }
     i++;
   }
   return out;
+}
+
+/**
+ * True when a guard / effect text MAY hold a regex literal (S239 #2280 HIGH-1): any `/` (not `//`, `/*`)
+ * outside a string or comment where a division operand cannot end — text start, an operator or
+ * punctuator, `}`, a keyword (`return /x/`), or the `)` of an `if` / `while` / `for` / `with` head. Not a
+ * regex lexer: it errs toward "yes", and a yes refuses (`identMentions` reads a regex's quote as a string
+ * and its contents as names, so a name inside one would be hidden).
+ */
+function mayHoldRegexLiteral(text) {
+  const KW = /(?:^|[^\w$])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"' || c === "'") { i = skipString(text, i); continue; }
+    if (c === "/" && text[i + 1] === "/") { const e = text.indexOf("\n", i); i = e < 0 ? text.length : e; continue; }
+    if (c === "/" && text[i + 1] === "*") { const e = text.indexOf("*/", i + 2); i = e < 0 ? text.length : e + 2; continue; }
+    if (c === "/") {
+      const before = text.slice(0, i).replace(/\s+$/, "");
+      const prev = before[before.length - 1];
+      if (prev === undefined || !/[\w$)\]]/.test(prev) || KW.test(before)) return true;
+      if (prev === ")") {
+        // the `)` closes a statement head (`if (c) /re/.test(s)`): find its `(` and the word before it
+        let d = 0;
+        let k = before.length - 1;
+        for (; k >= 0; k--) { if (before[k] === ")") d++; else if (before[k] === "(" && --d === 0) break; }
+        if (k < 0 || /(?:^|[^\w$])(?:if|while|for|with)$/.test(before.slice(0, k).replace(/\s+$/, ""))) return true;
+      }
+    }
+    i++;
+  }
+  return false;
 }
 
 /** Text with string literals blanked (offsets kept): a comment check that a `//` in a string cannot fool. */
@@ -3399,6 +3432,14 @@ function translateMachineBody(rulesRaw, variants) {
       if (seen.has(key)) return refuse(`\`.${from} => .${to}\` is written twice — one \`rule=\` target carries one guard (§51.0.F.2 rule 3, E-ENGINE-014): merge them by hand (\`given (p || q)\`)`);
       seen.add(key);
       if (guard !== undefined && !guard.trim()) return refuse(`an empty guard in \`${l}\``);
+      if ((guard !== undefined && mayHoldRegexLiteral(guard)) || (effect !== undefined && mayHoldRegexLiteral(effect.slice(1, -1)))) {
+        return refuse(`\`${l}\` may hold a regex literal — the names a guard or effect reads are not read through one (a quote inside it reads as a string), so the refusals below cannot be checked`);
+      }
+      // §51.0.F.1 / §51.0.F.2 rule 5: under §66 a self-write is a no-op that evaluates no guard and fires
+      // no `<onTransition>` — a self rule's guard, effect or binding would silently stop applying
+      if (from === to && (guard !== undefined || effect !== undefined || fromB !== undefined || toB !== undefined)) {
+        return refuse(`a self rule \`${l}\` with a guard, an effect or a binding group — impl#1 (§51.3.3) evaluates it on a self-write, which §66 makes a no-op that evaluates no guard and fires no \`<onTransition>\` (§51.0.F.1, §51.0.F.2 rule 5); a bare \`.${from} => .${to}\` translates`);
+      }
       pairs.push({ l, from, fromB, to, toB, guard: guard === undefined ? null : guard.trim(), label: label ?? null, effect: effect === undefined ? null : effect.slice(1, -1).trim() });
     }
   }
@@ -4396,15 +4437,17 @@ export function fixS66(source, opts = {}) {
     const ls = src.lastIndexOf("\n", ce.ed.start - 1) + 1;
     const lead = src.slice(ls, ce.ed.start);
     const indent = /^[ \t]*$/.test(lead) ? lead : "";
-    const body = tr.children.map((lines) => lines.map((x) => `${indent}    ${x}`).join("\n")).join("\n");
-    const text = `${cm[1] ?? ""}<${cell.name}:${T}=${cm[2]} single>\n${body}\n${indent}</>`;
+    // the file's own line ending (S239 #2280 NIT-1: a CRLF file gets no mixed endings)
+    const eol = /\r\n/.test(src) ? "\r\n" : "\n";
+    const body = tr.children.map((lines) => lines.map((x) => `${indent}    ${x}`).join(eol)).join(eol);
+    const text = `${cm[1] ?? ""}<${cell.name}:${T}=${cm[2]} single>${eol}${body}${eol}${indent}</>`;
     // the engine: removed with its own line(s)
     const engEnd = start + src.slice(start, node.span.end).replace(/\s+$/, "").length;
     const els = src.lastIndexOf("\n", start - 1) + 1;
     const ownLine = /^[ \t]*$/.test(src.slice(els, start));
     let rs = ownLine ? els : start;
     let re = engEnd;
-    const tail = src.slice(re).match(/^[ \t]*\n/);
+    const tail = src.slice(re).match(/^[ \t]*\r?\n/);
     if (ownLine && tail) re += tail[0].length;
     const engineEd = { start: rs, end: re, text: "", rule: "engine-machine", detail: `<engine name=${N} for=${T}> removed — its graph is on @${cell.name}`, engineStart: start };
     ce.ed.text = text;
@@ -4454,6 +4497,28 @@ export function fixS66(source, opts = {}) {
       text = `${declOpen}>${body}</>${renders ? `\n<*${v}/>` : ""}`;
     }
     edits.push({ start, end: start + src.slice(start, end).replace(/\s+$/, "").length, text, rule: "engine-simple", detail: `<engine for=${forT} …> → <${v}:${forT}=${initial} single>` });
+  }
+  // A cell typed by a named machine (`<x>: N = …`) whose machine is NOT translated — engine-machine not
+  // enabled, the machine refused or not an arrow body, or declared in another project file — keeps
+  // its legacy form: its §66 opener would be typed by the machine's NAME, which is no §66 type, beside
+  // an untouched `<engine>` (S239 #2280 LOW-1; engine-machine's own refusal withdraws the same way).
+  {
+    const machineNames = new Set();
+    for (const a of [ast, ...auxAsts]) walkAst(a, (n) => { if (n.kind === "engine-decl" && n.hadNameAttr === true && typeof n.engineName === "string" && n.engineName) machineNames.add(n.engineName); });
+    // ... and one the front end does not surface (an `<engine>` inside a `${}`, an unparsed file): read
+    // from the text — an over-approximation, which only keeps more cells legacy
+    for (const t of [src, ...Object.values(opts.auxSources ?? {})]) {
+      for (const m of String(t).matchAll(/<\s*engine\b[^>]*?\bname\s*=\s*["']?([A-Za-z_$][\w$]*)/g)) machineNames.add(m[1]);
+    }
+    for (const [d, ce] of [...cellEdits]) {
+      const N = typeof d.typeAnnotation === "string" ? d.typeAnnotation.trim() : "";
+      if (!machineNames.has(N) || ce.ed.rule === "engine-machine") continue;
+      const at = edits.indexOf(ce.ed);
+      if (at < 0) continue;
+      edits.splice(at, 1);
+      cellEdits.delete(d);
+      block(ce.rule, ce.off, `bound to the machine \`${N}\` (\`: ${N}\`), which is not translated (engine-machine is not enabled, or the machine is not one it rewrites) — reported, untouched`);
+    }
   }
 
   // ---- program root -----------------------------------------------------------------------------
