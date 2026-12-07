@@ -86,3 +86,26 @@ describe("s487-analyze-next2 — an unreadable literal arm is reported once, by 
     expect(errs(prog(`@n = match @k { 1 :> 1, else :> 2 };`)).map((d) => d.code)).toEqual(["E-TYPE-028"]);
   });
 });
+
+// #2249 review NIT-1: a value arm whose last statement is a `match` that yields no value (each arm runs
+// statements, writes or leaves) got E-ARM-TAIL-VALUE ("ends in a bare expression"), while its guard twin
+// (`given n :> { return 1; }` — desugared to an `if`) got E-TYPE-001 "produces no value". §18.4 rule 4:
+// "If all arms produce `void`, the match expression has type `void` and is treated as a statement
+// (§18.3)" — the trailing `match` is a statement, not a bare value, so the arm is the §18.5 no-`lift`
+// arm ("a block arm with no `lift` has result type `void`"): E-TYPE-001 for both twins.
+describe("s487-analyze-next2 — a value arm ending in a statement `match`: one code for guard and plain twins", () => {
+  const prog = (body) => `<program>\ntype K:enum = { A, B(n: int), C }\nlet <log:string=""/>\nlet <out:string=""/>\n${body}\n<p id="o">\${@out}</p>\n</program>\n`;
+  const arm = (inner) => prog(`function f(k: K, n: int | not) -> int { const y = match k { .A :> { @log = "x"; match k { ${inner} }; }, else :> 0 }; return y; }`);
+  test("the plain twin and the guard twin both get E-TYPE-001", () => {
+    for (const first of [`.B(m) :> { return 1; }`, `given n :> { return 1; }`]) {
+      const r = errs(arm(`${first}, .A :> { @log = "a"; }, else :> { @log = "c"; }`));
+      expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
+      expect(r[0].message).toContain("produces no value");
+    }
+    // writes only
+    expect(errs(arm(`.B(m) :> { @log = "b"; }, else :> { @log = "c"; }`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
+  });
+  test("a trailing `match` that yields values is still a bare expression: E-ARM-TAIL-VALUE", () => {
+    expect(errs(arm(`.B(m) :> 1, else :> 2`)).map((d) => d.code)).toEqual(["E-ARM-TAIL-VALUE"]);
+  });
+});

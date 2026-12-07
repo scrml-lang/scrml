@@ -25531,6 +25531,19 @@ ${
         return !anyValue && anyVoid;
     }
 
+    // Is `x` a plain `match` none of whose arms yields a value (armValueKind: each `void`, a write or
+    // leaving)? (bareTail)
+    fn noValueMatch(x: AExpr) -> boolean {
+        const h: AHandled | not = handledOf(x.k);
+        if (h is not) return false;
+        const arms: AArm[] | not = matchArmsOf(h.how);
+        if (arms is not) return false;
+        for (const a of arms) {
+            if (armValueKind(a) == 0) return false;
+        }
+        return true;
+    }
+
     fn allVoidMsg() -> string {
         return "every arm of this `match` produces `void` — none yields a value (`lift <expr>;`, or an expression arm), each runs statements or leaves — so the `match` has type `void` and is a statement (§18.4 rule 4, §18.3), but its value is used here: `void` is not assignable (§18.3, E-TYPE-001: void not assignable). Use the `match` as a statement, or give each arm its value with `lift <value>;`";
     }
@@ -26914,6 +26927,13 @@ ${
         // review F4: only an expression that could be a value — never a write (an
         // assignment, a recognized edit), whose arm falls through (E-ERROR-012 says so)
         if (isWriteExpr(x)) return not;
+        // s487-analyze-next2 (#2249 review NIT-1): nor a `match` none of whose arms yields a value (each
+        // runs statements, writes or leaves — noValueMatch): §18.4 rule 4, "If all arms produce `void`,
+        // the match expression has type `void` and is treated as a statement (§18.3)". It is the arm's
+        // last STATEMENT, not a bare value, so the arm is judged as one that does not yield (§18.5: "a
+        // block arm with no `lift` has result type `void`") — as its guard twin (`given n :> { return
+        // 1; }`, desugared to an `if`) always was.
+        if (noValueMatch(x)) return not;
         return x;
     }
 
