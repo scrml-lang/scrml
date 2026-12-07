@@ -18,8 +18,8 @@
 // F2 — a value-`if` arm brace re-read as a statement list (statement-position form)
 //    reports its soft diagnostics once, not once per reading.
 // F3 — a statement `match` as the LAST of two or more statements in a value-position
-//    block arm is a statement (the bare tail is E-ARM-TAIL-VALUE): its value-`if` arms
-//    are statement lists, so the arm draws E-ARM-TAIL-VALUE alone.
+//    block arm is a statement: its value-`if` arms are statement lists, so the arm draws one
+//    report alone (E-ARM-TAIL-VALUE until s487-analyze-next2; E-TYPE-001 since — §18.4 rule 4).
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2 } from "./harness.js";
@@ -120,8 +120,13 @@ describe("F2 — a statement-position value-`if` arm brace reports its soft diag
 });
 
 describe("F3 — a `match` as the last of several statements in a value-position block arm is a statement", () => {
-  test("E-ARM-TAIL-VALUE alone (no E-ASSIGN-POSITION from a value-`if` reading of its arm)", () => {
-    expect(codes(P(`    function h(k: K, j: K, c: bool) -> int { const v: int = match k { .A :> { one(); match j { .B :> { if (c) { @_n = 1; } else { @_n = 2; } }, else :> { } } }, else :> 0 }; return v; }`))).toEqual(["E-ARM-TAIL-VALUE"]);
+  // s487-analyze-next2 (#2249 review NIT-1): the trailing `match` yields no value (its arms are statement
+  // blocks), so §18.4 rule 4 makes it a statement ("If all arms produce `void`, the match expression has
+  // type `void` and is treated as a statement") and the arm is §18.5's no-`lift` arm ("a block arm with no
+  // `lift` has result type `void`"): E-TYPE-001 "produces no value", as its guard twin — it was the
+  // bare-tail E-ARM-TAIL-VALUE. Still one report, and still no E-ASSIGN-POSITION cascade (this test's point).
+  test("one report, E-TYPE-001 (no E-ASSIGN-POSITION from a value-`if` reading of its arm)", () => {
+    expect(codes(P(`    function h(k: K, j: K, c: bool) -> int { const v: int = match k { .A :> { one(); match j { .B :> { if (c) { @_n = 1; } else { @_n = 2; } }, else :> { } } }, else :> 0 }; return v; }`))).toEqual(["E-TYPE-001"]);
   });
   // s486-match-block-arms: a statement-holding value arm that `lift`s is built where the `match` is a statement's
   // whole value (here a `const` initializer) — was the bootstrap's one refusal of it
