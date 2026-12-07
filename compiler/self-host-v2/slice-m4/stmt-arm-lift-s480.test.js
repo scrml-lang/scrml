@@ -239,6 +239,8 @@ describe("unchanged — what rule 7 does not reach", () => {
       expect(lifts.length).toBe(1);
       expect(lifts[0].message).toContain("inside a block lambda");
       expect(lifts[0].message).not.toContain("the value arm between them");
+      // s487-analyze-next2 (#2257 review NIT-3): the value arm that also stands between them is named too
+      expect(lifts[0].message).toContain("An arm whose value is used also stands between the `lift` and the loop");
       expect(r.diags.filter((d) => d.code.startsWith("E-") && d.code !== "E-BOOTSTRAP-UNSUPPORTED")).toEqual([]);
     });
   }
