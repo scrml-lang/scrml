@@ -100,9 +100,11 @@ let batchDepth = 0;
 // until the outermost one ends.
 let constructing = 0;
 let owed = [];
-// s487 — the engine watches (`engineHooks`) started inside a construction: each reads its cell's
-// value only once the outermost construction has settled the owed seeds (`construct`).
-let owedWatches = [];
+// s487 — the engine watches (`engineHooks`) waiting on their cell's seed: a watch reads the
+// initial variant (and arms its timers) only once the seed has settled — at the end of the
+// construction for an owed seed, at its place in the program body's run for a held one (§7.6
+// S482), or on an earlier read or write (`Cell.settle`). Keyed by cell; empty when none waits.
+const seedWatches = new Map();
 const SEEDING = Symbol("seeding");
 const queue = new Set();
 // `<effect>` bodies (§6.7.4) wait until the render / structure effects of the
@@ -617,6 +619,14 @@ export class Cell {
     this.held = false;
     this.pending = SEEDING;
     try { this.value = untrack(init); } finally { if (this.pending === SEEDING) this.pending = null; }
+    // s487: an engine watch waiting on this seed starts from the value it settled to
+    if (seedWatches.size > 0) {
+      const ws = seedWatches.get(this);
+      if (ws !== undefined) {
+        seedWatches.delete(this);
+        for (const w of ws) w.start();
+      }
+    }
   }
 }
 
@@ -1719,11 +1729,8 @@ export function construct(inst, body) {
     const due = owed;
     owed = [];
     // s482: a held seed is computed at its place in the program body's run (`seed`), not here
+    // (s487: an engine watch waiting on a seed starts when it settles — `Cell.settle`)
     for (const c of due) if (c.pending !== null && !c.held) c.settle();
-    // s487: an engine's timers and transition hooks start from the value its seed settled to
-    const watches = owedWatches;
-    owedWatches = [];
-    for (const w of watches) w.start();
   }
   return inst;
 }
@@ -2293,8 +2300,9 @@ export function idleWatch(scope, c, table, ms, to) {
 //     `rule=` transition, `<onTimeout>` fire, or external write)" · "re-entering the state-child
 //     re-arms a fresh timer" (§51.12.4) · "Multiple `<onTimeout>` children per state-child are
 //     legal — each arms an independent timer". §51.12.7: "The initial-value assignment … SHALL
-//     arm a timer for the initial variant" — armed when the record's construction has settled
-//     the cell's seed (`construct`). The fire is the ordinary graph write (`transition`: the
+//     arm a timer for the initial variant" — armed once the cell's seed has settled: at the end
+//     of the record's construction, or at the seed's place in the program body's run when it is
+//     held (§7.6 S482; `seedWatches`). The fire is the ordinary graph write (`transition`: the
 //     `rule=` edge check, then `set`) — §51.12.7 "the resulting transition SHALL pass through the
 //     normal transition pipeline"; a refused edge is reported, never thrown into a timer frame.
 //   §51.0.H: `effect=` / `<onTransition to=>` fire on LEAVING their state toward `to`,
@@ -2337,6 +2345,14 @@ export function engineHooks(scope, c, table, timers, hooks) {
     armed: [],
     start() {
       if (this.disposed || this.started) return;
+      // the cell's seed is still owed (construction) or HELD for its place in the program body's
+      // run (§7.6 S482): reading it now would compute it early — wait until it settles
+      if (c.pending !== null) {
+        const ws = seedWatches.get(c);
+        if (ws === undefined) seedWatches.set(c, [this]);
+        else if (!ws.includes(this)) ws.push(this);
+        return;
+      }
       this.started = true;
       this.last = c.peek();
       this.arm(variantTag(this.last));
@@ -2388,9 +2404,14 @@ export function engineHooks(scope, c, table, timers, hooks) {
     effectQueue.delete(runner);
     c.observers.delete(w);
     w.clear();
+    const ws = seedWatches.get(c);
+    if (ws !== undefined) {
+      const rest = ws.filter((x) => x !== w);
+      if (rest.length === 0) seedWatches.delete(c);
+      else seedWatches.set(c, rest);
+    }
   });
-  if (constructing > 0) owedWatches.push(w);
-  else w.start();
+  w.start();
   return w;
 }
 

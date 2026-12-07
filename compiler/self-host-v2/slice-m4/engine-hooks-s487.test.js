@@ -392,6 +392,36 @@ describe("a per-instance graph (a component's child field) — its timers and ho
   }, { timeout: 60000 });
 });
 
+// §51.12.7 "The initial-value assignment … SHALL arm a timer for the initial variant" — the variant
+// the seed settles to. A seed is computed "at its place in the sequence" (§7.6 rule (b) S482): the
+// watch must not read it earlier (that would compute it before the statements ahead of it ran).
+describe("the initial variant is the seed's, computed at its place (§7.6 S482, §51.12.7)", () => {
+  test("a held engine seed reads a cell the body wrote before its place: the timer arms on THAT variant", async () => {
+    const src = P(`type Phase:enum = { Idle, Loading, Done }\nlet <flag:boolean=false/>\n\${ @flag = true; }\nlet <phase:Phase=(@flag ? .Loading : .Idle) single>\n<Idle rule=.Loading>\n<onTimeout after=1s to=.Loading/>\n</>\n<Loading rule=.Done>\n<onTimeout after=5s to=.Done/>\n</>\n<Done rule=.Idle></>\n</>`,
+      `<p id="s">\${@phase}</p><p>\${@flag}</p>`);
+    const r = clean(src);
+    await withClock(r.core, "fh-held-seed", async (clock) => {
+      expect(text("#s")).toBe("Loading");
+      await clock.advance(4999);
+      expect(text("#s")).toBe("Loading");
+      await clock.advance(1);
+      expect(text("#s")).toBe("Done");
+    });
+  }, { timeout: 60000 });
+  test("an engine seed that reads a field declared AFTER it: the watch waits for the construction", async () => {
+    const src = P(`type Phase:enum = { Idle, Loading, Done }\nlet <phase:Phase=(@flag ? .Loading : .Idle) single>\n<Idle rule=.Loading>\n<onTimeout after=1s to=.Loading/>\n</>\n<Loading rule=.Done>\n<onTimeout after=2s to=.Done/>\n</>\n<Done rule=.Idle></>\n</>\nlet <flag:boolean=true/>`,
+      `<p id="s">\${@phase}</p><p>\${@flag}</p>`);
+    const r = clean(src);
+    await withClock(r.core, "fh-later-seed", async (clock) => {
+      expect(text("#s")).toBe("Loading");
+      await clock.advance(1999);
+      expect(text("#s")).toBe("Loading");
+      await clock.advance(1);
+      expect(text("#s")).toBe("Done");
+    });
+  }, { timeout: 60000 });
+});
+
 // §51.0.F.1: a self-write "fires nothing" — "No timer rearm or clear". A payload variant written
 // again with an EQUAL payload is a fresh object (`Object.is` differs) but the same value: no move.
 describe("a payload-equal write of the current state is a self-write (§51.0.F.1)", () => {
