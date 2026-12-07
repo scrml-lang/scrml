@@ -1183,6 +1183,10 @@ ${
         // scope (fnIndex), sorted — fnNamed scanned every function per name resolved
         fnIx: string[],
         fnSyms: SymIx,          // S480: g.fns by Sym id (fnOfSym; it scanned every function per call)
+        // s487-analyze-next2 (#2257 review NIT-1): the functions whose type is a SETTLED non-void
+        // one (settledFns) — a whole-program fixed point of `fns` / `te.link` / `voids`, all fixed
+        // here, so computed once beside `voids`; fnOtherValueReturn re-ran it at every site
+        settled: int[],
     }
 
     // s477 (s477-boot-compile-perf): one file's imports (host-import declarations, or module
@@ -9686,16 +9690,18 @@ ${
         // s472: the file-scope constants' Syms and written types (their values: constPass)
         const rk: RConsts = constStubs(files, te0, st);
         st = rk.st;
+        const voids: int[] = voidFns(rf.fs, lk);
         const g: Globals = { program: program, entry: entry, te: te0, types: allTypes, decls: decls, fns: rf.fs, handles: handles, files: files,
                              errorSym: builtinSym(rs.stubs, "Error"), sqlErrorSym: builtinSym(rs.stubs, "SqlError"),
-                             sceSym: builtinSym(rs.stubs, serverCallErrorName()), voids: voidFns(rf.fs, lk), hostSites: rh.sites, consts: rk.cs,
+                             sceSym: builtinSym(rs.stubs, serverCallErrorName()), voids: voids, hostSites: rh.sites, consts: rk.cs,
                              succs: failableSuccs(icx, rf.fs, ownTab), singles: singleCells(decls, program), hostImps: hostImportsByFile(files),
-                             printCalls: pscan.calls, cycles: importCycles(files), rows: [], fnIx: fnIndex(rf.fs), fnSyms: symIxOf(fnSrcSymsOf(rf.fs, 0, rf.fs.length)) };
+                             printCalls: pscan.calls, cycles: importCycles(files), rows: [], fnIx: fnIndex(rf.fs), fnSyms: symIxOf(fnSrcSymsOf(rf.fs, 0, rf.fs.length)),
+                             settled: settledOf(rf.fs, lk, voids) };
         // s478-boot-sql-row-types: the §39.11 / §14.8 row types, once every function is known
         const rw: RRows = rowTypes(g, files, st);
         const g2: Globals = { program: g.program, entry: g.entry, te: g.te, types: g.types.concat(rw.types), decls: g.decls, fns: g.fns, handles: g.handles, files: g.files,
                               errorSym: g.errorSym, sqlErrorSym: g.sqlErrorSym, sceSym: g.sceSym, voids: g.voids, hostSites: g.hostSites, consts: g.consts, succs: g.succs,
-                              singles: g.singles, hostImps: g.hostImps, printCalls: g.printCalls, cycles: g.cycles, rows: rw.rows, fnIx: g.fnIx, fnSyms: g.fnSyms };
+                              singles: g.singles, hostImps: g.hostImps, printCalls: g.printCalls, cycles: g.cycles, rows: rw.rows, fnIx: g.fnIx, fnSyms: g.fnSyms, settled: g.settled };
         return { g: g2, st: rw.st };
     }
 
@@ -25391,14 +25397,15 @@ ${
     // (`void`, §18.4 rule 4) does not give the function one, nor does a call whose type is the
     // function's own (`return g(…)` in `g`, or through other functions that declare no return type
     // back to it): the inferred type depends on itself. Those keep the INTERIM refusal (voidMode 3).
+    // s487-analyze-next2 (#2257 review LOW-2): a call names the functions in scope at the `return`
+    // (fnScopeOf) — a nested function too, so a nested recursive one is unsettled as a top-level one is.
     fn fnOtherValueReturn(env: Env, e: AExpr) -> boolean {
         const fs: FnSrc | not = fnSrcOf(env.g, env.fx.fnSym);
         if (fs is not) return false;
-        const sf: ScopedFn[] = fnsInScope(env.g.fns, env.g.te.link, fs.info.file);
-        const settled: int[] = settledFns(env.g);
+        const sf: ScopedFn[] = fnScopeOf(nestedFnSrcs(env.g.fns), fs, fnsInScope(env.g.fns, env.g.te.link, fs.info.file));
         for (const r of returnSites(fs.f.body)) {
             const x: AExpr | not = r.e;
-            if (x is given && x.nid != e.nid && retSettles(sf, env.g.voids, settled, x)) return true;
+            if (x is given && x.nid != e.nid && retSettles(sf, env.g.voids, env.g.settled, x)) return true;
         }
         return false;
     }
@@ -25424,14 +25431,20 @@ ${
     // type that only a cycle of calls would give (`return g(…)` in `g`, or `g` → `h` → `g` with nothing
     // else) is not settled — a function is in it only through a finite chain of calls ending in a value.
     // As voidFns (whose dual this is), each file's functions in scope are read once (fnsInScopes).
-    fn settledFns(g: Globals) -> int[] {
-        const scoped: FileFns[] = fnsInScopes(g.fns, g.te.link);
+    // s487-analyze-next2 (#2257 review NIT-1): computed ONCE, into Globals.settled (beside voidFns) —
+    // its inputs (`fs`, `lk`, `voids`) are all fixed there. (#2257 review LOW-2): every function in
+    // `fs` is in it, a nested one included, and a call in a body is read against the functions in
+    // scope THERE (fnScopeOf: the nested ones around it, innermost first, then the file's) — the
+    // file scope alone read a nested function's call as a call of nothing, i.e. settled.
+    fn settledFns(fs: FnSrc[], lk: Linkage, voids: int[]) -> int[] {
+        const scoped: FileFns[] = fnsInScopes(fs, lk);
+        const nested: FnSrc[] = nestedFnSrcs(fs);
         let s: int[] = [];
         let changed = true;
         for (; changed; ) {
             changed = false;
-            for (const f of g.fns) {
-                if (s.indexOf(f.info.sym.id) < 0 && fnSettles(g, scoped, s, f)) {
+            for (const f of fs) {
+                if (s.indexOf(f.info.sym.id) < 0 && fnSettles(fs, lk, voids, scoped, nested, s, f)) {
                     s = s.concat([f.info.sym.id]);
                     changed = true;
                 }
@@ -25440,15 +25453,58 @@ ${
         return s;
     }
 
-    fn fnSettles(g: Globals, scoped: FileFns[], s: int[], f: FnSrc) -> boolean {
-        if (g.voids.indexOf(f.info.sym.id) >= 0) return false;
+    // Globals.settled: settledFns where a function `return`s an all-`void` `match` (the only reader,
+    // fnOtherValueReturn, runs at such a `return`), else none — a program with no such `return` pays
+    // nothing for the fixed point (≈ one round per call-chain link: a 400-function chain ≈ 1 s).
+    fn settledOf(fs: FnSrc[], lk: Linkage, voids: int[]) -> int[] {
+        for (const f of fs) {
+            for (const r of returnSites(f.f.body)) {
+                const x: AExpr | not = r.e;
+                if (x is given && allVoidMatch(x)) return settledFns(fs, lk, voids);
+            }
+        }
+        return [];
+    }
+
+    fn fnSettles(fs: FnSrc[], lk: Linkage, voids: int[], scoped: FileFns[], nested: FnSrc[], s: int[], f: FnSrc) -> boolean {
+        if (voids.indexOf(f.info.sym.id) >= 0) return false;
         if (f.f.ret is given || isParseVariantFn(f.info)) return true;
-        const sf: ScopedFn[] = fnsInScopeOf(scoped, g.fns, g.te.link, f.info.file);
+        const sf: ScopedFn[] = fnScopeOf(nested, f, fnsInScopeOf(scoped, fs, lk, f.info.file));
         for (const r of returnSites(f.f.body)) {
             const y: AExpr | not = r.e;
-            if (y is given && retSettles(sf, g.voids, s, y)) return true;
+            if (y is given && retSettles(sf, voids, s, y)) return true;
         }
         return false;
+    }
+
+    // The nested function declarations among `fs` (FnInfo.outer: the Sym id of the function whose
+    // body declares one; -1 for a function item).
+    fn nestedFnSrcs(fs: FnSrc[]) -> FnSrc[] {
+        let out: FnSrc[] = [];
+        for (const f of fs) {
+            if (f.info.outer >= 0) out = out.concat([f]);
+        }
+        return out;
+    }
+
+    // The functions a call in `f`'s body may name, first match wins: `f`'s own nested functions, then
+    // those of each function around it, outward (a nested declaration's name shadows the same name
+    // outside it, §7.3.1 — `function inner` in `g` is the `inner` its body calls, not a file-scope
+    // one), then `fileFns` (the file's, fnsInScope). A nested declaration standing in an inner block is
+    // read as the function body's (the bootstrap refuses it there, resolveLocalFn).
+    fn fnScopeOf(nested: FnSrc[], f: FnSrc, fileFns: ScopedFn[]) -> ScopedFn[] {
+        if (nested.length == 0) return fileFns;
+        let out: ScopedFn[] = [];
+        let o: int = f.info.sym.id;
+        for (; o >= 0; ) {
+            let up: int = -1;
+            for (const n of nested) {
+                if (n.info.outer == o) out = out.concat([{ local: n.info.name, id: n.info.sym.id }]);
+                if (n.info.sym.id == o) up = n.info.outer;
+            }
+            o = up;
+        }
+        return out.concat(fileFns);
     }
 
     // Is `x` a plain `match` whose arms are all `void` (voidMode's test: no arm with a value, some `void`)?
@@ -39127,7 +39183,7 @@ ${
     fn withConsts(g: Globals, cs: ConstInfo[]) -> Globals {
         return { program: g.program, entry: g.entry, te: g.te, types: g.types, decls: g.decls, fns: g.fns, handles: g.handles, files: g.files,
                  errorSym: g.errorSym, sqlErrorSym: g.sqlErrorSym, sceSym: g.sceSym, voids: g.voids, hostSites: g.hostSites, consts: cs, succs: g.succs,
-                 singles: g.singles, hostImps: g.hostImps, printCalls: g.printCalls, cycles: g.cycles, rows: g.rows, fnIx: g.fnIx, fnSyms: g.fnSyms };
+                 singles: g.singles, hostImps: g.hostImps, printCalls: g.printCalls, cycles: g.cycles, rows: g.rows, fnIx: g.fnIx, fnSyms: g.fnSyms, settled: g.settled };
     }
 
     fn constAs(c: ConstInfo, ty: Type | not, ready: boolean, ok: boolean) -> ConstInfo {

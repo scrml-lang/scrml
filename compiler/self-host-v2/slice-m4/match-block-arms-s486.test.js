@@ -725,6 +725,36 @@ function f(k: K, b: bool) -> int {
       expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
     }
   });
+  // s487-analyze-next2 (#2257 review LOW-2): a call of a NESTED function is read against the functions
+  // in scope at it (a nested `function inner` shadows a file-scope `inner`, §7.3.1), so a nested
+  // recursive one settles nothing, as a top-level one does not — the file scope alone read `inner` as
+  // a call of nothing, i.e. settled, and gave E-TYPE-001.
+  test("a nested function's call settles the type only as a top-level one would", () => {
+    const ALLV = `match k { .A :> { @log = "a"; @log = "b"; }, else :> { @log = "c"; @log = "d"; } }`;
+    for (const [pre, other] of [
+      ["", `function inner() { return inner(); } if (c) { return inner(); }`],
+      ["", `function a() { return d(); } function d() { return a(); } if (c) { return a(); }`],
+      // the nested `inner` shadows the file's settled one
+      [`function inner() { return 3; }\n`, `function inner() { return inner(); } if (c) { return inner(); }`],
+      // `f` reaches itself only through its nested function
+      [`function f() { function inner() { return f(); } return inner(); }\n`, `if (c) { return f(); }`],
+    ]) {
+      const r = errs(prog(`${pre}function g(k: K, c: boolean) { ${other} return ${ALLV}; }`));
+      expect(r.map((d) => d.code).filter((x) => x === "E-TYPE-001")).toEqual([]);
+      expect(r.length).toBeGreaterThan(0);
+      expect(r.every((d) => d.code === UNSUP && d.message.includes("declares no return type"))).toBe(true);
+    }
+    // a nested function that settles a value (directly, through another nested one, or declared) still does
+    for (const [pre, other] of [
+      ["", `function inner() { return 1; } if (c) { return inner(); }`],
+      ["", `function a() { return d(); } function d() { return 2; } if (c) { return a(); }`],
+      ["", `function inner() -> int { return inner(); } if (c) { return inner(); }`],
+      [`function f() { function inner() { return 1; } return inner(); }\n`, `if (c) { return f(); }`],
+    ]) {
+      const r = errs(prog(`${pre}function g(k: K, c: boolean) { ${other} return ${ALLV}; }`));
+      expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
+    }
+  });
   // s487-analyze-folds r1 (#2249 review NIT-2): a block lambda's `return` is the lambda's, not the
   // enclosing function's — the function's missing return type does not route it to the INTERIM
   // refusal; the lambda's own refusals stand beside it. (voidMode's `env.nest.lam < 0` is one guard
