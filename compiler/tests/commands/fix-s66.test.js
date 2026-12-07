@@ -2859,3 +2859,39 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     expect(dupBlockers(r).length).toBe(1);
   });
 });
+
+// S487 fix-translator3 item 3 — the safety net's hole. A legacy declaration whose `:` / `=` is split
+// from its opener by a line break or a comment (`<x server>\n: int = 5`, `<x server>/* c */: int = 5`)
+// surfaces no declaration in impl#1 (nothing, or an `html-fragment` in a `${}`), and the after-the-fact
+// scan read only a same-line `>  :` / `>  =`: fixS66 reported nothing and left the line. The scan now
+// reads whitespace and comments between `>` and the `:` / `=`, and names the line.
+describe("§32 S487 — a legacy declaration split by a line break or a comment is reported, never silent", () => {
+  const SURFACE = "did not surface as a declaration";
+  const lines32 = (r) => r.blockers.filter((b) => b.reason.includes(SURFACE)).map((b) => b.line);
+  const CASES = {
+    rawNl: ["<x server>\n: int = 5\n<p>${@x}</p>\n", [1]],
+    rawCmt: ["<x server>/* c */: int = 5\n<p>${@x}</p>\n", [1]],
+    rawNlEq: ["<x>\n= 5\n<p>${@x}</p>\n", [1]],
+    rawLineCmt: ["<x server> // c\n: int = 5\n<p>${@x}</p>\n", [1]],
+    rawConstNl: ["const <x>\n: int = 5\n<p>${@x}</p>\n", [1]],
+    logicCmt: [wrapP("${\n  <x server>/* c */: int = 5\n}\n<p>${@x}</p>"), [3]],
+    rawLogicCmt: ["${\n  <x server>/* c */: int = 5\n}\n<p>${@x}</p>\n", [2]],
+    logicCmtMid: [wrapP("${\n  <y> = 1\n  <x server>/* c */: int = 5\n  <z> = 2\n}\n<p>${@x}${@y}${@z}</p>"), [4]],
+  };
+  for (const [name, [src, lines]] of Object.entries(CASES)) {
+    test(`${name}: reported at its line, left untouched`, () => {
+      for (const verify of [true, false]) {
+        const r = fix(src, { verify });
+        expect([name, verify, lines32(r)]).toEqual([name, verify, lines]);
+        expect(r.output).toContain(src.split("\n").find((l) => /<x/.test(l)));
+        expect(fix(r.output, { verify }).output).toBe(r.output);
+      }
+    });
+  }
+
+  test("markup whose text starts with `=` / `:` is not a declaration (the front end parsed it as an element)", () => {
+    for (const src of [wrapP("<div>\n= 3\n</div>"), wrapP("<span>\n: a = b\n</span>"), wrapP("<p>a</p>\n: not a decl = 3")]) {
+      expect(lines32(fix(src))).toEqual([]);
+    }
+  });
+});
