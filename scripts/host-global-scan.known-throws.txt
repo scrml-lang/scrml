@@ -44,6 +44,12 @@
 [esm] conformance/cases/defer/unsupported-site-neg/case.scrml  # emit-client-esm: Unexpected token
 [esm] conformance/cases/defer/yield-in-defer-neg/case.scrml  # emit-client-esm: The keyword 'yield' is reserved
 [esm] conformance/cases/element-refusal/handler-arrow-markup-script-pos/case.scrml  # emit-client-esm: Unexpected token (an expect-reject case: E-SCRIPT-001, markup held in a handler arrow, §4.17, S462)
+[esm] conformance/cases/engine/guarded-edge-admit-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
+[esm] conformance/cases/engine/guarded-edge-duplicate-target-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
+[esm] conformance/cases/engine/guarded-edge-multi-target-one-guarded-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
+[esm] conformance/cases/engine/guarded-edge-refuse-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
+[esm] conformance/cases/engine/guarded-edge-static-write-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
+[esm] conformance/cases/engine/guarded-edge-unparenthesized-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
 [esm] conformance/cases/error/await-not-in-scrml/case.scrml  # emit-client-esm: Cannot use keyword 'await' outside an async function
 [esm] conformance/cases/error/e-tx-client-placed-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/error/w-tx-exit-rolls-back-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
