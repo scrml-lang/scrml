@@ -2250,7 +2250,7 @@ export function edgeGuards(c, guards) {
 
 function checkGuard(target, cur, from, to, toTag) {
   const gs = target.guards;
-  if (gs === null) return;
+  if (gs === null || gs === undefined) return;   // a duck-typed target (a channel receiver, a relay fold) carries no guards
   for (const g of gs) {
     if (g.from === from && g.to === toTag) {
       if (untrack(() => g.test(cur, to)) !== true) {
