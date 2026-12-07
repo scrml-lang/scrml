@@ -109,3 +109,27 @@ describe("s487-analyze-next2 — a value arm ending in a statement `match`: one 
     expect(errs(arm(`.B(m) :> 1, else :> 2`)).map((d) => d.code)).toEqual(["E-ARM-TAIL-VALUE"]);
   });
 });
+
+// #2257 review NIT-2: the bootstrap reads the refused named payload binding `.LiftTo(lam: m)` (§18.7; the
+// refusal names it) as the binders `lam`, `m` — and typed them BY POSITION, so `m` took the second
+// field's type (`bool`) and the arms "did not unify" (a second, false E-TYPE-001 — analyze.scrml's own
+// standalone self-compile hit it at `liftLam`). A plain arity mismatch (E-TYPE-021, §18.7: "bind one name
+// (or `_`) per payload field, in declaration order") cascaded the same way. A pattern whose binder count
+// is not the variant's field count now binds every binder untyped: one report per fault.
+describe("s487-analyze-next2 — a binder list of the wrong arity types no binder by position", () => {
+  const prog = (arms) => `<program>\ntype L:enum = { No, To(into: string, tier0: bool, lam: int) }\nlet <out:int=0/>\nfunction g(l: L) -> int {\n    return match l {\n        ${arms}\n    };\n}\n<p>\${g(L.No)}</p>\n</program>\n`;
+  test("a named binding on a non-first field: the refusal alone", () => {
+    for (const arms of [`.To(lam: m) :> m,\n        .No :> -1`, `.No :> -1,\n        .To(lam: m) :> m`]) {
+      const r = errs(prog(arms));
+      expect(r.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(r[0].message).toContain("named payload binding");
+    }
+  });
+  test("a positional binder list of the wrong arity: E-TYPE-021 alone", () => {
+    expect(errs(prog(`.To(a, m) :> m,\n        .No :> -1`)).map((d) => d.code)).toEqual(["E-TYPE-021"]);
+  });
+  test("the right arity still types each binder by its field", () => {
+    expect(errs(prog(`.To(a, t, m) :> m,\n        .No :> -1`)).map((d) => d.code)).toEqual([]);
+    expect(errs(prog(`.To(a, t, m) :> t,\n        .No :> -1`)).map((d) => d.code)).toEqual(["E-TYPE-001"]);
+  });
+});

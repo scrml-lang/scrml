@@ -24996,7 +24996,7 @@ ${
             }
             const fs: FieldDef[] = vs[i].fields;
             if (pn.parens && pn.binds.length != fs.length) st = addDiag(st, env.file, a.span, "E-TYPE-021", "`." + pn.name + "` carries " + fs.length + " value(s) but the pattern binds " + pn.binds.length + " — bind one name (or `_`) per payload field, in declaration order (§18.7)");
-            const rb: RBinds = bindArm(armEnv, pn.binds, fs, st);
+            const rb: RBinds = bindArm(armEnv, pn.binds, arityFields(pn.binds, fs), st);
             return rparm(i, "", rb.env, rb.st);
         }
         const lit: AExpr | not = litPatOf(p);
@@ -26545,7 +26545,7 @@ ${
                 // binds the variant's PAYLOAD … under §18.7's positional arity: on a
                 // unit variant or a variant with two or more fields it SHALL be E-TYPE-021"
                 if (!pn.parens && pn.binds.length == 1 && fs.length != 1) st = addDiag(st, env.file, a.span, "E-TYPE-021", "`." + pn.name + " " + pn.binds[0].name + "` binds ONE payload value (it is `." + pn.name + "(" + pn.binds[0].name + ")`, §19.4.3) but `." + pn.name + "` carries " + fs.length + " — bind every field positionally (`." + pn.name + "(a, b)`), or none (`." + pn.name + "`) (§18.7)");
-                const rb2: RBinds = bindArm(armEnv, pn.binds, fs, st);
+                const rb2: RBinds = bindArm(armEnv, pn.binds, arityFields(pn.binds, fs), st);
                 armEnv = rb2.env;
                 st = rb2.st;
             }
@@ -26748,6 +26748,18 @@ ${
             i = i + 1;
         }
         return { env: env, st: st };
+    }
+
+    // s487-analyze-next2 (#2257 review NIT-2): the fields an arm's binders take their types from —
+    // none (each binder untyped) when the pattern binds a different number of names than the variant
+    // carries. That pattern is reported (E-TYPE-021, §18.7: "bind one name … per payload field, in
+    // declaration order"; or the refused named binding `.V(f: x)`, which the parser reads as binders
+    // `f`, `x`); its binders' positions say nothing about which field each means, so typing them by
+    // position gave the arm a type the author did not write and a second, false report (E-TYPE-001
+    // "`.V(f, x)` (`bool`) does not unify"). One report per fault.
+    fn arityFields(bs: ABind[], fs: FieldDef[]) -> FieldDef[] {
+        if (bs.length != fs.length) return [];
+        return fs;
     }
 
     // s475 — the `.Ok(v)` binder: one value, the success value, of type `ty` (not: untyped).
@@ -49581,7 +49593,7 @@ ${
         for (const a of handledArms(h)) {
             let aenv: TEnv = env;
             const af: FailFact | not = failFact(env.t.fails, a.nid);
-            const fs: FieldDef[] = armFields(env.t, err, af);
+            const fs: FieldDef[] = arityFields(patBindsOf(a.pat), armFields(env.t, err, af));
             const p: APat = a.pat;
             // s452: a whole-error arm's binder is the whole error enum (§18.6.1)
             const whole: boolean = armIdx(af) == -4;
@@ -49724,7 +49736,7 @@ ${
             const armPresent: boolean = ai != -5 && !altNot && (ai != -1 || notBefore);
             if (armPresent && present.length > 0) aenv = tNarrow(aenv, present);
             if (ai == -5 || altNot) notBefore = true;
-            const fs: FieldDef[] = armFields(env.t, m.es, af);
+            const fs: FieldDef[] = arityFields(patBindsOf(a.pat), armFields(env.t, m.es, af));
             let i = 0;
             for (const b of patBindsOf(a.pat)) {
                 const bs: Sym | not = bindSym(bindFact(env.t.binds, b.nid));
@@ -51806,7 +51818,7 @@ ${
         }
         for (const a of mm.arms) {
             let aenv: TEnv = renv;
-            const fs: FieldDef[] = armFields(env.t, mm.es, failFact(env.t.fails, a.elem.nid));
+            const fs: FieldDef[] = arityFields(a.elem.binds, armFields(env.t, mm.es, failFact(env.t.fails, a.elem.nid)));
             let i = 0;
             for (const b of a.elem.binds) {
                 const bs: Sym | not = bindSym(bindFact(env.t.binds, b.nid));
