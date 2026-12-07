@@ -131,21 +131,22 @@ describe("#2259 NIT-1 — `?.` before a digit is `?` then the number (ECMA-262 �
 describe("#2259 NIT-2 — an unparenthesized `in` in a counted head's initializer is not JavaScript", () => {
   const inMsgs = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").map((d) => d.message);
 
-  // s487-parse-q8: the head's report is E-PARSE-FOR-HEAD (was E-BOOTSTRAP-UNSUPPORTED, INTERIM)
-  const headMsgs = (src) => errs(src).filter((d) => d.code === "E-PARSE-FOR-HEAD").map((d) => d.message);
+  // s487-parse-q8 r1 (#2276 review MED-1, PA decision): the head's report stays
+  // E-BOOTSTRAP-UNSUPPORTED, INTERIM — SPEC is silent on the position, so it is an unbuilt form.
+  const headMsgs = (src) => inMsgs(src).filter((m) => m.includes("in the initializer of a counted"));
 
-  test("`for (let i = \"a\" in {}; i; )`: named as the SyntaxError it is, never \"valid JavaScript\" (red on #2259)", () => {
-    expect(inMsgs(fnBody('for (let i = "a" in {}; i; ) {}'))).toEqual([]);
-    const ms = headMsgs(fnBody('for (let i = "a" in {}; i; ) {}'));
+  test("`for (let i = \"a\" in {}; i; )`: the head's INTERIM refusal, never \"valid JavaScript\" (red on #2259)", () => {
+    const ms = inMsgs(fnBody('for (let i = "a" in {}; i; ) {}'));
     expect(ms.length).toBe(1);
-    expect(ms[0]).toContain("unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript");
+    expect(ms[0]).toContain("unparenthesized in the initializer of a counted `for (init; cond; step)` head is not in the bootstrap yet (INTERIM");
+    expect(ms[0]).toContain("`let i = (k in o)`");
     expect(ms[0]).not.toContain("valid JavaScript");
   });
 
   test("the assignment initializer is the same (`for (i = k in o; …)`)", () => {
     const ms = headMsgs(fnBody('let i = false; for (i = "a" in {}; i; ) {}'));
     expect(ms.length).toBe(1);
-    expect(ms[0]).toContain("is not JavaScript");
+    expect(ms[0]).toContain("INTERIM: g-boot-expr-typeof-in-operators-s487");
   });
 
   test("parenthesized, it is the `in` operator: the INTERIM refusal as before", () => {

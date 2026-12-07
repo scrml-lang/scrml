@@ -6969,9 +6969,10 @@ ${
     // `ConditionalExpression[In] : ShortCircuitExpression[?In] ? AssignmentExpression[+In] :
     // AssignmentExpression[?In]` (ECMA-262 §13.14) — from a spaced `?` (the conditional; a glued
     // one is propagation, §7.2.2 rule 4) to its `:`; `mid` counts the open ones. A `:` with none
-    // open is a type annotation's. (#2263 SPEC note) The report is E-PARSE-FOR-HEAD (§34): the
-    // form is a JavaScript syntax error for good, not an unbuilt feature (it was
-    // E-BOOTSTRAP-UNSUPPORTED, INTERIM).
+    // open is a type annotation's. The report stays E-BOOTSTRAP-UNSUPPORTED (INTERIM, fails
+    // closed): SPEC is silent on the position (§49.2.1 `for-init` has no `[~In]`), so it is an
+    // unbuilt form, not a permanent error — the capable path builds `in` and prints the
+    // initializer's `in` parenthesized (g-boot-expr-typeof-in-operators-s487; #2276 review MED-1).
     fn forInitIn(tp: TP, from: int) -> TP {
         let depth: int = 0;
         let mid: int = 0;
@@ -6994,7 +6995,7 @@ ${
         let out: Diag[] = [];
         for (const d of tp.diags) {
             if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == at && d.message.startsWith("the `in` operator is not in the bootstrap yet")) {
-                out = out.concat([newDiag("E-PARSE-FOR-HEAD", "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript — ECMAScript reads that initializer without the `in` operator (so `for (let i = \"a\" in {}; i; )` is a JavaScript SyntaxError, §49.2.1); to test a key, parenthesize it: `let i = (k in o)` (the `in` operator itself is not in the bootstrap yet: g-boot-expr-typeof-in-operators-s487)", d.file, d.span)]);
+                out = out.concat([newDiag(d.code, "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not in the bootstrap yet (INTERIM: g-boot-expr-typeof-in-operators-s487) — JavaScript reads that initializer without the `in` operator, so this position waits on the operator being built and printed parenthesized; until then write the test parenthesized: `let i = (k in o)`", d.file, d.span)]);
             } else {
                 out = out.concat([d]);
             }

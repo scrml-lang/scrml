@@ -18,9 +18,11 @@
 //    false; …)` is the `in` operator, refused INTERIM as the operator is elsewhere.
 // 4. (#2263 NIT-2) An empty arm body mid-file said "found nothing (the text ends here)"; the
 //    ARM ends there, not the text.
-// 5. (#2263 SPEC note) The unparenthesized counted-head `in` is a permanent JavaScript syntax
-//    error, not an unbuilt feature: E-PARSE-FOR-HEAD (§34 row extended), not
-//    E-BOOTSTRAP-UNSUPPORTED (INTERIM).
+// 5. (#2263 SPEC note; REVERTED r1 by the #2276 review MED-1 + PA decision) The unparenthesized
+//    counted-head `in` stays E-BOOTSTRAP-UNSUPPORTED (INTERIM, fails closed): SPEC is silent on
+//    the position (§49.2.1 `for-init` has no `[~In]`), so it is an unbuilt form, not a permanent
+//    error; the capable path builds `in` and prints it parenthesized
+//    (g-boot-expr-typeof-in-operators-s487). No E-PARSE-FOR-HEAD.
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
@@ -170,8 +172,11 @@ describe("PA decision — bidi controls are escaped in every message, author tex
 });
 
 describe("#2263 NIT-1 — a conditional's middle operand reads `in` as the operator ([+In])", () => {
-  const forHead = (src) => errs(fnBody(src)).filter((d) => d.code === "E-PARSE-FOR-HEAD").map((d) => d.message);
+  // the head's report: E-BOOTSTRAP-UNSUPPORTED (INTERIM) worded for the counted-head position
+  const forHead = (src) => errs(fnBody(src)).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("in the initializer of a counted")).map((d) => d.message);
   const interim = (src) => errs(fnBody(src)).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").map((d) => d.message);
+  // the operator's own INTERIM report (not the head's)
+  const opOnly = (src) => interim(src).filter((m) => m.includes("it is valid JavaScript in a logic body (§7.2)"));
 
   test("`c ? \"a\" in {} : false` in a counted head: the operator's INTERIM refusal, not the head's (red before)", () => {
     const src = 'for (let i = @o > 0 ? "a" in {} : false; i; ) { }';
@@ -197,17 +202,31 @@ describe("#2263 NIT-1 — a conditional's middle operand reads `in` as the opera
   test("a type annotation's `:` is no conditional's: `let i: bool = \"a\" in {}` is the head's syntax error", () => {
     expect(forHead('for (let i: bool = "a" in {}; i; ) { }').length).toBe(1);
   });
+
+  // r1 (#2276 review LOW-3, mutant m2): the middle operand's close is a DEPTH-0 `:` only — a
+  // `:` nested inside it (a parenthesized ternary, an object literal) does not close it.
+  test("a nested `:` inside the middle operand does not close it: `c ? (d ? 1 : 2) == 1 && \"a\" in {} : false`", () => {
+    const src = 'for (let i = @o > 0 ? (@o > 1 ? 1 : 2) == 1 && "a" in {} : false; i; ) { }';
+    expect(forHead(src)).toEqual([]);
+    expect(opOnly(src).length).toBe(1);
+  });
+
+  test("an object literal's `:` inside the middle operand: `c ? g({a: 1}) && \"a\" in {} : false`", () => {
+    const src = 'for (let i = @o > 0 ? g({a: 1}) && "a" in {} : false; i; ) { }';
+    expect(forHead(src)).toEqual([]);
+    expect(opOnly(src).length).toBe(1);
+  });
 });
 
-describe("#2263 SPEC note — the unparenthesized counted-head `in` is E-PARSE-FOR-HEAD (permanent)", () => {
-  test("`for (let i = \"a\" in {}; i; )` is E-PARSE-FOR-HEAD, not an INTERIM refusal (red before)", () => {
+describe("#2276 review MED-1 (r1) — the unparenthesized counted-head `in` is INTERIM E-BOOTSTRAP-UNSUPPORTED", () => {
+  test("`for (let i = \"a\" in {}; i; )` is the INTERIM refusal naming the workaround, never E-PARSE-FOR-HEAD", () => {
     const ds = errs(fnBody('for (let i = "a" in {}; i; ) { }'));
-    const fh = ds.filter((d) => d.code === "E-PARSE-FOR-HEAD");
+    expect(ds.filter((d) => d.code === "E-PARSE-FOR-HEAD")).toEqual([]);
+    const fh = ds.filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED");
     expect(fh.length).toBe(1);
-    expect(fh[0].message).toContain("is not JavaScript");
-    expect(fh[0].message).toContain("§49.2.1");
-    expect(fh[0].message).not.toContain("INTERIM: g-boot-expr");
-    expect(ds.filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED")).toEqual([]);
+    expect(fh[0].message).toContain("is not in the bootstrap yet (INTERIM: g-boot-expr-typeof-in-operators-s487)");
+    expect(fh[0].message).toContain("`let i = (k in o)`");
+    expect(fh[0].message).not.toContain("§49.2.1");
   });
 });
 
