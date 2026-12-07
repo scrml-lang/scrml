@@ -10701,6 +10701,13 @@ At runtime, `?{}` queries can fail (connection lost, constraint violation, inval
 - Inside a `!` function: SQL errors are propagated via the error channel (§19.8.2, unchanged). Handle with `!{}` arms matching `.QueryFailed`, `.ConstraintViolation`, `.ConnectionLost`.
 - Outside a `!` function: the query SHALL be handled at the site — a `!{}` handler or a `match` — exactly like a call to a `!` function; an unhandled `?{}` there is **E-ERROR-002** (§19.8.3).
 - "No row" is not a failure: `.get()` on zero rows returns `not` and `.all()` returns `[]`, in every context (§19.8.3).
+- *(S487.)* Inside a §8.9.2 envelope the database is opened by the envelope's opening statement, before any `?{}`
+  of the body runs; a database that cannot be opened there is a server error (§8.9.2 "Amendment S474" item 1), so
+  `.ConnectionLost` arms apply only to the body's queries, never to the envelope's open.
+
+> **Provenance (S487 bullet):** ruling:user-voice-scrml.md-S487-q7-unopenable-db-500 — *"add a §8.7 sentence that
+> `.ConnectionLost` arms cover the body's queries only"* · supersedes: nothing · direction of change: none
+> (clarifying; the bootstrap answers 500 already).
 
 > **Provenance:** ruling:user-voice-scrml.md S451 "your recs. R11 b" · supersedes: *"Outside a `!` function: failed `.get()` returns `not`, failed `.all()` returns `[]`. No error is raised."* · **Direction of change: newly-rejecting** (an unhandled `?{}` outside a `!` function was accepted; it is now E-ERROR-002). Measured migration: §19.8.3.
 
@@ -10809,6 +10816,16 @@ When two or more `?{}` calls in a server handler are coalescing candidates, the 
 >    envelope it then rolls back. For a streamed response, the stream ends with its terminal `__scrml_error`
 >    event, `kind: "EnvelopeFailed"` (item 6, "How a failed stream ends"). The failed `COMMIT` is followed by the
 >    `ROLLBACK` §19.10.6 requires.
+>    *(S487.)* **A database the envelope cannot open — including a referencing handle's missing file (§8.1.1) —
+>    is a failure of its opening statement**, and is answered as above: a server error (HTTP 500 for a route),
+>    never the handler's success response and never a `SqlError` value the body's own handlers or the caller's
+>    `!{}` arms see. The open fails before any `?{}` of the body runs (§8.7).
+>    *(**Provenance:** ruling:user-voice-scrml.md-S487-q7-unopenable-db-500 — *"Applied: server error (500). Name
+>    the case in §8.9.2 Amendment S474 item 1 ("a database the envelope cannot open — including a referencing
+>    handle's missing file (§8.1.1) — is a failure of its opening statement"); add a §8.7 sentence that
+>    `.ConnectionLost` arms cover the body's queries only"* · supersedes: nothing (it names a case of the
+>    confirmed S475 reading above) · direction of change: none for the bootstrap (it answers 500 already);
+>    impl#1 diverges — `g-impl1-envelope-failure-reported-success-s474`.)*
 > 2. **`.nobatch()` keeps only its batching meaning (§8.9.5).** It excludes a query from §8.9.1 candidate sets and
 >    from §8.10 loop hoisting. It SHALL NOT remove the query from the transitive query set, and it SHALL NOT
 >    suppress, narrow or end the envelope. No source form removes the envelope from a `!` server body today.
@@ -48355,6 +48372,21 @@ Normative statements:
 > The runtime check SHALL halt execution and produce E-CONTRACT-001-RT before the assignment
 > is applied.
 > The prior value of the variable SHALL be preserved when E-CONTRACT-001-RT fires.
+> *(S487.)* Only the guarded assignment is withheld. Cell writes the halted handler (or a function it called)
+> made BEFORE the halt STAND: they are not rolled back, and they are notified as if the handler had ended — the
+> §6.5.12 handler-level batch (S473 D23) notifies "when the handler returns", and a handler halted by
+> E-CONTRACT-001-RT never returns, so the halt is where its batch is notified. Database writes made inside a §8.9.2
+> coalescing envelope roll back as that section requires. (Compare §19.17's unit-of-execution rule: the halt
+> ends the event handler, render, effect or request it was raised in, and nothing after it there runs.)
+
+> **Provenance:** ruling:user-voice-scrml.md-S487-q6-refine-trap-writes-stand — *"Applied (a): cell writes made
+> before an E-CONTRACT-001-RT halt STAND and are notified as if the handler had ended (both implementations
+> already do this; conformance `refinement/shared-collection-delta-reject-rt` already pins it); database writes
+> inside a §8.9.2 envelope roll back per that section. Write it into §53.11."* · supersedes: nothing (the four
+> E-CONTRACT-001-RT sentences spoke of the guarded variable only; this states what they left implicit) ·
+> direction of change: none (both implementations already behave this way; measured on the bootstrap S487 with the
+> g-boot-refine-trap-cell-writes-persist-s478 repro: `@a = 1; take(@v)` with `take(n: number(>0))`, `@v = -5` →
+> E-CONTRACT-001-RT, `@a` = 1 and rendered, `@b` unchanged).
 
 ### E-CONTRACT-002: Named shape not found in registry
 
