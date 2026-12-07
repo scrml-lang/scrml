@@ -300,3 +300,119 @@ describe("runtime — the guard at the transition attempt", () => {
     expect(st()).toEqual(["Closed", "Open"]);
   }, { timeout: 60000 });
 });
+
+// s487 r1 (#2281 review) — the fix round: the fences (pa-ruled:S487-guarded-edge-r1) and the tests the
+// reviewer's surviving mutants showed missing (R1, R2, A4, A5, A6).
+describe("r1 — a guard may read anything and write nothing (HIGH-1, INTERIM refusal)", () => {
+  const unsupported = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED");
+  test("a guard that calls a function writing ANOTHER cell is refused by name, naming the guard, the edge and the write", () => {
+    const e = errs(COL(`<Done rule=(.Todo given (bump()))/>`, `function bump() -> bool { @log = @log + 1; return true; }`));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e[0].message).toContain("given (bump())");
+    expect(e[0].message).toContain(".Done → .Todo");
+    expect(e[0].message).toContain("@log");
+    expect(e[0].message).toContain("write none");
+  });
+  test("a guard that writes the engine it guards (the rule= bypass / recursion shapes) is refused at compile time", () => {
+    // the reviewer's I3: the guard moves the engine to .Doing, from which .Todo is not an edge
+    const i3 = P(`type C:enum = { Todo, Doing, Done }\n<column:C=.Done single>\n<Todo rule=.Doing/>\n<Doing rule=.Done/>\n<Done rule=(.Todo given (sneak()) | .Doing)/>\n</>\nfunction sneak() -> bool { @column = .Doing; return true; }\nfunction reopen() { @column = .Todo; }`, `<p id="s">\${@column}</p>`);
+    const e = errs(i3);
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e[0].message).toContain("@column");
+    // the reviewer's I2: a guard re-entering its own edge (a stack overflow at run time)
+    const i2 = unsupported(COL(`<Done rule=(.Todo given (loop()))/>`, `function loop() -> bool { @column = .Todo; return true; }`));
+    expect(i2.length).toBe(1);
+    expect(i2[0].message).toContain("loop()");
+  });
+  test("a write inside the guard expression itself is refused (beside the assignment-position report)", () => {
+    const e = unsupported(COL(`<Done rule=(.Todo given ((@log = 1) == 1))/>`));
+    expect(e.length).toBe(1);
+    expect(e[0].message).toContain("writes `@log`");
+  });
+  test("a call through a name that is not a declared function cannot be proven write-free — refused", () => {
+    const e = unsupported(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=(.Delivered(who, _) given (carrier(who)))/>`));
+    expect(e.length).toBeGreaterThan(0);
+  });
+  test("reads stay free: a guard reading cells, a derived cell and calling a pure function compiles", () => {
+    clean(COL(`<Done rule=(.Todo given (ok(@log) && @admin && @big))/>`, `function ok(n: int) -> bool { return n < 3; }\n<big:bool=(@log > 2)/>`, `<p>\${@big}</p>`));
+  });
+});
+
+describe("r1 — a guarded edge on a channel-synced cell (MED-1, INTERIM refusal)", () => {
+  const CH = (idle) => `<program>\ntype Phase:enum = { Idle, Loading, Done }\nlet <ok:bool=false/>\n<channel name="c">\n<phase:Phase=.Idle single>\n${idle}\n<Loading rule=.Done></>\n<Done></>\n</>\n</channel>\n<p>\${@ok}</p>\n<button onclick={ @phase = .Loading; }>go</button>\n</program>\n`;
+  test("refused by name at the guarded edge — receivers and the relay would judge the synced move without the guard", () => {
+    const e = errs(CH(`<Idle rule=(.Loading given (@ok) [needOk])></>`));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e[0].message).toContain("<channel>");
+    expect(e[0].message).toContain(".Idle → .Loading");
+  });
+  test("the same channel engine without a guard compiles", () => {
+    clean(CH(`<Idle rule=.Loading></>`));
+  });
+});
+
+describe("r1 — the reviewer's surviving mutants (LOW-1)", () => {
+  test("R1: a guard is keyed by (from, to) — the A→B guard does not guard C→B", async () => {
+    // .Done → .Todo is guarded; .Doing → .Todo is not (the reviewer's probe H)
+    const src = P(`type Column:enum = { Todo, Doing, Done }\nlet <admin:bool=false/>\n<column:Column=.Done single>\n<Todo rule=.Doing/>\n<Doing rule=(.Done | .Todo)/>\n<Done rule=(.Todo given (@admin) | .Doing)/>\n</>\nfunction reopen() { @column = .Todo; }\nfunction resume() { @column = .Doing; }`,
+      `<p id="s">\${@column}</p><p>\${@admin}</p>`);
+    const r = clean(src);
+    const { program } = await loadProgram(r.core, "ge-r1", ["reopen", "resume"]);
+    expect(thrown(() => program.reopen())).toContain("E-ENGINE-001-RT");
+    expect(text("#s")).toBe("Done");
+    expect(thrown(() => program.resume())).toBe("");
+    expect(thrown(() => program.reopen())).toBe("");     // from .Doing, unguarded, with the guard false
+    expect(text("#s")).toBe("Todo");
+  }, { timeout: 60000 });
+  test("R2: a payload-changing self-write takes the guarded self-edge — its guard runs (the reviewer's probe T)", async () => {
+    const src = P(`type S:enum = { Idle, Busy(n: int) }\n<s:S=.Idle single>\n<Idle rule=.Busy/>\n<Busy rule=(.Busy(n) given (n < 5) | .Idle)/>\n</>\nfunction go(k: int) { @s = .Busy(k); }`,
+      `<p id="s">\${@s is .Busy ? "Busy" : "Idle"}</p>`);
+    const r = clean(src);
+    const { program } = await loadProgram(r.core, "ge-r2", ["go"]);
+    expect(thrown(() => program.go(1))).toBe("");
+    expect(thrown(() => program.go(9))).toContain("E-ENGINE-001-RT");
+    expect(thrown(() => program.go(3))).toBe("");
+    expect(thrown(() => program.go(3))).toBe("");          // unchanged payload: a no-op, no guard
+  }, { timeout: 60000 });
+  test("A4: a guard that waits through a client function (it calls the server) is refused by name", () => {
+    const e = errs(COL(`<Done rule=(.Todo given (check(1)))/>`, `server function isOk(n: int) -> bool { return n > 100; }\nfunction check(n: int) -> bool { const ok: bool = isOk(n) !{ _ :> false }; return ok; }`));
+    expect(e.some((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("guard waits"))).toBe(true);
+  });
+  test("A5: every reserved state-child attribute name is a reserved opener-binding local (E-ENGINE-PAYLOAD-RESERVED-COLLISION)", () => {
+    for (const nm of ["rule", "effect", "history", "internal"]) {
+      expect(codes(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(${nm}) rule=(.Delivered(w, _) given (w != ${nm}))/>`))).toEqual(["E-ENGINE-PAYLOAD-RESERVED-COLLISION"]);
+    }
+  });
+  test("A6: an opener binding on a state-child with a transition hook and NO body is refused by name too", () => {
+    const e = errs(P(`type S:enum = { A, B(n: int) }\nlet <log:int=0/>\n<s:S=.A single>\n<A rule=.B/>\n<B(n) rule=(.A given (n > 0)) effect=\${ @log = 1 }/>\n</>`, `<p>\${@s is .A}</p><p>\${@log}</p>`));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e[0].message).toContain("§51.0.B.1");
+  });
+});
+
+describe("r1 — one report per fault (LOW-2, LOW-3, LOW-4)", () => {
+  test("LOW-2: a bareword / named opener binding is refused by name (INTERIM), with no E-SCOPE-001 from the guard that reads it", () => {
+    for (const shipped of [`<Shipped carrier rule=(.Delivered(w, _) given (w != carrier))/>`, `<Shipped carrier=c rule=(.Delivered(w, _) given (w != c))/>`]) {
+      const e = errs(SHIP(`<Packed rule=.Shipped/>`, shipped));
+      expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(e[0].message).toContain("parenthesized form `<Shipped(local)>`");
+    }
+  });
+  test("LOW-3: an unparenthesized guard with a [label], or with a `>` inside, is E-ENGINE-RULE-GUARD-UNPARENTHESIZED alone", () => {
+    expect(codes(COL(`<Done rule=.Todo given (@admin) [x]/>`))).toEqual(["E-ENGINE-RULE-GUARD-UNPARENTHESIZED"]);
+    const e = errs(COL(`<Done rule=.Todo given (@log > 2)/>`));
+    expect(e.map((d) => d.code)).toEqual(["E-ENGINE-RULE-GUARD-UNPARENTHESIZED"]);
+    expect(e[0].message).toContain("rule=(.Todo given (@log > 2))");
+    expect(codes(COL(`<Done rule=.Todo given (@log > 2) [big]/>`))).toEqual(["E-ENGINE-RULE-GUARD-UNPARENTHESIZED"]);
+  });
+  test("LOW-3: on an opener that is not a state-child, the stray guard is still refused (fail closed), once", () => {
+    const e = errs(P(`let <n:int=0/>`, `<p title="t" given (@n > 2)>\${@n}</p>`));
+    expect(e.filter((d) => d.code === "E-PARSE-TAG").length).toBe(1);
+  });
+  test("LOW-4: the same local bound by the opener and by the target binding is refused by name (INTERIM) — rename one", () => {
+    const e = errs(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(c) rule=(.Delivered(c, _) given (c != "ups"))/>`));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e[0].message).toContain("Rename one");
+    clean(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(c) rule=(.Delivered(w, _) given (w != c))/>`));
+  });
+});
