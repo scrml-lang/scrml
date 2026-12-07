@@ -3099,8 +3099,8 @@ describe("§30 S487 — engine-machine: a §51.3 arrow body → state-children w
 
   test("a named From binding is carried as named; rules from one variant that bind the same group share the opener", () => {
     const type = "type Phase:enum = { A(x: int, w: int), B, C }\n";
-    const src = wrapP(`${type}< engine name=Flow for=Phase>\n  .A(w: k) => .B given (k > 0)\n  .A(w: k) => .C given (k < 0)\n</>\n<ph>: Flow = .B\n<p>\${@ph}</p>`);
-    expect(clean(src)).toContain("    <A(w: k) rule=(.B given (k > 0) | .C given (k < 0))/>");
+    const src = wrapP(`${type}< engine name=Flow for=Phase>\n  .A(w: k) => .B given (k > 0)\n  .A(w: k) => .C given (k == 0)\n</>\n<ph>: Flow = .B\n<p>\${@ph}</p>`);
+    expect(clean(src)).toContain("    <A(w: k) rule=(.B given (k > 0) | .C given (k == 0))/>");
   });
 
   const REFUSALS = [
@@ -3124,12 +3124,14 @@ describe("§30 S487 — engine-machine: a §51.3 arrow body → state-children w
     test(`REFUSED: ${label} — engine and bound cell untouched, named, idempotent`, () => {
       const cell = "<ph>: Flow = .Idle\n";
       const src = machine(rules, type === phase3 ? cell : cell.replace(".Idle", type.includes("A(x: int), B(y") ? ".A(1)" : ".B"), "<log> = 0\n", type);
-      const r = fix(src);
+      // a refused shape may be one impl#1 rejects (E-ENGINE-004 / -015 / -016): read as the twin generator
+      // reads an error case (allowNonCompiling), so the refusal is the rule's own
+      const r = fix(src, { allowNonCompiling: true });
       expect(reasons(r)).toContain("engine-machine");
       expect(reasons(r)).toContain(needle);
       expect(r.output).toContain("< engine name=Flow for=Phase>".replace("< ", "<"));
       expect(r.output).toContain(": Flow = ");
-      expect(fix(r.output).output).toBe(r.output);
+      expect(fix(r.output, { allowNonCompiling: true }).output).toBe(r.output);
     });
   }
 
@@ -3140,6 +3142,12 @@ describe("§30 S487 — engine-machine: a §51.3 arrow body → state-children w
     expect(r.output).toContain("<ph>: Flow = .Idle");
   });
 
+  test("REFUSED: a cell named like the machine's derived variable (impl#1: E-ENGINE-VAR-DUPLICATE)", () => {
+    const r = fix(machine("  .Idle => .Busy", "<flow>: Flow = .Idle\n", "<p>${@flow}</p>\n"), { allowNonCompiling: true });
+    expect(reasons(r)).toContain("E-ENGINE-VAR-DUPLICATE");
+    expect(r.output).toContain("<flow>: Flow = .Idle");
+  });
+
   test("REFUSED: a machine bound by no cell (a graph with no declaration to carry it)", () => {
     const r = fix(wrapP(`${phase3}< engine name=Flow for=Phase>\n  .Idle => .Busy\n</>\n<p>x</p>`));
     expect(reasons(r)).toContain("bound by no cell");
@@ -3147,7 +3155,7 @@ describe("§30 S487 — engine-machine: a §51.3 arrow body → state-children w
   });
 
   test("REFUSED: a derived machine (§51.9 → typed locked `match`, not this rule) and extra opener attributes", () => {
-    const r = fix(wrapP(`type L:enum = { Red, Green }\ntype M:enum = { Off, On }\n< engine name=Sig for=L>\n  .Red => .Green\n</>\n<sig>: Sig = .Red\n< engine name=Proj for=M derived=@sig>\n  .Red => .Off\n  .Green => .On\n</>\n<p>\${@sig}</p>`));
+    const r = fix(wrapP(`type L:enum = { Red, Green }\ntype M:enum = { Off, On }\n< engine name=Signal for=L>\n  .Red => .Green\n</>\n<sig>: Signal = .Red\n< engine name=Proj for=M derived=@sig>\n  .Red => .Off\n  .Green => .On\n</>\n<p>\${@sig}</p>`));
     expect(reasons(r)).toContain("derived=");
     // the source machine itself translates
     expect(r.output).toContain("<sig:L=.Red single>\n    <Red rule=.Green/>\n    <Green/>\n</>");
@@ -3155,7 +3163,7 @@ describe("§30 S487 — engine-machine: a §51.3 arrow body → state-children w
   });
 
   test("REFUSED: a struct-governed machine (§66.21 step (7) → the §66.13.5 invariant — not built in this rule)", () => {
-    const r = fix(wrapP(`type Doc:struct = { a: int, b: int }\n< engine name=DocFlow for=Doc>\n  * => * given (self.a < self.b) [ord]\n</>\n<d>: DocFlow = { a: 1, b: 2 }\n<p>\${@d.a}</p>`));
+    const r = fix(wrapP(`type Doc:struct = { a: int, b: int }\n< engine name=DocFlow for=Doc>\n  * => * given (self.b > self.a) [ord]\n</>\n<p>x</p>`));
     expect(reasons(r)).toContain("engine-machine");
     expect(reasons(r)).toContain("struct");
     expect(r.output).toContain("<engine name=DocFlow for=Doc>");

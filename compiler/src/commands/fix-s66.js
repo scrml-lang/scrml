@@ -152,7 +152,7 @@ export const WRAP_OPENER = '<program reset="none">';
 
 export const IMPL1_SAFE_RULES = Object.freeze(["pre-migrate", "arm-pipe", "client-server-call", "sql-failable", "is-some", "given-presence", "variant-colons", "stmt-semi", "arm-comma", "program-wrap", "program-move", "unwrap-logic"]);
 /** The §66 declaration rules: their output is the §66 opener dialect, which impl#1 does NOT compile. */
-export const S66_DECL_RULES = Object.freeze(["rhs-decl", "const-cell", "engine-simple"]);
+export const S66_DECL_RULES = Object.freeze(["rhs-decl", "const-cell", "engine-simple", "engine-machine"]);
 /**
  * Every rule whose output impl#1 does NOT compile: the §66 declaration rules, and the S469 loop rules
  * (`for (cond)` / `for { … }` — §49.8: impl#1 has neither head). Opt-in only (`--s66`), never a default.
@@ -174,6 +174,7 @@ export const S66_RULES = Object.freeze([
   "rhs-decl",
   "const-cell",
   "engine-simple",
+  "engine-machine",
   "program-wrap",
   "program-move",
   "unwrap-logic",
@@ -3137,6 +3138,324 @@ function parseDeclSite(src, node, filePath) {
 // fixS66
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// engine-machine — a §51.3 named machine's arrow body → §66 state-children with guarded `rule=` edges
+// (S487; SPEC §66.21 `<engine>` row, the arrow-body mapping steps (1)–(6); §51.0.F.2; ruling
+// ruling:user-voice-scrml.md-S487-guarded-edge-given). The body is read the way impl#1 reads it — its
+// `splitRuleLines` / `expandAlternation` / rule regex (type-system.ts `parseMachineRules`) are mirrored
+// below, since impl#1 does not export them — and a rule impl#1 reads differently from what it says
+// (a guard it drops, a line it skips) is refused, never translated to either reading.
+// ---------------------------------------------------------------------------
+
+/** impl#1's `splitRuleLines`: a machine body split on `\n` / `;` at bracket depth 0 (strings, comments kept). */
+function machineRuleLines(raw) {
+  const out = [];
+  let cur = "";
+  let depth = 0;
+  let inStr = null;
+  let inLine = false;
+  let inBlock = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+    if (inLine) { cur += ch; if (ch === "\n") inLine = false; continue; }
+    if (inBlock) { cur += ch; if (ch === "*" && next === "/") { cur += "/"; i++; inBlock = false; } continue; }
+    if (inStr) {
+      cur += ch;
+      if (ch === "\\") { cur += raw[i + 1] ?? ""; i++; continue; }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === "/" && next === "/") { inLine = true; cur += ch; continue; }
+    if (ch === "/" && next === "*") { inBlock = true; cur += ch; continue; }
+    if (ch === '"' || ch === "'" || ch === "`") { inStr = ch; cur += ch; continue; }
+    if (ch === "{" || ch === "(" || ch === "[") { depth++; cur += ch; continue; }
+    if (ch === "}" || ch === ")" || ch === "]") { depth--; cur += ch; continue; }
+    if ((ch === "\n" || ch === ";") && depth === 0) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** impl#1's top-level `|` split (expandAlternation's `splitTopLevelPipe`). */
+function machineSplitPipe(s) {
+  const out = [];
+  let buf = "";
+  let pd = 0;
+  for (const ch of s) {
+    if (ch === "(") { pd++; buf += ch; continue; }
+    if (ch === ")") { pd--; buf += ch; continue; }
+    if (ch === "|" && pd === 0) { if (buf.trim()) out.push(buf.trim()); buf = ""; continue; }
+    buf += ch;
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
+}
+
+/** impl#1's `extractBindingSignature` (the E-ENGINE-016 parity key of one alternative). */
+function machineBindingSignature(ref) {
+  const p = ref.indexOf("(");
+  if (p === -1) return "";
+  const c = ref.lastIndexOf(")");
+  if (c <= p) return "";
+  const raw = ref.slice(p + 1, c).trim();
+  return raw ? raw.split(",").map((s) => s.replace(/\s+/g, "").trim()).filter(Boolean).sort().join(",") : "";
+}
+
+/**
+ * impl#1's `expandAlternation`: `.A | .B => .C given (g)` → one line per (from, to) pair, the suffix
+ * (guard / label / effect) copied onto each. `{ lines }`, or `{ e016 }` where impl#1 raises E-ENGINE-016
+ * (alternatives on one side binding different names).
+ */
+function expandMachineAlternation(line) {
+  const arrow = line.indexOf("=>");
+  if (arrow < 0) return { lines: [line] };
+  const lhsRaw = line.slice(0, arrow).trim();
+  const rhsRest = line.slice(arrow + 2);
+  let suffixStart = rhsRest.length;
+  for (let i = 0, pd = 0; i < rhsRest.length; i++) {
+    const ch = rhsRest[i];
+    if (ch === "(") pd++;
+    else if (ch === ")") pd--;
+    else if (pd === 0) {
+      if (ch === "[" || ch === "{") { suffixStart = i; break; }
+      if (rhsRest.slice(i, i + 5) === "given" && (i + 5 >= rhsRest.length || /\s|\(/.test(rhsRest[i + 5]))) { suffixStart = i; break; }
+    }
+  }
+  const rhsVariants = rhsRest.slice(0, suffixStart).trim();
+  const suffix = rhsRest.slice(suffixStart).trimStart();
+  const lhsParts = machineSplitPipe(lhsRaw);
+  const rhsParts = machineSplitPipe(rhsVariants);
+  if (lhsParts.length <= 1 && rhsParts.length <= 1) return { lines: [line] };
+  if (lhsParts.length === 0 || rhsParts.length === 0) return { lines: [line] };
+  for (const parts of [lhsParts, rhsParts]) {
+    if (parts.length < 2) continue;
+    const sig = parts.map(machineBindingSignature);
+    if (sig.some((s) => s !== sig[0])) return { e016: parts.join(" | ") };
+  }
+  const lines = [];
+  for (const l of lhsParts) for (const r of rhsParts) lines.push(suffix ? `${l} => ${r} ${suffix}` : `${l} => ${r}`);
+  return { lines };
+}
+
+/** impl#1's rule regex (type-system.ts parseMachineRules `ruleMatch`), verbatim. */
+const MACHINE_RULE = /^(?:\.|\:\:|\*)\s*([A-Z][A-Za-z0-9_]*|\*)?(?:\(([^)]*)\))?\s*=>\s*(?:\.|\:\:|\*)\s*([A-Z][A-Za-z0-9_]*|\*)?(?:\(([^)]*)\))?\s*(?:given\s*\(([^)]*)\))?\s*(?:\[(\w+)\])?\s*(\{[\s\S]*\})?\s*$/;
+/** impl#1's `after <duration>` (§51.12 temporal rule) fragment. */
+const MACHINE_AFTER = /\s+after\s+(\$\{[^}]*\}|\d+(?:\.\d+)?)\s*(ms|s|m|h)\s+(?==>)/i;
+/** impl#1's fallback readings of a line the full regex refuses: it keeps only the `.From => .To` head. */
+const MACHINE_LOOSE = /^(?:(?:\.|::)\w+|\*)\s*=>\s*(?:\.|::)\w+/;
+
+/**
+ * Every identifier a guard / effect text MENTIONS (not a `.member`, not an `@cell`), strings and
+ * comments skipped. A template literal is read through (its `${…}` may name one): an over-approximation,
+ * which only ever refuses more.
+ */
+function identMentions(text) {
+  const out = new Set();
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"' || c === "'") { i = skipString(text, i); continue; }
+    if (c === "/" && text[i + 1] === "/") { const e = text.indexOf("\n", i); i = e < 0 ? text.length : e; continue; }
+    if (c === "/" && text[i + 1] === "*") { const e = text.indexOf("*/", i + 2); i = e < 0 ? text.length : e + 2; continue; }
+    if (/[0-9]/.test(c)) { while (i < text.length && /[\w.]/.test(text[i])) i++; continue; }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = i;
+      while (j < text.length && /[\w$]/.test(text[j])) j++;
+      const before = text.slice(0, i).replace(/\s+$/, "");
+      const prev = before[before.length - 1];
+      if (prev !== "." && prev !== "@") out.add(text.slice(i, j));
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+/** Text with string literals blanked (offsets kept): a comment check that a `//` in a string cannot fool. */
+function blankStrings(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === "`") { const e = skipString(text, i); out += c + " ".repeat(Math.max(0, e - i - 1)); i = e; continue; }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * The variants of an enum declaration, in order, from impl#1's token-joined `raw` (`{ A ( x : int ) , B }`):
+ * `[{ name, fields }]` (`fields` null for a unit variant), or null when a variant is not plain
+ * `Name` / `Name(field: T, …)`.
+ */
+function enumVariantFields(raw) {
+  const body = String(raw).replace(/^\s*\{/, "").replace(/\}\s*$/, "");
+  const parts = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of body) {
+    if (ch === "(" || ch === "{" || ch === "[") depth++;
+    if (ch === ")" || ch === "}" || ch === "]") depth--;
+    if ((ch === "," || ch === "\n") && depth === 0) { parts.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  parts.push(cur);
+  const out = [];
+  for (const p of parts.map((s) => s.trim()).filter(Boolean)) {
+    const m = p.match(/^([A-Za-z_$][\w$]*)\s*(?:\(([\s\S]*)\))?$/);
+    if (!m) return null;
+    if (m[2] === undefined) { out.push({ name: m[1], fields: null }); continue; }
+    const fields = [];
+    let d = 0;
+    let f = "";
+    const segs = [];
+    for (const ch of m[2]) {
+      if (ch === "(" || ch === "{" || ch === "[" || ch === "<") d++;
+      if (ch === ")" || ch === "}" || ch === "]" || ch === ">") d--;
+      if (ch === "," && d === 0) { segs.push(f); f = ""; continue; }
+      f += ch;
+    }
+    segs.push(f);
+    for (const s of segs.map((x) => x.trim()).filter(Boolean)) {
+      const fm = s.match(/^([A-Za-z_$][\w$]*)\s*:/);
+      if (!fm) return null;
+      fields.push(fm[1]);
+    }
+    out.push({ name: m[1], fields: fields.length ? fields : null });
+  }
+  return out;
+}
+
+/**
+ * A rule's binding group (`x`, `_, h`, `field: local`) against its variant, read as impl#1's
+ * `resolveRuleBindings` reads it, and written the §51.0.B.1 / §18.7 way: a positional group shorter
+ * than the payload padded with `_` (§18.7 arity). `{ text, locals }` or `{ refuse }`.
+ */
+function machineBinding(raw, v, side) {
+  if (!v.fields) return { refuse: `\`.${v.name}\` is a unit variant and the rule binds a payload on it (${side} side) — impl#1 raises E-ENGINE-015` };
+  const parts = raw.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  if (parts.length === 0) return { refuse: `an empty binding group on \`.${v.name}\` (${side} side)` };
+  const named = parts.map((p) => p.includes(":"));
+  if (named.some(Boolean) && !named.every(Boolean)) return { refuse: `a binding group on \`.${v.name}\` mixes positional and named bindings (§18.7: E-TYPE-021 in the §66 form)` };
+  const locals = new Set();
+  const norm = [];
+  for (const p of parts) {
+    const [f, l] = p.includes(":") ? p.split(":").map((s) => s.trim()) : [null, p];
+    if (f !== null && !v.fields.includes(f)) return { refuse: `\`.${v.name}\` has no payload field \`${f}\` (${side} side) — impl#1 raises E-ENGINE-015` };
+    if (!/^[A-Za-z_$][\w$]*$/.test(l)) return { refuse: `binding \`${p}\` on \`.${v.name}\` is not a plain local name` };
+    if (l !== "_") locals.add(l);
+    norm.push(f === null ? l : `${f}: ${l}`);
+  }
+  if (!named[0]) {
+    if (norm.length > v.fields.length) return { refuse: `more positional bindings on \`.${v.name}\` than it has payload fields (${side} side) — impl#1 raises E-ENGINE-015` };
+    while (norm.length < v.fields.length) norm.push("_");
+  }
+  return { text: `(${norm.join(", ")})`, locals };
+}
+
+/**
+ * Translate a machine body (steps (1)–(5)): the state-children, in the enum's variant order, as text
+ * lines (child lines indented by 4 relative to their state-child), or `{ refuse }`.
+ */
+function translateMachineBody(rulesRaw, variants) {
+  const refuse = (reason) => ({ refuse: reason });
+  const vmap = new Map(variants.map((v) => [v.name, v]));
+  const pairs = [];
+  const seen = new Set();
+  for (const line of machineRuleLines(rulesRaw)) {
+    if (line.startsWith("//") || /\/\/|\/\*/.test(blankStrings(line))) {
+      return refuse("a comment in the machine body — a state-child has no place that keeps it beside its rule; move it out or drop it by hand");
+    }
+    if (MACHINE_AFTER.test(line)) return refuse(`a §51.12 temporal rule (\`${line}\`) — its §66 spelling (\`<onTimeout>\`, §51.0.M) is not one of the §66.21 mapping steps`);
+    const ex = expandMachineAlternation(line);
+    if (ex.e016) return refuse(`\`${ex.e016}\`: alternatives binding different names — impl#1 raises E-ENGINE-016 (the expanded §66 edges would compile)`);
+    for (const l of ex.lines) {
+      const m = l.match(MACHINE_RULE);
+      if (!m) {
+        if (MACHINE_LOOSE.test(l)) return refuse(`impl#1 does not read \`${l}\` as written: it keeps only the \`.From => .To\` head and drops the rest (an unparenthesized \`given\`, a guard holding parentheses, …) — translated, one reading or the other would change`);
+        return refuse(`impl#1 skips \`${l}\` (it reads no transition from it)`);
+      }
+      const [, from, fromB, to, toB, guard, label, effect] = m;
+      if (!from || from === "*" || !to || to === "*") return refuse(`a wildcard rule (\`${l}\`) — not one of the §66.21 mapping steps (a struct \`* => * given (self.…)\` is step (7), the §66.13.5 invariant)`);
+      for (const v of [from, to]) if (!vmap.has(v)) return refuse(`\`.${v}\` is not a variant of the governed enum — impl#1 raises E-ENGINE-004`);
+      const key = `${from}\u0000${to}`;
+      if (seen.has(key)) return refuse(`\`.${from} => .${to}\` is written twice — one \`rule=\` target carries one guard (§51.0.F.2 rule 3, E-ENGINE-014): merge them by hand (\`given (p || q)\`)`);
+      seen.add(key);
+      if (guard !== undefined && !guard.trim()) return refuse(`an empty guard in \`${l}\``);
+      pairs.push({ l, from, fromB, to, toB, guard: guard === undefined ? null : guard.trim(), label: label ?? null, effect: effect === undefined ? null : effect.slice(1, -1).trim() });
+    }
+  }
+  const children = [];
+  for (const v of variants) {
+    const ps = pairs.filter((p) => p.from === v.name);
+    let opener = null;
+    for (const p of ps) {
+      if (p.fromB === undefined) continue;
+      const b = machineBinding(p.fromB, v, "from");
+      if (b.refuse) return refuse(b.refuse);
+      p.fromParsed = b;
+      if (!opener) opener = b;
+      else if (opener.text !== b.text) {
+        return refuse(`rules from \`.${v.name}\` bind its payload as ${opener.text} and ${b.text} — §66.21 step (4) gives the state-child ONE opener binding and renames within each guard; that rename is not built in this rule`);
+      }
+    }
+    const targets = [];
+    const hooks = [];
+    for (const p of ps) {
+      const reads = new Set([...identMentions(p.guard ?? ""), ...identMentions(p.effect ?? "")]);
+      if (opener && !p.fromParsed) {
+        const hit = [...opener.locals].find((x) => reads.has(x));
+        if (hit) return refuse(`\`.${v.name}\`'s opener binding \`${hit}\` (another rule's From-side group) would shadow the \`${hit}\` that \`${p.l}\` reads`);
+      }
+      let toPart = "";
+      let toLocals = new Set();
+      if (p.toB !== undefined) {
+        const b = machineBinding(p.toB, vmap.get(p.to), "to");
+        if (b.refuse) return refuse(b.refuse);
+        toPart = b.text;
+        toLocals = b.locals;
+        if (opener) {
+          const clash = [...toLocals].find((x) => opener.locals.has(x));
+          if (clash) return refuse(`\`${p.l}\` binds \`${clash}\` on both sides`);
+        }
+      }
+      if (p.guard !== null) {
+        const g = identMentions(p.guard);
+        if (g.has("self")) return refuse(`the guard of \`${p.l}\` reads \`self\` — not bound in a §66 edge guard (§51.0.F.2 rule 6; a struct \`self\` guard is the §66.13.5 invariant, step (7))`);
+        if (g.has("event")) return refuse(`the guard of \`${p.l}\` reads \`event\` — not in scope in a §66 edge guard (§51.0.F.2 rule 6, §51.6)`);
+      }
+      if (p.effect) {
+        const e = identMentions(p.effect);
+        if (e.has("event")) return refuse(`(b) the effect of \`${p.l}\` reads \`event\` (§51.6), which no §66 hook spelling has (§66.21 non-mapping shape (b))`);
+        const fromLocals = opener ? opener.locals : new Set();
+        const readsTo = [...toLocals].some((x) => e.has(x));
+        const readsFrom = [...fromLocals].some((x) => e.has(x));
+        if (readsTo && readsFrom) return refuse(`(a) the effect of \`${p.l}\` reads both a From-side and a To-side binding — no §66 hook sees both payloads (§66.21 non-mapping shape (a))`);
+        if (readsTo) return refuse(`the effect of \`${p.l}\` reads a To-side binding — step (5) puts the effect in \`<${p.from}>\`, whose \`to=\` hook sees only the From payload`);
+      }
+      if (p.toB !== undefined && p.guard === null) {
+        return refuse(`\`${p.l}\` binds the To-side payload on an unguarded rule — §51.0.F.2 rule 8 writes a target-binding only on a guarded target (where a guard reads it)`);
+      }
+      targets.push({ text: `.${p.to}${toPart}${p.guard !== null ? ` given (${p.guard})` : ""}${p.label ? ` [${p.label}]` : ""}`, guarded: p.guard !== null });
+      if (p.effect) hooks.push(`<onTransition to=.${p.to}>\${ ${p.effect} }</>`);
+    }
+    let attr = "";
+    if (targets.length === 1 && !targets[0].guarded) attr = ` rule=${targets[0].text}`;
+    else if (targets.length > 0) attr = ` rule=(${targets.map((t) => t.text).join(" | ")})`;
+    const head = `<${v.name}${opener ? opener.text : ""}${attr}`;
+    children.push(hooks.length ? [`${head}>`, ...hooks.map((h) => `    ${h}`), "</>"] : [`${head}/>`]);
+  }
+  return { children };
+}
+
 /**
  * @param {string} source
  * @param {{ filePath?: string, entry?: boolean, auxSources?: Record<string,string>, rules?: string[], verify?: boolean }} [opts]
@@ -3974,7 +4293,106 @@ export function fixS66(source, opts = {}) {
   }
 
   // ---- engines -----------------------------------------------------------------------------------
+  // A §51.3 named machine (`< engine name=N for=T>` + an arrow body): engine-machine (S487, §66.21
+  // `<engine>` row steps (1)–(6)). The machine's graph moves onto the ONE cell bound to it
+  // (`<x>: N = seed` → `<x:T=seed single>` + state-children, step (6)), and the engine is removed.
+  // Refused (both left untouched, named) for every shape the steps do not map one-to-one.
+  const typeDeclsOf = (name) => {
+    const out = [];
+    for (const a of [ast, ...auxAsts]) walkAst(a, (n) => { if (n.kind === "type-decl" && n.name === name) out.push(n); });
+    return out;
+  };
+  const machineCells = (name) => {
+    const here = [];
+    walkAst(ast, (n) => { if (n.kind === "state-decl" && typeof n.typeAnnotation === "string" && n.typeAnnotation.trim() === name) here.push(n); });
+    let elsewhere = 0;
+    for (const a of auxAsts) walkAst(a, (n) => { if (n.kind === "state-decl" && typeof n.typeAnnotation === "string" && n.typeAnnotation.trim() === name) elsewhere++; });
+    return { here, elsewhere };
+  };
+  const isArrowBody = (node) => typeof node.rulesRaw === "string" && /=>/.test(node.rulesRaw)
+    && !(node.bodyChildren ?? []).some((c) => c && c.kind === "markup");
+  const machineEngine = (node, stack) => {
+    const start = node.span?.start ?? -1;
+    const N = typeof node.engineName === "string" ? node.engineName : "";
+    const bound = N ? machineCells(N) : { here: [], elsewhere: 0 };
+    const refuse = (reason) => {
+      block("engine-machine", start, `${reason} — the machine \`${N || "?"}\` and its bound cell are left untouched`);
+      // The bound cell's opener would be typed by the machine's NAME, which is no §66 type: withdrawn too.
+      for (const d of bound.here) {
+        const ce = cellEdits.get(d);
+        if (!ce) continue;
+        const at = edits.indexOf(ce.ed);
+        if (at >= 0) edits.splice(at, 1);
+        cellEdits.delete(d);
+        block(ce.rule, ce.off, `bound to the machine \`${N}\` (\`: ${N}\`), which engine-machine leaves untouched — reported, untouched`);
+      }
+    };
+    if (start < 0 || !src.startsWith("<engine", start)) return refuse("engine declaration text not found at the AST site");
+    if (!atDepth0(stack) || inUnsplitLogic(stack) || stack.some((a) => a.kind === "function-decl" || a.kind === "state-decl" || a.kind === "engine-decl")) {
+      return refuse("machine in a nested position or a free-text markup body (§66.2.5)");
+    }
+    if (node.isExported) return refuse("exported machine — the cells bound to it in other files are not read (§66.14)");
+    const op = scanOpener(src, start);
+    if (!op || op.selfClosing) return refuse("machine opener not closed, or self-closing");
+    const toks = splitAttrTokens(src.slice(op.nameEnd, op.end - 1));
+    if (toks.some((t) => attrName(t) === "derived")) {
+      return refuse("a §51.9 derived machine (`derived=`): its §66 spelling is the typed locked `match` (§51.0.J; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children");
+    }
+    const extra = toks.filter((t) => attrName(t) !== "name" && attrName(t) !== "for");
+    if (extra.length) return refuse(`opener attributes beyond \`name=\` / \`for=\`: ${extra.map(attrName).join(", ")} (not one of the §66.21 arrow-body mapping steps)`);
+    const get = (nm) => { const t = toks.find((x) => attrName(x) === nm); return t ? t.slice(nm.length + 1) : null; };
+    const T = get("for");
+    if (!N || get("name") !== N || !T || !/^[A-Za-z_$][\w$]*$/.test(T)) return refuse("machine without a plain `name=` / `for=Type`");
+    const tds = typeDeclsOf(T);
+    if (tds.length !== 1) return refuse(`\`${T}\` has ${tds.length} declarations in the project — its variants are not read`);
+    if (tds[0].typeKind === "struct") return refuse(`a struct-governed machine (\`for=${T}\`): §66.21 step (7) maps its \`* => * given (self.…)\` guard to the §66.13.5 invariant — not built in this rule`);
+    if (tds[0].typeKind !== "enum") return refuse(`\`${T}\` is not an enum`);
+    const variants = enumVariantFields(tds[0].raw);
+    if (!variants || variants.length === 0) return refuse(`\`${T}\`'s variants are not plain \`Name\` / \`Name(field: T, …)\``);
+    if (bound.elsewhere > 0) return refuse(`(c) a cell in another project file is bound to \`${N}\` — §66.21 non-mapping shape (c) (a §66 graph belongs to one declaration)`);
+    if (bound.here.length === 0) return refuse(`a machine bound by no cell — a §66 graph belongs to a declaration (§66.13.2), and whether an unbound machine becomes a declaration type (§66.8) is not ruled`);
+    if (bound.here.length > 1) return refuse(`(c) one machine bound by ${bound.here.length} cells (${bound.here.map((d) => `@${d.name}`).join(", ")}) — §66.21 non-mapping shape (c): whether the graph is duplicated per cell or moved onto a declaration type (§66.8) is not ruled`);
+    const cell = bound.here[0];
+    if (cell.name === node.varName) return refuse(`the bound cell \`@${cell.name}\` shares the machine's derived variable name — impl#1 raises E-ENGINE-VAR-DUPLICATE (the §66 declaration would compile)`);
+    const ce = cellEdits.get(cell);
+    if (!ce || edits.indexOf(ce.ed) < 0) return refuse(`the bound cell \`@${cell.name}\` is not rewritten (its own report says why)`);
+    const cm = ce.ed.text.match(new RegExp(`^(let )?<${cell.name}:${N}=([\\s\\S]+)/>$`));
+    if (!cm || splitAttrTokens(cm[2]).length !== 1) return refuse(`the bound cell \`@${cell.name}\` carries more than a seed (\`${ce.ed.text}\`) — not carried onto a \`single\` declaration by this rule`);
+    // The machine's NAME must vanish with it: every other mention is a use this rule does not rewrite.
+    const cellSpan = cell.span ? [cell.span.start, cell.span.end] : [-1, -1];
+    for (const m of src.matchAll(new RegExp(`(?<![\\w$])${N}(?![\\w$])`, "g"))) {
+      if (m.index >= start && m.index < op.end) continue;
+      if (m.index >= cellSpan[0] && m.index < cellSpan[1]) continue;
+      return refuse(`the machine name \`${N}\` is used elsewhere (line ${lineOf(src, m.index)}) — that use is not rewritten`);
+    }
+    if (edits.some((ed) => ed !== ce.ed && new RegExp(`(?<![\\w$])${N}(?![\\w$])`).test(ed.text ?? ""))) {
+      return refuse(`another rewritten declaration takes its type from \`@${cell.name}\` (\`: ${N}\`) — that type would name a removed machine`);
+    }
+    const tr = translateMachineBody(node.rulesRaw, variants);
+    if (tr.refuse) return refuse(tr.refuse);
+    const ls = src.lastIndexOf("\n", ce.ed.start - 1) + 1;
+    const lead = src.slice(ls, ce.ed.start);
+    const indent = /^[ \t]*$/.test(lead) ? lead : "";
+    const body = tr.children.map((lines) => lines.map((x) => `${indent}    ${x}`).join("\n")).join("\n");
+    const text = `${cm[1] ?? ""}<${cell.name}:${T}=${cm[2]} single>\n${body}\n${indent}</>`;
+    // the engine: removed with its own line(s)
+    const engEnd = start + src.slice(start, node.span.end).replace(/\s+$/, "").length;
+    const els = src.lastIndexOf("\n", start - 1) + 1;
+    const ownLine = /^[ \t]*$/.test(src.slice(els, start));
+    let rs = ownLine ? els : start;
+    let re = engEnd;
+    const tail = src.slice(re).match(/^[ \t]*\n/);
+    if (ownLine && tail) re += tail[0].length;
+    const engineEd = { start: rs, end: re, text: "", rule: "engine-machine", detail: `<engine name=${N} for=${T}> removed — its graph is on @${cell.name}`, engineStart: start };
+    ce.ed.text = text;
+    ce.ed.rule = "engine-machine";
+    ce.ed.detail = `<${cell.name}>: ${N} → <${cell.name}:${T}=${cm[2]} single> + ${variants.length} state-children (§66.21 arrow-body mapping)`;
+    ce.ed.machineEngine = engineEd;
+    engineEd.machineCell = ce.ed;
+    edits.push(engineEd);
+  };
   for (const { node, stack } of engines) {
+    if (node.hadNameAttr === true && enabled.has("engine-machine") && isArrowBody(node)) { machineEngine(node, stack); continue; }
     if (!enabled.has("engine-simple")) continue;
     const start = node.span?.start ?? -1;
     const end = node.span?.end ?? -1;
@@ -4316,14 +4734,19 @@ export function fixS66(source, opts = {}) {
   if (!program && structural?.kind !== "wrap") {
     for (let i = edits.length - 1; i >= 0; i--) {
       const ed = edits[i];
-      if (ed.rule !== "rhs-decl" && ed.rule !== "const-cell" && ed.rule !== "engine-simple") continue;
-      const d = decls.find((x) => x.node.span && lineOf(src, x.node.span.start) === lineOf(src, ed.start))
-        ?? engines.find((x) => x.node.span && x.node.span.start === ed.start);
+      if (ed.rule !== "rhs-decl" && ed.rule !== "const-cell" && ed.rule !== "engine-simple" && ed.rule !== "engine-machine") continue;
+      const at = ed.engineStart ?? ed.start;
+      const d = (ed.engineStart === undefined ? decls.find((x) => x.node.span && lineOf(src, x.node.span.start) === lineOf(src, ed.start)) : null)
+        ?? engines.find((x) => x.node.span && x.node.span.start === at);
       const inSynthetic = d && d.stack.some((a) => a.kind === "logic" && a._synthetic);
       const atRoot = d && d.stack.filter((a) => a.kind === "logic" && !a._synthetic).length === 0;
       if (inSynthetic || atRoot) {
-        block(ed.rule, ed.start, "declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)");
+        block(ed.rule, at, "declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)");
         edits.splice(i, 1);
+        // an engine-machine pair goes together: never a removed engine with a legacy cell, or the reverse
+        const partner = ed.machineEngine ?? ed.machineCell;
+        const pi = partner ? edits.indexOf(partner) : -1;
+        if (pi >= 0) { edits.splice(pi, 1); if (pi < i) i--; }
       }
     }
   }
@@ -4433,14 +4856,24 @@ export function fixS66(source, opts = {}) {
     edits.splice(at, 1);
     cellEdits.delete(node);
     block(ce.rule, ce.off, IN_LOGIC);
+    // engine-machine: the machine's removal goes with its cell (S487)
+    if (ce.ed.machineEngine) {
+      const ei = edits.indexOf(ce.ed.machineEngine);
+      if (ei >= 0) { edits.splice(ei, 1); block("engine-machine", ce.ed.machineEngine.engineStart, `its bound cell stays legacy (${IN_LOGIC.split(" — ")[0]}) — the machine is left untouched`); }
+    }
   }
   for (const { node, stack } of engines) {
-    const at = edits.findIndex((ed) => ed.rule === "engine-simple" && ed.start === node.span?.start);
+    const at = edits.findIndex((ed) => (ed.rule === "engine-simple" && ed.start === node.span?.start) || (ed.rule === "engine-machine" && ed.engineStart === node.span?.start));
     if (at < 0) continue;
     const L = logicOf(stack);
     if (!L || leavesItsBlock(L)) continue;
+    const ed = edits[at];
     edits.splice(at, 1);
-    block("engine-simple", node.span.start, IN_LOGIC);
+    block(ed.rule, node.span.start, IN_LOGIC);
+    if (ed.machineCell) {
+      const ci = edits.indexOf(ed.machineCell);
+      if (ci >= 0) edits.splice(ci, 1);
+    }
   }
   const output = assemble(() => true, structural);
   if (structural?.kind === "wrap") applied.push({ rule: "program-wrap", line: 1, detail: `wrapped the file in ${WRAP_OPENER}` });
