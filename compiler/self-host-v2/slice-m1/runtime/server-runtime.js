@@ -1865,7 +1865,8 @@ async function tenantRelations(host, conn) {
 // The file's fingerprint (identity, size and mtime of the file, its `-wal` and its `-journal`) is
 // taken before and after; a change in between discards the answer (the file is re-read at once).
 // r2 (review-r1 LOW-r1-1): the read waits on a lock as the handle's own connection does (the 5 s
-// busy timeout, `SQLITE_BUSY_TIMEOUT_MS`); a read that throws while the file moved, or that is still
+// busy timeout, `SQLITE_BUSY_TIMEOUT_MS` — s487-db-latent item 3: spent in short slices with an
+// `await` between them, `seedRetry`, so the wait does not stall the event loop); a read that throws while the file moved, or that is still
 // locked out when the wait ends, finds a seed still being written — awaiting its seed (`missing`),
 // never "could not be checked" (which refuses the WHOLE server).
 //
@@ -1910,6 +1911,30 @@ function isBusy(e) {
   const code = typeof e.code === "string" ? e.code : "";
   return code.startsWith("SQLITE_BUSY") || code.startsWith("ERR_SQLITE_BUSY") || e.errno === 5 || /database is locked/i.test(messageOf(e));
 }
+// s487-db-latent (item 3) — the wait on a lock does not hold the event loop. A SQLite busy wait is
+// synchronous: one 5 s `busy_timeout` blocked the whole process (every route, timer and socket)
+// while a writer held the file — measured, a DELETE-mode writer holding its lock 7 s: a 5,005 ms
+// stall, and an ordinary request issued 100 ms in answered after 5,011 ms. The inspection's
+// statements now wait in short slices (`busy_timeout` SEED_BUSY_SLICE_MS), retried with an `await`
+// between attempts until the same total (`seedBusyMs`) is spent; the outcome is unchanged — still
+// locked out when it is spent: awaiting its seed (`missing`).
+const SEED_BUSY_SLICE_MS = 50;
+const SEED_BUSY_PAUSE_MS = 10;
+function seedSliceMs(host) {
+  return Math.min(SEED_BUSY_SLICE_MS, seedBusyMs(host));
+}
+// Run `step` (a statement of the inspection) until it is not refused as busy or `deadline` passes.
+async function seedRetry(deadline, step) {
+  for (;;) {
+    try {
+      return await step();
+    } catch (e) {
+      const left = deadline - Date.now();
+      if (!isBusy(e) || left <= 0) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(SEED_BUSY_PAUSE_MS, left)));
+    }
+  }
+}
 function catalogueNames(rows) {
   return [...(rows ?? [])].map((r) => (r && r.name !== undefined && r.name !== null ? String(r.name) : "(unreadable catalogue row)"));
 }
@@ -1933,15 +1958,16 @@ async function inspectSeed(host, conn) {
   let db = null;
   try {
     db = new Database(sqliteUri(filename, query), constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
-    db.exec(`PRAGMA busy_timeout = ${seedBusyMs(host)}`);
-    const row = db.query(RELATION_COUNT).get();
+    const deadline = Date.now() + seedBusyMs(host);
+    db.exec(`PRAGMA busy_timeout = ${seedSliceMs(host)}`);   // item 3: short slices, retried (seedRetry)
+    const row = await seedRetry(deadline, () => db.query(RELATION_COUNT).get());
     const n = row ? Number(row.n) : NaN;
     if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
     if (n > 0) {
       if (host && typeof host.tenantRelations === "function") {
         names = [...(await host.tenantRelations(conn.desc))].map(String);
       } else {
-        names = catalogueNames(db.query(TENANT_CATALOGUE.sqlite).all());
+        names = catalogueNames(await seedRetry(deadline, () => db.query(TENANT_CATALOGUE.sqlite).all()));
       }
     }
   } catch (e) {
@@ -1973,17 +1999,18 @@ async function admitSeed(host, conn, seen) {
   let adopted = false;
   try {
     raw = openSqliteFile(SQL, host, conn.desc);
-    await raw.unsafe(`PRAGMA busy_timeout = ${seedBusyMs(host)}`);   // opens it
+    const deadline = Date.now() + seedBusyMs(host);
+    await raw.unsafe(`PRAGMA busy_timeout = ${seedSliceMs(host)}`);   // opens it; item 3: short slices (seedRetry)
     step("opened");
     if (statPrint(filename) !== seen.main) return { names: null };
-    const counted = await raw.unsafe(RELATION_COUNT);
+    const counted = await seedRetry(deadline, () => raw.unsafe(RELATION_COUNT));
     const n = counted && counted[0] ? Number(counted[0].n) : NaN;
     if (!Number.isFinite(n)) throw new Error("the schema catalogue did not answer how many tables and views it holds");
     if (n === 0) return { names: null };
     // always this connection's own catalogue — even for a host that answers the question itself
     // (`host.tenantRelations`, asked once already by `inspectSeed`): the point is what THIS
     // connection reads, so a host's answer cannot stand in for it (fail closed)
-    const names = catalogueNames(await raw.unsafe(TENANT_CATALOGUE.sqlite));
+    const names = catalogueNames(await seedRetry(deadline, () => raw.unsafe(TENANT_CATALOGUE.sqlite)));
     if (names.length === 0) {
       conn.adopt(configured(raw));
       adopted = true;
@@ -2124,6 +2151,15 @@ export function tenantGate(host, conns) {
         const due = force || !checked
           || (refusing ? Date.now() >= nextAt : conns.some((c) => c.awaitingSeed === true && seedDue(host, c)));
         if (due) run();
+      } else if (!force && checked && !refusing) {
+        // s487-db-latent (item 3): a check is already running (another request started it) and the
+        // last one that completed served ordinary requests — this request is answered on that
+        // verdict, not held behind an inspection that may wait seconds on a writer's lock. The request
+        // that started the check still waits for it (above: "the next request inspects it first"),
+        // as does /_scrml/health and any request while nothing has passed (`!checked`) or the server
+        // refuses. Nothing is let through that was not before: a database awaiting its seed still
+        // fails every use (`conn.open` → unseededUse) until the check that passes it clears the mark.
+        return true;
       }
       if (pending !== null) await pending;
       return checked && !refusing;

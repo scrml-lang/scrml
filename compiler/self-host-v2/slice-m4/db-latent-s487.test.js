@@ -206,3 +206,141 @@ describe("item 2: the compile-time tenant scan writes nothing beside the databas
     expect(sum(x.db)).toBe(hash);
   }, 300000);
 });
+
+// ---------------------------------------------------------------------------
+// Item 3 — the seed inspection's wait on a writer's lock does not hold the event loop. A SQLite busy
+// wait is synchronous: the inspection's single 5 s `busy_timeout` stalled the whole process while a
+// writer held the file (measured before: a 7 s DELETE-mode lock → 5,005 ms event-loop stall; an
+// ordinary request issued 100 ms in answered at +5,011 ms). Now the inspection waits in short slices
+// retried with an `await` between them, for the same total; the outcome is unchanged — locked out
+// when the total is spent: awaiting its seed. §47.14 "Referenced databases at startup": "The server
+// keeps running so the database can be seeded into it"; §14.8.10 item (3): the check re-runs "at
+// once on each `/_scrml/health` request, and on ordinary requests at most one check at a time".
+// ---------------------------------------------------------------------------
+function startMissing(tag, extra = {}) {
+  const root = freshDir(tag);
+  const file = join(root, "app.db");
+  const logs = [];
+  const host = { root, log: (l) => logs.push(l), respond: plainRespond, ...extra };
+  const conn = rt.connection(host, { ...REF });
+  const srv = rt.server(host, [], [conn]);
+  return { root, file, logs, host, conn, srv };
+}
+const ordinary = async (srv) => (await post(srv, "/nothing-here", [])).status;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// an in-process writer holding the file's exclusive lock, released by a timer — a timer that cannot
+// fire while the event loop is blocked
+const holdFor = (file, ms) => {
+  const w = new Database(file);
+  w.exec("BEGIN EXCLUSIVE");
+  setTimeout(() => { w.exec("COMMIT"); w.close(); }, ms);
+};
+// a writer in another process holding the lock until told to release it
+const HOLDER = `import { Database } from "bun:sqlite";
+const d = new Database(process.argv[2]);
+d.exec("BEGIN EXCLUSIVE");
+d.exec("INSERT INTO log (a) VALUES (2)");
+console.log("locked");
+for await (const _ of console) break;
+d.exec("COMMIT");
+d.close();
+console.log("done");
+`;
+async function lockHolder(file) {
+  const script = join(freshDir("holder"), "holder.mjs");
+  writeFileSync(script, HOLDER);
+  const p = Bun.spawn([process.execPath, script, file], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  const reader = p.stdout.getReader();
+  let seen = "";
+  const until = async (word) => {
+    while (!seen.includes(word)) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`lock holder exited before "${word}"`);
+      seen += new TextDecoder().decode(value);
+    }
+  };
+  await until("locked");
+  return {
+    async release() {
+      p.stdin.write("go\n");
+      await p.stdin.flush();
+      await until("done");
+      await p.exited;
+    },
+  };
+}
+describe("item 3: the inspection's lock wait keeps the event loop answering; the outcome is unchanged", () => {
+  test("a DELETE-mode writer holds its lock past the wait: health 503 missing after ~the wait, the loop never stalls, and an ordinary request issued meanwhile answers at once", async () => {
+    const s = startMissing("busy-loop", { seedBusyWaitMs: 1500 });
+    expect(await ordinary(s.srv)).toBe(404);   // the first check completed: the server serves
+    exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
+    const w = await lockHolder(s.file);
+    try {
+      expect(existsSync(s.file + "-journal")).toBe(true);
+      let last = performance.now();
+      let maxLag = 0;
+      const iv = setInterval(() => { const n = performance.now(); maxLag = Math.max(maxLag, n - last - 5); last = n; }, 5);
+      const t0 = performance.now();
+      const hp = health(s.srv);
+      await sleep(100);
+      const t1 = performance.now();
+      expect(await ordinary(s.srv)).toBe(404);
+      const ordinaryMs = performance.now() - t1;
+      const h = await hp;
+      const healthMs = performance.now() - t0;
+      clearInterval(iv);
+      expect(h).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+      expect(healthMs).toBeGreaterThanOrEqual(1200);   // it did wait on the lock, about the whole wait
+      expect(healthMs).toBeLessThan(4000);
+      expect(ordinaryMs).toBeLessThan(400);            // not held behind the inspection
+      expect(maxLag).toBeLessThan(400);                // no synchronous stall
+      expect(s.logs.some((l) => l.includes("could not be checked"))).toBe(false);
+      expect(s.conn.awaitingSeed).toBe(true);
+    } finally {
+      await w.release();
+    }
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(await tablesOf(s.conn)).toEqual(["log"]);
+  }, 20000);
+  test("the inspection's read: a lock released by a timer within the wait admits the seed (the timer can fire)", async () => {
+    let held = false;
+    const s = startMissing("busy-inspect", {
+      [rt.SEED_INSPECT_TEST_HOOK]: () => { if (!held) { held = true; holdFor(s.file, 300); } },
+    });
+    exec(s.file, ["PRAGMA journal_mode = PERSIST", ...CLEAN_DDL]);   // a -journal stays: the locking read path
+    const t0 = performance.now();
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(performance.now() - t0).toBeLessThan(2500);
+    expect(held).toBe(true);
+  }, 20000);
+  test("the real connection's catalogue read (admitSeed): a lock taken at the open and released by a timer within the wait admits the seed", async () => {
+    let held = false;
+    const s = startMissing("busy-admit", {
+      [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => { if (phase === "opened" && !held) { held = true; holdFor(s.file, 300); } },
+    });
+    exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
+    const t0 = performance.now();
+    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expect(performance.now() - t0).toBeLessThan(2500);
+    expect(held).toBe(true);
+    expect(await tablesOf(s.conn)).toEqual(["log"]);
+  }, 20000);
+  test("before any check completed, and while the server refuses, a request still waits for the running check", async () => {
+    const root = freshDir("wait-unchecked");
+    const file = join(root, "app.db");
+    exec(file, CLEAN_DDL);   // present: asked through host.tenantRelations, slowly
+    let calls = 0;
+    const host = { root, log: () => {}, respond: plainRespond, tenantRelations: async () => { calls++; await sleep(200); return ["inv"]; } };
+    const conn = rt.connection(host, { ...REF });
+    const srv = rt.server(host, [], [conn]);
+    const first = ordinary(srv);             // starts the first check
+    await sleep(20);
+    expect(await ordinary(srv)).toBe(503);   // nothing has passed yet: it waits, and is refused
+    expect(await first).toBe(503);
+    const hp = health(srv);                  // re-checks while refusing
+    await sleep(20);
+    expect(await ordinary(srv)).toBe(503);
+    expect((await hp)[0]).toBe(503);
+    expect(calls).toBe(2);
+  });
+});
