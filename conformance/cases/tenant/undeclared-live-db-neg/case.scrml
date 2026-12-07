@@ -7,6 +7,6 @@
                 return ?{`SELECT name FROM assets`}.all() !{ _ :> [] };
             }
         }
-        <button onclick=${ mine() }>mine</button>
+        <button onclick=${ mine() !{ .Transport(_) :> return } }>mine</button>
     </db>
 </program>

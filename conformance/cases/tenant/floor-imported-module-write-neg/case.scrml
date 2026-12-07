@@ -6,5 +6,5 @@
     ${
         import { forge } from './writer.scrml';
     }
-    <button onclick=${ forge() }>forge</button>
+    <button onclick=${ forge() !{ .Transport(_) :> return } }>forge</button>
 </program>

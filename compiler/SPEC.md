@@ -41691,9 +41691,11 @@ Reactive variable assignment-as-expression compiles to the reactive setter. The 
 
 **Trigger:** `=` appears as the root (outermost) expression of a `for` (condition head), `if`, or `else-if` condition without being wrapped in an additional pair of parentheses.
 
-**Severity:** Warning.
+~~**Severity:** Warning.~~ *(superseded S473 D10)* **Severity:** none — W-ASSIGN-001 is retired. The trigger above is refused with **`E-ASSIGN-POSITION`**, severity **Error** (§34).
 
-**Message:**
+> **Provenance:** ruling:user-voice-scrml.md S473 D10 "your recs on all" (*"§50 keeps only the double-parenthesized assignment-in-condition head; other assignment-as-expression forms are refused."*) · D29 (*"E-ASSIGN-POSITION follows D10."*) · **supersedes:** *"**Severity:** Warning."* (a currency fix: §34 already strikes W-ASSIGN-001 to `E-ASSIGN-POSITION`, Error) · **Direction of change:** inert (record only; the rule changed at S473).
+
+**Message (record of the withdrawn warning):**
 ```
 W-ASSIGN-001: Assignment (`=`) used as the condition of `for` at line N.
   Did you mean `==` for equality comparison?

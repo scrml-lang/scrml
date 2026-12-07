@@ -1,12 +1,25 @@
 {
   "id": "loop-w-assign-001-severity-pos",
-  "description": "§34/§50.2.3 SEVERITY pin — W-ASSIGN-001 (a single-paren assignment used as a loop/if condition) is a WARNING, not an error. `do { ... } while (x = 5)` uses a bare single-paren assignment as the condition; the §50.2.3 detector fires W-ASSIGN-001. A do-while is used DELIBERATELY: it routes exclusively through the single-paren-assign detector (type-system.ts `checkSingleParenAssign`, which handles while/if/do-while), isolating the S260 severity fix. The sibling while/if condition-checker already emitted `warning`; the single-paren detector was constructing its TSError with no severity arg, so it defaulted to `error` — this case pins it back to `warning`. Incidental W-PROGRAM-001 / E-DG-002 ignored by superset matching.",
+  "description": "§50 / §34 SEVERITY pin — a single-parenthesized assignment used as a condition (`if (x = 5)`) is refused: E-ASSIGN-POSITION at severity ERROR. RE-PINNED S487 (s487-case-migrate2): this case formerly pinned W-ASSIGN-001 at severity WARNING on `do { … } while (x = 5)`. S473 D10 retired W-ASSIGN-001 — the single-parens form is now E-ASSIGN-POSITION (§34 strikes the W-ASSIGN-001 row; §50.8.1's severity line was brought current in the same change) — and S469 retired `do…while` (E-LOOP-DO-WHILE-RETIRED, §49.4.1). The do-while was only a routing device for impl#1's single-paren detector, so the condition now stands in an `if` head (the §50.10.4 shape); the subject — the severity of a single-paren assignment condition — is unchanged, now an error. W-ASSIGN-001 is asserted absent (a retired code). impl#1 accepts §50 whole and still emits the advisory warning (carried, g-impl1-assign-position-unemitted-s487). Incidental W-PROGRAM-001 / E-DG-002 ignored by superset matching.",
   "language-version": "1.0",
-  "spec": "§50.2.3",
-  "rationale": "§34 code table: W-ASSIGN-001 is a Warning. §50.2.3: an assignment (`=`) used as a condition without double parens is flagged as a likely `==`/`is` typo, and is suppressed by double parens (`((x = 5))`) to signal deliberate intent. Being advisory (not a hard rejection), it is non-fatal — it emits at severity `warning`, never `error`.",
+  "spec": "§50.1, §50.2.3, §50.8.1, §34",
+  "rationale": "§34 row E-ASSIGN-POSITION (Error): 'An assignment used as a value anywhere except the kept form — an assignment in its own parentheses inside a `for (…)` / `if (…)` / `else if (…)` condition head … Refused: a single-parenthesized condition `if (x = e)` (formerly `W-ASSIGN-001`)'. §50.2.3: '`if (x = expr)` is **`E-ASSIGN-POSITION`**.' §50.8.1 (S487 currency fix): 'W-ASSIGN-001 is retired. The trigger above is refused with **`E-ASSIGN-POSITION`**, severity **Error** (§34).' Provenance: ruling:user-voice-scrml.md S473 D10 '§50 keeps only the double-parenthesized assignment-in-condition head; other assignment-as-expression forms are refused.' · D29 'E-ASSIGN-POSITION follows D10.'",
   "expect": {
-    "codes": ["W-ASSIGN-001"],
-    "notCodes": [],
-    "severity": { "W-ASSIGN-001": "warning" }
+    "codes": ["E-ASSIGN-POSITION"],
+    "notCodes": ["W-ASSIGN-001"],
+    "severity": { "E-ASSIGN-POSITION": "error" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-assign-position-unemitted-s487",
+      "fails": {
+        "codes": [
+          "emitted:E-DG-002=1",
+          "forbidden:W-ASSIGN-001",
+          "missing:E-ASSIGN-POSITION",
+          "severity:code 'E-ASSIGN-POSITION' did not fire (expected severity error)"
+        ]
+      }
+    }
   }
 }

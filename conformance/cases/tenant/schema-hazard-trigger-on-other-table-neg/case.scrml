@@ -11,5 +11,5 @@
             return "ok";
         }
     }
-    <button onclick=${ go() }>go</button>
+    <button onclick=${ go() !{ .Transport(_) :> return } }>go</button>
 </program>
