@@ -16437,7 +16437,7 @@ ${
             if (a.name != "effect") {
                 attrs = attrs.concat([a]);
             } else {
-                const vstart: int = a.span.start + 7;
+                const vstart: int = attrValueStart(m.src, a.span.start, a.span.end);
                 m = withDiagsOf(m, dropEffectRefusal(m.diags, vstart));
                 let ok = false;
                 if (m.src.substring(vstart, vstart + 2) == dollarOpen()) {
@@ -16458,6 +16458,22 @@ ${
             }
         }
         return { attrs: attrs, hooks: hooks, mp: m };
+    }
+
+    // s487 r1 (#2269 review NIT-3) — where an attribute's value starts: past its name and the `=`,
+    // and any blanks on either side of it — read off the source, not assumed (`effect=` spelled
+    // with no blanks is `start + 7`). `end` if the attribute has no `=`.
+    fn attrValueStart(src: string, start: int, end: int) -> int {
+        const eq: int = src.indexOf("=", start);
+        if (eq < 0 || eq >= end) return end;
+        return skipBlanksTo(src, eq + 1, end);
+    }
+
+    fn skipBlanksTo(src: string, i: int, end: int) -> int {
+        if (i >= end) return end;
+        const c: string = src.charAt(i);
+        if (c == " " || c == "\t" || c == "\n" || c == "\r") return skipBlanksTo(src, i + 1, end);
+        return i;
     }
 
     // The value reader's refusals of an `effect=` value starting at `vstart` (parseDollarValue,

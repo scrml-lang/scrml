@@ -6574,6 +6574,9 @@ ${
                     st = addDiag(st, te.file, a.span, "E-ENGINE-INVALID-TRANSITION", "`<onTransition " + a.name + "=…>` in `<" + c.name + ">` does not name a variant of `" + es.hint + "` as `." + "Variant` — the hook fires on a move of the graph, and the edge it names must exist (§51.0.H)");
                     ok = false;
                 }
+            } else if (a.name == "to" || a.name == "from") {
+                // a second `to=` / `from=`: the parser reported it, "written twice" (one report)
+                ok = false;
             } else if (a.name == "once" || a.name == "if") {
                 st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + a.name + "` on `<onTransition>` (§51.0.H) is not in the bootstrap yet (INTERIM) — the hook would run on every matching move; drop it, or test the condition inside the hook's block");
                 ok = false;
@@ -6638,6 +6641,9 @@ ${
                     st = addDiag(st, te.file, a.span, "E-ENGINE-INVALID-TRANSITION", "`<onTimeout to=." + variantName(g, es, toV) + ">` in `<" + c.name + ">`: `." + variantName(g, es, toV) + "` is not in `<" + c.name + ">`'s `rule=` set — from `." + c.name + "` the contract is " + variantText(g, es, targets) + ". The timer's target MUST be a legal target per the state-child's `rule=` (§51.0.M); change `to=`, or add it to the `rule=`");
                     ok = false;
                 }
+            } else if (a.name == "after" || a.name == "to") {
+                // a second `after=` / `to=`: the parser reported it, "written twice" (one report)
+                ok = false;
             } else if (a.name == "name") {
                 st = addDiag(st, te.file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`name=` on `<onTimeout>` — a named timer and its `cancelTimer(\"…\")` (§51.0.M.1) are not in the bootstrap yet (INTERIM); without the name the timer still arms on entry and clears on exit");
                 ok = false;

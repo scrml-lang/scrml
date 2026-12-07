@@ -219,6 +219,17 @@ describe("`<onTimeout>` (§51.0.M) — the static rules", () => {
     expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout name=auto after=1s to=.Done/>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     expect(codes(ENG(`<Loading rule=.Done>\n<onTimeout after=1s to=.Done>"x"</>\n</>`))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
   });
+  test("a repeated after= / to= (and to= on <onTransition>) is reported once, as written twice", () => {
+    for (const src of [
+      ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTimeout after=1s after=2s to=.Done/>\n</>`),
+      ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTimeout after=1s to=.Done to=.TimedOut/>\n</>`),
+      ENG(`<Loading rule=(.Done | .TimedOut)>\n<onTransition to=.Done to=.TimedOut>\${ @log = 1 }</>\n</>`),
+    ]) {
+      const e = errs(src);
+      expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(e[0].message).toContain("written twice");
+    }
+  });
   test("on a debounced= engine → refused by name (the fire's composition with a held write is not ruled)", () => {
     const src = P(`${PH}<phase:Phase=.Idle single debounced=100ms>\n<Idle rule=.Loading></>\n<Loading rule=.Done>\n<onTimeout after=1s to=.Done/>\n</>\n<Done rule=.Idle></>\n<TimedOut rule=.Idle></>\n</>\nfunction load() { @phase = .Loading; }`,
       `<p>\${@phase}</p><button onclick=load()>go</button>`);
