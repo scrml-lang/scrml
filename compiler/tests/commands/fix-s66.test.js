@@ -264,6 +264,8 @@ describe("§3 engine-simple", () => {
 
   test("engine surface beyond the simple rule is reported (accepts= / derived= / effect= …)", () => {
     const r = blocked(wrapP(`${base}type M:enum = { Go }\n<engine for=Phase initial=.Idle accepts=M>\n    <Idle rule=.Busy></>\n    <Busy rule=.Idle></>\n</>`), "beyond the simple rule");
+    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("O5-ruled surface, RULED S435");
+    expect(r.blockers.map((b) => b.reason).join("\n")).not.toContain("⚑ O5");
     expect(r.output).toContain("<engine for=Phase initial=.Idle accepts=M>");
   });
 });
@@ -665,6 +667,11 @@ describe("§9 S239 review MED / LOW", () => {
     const r = fix("<program>\ntype L:enum = { A, B }\n<engine name=Signal for=L initial=.A>\n  <A rule=.B></>\n  <B rule=.A></>\n</>\n<p>${@signal}</p>\n</program>\n");
     expect(r.output).toContain("<engine name=Signal for=L initial=.A>");
     expect(r.blockers.map((b) => b.reason).join("\n")).toContain("`name=` names the engine itself");
+    // g-fix-s66-engine-reason-labels-stale-s487: the mount is §51.0.D (not §51.0.C, the auto-variable),
+    // and O5 is RULED (S435) — what is missing is a fix rule, not a ruling
+    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("§51.0.D");
+    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("O5 (RULED S435");
+    expect(r.blockers.map((b) => b.reason).join("\n")).not.toContain("§51.0.C");
   });
   test("MED c: an untyped integer feeding an `int` reader is `:int`; divided too → reported", () => {
     const ok = fix("${\n    <count> = 2\n    const <doubled>: int = @count * 2\n}\n<p>${@doubled}</p>\n").output;

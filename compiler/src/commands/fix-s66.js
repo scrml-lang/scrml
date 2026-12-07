@@ -4406,8 +4406,8 @@ export function fixS66(source, opts = {}) {
     if (!op) { block("engine-simple", start, "engine opener not closed"); continue; }
     const toks = splitAttrTokens(src.slice(op.nameEnd, op.end - (op.selfClosing ? 2 : 1)));
     const extra = toks.filter((t) => !ENGINE_SIMPLE_ATTRS.has(attrName(t)));
-    if (extra.some((t) => attrName(t) === "name")) { block("engine-simple", start, "`name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched"); continue; }
-    if (extra.length) { block("engine-simple", start, `engine surface beyond the simple rule: ${extra.map(attrName).filter(Boolean).join(", ")} (⚑ O5 surface)`); continue; }
+    if (extra.some((t) => attrName(t) === "name")) { block("engine-simple", start, "`name=` names the engine itself (§51.0.D — the declaration IS the mount; cross-file via `<EngineName/>`); O5 (RULED S435, §66.13.4) retires `name=` — the declaration's name is the variable, and a cross-file `<EngineName/>` becomes `<*name/>` of an exported `single` — but no `scrml fix` rule writes that yet (§66.21 row 4 rewrites only `for=` / `initial=`; a §51.3 arrow body is engine-machine's) — left untouched"); continue; }
+    if (extra.length) { block("engine-simple", start, `engine surface beyond the simple rule: ${extra.map(attrName).filter(Boolean).join(", ")} (O5-ruled surface, RULED S435 — no \`scrml fix\` rule yet, §66.21)`); continue; }
     const get = (nm) => { const t = toks.find((x) => attrName(x) === nm); return t ? t.slice(nm.length + 1) : null; };
     const forT = get("for");
     const initial = get("initial");
