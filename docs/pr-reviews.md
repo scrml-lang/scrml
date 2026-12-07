@@ -3155,3 +3155,4 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2266 verdict=carve-out by=S487-bryan date=2026-12-07 probe=bot post-merge regen of generated blocks -->
 <!-- @review pr=2267 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 LOW-only at f4301d382; ~/.cache/scrml/review/s487-2267rev/review.md -->
 <!-- @review pr=2268 verdict=carve-out by=S487-bryan date=2026-12-07 probe=SPEC/case/gap text only; PA read SPEC hunks vs rulings; impl#1+bootstrap verdicts unchanged -->
+<!-- @review pr=2269 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 r0 HIGH+MED → r1 4303a9754 re-review LOW-only; ~/.cache/scrml/review/s487-2269rev/review-r1.md -->
