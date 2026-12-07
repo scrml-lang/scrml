@@ -559,7 +559,14 @@ ${
     // that variant's markup, rendered wherever the field renders"): the one
     // Interp node of a `:`-shorthand body (§4.14, `<Idle rule=.X : "Ready">`),
     // the children of a bare body (`<Idle rule=.X>…</>`), or none (void).
-    export type AStateChild:struct = { nid: int, span: ASpan, name: string, attrs: AAttr[], body: ANode[] }
+    // s487 — `hooks`: the state-child's transition surface, out of its markup: each
+    // `<onTimeout …/>` (§51.0.M) and `<onTransition …>${ … }</>` (§51.0.H) standing
+    // directly in the body (an Elem node; an `<onTransition>`'s one child is its
+    // logic block, a Run), and its `effect=${ … }` (§51.0.H Form 1) as an Elem named
+    // `effect=` (a name no tag spells) whose one child is that block's Run. Never
+    // rendered; analyze judges them (graphOf) and lower makes the graph's timers and
+    // hooks of them.
+    export type AStateChild:struct = { nid: int, span: ASpan, name: string, attrs: AAttr[], body: ANode[], hooks: ANode[] }
 
     export type ADeclChild:enum = {
         ChildField(d: ADecl),
