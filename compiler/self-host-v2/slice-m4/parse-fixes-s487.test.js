@@ -193,7 +193,8 @@ describe("#2259 NIT-3 — a spaced minus in an arm head is refused by name (no \
   });
 
   test("an empty arm body says it found nothing (was \"found ``\")", () => {
-    expect(msgs(armProg("int", "5 :> "))).toEqual(["E-PARSE-EXPR: expected an expression, found nothing (the text ends here)"]);
+    // s487-parse-q8 (#2263 review NIT-2): the ARM ends there, not the text
+    expect(msgs(armProg("int", "5 :> "))).toEqual(["E-PARSE-EXPR: expected an expression, found nothing (the arm ends here)"]);
   });
 
   test("the end of the file: `expected `}`, found nothing` (was \"found ``\")", () => {

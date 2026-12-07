@@ -382,7 +382,9 @@ ${
     // s487-parse-fixes (#2259 review NIT-3) — the token a message says it found: quoted (an
     // invisible character escaped, lex.scrml shownFound), or, at the end of the tokens read (the
     // end of the file, an empty arm body), "nothing" — never an empty quote "found ``".
+    // s487-parse-q8 (#2263 review NIT-2): an arm body's end (armEndTokAt) says so.
     fn foundTok(t: PTok) -> string {
+        if (t.cls == TC.End && t.v != "") return "nothing (" + t.v + " ends here)";
         if (t.cls == TC.End) return "nothing (the text ends here)";
         return "`" + shownFound(t.text) + "`";
     }
@@ -2514,7 +2516,7 @@ ${
             }
         }
         const end: int = armEnd(tp);
-        const sub: TP = { toks: tp.toks.slice(0, end).concat([endTokAt(tp.toks[end])]), i: tp.i, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn };
+        const sub: TP = { toks: tp.toks.slice(0, end).concat([armEndTokAt(tp.toks[end])]), i: tp.i, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn };
         // §18.2 `leave-stmt` (S462, ruling dpa-068 W1): `arm-body ::= expression |
         // block-body | leave-stmt`. A bare `fail <variant>` / `return [expr]` arm is
         // a one-statement block — it leaves the function exactly as `{ fail … }` /
@@ -2991,6 +2993,13 @@ ${
 
     fn endTokAt(x: PTok) -> PTok {
         return { cls: TC.End, v: "", text: "", start: x.start, end: x.start, line: x.line, bad: "" };
+    }
+
+    // s487-parse-q8 (#2263 review NIT-2) — the end of an arm body's token slice: an End whose `v`
+    // names what ends there, so a message that found nothing says the ARM ends (foundTok), not
+    // the text — the file goes on after it.
+    fn armEndTokAt(x: PTok) -> PTok {
+        return { cls: TC.End, v: "the arm", text: "", start: x.start, end: x.start, line: x.line, bad: "" };
     }
 
     fn sqlOf(k: AExprK) -> ASql | not {
