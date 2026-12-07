@@ -3036,6 +3036,7 @@ describe("§34 S487 — an untyped value `match` is typed from its arms", () => 
       `.Low :> { const c = "a"; lift d; }, _ :> "b"`,          // a tail naming no local of the block
       `.Low :> { const c = "a"; lift; }, _ :> "b"`,            // a bare `lift`
       `.Low :> pick(), _ :> "b"`,                              // an undeclared call
+      `.Low :> fail .Bad, _ :> "b"`,                           // a leaving arm
       `.Low :> not, _ :> "b"`,                                 // \`not\`
       `.Low :> .Mid, _ :> .High`,                              // a bare variant (several enums may own it)
       `.Low :> "a" // c\n, _ :> "b"`,                          // a comment in an arm

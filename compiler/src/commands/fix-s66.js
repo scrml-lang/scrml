@@ -2844,6 +2844,7 @@ function inferMatchValueType(e, ctx) {
 /** The type of one value-`match` arm's RESULT text (inferMatchValueType). */
 function inferArmResult(result, ctx) {
   const out = (why) => ({ outside: why });
+  // belt-and-braces: impl#1's expression parser does not read a leaving arm whole either (parseWholeExpr)
   if (/^(?:return|fail|break|continue)\b/.test(result)) return out("a leaving value `match` arm");
   if (!result.startsWith("{")) {
     const x = parseWholeExpr(result, ctx);
