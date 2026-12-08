@@ -2905,7 +2905,7 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
   });
 
   test("S487 translator5: a destructuring field NAME (`{ v: w }`) or a default's identifier is not a binding of `v`", () => {
-    for (const pre of ["const { v: w } = { v: 1 }", "const { w = v0 } = {}"]) {
+    for (const pre of ["const { v: w } = { v: 1 }", "const { w = v0 } = {}", "export const { v: w } = { v: 1 }"]) {
       const cell = pre.includes("v0") ? "v0" : "v";
       const r = fix(wrapP(`\${ ${pre} }\n<${cell}> = "x"\n<p>\${@${cell}}</p>`));
       expect([pre, dupBlockers(r)]).toEqual([pre, []]);

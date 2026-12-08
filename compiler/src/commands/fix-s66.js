@@ -550,16 +550,16 @@ const TRAILING_IDENT = /(@?[A-Za-z_$][\w$]*)\s*$/;
 
 /**
  * The names an `import-decl` binds in its file. impl#1 holds a named import's LOCAL names in
- * `specifiers` (its `names` are the IMPORTED ones) and a default import's in `names` (`isDefault`), but
- * a namespace import (`import * as v from …`, ruled S475) and a mixed clause (`import v, { x }`,
- * `import v, * as q`) as `names: []`, `specifiers: []` — only its `raw` has them. So the clause of `raw`
- * is read as well: `{ a as b, c }` binds `b` and `c`, `* as q` binds `q`, a bare identifier is a default
- * import. (`import type { X }` would also yield `type` — a false name only refuses more.)
+ * `specifiers` (its `names` are the IMPORTED ones, so they are not read) and a default import's in
+ * `names` (`isDefault`), but a namespace import (`import * as v from …`, ruled S475) and a mixed clause
+ * (`import v, { x }`, `import v, * as q`) as `names: []`, `specifiers: []` — only its `raw` has them. So
+ * the clause of `raw` is what is read — for every import, since it holds every one of those names too
+ * (impl#1's `raw` is its token text re-joined: `import { w as v , x } from "./m.scrml"`):
+ * `{ a as b, c }` binds `b` and `c`, `* as q` binds `q`, a bare identifier is a default import.
+ * (`import type { X }` would also yield `type` — a false name only refuses more.)
  */
 function importBoundNames(n) {
   const out = [];
-  for (const sp of Array.isArray(n.specifiers) ? n.specifiers : []) if (typeof sp?.local === "string") out.push(sp.local);
-  if (n.isDefault && Array.isArray(n.names)) for (const x of n.names) if (typeof x === "string") out.push(x);
   const clause = typeof n.raw === "string" ? /^\s*import\s+([\s\S]*?)\s+from\b/.exec(n.raw)?.[1] : null;
   if (clause) {
     const braces = /\{([\s\S]*)\}/.exec(clause);
@@ -571,18 +571,18 @@ function importBoundNames(n) {
 
 /**
  * The names an `export-decl` binds that no other node of impl#1's tree holds. `export const v = 1` /
- * `export let v = 1` is ONE node (`exportedName`), with no `const-decl` beside it; `export function` /
+ * `export let v = 1` is ONE node (its `exportedName`), with no `const-decl` beside it; `export function` /
  * `export type` stand beside a `function-decl` / `type-decl` of the name (counted there, so not here),
  * and `export { v }` / `export { w as v } from …` bind nothing new in the file. A destructuring
- * `export const { a, v } = …` has no `exportedName`; its pattern is read from `raw` — every identifier
- * that is not a field key (`k:`), so a default's identifier is read as a name too (it only refuses more).
+ * `export const { a, v } = …` has no `exportedName`. So the binding is read from `raw` in both cases (a
+ * plain name; or a pattern — every identifier that is not a field key `k:`, so a default's identifier is
+ * read as a name too: it only refuses more).
  * An exported cell (`export const <v> = …`) is not a binding here: it is the cell itself.
  */
 function exportBoundNames(n) {
   const raw = typeof n.raw === "string" ? n.raw : "";
   const m = /^\s*export\s+(?:const|let|var|lin)\s+(?!<)/.exec(raw);
   if (!m) return [];
-  if (typeof n.exportedName === "string" && n.exportedName) return [n.exportedName];
   const rest = raw.slice(m[0].length);
   if (rest[0] !== "{" && rest[0] !== "[") { const id = /^[A-Za-z_$][\w$]*/.exec(rest); return id ? [id[0]] : []; }
   let depth = 0, end = rest.length;
