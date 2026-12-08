@@ -125,7 +125,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 1 — rhs-decl: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 1 — rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — rhs-decl: initializer kind 'escape-hatch' (positional / escape-hatch form — §66.18)
-- 1 — rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
+- 1 — rhs-decl: legacy declaration of `…` impl#1's front end did not surface as a declaration (left untouched)
 - 1 — rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the payload variant `…` (not called) (O35(d) — needs a `…`)
 - 1 — rhs-decl: opener attribute `…` has no mechanical §66 spelling
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a `…` / `…` cell (its value comes from outside this program's writes) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
@@ -2271,7 +2271,7 @@ none
 - `sql/prepare-pattern-c-cell-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `sql/prepare-server-fn-e-sql-006-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `sql/prepare-sse-generator-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
-- `sql/prepare-ws-onserver-e-sql-006-neg` — not mechanical: rhs-decl: legacy declaration impl#1's front end did not surface as a declaration (left untouched)
+- `sql/prepare-ws-onserver-e-sql-006-neg` — not mechanical: rhs-decl: legacy declaration of `log` impl#1's front end did not surface as a declaration (left untouched)
 - `ssr/i-ssr-auth-scoped-prerender-omitted-pos` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`) · spaced-state-opener: legacy state-object ope
 - `ssr/i-ssr-auth-scoped-prerender-rowscoped-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
 - `ssr/i-ssr-each-client-rendered-author-template-pos` — not mechanical: rhs-decl: `<Account> @accounts` — an instance of the state type `Account` (§52), not a `<accounts> = v` cell: no §66.21 rule rewrites it (left untouched) · unwrap-logic: top-level `${}` holding a legacy declaration also hold
