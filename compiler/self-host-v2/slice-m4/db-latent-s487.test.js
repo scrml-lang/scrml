@@ -6,7 +6,7 @@
 // rt.server / rt.query); item 2 compiles through scripts/scrml-boot.ts `compileSource`.
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
@@ -89,6 +89,30 @@ describe("item 1: a handle marked awaiting its seed drops its cached connection;
     const s = await reused("reuse-fd");
     await new Promise((r) => setTimeout(r, 20));   // a Bun.SQL close settles asynchronously
     expect(openOn(s.file)).toBe(0);
+  });
+  // s487-db-lows (mutant M8 survived here): the same reuse sequence through the OTHER marking branch —
+  // the recorded root moved away after the use (§47.14 "A moved build"), so the handle cannot locate
+  // its file. The mark closes the cached connection there too; moved back with its tenant table, the
+  // file is inspected (refused), and the old connection never answers a use.
+  test.skipIf(!existsSync("/proc/self/fd") || !!process.env.SCRML_DATA_DIR)("moved build after a use: server() closes the cached connection; moved back, the tenant file is refused, never served", async () => {
+    const root = freshDir("reuse-moved");
+    const file = join(root, "app.db");
+    const moved = root + "-moved";
+    scratch.push(moved);
+    const host = { root, log: () => {}, respond: plainRespond };
+    exec(file, TENANT_DDL);
+    const conn = rt.connection(host, { ...REF });
+    expect(await tablesOf(conn)).toEqual(["inv"]);   // the use caches its connection
+    renameSync(root, moved);
+    const srv = rt.server(host, [], [conn]);
+    expect(conn.awaitingSeed).toBe(true);
+    expect(() => conn.open()).toThrow(/SCRML_DATA_DIR/);
+    await new Promise((r) => setTimeout(r, 20));   // a Bun.SQL close settles asynchronously
+    expect(openOn(join(moved, "app.db"))).toBe(0);
+    renameSync(moved, root);
+    const [hs, hb] = await health(srv);
+    expect([hs, hb.refused, hb.missing]).toEqual([503, 1, 0]);
+    expect(() => conn.open()).toThrow(/has not yet passed the tenant check/);
   });
   test("adopt replaces an open connection (closing it) instead of keeping it", async () => {
     const root = freshDir("adopt-replace");
