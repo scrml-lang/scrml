@@ -20878,6 +20878,29 @@ tuple value (no-tuple, §59.7 / §14.11). Full grammar + product-exhaustiveness 
   the identifier. A shadow declaration in a position where `match` IS reserved still surfaces
   **E-RESERVED-IDENTIFIER** (§34); the contextual demotion does not weaken that reservation.
 
+  > ⚑ **OPEN (not ruled) — a unary operator after `match` (S487).** The rule above reserves `match` *"ONLY where
+  > it opens a match-expression … Everywhere else `match` SHALL be a legal identifier"*, and it names *"a `match`
+  > immediately followed by an operator"* as an identifier tell. It does not decide `match -x { .A :> 1, _ :> 0 }`
+  > or `match !b { true :> "on", false :> "off" }`: `-`, `+`, `!` and `~` can each BEGIN a subject (a unary operator
+  > on the subject — the keyword reading) and `-` / `+` can also CONTINUE a value use of the identifier (the binary
+  > reading `match - x`, which then meets a brace block). Read literally, "followed by an operator" makes both the
+  > identifier — but then a match over a negated subject cannot be written without parentheses, and the brace block
+  > with arm markers that follows (the arm-marker test above) is left unexplained. **Today (INTERIM,
+  > pa-ruled:S487-match-unary-subject):** both implementations read them as the KEYWORD — impl#1's fast identifier
+  > tell list (`compiler/src/tokenizer.ts` `MATCH_IDENTIFIER_TELL_TOKENS`) deliberately excludes `-` `+` `!` `~`
+  > (*"it lists only tokens that can never start an expression, so it can never demote a real match-expression"*),
+  > so its forward scan decides by the arm-bearing brace block; the bootstrap does the same (lane s487-parse-next2,
+  > PR #2290). **PA rec, not ruled:** rule that a unary operator (`-`, `+`, `!`, `~`) after `match`, followed —
+  > without crossing a statement boundary — by a brace block that carries an arm marker, OPENS a match-expression
+  > (the subject is the unary expression), and narrow the "followed by an operator" tell to operators that cannot
+  > begin an expression. Who pays while open: an author who names a local `match` and writes `match - x { … }` gets
+  > a match, not a subtraction (a text scan for `match` followed by `-` `+` `!` `~` over `examples/`, `samples/`,
+  > `conformance/`, `stdlib/`, `benchmarks/` and `compiler/self-host-v2/`, S487, finds it only inside comments, as
+  > the word "match-…"). The fork is the owner's.
+  > **Provenance:** pa-ruled:S487-match-unary-subject (INTERIM reading, both implementations) · rule text: GITI-016,
+  > bryan S241 — Option A (above) · supersedes: nothing struck — the box records an undecided case · **Direction of
+  > change:** none until ruled (the PA rec would make the impl reading normative: inert for both implementations).
+
 **Worked example — unit variants:**
 ```scrml
 match direction {
@@ -43008,9 +43031,36 @@ genuine cross-state edge) is what fires.
 > *(S487 follow-up:)* **Built in the bootstrap** (landing in #2281; `g-boot-guarded-edge-unbuilt-s487` resolved). What
 > the bootstrap still refuses BY NAME (INTERIM, `g-boot-guarded-edge-residue-s487`): the guarded wildcard (rule 4); the
 > bare and named-attribute opener-binding forms, and an opener binding on a state-child that also has a body or hook;
-> a guard that waits (a server call); `internal:rule=`; and the three shapes the amendment and the ⚑ OPEN boxes below
-> name (a guard that writes, a guarded edge on a channel-synced cell, one local name bound on both sides). impl#1
+> ~~a guard that waits (a server call);~~ `internal:rule=`; and the ~~three~~ two shapes the ~~amendment and the~~ ⚑ OPEN boxes below
+> name (~~a guard that writes,~~ a guarded edge on a channel-synced cell, one local name bound on both sides). impl#1
 > still carries it (`g-impl1-guarded-edge-unimplemented-s487`).
+>
+> **Amendment S487 (analyze-next3) — a guard that waits is §13.7's rule, not an INTERIM refusal.** The struck item
+> ("a guard that waits (a server call)") is no longer bootstrap residue. A guard is a **value position** (§6.15 —
+> rule 6's guarded-edge r1 amendment below), and §13.7 says *"A **value position** (§6.15 …) SHALL NOT contain an
+> expression whose value arrives only after the program waits. Each of the following there SHALL be a compile
+> error, **E-VALUE-SERVER-CALL**"* — so a guard that calls a server function, calls a client function that reaches
+> one, runs a `?{}`, or calls a Promise-returning standard-library function is **`E-VALUE-SERVER-CALL`**, PERMANENT
+> (a guard is not one of §13.7's S474 INTERIM display positions; it decides whether a write happens, and like a
+> decision position a pending value in it has no safe default). The message names the guard, its edge and the `<request>` fix (§13.7, "The message names the position
+> and the fix"). The bootstrap builds it (#2289: the guard joins analyze's value positions, `guardPositions`; the
+> INTERIM `guardWaitPass` E-BOOTSTRAP-UNSUPPORTED refusal is retired). **Provenance:** §13.7 (ruling:user-voice-scrml.md
+> S451 "your recs. R11 b" — R1 = (a); S474 "the four one-way doors" item 1, decision positions PERMANENT) applied to
+> the guard as a value position (ruling:user-voice-scrml.md S487 "guarded-edge follow-ups", confirming
+> pa-ruled:S487-guarded-edge-r1) · lane:s487-analyze-next3 (PR #2289; `docs/known-gaps.md`
+> `g-boot-guarded-edge-residue-s487` item 3, resolved) · supersedes: the struck item above · **Direction of
+> change:** inert — the shape was refused before and is refused now; only the code changes
+> (E-BOOTSTRAP-UNSUPPORTED → E-VALUE-SERVER-CALL) and its status (INTERIM → PERMANENT).
+>
+> **Amendment S487 (sibling, same box) — a guard that writes is §6.15's rule, not an INTERIM refusal.** The struck
+> item "a guard that writes" (and with it "three" → two, and "the amendment and" — the remaining two shapes are
+> named by the ⚑ OPEN boxes alone) is no longer bootstrap residue: rule 6's guarded-edge r1 amendment makes a guard
+> a §6.15 value position, so a write found in it is **`E-VALUE-WRITES-STATE`** and a guard not proven write-free is
+> **`E-VALUE-WRITE-UNPROVEN`**, PERMANENT, built in the bootstrap (#2281 r2; `g-boot-guarded-edge-residue-s487`
+> item 5). **Provenance:** ruling:user-voice-scrml.md S487 "guarded-edge follow-ups" (owner "go" confirming
+> pa-ruled:S487-guarded-edge-r1) — *"a guard may READ anything and WRITE nothing"* · the PA's #2292 diff-check
+> (lane s487-spec-text) · supersedes: the struck words above · **Direction of change:** inert — the shape was
+> refused before and is refused now, by the permanent §6.15 codes.
 
 A target in a `rule=` value (or an `internal:rule=` value, §51.0.O, which takes the same forms) MAY carry a
 **guard**: `given (expr)`, optionally followed by a `[label]`. The guarded target is still an edge of the graph,
