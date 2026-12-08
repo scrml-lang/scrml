@@ -105,6 +105,21 @@ describe("a write before an owed seed settles it first, once (§7.6 S482, §51.1
     });
   });
 
+  test("held, no write: the construction's end leaves it owed; its place runs it once and starts the watch then", async () => {
+    await withClock(async (clock) => {
+      const { c, log } = build({ held: true, seedTo: "Loading", write: null });
+      expect(log.inits).toBe(0);                       // still owed after the construction (§7.6 S482)
+      await clock.advance(1500);
+      expect(log.inits).toBe(0);                       // no timer armed while the seed waits for its place
+      rt.seed(c);
+      rt.seed(c);
+      expect(log.inits).toBe(1);
+      await clock.advance(1000);
+      expect(c.peek()).toBe("Idle");
+      expect(log.moves).toEqual(["Loading>Idle"]);
+    });
+  });
+
   test("a disposed engine's parked watch starts nothing when a later write settles the seed", async () => {
     await withClock(async (clock) => {
       const scope = new rt.Scope(null);
