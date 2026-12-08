@@ -26111,7 +26111,7 @@ ${
             .Continue(label: x) :> true,
             .If(cond: c, thenB: t, elseB: el) :> armBlockLeaves(t) && armElseLeaves(el),
             .For(f: lf) :> loopNeverCompletes(lf),
-            .Eval(e: x) :> false,
+            .Eval(e: x) :> matchArmsLeave(x),
             .Local(name: n) :> false,
             .Given(name: n) :> false,
             .Lift(what: x) :> false,
@@ -26124,6 +26124,17 @@ ${
     fn armElseLeaves(el: ABlock | not) -> boolean {
         if (el is not) return false;
         return armBlockLeaves(el);
+    }
+
+    // s487 (lane s487-analyze-next4; g-boot-arm-leaves-through-stmt-match-s487) — a statement `match`
+    // leaves the arm when every arm of it does (exhaustiveLeaveArms, shared with blockDiverges).
+    fn matchArmsLeave(x: AExpr) -> boolean {
+        const bs: ABlock[] = exhaustiveLeaveArms(x);
+        if (bs.length == 0) return false;
+        for (const b of bs) {
+            if (!armBlockLeaves(b)) return false;
+        }
+        return true;
     }
 
     // s486 — does this value-position arm run statements (a `{ … }` holding a statement, or a
@@ -27367,7 +27378,11 @@ ${
         // `defer` in a STATEMENT-position arm stays legal (above).
         const dsp: AStmt | not = directDefer(b);
         if (dsp is given) return addDiag(resolveArmStmts(env, a, b, st0), env.file, dsp.span, "E-DEFER-UNSUPPORTED-SITE", "a `defer` directly in an arm whose result is used as a value (" + whereLabel(cx.what) + ") — the deferred block would capture the arm's result (§19.16.2). Handle the call as a statement and keep the `defer` in its arm, or move the `defer` to the enclosing block");
-        if (blockDiverges(b)) return resolveBlock(env, b, st0);
+        // s487-analyze-next4: a ONE-statement arm `{ match k { … }; }` keeps the single-expression reading
+        // (oneEvalOf; #2289 r1 R6 — the `match` IS the arm's value, judged as one), as its `match`-arm twin
+        // reads it first (armValueKind); only a trailing `match` AFTER other statements leaves the arm here
+        // through blockDiverges (matchArmsDiverge).
+        if (oneEvalOf(b) is not && blockDiverges(b)) return resolveBlock(env, b, st0);
         if (braceValueUnbuilt(a, b)) return braceValueDiag(env, a, b, st0);
         const n: int = b.stmts.length;
         if (n == 0) return fallsThrough(env, a, cx, st0);
@@ -27710,7 +27725,7 @@ ${
             .Return(e: x) :> true,
             .Fail(f: x) :> true,
             .If(cond: c, thenB: t, elseB: el) :> blockDiverges(t) && elseDiverges(el),
-            .Eval(e: x) :> false,
+            .Eval(e: x) :> matchArmsDiverge(x),
             .Local(name: n) :> false,
             .Given(name: n) :> false,
             .For(f: lf) :> loopNeverCompletes(lf),
@@ -27726,6 +27741,45 @@ ${
     fn elseDiverges(el: ABlock | not) -> boolean {
         if (el is not) return false;
         return blockDiverges(el);
+    }
+
+    // s487 (lane s487-analyze-next4; g-boot-blockdiverges-exhaustive-match-return-s487) — a statement
+    // `match` leaves the function when every arm does (exhaustiveLeaveArms).
+    fn matchArmsDiverge(x: AExpr) -> boolean {
+        const bs: ABlock[] = exhaustiveLeaveArms(x);
+        if (bs.length == 0) return false;
+        for (const b of bs) {
+            if (!blockDiverges(b)) return false;
+        }
+        return true;
+    }
+
+    // s487 (lane s487-analyze-next4; g-boot-blockdiverges-exhaustive-match-return-s487 and its twin
+    // g-boot-arm-leaves-through-stmt-match-s487) — the arm blocks of a statement `match` that takes
+    // every value, for blockDiverges (the function) and armBlockLeaves (the arm) to ask whether each
+    // leaves. §18.4: "A leaving arm (a leave-stmt, or a block that leaves on every path) contributes
+    // no type to the arm unification" — a block whose last statement is such a `match` leaves on every
+    // path, exactly as one ending in `if (c) { return 1; } else { return 2; }` does. [] (no answer)
+    // when it is not one: not a plain `match` (a `!{}` guard's subject may succeed, so it completes);
+    // an EXPRESSION arm (it is a value — the statement completes); or arms that do not take every
+    // value, by the same reading of the patterns as matchEndsPath (armsExhaustive: an `else` / `_`
+    // arm; variant arms only, whose coverage resolveMatch enforces — E-TYPE-020 / E-MATCH-012 — so a
+    // `match` missing one is refused there; literal arms holding both `true` and `false`). A literal
+    // `match` with no wildcard may fall through (W-MATCH-002), so it never leaves.
+    fn exhaustiveLeaveArms(x: AExpr) -> ABlock[] {
+        const h: AHandled | not = handledOf(x.k);
+        if (h is not) return [];
+        const arms: AArm[] | not = matchArmsOf(h.how);
+        if (arms is not) return [];
+        if (arms.length == 0) return [];
+        if (!armsExhaustive(arms)) return [];
+        let out: ABlock[] = [];
+        for (const a of arms) {
+            const bs: ABlock[] = armBlockOf(a.body);
+            if (bs.length == 0) return [];
+            out = out.concat(bs);
+        }
+        return out;
     }
 
     // =========================================================================
