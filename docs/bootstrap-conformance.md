@@ -11,27 +11,27 @@ Scope: **2053 of 2053 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 969 | 47.2% |
+| PASS | 978 | 47.6% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 16 | 0.8% |
+| FAIL | 11 | 0.5% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 615 | 30.0% |
-| UNSUPPORTED | 453 | 22.1% |
+| UNSUPPORTED | 449 | 21.9% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 985; of those, 969 hold (98.4%). Runtime half executed on the bootstrap for 334 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 989; of those, 978 hold (98.9%). Runtime half executed on the bootstrap for 339 case(s).
 
-- **Vacuous** passes: 20 of 969 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **949**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 16; the other 15 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 978 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **958**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 11; the other 11 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 453.
+UNSUPPORTED by reason: bootstrap-unsupported 449.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **939** — PASS 595 · FAIL 11 · UNSUPPORTED 333. Twin holds 595 (non-vacuous 580). Every twin verdict above is included in the bucket table.
-- `dialect.s66` overrides: 8 replace a twin's expectations · 20 exclude a case.
+Legacy-dialect cases graded on their generated §66 twin: **939** — PASS 596 · FAIL 11 · UNSUPPORTED 332. Twin holds 596 (non-vacuous 581). Every twin verdict above is included in the bucket table.
+- `dialect.s66` overrides: 9 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
 NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
@@ -218,7 +218,7 @@ NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
 | each | 26 | 1 | · | · | · | 25 | · | · | · |
 | element-refusal | 39 | 27 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 109 | 37 | · | 5 | · | 50 | 17 | · | · |
+| engine | 109 | 46 | · | · | · | 50 | 13 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 10 | 7 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
@@ -269,7 +269,7 @@ NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (16)
+### FAIL (11)
 
 - `channel/handler-onclient-arity` (twin · twin-extra-error)
   - twin emitted unasserted error(s): E-CHANNEL-HANDLER-SHADOW, E-PARAM-TYPE-REQUIRED
@@ -289,23 +289,6 @@ NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
   - E-LOOP-WHILE-RETIRED: `while` is not a scrml loop — write `for (cond) { … }`: a `for` with a condition head runs while the condition is true (§49.1, §49.4.1)
 - `defer/outside-function-when-body-neg` (twin · twin-extra-error)
   - twin emitted unasserted error(s): E-EFFECT-WRITES-STATE, E-PARAM-TYPE-REQUIRED
-- `engine/guarded-edge-admit-rt` (parse-reject)
-  - E-PARSE-EXPECTED: expected `)`, found `given`
-  - E-PARSE-TRAILING: unexpected `given` after the expression
-- `engine/guarded-edge-duplicate-target-pos` (parse-reject; not in the bootstrap: E-ENGINE-014)
-  - missing E-ENGINE-014
-  - severity: E-ENGINE-014 did not fire (expected error)
-  - E-PARSE-EXPECTED: expected `)`, found `given`
-  - E-PARSE-TRAILING: unexpected `given` after the expression
-- `engine/guarded-edge-multi-target-one-guarded-rt` (parse-reject)
-  - E-PARSE-EXPECTED: expected `)`, found `given`
-  - E-PARSE-TRAILING: unexpected `given` after the expression
-- `engine/guarded-edge-refuse-rt` (parse-reject)
-  - E-PARSE-EXPECTED: expected `)`, found `given`
-  - E-PARSE-TRAILING: unexpected `given` after the expression
-- `engine/guarded-edge-static-write-neg` (parse-reject)
-  - E-PARSE-EXPECTED: expected `)`, found `given`
-  - E-PARSE-TRAILING: unexpected `given` after the expression
 - `match-identifier/giti-016` (twin · parse-reject)
   - E-PARSE-LOCAL: expected a name after `let` / `const`
   - E-PARSE-EXPR: expected an expression, found `/(\d+)/`
@@ -322,7 +305,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (969)
+### PASS / CODES-ONLY (978)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -618,6 +601,14 @@ none
 - `engine/engine-derived` — PASS · TWIN
 - `engine/engine-var-duplicate-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `engine/engine-var-duplicate-pos` — PASS · TWIN
+- `engine/guarded-edge-admit-rt` — PASS
+- `engine/guarded-edge-duplicate-target-pos` — PASS
+- `engine/guarded-edge-from-binding-rt` — PASS (also emitted, unasserted: E-DG-002)
+- `engine/guarded-edge-multi-target-one-guarded-rt` — PASS
+- `engine/guarded-edge-refuse-rt` — PASS
+- `engine/guarded-edge-static-write-neg` — PASS
+- `engine/guarded-edge-target-binding-rt` — PASS (also emitted, unasserted: E-DG-002)
+- `engine/guarded-edge-unparenthesized-pos` — PASS
 - `engine/initial-invalid-variant-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `engine/initial-invalid-variant-pos` — PASS · TWIN
 - `engine/match-in-state-child-warns` — PASS · TWIN
@@ -632,6 +623,7 @@ none
 - `engine/ontimeout-legal-neg` — PASS · TWIN
 - `engine/ontimeout-misplaced-markup-pos` — PASS · TWIN
 - `engine/ontimeout-misplaced-pos` — PASS · TWIN
+- `engine/payload-reserved-collision-pos` — PASS · TWIN
 - `engine/phase-advance` — PASS · TWIN
 - `engine/rule-invalid-variant-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `engine/rule-invalid-variant-pos` — PASS · TWIN
@@ -1294,7 +1286,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (453)
+### UNSUPPORTED (449)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1414,18 +1406,14 @@ none
 - `derived/e-derived-server-only-reach-fn-path` — twin · bootstrap-unsupported: `scrml:auth` is a server-only stdlib module (§12.2 Trigger 3: its implementation reaches a host API no browser has, or it handles a credential). Calling one of its bindings SHALL place the calling fun
 - `element-refusal/handler-arrow-markup-script-pos` — bootstrap-unsupported: an arrow function stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed as an argument of a scrml
 - `endpoint/cors-attr-clean` — bootstrap-unsupported: `cors=` on `<endpoint>` (§61.7 — cross-origin browser callers) is not in the bootstrap yet: it builds no CORS answer (nor the `<program cors=…>` one), so it is refused by name rather than ignored (INT
-- `engine/guarded-edge-from-binding-rt` — bootstrap-unsupported: this `rule=` on the state-child `<Packed>` names no variant — §51.0.F accepts `rule=.NextVariant`, `rule=(.A | .B | .C)` or `rule=*`; the attribute would be read as no rule at all
-- `engine/guarded-edge-target-binding-rt` — bootstrap-unsupported: this `rule=` on the state-child `<Packed>` names no variant — §51.0.F accepts `rule=.NextVariant`, `rule=(.A | .B | .C)` or `rule=*`; the attribute would be read as no rule at all
-- `engine/guarded-edge-unparenthesized-pos` — bootstrap-unsupported: `given` on the state-child `<Done>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
-- `engine/history-no-inner-engine-pos` — twin · bootstrap-unsupported: `history` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
+- `engine/history-no-inner-engine-pos` — twin · bootstrap-unsupported: `history` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored — if it is a bareword (`<Idle history>`) or named (`<Idle hi
 - `engine/internal-rule-not-composite-pos` — twin · bootstrap-unsupported: `internal:rule` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
 - `engine/mount-not-engine-neg` — twin · bootstrap-unsupported: a component written as a constant (`const Name = <…>`, §21.2 Form 2) — §66.15 writes a component as a declaration; neither form is in the bootstrap at logic-block level
 - `engine/msg-without-accepts-pos` — twin · bootstrap-unsupported: engine message arms (`.Msg :> …` in a `<Closed>` state-child body, §51.0.S.2.3) are not in the bootstrap
 - `engine/ontransition-no-target-neg` — twin · bootstrap-unsupported: `log(…)` is a language built-in (§20.6: "`log(...args)` SHALL be a compiler-managed built-in") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-in
 - `engine/ontransition-no-target-pos` — twin · bootstrap-unsupported: `log(…)` is a language built-in (§20.6: "`log(...args)` SHALL be a compiler-managed built-in") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-in
-- `engine/payload-arity-mismatch-pos` — twin · bootstrap-unsupported: `id` on the state-child `<Dragging>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
-- `engine/payload-reserved-collision-pos` — twin · bootstrap-unsupported: `rule` is written twice on `<Done>` — the bootstrap reads one, so the other would be silently dropped; the SPEC names no rule for a repeated attribute, so it is refused: write it once
-- `engine/payload-unit-variant-pos` — twin · bootstrap-unsupported: `bogus` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
+- `engine/payload-arity-mismatch-pos` — twin · bootstrap-unsupported: `id` on the state-child `<Dragging>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored — if it is a bareword (`<Dragging id>`) or named (`<Dragging 
+- `engine/payload-unit-variant-pos` — twin · bootstrap-unsupported: `bogus` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored — if it is a bareword (`<Idle bogus>`) or named (`<Idle bogus=
 - `engine/self-target-ontransition-pos` — twin · bootstrap-unsupported: `log(…)` is a language built-in (§20.6: "`log(...args)` SHALL be a compiler-managed built-in") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-in
 - `engine/transitions-unknown-variant-neg` — twin · bootstrap-unsupported: `enum transitions block` (§14.4.0) is not in the bootstrap yet; it is refused here by name rather than misread — the engine form `<x:T=.V single>` with state-children carries the transition graph in t
 - `engine/transitions-unknown-variant-pos` — twin · bootstrap-unsupported: `enum transitions block` (§14.4.0) is not in the bootstrap yet; it is refused here by name rather than misread — the engine form `<x:T=.V single>` with state-children carries the transition graph in t
@@ -1737,8 +1725,8 @@ none
 - `tenant/undeclared-live-db-neg` — bootstrap-unsupported: `<db tables=…>` generates a type per table from the schema (§14.8.4), which is not in the bootstrap — it would be ignored
 - `tenant/undeclared-live-db-pos` — bootstrap-unsupported: `<db tables=…>` generates a type per table from the schema (§14.8.4), which is not in the bootstrap — it would be ignored
 - `type-state-codes/e-state-undeclared-neg` — twin · bootstrap-unsupported: `onClick` on `<p>` is a case variant of the scrml attribute `onclick` — the bootstrap reads scrml attribute names exactly, so it would be a plain HTML attribute that does nothing; write `onclick`
-- `type-state-codes/e-type-022-engine-named-binding-neg` — twin · bootstrap-unsupported: `title` on the state-child `<Loaded>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
-- `type-state-codes/e-type-022-engine-named-binding-pos` — twin · bootstrap-unsupported: `bogus` on the state-child `<Loaded>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
+- `type-state-codes/e-type-022-engine-named-binding-neg` — twin · bootstrap-unsupported: `title` on the state-child `<Loaded>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored — if it is a bareword (`<Loaded title>`) or named (`<Loaded 
+- `type-state-codes/e-type-022-engine-named-binding-pos` — twin · bootstrap-unsupported: `bogus` on the state-child `<Loaded>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored — if it is a bareword (`<Loaded bogus>`) or named (`<Loaded 
 - `type-state-codes/e-type-081-partial-match-render-pos` — twin · bootstrap-unsupported: `partial match` (§18.18) is not in the bootstrap yet; it is refused here by name rather than misread — write a full `match` with an `else :>` arm
 - `type-state-codes/e-type-any-forbidden-neg` — twin · bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
 - `type-state-codes/e-type-lifecycle-on-engine-cell-pos` — twin · bootstrap-unsupported: the lifecycle `(.Idle to .Active)` is not in the bootstrap yet — it builds only the presence lifecycle `(not to T)` (§14.12.3, §14.12.6.1); a variant progression `(.A to .B)` (§14.12.6.2) is not built

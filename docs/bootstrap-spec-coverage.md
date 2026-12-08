@@ -34,14 +34,14 @@ SPEC §47 (Output Name Encoding) was found unimplemented in the bootstrap with n
 | status | rows |
 |---|---:|
 | BUILT | 330 |
-| PARTIAL | 171 |
-| REFUSED-LOUD | 285 |
+| PARTIAL | 173 |
+| REFUSED-LOUD | 284 |
 | DEFERRED-RULED | 58 |
 | N/A | 222 |
 | SILENT-ACCEPT | 14 |
 | SILENT-ABSENT | 28 |
 | UNVERIFIED | 9 |
-| **total** | **1117** |
+| **total** | **1118** |
 
 SILENT rows carrying a gap id: 42 of 42.
 <!-- @generated:coverage-totals END -->
