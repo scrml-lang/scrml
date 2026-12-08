@@ -1420,6 +1420,13 @@ ${
     // (The lexer reads a `.` TOUCHING `match` as after a name, and a `/` after it as a division —
     // lex.scrml dotLastKind — so `match.x` is a member read, never a bare variant, while a spaced
     // `match .5 { … }` / `match .A { … }` keeps its leading-dot number / bare-variant subject.)
+    // s487 r1 (#2290 review M1; INTERIM, pa-ruled:S487-match-unary-subject — the SPEC question
+    // "§18.2's `operator` means a binary value-use operator" is filed): a unary-capable `-` / `+` /
+    // `!` / `~` right after `match` begins a SUBJECT, as on base and in impl#1 (tokenizer.ts
+    // MATCH_IDENTIFIER_TELL_TOKENS leaves them out), so `match -x { … }` / `match !b { … }` are a
+    // match when the scan reaches an arm-bearing brace, and `match - 1;` is still the name. One
+    // exception keeps the binary reading: a `match` that is itself the subject of a keyword `match`
+    // (`match match - 1 { … }` — the inner one is the name, subtracted from).
     fn matchKwIdx(toks: PTok[], i: int) -> boolean {
         if (i >= toks.length) return false;
         const w: PTok = toks[i];
@@ -1429,8 +1436,11 @@ ${
         if (n.cls == TC.End || n.cls == TC.TIEnd) return false;
         // (a `?` touching a `{` is no conditional `?` — it opens a `?{ … }` SQL block, a subject, §8)
         // (nor is a `<` touching `#` the operator `<` — it opens a `<#id>` request reference, §6.7.7)
-        if (n.cls == TC.Punct && !(tk(n, "(") || tk(n, "[") || sqlOpenIdx(toks, i + 1) || hashOpenIdx(toks, i + 1))) return false;
-        if (n.cls == TC.Keyword && ["is", "as", "in", "of", "instanceof", "else", "from", "case"].indexOf(n.v) >= 0) return false;
+        const unary: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!") || tk(n, "~"));
+        if (n.cls == TC.Punct && !(unary || tk(n, "(") || tk(n, "[") || sqlOpenIdx(toks, i + 1) || hashOpenIdx(toks, i + 1))) return false;
+        if (unary && (tk(n, "-") || tk(n, "+")) && i > 0 && matchKwIdx(toks, i - 1)) return false;
+        // (`case` lexes as a name, never a Keyword — lex.scrml jsOperatorWord — so it is no tell here)
+        if (n.cls == TC.Keyword && ["is", "as", "in", "of", "instanceof", "else", "from"].indexOf(n.v) >= 0) return false;
         let j: int = i + 1;
         let depth: int = 0;
         let brace: int = -1;
@@ -1506,13 +1516,12 @@ ${
     fn isMatchKw(tp: TP) -> boolean { return matchKwIdx(tp.toks, tp.i); }
 
     // s487-parse-next2 — a `match` that §18.2 makes the NAME but that is written in the shape
-    // of a match expression: (a) a prefix operator right after it, then an arm-bearing brace
-    // (`match -x { 1 :> … }` — "a `match` immediately followed by an operator … is the
-    // identifier"); (b) a subject, then a depth-0 brace that carries
-    // no arm marker (`match k { }` — §18.2 reserves `match` only before a block that "carries
-    // at least one arm marker"). Either way the name reading cannot parse; the shape is refused
-    // by name here (fail closed) instead of a cascade that ends in "`match` is not declared".
-    // "" when the `match` at index `i` is not such a shape.
+    // of a match expression: a subject, then a depth-0 brace that carries no arm marker
+    // (`match k { }`, `match -x { }` — §18.2 reserves `match` only before a block that "carries
+    // at least one arm marker"). The name reading cannot parse; the shape is refused by name here
+    // (fail closed) instead of a cascade that ends in "`match` is not declared". "" when the
+    // `match` at index `i` is not such a shape. (s487 r1, #2290 review M1: a unary `-` / `+` / `!` /
+    // `~` then an ARM-bearing brace is the keyword again — matchKwIdx — so no longer refused here.)
     fn matchMisreadIdx(toks: PTok[], i: int) -> string {
         if (i + 1 >= toks.length) return "";
         const w: PTok = toks[i];
@@ -1523,8 +1532,8 @@ ${
         // (a `.` here touches `match` — a spaced one lexed as the subject's bare variant or
         // number — so it is the member read `match.x`, never a misread)
         const pre: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!") || tk(n, "~"));
-        const subj: boolean = n.cls == TC.Ident || n.cls == TC.At || n.cls == TC.Num || n.cls == TC.Str || n.cls == TC.Variant || (n.cls == TC.Keyword && ["true", "false", "not", "this", "typeof", "new"].indexOf(n.v) >= 0);
-        if (!pre && !subj) return "";
+        const subj: boolean = pre || n.cls == TC.Ident || n.cls == TC.At || n.cls == TC.Num || n.cls == TC.Str || n.cls == TC.Variant || (n.cls == TC.Keyword && ["true", "false", "not", "this", "typeof", "new"].indexOf(n.v) >= 0);
+        if (!subj) return "";
         let j: int = i + 1;
         let depth: int = 0;
         let brace: int = -1;
@@ -1544,8 +1553,7 @@ ${
         }
         if (brace < 0) return "";
         const arms: boolean = armMarkerIn(toks, brace);
-        if (pre && arms) return "`match` followed by `" + n.text + "` is the NAME `match`, never the keyword that opens a `match` expression (§18.2: \"a `match` immediately followed by an operator … is the identifier\") — to use this subject, parenthesize it: `match (" + n.text + "…) { … }`";
-        if (subj && !arms) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) does not open a `match` expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` at least one arm (`.A :> …`, `else :> …`)";
+        if (!arms) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) does not open a `match` expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` at least one arm (`.A :> …`, `else :> …`)";
         return "";
     }
 
@@ -2298,7 +2306,12 @@ ${
 
     fn capName(t: PTok) -> boolean {
         if (t.cls != TC.Ident && t.cls != TC.Keyword) return false;
-        const c: string = t.v.substring(0, 1);
+        return capLead(t.v);
+    }
+
+    // Does `s` begin with an uppercase ASCII letter (a type / variant name's lead, §14)?
+    fn capLead(s: string) -> boolean {
+        const c: string = s.substring(0, 1);
         return c >= "A" && c <= "Z";
     }
 
@@ -2310,7 +2323,7 @@ ${
         const a: PTok = peekAt(tp, k);
         const b: PTok = peekAt(tp, k + 1);
         if (!capName(a) || !touching(a, b)) return false;
-        if (b.cls == TC.Variant) return b.v.substring(0, 1) >= "A" && b.v.substring(0, 1) <= "Z";
+        if (b.cls == TC.Variant) return capLead(b.v);
         if (b.cls != TC.Punct) return false;
         if (tk(b, ".")) {
             const n: PTok = peekAt(tp, k + 2);
@@ -16299,9 +16312,7 @@ ${
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            // (a declaration with a reserved structural name is refused whole by analyze —
-            // E-NAME-COLLIDES-RESERVED, §4.15 — so its body is not fenced again here)
-            const rb: RChildren = parseDeclBody(m, o.name, o.ty is given || !isNoValue(o.own) || reservedDeclName(o.name));
+            const rb: RChildren = parseDeclBody(m, o.name, declFence(o));
             body = rb.cs;
             m = rb.mp;
         }
@@ -16500,15 +16511,16 @@ ${
 
     // A declaration body: child declarations and state-children (O52), up to
     // the closer (consumed). A body holds no uses and no text.
-    // s487-parse-next2 (g-boot-channel-in-component-body-dropped-s487) — `valued`: the declaration
-    // has an own value (a `:T` or an own initializer). A VALUELESS declaration (a component —
-    // `<card title:string>` — or any declaration with attributes only) has no value whose graph a
-    // state-child could build, and analyze reads state-children only through a value
-    // (graphOf), so before this every non-declaration child of such a body was dropped with no
-    // word: `<channel>`, `<div>`, `<page>`, `<engine>`, `<db>`, `<request>`, `<effect>`, `<each>`,
-    // `<match>`, an unknown `<zzz>` / `<Zzz>`, `<onTransition>` / `<onTimeout>` / `<onIdle>`.
-    // Each is now refused by name (strayDeclChild) with the code the SPEC gives its shape.
-    fn parseDeclBody(mp: MP, tag: string, valued: boolean) -> RChildren {
+    // s487-parse-next2 (g-boot-channel-in-component-body-dropped-s487) — `fence` (declFence): why
+    // the body's non-declaration children are refused here, "" when analyze judges them. A
+    // declaration with no value whose graph a state-child could build — VALUELESS (a component,
+    // `<card title:string>`, or any declaration with attributes only) or a `:struct` one — is never
+    // reached by analyze's state-child reader (graphOf), so before this every non-declaration child
+    // of such a body was dropped with no word: `<channel>`, `<div>`, `<page>`, `<engine>`, `<db>`,
+    // `<request>`, `<effect>`, `<each>`, `<match>`, an unknown `<zzz>` / `<Zzz>`, `<onTransition>` /
+    // `<onTimeout>` / `<onIdle>`. Each is now refused by name (strayDeclChild) with the code the SPEC
+    // gives its shape; a `<slot/>` is kept for analyze's E-DECL-SLOT-OUTSIDE-RENDERS (§66.15.2 rule 3).
+    fn parseDeclBody(mp: MP, tag: string, fence: string) -> RChildren {
         let m: MP = mp;
         let out: ADeclChild[] = [];
         let going = true;
@@ -16540,12 +16552,16 @@ ${
                     m = refuseScriptStyle(m);
                 } else if (chAt(m, 0) == "<") {
                     const rc: RChild = parseDeclChild(m, exported, isLet);
-                    const sd: StrayChild = strayDeclChild(rc.c, tag, valued);
+                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence);
                     if (sd.code == "") {
                         out = out.concat([rc.c]);
                         m = rc.mp;
                     } else {
-                        m = mDiag(rc.mp, sd.code, sd.msg, sd.span.start, sd.span.end);
+                        // s487 r1 (#2290 review L4): the refused child is dropped whole — the reports
+                        // its own body raised (a `${ … }` there read as a state-child's code) go with
+                        // it, so the refusal is its one report
+                        const kept: MP = withDiagsOf(rc.mp, dropDiagsIn(rc.mp.diags, m.diags.length, sd.span.start, sd.span.end));
+                        m = mDiag(kept, sd.code, sd.msg, sd.span.start, sd.span.end);
                     }
                 } else {
                     const bad: int = m.pos;
@@ -16561,8 +16577,11 @@ ${
 
     // §4.15's reserved structural-element names, compared lowercase — the SAME list as
     // analyze.scrml `reservedElementName` (which reports E-NAME-COLLIDES-RESERVED on a
-    // declaration so named); keep the two equal. parseDeclBody does not fence the body of
-    // such a declaration: the declaration is refused whole (endpoint/typed-attr-declaration-neg).
+    // declaration so named); keep the two equal. DRIFT RISK: the lists are two copies (parse does
+    // not import analyze); a name added to analyze's `reservedElementName` and not here fences a body
+    // analyze then refuses whole — an extra report, never a silent accept. parseDeclBody does not
+    // fence the body of such a declaration: the declaration is refused whole
+    // (endpoint/typed-attr-declaration-neg).
     fn reservedDeclName(name: string) -> boolean {
         return ["engine", "match", "each", "errors", "ontransition", "ontimeout", "onidle", "onmount", "render", "page", "endpoint", "onchange", "theme", "defaults", "md", "schema", "db"].indexOf(name.toLowerCase()) >= 0;
     }
@@ -16584,21 +16603,57 @@ ${
     //     whose value is not an enum" (§34; §66.13.2); a valueless declaration has no value.
     //   - `<onIdle …/>`: E-IDLE-MISPLACED — §51.0.R "Placement: ONLY at engine-root scope (sibling
     //     of state-children)".
-    // A declaration WITH a value keeps every child: analyze judges them (graphOf).
-    fn strayDeclChild(c: ADeclChild, tag: string, valued: boolean) -> StrayChild {
+    //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A component
+    //     declaration body contains an `<engine>` element".
+    //   - `<slot/>` is KEPT: analyze reports it, E-DECL-SLOT-OUTSIDE-RENDERS — §66.15.2 rule 3 "a
+    //     `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
+    //     `renders`)" (analyze.scrml userFields / graphOf).
+    // A declaration whose own value analyze reads (any `:T` but `:struct`, or an own initializer)
+    // keeps every child: analyze judges them (graphOf — E-DECL-STATE-CHILD, once).
+    fn strayDeclChild(c: ADeclChild, tag: string, fence: string) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
-        if (valued) return none;
+        if (fence == "") return none;
         return match c {
             .ChildField(d: d) :> none,
-            .Idle(s: s) :> { code: "E-IDLE-MISPLACED", msg: "`<onIdle>` in `<" + tag + ">`, a declaration with no value and so no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)", span: s.span },
-            .StateChild(s: s) :> strayStateChild(s, tag)
+            .Idle(s: s) :> { code: "E-IDLE-MISPLACED", msg: "`<onIdle>` in `<" + tag + ">`, a declaration that " + fence + " and so no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)", span: s.span },
+            .StateChild(s: s) :> strayStateChild(s, tag, fence)
         };
     }
 
-    fn strayStateChild(s: AStateChild, tag: string) -> StrayChild {
-        const lead: string = s.name.substring(0, 1);
-        if (lead >= "A" && lead <= "Z") {
-            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` has no value (no `:T`, no own initializer); a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
+    // s487 r1 (#2290 review H1) — why a declaration's body is fenced (parseDeclBody): "" when analyze
+    // reads its children through its own value (graphOf). Fenced: a VALUELESS declaration (no `:T`,
+    // no own initializer — a component) and a `:struct` one (§66.4 rule 6: "the declaration/use
+    // marker then comes from `:struct`" — its value is its fields, never an enum, so no state-child
+    // can name a variant of it, and analyze builds no graph for it). Not fenced: a declaration with a
+    // reserved structural name (refused whole by analyze — E-NAME-COLLIDES-RESERVED, §4.15).
+    fn declFence(o: Opener) -> string {
+        if (reservedDeclName(o.name)) return "";
+        if (structMarker(o.ty)) return "is a `:struct` (its value is its fields, never an enum)";
+        if (o.ty is given || !isNoValue(o.own)) return "";
+        return "has no value (no `:T`, no own initializer)";
+    }
+
+    // Is `t` the `struct` marker type (`<card:struct>`, §66.4 rule 6)?
+    fn structMarker(t: AType | not) -> boolean {
+        if (t is not) return false;
+        return match t.k {
+            .TName(name: n) :> n == "struct",
+            .TSeq(elem: e) :> false,
+            .TMaybe(inner: i) :> false,
+            .TLife(pre: f, post: x) :> false,
+            .TRefine(base: b, pred: p) :> false,
+            .TFn(params: ps) :> false
+        };
+    }
+
+    fn strayStateChild(s: AStateChild, tag: string, fence: string) -> StrayChild {
+        const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
+        if (s.name == "slot") return none;
+        if (capLead(s.name)) {
+            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + "; a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
+        }
+        if (s.name == "engine") {
+            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         // a locus-bound structural element (§4.15: "These element names are ONLY recognised in their
         // owning loci … Use outside the owning locus is `E-STRUCTURAL-ELEMENT-MISPLACED`"; `<endpoint>`
