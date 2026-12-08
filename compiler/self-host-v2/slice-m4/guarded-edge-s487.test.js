@@ -303,11 +303,12 @@ describe("runtime — the guard at the transition attempt", () => {
 
 // s487 r1 (#2281 review) — the fix round: the fences (pa-ruled:S487-guarded-edge-r1) and the tests the
 // reviewer's surviving mutants showed missing (R1, R2, A4, A5, A6).
-describe("r1 — a guard may read anything and write nothing (HIGH-1, INTERIM refusal)", () => {
+describe("r1 — a guard may read anything and write nothing (HIGH-1): a nameable write is E-VALUE-WRITES-STATE (§6.15), an unprovable call is refused by name (INTERIM)", () => {
   const unsupported = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED");
-  test("a guard that calls a function writing ANOTHER cell is refused by name, naming the guard, the edge and the write", () => {
+  const writes = (src) => errs(src).filter((d) => d.code === "E-VALUE-WRITES-STATE");
+  test("a guard that calls a function writing ANOTHER cell is E-VALUE-WRITES-STATE, naming the guard, the edge and the write", () => {
     const e = errs(COL(`<Done rule=(.Todo given (bump()))/>`, `function bump() -> bool { @log = @log + 1; return true; }`));
-    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-WRITES-STATE"]);
     expect(e[0].message).toContain("given (bump())");
     expect(e[0].message).toContain(".Done → .Todo");
     expect(e[0].message).toContain("@log");
@@ -317,21 +318,22 @@ describe("r1 — a guard may read anything and write nothing (HIGH-1, INTERIM re
     // the reviewer's I3: the guard moves the engine to .Doing, from which .Todo is not an edge
     const i3 = P(`type C:enum = { Todo, Doing, Done }\n<column:C=.Done single>\n<Todo rule=.Doing/>\n<Doing rule=.Done/>\n<Done rule=(.Todo given (sneak()) | .Doing)/>\n</>\nfunction sneak() -> bool { @column = .Doing; return true; }\nfunction reopen() { @column = .Todo; }`, `<p id="s">\${@column}</p>`);
     const e = errs(i3);
-    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-WRITES-STATE"]);
     expect(e[0].message).toContain("@column");
     // the reviewer's I2: a guard re-entering its own edge (a stack overflow at run time)
-    const i2 = unsupported(COL(`<Done rule=(.Todo given (loop()))/>`, `function loop() -> bool { @column = .Todo; return true; }`));
+    const i2 = writes(COL(`<Done rule=(.Todo given (loop()))/>`, `function loop() -> bool { @column = .Todo; return true; }`));
     expect(i2.length).toBe(1);
     expect(i2[0].message).toContain("loop()");
   });
   test("a write inside the guard expression itself is refused (beside the assignment-position report)", () => {
-    const e = unsupported(COL(`<Done rule=(.Todo given ((@log = 1) == 1))/>`));
+    const e = writes(COL(`<Done rule=(.Todo given ((@log = 1) == 1))/>`));
     expect(e.length).toBe(1);
     expect(e[0].message).toContain("writes `@log`");
   });
   test("a call through a name that is not a declared function cannot be proven write-free — refused", () => {
     const e = unsupported(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=(.Delivered(who, _) given (carrier(who)))/>`));
-    expect(e.length).toBeGreaterThan(0);
+    expect(e.some((d) => d.message.includes("cannot be proven to write nothing"))).toBe(true);
+    expect(writes(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=(.Delivered(who, _) given (carrier(who)))/>`))).toEqual([]);
   });
   test("reads stay free: a guard reading cells, a derived cell and calling a pure function compiles", () => {
     clean(COL(`<Done rule=(.Todo given (ok(@log) && @admin && @big))/>`, `function ok(n: int) -> bool { return n < 3; }\n<big:bool=(@log > 2)/>`, `<p>\${@big}</p>`));
