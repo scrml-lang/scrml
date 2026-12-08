@@ -159,13 +159,20 @@ describe("item 1 r1: the inspection of a file awaiting its seed never touches it
     expect(statSync(s.file).size).toBe(0);
   });
   test("a non-empty FILE that holds no table or view (a 4 KB database, no schema) is still awaiting its seed, untouched", async () => {
-    const s = startMissing("schemaless");
+    // s487-db-lows (mutant M4 survived here): the read-only inspection itself must call a schemaless
+    // file empty — not lean on `admitSeed`'s recount. The handle's read-write connection never
+    // opens on it (no admission phase runs), and the file keeps its §14.8.10 backoff print.
+    const phases = [];
+    const s = startMissing("schemaless", { [rt.SEED_ADMIT_TEST_HOOK]: (desc, phase) => phases.push(phase) });
     seedFile(s.root, "app.db", ["PRAGMA user_version = 7"]);
     expect(statSync(s.file).size).toBeGreaterThan(0);
     const hash = sum(s.file);
     const before = listing(s.root);
     expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await ordinary(s.srv)).toBe(404);
     expect(s.conn.awaitingSeed).toBe(true);
+    expect(phases).toEqual([]);
+    expect(s.conn.seedPrint).not.toBe(null);
     expect(listing(s.root)).toBe(before);
     expect(sum(s.file)).toBe(hash);
   });
