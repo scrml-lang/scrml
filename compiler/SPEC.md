@@ -2904,6 +2904,35 @@ ${ function example() {
 
 **E-NAME-COLLIDES-STATE** (compile error): A local identifier declaration uses the same name as a registered state cell in scope. Local names cannot shadow state names. See §34.
 
+> ⚑ **OPEN (not ruled) — a function parameter, or a function nested in a function, named like a cell (Amendment
+> S487, spec-text2).** Is `function f(count) { … }` beside a cell `count` — or a `function count() { … }`
+> declared inside another function's body — `E-NAME-COLLIDES-STATE`?
+> - **What the SPEC says.** This section: *"**E-NAME-COLLIDES-STATE** (compile error): A local identifier
+>   declaration uses the same name as a registered state cell in scope. Local names cannot shadow state names."*
+>   §7.6 narrows the S473 D14 reading to `let` / `const` / `lin` and leaves these two open: *"a LOCAL — a `let` /
+>   `const` / `lin` declared inside a function body (at any nesting depth) — with the name of a reactive cell in
+>   scope is `E-NAME-COLLIDES-STATE` (§6.1.3), exactly as at file scope. *(Parameters and nested `function`
+>   declarations are not decided by this ruling.)*"* The ruling itself (S473 D14): *"a function-body local named
+>   like a cell is an error (S55 stands)."*
+> - **What the front ends do (measured S487, origin/main 6977b6fc9).** impl#1 compiles both with no diagnostic.
+>   The bootstrap compiles the parameter, and refuses the nested function `E-BOOTSTRAP-UNSUPPORTED` (INTERIM;
+>   its message: *"§7.6 rules a LOCAL named like a cell E-NAME-COLLIDES-STATE and leaves "nested `function`
+>   declarations" undecided (S473 D14); the bootstrap refuses it (INTERIM; ruling owed)"*). `scrml fix --s66`
+>   passes both through, rewriting the cell with no blocker in every mode (PR #2293, open at this writing; its
+>   "what this still does not see" list names them).
+> - **PA recommendation (NOT a ruling):** a parameter named like a cell is legal. A parameter list is a fresh
+>   scope the author names on purpose at the function head, and every read of the cell inside it is still the
+>   explicit `@count` (§6.1), so nothing becomes ambiguous; §6.1.3's rule and its example target `let` / `const`
+>   locals declared in a body. The recommendation does not cover the nested `function`; it stays open with the
+>   parameter until the owner rules.
+> - **Until ruled:** no front end SHALL invent a new diagnostic for either shape; the bootstrap's INTERIM refusal of
+>   the nested function stands (it fails closed).
+>
+> **Provenance:** ruling:user-voice-scrml.md S473 "⭐ RULED — S473 SPEC-coverage audit decisions D1–D34, all PA
+> recs" D14 (quoted above) · §7.6's S473 D14 statement (quoted above) · lane:s487-spec-text2 (the folded S487
+> item "#2293 r2: a function parameter or a function nested in a function named like a cell") · supersedes:
+> nothing · **Direction of change:** inert (records an open question; no front end changes).
+
 #### 6.1.4 Why Two Forms?
 
 The two-form discipline exists for three reasons:
@@ -8702,6 +8731,32 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 | `async` / `await` / `for await` | `E-ASYNC-NOT-IN-SCRML` / `E-AWAIT-NOT-IN-SCRML` / `E-FOR-AWAIT-NOT-IN-SCRML` | §19.9.8 |
 | `switch` | `E-SWITCH-FORBIDDEN` | §17 |
 | a dynamic `import(...)` | `E-DYNAMIC-IMPORT-NOT-IN-SCRML` | §21.3.2 |
+| a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | an `E-*-NOT-IN-SCRML` code, not yet named; the bootstrap reports `E-PARSE-EXPR` (INTERIM) | this section (Amendment S487 below) |
+
+> **Amendment S487 (spec-text2) — a BigInt literal is not scrml, until designed.** The owner's S440 JS-WAT
+> ruling #4 lists BigInt literals among the JavaScript forms scrml rejects: *"reject with `E-*-NOT-IN-SCRML`
+> codes: `var`, `this`, `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` /
+> `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt
+> literals (until designed)."* The row above records that rejection. A BigInt literal is an integer numeral
+> followed directly by `n` (`10n`, `0x1Fn`); it SHALL be a compile error. The `BigInt` global is OUT as well
+> (Appendix D, S440 #4), so scrml has no BigInt value at all until one is designed; use `int` / `number`.
+> - **The code is not named yet.** The ruling names the `E-*-NOT-IN-SCRML` family, not a member of it, and no
+>   front end emits one. This amendment does not mint the name.
+> - **Status, bootstrap: INTERIM.** The bootstrap refuses the literal as a malformed numeric literal, code
+>   `E-PARSE-EXPR` (`compiler/self-host-v2/lex.scrml` `malformedNumberWhy`, reported by `parse.scrml`
+>   `parsePrimary`). Its message says the refusal is INTERIM (lex.scrml:542): *"a BigInt literal (`10n`) is
+>   not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use
+>   `int` / `number` (INTERIM: refused until BigInt literals are designed, S440 ruling)"*. The refusal is right;
+>   the code is INTERIM until the `E-*-NOT-IN-SCRML` member is named.
+> - **Status, impl#1: not built.** impl#1 compiles `const x = 10n;` with no diagnostic (measured S487 on
+>   origin/main 6977b6fc9). impl#1 carries it.
+>
+> **Provenance:** ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)"
+> item 4 (quoted above) · ruling:user-voice-scrml.md S440 "⭐ RULED — dpa-055 R1 = Appendix D rewrite + (i) no ambient `Math`" (Appendix D: *"OUT: `BigInt` (S440 #4)"*) ·
+> lane:s487-spec-text2 (the folded S487 item "BigInt needs SPEC §7.2.1 row") · supersedes: nothing (§7.2.1 named
+> no BigInt row; §7.2's "all JavaScript … is valid" sentence read literally admitted the literal) · **Direction of
+> change:** inert on the bootstrap (refused before and now; only the record changes); newly-rejecting on impl#1
+> once it is built there.
 
 **`class` is not scrml (S430 P1).** scrml has no object-oriented construct: no classes, no methods, no virtual dispatch. Data is a struct value (§14); behaviour is a free function over that value; a value changes by the function RETURNING A NEW VALUE, which the caller rebinds. Behaviour selection is a `match` at the use site (exhaustive by construction, §18), never a function looked up on the value. (user-voice S430 P1: *"I am against virtual functions. I don't believe that "methods" clean the code, more than stand alone funtions."* P1b ratified the return-a-new-value shape.)
 
@@ -9806,6 +9861,36 @@ ${ let loud = greeting.toUpperCase(); }
   > **Provenance:** ruling:user-voice-scrml.md S440 (the S440 22-item queue, item 6) — *"duplicate top-level `function` → E-SCOPE-010, §7.6 text fixed to name `function`"*.
 - **A file-scope name is bound once in its file, whatever it names (S473).** A `let` / `const`, a `function`, a `type` and a user declaration (`<card>`) bound at file scope share one namespace. A second binding, in the same file, of a name already bound at file scope — of the same kind or of another (`<card>` beside `function card`, `type T` beside `function T`, a `const` beside a `type` of its name, two declarations of one name) — SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope). A program cell (`<count:int=0/>`) is a file-scope binding too (§7.6.1), so a cell beside a `function` or a `type` of its name in its file is the same error. Across files, only EXPORTED names can collide (next statement). Emitted by the bootstrap (`compiler/self-host-v2/analyze.scrml` `fileNameClashes`, `dupConsts`); Nominal on impl#1, which carries it (§34.0).
   > **Provenance:** ruling:user-voice-scrml.md S473 "⭐ RULED — S473 PA recs, all" item 4 — *"Same-name components across files, and `<card>` beside `fn card`: REFUSED."* The question it answers (docs/known-gaps.md `g-boot-decl-fn-same-name-one-file-s472`, filed S472): *"one file may declare a user declaration `<card>` and a function `card` (or a type and a function of one name) with no diagnostic … the question is whether one file-scope name may denote two kinds"* — so a type beside a function of its name is ruled, not inferred. Two types of one name in one file were already refused (bootstrap-local `E-BOOTSTRAP-REDECLARE`); this sentence names their code. **Direction of change:** newly-rejecting (`<card>` beside `function card`, a type beside a function or a declaration of its name, compiled with no diagnostic before).
+
+  > ⚑ **OPEN (not ruled) — a file-scope `let` / `const` beside a cell of its name: `E-SCOPE-010` or
+  > `E-NAME-COLLIDES-STATE`? (Amendment S487, spec-text2.)** `<program> ${ const v = 1; } <v="x"/> … </program>`
+  > is an error under both texts below; they name different codes.
+  > - **§7.6 (this statement) says `E-SCOPE-010`:** *"A `let` / `const`, a `function`, a `type` and a user
+  >   declaration (`<card>`) bound at file scope share one namespace. A second binding, in the same file, of a name
+  >   already bound at file scope … SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope). A
+  >   program cell (`<count:int=0/>`) is a file-scope binding too (§7.6.1)"*.
+  > - **§6.1.3 and §7.6.1 say `E-NAME-COLLIDES-STATE`:** §6.1.3 — *"A local identifier declaration uses the same
+  >   name as a registered state cell in scope. Local names cannot shadow state names."*; §7.6.1 — *"A V5-strict
+  >   structural cell `<x>` and a local `let x` cannot coexist in the same file scope — nor inside a function body
+  >   of that file (S473 D14, §7.6). `E-NAME-COLLIDES-STATE` (§34)"*.
+  > - **What the bootstrap does (measured S487, origin/main 6977b6fc9; repro
+  >   `~/.cache/scrml/review/s487-2293rev/boot/ctrl-semi-out.scrml`):** `E-NAME-COLLIDES-STATE` — *"`v` is also a
+  >   cell of the program (`@v`, at ctrl-semi-out.scrml:3:1) — a local name cannot take the name of a registered
+  >   state cell (§1.6, §7.6.1); rename one"* (`compiler/self-host-v2/analyze.scrml` `dupConsts`). Two cells of
+  >   one name at file scope (`<v="y"/> <v="x"/>`) give `E-SCOPE-010` (`fileNameClashes`). impl#1 does not parse
+  >   the §66 cell opener in this repro, so it gives no reading.
+  > - **PA recommendation (NOT a ruling): `E-SCOPE-010`.** The file-scope rule is the more specific one — it is
+  >   written for two bindings at file scope, and it already counts a cell as a file-scope binding; §6.1.3's rule
+  >   is about a local shadowing a cell. Two §66 cells of one name already give `E-SCOPE-010`, so a `const` beside
+  >   a cell would read the same way. Under the rec, §7.6.1's "in the same file scope" clause and the bootstrap's
+  >   `dupConsts` code would change; `E-NAME-COLLIDES-STATE` would stay for locals inside a function body (S473 D14).
+  > - **Until ruled:** both codes refuse the program, so the question is which code, not whether it is an error.
+  >   The bootstrap keeps `E-NAME-COLLIDES-STATE`.
+  >
+  > **Provenance:** this statement's S473 ruling (ruling:user-voice-scrml.md S473 "⭐ RULED — S473 PA recs, all"
+  > item 4) · §7.6.1 (S473 D14) · lane:s487-spec-text2 (the folded S487 item "#2293 review LOW-2: file-scope
+  > `const v = 1;` beside a cell") · supersedes: nothing · **Direction of change:** inert (records an open
+  > question; no front end changes).
 - **~~One name per program, for exported names (S473 ruling).~~ Names are per file; output names are qualified per file (S474).** ~~Two user files of one program SHALL NOT export the same name: a name exported by one user file (a `const`, a `function`, a `type` or a user declaration) and exported again by another, of the same kind or another, is a compile error (E-SCOPE-010).~~ Two user files of one program MAY declare, and MAY export, the same name — of the same kind or another, a component or not, exported or not. Every emitted name a user file declares — its module-level JS names, a component's CSS scope key and `<template>` ids (§9.1 DQ-7) — SHALL be qualified by its declaring file, **always**, not only on a collision, so two files' same-spelled names never meet in the output. An importer resolves each name to the file it imports it from (§21.3). Binding two different declarations to one local name by import — two user files' same-named exports among them — is E-SCOPE-010 at the later import (§41.7) — alias one: `import { name as other }`. Unchanged: a file-scope name is bound once in its file (E-SCOPE-010, the bullet above), so two same-named declarations in ONE file, and `<card>` beside `function card` in one file, stay refused; a file that imports a name and also declares it is E-SCOPE-010 (the import-vs-local rule above, whatever the import's source, a stdlib module included). A stdlib module's names are not user declarations. Names resolve per file (§21.3). Emitted by the bootstrap (`compiler/self-host-v2/analyze.scrml` `fileNameClashes`, `dupDecls`, `linkage`; the qualifier is `compiler/self-host-v2/core.scrml` `scopeKey`); Nominal on impl#1 (§34.0) — not measured there.
   > **Provenance (S474):** ruling:user-voice-scrml.md S474 "⭐ RULED — permanent-restrictions re-review: the four one-way doors" item 3 — *"**Same-name components across files, and two files exporting one name: INTERIM.** The CSS scope key and output names are **always per-file qualified**, not only on a collision."* (PA: *"3. Per-file CSS scope keys, always or only when names collide: always."* — bryan: *"your recs on the four one-way doors. go"*) · built by the bootstrap in #1706 (lane `s474-boot-per-file-scope-keys`), so the interim refusal is withdrawn there · the §41.7 two-user-file import refusal is a PA ruling (S474 dispatch), not in the four-doors text · supersedes: *"Two user files of one program SHALL NOT export the same name … is a compile error (E-SCOPE-010)."* and *"Two components of one name in two files stay `E-COMPONENT-NAME-DUPLICATE` (§9.1), exported or not."* · **Direction of change:** newly-accepting (two files exporting, or declaring, one name); the import of two same-named user exports into one file moves from W-IMPORT-001 "later wins" (and, under S473, E-SCOPE-010 at the second exporter) to E-SCOPE-010 at the later import. *(PA rec, confirmed S475: `<card>` beside `function card` in ONE file stays PERMANENT — the cost is a rename. **Provenance:** ruling:user-voice-scrml.md S475 "⭐ RULED — S474 veto-window readings; namespace-import markup; impl#1 stays off" item 2 — "Every other S474 ⚑ PA reading is confirmed" · **Direction of change:** inert (marker only).)*
   > **Provenance:** ruling:user-voice-scrml.md "⭐ RULED — S473 owner questions round 2, PA recs" item 5 (*"One name per program for every user declaration (extends the §7.6 uniform E-SCOPE-010 ruling past file scope)."*), as narrowed by ruling:user-voice-scrml.md "⭐ RULED — 'one name per program' narrowed to exported names" (S473): *"The program-wide one-name rule covers only names a file exports: two user files exporting the same name is E-SCOPE-010. A non-exported (private) name never collides with a name in another file, so two libraries may each keep a private `helper`. Unchanged: within one file, §7.6 file scope stays uniform (one name per file, #1636), and an imported name colliding with a local declaration stays E-SCOPE-010."* **Direction of change:** newly-rejecting. Before this, two user files exporting one name compiled; so did a program cell beside a function or a type of its name in one file, and a cell beside a stdlib import of its name. W-IMPORT-001 (§41.7) can no longer come from two user files that both export the imported name.
@@ -32965,7 +33050,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-PARSE-EXPORT | §21, §66.4 | `export` on something that is not a declaration (markup, an `<effect>`). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-EXPR | §7 | An expression expected and not found. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-FN | §7, §7.3, §19.4.1 | A malformed function declaration: no function name, a failable function with no success-type annotation (§19.4.1), or a return (or error) type introduced by `:` after the parameter list — `function f(…) : T`, `(…): T`, any spacing — where §7 makes `->` "the sole return-type annotation syntax" (S477; **Provenance:** ruling:user-voice-scrml.md S477 "⭐ RULED — tool main return type spelled ->"). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
-| E-PARSE-FOR-HEAD | §49.2 | A malformed `for` head: `for ()` with no head (write `for { … }`, §49.2.4), a head with neither zero nor two `;`, or counted-head counters not declared with `let` (§49.2.1). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
+| E-PARSE-FOR-HEAD | §49.2 | A malformed `for` head: `for ()` with no head (write `for { … }`, §49.2.4), a head with neither zero nor two `;`, or counted-head counters not declared with `let` (§49.2.1). (Emitted at `compiler/self-host-v2/parse.scrml`.) *(Amendment S487, spec-text2:)* NOT this code: an `in` operator standing unparenthesized at the top level of a counted head's `for-init` (`for (let i = "a" in {}; i; )`) — the bootstrap reports it `E-BOOTSTRAP-UNSUPPORTED`, INTERIM, as an unbuilt form; see the Amendment S487 note under this table. | Error |
 | E-PARSE-GIVEN | §42.2.3 | A malformed `given` guard: no name after `given`, or no `:>` after its subject. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-IMPORT | §21 | A malformed `import`: no imported name, no `from` after the import list, or no source string. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-ITEM | §7, §40.8 | An item where none is allowed: something other than `import` / `type` / `function` / `fn` where a logic block takes only those, `server` not modifying a function declaration, or unexpected text at program level. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
@@ -32986,6 +33071,31 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-PARSE-TYPE | §7.5, §14, §53 | A malformed type or type declaration: no type where one is expected, no field or variant name, a type kind other than `:enum` / `:struct`, or an unterminated `[` in a type. Includes a function type spelled `(…) -> R` or `fn(…)` with no `=>` — `=>` is the one spelling (§7.5 "Function types"; S478 **Provenance:** ruling:user-voice-scrml.md S478 "⭐ RULED — open owner questions, PA recs adopted wholesale" item 5). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-UNCLOSED | §4 | An element that is never closed (`<tag>` with no closer). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-WHEN | §6.7.4 | A malformed legacy `when … changes { }`: an empty dep-list, a dep-list entry that is not `@name`, no `changes` after the dep-list, or the retired `reads` clause. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
+
+> **Amendment S487 (spec-text2) — an unparenthesized `in` in a counted head's initializer is not
+> `E-PARSE-FOR-HEAD`.** `for (let i = "a" in {}; i; )` puts the `in` operator at the top level of a counted
+> head's `for-init`, outside a `( )` / `[ ]` / `{ }`, a template slot, and a conditional's middle operand
+> (`c ? k in o : d`). ECMAScript reads that initializer without the `in` operator (ECMA-262 §14.7.4,
+> `LexicalDeclaration[~In]`), so in JavaScript the head is a syntax error. scrml's grammar is silent: §49.2.1's
+> `for-init` production has no `[~In]` restriction, so no SPEC rule makes the position an error. It is therefore
+> an **unbuilt form**, not a malformed head, and the `E-PARSE-FOR-HEAD` row does not cover it.
+> - **Status, bootstrap: INTERIM.** The bootstrap refuses it, `E-BOOTSTRAP-UNSUPPORTED`
+>   (`compiler/self-host-v2/parse.scrml` `forInitIn`; the `in` operator itself is unbuilt,
+>   `g-boot-expr-typeof-in-operators-s487`). The message, verbatim: *"an `in` that stands unparenthesized in the
+>   initializer of a counted `for (init; cond; step)` head is not in the bootstrap yet (INTERIM:
+>   g-boot-expr-typeof-in-operators-s487) — JavaScript reads that initializer without the `in` operator, so this
+>   position waits on the operator being built and printed parenthesized; until then write the test
+>   parenthesized: `let i = (k in o)`"*. The capable path builds `in` and prints the initializer's `in`
+>   parenthesized, so the form compiles.
+> - A row text saying this case is `E-PARSE-FOR-HEAD`, permanent, was written in lane s487-parse-q8 (87ec3c55b)
+>   and reverted in 92672eb4e, inside #2276, before that PR merged. This amendment records why the row does not
+>   say it.
+>
+> **Provenance:** PA decision on the #2276 review MED-1, commit 92672eb4e (*"SPEC is silent on the position, so
+> it is an unbuilt form (capable path: build in, print it parenthesized), not a permanent E-PARSE-FOR-HEAD"*) ·
+> lane:s487-spec-text2 (the folded S487 item "SPEC §34: counted-for-head `in`") · supersedes: nothing (the
+> reverted row text never stood in a merged SPEC) · **Direction of change:** inert (the bootstrap's
+> refusal and its code are unchanged; this records the code it emits).
 
 ---
 
