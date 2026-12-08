@@ -18,7 +18,7 @@
         bump(id);
         bump(id);
     }
-    function viaCall() {
+    function readViaCall() {
         let out = [];
         for (const it of [{ id: 7 }, { id: 7 }]) {
             const row = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.get();
@@ -28,7 +28,7 @@
         return out.join(",");
     }
     // the write is two calls deep
-    function viaNested() {
+    function readViaNested() {
         let out = [];
         for (const it of [{ id: 9 }, { id: 9 }]) {
             const row = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.get();
@@ -38,7 +38,7 @@
         return out.join(",");
     }
     // the writer is passed as a value and called by a built-in method
-    function viaCallback() {
+    function readViaCallback() {
         let out = [];
         for (const it of [{ id: 11 }, { id: 11 }]) {
             const row = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.get();
@@ -49,9 +49,9 @@
         return out.join(",");
     }
     function go() {
-        @viaCall = viaCall() !{ _ :> "err" };
-        @viaNested = viaNested() !{ _ :> "err" };
-        @viaCallback = viaCallback() !{ _ :> "err" };
+        @viaCall = readViaCall() !{ _ :> "err" };
+        @viaNested = readViaNested() !{ _ :> "err" };
+        @viaCallback = readViaCallback() !{ _ :> "err" };
     }
     <button id="go" onclick=go()>go</button>
     <p id="viaCall">${@viaCall}</p>

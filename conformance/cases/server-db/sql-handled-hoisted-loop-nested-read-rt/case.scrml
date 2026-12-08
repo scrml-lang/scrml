@@ -19,7 +19,7 @@
     // still rewritten to one pre-fetch + a per-iteration Map lookup; the read keeps
     // its meaning — the row on success, the arm's value when the pre-fetch fails
     // to run (`gone` is declared but never created).
-    function inIf(items) {
+    function readInIf(items) {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -31,7 +31,7 @@
         }
         return out.join(",");
     }
-    function inElse(items) {
+    function readInElse(items) {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -43,7 +43,7 @@
         }
         return out.join(",");
     }
-    function nestedIf(items) {
+    function readNestedIf(items) {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -55,7 +55,7 @@
         }
         return out.join(",");
     }
-    function allInIf(items) {
+    function readAllInIf(items) {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -89,10 +89,10 @@
     }
     function go() {
         const items = [{ id: 7, on: true, off: false }, { id: 8, on: true, off: false }, { id: 9, on: false, off: true }];
-        @inIf = inIf(items) !{ _ :> "err" };
-        @inElse = inElse(items) !{ _ :> "err" };
-        @nestedIf = nestedIf(items) !{ _ :> "err" };
-        @allInIf = allInIf(items) !{ _ :> "err" };
+        @inIf = readInIf(items) !{ _ :> "err" };
+        @inElse = readInElse(items) !{ _ :> "err" };
+        @nestedIf = readNestedIf(items) !{ _ :> "err" };
+        @allInIf = readAllInIf(items) !{ _ :> "err" };
         @inIfFailed = inIfGone(items) !{ _ :> "err" };
         @allInIfFailed = allInIfGone(items) !{ _ :> "err" };
     }
