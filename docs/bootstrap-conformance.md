@@ -7,26 +7,26 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2044 of 2044 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2053 of 2053 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 968 | 47.4% |
+| PASS | 969 | 47.2% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 11 | 0.5% |
+| FAIL | 16 | 0.8% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 607 | 29.7% |
-| UNSUPPORTED | 458 | 22.4% |
+| NOT-TWINNED | 607 | 29.6% |
+| UNSUPPORTED | 461 | 22.5% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 979; of those, 968 hold (98.9%). Runtime half executed on the bootstrap for 333 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 985; of those, 969 hold (98.4%). Runtime half executed on the bootstrap for 334 case(s).
 
-- **Vacuous** passes: 20 of 968 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **948**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 11; the other 11 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 969 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **949**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 16; the other 15 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 458.
+UNSUPPORTED by reason: bootstrap-unsupported 461.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
@@ -193,7 +193,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | each | 26 | 1 | · | · | · | 25 | · | · | · |
 | element-refusal | 39 | 27 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 101 | 37 | · | · | · | 50 | 14 | · | · |
+| engine | 109 | 37 | · | 5 | · | 50 | 17 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 10 | 7 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
@@ -208,7 +208,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | invariant | 37 | 37 | · | · | · | · | · | · | · |
 | lifecycle | 69 | 46 | · | · | · | 15 | 8 | · | · |
 | linear | 16 | 6 | · | · | · | · | 10 | · | · |
-| loop | 8 | 4 | · | · | · | 2 | 2 | · | · |
+| loop | 9 | 5 | · | · | · | 2 | 2 | · | · |
 | maps | 13 | · | · | · | · | 13 | · | · | · |
 | markup-handler | 89 | 31 | · | · | · | 55 | 3 | · | · |
 | match-block | 27 | 19 | · | · | · | 5 | 3 | · | · |
@@ -244,7 +244,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (11)
+### FAIL (16)
 
 - `channel/handler-onclient-arity` (twin · twin-extra-error)
   - twin emitted unasserted error(s): E-CHANNEL-HANDLER-SHADOW, E-PARAM-TYPE-REQUIRED
@@ -264,6 +264,23 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
   - E-LOOP-WHILE-RETIRED: `while` is not a scrml loop — write `for (cond) { … }`: a `for` with a condition head runs while the condition is true (§49.1, §49.4.1)
 - `defer/outside-function-when-body-neg` (twin · twin-extra-error)
   - twin emitted unasserted error(s): E-EFFECT-WRITES-STATE, E-PARAM-TYPE-REQUIRED
+- `engine/guarded-edge-admit-rt` (parse-reject)
+  - E-PARSE-EXPECTED: expected `)`, found `given`
+  - E-PARSE-TRAILING: unexpected `given` after the expression
+- `engine/guarded-edge-duplicate-target-pos` (parse-reject; not in the bootstrap: E-ENGINE-014)
+  - missing E-ENGINE-014
+  - severity: E-ENGINE-014 did not fire (expected error)
+  - E-PARSE-EXPECTED: expected `)`, found `given`
+  - E-PARSE-TRAILING: unexpected `given` after the expression
+- `engine/guarded-edge-multi-target-one-guarded-rt` (parse-reject)
+  - E-PARSE-EXPECTED: expected `)`, found `given`
+  - E-PARSE-TRAILING: unexpected `given` after the expression
+- `engine/guarded-edge-refuse-rt` (parse-reject)
+  - E-PARSE-EXPECTED: expected `)`, found `given`
+  - E-PARSE-TRAILING: unexpected `given` after the expression
+- `engine/guarded-edge-static-write-neg` (parse-reject)
+  - E-PARSE-EXPECTED: expected `)`, found `given`
+  - E-PARSE-TRAILING: unexpected `given` after the expression
 - `match-identifier/giti-016` (twin · parse-reject)
   - E-PARSE-LOCAL: expected a name after `let` / `const`
   - E-PARSE-EXPR: expected an expression, found `/(\d+)/`
@@ -280,7 +297,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (968)
+### PASS / CODES-ONLY (969)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -815,6 +832,7 @@ none
 - `loop/loop-001-break-outside` — PASS · TWIN
 - `loop/loop-002-continue-outside` — PASS · TWIN
 - `loop/loop-006-neg` — PASS · TWIN (also emitted, unasserted: W-UNUSED-BINDING)
+- `loop/w-assign-001-kept-form-pos` — PASS
 - `loop/w-assign-001-severity-pos` — PASS · TWIN
 - `markup-handler/inline-block-handler-assign-led-order` — PASS · TWIN
 - `markup-handler/inline-block-handler-call-first` — PASS · TWIN
@@ -1251,7 +1269,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (458)
+### UNSUPPORTED (461)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1371,6 +1389,9 @@ none
 - `derived/e-derived-server-only-reach-fn-path` — twin · bootstrap-unsupported: `scrml:auth` is a server-only stdlib module (§12.2 Trigger 3: its implementation reaches a host API no browser has, or it handles a credential). Calling one of its bindings SHALL place the calling fun
 - `element-refusal/handler-arrow-markup-script-pos` — bootstrap-unsupported: an arrow function stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed as an argument of a scrml
 - `endpoint/cors-attr-clean` — bootstrap-unsupported: `cors=` on `<endpoint>` (§61.7 — cross-origin browser callers) is not in the bootstrap yet: it builds no CORS answer (nor the `<program cors=…>` one), so it is refused by name rather than ignored (INT
+- `engine/guarded-edge-from-binding-rt` — bootstrap-unsupported: this `rule=` on the state-child `<Packed>` names no variant — §51.0.F accepts `rule=.NextVariant`, `rule=(.A | .B | .C)` or `rule=*`; the attribute would be read as no rule at all
+- `engine/guarded-edge-target-binding-rt` — bootstrap-unsupported: this `rule=` on the state-child `<Packed>` names no variant — §51.0.F accepts `rule=.NextVariant`, `rule=(.A | .B | .C)` or `rule=*`; the attribute would be read as no rule at all
+- `engine/guarded-edge-unparenthesized-pos` — bootstrap-unsupported: `given` on the state-child `<Done>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
 - `engine/history-no-inner-engine-pos` — twin · bootstrap-unsupported: `history` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
 - `engine/internal-rule-not-composite-pos` — twin · bootstrap-unsupported: `internal:rule` on the state-child `<Idle>` is not in the bootstrap — a state-child reads only `rule=` (§66.13.2); the attribute would be ignored
 - `engine/mount-not-engine-neg` — twin · bootstrap-unsupported: a component written as a constant (`const Name = <…>`, §21.2 Form 2) — §66.15 writes a component as a declaration; neither form is in the bootstrap at logic-block level
