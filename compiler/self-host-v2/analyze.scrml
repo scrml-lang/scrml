@@ -24656,6 +24656,11 @@ ${
     // "`?` SHALL be valid only when applied to a call to a `!` function …
     // E-ERROR-004"; §19.5.3 compatibility (E-ERROR-010).
     fn propagate(env: Env, e: AExpr, subj: AExpr, failable: boolean, err: Sym | not, stmt: boolean, st0: AS) -> AS {
+        // s487-analyze-next3 (#2277 review NIT-1): `?{…}.acrossTenants().get()?` — a `?{}` chain
+        // (sqlChainWords) IS the query, "a **failable expression everywhere**" (§19.8.3), so not
+        // E-ERROR-004; the chain is refused where it stands (sqlChainWhy / the generic method
+        // refusal), one report — as deadHandler skips E-ERROR-013 for it
+        if (!failable && sqlChainWords(subj) is given) return st0;
         if (!failable) return addDiag(st0, env.file, e.span, "E-ERROR-004", e004Msg(subj));
         if (!env.fx.failable) return addDiag(st0, env.file, e.span, "E-ERROR-003", e003Msg(env));
         return propagationFact(env, e, err, stmt, st0);
@@ -25793,7 +25798,8 @@ ${
 
     // Globals.settled: settledFns where a function `return`s an all-`void` `match` (the only reader,
     // fnOtherValueReturn, runs at such a `return`), else none — a program with no such `return` pays
-    // nothing for the fixed point (≈ one round per call-chain link: a 400-function chain ≈ 1 s).
+    // nothing for the fixed point (≈ one round per call-chain link: on a 400-function chain the one
+    // fixed point costs ≈ 2.9 s — #2277 review, measured 10.4 s with 40 sites against 7.5 s with none).
     fn settledOf(fs: FnSrc[], lk: Linkage, voids: int[]) -> int[] {
         for (const f of fs) {
             for (const r of returnSites(f.f.body)) {
@@ -25861,8 +25867,10 @@ ${
         return !anyValue && anyVoid;
     }
 
-    // Is `x` a plain `match` none of whose arms yields a value (armValueKind: each `void`, a write or
-    // leaving)? (bareTail)
+    // Is `x` a plain `match` none of whose arms yields a value (armValueKind 1 or 2: each a `{ … }` block
+    // that is `void`, is one write, or leaves)? An EXPRESSION arm is a value (armValueKind 0) even when
+    // it is a write (`.A :> @log = "a"`), so a `match` of write-expression arms is not one: as a
+    // trailing statement it stays E-ARM-TAIL-VALUE. (bareTail, stmtTailMatch)
     fn noValueMatch(x: AExpr) -> boolean {
         const h: AHandled | not = handledOf(x.k);
         if (h is not) return false;
@@ -27232,6 +27240,15 @@ ${
             if (!armLiftsVoid(lw)) return liftPathsDiag(env, a, b, liftNids(lw), st0);
             return fallsThrough(env, a, cx, resolveBlock(withLift(env, armValueLift(env, liftNids(lw))), b, st0));
         }
+        // s487-analyze-next3 (#2277 review LOW-2): a trailing `match` none of whose arms yields a value
+        // (noValueMatch — the reason bareTail does not return it) is the arm's last STATEMENT (§18.4 rule
+        // 4: "If all arms produce `void`, the match expression has type `void` and is treated as a
+        // statement (§18.3)"), so the arm yields nothing (§18.5: "a block arm with no `lift` has result
+        // type `void`") — the arm's own no-value report (fallsThrough: E-ERROR-012 for a `!{}` arm), as
+        // the `match`-arm twin gets its no-value report (plainValueBlock → voidArmDiag, E-TYPE-001) and
+        // as the `given` twin always did. Before, the inner `match` was resolved AS the arm's value and
+        // its own arms were judged as value arms (a misstated refusal, or E-TYPE-001 on the inner match).
+        if (stmtTailMatch(a, b)) return fallsThrough(env, a, cx, resolveBlock(env, b, st0));
         // s469 (§18.5, RULED S469 "block arms yield with `lift`"): a statement-holding
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
         // (resolved as before, so it adds no cascade)
@@ -27270,13 +27287,24 @@ ${
         // assignment, a recognized edit), whose arm falls through (E-ERROR-012 says so)
         if (isWriteExpr(x)) return not;
         // s487-analyze-next2 (#2249 review NIT-1): nor a `match` none of whose arms yields a value (each
-        // runs statements, writes or leaves — noValueMatch): §18.4 rule 4, "If all arms produce `void`,
+        // arm a `{ … }` block that runs statements with no `lift`, is one write, or leaves — noValueMatch;
+        // an EXPRESSION arm yields a value even when it writes, `.A :> @log = "a"`): §18.4 rule 4, "If all arms produce `void`,
         // the match expression has type `void` and is treated as a statement (§18.3)". It is the arm's
         // last STATEMENT, not a bare value, so the arm is judged as one that does not yield (§18.5: "a
         // block arm with no `lift` has result type `void`") — as its guard twin (`given n :> { return
         // 1; }`, desugared to an `if`) always was.
         if (noValueMatch(x)) return not;
         return x;
+    }
+
+    // s487-analyze-next3 (#2277 review LOW-2): does the value-position arm block `b` end in a statement
+    // `match` — the last of two or more statements, not written `lift`, a `match` none of whose arms
+    // yields a value (exactly the tail bareTail declines for noValueMatch)?
+    fn stmtTailMatch(a: AArm, b: ABlock) -> boolean {
+        if (a.lifted || b.stmts.length < 2) return false;
+        const x: AExpr | not = evalOf(b.stmts[b.stmts.length - 1]);
+        if (x is not) return false;
+        return !isWriteExpr(x) && noValueMatch(x);
     }
 
     // review F5 — an arm block resolved where its value is refused (or yields to
