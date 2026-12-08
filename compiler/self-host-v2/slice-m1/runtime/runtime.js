@@ -602,8 +602,13 @@ export class Cell {
   }
   /** The write itself, once it is let through. */
   land(v) {
-    // s482: a held seed written before its place runs first — every seed runs, once (§7.6 S482)
-    if (this.held && this.pending !== null && this.pending !== SEEDING) this.settle();
+    // s482: a held seed written before its place runs first — every seed runs, once (§7.6 S482).
+    // s487 (s487-runtime-seed, g-boot-engine-seed-not-held-dropped-s487): so does a seed merely OWED
+    // until the construction ends (L12 (b)) — a write during the construction is a demand like a
+    // read. Dropping it unsettled left an engine watch parked on it (`seedWatches`) never started:
+    // no timer armed, no hook fired. `settle` starts that watch from the seed's value, once; the
+    // write below is then an ordinary move from it (the seed's timers cleared on exit, §51.0.M).
+    if (this.pending !== null && this.pending !== SEEDING) this.settle();
     this.pending = null;
     if (Object.is(v, this.value)) return;
     const prev = this.value;
