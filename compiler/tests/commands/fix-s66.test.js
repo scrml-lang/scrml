@@ -2876,6 +2876,14 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     importDefaultDup: [wrapP(`\${ import v from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
     importMixedDup: [wrapP(`\${ import w, { x as v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
     importMixedNsDup: [wrapP(`\${ import w, * as v from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    // S487 translator5 r3 (#2293 r2 MED-1) — an imported NAME `from` does not end the clause: the
+    // module specifier's `from` does (named before / after `v`, an alias to `from`, a `from`-named
+    // default beside named / namespace `v`)
+    importFromNameDup: [wrapP(`\${ import { from, v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromAliasDup: [wrapP(`\${ import { a as from, v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromLastDup: [wrapP(`\${ import { v, from } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromDefaultDup: [wrapP(`\${ import from, { v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromDefaultNsDup: [wrapP(`\${ import from, * as v from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
   };
   for (const [name, [src, cell, lines, kept]] of Object.entries(CASES)) {
     for (const [mode, opts] of MODES) {
@@ -2895,9 +2903,11 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     }
   }
 
-  test("S487 translator5 r1: what a file-scope binding is NOT — `export { v }`, a re-export, an import of `v` AS another name, a parameter, a `function` nested in a function", () => {
+  test("S487 translator5 r1: what a file-scope binding is NOT — `export { v }`, a re-export, an import of `v` AS another name, a parameter, a `function` nested in a function, a `from`-named import (r3)", () => {
     for (const pre of ["export { v }", `export { w as v } from "./m.scrml"`, `import { v as w } from "./m.scrml"`,
-      "function f(v) { return v }", "function f() { function v() { return 1 } return v() }"]) {
+      "function f(v) { return v }", "function f() { function v() { return 1 } return v() }",
+      // r3: a `from`-named default / namespace import binds `from`, not `v`
+      `import from from "./m.scrml"`, `import * as from from "./m.scrml"`, `import { from } from "./m.scrml"`]) {
       const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
       expect([pre, r.blockers.filter((b) => b.reason.includes(DUP) || b.reason.includes("E-NAME-COLLIDES-STATE"))]).toEqual([pre, []]);
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
@@ -2980,6 +2990,8 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     forOf: ["for (const v of [1]) { }", "a `for` loop binder", false],
     forOfBare: ["for (v of [1]) { }", "a `for` loop binder", false],
     forC: ["for (let v = 0; v < 2; v++) { }", "a `for` loop binder", false],
+    // r3 (#2293 r2 M24): the cell's name as the SECOND binder of a one-keyword C-style header
+    forCSecond: ["for (let a = 0, v = 1; a < 2; a++) { }", "a `for` loop binder", false],
     ifFn: ["if (true) { function v() { return 1 } }", "a function", false],
     // a mix: one local impl#1 rejects, one it compiles — refused in every mode (the undecided one wins)
     mixConstFor: ["function f() { const v = 1; for (const v of [1]) { } return 1 }", "a `const`, a `for` loop binder", false],
