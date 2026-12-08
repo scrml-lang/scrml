@@ -529,15 +529,16 @@ function walkAst(root, fn) {
  * The names a `const` / `let` / `lin` / `tilde-decl` binds: its `name` string, or every name a
  * destructuring pattern impl#1 holds there binds (`destructure-object` properties' `bindName`, a
  * `destructure-array` element's `name`, a `nested` pattern, a `rest`). Read generically — every string
- * under a `name` / `bindName` / `rest` key, defaults skipped — so a pattern shape this does not list
- * yields MORE names, never fewer (a false name only refuses more).
+ * under a `name` / `bindName` / `rest` key, defaults skipped (a `fieldName` — the `v` of `{ v: w }` — is
+ * under none of those keys, so it is not a binding) — so a pattern shape this does not list yields MORE
+ * names, never fewer (a false name only refuses more).
  */
 function boundNames(pat, out = []) {
   if (typeof pat === "string") { out.push(pat); return out; }
   if (!pat || typeof pat !== "object") return out;
   if (Array.isArray(pat)) { for (const x of pat) boundNames(x, out); return out; }
   for (const [k, v] of Object.entries(pat)) {
-    if (k === "default" || k === "defaultExpr" || k === "fieldName" || k === "kind") continue;
+    if (k === "defaultExpr") continue; // a default's identifiers are reads, not bindings (its raw `default` is under no binding key)
     if ((k === "name" || k === "bindName" || k === "rest") && typeof v === "string") out.push(v);
     else if (v && typeof v === "object") boundNames(v, out);
   }

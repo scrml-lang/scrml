@@ -3552,7 +3552,7 @@ describe("§37 S487 — the `scrml fix` help text names every rule fix-s66.js ha
     expect(fixBlock.length).toBeGreaterThan(0);
     const missing = FIX_S66.S66_RULES.filter((r) => !new RegExp(`(?<![\\w-])${r}(?![\\w-])`).test(fixBlock));
     expect(missing).toEqual([]);
-    expect(fixBlock).toContain("--loop-interim");
+    expect(fixBlock).toMatch(/^ {2}--loop-interim\s/m); // its own option row, not only a mention
   });
   test("cli.js lists exactly IMPL1_SAFE_RULES as the defaults", () => {
     const m = /Default rules \(([^)]*)\)/.exec(fixBlock);
