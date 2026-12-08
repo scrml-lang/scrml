@@ -1544,8 +1544,8 @@ ${
         }
         if (brace < 0) return "";
         const arms: boolean = armMarkerIn(toks, brace);
-        if (pre && arms) return "`match` followed by `" + n.text + "` is the NAME `match`, never a match expression (§18.2: \"a `match` immediately followed by an operator … is the identifier\") — to match on this subject, parenthesize it: `match (" + n.text + "…) { … }`";
-        if (subj && !arms) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) is not a match expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` its arms (`match x { .A :> …, else :> … }`)";
+        if (pre && arms) return "`match` followed by `" + n.text + "` is the NAME `match`, never the keyword that opens a `match` expression (§18.2: \"a `match` immediately followed by an operator … is the identifier\") — to use this subject, parenthesize it: `match (" + n.text + "…) { … }`";
+        if (subj && !arms) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) does not open a `match` expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` at least one arm (`.A :> …`, `else :> …`)";
         return "";
     }
 

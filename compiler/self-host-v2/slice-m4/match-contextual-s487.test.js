@@ -110,11 +110,18 @@ describe("a `match` read as the name in a match expression's shape is refused by
     const src = prog(`${ENUM}\n    fn f(k: K) -> int { match k { } return 1; }`);
     expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
     expect(errorsOf(src)[0]).toContain("carries no arm");
+    expect(errorsOf(src)[0]).toContain("does not open a `match` expression");
+    expect(errorsOf(src)[0]).not.toContain("__scrml_");
+  });
+  test("a zero-arm `match v { }` over an empty enum (§18.2 `arm-list ::= match-arm (',' match-arm)*` — one arm at least) is the same refusal", () => {
+    const src = prog(`    type V:enum = { }\n    fn f(v: V) -> int { return match v { }; }`);
+    expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
   });
   test("`match -x { … }` — an operator right after `match` is a value-use tell: one E-PARSE-EXPECTED", () => {
     const src = prog(`    fn f(x: int) -> int { return match -x { 1 :> 1, else :> 2 }; }`);
     expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
     expect(errorsOf(src)[0]).toContain("parenthesize it");
+    expect(errorsOf(src)[0]).not.toContain("__scrml_");
   });
   test("`!` likewise, in a value position", () => {
     const src = prog(`    fn f(b: boolean) -> int { const v: int = match !b { true :> 1, false :> 2 }; return v; }`);
