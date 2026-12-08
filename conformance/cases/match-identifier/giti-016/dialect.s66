@@ -1,0 +1,8 @@
+{
+  "expect": {
+    "codes": ["E-STRING-METHOD-UNKNOWN"],
+    "notCodes": ["E-SCOPE-001"],
+    "severity": { "E-STRING-METHOD-UNKNOWN": "error" }
+  },
+  "reason": "S487 (#2267 review LOW-1, lane s487-fix-translator4): this case's §66 twin is not a clean §66 program, for a SPEC reason AND a bootstrap gap — two causes, named apart. (1) SPEC: the source calls `\"id-42\".match(/(\\d+)/)`, and `match` is not a string method in Appendix D.1's table (S469): Appendix D.1, \"A call of any other method on a `string` (`codePointAt`, `normalize`, `localeCompare`, `match`, `search`, `substring`, `at`, `concat`, …) SHALL be compile error `E-STRING-METHOD-UNKNOWN`\" — so the twin's contract is that error, and no runtime half (a program with an Error builds no artifact). The legacy contract (expected.json, impl#1: `match` as an identifier compiles and runs, notCodes E-SCOPE-001) is unchanged: impl#1 passes host string methods to JavaScript (FORK RULE row 0). (2) Bootstrap gaps, not SPEC: the bootstrap also rejects `const match = …` (E-PARSE-LOCAL / E-PARSE-EXPECTED / E-SYNTAX-044 — `match` is a contextual keyword, §18.2, legal as a name outside `match <subject> { … }`) and the regular-expression literal `/(\\d+)/` (E-PARSE-EXPR — a regex literal starts an expression, §7.2.2 rule 5). Those are why the twin still FAILs (twin-extra-error / parse-reject) with this override; closing them leaves exactly E-STRING-METHOD-UNKNOWN, and this case then holds. The `match`-as-identifier path the case pins is still exercised: the D.1 refusal does not stop the parse."
+}
