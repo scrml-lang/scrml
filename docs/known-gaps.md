@@ -229,6 +229,70 @@ Found while measuring the lane's `bareTail` change (cost base vs head on nested 
 
 Found while making the guard and plain twins agree (lane s487-analyze-next2: a value arm ending in a statement `match` that yields no value is now E-TYPE-001 for both, where the plain twin was E-ARM-TAIL-VALUE). `armStmtLeaves` sees `return` / `fail` / `break` / `continue`, an `if` whose both branches leave and a loop that never completes, but not a statement `match` (or the guard twin's desugared `if` whose `else` is the rest of the `match`) whose every arm leaves. The arm is refused as not yielding, and the message's "nor leaves … on every path" is false for it. Newly accepted: none. The capable fix reads a trailing `match` (and the guard chain's `else` `match`) as leaving when every arm leaves. It also needs `lower.scrml` to build that arm, since the arm's value local is not written on any path; confirm with a runtime test before accepting. Until then, write `lift` in a non-leaving arm, or move the `return` out of the inner `match`.
 
+<!-- @gap id=g-boot-blockdiverges-exhaustive-match-return-s487 sev=LOW status=open locus=compiler/self-host-v2/analyze.scrml(stmtDiverges :27613 — `.Eval(e: x) :> false`, so blockDiverges :27609 never reads a trailing statement `match` every arm of which leaves as leaving; callers armValueOf :45939 (the `!{}` value arm, E-ERROR-012), sqlArmsAdmitted :24691, resolveArm :27277) prov=lane:s487-spec-text;spec:§18.4("A leaving arm (a leave-stmt, or a block that leaves on every path) contributes no type to the arm unification");spec:§19.4.3;empirical:~/.cache/scrml/review/s487-spec-text/p/b1,b2,b3,b4(bootstrap, origin/main f6892715c);test:compiler/self-host-v2/slice-m4/analyze-next3-s487.test.js(pins today's E-ERROR-012) -->
+### g-boot-blockdiverges-exhaustive-match-return-s487 — analyze's `blockDiverges` does not read an exhaustive statement `match` whose arms all `return` as leaving, so a `!{}` value arm ending in one is falsely refused with E-ERROR-012 ("produces no value … or leave with 'return' / 'fail'") — `NEW S487 (lane s487-spec-text); LOW; open (fails closed, over-refusal)`
+
+The `!{}`-handler sibling of `g-boot-arm-leaves-through-stmt-match-s487` (that entry is `armStmtLeaves`, the `match`-arm twin). `blockDiverges` (`compiler/self-host-v2/analyze.scrml:27609`) asks *"Does every path through `b` leave the function (`return` / `fail`)?"* and reads only the last statement through `stmtDiverges` (:27613), whose `.Eval(e: x) :> false` arm covers a statement `match`. So an `if` whose both branches `return` leaves, but a `match` whose every arm `return`s does not. SPEC-legal: §18.4 *"A leaving arm (a leave-stmt, or a block that leaves on every path) contributes no type to the arm unification"*, and E-ERROR-012's own message admits an arm that *"leave[s] with 'return' / 'fail'"*. Fails closed (an over-refusal; nothing is accepted that should not be).
+
+Reproducer (`bun scripts/scrml-boot.ts compile … --format line`, origin/main f6892715c; `~/.cache/scrml/review/s487-spec-text/p/`):
+
+- **b1** — `function f(k: K, n: int) -> int { const r = risky(n) !{ _ :> { @log = "x"; match k { .A :> { return 1; }, else :> { return 2; } }; } }; return r; }` → `app.scrml:7:57: error [E-ERROR-012]: Arm '_' of the handler on 'risky(…)' produces no value, but the handler's result is used here (the initializer of `r`). In a value position every arm must yield a value of 'risky's success type or leave with 'return' / 'fail'. …` (`✗ 1 error — nothing written`).
+- **b4** — the same with the inner `match` exhaustive by listing every variant (`.A :> { return 1; }, .B(m) :> { return m; }, .C :> { return 3; }`, no `else`) → the same single E-ERROR-012.
+- **b3 (control)** — the same arm ending in `if (n > 0) { return 1; } else { return 2; }` → compiles (`✓ compiled …`, one E-DG-002 warning for the unread `@log`). Only the statement `match` is misread.
+- **b2 (the `match`-arm twin, already `g-boot-arm-leaves-through-stmt-match-s487`)** — `const y = match k { .A :> { @log = "x"; match k { .B(m) :> { return 1; }, else :> { return 2; } }; }, else :> 0 };` → `app.scrml:5:55: error [E-TYPE-001]: arm `.A` of a `match` whose value is used produces no value — its block neither yields with `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path …`.
+
+`slice-m4/analyze-next3-s487.test.js` ("inner arms that leave, write, or mix: E-ERROR-012 once") pins today's report for the b1 shape; the fix flips that pin. **Owed (the capable fix):** `stmtDiverges` reads a statement `match` (and the guard twin's desugared `if` chain, as for `armStmtLeaves`) as leaving when it is exhaustive and every arm block leaves; fix it together with `armStmtLeaves` so the two predicates cannot drift again. As with the twin, `lower.scrml` must build the arm, since the handler's value local is written on no path; confirm with a runtime test before accepting. Until then: end the arm with a fallback value, or move the `return`s out of the inner `match`.
+
+<!-- @gap id=g-impl1-match-rewrite-in-string-s487 sev=LOW status=open locus=compiler/src/expression-parser.ts(preprocessMatchExprs :2486 — `const matchRe = /\bmatch\s+/g;` over raw text, no string / template / comment fence)+compiler/self-host-v2/parse.scrml(the reworded `match` refusal messages, PR #2290) prov=lane:s487-parse-next2(PR #2290, commit 22fa29bb3);lane:s487-spec-text;empirical:~/.cache/scrml/review/s487-spec-text/p/a1(impl#1, origin/main f6892715c);root:g-match-preprocess-rewrites-match-inside-string-literals -->
+### g-impl1-match-rewrite-in-string-s487 — impl#1 (frozen) rewrites `match x { … }` text INSIDE a string literal to `__scrml_match__(x, ` and truncates the string; it does so when it compiles the bootstrap's own `parse.scrml`, so bootstrap message strings must not quote a `match` expression — `NEW S487 (lane s487-parse-next2, PR #2290); LOW; open (carried: impl#1 will not be fixed for it)`
+
+The bootstrap-build consequence of `g-match-preprocess-rewrites-match-inside-string-literals` (S440, HIGH, open — the root defect, filed against adopter programs). impl#1's `preprocessMatchExprs` (`compiler/src/expression-parser.ts:2486`) scans raw text with `const matchRe = /\bmatch\s+/g;` and fences no literal. impl#1 compiles the bootstrap, so a bootstrap diagnostic string that quotes a match expression is rewritten in the compiled bootstrap. Lane s487-parse-next2 hit it: `parse.scrml`'s refusal message *"… give the `match` its arms (`match x { .A :> …, else :> … }`)"* came out of impl#1 as `__scrml_match__(x, …`. The lane reworded both messages (commit 22fa29bb3, PR #2290; at the PR head `parse.scrml:1556` now reads *"… give the `match` at least one arm (`.A :> …`, `else :> …`)"*), so nothing ships mangled today.
+
+Minimal reproducer (`~/.cache/scrml/review/s487-spec-text/p/a1/app.scrml`, impl#1 `bun compiler/bin/scrml.js compile`, origin/main f6892715c):
+
+```scrml
+<program>
+${
+    function hint() -> string {
+        return "give the `match` its arms (`match x { .A :> 1, else :> 2 }`)";
+    }
+}
+<p>${hint()}</p>
+</program>
+```
+
+impl#1 exits 0 (two warnings, no error) and `app.client.js` holds:
+
+```js
+function _scrml_hint_2() {
+  return "give the `match` its arms (`__scrml_match__(x, ";
+}
+```
+
+— silent wrong output: the string is cut at the match and the rest of the literal is gone. **Who pays:** bootstrap authors, who must not write `match <subject> {` inside any string in `compiler/self-host-v2/*.scrml` (a reworded message is the workaround); the PA, who must catch a mangled message in review — no gate does. **Why LOW / carried:** impl#1 is frozen (S447 / S430 P7); it is fixed only for cause, and this is fixed when the bootstrap compiles itself. *Status is `open`, not `carried`:* a `status=carried` marker must be pinned by an impl#1-xfail conformance case (`conformance/run.ts`), and this lane (SPEC.md + known-gaps.md only) adds none — the PA decides whether to pin it (the a1 program is the case body) and flip the status.
+
+<!-- @gap id=g-boot-engine-seed-not-held-dropped-s487 sev=LOW status=open locus=compiler/self-host-v2/slice-m1/runtime/runtime.js(Cell.land :604 — `this.pending = null;` :607 drops a pending seed that is not held without settle(), so the cell's seedWatches entry (engine watch start :2393) is never started) prov=review:#2269-r1;lane:s487-spec-text;empirical:~/.cache/scrml/review/s487-2269rev/r1t/rtunit.test.js(re-run on origin/main f6892715c);spec:§7.6(S482 held seed) -->
+### g-boot-engine-seed-not-held-dropped-s487 — runtime.js `Cell.land` drops a pending seed that is not HELD (`this.pending = null`) without `settle()`, so an engine watch waiting in `seedWatches` on that cell never starts: its timers never arm and its hooks never fire — `NEW S487 (#2269 review r1); LOW; open (no compiled program reaches it today)`
+
+`Cell.land` (`compiler/self-host-v2/slice-m1/runtime/runtime.js:604`):
+
+```js
+    if (this.held && this.pending !== null && this.pending !== SEEDING) this.settle();
+    this.pending = null;
+```
+
+Only a HELD seed is settled before the write. An owed (not held) seed is discarded at :607, and only `settle()` (:618) starts the watches in `seedWatches` (`seedWatches.get(this)` … `for (const w of ws) w.start();`). A watch's `start()` that met `c.pending !== null` (:2392) parked itself in `seedWatches` and returned, so it stays parked: no timer of the engine arms, and no hook fires.
+
+Reproducer: `~/.cache/scrml/review/s487-2269rev/r1t/rtunit.test.js` (drives runtime.js directly: `rt.construct({}, () => { c = rt.seeded(() => "Idle"); rt.engineHooks(scope, c, { Idle: ["Loading"], Loading: ["Idle"] }, { Loading: [{ ms: 1000, to: "Idle" }] }, []); c.set("Loading"); })`, then a FakeClock advance of 1500 ms). Re-run on origin/main f6892715c (`REVROOT=<worktree> bun test ./rtunit.test.js`):
+
+```
+### after construct value=Loading
+### t=1500 value=Loading (expect Idle if timer armed)
+### held: t=1500 value=Idle (expect Idle)
+```
+
+The owed-seed engine stays `Loading` (the 1000 ms timer to `.Idle` never armed); the held-seed control reaches `Idle`. **No compiled program reaches it today:** the #2269 r1 review found 0 hits over the 330 conformance cases whose runtime half the bootstrap executes (`~/.cache/scrml/review/s487-2269rev/conf-r1.txt`). It is a latent runtime hole that a new emission path (a construction-time write) would expose silently. **Owed:** in `land`, settle any pending seed that is not `SEEDING` — or, if the seed value must be skipped, start the parked watches from the written value — then drop `pending`; pin with a runtime unit test like the reproducer.
+
 <!-- @gap id=g-boot-across-tenants-query-not-failable-s487 sev=LOW status=resolved resolved-by=s487-analyze-next2 locus=compiler/self-host-v2/analyze.scrml(deadHandler / sqlChainWords / sqlChainWhy — before: "acrossTenants" 0 hits; the `!{}`-target failability check did not see `?{…}.acrossTenants().get()` / `.run()` as a `?{}`) prov=review:#2260(L4);lane:s487-case-migrate;spec:§19.8.3;spec:§19.4 S451 ruling 3 (E-ERROR-013 excludes a `?{}`);spec:§8.1.2;lane:s487-analyze-next2;test:compiler/self-host-v2/slice-m4/analyze-next2-s487.test.js -->
 ### g-boot-across-tenants-query-not-failable-s487 — the bootstrap reports E-ERROR-013 ("a `!{}` handler on an expression that cannot fail") on `?{…}.acrossTenants().get() !{…}`, though §19.8.3 makes every `?{}` failable — `NEW S487 (#2260 review L4); LOW; RESOLVED S487 (lane s487-analyze-next2)`
 
