@@ -26,6 +26,15 @@
 // refuses each by name (unbuiltBodyDiags, E-BOOTSTRAP-UNSUPPORTED, INTERIM g-boot-decl-own-value-beside-fields-s487).
 // M2 — `<slot/>` is E-DECL-SLOT-OUTSIDE-RENDERS (§66.15.2 rule 3, analyze), `<engine>` in a component body
 // E-COMPONENT-ENGINE-SCOPE (§34). L4 — a refused child's own body reports nothing before the refusal.
+//
+// s487 r2 (#2290 re-review): MED-2 — a CHILD DECLARATION in the body of a program cell or of a child field
+// was dropped silently (base and r1: CLEAN, its undeclared names, bad rules and whole `single` engines
+// with it); only its validators were refused. analyze.scrml fieldOf now refuses each by name
+// (nestedDeclDiags, E-BOOTSTRAP-UNSUPPORTED, INTERIM g-boot-field-child-decl-dropped-s487), once — its
+// validators with it. LOW-2 — an unbuilt body is ONE report naming its children, and none when the
+// declaration is already refused whole (⚑ O19: an own value / type beside attributes). LOW-3 — an
+// `<engine>` in any user declaration's body is §34's E-COMPONENT-ENGINE-SCOPE. LOW-4 X7 — a report
+// AFTER a withdrawn region stays (dropDiagsIn's end bound).
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
@@ -180,5 +189,115 @@ describe("declarations that keep their children (no regression)", () => {
   test("a `<channel>` in the `<program>` body is untouched", () => {
     const src = `<program>\n<channel name="c">\n<k:int=0/>\n</channel>\n<p>\${@k}</p>\n</program>\n`;
     expect(frontEnd(mods, [{ path: "s.scrml", src }]).diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([]);
+  });
+});
+
+// s487 r2 (#2290 re-review MED-2).
+const progErrs = (src) => frontEnd(mods, [{ path: "s.scrml", src }]).diags.filter((d) => d.severity === "Error");
+describe("a child declaration below a program cell or a child field is refused by name, never dropped (#2290 re-review MED-2)", () => {
+  test("repro-H prog-cell-child-dropped: each child declaration of the program cell `ph` (an undeclared name, a whole `single` engine)", () => {
+    const src = `<program>\n\${ type Phase:enum = { Idle, Loading, Done } }\n<ph:int=0>\nlet <q:int=(zzz)/>\n<sub:Phase=.Idle single>\n<Idle rule=.Nope/>\n<Loading/>\n<Done/>\n</>\n</>\n<p>\${@ph}</p>\n</program>\n`;
+    const es = progErrs(src);
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("`<q>` is a field nested below a program cell (`ph`)");
+    expect(es[1].message).toContain("`<sub>` is a field nested below a program cell (`ph`)");
+    for (const d of es) expect(d.message).toContain("g-boot-field-child-decl-dropped-s487");
+  });
+  test("repro-H childfield-grandchild-dropped: a child field's own child declaration", () => {
+    const src = `\${ export type Phase:enum = { Idle, Loading, Done } }\nexport <card title:string>\nlet <sub:int=0>\nlet <q:int="str"/>\n</>\n</>\nrenders <span>\${title}</span>\n`;
+    const es = errs(src);
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("`<q>` is a field nested below a child field (`sub`)");
+  });
+  test("a nested declaration's validators go with it: one report, naming them (was the only report, s444)", () => {
+    const src = `\${ export type Phase:enum = { Idle, Loading, Done } }\nexport <card title:string>\nlet <sub:int=0>\nlet <w:string="" req/>\n</>\n</>\nrenders <span>\${title}</span>\n`;
+    const es = errs(src);
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("its validators");
+    expect(es[0].message).toContain("nested below a child field");
+  });
+  test("a program cell with a valid child declaration (base: dropped clean) is refused too — `@ph.ok` never existed", () => {
+    const src = `<program>\n\${ type Phase:enum = { Idle, Done } }\n<ph:Phase=.Idle>\nlet <ok:bool=false/>\n<Idle rule=.Done/>\n<Done/>\n</>\n<p>\${@ph}</p>\n</program>\n`;
+    expect(progErrs(src).map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("one level of fields is unchanged: a program cell and a component's child fields with no children of their own compile clean", () => {
+    expect(progErrs(`<program>\n<ph:int=0/>\nlet <q:int=1/>\n<p>\${@ph + @q}</p>\n</program>\n`).map((d) => d.code)).toEqual([]);
+    expect(errs(lib(`let <n:int=0/>`)).map((d) => d.code)).toEqual([]);
+  });
+  test("a child field with a transition graph keeps it (its state-children are no declarations)", () => {
+    const src = `\${ export type Phase:enum = { Idle, Done } }\nexport <card title:string>\nlet <sub:Phase=.Idle>\n<Idle rule=.Done/>\n<Done/>\n</>\n</>\nrenders <span>\${title}</span>\n`;
+    expect(errs(src).map((d) => d.code)).toEqual([]);
+  });
+});
+
+// s487 r2 (#2290 re-review LOW-2 / LOW-3).
+describe("an unbuilt body is one report, and none under a whole-declaration refusal (#2290 re-review LOW-2)", () => {
+  const states = `<Idle rule=.Nope/>\n<Loading/>\n<Done/>`;
+  test("`<card:Phase>` (no initializer): ONE report naming every state-child", () => {
+    const es = errs(lib(states, "<card:Phase>"), APP_BARE);
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("`<Idle>`, `<Loading>`, `<Done>` in the body of `<card>`");
+    expect(es[0].message).toContain("these children would be dropped");
+  });
+  test("one child: `this child`", () => {
+    const es = errs(lib(`<Idle rule=.Done/>`, "<card:Phase>"), APP_BARE);
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("this child would be dropped");
+  });
+  for (const opener of ["<card:Phase=.Idle title:string>", "<card:Phase title:string>", "<card:int=0 title:string>"]) {
+    test(`${opener} — own value / type beside an attribute is refused whole (⚑ O19): its body adds nothing`, () => {
+      const es = errs(lib(states, opener));
+      expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(es[0].message).toContain("O19");
+    });
+  }
+  test("the program-body `<ph:Phase=.Idle title:string>` too (p1 C): one report", () => {
+    const src = `<program>\n\${ type Phase:enum = { Idle, Loading, Done } }\n<ph:Phase=.Idle title:string>\n${states}\n<onIdle after=1s to=.Nope/>\n</>\n<p>\${@ph}</p>\n</program>\n`;
+    expect(progErrs(src).map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("a `<slot/>` keeps its own code under O19 (a different fault): two reports at most", () => {
+    expect(errs(lib(`<slot/>`, "<card:Phase=.Idle title:string>")).map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-DECL-SLOT-OUTSIDE-RENDERS"]);
+  });
+});
+
+describe("an `<engine>` in any user declaration's body is E-COMPONENT-ENGINE-SCOPE (§34; #2290 re-review LOW-3)", () => {
+  const eng = `<engine name="e" for=Phase></engine>`;
+  for (const opener of ["<card:Phase=.Idle>", "<card:Phase>", `<card:string="x">\nlet <k:int=0/>`, "<card:Phase=.Idle single>"]) {
+    test(`${opener.split("\n")[0]}: one E-COMPONENT-ENGINE-SCOPE, no graph cascade`, () => {
+      const es = errs(lib(eng, opener), APP_BARE).filter((d) => d.code !== "E-DECL-SINGLE-INSTANTIATED");
+      expect(es.map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE"]);
+      expect(es[0].message).toContain("`<card>`");
+    });
+  }
+  // (lib() always adds a child field, so those openers are the UNBUILT kind; these two are a built own value)
+  const own = (body) => `\${ export type Phase:enum = { Idle, Loading, Done } }\nexport <card:Phase=.Idle>\n${body}\n</>\nrenders <span>x</span>\n`;
+  test("a built own value (`<card:Phase=.Idle>`, nothing beside it): one E-COMPONENT-ENGINE-SCOPE, not a variant + 3 missing", () => {
+    expect(errs(own(eng), APP_BARE).map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE"]);
+  });
+  test("beside the state-children of a built own value, the graph is still judged without it", () => {
+    expect(errs(own(`${eng}\n<Idle rule=.Loading/>\n<Loading rule=.Done/>\n<Done/>`), APP_BARE).map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE"]);
+    expect(errs(own(`${eng}\n<Idle rule=.Nope/>\n<Loading/>\n<Done/>`), APP_BARE).map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE", "E-DECL-STATE-CHILD"]);
+  });
+  test("beside unbuilt state-children: the engine's code, then the one unbuilt report (which does not list it)", () => {
+    const es = errs(lib(`${eng}\n<Idle/>`, "<card:Phase>"), APP_BARE);
+    expect(es.map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE", "E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[1].message).not.toContain("<engine>");
+  });
+  test("a program cell is no component: there it stays a state-child naming no variant (E-DECL-STATE-CHILD)", () => {
+    const src = `<program>\n\${ type Phase:enum = { Idle, Done } }\n<ph:Phase=.Idle>\n${eng}\n<Idle rule=.Done/>\n<Done/>\n</>\n<p>\${@ph}</p>\n</program>\n`;
+    expect(progErrs(src).map((d) => d.code)).toEqual(["E-DECL-STATE-CHILD"]);
+  });
+});
+
+describe("a report after a withdrawn region stays (#2290 re-review LOW-4, mutant X7: dropDiagsIn's end bound)", () => {
+  test("a guarded `rule=` (its opener reports withdrawn) then a malformed attribute on the same state-child: that attribute's parse reports stay", () => {
+    const src = `<program>\n\${\n    type Phase:enum = { Idle, Done }\n}\nlet <ok:bool=false/>\nlet <phase:Phase=.Idle>\n<Idle rule=(.Done given (@ok)) zz=(1 +)/>\n<Done/>\n</>\n<p>\${@phase}</p>\n</program>\n`;
+    const cs = progErrs(src).map((d) => d.code);
+    expect(cs).toContain("E-PARSE-EXPR");
+    expect(cs).toContain("E-PARSE-EXPECTED");
+  });
+  test("a refused child, then a sibling's parse report on the same line: kept", () => {
+    const src = `\${ export type Phase:enum = { Idle, Loading, Done } }\nexport <card title:string>\n<div></div>let <q:int=(1 +)/>\n</>\nrenders <span>\${title}</span>\n`;
+    expect(errs(src).map((d) => d.code)).toEqual(["E-PARSE-DECL-BODY", "E-PARSE-EXPR", "E-PARSE-EXPECTED"]);
   });
 });

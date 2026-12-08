@@ -20,6 +20,15 @@
 // right after `match` begins its SUBJECT (base and impl#1 behaviour — impl#1 tokenizer.ts
 // MATCH_IDENTIFIER_TELL_TOKENS leaves them out); the SPEC question (§18.2's "operator" = a binary
 // value-use operator) is filed. The last describe pins the review's surviving mutants (M2 M3 M6 M14 M15 M16).
+//
+// s487 r2 (#2290 re-review): MED-1 — the no-arm refusal (parse.scrml matchMisreadIdx) fires only when the
+// brace directly follows the END of a value (valueEndIdx: a name, number, string, variant, literal keyword,
+// `)` / `]`) — PA option (b); after `?` / `:` / `=>` / `,` / `(` / `=` or an operator the brace opens a
+// value of the NAME reading (`match - 1 > 0 ? { a: 1 } : { a: 2 }`, as impl#1 reads it). Red at r1
+// ba35d96ad: every "tern-obj" case gave E-PARSE-EXPECTED twice. LOW-1 — `match match -x { … } { … }`: the
+// inner `match` is the keyword exactly when a SECOND arm-bearing brace follows its own (armBraceAfter);
+// red at r1. LOW-4 X12 — `~` lexes as no punctuation (TC.Other; §32's accumulator), so its disjunct in
+// the unary set was dead code: removed (the mutant no longer exists); X2 pinned below.
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -231,5 +240,74 @@ describe("the values run", () => {
 </program>
 `;
     expect(await run(src, ["c", "d"])).toEqual(["a", "1"]);
+  }, 60000);
+});
+
+// s487 r2 (#2290 re-review MED-1 / LOW-1 / LOW-4).
+describe("a brace after an operator is no arm block: the NAME `match` in a ternary with object arms (#2290 re-review MED-1)", () => {
+  const O = `    type O:struct = { a: int }`;
+  for (const [label, body] of [
+    ["`-` in a const initializer (repro-H tern-obj-minus)", `fn f(match: int) -> O { const o: O = match - 1 > 0 ? { a: 1 } : { a: 2 }; return o; }`],
+    ["`+` in a const initializer", `fn f(match: int) -> O { const o: O = match + 1 > 0 ? { a: 1 } : { a: 2 }; return o; }`],
+    ["`-` in a return", `fn f(match: int) -> O { return match - 1 > 0 ? { a: 1 } : { a: 2 }; }`],
+    ["`*` (a binary-only operator)", `fn f(match: int) -> O { return match * 2 > 0 ? { a: 1 } : { a: 2 }; }`],
+    ["`-` then a comparison and `&&` before `?`", `fn f(match: int, b: boolean) -> O { return match - 1 > 0 && b ? { a: 1 } : { a: 2 }; }`],
+  ]) {
+    test(label + " compiles clean", () => { clean(prog(`${O}
+    ${body}`)); });
+  }
+  test("a real `match` nested in an object arm of the NAME's ternary", () => {
+    clean(prog(`    type S:struct = { a: string }
+    fn f(match: int) -> S { return match - 1 > 0 ? { a: match match { 1 :> "x", else :> "y" } } : { a: "z" }; }`));
+  });
+  test("a no-arm brace right after a value is still refused by name: `match -x { }`, `match -(x) { }`, `match -xs[0] { }`, `match -1 { }`", () => {
+    for (const subj of ["-x", "-(x)", "-xs[0]", "-1"]) {
+      const src = prog(`    fn f(x: int, xs: int[]) -> int { match ${subj} { } return 1; }`);
+      expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
+      expect(errorsOf(src)[0]).toContain("carries no arm");
+    }
+  });
+  test("the object-arm ternary runs: the name's value picks the arm", async () => {
+    const src = `<program>
+\${
+    type O:struct = { a: int }
+    fn f(match: int) -> O { const o: O = match - 1 > 0 ? { a: 1 } : { a: 2 }; return o; }
+    fn g(n: int) -> int { const o: O = f(n); return o.a; }
+}
+<p id="e">\${g(5)}</p>
+<p id="f">\${g(0)}</p>
+</program>
+`;
+    expect(await run(src, ["e", "f"])).toEqual(["1", "2"]);
+  }, 60000);
+});
+
+describe("`match match …`: the inner `match` is the keyword exactly when a second arm-bearing brace follows (#2290 re-review LOW-1)", () => {
+  test("`match match -x { … } { … }` — two arm blocks: the inner is a match, the outer's subject", () => {
+    clean(prog(`    fn f(x: int) -> string { return match match -x { 1 :> 1, else :> 2 } { 1 :> "a", else :> "b" }; }`));
+  });
+  test("`match match - 1 { … }` — one arm block: the inner is the NAME, subtracted from (M15 stays)", () => {
+    clean(prog(`    fn f(match: int) -> string { return match match - 1 { 0 :> "z", _ :> "n" }; }`));
+  });
+  test("a following brace with no arm does not make the inner a keyword: `match match - 1 { … }` then a plain block", () => {
+    clean(prog(`    fn f(match: int) -> string { const s: string = match match - 1 { 0 :> "z", _ :> "n" }; if (match > 0) { return s; } return "q"; }`));
+  });
+  test("X2 — the exception is `-` / `+` only: `match match !b { … }` (one arm block) reads the inner as the keyword, so the outer lacks its arms", () => {
+    const es = errorsOf(prog(`    fn f(b: boolean) -> string { return match match !b { true :> "a", else :> "b" }; }`));
+    expect(es).toEqual(["E-PARSE-EXPECTED: expected `{` to open the `match` arms, found `;`"]);
+  });
+  test("`match match !b { … } { … }` is clean", () => {
+    clean(prog(`    fn f(b: boolean) -> string { return match match !b { true :> 1, else :> 2 } { 1 :> "a", else :> "b" }; }`));
+  });
+  test("the nested form runs", async () => {
+    const src = `<program>
+\${
+    fn g(x: int) -> string { return match match -x { -1 :> 1, else :> 2 } { 1 :> "one", else :> "two" }; }
+}
+<p id="g">\${g(1)}</p>
+<p id="h">\${g(3)}</p>
+</program>
+`;
+    expect(await run(src, ["g", "h"])).toEqual(["one", "two"]);
   }, 60000);
 });
