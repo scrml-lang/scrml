@@ -1615,13 +1615,21 @@ ${
     // it, so the previous token alone cannot decide `of .x` / `of /re/` either. A `.` or `/` touching
     // `of` reads the name (`of.value`, `of/2`); spaced, the keyword's operand (`for (x of .Items)`,
     // `for (x of /re/.exec(s))`).
+    // s487-parse-next2 (g-boot-match-contextual-identifier-s487) — `match` the same way. SPEC §18.2 makes
+    // it the name where it is "immediately followed by … `.`" or "an operator", and its keyword reading
+    // takes a subject — which may begin with a `.` (a leading-dot number `match .5 { … }`, a bare variant
+    // `match .A { … }`). A `.` touching `match` reads the name (`match.x`); spaced, the subject
+    // (parse.scrml matchKwIdx decides keyword vs name from there). A `/` after it divides, spaced or not.
     fn dotLastKind(st: LexState, cur: Cursor) -> TokenKind | not {
         const k: TokenKind | not = valueLastKind(st);
         if (k is not) return k;
         const c0: int = peekCode(cur, 0);
         if (c0 != 46 && c0 != 47) return k;
         const w: string = keywordName(k);
-        if (w != "as" && w != "of") return k;
+        if (w != "as" && w != "of" && w != "match") return k;
+        // (a `/` after `match` always divides: a regular expression is no scrml value — Appendix
+        // D.1 "no regular expression (until regex has a ruled type)" — so no subject begins with one)
+        if (w == "match" && c0 == 47) return kIdent(w);
         if (st.tokens[st.tokens.length - 1].span.end != cur.pos) return k;
         return kIdent(w);
     }

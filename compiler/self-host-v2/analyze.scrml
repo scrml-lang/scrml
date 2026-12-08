@@ -5768,6 +5768,13 @@ ${
         }
         const rg: RGraph = graphOf(te, g, ty, body, name, span, st);
         st = rg.st;
+        // s487 r2 (#2290 re-review MED-2) — a CHILD DECLARATION in the body of a program cell (where 2)
+        // or a child field (where 1): the bootstrap models one level of fields (a declaration's
+        // attributes and child fields), so it builds no field below one — the child declaration, its
+        // value, its checks and its graph were dropped with no word (§40.8). Refused by name (INTERIM,
+        // g-boot-field-child-decl-dropped-s487) — once, its validators with it (nestedDeclDiags);
+        // whether a valued field may carry nested fields at all is ⚑ O19 (§66.3).
+        if (where == 1 || where == 2) st = nestedDeclDiags(te.file, name, where, body, st);
         // s483 (g-boot-bare-sibling-read-not-derived-s483): `bare` — the sibling CELLS the initializer
         // reads by their bare names (userFields), as `@decl.name` tokens: a read like any `@` read, so
         // a locked field is DERIVED and a `let` one SEEDED (§66.9 rules 3–4), as `(@card.o)` makes it
@@ -6311,10 +6318,15 @@ ${
     // (O52 ruled: a state-child names a variant of the field's enum).
     // s478 — `name` / `span`: the field's (or the declaration's own value's) name and
     // opener, where a variant with no state-child is reported (E-ENGINE-STATE-CHILD-MISSING).
+    // s487 r1 (#2290 review M2) — a `<slot/>` in a declaration body is no state-child: §66.15.2 rule 3
+    // "a `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
+    // `renders`): E-DECL-SLOT-OUTSIDE-RENDERS" — reported here (declSlotDiags), never read as a variant.
     fn graphOf(te: TypeEnv, g: TypeInfo[], ty: Type, body: ADeclChild[], name: string, span: ASpan, st0: AS) -> RGraph {
-        let st: AS = st0;
+        let st: AS = declSlotDiags(te, body, st0);
         let children: AStateChild[] = [];
-        for (const c of body) { children = children.concat(stateChildOf(c)); }
+        for (const c of body) {
+            for (const s of stateChildOf(c)) { if (s.name != "slot") children = children.concat([s]); }
+        }
         let idles: AStateChild[] = [];
         for (const c of body) { idles = idles.concat(idleOf(c)); }
         if (children.length == 0) {
@@ -7290,6 +7302,79 @@ ${
         return st;
     }
 
+    // s487 r1 (#2290 review M2) — each `<slot/>` standing in a declaration body (graphOf, unbuiltBody).
+    fn declSlotDiags(te: TypeEnv, body: ADeclChild[], st0: AS) -> AS {
+        let st: AS = st0;
+        for (const c of body) {
+            for (const s of stateChildOf(c)) {
+                if (s.name == "slot") st = addDiag(st, te.file, s.span, "E-DECL-SLOT-OUTSIDE-RENDERS", "`<slot/>` stands outside a declaration's `renders` — it names no use, so it would render nothing (§66.15.2 rule 3, S473 D11). A slot marks where a USE's content goes; put it inside the `renders` of the declaration whose uses carry content");
+            }
+        }
+        return st;
+    }
+
+    // s487 r1 (#2290 review H1) — a user declaration whose own value is no field (ownValued: no own
+    // initializer, or one beside attributes / child fields) has no graph built (graphOf is never
+    // called on its body), so a state-child or `<onIdle>` there was dropped with no word. The parser
+    // refuses them by name in a valueless or `:struct` declaration (parse.scrml declFence); what
+    // reaches here — a `<slot/>` (E-DECL-SLOT-OUTSIDE-RENDERS), or any child of a declaration with
+    // an own `:T` / initializer beside its fields — is reported by name, never dropped.
+    // INTERIM (g-boot-decl-own-value-beside-fields-s487): the bootstrap builds no own value (so no
+    // transition graph) for a declaration that also has attributes or child fields.
+    // s487 r2 (#2290 re-review LOW-2) — ONE report per declaration, naming its children (not one per
+    // child), and none where the declaration is already refused whole: an own value or own type
+    // beside attributes is ⚑ O19 (o19Diags), so its body is not judged again (one report per fault).
+    fn unbuiltBodyDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
+        if (reservedElementName(d.name)) return st0;      // refused whole (E-NAME-COLLIDES-RESERVED)
+        let st: AS = declSlotDiags(te, d.body, st0);
+        if ((hasOwnValue(d.own) || hasOwnType(d)) && d.attrs.length > 0) return st;   // refused whole (O19)
+        st = engineChildDiags(te, d, st);
+        let kids: AStateChild[] = [];
+        for (const c of d.body) {
+            for (const s of stateChildOf(c).concat(idleOf(c))) {
+                if (s.name != "slot" && s.name != "engine") kids = kids.concat([s]);
+            }
+        }
+        if (kids.length == 0) return st;
+        let names: string = "";
+        for (const k of kids) {
+            if (names != "") names = names + ", ";
+            names = names + "`<" + k.name + ">`";
+        }
+        let these: string = "this child";
+        if (kids.length > 1) these = "these children";
+        return addDiag(st, te.file, kids[0].span, "E-BOOTSTRAP-UNSUPPORTED", names + " in the body of `<" + d.name + ">` — the bootstrap builds no transition graph on `<" + d.name + ">`'s own value (it has no own initializer, or child fields beside one), so " + these + " would be dropped (INTERIM, g-boot-decl-own-value-beside-fields-s487). Move the state onto a child field (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
+    }
+
+    // s487 r2 (#2290 re-review LOW-3) — an `<engine>` in a USER declaration's body (userFields: a
+    // top-level declaration, or one nested in a program body) is §34's E-COMPONENT-ENGINE-SCOPE:
+    // "A component declaration body contains an `<engine>` element. Engines are singletons;
+    // instantiating a component multiple times would produce multiple 'singletons'" — the code the
+    // parser gives it in a valueless or `:struct` body (parse.scrml strayStateChild), now for a
+    // valued or unbuilt one too (it was E-DECL-STATE-CHILD / E-BOOTSTRAP-UNSUPPORTED). A program cell
+    // is no component (it is the program's one value): there it stays a state-child naming no
+    // variant (graphOf, E-DECL-STATE-CHILD).
+    fn engineChildDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const c of d.body) {
+            for (const s of stateChildOf(c)) {
+                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
+            }
+        }
+        return st;
+    }
+
+    // A declaration body without its `<engine>` children (engineChildDiags reported them).
+    fn withoutEngines(body: ADeclChild[]) -> ADeclChild[] {
+        let out: ADeclChild[] = [];
+        for (const c of body) {
+            let eng = false;
+            for (const s of stateChildOf(c)) { if (s.name == "engine") eng = true; }
+            if (!eng) out = out.concat([c]);
+        }
+        return out;
+    }
+
     fn stateChildOf(c: ADeclChild) -> AStateChild[] {
         return match c {
             .StateChild(s: s) :> [s],
@@ -7469,9 +7554,12 @@ ${
         // table, no surface-name check). `@count` reads it (resolveAtOf), a write in the defining file
         // writes it (placeAt, §66.14 rule 2); another file's write stays refused (⚑ O2 / O39).
         if (ownValued(te, d)) {
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
+            st = engineChildDiags(te, d, st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, withoutEngines(d.body), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
+        } else {
+            st = unbuiltBodyDiags(te, d, st);
         }
         return { fs: out, st: st };
     }
@@ -9636,9 +9724,8 @@ ${
                 } else {
                     st = o19Diags(s.file, d, st);
                     st = openerWordDiags(teAt(te, s.file), s.file, fileErrs(files, s.file), d, false, st);
-                    // s444 Phase B: a user declaration's OWN validators, and a field's below depth 1
+                    // s444 Phase B: a user declaration's OWN validators (a field's below depth 1: fieldOf, nestedDeclDiags)
                     if (d.validators.length > 0) st = addDiag(st, s.file, d.validators[0].span, "E-BOOTSTRAP-UNSUPPORTED", "validators on `<" + d.name + ">`'s own opener bind its own value (§66.4 rule 3) — a user declaration's own value is not bindable in the bootstrap; put them on a child field");
-                    for (const c of childFields(d.body)) { st = deepValidatorDiags(s.file, c.body, st); }
                 }
             }
             const p: AProgram | not = s.p;
@@ -9666,7 +9753,6 @@ ${
                             st = addDiag(st, s.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + c.name + ":" + ownTypeName(c) + " …/>` is a named shared instance of `<" + ownTypeName(c) + ">` (§66.8.2) — not in the bootstrap");
                         }
                         if (!isNestedUserDecl(c) && declNames.indexOf(ownTypeName(c)) < 0) st = openerWordDiags(teAt(te, s.file), s.file, fileErrs(files, s.file), c, s.isProgram, st);
-                        if (!isNestedUserDecl(c)) st = deepValidatorDiags(s.file, c.body, st);
                     }
                 }
             }
@@ -9682,11 +9768,18 @@ ${
     // not opener words — it is refused as a whole, namedInstanceDiags.)
     // s444 Phase B: validators on a declaration nested BELOW a child field (the
     // bootstrap models one level of child fields) are refused, never dropped.
-    fn deepValidatorDiags(file: string, body: ADeclChild[], st0: AS) -> AS {
+    // s487 r2 (#2290 re-review MED-2): so is the nested declaration itself — its value, graph and
+    // checks were dropped too (only its validators were refused). fieldOf refuses each child
+    // declaration of a child field (where 1) or a program cell (where 2) by name, ONCE: its
+    // validators and its own nested declarations go with it (one report per fault).
+    fn nestedDeclDiags(file: string, owner: string, where: int, body: ADeclChild[], st0: AS) -> AS {
         let st: AS = st0;
+        let what: string = "a program cell (`" + owner + "`)";
+        if (where == 1) what = "a child field (`" + owner + "`)";
         for (const g of childFields(body)) {
-            if (g.validators.length > 0) st = addDiag(st, file, g.validators[0].span, "E-BOOTSTRAP-UNSUPPORTED", "validators on `<" + g.name + ">` (a field nested below a child field) are not in the bootstrap");
-            st = deepValidatorDiags(file, g.body, st);
+            let vals: string = "";
+            if (g.validators.length > 0) vals = ", its validators";
+            st = addDiag(st, file, g.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + g.name + ">` is a field nested below " + what + " — the bootstrap builds one level of fields, so `" + g.name + "` (its value" + vals + ", its children and their checks) would be dropped (INTERIM, g-boot-field-child-decl-dropped-s487; whether a valued declaration carries nested fields is ⚑ O19, §66.3). Move it up one level — a sibling of `<" + owner + ">` (a child field of the same declaration, or a program cell)");
         }
         return st;
     }
