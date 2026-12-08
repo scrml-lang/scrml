@@ -292,6 +292,9 @@ describe("`match match …`: the inner `match` is the keyword exactly when a sec
   test("a following brace with no arm does not make the inner a keyword: `match match - 1 { … }` then a plain block", () => {
     clean(prog(`    fn f(match: int) -> string { const s: string = match match - 1 { 0 :> "z", _ :> "n" }; if (match > 0) { return s; } return "q"; }`));
   });
+  test("a brace with NO arm directly after the arm block (a block statement) keeps the inner `match` the name", () => {
+    clean(prog(`    fn f(match: int) -> int { let r: int = 0; match match - 1 { 0 :> { r = 1; }, _ :> { r = 2; } } { r = r + 1; } return r; }`));
+  });
   test("X2 — the exception is `-` / `+` only: `match match !b { … }` (one arm block) reads the inner as the keyword, so the outer lacks its arms", () => {
     const es = errorsOf(prog(`    fn f(b: boolean) -> string { return match match !b { true :> "a", else :> "b" }; }`));
     expect(es).toEqual(["E-PARSE-EXPECTED: expected `{` to open the `match` arms, found `;`"]);
