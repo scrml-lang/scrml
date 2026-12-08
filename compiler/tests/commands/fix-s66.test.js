@@ -2950,7 +2950,7 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
 // is rewritten and the error carries to the twin (`reactive/name-collides-state-pos`, the §6.1.3 worked
 // example, twins again; the bootstrap rejects it with the same code). Every other mode refuses; the
 // shapes impl#1 compiles (a `for` binder, a block-declared `function`) are refused in every mode.
-describe("§31b S487 — a block / function-local binding of a cell's name: one §6.1.3 E-NAME-COLLIDES-STATE blocker, never rewritten", () => {
+describe("§31b S487 — a block / function-local binding of a cell's name: one §6.1.3 E-NAME-COLLIDES-STATE blocker, never rewritten (twin mode: rewritten where impl#1 rejects every such local itself, r2)", () => {
   const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
   const MODES = [
     ["verify", { filePath: "t.scrml", rules: NO_TERMINATORS }],
