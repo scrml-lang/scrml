@@ -2904,6 +2904,35 @@ ${ function example() {
 
 **E-NAME-COLLIDES-STATE** (compile error): A local identifier declaration uses the same name as a registered state cell in scope. Local names cannot shadow state names. See §34.
 
+> ⚑ **OPEN (not ruled) — a function parameter, or a function nested in a function, named like a cell (Amendment
+> S487, spec-text2).** Is `function f(count) { … }` beside a cell `count` — or a `function count() { … }`
+> declared inside another function's body — `E-NAME-COLLIDES-STATE`?
+> - **What the SPEC says.** This section: *"**E-NAME-COLLIDES-STATE** (compile error): A local identifier
+>   declaration uses the same name as a registered state cell in scope. Local names cannot shadow state names."*
+>   §7.6 narrows the S473 D14 reading to `let` / `const` / `lin` and leaves these two open: *"a LOCAL — a `let` /
+>   `const` / `lin` declared inside a function body (at any nesting depth) — with the name of a reactive cell in
+>   scope is `E-NAME-COLLIDES-STATE` (§6.1.3), exactly as at file scope. *(Parameters and nested `function`
+>   declarations are not decided by this ruling.)*"* The ruling itself (S473 D14): *"a function-body local named
+>   like a cell is an error (S55 stands)."*
+> - **What the front ends do (measured S487, origin/main 6977b6fc9).** impl#1 compiles both with no diagnostic.
+>   The bootstrap compiles the parameter, and refuses the nested function `E-BOOTSTRAP-UNSUPPORTED` (INTERIM;
+>   its message: *"§7.6 rules a LOCAL named like a cell E-NAME-COLLIDES-STATE and leaves "nested `function`
+>   declarations" undecided (S473 D14); the bootstrap refuses it (INTERIM; ruling owed)"*). `scrml fix --s66`
+>   passes both through, rewriting the cell with no blocker in every mode (PR #2293, open at this writing; its
+>   "what this still does not see" list names them).
+> - **PA recommendation (NOT a ruling):** a parameter named like a cell is legal. A parameter list is a fresh
+>   scope the author names on purpose at the function head, and every read of the cell inside it is still the
+>   explicit `@count` (§6.1), so nothing becomes ambiguous; §6.1.3's rule and its example target `let` / `const`
+>   locals declared in a body. The recommendation does not cover the nested `function`; it stays open with the
+>   parameter until the owner rules.
+> - **Until ruled:** no front end SHALL invent a new diagnostic for either shape; the bootstrap's INTERIM refusal of
+>   the nested function stands (it fails closed).
+>
+> **Provenance:** ruling:user-voice-scrml.md S473 "⭐ RULED — S473 SPEC-coverage audit decisions D1–D34, all PA
+> recs" D14 (quoted above) · §7.6's S473 D14 statement (quoted above) · lane:s487-spec-text2 (the folded S487
+> item "#2293 r2: a function parameter or a function nested in a function named like a cell") · supersedes:
+> nothing · **Direction of change:** inert (records an open question; no front end changes).
+
 #### 6.1.4 Why Two Forms?
 
 The two-form discipline exists for three reasons:
