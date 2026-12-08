@@ -131,17 +131,22 @@ describe("#2259 NIT-1 — `?.` before a digit is `?` then the number (ECMA-262 �
 describe("#2259 NIT-2 — an unparenthesized `in` in a counted head's initializer is not JavaScript", () => {
   const inMsgs = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").map((d) => d.message);
 
-  test("`for (let i = \"a\" in {}; i; )`: named as the SyntaxError it is, never \"valid JavaScript\" (red on #2259)", () => {
+  // s487-parse-q8 r1 (#2276 review MED-1, PA decision): the head's report stays
+  // E-BOOTSTRAP-UNSUPPORTED, INTERIM — SPEC is silent on the position, so it is an unbuilt form.
+  const headMsgs = (src) => inMsgs(src).filter((m) => m.includes("in the initializer of a counted"));
+
+  test("`for (let i = \"a\" in {}; i; )`: the head's INTERIM refusal, never \"valid JavaScript\" (red on #2259)", () => {
     const ms = inMsgs(fnBody('for (let i = "a" in {}; i; ) {}'));
     expect(ms.length).toBe(1);
-    expect(ms[0]).toContain("unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript");
+    expect(ms[0]).toContain("unparenthesized in the initializer of a counted `for (init; cond; step)` head is not in the bootstrap yet (INTERIM");
+    expect(ms[0]).toContain("`let i = (k in o)`");
     expect(ms[0]).not.toContain("valid JavaScript");
   });
 
   test("the assignment initializer is the same (`for (i = k in o; …)`)", () => {
-    const ms = inMsgs(fnBody('let i = false; for (i = "a" in {}; i; ) {}'));
+    const ms = headMsgs(fnBody('let i = false; for (i = "a" in {}; i; ) {}'));
     expect(ms.length).toBe(1);
-    expect(ms[0]).toContain("is not JavaScript");
+    expect(ms[0]).toContain("INTERIM: g-boot-expr-typeof-in-operators-s487");
   });
 
   test("parenthesized, it is the `in` operator: the INTERIM refusal as before", () => {
@@ -189,7 +194,8 @@ describe("#2259 NIT-3 — a spaced minus in an arm head is refused by name (no \
   });
 
   test("an empty arm body says it found nothing (was \"found ``\")", () => {
-    expect(msgs(armProg("int", "5 :> "))).toEqual(["E-PARSE-EXPR: expected an expression, found nothing (the text ends here)"]);
+    // s487-parse-q8 (#2263 review NIT-2): the ARM ends there, not the text
+    expect(msgs(armProg("int", "5 :> "))).toEqual(["E-PARSE-EXPR: expected an expression, found nothing (the arm ends here)"]);
   });
 
   test("the end of the file: `expected `}`, found nothing` (was \"found ``\")", () => {

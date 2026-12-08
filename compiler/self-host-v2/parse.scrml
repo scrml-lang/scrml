@@ -382,7 +382,9 @@ ${
     // s487-parse-fixes (#2259 review NIT-3) — the token a message says it found: quoted (an
     // invisible character escaped, lex.scrml shownFound), or, at the end of the tokens read (the
     // end of the file, an empty arm body), "nothing" — never an empty quote "found ``".
+    // s487-parse-q8 (#2263 review NIT-2): an arm body's end (armEndTokAt) says so.
     fn foundTok(t: PTok) -> string {
+        if (t.cls == TC.End && t.v != "") return "nothing (" + t.v + " ends here)";
         if (t.cls == TC.End) return "nothing (the text ends here)";
         return "`" + shownFound(t.text) + "`";
     }
@@ -1680,7 +1682,7 @@ ${
                     // also emit E-SYNTAX-011 when a `|` after an arm pattern is followed by
                     // something that is not a pattern (`.Admin | p.active :> …`): that is the
                     // same guard, spelled with a pipe."
-                    t = diagAt(t, "E-SYNTAX-011", "a match arm has no guard clause in v1 (§18.10): `| " + cur(adv(t)).text + "…` after the arm's pattern is a guard, not a second pattern — match the variant, then branch inside the arm body", c);
+                    t = diagAt(t, "E-SYNTAX-011", "a match arm has no guard clause in v1 (§18.10): `| " + shownFound(cur(adv(t)).text) + "…` after the arm's pattern is a guard, not a second pattern — match the variant, then branch inside the arm body", c);
                     // s482: the head runs on past a line that ends in `|` (skipAltHead), as an alternation's does
                     t = skipAltHead(t, c.line);
                     if (sepAt(t, 0)) t = adv(t);
@@ -2196,26 +2198,13 @@ ${
         // s482 — or one alternate of an alternation (`not | .A`, `"a" | "b"`, `1 | -1`, §18.2):
         // followed by a `|` (altBarAt) as well as by the separator
         if ((a.cls == TC.Ident || a.cls == TC.Keyword) && a.v == "not" && (sepAt(tp, 1) || altBarAt(tp, 1))) return { pat: APat.PNot, tp: adv(tp) };
-        // s487-parse-next — a leading-dot number (`.5 :>`, `-.5 :>`) as the pattern stands where a
-        // `.Variant` does (§18): refused by name (INTERIM) and kept as the literal pattern it is
-        // (the file is refused by the report; analysis reads the arm as the number, so nothing
-        // cascades), so the arm list reads on; `0.5 :>` is the literal pattern. A malformed one
-        // (`.5x :>`) is the literal arm's, below: refused once with its reason.
-        const neg: boolean = tk(a, "-") && touching(a, b);
-        let dn: PTok = a;
-        let dw: int = 1;
-        if (neg) {
-            dn = b;
-            dw = 2;
-        }
-        if (dn.cls == TC.Num && dotNumTok(dn) && (sepAt(tp, dw) || altBarAt(tp, dw))) {
-            let sign: string = "";
-            if (neg) sign = "-";
-            const dd: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "a leading-dot number `" + sign + dn.text + "` as an arm's pattern stands where a `.Variant` does (§18), and the bootstrap does not read it there (INTERIM) — write it with its leading zero: `" + sign + "0" + dn.text + " :>`", dn);
-            const rd: RExpr = mkE(advN(dd, dw), a.start, AExprK.Num(sign + dn.v));
-            return { pat: APat.PLit(rd.e), tp: rd.tp };
-        }
         // s469 — a literal arm (§18.16.1: a string, number or boolean literal)
+        // s487-parse-q8 (owner ruling Q8) — a leading-dot number (`.5 :>`, `-.5 :>`) is one too:
+        // §18.16.2 "Number literal arms are numeric literals in arm-pattern position", and the
+        // lexer reads `.5` as ONE number token (lex.scrml .SawDotNumber), never `.` + a name, so it
+        // never meets the `.Variant` reads above (§14.4: "Enum variant names SHALL begin with an
+        // uppercase letter"). Read here and by the `-` arm below as the number it is (analyze keys
+        // a number arm by its value, litInfo: `.5` and `0.5` are one pattern).
         // s486-parse-literals: a malformed numeric literal (`0x :>`, `017 :>`) is read where a
         // literal is, so parsePrimary refuses it once, at the literal (numLitWhy)
         if ((a.cls == TC.Str || numLike(a) || ((a.cls == TC.Keyword || a.cls == TC.Ident) && (a.v == "true" || a.v == "false"))) && (sepAt(tp, 1) || altBarAt(tp, 1))) {
@@ -2527,7 +2516,7 @@ ${
             }
         }
         const end: int = armEnd(tp);
-        const sub: TP = { toks: tp.toks.slice(0, end).concat([endTokAt(tp.toks[end])]), i: tp.i, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn };
+        const sub: TP = { toks: tp.toks.slice(0, end).concat([armEndTokAt(tp.toks[end])]), i: tp.i, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn };
         // §18.2 `leave-stmt` (S462, ruling dpa-068 W1): `arm-body ::= expression |
         // block-body | leave-stmt`. A bare `fail <variant>` / `return [expr]` arm is
         // a one-statement block — it leaves the function exactly as `{ fail … }` /
@@ -3004,6 +2993,13 @@ ${
 
     fn endTokAt(x: PTok) -> PTok {
         return { cls: TC.End, v: "", text: "", start: x.start, end: x.start, line: x.line, bad: "" };
+    }
+
+    // s487-parse-q8 (#2263 review NIT-2) — the end of an arm body's token slice: an End whose `v`
+    // names what ends there, so a message that found nothing says the ARM ends (foundTok), not
+    // the text — the file goes on after it.
+    fn armEndTokAt(x: PTok) -> PTok {
+        return { cls: TC.End, v: "the arm", text: "", start: x.start, end: x.start, line: x.line, bad: "" };
     }
 
     fn sqlOf(k: AExprK) -> ASql | not {
@@ -6969,8 +6965,17 @@ ${
     // wordOpRefusal's report there ("valid JavaScript in a logic body") is reworded to say so.
     // Inside a `(`, `[`, `{` or template slot the operator is allowed again ([+In]) and keeps
     // its own report. (An arrow's concise body inherits [~In], so it stays at depth 0.)
+    // s487-parse-q8 (#2263 review NIT-1): so is a conditional's MIDDLE operand —
+    // `ConditionalExpression[In] : ShortCircuitExpression[?In] ? AssignmentExpression[+In] :
+    // AssignmentExpression[?In]` (ECMA-262 §13.14) — from a spaced `?` (the conditional; a glued
+    // one is propagation, §7.2.2 rule 4) to its `:`; `mid` counts the open ones. A `:` with none
+    // open is a type annotation's. The report stays E-BOOTSTRAP-UNSUPPORTED (INTERIM, fails
+    // closed): SPEC is silent on the position (§49.2.1 `for-init` has no `[~In]`), so it is an
+    // unbuilt form, not a permanent error — the capable path builds `in` and prints the
+    // initializer's `in` parenthesized (g-boot-expr-typeof-in-operators-s487; #2276 review MED-1).
     fn forInitIn(tp: TP, from: int) -> TP {
         let depth: int = 0;
+        let mid: int = 0;
         let at: int = -1;
         let i: int = from;
         for (; i < tp.i && i < tp.toks.length; ) {
@@ -6980,15 +6985,17 @@ ${
             if (x.cls == TC.Punct) {
                 if (tk(x, "(") || tk(x, "[") || tk(x, "{")) depth = depth + 1;
                 if (tk(x, ")") || tk(x, "]") || tk(x, "}")) depth = depth - 1;
+                if (depth == 0 && tk(x, "?") && i > from && !touching(tp.toks[i - 1], x)) mid = mid + 1;
+                if (depth == 0 && tk(x, ":") && mid > 0) mid = mid - 1;
             }
-            if (at < 0 && depth == 0 && isWordOp(x) && x.v == "in") at = x.start;
+            if (at < 0 && depth == 0 && mid == 0 && isWordOp(x) && x.v == "in") at = x.start;
             i = i + 1;
         }
         if (at < 0) return tp;
         let out: Diag[] = [];
         for (const d of tp.diags) {
             if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == at && d.message.startsWith("the `in` operator is not in the bootstrap yet")) {
-                out = out.concat([newDiag(d.code, "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not JavaScript — ECMAScript reads that initializer without the `in` operator (so `for (let i = \"a\" in {}; i; )` is a JavaScript SyntaxError); to test a key, parenthesize it: `let i = (k in o)`. The `in` operator itself is not in the bootstrap yet (INTERIM: g-boot-expr-typeof-in-operators-s487)", d.file, d.span)]);
+                out = out.concat([newDiag(d.code, "an `in` that stands unparenthesized in the initializer of a counted `for (init; cond; step)` head is not in the bootstrap yet (INTERIM: g-boot-expr-typeof-in-operators-s487) — JavaScript reads that initializer without the `in` operator, so this position waits on the operator being built and printed parenthesized; until then write the test parenthesized: `let i = (k in o)`", d.file, d.span)]);
             } else {
                 out = out.concat([d]);
             }
@@ -10785,6 +10792,9 @@ ${
     fn parseCssNode(mp: MP) -> RCss {
         const r: CssParsed = parseCssBlock(mp.src, mp.pos, mp.nid);
         let m: MP = { src: mp.src, pos: r.end, nid: r.nid, diags: mp.diags, file: mp.file, hoist: mp.hoist, dbFns: mp.dbFns, hosts: mp.hosts, pages: mp.pages, eps: mp.eps, chans: mp.chans, onchs: mp.onchs, schemaN: mp.schemaN, tables: mp.tables, ns: mp.ns, lim: mp.lim, slash: mp.slash };
+        // s487-parse-q8 (#2263 review LOW-1; r1 #2276 LOW-2): css-syntax.scrml names a found
+        // character at its own found-text quotes (lex.scrml shownFound: `\u{200B} color`); the
+        // author text around them (a selector, a property name) is passed through as written
         for (const e of r.errs) { m = mDiag(m, e.code, e.text, e.start, e.end); }
         const n: ANode = { nid: m.nid, span: r.css.span, k: ANodeK.Css(r.css) };
         return { n: n, mp: mBump(m) };
@@ -12832,8 +12842,10 @@ ${
         return m;
     }
 
+    // s487-parse-q8 (#2263 review LOW-1): the character after the backslash is the one found,
+    // named as every found character is (lex.scrml shownFound: `\\u{200B}`), never printed raw.
     fn malformedEscMsg(esc: string) -> string {
-        return "malformed escape `" + esc + "` in a display-text literal: the escapes are `\\\"`, `\\\\` and `\\" + interpOpen() + "` — write `\\\\` for a literal backslash (§4.18.3)";
+        return "malformed escape `" + esc.substring(0, 1) + shownFound(esc.substring(1, esc.length)) + "` in a display-text literal: the escapes are `\\\"`, `\\\\` and `\\" + interpOpen() + "` — write `\\\\` for a literal backslash (§4.18.3)";
     }
 
     type RCook:struct = { text: string, mp: MP }

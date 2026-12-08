@@ -46,6 +46,12 @@ ${
     import { SimpleSel, Combinator, Compound, SelLink, ComplexSel } from "./core.scrml";
     import { ASpan, ACssRef, ACssPart, ACssDecl, ACssRule, ACssItem, ACss, mkSpan } from "./ast.scrml";
     import { ApplyKind, TwApply, resolveApply, isJsSpace } from "./tailwind.scrml";
+    // s487-parse-q8 r1 (#2276 review LOW-2): a FOUND character / text quote is named through
+    // lex.scrml shownFound (an invisible character as its escape, `\u{200B}`); author text
+    // quoted around it (a selector, a property in "the value of `p`", a name before a missing
+    // `;`) is left as written — its ZWJ / combining marks too. The bidi controls are escaped in
+    // every message by ast.scrml newDiag, so a quote here needs nothing more for them.
+    import { shownFound } from "./lex.scrml";
 
     fn LB() -> string { return "{"; }
     fn RB() -> string { return "}"; }
@@ -687,7 +693,7 @@ ${
         if (t.length == 0) return complexErr("an empty selector (a stray `,`?)");
         const head: CompR = parseCompound(t, 0);
         if (head.err.length > 0) return complexErr(head.err);
-        if (head.parts.length == 0) return complexErr("unexpected `" + charAt(t, 0) + "`");
+        if (head.parts.length == 0) return complexErr("unexpected `" + shownFound(charAt(t, 0)) + "`");
         let links: SelLink[] = [];
         let j: int = head.next;
         for (; j < t.length; ) {
@@ -704,13 +710,13 @@ ${
                     j = j + 1;
                     for (; j < t.length && isSpace(charAt(t, j)); ) { j = j + 1; }
                 } else if (!sawSpace) {
-                    return complexErr("unexpected `" + charAt(t, j) + "`");
+                    return complexErr("unexpected `" + shownFound(charAt(t, j)) + "`");
                 }
                 const next: CompR = parseCompound(t, j);
                 if (next.err.length > 0) return complexErr(next.err);
                 if (next.parts.length == 0) {
                     if (j >= t.length) return complexErr("a combinator with nothing after it");
-                    return complexErr("unexpected `" + charAt(t, j) + "`");
+                    return complexErr("unexpected `" + shownFound(charAt(t, j)) + "`");
                 }
                 links = links.concat([{ comb: comb, target: { parts: next.parts } }]);
                 j = next.next;
@@ -892,14 +898,14 @@ ${
             const eq: int = sepAt(s, i, stop, "=");
             if (eq < 0) {
                 const text: string = stripComments(s.substring(i, stop)).trim();
-                return { d: not, cs: withErr(cs, syntax("`" + text + "` is not a declaration — write `property: value;`" + (inRule ? "" : " (or a selector rule `selector { … }`)"), i, stop)) };
+                return { d: not, cs: withErr(cs, syntax("`" + shownFound(text) + "` is not a declaration — write `property: value;`" + (inRule ? "" : " (or a selector rule `selector { … }`)"), i, stop)) };
             }
             const name: string = stripComments(s.substring(i, eq)).trim();
             if (!inRule) {
                 return { d: not, cs: withErr(cs, syntax("the §25.2 definition `" + name + " = …` stands only inside a selector rule — write it in a rule, or as `--" + name + ": …;`", i, eq + 1)) };
             }
             if (readName(name, 0) != name || name.length == 0 || isDigit(charAt(name, 0))) {
-                return { d: not, cs: withErr(cs, syntax("`" + name + "` is not a CSS variable name (§25.2: `name = value;`)", i, eq)) };
+                return { d: not, cs: withErr(cs, syntax("`" + shownFound(name) + "` is not a CSS variable name (§25.2: `name = value;`)", i, eq)) };
             }
             prop = "--" + name;
             valueAt = eq + 1;
@@ -909,7 +915,7 @@ ${
             valueAt = colon + 1;
             sepPos = colon;
             if (!isPropName(prop)) {
-                let shown: string = prop;
+                let shown: string = shownFound(prop);
                 if (shown.length == 0) shown = "(nothing)";
                 return { d: not, cs: withErr(cs, syntax("`" + shown + "` is not a CSS property name — a declaration is `property: value;`", i, colon)) };
             }
