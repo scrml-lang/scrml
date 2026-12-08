@@ -11,7 +11,7 @@
 // ast.scrml `newDiag` is the one Diag constructor and reads `severityOf`. The
 // code's prefix is not the severity (§34 makes E-DG-002 a Warning, many W- Info).
 //
-// 473 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
+// 479 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
 // generator's PROVISIONAL table: none); 36 without one (FAIL-CLOSED Error):
 //   E-ASSIGN-CONST — no §34 row
 //   E-ASSIGN-TARGET — no §34 row
@@ -217,9 +217,14 @@ ${
             "E-ENDPOINT-PATH-INVALID" :> Severity.Error,
             "E-ENDPOINT-PATH-MISSING" :> Severity.Error,
             "E-ENDPOINT-ROUTE-DUPLICATE" :> Severity.Error,
+            "E-ENGINE-014" :> Severity.Error,
             "E-ENGINE-EFFECT-AMBIGUOUS" :> Severity.Error,
             "E-ENGINE-EFFECT-NOT-INTERPOLATED" :> Severity.Error,
             "E-ENGINE-MOUNT-NOT-ENGINE" :> Severity.Error,
+            "E-ENGINE-PAYLOAD-ARITY-MISMATCH" :> Severity.Error,
+            "E-ENGINE-PAYLOAD-ON-UNIT-VARIANT" :> Severity.Error,
+            "E-ENGINE-PAYLOAD-RESERVED-COLLISION" :> Severity.Error,
+            "E-ENGINE-RULE-GUARD-UNPARENTHESIZED" :> Severity.Error,
             "E-ENGINE-RULE-LEGACY-SYNTAX" :> Severity.Error,
             "E-ENGINE-RULE-QUOTED" :> Severity.Error,
             "E-ENGINE-STATE-CHILD-MISSING" :> Severity.Error,
@@ -509,6 +514,7 @@ ${
             "E-TYPE-004" :> Severity.Error,
             "E-TYPE-020" :> Severity.Error,
             "E-TYPE-021" :> Severity.Error,
+            "E-TYPE-022" :> Severity.Error,
             "E-TYPE-023" :> Severity.Error,
             "E-TYPE-024" :> Severity.Error,
             "E-TYPE-028" :> Severity.Error,
