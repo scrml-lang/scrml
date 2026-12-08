@@ -6,9 +6,9 @@
     ${
       function getItems(id) {
         const u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        const items = [{ label: "a" }];
-        items.find(e => e.label == "a").label = u.passwordHash;
-        return items;
+        const list = [{ label: "a" }];
+        list.find(e => e.label == "a").label = u.passwordHash;
+        return list;
       }
     }
   </db>
