@@ -7321,17 +7321,58 @@ ${
     // an own `:T` / initializer beside its fields — is reported by name, never dropped.
     // INTERIM (g-boot-decl-own-value-beside-fields-s487): the bootstrap builds no own value (so no
     // transition graph) for a declaration that also has attributes or child fields.
+    // s487 r2 (#2290 re-review LOW-2) — ONE report per declaration, naming its children (not one per
+    // child), and none where the declaration is already refused whole: an own value or own type
+    // beside attributes is ⚑ O19 (o19Diags), so its body is not judged again (one report per fault).
     fn unbuiltBodyDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
         if (reservedElementName(d.name)) return st0;      // refused whole (E-NAME-COLLIDES-RESERVED)
         let st: AS = declSlotDiags(te, d.body, st0);
+        if ((hasOwnValue(d.own) || hasOwnType(d)) && d.attrs.length > 0) return st;   // refused whole (O19)
+        st = engineChildDiags(te, d, st);
+        let kids: AStateChild[] = [];
         for (const c of d.body) {
             for (const s of stateChildOf(c).concat(idleOf(c))) {
-                if (s.name != "slot") {
-                    st = addDiag(st, te.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + s.name + ">` in the body of `<" + d.name + ">` — the bootstrap builds no transition graph on `<" + d.name + ">`'s own value (it has no own initializer, or attributes / child fields beside one), so this child would be dropped (INTERIM, g-boot-decl-own-value-beside-fields-s487). Move the state onto a child field (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
-                }
+                if (s.name != "slot" && s.name != "engine") kids = kids.concat([s]);
+            }
+        }
+        if (kids.length == 0) return st;
+        let names: string = "";
+        for (const k of kids) {
+            if (names != "") names = names + ", ";
+            names = names + "`<" + k.name + ">`";
+        }
+        let these: string = "this child";
+        if (kids.length > 1) these = "these children";
+        return addDiag(st, te.file, kids[0].span, "E-BOOTSTRAP-UNSUPPORTED", names + " in the body of `<" + d.name + ">` — the bootstrap builds no transition graph on `<" + d.name + ">`'s own value (it has no own initializer, or child fields beside one), so " + these + " would be dropped (INTERIM, g-boot-decl-own-value-beside-fields-s487). Move the state onto a child field (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
+    }
+
+    // s487 r2 (#2290 re-review LOW-3) — an `<engine>` in a USER declaration's body (userFields: a
+    // top-level declaration, or one nested in a program body) is §34's E-COMPONENT-ENGINE-SCOPE:
+    // "A component declaration body contains an `<engine>` element. Engines are singletons;
+    // instantiating a component multiple times would produce multiple 'singletons'" — the code the
+    // parser gives it in a valueless or `:struct` body (parse.scrml strayStateChild), now for a
+    // valued or unbuilt one too (it was E-DECL-STATE-CHILD / E-BOOTSTRAP-UNSUPPORTED). A program cell
+    // is no component (it is the program's one value): there it stays a state-child naming no
+    // variant (graphOf, E-DECL-STATE-CHILD).
+    fn engineChildDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const c of d.body) {
+            for (const s of stateChildOf(c)) {
+                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
             }
         }
         return st;
+    }
+
+    // A declaration body without its `<engine>` children (engineChildDiags reported them).
+    fn withoutEngines(body: ADeclChild[]) -> ADeclChild[] {
+        let out: ADeclChild[] = [];
+        for (const c of body) {
+            let eng = false;
+            for (const s of stateChildOf(c)) { if (s.name == "engine") eng = true; }
+            if (!eng) out = out.concat([c]);
+        }
+        return out;
     }
 
     fn stateChildOf(c: ADeclChild) -> AStateChild[] {
@@ -7513,7 +7554,8 @@ ${
         // table, no surface-name check). `@count` reads it (resolveAtOf), a write in the defining file
         // writes it (placeAt, §66.14 rule 2); another file's write stays refused (⚑ O2 / O39).
         if (ownValued(te, d)) {
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
+            st = engineChildDiags(te, d, st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, withoutEngines(d.body), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
         } else {
