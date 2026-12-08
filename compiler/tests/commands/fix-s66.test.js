@@ -3414,3 +3414,106 @@ describe("§36 S487 r1 — engine-machine: the #2280 review", () => {
     expect(out).not.toContain("\r\n\r\n");
   });
 });
+
+// S487 lane s487-fix-translator4 r2 — the #2280 S239 re-review (r1). HIGH-R1: a template literal hid
+// every later name from identMentions (a quote, `//` or `/*` in its text) — a guard or effect holding a
+// backtick is refused by name. LOW-R1: a rewrite whose OUTPUT names an untranslated machine (an
+// inferred `<r> = @ph` → `let <r:Flow=@ph/>`) is withdrawn. LOW-R2: a `\` outside a string (an
+// identifier escape) is refused. NIT-R1: `<machine name=…>` is in the text scan. NIT-R3: a regex after
+// a keyword is pinned.
+describe("§36 S487 r2 — engine-machine: the #2280 re-review", () => {
+  const phase3 = "type Phase:enum = { Idle, Busy, Done }\n";
+  const tick = "`";
+  const reasons = (r) => r.blockers.map((b) => `${b.rule}: ${b.reason}`).join("\n");
+  const machineSrc = (type, rules, cell, extra = "") => wrapP(`${type}< engine name=Flow for=Phase>\n${rules}\n</>\n${cell}${extra}<p>\${@ph}</p>`);
+  const refused = (src, needle, opts = {}) => {
+    const r = fix(src, { allowNonCompiling: true, ...opts });
+    expect(reasons(r)).toContain("engine-machine");
+    expect(reasons(r)).toContain(needle);
+    expect(r.output).toContain("<engine name=Flow for=Phase>");
+    expect(r.output).toMatch(/<ph>: Flow = /);
+    expect(r.output).not.toContain("single>");
+    expect(fix(r.output, { allowNonCompiling: true, ...opts }).output).toBe(r.output);
+    return r;
+  };
+
+  // HIGH-R1 — each vector × each refusal the template hid
+  for (const [vec, pre] of [["a quote", "it's "], ["`//`", "http://x/"], ["`/*`", "a/*"]]) {
+    const tpl = (inner) => `${tick}${pre}${inner}${tick}`;
+    test(`HIGH-R1 (${vec} in a template): an effect reading only a To binding is refused`, () => {
+      refused(machineSrc("type Phase:enum = { A, B(y: int) }\nconst y = 7\n", `  .A => .B(y) given (y > 0) { @log = ${tpl("${y}")} }`, "<ph>: Flow = .A\n", "<log> = \"a\"\n"), "template literal");
+    });
+    test(`HIGH-R1 (${vec} in a template): an effect reading \`event\` (b) is refused`, () => {
+      refused(machineSrc(phase3, `  .Idle => .Busy { @log = ${tpl("${event.to}")} }`, "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"), "template literal");
+    });
+    test(`HIGH-R1 (${vec} in a template): a name the opener binding would shadow is refused`, () => {
+      refused(machineSrc("type Phase:enum = { A(x: int), B, C }\nconst x = 7\n", `  .A(x) => .B given (x > 0)\n  .A => .C { @log = ${tpl("${x}")} }`, "<ph>: Flow = .A(1)\n", "<log> = \"a\"\n"), "template literal");
+    });
+    test(`HIGH-R1 (${vec} in a template): an effect reading both sides (a) is refused`, () => {
+      refused(machineSrc("type Phase:enum = { A(x: int), B(y: int) }\n", `  .A(x) => .B(y) given (y > 0) { @log = ${tpl("${x}${y}")} }`, "<ph>: Flow = .A(1)\n", "<log> = \"a\"\n"), "template literal");
+    });
+  }
+  test("HIGH-R1: a template literal in a GUARD is refused (it hid `event`)", () => {
+    refused(machineSrc(phase3, `  .Idle => .Busy given (${tick}it's \${event}${tick} != "")`, "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"), "template literal");
+  });
+  test("HIGH-R1: a quote, `//` or `/*` in a plain string still translates (only the backtick refuses)", () => {
+    const out = clean(machineSrc(phase3, "  .Idle => .Busy { @log = \"it's http://x/a/*\" }", "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"));
+    expect(out).toContain("<onTransition to=.Busy>${ @log = \"it's http://x/a/*\" }</>");
+  });
+
+  // LOW-R2 — an identifier escape
+  test("LOW-R2: a `\\uXXXX` identifier escape (`\\u0065vent` is `event`) in an effect or guard is refused", () => {
+    refused(machineSrc(phase3, "  .Idle => .Busy { @log = \\u0065vent.to }", "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"), "outside a string");
+    refused(machineSrc(phase3, "  .Idle => .Busy given (\\u0065vent != 1)", "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"), "outside a string");
+  });
+  test("LOW-R2: a `\\` inside a string is no escape of a name — the machine translates", () => {
+    const out = clean(machineSrc(phase3, "  .Idle => .Busy given (@log != \"a\\\\b\") { @log = 'c\\'d' }", "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"));
+    expect(out).toContain("<Idle rule=(.Busy given (@log != \"a\\\\b\"))>\n        <onTransition to=.Busy>${ @log = 'c\\'d' }</>");
+  });
+
+  // NIT-R3 — a regex after a keyword
+  test("NIT-R3: a regex literal after `return` / `typeof` is refused (its quote hid `event`)", () => {
+    refused(machineSrc(phase3, "  .Idle => .Busy { if (@log) return /\"/.test(event.to) }", "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"), "regex literal");
+    refused(machineSrc(phase3, "  .Idle => .Busy { @log = typeof /'/ ? event.to : 1 }", "<ph>: Flow = .Idle\n", "<log> = \"a\"\n"), "regex literal");
+  });
+
+  // LOW-R1 — an inferred machine-name type beside an untranslated machine
+  const reader = (rules) => wrapP(`${phase3}< engine name=Flow for=Phase>\n${rules}\n</>\n<ph>: Flow = .Idle\n<r> = @ph\n<p>\${@ph}\${@r}</p>`);
+  const readerLegacy = (r) => {
+    expect(r.output).toContain("<ph>: Flow = .Idle\n<r> = @ph\n");
+    expect(r.output).not.toMatch(/<\w+:Flow/);
+    expect(reasons(r)).toContain("would name the machine `Flow`");
+    expect(fix(r.output, { allowNonCompiling: true, ...(r.opts ?? {}) }).output).toBe(r.output);
+  };
+  test("LOW-R1: the machine refused BECAUSE of the reader — the reader stays legacy too", () => {
+    const r = fix(reader("  .Idle => .Busy"), { allowNonCompiling: true });
+    expect(reasons(r)).toContain("another rewritten declaration takes its type");
+    expect(r.output).toContain("<engine name=Flow for=Phase>");
+    readerLegacy(r);
+  });
+  test("LOW-R1: engine-machine not in the rules — the reader stays legacy", () => {
+    const opts = { allowNonCompiling: true, rules: NO_TERMINATORS.filter((x) => x !== "engine-machine") };
+    const r = fix(reader("  .Idle => .Busy"), opts);
+    r.opts = opts;
+    readerLegacy(r);
+  });
+  test("LOW-R1: the machine refused for another reason — the reader stays legacy", () => {
+    // (an exported machine, §66.14 — refused before any cell is looked at)
+    const r = fix(reader("  .Idle => .Busy").replace("< engine", "export < engine"), { allowNonCompiling: true });
+    expect(reasons(r)).toContain("exported machine");
+    expect(reasons(r)).not.toContain("another rewritten declaration takes its type");
+    readerLegacy(r);
+  });
+  test("LOW-R1: a reader of a cell NOT bound to a machine is still rewritten", () => {
+    const out = clean(wrapP(`${phase3}<ph>: Phase = .Idle\n<r> = @ph\n<p>\${@ph}\${@r}</p>`));
+    expect(out).toMatch(/<r:Phase=@ph\/>/);
+  });
+
+  // NIT-R1 — the removed `<machine>` keyword is in the text scan
+  test("NIT-R1: a `<machine name=Flow>` the front end does not surface keeps its cell legacy", () => {
+    const r = fix(wrapP(`${phase3}<ph>: Flow = .Idle\n<p>\${@ph}</p>`), { allowNonCompiling: true, rules: NO_TERMINATORS.filter((x) => x !== "engine-machine"), auxSources: { "m.scrml": `\${\n<machine name=Flow for=Phase>\n  .Idle => .Busy\n</>\n}\n` } });
+    expect(r.output).toContain("<ph>: Flow = .Idle");
+    expect(r.output).not.toContain("<ph:Flow");
+    expect(reasons(r)).toContain("bound to the machine `Flow`");
+  });
+});
