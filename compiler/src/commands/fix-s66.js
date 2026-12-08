@@ -3320,6 +3320,22 @@ function mayHoldRegexLiteral(text) {
   return false;
 }
 
+/**
+ * True when a guard / effect text holds a `\` outside a `'…'` / `"…"` string — an identifier escape
+ * (`\u0065vent`), which identMentions reads as another name (S239 #2280 LOW-R2). Coarse: a `\` in a
+ * comment refuses too.
+ */
+function hasCodeBackslash(text) {
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"' || c === "'") { i = skipString(text, i); continue; }
+    if (c === "\\") return true;
+    i++;
+  }
+  return false;
+}
+
 /** Text with string literals blanked (offsets kept): a comment check that a `//` in a string cannot fool. */
 function blankStrings(text) {
   let out = "";
@@ -3432,6 +3448,16 @@ function translateMachineBody(rulesRaw, variants) {
       if (seen.has(key)) return refuse(`\`.${from} => .${to}\` is written twice — one \`rule=\` target carries one guard (§51.0.F.2 rule 3, E-ENGINE-014): merge them by hand (\`given (p || q)\`)`);
       seen.add(key);
       if (guard !== undefined && !guard.trim()) return refuse(`an empty guard in \`${l}\``);
+      // a template literal is not lexed: a quote, `//` or `/*` in its text hid every later name from
+      // identMentions and mayHoldRegexLiteral — refused coarsely, before either reads it (S239 #2280 HIGH-R1)
+      if ((guard !== undefined && guard.includes("`")) || (effect !== undefined && effect.includes("`"))) {
+        return refuse(`\`${l}\` holds a template literal — the names a guard or effect reads are not read through one (a quote, \`//\` or \`/*\` in its text hides the names after it), so the refusals below cannot be checked`);
+      }
+      // a `\` outside a string is an identifier escape (`\u0065vent` is `event`): the names read are not
+      // the names written (S239 #2280 LOW-R2)
+      if ((guard !== undefined && hasCodeBackslash(guard)) || (effect !== undefined && hasCodeBackslash(effect.slice(1, -1)))) {
+        return refuse(`\`${l}\` holds a \`\\\` outside a string (an identifier escape) — the names a guard or effect reads are not read through one, so the refusals below cannot be checked`);
+      }
       if ((guard !== undefined && mayHoldRegexLiteral(guard)) || (effect !== undefined && mayHoldRegexLiteral(effect.slice(1, -1)))) {
         return refuse(`\`${l}\` may hold a regex literal — the names a guard or effect reads are not read through one (a quote inside it reads as a string), so the refusals below cannot be checked`);
       }
@@ -4451,7 +4477,7 @@ export function fixS66(source, opts = {}) {
     let re = engEnd;
     const tail = src.slice(re).match(/^[ \t]*\r?\n/);
     if (ownLine && tail) re += tail[0].length;
-    const engineEd = { start: rs, end: re, text: "", rule: "engine-machine", detail: `<engine name=${N} for=${T}> removed — its graph is on ${cells.map((c) => `@${c.name}`).join(", ")}`, engineStart: start };
+    const engineEd = { start: rs, end: re, text: "", rule: "engine-machine", machineName: N, detail: `<engine name=${N} for=${T}> removed — its graph is on ${cells.map((c) => `@${c.name}`).join(", ")}`, engineStart: start };
     // the engine edit and every cell edit are one group: withdrawn together, never half-migrated
     const group = [engineEd];
     for (const { cell, ce, cm } of plans) {
@@ -4519,7 +4545,7 @@ export function fixS66(source, opts = {}) {
     // ... and one the front end does not surface (an `<engine>` inside a `${}`, an unparsed file): read
     // from the text — an over-approximation, which only keeps more cells legacy
     for (const t of [src, ...Object.values(opts.auxSources ?? {})]) {
-      for (const m of String(t).matchAll(/<\s*engine\b[^>]*?\bname\s*=\s*["']?([A-Za-z_$][\w$]*)/g)) machineNames.add(m[1]);
+      for (const m of String(t).matchAll(/<\s*(?:engine|machine)\b[^>]*?\bname\s*=\s*["']?([A-Za-z_$][\w$]*)/g)) machineNames.add(m[1]);
     }
     for (const [d, ce] of [...cellEdits]) {
       const N = typeof d.typeAnnotation === "string" ? d.typeAnnotation.trim() : "";
@@ -4529,6 +4555,20 @@ export function fixS66(source, opts = {}) {
       edits.splice(at, 1);
       cellEdits.delete(d);
       block(ce.rule, ce.off, `bound to the machine \`${N}\` (\`: ${N}\`), which is not translated (engine-machine is not enabled, or the machine is not one it rewrites) — reported, untouched`);
+    }
+    // ... and a rewrite whose OUTPUT names an untranslated machine: a reader cell's type is inferred
+    // from the cell it reads (`<r> = @ph` → `let <r:Flow=@ph/>`), so no annotation names it (S239 #2280 LOW-R1)
+    const translated = new Set(edits.filter((ed) => ed.rule === "engine-machine" && typeof ed.machineName === "string").map((ed) => ed.machineName));
+    const untranslated = [...machineNames].filter((n) => !translated.has(n));
+    for (const [d, ce] of [...cellEdits]) {
+      if (ce.ed.rule === "engine-machine") continue;
+      const N = untranslated.find((n) => new RegExp(`(?<![\\w$])${n.replace(/\$/g, "\\$")}(?![\\w$])`).test(ce.ed.text ?? ""));
+      if (N === undefined) continue;
+      const at = edits.indexOf(ce.ed);
+      if (at < 0) continue;
+      edits.splice(at, 1);
+      cellEdits.delete(d);
+      block(ce.rule, ce.off, `its rewrite (\`${ce.ed.text}\`) would name the machine \`${N}\`, which is not translated (engine-machine is not enabled, or the machine is not one it rewrites) — reported, untouched`);
     }
   }
 
