@@ -43008,9 +43008,26 @@ genuine cross-state edge) is what fires.
 > *(S487 follow-up:)* **Built in the bootstrap** (landing in #2281; `g-boot-guarded-edge-unbuilt-s487` resolved). What
 > the bootstrap still refuses BY NAME (INTERIM, `g-boot-guarded-edge-residue-s487`): the guarded wildcard (rule 4); the
 > bare and named-attribute opener-binding forms, and an opener binding on a state-child that also has a body or hook;
-> a guard that waits (a server call); `internal:rule=`; and the three shapes the amendment and the ⚑ OPEN boxes below
+> ~~a guard that waits (a server call);~~ `internal:rule=`; and the three shapes the amendment and the ⚑ OPEN boxes below
 > name (a guard that writes, a guarded edge on a channel-synced cell, one local name bound on both sides). impl#1
 > still carries it (`g-impl1-guarded-edge-unimplemented-s487`).
+>
+> **Amendment S487 (analyze-next3) — a guard that waits is §13.7's rule, not an INTERIM refusal.** The struck item
+> ("a guard that waits (a server call)") is no longer bootstrap residue. A guard is a **value position** (§6.15 —
+> rule 6's guarded-edge r1 amendment below), and §13.7 says *"A **value position** (§6.15 …) SHALL NOT contain an
+> expression whose value arrives only after the program waits. Each of the following there SHALL be a compile
+> error, **E-VALUE-SERVER-CALL**"* — so a guard that calls a server function, calls a client function that reaches
+> one, runs a `?{}`, or calls a Promise-returning standard-library function is **`E-VALUE-SERVER-CALL`**, PERMANENT
+> (a guard is not one of §13.7's S474 INTERIM display positions; it decides whether a write happens, and like a
+> decision position a pending value in it has no safe default). The message names the guard, its edge and the `<request>` fix (§13.7, "The message names the position
+> and the fix"). The bootstrap builds it (#2289: the guard joins analyze's value positions, `guardPositions`; the
+> INTERIM `guardWaitPass` E-BOOTSTRAP-UNSUPPORTED refusal is retired). **Provenance:** §13.7 (ruling:user-voice-scrml.md
+> S451 "your recs. R11 b" — R1 = (a); S474 "the four one-way doors" item 1, decision positions PERMANENT) applied to
+> the guard as a value position (ruling:user-voice-scrml.md S487 "guarded-edge follow-ups", confirming
+> pa-ruled:S487-guarded-edge-r1) · lane:s487-analyze-next3 (PR #2289; `docs/known-gaps.md`
+> `g-boot-guarded-edge-residue-s487` item 3, resolved) · supersedes: the struck item above · **Direction of
+> change:** inert — the shape was refused before and is refused now; only the code changes
+> (E-BOOTSTRAP-UNSUPPORTED → E-VALUE-SERVER-CALL) and its status (INTERIM → PERMANENT).
 
 A target in a `rule=` value (or an `internal:rule=` value, §51.0.O, which takes the same forms) MAY carry a
 **guard**: `given (expr)`, optionally followed by a `[label]`. The guarded target is still an edge of the graph,
