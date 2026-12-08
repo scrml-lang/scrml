@@ -19,7 +19,7 @@
     // (`row = ?{…}.get()`, a keywordless assignment) — directly in the body, inside
     // an `if`, and on a binding declared OUTSIDE the loop; unhandled and handled.
     // The hoisted lookup assigns the binding; it is never re-declared.
-    function direct(items)! -> SqlError {
+    function readDirect(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -28,7 +28,7 @@
         }
         return out.join(",");
     }
-    function inIf(items)! -> SqlError {
+    function readInIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -39,7 +39,7 @@
         }
         return out.join(",");
     }
-    function outer(items)! -> SqlError {
+    function readOuter(items)! -> SqlError {
         let out = [];
         let row = not;
         for (const it of items) {
@@ -48,7 +48,7 @@
         }
         return out.join(",");
     }
-    function handledDirect(items) {
+    function readHandledDirect(items) {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -57,7 +57,7 @@
         }
         return out.join(",");
     }
-    function handledInIf(items) {
+    function readHandledInIf(items) {
         let out = [];
         for (const it of items) {
             let row = not;
@@ -81,11 +81,11 @@
     }
     function go() {
         const items = [{ id: 7, on: true }, { id: 8, on: true }];
-        @direct = direct(items) !{ _ :> "err" };
-        @inIf = inIf(items) !{ _ :> "err" };
-        @outer = outer(items) !{ _ :> "err" };
-        @handledDirect = handledDirect(items) !{ _ :> "err" };
-        @handledInIf = handledInIf(items) !{ _ :> "err" };
+        @direct = readDirect(items) !{ _ :> "err" };
+        @inIf = readInIf(items) !{ _ :> "err" };
+        @outer = readOuter(items) !{ _ :> "err" };
+        @handledDirect = readHandledDirect(items) !{ _ :> "err" };
+        @handledInIf = readHandledInIf(items) !{ _ :> "err" };
         @handledFailed = handledGone(items) !{ _ :> "err" };
     }
     <button id="go" onclick=go()>go</button>

@@ -14,7 +14,7 @@
     // §8.10 Tier 2: the loop body's single keyed `?{}` read is rewritten to one
     // `WHERE IN (…)` pre-fetch + a per-iteration Map lookup WHEREVER it sits in the
     // body — inside an `if`, an `else`, an `else if`, a nested `if`, an inner loop.
-    function inIf(items)! -> SqlError {
+    function readInIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -26,7 +26,7 @@
         }
         return out.join(",");
     }
-    function inElse(items)! -> SqlError {
+    function readInElse(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -38,7 +38,7 @@
         }
         return out.join(",");
     }
-    function elseIf(items)! -> SqlError {
+    function readElseIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -50,7 +50,7 @@
         }
         return out.join(",");
     }
-    function nestedIf(items)! -> SqlError {
+    function readNestedIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -62,7 +62,7 @@
         }
         return out.join(",");
     }
-    function innerLoop(items)! -> SqlError {
+    function readInnerLoop(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             for (const k of [1]) {
@@ -72,7 +72,7 @@
         }
         return out.join(",");
     }
-    function allInIf(items)! -> SqlError {
+    function readAllInIf(items)! -> SqlError {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -84,12 +84,12 @@
     }
     function go() {
         const items = [{ id: 7, on: true, off: false }, { id: 8, on: true, off: false }, { id: 9, on: false, off: true }];
-        @inIf = inIf(items) !{ _ :> "err" };
-        @inElse = inElse(items) !{ _ :> "err" };
-        @elseIf = elseIf(items) !{ _ :> "err" };
-        @nestedIf = nestedIf(items) !{ _ :> "err" };
-        @innerLoop = innerLoop(items) !{ _ :> "err" };
-        @allInIf = allInIf(items) !{ _ :> "err" };
+        @inIf = readInIf(items) !{ _ :> "err" };
+        @inElse = readInElse(items) !{ _ :> "err" };
+        @elseIf = readElseIf(items) !{ _ :> "err" };
+        @nestedIf = readNestedIf(items) !{ _ :> "err" };
+        @innerLoop = readInnerLoop(items) !{ _ :> "err" };
+        @allInIf = readAllInIf(items) !{ _ :> "err" };
     }
     <button id="go" onclick=go()>go</button>
     <p id="inIf">${@inIf}</p>
