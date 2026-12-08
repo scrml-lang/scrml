@@ -21,7 +21,8 @@
  *     commands/fix-terminators.js), program-wrap, program-move, unwrap-logic. Each is verified per file by an impl#1 compile of the file IN ITS PROJECT
  *     (entry + resolved imports) and withdrawn on any diagnostic change.
  *   - `--s66` — adds the §66 declaration rules (rhs-decl, const-cell, engine-simple, engine-machine —
- *     fix-s66.js S66_DECL_RULES) and the S469 loop rules (loop-while, loop-do-while). Their output
+ *     fix-s66.js S66_DECL_RULES) and the S469 loop rules (loop-while, loop-do-while — together,
+ *     fix-s66.js RULED_ONLY_RULES; fix-s66.test.js §37 pins every id here). Their output
  *     is the §66 dialect, which impl#1 CANNOT compile; `--s66` is dry-run unless `--write` is also
  *     given, and always prints that warning. (The bootstrap conformance counter calls fix-s66.js
  *     directly with every rule — it is not affected by this CLI default.)
