@@ -3006,6 +3006,12 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(d[0].reason).toContain("(lines 2, 3: a `const`, a `let`)");
   });
 
+  test("a local named like a compound cell's FIELD is not a collision (`@bolForm.filename` is not a cell `filename` — examples/23 load-detail.scrml)", () => {
+    const r = fix(wrapP(`<bolForm>\n  <filename req> = <input type="text"/>\n</>\n\${ function f() { const filename = @bolForm.filename; return filename } }\n<p>\${f()}</p>`), { verify: false });
+    expect(r.blockers.some((b) => b.reason.includes("field of a compound cell"))).toBe(true); // the field IS read as a cell declaration
+    expect(r.blockers.filter((b) => b.reason.includes(CODE))).toEqual([]);
+  });
+
   test("a local of ANOTHER name, a read of `v`, a write of `@v` in a block: the cell is rewritten", () => {
     for (const pre of ["if (true) { const w = 1 }", "function f() { return v }", "if (true) { @v = \"y\" }", "for (const w of [1]) { }"]) {
       const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });

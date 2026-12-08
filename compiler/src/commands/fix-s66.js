@@ -4022,6 +4022,9 @@ export function fixS66(source, opts = {}) {
     return typeof raw === "string" ? [...raw.matchAll(/(?:^|,)\s*(?:(?:let|const|lin)\s+)?([A-Za-z_$][\w$]*)\s*=(?!=)/g)].map((m) => m[1]) : [];
   };
   const localDecls = new Map(); // cell name → [{ off, what }]
+  // The cells a bare local can collide with: not a compound cell's FIELD (`<bolForm> <filename req> = …`
+  // is `@bolForm.filename`, so a local `const filename` names no cell — examples/23 load-detail.scrml).
+  const plainCells = decls.filter((d) => !d.stack.some((a) => a.kind === "state-decl"));
   walkAst(ast, (n, stack) => {
     if (!OTHER_KINDS[n.kind]) return;
     const fileScope = fileScopeAt(stack);
@@ -4053,7 +4056,7 @@ export function fixS66(source, opts = {}) {
   }
   // A local named like a cell (§6.1.3, above): one blocker per name, at the cell's first declaration.
   for (const [name, locals] of declMode ? localDecls : []) {
-    const cells = decls.filter((d) => d.node.name === name).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
+    const cells = plainCells.filter((d) => d.node.name === name).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
     if (cells.length === 0) continue;
     dupNames.add(name);
     for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
