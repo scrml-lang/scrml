@@ -1422,11 +1422,12 @@ ${
     // `match .5 { … }` / `match .A { … }` keeps its leading-dot number / bare-variant subject.)
     // s487 r1 (#2290 review M1; INTERIM, pa-ruled:S487-match-unary-subject — the SPEC question
     // "§18.2's `operator` means a binary value-use operator" is filed): a unary-capable `-` / `+` /
-    // `!` / `~` right after `match` begins a SUBJECT, as on base and in impl#1 (tokenizer.ts
+    // `!` right after `match` begins a SUBJECT, as on base and in impl#1 (tokenizer.ts
     // MATCH_IDENTIFIER_TELL_TOKENS leaves them out), so `match -x { … }` / `match !b { … }` are a
     // match when the scan reaches an arm-bearing brace, and `match - 1;` is still the name. One
     // exception keeps the binary reading: a `match` that is itself the subject of a keyword `match`
-    // (`match match - 1 { … }` — the inner one is the name, subtracted from).
+    // (`match match - 1 { … }` — the inner one is the name, subtracted from) — unless a second
+    // arm-bearing brace follows (s487 r2: `match match -x { … } { … }`, armBraceAfter).
     fn matchKwIdx(toks: PTok[], i: int) -> boolean {
         if (i >= toks.length) return false;
         const w: PTok = toks[i];
@@ -1436,9 +1437,11 @@ ${
         if (n.cls == TC.End || n.cls == TC.TIEnd) return false;
         // (a `?` touching a `{` is no conditional `?` — it opens a `?{ … }` SQL block, a subject, §8)
         // (nor is a `<` touching `#` the operator `<` — it opens a `<#id>` request reference, §6.7.7)
-        const unary: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!") || tk(n, "~"));
+        // (s487 r2, #2290 re-review LOW-4 X12: no `~` here — it lexes as no punctuation (TC.Other: in
+        // scrml it is the §32 pipeline accumulator, not a unary operator), so it already falls to the
+        // scan below; `match ~ { … }` reaches parseMatch and the accumulator's own refusal)
+        const unary: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!"));
         if (n.cls == TC.Punct && !(unary || tk(n, "(") || tk(n, "[") || sqlOpenIdx(toks, i + 1) || hashOpenIdx(toks, i + 1))) return false;
-        if (unary && (tk(n, "-") || tk(n, "+")) && i > 0 && matchKwIdx(toks, i - 1)) return false;
         // (`case` lexes as a name, never a Keyword — lex.scrml jsOperatorWord — so it is no tell here)
         if (n.cls == TC.Keyword && ["is", "as", "in", "of", "instanceof", "else", "from"].indexOf(n.v) >= 0) return false;
         let j: int = i + 1;
@@ -1464,7 +1467,40 @@ ${
             j = j + 1;
         }
         if (brace < 0) return false;
-        return armMarkerIn(toks, brace);
+        if (!armMarkerIn(toks, brace)) return false;
+        // s487 r2 (#2290 re-review LOW-1) — the one exception: a `match` that is itself the subject of
+        // a keyword `match`, then a binary-capable `-` / `+`. `match match - 1 { … }` has ONE arm block:
+        // the inner `match` is the name, subtracted from. `match match -x { … } { … }` has TWO, the
+        // second directly after the first: the inner one is the keyword (the outer's subject is that
+        // match). So the inner is the keyword exactly when a second arm-bearing brace follows its own.
+        if (unary && (tk(n, "-") || tk(n, "+")) && i > 0 && matchKwIdx(toks, i - 1)) return armBraceAfter(toks, brace);
+        return true;
+    }
+
+    // s487 r2 — at the `{` of index `b`: does a `{` that carries an arm marker stand directly after
+    // this block's closing `}`?
+    fn armBraceAfter(toks: PTok[], b: int) -> boolean {
+        let j: int = b + 1;
+        let depth: int = 0;
+        for (; j < toks.length; ) {
+            const t: PTok = toks[j];
+            if (t.cls == TC.End) return false;
+            if (t.cls == TC.TIStart) depth = depth + 1;
+            if (t.cls == TC.TIEnd) depth = depth - 1;
+            if (t.cls == TC.Punct) {
+                if (tk(t, "(") || tk(t, "[") || tk(t, "{")) depth = depth + 1;
+                if (tk(t, ")") || tk(t, "]") || tk(t, "}")) {
+                    if (depth == 0) {
+                        if (!tk(t, "}") || j + 1 >= toks.length) return false;
+                        const nx: PTok = toks[j + 1];
+                        return nx.cls == TC.Punct && tk(nx, "{") && armMarkerIn(toks, j + 1);
+                    }
+                    depth = depth - 1;
+                }
+            }
+            j = j + 1;
+        }
+        return false;
     }
 
     // Does a `?{` SQL block open at index `q` (isSqlOpen, by index)?
@@ -1520,8 +1556,10 @@ ${
     // (`match k { }`, `match -x { }` — §18.2 reserves `match` only before a block that "carries
     // at least one arm marker"). The name reading cannot parse; the shape is refused by name here
     // (fail closed) instead of a cascade that ends in "`match` is not declared". "" when the
-    // `match` at index `i` is not such a shape. (s487 r1, #2290 review M1: a unary `-` / `+` / `!` /
-    // `~` then an ARM-bearing brace is the keyword again — matchKwIdx — so no longer refused here.)
+    // `match` at index `i` is not such a shape. (s487 r1, #2290 review M1: a unary `-` / `+` / `!`
+    // then an ARM-bearing brace is the keyword again — matchKwIdx — so no longer refused here.)
+    // (s487 r2, #2290 re-review MED-1: and only a brace directly after the end of a value is refused
+    // — valueEndIdx; `match - 1 > 0 ? { a: 1 } : { a: 2 }` is the name, as in impl#1.)
     fn matchMisreadIdx(toks: PTok[], i: int) -> string {
         if (i + 1 >= toks.length) return "";
         const w: PTok = toks[i];
@@ -1531,7 +1569,7 @@ ${
         const n: PTok = toks[i + 1];
         // (a `.` here touches `match` — a spaced one lexed as the subject's bare variant or
         // number — so it is the member read `match.x`, never a misread)
-        const pre: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!") || tk(n, "~"));
+        const pre: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!"));
         const subj: boolean = pre || n.cls == TC.Ident || n.cls == TC.At || n.cls == TC.Num || n.cls == TC.Str || n.cls == TC.Variant || (n.cls == TC.Keyword && ["true", "false", "not", "this", "typeof", "new"].indexOf(n.v) >= 0);
         if (!subj) return "";
         let j: int = i + 1;
@@ -1552,9 +1590,23 @@ ${
             j = j + 1;
         }
         if (brace < 0) return "";
-        const arms: boolean = armMarkerIn(toks, brace);
-        if (!arms) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) does not open a `match` expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` at least one arm (`.A :> …`, `else :> …`)";
+        // s487 r2 (#2290 re-review MED-1; PA option (b)) — only a brace that directly follows the END
+        // of a value can be the arm block of the subject before it; one after `?` / `:` / `=>` / `,` /
+        // `(` / `=` or an operator opens a value of the NAME reading (`match - 1 > 0 ? { a: 1 } : …`,
+        // an object literal in a ternary arm — impl#1 reads it as the name too), never a misread.
+        if (!armMarkerIn(toks, brace) && valueEndIdx(toks, brace - 1)) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) does not open a `match` expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` at least one arm (`.A :> …`, `else :> …`)";
         return "";
+    }
+
+    // s487 r2 — does the token at index `q` END a value (a name, a number, a string or template, a
+    // variant, a literal keyword, or a closing `)` / `]`)? (matchMisreadIdx: a brace right after one
+    // is where a subject's arm block would stand.)
+    fn valueEndIdx(toks: PTok[], q: int) -> boolean {
+        if (q < 0 || q >= toks.length) return false;
+        const t: PTok = toks[q];
+        if (t.cls == TC.Ident || t.cls == TC.Num || t.cls == TC.Str || t.cls == TC.Variant || t.cls == TC.TChunk) return true;
+        if (t.cls == TC.Keyword) return ["true", "false", "not", "this"].indexOf(t.v) >= 0;
+        return t.cls == TC.Punct && (tk(t, ")") || tk(t, "]"));
     }
 
     // At such a `match` (matchMisreadIdx gave `why`): the refusal, then the shape read past as
