@@ -335,6 +335,12 @@ describe("r1 — a guard may read anything and write nothing (HIGH-1): a nameabl
     expect(e.some((d) => d.message.includes("cannot be proven to write nothing"))).toBe(true);
     expect(writes(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=(.Delivered(who, _) given (carrier(who)))/>`))).toEqual([]);
   });
+  test("a call of a function whose own summary reaches an unresolvable call (no nameable write) is refused by name (INTERIM)", () => {
+    const e = errs(COL(`<Done rule=(.Todo given (apply(1)))/>`, `function isPos(x: int) -> bool { return x > 0; }\nfunction apply(n: int) -> bool { const f = isPos; return f(n); }`));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(e[0].message).toContain("calls `apply()`");
+    expect(e[0].message).toContain("cannot be proven to write nothing");
+  });
   test("reads stay free: a guard reading cells, a derived cell and calling a pure function compiles", () => {
     clean(COL(`<Done rule=(.Todo given (ok(@log) && @admin && @big))/>`, `function ok(n: int) -> bool { return n < 3; }\n<big:bool=(@log > 2)/>`, `<p>\${@big}</p>`));
   });
