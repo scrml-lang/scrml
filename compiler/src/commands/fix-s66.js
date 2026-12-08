@@ -4861,7 +4861,8 @@ export function fixS66(source, opts = {}) {
     const off = m.index + m[0].indexOf(m[1] ? "const" : "<");
     if (covered(off) || covered(m.index + m[0].indexOf("<"))) continue;
     const split = /\n|\/\*|\/\//.test(m[3] ?? "") ? " — a line break or a comment stands between its `>` and its `:` / `=`" : "";
-    block(m[1] ? "const-cell" : "rhs-decl", off, `legacy declaration impl#1's front end did not surface as a declaration${split} (left untouched)`);
+    // named (S487 translator5 item 3): the reason says which cell, not only the snippet's line
+    block(m[1] ? "const-cell" : "rhs-decl", off, `legacy declaration of \`${tag}\` impl#1's front end did not surface as a declaration${split} (left untouched)`);
   }
   for (const m of declMode ? src.matchAll(/<engine\b/g) : []) {
     if (!covered(m.index)) block("engine-simple", m.index, "`<engine>` impl#1's front end did not surface as an engine declaration (left untouched)");

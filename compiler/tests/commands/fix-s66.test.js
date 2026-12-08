@@ -2934,6 +2934,15 @@ describe("§32 S487 — a legacy declaration split by a line break or a comment 
     });
   }
 
+  test("the report names the cell (S487 translator5 item 3): `<x server>` → a reason that says `x`", () => {
+    for (const [src, name] of [["<count server>\n: int = 5\n<p>${@count}</p>\n", "count"], ["<flag server>/* c */: bool = true\n<p>${@flag}</p>\n", "flag"],
+      [wrapP("const <total>\n: int = 5\n<p>${@total}</p>"), "total"]]) {
+      const b = fix(src).blockers.filter((x) => x.reason.includes(SURFACE));
+      expect(b.length).toBe(1);
+      expect(b[0].reason).toContain(`legacy declaration of \`${name}\``);
+    }
+  });
+
   test("markup whose text starts with `=` / `:` is not a declaration (the front end parsed it as an element)", () => {
     // a comment is read whole: `//` to its line's end, `/* … */` to its first `*/` — no `=` inside one
     // is a declaration's (S486 review probe h6 p-comment-write: `<p id="x">// x ${@b = 2.5}</p>`)
