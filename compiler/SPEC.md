@@ -8702,6 +8702,32 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 | `async` / `await` / `for await` | `E-ASYNC-NOT-IN-SCRML` / `E-AWAIT-NOT-IN-SCRML` / `E-FOR-AWAIT-NOT-IN-SCRML` | §19.9.8 |
 | `switch` | `E-SWITCH-FORBIDDEN` | §17 |
 | a dynamic `import(...)` | `E-DYNAMIC-IMPORT-NOT-IN-SCRML` | §21.3.2 |
+| a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | an `E-*-NOT-IN-SCRML` code, not yet named; the bootstrap reports `E-PARSE-EXPR` (INTERIM) | this section (Amendment S487 below) |
+
+> **Amendment S487 (spec-text2) — a BigInt literal is not scrml, until designed.** The owner's S440 JS-WAT
+> ruling #4 lists BigInt literals among the JavaScript forms scrml rejects: *"reject with `E-*-NOT-IN-SCRML`
+> codes: `var`, `this`, `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` /
+> `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt
+> literals (until designed)."* The row above records that rejection. A BigInt literal is an integer numeral
+> followed directly by `n` (`10n`, `0x1Fn`); it SHALL be a compile error. The `BigInt` global is OUT as well
+> (Appendix D, S440 #4), so scrml has no BigInt value at all until one is designed; use `int` / `number`.
+> - **The code is not named yet.** The ruling names the `E-*-NOT-IN-SCRML` family, not a member of it, and no
+>   front end emits one. This amendment does not mint the name.
+> - **Status, bootstrap: INTERIM.** The bootstrap refuses the literal as a malformed numeric literal, code
+>   `E-PARSE-EXPR` (`compiler/self-host-v2/lex.scrml` `malformedNumberWhy`, reported by `parse.scrml`
+>   `parsePrimary`). Its message says the refusal is INTERIM (lex.scrml:542): *"a BigInt literal (`10n`) is
+>   not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use
+>   `int` / `number` (INTERIM: refused until BigInt literals are designed, S440 ruling)"*. The refusal is right;
+>   the code is INTERIM until the `E-*-NOT-IN-SCRML` member is named.
+> - **Status, impl#1: not built.** impl#1 compiles `const x = 10n;` with no diagnostic (measured S487 on
+>   origin/main 6977b6fc9). impl#1 carries it.
+>
+> **Provenance:** ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)"
+> item 4 (quoted above) · ruling:user-voice-scrml.md S440 "⭐ RULED — dpa-055 R1 = Appendix D rewrite + (i) no ambient `Math`" (Appendix D: *"OUT: `BigInt` (S440 #4)"*) ·
+> lane:s487-spec-text2 (the folded S487 item "BigInt needs SPEC §7.2.1 row") · supersedes: nothing (§7.2.1 named
+> no BigInt row; §7.2's "all JavaScript … is valid" sentence read literally admitted the literal) · **Direction of
+> change:** inert on the bootstrap (refused before and now; only the record changes); newly-rejecting on impl#1
+> once it is built there.
 
 **`class` is not scrml (S430 P1).** scrml has no object-oriented construct: no classes, no methods, no virtual dispatch. Data is a struct value (§14); behaviour is a free function over that value; a value changes by the function RETURNING A NEW VALUE, which the caller rebinds. Behaviour selection is a `match` at the use site (exhaustive by construction, §18), never a function looked up on the value. (user-voice S430 P1: *"I am against virtual functions. I don't believe that "methods" clean the code, more than stand alone funtions."* P1b ratified the return-a-new-value shape.)
 
