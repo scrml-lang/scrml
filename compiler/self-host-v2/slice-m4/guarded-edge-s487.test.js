@@ -399,9 +399,11 @@ describe("r1 — the reviewer's surviving mutants (LOW-1)", () => {
     expect(thrown(() => program.go(3))).toBe("");
     expect(thrown(() => program.go(3))).toBe("");          // unchanged payload: a no-op, no guard
   }, { timeout: 60000 });
-  test("A4: a guard that waits through a client function (it calls the server) is refused by name", () => {
+  // s487-analyze-next3: a guard is a §6.15 value position, so a guard that waits is §13.7's
+  // E-VALUE-SERVER-CALL (the INTERIM guardWaitPass refusal is retired) — slice-m4/analyze-next3-s487.test.js
+  test("A4: a guard that waits through a client function (it calls the server) is E-VALUE-SERVER-CALL, once", () => {
     const e = errs(COL(`<Done rule=(.Todo given (check(1)))/>`, `server function isOk(n: int) -> bool { return n > 100; }\nfunction check(n: int) -> bool { const ok: bool = isOk(n) !{ _ :> false }; return ok; }`));
-    expect(e.some((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("guard waits"))).toBe(true);
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-SERVER-CALL"]);
   });
   test("A5: every reserved state-child attribute name is a reserved opener-binding local (E-ENGINE-PAYLOAD-RESERVED-COLLISION)", () => {
     for (const nm of ["rule", "effect", "history", "internal"]) {

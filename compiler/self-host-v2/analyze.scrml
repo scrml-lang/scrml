@@ -6972,30 +6972,9 @@ ${
     // summary writes ANY cell or cannot be proven (the summary keeps one witness per function, so
     // which cells it writes is not listed — fail closed), and a call nothing resolves.
     // =========================================================================
-    // s487 (lane s487-guarded-build) — a §51.0.F.2 guard is evaluated "At the moment of the
-    // transition attempt … as part of transition validation" (rule 5), synchronously, before the write
-    // commits. A guard that WAITS (it calls the server, §13.2, or a client function that does) has no
-    // such evaluation — the write would have to wait for it, which nothing specifies: refused by name
-    // (INTERIM). Read off the suspension plan (a waiting sub-expression has a temporary or a
-    // suspension point).
-    fn guardWaitPass(t: Tables) -> Diag[] {
-        let out: Diag[] = [];
-        for (const d of t.decls) {
-            for (const f of d.fields) {
-                for (const gs of f.guards) {
-                    if (guardExprWaits(t.server.plan, gs.e)) out = out.concat([mkDiag(gs.file, gs.span, "E-BOOTSTRAP-UNSUPPORTED", "this `given` guard waits — it calls the server (§13.2), directly or through a function — and a guard is evaluated at the transition attempt, before the write commits (§51.0.F.2 rule 5); a guard that waits is not built (INTERIM). Read a cell the server fills instead")]);
-                }
-            }
-        }
-        return out;
-    }
-
-    fn guardExprWaits(p: SuspendPlan, e: AExpr) -> boolean {
-        if (tempOf(p, e.nid) is given || suspendAtOf(p, e.nid) is given) return true;
-        for (const x of exprKids(e)) { if (guardExprWaits(p, x)) return true; }
-        return false;
-    }
-
+    // s487 (lane s487-guarded-build) guardWaitPass — a guard that WAITS refused by name (INTERIM) — is
+    // retired (s487-analyze-next3, #2281 r2 follow-up): a guard is a §6.15 value position, and §13.7 makes
+    // a waiting value position E-VALUE-SERVER-CALL; valueServerDiags reports it (guardPositions, below).
     // s487 r1 (#2281 review HIGH-1), r2 (#2281 r1 review MED-1 + LOW-1) — ruling:user-voice-scrml.md-
     // S487-shared-machine-copy-per-cell ("Also confirmed", §S487 guarded-edge follow-ups — the owner's
     // "go", 2026-12-08): "a guard reads anything and writes nothing". A §51.0.F.2 guard is evaluated "as
@@ -7016,9 +6995,13 @@ ${
     //     `<host>` binding declared `fn` is admitted on the author's claim (§21.3.3 rule 11), as there;
     //   - valueLetDiags: a guard writing a file-scope `let`, through a call, is E-VALUE-WRITES-STATE (§6.15
     //     A1, "reactive cell or file-scope `let`").
-    // NOT added to valuePositions itself: a guard is judged for WRITES only. A guard that waits stays
-    // guardWaitPass's refusal (one report); the placement walk (positionRefs) and the displays do not
-    // read it. Reads stay free: a cell, a derived cell whose formula writes nothing, a pure call.
+    // s487-analyze-next3 (#2281 r2 follow-up; PA-ruled, owner "go" S487 on guards-as-value-positions):
+    // valuePositions holds the guards, so every value-position rule judges them — and §13.7: "A **value
+    // position** (§6.15 …) SHALL NOT contain an expression whose value arrives only after the program
+    // waits … a compile error, **E-VALUE-SERVER-CALL**" (valueServerDiags: a server call, a client call
+    // reaching one, a `?{}` in the guard); the placement walk (positionRefs) counts a guard as a CLIENT
+    // referrer (§12.2 Trigger 5). The FormulaKind / RenderKind rules (A3, the displays) skip GuardKind.
+    // Reads stay free: a cell, a derived cell whose formula writes nothing, a pure call.
     fn guardPositions(t: Tables) -> ValuePos[] {
         let out: ValuePos[] = [];
         for (const d of t.decls) {
@@ -7038,6 +7021,59 @@ ${
         const vs: VariantDef[] = enumVariantsByType(t.types, gr.enumSym);
         if (gs.from < 0 || gs.from >= vs.length || gs.to < 0 || gs.to >= vs.length) return "`" + f.sym.hint + "`";
         return "the edge `." + vs[gs.from].sym.hint + " → ." + vs[gs.to].sym.hint + "` of `" + f.sym.hint + "`";
+    }
+
+    // s487-analyze-next3 r1 (#2289 review LOW-1) — §19.9.10's exemption, exactly: "A server call in a value
+    // position … not reported a second time as E-ERROR-002". A guard's analysis node is resolved as handler
+    // code (its HostCtx is an event handler's), so an UNHANDLED call of a server function not declared `!`
+    // in it is also the handler-site E-ERROR-002 (remoteUnhandled: "… is a server function and an event
+    // handler runs on the client …") — the one report a value position never makes (siteOf: SiteValue).
+    // That report alone is dropped, and only where the guard's E-VALUE-SERVER-CALL stands on the same
+    // call. Every other report stays, as in every other value position: a `!` callee's own unhandled
+    // E-ERROR-002 (server or client, unhandledCall), an unhandled `?{}`'s E-ERROR-002 (errorTwo), and an
+    // E-ERROR-016 (the callee's error enum declares its own `Transport`).
+    fn guardRemoteQuiet(t: Tables, ds: Diag[]) -> Diag[] {
+        let at: Diag[] = [];
+        for (const d of ds) {
+            if (d.code == "E-VALUE-SERVER-CALL") at = at.concat([d]);
+        }
+        if (at.length == 0) return ds;
+        // the guards' calls of a server-placed function not declared `!` (remoteUnhandled's callee)
+        let calls: FnRef[] = [];
+        for (const p of guardPositions(t)) {
+            const scan: BodyScan = scanValue({ t: t, file: p.file }, p.v, emptyScan());
+            for (const r of scan.refs) {
+                if (placeOf(t.server.places, r.sym) == PlaceK.Server && plainFnSym(t, r.sym)) calls = calls.concat([r]);
+            }
+        }
+        if (calls.length == 0) return ds;
+        let out: Diag[] = [];
+        for (const d of ds) {
+            if (!(d.code == "E-ERROR-002" && sameStart(at, d) && refAt(calls, d))) out = out.concat([d]);
+        }
+        return out;
+    }
+
+    fn sameStart(ds: Diag[], d: Diag) -> boolean {
+        for (const x of ds) {
+            if (x.file == d.file && x.span.start == d.span.start) return true;
+        }
+        return false;
+    }
+
+    fn refAt(rs: FnRef[], d: Diag) -> boolean {
+        for (const r of rs) {
+            if (r.file == d.file && r.span.start == d.span.start) return true;
+        }
+        return false;
+    }
+
+    // a function, by its symbol, not declared `!` (FnInfo.failable)
+    fn plainFnSym(t: Tables, sym: int) -> boolean {
+        for (const f of t.fns) {
+            if (f.sym.id == sym) return !f.failable;
+        }
+        return false;
     }
 
     // s487 r1 (#2281 review MED-1; ruling:user-voice-scrml.md-S487-shared-machine-copy-per-cell "Also
@@ -13230,7 +13266,7 @@ ${
         if (lets.length == 0) return [];
         const six: SymIx = nodeSymIx(sum.nodes);
         let out: Diag[] = [];
-        for (const p of valuePositions(g, t, []).concat(placelessPositions(g, t)).concat(guardPositions(t))) {
+        for (const p of valuePositions(g, t, []).concat(placelessPositions(g, t))) {
             out = out.concat(posLetDiags(t, sum, six, writes, sites, lets, p));
         }
         return out;
@@ -16060,12 +16096,14 @@ ${
     // `stmtArm`: inside an arm of a statement-position `match` of this body. `stmtArmTx` /
     // `armTx`: inside such an arm (any `match` arm, for `armTx`) that is itself inside the
     // transaction block.
-    type TxCx:struct = { file: string, fname: string, fx: boolean, tx: boolean, loops: string[], stmtArm: boolean, stmtArmTx: boolean, armTx: boolean }
+    // `site`: "" in a function or a handler / action / `<effect>` body; a value position's `what` when the
+    // body is one (s487-analyze-next3 r1) — it names the place in the E-ERROR-001 report
+    type TxCx:struct = { file: string, fname: string, site: string, fx: boolean, tx: boolean, loops: string[], stmtArm: boolean, stmtArmTx: boolean, armTx: boolean }
 
-    fn txRulesPass(g: Globals) -> Diag[] {
+    fn txRulesPass(g: Globals, t: Tables) -> Diag[] {
         let out: Diag[] = [];
         for (const fs of g.fns) {
-            const cx: TxCx = { file: fs.info.file, fname: fs.info.name, fx: fs.info.failable, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+            const cx: TxCx = { file: fs.info.file, fname: fs.info.name, site: "", fx: fs.info.failable, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
             out = out.concat(txBlock(cx, fs.f.body));
         }
         // S478 (#1920 review MED-1, g-boot-transaction-in-handler-no-diagnostic-s478) — §19.10.4: "An
@@ -16074,24 +16112,36 @@ ${
         // TP.inFn 0; a handler value is read as a text-lowered body (inFn 2), so it is judged here, as
         // a body of no function (`fname` "": txIf names the handler, not a function).
         for (const a of actionPositions(g)) {
-            const cx: TxCx = { file: a.file, fname: "", fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
-            const v: AAttrValue = a.v;
-            const d: Diag[] = match v {
-                .Braced(b: b) :> txBlock(cx, b),
-                .Bare(e: e) :> txExpr(cx, e),
-                .Paren(e: e) :> txExpr(cx, e),
-                .NoValue :> [],
-                .Quoted(v: x) :> [],
-                .Dur(text: x) :> []
-            };
-            out = out.concat(d);
+            const cx: TxCx = { file: a.file, fname: "", site: "", fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+            out = out.concat(txAttr(cx, a.v));
+        }
+        // s487-analyze-next3 r1 (#2289 review MED-1) — every §6.15 VALUE POSITION (valuePositions: a cell's
+        // initializer, a derived formula, an interpolation, `if=` / `show=`, a §51.0.F.2 guard, …) is a body
+        // of no function too, so a `transaction` block in it (inside a block-bodied callback — the only
+        // place a statement can stand there) is E-ERROR-001: "`transaction { }` SHALL be valid only inside
+        // `!` functions" (§19.10.4). Before, only the action positions were walked — a guard, once it left
+        // them, and every other value position accepted a no-op `transaction` block.
+        for (const p of valuePositions(g, t, [])) {
+            const cx: TxCx = { file: p.file, fname: "", site: p.what, fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+            out = out.concat(txAttr(cx, p.v));
         }
         return out;
     }
 
+    fn txAttr(cx: TxCx, v: AAttrValue) -> Diag[] {
+        return match v {
+            .Braced(b: b) :> txBlock(cx, b),
+            .Bare(e: e) :> txExpr(cx, e),
+            .Paren(e: e) :> txExpr(cx, e),
+            .NoValue :> [],
+            .Quoted(v: x) :> [],
+            .Dur(text: x) :> []
+        };
+    }
+
     // a body of its own (a nested function, a lambda, an effect): not `!`, in no block
     fn txOwnBody(cx: TxCx, name: string) -> TxCx {
-        return { file: cx.file, fname: name, fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+        return { file: cx.file, fname: name, site: cx.site, fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
     }
 
     fn txBlock(cx: TxCx, b: ABlock) -> Diag[] {
@@ -16136,7 +16186,7 @@ ${
 
     fn txLoop(cx: TxCx, label: string) -> TxCx {
         if (!cx.tx) return cx;
-        return { file: cx.file, fname: cx.fname, fx: cx.fx, tx: cx.tx, loops: cx.loops.concat([label]), stmtArm: cx.stmtArm, stmtArmTx: cx.stmtArmTx, armTx: cx.armTx };
+        return { file: cx.file, fname: cx.fname, site: cx.site, fx: cx.fx, tx: cx.tx, loops: cx.loops.concat([label]), stmtArm: cx.stmtArm, stmtArmTx: cx.stmtArmTx, armTx: cx.armTx };
     }
 
     // s478: a bare block and a transaction block always run their statements (their test is the
@@ -16160,7 +16210,9 @@ ${
     fn txIf(cx: TxCx, c: AExpr, t: ABlock, e: ABlock | not, fm: IfForm) -> Diag[] {
         if (!isTxForm(fm)) return txExpr(cx, c).concat(txBlock(cx, t)).concat(txMaybe(cx, e));
         let out: Diag[] = [];
-        if (!cx.fx && cx.fname == "") {
+        if (!cx.fx && cx.fname == "" && cx.site != "") {
+            out = out.concat([mkDiag(cx.file, c.span, "E-ERROR-001", "a `transaction { … }` block in " + cx.site + ", a value position (§6.15), which is not a `!` function — a `transaction` block is valid only inside a `!` function (§19.10.4): its commit-or-rollback promise is a failure-handling promise, and here a failure inside it has nowhere to go. Move the block into a function declared with '!' — 'function save(...)! ErrorType { transaction { … } }' — and call it from an event handler")]);
+        } else if (!cx.fx && cx.fname == "") {
             out = out.concat([mkDiag(cx.file, c.span, "E-ERROR-001", "a `transaction { … }` block in an event handler or `<effect>` body, which is not a `!` function — a `transaction` block is valid only inside a `!` function (§19.10.4): its commit-or-rollback promise is a failure-handling promise, and here a failure inside it has nowhere to go. Move the block into a function declared with '!' — 'function save(...)! ErrorType { transaction { … } }' — and call it from the handler")]);
         } else if (!cx.fx) {
             out = out.concat([mkDiag(cx.file, c.span, "E-ERROR-001", "a `transaction { … }` block in function '" + cx.fname + "', which is not declared as failable — a `transaction` block is valid only inside a `!` function (§19.10.4): its commit-or-rollback promise is a failure-handling promise, and outside a `!` function a failure inside it has nowhere to go. Add '!' to the function signature: 'function " + cx.fname + "(...)! ErrorType' (§19.3.3)")]);
@@ -16169,7 +16221,7 @@ ${
         } else if (cx.stmtArm) {
             out = out.concat([txFlow(cx, c.span, "a `transaction` block inside an arm of a statement-position `match` — its `fail` / `?` would roll the transaction back but leave only the arm, so the failure would be swallowed and the statements after the `match` would run —")]);
         }
-        const inner: TxCx = { file: cx.file, fname: cx.fname, fx: cx.fx, tx: true, loops: [], stmtArm: cx.stmtArm, stmtArmTx: false, armTx: false };
+        const inner: TxCx = { file: cx.file, fname: cx.fname, site: cx.site, fx: cx.fx, tx: true, loops: [], stmtArm: cx.stmtArm, stmtArmTx: false, armTx: false };
         return out.concat(txBlock(inner, t));
     }
 
@@ -24656,6 +24708,11 @@ ${
     // "`?` SHALL be valid only when applied to a call to a `!` function …
     // E-ERROR-004"; §19.5.3 compatibility (E-ERROR-010).
     fn propagate(env: Env, e: AExpr, subj: AExpr, failable: boolean, err: Sym | not, stmt: boolean, st0: AS) -> AS {
+        // s487-analyze-next3 (#2277 review NIT-1): `?{…}.acrossTenants().get()?` — a `?{}` chain
+        // (sqlChainWords) IS the query, "a **failable expression everywhere**" (§19.8.3), so not
+        // E-ERROR-004; the chain is refused where it stands (sqlChainWhy / the generic method
+        // refusal), one report — as deadHandler skips E-ERROR-013 for it
+        if (!failable && sqlChainWords(subj) is given) return st0;
         if (!failable) return addDiag(st0, env.file, e.span, "E-ERROR-004", e004Msg(subj));
         if (!env.fx.failable) return addDiag(st0, env.file, e.span, "E-ERROR-003", e003Msg(env));
         return propagationFact(env, e, err, stmt, st0);
@@ -25793,7 +25850,8 @@ ${
 
     // Globals.settled: settledFns where a function `return`s an all-`void` `match` (the only reader,
     // fnOtherValueReturn, runs at such a `return`), else none — a program with no such `return` pays
-    // nothing for the fixed point (≈ one round per call-chain link: a 400-function chain ≈ 1 s).
+    // nothing for the fixed point (≈ one round per call-chain link: on a 400-function chain the one
+    // fixed point costs ≈ 2.9 s — #2277 review, measured 10.4 s with 40 sites against 7.5 s with none).
     fn settledOf(fs: FnSrc[], lk: Linkage, voids: int[]) -> int[] {
         for (const f of fs) {
             for (const r of returnSites(f.f.body)) {
@@ -25861,8 +25919,10 @@ ${
         return !anyValue && anyVoid;
     }
 
-    // Is `x` a plain `match` none of whose arms yields a value (armValueKind: each `void`, a write or
-    // leaving)? (bareTail)
+    // Is `x` a plain `match` none of whose arms yields a value (armValueKind 1 or 2: each a `{ … }` block
+    // that is `void`, is one write, or leaves)? An EXPRESSION arm is a value (armValueKind 0) even when
+    // it is a write (`.A :> @log = "a"`), so a `match` of write-expression arms is not one: as a
+    // trailing statement it stays E-ARM-TAIL-VALUE. (bareTail, stmtTailMatch)
     fn noValueMatch(x: AExpr) -> boolean {
         const h: AHandled | not = handledOf(x.k);
         if (h is not) return false;
@@ -27232,6 +27292,15 @@ ${
             if (!armLiftsVoid(lw)) return liftPathsDiag(env, a, b, liftNids(lw), st0);
             return fallsThrough(env, a, cx, resolveBlock(withLift(env, armValueLift(env, liftNids(lw))), b, st0));
         }
+        // s487-analyze-next3 (#2277 review LOW-2): a trailing `match` none of whose arms yields a value
+        // (noValueMatch — the reason bareTail does not return it) is the arm's last STATEMENT (§18.4 rule
+        // 4: "If all arms produce `void`, the match expression has type `void` and is treated as a
+        // statement (§18.3)"), so the arm yields nothing (§18.5: "a block arm with no `lift` has result
+        // type `void`") — the arm's own no-value report (fallsThrough: E-ERROR-012 for a `!{}` arm), as
+        // the `match`-arm twin gets its no-value report (plainValueBlock → voidArmDiag, E-TYPE-001) and
+        // as the `given` twin always did. Before, the inner `match` was resolved AS the arm's value and
+        // its own arms were judged as value arms (a misstated refusal, or E-TYPE-001 on the inner match).
+        if (stmtTailMatch(a, b)) return fallsThrough(env, a, cx, resolveBlock(env, b, st0));
         // s469 (§18.5, RULED S469 "block arms yield with `lift`"): a statement-holding
         // block arm yields only by `lift`; a bare last expression is E-ARM-TAIL-VALUE
         // (resolved as before, so it adds no cascade)
@@ -27270,13 +27339,24 @@ ${
         // assignment, a recognized edit), whose arm falls through (E-ERROR-012 says so)
         if (isWriteExpr(x)) return not;
         // s487-analyze-next2 (#2249 review NIT-1): nor a `match` none of whose arms yields a value (each
-        // runs statements, writes or leaves — noValueMatch): §18.4 rule 4, "If all arms produce `void`,
+        // arm a `{ … }` block that runs statements with no `lift`, is one write, or leaves — noValueMatch;
+        // an EXPRESSION arm yields a value even when it writes, `.A :> @log = "a"`): §18.4 rule 4, "If all arms produce `void`,
         // the match expression has type `void` and is treated as a statement (§18.3)". It is the arm's
         // last STATEMENT, not a bare value, so the arm is judged as one that does not yield (§18.5: "a
         // block arm with no `lift` has result type `void`") — as its guard twin (`given n :> { return
         // 1; }`, desugared to an `if`) always was.
         if (noValueMatch(x)) return not;
         return x;
+    }
+
+    // s487-analyze-next3 (#2277 review LOW-2): does the value-position arm block `b` end in a statement
+    // `match` — the last of two or more statements, not written `lift`, a `match` none of whose arms
+    // yields a value (exactly the tail bareTail declines for noValueMatch)?
+    fn stmtTailMatch(a: AArm, b: ABlock) -> boolean {
+        if (a.lifted || b.stmts.length < 2) return false;
+        const x: AExpr | not = evalOf(b.stmts[b.stmts.length - 1]);
+        if (x is not) return false;
+        return !isWriteExpr(x) && noValueMatch(x);
     }
 
     // review F5 — an arm block resolved where its value is refused (or yields to
@@ -53601,8 +53681,9 @@ ${
     // (and every value position — §6.15, valueDiags)
     fn effectPass(g: Globals, t: Tables, effects: EffectSrc[], sum: Summary) -> Diag[] {
         // s482 (lane s482-value-no-write, Q5 rider) — a runtime `^{}` with no single place is a value position
-        // s487 r2 (#2281 r1 review MED-1): a §51.0.F.2 guard is a value position (guardPositions)
-        const ps: ValuePos[] = valuePositions(g, t, []).concat(placelessMetas(g, t)).concat(guardPositions(t));
+        // s487 r2 (#2281 r1 review MED-1): a §51.0.F.2 guard is a value position (guardPositions — in
+        // valuePositions since s487-analyze-next3)
+        const ps: ValuePos[] = valuePositions(g, t, []).concat(placelessMetas(g, t));
         let scans: BodyScan[] = [];
         for (const p of ps) { scans = scans.concat([scanValue({ t: t, file: p.file }, p.v, emptyScan())]); }
         // The ROOTS: each value position's own writes / write chains (not
@@ -54304,7 +54385,7 @@ ${
             }
             for (const n of declMarkup(ds)) { out = out.concat(nodePositions(g, t, ps, lv, n, ds.file)); }
         }
-        return out;
+        return out.concat(guardPositions(t));   // s487-analyze-next3: a §51.0.F.2 guard (GuardKind)
     }
 
     // A declaration's own value, its attribute fields' defaults and its child
@@ -57315,10 +57396,25 @@ ${
     // around server work (§19.9.5 — unit U1d).
     type ActionPos:struct = { what: string, v: AAttrValue, file: string }
 
+    // s487-analyze-next3: a §51.0.F.2 guard's analysis node (`<span ontransition=${ e; }>`, stateNodes) is
+    // NOT an action position — a guard is a value position (valuePositions → guardPositions), judged there
+    // once: no U1d `?{}` split refusal, no second db / E-ERROR-002 report, and its placement referrer is the
+    // guard, not "the `ontransition=` handler on `<span>`".
     fn actionPositions(g: Globals) -> ActionPos[] {
         let out: ActionPos[] = [];
         for (const ds of g.decls) {
-            for (const n of declMarkup(ds)) { out = out.concat(nodeActions(n, ds.file)); }
+            const gn: int[] = guardNodeIds(ds);
+            for (const n of declMarkup(ds)) {
+                if (gn.indexOf(n.nid) < 0) out = out.concat(nodeActions(n, ds.file));
+            }
+        }
+        return out;
+    }
+
+    fn guardNodeIds(ds: DeclSrc) -> int[] {
+        let out: int[] = [];
+        for (const f of ds.info.fields) {
+            for (const gs of f.guards) { out = out.concat([gs.node.nid]); }
         }
         return out;
     }
@@ -66957,7 +67053,7 @@ ${
         // s444 Phase B: dead validators (RULED S442 (5)) and the forms that take `novalidate` (RULED S442 (3))
         const vp: ValPass = validatorPass(ra.g, bound, inertElemIndex(ra.g, st));
         // s468: static executable attribute values (§5.2 S464) and impure `fn` bodies (§48.3.3)
-        const sinkDiags: Diag[] = staticExecPass(ra.g, bound).concat(fnWritePass(ra.g, sum)).concat(fileScopePass(ra.g, bound, sum)).concat(fallOffPass(ra.g, bound)).concat(invReachPass(ra.g, bound, st.diags)).concat(txRulesPass(ra.g)).concat(selfMountPass(ra.g, bound)).concat(starThroughPass(ra.g, bound)).concat(css.diags).concat(styleOverlaps(ra.g));
+        const sinkDiags: Diag[] = staticExecPass(ra.g, bound).concat(fnWritePass(ra.g, sum)).concat(fileScopePass(ra.g, bound, sum)).concat(fallOffPass(ra.g, bound)).concat(invReachPass(ra.g, bound, st.diags)).concat(txRulesPass(ra.g, bound)).concat(selfMountPass(ra.g, bound)).concat(starThroughPass(ra.g, bound)).concat(css.diags).concat(styleOverlaps(ra.g));
         // s483 r3 (#2128 r2 re-review H7): the `fn`s that read something live, for the typer's useInvs
         const typed: RTyping = typeProgram(files, withLive(withWaits(bound, waitingFns(sum)), invLiveFns(ra.g, bound)), st.diags.concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags), ra.g.te.link);
         // s483 r1 (#2129 review HIGH-1) — a trapping initializer inside a construct, judged over the
@@ -67005,10 +67101,11 @@ ${
                             names: bound.names, values: bound.values, effects: bound.effects, binds: bound.binds,
                             elems: bound.elems, attrs: bound.attrs, fails: bound.fails, annots: bound.annots, unresolved: bound.unresolved, typing: typed.typing,
                             novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: sf, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: invHostFns(bound) };
-        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardWaitPass(t)).concat(guardChannelPass(t, chs.chans)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
+        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardChannelPass(t, chs.chans)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
         // s471: the linear pass (§35) — after the typer (§35.5: "after type resolution and
         // route inference"; a non-exhaustive `match`'s E-TYPE-020 is in `base0`, §35.4.3)
-        const base: Diag[] = base0.concat(linPass(ra.g, t, base0));
+        const base1: Diag[] = guardRemoteQuiet(t, base0);
+        const base: Diag[] = base1.concat(linPass(ra.g, t, base1));
         // s462 (fix round 2): the own-value type reports run LAST, over every
         // other pass's diagnostics — so an Error anywhere inside the
         // initializer, or inside the function a failed proof stands in, owns

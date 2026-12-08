@@ -87,8 +87,8 @@ describe("s487-analyze-next2 — an unreadable literal arm is reported once, by 
   });
 });
 
-// #2249 review NIT-1: a value arm whose last statement is a `match` that yields no value (each arm runs
-// statements, writes or leaves) got E-ARM-TAIL-VALUE ("ends in a bare expression"), while its guard twin
+// #2249 review NIT-1: a value arm whose last statement is a `match` that yields no value (each arm a `{ … }`
+// block that runs statements, is one write, or leaves — an expression arm yields a value even when it writes) got E-ARM-TAIL-VALUE ("ends in a bare expression"), while its guard twin
 // (`given n :> { return 1; }` — desugared to an `if`) got E-TYPE-001 "produces no value". §18.4 rule 4:
 // "If all arms produce `void`, the match expression has type `void` and is treated as a statement
 // (§18.3)" — the trailing `match` is a statement, not a bare value, so the arm is the §18.5 no-`lift`
