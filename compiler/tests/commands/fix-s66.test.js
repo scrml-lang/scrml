@@ -2857,6 +2857,15 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     letDup: [wrapP(`\${ let v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
     fnDup: [wrapP(`\${ function v() { return 1 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
     typeDup: [wrapP(`\${ type v:enum = { A, B } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    // S487 translator5 — a destructuring binding, a `lin`, and the second binding of `const q = 1, v = 2`
+    // (impl#1 splits it off as a `tilde-decl`) bind the name too
+    destrObjDup: [wrapP(`\${ const { v } = { v: 1 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrAliasDup: [wrapP(`\${ const { w: v } = { w: 1 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrArrDup: [wrapP(`\${ const [u, v] = [1, 2] }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrNestedDup: [wrapP(`\${ let { p: [v] } = { p: [1] } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrRestDup: [wrapP(`\${ const [u, ...v] = [1, 2] }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    linDup: [wrapP(`\${ lin v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    commaDup: [wrapP(`\${ const q = 1, v = 2 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
   };
   for (const [name, [src, cell, lines, kept]] of Object.entries(CASES)) {
     for (const [mode, opts] of MODES) {
@@ -2880,6 +2889,15 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     const r = fix(wrapP(`\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}\${f()}</p>`));
     expect(dupBlockers(r)).toEqual([]);
     expect(r.output).toContain(`<v="x"/>`);
+  });
+
+  test("S487 translator5: a destructuring field NAME (`{ v: w }`) or a default's identifier is not a binding of `v`", () => {
+    for (const pre of ["const { v: w } = { v: 1 }", "const { w = v0 } = {}"]) {
+      const cell = pre.includes("v0") ? "v0" : "v";
+      const r = fix(wrapP(`\${ ${pre} }\n<${cell}> = "x"\n<p>\${@${cell}}</p>`));
+      expect([pre, dupBlockers(r)]).toEqual([pre, []]);
+      expect(r.output).toContain(`<${cell}="x"/>`);
+    }
   });
 
   test("the other cells of the file are still rewritten", () => {

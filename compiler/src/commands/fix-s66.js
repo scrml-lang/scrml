@@ -525,6 +525,25 @@ function walkAst(root, fn) {
 }
 
 /** The cell an lvalue ExprNode is rooted at (`@x`, `@x.a`, `@x[0]`), or null. */
+/**
+ * The names a `const` / `let` / `lin` / `tilde-decl` binds: its `name` string, or every name a
+ * destructuring pattern impl#1 holds there binds (`destructure-object` properties' `bindName`, a
+ * `destructure-array` element's `name`, a `nested` pattern, a `rest`). Read generically — every string
+ * under a `name` / `bindName` / `rest` key, defaults skipped — so a pattern shape this does not list
+ * yields MORE names, never fewer (a false name only refuses more).
+ */
+function boundNames(pat, out = []) {
+  if (typeof pat === "string") { out.push(pat); return out; }
+  if (!pat || typeof pat !== "object") return out;
+  if (Array.isArray(pat)) { for (const x of pat) boundNames(x, out); return out; }
+  for (const [k, v] of Object.entries(pat)) {
+    if (k === "default" || k === "defaultExpr" || k === "fieldName" || k === "kind") continue;
+    if ((k === "name" || k === "bindName" || k === "rest") && typeof v === "string") out.push(v);
+    else if (v && typeof v === "object") boundNames(v, out);
+  }
+  return out;
+}
+
 function lvalueRoot(e) {
   let cur = e;
   while (cur && (cur.kind === "member" || cur.kind === "index")) cur = cur.object;
@@ -3910,13 +3929,20 @@ export function fixS66(source, opts = {}) {
   // "a cell beside a `function` or a `type` of its name in its file is the same error" (S239 #2267 NIT-1
   // — counted imports only, so `${ const v = 1 }` + `<v> = "x"` rewrote the cell with no blocker and
   // the bootstrap then raised E-SCOPE-010).
+  // S487 translator5: a DESTRUCTURING `const { v } = …` / `let [v] = …` binds `v` too (impl#1 holds the
+  // pattern object as `name`), and so does a `lin`, and impl#1's `tilde-decl` (`v = 4`, and the second
+  // binding of `const q = 1, v = 2`, which impl#1 splits off as one) — each was missed, so the cell was
+  // rewritten with no blocker.
   const otherOffs = new Map(); // offset → what it declares
-  const OTHER_KINDS = { "const-decl": "a `const`", "let-decl": "a `let`", "function-decl": "a function", "type-decl": "a type" };
+  const OTHER_KINDS = { "const-decl": "a `const`", "let-decl": "a `let`", "lin-decl": "a `lin`", "tilde-decl": "a `name = …` binding", "function-decl": "a function", "type-decl": "a type" };
   walkAst(ast, (n, stack) => {
-    if (!OTHER_KINDS[n.kind] || typeof n.name !== "string" || !cellNames.has(n.name) || !fileScopeAt(stack)) return;
+    if (!OTHER_KINDS[n.kind] || !fileScopeAt(stack)) return;
     const off = n.span?.start ?? 0;
-    otherOffs.set(off, OTHER_KINDS[n.kind]);
-    addScope(n.name, off);
+    for (const name of new Set(boundNames(n.name))) {
+      if (!cellNames.has(name)) continue;
+      otherOffs.set(off, OTHER_KINDS[n.kind]);
+      addScope(name, off);
+    }
   });
   const dupNames = new Set();
   const dupLines = new Set();
