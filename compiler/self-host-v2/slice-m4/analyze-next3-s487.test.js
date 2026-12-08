@@ -107,3 +107,54 @@ describe("s487-analyze-next3 — `?` on a `?{}` chain through `.acrossTenants()`
     expect(r[0].message).not.toContain("acrossTenants");
   });
 });
+
+// #2281 r2 follow-up (PA-ruled; owner "go" S487 on guards-as-value-positions): a §51.0.F.2 guard is a §6.15
+// value position (SPEC §51.0.F.2 amendment: "a guard is a **value position** (§6.15)"), and §13.7: "A
+// **value position** (§6.15 …) SHALL NOT contain an expression whose value arrives only after the program
+// waits … a compile error, **E-VALUE-SERVER-CALL**" — a server call, a client function that reaches one, a
+// `?{}` written in the position. The INTERIM guardWaitPass refusal is retired; one report per fault (no
+// handler-site E-ERROR-002, no U1d `ontransition=` split refusal); a guard is a client referrer for
+// placement (§12.2 Trigger 5).
+describe("s487-analyze-next3 — a guard that waits is §13.7 E-VALUE-SERVER-CALL", () => {
+  const P = (body, main = `<p>x</p>`) => `<program>\n${body}\n<main>${main}</main>\n</program>\n`;
+  const COL = (done, extra = "") => P(
+    `type Column:enum = { Todo, Doing, Done }\nlet <admin:bool=false/>\nlet <log:int=0/>\n<column:Column=.Done single>\n<Todo rule=.Doing/>\n<Doing rule=.Done/>\n${done}\n</>\n` +
+    `function reopen() { @column = .Todo; }\nfunction resume() { @column = .Doing; }\n${extra}`,
+    `<p id="s">\${@column}</p><p>\${@log}</p><p>\${@admin}</p><button onclick=reopen()>r</button><button onclick=resume()>m</button>`);
+  const SRV = `server function isOk(n: int) -> bool { return n > 100; }\n`;
+  const CK = `function check(n: int) -> bool { const ok: bool = isOk(n) !{ _ :> false }; return ok; }\n`;
+  const one = (src, inMsg) => {
+    const e = errs(src);
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-SERVER-CALL"]);
+    expect(e[0].message).toContain("guard of the edge `.Done → .Todo` of `column`");
+    expect(e[0].message).toContain(inMsg);
+    return e;
+  };
+  test("a server call — handled, unhandled, or inside a larger guard: E-VALUE-SERVER-CALL alone", () => {
+    one(COL(`<Done rule=(.Todo given (isOk(1) !{ _ :> false }))/>`, SRV), "calls the server function `isOk()`");
+    one(COL(`<Done rule=(.Todo given (isOk(1)))/>`, SRV), "calls the server function `isOk()`");   // no handler-site E-ERROR-002
+    one(COL(`<Done rule=(.Todo given (isOk(1) !{ _ :> false } && @admin))/>`, SRV), "a value position cannot wait for the server (§13.7)");
+  });
+  test("a client function that reaches a server call, at any depth: the chain named", () => {
+    one(COL(`<Done rule=(.Todo given (check(1)))/>`, SRV + CK), "(`check() → isOk()`)");
+    one(COL(`<Done rule=(.Todo given (c2(1)))/>`, SRV + CK + `function c2(n: int) -> bool { return check(n); }`), "(`c2() → check() → isOk()`)");
+  });
+  test("one report per waiting guard", () => {
+    const e = errs(COL(`<Done rule=(.Todo given (check(1)) | .Doing given (check(2)))/>`, SRV + CK));
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-SERVER-CALL", "E-VALUE-SERVER-CALL"]);
+  });
+  test("a `?{}` in a guard: the value-position report, not the handler `?{}` split refusal", () => {
+    const e = errs(COL(`<Done rule=(.Todo given (?{\`SELECT 1 AS n\`}.get() !{ _ :> not } is given))/>`));
+    expect(e.some((d) => d.code === "E-VALUE-SERVER-CALL" && d.message.includes("runs a `?{}` query"))).toBe(true);
+    expect(e.some((d) => d.message.includes("`ontransition=` handler"))).toBe(false);
+  });
+  test("a guard calling a helper a server function also calls: the helper stays client-placed, the guard compiles", () => {
+    const r = run(COL(`<Done rule=(.Todo given (pure(1)))/>`, `function pure(n: int) -> bool { return n > 0; }\nserver function sv(n: int) -> bool { return pure(n); }\nfunction use() { const b: bool = sv(2) !{ _ :> false }; @log = b ? 1 : 2; }`));
+    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
+    const pure = r.typed.tables.fns.find((f) => f.name === "pure");
+    expect(r.typed.tables.server.inherited.includes(pure.sym.id)).toBe(false);
+  });
+  test("a guard that only reads still compiles clean", () => {
+    expect(codes(COL(`<Done rule=(.Todo given (@admin && pure(1)))/>`, `function pure(n: int) -> bool { return n > 0; }`))).toEqual([]);
+  });
+});

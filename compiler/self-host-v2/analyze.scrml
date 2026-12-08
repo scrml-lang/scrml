@@ -6972,30 +6972,9 @@ ${
     // summary writes ANY cell or cannot be proven (the summary keeps one witness per function, so
     // which cells it writes is not listed — fail closed), and a call nothing resolves.
     // =========================================================================
-    // s487 (lane s487-guarded-build) — a §51.0.F.2 guard is evaluated "At the moment of the
-    // transition attempt … as part of transition validation" (rule 5), synchronously, before the write
-    // commits. A guard that WAITS (it calls the server, §13.2, or a client function that does) has no
-    // such evaluation — the write would have to wait for it, which nothing specifies: refused by name
-    // (INTERIM). Read off the suspension plan (a waiting sub-expression has a temporary or a
-    // suspension point).
-    fn guardWaitPass(t: Tables) -> Diag[] {
-        let out: Diag[] = [];
-        for (const d of t.decls) {
-            for (const f of d.fields) {
-                for (const gs of f.guards) {
-                    if (guardExprWaits(t.server.plan, gs.e)) out = out.concat([mkDiag(gs.file, gs.span, "E-BOOTSTRAP-UNSUPPORTED", "this `given` guard waits — it calls the server (§13.2), directly or through a function — and a guard is evaluated at the transition attempt, before the write commits (§51.0.F.2 rule 5); a guard that waits is not built (INTERIM). Read a cell the server fills instead")]);
-                }
-            }
-        }
-        return out;
-    }
-
-    fn guardExprWaits(p: SuspendPlan, e: AExpr) -> boolean {
-        if (tempOf(p, e.nid) is given || suspendAtOf(p, e.nid) is given) return true;
-        for (const x of exprKids(e)) { if (guardExprWaits(p, x)) return true; }
-        return false;
-    }
-
+    // s487 (lane s487-guarded-build) guardWaitPass — a guard that WAITS refused by name (INTERIM) — is
+    // retired (s487-analyze-next3, #2281 r2 follow-up): a guard is a §6.15 value position, and §13.7 makes
+    // a waiting value position E-VALUE-SERVER-CALL; valueServerDiags reports it (guardPositions, below).
     // s487 r1 (#2281 review HIGH-1), r2 (#2281 r1 review MED-1 + LOW-1) — ruling:user-voice-scrml.md-
     // S487-shared-machine-copy-per-cell ("Also confirmed", §S487 guarded-edge follow-ups — the owner's
     // "go", 2026-12-08): "a guard reads anything and writes nothing". A §51.0.F.2 guard is evaluated "as
@@ -7016,9 +6995,13 @@ ${
     //     `<host>` binding declared `fn` is admitted on the author's claim (§21.3.3 rule 11), as there;
     //   - valueLetDiags: a guard writing a file-scope `let`, through a call, is E-VALUE-WRITES-STATE (§6.15
     //     A1, "reactive cell or file-scope `let`").
-    // NOT added to valuePositions itself: a guard is judged for WRITES only. A guard that waits stays
-    // guardWaitPass's refusal (one report); the placement walk (positionRefs) and the displays do not
-    // read it. Reads stay free: a cell, a derived cell whose formula writes nothing, a pure call.
+    // s487-analyze-next3 (#2281 r2 follow-up; PA-ruled, owner "go" S487 on guards-as-value-positions):
+    // valuePositions holds the guards, so every value-position rule judges them — and §13.7: "A **value
+    // position** (§6.15 …) SHALL NOT contain an expression whose value arrives only after the program
+    // waits … a compile error, **E-VALUE-SERVER-CALL**" (valueServerDiags: a server call, a client call
+    // reaching one, a `?{}` in the guard); the placement walk (positionRefs) counts a guard as a CLIENT
+    // referrer (§12.2 Trigger 5). The FormulaKind / RenderKind rules (A3, the displays) skip GuardKind.
+    // Reads stay free: a cell, a derived cell whose formula writes nothing, a pure call.
     fn guardPositions(t: Tables) -> ValuePos[] {
         let out: ValuePos[] = [];
         for (const d of t.decls) {
@@ -7038,6 +7021,43 @@ ${
         const vs: VariantDef[] = enumVariantsByType(t.types, gr.enumSym);
         if (gs.from < 0 || gs.from >= vs.length || gs.to < 0 || gs.to >= vs.length) return "`" + f.sym.hint + "`";
         return "the edge `." + vs[gs.from].sym.hint + " → ." + vs[gs.to].sym.hint + "` of `" + f.sym.hint + "`";
+    }
+
+    // s487-analyze-next3 — one report per fault. A guard's analysis node is resolved as handler code (its
+    // HostCtx is an event handler's), so an UNHANDLED server call in it is also the handler-site E-ERROR-002
+    // ("… an event handler runs on the client …", remoteUnhandled) / E-ERROR-016. As a value position the
+    // guard's server call is E-VALUE-SERVER-CALL, which §13.7's sites report "not … a second time as
+    // E-ERROR-002" (siteOf: SiteValue): that remote-site report is dropped where an E-VALUE-SERVER-CALL
+    // stands at the same call inside a guard.
+    fn guardRemoteQuiet(t: Tables, ds: Diag[]) -> Diag[] {
+        let at: Diag[] = [];
+        for (const d of ds) {
+            if (d.code == "E-VALUE-SERVER-CALL" && inGuardSpan(t, d)) at = at.concat([d]);
+        }
+        if (at.length == 0) return ds;
+        let out: Diag[] = [];
+        for (const d of ds) {
+            if (!((d.code == "E-ERROR-002" || d.code == "E-ERROR-016") && sameStart(at, d) && inGuardSpan(t, d))) out = out.concat([d]);
+        }
+        return out;
+    }
+
+    fn sameStart(ds: Diag[], d: Diag) -> boolean {
+        for (const x of ds) {
+            if (x.file == d.file && x.span.start == d.span.start) return true;
+        }
+        return false;
+    }
+
+    fn inGuardSpan(t: Tables, d: Diag) -> boolean {
+        for (const dd of t.decls) {
+            for (const f of dd.fields) {
+                for (const gs of f.guards) {
+                    if (gs.file == d.file && d.span.start >= gs.span.start && d.span.end <= gs.span.end) return true;
+                }
+            }
+        }
+        return false;
     }
 
     // s487 r1 (#2281 review MED-1; ruling:user-voice-scrml.md-S487-shared-machine-copy-per-cell "Also
@@ -13230,7 +13250,7 @@ ${
         if (lets.length == 0) return [];
         const six: SymIx = nodeSymIx(sum.nodes);
         let out: Diag[] = [];
-        for (const p of valuePositions(g, t, []).concat(placelessPositions(g, t)).concat(guardPositions(t))) {
+        for (const p of valuePositions(g, t, []).concat(placelessPositions(g, t))) {
             out = out.concat(posLetDiags(t, sum, six, writes, sites, lets, p));
         }
         return out;
@@ -53629,8 +53649,9 @@ ${
     // (and every value position — §6.15, valueDiags)
     fn effectPass(g: Globals, t: Tables, effects: EffectSrc[], sum: Summary) -> Diag[] {
         // s482 (lane s482-value-no-write, Q5 rider) — a runtime `^{}` with no single place is a value position
-        // s487 r2 (#2281 r1 review MED-1): a §51.0.F.2 guard is a value position (guardPositions)
-        const ps: ValuePos[] = valuePositions(g, t, []).concat(placelessMetas(g, t)).concat(guardPositions(t));
+        // s487 r2 (#2281 r1 review MED-1): a §51.0.F.2 guard is a value position (guardPositions — in
+        // valuePositions since s487-analyze-next3)
+        const ps: ValuePos[] = valuePositions(g, t, []).concat(placelessMetas(g, t));
         let scans: BodyScan[] = [];
         for (const p of ps) { scans = scans.concat([scanValue({ t: t, file: p.file }, p.v, emptyScan())]); }
         // The ROOTS: each value position's own writes / write chains (not
@@ -54332,7 +54353,7 @@ ${
             }
             for (const n of declMarkup(ds)) { out = out.concat(nodePositions(g, t, ps, lv, n, ds.file)); }
         }
-        return out;
+        return out.concat(guardPositions(t));   // s487-analyze-next3: a §51.0.F.2 guard (GuardKind)
     }
 
     // A declaration's own value, its attribute fields' defaults and its child
@@ -57343,10 +57364,25 @@ ${
     // around server work (§19.9.5 — unit U1d).
     type ActionPos:struct = { what: string, v: AAttrValue, file: string }
 
+    // s487-analyze-next3: a §51.0.F.2 guard's analysis node (`<span ontransition=${ e; }>`, stateNodes) is
+    // NOT an action position — a guard is a value position (valuePositions → guardPositions), judged there
+    // once: no U1d `?{}` split refusal, no second db / E-ERROR-002 report, and its placement referrer is the
+    // guard, not "the `ontransition=` handler on `<span>`".
     fn actionPositions(g: Globals) -> ActionPos[] {
         let out: ActionPos[] = [];
         for (const ds of g.decls) {
-            for (const n of declMarkup(ds)) { out = out.concat(nodeActions(n, ds.file)); }
+            const gn: int[] = guardNodeIds(ds);
+            for (const n of declMarkup(ds)) {
+                if (gn.indexOf(n.nid) < 0) out = out.concat(nodeActions(n, ds.file));
+            }
+        }
+        return out;
+    }
+
+    fn guardNodeIds(ds: DeclSrc) -> int[] {
+        let out: int[] = [];
+        for (const f of ds.info.fields) {
+            for (const gs of f.guards) { out = out.concat([gs.node.nid]); }
         }
         return out;
     }
@@ -67033,10 +67069,11 @@ ${
                             names: bound.names, values: bound.values, effects: bound.effects, binds: bound.binds,
                             elems: bound.elems, attrs: bound.attrs, fails: bound.fails, annots: bound.annots, unresolved: bound.unresolved, typing: typed.typing,
                             novalidate: vp.forms, resets: bound.resets, gated: vp.gated, persists: bound.persists, timings: bound.timings, server: sf, css: css.facts, consts: bound.consts, requests: bound.requests, taliases: bound.taliases, tscope: bound.tscope, waits: waitingFns(sum), rows: bound.rows, lines: bound.lines, invLive: [], invHost: invHostFns(bound) };
-        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardWaitPass(t)).concat(guardChannelPass(t, chs.chans)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
+        const base0: Diag[] = chScopeQuiet(domScopeDropped(cps.st.diags, pp.doms).concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags).concat(typed.diags).concat(trapDiags).concat(hostPlacedDiags(fns, pp.facts.servers)).concat(hostServerDiags(ra.g, pp.facts.servers)).concat(nestedFnPass(ra.g, t)).concat(guardChannelPass(t, chs.chans)).concat(eps.diags), chs.quiet, chs.calls).concat(chs.diags);
         // s471: the linear pass (§35) — after the typer (§35.5: "after type resolution and
         // route inference"; a non-exhaustive `match`'s E-TYPE-020 is in `base0`, §35.4.3)
-        const base: Diag[] = base0.concat(linPass(ra.g, t, base0));
+        const base1: Diag[] = guardRemoteQuiet(t, base0);
+        const base: Diag[] = base1.concat(linPass(ra.g, t, base1));
         // s462 (fix round 2): the own-value type reports run LAST, over every
         // other pass's diagnostics — so an Error anywhere inside the
         // initializer, or inside the function a failed proof stands in, owns
