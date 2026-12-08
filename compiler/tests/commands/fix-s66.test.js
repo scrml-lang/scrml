@@ -3517,3 +3517,24 @@ describe("§36 S487 r2 — engine-machine: the #2280 re-review", () => {
     expect(reasons(r)).toContain("bound to the machine `Flow`");
   });
 });
+
+describe("§37 S487 — the `scrml fix` help text names every rule fix-s66.js has", () => {
+  const cliHelp = readFileSync(join(import.meta.dir, "../../src/cli.js"), "utf8");
+  const fixBlock = cliHelp.slice(cliHelp.indexOf("Options (fix):"), cliHelp.indexOf("Options (promote):"));
+  test("cli.js Options (fix) names every S66_RULES id (incl. engine-machine and the loop rules)", () => {
+    expect(fixBlock.length).toBeGreaterThan(0);
+    const missing = FIX_S66.S66_RULES.filter((r) => !new RegExp(`(?<![\\w-])${r}(?![\\w-])`).test(fixBlock));
+    expect(missing).toEqual([]);
+    expect(fixBlock).toContain("--loop-interim");
+  });
+  test("cli.js lists exactly IMPL1_SAFE_RULES as the defaults", () => {
+    const m = /Default rules \(([^)]*)\)/.exec(fixBlock);
+    expect(m).not.toBeNull();
+    expect(m[1].split(",").map((s) => s.trim())).toEqual([...FIX_S66.IMPL1_SAFE_RULES]);
+  });
+  test("commands/fix.js header names every S66_DECL_RULES id", () => {
+    const fixSrc = readFileSync(join(import.meta.dir, "../../src/commands/fix.js"), "utf8");
+    const header = fixSrc.slice(0, fixSrc.indexOf("import "));
+    expect(FIX_S66.S66_DECL_RULES.filter((r) => !header.includes(r))).toEqual([]);
+  });
+});
