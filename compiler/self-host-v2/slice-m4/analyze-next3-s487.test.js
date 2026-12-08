@@ -59,8 +59,11 @@ describe("s487-analyze-next3 — a `!{}` value arm ending in a statement `match`
   const prog = (fn) => `<program>\ntype K:enum = { A, B(n: int), C }\ntype E:enum = { Bad }\nlet <log:string=""/>\nlet <out:string=""/>\nfunction risky(n: int)! E { if (n > 3) { fail E.Bad; } return n; }\n${fn}\n<p id="o">\${@out}</p>\n</program>\n`;
   const h = (inner) => prog(`function f(k: K, n: int) -> int { const r = risky(n) !{ _ :> { @log = "x"; match k { ${inner} }; } }; return r; }`);
   const h1 = (inner) => prog(`function f(k: K, n: int) -> int { const r = risky(n) !{ _ :> { match k { ${inner} }; } }; return r; }`);
-  test("inner arms that leave, write, or mix: E-ERROR-012 once, naming the handler's arm", () => {
-    for (const inner of [`.A :> { return 1; }, else :> { return 2; }`, `.A :> { @log = "a"; }, else :> { @log = "c"; }`, `.B(m) :> { return 1; }, .A :> { @log = "a"; }, else :> { @log = "c"; }`]) {
+  // s487-analyze-next4 (g-boot-blockdiverges-exhaustive-match-return-s487): inner arms that ALL leave, in a
+  // `match` that takes every value, leave the arm on every path (§18.4) — accepted and run in
+  // match-leaving-tail-s487.test.js; inner arms that write, or mix, still fall through
+  test("inner arms that write, or mix: E-ERROR-012 once, naming the handler's arm", () => {
+    for (const inner of [`.A :> { @log = "a"; }, else :> { @log = "c"; }`, `.B(m) :> { return 1; }, .A :> { @log = "a"; }, else :> { @log = "c"; }`]) {
       const r = errs(h(inner));
       expect(r.map((d) => d.code)).toEqual(["E-ERROR-012"]);
       expect(r[0].message).toContain("Arm '_' of the handler on 'risky(…)' produces no value");
@@ -70,8 +73,10 @@ describe("s487-analyze-next3 — a `!{}` value arm ending in a statement `match`
     const r = errs(prog(`function f(k: K, n: int | not) -> int { const r = risky(1) !{ _ :> { @log = "x"; match k { given n :> { return 1; }, .A :> { @log = "a"; }, else :> { @log = "c"; } }; } }; return r; }`));
     expect(r.map((d) => d.code)).toEqual(["E-ERROR-012"]);
   });
+  // s487-analyze-next4 (g-boot-arm-leaves-through-stmt-match-s487): the all-leaving inner `match` (`.B(m) :>
+  // { return 1; }, else :> { return 2; }`) now leaves the arm — match-leaving-tail-s487.test.js
   test("the `match`-arm twin keeps E-TYPE-001", () => {
-    expect(codes(prog(`function f(k: K, n: int) -> int { const y = match k { .A :> { @log = "x"; match k { .B(m) :> { return 1; }, else :> { return 2; } }; }, else :> 0 }; return y; }`))).toEqual(["E-TYPE-001"]);
+    expect(codes(prog(`function f(k: K, n: int) -> int { const y = match k { .A :> { @log = "x"; match k { .B(m) :> { return 1; }, else :> { @log = "c"; } }; }, else :> 0 }; return y; }`))).toEqual(["E-TYPE-001"]);
   });
   // #2277 review NIT-3: an EXPRESSION arm yields a value even when it is a write — a trailing `match` of
   // write-expression arms is a bare value, E-ARM-TAIL-VALUE (plus the write-as-arm refusals), in both twins
