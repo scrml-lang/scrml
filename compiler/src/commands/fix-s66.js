@@ -4415,32 +4415,34 @@ export function fixS66(source, opts = {}) {
     if (!variants || variants.length === 0) return refuse(`\`${T}\`'s variants are not plain \`Name\` / \`Name(field: T, …)\``);
     if (bound.elsewhere > 0) return refuse(`(c) a cell in another project file is bound to \`${N}\` — §66.21 non-mapping shape (c) (a §66 graph belongs to one declaration)`);
     if (bound.here.length === 0) return refuse(`a machine bound by no cell — a §66 graph belongs to a declaration (§66.13.2), and whether an unbound machine becomes a declaration type (§66.8) is not ruled`);
-    if (bound.here.length > 1) return refuse(`(c) one machine bound by ${bound.here.length} cells (${bound.here.map((d) => `@${d.name}`).join(", ")}) — §66.21 non-mapping shape (c): whether the graph is duplicated per cell or moved onto a declaration type (§66.8) is not ruled`);
-    const cell = bound.here[0];
-    if (cell.name === node.varName) return refuse(`the bound cell \`@${cell.name}\` shares the machine's derived variable name — impl#1 raises E-ENGINE-VAR-DUPLICATE (the §66 declaration would compile)`);
-    const ce = cellEdits.get(cell);
-    if (!ce || edits.indexOf(ce.ed) < 0) return refuse(`the bound cell \`@${cell.name}\` is not rewritten (its own report says why)`);
-    const cm = ce.ed.text.match(new RegExp(`^(let )?<${cell.name}:${N}=([\\s\\S]+)/>$`));
-    if (!cm || splitAttrTokens(cm[2]).length !== 1) return refuse(`the bound cell \`@${cell.name}\` carries more than a seed (\`${ce.ed.text}\`) — not carried onto a \`single\` declaration by this rule`);
+    // One machine bound by 2+ cells (§66.21 shape (c)): the translated graph is COPIED onto each bound
+    // cell (ruling:user-voice-scrml.md-S487-shared-machine-copy-per-cell) — all or nothing: any one
+    // cell refused leaves the machine and every cell untouched.
+    const cells = bound.here;
+    const plans = [];
+    for (const cell of cells) {
+      if (cell.name === node.varName) return refuse(`the bound cell \`@${cell.name}\` shares the machine's derived variable name — impl#1 raises E-ENGINE-VAR-DUPLICATE (the §66 declaration would compile)`);
+      const ce = cellEdits.get(cell);
+      if (!ce || edits.indexOf(ce.ed) < 0) return refuse(`the bound cell \`@${cell.name}\` is not rewritten (its own report says why)`);
+      const cm = ce.ed.text.match(new RegExp(`^(let )?<${cell.name}:${N}=([\\s\\S]+)/>$`));
+      if (!cm || splitAttrTokens(cm[2]).length !== 1) return refuse(`the bound cell \`@${cell.name}\` carries more than a seed (\`${ce.ed.text}\`) — not carried onto a \`single\` declaration by this rule`);
+      plans.push({ cell, ce, cm });
+    }
     // The machine's NAME must vanish with it: every other mention is a use this rule does not rewrite.
-    const cellSpan = cell.span ? [cell.span.start, cell.span.end] : [-1, -1];
+    const cellSpans = cells.map((c) => (c.span ? [c.span.start, c.span.end] : [-1, -1]));
     for (const m of src.matchAll(new RegExp(`(?<![\\w$])${N}(?![\\w$])`, "g"))) {
       if (m.index >= start && m.index < op.end) continue;
-      if (m.index >= cellSpan[0] && m.index < cellSpan[1]) continue;
+      if (cellSpans.some(([a, b]) => m.index >= a && m.index < b)) continue;
       return refuse(`the machine name \`${N}\` is used elsewhere (line ${lineOf(src, m.index)}) — that use is not rewritten`);
     }
-    if (edits.some((ed) => ed !== ce.ed && new RegExp(`(?<![\\w$])${N}(?![\\w$])`).test(ed.text ?? ""))) {
-      return refuse(`another rewritten declaration takes its type from \`@${cell.name}\` (\`: ${N}\`) — that type would name a removed machine`);
+    const own = new Set(plans.map((p) => p.ce.ed));
+    if (edits.some((ed) => !own.has(ed) && new RegExp(`(?<![\\w$])${N}(?![\\w$])`).test(ed.text ?? ""))) {
+      return refuse(`another rewritten declaration takes its type from a cell bound to \`${N}\` — that type would name a removed machine`);
     }
     const tr = translateMachineBody(node.rulesRaw, variants);
     if (tr.refuse) return refuse(tr.refuse);
-    const ls = src.lastIndexOf("\n", ce.ed.start - 1) + 1;
-    const lead = src.slice(ls, ce.ed.start);
-    const indent = /^[ \t]*$/.test(lead) ? lead : "";
     // the file's own line ending (S239 #2280 NIT-1: a CRLF file gets no mixed endings)
     const eol = /\r\n/.test(src) ? "\r\n" : "\n";
-    const body = tr.children.map((lines) => lines.map((x) => `${indent}    ${x}`).join(eol)).join(eol);
-    const text = `${cm[1] ?? ""}<${cell.name}:${T}=${cm[2]} single>${eol}${body}${eol}${indent}</>`;
     // the engine: removed with its own line(s)
     const engEnd = start + src.slice(start, node.span.end).replace(/\s+$/, "").length;
     const els = src.lastIndexOf("\n", start - 1) + 1;
@@ -4449,12 +4451,21 @@ export function fixS66(source, opts = {}) {
     let re = engEnd;
     const tail = src.slice(re).match(/^[ \t]*\r?\n/);
     if (ownLine && tail) re += tail[0].length;
-    const engineEd = { start: rs, end: re, text: "", rule: "engine-machine", detail: `<engine name=${N} for=${T}> removed — its graph is on @${cell.name}`, engineStart: start };
-    ce.ed.text = text;
-    ce.ed.rule = "engine-machine";
-    ce.ed.detail = `<${cell.name}>: ${N} → <${cell.name}:${T}=${cm[2]} single> + ${variants.length} state-children (§66.21 arrow-body mapping)`;
-    ce.ed.machineEngine = engineEd;
-    engineEd.machineCell = ce.ed;
+    const engineEd = { start: rs, end: re, text: "", rule: "engine-machine", detail: `<engine name=${N} for=${T}> removed — its graph is on ${cells.map((c) => `@${c.name}`).join(", ")}`, engineStart: start };
+    // the engine edit and every cell edit are one group: withdrawn together, never half-migrated
+    const group = [engineEd];
+    for (const { cell, ce, cm } of plans) {
+      const ls = src.lastIndexOf("\n", ce.ed.start - 1) + 1;
+      const lead = src.slice(ls, ce.ed.start);
+      const indent = /^[ \t]*$/.test(lead) ? lead : "";
+      const body = tr.children.map((lines) => lines.map((x) => `${indent}    ${x}`).join(eol)).join(eol);
+      ce.ed.text = `${cm[1] ?? ""}<${cell.name}:${T}=${cm[2]} single>${eol}${body}${eol}${indent}</>`;
+      ce.ed.rule = "engine-machine";
+      ce.ed.detail = `<${cell.name}>: ${N} → <${cell.name}:${T}=${cm[2]} single> + ${variants.length} state-children (§66.21 arrow-body mapping${cells.length > 1 ? `; the graph copied onto each of ${cells.length} cells` : ""})`;
+      ce.ed.machineGroup = group;
+      group.push(ce.ed);
+    }
+    engineEd.machineGroup = group;
     edits.push(engineEd);
   };
   for (const { node, stack } of engines) {
@@ -4831,10 +4842,11 @@ export function fixS66(source, opts = {}) {
       if (inSynthetic || atRoot) {
         block(ed.rule, at, "declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)");
         edits.splice(i, 1);
-        // an engine-machine pair goes together: never a removed engine with a legacy cell, or the reverse
-        const partner = ed.machineEngine ?? ed.machineCell;
-        const pi = partner ? edits.indexOf(partner) : -1;
-        if (pi >= 0) { edits.splice(pi, 1); if (pi < i) i--; }
+        // an engine-machine group goes together: never a removed engine with a legacy cell, or the reverse
+        for (const partner of ed.machineGroup ?? []) {
+          const pi = edits.indexOf(partner);
+          if (pi >= 0) { edits.splice(pi, 1); if (pi < i) i--; }
+        }
       }
     }
   }
@@ -4944,10 +4956,13 @@ export function fixS66(source, opts = {}) {
     edits.splice(at, 1);
     cellEdits.delete(node);
     block(ce.rule, ce.off, IN_LOGIC);
-    // engine-machine: the machine's removal goes with its cell (S487)
-    if (ce.ed.machineEngine) {
-      const ei = edits.indexOf(ce.ed.machineEngine);
-      if (ei >= 0) { edits.splice(ei, 1); block("engine-machine", ce.ed.machineEngine.engineStart, `its bound cell stays legacy (${IN_LOGIC.split(" — ")[0]}) — the machine is left untouched`); }
+    // engine-machine: the machine's removal, and every other cell it is copied onto, go with its cell (S487)
+    for (const partner of ce.ed.machineGroup ?? []) {
+      const pi = edits.indexOf(partner);
+      if (pi < 0) continue;
+      edits.splice(pi, 1);
+      if (partner.engineStart !== undefined) block("engine-machine", partner.engineStart, `its bound cell \`@${node.name}\` stays legacy (${IN_LOGIC.split(" — ")[0]}) — the machine is left untouched`);
+      else block("engine-machine", partner.start, `bound to the same machine as \`@${node.name}\`, which stays legacy — withdrawn with it (all or nothing)`);
     }
   }
   for (const { node, stack } of engines) {
@@ -4958,8 +4973,8 @@ export function fixS66(source, opts = {}) {
     const ed = edits[at];
     edits.splice(at, 1);
     block(ed.rule, node.span.start, IN_LOGIC);
-    if (ed.machineCell) {
-      const ci = edits.indexOf(ed.machineCell);
+    for (const partner of ed.machineGroup ?? []) {
+      const ci = edits.indexOf(partner);
       if (ci >= 0) edits.splice(ci, 1);
     }
   }

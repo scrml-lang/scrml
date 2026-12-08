@@ -3171,11 +3171,15 @@ describe("§35 S487 — engine-machine: a §51.3 arrow body → state-children w
     });
   }
 
-  test("REFUSED (c): one machine bound by two cells", () => {
-    const r = fix(machine("  .Idle => .Busy", "<ph>: Flow = .Idle\n<qh>: Flow = .Busy\n", "<p>${@qh}</p>\n"));
-    expect(reasons(r)).toContain("(c)");
-    expect(r.output).toContain("<engine name=Flow for=Phase>");
-    expect(r.output).toContain("<ph>: Flow = .Idle");
+  // (c) one machine bound by 2+ cells: the graph is COPIED onto each (ruling:user-voice-scrml.md-S487-
+  // shared-machine-copy-per-cell) — see §36 for the 3-cell and all-or-nothing cases
+  test("(c) one machine bound by two cells: each cell gets its own copy of the graph, its own seed", () => {
+    const out = clean(machine("  .Idle => .Busy", "<ph>: Flow = .Idle\n<qh>: Flow = .Busy\n", "<p>${@qh}</p>\n"));
+    const graph = "    <Idle rule=.Busy/>\n    <Busy/>\n    <Done/>\n</>";
+    expect(out).toContain(`<ph:Phase=.Idle single>\n${graph}`);
+    expect(out).toContain(`<qh:Phase=.Busy single>\n${graph}`);
+    expect(out).not.toContain("engine");
+    expect(out).not.toContain("Flow");
   });
 
   test("REFUSED: a cell named like the machine's derived variable (impl#1: E-ENGINE-VAR-DUPLICATE)", () => {
@@ -3331,7 +3335,7 @@ describe("§36 S487 r1 — engine-machine: the #2280 review", () => {
     const r = fix(wrapP(`${phase3}< engine name=Flow for=Phase>\n  .Idle => .Busy\n</>\n\${\n    <ph>: Flow = .Idle\n${seed}}\n<p>\${@ph}\${@m}</p>`));
     expect(r.output).toContain("<engine name=Flow for=Phase>\n  .Idle => .Busy\n</>");
     expect(r.output).toContain("    <ph>: Flow = .Idle\n");
-    expect(reasons(r)).toContain("its bound cell stays legacy");
+    expect(reasons(r)).toContain("its bound cell `@ph` stays legacy");
   });
   test("LOW-3: an `<engine>` the front end does not surface (inside a `${}`) — its cell stays legacy", () => {
     const r = fix(wrapP(`${phase3}\${\n< engine name=Flow for=Phase>\n  .Idle => .Busy\n</>\n}\n<ph>: Flow = .Idle\n<p>\${@ph}</p>`), { allowNonCompiling: true });
@@ -3353,6 +3357,52 @@ describe("§36 S487 r1 — engine-machine: the #2280 review", () => {
     refused(machineSrc(phase3, "  .Idle => .Busy given (event.to == 1)", "<ph>: Flow = .Idle\n"), "reads `event` — not in scope");
     refused(machineSrc("type Phase:enum = { A(x: int), B(x: int), C }\n", "  .A(x) => .C given (x > 0)\n  .A(x) => .B(x) given (x > 1)", "<ph>: Flow = .A(1)\n"), "on both sides");
     refused(machineSrc(phase3, "  .Idle => .Busy given ( )", "<ph>: Flow = .Idle\n"), "empty guard");
+  });
+
+  // M5 — a pair written twice
+  test("NIT (M5): `.From => .To` written twice is refused (one target carries one guard)", () => {
+    refused(machineSrc(phase3, "  .Idle => .Busy given (@a)\n  .Idle => .Busy given (@b)", "<ph>: Flow = .Idle\n", "<a> = true\n<b> = false\n"), "written twice");
+  });
+
+  // (c) copy-per-cell (ruling:user-voice-scrml.md-S487-shared-machine-copy-per-cell): every bound cell
+  // gets an identical copy of the graph; all or nothing
+  test("(c) three cells, different seeds: guards, labels, bindings and hooks copied identically onto each", () => {
+    const type = "type Phase:enum = { A(x: int), B, C }\n";
+    const out = clean(machineSrc(type, "  .A(x) => .B given (x > 0) [go] { @n = @n + 1 }\n  .B => .C", "<ph>: Flow = .A(1)\n<qh>: Flow = .B\n<rh>: Flow = .C\n", "<n>: number = 0\n<p>${@qh}${@rh}${@n}</p>\n"));
+    const graph = [
+      "    <A(x) rule=(.B given (x > 0) [go])>",
+      "        <onTransition to=.B>${ @n = @n + 1 }</>",
+      "    </>",
+      "    <B rule=.C/>",
+      "    <C/>",
+      "</>",
+    ].join("\n");
+    // (the payload seed is parenthesized by rhs-decl, and its `let` / locked choice carried per cell)
+    for (const [c, seed] of [["ph", "(.A(1))"], ["qh", ".B"], ["rh", ".C"]]) expect(out).toContain(`<${c}:Phase=${seed} single>\n${graph}`);
+    expect(out).not.toContain("Flow");
+    expect(out).not.toContain("<engine");
+  });
+  test("(c) all or nothing: one bound cell refused leaves the machine and EVERY cell untouched", () => {
+    // @qh carries more than a seed (a `reset-on=` list) — not carried onto a `single` declaration
+    for (const qh of ["<qh reset-on=[@ph]>: Flow = .Busy\n", "<flow>: Flow = .Busy\n"]) {
+      const r = fix(machineSrc(phase3, "  .Idle => .Busy", `<ph>: Flow = .Idle\n${qh}`, `<p>\${@${qh.includes("flow") ? "flow" : "qh"}}</p>\n`), { allowNonCompiling: true });
+      expect(reasons(r)).toContain("engine-machine");
+      expect(r.output).toContain("<engine name=Flow for=Phase>");
+      expect(r.output).toContain("<ph>: Flow = .Idle");
+      expect(r.output).toContain(qh.trim());
+      expect(r.output).not.toContain("single>");
+    }
+  });
+  test("(c) all or nothing: one bound cell inside a `${}` whose unwrap is refused takes the machine and the other cell with it", () => {
+    const seed = "    <n> = 1\n    function bump() { @n = @n + 10; }\n    bump();\n    <m> = @n * 2\n";
+    const r = fix(wrapP(`${phase3}< engine name=Flow for=Phase>\n  .Idle => .Busy\n</>\n<qh>: Flow = .Busy\n\${\n    <ph>: Flow = .Idle\n${seed}}\n<p>\${@ph}\${@qh}\${@m}</p>`));
+    expect(r.output).toContain("<engine name=Flow for=Phase>\n  .Idle => .Busy\n</>");
+    expect(r.output).toContain("<qh>: Flow = .Busy\n");
+    expect(r.output).toContain("    <ph>: Flow = .Idle\n");
+    expect(reasons(r)).toContain("withdrawn with it (all or nothing)");
+  });
+  test("(c) a cell in ANOTHER file bound to the machine stays refused", () => {
+    refused(machineSrc(phase3, "  .Idle => .Busy", "<ph>: Flow = .Idle\n<qh>: Flow = .Busy\n", "<p>${@qh}</p>\n"), "(c) a cell in another project file", { auxSources: { "o.scrml": "<rh>: Flow = .Idle\n<p>${@rh}</p>\n" } });
   });
 
   // NIT-1 — CRLF
