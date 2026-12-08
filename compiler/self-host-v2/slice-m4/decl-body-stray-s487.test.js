@@ -4,7 +4,8 @@
 // initializer) that is not a child declaration was kept as a state-child and then dropped by analyze,
 // which reads state-children only through a value (graphOf). No diagnostic: a `<channel>` there (the
 // #2281 r1 reproducer, ~/.cache/scrml/review/s487-2281rev/r1/probe-c5.test.js) vanished with its cells,
-// engines and even an undeclared name; so did `<div>`, `<page>`, `<engine>`, `<db>`, `<request>`,
+// engines and even an undeclared name; so did `<div>`, `<page>`, `<endpoint>` (g-boot-endpoint-review-1940-s478 item 1),
+// `<engine>`, `<db>`, `<request>`,
 // `<effect>`, `<each>`, `<match>`, `<zzz>`, `<Zzz>`, `<onTransition>`, `<onTimeout>`, `<onIdle>`.
 //
 // SPEC: §66.4 rule 4 — "A declaration's body holds child declarations (and the transition-graph children
@@ -12,7 +13,9 @@
 // child declarations and state-children (§66.4 rule 4, O52)." §14 — "Enum variant names SHALL begin with
 // an uppercase letter" (so a lowercase-led child is never a state-child). §34 E-DECL-STATE-CHILD —
 // "state-children on a field whose value is not an enum". §51.0.R — `<onIdle>` "Placement: ONLY at
-// engine-root scope". §38.1 — "the channel is a CHILD of `<program>`".
+// engine-root scope". §4.15 — locus-bound structural elements: "Use outside the owning locus is
+// `E-STRUCTURAL-ELEMENT-MISPLACED`" (`<page>`, `<endpoint>` §61.2, `<onTransition>`, `<onTimeout>`, `<theme>`).
+// §38.1 — "the channel is a CHILD of `<program>`".
 //
 // Red on base 22aa1d435: every refusal below compiled with NO error.
 
@@ -47,16 +50,24 @@ describe("a `<channel>` in a component body is refused by name (§66.4 rule 4, �
 describe("every other non-declaration child of a valueless declaration is refused the same way", () => {
   for (const [label, child] of [
     ["<div>", `<div>hi</div>`],
-    ["<page>", `<page route="/x"><p>x</p></page>`],
     ["<engine>", `<engine name="e" for=Phase></engine>`],
     ["<db>", `<db src="x.db"></db>`],
     ["<request>", `<request id="r" url="/x"/>`],
     ["<each>", `<each in=(xs)><p>x</p></each>`],
     ["<match>", `<match for=Phase on=(.Idle)><Idle>x</Idle></match>`],
     ["<zzz>", `<zzz/>`],
-    ["<onTimeout>", `<onTimeout after=1s to=.Done/>`],
   ]) {
     test(`${label} — E-PARSE-DECL-BODY`, () => { one(child, "E-PARSE-DECL-BODY", ["`" + label + "`", "§66.4 rule 4"]); });
+  }
+  // §4.15: "Use outside the owning locus is `E-STRUCTURAL-ELEMENT-MISPLACED`"; §61.2 for `<endpoint>`
+  for (const [label, child] of [
+    ["<page>", `<page><p>x</p></page>`],
+    ["<endpoint>", `<endpoint path="/x"></endpoint>`],
+    ["<onTimeout>", `<onTimeout after=1s to=.Done/>`],
+    ["<onTransition>", `<onTransition to=.Done></onTransition>`],
+    ["<theme>", `<theme></theme>`],
+  ]) {
+    test(`${label} — E-STRUCTURAL-ELEMENT-MISPLACED (a locus-bound structural element)`, () => { one(child, "E-STRUCTURAL-ELEMENT-MISPLACED", ["`" + label + "`", "§4.15"]); });
   }
   test("an uppercase-led `<Zzz>` — E-DECL-STATE-CHILD (no value, so no enum for a state-child)", () => {
     one(`<Zzz/>`, "E-DECL-STATE-CHILD", ["`<Zzz>`", "§66.13.2"]);

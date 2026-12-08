@@ -16544,6 +16544,9 @@ ${
     //     declarations (and the transition-graph children of §66.13), never markup". For
     //     `<channel>` the message adds §38.1's placement: "the channel is a CHILD of `<program>`"
     //     (or, in a module file, at its top level — the PURE-CHANNEL-FILE dispensation).
+    //     A LOCUS-BOUND structural element (`<page>`, `<endpoint>`, `<onTransition>`, `<onTimeout>`,
+    //     `<onchange>`, `<theme>`, `<defaults>` — locusTag) takes §4.15's own code instead,
+    //     E-STRUCTURAL-ELEMENT-MISPLACED ("Use outside the owning locus").
     //   - an uppercase-led state-child (`<Zzz>`): E-DECL-STATE-CHILD — "state-children on a field
     //     whose value is not an enum" (§34; §66.13.2); a valueless declaration has no value.
     //   - `<onIdle …/>`: E-IDLE-MISPLACED — §51.0.R "Placement: ONLY at engine-root scope (sibling
@@ -16564,9 +16567,14 @@ ${
         if (lead >= "A" && lead <= "Z") {
             return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` has no value (no `:T`, no own initializer); a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
         }
+        // a locus-bound structural element (§4.15: "These element names are ONLY recognised in their
+        // owning loci … Use outside the owning locus is `E-STRUCTURAL-ELEMENT-MISPLACED`"; `<endpoint>`
+        // §61.2 — closes g-boot-endpoint-review-1940-s478 item (1))
+        if (locusTag(s.name)) {
+            return { code: "E-STRUCTURAL-ELEMENT-MISPLACED", msg: "`<" + s.name + ">` in the body of `<" + tag + ">` — `<" + s.name + ">` is a scrml-defined structural element, grammatical only in its owning locus (§4.15), and a declaration's body holds child declarations and state-children only (§66.4 rule 4); move it there", span: s.span };
+        }
         let msg: string = "`<" + s.name + ">` cannot stand in the body of `<" + tag + ">` — a declaration's body holds child declarations (and the state-children of §66.13), never markup (§66.4 rule 4, O52); a declaration's markup attaches only through `renders` (§66.5)";
         if (s.name == "channel") msg = "`<channel>` cannot stand in the body of `<" + tag + ">` — a declaration's body holds child declarations and state-children only (§66.4 rule 4, O52), and a channel is app-scope: \"the channel is a CHILD of `<program>`\" (§38.1), or stands at the top level of a module file (§38.12.6). Put it in the `<program>` body (or a module file's top level) and read its cells from the component by `@` (§38.1 invariant 4)";
-        if (s.name == "page") msg = "`<page>` cannot stand in the body of `<" + tag + ">` — a declaration's body holds child declarations and state-children only (§66.4 rule 4, O52); a `<page>` is a child of `<program>` (§40.8)";
         return { code: "E-PARSE-DECL-BODY", msg: msg, span: s.span };
     }
 
