@@ -567,7 +567,31 @@ ${
     // `effect=` (a name no tag spells) whose one child is that block's Run. Never
     // rendered; analyze judges them (graphOf) and lower makes the graph's timers and
     // hooks of them.
-    export type AStateChild:struct = { nid: int, span: ASpan, name: string, attrs: AAttr[], body: ANode[], hooks: ANode[] }
+    // s487 (lane s487-guarded-build) — §51.0.F.2 guarded `rule=` targets and the §51.0.B.1 opener
+    // binding they read. `binds` / `parens`: the parenthesized opener binding `<Shipped(carrier)>`
+    // (§51.0.B.1 — "the bindings are in scope in its `rule=` guards as in its body", §51.0.F.2 rule 6
+    // (a)); `parens` false and `binds` [] when none is written. `guards`: each guarded target of the
+    // state-child's `rule=` value (`rule=(.Todo given (@admin) [label] | .B)`), parse.scrml
+    // guardedRuleValue — the `rule` attribute itself keeps the plain alternation of every target
+    // (guarded or not), so the graph's edges are read as before.
+    export type AStateChild:struct = { nid: int, span: ASpan, name: string, attrs: AAttr[], body: ANode[], hooks: ANode[],
+                                       binds: ARuleBind[], parens: boolean, guards: AEdgeGuard[] }
+
+    // s487 — one binder of a §51.0.F.2 `target-binding` or a §51.0.B.1 parenthesized opener binding
+    // (§18.7): `field` "" for a POSITIONAL binder, else the payload field it names (`signedBy: who`);
+    // `name` the local it binds (`_` binds nothing).
+    export type ARuleBind:struct = { nid: int, span: ASpan, field: string, name: string }
+
+    // s487 — a guarded `rule=` target (§51.0.F.2 grammar `rule-alt ::= target-ref target-binding?
+    // edge-guard`; `'(' '*' edge-guard ')'` the guarded wildcard — `star`, `target` ""). `e`: the
+    // expression inside `given ( … )`; `label`: the `[label]` ("" when none); `text`: the guard's
+    // source text (the E-ENGINE-001-RT message names the label, else this). `binds` / `parens`: the
+    // target-binding (rule 8). `node`: the guard as the analysis walks it — a never-rendered
+    // `<span ontransition=${ e; }>` (the s487 hook shape, analyze stateNodes), so every pass judges
+    // the guard as handler code of the state-child's scope; the binder and the typer bind
+    // `binds` (and the opener's) around it.
+    export type AEdgeGuard:struct = { nid: int, span: ASpan, star: boolean, target: string, binds: ARuleBind[], parens: boolean,
+                                      e: AExpr, label: string, text: string, node: ANode }
 
     export type ADeclChild:enum = {
         ChildField(d: ADecl),

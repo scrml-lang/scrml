@@ -110,6 +110,21 @@ ${
         if (g is not) return [];
         let out: Node[] = [];
         for (const h of g.hooks) { out = out.concat([Node.NBlock(h.body)]); }
+        // s487 (s487-guarded-build): and each guarded edge's test (§51.0.F.2; TransitionGraph.guards) —
+        // code the field runs at a transition attempt
+        for (const gd of g.guards) { out = out.concat([Node.NExpr(gd.test)]); }
+        return out;
+    }
+
+    // s487 (s487-guarded-build) — the locals a field's guarded edges bind (TransitionGraph.guards,
+    // GuardBind): payload fields the runtime reads before it evaluates the test
+    fn guardBindSyms(f: Field) -> Sym[] {
+        const g: TransitionGraph | not = f.graph;
+        if (g is not) return [];
+        let out: Sym[] = [];
+        for (const gd of g.guards) {
+            for (const b of gd.binds) { out = out.concat([b.sym]); }
+        }
         return out;
     }
 
@@ -623,7 +638,7 @@ ${
             .NAttr(a: a) :> attrBinds(a),
             .NProgram(p: p) :> [],
             .NDecl(d: d) :> [],
-            .NField(f: f) :> [],
+            .NField(f: f) :> guardBindSyms(f),          // s487 (s487-guarded-build): a guarded edge binds its payload locals (§51.0.F.2)
             .NServerFn(f: f) :> serverParamSyms(f),
             .NBlock(b: b) :> [],
             .NPlace(pl: pl) :> [],

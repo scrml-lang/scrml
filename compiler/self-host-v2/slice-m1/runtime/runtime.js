@@ -574,6 +574,9 @@ export class Cell {
     this.sync = null;
     // s483 (Q21 lane 3): the `<each>` row pre-checks on this cell (a Set — `each`), null when none
     this.pre = null;
+    // s487 (s487-guarded-build): an engine cell's guarded `rule=` edges (§51.0.F.2; `edgeGuards`) —
+    // null when it has none
+    this.guards = null;
   }
   get() { track(this); if (this.pending !== null) this.settle(); return this.value; }
   /** The current value without subscribing (used by writes). */
@@ -2215,11 +2218,47 @@ export function checkEdge(target, table, to) {
     // §51.0.F.1: a self-write is a NO-OP — the value is unchanged. A same-variant write that
     // CHANGES the payload is not a no-op, so it needs a self-edge in the graph (fail closed).
     if (cur === to || JSON.stringify(cur) === JSON.stringify(to)) return;
-    if (allowed && allowed.includes(toTag)) return;
+    if (allowed && allowed.includes(toTag)) { checkGuard(target, cur, from, to, toTag); return; }   // s487: a guarded self-edge too
     throw new Error(`E-ENGINE-INVALID-TRANSITION: .${from} → .${toTag} changes the payload of .${from} and .${from} has no self-edge in this field's rule= graph`);
   }
   if (!allowed || !allowed.includes(toTag)) {
     throw new Error(`E-ENGINE-INVALID-TRANSITION: .${from} → .${toTag} is not an edge of this field's rule= graph`);
+  }
+  checkGuard(target, cur, from, to, toTag);
+}
+
+/**
+ * s487 (s487-guarded-build) — §51.0.F.2 guarded `rule=` edges. The compiler emits
+ * `edgeGuards(<cell>, [{ from, to, label, text, test }])` with the record; `test(cur, nv)` is the
+ * guard with its payload bindings (`cur` the value the cell holds — the from-state, §51.0.B.1 —
+ * `nv` the value being written, the target binding).
+ *   Rule 5: "the guard is evaluated at the moment of the transition attempt … as part of transition
+ *     validation — step 1 of the §51.7.1 order, before the assignment is applied and before any
+ *     transition effect …, history capture, timer arm / clear or watchdog reset. Only the guard of
+ *     the edge the write takes is evaluated" — here, inside `checkEdge`, which every judgement of
+ *     `rule=` runs before its write (a write, a timed commit, an `<onTimeout>` / `<onIdle>` fire).
+ *     A §51.0.F.1 self-write no-op returns before it ("evaluates no guard").
+ *   Rule 7: "A false guard refuses the write … rejected with E-ENGINE-001-RT … the message names
+ *     the `[label]` when one is written …, else the guard's source text. The cell keeps its prior
+ *     value" — thrown before the write, so nothing is written and no hook runs.
+ * The guard's reads subscribe nothing: it runs on a write, never on what it reads.
+ */
+export function edgeGuards(c, guards) {
+  c.guards = guards;
+  return c;
+}
+
+function checkGuard(target, cur, from, to, toTag) {
+  const gs = target.guards;
+  if (gs === null || gs === undefined) return;   // a duck-typed target (a channel receiver, a relay fold) carries no guards
+  for (const g of gs) {
+    if (g.from === from && g.to === toTag) {
+      if (untrack(() => g.test(cur, to)) !== true) {
+        const why = g.label !== "" ? `the guard [${g.label}]` : `the guard given (${g.text})`;
+        throw new Error(`E-ENGINE-001-RT: .${from} → .${toTag} refused — ${why} is false at the transition (§51.0.F.2)`);
+      }
+      return;
+    }
   }
 }
 

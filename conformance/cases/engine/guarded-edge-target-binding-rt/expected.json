@@ -1,6 +1,6 @@
 {
   "id": "engine-guarded-edge-target-binding-rt",
-  "description": "§51.0.F.2 rule 8 (S487): `<Packed rule=(.Shipped(c) given (c != \"\") [needsCarrier])/>` binds the INCOMING payload in the guard. Click #ship-blank writes `.Shipped(\"\")`: the guard reads c = \"\", the write is refused (E-ENGINE-001-RT naming needsCarrier) and the cell stays .Packed. Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap owes it (g-boot-guarded-edge-unbuilt-s487).",
+  "description": "§51.0.F.2 rule 8 (S487): `<Packed rule=(.Shipped(c) given (c != \"\") [needsCarrier])/>` binds the INCOMING payload in the guard. Click #ship-blank writes `.Shipped(\"\")`: the guard reads c = \"\", the write is refused (E-ENGINE-001-RT naming needsCarrier) and the cell stays .Packed. Spec-ahead (Nominal): XFAIL on impl#1, which does not implement §66 or the guarded edge (carried gap g-impl1-guarded-edge-unimplemented-s487); the bootstrap builds it (S487 lane s487-guarded-build; g-boot-guarded-edge-unbuilt-s487 resolved).",
   "language-version": "1.0",
   "spec": "§51.0.F.2",
   "provenance": "ruling:user-voice-scrml.md-S487-guarded-edge-given",
