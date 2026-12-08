@@ -5550,7 +5550,8 @@ rather than trusting a declaration. Then, for an effect body:
    `hostChain`); impl#1 is frozen. The bootstrap's refusal of a host call in a runtime `^{}` block body is a
    bootstrap limit, not this rule — §22.5, the ⚑ INTERIM bootstrap status note (S482, s482-effect-host).)*
    *(S483 — the same unproven-host judgement, by ruling, beyond effect bodies:* a `<request>` body,
-   E-REQUEST-WRITE-UNPROVEN (§6.7.7 Normative Statements); a derived formula or render expression,
+   E-REQUEST-WRITE-UNPROVEN (§6.7.7 Normative Statements); a derived formula or render expression — *and (S487) a §51.0.F.2 `rule=` guard, ruling:user-voice-scrml.md S487
+   "guarded-edge follow-ups" ("a guard reads anything and writes nothing")* —,
    E-VALUE-WRITE-UNPROVEN (§6.15 — there, and only there, a user `<host>` binding declared `fn` (§21.3.3 rule 11)
    is proven, ruling:user-voice-scrml.md-S483-q15b-pure-marker, the marker ruled `fn` by
    ruling:user-voice-scrml.md-S483-q15b-marker-is-fn; an effect body still takes one as unproven under this rule —
@@ -43097,11 +43098,14 @@ clause-label    ::= '[' identifier ']'                           // §51.3.2
    > before the write. A guard that writes can (i) commit a different transition of the same cell inside that check,
    > so the outer write then lands from a state that has no edge to its target — the `rule=` contract bypassed with no
    > diagnostic; (ii) re-enter its own edge check without bound (a guard that writes its own cell); or (iii) leave a
-   > write behind when its edge refuses, against rule 7 (*"no effect … of that transition happens"*). **Code:** not
-   > yet named in §34. The bootstrap refuses such a guard by name, `E-BOOTSTRAP-UNSUPPORTED` (INTERIM; landing in
-   > #2281, the fix round of its review HIGH-1). PA rec for the permanent code, open to veto: `E-VALUE-WRITES-STATE`
-   > (§6.15) — a guard is an expression evaluated for its value, which is that code's ground. **Provenance:**
-   > pa-ruled:S487-guarded-edge-r1 — *"a guard may READ anything and WRITE nothing. Refuse by name … any guard that
+   > write behind when its edge refuses, against rule 7 (*"no effect … of that transition happens"*). **Code:** a guard
+   > is a **value position** (§6.15) and is judged by §6.15's analysis: a write found is **`E-VALUE-WRITES-STATE`**;
+   > a guard the analysis cannot prove write-free — an unresolvable call, or reach into a `<host>` binding not
+   > declared `fn` (§21.3.3 rule 11) — is **`E-VALUE-WRITE-UNPROVEN`** (fail closed), exactly as a derived formula
+   > or render expression is (§6.7.4 S483 clause). The bootstrap builds this (#2281 r2; the r1 host-reach hole —
+   > a guard reaching `<host>` glue that writes a cell committed a non-edge transition — is the reason guards join
+   > the S483 clause). **Provenance:**
+   > ruling:user-voice-scrml.md S487 "guarded-edge follow-ups" (owner "go" confirming pa-ruled:S487-guarded-edge-r1) — *"a guard may READ anything and WRITE nothing. Refuse by name … any guard that
    > writes a cell or calls a function whose writes cannot be proven absent"* (the PA's reading on the #2281 review,
    > veto list; ruling:user-voice-scrml.md-S487-guarded-edge-given left guard semantics to a PA drafting *"surfaced
    > for veto, not silently decided"*) · supersedes: nothing struck — rule 6 said what a guard may read and was
