@@ -32991,7 +32991,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-PARSE-EXPORT | §21, §66.4 | `export` on something that is not a declaration (markup, an `<effect>`). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-EXPR | §7 | An expression expected and not found. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-FN | §7, §7.3, §19.4.1 | A malformed function declaration: no function name, a failable function with no success-type annotation (§19.4.1), or a return (or error) type introduced by `:` after the parameter list — `function f(…) : T`, `(…): T`, any spacing — where §7 makes `->` "the sole return-type annotation syntax" (S477; **Provenance:** ruling:user-voice-scrml.md S477 "⭐ RULED — tool main return type spelled ->"). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
-| E-PARSE-FOR-HEAD | §49.2 | A malformed `for` head: `for ()` with no head (write `for { … }`, §49.2.4), a head with neither zero nor two `;`, or counted-head counters not declared with `let` (§49.2.1). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
+| E-PARSE-FOR-HEAD | §49.2 | A malformed `for` head: `for ()` with no head (write `for { … }`, §49.2.4), a head with neither zero nor two `;`, or counted-head counters not declared with `let` (§49.2.1). (Emitted at `compiler/self-host-v2/parse.scrml`.) *(Amendment S487, spec-text2:)* NOT this code: an `in` operator standing unparenthesized at the top level of a counted head's `for-init` (`for (let i = "a" in {}; i; )`) — the bootstrap reports it `E-BOOTSTRAP-UNSUPPORTED`, INTERIM, as an unbuilt form; see the Amendment S487 note under this table. | Error |
 | E-PARSE-GIVEN | §42.2.3 | A malformed `given` guard: no name after `given`, or no `:>` after its subject. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-IMPORT | §21 | A malformed `import`: no imported name, no `from` after the import list, or no source string. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-ITEM | §7, §40.8 | An item where none is allowed: something other than `import` / `type` / `function` / `fn` where a logic block takes only those, `server` not modifying a function declaration, or unexpected text at program level. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
@@ -33012,6 +33012,31 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-PARSE-TYPE | §7.5, §14, §53 | A malformed type or type declaration: no type where one is expected, no field or variant name, a type kind other than `:enum` / `:struct`, or an unterminated `[` in a type. Includes a function type spelled `(…) -> R` or `fn(…)` with no `=>` — `=>` is the one spelling (§7.5 "Function types"; S478 **Provenance:** ruling:user-voice-scrml.md S478 "⭐ RULED — open owner questions, PA recs adopted wholesale" item 5). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-UNCLOSED | §4 | An element that is never closed (`<tag>` with no closer). (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-WHEN | §6.7.4 | A malformed legacy `when … changes { }`: an empty dep-list, a dep-list entry that is not `@name`, no `changes` after the dep-list, or the retired `reads` clause. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
+
+> **Amendment S487 (spec-text2) — an unparenthesized `in` in a counted head's initializer is not
+> `E-PARSE-FOR-HEAD`.** `for (let i = "a" in {}; i; )` puts the `in` operator at the top level of a counted
+> head's `for-init`, outside a `( )` / `[ ]` / `{ }`, a template slot, and a conditional's middle operand
+> (`c ? k in o : d`). ECMAScript reads that initializer without the `in` operator (ECMA-262 §14.7.4,
+> `LexicalDeclaration[~In]`), so in JavaScript the head is a syntax error. scrml's grammar is silent: §49.2.1's
+> `for-init` production has no `[~In]` restriction, so no SPEC rule makes the position an error. It is therefore
+> an **unbuilt form**, not a malformed head, and the `E-PARSE-FOR-HEAD` row does not cover it.
+> - **Status, bootstrap: INTERIM.** The bootstrap refuses it, `E-BOOTSTRAP-UNSUPPORTED`
+>   (`compiler/self-host-v2/parse.scrml` `forInitIn`; the `in` operator itself is unbuilt,
+>   `g-boot-expr-typeof-in-operators-s487`). The message, verbatim: *"an `in` that stands unparenthesized in the
+>   initializer of a counted `for (init; cond; step)` head is not in the bootstrap yet (INTERIM:
+>   g-boot-expr-typeof-in-operators-s487) — JavaScript reads that initializer without the `in` operator, so this
+>   position waits on the operator being built and printed parenthesized; until then write the test
+>   parenthesized: `let i = (k in o)`"*. The capable path builds `in` and prints the initializer's `in`
+>   parenthesized, so the form compiles.
+> - A row text saying this case is `E-PARSE-FOR-HEAD`, permanent, was written in lane s487-parse-q8 (87ec3c55b)
+>   and reverted in 92672eb4e, inside #2276, before that PR merged. This amendment records why the row does not
+>   say it.
+>
+> **Provenance:** PA decision on the #2276 review MED-1, commit 92672eb4e (*"SPEC is silent on the position, so
+> it is an unbuilt form (capable path: build in, print it parenthesized), not a permanent E-PARSE-FOR-HEAD"*) ·
+> lane:s487-spec-text2 (the folded S487 item "SPEC §34: counted-for-head `in`") · supersedes: nothing (the
+> reverted row text never stood in a merged SPEC) · **Direction of change:** inert (the bootstrap's
+> refusal and its code are unchanged; this records the code it emits).
 
 ---
 
