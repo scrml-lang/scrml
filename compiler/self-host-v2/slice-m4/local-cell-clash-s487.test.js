@@ -1,7 +1,8 @@
 // local-cell-clash-s487.test.js — lane s487-analyze-next4 (g-bootstrap-local-shadows-state-accepted-s469):
-// a LOCAL named like a cell in a NESTED block of a body-top run (`${ if (true) { const v = 1; } }`), or a
-// loop binder there (`${ for (const v of …) { } }`), beside the cell `v` — compiled before (only
-// W-UNUSED-BINDING); now E-NAME-COLLIDES-STATE.
+// a LOCAL named like a cell outside a function body — in a NESTED block of a body-top run
+// (`${ if (true) { const v = 1; } }`), in an inline handler's block, in a lambda's body there — or a loop binder
+// there (`${ for (const v of …) { } }`), beside the cell `v` — compiled before (only W-UNUSED-BINDING); now
+// E-NAME-COLLIDES-STATE.
 //
 // SPEC, verbatim:
 //   §6.1.3  "**E-NAME-COLLIDES-STATE** (compile error): A local identifier declaration uses the same name as a
@@ -51,6 +52,23 @@ describe("s487-analyze-next4 — a body-top run's nested local named like a cell
       expect(r.map((d) => d.code)).toEqual([C]);
       expect(r[0].message).toContain("the loop binder `v`");
     }
+  });
+});
+
+describe("s487-analyze-next4 — an inline handler's local, and a lambda body's outside a function", () => {
+  const H = (body) => `<program>\nlet <v:string="x"/>\n<button onclick=\${ ${body} }>b</button>\n<p>\${@v}</p>\n</program>\n`;
+  test("a handler block's local, at its top level or nested", () => {
+    for (const body of [`const v = 1; @v = "y";`, `if (true) { const v = 1; } @v = "y";`]) {
+      const r = errs(H(body));
+      expect(r.map((d) => d.code)).toEqual([C]);
+      expect(r[0].message).toContain("the local `v` takes the name of the cell `@v`");
+    }
+    expect(codes(H(`const w = 1; @v = "y";`))).toEqual([]);
+  });
+  test("a block lambda's body in a run, or in a handler; its parameter named like the cell stays legal", () => {
+    expect(codes(P(`if (true) { const xs = [1].map((x: int) => { const v = x; return v; }); }`))).toEqual([C]);
+    expect(codes(H(`const xs = [1].map((x: int) => { const v = x; return v; }); @v = "y";`))).toEqual([C]);
+    expect(codes(P(`if (true) { const xs = [1].map((v: int) => { const w = v; return w; }); }`))).toEqual([]);
   });
 });
 

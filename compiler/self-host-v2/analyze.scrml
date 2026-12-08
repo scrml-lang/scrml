@@ -24401,9 +24401,9 @@ ${
     // `onclick={ risky }` is a reference too (S441: "the bare `onclick=risky`,
     // `onclick=${risky}`, or `onclick={ risky }`").
     fn bracedHandler(env: Env, b: ABlock, ev: string, ifv: string, st: AS) -> AS {
-        if (ev != "") return eventHandler(env, b, ev, ifv, st);
+        if (ev != "") return eventHandler(env, b, ev, ifv, handlerCellClashes(env, b, st));
         const r: AExpr | not = blockReference(b);
-        if (r is not) return loopChecks(env.file, b, resolveBlock(withLift(env, LiftCtx.NoLift), b, st));   // s469: a handler block is a loop-control boundary (and a `lift` one)
+        if (r is not) return loopChecks(env.file, b, resolveBlock(withLift(env, LiftCtx.NoLift), b, handlerCellClashes(env, b, st)));   // s469: a handler block is a loop-control boundary (and a `lift` one)
         return handlerReference(env, r, resolveBlock(withFnRef(withLift(env, LiftCtx.NoLift), r.nid), b, st));
     }
 
@@ -28141,38 +28141,62 @@ ${
     }
 
     // s487-analyze-next4 (g-bootstrap-local-shadows-state-accepted-s469) — a LOCAL named like a cell
-    // in a body-top run's NESTED block (an `if` / `else` / loop body, a counted head's `let`, a `match` /
-    // `!{}` arm, a `given` / `defer` body), or a `for … of` binder at any depth of the run, beside the
-    // program cell of its name. §6.1.3: "A local identifier declaration uses the same name as a
+    // outside a function body, beside the program cell of its name: in a body-top run's NESTED block (an
+    // `if` / `else` / loop body, a counted head's `let`, a `match` / `!{}` arm, a `given` / `defer` body),
+    // in an inline handler's block (`onclick=${ … }`, at any depth), in a lambda's body there, and a
+    // `for … of` binder in any of them. §6.1.3: "A local identifier declaration uses the same name as a
     // registered state cell in scope. Local names cannot shadow state names" (E-NAME-COLLIDES-STATE);
     // §7.3.3: shadowing in a nested block "never extends to a reactive cell's name: a local named like a
     // cell in scope, in any block, is `E-NAME-COLLIDES-STATE` (§6.1.3; S473 D14 …)". A function body's
-    // locals and loop binders are judged where they are resolved (localCellClash — resolveLocal,
-    // resolveForLocal, resolveIter: "a for-of binder is a function-body const/let"); a run is not a
-    // function body (isFnCtx), so its nested locals were never asked. The run's TOP-LEVEL locals are
-    // file-scope bindings (owner ruling S478) — dupConsts reports them (§7.6.1); they are not
-    // re-reported here. A parameter is never a run local (S487 ⚑ OPEN, §6.1.3: not refused). A lambda's
-    // body is not walked (runInPlaceBlocks): it is a function value's.
+    // locals and loop binders (a lambda's inside one included) are judged where they are resolved
+    // (localCellClash — resolveLocal, resolveForLocal, resolveIter: "a for-of binder is a function-body
+    // const/let"); a run or a handler is not a function body (isFnCtx), so its locals were never asked.
+    // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — dupConsts reports them
+    // (§7.6.1), so `top` is false for a run and they are not re-reported here. A parameter (a lambda's
+    // included) is never a local here (S487 ⚑ OPEN under §6.1.3: not refused). Only where the program's
+    // cells are the cells in scope (resolveRun's condition: the program's markup, not a declaration's
+    // renders).
     fn runCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
         const pi: DeclInfo | not = programInfo(env);
         if (pi is not) return st0;
+        return cellClashesIn(env, pi, b, false, st0);
+    }
+
+    fn handlerCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
+        if (!inProgramCtx(env) || env.own != "") return st0;
+        const pi: DeclInfo | not = programInfo(env);
+        if (pi is not) return st0;
+        return cellClashesIn(env, pi, b, true, st0);
+    }
+
+    // Every local of `b` (its own statements' only when `top`), at any depth of its in-place blocks and
+    // of the lambda bodies its expressions hold.
+    fn cellClashesIn(env: Env, pi: DeclInfo, b: ABlock, top: boolean, st0: AS) -> AS {
         let st: AS = st0;
         for (const s of b.stmts) {
+            if (top) {
+                const nm: string = localNameOf(s);
+                if (nm != "") st = runCellClash(env, pi, s.span, nm, "the local", st);
+            }
             st = forBinderCellClash(env, pi, s, st);
-            for (const nb of runInPlaceBlocks(s)) { st = nestedCellClashes(env, pi, nb, st); }
+            for (const nb of runInPlaceBlocks(s)) { st = cellClashesIn(env, pi, nb, true, st); }
+            for (const e of stmtExprs(s)) {
+                for (const lb of lambdaBlocksIn(e)) { st = cellClashesIn(env, pi, lb, true, st); }
+            }
         }
         return st;
     }
 
-    fn nestedCellClashes(env: Env, pi: DeclInfo, b: ABlock, st0: AS) -> AS {
-        let st: AS = st0;
-        for (const s of b.stmts) {
-            const nm: string = localNameOf(s);
-            if (nm != "") st = runCellClash(env, pi, s.span, nm, "the local", st);
-            st = forBinderCellClash(env, pi, s, st);
-            for (const nb of runInPlaceBlocks(s)) { st = nestedCellClashes(env, pi, nb, st); }
-        }
-        return st;
+    // The blocks of the lambdas in `e` (not through one — a lambda's own body is walked as a block): a
+    // block lambda's body, and the in-place arm blocks of an expression lambda's body.
+    fn lambdaBlocksIn(e: AExpr) -> ABlock[] {
+        const lb: ABlock | not = lambdaBlock(e);
+        if (lb is given) return [lb];
+        let out: ABlock[] = [];
+        const body: AExpr | not = lambdaBody(e);
+        if (body is given) out = inPlaceExprBlocks(body);
+        for (const x of exprKids(e)) { out = out.concat(lambdaBlocksIn(x)); }
+        return out;
     }
 
     // A `for (x of …)` binder: a `const` / `let` local of the loop body (§49.3.5).
@@ -28197,7 +28221,7 @@ ${
 
     fn runCellClash(env: Env, pi: DeclInfo, span: ASpan, name: string, what: string, st: AS) -> AS {
         for (const f of pi.fields) {
-            if (f.sym.hint == name) return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of the cell `@" + name + "` — a local declared in a nested block of a body-top run (an `if` / loop body, a `match` arm), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
+            if (f.sym.hint == name) return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of the cell `@" + name + "` — a local outside a function body (in a nested block of a body-top run, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
         }
         return st;
     }
