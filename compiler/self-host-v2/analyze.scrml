@@ -7024,7 +7024,7 @@ ${
         for (const d of t.decls) {
             for (const f of d.fields) {
                 for (const gs of f.guards) {
-                    out = out.concat([{ what: "the `given (" + gs.text + ")` guard of " + guardEdgeText(t, f, gs), vk: ValueKind.GuardKind, v: AAttrValue.Bare(gs.e), span: gs.span, file: gs.file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: true }]);
+                    out = out.concat([{ what: "the `given (" + gs.text + ")` guard of " + guardEdgeText(t, f, gs), vk: ValueKind.GuardKind, v: AAttrValue.Bare(gs.e), span: gs.span, file: gs.file, pending: false, cellInit: false, pendWhy: "", pendCall: "", pendSelf: "", plainLocked: false, reruns: false }]);
                 }
             }
         }
@@ -54936,6 +54936,8 @@ ${
     // value that only calls, `plainLocked` — a locked value / prop default reading a sibling cell or an
     // attribute by its bare name is one, s483-bare-sibling-derived), a use-site value that reads a cell, a
     // row binding or a forwarded field cell (r1).
+    // s487 r2 (#2281 r1 review MED-1): a §51.0.F.2 guard (GuardKind) always — it runs inside the write
+    // it judges (rule 5), so host glue reaching back into the engine re-enters the transition.
     fn hostJudged(p: ValuePos) -> boolean {
         if (p.vk == ValueKind.GuardKind) return true;
         if (p.vk == ValueKind.RenderKind) return p.what.indexOf("the runtime `^{ }` block ") != 0;
