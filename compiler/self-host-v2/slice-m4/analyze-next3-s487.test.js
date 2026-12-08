@@ -213,9 +213,18 @@ describe("s487-analyze-next3 r1 — a waiting guard drops only the server call's
     expect(sorted(COL(`<Done rule=(.Todo given (isOk(1)))/>`, SRV))).toEqual(["E-VALUE-SERVER-CALL"]);
     expect(sorted(COL(`<Done rule=(.Todo given (isOk(1) && isOk(2)))/>`, SRV))).toEqual(["E-VALUE-SERVER-CALL", "E-VALUE-SERVER-CALL"]);
   });
+  test("another report at the same call's start stays (only E-ERROR-002 is ever dropped)", () => {
+    const NUM = `server function num(n: int) -> int { return n; }\n`;
+    expect(sorted(COL(`<Done rule=(.Todo given (num(1)))/>`, NUM))).toEqual(["E-COND-NOT-BOOLEAN", "E-VALUE-SERVER-CALL"]);
+    expect(sorted(COL(`<Done rule=(.Todo given (isOk(1) == 3))/>`, SRV))).toEqual(["E-EQ-001", "E-VALUE-SERVER-CALL"]);
+  });
   test("a CLIENT `!` function reaching a server call, unhandled: its own E-ERROR-002 stays (d01)", () => {
     const CK = `type E:enum = { Bad }\nfunction check2(n: int)! E { const ok: bool = isOk(n) !{ _ :> false }; if (n > 5) { fail E.Bad; } return ok; }\n`;
     expect(sorted(COL(`<Done rule=(.Todo given (check2(1)))/>`, SRV + CK))).toEqual(["E-ERROR-002", "E-VALUE-SERVER-CALL"]);
+    // beside a dropped server call in the same guard, it still stands (the drop is by call, not by guard)
+    const e = errs(COL(`<Done rule=(.Todo given (isOk(1) && check2(2)))/>`, SRV + CK));
+    expect(e.map((d) => d.code).sort()).toEqual(["E-ERROR-002", "E-VALUE-SERVER-CALL", "E-VALUE-SERVER-CALL"]);
+    expect(e.find((d) => d.code === "E-ERROR-002").message).toContain("'check2'");
   });
   test("a `!` SERVER function, unhandled: its own E-ERROR-002 stays, as in an interpolation", () => {
     const SV = `type E2:enum = { Other }\nserver function sv(n: int)! E2 { if (n > 3) { fail E2.Other; } return true; }\n`;
