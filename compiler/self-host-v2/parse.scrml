@@ -16608,8 +16608,10 @@ ${
     //   - `<slot/>` is KEPT: analyze reports it, E-DECL-SLOT-OUTSIDE-RENDERS — §66.15.2 rule 3 "a
     //     `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
     //     `renders`)" (analyze.scrml userFields / graphOf).
-    // A declaration whose own value analyze reads (any `:T` but `:struct`, or an own initializer)
-    // keeps every child: analyze judges them (graphOf — E-DECL-STATE-CHILD, once).
+    // A declaration with a `:T` (but `:struct`) or an own initializer keeps every child for analyze:
+    // graphOf judges them where its own value is a field (E-DECL-STATE-CHILD, once), and
+    // unbuiltBodyDiags refuses each by name where it is not (a top-level declaration with no own
+    // initializer, or attributes / child fields beside one — g-boot-decl-own-value-beside-fields-s487).
     fn strayDeclChild(c: ADeclChild, tag: string, fence: string) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (fence == "") return none;
