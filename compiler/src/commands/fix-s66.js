@@ -4026,6 +4026,19 @@ export function fixS66(source, opts = {}) {
   // `bare-expr`), a binding inside a bare `{ … }` block (dropped), a function PARAMETER and a `function`
   // nested in a function body (S473 D14 decides neither; impl#1 compiles both), and a binding in a body
   // impl#1 reports as a parse error (string / computed-key / nested-rest patterns: E-PARSE-001).
+  // Also rewritten in EVERY mode (verify, review, twin) with no blocker — locals no node walked here
+  // holds as a binder (#2293 r2 LOW-1; pre-existing, not refused by this pass):
+  //   - a `const v` in an arrow / lambda / event-handler BODY (`const f = () => { const v = 1 }`,
+  //     `[1].forEach((x) => { const v = x })`, `onclick=${ () => { const v = 1 } }`) — impl#1 compiles
+  //     these, but S473 D14 reads a function-body local as an error and the bootstrap rejects the output
+  //     (E-NAME-COLLIDES-STATE), as it does for a `function` body, which IS refused above;
+  //   - a `catch (v)` parameter;
+  //   - a `const v` inside a `switch` case;
+  //   - `lin [v] = …` inside a block;
+  //   - a C-style DESTRUCTURING binder `for (let [a, v] = …; …)`, and a keyword-less C-style binder
+  //     `for (v = 0; …)` — both impl#1-compiles. INCONSISTENT with the plain `for (let v = 0; …)` /
+  //     `for (let a = 0, v = 1; …)` binders, which ARE refused (undecided, above): same loop, same
+  //     question, opposite verdicts — until a ruling decides the C-style binder, these two are the hole.
   const otherOffs = new Map(); // offset → what it declares
   const OTHER_KINDS = {
     "const-decl": "a `const`", "let-decl": "a `let`", "lin-decl": "a `lin`", "tilde-decl": "a `name = …` binding",
