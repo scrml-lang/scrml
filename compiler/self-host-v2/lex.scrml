@@ -1441,8 +1441,12 @@ ${
     // `as` is NOT one: its keyword reading takes a bare variant after it (`return a as .Published;`,
     // §14.12.6.2), so `as .x` cannot be read as a member by the previous token alone — adjacency
     // decides it, for `.` and for `/` (dotLastKind, S482 rulings).
+    // s487-parse-next2 (g-boot-match-contextual-identifier-s487) — and `match`: SPEC §18.2 makes it
+    // the identifier when "immediately followed by an operator / `is` / `=` / `?` / `:` / `,` / `)` /
+    // `.` (the value-use tells)", so its keyword reading never takes a `.` or a `/` after the word:
+    // `match.x` is a member read of the name, `match / 2` a division (parse.scrml matchKwIdx).
     fn isContextualNameWord(name: string) -> boolean {
-        return name == "from" || name == "server" || name == "pure" || name == "render" || name == "some" || name == "lin";
+        return name == "from" || name == "server" || name == "pure" || name == "render" || name == "some" || name == "lin" || name == "match";
     }
 
     // The previous token's kind as the `/`-and-`.` decisions (regexAllowedAfter) read it: a

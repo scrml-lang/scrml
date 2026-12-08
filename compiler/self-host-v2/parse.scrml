@@ -1406,6 +1406,134 @@ ${
         return handledExpr(arms.tp, start, r.e, AHow.Guard(arms.arms));
     }
 
+    // s487-parse-next2 (g-boot-match-contextual-identifier-s487) — is the `match` at token
+    // index `i` the KEYWORD? SPEC §18.2: "The token `match` SHALL be reserved ONLY where it
+    // opens a match-expression — the value-return / statement position `match <subject> {
+    // <arm>+ }` whose brace block carries at least one arm marker (a `:>` / `=>` / `->` arm
+    // separator or a `case` arm keyword) … Everywhere else `match` SHALL be a legal
+    // identifier", and "a `match` immediately followed by an operator / `is` / `=` / `?` /
+    // `:` / `,` / `)` / `.` (the value-use tells), or by a `{` with no subject, or reaching a
+    // statement boundary before any arm-bearing brace block, is the identifier". So: the next
+    // token must begin a subject (a punctuation token only as `(` / `[`; a keyword other than
+    // an operator word), and the scan from it must reach a depth-0 `{` before a `;`, a `,`, an
+    // unmatched closer or the end, and that block must carry an arm marker at its own depth.
+    // (The lexer reads a `.` or `/` after `match` as after a name — lex.scrml
+    // isContextualNameWord — so `match.x` is a member read and never a bare variant.)
+    fn matchKwIdx(toks: PTok[], i: int) -> boolean {
+        if (i >= toks.length) return false;
+        const w: PTok = toks[i];
+        if (w.cls != TC.Keyword || w.v != "match") return false;
+        if (i + 1 >= toks.length) return false;
+        const n: PTok = toks[i + 1];
+        if (n.cls == TC.End || n.cls == TC.TIEnd) return false;
+        if (n.cls == TC.Punct && !(tk(n, "(") || tk(n, "["))) return false;
+        if (n.cls == TC.Keyword && ["is", "as", "in", "of", "instanceof", "else", "from", "case"].indexOf(n.v) >= 0) return false;
+        let j: int = i + 1;
+        let depth: int = 0;
+        let brace: int = -1;
+        for (; j < toks.length; ) {
+            const t: PTok = toks[j];
+            if (t.cls == TC.End) break;
+            if (t.cls == TC.Punct) {
+                if (depth == 0 && tk(t, "{")) { brace = j; break; }
+                if (depth == 0 && (tk(t, ";") || tk(t, ","))) break;
+                if (tk(t, "(") || tk(t, "[") || tk(t, "{")) depth = depth + 1;
+                if (tk(t, ")") || tk(t, "]") || tk(t, "}")) {
+                    if (depth == 0) break;
+                    depth = depth - 1;
+                }
+            }
+            if (t.cls == TC.TIStart) depth = depth + 1;
+            if (t.cls == TC.TIEnd) {
+                if (depth == 0) break;
+                depth = depth - 1;
+            }
+            j = j + 1;
+        }
+        if (brace < 0) return false;
+        return armMarkerIn(toks, brace);
+    }
+
+    // At the `{` of index `b`: does the block carry an arm marker at its own depth (§18.2:
+    // "a `:>` / `=>` / `->` arm separator or a `case` arm keyword")?
+    fn armMarkerIn(toks: PTok[], b: int) -> boolean {
+        let j: int = b + 1;
+        let depth: int = 0;
+        for (; j + 1 < toks.length; ) {
+            const t: PTok = toks[j];
+            const g: PTok = toks[j + 1];
+            if (t.cls == TC.End) return false;
+            if (t.cls == TC.TIStart) depth = depth + 1;
+            if (t.cls == TC.TIEnd) depth = depth - 1;
+            if (t.cls == TC.Punct) {
+                if (tk(t, "(") || tk(t, "[") || tk(t, "{")) depth = depth + 1;
+                if (tk(t, ")") || tk(t, "]") || tk(t, "}")) {
+                    if (depth == 0) return false;
+                    depth = depth - 1;
+                }
+                if (depth == 0) {
+                    if (tk(t, ":") && tk(g, ">") && touching(t, g)) return true;
+                    if (tk(t, "=>")) return true;
+                    if (tk(t, "-") && tk(g, ">") && touching(t, g)) return true;
+                }
+            }
+            if (depth == 0 && t.cls == TC.Ident && t.v == "case") return true;
+            j = j + 1;
+        }
+        return false;
+    }
+
+    // Is the token at the cursor the `match` keyword (matchKwIdx)?
+    fn isMatchKw(tp: TP) -> boolean { return matchKwIdx(tp.toks, tp.i); }
+
+    // s487-parse-next2 — a `match` that §18.2 makes the NAME but that is written in the shape
+    // of a match expression: (a) a prefix operator or `.` right after it, then an arm-bearing
+    // brace (`match -x { 1 :> … }`, `match .A { … }` — "a `match` immediately followed by an
+    // operator … / `.` … is the identifier"); (b) a subject, then a depth-0 brace that carries
+    // no arm marker (`match k { }` — §18.2 reserves `match` only before a block that "carries
+    // at least one arm marker"). Either way the name reading cannot parse; the shape is refused
+    // by name here (fail closed) instead of a cascade that ends in "`match` is not declared".
+    // "" when the `match` at index `i` is not such a shape.
+    fn matchMisreadIdx(toks: PTok[], i: int) -> string {
+        if (i + 1 >= toks.length) return "";
+        const w: PTok = toks[i];
+        if (w.cls != TC.Keyword || w.v != "match" || matchKwIdx(toks, i)) return "";
+        const n: PTok = toks[i + 1];
+        const pre: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!") || tk(n, "~") || tk(n, "."));
+        const subj: boolean = n.cls == TC.Ident || n.cls == TC.At || n.cls == TC.Num || n.cls == TC.Str || n.cls == TC.Variant || (n.cls == TC.Keyword && ["true", "false", "not", "this", "typeof", "new"].indexOf(n.v) >= 0);
+        if (!pre && !subj) return "";
+        let j: int = i + 1;
+        let depth: int = 0;
+        let brace: int = -1;
+        for (; j < toks.length; ) {
+            const t: PTok = toks[j];
+            if (t.cls == TC.End) break;
+            if (t.cls == TC.Punct) {
+                if (depth == 0 && tk(t, "{")) { brace = j; break; }
+                if (depth == 0 && (tk(t, ";") || tk(t, ","))) break;
+                if (tk(t, "(") || tk(t, "[") || tk(t, "{")) depth = depth + 1;
+                if (tk(t, ")") || tk(t, "]") || tk(t, "}")) {
+                    if (depth == 0) break;
+                    depth = depth - 1;
+                }
+            }
+            j = j + 1;
+        }
+        if (brace < 0) return "";
+        const arms: boolean = armMarkerIn(toks, brace);
+        if (pre && arms) return "`match` followed by `" + n.text + "` is the NAME `match`, never a match expression (§18.2: \"a `match` immediately followed by an operator … or `.` … is the identifier\") — to match on this subject, parenthesize it: `match (" + n.text + "…) { … }`";
+        if (subj && !arms) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) is not a match expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` its arms (`match x { .A :> …, else :> … }`)";
+        return "";
+    }
+
+    // At such a `match` (matchMisreadIdx gave `why`): the refusal, then the shape read past as
+    // the match it looks like (its arms' own errors report), as one Recovered value.
+    fn misreadMatch(tp: TP, start: int, why: string) -> RExpr {
+        const d: TP = diagAt(tp, "E-PARSE-EXPECTED", why, cur(tp));
+        const rm: RExpr = parseMatch(d, start);
+        return mkE(rm.tp, start, AExprK.Recovered);
+    }
+
     // `match subject { arms }` — at `match`.
     fn parseMatch(tp: TP, start: int) -> RExpr {
         const subj: RExpr = parseTernary(adv(tp));
@@ -2496,7 +2624,7 @@ ${
             // not taken over by the statement reading (guardedMatchStmt), which would leave the
             // brace no value. In a STATEMENT-position `match` / `!{}` armTails re-reads it as a
             // statement list, as it does the value-`if` brace.
-            if (isWord(adv(tp), "match")) {
+            if (isMatchKw(adv(tp))) {
                 const gb: RArmBlock | not = guardMatchBrace(tp);
                 if (gb is given) return { body: AArmBody.ArmBlock(gb.b), lifted: false, bare: true, tp: gb.tp };
                 // s486-analyze-voidarm (#2229 CI): the brace is still ONE guard-`match` whose value
@@ -4307,7 +4435,12 @@ ${
             return mkE(adv(d), start, AExprK.Recovered);
         }
         // s451 (Ue): `match e { … }` (§19.7.1 — analyze admits a failable subject)
-        if (t.v == "match") return parseMatch(tp, start);
+        if (t.v == "match" && isMatchKw(tp)) return parseMatch(tp, start);
+        // s487-parse-next2: the name `match` written in a match expression's shape — refused by name
+        if (t.v == "match") {
+            const mw: string = matchMisreadIdx(tp.toks, tp.i);
+            if (mw != "") return misreadMatch(tp, start, mw);
+        }
         // s469 — a `for` where a value stands but is not bound (§49.4.4: "A
         // `for` in any other expression position (an operand, an argument, a
         // `return` operand) is neither and is a syntax error"). The SPEC names
@@ -4664,7 +4797,7 @@ ${
         const i: int = tokIndexAt(tp, b.span.start);
         if (i < 0 || i + 1 >= tp.toks.length) return false;
         const w: PTok = tp.toks[i + 1];
-        return isNameTok(w) && (w.v == "if" || w.v == "match");
+        return (isNameTok(w) && w.v == "if") || matchKwIdx(tp.toks, i + 1);
     }
 
     // The arm's brace read again as a statement-list block (parseArmBlock), from its
@@ -5182,7 +5315,14 @@ ${
         // would continue an expression after the `}` (`match k { … } + 2`) is
         // refused (E-PARSE-TRAILING) rather than silently split: the writer
         // plainly meant one expression, and its value form is `(match …) + 2`.
-        if (isWord(tp, "match")) {
+        // s487-parse-next2: the name `match` written in a match statement's shape — refused by
+        // name, read past as the block-like statement it looks like (no `;` cascade)
+        const mwS: string = matchMisreadIdx(tp.toks, tp.i);
+        if (mwS != "") {
+            const rmw: RExpr = misreadMatch(tp, start, mwS);
+            return mkS(rmw.tp, start, AStmtK.Eval(rmw.e));
+        }
+        if (isMatchKw(tp)) {
             // s486: a leading `given` guard arm — the statement reading (guardedMatchStmt)
             const gm: RStmt | not = guardedMatchStmt(tp, start);
             if (gm is given) {
@@ -7756,7 +7896,7 @@ ${
         // s486-parse-followups (#2221 review LOW-2): a branch whose content is ONE `match`
         // led by a `given` guard arm is that value `match` (guardMatchBrace), not the
         // statement guardedMatchStmt would make of it
-        if (isWord(adv(tp), "match")) {
+        if (isMatchKw(adv(tp))) {
             const gb: RArmBlock | not = guardMatchBrace(tp);
             if (gb is given) {
                 const gx: AExpr | not = stmtExpr(gb.b.stmts[0]);
@@ -8003,8 +8143,11 @@ ${
     // the operator keyword it is in a for-head (a value follows it). s482-rulings-records: a touching
     // `of.x` / `of/2` reads the name by adjacency (lex.scrml dotLastKind; ruling S482-of-adjacency,
     // g-boot-of-name-member-read-s482 resolved).
+    // s487-parse-next2 (g-boot-match-contextual-identifier-s487) — and `match`: SPEC §18.2 "The
+    // token `match` SHALL be reserved ONLY where it opens a match-expression … Everywhere else
+    // `match` SHALL be a legal identifier" (a binding site never opens one — matchKwIdx).
     fn isContextualName(w: string) -> boolean {
-        return ["from", "server", "as", "pure", "render", "some", "lin", "of"].indexOf(w) >= 0;
+        return ["from", "server", "as", "pure", "render", "some", "lin", "of", "match"].indexOf(w) >= 0;
     }
 
     // s482-selfhost-parse-residue — `lin` is a binding NAME too (owner ruling S482, user-voice-scrml.md
@@ -10379,7 +10522,7 @@ ${
         const c: PTok = cur(tp);
         if (c.cls == TC.At) return true;
         if (c.cls == TC.Ident || c.cls == TC.Keyword) {
-            if (["lin", "fail", "transaction", "lift", "return", "for", "while", "do", "break", "continue", "if", "given", "match", "server", "defer"].indexOf(c.v) >= 0) return true;
+            if (["lin", "fail", "transaction", "lift", "return", "for", "while", "do", "break", "continue", "if", "given", "server", "defer"].indexOf(c.v) >= 0 || isMatchKw(tp)) return true;
             if (c.text == "$" && isP(adv(tp), "{")) return true;
             if (c.cls == TC.Ident && isP(adv(tp), "=")) return true;
         }
@@ -11368,7 +11511,7 @@ ${
         }
         // a handler value led by `if` / `match` is its statement (block-like, §7.2.2),
         // never a value-`if` / value `match` whose arms would be assignments
-        const stmtLed: boolean = handler && (isWord(adv(tp), "if") || isWord(adv(tp), "match"));
+        const stmtLed: boolean = handler && (isWord(adv(tp), "if") || isMatchKw(adv(tp)));
         let one: RExpr | not = not;
         if (!stmtLed) one = oneExprIn(tp);
         if (one is not && !stmtLed && !parenHasStatements(tp) && !stmtKeywordAt(adv(tp))) {
@@ -11479,10 +11622,10 @@ ${
 
     // A statement keyword — the value is a statement list, not an expression.
     fn stmtKeywordAt(tp: TP) -> boolean {
-        for (const w of ["if", "for", "while", "do", "const", "let", "var", "return", "given", "lift", "fail", "function", "fn", "switch", "try", "throw", "break", "continue", "defer", "match"]) {
+        for (const w of ["if", "for", "while", "do", "const", "let", "var", "return", "given", "lift", "fail", "function", "fn", "switch", "try", "throw", "break", "continue", "defer"]) {
             if (isWord(tp, w)) return true;
         }
-        return false;
+        return isMatchKw(tp);
     }
 
     // §5.2.4 for a non-handler `{…}` value: two or more statements, parsed clean
@@ -13742,7 +13885,7 @@ ${
             const me: MP = backToMarkup(mp, endOfRegion(tp));
             return { b: { nid: me.nid, span: mkSpan(start, me.pos), stmts: [] }, mp: mBump(me) };
         }
-        const stmtLed: boolean = isWord(adv(tp), "if") || isWord(adv(tp), "match");
+        const stmtLed: boolean = isWord(adv(tp), "if") || isMatchKw(adv(tp));
         let one: RExpr | not = not;
         if (!stmtLed) one = oneExprIn(tp);
         if (one is not && !stmtLed && !parenHasStatements(tp) && !stmtKeywordAt(adv(tp))) one = exprWithErrors(tp);
