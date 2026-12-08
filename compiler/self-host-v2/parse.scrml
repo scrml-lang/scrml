@@ -1417,8 +1417,9 @@ ${
     // token must begin a subject (a punctuation token only as `(` / `[`; a keyword other than
     // an operator word), and the scan from it must reach a depth-0 `{` before a `;`, a `,`, an
     // unmatched closer or the end, and that block must carry an arm marker at its own depth.
-    // (The lexer reads a `.` or `/` after `match` as after a name — lex.scrml
-    // isContextualNameWord — so `match.x` is a member read and never a bare variant.)
+    // (The lexer reads a `.` TOUCHING `match` as after a name, and a `/` after it as a division —
+    // lex.scrml dotLastKind — so `match.x` is a member read, never a bare variant, while a spaced
+    // `match .5 { … }` / `match .A { … }` keeps its leading-dot number / bare-variant subject.)
     fn matchKwIdx(toks: PTok[], i: int) -> boolean {
         if (i >= toks.length) return false;
         const w: PTok = toks[i];
@@ -1427,7 +1428,8 @@ ${
         const n: PTok = toks[i + 1];
         if (n.cls == TC.End || n.cls == TC.TIEnd) return false;
         // (a `?` touching a `{` is no conditional `?` — it opens a `?{ … }` SQL block, a subject, §8)
-        if (n.cls == TC.Punct && !(tk(n, "(") || tk(n, "[") || sqlOpenIdx(toks, i + 1))) return false;
+        // (nor is a `<` touching `#` the operator `<` — it opens a `<#id>` request reference, §6.7.7)
+        if (n.cls == TC.Punct && !(tk(n, "(") || tk(n, "[") || sqlOpenIdx(toks, i + 1) || hashOpenIdx(toks, i + 1))) return false;
         if (n.cls == TC.Keyword && ["is", "as", "in", "of", "instanceof", "else", "from", "case"].indexOf(n.v) >= 0) return false;
         let j: int = i + 1;
         let depth: int = 0;
@@ -1463,6 +1465,14 @@ ${
         return a.cls == TC.Punct && tk(a, "?") && b.cls == TC.Punct && tk(b, "{") && touching(a, b);
     }
 
+    // Does a `<#id>` reference open at index `q` (hashRefAhead's first two tokens, by index)?
+    fn hashOpenIdx(toks: PTok[], q: int) -> boolean {
+        if (q < 0 || q + 1 >= toks.length) return false;
+        const a: PTok = toks[q];
+        const h: PTok = toks[q + 1];
+        return a.cls == TC.Punct && tk(a, "<") && h.cls == TC.Other && h.text == "#" && touching(a, h);
+    }
+
     // At the `{` of index `b`: does the block carry an arm marker at its own depth (§18.2:
     // "a `:>` / `=>` / `->` arm separator or a `case` arm keyword")?
     fn armMarkerIn(toks: PTok[], b: int) -> boolean {
@@ -1496,9 +1506,9 @@ ${
     fn isMatchKw(tp: TP) -> boolean { return matchKwIdx(tp.toks, tp.i); }
 
     // s487-parse-next2 — a `match` that §18.2 makes the NAME but that is written in the shape
-    // of a match expression: (a) a prefix operator or `.` right after it, then an arm-bearing
-    // brace (`match -x { 1 :> … }`, `match .A { … }` — "a `match` immediately followed by an
-    // operator … / `.` … is the identifier"); (b) a subject, then a depth-0 brace that carries
+    // of a match expression: (a) a prefix operator right after it, then an arm-bearing brace
+    // (`match -x { 1 :> … }` — "a `match` immediately followed by an operator … is the
+    // identifier"); (b) a subject, then a depth-0 brace that carries
     // no arm marker (`match k { }` — §18.2 reserves `match` only before a block that "carries
     // at least one arm marker"). Either way the name reading cannot parse; the shape is refused
     // by name here (fail closed) instead of a cascade that ends in "`match` is not declared".
@@ -1507,8 +1517,12 @@ ${
         if (i + 1 >= toks.length) return "";
         const w: PTok = toks[i];
         if (w.cls != TC.Keyword || w.v != "match" || matchKwIdx(toks, i)) return "";
+        // a name `match` that is itself a keyword `match`'s subject (`match match - 1 { … }`)
+        if (i > 0 && matchKwIdx(toks, i - 1)) return "";
         const n: PTok = toks[i + 1];
-        const pre: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!") || tk(n, "~") || tk(n, "."));
+        // (a `.` here touches `match` — a spaced one lexed as the subject's bare variant or
+        // number — so it is the member read `match.x`, never a misread)
+        const pre: boolean = n.cls == TC.Punct && (tk(n, "-") || tk(n, "+") || tk(n, "!") || tk(n, "~"));
         const subj: boolean = n.cls == TC.Ident || n.cls == TC.At || n.cls == TC.Num || n.cls == TC.Str || n.cls == TC.Variant || (n.cls == TC.Keyword && ["true", "false", "not", "this", "typeof", "new"].indexOf(n.v) >= 0);
         if (!pre && !subj) return "";
         let j: int = i + 1;
@@ -1530,7 +1544,7 @@ ${
         }
         if (brace < 0) return "";
         const arms: boolean = armMarkerIn(toks, brace);
-        if (pre && arms) return "`match` followed by `" + n.text + "` is the NAME `match`, never a match expression (§18.2: \"a `match` immediately followed by an operator … or `.` … is the identifier\") — to match on this subject, parenthesize it: `match (" + n.text + "…) { … }`";
+        if (pre && arms) return "`match` followed by `" + n.text + "` is the NAME `match`, never a match expression (§18.2: \"a `match` immediately followed by an operator … is the identifier\") — to match on this subject, parenthesize it: `match (" + n.text + "…) { … }`";
         if (subj && !arms) return "a `match` whose brace carries no arm (no `:>` / `=>` / `->` arm separator and no `case`) is not a match expression — §18.2 reserves `match` only before a block that \"carries at least one arm marker\", and reads it as a name everywhere else; give the `match` its arms (`match x { .A :> …, else :> … }`)";
         return "";
     }

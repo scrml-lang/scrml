@@ -125,12 +125,25 @@ describe("a `match` read as the name in a match expression's shape is refused by
   });
 });
 
-describe("the lexer reads `.` / `/` after `match` as after a name", () => {
+describe("the lexer: a `.` touching `match` reads the name; a `/` after it divides; a spaced `.` is the subject's", () => {
   test("`match.x` is a member read, not a bare variant", () => {
     expect(lexed("match.x")).toEqual(["Keyword:match", "Dot:.", "Ident:x", "Eof:"]);
   });
-  test("`match / 2` divides", () => {
+  test("`match / 2` and `match/2` divide", () => {
     expect(lexed("match / 2")).toEqual(["Keyword:match", "Slash:/", "NumberLit:2", "Eof:"]);
+    expect(lexed("match/2")).toEqual(["Keyword:match", "Slash:/", "NumberLit:2", "Eof:"]);
+  });
+  test("a spaced `match .A` keeps the bare-variant subject", () => {
+    expect(lexed("match .A")).toEqual(["Keyword:match", "BareVariant:.A", "Eof:"]);
+  });
+});
+
+describe("subjects that begin with punctuation other than `(` / `[`", () => {
+  test("a leading-dot number `match .5 { … }` (parse-dot-number-s487)", () => {
+    clean(prog(`    fn f() -> string { return match .5 { 0.5 :> "a", _ :> "b" }; }`));
+  });
+  test("a `match` subject read as a member of `match` (`match match.n { … }`)", () => {
+    clean(prog(`    type S:struct = { n: int }\n    fn f(match: S) -> string { return match match.n { 1 :> "a", _ :> "b" }; }`));
   });
 });
 
