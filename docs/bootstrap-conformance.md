@@ -15,8 +15,8 @@ Scope: **2053 of 2053 cases attempted** — every attempted case reached the pur
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 16 | 0.8% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 607 | 29.6% |
-| UNSUPPORTED | 461 | 22.5% |
+| NOT-TWINNED | 615 | 30.0% |
+| UNSUPPORTED | 453 | 22.1% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
@@ -26,15 +26,15 @@ Scope: **2053 of 2053 cases attempted** — every attempted case reached the pur
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 1 of 16; the other 15 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 461.
+UNSUPPORTED by reason: bootstrap-unsupported 453.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 595 · FAIL 11 · UNSUPPORTED 341. Twin holds 595 (non-vacuous 580). Every twin verdict above is included in the bucket table.
-- `dialect.s66` overrides: 7 replace a twin's expectations · 20 exclude a case.
+Legacy-dialect cases graded on their generated §66 twin: **939** — PASS 595 · FAIL 11 · UNSUPPORTED 333. Twin holds 595 (non-vacuous 580). Every twin verdict above is included in the bucket table.
+- `dialect.s66` overrides: 8 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 74 — rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -48,15 +48,15 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 21 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (its statements cannot be placed) — not unwrapped
 - 20 — excluded by dialect.s66
 - 17 — spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
-- 12 — engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
+- 12 — engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 12 — rhs-decl: `…` — an instance of the state type `…` (§52), not a `…` cell: no §66.21 rule rewrites it (left untouched)
 - 11 — rhs-decl: declaration in a `…` logic block inside a `…` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
-- 10 — engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
+- 10 — engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 8 — rhs-decl: anonymous record type annotation (no §66 spelling — a named `…` is owed)
 - 8 — rhs-decl: object literal needs a struct type (CTX)
 - 8 — theme-body: `…` body (§66.17 — blocked on O17)
 - 7 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — needs a `…`)
-- 6 — engine-simple: `…` names the engine itself (§51.0.X — cross-file `…` mounting); §66.21 row 4 rewrites only `…` / `…` — left untouched
+- 6 — engine-machine: a §51.9 derived machine (`…`): its §66 spelling is the typed locked `…` (§51.0.X; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `…` and its bound cell are left untouched
 - 6 — engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - 6 — engine-simple: nested engine (→ enum-valued child field, structural)
 - 6 — program-wrap: impl#1 reads the restructured file differently (+E-FOREIGN-LANG-IN-PROGRAM) — not restructured, no `…` unwrapped
@@ -90,10 +90,12 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the operator `…` (O35(d) — needs a `…`)
 - 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the statement `…` in a value `…` block arm (only `…` locals with an inferable initializer) (O35(d) — needs a `…`)
 - 2 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` with no declared parameter type (line 8) — reported, untouched (write `…` or `…`)
-- 2 — engine-simple: engine surface beyond the simple rule: effect (⚑ O5 surface)
-- 2 — engine-simple: engine surface beyond the simple rule: if (⚑ O5 surface)
+- 2 — engine-simple: engine surface beyond the simple rule: effect (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
+- 2 — engine-simple: engine surface beyond the simple rule: if (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 2 — program-move: impl#1 reads a legacy declaration differently in the restructured file (its initializer, shape or annotation) — not restructured, no `…` unwrapped
 - 2 — program-move: impl#1 reads the restructured file differently (+E-IMPORT-003) — not restructured, no `…` unwrapped
+- 2 — rhs-decl: 2 declarations of `…` at file scope (lines 10, 41, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 2 — rhs-decl: 2 declarations of `…` at file scope (lines 12, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
 - 2 — rhs-decl: initializer extent could not be verified against impl#1's AST
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a `…` meta block can read any cell at runtime — reported, untouched (write `…` or `…`)
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a component attribute (its declared type is not resolved here) (line 11) — reported, untouched (write `…` or `…`)
@@ -112,7 +114,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 6) — reported, untouched (write `…` or `…`)
 - 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the file / project holds a §49 loop head (`…` / `…`) impl#1 does not read as a loop — reported, untouched (write `…` or `…`)
 - 1 — engine-simple: `…` impl#1's front end did not surface as an engine declaration (left untouched)
-- 1 — engine-simple: engine surface beyond the simple rule: effect, derived (⚑ O5 surface)
+- 1 — engine-simple: engine surface beyond the simple rule: effect, derived (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 1 — inline-typed-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - 1 — program-move: impl#1 reads the restructured file differently (-E-LIFECYCLE-001) — not restructured, no `…` unwrapped
 - 1 — program-move: impl#1 reads the restructured file differently (-E-STATE-UNDECLARED) — not restructured, no `…` unwrapped
@@ -122,6 +124,29 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 1 — program-wrap: impl#1 reads the restructured file differently (-E-LOOP-006) — not restructured, no `…` unwrapped
 - 1 — program-wrap: impl#1 reads the restructured file differently (-E-OUTLET-OUTSIDE-SHELL) — not restructured, no `…` unwrapped
 - 1 — program-wrap: the restructured file does not parse to one top-level `…` (malformed source) — not restructured, no `…` unwrapped
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 11, 53, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 12, 18, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 12, 65, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 19, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 30, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 31, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 34, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 75, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 27, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 42, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 43, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 46, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 15, 37, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 15, 51, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 15, 58, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 16, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 16, 60, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 8, 11, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 8, 17, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 8, 21, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 9, 19, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 9, 29, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
+- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 9, 31, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
 - 1 — rhs-decl: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 1 — rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — rhs-decl: initializer kind 'escape-hatch' (positional / escape-hatch form — §66.18)
@@ -234,7 +259,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | route-region | 1 | · | · | · | · | · | 1 | · | · |
 | schema | 13 | 8 | · | · | · | · | 5 | · | · |
 | schema-for | 15 | · | · | · | · | · | 15 | · | · |
-| server-db | 93 | 15 | · | · | · | 17 | 61 | · | · |
+| server-db | 93 | 15 | · | · | · | 25 | 53 | · | · |
 | server-fn | 29 | 15 | · | · | · | 7 | 7 | · | · |
 | sql | 22 | 8 | · | · | · | 10 | 4 | · | · |
 | ssr | 14 | · | · | · | · | 14 | · | · | · |
@@ -1269,7 +1294,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (461)
+### UNSUPPORTED (453)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1664,7 +1689,6 @@ none
 - `server-db/sql-handled-cell-write-arm-values-rt` — twin · bootstrap-unsupported: `loadLit()` both uses a `?{}` query and writes `@lit`, so it is split across the client/server boundary (§19.9.5: "A function whose body mixes a server-trigger statement with a reactive-assignment sta
 - `server-db/sql-handled-cell-write-rt` — twin · bootstrap-unsupported: member access `.body` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-handled-decl-rhs-rt` — twin · bootstrap-unsupported: member access `.body` on a value that is not a struct or an instance is not in bootstrap slice M2
-- `server-db/sql-handled-hoisted-loop-nested-read-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-handled-hoisted-loop-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-handled-in-condition-rt` — twin · bootstrap-unsupported: a handled failable (`?`, `!{ … }`, `match`) is in the bootstrap only as a statement's whole value (`f() !{ … }` / `match f() { … }` alone, `let x = …`, `x = …`, `@c = …`, `return …`) — inside a larger
 - `server-db/sql-handled-lift-rt` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
@@ -1672,14 +1696,7 @@ none
 - `server-db/sql-handled-split-write-rt` — twin · bootstrap-unsupported: member access `.n` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-hoisted-loop-allow-list-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-hoisted-loop-chunked-rt` — twin · bootstrap-unsupported: `<program batch-in-list-cap=…>` is not in the bootstrap — it reads no `<program>` attribute, and never ignores one it does not implement
-- `server-db/sql-hoisted-loop-key-affinity-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
-- `server-db/sql-hoisted-loop-key-projection-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
-- `server-db/sql-hoisted-loop-nested-read-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
-- `server-db/sql-hoisted-loop-prefetch-failure-timing-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
-- `server-db/sql-hoisted-loop-reassign-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
-- `server-db/sql-hoisted-loop-unbindable-key-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-hoisted-loop-unrewritable-site-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
-- `server-db/sql-hoisted-loop-write-between-iterations-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-missing-db-e-sql-004-neg` — twin · bootstrap-unsupported: a client call of `getUsers`: the client decodes the server's answer strictly against the function's success type (§57.4, S451 R10), and `getUsers` declares none and its returns do not prove one (the t
 - `server-fn/e-route-002-neg` — twin · bootstrap-unsupported: untyped access through the browser root `document` is not in the bootstrap (§21.3.3 "Implementation status": it refuses a bare `window` / `document` read outright) — reach the DOM through a `<host>` b
 - `server-fn/e-route-002-pos` — twin · bootstrap-unsupported: untyped access through the browser root `document` is not in the bootstrap (§21.3.3 "Implementation status": it refuses a bare `window` / `document` read outright) — reach the DOM through a `<host>` b
@@ -1733,7 +1750,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (607)
+### NOT-TWINNED (615)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -1867,8 +1884,8 @@ none
 - `control-flow/if-in-dispatched-arm-neg` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `control-flow/if-on-each-render-gate-absent-rt` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35) · unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 3 would be seeded when the program is constructed — 
 - `control-flow/if-on-each-render-gate-unmounts-rt` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35) · unwrap-logic: top-level `${}` holding a legacy declaration not unwrapped: the declaration on line 3 would be seeded when the program is constructed — 
-- `control-flow/if-on-engine-render-gate-absent-rt` — not mechanical: engine-simple: engine surface beyond the simple rule: if (⚑ O5 surface)
-- `control-flow/if-on-engine-render-gate-mounts-rt` — not mechanical: engine-simple: engine surface beyond the simple rule: if (⚑ O5 surface)
+- `control-flow/if-on-engine-render-gate-absent-rt` — not mechanical: engine-simple: engine surface beyond the simple rule: if (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `control-flow/if-on-engine-render-gate-mounts-rt` — not mechanical: engine-simple: engine surface beyond the simple rule: if (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `control-flow/loop-007-while-as-expr-neg` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@n` has a use whose type is not mechani
 - `control-flow/loop-007-while-as-expr-no-lift-pos` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@n` has a use whose type is not mechani
 - `control-flow/markup-if-presence-arm-reads-rerender-pos` — not mechanical: rhs-decl: anonymous record type annotation (no §66 spelling — a named `:struct` is owed)
@@ -1912,26 +1929,26 @@ none
 - `element-refusal/snippet-lambda-attr-script-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · rhs-decl: object literal needs a struct type (CTX)
 - `element-refusal/snippet-lambda-attr-unrendered-style-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `element-refusal/tablefor-let-slot-script-pos` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
-- `engine/accepts-not-enum-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
-- `engine/arm-pipe-legacy-message` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
+- `engine/accepts-not-enum-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/arm-pipe-legacy-message` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `engine/component-engine-scope-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · engine-simple: `<engine>` impl#1's front end did not surface as an engine declaration (left untouched)
 - `engine/composite-inner-colon-shorthand` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
-- `engine/derived-engine-circular-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-circular-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-markup-write` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-match-nonexhaustive` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-match-qualified-lhs` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-no-initial-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-no-initial-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-no-rules-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-no-rules-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-engine-statechild-write` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (⚑ O5 surface)
-- `engine/derived-machine-no-projection-rules-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/derived-machine-no-projection-rules-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/derived-machine-unprojected-variant-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/derived-machine-unprojected-variant-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/derived-machine-write-neg` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
-- `engine/derived-machine-write-pos` — not mechanical: engine-simple: `name=` names the engine itself (§51.0.C — cross-file `<Name/>` mounting); §66.21 row 4 rewrites only `for=` / `initial=` — left untouched
+- `engine/derived-engine-circular-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-circular-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-markup-write` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-match-nonexhaustive` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-match-qualified-lhs` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-no-initial-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-no-initial-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-no-rules-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-no-rules-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-engine-statechild-write` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/derived-machine-no-projection-rules-neg` — not mechanical: engine-machine: a §51.9 derived machine (`derived=`): its §66 spelling is the typed locked `match` (§51.0.J; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `Proj` an
+- `engine/derived-machine-no-projection-rules-pos` — not mechanical: engine-machine: a §51.9 derived machine (`derived=`): its §66 spelling is the typed locked `match` (§51.0.J; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `Proj` an
+- `engine/derived-machine-unprojected-variant-neg` — not mechanical: engine-machine: a §51.9 derived machine (`derived=`): its §66 spelling is the typed locked `match` (§51.0.J; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `Proj` an
+- `engine/derived-machine-unprojected-variant-pos` — not mechanical: engine-machine: a §51.9 derived machine (`derived=`): its §66 spelling is the typed locked `match` (§51.0.J; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `Proj` an
+- `engine/derived-machine-write-neg` — not mechanical: engine-machine: a §51.9 derived machine (`derived=`): its §66 spelling is the typed locked `match` (§51.0.J; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `Proj` an
+- `engine/derived-machine-write-pos` — not mechanical: engine-machine: a §51.9 derived machine (`derived=`): its §66 spelling is the typed locked `match` (§51.0.J; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `Proj` an
 - `engine/external-transition-resets-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/history-fresh-reset-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/history-restore-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
@@ -1941,17 +1958,17 @@ none
 - `engine/initial-cell-undeclared-neg` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/initial-cell-undeclared-pos` — not mechanical: engine-simple: engine without a bare-variant `initial=.X`
 - `engine/internal-transition-preserves-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
-- `engine/machine-alternation-binding-parity-neg` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
-- `engine/machine-alternation-binding-parity-pos` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
-- `engine/machine-guard-undefined-self-field-neg` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
-- `engine/machine-guard-undefined-self-field-pos` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
-- `engine/machine-rule-binding-unit-variant-neg` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
-- `engine/machine-rule-binding-unit-variant-pos` — excluded (dialect.s66): §51.3.2 arrow grammar has no §66 spelling. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternat
-- `engine/message-dispatch` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
+- `engine/machine-alternation-binding-parity-neg` — excluded (dialect.s66): §51.3.2 arrow grammar. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternation / payload bindin
+- `engine/machine-alternation-binding-parity-pos` — excluded (dialect.s66): §51.3.2 arrow grammar. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternation / payload bindin
+- `engine/machine-guard-undefined-self-field-neg` — excluded (dialect.s66): §51.3.2 arrow grammar. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternation / payload bindin
+- `engine/machine-guard-undefined-self-field-pos` — excluded (dialect.s66): §51.3.2 arrow grammar. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternation / payload bindin
+- `engine/machine-rule-binding-unit-variant-neg` — excluded (dialect.s66): §51.3.2 arrow grammar. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternation / payload bindin
+- `engine/machine-rule-binding-unit-variant-pos` — excluded (dialect.s66): §51.3.2 arrow grammar. ruling:user-voice-scrml.md-S487-q1-named-machine-cases (c): this case pins the §51.3 named machine body — `< engine name=X for=T>` with arrow rules (`.From => .To`, alternation / payload bindin
+- `engine/message-dispatch` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `engine/message-effect` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@total` has a use whose type is not mec
-- `engine/message-payload` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
-- `engine/msg-arm-not-exhaustive-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
-- `engine/msg-unknown-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
+- `engine/message-payload` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/msg-arm-not-exhaustive-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/msg-unknown-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `engine/nested-engine-inner-transition-rt` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/payload-binding-neg` — not mechanical: program-move: `text` outside `<program>` (where it renders is not mechanical)
 - `engine/replay-cross-machine-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
@@ -2027,8 +2044,8 @@ none
 - `forms/vocab-set-valid` — not mechanical: render-by-tag: markup tag `<vform>` shares a cell's name — render-by-tag (→ `<*vform/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · render-by-tag: markup tag `<role>` shares
 - `forms/vocab-string-invalid` — not mechanical: render-by-tag: markup tag `<vform>` shares a cell's name — render-by-tag (→ `<*vform/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · render-by-tag: markup tag `<name>` shares
 - `forms/vocab-string-valid` — not mechanical: render-by-tag: markup tag `<vform>` shares a cell's name — render-by-tag (→ `<*vform/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · render-by-tag: markup tag `<name>` shares
-- `lifecycle/boot-effect` — not mechanical: engine-simple: engine surface beyond the simple rule: effect (⚑ O5 surface)
-- `lifecycle/boot-effect-reset-restores-init` — not mechanical: engine-simple: engine surface beyond the simple rule: effect (⚑ O5 surface)
+- `lifecycle/boot-effect` — not mechanical: engine-simple: engine surface beyond the simple rule: effect (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `lifecycle/boot-effect-reset-restores-init` — not mechanical: engine-simple: engine surface beyond the simple rule: effect (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `lifecycle/cleanup-error-outside-element-scope` — not mechanical: program-move: impl#1 reads the restructured file differently (-E-LIFECYCLE-001) — not restructured, no `${}` unwrapped
 - `lifecycle/effect-ambiguous-multi-target` — not mechanical: engine-simple: declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)
 - `lifecycle/effect-bare-not-interpolated` — not mechanical: engine-simple: declaration at the root of a file with no `<program>` (its §66 opener would be free-text there)
@@ -2124,11 +2141,11 @@ none
 - `match-codes/e-match-ontransition-forbidden-neg` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `match-codes/e-match-ontransition-forbidden-pos` — not mechanical: rhs-decl: a §66 declaration may not stand inside a `${}` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `<program>` to unwrap it into — reported, untouched
 - `match-leave/arm-body-ends-at-line-break-neg` — excluded (dialect.s66): impl#1-legacy newline shape (S469, dpa-073 F5): pins how impl#1 ends a single-expression arm body at a line break. The arm `.A :> return;` is followed by an orphan `"orphan",` line at arm level, which impl#1 reports 
-- `match-leave/dpa068-engine-msg-arm-bare-return-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
+- `match-leave/dpa068-engine-msg-arm-bare-return-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `match-leave/dpa068-stmt-bare-return-newline-list` — excluded (dialect.s66): impl#1-only guard (s469-impl1-arm-commas): the arm list is written NEWLINE-separated on purpose, to keep impl#1's carried newline-list reading covered after the conformance comma migration; the bootstrap enforces the
-- `match-leave/engine-msg-arm-break-continue-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
-- `match-leave/engine-msg-arm-inner-loop-and-default-param-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
-- `match-leave/engine-msg-arm-return-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (⚑ O5 surface)
+- `match-leave/engine-msg-arm-break-continue-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `match-leave/engine-msg-arm-inner-loop-and-default-param-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `match-leave/engine-msg-arm-return-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `match-leave/expr-arm-continuation-joins` — excluded (dialect.s66): impl#1-legacy newline shape (S469, dpa-073 F5): pins impl#1's continuation of a single-expression arm body past a line break that ends in `+` (`.Boom(m) :> "a:" +⏎ m,`). The arm-comma codemod (f0c9d4bb7) gave the arm
 - `match-leave/top-level-raw-and-handler-arm-return-neg` — not mechanical: unwrap-logic: top-level `${}` holding a legacy declaration also holds a `match-stmt` statement, which impl#1 reads differently outside `${}` (S441), and the block cannot be split around the declarations (the declaration on l
 - `md/component-body-md` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
@@ -2258,6 +2275,14 @@ none
 - `server-db/sql-all-array-shape-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `server-db/sql-delete-reflects-rt` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `server-db/sql-get-single-row-rt` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
+- `server-db/sql-handled-hoisted-loop-nested-read-rt` — not mechanical: rhs-decl: 2 declarations of `inIf` at file scope (lines 12, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left unt
+- `server-db/sql-hoisted-loop-key-affinity-rt` — not mechanical: rhs-decl: 2 declarations of `textKey` at file scope (lines 13, 19, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left 
+- `server-db/sql-hoisted-loop-key-projection-rt` — not mechanical: rhs-decl: 2 declarations of `bodyOnly` at file scope (lines 16, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left
+- `server-db/sql-hoisted-loop-nested-read-rt` — not mechanical: rhs-decl: 2 declarations of `inIf` at file scope (lines 8, 17, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left unto
+- `server-db/sql-hoisted-loop-prefetch-failure-timing-rt` — not mechanical: rhs-decl: 2 declarations of `unreached` at file scope (lines 12, 18, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration lef
+- `server-db/sql-hoisted-loop-reassign-rt` — not mechanical: rhs-decl: 2 declarations of `direct` at file scope (lines 12, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left u
+- `server-db/sql-hoisted-loop-unbindable-key-rt` — not mechanical: rhs-decl: 2 declarations of `handled` at file scope (lines 8, 11, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left u
+- `server-db/sql-hoisted-loop-write-between-iterations-rt` — not mechanical: rhs-decl: 2 declarations of `viaCall` at file scope (lines 8, 21, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left u
 - `server-db/sql-insert-returning-rt` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · rhs-decl: `not` initializer needs a type (CTX — O35)
 - `server-db/sql-join-two-tables-rt` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `server-db/sql-multi-table-sequence-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
