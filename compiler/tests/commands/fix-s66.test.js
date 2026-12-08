@@ -2857,6 +2857,33 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     letDup: [wrapP(`\${ let v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
     fnDup: [wrapP(`\${ function v() { return 1 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
     typeDup: [wrapP(`\${ type v:enum = { A, B } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    // S487 translator5 — a destructuring binding, a `lin`, and the second binding of `const q = 1, v = 2`
+    // (impl#1 splits it off as a `tilde-decl`) bind the name too
+    destrObjDup: [wrapP(`\${ const { v } = { v: 1 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrAliasDup: [wrapP(`\${ const { w: v } = { w: 1 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrArrDup: [wrapP(`\${ const [u, v] = [1, 2] }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrNestedDup: [wrapP(`\${ let { p: [v] } = { p: [1] } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    destrRestDup: [wrapP(`\${ const [u, ...v] = [1, 2] }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    linDup: [wrapP(`\${ lin v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    commaDup: [wrapP(`\${ const q = 1, v = 2 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    // S487 translator5 r1 (#2293 MED-1) — binders impl#1 holds outside a `const-decl`: `export const` /
+    // `export let` (one `export-decl`, `exportedName`), a destructuring export (no `exportedName` — read
+    // from `raw`), and a namespace / default / mixed import (`names: []`, `specifiers: []` — read from `raw`)
+    exportConstDup: [wrapP(`\${ export const v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    exportLetDup: [wrapP(`\${ export let v = 1 }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    exportDestrDup: [wrapP(`\${ export const { a, v } = { a: 1, v: 2 } }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importNsDup: [wrapP(`\${ import * as v from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importDefaultDup: [wrapP(`\${ import v from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importMixedDup: [wrapP(`\${ import w, { x as v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importMixedNsDup: [wrapP(`\${ import w, * as v from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    // S487 translator5 r3 (#2293 r2 MED-1) — an imported NAME `from` does not end the clause: the
+    // module specifier's `from` does (named before / after `v`, an alias to `from`, a `from`-named
+    // default beside named / namespace `v`)
+    importFromNameDup: [wrapP(`\${ import { from, v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromAliasDup: [wrapP(`\${ import { a as from, v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromLastDup: [wrapP(`\${ import { v, from } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromDefaultDup: [wrapP(`\${ import from, { v } from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
+    importFromDefaultNsDup: [wrapP(`\${ import from, * as v from "./m.scrml" }\n<v> = "x"\n<p>\${@v}</p>`), "v", [2, 3], ["\n<v> = \"x\"\n"]],
   };
   for (const [name, [src, cell, lines, kept]] of Object.entries(CASES)) {
     for (const [mode, opts] of MODES) {
@@ -2876,10 +2903,24 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     }
   }
 
-  test("#2267 NIT-1: a `const` of the cell's name INSIDE a function is not a file-scope binding — the cell is rewritten", () => {
-    const r = fix(wrapP(`\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}\${f()}</p>`));
-    expect(dupBlockers(r)).toEqual([]);
-    expect(r.output).toContain(`<v="x"/>`);
+  test("S487 translator5 r1: what a file-scope binding is NOT — `export { v }`, a re-export, an import of `v` AS another name, a parameter, a `function` nested in a function, a `from`-named import (r3)", () => {
+    for (const pre of ["export { v }", `export { w as v } from "./m.scrml"`, `import { v as w } from "./m.scrml"`,
+      "function f(v) { return v }", "function f() { function v() { return 1 } return v() }",
+      // r3: a `from`-named default / namespace import binds `from`, not `v`
+      `import from from "./m.scrml"`, `import * as from from "./m.scrml"`, `import { from } from "./m.scrml"`]) {
+      const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes(DUP) || b.reason.includes("E-NAME-COLLIDES-STATE"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
+  });
+
+  test("S487 translator5: a destructuring field NAME (`{ v: w }`) or a default's identifier is not a binding of `v`", () => {
+    for (const pre of ["const { v: w } = { v: 1 }", "const { w = v0 } = {}", "export const { v: w } = { v: 1 }"]) {
+      const cell = pre.includes("v0") ? "v0" : "v";
+      const r = fix(wrapP(`\${ ${pre} }\n<${cell}> = "x"\n<p>\${@${cell}}</p>`));
+      expect([pre, dupBlockers(r)]).toEqual([pre, []]);
+      expect(r.output).toContain(`<${cell}="x"/>`);
+    }
   });
 
   test("the other cells of the file are still rewritten", () => {
@@ -2910,6 +2951,155 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
 // surfaces no declaration in impl#1 (nothing, or an `html-fragment` in a `${}`), and the after-the-fact
 // scan read only a same-line `>  :` / `>  =`: fixS66 reported nothing and left the line. The scan now
 // reads whitespace and comments between `>` and the `:` / `=`, and names the line.
+// S487 translator5 r1 (#2293 LOW-1, S473 D14): a binding INSIDE a block — an `if` / `while` / `for` /
+// `match`-arm / function body, or a `for` loop's own binder — beside a cell of its name is a LOCAL named
+// like a cell, SPEC §6.1.3's E-NAME-COLLIDES-STATE ("a local named like a cell in scope, in any block",
+// §7.3.3), not §7.6's E-SCOPE-010. Refused by name with that code; every declaration untouched.
+// S487 translator5 r2 (pa-ruled:S487-twin-error-carry, option (b)): in TWIN mode (`allowNonCompiling`)
+// ONLY, a local of a shape impl#1 itself rejects with E-NAME-COLLIDES-STATE is let through — the cell
+// is rewritten and the error carries to the twin (`reactive/name-collides-state-pos`, the §6.1.3 worked
+// example, twins again; the bootstrap rejects it with the same code). Every other mode refuses; the
+// shapes impl#1 compiles (a `for` binder, a block-declared `function`) are refused in every mode.
+describe("§31b S487 — a block / function-local binding of a cell's name: one §6.1.3 E-NAME-COLLIDES-STATE blocker, never rewritten (twin mode: rewritten where impl#1 rejects every such local itself, r2)", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["verify", { filePath: "t.scrml", rules: NO_TERMINATORS }],
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const CODE = "§6.1.3: E-NAME-COLLIDES-STATE"; // the verify mode also reports impl#1's own E-NAME-COLLIDES-STATE (cannot verify)
+  const CASES = {
+    // impl#1 itself raises E-NAME-COLLIDES-STATE on this source (§6.1.3; the bootstrap rejects the
+    // rewritten output with the same code) — before r1 the cell was rewritten (#2267 NIT-1's pin).
+    // Refused in verify / review; in twin mode the cell is rewritten and the error carries (r2).
+    fnLocal: ["function f() { const v = 1; return v }", "a `const`", true],
+    fnNestedIf: ["function f() { if (true) { let v = 2 } }", "a `let`", true],
+    fnNestedFnLocal: ["function f() { function g() { const v = 1; return v } return 1 }", "a `const`", true],
+    ifConst: ["if (true) { const v = 1 }", "a `const`", true],
+    whileLet: ["while (false) { let v = 1 }", "a `let`", true],
+    whileTilde: ["while (false) { v = 1 }", "a `name = …` binding", true],
+    ifLin: ["if (true) { lin v = 1 }", "a `lin`", true],
+    fnLin: ["function f() { lin v = 5; return v }", "a `lin`", true],
+    ifDestr: ["if (true) { const { v } = { v: 1 } }", "a `const`", true],
+    matchArm: ["match (1) { 1 => { const v = 1 } }", "a `const`", true],
+    // a `for … of` DESTRUCTURING binder: impl#1 rejects the pattern (a plain binder it compiles, below)
+    forDestr: ["for (const [k, v] of [[1, 2]]) { }", "a `for` loop binder", true],
+    forObjDestr: ["for (const { v } of [{ v: 1 }]) { }", "a `for` loop binder", true],
+    fnForDestr: ["function f() { for (let [v] of [[1]]) { } return 1 }", "a `for` loop binder", true],
+    // impl#1 compiles these, and no ruling decides them — refused in EVERY mode rather than rewritten by guess
+    forOf: ["for (const v of [1]) { }", "a `for` loop binder", false],
+    forOfBare: ["for (v of [1]) { }", "a `for` loop binder", false],
+    forC: ["for (let v = 0; v < 2; v++) { }", "a `for` loop binder", false],
+    // r3 (#2293 r2 M24): the cell's name as the SECOND binder of a one-keyword C-style header
+    forCSecond: ["for (let a = 0, v = 1; a < 2; a++) { }", "a `for` loop binder", false],
+    ifFn: ["if (true) { function v() { return 1 } }", "a function", false],
+    // a mix: one local impl#1 rejects, one it compiles — refused in every mode (the undecided one wins)
+    mixConstFor: ["function f() { const v = 1; for (const v of [1]) { } return 1 }", "a `const`, a `for` loop binder", false],
+  };
+  // The let-through set is exactly what impl#1 rejects: impl#1's own errors on each pure source carry
+  // E-NAME-COLLIDES-STATE iff the case is let through in twin mode (the mix carries it, and is refused).
+  for (const [name, [pre, what, collides]] of Object.entries(CASES)) {
+    const rejects = collides || what.includes("a `const`");
+    test(`${name}: impl#1 ${rejects ? "rejects" : "does not reject"} it with E-NAME-COLLIDES-STATE`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "scrml-fix-31b-"));
+      try {
+        const f = join(dir, "t.scrml");
+        writeFileSync(f, wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`));
+        const r = compileScrml({ inputFiles: [f], write: false, outputDir: join(dir, "out"), log: () => {} });
+        expect((r.errors ?? []).some((d) => d.code === "E-NAME-COLLIDES-STATE")).toBe(rejects);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+  for (const [name, [pre, what, collides]] of Object.entries(CASES)) {
+    for (const [mode, opts] of MODES) {
+      if (collides && mode === "twin") {
+        test(`${name} (twin): the cell is rewritten, no ${CODE} blocker; the local left for the error to carry; idempotent`, () => {
+          const src = wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`);
+          const r = fixS66(src, opts);
+          expect(r.output).toContain(`<v="x"/>`);
+          expect(r.output).not.toContain(`<v> = "x"`);
+          expect(r.blockers).toEqual([]);
+          expect(fixS66(r.output, opts).output).toBe(r.output);
+        });
+        continue;
+      }
+      test(`${name} (${mode}): one blocker citing ${CODE}, not §7.6; the cell untouched; idempotent`, () => {
+        const src = wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`);
+        const r = fixS66(src, opts);
+        expect(r.output).toContain(`\n<v> = "x"\n`);
+        expect(r.output).not.toMatch(/<v[:=]/);
+        const d = r.blockers.filter((b) => b.reason.includes(CODE));
+        expect(d.length).toBe(1);
+        expect(d[0].line).toBe(3);
+        expect(d[0].reason).toContain("§6.1.3");
+        expect(d[0].reason).toContain("cell `v` (line 3)");
+        expect(d[0].reason).toContain(`(line${what.includes(",") ? "s 2, 2" : " 2"}: ${what})`);
+        expect(d[0].reason).toContain("rename the local");
+        expect(d[0].reason.includes("no ruling decides it")).toBe(!collides);
+        expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010"))).toEqual([]);
+        expect(r.blockers.filter((b) => b.reason.includes("did not surface"))).toEqual([]);
+        const r2 = fixS66(r.output, opts);
+        expect(r2.output).toBe(r.output);
+      });
+    }
+  }
+
+  test("a file-scope duplicate AND a local of one name: both blockers, once each", () => {
+    const r = fix(wrapP(`\${ const v = 0 }\n\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010")).length).toBe(1);
+    expect(r.blockers.filter((b) => b.reason.includes(CODE)).length).toBe(1);
+    expect(r.output).not.toMatch(/<v[:=]/);
+  });
+
+  test("twin mode: a file-scope duplicate beside the local still refuses (E-SCOPE-010) — only the local is let through", () => {
+    const r = fixS66(wrapP(`\${ const v = 0 }\n\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}</p>`), MODES[2][1]);
+    expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010")).length).toBe(1);
+    expect(r.blockers.filter((b) => b.reason.includes(CODE))).toEqual([]);
+    expect(r.output).not.toMatch(/<v[:=]/);
+  });
+
+  test("the twin options minus allowNonCompiling refuse — the let-through is keyed on allowNonCompiling alone", () => {
+    const { allowNonCompiling, ...noAllow } = MODES[2][1];
+    expect(allowNonCompiling).toBe(true);
+    const r = fixS66(wrapP(`\${ if (true) { const v = 1 } }\n<v> = "x"\n<p>\${@v}</p>`), noAllow);
+    expect(r.blockers.filter((b) => b.reason.includes(CODE)).length).toBe(1);
+    expect(r.output).not.toMatch(/<v[:=]/);
+  });
+
+  test("conformance reactive/name-collides-state-pos (the §6.1.3 worked example) twins: the cell rewritten, the colliding `let` kept, no blocker", () => {
+    const src = readFileSync(join(import.meta.dir, "../../../conformance/cases/reactive/name-collides-state-pos/case.scrml"), "utf8");
+    const r = fixS66(src, MODES[2][1]);
+    expect(r.blockers).toEqual([]);
+    expect(r.output).toContain("<count:number=0/>");
+    expect(r.output).not.toContain("<count> = 0");
+    expect(r.output).toContain("let count = 5;");
+    expect(r.applied.map((a) => a.rule)).toContain("rhs-decl");
+  });
+
+  test("two locals of the name: one blocker naming both lines", () => {
+    const r = fix(wrapP(`\${ function f() { const v = 1; return v } }\n\${ if (true) { let v = 2 } }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    const d = r.blockers.filter((b) => b.reason.includes(CODE));
+    expect(d.length).toBe(1);
+    expect(d[0].reason).toContain("(lines 2, 3: a `const`, a `let`)");
+  });
+
+  test("a local named like a compound cell's FIELD is not a collision (`@bolForm.filename` is not a cell `filename` — examples/23 load-detail.scrml)", () => {
+    const r = fix(wrapP(`<bolForm>\n  <filename req> = <input type="text"/>\n</>\n\${ function f() { const filename = @bolForm.filename; return filename } }\n<p>\${f()}</p>`), { verify: false });
+    expect(r.blockers.some((b) => b.reason.includes("field of a compound cell"))).toBe(true); // the field IS read as a cell declaration
+    expect(r.blockers.filter((b) => b.reason.includes(CODE))).toEqual([]);
+  });
+
+  test("a local of ANOTHER name, a read of `v`, a write of `@v` in a block: the cell is rewritten", () => {
+    for (const pre of ["if (true) { const w = 1 }", "function f() { return v }", "if (true) { @v = \"y\" }", "for (const w of [1]) { }"]) {
+      const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes(CODE))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
+  });
+});
+
 describe("§32 S487 — a legacy declaration split by a line break or a comment is reported, never silent", () => {
   const SURFACE = "did not surface as a declaration";
   const lines32 = (r) => r.blockers.filter((b) => b.reason.includes(SURFACE)).map((b) => b.line);
@@ -2933,6 +3123,15 @@ describe("§32 S487 — a legacy declaration split by a line break or a comment 
       }
     });
   }
+
+  test("the report names the cell (S487 translator5 item 3): `<x server>` → a reason that says `x`", () => {
+    for (const [src, name] of [["<count server>\n: int = 5\n<p>${@count}</p>\n", "count"], ["<flag server>/* c */: bool = true\n<p>${@flag}</p>\n", "flag"],
+      [wrapP("const <total>\n: int = 5\n<p>${@total}</p>"), "total"]]) {
+      const b = fix(src).blockers.filter((x) => x.reason.includes(SURFACE));
+      expect(b.length).toBe(1);
+      expect(b[0].reason).toContain(`legacy declaration of \`${name}\``);
+    }
+  });
 
   test("markup whose text starts with `=` / `:` is not a declaration (the front end parsed it as an element)", () => {
     // a comment is read whole: `//` to its line's end, `/* … */` to its first `*/` — no `=` inside one
@@ -3515,5 +3714,28 @@ describe("§36 S487 r2 — engine-machine: the #2280 re-review", () => {
     expect(r.output).toContain("<ph>: Flow = .Idle");
     expect(r.output).not.toContain("<ph:Flow");
     expect(reasons(r)).toContain("bound to the machine `Flow`");
+  });
+});
+
+describe("§37 S487 — the `scrml fix` help text names every rule fix-s66.js has", () => {
+  const cliHelp = readFileSync(join(import.meta.dir, "../../src/cli.js"), "utf8");
+  const fixBlock = cliHelp.slice(cliHelp.indexOf("Options (fix):"), cliHelp.indexOf("Options (promote):"));
+  test("cli.js Options (fix) names every S66_RULES id (incl. engine-machine and the loop rules)", () => {
+    expect(fixBlock.length).toBeGreaterThan(0);
+    const missing = FIX_S66.S66_RULES.filter((r) => !new RegExp(`(?<![\\w-])${r}(?![\\w-])`).test(fixBlock));
+    expect(missing).toEqual([]);
+    expect(fixBlock).toMatch(/^ {2}--loop-interim\s/m); // its own option row, not only a mention
+  });
+  test("cli.js lists exactly IMPL1_SAFE_RULES as the defaults", () => {
+    const m = /Default rules \(([^)]*)\)/.exec(fixBlock);
+    expect(m).not.toBeNull();
+    expect(m[1].split(",").map((s) => s.trim())).toEqual([...FIX_S66.IMPL1_SAFE_RULES]);
+  });
+  test("commands/fix.js header names every S66_DECL_RULES id and the loop rules (RULED_ONLY_RULES)", () => {
+    const fixSrc = readFileSync(join(import.meta.dir, "../../src/commands/fix.js"), "utf8");
+    const header = fixSrc.slice(0, fixSrc.indexOf("import "));
+    expect(FIX_S66.S66_DECL_RULES.filter((r) => !header.includes(r))).toEqual([]);
+    // and the S469 loop rules it now names (#2293 NIT-2: a header dropping `loop-while` survived)
+    expect(FIX_S66.RULED_ONLY_RULES.filter((r) => !new RegExp(`(?<![\\w-])${r}(?![\\w-])`).test(header))).toEqual([]);
   });
 });

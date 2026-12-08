@@ -93,17 +93,20 @@ Options (migrate):
   --no-default-excludes Disable built-in samples/ + tests/ exclusions
 
 Options (fix):
-  Default rules (pre-migrate, program-wrap, program-move, unwrap-logic) keep the file compilable
-  by today's compiler and are verified per file; --s66 previews the §66 declaration rules, whose
-  output today's compiler CANNOT compile.
+  Default rules (pre-migrate, arm-pipe, client-server-call, sql-failable, is-some, given-presence,
+  variant-colons, stmt-semi, arm-comma, program-wrap, program-move, unwrap-logic) keep the file
+  compilable by today's compiler and are verified per file; --s66 previews the §66 declaration
+  rules and the S469 loop rules, whose output today's compiler CANNOT compile.
   --dry-run             Print a diff without writing
   --check               Exit 1 if a file would change, 2 if a reported construct remains, else 0
   --s66                 Add the §66 declaration rules (dry-run unless --write)
   --write               With --s66: write the §66 rewrite
+  --loop-interim        Loop rules in the INTERIM spelling today's compiler reads (no --s66 needed)
   --entry               Treat every file as an application entry (wrap in <program>)
   --no-program-wrap     Never wrap a file in <program>
-  --rules=<a,b,...>     Restrict to named rules (pre-migrate, program-wrap, program-move, unwrap-logic;
-                        with --s66 also rhs-decl, const-cell, engine-simple)
+  --rules=<a,b,...>     Restrict to named rules (the default rules above; with --s66 also the
+                        declaration rules rhs-decl, const-cell, engine-simple, engine-machine and
+                        the loop rules loop-while, loop-do-while — or the loop rules with --loop-interim)
   --json                Print a JSON report (applied rules + constructs left for a human)
   A construct that is not mechanically rewritable is left untouched and reported.
 
