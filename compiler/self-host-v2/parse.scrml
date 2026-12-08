@@ -16276,7 +16276,7 @@ ${
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            const rb: RChildren = parseDeclBody(m, o.name);
+            const rb: RChildren = parseDeclBody(m, o.name, o.ty is given || !isNoValue(o.own));
             body = rb.cs;
             m = rb.mp;
         }
@@ -16475,7 +16475,15 @@ ${
 
     // A declaration body: child declarations and state-children (O52), up to
     // the closer (consumed). A body holds no uses and no text.
-    fn parseDeclBody(mp: MP, tag: string) -> RChildren {
+    // s487-parse-next2 (g-boot-channel-in-component-body-dropped-s487) — `valued`: the declaration
+    // has an own value (a `:T` or an own initializer). A VALUELESS declaration (a component —
+    // `<card title:string>` — or any declaration with attributes only) has no value whose graph a
+    // state-child could build, and analyze reads state-children only through a value
+    // (graphOf), so before this every non-declaration child of such a body was dropped with no
+    // word: `<channel>`, `<div>`, `<page>`, `<engine>`, `<db>`, `<request>`, `<effect>`, `<each>`,
+    // `<match>`, an unknown `<zzz>` / `<Zzz>`, `<onTransition>` / `<onTimeout>` / `<onIdle>`.
+    // Each is now refused by name (strayDeclChild) with the code the SPEC gives its shape.
+    fn parseDeclBody(mp: MP, tag: string, valued: boolean) -> RChildren {
         let m: MP = mp;
         let out: ADeclChild[] = [];
         let going = true;
@@ -16507,8 +16515,13 @@ ${
                     m = refuseScriptStyle(m);
                 } else if (chAt(m, 0) == "<") {
                     const rc: RChild = parseDeclChild(m, exported, isLet);
-                    out = out.concat([rc.c]);
-                    m = rc.mp;
+                    const sd: StrayChild = strayDeclChild(rc.c, tag, valued);
+                    if (sd.code == "") {
+                        out = out.concat([rc.c]);
+                        m = rc.mp;
+                    } else {
+                        m = mDiag(rc.mp, sd.code, sd.msg, sd.span.start, sd.span.end);
+                    }
                 } else {
                     const bad: int = m.pos;
                     m = mDiag(m, "E-PARSE-DECL-BODY", "a declaration body holds child declarations and state-children only (§66.4 rule 4, O52)", bad, bad + 1);
@@ -16517,6 +16530,44 @@ ${
             }
         }
         return { cs: out, mp: m };
+    }
+
+    type StrayChild:struct = { code: string, msg: string, span: ASpan }
+
+    // s487-parse-next2 — a child of a VALUELESS declaration's body that is not a child
+    // declaration (parseDeclBody `valued`): refused by name, never kept to be dropped.
+    //   - a lowercase-led element (`<channel>`, `<div>`, `<page>`, `<zzz>`, a hook): neither a child
+    //     declaration nor a state-child — a state-child names a variant of the field's enum, and
+    //     "Enum variant names SHALL begin with an uppercase letter" (§14) — so E-PARSE-DECL-BODY,
+    //     the §34 code for "A declaration body holding something other than child declarations
+    //     and state-children (§66.4 rule 4, O52)"; §66.4 rule 4: "A declaration's body holds child
+    //     declarations (and the transition-graph children of §66.13), never markup". For
+    //     `<channel>` the message adds §38.1's placement: "the channel is a CHILD of `<program>`"
+    //     (or, in a module file, at its top level — the PURE-CHANNEL-FILE dispensation).
+    //   - an uppercase-led state-child (`<Zzz>`): E-DECL-STATE-CHILD — "state-children on a field
+    //     whose value is not an enum" (§34; §66.13.2); a valueless declaration has no value.
+    //   - `<onIdle …/>`: E-IDLE-MISPLACED — §51.0.R "Placement: ONLY at engine-root scope (sibling
+    //     of state-children)".
+    // A declaration WITH a value keeps every child: analyze judges them (graphOf).
+    fn strayDeclChild(c: ADeclChild, tag: string, valued: boolean) -> StrayChild {
+        const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
+        if (valued) return none;
+        return match c {
+            .ChildField(d: d) :> none,
+            .Idle(s: s) :> { code: "E-IDLE-MISPLACED", msg: "`<onIdle>` in `<" + tag + ">`, a declaration with no value and so no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)", span: s.span },
+            .StateChild(s: s) :> strayStateChild(s, tag)
+        };
+    }
+
+    fn strayStateChild(s: AStateChild, tag: string) -> StrayChild {
+        const lead: string = s.name.substring(0, 1);
+        if (lead >= "A" && lead <= "Z") {
+            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` has no value (no `:T`, no own initializer); a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
+        }
+        let msg: string = "`<" + s.name + ">` cannot stand in the body of `<" + tag + ">` — a declaration's body holds child declarations (and the state-children of §66.13), never markup (§66.4 rule 4, O52); a declaration's markup attaches only through `renders` (§66.5)";
+        if (s.name == "channel") msg = "`<channel>` cannot stand in the body of `<" + tag + ">` — a declaration's body holds child declarations and state-children only (§66.4 rule 4, O52), and a channel is app-scope: \"the channel is a CHILD of `<program>`\" (§38.1), or stands at the top level of a module file (§38.12.6). Put it in the `<program>` body (or a module file's top level) and read its cells from the component by `@` (§38.1 invariant 4)";
+        if (s.name == "page") msg = "`<page>` cannot stand in the body of `<" + tag + ">` — a declaration's body holds child declarations and state-children only (§66.4 rule 4, O52); a `<page>` is a child of `<program>` (§40.8)";
+        return { code: "E-PARSE-DECL-BODY", msg: msg, span: s.span };
     }
 
     fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean) -> RChild {
