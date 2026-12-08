@@ -52431,17 +52431,27 @@ ${
                 if (f.nid == nid) {
                     for (const gs of f.guards) {
                         let aenv: TEnv = env;
+                        let refusedBind: boolean = false;
                         for (const gb of gs.binds) {
                             const bs: Sym | not = bindSym(bindFact(env.t.binds, gb.b.nid));
                             let bvt: VType = VType.Unknown;
                             const bty: Type | not = gb.ty;
                             if (bty is given) bvt = known(bty);
                             if (bs is given) aenv = tWithLocal(aenv, bs, bvt);
+                            if (gb.idx < 0) refusedBind = true;
                         }
                         const r: RVT = typeExpr(aenv, gs.e, ts);
                         const n0: int = r.ts.diags.length;
-                        ts = checkCond(aenv, gs.e, r.vt, "a `given` guard", r.ts);
                         const kt: Type | not = knownOf(r.vt);
+                        // s487 r2 (#2281 r1 review NIT L1): a guard whose type does not resolve BECAUSE it
+                        // reads a refused binding (bound untyped, idx -1: untypedBinds / openerAttrBinds —
+                        // each refusal already reported) draws no E-COND-NOT-BOOLEAN cascade: the refusal
+                        // is the one report. A guard that resolves to a non-`bool` is still judged.
+                        if (refusedBind && kt is not) {
+                            ts = r.ts;
+                        } else {
+                            ts = checkCond(aenv, gs.e, r.vt, "a `given` guard", r.ts);
+                        }
                         if (ts.diags.length == n0 && kt is given && maybeInner(kt) is given) {
                             ts = report(ts, aenv, gs.e.span, "E-COND-NOT-BOOLEAN", "this `given` guard is `" + typeName(kt) + "`, a presence test — a guard is a boolean expression (§51.0.F.2 rule 6, §51.3.2: \"A `given` clause SHALL be a boolean expression\"): say what you test, `x is given` (is it present?)");
                         }

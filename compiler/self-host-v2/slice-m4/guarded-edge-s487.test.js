@@ -303,8 +303,10 @@ describe("runtime — the guard at the transition attempt", () => {
 
 // s487 r1 (#2281 review) — the fix round: the fences (pa-ruled:S487-guarded-edge-r1) and the tests the
 // reviewer's surviving mutants showed missing (R1, R2, A4, A5, A6).
-describe("r1 — a guard may read anything and write nothing (HIGH-1): a nameable write is E-VALUE-WRITES-STATE (§6.15), an unprovable call is refused by name (INTERIM)", () => {
-  const unsupported = (src) => errs(src).filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED");
+// r2 (#2281 r1 review MED-1 + LOW-1): the guard is a §6.15 value position judged by the shared machinery
+// (guardPositions → effectPass / valueLetDiags / hostJudged): an unprovable call is E-VALUE-WRITE-UNPROVEN.
+describe("r1/r2 — a guard may read anything and write nothing (HIGH-1): a found write is E-VALUE-WRITES-STATE, an unprovable one E-VALUE-WRITE-UNPROVEN (§6.15)", () => {
+  const unproven = (src) => errs(src).filter((d) => d.code === "E-VALUE-WRITE-UNPROVEN");
   const writes = (src) => errs(src).filter((d) => d.code === "E-VALUE-WRITES-STATE");
   test("a guard that calls a function writing ANOTHER cell is E-VALUE-WRITES-STATE, naming the guard, the edge and the write", () => {
     const e = errs(COL(`<Done rule=(.Todo given (bump()))/>`, `function bump() -> bool { @log = @log + 1; return true; }`));
@@ -330,16 +332,31 @@ describe("r1 — a guard may read anything and write nothing (HIGH-1): a nameabl
     expect(e.length).toBe(1);
     expect(e[0].message).toContain("writes `@log`");
   });
-  test("a call through a name that is not a declared function cannot be proven write-free — refused", () => {
-    const e = unsupported(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=(.Delivered(who, _) given (carrier(who)))/>`));
-    expect(e.some((d) => d.message.includes("cannot be proven to write nothing"))).toBe(true);
-    expect(writes(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=(.Delivered(who, _) given (carrier(who)))/>`))).toEqual([]);
+  test("a call through a name that is not a declared function cannot be proven write-free — E-VALUE-WRITE-UNPROVEN", () => {
+    const src = SHIP(`<Packed rule=.Shipped/>`, `<Shipped(carrier) rule=(.Delivered(who, _) given (carrier(who)))/>`);
+    const e = unproven(src);
+    expect(e.length).toBe(1);
+    expect(e[0].message).toContain("given (carrier(who))");
+    expect(e[0].message).toContain(".Shipped → .Delivered");
+    expect(writes(src)).toEqual([]);
+    expect(errs(src).some((d) => d.message.includes("INTERIM — the proof is not built"))).toBe(false);
   });
-  test("a call of a function whose own summary reaches an unresolvable call (no nameable write) is refused by name (INTERIM)", () => {
-    const e = errs(COL(`<Done rule=(.Todo given (apply(1)))/>`, `function isPos(x: int) -> bool { return x > 0; }\nfunction apply(n: int) -> bool { const f = isPos; return f(n); }`));
-    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(e[0].message).toContain("calls `apply()`");
-    expect(e[0].message).toContain("cannot be proven to write nothing");
+  test("a call of a function whose own summary reaches an unresolvable call (no nameable write) is E-VALUE-WRITE-UNPROVEN, as an interpolation's is (r1 review LOW-1, probe V5/V6)", () => {
+    const fns = `function isPos(x: int) -> bool { return x > 0; }\nfunction apply(n: int) -> bool { const f = isPos; return f(n); }`;
+    const e = errs(COL(`<Done rule=(.Todo given (apply(1)))/>`, fns));
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(e[0].message).toContain("given (apply(1))");
+    expect(e[0].message).toContain("`apply()`");
+    expect(e[0].message).toContain("cannot prove it writes no reactive cell");
+    // the control: the same call in an interpolation draws the same code
+    expect(codes(COL(`<Done rule=.Todo/>`, fns, `<p>\${apply(@log)}</p>`))).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+  });
+  test("a guard calling a function that writes a file-scope `let` is E-VALUE-WRITES-STATE (§6.15 A1: a reactive cell or a file-scope `let`)", () => {
+    const e = errs(COL(`<Done rule=(.Todo given (bump()))/>`, `let hits = 0;\nfunction bump() -> bool { hits = hits + 1; return true; }`));
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-WRITES-STATE"]);
+    expect(e[0].message).toContain("given (bump())");
+    expect(e[0].message).toContain("writes `hits`, a file-scope `let`");
+    clean(COL(`<Done rule=(.Todo given (peek()))/>`, `let hits = 0;\nfunction peek() -> bool { return hits > 0; }`));
   });
   test("reads stay free: a guard reading cells, a derived cell and calling a pure function compiles", () => {
     clean(COL(`<Done rule=(.Todo given (ok(@log) && @admin && @big))/>`, `function ok(n: int) -> bool { return n < 3; }\n<big:bool=(@log > 2)/>`, `<p>\${@big}</p>`));
@@ -422,5 +439,63 @@ describe("r1 — one report per fault (LOW-2, LOW-3, LOW-4)", () => {
     expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     expect(e[0].message).toContain("Rename one");
     clean(SHIP(`<Packed rule=.Shipped/>`, `<Shipped(c) rule=(.Delivered(w, _) given (w != c))/>`));
+  });
+});
+
+// s487 r2 (#2281 r1 review MED-1, LOW-2, NIT) — the host shape, the parser's unclosed-guard stops, and
+// the cascade after a refused opener binding.
+describe("r2 — a guard reaching <host> code is judged as a render expression is (MED-1, §6.15 S483 host judgement)", () => {
+  const HOST = (kw) => `<host src="./glue.js">\n  ${kw}clickB() -> bool\n</host>\n`;
+  // the reviewer's probe H: the glue clicks #b, whose handler moves the engine inside the guard
+  const H = (guard, kw) => `${HOST(kw)}<program>\ntype C:enum = { Todo, Doing, Done }\n<column:C=.Done single>\n<Todo rule=.Doing/>\n<Doing rule=.Done/>\n<Done rule=(.Todo given (${guard}) | .Doing)/>\n</>\nfunction ck() -> bool { return clickB(); }\nfunction reopen() { @column = .Todo; }\n<p id="s">\${@column}</p>\n<button id="b" onclick=\${() => { @column = .Doing; }}>b</button>\n</program>\n`;
+  test("H1: through a scrml wrapper — E-VALUE-WRITE-UNPROVEN naming the guard, the edge and the chain", () => {
+    const e = errs(H(`ck()`, ``));
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(e[0].message).toContain("given (ck())");
+    expect(e[0].message).toContain(".Done → .Todo");
+    expect(e[0].message).toContain("ck() → clickB()");
+    expect(e[0].message).toContain("moves the engine while the guard judges the transition");
+  });
+  test("H2: a direct host call — E-VALUE-WRITE-UNPROVEN", () => {
+    const e = errs(H(`clickB()`, ``));
+    expect(e.map((d) => d.code)).toEqual(["E-VALUE-WRITE-UNPROVEN"]);
+    expect(e[0].message).toContain("`clickB()`");
+  });
+  test("H3: a `<host>` binding declared `fn` is admitted on the author's claim (§21.3.3 rule 11), directly and through the wrapper", () => {
+    clean(H(`clickB()`, `fn `));
+    clean(H(`ck()`, `fn `));
+  });
+});
+
+describe("r2 — the stray-guard reader stops at markup (r1 review LOW-2: M13, M14, M15)", () => {
+  const tagMsgs = (src) => errs(src).map((d) => d.code + " " + d.message.slice(0, 41));
+  const plain = ["E-PARSE-TAG unexpected `(` in the tag `<div`", "E-PARSE-TAG unexpected `@` in the tag `<div`"];
+  test("an unclosed `given (` stops at a `/>` — a later `)` in text is not its close (M13)", () => {
+    expect(tagMsgs(P(`let <n:int=0/>`, `<div given (@n /><p>y)</p>`))).toEqual(plain);
+  });
+  test("an unclosed `given (` stops at a `</` — a later `)` in text is not its close (M14)", () => {
+    expect(tagMsgs(P(`let <n:int=0/>`, `<div given (@n >x</div><p>y)</p>`))).toEqual(plain);
+  });
+  test("a `(` in a tag is read as a stray guard only right after a bareword `given` (M15)", () => {
+    for (const main of [`<div title="t" (@n > 2)>x</div>`, `<div given title="t" (@n > 2)>x</div>`]) {
+      const e = errs(P(`let <n:int=0/>`, main));
+      expect(e.map((d) => d.code + " " + d.message.slice(0, 41))).toEqual(plain);
+      expect(e.some((d) => d.message.includes("guard belongs inside"))).toBe(false);
+    }
+    // the stray guard right after `given` is one report, naming the fix
+    const g = errs(P(`let <n:int=0/>`, `<div title="t" given (@n > 2)>x</div>`));
+    expect(g.map((d) => d.code)).toEqual(["E-PARSE-TAG"]);
+    expect(g[0].message).toContain("guard belongs inside");
+  });
+});
+
+describe("r2 — no cascade after a refused opener binding (r1 review NIT L1)", () => {
+  test("a guard whose type is unresolved only because it reads the refused binding draws no E-COND-NOT-BOOLEAN", () => {
+    const e = errs(SHIP(`<Packed rule=.Shipped/>`, `<Shipped carrier rule=(.Delivered(w, _) given (carrier + 1))/>`));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("a guard that resolves to a non-bool beside a refused binding is still E-COND-NOT-BOOLEAN", () => {
+    const e = errs(SHIP(`<Packed rule=.Shipped/>`, `<Shipped carrier rule=(.Delivered(w, _) given (w + "x"))/>`));
+    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-COND-NOT-BOOLEAN"]);
   });
 });
