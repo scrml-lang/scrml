@@ -1407,8 +1407,12 @@ ${
     // s478 (s478-boot-syntax-batch) — a Core If's `tx`: a `transaction { … }` block runs on its
     // function's envelope database (analyze.scrml txPlacePass, §19.10.3); an `if`, a bare block and
     // (S478 ruling item 21 (a)) a transaction block in a `!` function that reaches no query on none. A block analyze placed no database for was refused there (E-BOOTSTRAP-UNSUPPORTED or
-    // E-ERROR-001, so no Core is built); if one reaches here anyway its `tx` names no database —
-    // check.scrml C-TX4 refuses the Core, so it can never print as a plain block (fail closed).
+    // E-ERROR-001, so no Core is built); if one reaches here anyway its `tx` names no database.
+    // check.scrml C-TX4 (checkTxBlocks) refuses that Core only where its walk reaches the block — a
+    // function's body (Fn / ServerFn) or a declaration's own nodes; it is NOT a backstop for every
+    // position (#2289 review MED-1: a block in a guard's callback reached no C-TX4 walk). The refusal
+    // that holds is analyze's: txRulesPass walks every function body, action position and value
+    // position (s487-analyze-next3 r1), so no such block reaches lowering from those.
     fn txOfIf(c: LC, s: AStmt, fm: IfForm) -> Sym | not {
         const isTx: boolean = match fm {
             .Transaction :> true,

@@ -58,6 +58,7 @@ describe("s487-analyze-next3 — a trap site inside a nested function is still s
 describe("s487-analyze-next3 — a `!{}` value arm ending in a statement `match`: the arm's no-value report", () => {
   const prog = (fn) => `<program>\ntype K:enum = { A, B(n: int), C }\ntype E:enum = { Bad }\nlet <log:string=""/>\nlet <out:string=""/>\nfunction risky(n: int)! E { if (n > 3) { fail E.Bad; } return n; }\n${fn}\n<p id="o">\${@out}</p>\n</program>\n`;
   const h = (inner) => prog(`function f(k: K, n: int) -> int { const r = risky(n) !{ _ :> { @log = "x"; match k { ${inner} }; } }; return r; }`);
+  const h1 = (inner) => prog(`function f(k: K, n: int) -> int { const r = risky(n) !{ _ :> { match k { ${inner} }; } }; return r; }`);
   test("inner arms that leave, write, or mix: E-ERROR-012 once, naming the handler's arm", () => {
     for (const inner of [`.A :> { return 1; }, else :> { return 2; }`, `.A :> { @log = "a"; }, else :> { @log = "c"; }`, `.B(m) :> { return 1; }, .A :> { @log = "a"; }, else :> { @log = "c"; }`]) {
       const r = errs(h(inner));
@@ -78,6 +79,15 @@ describe("s487-analyze-next3 — a `!{}` value arm ending in a statement `match`
     expect(codes(h(`.B(m) :> 1, else :> 2`))).toEqual(["E-ARM-TAIL-VALUE"]);
     expect(codes(h(`.A :> @log = "a", else :> @log = "b"`))[0]).toBe("E-ARM-TAIL-VALUE");
     expect(codes(prog(`function f(k: K, n: int) -> int { const y = match k { .A :> { @log = "x"; match k { .B(m) :> @log = "a", else :> @log = "b" }; }, else :> 0 }; return y; }`))).toEqual(["E-ARM-TAIL-VALUE"]);
+  });
+  // #2289 review LOW-2 (r1, R6): the stmtTailMatch boundary — a ONE-statement arm `{ match k { … }; }` is the
+  // §17.6.10 single-expression reading (bareTail's own boundary: "A single-expression `{ e }` is that
+  // expression"), so the inner `match` IS the arm's value and is judged as one, never the arm's E-ERROR-012
+  test("a one-statement arm `{ match k { … }; }` keeps the single-expression reading", () => {
+    const r = errs(h1(`.A :> { return 1; }, else :> { return 2; }`));
+    expect(r.map((d) => d.code)).not.toContain("E-ERROR-012");
+    expect(r.length).toBeGreaterThan(0);
+    expect(r.every((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("in a `match` whose value is used"))).toBe(true);
   });
   test("a statement-position handler with a statement `match` in its arm is legal", () => {
     expect(codes(prog(`function f(k: K, n: int) { risky(n) !{ _ :> { @log = "x"; match k { .A :> { return; }, else :> { @log = "c"; } }; } }; }\nfunction go() { f(.A, 5); @out = @log; }\n<button onclick=\${go()}>go</button>`))).toEqual([]);
@@ -112,8 +122,9 @@ describe("s487-analyze-next3 — `?` on a `?{}` chain through `.acrossTenants()`
 // value position (SPEC §51.0.F.2 amendment: "a guard is a **value position** (§6.15)"), and §13.7: "A
 // **value position** (§6.15 …) SHALL NOT contain an expression whose value arrives only after the program
 // waits … a compile error, **E-VALUE-SERVER-CALL**" — a server call, a client function that reaches one, a
-// `?{}` written in the position. The INTERIM guardWaitPass refusal is retired; one report per fault (no
-// handler-site E-ERROR-002, no U1d `ontransition=` split refusal); a guard is a client referrer for
+// `?{}` written in the position. The INTERIM guardWaitPass refusal is retired; a server call is not
+// reported a second time as the handler-site E-ERROR-002 (§19.9.10's exemption — other faults keep their
+// reports, r1 below), and no U1d `ontransition=` split refusal; a guard is a client referrer for
 // placement (§12.2 Trigger 5).
 describe("s487-analyze-next3 — a guard that waits is §13.7 E-VALUE-SERVER-CALL", () => {
   const P = (body, main = `<p>x</p>`) => `<program>\n${body}\n<main>${main}</main>\n</program>\n`;
@@ -156,5 +167,83 @@ describe("s487-analyze-next3 — a guard that waits is §13.7 E-VALUE-SERVER-CAL
   });
   test("a guard that only reads still compiles clean", () => {
     expect(codes(COL(`<Done rule=(.Todo given (@admin && pure(1)))/>`, `function pure(n: int) -> bool { return n > 0; }`))).toEqual([]);
+  });
+});
+
+// #2289 review MED-1 (r1): every §6.15 value position is a body of no function, so a `transaction { }`
+// inside it (in a block-bodied callback) is E-ERROR-001 — §19.10.4: "`transaction { }` SHALL be valid only
+// inside `!` functions". A guard left the action positions (whose walk refused it) when it joined the
+// value positions; txRulesPass now walks every value position — the guard, and the interpolation and
+// `if=` twins that were accepted before #2289.
+describe("s487-analyze-next3 r1 — a `transaction` block in a value position is E-ERROR-001", () => {
+  const LAM = `[1, 2].some(x => { transaction { const q = 1; } return true; })`;
+  const COL = (done) => `<program>\ntype Column:enum = { Todo, Doing, Done }\nlet <log:int=0/>\n<column:Column=.Done single>\n<Todo rule=.Doing/>\n<Doing rule=.Done/>\n${done}\n</>\nfunction reopen() { @column = .Todo; }\n<main><p id="s">\${@column}</p><button onclick=reopen()>r</button></main>\n</program>\n`;
+  const P = (main) => `<program>\nlet <n:int=0/>\n<main>${main}</main>\n</program>\n`;
+  const tx1 = (src, where) => {
+    const e = errs(src);
+    expect(e.map((d) => d.code)).toEqual(["E-ERROR-001"]);
+    expect(e[0].message).toContain(where);
+    expect(e[0].message).toContain("a value position (§6.15)");
+  };
+  test("in a guard (a no-op block, and one holding a `return`)", () => {
+    tx1(COL(`<Done rule=(.Todo given (${LAM}))/>`), "guard of the edge `.Done → .Todo` of `column`");
+    tx1(COL(`<Done rule=(.Todo given ([1, 2].some(x => { transaction { return true; } return false; })))/>`), "guard of the edge");
+  });
+  test("in an interpolation and an `if=` condition", () => {
+    tx1(P(`<p>\${${LAM}}</p>`), "the interpolation");
+    tx1(P(`<p if=(${LAM})>a</p>`), "the `if=` condition on `<p>`");
+  });
+  test("an event handler keeps its own report; a guard that only reads still compiles", () => {
+    const e = errs(P(`<button onclick=\${ @n = ${LAM} ? 1 : 2; }>b</button>`));
+    expect(e.map((d) => d.code)).toEqual(["E-ERROR-001"]);
+    expect(e[0].message).toContain("in an event handler or `<effect>` body");
+    expect(codes(COL(`<Done rule=(.Todo given ([1, 2].some(x => { const q = x; return q > 1; })))/>`))).toEqual([]);
+  });
+});
+
+// #2289 review LOW-1 (r1): §19.9.10's exemption is exactly "A server call in a value position … not reported
+// a second time as E-ERROR-002". In a guard only the handler-site E-ERROR-002 of an unhandled call of a
+// server function not declared `!` is dropped; every other fault keeps its report, as in every other value
+// position — a `!` callee's own unhandled E-ERROR-002, an unhandled `?{}`'s E-ERROR-002, and E-ERROR-016.
+describe("s487-analyze-next3 r1 — a waiting guard drops only the server call's second report", () => {
+  const COL = (done, extra) => `<program db="./app.db">\n<schema>\n?{\`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)\`}\n</>\ntype Column:enum = { Todo, Doing, Done }\nlet <log:int=0/>\n<column:Column=.Done single>\n<Todo rule=.Doing/>\n<Doing rule=.Done/>\n${done}\n</>\nfunction reopen() { @column = .Todo; }\n${extra}\n<main><p id="s">\${@column}</p><button onclick=reopen()>r</button></main>\n</program>\n`;
+  const SRV = `server function isOk(n: int) -> bool { return n > 100; }\n`;
+  const sorted = (src) => codes(src).sort();
+  test("a server function not declared `!`, unhandled: E-VALUE-SERVER-CALL alone (the dropped second report)", () => {
+    expect(sorted(COL(`<Done rule=(.Todo given (isOk(1)))/>`, SRV))).toEqual(["E-VALUE-SERVER-CALL"]);
+    expect(sorted(COL(`<Done rule=(.Todo given (isOk(1) && isOk(2)))/>`, SRV))).toEqual(["E-VALUE-SERVER-CALL", "E-VALUE-SERVER-CALL"]);
+  });
+  test("a CLIENT `!` function reaching a server call, unhandled: its own E-ERROR-002 stays (d01)", () => {
+    const CK = `type E:enum = { Bad }\nfunction check2(n: int)! E { const ok: bool = isOk(n) !{ _ :> false }; if (n > 5) { fail E.Bad; } return ok; }\n`;
+    expect(sorted(COL(`<Done rule=(.Todo given (check2(1)))/>`, SRV + CK))).toEqual(["E-ERROR-002", "E-VALUE-SERVER-CALL"]);
+  });
+  test("a `!` SERVER function, unhandled: its own E-ERROR-002 stays, as in an interpolation", () => {
+    const SV = `type E2:enum = { Other }\nserver function sv(n: int)! E2 { if (n > 3) { fail E2.Other; } return true; }\n`;
+    expect(sorted(COL(`<Done rule=(.Todo given (sv(1)))/>`, SV))).toEqual(["E-ERROR-002", "E-VALUE-SERVER-CALL"]);
+  });
+  test("an error enum declaring its own `Transport`: E-ERROR-016 stays, handled or not (d02, d03)", () => {
+    const SV = `type E2:enum = { Transport(x: string), Other }\nserver function sv(n: int)! E2 { if (n > 3) { fail E2.Other; } return true; }\n`;
+    expect(sorted(COL(`<Done rule=(.Todo given (sv(1)))/>`, SV))).toEqual(["E-ERROR-002", "E-ERROR-016", "E-VALUE-SERVER-CALL"]);
+    expect(sorted(COL(`<Done rule=(.Todo given (sv(1) !{ _ :> false }))/>`, SV))).toEqual(["E-ERROR-016", "E-VALUE-SERVER-CALL"]);
+  });
+  test("an unhandled `?{}`: E-ERROR-002 stays, as in an interpolation (g12 vs v01)", () => {
+    expect(sorted(COL(`<Done rule=(.Todo given (?{\`SELECT 1 AS n\`}.get() is given))/>`, ""))).toEqual(["E-ERROR-002", "E-VALUE-SERVER-CALL"]);
+    expect(sorted(COL(`<Done rule=.Todo/>`, `<p>\${?{\`SELECT 1 AS n\`}.get() is given}</p>`))).toEqual(["E-ERROR-002", "E-VALUE-SERVER-CALL"]);
+  });
+  test("the same server call in an event handler keeps its E-ERROR-002 (the drop is guard-only)", () => {
+    expect(sorted(COL(`<Done rule=.Todo/>`, SRV + `<button onclick=\${ @log = isOk(1) ? 1 : 2; }>b</button>`))).toEqual(["E-ERROR-002"]);
+  });
+});
+
+// #2289 review LOW-2 (r1): the `!failable &&` conjunct of the propagate skip (NIT-1) — the skip is only for
+// a `?` on a `?{}` chain where the subject is not failable; a real `?{…}.get()?` keeps its propagation
+// rules (E-ERROR-003 outside a `!` function, E-ERROR-010 against an incompatible error type).
+describe("s487-analyze-next3 r1 — `?{…}.get()?` keeps its propagation rules", () => {
+  const prog = (fn, h) => `<program db="./app.db">\n<schema>\n?{\`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)\`}\n</>\n\${\ntype E:enum = { Bad }\n${fn}\n}\n<button onclick=\${ ${h} }>go</button>\n</program>\n`;
+  test("in a function not declared `!`: E-ERROR-003", () => {
+    expect(codes(prog(`function f() -> int { const u = ?{\`SELECT id FROM notes\`}.get()?; return 1; }`, `f()`))).toContain("E-ERROR-003");
+  });
+  test("in `f()! E`: E-ERROR-010", () => {
+    expect(codes(prog(`function f()! E { const u = ?{\`SELECT id FROM notes\`}.get()?; return 1; }`, `f() !{ _ :> return }`))).toContain("E-ERROR-010");
   });
 });

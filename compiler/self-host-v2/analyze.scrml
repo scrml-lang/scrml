@@ -7023,21 +7023,33 @@ ${
         return "the edge `." + vs[gs.from].sym.hint + " → ." + vs[gs.to].sym.hint + "` of `" + f.sym.hint + "`";
     }
 
-    // s487-analyze-next3 — one report per fault. A guard's analysis node is resolved as handler code (its
-    // HostCtx is an event handler's), so an UNHANDLED server call in it is also the handler-site E-ERROR-002
-    // ("… an event handler runs on the client …", remoteUnhandled) / E-ERROR-016. As a value position the
-    // guard's server call is E-VALUE-SERVER-CALL, which §13.7's sites report "not … a second time as
-    // E-ERROR-002" (siteOf: SiteValue): that remote-site report is dropped where an E-VALUE-SERVER-CALL
-    // stands at the same call inside a guard.
+    // s487-analyze-next3 r1 (#2289 review LOW-1) — §19.9.10's exemption, exactly: "A server call in a value
+    // position … not reported a second time as E-ERROR-002". A guard's analysis node is resolved as handler
+    // code (its HostCtx is an event handler's), so an UNHANDLED call of a server function not declared `!`
+    // in it is also the handler-site E-ERROR-002 (remoteUnhandled: "… is a server function and an event
+    // handler runs on the client …") — the one report a value position never makes (siteOf: SiteValue).
+    // That report alone is dropped, and only where the guard's E-VALUE-SERVER-CALL stands on the same
+    // call. Every other report stays, as in every other value position: a `!` callee's own unhandled
+    // E-ERROR-002 (server or client, unhandledCall), an unhandled `?{}`'s E-ERROR-002 (errorTwo), and an
+    // E-ERROR-016 (the callee's error enum declares its own `Transport`).
     fn guardRemoteQuiet(t: Tables, ds: Diag[]) -> Diag[] {
         let at: Diag[] = [];
         for (const d of ds) {
-            if (d.code == "E-VALUE-SERVER-CALL" && inGuardSpan(t, d)) at = at.concat([d]);
+            if (d.code == "E-VALUE-SERVER-CALL") at = at.concat([d]);
         }
         if (at.length == 0) return ds;
+        // the guards' calls of a server-placed function not declared `!` (remoteUnhandled's callee)
+        let calls: FnRef[] = [];
+        for (const p of guardPositions(t)) {
+            const scan: BodyScan = scanValue({ t: t, file: p.file }, p.v, emptyScan());
+            for (const r of scan.refs) {
+                if (placeOf(t.server.places, r.sym) == PlaceK.Server && plainFnSym(t, r.sym)) calls = calls.concat([r]);
+            }
+        }
+        if (calls.length == 0) return ds;
         let out: Diag[] = [];
         for (const d of ds) {
-            if (!((d.code == "E-ERROR-002" || d.code == "E-ERROR-016") && sameStart(at, d) && inGuardSpan(t, d))) out = out.concat([d]);
+            if (!(d.code == "E-ERROR-002" && sameStart(at, d) && refAt(calls, d))) out = out.concat([d]);
         }
         return out;
     }
@@ -7049,13 +7061,17 @@ ${
         return false;
     }
 
-    fn inGuardSpan(t: Tables, d: Diag) -> boolean {
-        for (const dd of t.decls) {
-            for (const f of dd.fields) {
-                for (const gs of f.guards) {
-                    if (gs.file == d.file && d.span.start >= gs.span.start && d.span.end <= gs.span.end) return true;
-                }
-            }
+    fn refAt(rs: FnRef[], d: Diag) -> boolean {
+        for (const r of rs) {
+            if (r.file == d.file && r.span.start == d.span.start) return true;
+        }
+        return false;
+    }
+
+    // a function, by its symbol, not declared `!` (FnInfo.failable)
+    fn plainFnSym(t: Tables, sym: int) -> boolean {
+        for (const f of t.fns) {
+            if (f.sym.id == sym) return !f.failable;
         }
         return false;
     }
@@ -16080,12 +16096,14 @@ ${
     // `stmtArm`: inside an arm of a statement-position `match` of this body. `stmtArmTx` /
     // `armTx`: inside such an arm (any `match` arm, for `armTx`) that is itself inside the
     // transaction block.
-    type TxCx:struct = { file: string, fname: string, fx: boolean, tx: boolean, loops: string[], stmtArm: boolean, stmtArmTx: boolean, armTx: boolean }
+    // `site`: "" in a function or a handler / action / `<effect>` body; a value position's `what` when the
+    // body is one (s487-analyze-next3 r1) — it names the place in the E-ERROR-001 report
+    type TxCx:struct = { file: string, fname: string, site: string, fx: boolean, tx: boolean, loops: string[], stmtArm: boolean, stmtArmTx: boolean, armTx: boolean }
 
-    fn txRulesPass(g: Globals) -> Diag[] {
+    fn txRulesPass(g: Globals, t: Tables) -> Diag[] {
         let out: Diag[] = [];
         for (const fs of g.fns) {
-            const cx: TxCx = { file: fs.info.file, fname: fs.info.name, fx: fs.info.failable, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+            const cx: TxCx = { file: fs.info.file, fname: fs.info.name, site: "", fx: fs.info.failable, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
             out = out.concat(txBlock(cx, fs.f.body));
         }
         // S478 (#1920 review MED-1, g-boot-transaction-in-handler-no-diagnostic-s478) — §19.10.4: "An
@@ -16094,24 +16112,36 @@ ${
         // TP.inFn 0; a handler value is read as a text-lowered body (inFn 2), so it is judged here, as
         // a body of no function (`fname` "": txIf names the handler, not a function).
         for (const a of actionPositions(g)) {
-            const cx: TxCx = { file: a.file, fname: "", fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
-            const v: AAttrValue = a.v;
-            const d: Diag[] = match v {
-                .Braced(b: b) :> txBlock(cx, b),
-                .Bare(e: e) :> txExpr(cx, e),
-                .Paren(e: e) :> txExpr(cx, e),
-                .NoValue :> [],
-                .Quoted(v: x) :> [],
-                .Dur(text: x) :> []
-            };
-            out = out.concat(d);
+            const cx: TxCx = { file: a.file, fname: "", site: "", fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+            out = out.concat(txAttr(cx, a.v));
+        }
+        // s487-analyze-next3 r1 (#2289 review MED-1) — every §6.15 VALUE POSITION (valuePositions: a cell's
+        // initializer, a derived formula, an interpolation, `if=` / `show=`, a §51.0.F.2 guard, …) is a body
+        // of no function too, so a `transaction` block in it (inside a block-bodied callback — the only
+        // place a statement can stand there) is E-ERROR-001: "`transaction { }` SHALL be valid only inside
+        // `!` functions" (§19.10.4). Before, only the action positions were walked — a guard, once it left
+        // them, and every other value position accepted a no-op `transaction` block.
+        for (const p of valuePositions(g, t, [])) {
+            const cx: TxCx = { file: p.file, fname: "", site: p.what, fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+            out = out.concat(txAttr(cx, p.v));
         }
         return out;
     }
 
+    fn txAttr(cx: TxCx, v: AAttrValue) -> Diag[] {
+        return match v {
+            .Braced(b: b) :> txBlock(cx, b),
+            .Bare(e: e) :> txExpr(cx, e),
+            .Paren(e: e) :> txExpr(cx, e),
+            .NoValue :> [],
+            .Quoted(v: x) :> [],
+            .Dur(text: x) :> []
+        };
+    }
+
     // a body of its own (a nested function, a lambda, an effect): not `!`, in no block
     fn txOwnBody(cx: TxCx, name: string) -> TxCx {
-        return { file: cx.file, fname: name, fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
+        return { file: cx.file, fname: name, site: cx.site, fx: false, tx: false, loops: [], stmtArm: false, stmtArmTx: false, armTx: false };
     }
 
     fn txBlock(cx: TxCx, b: ABlock) -> Diag[] {
@@ -16156,7 +16186,7 @@ ${
 
     fn txLoop(cx: TxCx, label: string) -> TxCx {
         if (!cx.tx) return cx;
-        return { file: cx.file, fname: cx.fname, fx: cx.fx, tx: cx.tx, loops: cx.loops.concat([label]), stmtArm: cx.stmtArm, stmtArmTx: cx.stmtArmTx, armTx: cx.armTx };
+        return { file: cx.file, fname: cx.fname, site: cx.site, fx: cx.fx, tx: cx.tx, loops: cx.loops.concat([label]), stmtArm: cx.stmtArm, stmtArmTx: cx.stmtArmTx, armTx: cx.armTx };
     }
 
     // s478: a bare block and a transaction block always run their statements (their test is the
@@ -16180,7 +16210,9 @@ ${
     fn txIf(cx: TxCx, c: AExpr, t: ABlock, e: ABlock | not, fm: IfForm) -> Diag[] {
         if (!isTxForm(fm)) return txExpr(cx, c).concat(txBlock(cx, t)).concat(txMaybe(cx, e));
         let out: Diag[] = [];
-        if (!cx.fx && cx.fname == "") {
+        if (!cx.fx && cx.fname == "" && cx.site != "") {
+            out = out.concat([mkDiag(cx.file, c.span, "E-ERROR-001", "a `transaction { … }` block in " + cx.site + ", a value position (§6.15), which is not a `!` function — a `transaction` block is valid only inside a `!` function (§19.10.4): its commit-or-rollback promise is a failure-handling promise, and here a failure inside it has nowhere to go. Move the block into a function declared with '!' — 'function save(...)! ErrorType { transaction { … } }' — and call it from an event handler")]);
+        } else if (!cx.fx && cx.fname == "") {
             out = out.concat([mkDiag(cx.file, c.span, "E-ERROR-001", "a `transaction { … }` block in an event handler or `<effect>` body, which is not a `!` function — a `transaction` block is valid only inside a `!` function (§19.10.4): its commit-or-rollback promise is a failure-handling promise, and here a failure inside it has nowhere to go. Move the block into a function declared with '!' — 'function save(...)! ErrorType { transaction { … } }' — and call it from the handler")]);
         } else if (!cx.fx) {
             out = out.concat([mkDiag(cx.file, c.span, "E-ERROR-001", "a `transaction { … }` block in function '" + cx.fname + "', which is not declared as failable — a `transaction` block is valid only inside a `!` function (§19.10.4): its commit-or-rollback promise is a failure-handling promise, and outside a `!` function a failure inside it has nowhere to go. Add '!' to the function signature: 'function " + cx.fname + "(...)! ErrorType' (§19.3.3)")]);
@@ -16189,7 +16221,7 @@ ${
         } else if (cx.stmtArm) {
             out = out.concat([txFlow(cx, c.span, "a `transaction` block inside an arm of a statement-position `match` — its `fail` / `?` would roll the transaction back but leave only the arm, so the failure would be swallowed and the statements after the `match` would run —")]);
         }
-        const inner: TxCx = { file: cx.file, fname: cx.fname, fx: cx.fx, tx: true, loops: [], stmtArm: cx.stmtArm, stmtArmTx: false, armTx: false };
+        const inner: TxCx = { file: cx.file, fname: cx.fname, site: cx.site, fx: cx.fx, tx: true, loops: [], stmtArm: cx.stmtArm, stmtArmTx: false, armTx: false };
         return out.concat(txBlock(inner, t));
     }
 
@@ -67021,7 +67053,7 @@ ${
         // s444 Phase B: dead validators (RULED S442 (5)) and the forms that take `novalidate` (RULED S442 (3))
         const vp: ValPass = validatorPass(ra.g, bound, inertElemIndex(ra.g, st));
         // s468: static executable attribute values (§5.2 S464) and impure `fn` bodies (§48.3.3)
-        const sinkDiags: Diag[] = staticExecPass(ra.g, bound).concat(fnWritePass(ra.g, sum)).concat(fileScopePass(ra.g, bound, sum)).concat(fallOffPass(ra.g, bound)).concat(invReachPass(ra.g, bound, st.diags)).concat(txRulesPass(ra.g)).concat(selfMountPass(ra.g, bound)).concat(starThroughPass(ra.g, bound)).concat(css.diags).concat(styleOverlaps(ra.g));
+        const sinkDiags: Diag[] = staticExecPass(ra.g, bound).concat(fnWritePass(ra.g, sum)).concat(fileScopePass(ra.g, bound, sum)).concat(fallOffPass(ra.g, bound)).concat(invReachPass(ra.g, bound, st.diags)).concat(txRulesPass(ra.g, bound)).concat(selfMountPass(ra.g, bound)).concat(starThroughPass(ra.g, bound)).concat(css.diags).concat(styleOverlaps(ra.g));
         // s483 r3 (#2128 r2 re-review H7): the `fn`s that read something live, for the typer's useInvs
         const typed: RTyping = typeProgram(files, withLive(withWaits(bound, waitingFns(sum)), invLiveFns(ra.g, bound)), st.diags.concat(scopeDiags).concat(effectDiags).concat(vp.diags).concat(sinkDiags), ra.g.te.link);
         // s483 r1 (#2129 review HIGH-1) — a trapping initializer inside a construct, judged over the
