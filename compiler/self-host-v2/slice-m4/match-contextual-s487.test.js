@@ -15,6 +15,11 @@
 //
 // Red on base 22aa1d435: every "compiles clean" case below reported E-PARSE-LOCAL / E-PARSE-EXPECTED /
 // E-PARSE-FN (and E-SCOPE-001 follow-ons); `match.x` lexed as Keyword + BareVariant.
+//
+// s487 r1 (#2290 review M1; INTERIM, pa-ruled:S487-match-unary-subject): a unary `-` / `+` / `!` / `~`
+// right after `match` begins its SUBJECT (base and impl#1 behaviour — impl#1 tokenizer.ts
+// MATCH_IDENTIFIER_TELL_TOKENS leaves them out); the SPEC question (§18.2's "operator" = a binary
+// value-use operator) is filed. The last describe pins the review's surviving mutants (M2 M3 M6 M14 M15 M16).
 
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -100,8 +105,40 @@ describe("`match` still opens a match expression where §18.2 reserves it", () =
     const src = prog(`    fn f() -> int { const r: int = match ?{\`SELECT id FROM t\`}.get() { _ e :> 0, else :> 1 }; return r; }`);
     expect(errorsOf(src).filter((e) => /E-PARSE|E-STMT-MISSING|E-SCOPE-001/.test(e))).toEqual([]);
   });
-  test("the `=>` and `->` arm separators are arm markers too", () => {
+  test("the `=>` arm separator is an arm marker too", () => {
     clean(prog(`${ENUM}\n    fn f(k: K) -> int { return match k { .A => 1, .B => 2 }; }`));
+  });
+  test("the `->` arm separator is an arm marker too (#2290 review L3 / mutant M2)", () => {
+    clean(prog(`${ENUM}\n    fn f(k: K) -> int { return match k { .A -> 1, .B -> 2 }; }`));
+  });
+});
+
+describe("a unary `-` / `+` / `!` / `~` after `match` begins its subject (#2290 review M1; base + impl#1 behaviour)", () => {
+  test("`match -x { … }` is a match", () => {
+    clean(prog(`    fn f(x: int) -> string { return match -x { -1 :> "a", _ :> "b" }; }`));
+  });
+  test("`match !b { … }` is a match, in a value position", () => {
+    clean(prog(`    fn f(b: boolean) -> int { const v: int = match !b { true :> 1, false :> 2 }; return v; }`));
+  });
+  test("`match +x { … }` is read as a match (its subject's unary `+` is the bootstrap's own report — not a `match` refusal)", () => {
+    const es = errorsOf(prog(`    fn f(x: int) -> string { return match +x { 1 :> "a", _ :> "b" }; }`));
+    expect(es[0]).toBe("E-PARSE-EXPR: expected an expression, found `+`");
+    expect(es.join("\n")).not.toContain("NAME `match`");
+    expect(es.join("\n")).not.toContain("`match` is not declared");
+  });
+  test("`match ~x { … }` is read as a match (its subject's `~` is refused by name — §32, not in the bootstrap)", () => {
+    const es = errorsOf(prog(`    fn f(x: int) -> string { return match ~x { -1 :> "a", _ :> "b" }; }`));
+    expect(es.length).toBe(1);
+    expect(es[0]).toContain("E-BOOTSTRAP-UNSUPPORTED");
+    expect(es[0]).toContain("`~");
+  });
+  test("with no arm-bearing brace the name stays a name: `match - 1`, `match + 1`", () => {
+    clean(prog(`    fn f(match: int) -> int { const y: int = match + 1; return match - y; }`));
+  });
+  test("`match -x { }` — a brace with no arm: the §18.2 refusal by name", () => {
+    const src = prog(`    fn f(x: int) -> int { match -x { } return 1; }`);
+    expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
+    expect(errorsOf(src)[0]).toContain("carries no arm");
   });
 });
 
@@ -115,16 +152,6 @@ describe("a `match` read as the name in a match expression's shape is refused by
   });
   test("a zero-arm `match v { }` over an empty enum (§18.2 `arm-list ::= match-arm (',' match-arm)*` — one arm at least) is the same refusal", () => {
     const src = prog(`    type V:enum = { }\n    fn f(v: V) -> int { return match v { }; }`);
-    expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
-  });
-  test("`match -x { … }` — an operator right after `match` is a value-use tell: one E-PARSE-EXPECTED", () => {
-    const src = prog(`    fn f(x: int) -> int { return match -x { 1 :> 1, else :> 2 }; }`);
-    expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
-    expect(errorsOf(src)[0]).toContain("parenthesize it");
-    expect(errorsOf(src)[0]).not.toContain("__scrml_");
-  });
-  test("`!` likewise, in a value position", () => {
-    const src = prog(`    fn f(b: boolean) -> int { const v: int = match !b { true :> 1, false :> 2 }; return v; }`);
     expect(codes(src)).toEqual(["E-PARSE-EXPECTED"]);
   });
   test("`match(…)` and `match + …` with a brace later are NOT that shape (no false refusal)", () => {
@@ -154,6 +181,31 @@ describe("subjects that begin with punctuation other than `(` / `[`", () => {
   });
 });
 
+describe("pins for the #2290 review's surviving mutants", () => {
+  test("M3 — the subject scan stops at a depth-0 `,`: a call `match (1, 2)` beside a later real `match`", () => {
+    clean(prog(`${ENUM}\n    fn match(a: int, b: int) -> int { return a + b; }\n    fn pick(a: int, b: int) -> int { return a; }\n    fn f(k: K) -> int { return pick(match (1, 2), match k { .A :> 1, .B :> 2 }); }`));
+  });
+  test("M6 — a `<#id>` request reference begins a subject (`match <#r>.loading { … }`)", () => {
+    const D = "$" + "{";
+    clean(`<program>\n    let <a:int=1/>\n    let <x:int=0/>\n    fn f(n: int) -> int { return n + 1; }\n    <request id="r">${D} @x = f(@a); }</request>\n    <main><p>${D}match <` + `#r>.loading { true :> "l", false :> "d" }}</p></main>\n</program>\n`);
+  });
+  test("M14 — a non-handler `${ … }` led by the NAME `match` is one expression's report, not a statement list", () => {
+    const D = "$" + "{";
+    const src = `<program>\n${D}\n    fn f(match: int) -> int { return match; }\n}\n<p title=${D} match k }>x</p>\n</program>\n`;
+    const cs = codes(src);
+    expect(cs).toContain("E-PARSE-TRAILING");
+    expect(cs).not.toContain("E-STMT-MISSING-SEMICOLON");
+  });
+  test("M15 — `match match - 1 { … }`: the inner `match` is the NAME (the subject), subtracted from", () => {
+    clean(prog(`    fn f(match: int) -> string { return match match - 1 { 0 :> "z", _ :> "n" }; }`));
+  });
+  test("M16 — an arm marker counts only at the block's own depth: `match k { g(a :> 1) }` is no match", () => {
+    const es = errorsOf(prog(`${ENUM}\n    fn g(x: int) -> int { return x; }\n    fn f(k: K, a: int) -> int { match k { g(a :> 1) } return 1; }`));
+    expect(es[0]).toContain("E-PARSE-EXPECTED");
+    expect(es[0]).toContain("carries no arm");
+  });
+});
+
 describe("the values run", () => {
   test("a `match` binding and a real `match` in one program", async () => {
     const src = `<program>
@@ -167,5 +219,17 @@ describe("the values run", () => {
 </program>
 `;
     expect(await run(src, ["a", "b"])).toEqual(["42", "mb"]);
+  }, 60000);
+  test("`match -x { … }` and `match !b { … }` run as matches (#2290 review M1)", async () => {
+    const src = `<program>
+\${
+    fn neg(x: int) -> string { return match -x { -1 :> "a", _ :> "b" }; }
+    fn nb(b: boolean) -> int { const v: int = match !b { true :> 1, false :> 2 }; return v; }
+}
+<p id="c">\${neg(1)}</p>
+<p id="d">\${nb(false)}</p>
+</program>
+`;
+    expect(await run(src, ["c", "d"])).toEqual(["a", "1"]);
   }, 60000);
 });
