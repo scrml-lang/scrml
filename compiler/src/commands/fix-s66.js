@@ -4006,10 +4006,13 @@ export function fixS66(source, opts = {}) {
   // shape impl#1 itself rejects with E-NAME-COLLIDES-STATE is not refused: the cell is rewritten and the
   // error carries to the twin, which the bootstrap must then reject the same way. The shapes, each checked
   // by compiling it with impl#1 (cell before and after the local; in an `if` / `while` / match arm / a
-  // function body, and a function nested in one): a `const` / `let` / `lin` (plain or destructuring) and a
-  // `name = …` binding (`IMPL1_COLLIDES`). Every other local stays refused in every mode — a `for` binder,
-  // a block-declared `function` (impl#1 compiles both) and a block-local `type` (impl#1 raises
-  // E-SCOPE-001, not this code) — and every other mode (verify, review, the CLI) refuses them all.
+  // function body, and a function nested in one): a `const` / `let` / `lin` (plain or destructuring), a
+  // `name = …` binding (`IMPL1_COLLIDES`), and a `for … of` loop's DESTRUCTURING binder (`for (const [k, v]
+  // of …)`, `for (const { v } of …)` — impl#1 rejects the pattern, not the loop). Every other local stays
+  // refused in every mode — a plain `for (const v of …)` / `for (v of …)` binder and a C-style
+  // `for (let v = 0; …)` one, a block-declared `function` (impl#1 compiles all of these) and a
+  // block-local `type` (impl#1 raises E-SCOPE-001, not this code) — and every other mode (verify,
+  // review, the CLI) refuses them all.
   //
   // WHAT THIS STILL DOES NOT SEE — binders impl#1's tree does not hold (a cell beside one is rewritten
   // with no blocker; every one is a compile error in the bootstrap on the output, not a silent change):
@@ -4032,8 +4035,10 @@ export function fixS66(source, opts = {}) {
     const raw = n.cStyleParts?.initExpr?.raw;
     return typeof raw === "string" ? [...raw.matchAll(/(?:^|,)\s*(?:(?:let|const|lin)\s+)?([A-Za-z_$][\w$]*)\s*=(?!=)/g)].map((m) => m[1]) : [];
   };
-  const localDecls = new Map(); // cell name → [{ off, what, kind }]
+  const localDecls = new Map(); // cell name → [{ off, what, collides }] — collides: impl#1 rejects it itself
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
+  /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
+  const impl1Collides = (n) => IMPL1_COLLIDES.has(n.kind) || (n.kind === "for-stmt" && typeof n.variable === "object" && n.variable !== null);
   // The cells a bare local can collide with: not a compound cell's FIELD (`<bolForm> <filename req> = …`
   // is `@bolForm.filename`, so a local `const filename` names no cell — examples/23 load-detail.scrml).
   const plainCells = decls.filter((d) => !d.stack.some((a) => a.kind === "state-decl"));
@@ -4049,7 +4054,7 @@ export function fixS66(source, opts = {}) {
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
-      if (local) localDecls.set(name, [...(localDecls.get(name) ?? []), { off, what: OTHER_KINDS[n.kind], kind: n.kind }]);
+      if (local) localDecls.set(name, [...(localDecls.get(name) ?? []), { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) }]);
       else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off); }
     }
   });
@@ -4071,13 +4076,13 @@ export function fixS66(source, opts = {}) {
     const cells = plainCells.filter((d) => d.node.name === name).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
     if (cells.length === 0) continue;
     // twin mode: impl#1 rejects every one of these locals itself — rewrite, and the error carries (above)
-    if (opts.allowNonCompiling && locals.every((l) => IMPL1_COLLIDES.has(l.kind))) continue;
+    if (opts.allowNonCompiling && locals.every((l) => l.collides)) continue;
     dupNames.add(name);
     for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
     const at = locals.map((l) => l.off).sort((a, b) => a - b);
     const whats = [...new Set(locals.map((l) => l.what))].join(", ");
-    const undecided = locals.some((l) => l.what === OTHER_KINDS["for-stmt"] || l.what === OTHER_KINDS["function-decl"] || l.what === OTHER_KINDS["type-decl"])
-      ? " (a `for` binder / a block-local `function` or `type`: no ruling decides it — refused rather than rewritten by guess)" : "";
+    const undecided = locals.some((l) => !l.collides)
+      ? " (a plain or C-style `for` binder / a block-local `function` or `type`: no ruling decides it — refused rather than rewritten by guess)" : "";
     block(cells[0].node.isConst ? "const-cell" : "rhs-decl", cells[0].node.span?.start ?? 0,
       `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}) beside a local of its name in a block / function body (line${at.length > 1 ? "s" : ""} ${at.map((o) => lineOf(src, o)).join(", ")}: ${whats}) — a local named like a cell in scope is a compile error (SPEC §6.1.3: E-NAME-COLLIDES-STATE; S473 D14)${undecided}; rename the local — every declaration left untouched`);
   }
