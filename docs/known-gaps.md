@@ -241,35 +241,7 @@ Reproducer (`bun scripts/scrml-boot.ts compile … --format line`, origin/main f
 - **b3 (control)** — the same arm ending in `if (n > 0) { return 1; } else { return 2; }` → compiles (`✓ compiled …`, one E-DG-002 warning for the unread `@log`). Only the statement `match` is misread.
 - **b2 (the `match`-arm twin, already `g-boot-arm-leaves-through-stmt-match-s487`)** — `const y = match k { .A :> { @log = "x"; match k { .B(m) :> { return 1; }, else :> { return 2; } }; }, else :> 0 };` → `app.scrml:5:55: error [E-TYPE-001]: arm `.A` of a `match` whose value is used produces no value — its block neither yields with `lift <expr>;` nor leaves (`return`, `fail`, `break`, `continue`) on every path …`.
 
-`slice-m4/analyze-next3-s487.test.js` ("inner arms that leave, write, or mix: E-ERROR-012 once") pins today's report for the b1 shape; the fix flips that pin. **Owed (the capable fix):** `stmtDiverges` reads a statement `match` (and the guard twin's desugared `if` chain, as for `armStmtLeaves`) as leaving when it is exhaustive and every arm block leaves; fix it together with `armStmtLeaves` so the two predicates cannot drift again. As with the twin, `lower.scrml` must build the arm, since the handler's value local is written on no path; confirm with a runtime test before accepting. Until then: end the arm with a fallback value, or move the `return`s out of the inner `match`.
-
-<!-- @gap id=g-impl1-match-rewrite-in-string-s487 sev=LOW status=open locus=compiler/src/expression-parser.ts(preprocessMatchExprs :2486 — `const matchRe = /\bmatch\s+/g;` over raw text, no string / template / comment fence)+compiler/self-host-v2/parse.scrml(the reworded `match` refusal messages, PR #2290) prov=lane:s487-parse-next2(PR #2290, commit 22fa29bb3);lane:s487-spec-text;empirical:~/.cache/scrml/review/s487-spec-text/p/a1(impl#1, origin/main f6892715c);root:g-match-preprocess-rewrites-match-inside-string-literals -->
-### g-impl1-match-rewrite-in-string-s487 — impl#1 (frozen) rewrites `match x { … }` text INSIDE a string literal to `__scrml_match__(x, ` and truncates the string; it does so when it compiles the bootstrap's own `parse.scrml`, so bootstrap message strings must not quote a `match` expression — `NEW S487 (lane s487-parse-next2, PR #2290); LOW; open (carried: impl#1 will not be fixed for it)`
-
-The bootstrap-build consequence of `g-match-preprocess-rewrites-match-inside-string-literals` (S440, HIGH, open — the root defect, filed against adopter programs). impl#1's `preprocessMatchExprs` (`compiler/src/expression-parser.ts:2486`) scans raw text with `const matchRe = /\bmatch\s+/g;` and fences no literal. impl#1 compiles the bootstrap, so a bootstrap diagnostic string that quotes a match expression is rewritten in the compiled bootstrap. Lane s487-parse-next2 hit it: `parse.scrml`'s refusal message *"… give the `match` its arms (`match x { .A :> …, else :> … }`)"* came out of impl#1 as `__scrml_match__(x, …`. The lane reworded both messages (commit 22fa29bb3, PR #2290; at the PR head `parse.scrml:1556` now reads *"… give the `match` at least one arm (`.A :> …`, `else :> …`)"*), so nothing ships mangled today.
-
-Minimal reproducer (`~/.cache/scrml/review/s487-spec-text/p/a1/app.scrml`, impl#1 `bun compiler/bin/scrml.js compile`, origin/main f6892715c):
-
-```scrml
-<program>
-${
-    function hint() -> string {
-        return "give the `match` its arms (`match x { .A :> 1, else :> 2 }`)";
-    }
-}
-<p>${hint()}</p>
-</program>
-```
-
-impl#1 exits 0 (two warnings, no error) and `app.client.js` holds:
-
-```js
-function _scrml_hint_2() {
-  return "give the `match` its arms (`__scrml_match__(x, ";
-}
-```
-
-— silent wrong output: the string is cut at the match and the rest of the literal is gone. **Who pays:** bootstrap authors, who must not write `match <subject> {` inside any string in `compiler/self-host-v2/*.scrml` (a reworded message is the workaround); the PA, who must catch a mangled message in review — no gate does. **Why LOW / carried:** impl#1 is frozen (S447 / S430 P7); it is fixed only for cause, and this is fixed when the bootstrap compiles itself. *Status is `open`, not `carried`:* a `status=carried` marker must be pinned by an impl#1-xfail conformance case (`conformance/run.ts`), and this lane (SPEC.md + known-gaps.md only) adds none — the PA decides whether to pin it (the a1 program is the case body) and flip the status.
+**A stale test expectation the fixer must change:** `compiler/self-host-v2/slice-m4/analyze-next3-s487.test.js:62`, test *"inner arms that leave, write, or mix: E-ERROR-012 once, naming the handler's arm"*. Its loop (:63) runs three inner `match`es through the `h` harness, and the FIRST, `.A :> { return 1; }, else :> { return 2; }` (every arm leaves — the b1 shape), is expected at :65–66 to give `["E-ERROR-012"]` / *"Arm '_' of the handler on 'risky(…)' produces no value"*. That expectation pins this gap's false refusal; after the fix that inner `match` compiles clean (no diagnostic), so move it out of the loop into its own accepting test (plus a runtime test). The other two inner forms (all-write, and a mix of one `return` with writes) do not leave on every path and stay E-ERROR-012. **Owed (the capable fix):** `stmtDiverges` reads a statement `match` (and the guard twin's desugared `if` chain, as for `armStmtLeaves`) as leaving when it is exhaustive and every arm block leaves; fix it together with `armStmtLeaves` so the two predicates cannot drift again. As with the twin, `lower.scrml` must build the arm, since the handler's value local is written on no path; confirm with a runtime test before accepting. Until then: end the arm with a fallback value, or move the `return`s out of the inner `match`.
 
 <!-- @gap id=g-boot-engine-seed-not-held-dropped-s487 sev=LOW status=open locus=compiler/self-host-v2/slice-m1/runtime/runtime.js(Cell.land :604 — `this.pending = null;` :607 drops a pending seed that is not held without settle(), so the cell's seedWatches entry (engine watch start :2393) is never started) prov=review:#2269-r1;lane:s487-spec-text;empirical:~/.cache/scrml/review/s487-2269rev/r1t/rtunit.test.js(re-run on origin/main f6892715c);spec:§7.6(S482 held seed) -->
 ### g-boot-engine-seed-not-held-dropped-s487 — runtime.js `Cell.land` drops a pending seed that is not HELD (`this.pending = null`) without `settle()`, so an engine watch waiting in `seedWatches` on that cell never starts: its timers never arm and its hooks never fire — `NEW S487 (#2269 review r1); LOW; open (no compiled program reaches it today)`
@@ -28499,6 +28471,29 @@ Seen by two S438 reviewers; running tsc directly with the gate's arguments works
 ### g-match-preprocess-rewrites-match-inside-string-literals — `preprocessMatchExprs` scans raw text with `/\bmatch\s+/` and no literal fence, so a string literal whose content reads `match x { … }` is rewritten and TRUNCATED — `NEW S440`; **HIGH** (silent wrong output); open
 Executed on `d9f183c41` (s440-f18 dispatch): `function g() { return "match x { .A => 1 }" }` emits `return "__scrml_match__(x, ";`. Same unfenced-text-pass class as f18 (`~`), but the pass is a multi-line balanced-brace scanner (its brace walk also ignores quoting), not a one-line `s.replace`, so it was NOT fenced in the f18 change; the fix is to skip string/template/regex/comment interiors in both the `match` search and the brace walk (e.g. find candidate `match` positions via `rewriteCodeSegments`-style segmenting).
 <!-- @gap id=g-match-preprocess-rewrites-match-inside-string-literals sev=HIGH status=open locus=compiler/src/expression-parser.ts(preprocessMatchExprs) prov=empirical:S440-f18-sibling-probe -->
+
+**S487 note (2026-12-08, lane s487-spec-text) — still live on origin/main f6892715c, and it reaches the bootstrap build.** impl#1 compiles the bootstrap, so a bootstrap diagnostic string that quotes a match expression is rewritten in the compiled bootstrap. Lane s487-parse-next2 hit it: `parse.scrml`'s refusal message *"… give the `match` its arms (`match x { .A :> …, else :> … }`)"* came out of impl#1 as `__scrml_match__(x, …`. The workaround is to reword the message, and the lane did (commit 22fa29bb3, PR #2290; at that PR's head `parse.scrml:1556` reads *"… give the `match` at least one arm (`.A :> …`, `else :> …`)"*). Until impl#1 is fixed or the bootstrap compiles itself, no string in `compiler/self-host-v2/*.scrml` may contain `match <subject> {`, and no gate catches one. Minimal reproducer (`~/.cache/scrml/review/s487-spec-text/p/a1/app.scrml`, `bun compiler/bin/scrml.js compile`):
+
+```scrml
+<program>
+${
+    function hint() -> string {
+        return "give the `match` its arms (`match x { .A :> 1, else :> 2 }`)";
+    }
+}
+<p>${hint()}</p>
+</program>
+```
+
+impl#1 exits 0 (two warnings, no error) and `app.client.js` holds:
+
+```js
+function _scrml_hint_2() {
+  return "give the `match` its arms (`__scrml_match__(x, ";
+}
+```
+
+The string is silently cut at the match. The locus is unchanged: `compiler/src/expression-parser.ts:2486` `preprocessMatchExprs` (`const matchRe = /\bmatch\s+/g;`).
 
 ### g-tilde-keyword-inside-template-interpolation-leaks-placeholder — a §32 `~` read inside a template-literal interpolation (`` `v=${~}` ``) emits the raw placeholder `${__scrml_tilde__}` (a ReferenceError at run time) — `NEW S440`; **HIGH** (compiles exit 0, crashes at run time); open
 Executed on `d9f183c41` both before and after the f18 fix (pre-existing, not introduced): `inc(1)\nreturn \`v=${~}\`` → `` return `v=${__scrml_tilde__}`; ``. The multi-quasi `TemplateLiteral` arm of `esTreeToExprNode` keeps the template as `raw` sliced from the PREPROCESSED source, so every preprocess placeholder inside an interpolation survives into `raw`; the structural `__scrml_tilde__` → `~` reverse mapping (Identifier arm) never sees it, and the tilde-slot resolution in codegen never runs on it. Likely affects other preprocess placeholders inside interpolations too (not probed).

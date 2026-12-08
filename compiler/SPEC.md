@@ -43031,8 +43031,8 @@ genuine cross-state edge) is what fires.
 > *(S487 follow-up:)* **Built in the bootstrap** (landing in #2281; `g-boot-guarded-edge-unbuilt-s487` resolved). What
 > the bootstrap still refuses BY NAME (INTERIM, `g-boot-guarded-edge-residue-s487`): the guarded wildcard (rule 4); the
 > bare and named-attribute opener-binding forms, and an opener binding on a state-child that also has a body or hook;
-> ~~a guard that waits (a server call);~~ `internal:rule=`; and the three shapes the amendment and the ⚑ OPEN boxes below
-> name (a guard that writes, a guarded edge on a channel-synced cell, one local name bound on both sides). impl#1
+> ~~a guard that waits (a server call);~~ `internal:rule=`; and the ~~three~~ two shapes the ~~amendment and the~~ ⚑ OPEN boxes below
+> name (~~a guard that writes,~~ a guarded edge on a channel-synced cell, one local name bound on both sides). impl#1
 > still carries it (`g-impl1-guarded-edge-unimplemented-s487`).
 >
 > **Amendment S487 (analyze-next3) — a guard that waits is §13.7's rule, not an INTERIM refusal.** The struck item
@@ -43051,6 +43051,16 @@ genuine cross-state edge) is what fires.
 > `g-boot-guarded-edge-residue-s487` item 3, resolved) · supersedes: the struck item above · **Direction of
 > change:** inert — the shape was refused before and is refused now; only the code changes
 > (E-BOOTSTRAP-UNSUPPORTED → E-VALUE-SERVER-CALL) and its status (INTERIM → PERMANENT).
+>
+> **Amendment S487 (sibling, same box) — a guard that writes is §6.15's rule, not an INTERIM refusal.** The struck
+> item "a guard that writes" (and with it "three" → two, and "the amendment and" — the remaining two shapes are
+> named by the ⚑ OPEN boxes alone) is no longer bootstrap residue: rule 6's guarded-edge r1 amendment makes a guard
+> a §6.15 value position, so a write found in it is **`E-VALUE-WRITES-STATE`** and a guard not proven write-free is
+> **`E-VALUE-WRITE-UNPROVEN`**, PERMANENT, built in the bootstrap (#2281 r2; `g-boot-guarded-edge-residue-s487`
+> item 5). **Provenance:** ruling:user-voice-scrml.md S487 "guarded-edge follow-ups" (owner "go" confirming
+> pa-ruled:S487-guarded-edge-r1) — *"a guard may READ anything and WRITE nothing"* · the PA's #2292 diff-check
+> (lane s487-spec-text) · supersedes: the struck words above · **Direction of change:** inert — the shape was
+> refused before and is refused now, by the permanent §6.15 codes.
 
 A target in a `rule=` value (or an `internal:rule=` value, §51.0.O, which takes the same forms) MAY carry a
 **guard**: `given (expr)`, optionally followed by a `[label]`. The guarded target is still an edge of the graph,
