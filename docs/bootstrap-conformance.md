@@ -15,8 +15,8 @@ Scope: **2053 of 2053 cases attempted** — every attempted case reached the pur
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 11 | 0.5% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 615 | 30.0% |
-| UNSUPPORTED | 449 | 21.9% |
+| NOT-TWINNED | 607 | 29.6% |
+| UNSUPPORTED | 457 | 22.3% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
@@ -26,15 +26,15 @@ Scope: **2053 of 2053 cases attempted** — every attempted case reached the pur
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 11; the other 11 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 449.
+UNSUPPORTED by reason: bootstrap-unsupported 457.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **939** — PASS 596 · FAIL 11 · UNSUPPORTED 332. Twin holds 596 (non-vacuous 581). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 596 · FAIL 11 · UNSUPPORTED 340. Twin holds 596 (non-vacuous 581). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 9 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 74 — rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -94,8 +94,6 @@ NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
 - 2 — engine-simple: engine surface beyond the simple rule: if (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 2 — program-move: impl#1 reads a legacy declaration differently in the restructured file (its initializer, shape or annotation) — not restructured, no `…` unwrapped
 - 2 — program-move: impl#1 reads the restructured file differently (+E-IMPORT-003) — not restructured, no `…` unwrapped
-- 2 — rhs-decl: 2 declarations of `…` at file scope (lines 10, 41, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 2 — rhs-decl: 2 declarations of `…` at file scope (lines 12, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
 - 2 — rhs-decl: initializer extent could not be verified against impl#1's AST
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a `…` meta block can read any cell at runtime — reported, untouched (write `…` or `…`)
 - 2 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a component attribute (its declared type is not resolved here) (line 11) — reported, untouched (write `…` or `…`)
@@ -124,29 +122,6 @@ NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
 - 1 — program-wrap: impl#1 reads the restructured file differently (-E-LOOP-006) — not restructured, no `…` unwrapped
 - 1 — program-wrap: impl#1 reads the restructured file differently (-E-OUTLET-OUTSIDE-SHELL) — not restructured, no `…` unwrapped
 - 1 — program-wrap: the restructured file does not parse to one top-level `…` (malformed source) — not restructured, no `…` unwrapped
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 11, 53, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 12, 18, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 12, 65, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 19, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 30, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 31, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 34, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 13, 75, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 27, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 42, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 43, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 14, 46, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 15, 37, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 15, 51, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 15, 58, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 16, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 16, 60, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 8, 11, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 8, 17, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 8, 21, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 9, 19, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 9, 29, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
-- 1 — rhs-decl: 2 declarations of `…` at file scope (lines 9, 31, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched
 - 1 — rhs-decl: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 1 — rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — rhs-decl: initializer kind 'escape-hatch' (positional / escape-hatch form — §66.18)
@@ -259,7 +234,7 @@ NOT-TWINNED by reason (615 cases; a case counts once per distinct reason):
 | route-region | 1 | · | · | · | · | · | 1 | · | · |
 | schema | 13 | 8 | · | · | · | · | 5 | · | · |
 | schema-for | 15 | · | · | · | · | · | 15 | · | · |
-| server-db | 93 | 15 | · | · | · | 25 | 53 | · | · |
+| server-db | 93 | 15 | · | · | · | 17 | 61 | · | · |
 | server-fn | 29 | 15 | · | · | · | 7 | 7 | · | · |
 | sql | 22 | 8 | · | · | · | 10 | 4 | · | · |
 | ssr | 14 | · | · | · | · | 14 | · | · | · |
@@ -1286,7 +1261,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (449)
+### UNSUPPORTED (457)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1677,6 +1652,7 @@ none
 - `server-db/sql-handled-cell-write-arm-values-rt` — twin · bootstrap-unsupported: `loadLit()` both uses a `?{}` query and writes `@lit`, so it is split across the client/server boundary (§19.9.5: "A function whose body mixes a server-trigger statement with a reactive-assignment sta
 - `server-db/sql-handled-cell-write-rt` — twin · bootstrap-unsupported: member access `.body` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-handled-decl-rhs-rt` — twin · bootstrap-unsupported: member access `.body` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `server-db/sql-handled-hoisted-loop-nested-read-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-handled-hoisted-loop-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-handled-in-condition-rt` — twin · bootstrap-unsupported: a handled failable (`?`, `!{ … }`, `match`) is in the bootstrap only as a statement's whole value (`f() !{ … }` / `match f() { … }` alone, `let x = …`, `x = …`, `@c = …`, `return …`) — inside a larger
 - `server-db/sql-handled-lift-rt` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
@@ -1684,7 +1660,14 @@ none
 - `server-db/sql-handled-split-write-rt` — twin · bootstrap-unsupported: member access `.n` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-hoisted-loop-allow-list-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-hoisted-loop-chunked-rt` — twin · bootstrap-unsupported: `<program batch-in-list-cap=…>` is not in the bootstrap — it reads no `<program>` attribute, and never ignores one it does not implement
+- `server-db/sql-hoisted-loop-key-affinity-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `server-db/sql-hoisted-loop-key-projection-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `server-db/sql-hoisted-loop-nested-read-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `server-db/sql-hoisted-loop-prefetch-failure-timing-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `server-db/sql-hoisted-loop-reassign-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `server-db/sql-hoisted-loop-unbindable-key-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-hoisted-loop-unrewritable-site-rt` — twin · bootstrap-unsupported: member access `.on` on a value that is not a struct or an instance is not in bootstrap slice M2
+- `server-db/sql-hoisted-loop-write-between-iterations-rt` — twin · bootstrap-unsupported: member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `server-db/sql-missing-db-e-sql-004-neg` — twin · bootstrap-unsupported: a client call of `getUsers`: the client decodes the server's answer strictly against the function's success type (§57.4, S451 R10), and `getUsers` declares none and its returns do not prove one (the t
 - `server-fn/e-route-002-neg` — twin · bootstrap-unsupported: untyped access through the browser root `document` is not in the bootstrap (§21.3.3 "Implementation status": it refuses a bare `window` / `document` read outright) — reach the DOM through a `<host>` b
 - `server-fn/e-route-002-pos` — twin · bootstrap-unsupported: untyped access through the browser root `document` is not in the bootstrap (§21.3.3 "Implementation status": it refuses a bare `window` / `document` read outright) — reach the DOM through a `<host>` b
@@ -1738,7 +1721,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (615)
+### NOT-TWINNED (607)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -2263,14 +2246,6 @@ none
 - `server-db/sql-all-array-shape-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `server-db/sql-delete-reflects-rt` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `server-db/sql-get-single-row-rt` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
-- `server-db/sql-handled-hoisted-loop-nested-read-rt` — not mechanical: rhs-decl: 2 declarations of `inIf` at file scope (lines 12, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left unt
-- `server-db/sql-hoisted-loop-key-affinity-rt` — not mechanical: rhs-decl: 2 declarations of `textKey` at file scope (lines 13, 19, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left 
-- `server-db/sql-hoisted-loop-key-projection-rt` — not mechanical: rhs-decl: 2 declarations of `bodyOnly` at file scope (lines 16, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left
-- `server-db/sql-hoisted-loop-nested-read-rt` — not mechanical: rhs-decl: 2 declarations of `inIf` at file scope (lines 8, 17, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left unto
-- `server-db/sql-hoisted-loop-prefetch-failure-timing-rt` — not mechanical: rhs-decl: 2 declarations of `unreached` at file scope (lines 12, 18, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration lef
-- `server-db/sql-hoisted-loop-reassign-rt` — not mechanical: rhs-decl: 2 declarations of `direct` at file scope (lines 12, 22, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left u
-- `server-db/sql-hoisted-loop-unbindable-key-rt` — not mechanical: rhs-decl: 2 declarations of `handled` at file scope (lines 8, 11, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left u
-- `server-db/sql-hoisted-loop-write-between-iterations-rt` — not mechanical: rhs-decl: 2 declarations of `viaCall` at file scope (lines 8, 21, one a function) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left u
 - `server-db/sql-insert-returning-rt` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · rhs-decl: `not` initializer needs a type (CTX — O35)
 - `server-db/sql-join-two-tables-rt` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `server-db/sql-multi-table-sequence-rt` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
