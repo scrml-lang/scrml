@@ -4000,6 +4000,17 @@ export function fixS66(source, opts = {}) {
   // `function` declared in a block outside every function ("nested `function` declarations are not
   // decided by this ruling", §7.6) — refusing loses nothing, rewriting would guess.
   //
+  // TWIN MODE (`allowNonCompiling`, PA ruling S487-twin-error-carry, option (b)): the bootstrap-conformance
+  // twin generator rewrites error cases that fail to compile BY DESIGN — `reactive/name-collides-state-pos`
+  // is §6.1.3's own worked example. There, and only there, a cell whose same-named locals are ALL of a
+  // shape impl#1 itself rejects with E-NAME-COLLIDES-STATE is not refused: the cell is rewritten and the
+  // error carries to the twin, which the bootstrap must then reject the same way. The shapes, each checked
+  // by compiling it with impl#1 (cell before and after the local; in an `if` / `while` / match arm / a
+  // function body, and a function nested in one): a `const` / `let` / `lin` (plain or destructuring) and a
+  // `name = …` binding (`IMPL1_COLLIDES`). Every other local stays refused in every mode — a `for` binder,
+  // a block-declared `function` (impl#1 compiles both) and a block-local `type` (impl#1 raises
+  // E-SCOPE-001, not this code) — and every other mode (verify, review, the CLI) refuses them all.
+  //
   // WHAT THIS STILL DOES NOT SEE — binders impl#1's tree does not hold (a cell beside one is rewritten
   // with no blocker; every one is a compile error in the bootstrap on the output, not a silent change):
   // `let a, v` / `let a = 1, v` (impl#1 drops the `v`), `lin { v } = …` / `{ v } = …` (impl#1 holds a
@@ -4021,7 +4032,8 @@ export function fixS66(source, opts = {}) {
     const raw = n.cStyleParts?.initExpr?.raw;
     return typeof raw === "string" ? [...raw.matchAll(/(?:^|,)\s*(?:(?:let|const|lin)\s+)?([A-Za-z_$][\w$]*)\s*=(?!=)/g)].map((m) => m[1]) : [];
   };
-  const localDecls = new Map(); // cell name → [{ off, what }]
+  const localDecls = new Map(); // cell name → [{ off, what, kind }]
+  const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
   // The cells a bare local can collide with: not a compound cell's FIELD (`<bolForm> <filename req> = …`
   // is `@bolForm.filename`, so a local `const filename` names no cell — examples/23 load-detail.scrml).
   const plainCells = decls.filter((d) => !d.stack.some((a) => a.kind === "state-decl"));
@@ -4037,7 +4049,7 @@ export function fixS66(source, opts = {}) {
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
-      if (local) localDecls.set(name, [...(localDecls.get(name) ?? []), { off, what: OTHER_KINDS[n.kind] }]);
+      if (local) localDecls.set(name, [...(localDecls.get(name) ?? []), { off, what: OTHER_KINDS[n.kind], kind: n.kind }]);
       else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off); }
     }
   });
@@ -4058,6 +4070,8 @@ export function fixS66(source, opts = {}) {
   for (const [name, locals] of declMode ? localDecls : []) {
     const cells = plainCells.filter((d) => d.node.name === name).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
     if (cells.length === 0) continue;
+    // twin mode: impl#1 rejects every one of these locals itself — rewrite, and the error carries (above)
+    if (opts.allowNonCompiling && locals.every((l) => IMPL1_COLLIDES.has(l.kind))) continue;
     dupNames.add(name);
     for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
     const at = locals.map((l) => l.off).sort((a, b) => a - b);
