@@ -28136,7 +28136,70 @@ ${
         for (const sp of runReturnSpans(b)) {
             st = addDiag(st, env.file, sp, "E-STMT-RETURN-OUTSIDE-FUNCTION", "`return` outside a function — body-top statements (and a `${ … }` at a `<program>` / `<page>` body top) run in place once at mount; they are not a function body, so there is nothing to return from (§34, §40.8). Remove the `return`, or put the statements in a function");
         }
+        st = runCellClashes(env, b, st);
         return { env: r0.env, st: loopChecks(env.file, b, st) };
+    }
+
+    // s487-analyze-next4 (g-bootstrap-local-shadows-state-accepted-s469) — a LOCAL named like a cell
+    // in a body-top run's NESTED block (an `if` / `else` / loop body, a counted head's `let`, a `match` /
+    // `!{}` arm, a `given` / `defer` body), or a `for … of` binder at any depth of the run, beside the
+    // program cell of its name. §6.1.3: "A local identifier declaration uses the same name as a
+    // registered state cell in scope. Local names cannot shadow state names" (E-NAME-COLLIDES-STATE);
+    // §7.3.3: shadowing in a nested block "never extends to a reactive cell's name: a local named like a
+    // cell in scope, in any block, is `E-NAME-COLLIDES-STATE` (§6.1.3; S473 D14 …)". A function body's
+    // locals and loop binders are judged where they are resolved (localCellClash — resolveLocal,
+    // resolveForLocal, resolveIter: "a for-of binder is a function-body const/let"); a run is not a
+    // function body (isFnCtx), so its nested locals were never asked. The run's TOP-LEVEL locals are
+    // file-scope bindings (owner ruling S478) — dupConsts reports them (§7.6.1); they are not
+    // re-reported here. A parameter is never a run local (S487 ⚑ OPEN, §6.1.3: not refused). A lambda's
+    // body is not walked (runInPlaceBlocks): it is a function value's.
+    fn runCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
+        const pi: DeclInfo | not = programInfo(env);
+        if (pi is not) return st0;
+        let st: AS = st0;
+        for (const s of b.stmts) {
+            st = forBinderCellClash(env, pi, s, st);
+            for (const nb of runInPlaceBlocks(s)) { st = nestedCellClashes(env, pi, nb, st); }
+        }
+        return st;
+    }
+
+    fn nestedCellClashes(env: Env, pi: DeclInfo, b: ABlock, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const s of b.stmts) {
+            const nm: string = localNameOf(s);
+            if (nm != "") st = runCellClash(env, pi, s.span, nm, "the local", st);
+            st = forBinderCellClash(env, pi, s, st);
+            for (const nb of runInPlaceBlocks(s)) { st = nestedCellClashes(env, pi, nb, st); }
+        }
+        return st;
+    }
+
+    // A `for (x of …)` binder: a `const` / `let` local of the loop body (§49.3.5).
+    fn forBinderCellClash(env: Env, pi: DeclInfo, s: AStmt, st: AS) -> AS {
+        const k: AStmtK = s.k;
+        const lf: AFor | not = match k {
+            .For(f: f) :> f,
+            // no-default-arm: one question of a statement — is it a loop
+            _ :> not
+        };
+        if (lf is not) return st;
+        const h: AForHead = lf.head;
+        const bd: ABind | not = match h {
+            .HIter(bind: x) :> x,
+            .HForever :> not,
+            .HCond(cond: c) :> not,
+            .HCounted(init: i) :> not
+        };
+        if (bd is not) return st;
+        return runCellClash(env, pi, bd.span, bd.name, "the loop binder", st);
+    }
+
+    fn runCellClash(env: Env, pi: DeclInfo, span: ASpan, name: string, what: string, st: AS) -> AS {
+        for (const f of pi.fields) {
+            if (f.sym.hint == name) return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of the cell `@" + name + "` — a local declared in a nested block of a body-top run (an `if` / loop body, a `match` arm), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
+        }
+        return st;
     }
 
     // s478 r1 — every `return` in a body-top run that is not inside a nested
