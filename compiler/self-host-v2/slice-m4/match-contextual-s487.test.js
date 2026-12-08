@@ -96,6 +96,10 @@ describe("`match` still opens a match expression where §18.2 reserves it", () =
   test("a subject that is a binding named `match` (`match match { … }`)", () => {
     clean(prog(`${ENUM}\n    fn f(match: K) -> int { return match match { .A :> 1, .B :> 2 }; }`));
   });
+  test("a `?{ … }` SQL subject — `?` touching `{` is no conditional `?` (server-db/sql-handled-match-scrutinee-rt)", () => {
+    const src = prog(`    fn f() -> int { const r: int = match ?{\`SELECT id FROM t\`}.get() { _ e :> 0, else :> 1 }; return r; }`);
+    expect(errorsOf(src).filter((e) => /E-PARSE|E-STMT-MISSING|E-SCOPE-001/.test(e))).toEqual([]);
+  });
   test("the `=>` and `->` arm separators are arm markers too", () => {
     clean(prog(`${ENUM}\n    fn f(k: K) -> int { return match k { .A => 1, .B => 2 }; }`));
   });

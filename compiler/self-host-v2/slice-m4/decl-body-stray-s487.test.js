@@ -92,6 +92,10 @@ describe("declarations that keep their children (no regression)", () => {
     const src = `<program>\n\${\n    type Phase:enum = { Idle, Done }\n}\nlet <phase:Phase=.Idle>\n<Idle rule=.Done/>\n<Done/>\n<zzz/>\n</>\n<p>\${@phase}</p>\n</program>\n`;
     expect(frontEnd(mods, [{ path: "s.scrml", src }]).diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual(["E-DECL-STATE-CHILD"]);
   });
+  test("a declaration with a reserved name is refused whole, its body not fenced again (endpoint/typed-attr-declaration-neg)", () => {
+    const src = `<program>\ntype FspMethod:enum = {\n  FleetStatus\n}\n<endpoint path="/fsp" method="POST" accepts=FspMethod x:string="*">\n  <FleetStatus : { jsonrpc: "2.0", result: { active: 3 } }>\n</endpoint>\n</program>\n`;
+    expect(frontEnd(mods, [{ path: "s.scrml", src }]).diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual(["E-NAME-COLLIDES-RESERVED"]);
+  });
   test("a `<channel>` in the `<program>` body is untouched", () => {
     const src = `<program>\n<channel name="c">\n<k:int=0/>\n</channel>\n<p>\${@k}</p>\n</program>\n`;
     expect(frontEnd(mods, [{ path: "s.scrml", src }]).diags.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([]);

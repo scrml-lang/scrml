@@ -1426,7 +1426,8 @@ ${
         if (i + 1 >= toks.length) return false;
         const n: PTok = toks[i + 1];
         if (n.cls == TC.End || n.cls == TC.TIEnd) return false;
-        if (n.cls == TC.Punct && !(tk(n, "(") || tk(n, "["))) return false;
+        // (a `?` touching a `{` is no conditional `?` — it opens a `?{ … }` SQL block, a subject, §8)
+        if (n.cls == TC.Punct && !(tk(n, "(") || tk(n, "[") || sqlOpenIdx(toks, i + 1))) return false;
         if (n.cls == TC.Keyword && ["is", "as", "in", "of", "instanceof", "else", "from", "case"].indexOf(n.v) >= 0) return false;
         let j: int = i + 1;
         let depth: int = 0;
@@ -1435,7 +1436,7 @@ ${
             const t: PTok = toks[j];
             if (t.cls == TC.End) break;
             if (t.cls == TC.Punct) {
-                if (depth == 0 && tk(t, "{")) { brace = j; break; }
+                if (depth == 0 && tk(t, "{") && !sqlOpenIdx(toks, j - 1)) { brace = j; break; }
                 if (depth == 0 && (tk(t, ";") || tk(t, ","))) break;
                 if (tk(t, "(") || tk(t, "[") || tk(t, "{")) depth = depth + 1;
                 if (tk(t, ")") || tk(t, "]") || tk(t, "}")) {
@@ -1452,6 +1453,14 @@ ${
         }
         if (brace < 0) return false;
         return armMarkerIn(toks, brace);
+    }
+
+    // Does a `?{` SQL block open at index `q` (isSqlOpen, by index)?
+    fn sqlOpenIdx(toks: PTok[], q: int) -> boolean {
+        if (q < 0 || q + 1 >= toks.length) return false;
+        const a: PTok = toks[q];
+        const b: PTok = toks[q + 1];
+        return a.cls == TC.Punct && tk(a, "?") && b.cls == TC.Punct && tk(b, "{") && touching(a, b);
     }
 
     // At the `{` of index `b`: does the block carry an arm marker at its own depth (§18.2:
@@ -1509,7 +1518,7 @@ ${
             const t: PTok = toks[j];
             if (t.cls == TC.End) break;
             if (t.cls == TC.Punct) {
-                if (depth == 0 && tk(t, "{")) { brace = j; break; }
+                if (depth == 0 && tk(t, "{") && !sqlOpenIdx(toks, j - 1)) { brace = j; break; }
                 if (depth == 0 && (tk(t, ";") || tk(t, ","))) break;
                 if (tk(t, "(") || tk(t, "[") || tk(t, "{")) depth = depth + 1;
                 if (tk(t, ")") || tk(t, "]") || tk(t, "}")) {
@@ -16276,7 +16285,9 @@ ${
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            const rb: RChildren = parseDeclBody(m, o.name, o.ty is given || !isNoValue(o.own));
+            // (a declaration with a reserved structural name is refused whole by analyze —
+            // E-NAME-COLLIDES-RESERVED, §4.15 — so its body is not fenced again here)
+            const rb: RChildren = parseDeclBody(m, o.name, o.ty is given || !isNoValue(o.own) || reservedDeclName(o.name));
             body = rb.cs;
             m = rb.mp;
         }
@@ -16533,6 +16544,14 @@ ${
     }
 
     type StrayChild:struct = { code: string, msg: string, span: ASpan }
+
+    // §4.15's reserved structural-element names, compared lowercase — the SAME list as
+    // analyze.scrml `reservedElementName` (which reports E-NAME-COLLIDES-RESERVED on a
+    // declaration so named); keep the two equal. parseDeclBody does not fence the body of
+    // such a declaration: the declaration is refused whole (endpoint/typed-attr-declaration-neg).
+    fn reservedDeclName(name: string) -> boolean {
+        return ["engine", "match", "each", "errors", "ontransition", "ontimeout", "onidle", "onmount", "render", "page", "endpoint", "onchange", "theme", "defaults", "md", "schema", "db"].indexOf(name.toLowerCase()) >= 0;
+    }
 
     // s487-parse-next2 — a child of a VALUELESS declaration's body that is not a child
     // declaration (parseDeclBody `valued`): refused by name, never kept to be dropped.
