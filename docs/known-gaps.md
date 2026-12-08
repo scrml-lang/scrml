@@ -229,6 +229,30 @@ Found while measuring the lane's `bareTail` change (cost base vs head on nested 
 
 Found while making the guard and plain twins agree (lane s487-analyze-next2: a value arm ending in a statement `match` that yields no value is now E-TYPE-001 for both, where the plain twin was E-ARM-TAIL-VALUE). `armStmtLeaves` sees `return` / `fail` / `break` / `continue`, an `if` whose both branches leave and a loop that never completes, but not a statement `match` (or the guard twin's desugared `if` whose `else` is the rest of the `match`) whose every arm leaves. The arm is refused as not yielding, and the message's "nor leaves … on every path" is false for it. Newly accepted: none. The capable fix reads a trailing `match` (and the guard chain's `else` `match`) as leaving when every arm leaves. It also needs `lower.scrml` to build that arm, since the arm's value local is not written on any path; confirm with a runtime test before accepting. Until then, write `lift` in a non-leaving arm, or move the `return` out of the inner `match`.
 
+<!-- @gap id=g-boot-engine-seed-not-held-dropped-s487 sev=LOW status=resolved resolved-by=s487-runtime-seed locus=compiler/self-host-v2/slice-m1/runtime/runtime.js(Cell.land :604 — `this.pending = null;` :607 drops a pending seed that is not held without settle(), so the cell's seedWatches entry (engine watch start :2393) is never started) prov=review:#2269-r1;lane:s487-spec-text;empirical:~/.cache/scrml/review/s487-2269rev/r1t/rtunit.test.js(re-run on origin/main f6892715c);spec:§7.6(S482 held seed);lane:s487-runtime-seed;test:compiler/self-host-v2/slice-m1/seed-land.runtime.test.js -->
+### g-boot-engine-seed-not-held-dropped-s487 — runtime.js `Cell.land` drops a pending seed that is not HELD (`this.pending = null`) without `settle()`, so an engine watch waiting in `seedWatches` on that cell never starts: its timers never arm and its hooks never fire — `NEW S487 (#2269 review r1); LOW; RESOLVED S487 (lane s487-runtime-seed)`
+
+`Cell.land` (`compiler/self-host-v2/slice-m1/runtime/runtime.js:604`):
+
+```js
+    if (this.held && this.pending !== null && this.pending !== SEEDING) this.settle();
+    this.pending = null;
+```
+
+Only a HELD seed is settled before the write. An owed (not held) seed is discarded at :607, and only `settle()` (:618) starts the watches in `seedWatches` (`seedWatches.get(this)` … `for (const w of ws) w.start();`). A watch's `start()` that met `c.pending !== null` (:2392) parked itself in `seedWatches` and returned, so it stays parked: no timer of the engine arms, and no hook fires.
+
+Reproducer: `~/.cache/scrml/review/s487-2269rev/r1t/rtunit.test.js` (drives runtime.js directly: `rt.construct({}, () => { c = rt.seeded(() => "Idle"); rt.engineHooks(scope, c, { Idle: ["Loading"], Loading: ["Idle"] }, { Loading: [{ ms: 1000, to: "Idle" }] }, []); c.set("Loading"); })`, then a FakeClock advance of 1500 ms). Re-run on origin/main f6892715c (`REVROOT=<worktree> bun test ./rtunit.test.js`):
+
+```
+### after construct value=Loading
+### t=1500 value=Loading (expect Idle if timer armed)
+### held: t=1500 value=Idle (expect Idle)
+```
+
+The owed-seed engine stays `Loading` (the 1000 ms timer to `.Idle` never armed); the held-seed control reaches `Idle`. **No compiled program reaches it today:** the #2269 r1 review found 0 hits over the 330 conformance cases whose runtime half the bootstrap executes (`~/.cache/scrml/review/s487-2269rev/conf-r1.txt`). It is a latent runtime hole that a new emission path (a construction-time write) would expose silently. **Owed:** in `land`, settle any pending seed that is not `SEEDING` — or, if the seed value must be skipped, start the parked watches from the written value — then drop `pending`; pin with a runtime unit test like the reproducer.
+
+**Resolved by s487-runtime-seed.** `Cell.land` now settles any pending seed that is not `SEEDING` before the write — held or merely owed until the construction ends (L12 (b)): a write during the construction is a demand, like a read (`get` / `peek` already settled an owed seed on demand). `settle` runs the seed once and starts the watches parked on it in `seedWatches`; the write is then an ordinary move from the seed's variant, so the seed variant's timers are armed and cleared on exit in the same write (§51.0.M) and never fire, and the move's hooks fire once — exactly the held path's behavior. The construction's end skips the cell (`pending` is null), so the seed never runs twice and no watch starts twice (`started`). A plain owed cell written during its construction now runs its seed once too (before: never — the seed was dropped); its written value still wins. The reproducer now prints `### t=1500 value=Idle`. Pinned by `slice-m1/seed-land.runtime.test.js` (owed write → the seed runs once, the seed's Idle timer never fires, Loading's fires; the held control behaves identically; a write of the seed's own value is no move and arms the seed's timer once; a disposed engine's parked watch starts nothing; a plain owed cell). Still no compiled program reaches the path (a value position writes no state, §6.15, so no construction-time write is emitted) — no conformance case is added.
+
 <!-- @gap id=g-boot-across-tenants-query-not-failable-s487 sev=LOW status=resolved resolved-by=s487-analyze-next2 locus=compiler/self-host-v2/analyze.scrml(deadHandler / sqlChainWords / sqlChainWhy — before: "acrossTenants" 0 hits; the `!{}`-target failability check did not see `?{…}.acrossTenants().get()` / `.run()` as a `?{}`) prov=review:#2260(L4);lane:s487-case-migrate;spec:§19.8.3;spec:§19.4 S451 ruling 3 (E-ERROR-013 excludes a `?{}`);spec:§8.1.2;lane:s487-analyze-next2;test:compiler/self-host-v2/slice-m4/analyze-next2-s487.test.js -->
 ### g-boot-across-tenants-query-not-failable-s487 — the bootstrap reports E-ERROR-013 ("a `!{}` handler on an expression that cannot fail") on `?{…}.acrossTenants().get() !{…}`, though §19.8.3 makes every `?{}` failable — `NEW S487 (#2260 review L4); LOW; RESOLVED S487 (lane s487-analyze-next2)`
 
