@@ -557,10 +557,16 @@ const TRAILING_IDENT = /(@?[A-Za-z_$][\w$]*)\s*$/;
  * (impl#1's `raw` is its token text re-joined: `import { w as v , x } from "./m.scrml"`):
  * `{ a as b, c }` binds `b` and `c`, `* as q` binds `q`, a bare identifier is a default import.
  * (`import type { X }` would also yield `type` — a false name only refuses more.)
+ * The clause ends at the `from` of the MODULE SPECIFIER — `from` then its quoted string, closing `raw` —
+ * not at the first `from` word: an imported NAME may be `from` (`import { from, v } …`,
+ * `import { a as from, v } …`, `import from, { v } …`; #2293 r2 MED-1). If `raw` does not end at the
+ * string, the LAST `from` followed by a quote ends the clause.
  */
 function importBoundNames(n) {
   const out = [];
-  const clause = typeof n.raw === "string" ? /^\s*import\s+([\s\S]*?)\s+from\b/.exec(n.raw)?.[1] : null;
+  const raw = typeof n.raw === "string" ? n.raw : null;
+  const clause = raw === null ? null
+    : (/^\s*import\s+([\s\S]*?)\s+from\s*(["'])(?:(?!\2)[\s\S])*\2\s*;?\s*$/.exec(raw) ?? /^\s*import\s+([\s\S]*)\s+from\s*["']/.exec(raw))?.[1];
   if (clause) {
     const braces = /\{([\s\S]*)\}/.exec(clause);
     const pieces = [...(braces ? braces[1].split(",") : []), ...clause.replace(/\{[\s\S]*\}/, "").split(",")];
