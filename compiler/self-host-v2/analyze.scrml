@@ -5768,6 +5768,13 @@ ${
         }
         const rg: RGraph = graphOf(te, g, ty, body, name, span, st);
         st = rg.st;
+        // s487 r2 (#2290 re-review MED-2) — a CHILD DECLARATION in the body of a program cell (where 2)
+        // or a child field (where 1): the bootstrap models one level of fields (a declaration's
+        // attributes and child fields), so it builds no field below one — the child declaration, its
+        // value, its checks and its graph were dropped with no word (§40.8). Refused by name (INTERIM,
+        // g-boot-field-child-decl-dropped-s487) — once, its validators with it (nestedDeclDiags);
+        // whether a valued field may carry nested fields at all is ⚑ O19 (§66.3).
+        if (where == 1 || where == 2) st = nestedDeclDiags(te.file, name, where, body, st);
         // s483 (g-boot-bare-sibling-read-not-derived-s483): `bare` — the sibling CELLS the initializer
         // reads by their bare names (userFields), as `@decl.name` tokens: a read like any `@` read, so
         // a locked field is DERIVED and a `let` one SEEDED (§66.9 rules 3–4), as `(@card.o)` makes it
@@ -9675,9 +9682,8 @@ ${
                 } else {
                     st = o19Diags(s.file, d, st);
                     st = openerWordDiags(teAt(te, s.file), s.file, fileErrs(files, s.file), d, false, st);
-                    // s444 Phase B: a user declaration's OWN validators, and a field's below depth 1
+                    // s444 Phase B: a user declaration's OWN validators (a field's below depth 1: fieldOf, nestedDeclDiags)
                     if (d.validators.length > 0) st = addDiag(st, s.file, d.validators[0].span, "E-BOOTSTRAP-UNSUPPORTED", "validators on `<" + d.name + ">`'s own opener bind its own value (§66.4 rule 3) — a user declaration's own value is not bindable in the bootstrap; put them on a child field");
-                    for (const c of childFields(d.body)) { st = deepValidatorDiags(s.file, c.body, st); }
                 }
             }
             const p: AProgram | not = s.p;
@@ -9705,7 +9711,6 @@ ${
                             st = addDiag(st, s.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + c.name + ":" + ownTypeName(c) + " …/>` is a named shared instance of `<" + ownTypeName(c) + ">` (§66.8.2) — not in the bootstrap");
                         }
                         if (!isNestedUserDecl(c) && declNames.indexOf(ownTypeName(c)) < 0) st = openerWordDiags(teAt(te, s.file), s.file, fileErrs(files, s.file), c, s.isProgram, st);
-                        if (!isNestedUserDecl(c)) st = deepValidatorDiags(s.file, c.body, st);
                     }
                 }
             }
@@ -9721,11 +9726,18 @@ ${
     // not opener words — it is refused as a whole, namedInstanceDiags.)
     // s444 Phase B: validators on a declaration nested BELOW a child field (the
     // bootstrap models one level of child fields) are refused, never dropped.
-    fn deepValidatorDiags(file: string, body: ADeclChild[], st0: AS) -> AS {
+    // s487 r2 (#2290 re-review MED-2): so is the nested declaration itself — its value, graph and
+    // checks were dropped too (only its validators were refused). fieldOf refuses each child
+    // declaration of a child field (where 1) or a program cell (where 2) by name, ONCE: its
+    // validators and its own nested declarations go with it (one report per fault).
+    fn nestedDeclDiags(file: string, owner: string, where: int, body: ADeclChild[], st0: AS) -> AS {
         let st: AS = st0;
+        let what: string = "a program cell (`" + owner + "`)";
+        if (where == 1) what = "a child field (`" + owner + "`)";
         for (const g of childFields(body)) {
-            if (g.validators.length > 0) st = addDiag(st, file, g.validators[0].span, "E-BOOTSTRAP-UNSUPPORTED", "validators on `<" + g.name + ">` (a field nested below a child field) are not in the bootstrap");
-            st = deepValidatorDiags(file, g.body, st);
+            let vals: string = "";
+            if (g.validators.length > 0) vals = ", its validators";
+            st = addDiag(st, file, g.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + g.name + ">` is a field nested below " + what + " — the bootstrap builds one level of fields, so `" + g.name + "` (its value" + vals + ", its children and their checks) would be dropped (INTERIM, g-boot-field-child-decl-dropped-s487; whether a valued declaration carries nested fields is ⚑ O19, §66.3). Move it up one level — a sibling of `<" + owner + ">` (a child field of the same declaration, or a program cell)");
         }
         return st;
     }
