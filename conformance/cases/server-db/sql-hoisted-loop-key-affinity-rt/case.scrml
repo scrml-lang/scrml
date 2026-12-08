@@ -16,7 +16,7 @@
     // §8.10 Tier 2: the hoisted loop finds each iteration's rows with the SAME `=` the
     // per-iteration query uses — the key column's type affinity applies. A text key
     // "7" matches the INTEGER id 7; a number 7 matches the TEXT name '7'.
-    function textKey()! -> SqlError {
+    function readTextKey()! -> SqlError {
         let out = [];
         for (const it of [{ id: "7" }, { id: 7 }, { id: "x" }]) {
             const row = ?{`SELECT body FROM notes WHERE id = ${it.id}`}.get();
@@ -24,7 +24,7 @@
         }
         return out.join(",");
     }
-    function numKey()! -> SqlError {
+    function readNumKey()! -> SqlError {
         let out = [];
         for (const it of [{ n: 7 }, { n: "7" }]) {
             const rows = ?{`SELECT id FROM tags WHERE name = ${it.n}`}.all();
@@ -34,7 +34,7 @@
     }
     // A key the loop body changes before its read is read with the changed value,
     // as the per-iteration query reads it.
-    function keyChanged()! -> SqlError {
+    function readKeyChanged()! -> SqlError {
         let out = [];
         for (const it of [{ id: 6 }, { id: 8 }]) {
             it.id = it.id + 1;
@@ -44,9 +44,9 @@
         return out.join(",");
     }
     function go() {
-        @textKey = textKey() !{ _ :> "err" };
-        @numKey = numKey() !{ _ :> "err" };
-        @keyChanged = keyChanged() !{ _ :> "err" };
+        @textKey = readTextKey() !{ _ :> "err" };
+        @numKey = readNumKey() !{ _ :> "err" };
+        @keyChanged = readKeyChanged() !{ _ :> "err" };
     }
     <button id="go" onclick=go()>go</button>
     <p id="textKey">${@textKey}</p>
