@@ -703,9 +703,10 @@ const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
  * braced `switch` case (`case 1: { const v = 1 }`), a C-style `for` header's destructuring init. Read
  * with comments, string literals and regex literals blanked (`blankCodeText`): every `let` / `const` /
  * `lin` declarator (a name or a pattern; each `,`-separated one after the first, to the statement's `;`
- * / line end / closing bracket), and every `catch (v)` parameter (`catches`). Coarse on purpose — an over-read name only refuses more.
- * A parameter is not read (§6.1.3 ⚑ OPEN: parameters are not decided), nor a keyword-less `v = 1` (text
- * cannot tell it from an assignment) — see the residue at the local check.
+ * / line end / closing bracket), and every `catch (v)` parameter (`catches`). Coarse on purpose — an
+ * over-read name only refuses more. A parameter is not read (§6.1.3 ⚑ OPEN: parameters are not
+ * decided), nor a keyword-less `v = 1` (text cannot tell it from an assignment) — see the residue at the
+ * local check.
  */
 function textLocalBinders(raw) {
   const t = blankCodeText(String(raw ?? ""));
