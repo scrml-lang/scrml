@@ -3297,6 +3297,124 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     }
   });
 
+  // #2300 r3: impl#1's error codes on a pure source (the let-through set is exactly what it rejects)
+  const impl1Codes = (src) => {
+    const dir = mkdtempSync(join(tmpdir(), "scrml-fix-r3-"));
+    try {
+      const f = join(dir, "t.scrml");
+      writeFileSync(f, src);
+      const r = compileScrml({ inputFiles: [f], write: false, outputDir: join(dir, "out"), log: () => {} });
+      return [...new Set((r.errors ?? []).filter((d) => (d.severity ?? "error") === "error").map((d) => d.code))].sort();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  /** `pre` refused in every mode: one blocker naming cell `v`, the cell untouched, idempotent. */
+  const refusedEveryMode = (pre) => {
+    for (const [mode, opts] of MODES) {
+      const r = fixS66(srcOf(pre), opts);
+      const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+      expect([pre, mode, d.length]).toEqual([pre, mode, 1]);
+      expect([pre, mode, /<v[:=]/.test(r.output)]).toEqual([pre, mode, false]);
+      expect(fixS66(r.output, opts).output).toBe(r.output);
+    }
+  };
+
+  // #2300 r3 HIGH-1: a regex read as a division (after `)`, `}`, a name, `of`) can hold `//` or `/*`
+  // at a fresh-token position — a comment opener. Its body went to spaces without the region read, so
+  // a `const v` after it on the line (`//`) or on any later line up to a `*/` (`/*`: a real comment or
+  // another regex `/a*/`) was hidden: rewritten in verify, review AND twin, while impl#1 compiles each
+  // (pa-ruled:S487-twin-error-carry). The comment body now goes through the region read.
+  const R3_COMMENT_HIDES = [
+    // a URL test after `)`: `//` blanks the rest of the line
+    "const f = (s) => {\n  if (s) /https?:\\/\\//.test(s); const v = 1\n  return 1\n}",
+    // a class holding `/*` after `)`: blanks to a later real comment's `*/`
+    "const f = (s) => {\n  if (s) /[/*]/.test(s)\n  const v = 1\n  /* done */\n  return 1\n}",
+    // the same hole in an event handler
+    "<button onclick=${ (e) => {\n  if (e) /x\\//.test(e); const v = 1\n} }>b</button>",
+    // after `of` (no regex prefix since r2): `/*` blanks to a later regex's `*/` — r1 refused it
+    "const f = (s) => {\n  for (const x of /[/*]/.exec(s) ?? []) { s = x }\n  const v = 1\n  return s.match(/a*/)\n}",
+  ];
+  test("#2300 r3 HIGH-1: a comment opener inside a regex read as a division hides no declaration — refused in every mode; impl#1 compiles each", () => {
+    for (const pre of R3_COMMENT_HIDES) {
+      expect([pre, impl1Codes(srcOf(pre))]).toEqual([pre, []]);
+      refusedEveryMode(pre);
+    }
+  });
+
+  // #2300 r3 LOW-1: known OVER-refusals (docs/known-gaps.md) — literal text holding a separator, then a
+  // declaration of the cell's name, is read as code too (the region read). impl#1 compiles each; pinned so
+  // a change to this is deliberate.
+  test("#2300 r3 LOW-1: known over-refusals — a code-building template, `/;let v/`, `\"a; let v = 1\"` — refused in every mode; impl#1 compiles each", () => {
+    for (const pre of [
+      "const f = (s) => {\n  let t = `function g() {\n  const v = ${s}\n}`\n  return t\n}",
+      "const f = (s) => {\n  let t = /;let v/.test(s)\n  return t\n}",
+      'const f = (s) => {\n  let t = "a; let v = 1"\n  return t\n}',
+    ]) {
+      expect([pre, impl1Codes(srcOf(pre))]).toEqual([pre, []]);
+      refusedEveryMode(pre);
+    }
+  });
+
+  // #2300 r3 LOW-2: shapes where ONE scanner layer is the only cover (a regex read as a division opens a
+  // template to a later backtick, in both readings; nothing else after the separator is declaration-ish)
+  test("#2300 r3 LOW-2: the region read is the only cover — a hidden `lin` (sepThenDecl `lin`), `catch (v)` (`catch`), a second region (every region read)", () => {
+    const cases = [
+      // impl#1 rejects a `lin` in a lambda's text with E-CODEGEN-INVALID-LOGIC — refused here regardless
+      ["  if (s) /`/.test(s)\n  lin v = 1\n  g(v, `x`)", ["E-CODEGEN-INVALID-LOGIC"]],
+      ["  if (s) /`/.test(s)\n  try { g() } catch (v) { }\n  g(`x`)", []],
+      // the first region (the string) holds a separator then a declaration of another name
+      ['  g("a; let w = 1")\n  if (s) /`/.test(s)\n  const v = 1\n  g(`x`)', []],
+      ["  if (s) /`/.test(s)\n  let w = 1\n  g(`x`)\n  if (s) /`/.test(s)\n  const v = 1\n  g(`x`)", []],
+    ];
+    for (const [body, codes] of cases) {
+      const pre = `const f = (s) => {\n${body}\n}`;
+      expect([pre, impl1Codes(srcOf(pre))]).toEqual([pre, codes]);
+      refusedEveryMode(pre);
+    }
+    // the control: the hidden declaration of another name — rewritten
+    const r = fix(srcOf("const f = (s) => {\n  if (s) /`/.test(s)\n  const w = 1\n  g(`x`)\n}"), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+  });
+
+  // #2300 r3 NIT-1: the scan's nesting is capped (a region inside a region, a `${…}` inside a `${…}`);
+  // past the cap it fails closed — every identifier of the text is read as a declared name
+  test("#2300 r3 NIT-1: crafted nested regex classes (6 KB, one region per level) read in under 1 s; refused", () => {
+    const k = 2000;
+    const pre = `const f = () => { x = ${"/[".repeat(k)}; const v = 1${"]".repeat(k)}/ }`;
+    const t0 = performance.now();
+    const r = fix(srcOf(pre), { verify: false });
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+    expect(r.output).not.toMatch(/<v[:=]/);
+  });
+  test("#2300 r3 NIT-1: a declaration only a region nested past the cap holds is still read (every name past the cap)", () => {
+    // `{` (not `;`) separates: the second reading equals the first, so only the region read reaches it
+    for (const k of [3, 40]) {
+      const pre = `const f = () => { x = ${"/[".repeat(k)}{ const v = 1 }${"]".repeat(k)}/ }`;
+      const r = fix(srcOf(pre), { verify: false });
+      expect([k, r.blockers.filter((b) => b.reason.includes("cell `v`")).length]).toEqual([k, 1]);
+    }
+  });
+  test("#2300 r3 NIT-1: a `${…}` nested past the cap reads the rest as code — a template's `v` there refuses (over-refusal, fail closed); under the cap it is text", () => {
+    const nest = (k) => `const f = () => { const t = ${"`${".repeat(k)}\`let v = 1\`${"}`".repeat(k)}; return t }`;
+    const under = fix(srcOf(nest(3)), { verify: false });
+    expect(under.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(under.output).toContain(`<v="x"/>`);
+    const past = fix(srcOf(nest(20)), { verify: false });
+    expect(past.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+    expect(past.output).not.toMatch(/<v[:=]/);
+  });
+  test("#2300 r3 NIT-1: a C-style header whose scan passed the cap is read whole", () => {
+    // the init's string holds `;` / `(` unblanked past the cap: the whole header is read, so the
+    // condition's lambda local is not lost
+    const deep = `${"`${".repeat(20)}"("${"}`".repeat(20)}`;
+    const pre = `for (let i = ${deep}; i < [1].map(() => { log(1); const v = 1; return v }).length; i = i + 1) { }`;
+    const r = fix(srcOf(pre), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+  });
+
   test("a file-scope duplicate AND a local of one name: both blockers, once each", () => {
     const r = fix(wrapP(`\${ const v = 0 }\n\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
     expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010")).length).toBe(1);
