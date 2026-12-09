@@ -615,14 +615,80 @@ function closeBracketAt(t, i) {
 
 /**
  * The names a destructuring pattern's TEXT binds (`[a, v]`, `{ v }`, `{ k: v }`, `{ ...v }`): every
- * identifier that is not a field key (one followed by `:`) and not a member (`.x`). A default's
- * identifiers are read as names too — a false name only refuses more.
+ * identifier that is not a field key (one followed by `:`), not a member (`.x`) and not a cell read
+ * (`@v`). A default's other identifiers are read as names too — a false name only refuses more.
  */
 function patternTextNames(text, out = []) {
   for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
     if (/\.\s*$/.test(text.slice(0, id.index))) continue;
+    // a cell read in a default (`{ a = @v }`) binds nothing (#2300 NIT-1)
+    if (text[id.index - 1] === "@") continue;
     if (/^\s*:(?!:)/.test(text.slice(id.index + id[0].length))) continue;
     out.push(id[0]);
+  }
+  return out;
+}
+
+/** Keywords after which a `/` opens a regex literal, not a division. */
+const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
+
+/**
+ * Code TEXT (a lambda / handler body, a `for` header, a parameter default) with comments, string /
+ * template literals and regex literals blanked to spaces (offsets kept; a literal keeps its opening
+ * character). One pass, so a quote inside a regex (`/"/`) or a comment opener inside a single-quoted
+ * string (`'//'`) is not misread (#2300 LOW-1). A `/` opens a regex after an operator / `(` `,` `=`
+ * `:` `[` `!` `&` `|` `?` `{` `;` (not `++` / `--`), a keyword such as `return`, or at the start; else
+ * it is a division. A regex runs to its unescaped closing `/` outside a `[…]` class on the same line;
+ * none → a division after all.
+ */
+function blankCodeText(text) {
+  let out = "";
+  let i = 0;
+  let prev = ""; // the last significant character, or the last word
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === "`") {
+      const e = skipString(text, i);
+      out += c + " ".repeat(Math.max(0, e - i - 1));
+      i = e;
+      prev = "a";
+      continue;
+    }
+    if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      let end = text[i + 1] === "/" ? text.indexOf("\n", i) : text.indexOf("*/", i + 2);
+      end = end === -1 ? text.length : text[i + 1] === "/" ? end : end + 2;
+      out += text.slice(i, end).replace(/[^\n]/g, " ");
+      i = end;
+      continue;
+    }
+    if (c === "/" && (prev === "" || REGEX_AFTER_WORD.has(prev) || ("(,=:[!&|?{;+-*%<>~^".includes(prev) && !((prev === "+" || prev === "-") && /(\+\+|--)\s*$/.test(text.slice(0, i)))))) {
+      let j = i + 1;
+      let inClass = false;
+      for (; j < text.length && text[j] !== "\n"; j++) {
+        if (text[j] === "\\") { j++; continue; }
+        if (text[j] === "[") inClass = true;
+        else if (text[j] === "]") inClass = false;
+        else if (text[j] === "/" && !inClass) break;
+      }
+      if (j < text.length && text[j] === "/") {
+        j++;
+        while (/[A-Za-z]/.test(text[j] ?? "")) j++;
+        out += "/" + " ".repeat(j - i - 1);
+        i = j;
+        prev = "a";
+        continue;
+      }
+    }
+    if (/[A-Za-z_$\d]/.test(c)) {
+      const w = /^[\w$]+/.exec(text.slice(i))[0];
+      out += w;
+      i += w.length;
+      prev = w;
+      continue;
+    }
+    if (!/\s/.test(c)) prev = c;
+    out += c;
+    i++;
   }
   return out;
 }
@@ -635,14 +701,14 @@ const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
  * arrow / `function` expression (an escape hatch's `bodyRaw`: `() => { const v = 1 }`, an event handler
  * `onclick=${ () => { … } }`), an inline handler block it cannot parse (`onclick=${ const v = 2 }`), a
  * braced `switch` case (`case 1: { const v = 1 }`), a C-style `for` header's destructuring init. Read
- * with comments and string literals blanked: every `let` / `const` / `lin` declarator (a name or a
- * pattern; each `,`-separated one after the first, to the statement's `;` / line end / closing bracket),
- * and every `catch (v)` parameter (`catches`). Coarse on purpose — an over-read name only refuses more.
+ * with comments, string literals and regex literals blanked (`blankCodeText`): every `let` / `const` /
+ * `lin` declarator (a name or a pattern; each `,`-separated one after the first, to the statement's `;`
+ * / line end / closing bracket), and every `catch (v)` parameter (`catches`). Coarse on purpose — an over-read name only refuses more.
  * A parameter is not read (§6.1.3 ⚑ OPEN: parameters are not decided), nor a keyword-less `v = 1` (text
  * cannot tell it from an assignment) — see the residue at the local check.
  */
 function textLocalBinders(raw) {
-  const t = blankStrings(blankComments(String(raw ?? "")));
+  const t = blankCodeText(String(raw ?? ""));
   const names = [];
   const catches = [];
   for (const m of t.matchAll(TEXT_DECL_KW)) {
@@ -4277,33 +4343,56 @@ export function fixS66(source, opts = {}) {
     }
   });
   // The locals impl#1 holds only as TEXT — an escape hatch anywhere in the tree (expression positions
-  // included, which walkAst skips): a block-bodied lambda's `bodyRaw`, or the `raw` of one impl#1 could
-  // not parse (an inline handler block, a braced `switch` case). Every declaration there is inside a
-  // body, so a LOCAL (impl#1 compiles them: never let through in twin mode). A `for` header is read at
-  // its `for-stmt` (above), not here; a declaration is reported at its enclosing statement's line.
+  // included, which walkAst skips): a lambda's text (its `raw` — a parameter default's lambda included —
+  // and its block `bodyRaw`), or the `raw` of one impl#1 could not parse (an inline handler block, a
+  // braced `switch` case); a function parameter's `defaultValue` text (`function g(a = [1].map((x) => {
+  // const v = x }))`). Every declaration there is inside a body, so a LOCAL (impl#1 compiles them: never
+  // let through in twin mode). A `for` header: its iterable / condition / update are read like any
+  // expression (a lambda there: `for (const x of xs.map(() => { const v = 1 }))`); a C-style header's
+  // INIT is not — cStyleBinders reads it, as the loop's binder (above) — so the whole-header escape hatch
+  // (`iterExpr`) is read from its first depth-0 `;` on (#2300 LOW-1). A declaration is reported at its
+  // enclosing statement's line.
   {
     const seen = new WeakSet();
-    // `inExpr`: below an expression key (SKIP_KEYS) or an attribute's `expr` value, where impl#1's spans
-    // are relative to the expression text — the offset stays the enclosing statement's / element's
-    const visit = (x, off, inFor, inExpr) => {
+    const textLocal = (text, at) => {
+      const tb = textLocalBinders(text);
+      for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
+      for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true });
+    };
+    /** A C-style header's text `( init ; cond ; update )` from just past the init's depth-0 `;` ("" when none). */
+    const afterInit = (raw) => {
+      const t = blankCodeText(raw);
+      let depth = 0;
+      for (let k = t.indexOf("(") + 1; k > 0 && k < t.length; k++) {
+        if (t[k] === "(" || t[k] === "[" || t[k] === "{") depth++;
+        else if (t[k] === ")" || t[k] === "]" || t[k] === "}") depth--;
+        else if (t[k] === ";" && depth === 0) return raw.slice(k + 1);
+      }
+      return "";
+    };
+    // `inExpr`: below an expression key (SKIP_KEYS), an attribute's `expr` value or a `for` header,
+    // where impl#1's spans are relative to the expression text — the offset stays the enclosing
+    // statement's / element's
+    const visit = (x, off, inExpr) => {
       if (!x || typeof x !== "object" || seen.has(x)) return;
       seen.add(x);
-      if (Array.isArray(x)) { for (const y of x) visit(y, off, inFor, inExpr); return; }
+      if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr); return; }
       const exprHere = inExpr || x.kind === "expr";
       const at = !exprHere && typeof x.kind === "string" && typeof x.span?.start === "number" ? x.span.start : off;
-      if (x.kind === "escape-hatch" && !inFor) {
-        const text = typeof x.bodyRaw === "string" ? x.bodyRaw : typeof x.raw === "string" ? x.raw : "";
-        const tb = textLocalBinders(text);
-        for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
-        for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true });
+      if (x.kind === "escape-hatch") {
+        for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at);
         return;
       }
+      if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at);
+      const cStyle = x.kind === "for-stmt" && x.cStyleParts && typeof x.cStyleParts === "object";
       for (const [k, v] of Object.entries(x)) {
         if (k === "span" || !v || typeof v !== "object") continue;
-        visit(v, at, inFor || (x.kind === "for-stmt" && (k === "iterExpr" || k === "cStyleParts")), exprHere || SKIP_KEYS.has(k) || k === "cStyleParts");
+        if (cStyle && k === "iterExpr" && v.kind === "escape-hatch" && typeof v.raw === "string") { seen.add(v); textLocal(afterInit(v.raw), at); continue; }
+        if (cStyle && k === "cStyleParts") { for (const [ck, cv] of Object.entries(v)) if (ck !== "initExpr") visit(cv, at, true); continue; }
+        visit(v, at, exprHere || SKIP_KEYS.has(k) || (x.kind === "for-stmt" && k === "iterExpr"));
       }
     };
-    visit(ast, 0, false, false);
+    visit(ast, 0, false);
   }
   const dupNames = new Set();
   const dupLines = new Set();
