@@ -39,7 +39,7 @@ const Comp = (body) => `<program>\n${K}let <v:string="x"/>\n<card title:string="
 
 describe("s487-analyze-next5 (a) — a component's renders handler: its OWN cells are in scope", () => {
   test("a local named like the component's cell, at the handler's top level or nested: E-NAME-COLLIDES-STATE (p6 comp_cell_vs_handler_local_inside)", () => {
-    for (const body of [`const n = 1;`, `if (true) { const n = 1; }`, `for (const n of [1]) { }`]) {
+    for (const body of [`const n = 1;`, `if (true) { const n = 1; }`, `const m = 1; for (const n of [m]) { }`]) {
       const r = errs(Comp(body));
       expect(r.map((d) => d.code)).toEqual([C]);
       expect(r[0].message).toContain("takes the name of the cell `n` of `<card>`");
