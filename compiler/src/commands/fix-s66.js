@@ -4328,11 +4328,12 @@ export function fixS66(source, opts = {}) {
   // beside one is rewritten with no blocker; every one is a compile error in the bootstrap on the output,
   // not a silent change): `let a, v` / `let a = 1, v` (impl#1 drops the `v`), a keyword-less `{ v } = …` /
   // `[v] = …` (impl#1 holds a `bare-expr`), a binding inside a bare `{ … }` block (dropped), a keyword-less
-  // `v = 1` or `for (v of …)` inside a text-held body (text cannot tell it from an assignment), a body
-  // inside a template literal / string (`${(() => { const v = 1 })()}` — blanked with the literal), a
-  // declaration on the same line after a regex literal `blankCodeText` reads as a division (one right
-  // after `)` / `}` / a name: `if (s) /"/.test(s); const v = 1` — a quote in it then opens a string to
-  // the line end), a binding impl#1 drops after a statement it mis-parses (`i++ / 2; const v = …` in a
+  // `v = 1` or `for (v of …)` inside a text-held body (text cannot tell it from an assignment), a `, v`
+  // declarator continuation inside a division `blankCodeText` misreads as a regex holding no `;` (`let a =
+  // x! / 2, v = 1 / 3` — after a postfix `!`, a token impl#1 drops from its raw text such as a non-ASCII
+  // name, or a markup close tag: impl#1 rejects each, E-CODEGEN-INVALID-LOGIC; a misread literal hides no
+  // declaration STATEMENT — `blankCodeText` is fail-closed by construction, #2300 r2), a binding impl#1
+  // drops after a statement it mis-parses (`i++ / 2; const v = …` in a
   // function body: impl#1 E-SCOPE-001), a function PARAMETER (an arrow's included) and a `function`
   // nested in a function body (§6.1.3 ⚑ OPEN; impl#1 compiles both), and a binding in a body impl#1
   // reports as a parse error (string / computed-key / nested-rest patterns: E-PARSE-001).
