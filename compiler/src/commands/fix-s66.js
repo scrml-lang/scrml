@@ -658,12 +658,15 @@ const sepThenDecl = (s) => {
  *    character;
  *  - each `${…}` of a template literal is scanned as code by this same scanner (#2300 r2 MED-1), so a
  *    regex there (`` `a${ s.replace(/`/g, "") }b` ``) cannot close or reopen the template.
- * A comment is always blanked. FAIL-CLOSED BY CONSTRUCTION (#2300 r2 HIGH-1): a literal misread hides
- * a declaration only inside a blanked region holding a separator before it (`sepThenDecl`); `regions`,
+ * A comment is always blanked — its body through the same region read as a literal's (#2300 r3 HIGH-1:
+ * a regex read as a division can hold `//` / `/*`). FAIL-CLOSED BY CONSTRUCTION (#2300 r2 HIGH-1): a
+ * literal or comment misread hides a declaration only inside a blanked region holding a separator
+ * before it (`sepThenDecl`); `regions`,
  * when given, collects the text of every such region, and `textLocalBinders` reads each as code too —
  * and reads the body twice, the second time with `semiDivides` (a division read as a regex, `x! / 2,
  * v = 1; …`, then hides no `, v` declarator continuation). A misread then only reads a name that is not
- * one, which refuses more.
+ * one, which refuses more. The cost: literal or comment text holding a separator then a cell-named
+ * declaration (`"a; let v = 1"`, `/;let v/`, a code-building template) refuses too — known over-refusals.
  */
 function blankCodeText(text, regions = null, semiDivides = false, info = null) {
   return scanCodeText(text, 0, false, regions, semiDivides, 0, info).out;
@@ -673,7 +676,8 @@ function blankCodeText(text, regions = null, semiDivides = false, info = null) {
  * How deep the scan nests: a template's `${…}` inside a `${…}`, and a blanked region's own reading
  * (`textLocalBinders`) inside a region's. Real code nests a few levels; crafted input (`x = /[/[/[ … ;
  * const a = 1 ]]]/`, one region per level) would cost super-linear time without a cap (#2300 r3
- * NIT-1). Past it the scan FAILS CLOSED: the rest of the text is read as code, not blanked.
+ * NIT-1). Past it the scan FAILS CLOSED: the rest of the text is kept as code, not blanked (`info.capped`),
+ * and `textLocalBinders` reads every identifier of the text as a declared name.
  */
 const SCAN_DEPTH_CAP = 16;
 
@@ -4361,8 +4365,10 @@ export function fixS66(source, opts = {}) {
   // `v = 1` or `for (v of …)` inside a text-held body (text cannot tell it from an assignment), a `, v`
   // declarator continuation inside a division `blankCodeText` misreads as a regex holding no `;` (`let a =
   // x! / 2, v = 1 / 3` — after a postfix `!`, a token impl#1 drops from its raw text such as a non-ASCII
-  // name, or a markup close tag: impl#1 rejects each, E-CODEGEN-INVALID-LOGIC; a misread literal hides no
-  // declaration STATEMENT — `blankCodeText` is fail-closed by construction, #2300 r2), a binding impl#1
+  // name, or a markup close tag: impl#1 rejects each, E-CODEGEN-INVALID-LOGIC; a misread literal or a
+  // comment a misread regex opens hides no declaration STATEMENT — `blankCodeText` is fail-closed by
+  // construction, #2300 r2 / r3: at r2 a comment opener in a regex read as a division after `)` / `}` /
+  // a name / `of` still hid one), a binding impl#1
   // drops after a statement it mis-parses (`i++ / 2; const v = …` in a
   // function body: impl#1 E-SCOPE-001), a function PARAMETER (an arrow's included) and a `function`
   // nested in a function body (§6.1.3 ⚑ OPEN; impl#1 compiles both), and a binding in a body impl#1
