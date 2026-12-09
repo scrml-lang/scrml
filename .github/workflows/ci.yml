@@ -531,7 +531,7 @@ jobs:
   # (M1's suite re-run on the LOWERED core, SLICE_CORE=lowered, is its own step), slice-m3, slice-codec
   # (§57), and the e2e-render-map tier's assertions (S427) — runs WHOLE in exactly one leg (a pure deal
   # of the script's list over N). `gate` reconciles the slice-m4 junit reports as an exact partition.
-  # 2 legs ≈ 9–10 min each; the leg COUNT is written once, as the matrix list. (S437: the native
+  # 3 legs (S487: at 2, leg 2 reached 20–24 min and was CANCELLED at the 25-min timeout in the merge queue for #2303); the leg COUNT is written once, as the matrix list. (S437: the native
   # bootstrap lives outside the bunfig test root, so a plain `bun test` never runs it; S468:
   # self-host-v2-lexer runs in `integration`, not here.)
   # ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -542,7 +542,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [1, 2]
+        leg: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
