@@ -4539,3 +4539,9 @@ flagged `(deputy)`, observation-only, recording an agent that landed while the P
 [4149] find · S487: #2262 admit fast path served an admitted db the running check had just found a tenant table in (HIGH, PA accepted it — miss); #2269 hook writing a reset-on source = uncaught transition-write cycle (HIGH, fixed r1)
 [4150] lesson · S487: verify an owner Q's premise by execution before surfacing it (Q1/Q8 premises were wrong); weekly API limit cut 3 lanes — resume by SendMessage from their commits
 [4151] state · S487 wrap: main + wrap PR; bootstrap conformance PASS ~960 (+8 pending #2269); in flight #2269 r1 re-review; next = folded-next.md lanes
+[4152] land · S487c guarded edges: #2275 #2283 SPEC · #2281 bootstrap · #2280 scrml fix · #2289 #2292 waiting guard = E-VALUE-SERVER-CALL
+[4153] land · S487c bootstrap: #2276 #2277 #2290 #2299 #2302 · runtime #2294 · in flight #2303 · @adv:g-bootstrap-local-shadows-state-accepted-s469,g-boot-arm-binder-named-like-cell-s487
+[4154] land · S487c scrml fix: #2293 #2300 (fail-closed text scan; 3 review rounds) · @adv:g-fix-s66-local-clash-residue-s487
+[4155] ruling · S487c PA-ruled veto list (user-voice c39968a): match-unary-subject, twin-error-carry, loop binders E-NAME-COLLIDES-STATE, counted-head `in` INTERIM · 13 owner Qs open (hand-off §3)
+[4156] lesson · S487c: stale/wrong brief premises ×4 (audit + git log -S + quote the SPEC line first); CI leg drift (slices 2/2 → 24 min, dropped #2303 twice — read the merge_group run); PA merge commits need SCRML_HOOK_SHARDS=3 SCRML_HOOK_SHARD_MEM_MB=8192
+[4157] state · S487c wrap: main + wrap PR; bootstrap conformance PASS 978; in flight #2303 (re-armed); access ends ~12-10; remove --no-verify grants after

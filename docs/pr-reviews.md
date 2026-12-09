@@ -3156,3 +3156,24 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2267 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 LOW-only at f4301d382; ~/.cache/scrml/review/s487-2267rev/review.md -->
 <!-- @review pr=2268 verdict=carve-out by=S487-bryan date=2026-12-07 probe=SPEC/case/gap text only; PA read SPEC hunks vs rulings; impl#1+bootstrap verdicts unchanged -->
 <!-- @review pr=2269 verdict=finding by=S487-bryan date=2026-12-07 probe=S239 r0 HIGH+MED → r1 4303a9754 re-review LOW-only; ~/.cache/scrml/review/s487-2269rev/review-r1.md -->
+<!-- @review pr=2275 verdict=carve-out by=S487-bryan date=2026-12-09 probe=SPEC + case text only (§51.0.F.2 guarded edges); PA read hunks vs the "your rec on the guarded edge, go" ruling; built + reviewed in #2281 -->
+<!-- @review pr=2276 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 FIX-ROUND (1 MED) → r1 PA decisions in PR body; ~/.cache/scrml/review/s487-2276rev/review.md -->
+<!-- @review pr=2277 verdict=clean by=S487-bryan date=2026-12-09 probe=S239 CLEAN, LOW/NIT folded; ~/.cache/scrml/review/s487-2277rev/review.md -->
+<!-- @review pr=2278 verdict=carve-out by=S487-bryan date=2026-12-09 probe=SPEC/case text only (#2265 LOWs); PA diff-check -->
+<!-- @review pr=2280 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 r0 + r1 FIX-ROUND → fixed; ~/.cache/scrml/review/s487-2280rev/review-r1.md -->
+<!-- @review pr=2281 verdict=clean by=S487-bryan date=2026-12-09 probe=S239 r2 CLEAN; ~/.cache/scrml/review/s487-2281rev/review-r2.md -->
+<!-- @review pr=2283 verdict=carve-out by=S487-bryan date=2026-12-09 probe=SPEC/gap text only; PA diff-check -->
+<!-- @review pr=2288 verdict=carve-out by=S487-bryan date=2026-12-09 probe=conformance case renames only (§7.6); PA diff-check, verdicts unchanged -->
+<!-- @review pr=2289 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 FIX-ROUND (MED-1 fail-open) → r1 folds; ~/.cache/scrml/review/s487-2289rev/review.md -->
+<!-- @review pr=2290 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 r0 HIGH → r1 MED×2 → r2 CLEAN; ~/.cache/scrml/review/s487-2290rev/review-r2.md -->
+<!-- @review pr=2292 verdict=carve-out by=S487-bryan date=2026-12-09 probe=SPEC/gap text only; PA diff-check -->
+<!-- @review pr=2293 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 r0 MED → r1 → r2 MED (import regex) → r3 PA diff-check (fail-closed); ~/.cache/scrml/review/s487-2293rev/ -->
+<!-- @review pr=2294 verdict=clean by=S487-bryan date=2026-12-09 probe=S239 CLEAN (LOWs → folded-next); ~/.cache/scrml/review/s487-2294rev/review.md -->
+<!-- @review pr=2295 verdict=carve-out by=S487-bryan date=2026-12-09 probe=tests only (slice-m4 db pins); PA diff-check -->
+<!-- @review pr=2296 verdict=carve-out by=S487-bryan date=2026-12-09 probe=SPEC + one case rename; PA diff-check -->
+<!-- @review pr=2299 verdict=clean by=S487-bryan date=2026-12-09 probe=S239 CLEAN (LOW/NIT → folded-next); ~/.cache/scrml/review/s487-2299rev/review.md -->
+<!-- @review pr=2302 verdict=carve-out by=S487-bryan date=2026-12-09 probe=tests only (parse-fails-s479 numLike pins); PA diff-check -->
+<!-- @review pr=2303 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 r0 FIX-ROUND (MED-1 one-expression handler arm blocks) → r1 f2ddb315e PA diff-check (fail-closed only, 0 corpus/conf changes, 13/13 mutants); ~/.cache/scrml/review/s487-2303rev/review.md -->
+<!-- @review pr=2300 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 r0 MED → r1 re-review HIGH (keyword member before `/`) → r2 re-review HIGH (comments in a division-read regex) → r3 9dcf236d4 PA diff-check (fail-closed only; 0 corpus/twin diffs); ~/.cache/scrml/review/s487-2300rev/ -->
+<!-- @review pr=2304 verdict=carve-out by=S487-bryan date=2026-12-09 probe=known-gaps entry only; PA read the SPEC quotes vs §42.1/§42.10/§7.2.2 -->
+<!-- @review pr=2305 verdict=carve-out by=S487-bryan date=2026-12-09 probe=CI matrix count only; ci-slices.ts plan 3 checked; PA-authored -->
