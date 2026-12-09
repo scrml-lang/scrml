@@ -1,0 +1,85 @@
+// handler-arm-break-s487.test.js — lane s487-analyze-next5 (g-boot-handler-value-arm-break-continue-refused-s487):
+// a `!{}` arm in a VALUE position that leaves through `break` / `continue` to a loop around the statement was
+// refused E-ERROR-012 ("produces no value"): analyze's armBlock asked blockDiverges (return / fail only), while
+// its `match`-arm twin asked armBlockLeaves (which counts break / continue). It now asks armBlockLeaves, and
+// check.scrml's C-E3 reads a failure arm that ends in Break / Continue as leaving (leavesToLoop).
+//
+// SPEC, verbatim:
+//   §19.4.3 rule 2 (Leave): "the arm ends in `return` or `fail` on every path through it (an `if` whose two
+//          branches each leave, leaves). A `break` or `continue` that targets a loop enclosing the whole
+//          statement also leaves, where §7 makes it legal there."
+//   §18.4  "A leaving arm (a leave-stmt, or a block that leaves on every path) contributes no type to the
+//          arm unification."
+
+import { describe, test, expect, beforeAll, afterEach } from "bun:test";
+import { loadM2 } from "./harness.js";
+import { frontEndNoUnusedLint as frontEnd } from "../slice-m2/no-unused-lint.js";
+import { loadProgram, expectNoPageErrors, warmLoadProgram } from "../slice-m1/load-program.js";
+
+let mods;
+beforeAll(() => { ({ mods } = loadM2()); warmLoadProgram(); }, { timeout: 300000 });
+afterEach(() => expectNoPageErrors());
+
+const run = (src) => frontEnd(mods, [{ path: "t.scrml", src }]);
+const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
+const codes = (src) => errs(src).map((d) => d.code);
+const clean = (src) => {
+  const r = run(src);
+  expect(r.diags.filter((d) => d.severity === "Error").map((d) => `${d.code}: ${d.message}`)).toEqual([]);
+  expect(mods.check.checkCore(r.core)).toEqual([]);
+  return r;
+};
+let k = 0;
+const load = (src, expose = []) => loadProgram(clean(src).core, "s487hab-" + k++, expose);
+
+const HEAD = `type K:enum = { A, B(n: int), C }\ntype E:enum = { Bad }\nlet <log:string=""/>\nfunction risky(n: int)! E { if (n > 3) { fail E.Bad; } return n; }\n`;
+const prog = (body) => `<program>\n${HEAD}${body}\n<p id="o">\${@log}</p>\n</program>\n`;
+
+describe("s487-analyze-next5 — a `!{}` value arm leaving through `break` / `continue`: accepted, and it leaves the loop", () => {
+  test("`break` (the gap's reproducer shape): the sum stops at the first failure", async () => {
+    const { program } = await load(prog(`function f() -> int { let t = 0; for (const j of [1, 2, 5, 3]) { const r = risky(j) !{ _ :> { @log = @log + "x"; break; } }; t = t + r; } return t; }
+function o1() -> int { return f(); }
+function logv() -> string { return @log; }`), ["o1", "logv"]);
+    expect(program.o1()).toBe(3);
+    expect(program.logv()).toBe("x");
+  });
+  test("`continue`: a failure skips its element", async () => {
+    const { program } = await load(prog(`function f() -> int { let t = 0; for (const j of [1, 2, 5, 3]) { const r = risky(j) !{ _ :> { continue; } }; t = t + r; } return t; }
+function o1() -> int { return f(); }`), ["o1"]);
+    expect(program.o1()).toBe(6);
+  });
+  test("through an exhaustive statement `match` (the gap's reproducer) and through an `if` both of whose branches leave", async () => {
+    const { program } = await load(prog(`function f(k: K) -> int { let t = 0; for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { @log = "x"; match k { .A :> { break; }, else :> { continue; } }; } }; t = t + r; } return t; }
+function g(b: bool) -> int { let t = 0; for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { if (b) { break; } else { continue; } } }; t = t + r; } return t; }
+function h(b: bool) -> int { let t = 0; for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { if (b) { return 99; } else { continue; } } }; t = t + r; } return t; }
+function o1() -> int { return f(K.A); }
+function o2() -> int { return f(K.C); }
+function o3() -> int { return g(true); }
+function o4() -> int { return g(false); }
+function o5() -> int { return h(true); }
+function o6() -> int { return h(false); }`), ["o1", "o2", "o3", "o4", "o5", "o6"]);
+    expect(program.o1()).toBe(1);
+    expect(program.o2()).toBe(3);
+    expect(program.o3()).toBe(1);
+    expect(program.o4()).toBe(3);
+    expect(program.o5()).toBe(99);
+    expect(program.o6()).toBe(3);
+  });
+  test("a labelled `continue outer` leaves the inner loop too", async () => {
+    const { program } = await load(prog(`function f() -> int { let t = 0; outer: for (const i of [1, 2]) { for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { continue outer; } }; t = t + r; } t = t + 100; } return t; }
+function o1() -> int { return f(); }`), ["o1"]);
+    expect(program.o1()).toBe(2);
+  });
+});
+
+describe("s487-analyze-next5 — still refused", () => {
+  test("no loop around the statement: E-LOOP-001 (§7 does not make it legal there), not E-ERROR-012", () => {
+    expect(codes(prog(`function f() -> int { const r = risky(5) !{ _ :> { break; } }; return r; }`))).toEqual(["E-LOOP-001"]);
+  });
+  test("leaving on some paths only: E-ERROR-012", () => {
+    expect(codes(prog(`function f(b: bool) -> int { let t = 0; for (const j of [1, 5]) { const r = risky(j) !{ _ :> { if (b) { break; } } }; t = t + r; } return t; }`))).toEqual(["E-ERROR-012"]);
+  });
+  test("a `break` inside a loop of the arm's own leaves that loop, not the arm: E-ERROR-012", () => {
+    expect(codes(prog(`function f() -> int { let t = 0; for (const j of [1, 5]) { const r = risky(j) !{ _ :> { for (const q of [1]) { break; } } }; t = t + r; } return t; }`))).toEqual(["E-ERROR-012"]);
+  });
+});
