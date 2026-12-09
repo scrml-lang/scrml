@@ -2968,43 +2968,73 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
   ];
   const CODE = "§6.1.3: E-NAME-COLLIDES-STATE"; // the verify mode also reports impl#1's own E-NAME-COLLIDES-STATE (cannot verify)
+  const TEXT_WHAT = "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)";
+  // [local, what, verdict] — verdict: "collides" (impl#1 itself raises E-NAME-COLLIDES-STATE: let
+  // through in twin mode only), "local" (§6.1.3 E-NAME-COLLIDES-STATE, but impl#1 compiles it or rejects it
+  // with another code: refused in EVERY mode), "undecided" (no ruling decides it: refused in every mode,
+  // named so). A local starting `<` is a markup line, else it stands in a `${ … }` on line 2.
   const CASES = {
     // impl#1 itself raises E-NAME-COLLIDES-STATE on this source (§6.1.3; the bootstrap rejects the
     // rewritten output with the same code) — before r1 the cell was rewritten (#2267 NIT-1's pin).
     // Refused in verify / review; in twin mode the cell is rewritten and the error carries (r2).
-    fnLocal: ["function f() { const v = 1; return v }", "a `const`", true],
-    fnNestedIf: ["function f() { if (true) { let v = 2 } }", "a `let`", true],
-    fnNestedFnLocal: ["function f() { function g() { const v = 1; return v } return 1 }", "a `const`", true],
-    ifConst: ["if (true) { const v = 1 }", "a `const`", true],
-    whileLet: ["while (false) { let v = 1 }", "a `let`", true],
-    whileTilde: ["while (false) { v = 1 }", "a `name = …` binding", true],
-    ifLin: ["if (true) { lin v = 1 }", "a `lin`", true],
-    fnLin: ["function f() { lin v = 5; return v }", "a `lin`", true],
-    ifDestr: ["if (true) { const { v } = { v: 1 } }", "a `const`", true],
-    matchArm: ["match (1) { 1 => { const v = 1 } }", "a `const`", true],
+    fnLocal: ["function f() { const v = 1; return v }", "a `const`", "collides"],
+    fnNestedIf: ["function f() { if (true) { let v = 2 } }", "a `let`", "collides"],
+    fnNestedFnLocal: ["function f() { function g() { const v = 1; return v } return 1 }", "a `const`", "collides"],
+    ifConst: ["if (true) { const v = 1 }", "a `const`", "collides"],
+    whileLet: ["while (false) { let v = 1 }", "a `let`", "collides"],
+    whileTilde: ["while (false) { v = 1 }", "a `name = …` binding", "collides"],
+    ifLin: ["if (true) { lin v = 1 }", "a `lin`", "collides"],
+    fnLin: ["function f() { lin v = 5; return v }", "a `lin`", "collides"],
+    ifDestr: ["if (true) { const { v } = { v: 1 } }", "a `const`", "collides"],
+    matchArm: ["match (1) { 1 => { const v = 1 } }", "a `const`", "collides"],
+    // an UNBRACED `switch` case's `const` is a node in impl#1's tree (it also raises E-SWITCH-FORBIDDEN)
+    switchCase: ["switch (1) { case 1: const v = 1; break }", "a `const`", "collides"],
     // a `for … of` DESTRUCTURING binder: impl#1 rejects the pattern (a plain binder it compiles, below)
-    forDestr: ["for (const [k, v] of [[1, 2]]) { }", "a `for` loop binder", true],
-    forObjDestr: ["for (const { v } of [{ v: 1 }]) { }", "a `for` loop binder", true],
-    fnForDestr: ["function f() { for (let [v] of [[1]]) { } return 1 }", "a `for` loop binder", true],
-    // impl#1 compiles these, and no ruling decides them — refused in EVERY mode rather than rewritten by guess
-    forOf: ["for (const v of [1]) { }", "a `for` loop binder", false],
-    forOfBare: ["for (v of [1]) { }", "a `for` loop binder", false],
-    forC: ["for (let v = 0; v < 2; v++) { }", "a `for` loop binder", false],
+    forDestr: ["for (const [k, v] of [[1, 2]]) { }", "a `for` loop binder", "collides"],
+    forObjDestr: ["for (const { v } of [{ v: 1 }]) { }", "a `for` loop binder", "collides"],
+    fnForDestr: ["function f() { for (let [v] of [[1]]) { } return 1 }", "a `for` loop binder", "collides"],
+    // impl#1 compiles these; §6.1.3 reads every `for` binder as a local (the bootstrap: a `const` / `let`
+    // of the loop → E-NAME-COLLIDES-STATE) — refused in EVERY mode, citing §6.1.3 (s487-fix-translator6:
+    // they said "no ruling decides it" before)
+    forOf: ["for (const v of [1]) { }", "a `for` loop binder", "local"],
+    forOfBare: ["for (v of [1]) { }", "a `for` loop binder", "local"],
+    forC: ["for (let v = 0; v < 2; v++) { }", "a `for` loop binder", "local"],
     // r3 (#2293 r2 M24): the cell's name as the SECOND binder of a one-keyword C-style header
-    forCSecond: ["for (let a = 0, v = 1; a < 2; a++) { }", "a `for` loop binder", false],
-    ifFn: ["if (true) { function v() { return 1 } }", "a function", false],
-    // a mix: one local impl#1 rejects, one it compiles — refused in every mode (the undecided one wins)
-    mixConstFor: ["function f() { const v = 1; for (const v of [1]) { } return 1 }", "a `const`, a `for` loop binder", false],
+    forCSecond: ["for (let a = 0, v = 1; a < 2; a++) { }", "a `for` loop binder", "local"],
+    // s487-fix-translator6 (#2293 r2 LOW-1): rewritten in every mode before, with no blocker
+    forCDestr: ["for (let [a, v] = [0, 0]; a < 1; a++) { }", "a `for` loop binder", "local"],
+    forCKwless: ["for (v = 0; v < 1; v++) { }", "a `for` loop binder", "local"],
+    forCKwlessSeq: ["for (a = 0, v = 1; a < 1; a++) { }", "a `for` loop binder", "local"],
+    arrowConst: ["const f = () => { const v = 1; return v }", TEXT_WHAT, "local"],
+    arrowLet: ["const f = () => { let v = 1; return v }", TEXT_WHAT, "local"],
+    fnExprConst: ["const f = function () { const v = 1 }", TEXT_WHAT, "local"],
+    lambdaInCall: ["[1].forEach((x) => { const v = x })", TEXT_WHAT, "local"],
+    arrowInFn: ["function g() { const f = () => { const v = 1 } }", TEXT_WHAT, "local"],
+    arrowDestr: ["const f = () => { const { a: v } = { a: 1 } }", TEXT_WHAT, "local"],
+    arrowSecond: ["const f = () => { let a = 1, v = 2 }", TEXT_WHAT, "local"],
+    handlerArrow: ["<button onclick=${ () => { const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    handlerBlock: ["<button onclick=${ const v = 2 }>b</button>", TEXT_WHAT, "local"],
+    switchCaseBraced: ["switch (1) { case 1: { const v = 1 } }", TEXT_WHAT, "local"],
+    // impl#1 raises E-SCOPE-001 on these, not E-NAME-COLLIDES-STATE
+    linDestrIf: ["if (true) { lin [v] = [1] }", "a `lin`", "local"],
+    linObjIf: ["if (true) { lin { v } = { v: 1 } }", "a `lin`", "local"],
+    // a parameter: no ruling decides it (SPEC §6.1.3 ⚑ OPEN) — never let through (impl#1: E-TRY-NOT-IN-SCRML)
+    catchParam: ["try { } catch (v) { }", "a `catch` parameter", "undecided"],
+    catchInArrow: ["const f = () => { try { } catch (v) { } }", "a `catch` parameter", "undecided"],
+    ifFn: ["if (true) { function v() { return 1 } }", "a function", "undecided"],
+    // a mix: one local impl#1 rejects, one it compiles — refused in every mode (the other one wins)
+    mixConstFor: ["function f() { const v = 1; for (const v of [1]) { } return 1 }", "a `const`, a `for` loop binder", "local"],
   };
+  const srcOf = (pre) => wrapP(`${pre.startsWith("<") ? pre : `\${ ${pre} }`}\n<v> = "x"\n<p>\${@v}</p>`);
   // The let-through set is exactly what impl#1 rejects: impl#1's own errors on each pure source carry
   // E-NAME-COLLIDES-STATE iff the case is let through in twin mode (the mix carries it, and is refused).
-  for (const [name, [pre, what, collides]] of Object.entries(CASES)) {
-    const rejects = collides || what.includes("a `const`");
+  for (const [name, [pre, , verdict]] of Object.entries(CASES)) {
+    const rejects = verdict === "collides" || name === "mixConstFor";
     test(`${name}: impl#1 ${rejects ? "rejects" : "does not reject"} it with E-NAME-COLLIDES-STATE`, () => {
       const dir = mkdtempSync(join(tmpdir(), "scrml-fix-31b-"));
       try {
         const f = join(dir, "t.scrml");
-        writeFileSync(f, wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`));
+        writeFileSync(f, srcOf(pre));
         const r = compileScrml({ inputFiles: [f], write: false, outputDir: join(dir, "out"), log: () => {} });
         expect((r.errors ?? []).some((d) => d.code === "E-NAME-COLLIDES-STATE")).toBe(rejects);
       } finally {
@@ -3012,11 +3042,11 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       }
     });
   }
-  for (const [name, [pre, what, collides]] of Object.entries(CASES)) {
+  for (const [name, [pre, what, verdict]] of Object.entries(CASES)) {
     for (const [mode, opts] of MODES) {
-      if (collides && mode === "twin") {
+      if (verdict === "collides" && mode === "twin") {
         test(`${name} (twin): the cell is rewritten, no ${CODE} blocker; the local left for the error to carry; idempotent`, () => {
-          const src = wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`);
+          const src = srcOf(pre);
           const r = fixS66(src, opts);
           expect(r.output).toContain(`<v="x"/>`);
           expect(r.output).not.toContain(`<v> = "x"`);
@@ -3025,19 +3055,20 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
         });
         continue;
       }
-      test(`${name} (${mode}): one blocker citing ${CODE}, not §7.6; the cell untouched; idempotent`, () => {
-        const src = wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`);
+      const cites = verdict === "undecided" ? "no ruling decides it" : CODE;
+      test(`${name} (${mode}): one blocker citing ${cites}, not §7.6; the cell untouched; idempotent`, () => {
+        const src = srcOf(pre);
         const r = fixS66(src, opts);
         expect(r.output).toContain(`\n<v> = "x"\n`);
         expect(r.output).not.toMatch(/<v[:=]/);
-        const d = r.blockers.filter((b) => b.reason.includes(CODE));
+        const d = r.blockers.filter((b) => b.reason.includes("cell `v` (line 3)"));
         expect(d.length).toBe(1);
         expect(d[0].line).toBe(3);
         expect(d[0].reason).toContain("§6.1.3");
-        expect(d[0].reason).toContain("cell `v` (line 3)");
-        expect(d[0].reason).toContain(`(line${what.includes(",") ? "s 2, 2" : " 2"}: ${what})`);
+        expect(d[0].reason).toContain(`(line${what.includes(", a ") ? "s 2, 2" : " 2"}: ${what})`);
         expect(d[0].reason).toContain("rename the local");
-        expect(d[0].reason.includes("no ruling decides it")).toBe(!collides);
+        expect(d[0].reason.includes(CODE)).toBe(verdict !== "undecided");
+        expect(d[0].reason.includes("no ruling decides it")).toBe(verdict === "undecided");
         expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010"))).toEqual([]);
         expect(r.blockers.filter((b) => b.reason.includes("did not surface"))).toEqual([]);
         const r2 = fixS66(r.output, opts);
@@ -3045,6 +3076,22 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       });
     }
   }
+
+  test("a local AND an undecided binder of one name: one blocker citing §6.1.3 and naming the undecided one", () => {
+    const r = fix(wrapP(`\${ function f() { const v = 1; try { } catch (v) { } return 1 } }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+    expect(d.length).toBe(1);
+    expect(d[0].reason).toContain(CODE);
+    expect(d[0].reason).toContain("(a `catch` parameter: no ruling decides it");
+  });
+
+  test("a parameter / a read in a lambda / a local of another name / a declaration in a string: the cell is rewritten (§6.1.3 ⚑ OPEN: parameters are not refused)", () => {
+    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { const w = v; return w }", "const f = () => { @v = \"y\" }", "const f = () => { const s = \"const v = 1\" }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }"]) {
+      const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
+  });
 
   test("a file-scope duplicate AND a local of one name: both blockers, once each", () => {
     const r = fix(wrapP(`\${ const v = 0 }\n\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });

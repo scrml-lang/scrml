@@ -4223,11 +4223,14 @@ export function fixS66(source, opts = {}) {
   // its `for-stmt` (above), not here; a declaration is reported at its enclosing statement's line.
   {
     const seen = new WeakSet();
-    const visit = (x, off, inFor) => {
+    // `inExpr`: below an expression key (SKIP_KEYS) or an attribute's `expr` value, where impl#1's spans
+    // are relative to the expression text — the offset stays the enclosing statement's / element's
+    const visit = (x, off, inFor, inExpr) => {
       if (!x || typeof x !== "object" || seen.has(x)) return;
       seen.add(x);
-      if (Array.isArray(x)) { for (const y of x) visit(y, off, inFor); return; }
-      const at = typeof x.kind === "string" && x.span && typeof x.span.start === "number" && x.kind !== "markup" ? x.span.start : off;
+      if (Array.isArray(x)) { for (const y of x) visit(y, off, inFor, inExpr); return; }
+      const exprHere = inExpr || x.kind === "expr";
+      const at = !exprHere && typeof x.kind === "string" && typeof x.span?.start === "number" ? x.span.start : off;
       if (x.kind === "escape-hatch" && !inFor) {
         const text = typeof x.bodyRaw === "string" ? x.bodyRaw : typeof x.raw === "string" ? x.raw : "";
         const tb = textLocalBinders(text);
@@ -4237,10 +4240,10 @@ export function fixS66(source, opts = {}) {
       }
       for (const [k, v] of Object.entries(x)) {
         if (k === "span" || !v || typeof v !== "object") continue;
-        visit(v, at, inFor || (x.kind === "for-stmt" && (k === "iterExpr" || k === "cStyleParts")));
+        visit(v, at, inFor || (x.kind === "for-stmt" && (k === "iterExpr" || k === "cStyleParts")), exprHere || SKIP_KEYS.has(k) || k === "cStyleParts");
       }
     };
-    visit(ast, 0, false);
+    visit(ast, 0, false, false);
   }
   const dupNames = new Set();
   const dupLines = new Set();
