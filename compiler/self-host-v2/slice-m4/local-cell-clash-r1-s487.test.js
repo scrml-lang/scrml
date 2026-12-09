@@ -99,6 +99,13 @@ describe("r1 LOW-1 — markup interpolations and non-handler attribute values", 
     expect(r[0].message).toContain("the cell `n` of `<card>`");
     expect(codes(`<program>\n${K}let <v:string="x"/>\n<card title:string="x">\n    let <n:int=0/>\n</> renders <div><p>\${ [1].map((q: int) => { const v = q; return q; })[0] }</p></div>\n<main><card title="t"/><p>\${@v}</p></main>\n</program>\n`)).toEqual([]);
   });
+  test("a component's renders, an attribute value: its own cell `n` is in scope, the program's cell `v` is not", () => {
+    const D = (nm) => `<program>\n${K}let <v:string="x"/>\n<card title:string="x">\n    let <n:int=0/>\n</> renders <div class=\${ [1].map((q: int) => { const ${nm} = q; return "a"; })[0] }>d</div>\n<main><card title="t"/><p>\${@v}</p></main>\n</program>\n`;
+    const r = errs(D("n"));
+    expect(r.map((d) => d.code)).toEqual([C]);
+    expect(r[0].message).toContain("the cell `n` of `<card>`");
+    expect(codes(D("v"))).toEqual([]);
+  });
   test("an event handler attribute is walked once (by the handler walk, not again here)", () => {
     local(P(`<button onclick=\${ [1].map((q: int) => { const v = q; return q; }) }>b</button>`));
   });
