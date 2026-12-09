@@ -27158,7 +27158,7 @@ ${
     // The whole-error binder's local: typed as the failure's error enum
     // (§18.6.1 "The binder's type is the type of the failure being handled").
     fn bindWhole(env: Env, b: ABind, err: Sym, st0: AS) -> RBinds {
-        const rb: RSym = mint(reservedName(fnArmBinderCellClash(env, b, st0), env.file, b.span, b.name), b.name);   // s487-analyze-next5: an arm binder named like a cell (INTERIM)
+        const rb: RSym = mint(reservedName(fnArmBinderCellClash(env, b, st0), env.file, b.span, b.name), b.name);   // s487-q11q12 (Q11): an arm binder named like a cell
         const st: AS = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 2);   // s480: W-UNUSED-BINDING (§7.3.5)
         if (b.name == "_") return { env: env, st: st };
         return { env: withLocal(env, { name: b.name, s: rb.s, ty: Type.Named(err), mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false }), st: st };
@@ -27234,7 +27234,7 @@ ${
         let st: AS = st0;
         let i = 0;
         for (const b of bs) {
-            st = fnArmBinderCellClash(env, b, st);                 // s487-analyze-next5: an arm binder named like a cell (INTERIM)
+            st = fnArmBinderCellClash(env, b, st);                 // s487-q11q12 (Q11): an arm binder named like a cell
             const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let ty: Type | not = not;
@@ -27263,7 +27263,7 @@ ${
         let st: AS = st0;
         let i = 0;
         for (const b of bs) {
-            st = fnArmBinderCellClash(env, b, st);                 // s487-analyze-next5: an arm binder named like a cell (INTERIM)
+            st = fnArmBinderCellClash(env, b, st);                 // s487-q11q12 (Q11): an arm binder named like a cell
             const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let t: Type | not = not;
@@ -28170,43 +28170,52 @@ ${
     // declaration's own CHILD cells (`let <n:int=0/>` in `<card>`), which its renders read by their bare
     // name (§66.5.2) — so a handler local `n` there would shadow the cell `n` (§6.1.3). A declaration's
     // ATTRIBUTES are props, not cells: "A local declaration, parameter or loop binder named like the prop
-    // is not the prop (§15.10.1 Shadowing) and is writable" (§15.10). The program's cells are not judged
-    // in a declaration's renders (pinned: a program cell `v` beside a component's handler local `v` is
-    // clean). A run is not resolved in a declaration's renders (resolveRun refuses it there), so only the
-    // handler path asks for a declaration's cells.
-    // s487-analyze-next5 — the ARM BINDERS of every `match` / `!{}` arm in the code walked here
-    // (`.B(v) :>`, `_ v :>`), and at resolve time in a function body (fnArmBinderCellClash, from bindArm /
-    // bindArmTyped / bindWhole): a binder named like a cell in scope is refused E-BOOTSTRAP-UNSUPPORTED,
-    // INTERIM — whether an arm binder is a "local identifier declaration" (§6.1.3) is ⚑ OPEN
-    // (g-boot-arm-binder-named-like-cell-s487): §7.3.3 lets "an arm binder … shadow a name of the
-    // enclosing scope (nested-block shadowing, above)", and the nested-block bullet above it says that
-    // shadowing "never extends to a reactive cell's name"; but §7.6 reads the S473 D14 rule for "a `let` /
-    // `const` / `lin`" local only, and leaves the parameter (the binder's nearest kin) open.
-    type CellScope:struct = { names: string[], whose: string }   // `whose`: "" — the program's cells; else the declaration's name
+    // is not the prop (§15.10.1 Shadowing) and is writable" (§15.10). A run is not resolved in a
+    // declaration's renders (resolveRun refuses it there), so only the markup paths (a handler, an
+    // interpolation, an attribute value, a `<match>` arm) ask for a declaration's cells.
+    // s487-q11q12 (Q12, ruling:user-voice-scrml.md-S487-q12-program-cell-component-handler) — a
+    // declaration's renders ALSO have the PROGRAM's cells in scope (`@v` there is the program cell,
+    // §7.6.1; a function body's locals are judged against them everywhere): a handler local `v` in a
+    // component's renders beside a program cell `v` is E-NAME-COLLIDES-STATE (was pinned clean by #2303).
+    // The declaration's own child cells are named first (the inner scope); its props stay legal. A
+    // component's own cell beside a program cell of the same name is §7.6's business, not this walk's.
+    // s487-q11q12 (Q11, ruling:user-voice-scrml.md-S487-q11-arm-binder-collides) — the ARM BINDERS of
+    // every `match` / `!{}` arm in the code walked here (`.B(v) :>`, `_ v :>`), the `given v = … :>`
+    // narrowing binder (givenBinderCellClash), and a block-form `<match>` arm's binders (`<B(v)>`,
+    // matchArmBindersCellClash); at resolve time in a function body (fnArmBinderCellClash, from bindArm /
+    // bindArmTyped / bindWhole; fnGivenBinderCellClash, from resolveGiven): a binder named like a cell in
+    // scope is E-NAME-COLLIDES-STATE (§6.1.3; §7.3.3: an arm binder shadows only as a nested block does,
+    // which "never extends to a reactive cell's name"). Replaces #2303's INTERIM E-BOOTSTRAP-UNSUPPORTED
+    // (g-boot-arm-binder-named-like-cell-s487, resolved). NOT ruled: `<each as=v>` (still open, s469 gap).
+    type CellScope:struct = { names: string[], whose: string, own: string[] }   // `whose`: "" — the program's cells; else the declaration's name, `own` its own child cells (`names` holds them and the program's)
 
     fn programCellScope(env: Env) -> CellScope | not {
         const pi: DeclInfo | not = programInfo(env);
         if (pi is not) return not;
         let names: string[] = [];
         for (const f of pi.fields) { names = names.concat([f.sym.hint]); }
-        return { names: names, whose: "" };
+        return { names: names, whose: "", own: [] };
     }
 
-    // A user declaration's renders: its child cells (not its attributes — props, §15.10.1).
+    // A user declaration's renders: its child cells (not its attributes — props, §15.10.1), and (Q12) the
+    // program's cells of its file.
     fn declCellScope(env: Env) -> CellScope | not {
         const d: DeclSrc | not = ctxDecl(env);
         if (d is not) return not;
         if (d.isProgram) return not;
-        let names: string[] = [];
+        let own: string[] = [];
         for (const f of d.info.fields) {
             const r: FieldRole = f.role;
             const child: boolean = match r {
                 .Child :> true,
                 .Attribute :> false
             };
-            if (child) names = names.concat([f.sym.hint]);
+            if (child) own = own.concat([f.sym.hint]);
         }
-        return { names: names, whose: d.info.sym.hint };
+        let names: string[] = own;
+        const ps: CellScope | not = programCellScope(env);
+        if (ps is given) names = names.concat(ps.names);
+        return { names: names, whose: d.info.sym.hint, own: own };
     }
 
     fn runCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
@@ -28216,7 +28225,7 @@ ${
     }
 
     // The cells in scope of an inline handler: the program's in the program's markup, a declaration's
-    // own child cells in its renders.
+    // own child cells and the program's in its renders (Q12).
     fn handlerCellScope(env: Env) -> CellScope | not {
         if (inProgramCtx(env)) {
             if (env.own == "") return programCellScope(env);
@@ -28287,6 +28296,7 @@ ${
                 if (nm != "") st = runCellClash(env, cs, s.span, nm, "the local", st);
             }
             st = forBinderCellClash(env, cs, s, st);
+            st = givenBinderCellClash(env, cs, s, st);
             for (const nb of runInPlaceBlocks(s)) { st = cellClashesIn(env, cs, nb, true, st); }
             for (const e of stmtExprs(s)) { st = exprCellClashes(env, cs, e, st); }
         }
@@ -28372,8 +28382,22 @@ ${
         return runCellClash(env, cs, bd.span, bd.name, "the loop binder", st);
     }
 
+    // s487-q11q12 (Q11) — a `given c = @h :> { … }` statement's binder `c` (§66.7.5): a narrowing binder of
+    // its body, judged as an arm binder (it is one of the four forms the ruling names). Its span is the
+    // statement's (the AST keeps no binder span).
+    fn givenBinderCellClash(env: Env, cs: CellScope, s: AStmt, st: AS) -> AS {
+        const k: AStmtK = s.k;
+        const gn: string = match k {
+            .Given(name: n) :> n,
+            // no-default-arm: one question of a statement — is it a `given`
+            _ :> ""
+        };
+        if (gn == "") return st;
+        return binderCellClash(env, cs, s.span, gn, "the `given` binder", st);
+    }
+
     fn clashCellLabel(cs: CellScope, name: string) -> string {
-        if (cs.whose == "") return "the cell `@" + name + "`";
+        if (cs.whose == "" || cs.own.indexOf(name) < 0) return "the cell `@" + name + "`";
         return "the cell `" + name + "` of `<" + cs.whose + ">`";
     }
 
@@ -28382,11 +28406,16 @@ ${
         return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
     }
 
-    // An arm binder named like a cell in scope (E-BOOTSTRAP-UNSUPPORTED, INTERIM — see above). A `_`
-    // discard binds nothing, and no cell is named `_`, so it never matches.
+    // An arm binder named like a cell in scope (E-NAME-COLLIDES-STATE, Q11 — see above). A `_` discard
+    // binds nothing, and no cell is named `_`, so it never matches.
     fn armBinderCellClash(env: Env, cs: CellScope, b: ABind, st: AS) -> AS {
-        if (cs.names.indexOf(b.name) < 0) return st;
-        return addDiag(st, env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "the arm binder `" + b.name + "` takes the name of " + clashCellLabel(cs, b.name) + " — whether a `match` / `!{}` arm binder may be named like a cell in scope is not settled (⚑ OPEN, g-boot-arm-binder-named-like-cell-s487: §6.1.3 says \"Local names cannot shadow state names\", and §7.3.3 lets an arm binder shadow only as a nested block does, never a cell's name; but §7.6 reads the S473 D14 rule for a `let` / `const` / `lin` local only). The bootstrap refuses it (INTERIM). Rename the binder");
+        return binderCellClash(env, cs, b.span, b.name, "the arm binder", st);
+    }
+
+    // ruling:user-voice-scrml.md-S487-q11-arm-binder-collides — one message for every binder form.
+    fn binderCellClash(env: Env, cs: CellScope, span: ASpan, name: string, what: string, st: AS) -> AS {
+        if (cs.names.indexOf(name) < 0) return st;
+        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — an arm binder (`.B(v) :>`, `_ v :>`, `<B(v)>`) or a `given v = … :>` binder is a local of its arm, and a local cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: an arm binder shadows only as a nested block does, which never extends to a cell's name; ruled S487 Q11). Rename the binder");
     }
 
     // The same, where an arm is bound in a function body (bindArm / bindArmTyped / bindWhole): the cells
@@ -28397,6 +28426,28 @@ ${
         const cs: CellScope | not = programCellScope(env);
         if (cs is not) return st;
         return armBinderCellClash(env, cs, b, st);
+    }
+
+    // The same for a `given` binder in a function body (resolveGiven); outside one, cellClashesIn.
+    fn fnGivenBinderCellClash(env: Env, span: ASpan, name: string, st: AS) -> AS {
+        if (!isFnCtx(env)) return st;
+        const cs: CellScope | not = programCellScope(env);
+        if (cs is not) return st;
+        return binderCellClash(env, cs, span, name, "the `given` binder", st);
+    }
+
+    // s487-q11q12 (Q11) — a block-form `<match>` arm's binders (`<B(v)>`, §18.0.1) in markup: the cells in
+    // scope are a handler's (handlerCellScope — the program's in the program's markup, a declaration's and
+    // the program's in its renders). In a function body's markup handlerCellScope is not, and bindArm
+    // judges them there (fnArmBinderCellClash), once. The wildcard `<_>` binds nothing (its `(…)` is
+    // E-MATCH-INVALID-ARM).
+    fn matchArmBindersCellClash(env: Env, ae: AElem, st0: AS) -> AS {
+        if (!ae.star && ae.tag == "_") return st0;
+        const cs: CellScope | not = handlerCellScope(env);
+        if (cs is not) return st0;
+        let st: AS = st0;
+        for (const b of ae.binds) { st = armBinderCellClash(env, cs, b, st); }
+        return st;
     }
 
     // s478 r1 — every `return` in a body-top run that is not inside a nested
@@ -29599,6 +29650,7 @@ ${
         if (inst is not || iDecl is not) {
             return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "`given` over a value that is not an instance handle is not in bootstrap slice M2 (O56: writes through it would be errors)");
         }
+        st = fnGivenBinderCellClash(env, s.span, name, st);   // s487-q11q12 (Q11): a `given` binder named like a cell
         const rs: RSym = mint(reservedName(st, env.file, s.span, name), name);
         st = addBind(rs.st, s.nid, BindFact.BGiven(rs.s, inst));
         const narrowed: InstRef = InstRef.Narrowed(rs.s);
@@ -39829,7 +39881,7 @@ ${
     type RMArm:struct = { idx: int, ok: boolean, st: AS }
 
     fn matchBlockArm(env: Env, ae: AElem, sk: PSubj, vs: VariantDef[], wildBefore: boolean, covered: int[], st0: AS) -> RMArm {
-        let st: AS = st0;
+        let st: AS = matchArmBindersCellClash(env, ae, st0);   // s487-q11q12 (Q11): `<B(v)>` named like a cell
         let en: string = "the enum";
         let eh: string = "…";
         const es: Sym | not = sk.es;
@@ -39935,7 +39987,7 @@ ${
         let st: AS = st0;
         for (const k of e.kids) {
             const ae: AElem | not = elemOfANode(k);
-            if (ae is given) st = resolveMatchArmBody(env, ae, st);
+            if (ae is given) st = resolveMatchArmBody(env, ae, matchArmBindersCellClash(env, ae, st));   // s487-q11q12 (Q11)
         }
         return st;
     }
