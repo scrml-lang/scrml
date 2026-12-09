@@ -28241,8 +28241,39 @@ ${
     fn handlerExprCellClashes(env: Env, e: AExpr, st0: AS) -> AS {
         const cs: CellScope | not = handlerCellScope(env);
         if (cs is not) return st0;
+        return markupExprCellClashes(env, cs, e, st0);
+    }
+
+    fn markupExprCellClashes(env: Env, cs: CellScope, e: AExpr, st0: AS) -> AS {
         let st: AS = exprCellClashes(env, cs, e, st0);
         for (const nb of inPlaceExprBlocks(e)) { st = cellClashesIn(env, cs, nb, true, st); }
+        return st;
+    }
+
+    // s487 r1 (#2303 review LOW-1) — the same walk for the OTHER expressions of the markup: a markup
+    // interpolation (`<p>${ [1].map((q: int) => { const v = q; return q; })[0] }</p>`) and the value of an
+    // attribute that is not an event handler (`class=${ … }`, `if=`, `bind:`, a component's prop, `<each
+    // in= key=>` …). Neither is a function body, so a lambda's locals there were never asked (§6.1.3,
+    // §7.3.3 "in any block"). The cells in scope are a handler's (handlerCellScope): the program's in the
+    // program's markup, a declaration's child cells in its renders, none in a function body's markup —
+    // there resolveLocal / bindArm judge them (localCellClash, fnArmBinderCellClash), once. An `on…`
+    // attribute is skipped: resolveHandler walks a handler (handlerExprCellClashes), once.
+    fn interpCellClashes(env: Env, e: AExpr, st0: AS) -> AS {
+        const cs: CellScope | not = handlerCellScope(env);
+        if (cs is not) return st0;
+        return markupExprCellClashes(env, cs, e, st0);
+    }
+
+    fn attrsCellClashes(env: Env, el: AElem, st0: AS) -> AS {
+        const cs: CellScope | not = handlerCellScope(env);
+        if (cs is not) return st0;
+        let st: AS = st0;
+        for (const a of el.attrs) {
+            if (eventName(a.name) == "") {
+                const x: AExpr | not = valueExpr(a.value);
+                if (x is given) st = markupExprCellClashes(env, cs, x, st);
+            }
+        }
         return st;
     }
 
@@ -32379,9 +32410,9 @@ ${
     fn resolveNode(env: Env, n: ANode, st: AS) -> AS {
         const k: ANodeK = n.k;
         return match k {
-            .Elem(e: e) :> resolveElem(env, e, st),
+            .Elem(e: e) :> resolveElem(env, e, attrsCellClashes(env, e, st)),   // s487 r1 (LOW-1)
             .Text(text: t) :> nestedHoistCheck(env, n.span, t, st),        // s478 r1 (H2)
-            .Interp(e: e) :> resolveExpr(env, e, not, st).st,
+            .Interp(e: e) :> resolveExpr(env, e, not, interpCellClashes(env, e, st)).st,   // s487 r1 (LOW-1)
             .DeclNode(d: d) :> addDiag(st, env.file, d.span, "E-BOOTSTRAP-UNSUPPORTED", "a declaration inside markup is not in bootstrap slice M2"),
             .Css(c: c) :> st,
             .Effect(w: w) :> resolveEffect(env, w, st),
