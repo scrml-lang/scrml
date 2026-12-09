@@ -4435,6 +4435,15 @@ ${
         // the if chain, built from the last arm up
         let chain: Block | not = not;
         let k: int = arms.length - 1;
+        // s487-analyze-next4 (g-boot-blockdiverges-exhaustive-match-return-s487): a `match` analyze found
+        // exhaustive (PlainMatch.exhaustive — every value the subject can hold has an arm, so the pick is
+        // always an arm's index) takes its LAST arm as the chain's `else`, untested: the same run, and a
+        // chain whose every arm leaves then leaves on every path in Core too (check.scrml `diverges` —
+        // the value `!{}` arm ending in such a `match`, C-E3).
+        if (m.exhaustive && k >= 0) {
+            chain = plainArmBlock(c, m, arms[k]);
+            k = k - 1;
+        }
         for (; k >= 0; ) {
             const a: AArm = arms[k];
             const test: Expr = Expr.Prim(PrimOp.EqPrim, [Expr.Local(m.pick), Expr.Lit(Literal.Int(k))]);
@@ -4907,7 +4916,7 @@ ${
     // (analyze reports E-ERROR-012 for one that falls through), so it is
     // lowered whole and carries no value.
     fn armBlockBody(c: LC, h: HandledFact, b: ABlock) -> Block {
-        const last: AExpr | not = valueTail(h, b);
+        const last: AExpr | not = valueTail(c, h, b);
         if (last is not) return lowerBlock(c, b);
         const head: ABlock = { nid: b.nid, span: b.span, stmts: b.stmts.slice(0, b.stmts.length - 1) };
         return block(lowerBlock(c, head).stmts.concat(attemptsFor(c, last)));
@@ -4923,18 +4932,23 @@ ${
     }
 
     fn blockValue(c: LC, h: HandledFact, b: ABlock) -> Expr | not {
-        const last: AExpr | not = valueTail(h, b);
+        const last: AExpr | not = valueTail(c, h, b);
         if (last is not) return not;
         return lowerExpr(c, last);
     }
 
     // The last expression of a value-position block arm, else not.
-    fn valueTail(h: HandledFact, b: ABlock) -> AExpr | not {
+    // s487-analyze-next4 (g-boot-blockdiverges-exhaustive-match-return-s487): a trailing `match` analyze
+    // resolved as a STATEMENT (its fact's `stmt` — the arm leaves through it on every path, analyze
+    // blockDiverges / matchArmsDiverge) is not the arm's value: the block is lowered whole, the `match`
+    // as the statement form (evalStmt → plainMatchStmts), so each of its arms' `return` / `fail`
+    // leaves the function.
+    fn valueTail(c: LC, h: HandledFact, b: ABlock) -> AExpr | not {
         if (h.stmt) return not;
         if (b.stmts.length == 0) return not;
         const k: AStmtK = b.stmts[b.stmts.length - 1].k;
         return match k {
-            .Eval(e: x) :> x,
+            .Eval(e: x) :> nonStmtMatch(c, x),
             .Local(name: n) :> not,
             .Return(e: x) :> not,
             .If(cond: x) :> not,
@@ -4948,6 +4962,15 @@ ${
             .Defer(body: d) :> not,
             .Fail(f: x) :> not
         };
+    }
+
+    // `x`, unless it is a `match` analyze resolved as a statement (PlainMatch.stmt).
+    fn nonStmtMatch(c: LC, x: AExpr) -> AExpr | not {
+        const pm: PlainMatch | not = plainFactIn(c.t, x.nid);
+        if (pm is given) {
+            if (pm.stmt) return not;
+        }
+        return x;
     }
 
     // `fail E.V(args)` (analyze's FFail).

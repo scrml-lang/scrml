@@ -24401,9 +24401,9 @@ ${
     // `onclick={ risky }` is a reference too (S441: "the bare `onclick=risky`,
     // `onclick=${risky}`, or `onclick={ risky }`").
     fn bracedHandler(env: Env, b: ABlock, ev: string, ifv: string, st: AS) -> AS {
-        if (ev != "") return eventHandler(env, b, ev, ifv, st);
+        if (ev != "") return eventHandler(env, b, ev, ifv, handlerCellClashes(env, b, st));
         const r: AExpr | not = blockReference(b);
-        if (r is not) return loopChecks(env.file, b, resolveBlock(withLift(env, LiftCtx.NoLift), b, st));   // s469: a handler block is a loop-control boundary (and a `lift` one)
+        if (r is not) return loopChecks(env.file, b, resolveBlock(withLift(env, LiftCtx.NoLift), b, handlerCellClashes(env, b, st)));   // s469: a handler block is a loop-control boundary (and a `lift` one)
         return handlerReference(env, r, resolveBlock(withFnRef(withLift(env, LiftCtx.NoLift), r.nid), b, st));
     }
 
@@ -26111,7 +26111,7 @@ ${
             .Continue(label: x) :> true,
             .If(cond: c, thenB: t, elseB: el) :> armBlockLeaves(t) && armElseLeaves(el),
             .For(f: lf) :> loopNeverCompletes(lf),
-            .Eval(e: x) :> false,
+            .Eval(e: x) :> matchArmsLeave(x),
             .Local(name: n) :> false,
             .Given(name: n) :> false,
             .Lift(what: x) :> false,
@@ -26124,6 +26124,17 @@ ${
     fn armElseLeaves(el: ABlock | not) -> boolean {
         if (el is not) return false;
         return armBlockLeaves(el);
+    }
+
+    // s487 (lane s487-analyze-next4; g-boot-arm-leaves-through-stmt-match-s487) — a statement `match`
+    // leaves the arm when every arm of it does (exhaustiveLeaveArms, shared with blockDiverges).
+    fn matchArmsLeave(x: AExpr) -> boolean {
+        const bs: ABlock[] = exhaustiveLeaveArms(x);
+        if (bs.length == 0) return false;
+        for (const b of bs) {
+            if (!armBlockLeaves(b)) return false;
+        }
+        return true;
     }
 
     // s486 — does this value-position arm run statements (a `{ … }` holding a statement, or a
@@ -27367,7 +27378,11 @@ ${
         // `defer` in a STATEMENT-position arm stays legal (above).
         const dsp: AStmt | not = directDefer(b);
         if (dsp is given) return addDiag(resolveArmStmts(env, a, b, st0), env.file, dsp.span, "E-DEFER-UNSUPPORTED-SITE", "a `defer` directly in an arm whose result is used as a value (" + whereLabel(cx.what) + ") — the deferred block would capture the arm's result (§19.16.2). Handle the call as a statement and keep the `defer` in its arm, or move the `defer` to the enclosing block");
-        if (blockDiverges(b)) return resolveBlock(env, b, st0);
+        // s487-analyze-next4: a ONE-statement arm `{ match k { … }; }` keeps the single-expression reading
+        // (oneEvalOf; #2289 r1 R6 — the `match` IS the arm's value, judged as one), as its `match`-arm twin
+        // reads it first (armValueKind); only a trailing `match` AFTER other statements leaves the arm here
+        // through blockDiverges (matchArmsDiverge).
+        if (oneEvalOf(b) is not && blockDiverges(b)) return resolveBlock(env, b, st0);
         if (braceValueUnbuilt(a, b)) return braceValueDiag(env, a, b, st0);
         const n: int = b.stmts.length;
         if (n == 0) return fallsThrough(env, a, cx, st0);
@@ -27710,7 +27725,7 @@ ${
             .Return(e: x) :> true,
             .Fail(f: x) :> true,
             .If(cond: c, thenB: t, elseB: el) :> blockDiverges(t) && elseDiverges(el),
-            .Eval(e: x) :> false,
+            .Eval(e: x) :> matchArmsDiverge(x),
             .Local(name: n) :> false,
             .Given(name: n) :> false,
             .For(f: lf) :> loopNeverCompletes(lf),
@@ -27726,6 +27741,45 @@ ${
     fn elseDiverges(el: ABlock | not) -> boolean {
         if (el is not) return false;
         return blockDiverges(el);
+    }
+
+    // s487 (lane s487-analyze-next4; g-boot-blockdiverges-exhaustive-match-return-s487) — a statement
+    // `match` leaves the function when every arm does (exhaustiveLeaveArms).
+    fn matchArmsDiverge(x: AExpr) -> boolean {
+        const bs: ABlock[] = exhaustiveLeaveArms(x);
+        if (bs.length == 0) return false;
+        for (const b of bs) {
+            if (!blockDiverges(b)) return false;
+        }
+        return true;
+    }
+
+    // s487 (lane s487-analyze-next4; g-boot-blockdiverges-exhaustive-match-return-s487 and its twin
+    // g-boot-arm-leaves-through-stmt-match-s487) — the arm blocks of a statement `match` that takes
+    // every value, for blockDiverges (the function) and armBlockLeaves (the arm) to ask whether each
+    // leaves. §18.4: "A leaving arm (a leave-stmt, or a block that leaves on every path) contributes
+    // no type to the arm unification" — a block whose last statement is such a `match` leaves on every
+    // path, exactly as one ending in `if (c) { return 1; } else { return 2; }` does. [] (no answer)
+    // when it is not one: not a plain `match` (a `!{}` guard's subject may succeed, so it completes);
+    // an EXPRESSION arm (it is a value — the statement completes); or arms that do not take every
+    // value, by the same reading of the patterns as matchEndsPath (armsExhaustive: an `else` / `_`
+    // arm; variant arms only, whose coverage resolveMatch enforces — E-TYPE-020 / E-MATCH-012 — so a
+    // `match` missing one is refused there; literal arms holding both `true` and `false`). A literal
+    // `match` with no wildcard may fall through (W-MATCH-002), so it never leaves.
+    fn exhaustiveLeaveArms(x: AExpr) -> ABlock[] {
+        const h: AHandled | not = handledOf(x.k);
+        if (h is not) return [];
+        const arms: AArm[] | not = matchArmsOf(h.how);
+        if (arms is not) return [];
+        if (arms.length == 0) return [];
+        if (!armsExhaustive(arms)) return [];
+        let out: ABlock[] = [];
+        for (const a of arms) {
+            const bs: ABlock[] = armBlockOf(a.body);
+            if (bs.length == 0) return [];
+            out = out.concat(bs);
+        }
+        return out;
     }
 
     // =========================================================================
@@ -28066,7 +28120,7 @@ ${
         if (!inProgramCtx(env) || env.own != "") {
             return addDiag(st0, env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "statements here are not in the bootstrap — only a `<program>` / `<page>` body top runs statements (§40.8)");
         }
-        return resolveRunEnv(env, b, st0).st;
+        return runCellClashes(env, b, resolveRunEnv(env, b, st0).st);
     }
 
     // s478-boot-run-locals — a run resolved in the program body (resolveNodes): the env its
@@ -28083,6 +28137,95 @@ ${
             st = addDiag(st, env.file, sp, "E-STMT-RETURN-OUTSIDE-FUNCTION", "`return` outside a function — body-top statements (and a `${ … }` at a `<program>` / `<page>` body top) run in place once at mount; they are not a function body, so there is nothing to return from (§34, §40.8). Remove the `return`, or put the statements in a function");
         }
         return { env: r0.env, st: loopChecks(env.file, b, st) };
+    }
+
+    // s487-analyze-next4 (g-bootstrap-local-shadows-state-accepted-s469) — a LOCAL named like a cell
+    // outside a function body, beside the program cell of its name: in a body-top run's NESTED block (an
+    // `if` / `else` / loop body, a counted head's `let`, a `match` / `!{}` arm, a `given` / `defer` body),
+    // in an inline handler's block (`onclick=${ … }`, at any depth), in a lambda's body there, and a
+    // `for … of` binder in any of them. §6.1.3: "A local identifier declaration uses the same name as a
+    // registered state cell in scope. Local names cannot shadow state names" (E-NAME-COLLIDES-STATE);
+    // §7.3.3: shadowing in a nested block "never extends to a reactive cell's name: a local named like a
+    // cell in scope, in any block, is `E-NAME-COLLIDES-STATE` (§6.1.3; S473 D14 …)". A function body's
+    // locals and loop binders (a lambda's inside one included) are judged where they are resolved
+    // (localCellClash — resolveLocal, resolveForLocal, resolveIter: "a for-of binder is a function-body
+    // const/let"); a run or a handler is not a function body (isFnCtx), so its locals were never asked.
+    // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — dupConsts reports them
+    // (§7.6.1), so `top` is false for a run and they are not re-reported here. A runtime `^{}` block is
+    // not walked: it is emitted as a function whose captured bindings exclude cells, and "A body-LOCAL of
+    // any name (a `let` / `const` the body itself declares) is admitted" (§22.12, S458 review round 3).
+    // A parameter (a lambda's
+    // included) is never a local here (S487 ⚑ OPEN under §6.1.3: not refused). Only where the program's
+    // cells are the cells in scope (resolveRun's condition: the program's markup, not a declaration's
+    // renders).
+    fn runCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
+        const pi: DeclInfo | not = programInfo(env);
+        if (pi is not) return st0;
+        return cellClashesIn(env, pi, b, false, st0);
+    }
+
+    fn handlerCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
+        if (!inProgramCtx(env) || env.own != "") return st0;
+        const pi: DeclInfo | not = programInfo(env);
+        if (pi is not) return st0;
+        return cellClashesIn(env, pi, b, true, st0);
+    }
+
+    // Every local of `b` (its own statements' only when `top`), at any depth of its in-place blocks and
+    // of the lambda bodies its expressions hold.
+    fn cellClashesIn(env: Env, pi: DeclInfo, b: ABlock, top: boolean, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const s of b.stmts) {
+            if (top) {
+                const nm: string = localNameOf(s);
+                if (nm != "") st = runCellClash(env, pi, s.span, nm, "the local", st);
+            }
+            st = forBinderCellClash(env, pi, s, st);
+            for (const nb of runInPlaceBlocks(s)) { st = cellClashesIn(env, pi, nb, true, st); }
+            for (const e of stmtExprs(s)) {
+                for (const lb of lambdaBlocksIn(e)) { st = cellClashesIn(env, pi, lb, true, st); }
+            }
+        }
+        return st;
+    }
+
+    // The blocks of the lambdas in `e` (not through one — a lambda's own body is walked as a block): a
+    // block lambda's body, and the in-place arm blocks of an expression lambda's body.
+    fn lambdaBlocksIn(e: AExpr) -> ABlock[] {
+        const lb: ABlock | not = lambdaBlock(e);
+        if (lb is given) return [lb];
+        let out: ABlock[] = [];
+        const body: AExpr | not = lambdaBody(e);
+        if (body is given) out = inPlaceExprBlocks(body);
+        for (const x of exprKids(e)) { out = out.concat(lambdaBlocksIn(x)); }
+        return out;
+    }
+
+    // A `for (x of …)` binder: a `const` / `let` local of the loop body (§49.3.5).
+    fn forBinderCellClash(env: Env, pi: DeclInfo, s: AStmt, st: AS) -> AS {
+        const k: AStmtK = s.k;
+        const lf: AFor | not = match k {
+            .For(f: f) :> f,
+            // no-default-arm: one question of a statement — is it a loop
+            _ :> not
+        };
+        if (lf is not) return st;
+        const h: AForHead = lf.head;
+        const bd: ABind | not = match h {
+            .HIter(bind: x) :> x,
+            .HForever :> not,
+            .HCond(cond: c) :> not,
+            .HCounted(init: i) :> not
+        };
+        if (bd is not) return st;
+        return runCellClash(env, pi, bd.span, bd.name, "the loop binder", st);
+    }
+
+    fn runCellClash(env: Env, pi: DeclInfo, span: ASpan, name: string, what: string, st: AS) -> AS {
+        for (const f of pi.fields) {
+            if (f.sym.hint == name) return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of the cell `@" + name + "` — a local outside a function body (in a nested block of a body-top run, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
+        }
+        return st;
     }
 
     // s478 r1 — every `return` in a body-top run that is not inside a nested
@@ -31618,6 +31761,7 @@ ${
                 const r: RB = resolveRunEnv(nenv, rb, st);
                 st = r.st;
                 if (runMetaOf(n) != "") st = addPending(st, PendRule.MetaBlock(rb, env.file));   // s482 (s482-effect-host)
+                if (runMetaOf(n) == "") st = runCellClashes(nenv, rb, st);                       // s487-analyze-next4: not a runtime `^{}` (§22.12: "A body-LOCAL of any name … is admitted")
                 let added: LocalB[] = [];
                 let i = 0;
                 for (const l of r.env.locals) {
