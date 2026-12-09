@@ -130,6 +130,11 @@ describe("s487-analyze-next5 — #2299 NIT-1 pins: walks the clash check reaches
     const r = codes(H1(`@xs = @xs.map((x: int) => { const v = x; return v; })`));
     expect(r.filter((c) => c === C).length).toBe(1);
     expect(codes(H1(`@xs = @xs.map((x: int) => { const w = x; return w; })`))).not.toContain(C);
+    // the unquoted (Bare) and parenthesized (Paren) handler values, a call holding a block lambda
+    const H2 = (attr) => `<program>\nlet <v:string="x"/>\nfunction keep(ys: int[]) { @v = "k"; }\n<button onclick=${attr}>b</button>\n<p>\${@v}</p>\n</program>\n`;
+    expect(codes(H2(`keep([1, 2].map((x: int) => { const v = x; return v; }))`))).toEqual([C]);
+    expect(codes(H2(`(keep([1, 2].map((x: int) => { const v = x; return v; })))`))).toEqual([C]);
+    expect(codes(H2(`keep([1, 2].map((x: int) => { const w = x; return w; }))`))).toEqual([]);
     // the arrow handler `${() => { … }}` keeps one report
     expect(codes(`<program>\nlet <v:string="x"/>\n<button onclick=\${() => { const v = 1; }}>b</button>\n<p>\${@v}</p>\n</program>\n`)).toEqual([C]);
   });
