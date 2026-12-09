@@ -17467,6 +17467,8 @@ ${
         // the pending run of display text, [badStart, badEnd)
         let badStart: int = -1;
         let badEnd: int = -1;
+        // s487 (Q13) — the pending run holds a statement whose `-` / `+` has the `not` literal on its left
+        let badNotSign = false;
         let resume: int = -1;
         let going = true;
         for (; going; ) {
@@ -17476,14 +17478,14 @@ ${
             } else if (isP(t, ";")) {
                 // §7.2.2 rule 6: "`;` is never text": the terminator (an empty statement)
                 if (chainLine >= 0 && stmts.length > chainLen) {
-                    t = proseDiag(t, mp.src, ctx, badStart, badEnd);
+                    t = proseDiag(t, mp.src, ctx, badStart, badEnd, badNotSign);
                     badStart = -1;
                 }
                 t = adv(t);
                 chainLine = -1;
             } else if (bodyTopDisplayAt(mp.src, t)) {
                 const fr: RItems = runItem(t, runStart, stmts);
-                const fb: TP = proseDiag(fr.tp, mp.src, ctx, badStart, badEnd);
+                const fb: TP = proseDiag(fr.tp, mp.src, ctx, badStart, badEnd, badNotSign);
                 items = items.concat(fr.items);
                 stmts = [];
                 runStart = -1;
@@ -17497,7 +17499,7 @@ ${
                     // the open chain on the line before is settled (its statements stand):
                     // the display run before it is final
                     if (chainLine >= 0 && stmts.length > chainLen) {
-                        t = proseDiag(t, mp.src, ctx, badStart, badEnd);
+                        t = proseDiag(t, mp.src, ctx, badStart, badEnd, badNotSign);
                         badStart = -1;
                     }
                     chain = t;
@@ -17514,7 +17516,11 @@ ${
                     const from2: int = cur(chain).start;
                     stmts = stmts.slice(0, chainLen);
                     if (stmts.length == 0) runStart = -1;
-                    if (badStart < 0) badStart = from2;
+                    if (badStart < 0) {
+                        badStart = from2;
+                        badNotSign = false;
+                    }
+                    if (stmtNotSign(r.s)) badNotSign = true;
                     badEnd = r.tp.toks[r.tp.i - 1].end;
                     t = { toks: r.tp.toks, i: r.tp.i, nid: r.tp.nid, diags: chain.diags, file: r.tp.file, ns: r.tp.ns, inFn: r.tp.inFn };
                     chainLine = -1;
@@ -17539,7 +17545,11 @@ ${
                         resume = nl;
                         going = false;
                     }
-                    if (badStart < 0) badStart = from;
+                    if (badStart < 0) {
+                        badStart = from;
+                        badNotSign = false;
+                    }
+                    if (stmtNotSign(r.s)) badNotSign = true;
                     badEnd = last;
                     chainLine = -1;
                 } else {
@@ -17549,7 +17559,7 @@ ${
                     // a statement that ended with its `;` (or is block-like) closes the
                     // chain: it can no longer be read back as display text
                     if ((t.i > 0 && tk(t.toks[t.i - 1], ";")) || !needsSemi(r.s)) {
-                        t = proseDiag(t, mp.src, ctx, badStart, badEnd);
+                        t = proseDiag(t, mp.src, ctx, badStart, badEnd, badNotSign);
                         badStart = -1;
                         chainLine = -1;
                     }
@@ -17558,7 +17568,7 @@ ${
             }
         }
         const fr2: RItems = runItem(t, runStart, stmts);
-        const fb2: TP = proseDiag(fr2.tp, mp.src, ctx, badStart, badEnd);
+        const fb2: TP = proseDiag(fr2.tp, mp.src, ctx, badStart, badEnd, badNotSign);
         const back: MP = backToMarkup(mp, fb2);
         if (resume >= 0) return { items: items.concat(fr2.items), mp: mAt(back, resume) };
         return { items: items.concat(fr2.items), mp: mAt(back, cur(fb2).start) };
@@ -17731,14 +17741,104 @@ ${
         return true;
     }
 
+    // s487 (ruling:user-voice-scrml.md-S487-q13-not-minus-hint, owner "C, go") — `not -5`
+    // stays the binary `not - 5` (§7.2.2 rule 4, §42.1; notPrimary / notOperandAt take no
+    // `-` / `+` as an operand start), so at a body top it is literal-only display text
+    // (§40.8). When a dropped statement holds a binary `-` / `+` whose LEFT operand is the
+    // `not` literal itself (`not -5;`, `not + 5`, `1 + (not - 5)`; never a name that merely
+    // holds `not`), its E-UNQUOTED-DISPLAY-TEXT gains the hint. Parentheses leave no node,
+    // so `(not) - 5` gets it too: its left side is `not` all the same.
+    fn stmtNotSign(s: AStmt) -> boolean {
+        const x: AExpr | not = stmtExpr(s);
+        if (x is given) return exprNotSign(x);
+        return false;
+    }
+
+    fn exprNotSign(e: AExpr) -> boolean {
+        const k: AExprK = e.k;
+        return match k {
+            .Binary(op: o, l: l, r: r) :> ((o == BinOp.Sub || o == BinOp.Add) && isNotLitE(l)) || exprNotSign(l) || exprNotSign(r),
+            .Unary(op: o, e: x) :> exprNotSign(x),
+            .Ternary(test: c, yes: y, no: n) :> exprNotSign(c) || exprNotSign(y) || exprNotSign(n),
+            .ArrayLit(elems: es) :> anyNotSign(es),
+            .Template(quasis: qs, slots: ss) :> anyNotSign(ss),
+            .Num(raw: r) :> false,
+            .Str(v: s) :> false,
+            .Bool(v: b) :> false,
+            .NotLit :> false,
+            .Call(callee: c) :> false,
+            .Assign(target: t) :> false,
+            .Sql(q: q) :> false,
+            .Handled(h: h) :> false,
+            .Recovered :> false,
+            .Name(name: n) :> false,
+            .At(name: n) :> false,
+            .AtItem :> false,
+            .Variant(name: n) :> false,
+            .Lambda(params: ps) :> false,
+            .BlockLambda(params: ps) :> false,
+            .Member(obj: o) :> false,
+            .ObjectLit(props: ps) :> false,
+            .Spread(e: x) :> false,
+            .Index(obj: o, idx: i) :> false,
+            .HashRef(id: hr0) :> false,
+            .Foreign(f: fb0) :> false
+        };
+    }
+
+    fn anyNotSign(es: AExpr[]) -> boolean {
+        for (const x of es) { if (exprNotSign(x)) return true; }
+        return false;
+    }
+
+    fn isNotLitE(e: AExpr) -> boolean {
+        const k: AExprK = e.k;
+        return match k {
+            .NotLit :> true,
+            .Num(raw: r) :> false,
+            .Str(v: s) :> false,
+            .Bool(v: b) :> false,
+            .Unary(op: o, e: x) :> false,
+            .Binary(op: o, l: l, r: r) :> false,
+            .Ternary(test: c, yes: y, no: n) :> false,
+            .ArrayLit(elems: es) :> false,
+            .Template(quasis: qs, slots: ss) :> false,
+            .Call(callee: c) :> false,
+            .Assign(target: t) :> false,
+            .Sql(q: q) :> false,
+            .Handled(h: h) :> false,
+            .Recovered :> false,
+            .Name(name: n) :> false,
+            .At(name: n) :> false,
+            .AtItem :> false,
+            .Variant(name: n) :> false,
+            .Lambda(params: ps) :> false,
+            .BlockLambda(params: ps) :> false,
+            .Member(obj: o) :> false,
+            .ObjectLit(props: ps) :> false,
+            .Spread(e: x) :> false,
+            .Index(obj: o, idx: i) :> false,
+            .HashRef(id: hr0) :> false,
+            .Foreign(f: fb0) :> false
+        };
+    }
+
+    // the same text as analyze.scrml notSignHintText (the E-OPERATOR-OPERAND-TYPE report)
+    fn notSignHintText() -> string {
+        return " — `not` is the absence value, not negation; to negate, use `!` (§42.1, §42.10)";
+    }
+
     // The pending run of display text [start, end) as ONE E-UNQUOTED-DISPLAY-TEXT
-    // (nothing when start < 0).
-    fn proseDiag(tp: TP, src: string, ctx: string, start: int, end: int) -> TP {
+    // (nothing when start < 0). `notSign`: the run holds a `not - 5` / `not + 5`
+    // statement (stmtNotSign), so the report gains notSignHintText.
+    fn proseDiag(tp: TP, src: string, ctx: string, start: int, end: int, notSign: boolean) -> TP {
         if (start < 0) return tp;
         const tag: string = ctx == "page" ? "page" : "program";
         const text: string = src.substring(start, end).trim();
         const quoted: string = "\"" + text.split("\\").join("\\\\").split("\"").join("\\\"") + "\"";
-        const d: Diag = newDiag("E-UNQUOTED-DISPLAY-TEXT", "display text in a `<" + tag + ">` body is declared — a markup element (`<p>" + text + "</p>`) or a quoted display-text literal (`" + quoted + "`): a bare run there is code, and this one is not valid code (§40.8, §4.18.7)", tp.file, mkSpan(start, end));
+        let msg: string = "display text in a `<" + tag + ">` body is declared — a markup element (`<p>" + text + "</p>`) or a quoted display-text literal (`" + quoted + "`): a bare run there is code, and this one is not valid code (§40.8, §4.18.7)";
+        if (notSign) msg = msg + notSignHintText();
+        const d: Diag = newDiag("E-UNQUOTED-DISPLAY-TEXT", msg, tp.file, mkSpan(start, end));
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: tp.diags.concat([d]), file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
