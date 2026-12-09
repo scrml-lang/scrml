@@ -3059,6 +3059,9 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     regexClass: ['const f = (s) => { const r = /[/"]/; const v = 1; return v }', TEXT_WHAT, "local"],
     handlerSqSlash: ["<button onclick=${ () => { const s = '//'; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
     handlerSqBlockComment: ["<button onclick=${ () => { const s = '/*'; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    // a quote inside a comment is not a string opener (mutant R2); a regex after `return` (mutant R2f)
+    handlerCommentQuote: ["<button onclick=${ () => { const w = 1 /* don't */; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    regexAfterReturn: ['const f = (s) => { if (s) { return /"/.test(s) } const v = 1; return v }', TEXT_WHAT, "local"],
     forOfIterLambda: ["for (const x of [1].map(() => { const v = 1; return v })) { }", TEXT_WHAT, "local"],
     forCCondLambda: ["for (let i = 0; i < [1].map(() => { const v = 1; return v }).length; i = i + 1) { }", TEXT_WHAT, "local"],
     forCUpdateLambda: ["for (let i = 0; i < 2; i = [1].map(() => { let v = 1; return v }).length) { }", TEXT_WHAT, "local"],
@@ -3146,7 +3149,7 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   // single-quoted string holding declaration text (NIT-1's `/let v/`), a cell read in a pattern default
   // (NIT-1), a member in a pattern default (mutant R3)
   test("#2300 r1 decoys: regex / single-quoted declaration text, `@v` / `o.v` in a pattern default: the cell is rewritten", () => {
-    for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }"]) {
+    for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }", "<button onclick=${ () => { /* const v = 1 */ return 1 } }>b</button>"]) {
       const r = fix(srcOf(pre), { verify: false });
       expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
@@ -3160,6 +3163,12 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       expect([pre, d.length]).toEqual([pre, 1]);
       expect(d[0].reason).toContain(TEXT_WHAT);
     }
+  });
+
+  test("#2300 r1 (mutant R2): a line comment holding declaration text in a handler is blanked", () => {
+    const r = fix(wrapP(`<button onclick=\${ () => {\n  // const v = 1\n  return 1\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
   });
 
   test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is not a binder", () => {
