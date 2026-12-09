@@ -1816,9 +1816,60 @@ function elementEnd(s, op) {
  *  bool, `not`, or a bare variant `.X` — a qualified variant `T.X` is checked against the enum names. */
 const NO_READ_VALUE = /^(?:-?\d[\w.]*|"[^"\n\\]*"|'[^'\n\\]*'|true|false|not|\.[A-Za-z_$][\w$]*|([A-Za-z_$][\w$]*)\.[A-Za-z_$][\w$]*)$/;
 
+/** `type T:enum` declarations in CODE (comments and string literals blanked, #2267 NIT-2): names. */
+function codeEnumDecls(source, exportedOnly) {
+  const t = blankStrings(blankComments(source));
+  const out = new Set();
+  const re = exportedOnly ? /\bexport\s+type\s+([A-Za-z_$][\w$]*)\s*:\s*enum\b/g : /\btype\s+([A-Za-z_$][\w$]*)\s*:\s*enum\b/g;
+  for (const m of t.matchAll(re)) out.add(m[1]);
+  if (exportedOnly) {
+    // `type E:enum` + a local `export { E }` / `export { E as F }` list (no `from`): exported as written
+    const declared = codeEnumDecls(source, false);
+    for (const m of t.matchAll(/\bexport\s*\{([^}]*)\}(?!\s*from\b)/g)) {
+      for (const piece of m[1].split(",")) {
+        const pm = /^\s*([A-Za-z_$][\w$]*)\s*(?:as\s+([A-Za-z_$][\w$]*)\s*)?$/.exec(piece);
+        if (pm && declared.has(pm[1])) out.add(pm[2] ?? pm[1]);
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * Is every §66 declaration in `sources` one that reads NOTHING — no cell, no local, no function — save
- * `reset-on=[…]` entries? A §66 declaration hides from impl#1 what it reads (impl#1's tree holds it as
+ * The enum type names `T` a `T.X` value in file `path` can name (s66ReadsNothing): every `type T:enum`
+ * the file declares in code, and every LOCAL name a named import binds (`import { T }`, `{ E as T }`)
+ * whose source impl#1's resolver resolves to another of `entries` that exports `type E:enum`. Fail
+ * closed — a default / namespace import, a re-export chain, a target not among `entries`, or a file
+ * impl#1's front end cannot read adds nothing.
+ */
+function enumsInScope(path, source, parseSource, entries) {
+  const out = codeEnumDecls(source, false);
+  const ast = frontEndMemo(path, parseSource)?.ast;
+  if (!ast) return out;
+  const imports = new Set(Array.isArray(ast.imports) ? ast.imports : []);
+  walkAst(ast, (n) => { if (n.kind === "import-decl") imports.add(n); });
+  for (const n of imports) {
+    if (!n || typeof n.source !== "string" || typeof n.raw !== "string") continue;
+    let target;
+    try { target = resolveModulePathNative(n.source, path); } catch { continue; }
+    if (typeof target !== "string" || !isAbsolute(target)) continue;
+    const from = entries.find((e) => e.path === target && e.path !== path && typeof e.source === "string");
+    if (!from) continue;
+    const exported = codeEnumDecls(from.source, true);
+    // the braced clause only (named imports); `type` before a name is a modifier, not the name
+    const clause = (/^\s*import\s+(?:type\s+)?\{([\s\S]*?)\}\s*from\s*["']/.exec(n.raw) ?? [])[1];
+    if (clause === undefined) continue;
+    for (const piece of clause.split(",")) {
+      const pm = /^\s*(?:type\s+)?([A-Za-z_$][\w$]*)\s*(?:as\s+([A-Za-z_$][\w$]*)\s*)?$/.exec(piece);
+      if (pm && exported.has(pm[1])) out.add(pm[2] ?? pm[1]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Is every §66 declaration in `entries` (`{ path, source, parseSource? }` — each project file) one
+ * that reads NOTHING — no cell, no local, no function — save `reset-on=[…]` entries? A §66 declaration hides from impl#1 what it reads (impl#1's tree holds it as
  * a markup element), so an undecided `int`-valued cell is refused wherever one MAY stand (HALF_MIGRATED,
  * S486). One that reads nothing hides no `int` use and no `/` of any legacy cell:
  *   - a `reset-on=` entry is a read that carries no type (§6.8.4 rule 2: an entry is a cell, not a
@@ -1826,14 +1877,19 @@ const NO_READ_VALUE = /^(?:-?\d[\w.]*|"[^"\n\\]*"|'[^'\n\\]*'|true|false|not|\.[
  *   - a literal / a declared enum's variant reads nothing at all (S487 fix-translator3 item 1 — the same
  *     argument, wider). What flows INTO such a cell is still in impl#1's tree, and a cell impl#1 does
  *     not see declared is a sink "whose type this run does not write" (classify → unclear): refused.
- * True ONLY when, in every source:
+ * True ONLY when, in every file:
  *   - every S66_OPENER_RE match lies inside a `<`-led §66 opener the scanner closes (a typed attribute
  *     on another element — a component's attribute whose callers' values are hidden — never clears);
  *   - with its grammar-exact `reset-on=` lists blanked, the opener holds no `@`, `(`, `[`, `{` or
  *     backtick, and reads as `<name[:T][=V] flag…>` where `V` (and each flag's `=V`) is NO_READ_VALUE —
- *     a qualified `T.X` only for a `T` some source declares `type T:enum` IN CODE (comments and string
- *     literals blanked, #2267 NIT-2). Still a text test, not a resolution of `T`: a `type T:enum` in a
- *     project file this one does not import counts too — the use walk's coverage is the guard there;
+ *     a qualified `T.X` only for a `T` declared `type T:enum` IN CODE (comments and string literals
+ *     blanked, #2267 NIT-2) in THAT file, or named-imported into it (`import { T }` / `{ E as T }`, an
+ *     import impl#1's front end holds and its resolver resolves) from another source of the project that
+ *     declares and exports `type E:enum` (`export type E:enum`, or `E` in a local `export { … }` list) —
+ *     `enumsInScope` (#2293 NIT-2 residue, s487-fix-translator6: a `type T:enum` in a project file this one
+ *     does not import counted too). Fail closed: a default / namespace import, a re-export chain, a
+ *     target outside `sources`, or an import impl#1 cannot read clears nothing. Still a text test of the
+ *     declaration, not a type resolution;
  *   - its body (to its closer) holds no `@`, no `${`, no call (`name(`) and no backtick (no call can pass
  *     a value anywhere from it — a name it passed is covered by the use walk's coverage, this is
  *     belt-and-braces); a parenthesised variant set (`rule=(.Shipped | .Draft)`, §51) is not a call.
@@ -1843,21 +1899,15 @@ const NO_READ_VALUE = /^(?:-?\d[\w.]*|"[^"\n\\]*"|'[^'\n\\]*'|true|false|not|\.[
  * The OPENERS are read as raw text, nothing masked (a comment counts): coarse on purpose — a false negative
  * only refuses. The enum names are not (a comment there would be a false POSITIVE, which clears).
  */
-function s66ReadsNothing(sources) {
+function s66ReadsNothing(entries) {
   const re = new RegExp(S66_OPENER_RE.source, "g");
-  const enumNames = new Set();
-  for (const s of sources) {
-    if (typeof s !== "string") continue;
-    // comments and string literals blanked first (#2267 NIT-2): `type T:enum` in a comment or a string
-    // declares nothing, so `T.X` on a const object `T` is not cleared by it
-    for (const m of blankStrings(blankComments(s)).matchAll(/\btype\s+([A-Za-z_$][\w$]*)\s*:\s*enum\b/g)) enumNames.add(m[1]);
-  }
-  const noRead = (v) => {
-    const m = NO_READ_VALUE.exec(v);
-    return !!m && (!m[1] || enumNames.has(m[1]));
-  };
-  for (const s of sources) {
+  for (const { path, source: s, parseSource } of entries) {
     if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
+    const enumNames = enumsInScope(path, s, parseSource ?? s, entries);
+    const noRead = (v) => {
+      const m = NO_READ_VALUE.exec(v);
+      return !!m && (!m[1] || enumNames.has(m[1]));
+    };
     const lists = resetOnAttrs(s).attrs;
     const opens = [];
     for (let m = re.exec(s); m; m = (re.lastIndex = m.index + 1, re.exec(s))) {
@@ -4312,7 +4362,12 @@ export function fixS66(source, opts = {}) {
   // `reset-on=[…]` entries, which are typeless reads (S487 item 2, §6.8.4 rule 6: a §66 engine
   // resetting on a legacy cell; S487 fix-translator3 item 1: one that reads nothing at all). ⚠ INTERIM
   // (s66ReadsNothing): a §66 declaration that may READ something keeps S486's over-refusal.
-  const halfMigratedClear = halfMigrated && s66ReadsNothing(rawSources);
+  // (per file: a `T.X` clears only for an enum `T` that file declares or imports — enumsInScope)
+  const halfMigratedClear = halfMigrated && s66ReadsNothing([
+    { path: resolve(filePath), source: src, parseSource: rd },
+    ...project.map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
+    ...scanOnly.map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
+  ]);
   const HALF_MIGRATED = "the file / project may already hold a §66 declaration (an opener or a typed attribute), and impl#1's tree does not show what one reads — an `int` use or a `/` on the cell may be hidden there";
 
   // ---- declarations ----------------------------------------------------------------------------

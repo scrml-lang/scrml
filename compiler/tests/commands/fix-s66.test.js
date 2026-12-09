@@ -2768,6 +2768,34 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
     expect(reasons30(ok)).toBe("");
   });
 
+  // s487-fix-translator6 (#2293 NIT-2 residue): `T.X` clears only for an enum `T` the opener's OWN file
+  // declares or named-imports from a project file that exports it — not one any project file declares.
+  describe("`T.X` reads an enum only in scope of the opener's file (enumsInScope)", () => {
+    const LIB = "${ export type Phase:enum = { A, B } }\n";
+    const opener = (pre, t = "Phase") => wrapP(`${pre}<n> = 5\nlet <ph:${t}=${t}.A/>\n<p>\${@n}</p>`);
+    const IMP = `\${ import { Phase } from "./lib.scrml" }\n`;
+    const CASES = {
+      // [source, auxSources, clears]
+      declaredInAnUnimportedFile: [opener(""), { "lib.scrml": LIB }, false],
+      importedByAnotherFileOnly: [opener(""), { "lib.scrml": LIB, "other.scrml": IMP }, false],
+      imported: [opener(IMP), { "lib.scrml": LIB }, true],
+      importedAlias: [opener(`\${ import { Phase as P } from "./lib.scrml" }\n`, "P"), { "lib.scrml": LIB }, true],
+      aliasUsedByItsImportedName: [opener(`\${ import { Phase as P } from "./lib.scrml" }\n`), { "lib.scrml": LIB }, false],
+      importedButNotExported: [opener(IMP), { "lib.scrml": "${ type Phase:enum = { A, B }\n export const x = 1 }\n" }, false],
+      exportedByALocalList: [opener(IMP), { "lib.scrml": "${ type Phase:enum = { A, B }\n export { Phase } }\n" }, true],
+      exportedInAComment: [opener(IMP), { "lib.scrml": "${ // export type Phase:enum = { A }\n const Phase = { A: 5 }\n export { Phase } }\n" }, false],
+      importedNamespace: [opener(`\${ import * as Phase from "./lib.scrml" }\n`), { "lib.scrml": LIB }, false],
+    };
+    for (const [name, [src, aux, clears]] of Object.entries(CASES)) {
+      test(`${name}: ${clears ? "clears" : "keeps the S486 over-refusal"}`, () => {
+        const r = fix(src, { auxSources: aux, verify: false });
+        expect([name, r.output.includes("<n:number=5/>")]).toEqual([name, clears]);
+        expect([name, reasons30(r).includes("int`-valued cell")]).toEqual([name, !clears]);
+        expect(fix(r.output, { auxSources: aux, verify: false }).output).toBe(r.output);
+      });
+    }
+  });
+
   test("a §66 engine whose body holds a parenthesised variant set (`rule=(.A | .B)`, §51) reads nothing — not a call (conformance reset-on-engine-refused-*)", () => {
     const src = wrapP(`type Order:enum = { Draft, Placed, Shipped }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed/>\n  <Placed rule=(.Shipped | .Draft)/>\n  <Shipped/>\n</>\n<p>\${@customer}</p>`);
     expect(twice30(src).output).toContain("let <customer:number=0/>");
