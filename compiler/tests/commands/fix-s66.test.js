@@ -3077,6 +3077,42 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     catchParam: ["try { } catch (v) { }", "a `catch` parameter", "undecided"],
     catchInArrow: ["const f = () => { try { } catch (v) { } }", "a `catch` parameter", "undecided"],
     ifFn: ["if (true) { function v() { return 1 } }", "a function", "undecided"],
+    // #2300 r2 HIGH-1: a member / cell / variable NAMED like a regex-prefix keyword (`o.new`, `o.delete`,
+    // `size.in` — impl#1's raw text spaces it `size . in` —, `@in`, a variable `of`) is a name: the `/`
+    // after it is a division, not a regex blanking the `const v` up to the next `/` (rewritten in every
+    // mode at r1; impl#1 compiles each)
+    r2MemberNew: ["const f = (o) => { let q = o.new / o.total; const v = 1; return q / v }", TEXT_WHAT, "local"],
+    r2MemberDelete: ["const f = (counts, c, d) => { let q = counts.delete / 2; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    r2MemberInHandler: ["<button onclick=${ () => { let q = size.in / 2; const v = 1; return q / v } }>b</button>", TEXT_WHAT, "local"],
+    r2CellIn: ["const f = () => { let q = @in / 2; const v = 1; return q / v }", TEXT_WHAT, "local"],
+    r2IdentOf: ["const f = (c, d) => { let of = 2; let q = of / 2; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    // #2300 r2 MED-1: a regex inside a template's `${…}` is scanned as code — its backtick / quote does
+    // not close or reopen the template and hide a later line's declaration (multi-line: the test below);
+    // a `${…}` body is read
+    r2TmplInterpBody: ["const f = () => { let t = `${ (() => { const v = 1; return v })() }`; return t }", TEXT_WHAT, "local"],
+    // #2300 r2: fail-closed by construction — a literal the scan misreads hides no declaration. A regex
+    // after `)` read as a division: its quote opens no string to the line end (an unclosed quote is an
+    // ordinary character), and a string / template it opens that spans a separator then a declaration is
+    // read as code too (was the residue `if (s) /"/.test(s); const v = 1`; the template case: below)
+    r2ParenRegexUnclosed: ['const f = (s) => { if (s) /"/.test(s); const v = 1 }', TEXT_WHAT, "local"],
+    r2ParenRegexSemi: ['const f = (s) => { if (s) /"/.test(s); const v = 1; let t = "x" }', TEXT_WHAT, "local"],
+    r2ParenRegexBrace: ['const f = (s) => { if (s) /"/.test(s) && g(() => { const v = 1 }, "x") }', TEXT_WHAT, "local"],
+    // a regex holding a `;` hides no `, v` declarator (read both as a regex and as a division)
+    r2SemiRegexDeclarator: ["const f = (s) => { let a = s.split(/;/), v = 1 }", TEXT_WHAT, "local"],
+    r2BangDeclarator: ["const f = (x, c, d) => { let a = x! / 2, v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    // a C-style header impl#1 holds with an unbalanced bracket (its raw drops the `"("`): no depth-0 `;`,
+    // so the whole header is read (was: nothing — the condition's lambda local was let through)
+    r2ForInitDroppedString: ['for (let i = "("; i < [1].map(() => { log(1); log(2); const v = 1; return v }).length; i = i + 1) { }', TEXT_WHAT, "local"],
+    // #2300 r1 LOW-1 (mutants M9, M12): an attribute `${…}` `const` after a regex at the text start; the
+    // second parameter's default
+    r2HandlerRegexConst: ['<button onclick=${ /"/.test(s); const v = 1 }>b</button>', "a `const`", "local"],
+    r2SecondParamDefault: ["function g(z = 1, a = () => { const v = 1; return v }) { return a }", TEXT_WHAT, "local"],
+    // #2300 r1 NIT-1 — shapes impl#1 rejects (E-CODEGEN-INVALID-LOGIC / E-MARKUP-STATEMENT-NOT-RENDERED)
+    // whose `/` was read as a regex: refused (the candidate holds a separator then a declaration)
+    r2BangDivision: ["const f = (x, c, d) => { let q = x! / 2; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    r2DroppedUnicode: ["const f = (b, c, d) => { let q = é / b; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    r2MarkupClose: ["const f = () => { <p>hi</p>; const v = 1; <b>x</b> }", TEXT_WHAT, "local"],
+    r2LiftClose: ["const f = () => { lift <li>a</li>; const v = 1; <b>x</b> }", TEXT_WHAT, "local"],
     // a mix: one local impl#1 rejects, one it compiles — refused in every mode (the other one wins)
     mixConstFor: ["function f() { const v = 1; for (const v of [1]) { } return 1 }", "a `const`, a `for` loop binder", "local"],
   };
@@ -3214,6 +3250,51 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
     expect(d.length).toBe(1);
     expect(d[0].reason).toContain("(line 2: a `for` loop binder)");
+  });
+
+  // #2300 r2 MED-1 + the template twin of the paren residue: multi-line, so out of CASES (line 3)
+  test("#2300 r2: a regex in a template's `${…}`, a template a missed regex opens — a later line's `const v` is read in every mode", () => {
+    for (const pre of [
+      'const f = (s) => {\n  let t = `a${ s.replace(/`/g, "") }b`\n  const v = 1\n  return t\n}',
+      'const f = (s) => {\n  let t = `${ /"/.source }`\n  const v = 1\n  return t\n}',
+      "const f = (s) => {\n  if (s) /`/.test(s)\n  const v = 1\n  let t = `x`\n}",
+    ]) {
+      for (const [mode, opts] of MODES) {
+        const r = fixS66(srcOf(pre), opts);
+        const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+        expect([pre, mode, d.length]).toEqual([pre, mode, 1]);
+        expect(d[0].reason).toContain(`(line 2: ${TEXT_WHAT})`);
+        expect(d[0].reason).toContain(CODE);
+        expect([pre, mode, /<v[:=]/.test(r.output)]).toEqual([pre, mode, false]);
+      }
+    }
+  });
+
+  // #2300 r2: decoys — a regex literal holding declaration text (no separator before it) the scan must
+  // still read as a regex; each kills a mutant of the regex-prefix / class / escape / line / member /
+  // template rules (a mutant reads the regex as a division and the `let v` as a binder)
+  test("#2300 r2 decoys: a regex after `!` `;` `{` `--` a string, a member / cell / `of` named like a keyword; a class, an escape; `${…}` braces: the cell is rewritten", () => {
+    for (const pre of [
+      "const f = (s) => { const k = !/let v/.test(s); return k }", // M1
+      "const f = (s, x) => { x = 1; /let v/.test(s); return 1 }", // M2
+      "const f = (s, a) => { if (a) { /let v/.test(s) } return 1 }", // M2
+      "const f = (s, a) => {\n  let q = a ? /x\n  k = / let v/.test(s)\n  return q\n}", // M3: a regex ends on its line
+      "const f = (s) => { let q = 'ab' / 2 + /let v/.test(s); return q }", // M6
+      "const f = (s, x) => { let q = x-- / 2 + /let v/.test(s); return q }", // M14
+      "const f = () => { const r = /[a]let v/; return r }", // M15
+      "const f = () => { const r = /\\/ let v/; return r }", // M16
+      "const f = (s, o) => { let q = o.in / 2 + /let v/.test(s); return q }", // the member rule
+      "const f = (s, o) => { let q = o.new / 2 + /let v/.test(s); return q }",
+      "const f = (s) => { let q = @in / 2 + /let v/.test(s); return q }", // `@`
+      "const f = (s, o) => { let q = o?.in / 2 + /let v/.test(s); return q }", // `?.` (raw `o ?. in`)
+      "const f = (s) => { let of = 2; let q = of / 2 + /let v/.test(s); return q }", // `of` is no prefix
+      "const f = () => { const t = `${ \"`\" } let v = 1`; return t }", // a `${…}` is code
+      "const f = (g) => { const t = `${ g({ a: 1 }) } let v = 1`; return t }", // its `{ }` depth
+    ]) {
+      const r = fix(srcOf(pre), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
   });
 
   test("a file-scope duplicate AND a local of one name: both blockers, once each", () => {
