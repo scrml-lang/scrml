@@ -632,45 +632,55 @@ function patternTextNames(text, out = []) {
 /** Keywords after which a `/` opens a regex literal, not a division (`of` is not one: a common name). */
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
 
-/** A declaration-ish word: a blanked region holding one is also read as code on its own (#2300 r2). */
-const DECLISH_WORD = /(^|[^\w$])(?:const|let|lin|var|function|class|catch)(?![\w$])/;
+/**
+ * A statement separator (`;` `{` `}` or a line break), then a declaration-ish word (`const` `let` `lin`
+ * `var` `function` `class` `catch`). A literal starts inside an expression, so a declaration it hides
+ * — one the scan misread as part of the literal — comes after a separator in it; real literal text
+ * holding declaration text (`"const v = 1"`, `/let v/`, `'// const v'`) has none before it (#2300 r2).
+ */
+const sepThenDecl = (s) => {
+  const k = s.search(/[;{}\n]/);
+  return k >= 0 && /(?:^|[^\w$])(?:const|let|lin|var|function|class|catch)(?![\w$])/.test(s.slice(k + 1));
+};
 
 /**
  * Code TEXT (a lambda / handler body, a `for` header, a parameter default) with comments, string /
  * template literals and regex literals blanked to spaces (offsets kept; a literal keeps its opening
  * character). One pass, so a quote inside a regex (`/"/`) or a comment opener inside a single-quoted
- * string (`'//'`) is not misread (#2300 LOW-1). `regions`, when given, collects the TEXT of every
- * blanked string / template chunk / regex body that holds a declaration-ish word (`const` `let` `lin`
- * `var` `function` `class` `catch`): `textLocalBinders` reads each of them as code too, so a literal
- * this scan misreads can never hide a declaration — the worst a misread does is read a name that is
- * not one, which only refuses more (FAIL-CLOSED BY CONSTRUCTION, #2300 r2 HIGH-1):
+ * string (`'//'`) is not misread (#2300 LOW-1).
  *  - a `/` opens a regex after an operator / `(` `,` `=` `:` `[` `!` `&` `|` `?` `{` `;` (not `++` /
  *    `--`), a keyword such as `return` — not a member or a cell NAMED like one (`o.new`, `o . in`:
  *    impl#1's raw text spaces its tokens, `o?.in`, `@in`) —, or at the start. It runs to its unescaped
- *    closing `/` outside a `[…]` class on the SAME line; none → the `/` is a division;
+ *    closing `/` outside a `[…]` class on the SAME line; none → the `/` is a division. `semiDivides`:
+ *    a regex body holding a `;` is a division too (the second reading, below);
  *  - a `"` / `'` string runs to its closing quote on the same line; none → the quote was misread
- *    (valid code has no unclosed one, e.g. a quote in a regex read as a division) and is an ordinary
+ *    (valid code has no unclosed one: e.g. a quote in a regex read as a division) and is an ordinary
  *    character;
- *  - each `${…}` of a template literal is scanned as code by this same scanner (#2300 r2 MED-1), so
- *    a regex there (`` `a${ s.replace(/`/g, "") }b` ``) cannot close or reopen the template.
- * A comment is always blanked and never read.
+ *  - each `${…}` of a template literal is scanned as code by this same scanner (#2300 r2 MED-1), so a
+ *    regex there (`` `a${ s.replace(/`/g, "") }b` ``) cannot close or reopen the template.
+ * A comment is always blanked. FAIL-CLOSED BY CONSTRUCTION (#2300 r2 HIGH-1): a literal misread hides
+ * a declaration only inside a blanked region holding a separator before it (`sepThenDecl`); `regions`,
+ * when given, collects the text of every such region, and `textLocalBinders` reads each as code too —
+ * and reads the body twice, the second time with `semiDivides` (a division read as a regex, `x! / 2,
+ * v = 1; …`, then hides no `, v` declarator continuation). A misread then only reads a name that is not
+ * one, which refuses more.
  */
-function blankCodeText(text, regions = null) {
-  return scanCodeText(text, 0, false, regions).out;
+function blankCodeText(text, regions = null, semiDivides = false) {
+  return scanCodeText(text, 0, false, regions, semiDivides).out;
 }
 
 /**
  * `blankCodeText`'s scanner over the code from `start`; `inInterp`: the code of a template's `${…}`,
  * which stops at its closing `}` (returned as `end`, not consumed).
  */
-function scanCodeText(text, start, inInterp, regions) {
+function scanCodeText(text, start, inInterp, regions, semiDivides) {
   let out = "";
   let i = start;
   let prev = ""; // the last significant character, or the last word
   let depth = 0; // `{` depth inside a template's `${…}`
-  /** A literal's inner text, blanked (newlines kept); a declaration-ish one is kept for a reading of its own. */
+  /** A literal's inner text, blanked (newlines kept); one that may hide a declaration is kept for a reading of its own. */
   const blank = (s) => {
-    if (regions && DECLISH_WORD.test(s)) regions.push(s);
+    if (regions && sepThenDecl(s)) regions.push(s);
     return s.replace(/[^\n]/g, " ");
   };
   while (i < text.length) {
@@ -698,7 +708,7 @@ function scanCodeText(text, start, inInterp, regions) {
         if (text[j] === "\\") { j += 2; continue; }
         if (text[j] === "$" && text[j + 1] === "{") {
           out += blank(text.slice(chunk, j)) + "${";
-          const r = scanCodeText(text, j + 2, true, regions);
+          const r = scanCodeText(text, j + 2, true, regions, semiDivides);
           out += r.out;
           j = r.end;
           if (text[j] === "}") { out += "}"; j++; }
@@ -729,7 +739,7 @@ function scanCodeText(text, start, inInterp, regions) {
         else if (text[j] === "]") inClass = false;
         else if (text[j] === "/" && !inClass) break;
       }
-      if (text[j] === "/") {
+      if (text[j] === "/" && !(semiDivides && text.slice(i + 1, j).includes(";"))) {
         j++;
         while (/[A-Za-z]/.test(text[j] ?? "")) j++;
         out += "/" + blank(text.slice(i + 1, j));
@@ -776,11 +786,24 @@ const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
  * local check.
  */
 function textLocalBinders(raw, names = [], catches = []) {
-  const regions = [];
-  const t = blankCodeText(String(raw ?? ""), regions);
-  // a blanked literal holding a declaration-ish word is read as code too: a literal the scan misread
-  // (`a.x / b; const v = 1; c / d` read as a regex) cannot hide a declaration (#2300 r2)
-  for (const r of regions) textLocalBinders(r, names, catches);
+  const text = String(raw ?? "");
+  const read = new Set();
+  // two readings (a regex body holding a `;` a regex, then a division), and every blanked region that
+  // may hide a declaration read as code too: a literal the scan misread (`a.x / b; const v = 1; c / d`
+  // read as a regex) cannot hide a declaration (#2300 r2) — see `blankCodeText`
+  for (const semiDivides of [false, true]) {
+    const regions = [];
+    const t = blankCodeText(text, regions, semiDivides);
+    if (read.has(t)) continue;
+    read.add(t);
+    for (const r of regions) textLocalBinders(r, names, catches);
+    declTextBinders(t, names, catches);
+  }
+  return { names, catches };
+}
+
+/** `textLocalBinders` over one blanked reading `t`: its declarators' names and `catch` parameters. */
+function declTextBinders(t, names, catches) {
   for (const m of t.matchAll(TEXT_DECL_KW)) {
     let i = m.index + m[0].length;
     for (;;) {
