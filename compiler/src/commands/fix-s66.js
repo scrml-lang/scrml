@@ -629,28 +629,86 @@ function patternTextNames(text, out = []) {
   return out;
 }
 
-/** Keywords after which a `/` opens a regex literal, not a division. */
-const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
+/** Keywords after which a `/` opens a regex literal, not a division (`of` is not one: a common name). */
+const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
+
+/** A declaration-ish word: a literal region holding one is never blanked (#2300 r2). */
+const DECLISH_WORD = /(^|[^\w$])(?:const|let|lin|var|function|class|catch)(?![\w$])/;
 
 /**
  * Code TEXT (a lambda / handler body, a `for` header, a parameter default) with comments, string /
  * template literals and regex literals blanked to spaces (offsets kept; a literal keeps its opening
  * character). One pass, so a quote inside a regex (`/"/`) or a comment opener inside a single-quoted
- * string (`'//'`) is not misread (#2300 LOW-1). A `/` opens a regex after an operator / `(` `,` `=`
- * `:` `[` `!` `&` `|` `?` `{` `;` (not `++` / `--`), a keyword such as `return`, or at the start; else
- * it is a division. A regex runs to its unescaped closing `/` outside a `[…]` class on the same line;
- * none → a division after all.
+ * string (`'//'`) is not misread (#2300 LOW-1). FAIL-CLOSED BY CONSTRUCTION (#2300 r2): a misread
+ * literal may only leave code visible (an over-read name refuses more), never hide a declaration —
+ *  - a `/` is a regex candidate after an operator / `(` `,` `=` `:` `[` `!` `&` `|` `?` `{` `;` (not
+ *    `++` / `--`), a keyword such as `return` (not a member or a cell NAMED like one: `o.new`,
+ *    `o . in` — impl#1's raw text spaces its tokens —, `o?.in`, `@in`), or at the start. It runs to its
+ *    unescaped closing `/` outside a `[…]` class and is blanked ONLY when that `/` is on the same line
+ *    and the body holds no `;` and no declaration-ish word (`const` `let` `lin` `var` `function`
+ *    `class` `catch`); else the `/` is read as a division and the scan goes on through the code;
+ *  - a `"` / `'` string is blanked only when it closes on its line and holds no declaration-ish word;
+ *    an unclosed one's quote is an ordinary character (valid code has none: the quote was misread,
+ *    e.g. one inside a regex read as a division);
+ *  - a template literal's text chunks are blanked unless one holds a declaration-ish word, and each
+ *    `${…}` in it is scanned as code by this same scanner (#2300 r2 MED-1), so a regex there
+ *    (`` `a${ s.replace(/`/g, "") }b` ``) cannot reopen or close the template.
+ * A comment is always blanked.
  */
 function blankCodeText(text) {
+  return scanCodeText(text, 0, false).out;
+}
+
+/** A literal region `s` (its first character is the opener) blanked, unless it holds a declaration-ish word. */
+const blankRegion = (s) => (DECLISH_WORD.test(s.slice(1)) ? s : s[0] + s.slice(1).replace(/[^\n]/g, " "));
+
+/**
+ * `blankCodeText`'s scanner over the code from `start`; `inInterp`: the code of a template's `${…}`,
+ * which stops at its closing `}` (returned as `end`, not consumed).
+ */
+function scanCodeText(text, start, inInterp) {
   let out = "";
-  let i = 0;
+  let i = start;
   let prev = ""; // the last significant character, or the last word
+  let depth = 0; // `{` depth inside a template's `${…}`
   while (i < text.length) {
     const c = text[i];
-    if (c === '"' || c === "'" || c === "`") {
-      const e = skipString(text, i);
-      out += c + " ".repeat(Math.max(0, e - i - 1));
-      i = e;
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" && text[j + 1] !== "\n" ? 2 : 1;
+      if (text[j] === c) {
+        out += blankRegion(text.slice(i, j + 1));
+        i = j + 1;
+        prev = "a";
+        continue;
+      }
+      // unclosed on its line: the quote was misread — an ordinary character
+      out += c;
+      i++;
+      prev = c;
+      continue;
+    }
+    if (c === "`") {
+      out += c;
+      let j = i + 1;
+      let chunk = j;
+      while (j < text.length && text[j] !== "`") {
+        if (text[j] === "\\") { j += 2; continue; }
+        if (text[j] === "$" && text[j + 1] === "{") {
+          out += blankRegion(" " + text.slice(chunk, j)).slice(1) + "${";
+          const r = scanCodeText(text, j + 2, true);
+          out += r.out;
+          j = r.end;
+          if (text[j] === "}") { out += "}"; j++; }
+          chunk = j;
+          continue;
+        }
+        j++;
+      }
+      j = Math.min(j, text.length);
+      out += blankRegion(" " + text.slice(chunk, j)).slice(1);
+      if (text[j] === "`") { out += " "; j++; }
+      i = j;
       prev = "a";
       continue;
     }
@@ -670,7 +728,8 @@ function blankCodeText(text) {
         else if (text[j] === "]") inClass = false;
         else if (text[j] === "/" && !inClass) break;
       }
-      if (j < text.length && text[j] === "/") {
+      const body = text.slice(i + 1, j);
+      if (text[j] === "/" && !body.includes(";") && !DECLISH_WORD.test(body)) {
         j++;
         while (/[A-Za-z]/.test(text[j] ?? "")) j++;
         out += "/" + " ".repeat(j - i - 1);
@@ -682,15 +741,23 @@ function blankCodeText(text) {
     if (/[A-Za-z_$\d]/.test(c)) {
       const w = /^[\w$]+/.exec(text.slice(i))[0];
       out += w;
+      // a member or a cell NAMED like a keyword (`o.in`, `o . new`, `o?.in`, `@in`) is a name
+      let k = i - 1;
+      while (k >= 0 && /\s/.test(text[k])) k--;
+      prev = text[k] === "." || text[k] === "@" ? "a" : w;
       i += w.length;
-      prev = w;
       continue;
+    }
+    if (inInterp && c === "{") depth++;
+    if (inInterp && c === "}") {
+      if (depth === 0) return { out, end: i };
+      depth--;
     }
     if (!/\s/.test(c)) prev = c;
     out += c;
     i++;
   }
-  return out;
+  return { out, end: i };
 }
 
 /** A `let` / `const` / `lin` keyword in code TEXT, then a name or a pattern. */
