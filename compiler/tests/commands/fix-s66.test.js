@@ -3171,6 +3171,12 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(r.output).toContain(`<v="x"/>`);
   });
 
+  test("#2300 r1 (mutant R4): a name ending in `let` / `const` / `lin` is not the keyword (`tablet` before a line starting `v`)", () => {
+    const r = fix(wrapP(`<button onclick=\${ (tablet) => {\n  const w = tablet\n  v.push(w)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+  });
+
   test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is not a binder", () => {
     const r = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
     expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
