@@ -6,10 +6,11 @@
 //     by its bare name (§66.5.2), so it is in scope there: now E-NAME-COLLIDES-STATE. A component's
 //     ATTRIBUTE is a prop, not a cell — §15.10: "A local declaration, parameter or loop binder named like the
 //     prop is not the prop (§15.10.1 Shadowing) and is writable" — and stays legal. A PROGRAM cell beside a
-//     component's handler local stays clean (pin; #2299 review mutant M16).
+//     component's handler local was pinned clean here (#2299 review mutant M16); s487-q11q12 flips that pin:
+//     ruling:user-voice-scrml.md-S487-q12-program-cell-component-handler — E-NAME-COLLIDES-STATE.
 // (b) A `match` / `!{}` arm binder named like a cell (`.B(v) :>`, `_ v :>`) compiled, in function bodies too.
-//     Whether an arm binder is a "local identifier declaration" (§6.1.3) is ⚑ OPEN
-//     (g-boot-arm-binder-named-like-cell-s487) — refused E-BOOTSTRAP-UNSUPPORTED, INTERIM.
+//     #2303 refused it E-BOOTSTRAP-UNSUPPORTED (INTERIM); s487-q11q12 builds the ruling
+//     (ruling:user-voice-scrml.md-S487-q11-arm-binder-collides): E-NAME-COLLIDES-STATE.
 //
 // SPEC, verbatim:
 //   §6.1.3  "**E-NAME-COLLIDES-STATE** (compile error): A local identifier declaration uses the same name as a
@@ -31,7 +32,7 @@ const run = (src) => frontEnd(mods, [{ path: "app.scrml", src }]);
 const errs = (src) => run(src).diags.filter((d) => d.severity === "Error");
 const codes = (src) => errs(src).map((d) => d.code);
 const C = "E-NAME-COLLIDES-STATE";
-const U = "E-BOOTSTRAP-UNSUPPORTED";
+const U = "E-BOOTSTRAP-UNSUPPORTED";   // the handling form in a callback is still refused on its own
 const K = "type K:enum = { A, B(n: int), C }\n";
 
 // a component `<card>` with an attribute `title` and a child cell `n`; its renders hold a handler `body`
@@ -59,22 +60,25 @@ describe("s487-analyze-next5 (a) — a component's renders handler: its OWN cell
   test("a local of another name stays clean", () => {
     expect(codes(Comp(`const m = 1;`))).toEqual([]);
   });
-  test("a PROGRAM cell beside a component renders handler local stays clean (p6 comp_renders_handler; #2299 M16)", () => {
-    expect(codes(Comp(`const v = 1;`))).toEqual([]);
+  test("s487-q11q12 (Q12, flipped pin) — a PROGRAM cell beside a component renders handler local: E-NAME-COLLIDES-STATE (p6 comp_renders_handler; #2299 M16)", () => {
+    const r = errs(Comp(`const v = 1;`));
+    expect(r.map((d) => d.code)).toEqual([C]);
+    expect(r[0].message).toContain("takes the name of the cell `@v`");
     const nested = `<program>\nlet <v:string="x"/>\n<card title:string="x">\n</> renders <div><button onclick=\${ if (true) { const v = 1; } }>b</button></div>\n<main><card title="t"/></main>\n<p>\${@v}</p>\n</program>\n`;
-    expect(codes(nested)).toEqual([]);
+    expect(codes(nested)).toEqual([C]);
   });
 });
 
-describe("s487-analyze-next5 (b) — an arm binder named like a cell: E-BOOTSTRAP-UNSUPPORTED (INTERIM, ⚑ OPEN)", () => {
+describe("s487-analyze-next5 (b) — an arm binder named like a cell: E-NAME-COLLIDES-STATE (s487-q11q12, Q11 ruled)", () => {
   const F = (body) => `<program>\nlet <v:string="x"/>\n${K}function f(k: K) -> int { ${body} return 0; }\n<p>\${@v}\${f(K.A)}</p>\n</program>\n`;
   const H = (body) => `<program>\n${K}let <v:string="x"/>\nlet <k:K=(K.A)/>\n<button onclick=\${ ${body} }>b</button>\n<p>\${@v}</p>\n</program>\n`;
   const RISKY = `type E:enum = { Bad }\nfunction risky()! E { fail E.Bad; }\n`;
   const expectInterim = (src, name = "v") => {
     const r = errs(src);
-    expect(r.map((d) => d.code)).toEqual([U]);
+    expect(r.map((d) => d.code)).toEqual([C]);
     expect(r[0].message).toContain("the arm binder `" + name + "` takes the name of");
-    expect(r[0].message).toContain("g-boot-arm-binder-named-like-cell-s487");
+    expect(r[0].message).toContain("ruled S487 Q11");
+    expect(r[0].message).not.toContain("INTERIM");
   };
   test("a payload binder `.B(v) :>` in a function body — statement, value, nested (p5 arm_binder_fn)", () => {
     expectInterim(F(`match k { .B(v) :> { }, else :> { } };`));
@@ -101,7 +105,8 @@ describe("s487-analyze-next5 (b) — an arm binder named like a cell: E-BOOTSTRA
   });
   test("an arm binder in an expression lambda's body in a handler is found (one report)", () => {
     const r = codes(H(`const g = (z: K) => match z { .B(v) :> v, else :> 0 }; @v = "q";`));
-    expect(r.filter((c) => c === U).length).toBe(2);   // the binder, and the handling form in a callback (refused on its own)
+    expect(r.filter((c) => c === U).length).toBe(1);   // the handling form in a callback (refused on its own)
+    expect(r.filter((c) => c === C).length).toBe(1);   // the binder, once
     expect(errs(H(`const g = (z: K) => match z { .B(v) :> v, else :> 0 }; @v = "q";`)).filter((d) => d.message.includes("the arm binder `v`")).length).toBe(1);
   });
   test("a binder of another name, and `_`, stay clean", () => {
