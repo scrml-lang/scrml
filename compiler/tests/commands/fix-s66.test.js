@@ -3064,6 +3064,9 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     regexAfterReturn: ['const f = (s) => { if (s) { return /"/.test(s) } const v = 1; return v }', TEXT_WHAT, "local"],
     forOfIterLambda: ["for (const x of [1].map(() => { const v = 1; return v })) { }", TEXT_WHAT, "local"],
     forCCondLambda: ["for (let i = 0; i < [1].map(() => { const v = 1; return v }).length; i = i + 1) { }", TEXT_WHAT, "local"],
+    // impl#1 splits this header at the lambda's own `;`s and drops the `const` from both condition and
+    // update (it raises E-CODEGEN-INVALID-LOGIC): only the whole-header text holds it (mutant R16c)
+    forCCondLambdaSplit: ["for (let i = 0; i < [1].map(() => { log(1); log(2); const v = 1; return v }).length; i = i + 1) { }", TEXT_WHAT, "local"],
     forCUpdateLambda: ["for (let i = 0; i < 2; i = [1].map(() => { let v = 1; return v }).length) { }", TEXT_WHAT, "local"],
     paramDefaultLambda: ["function g(a = [1].map((x) => { const v = x; return v })) { return a }", TEXT_WHAT, "local"],
     arrowParamDefaultLambda: ["const f = (a = () => { const v = 1 }) => { return a }", TEXT_WHAT, "local"],
