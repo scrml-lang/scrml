@@ -28234,10 +28234,16 @@ ${
     // s487-analyze-next5 — a handler that is ONE expression (`onclick=${ @v = match … }`, `${ [1].map((x) =>
     // { … }) }` — resolveHandler's Bare / Paren forms, not a block): its arm binders and its lambdas'
     // bodies, as cellClashesIn judges a statement's expressions.
+    // s487 r1 (#2303 review MED-1) — and its in-place arm BLOCKS (`${ risky() !{ _ :> { const v = …; } } }`,
+    // `@v = match @k { .B(w) :> { … }, … }`), every local of them, at any depth, as cellClashesIn walks a
+    // statement's `runInPlaceBlocks`. Only here, at the handler entry: a block-form handler (and a run)
+    // reaches these blocks through runInPlaceBlocks, so exprCellClashes itself must not (one report).
     fn handlerExprCellClashes(env: Env, e: AExpr, st0: AS) -> AS {
         const cs: CellScope | not = handlerCellScope(env);
         if (cs is not) return st0;
-        return exprCellClashes(env, cs, e, st0);
+        let st: AS = exprCellClashes(env, cs, e, st0);
+        for (const nb of inPlaceExprBlocks(e)) { st = cellClashesIn(env, cs, nb, true, st); }
+        return st;
     }
 
     // Every local of `b` (its own statements' only when `top`), at any depth of its in-place blocks and
