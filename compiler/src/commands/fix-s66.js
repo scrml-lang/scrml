@@ -603,6 +603,86 @@ function exportBoundNames(n) {
   return out;
 }
 
+/** The index just past the bracket that closes `t[i]` (`{` / `[` / `(`), or `t.length` when none does. */
+function closeBracketAt(t, i) {
+  let depth = 0;
+  for (let k = i; k < t.length; k++) {
+    if (t[k] === "{" || t[k] === "[" || t[k] === "(") depth++;
+    else if ((t[k] === "}" || t[k] === "]" || t[k] === ")") && --depth === 0) return k + 1;
+  }
+  return t.length;
+}
+
+/**
+ * The names a destructuring pattern's TEXT binds (`[a, v]`, `{ v }`, `{ k: v }`, `{ ...v }`): every
+ * identifier that is not a field key (one followed by `:`) and not a member (`.x`). A default's
+ * identifiers are read as names too — a false name only refuses more.
+ */
+function patternTextNames(text, out = []) {
+  for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    if (/\.\s*$/.test(text.slice(0, id.index))) continue;
+    if (/^\s*:(?!:)/.test(text.slice(id.index + id[0].length))) continue;
+    out.push(id[0]);
+  }
+  return out;
+}
+
+/** A `let` / `const` / `lin` keyword in code TEXT, then a name or a pattern. */
+const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
+
+/**
+ * The locals a piece of code TEXT declares — impl#1 holds some bodies only as text: a block-bodied
+ * arrow / `function` expression (an escape hatch's `bodyRaw`: `() => { const v = 1 }`, an event handler
+ * `onclick=${ () => { … } }`), an inline handler block it cannot parse (`onclick=${ const v = 2 }`), a
+ * braced `switch` case (`case 1: { const v = 1 }`), a C-style `for` header's destructuring init. Read
+ * with comments and string literals blanked: every `let` / `const` / `lin` declarator (a name or a
+ * pattern; each `,`-separated one after the first, to the statement's `;` / line end / closing bracket),
+ * and every `catch (v)` parameter (`catches`). Coarse on purpose — an over-read name only refuses more.
+ * A parameter is not read (§6.1.3 ⚑ OPEN: parameters are not decided), nor a keyword-less `v = 1` (text
+ * cannot tell it from an assignment) — see the residue at the local check.
+ */
+function textLocalBinders(raw) {
+  const t = blankStrings(blankComments(String(raw ?? "")));
+  const names = [];
+  const catches = [];
+  for (const m of t.matchAll(TEXT_DECL_KW)) {
+    let i = m.index + m[0].length;
+    for (;;) {
+      if (t[i] === "{" || t[i] === "[") {
+        const end = closeBracketAt(t, i);
+        patternTextNames(t.slice(i, end), names);
+        i = end;
+      } else {
+        const id = /^[A-Za-z_$][\w$]*/.exec(t.slice(i));
+        if (!id) break;
+        names.push(id[0]);
+        i += id[0].length;
+      }
+      // the initializer, to the next declarator (a depth-0 `,`) or the statement's end
+      let depth = 0;
+      let next = -1;
+      for (; i < t.length; i++) {
+        const c = t[i];
+        if (c === "(" || c === "[" || c === "{") depth++;
+        else if (c === ")" || c === "]" || c === "}") { if (depth === 0) break; depth--; }
+        else if (depth === 0 && (c === ";" || c === "\n")) break;
+        else if (depth === 0 && c === ",") { next = i + 1; break; }
+      }
+      if (next < 0) break;
+      i = next;
+      while (/\s/.test(t[i] ?? "")) i++;
+    }
+  }
+  for (const m of t.matchAll(/\bcatch\s*\(/g)) {
+    const open = m.index + m[0].length - 1;
+    const head = t.slice(open + 1, closeBracketAt(t, open) - 1).trim();
+    // a pattern (`catch ({ v })`), else the leading name (`catch (v)`, `catch (v: Error)`)
+    if (head[0] === "{" || head[0] === "[") patternTextNames(head.slice(0, closeBracketAt(head, 0)), catches);
+    else { const id = /^[A-Za-z_$][\w$]*/.exec(head); if (id) catches.push(id[0]); }
+  }
+  return { names, catches };
+}
+
 /** The cell an lvalue ExprNode is rooted at (`@x`, `@x.a`, `@x[0]`), or null. */
 function lvalueRoot(e) {
   let cur = e;
@@ -3995,16 +4075,27 @@ export function fixS66(source, opts = {}) {
   // rewritten with no blocker. S487 translator5 r1 (#2293 MED-1): so does `export const v` / `export let v`
   // (impl#1 holds ONE `export-decl` — `exportedName` — and no `const-decl`; `exportBoundNames`).
   //
-  // A binding INSIDE a block — an `if` / `while` / `for` / `match`-arm / function body, or a `for` loop's
-  // own binder — is not a file-scope binding: it is a LOCAL, and a local named like a cell in scope, in
-  // any block, is §6.1.3's E-NAME-COLLIDES-STATE (S473 D14: "a function-body local named like a cell is
-  // an error (S55 stands)"), not §7.6's E-SCOPE-010 (#2293 LOW-1). The file does not compile either way
-  // (impl#1 raises E-NAME-COLLIDES-STATE on a function-local or `if`-block `const v`; the bootstrap
-  // rejects the rewritten output), so the cell is refused BY NAME with that code and every declaration
-  // is left untouched — fail-closed. Two shapes are refused that no ruling decides: a `for` loop's binder
-  // (impl#1 and the bootstrap both compile it; §7.3.3's "in any block" reads it as a local) and a
-  // `function` declared in a block outside every function ("nested `function` declarations are not
-  // decided by this ruling", §7.6) — refusing loses nothing, rewriting would guess.
+  // A binding INSIDE a block — an `if` / `while` / `for` / `match`-arm / `switch` / function / lambda /
+  // event-handler body, or a `for` loop's own binder — is not a file-scope binding: it is a LOCAL, and a
+  // local named like a cell in scope, in any block, is §6.1.3's E-NAME-COLLIDES-STATE (S473 D14: "a
+  // function-body local named like a cell is an error (S55 stands)"; §7.6: "a `let` / `const` / `lin`
+  // declared inside a function body (at any nesting depth)"; §7.3.3: "in any block"), not §7.6's
+  // E-SCOPE-010 (#2293 LOW-1). The file does not compile either way (impl#1 raises E-NAME-COLLIDES-STATE on
+  // a function-local or `if`-block `const v`; the bootstrap rejects the rewritten output), so the cell is
+  // refused BY NAME with that code and every declaration is left untouched — fail-closed. That covers a
+  // `for` loop's binder (`for (const v of …)`, `for (v of …)`, C-style `for (let v = 0; …)`, `for (let a
+  // = 0, v = 1; …)`, `for (let [a, v] = …; …)`, keyword-less `for (v = 0; …)`): the bootstrap reads it as a
+  // `const` / `let` local of the loop (§49.3.5) → E-NAME-COLLIDES-STATE (s487-analyze-next4,
+  // `forBinderCellClash` / a counted head's `let`). #2293 r2 LOW-1 (s487-fix-translator6): the locals
+  // impl#1 holds only as TEXT are read too (`textLocalBinders`) — a `const` / `let` / `lin` in a
+  // block-bodied arrow / lambda / `function` expression (`const f = () => { const v = 1 }`,
+  // `[1].forEach((x) => { const v = x })`), in an event handler (`onclick=${ () => { const v = 1 } }`,
+  // `onclick=${ const v = 2 }`) and in a braced `switch` case (`case 1: { const v = 1 }`); and a block
+  // `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`). Two shapes are refused that NO ruling
+  // decides: a `catch (v)` parameter (a parameter — SPEC §6.1.3 ⚑ OPEN, Amendment S487: parameters are
+  // not decided) and a `function` / `type` declared in a block outside every function ("nested
+  // `function` declarations are not decided by this ruling", §7.6) — refusing loses nothing, rewriting
+  // would guess.
   //
   // TWIN MODE (`allowNonCompiling`, PA ruling S487-twin-error-carry, option (b)): the bootstrap-conformance
   // twin generator rewrites error cases that fail to compile BY DESIGN — `reactive/name-collides-state-pos`
@@ -4012,33 +4103,23 @@ export function fixS66(source, opts = {}) {
   // shape impl#1 itself rejects with E-NAME-COLLIDES-STATE is not refused: the cell is rewritten and the
   // error carries to the twin, which the bootstrap must then reject the same way. The shapes, each checked
   // by compiling it with impl#1 (cell before and after the local; in an `if` / `while` / match arm / a
-  // function body, and a function nested in one): a `const` / `let` / `lin` (plain or destructuring), a
-  // `name = …` binding (`IMPL1_COLLIDES`), and a `for … of` loop's DESTRUCTURING binder (`for (const [k, v]
-  // of …)`, `for (const { v } of …)` — impl#1 rejects the pattern, not the loop). Every other local stays
-  // refused in every mode — a plain `for (const v of …)` / `for (v of …)` binder and a C-style
-  // `for (let v = 0; …)` one, a block-declared `function` (impl#1 compiles all of these) and a
-  // block-local `type` (impl#1 raises E-SCOPE-001, not this code) — and every other mode (verify,
-  // review, the CLI) refuses them all.
+  // function body, and a function nested in one): a `const` / `let` / `lin` (plain or destructuring) impl#1
+  // holds as a node — an unbraced `switch` case's included — a `name = …` binding (`IMPL1_COLLIDES`), and
+  // a `for … of` loop's DESTRUCTURING binder (`for (const [k, v] of …)`, `for (const { v } of …)` — impl#1
+  // rejects the pattern, not the loop). Every other local stays refused in every mode — impl#1 compiles
+  // it (a plain `for … of` / C-style binder, a text-held lambda / handler / braced-case local) or rejects it
+  // with another code (`lin [v] = …`: E-SCOPE-001; `catch`: E-TRY-NOT-IN-SCRML; a block-local `type`:
+  // E-SCOPE-001), so the twin could not carry E-NAME-COLLIDES-STATE from impl#1 — and every other mode
+  // (verify, review, the CLI) refuses them all.
   //
-  // WHAT THIS STILL DOES NOT SEE — binders impl#1's tree does not hold (a cell beside one is rewritten
-  // with no blocker; every one is a compile error in the bootstrap on the output, not a silent change):
-  // `let a, v` / `let a = 1, v` (impl#1 drops the `v`), `lin { v } = …` / `{ v } = …` (impl#1 holds a
-  // `bare-expr`), a binding inside a bare `{ … }` block (dropped), a function PARAMETER and a `function`
-  // nested in a function body (S473 D14 decides neither; impl#1 compiles both), and a binding in a body
-  // impl#1 reports as a parse error (string / computed-key / nested-rest patterns: E-PARSE-001).
-  // Also rewritten in EVERY mode (verify, review, twin) with no blocker — locals no node walked here
-  // holds as a binder (#2293 r2 LOW-1; pre-existing, not refused by this pass):
-  //   - a `const v` in an arrow / lambda / event-handler BODY (`const f = () => { const v = 1 }`,
-  //     `[1].forEach((x) => { const v = x })`, `onclick=${ () => { const v = 1 } }`) — impl#1 compiles
-  //     these, but S473 D14 reads a function-body local as an error and the bootstrap rejects the output
-  //     (E-NAME-COLLIDES-STATE), as it does for a `function` body, which IS refused above;
-  //   - a `catch (v)` parameter;
-  //   - a `const v` inside a `switch` case;
-  //   - `lin [v] = …` inside a block;
-  //   - a C-style DESTRUCTURING binder `for (let [a, v] = …; …)`, and a keyword-less C-style binder
-  //     `for (v = 0; …)` — both impl#1-compiles. INCONSISTENT with the plain `for (let v = 0; …)` /
-  //     `for (let a = 0, v = 1; …)` binders, which ARE refused (undecided, above): same loop, same
-  //     question, opposite verdicts — until a ruling decides the C-style binder, these two are the hole.
+  // WHAT THIS STILL DOES NOT SEE — binders neither impl#1's tree nor the text read above holds (a cell
+  // beside one is rewritten with no blocker; every one is a compile error in the bootstrap on the output,
+  // not a silent change): `let a, v` / `let a = 1, v` (impl#1 drops the `v`), a keyword-less `{ v } = …` /
+  // `[v] = …` (impl#1 holds a `bare-expr`), a binding inside a bare `{ … }` block (dropped), a keyword-less
+  // `v = 1` or `for (v of …)` inside a text-held body (text cannot tell it from an assignment), a body
+  // inside a template literal / string, a function PARAMETER (an arrow's included) and a `function`
+  // nested in a function body (§6.1.3 ⚑ OPEN; impl#1 compiles both), and a binding in a body impl#1
+  // reports as a parse error (string / computed-key / nested-rest patterns: E-PARSE-001).
   const otherOffs = new Map(); // offset → what it declares
   const OTHER_KINDS = {
     "const-decl": "a `const`", "let-decl": "a `let`", "lin-decl": "a `lin`", "tilde-decl": "a `name = …` binding",
@@ -4049,12 +4130,53 @@ export function fixS66(source, opts = {}) {
     for (let i = stack.length - 1; i >= 0 && stack[i].kind !== "markup" && stack[i].kind !== "state"; i--) if (stack[i].kind !== "logic") return true;
     return false;
   };
-  /** A C-style `for (let v = 0, w = 1; …)` header's binders (impl#1 holds its init as raw text). */
+  /**
+   * A C-style `for (let v = 0, w = 1; …)` header's binders. impl#1 holds its init as raw text (an escape
+   * hatch: `let a = 0 , v = 1`, `let [ a , v ] = …`, a keyword-less sequence `(a = 0 , v = 1)`) or as an
+   * `assign` node (keyword-less `v = 0`).
+   */
   const cStyleBinders = (n) => {
-    const raw = n.cStyleParts?.initExpr?.raw;
-    return typeof raw === "string" ? [...raw.matchAll(/(?:^|,)\s*(?:(?:let|const|lin)\s+)?([A-Za-z_$][\w$]*)\s*=(?!=)/g)].map((m) => m[1]) : [];
+    const init = n.cStyleParts?.initExpr;
+    if (!init || typeof init !== "object") return [];
+    if (init.kind === "assign") {
+      const out = [];
+      const targetNames = (t) => {
+        if (!t || typeof t !== "object") return;
+        if (t.kind === "ident" && typeof t.name === "string" && !t.name.startsWith("@")) out.push(t.name);
+        else if (t.kind === "array") for (const e of t.elements ?? []) targetNames(e);
+        else if (t.kind === "object") for (const p of t.props ?? []) targetNames(p?.value ?? p);
+        else if (t.kind === "spread") targetNames(t.argument);
+      };
+      targetNames(init.target);
+      return out;
+    }
+    const raw = typeof init.raw === "string" ? init.raw.trim().replace(/^\(([\s\S]*)\)$/, "$1") : null;
+    if (raw === null) return [];
+    if (/^(?:let|const|lin)\s/.test(raw)) return textLocalBinders(raw).names;
+    // keyword-less: each depth-0 `,`-separated `name = …` / `[a, v] = …` / `{ v } = …`
+    const out = [];
+    let depth = 0, from = 0;
+    const piece = (p) => {
+      const s = p.trim();
+      if (s[0] === "[" || s[0] === "{") { const e = closeBracketAt(s, 0); if (/^\s*=(?!=)/.test(s.slice(e))) patternTextNames(s.slice(0, e), out); }
+      else { const m = /^([A-Za-z_$][\w$]*)\s*=(?!=)/.exec(s); if (m) out.push(m[1]); }
+    };
+    for (let k = 0; k <= raw.length; k++) {
+      const c = raw[k];
+      if (c === "(" || c === "[" || c === "{") depth++;
+      else if (c === ")" || c === "]" || c === "}") depth--;
+      else if (k === raw.length || (c === "," && depth === 0)) { piece(raw.slice(from, k)); from = k + 1; }
+    }
+    return out;
   };
-  const localDecls = new Map(); // cell name → [{ off, what, collides }] — collides: impl#1 rejects it itself
+  // cell name → [{ off, what, collides, undecided }] — collides: impl#1 rejects it itself (twin mode);
+  // undecided: no ruling decides the shape (refused in every mode, named so)
+  const localDecls = new Map();
+  const addLocal = (name, l) => {
+    const prev = localDecls.get(name) ?? [];
+    if (prev.some((p) => p.off === l.off && p.what === l.what)) return;
+    localDecls.set(name, [...prev, l]);
+  };
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
   /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
   const impl1Collides = (n) => IMPL1_COLLIDES.has(n.kind) || (n.kind === "for-stmt" && typeof n.variable === "object" && n.variable !== null);
@@ -4062,21 +4184,64 @@ export function fixS66(source, opts = {}) {
   // is `@bolForm.filename`, so a local `const filename` names no cell — examples/23 load-detail.scrml).
   const plainCells = decls.filter((d) => !d.stack.some((a) => a.kind === "state-decl"));
   walkAst(ast, (n, stack) => {
+    const off = n.span?.start ?? 0;
+    // a `catch (v)` parameter (impl#1 holds the header as text): a parameter — no ruling decides it
+    if (n.kind === "try-stmt" && typeof n.catchNode?.header === "string") {
+      for (const name of new Set(textLocalBinders(`catch ${n.catchNode.header}`).catches)) {
+        if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true });
+      }
+      return;
+    }
+    // a `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`; it raises E-SCOPE-001 on it)
+    if (n.kind === "bare-expr" && typeof n.expr === "string" && /^\s*lin\s*[[{]/.test(n.expr)) {
+      const fileScope = fileScopeAt(stack);
+      for (const name of new Set(textLocalBinders(n.expr).names)) {
+        if (!cellNames.has(name)) continue;
+        if (!fileScope || inBlock(stack)) addLocal(name, { off, what: "a `lin`", collides: false, undecided: false });
+        else { otherOffs.set(off, "a `lin`"); addScope(name, off); }
+      }
+      return;
+    }
     if (!OTHER_KINDS[n.kind]) return;
     const fileScope = fileScopeAt(stack);
     const local = n.kind === "for-stmt" || !fileScope || inBlock(stack);
     // a `function` / `type` inside a function / engine / component body: not decided (see above) — passed
     if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope) return;
-    const off = n.span?.start ?? 0;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
       : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n)]
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
-      if (local) localDecls.set(name, [...(localDecls.get(name) ?? []), { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) }]);
+      if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n), undecided: n.kind === "function-decl" || n.kind === "type-decl" });
       else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off); }
     }
   });
+  // The locals impl#1 holds only as TEXT — an escape hatch anywhere in the tree (expression positions
+  // included, which walkAst skips): a block-bodied lambda's `bodyRaw`, or the `raw` of one impl#1 could
+  // not parse (an inline handler block, a braced `switch` case). Every declaration there is inside a
+  // body, so a LOCAL (impl#1 compiles them: never let through in twin mode). A `for` header is read at
+  // its `for-stmt` (above), not here; a declaration is reported at its enclosing statement's line.
+  {
+    const seen = new WeakSet();
+    const visit = (x, off, inFor) => {
+      if (!x || typeof x !== "object" || seen.has(x)) return;
+      seen.add(x);
+      if (Array.isArray(x)) { for (const y of x) visit(y, off, inFor); return; }
+      const at = typeof x.kind === "string" && x.span && typeof x.span.start === "number" && x.kind !== "markup" ? x.span.start : off;
+      if (x.kind === "escape-hatch" && !inFor) {
+        const text = typeof x.bodyRaw === "string" ? x.bodyRaw : typeof x.raw === "string" ? x.raw : "";
+        const tb = textLocalBinders(text);
+        for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
+        for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true });
+        return;
+      }
+      for (const [k, v] of Object.entries(x)) {
+        if (k === "span" || !v || typeof v !== "object") continue;
+        visit(v, at, inFor || (x.kind === "for-stmt" && (k === "iterExpr" || k === "cStyleParts")));
+      }
+    };
+    visit(ast, 0, false);
+  }
   const dupNames = new Set();
   const dupLines = new Set();
   for (const [name, offs] of declMode ? scopeDecls : []) {
@@ -4098,12 +4263,16 @@ export function fixS66(source, opts = {}) {
     if (opts.allowNonCompiling && locals.every((l) => l.collides)) continue;
     dupNames.add(name);
     for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
-    const at = locals.map((l) => l.off).sort((a, b) => a - b);
+    const at = [...new Set(locals.map((l) => l.off))].sort((a, b) => a - b);
     const whats = [...new Set(locals.map((l) => l.what))].join(", ");
-    const undecided = locals.some((l) => !l.collides)
-      ? " (a plain or C-style `for` binder / a block-local `function` or `type`: no ruling decides it — refused rather than rewritten by guess)" : "";
+    const decided = locals.filter((l) => !l.undecided);
+    const undecided = [...new Set(locals.filter((l) => l.undecided).map((l) => l.what))];
+    const undecidedText = `${undecided.join(", ")}: no ruling decides it (SPEC §6.1.3 ⚑ OPEN for a parameter; §7.6 for a block-local \`function\`) — refused rather than rewritten by guess`;
+    const verdict = decided.length > 0
+      ? `a local named like a cell in scope is a compile error (SPEC §6.1.3: E-NAME-COLLIDES-STATE; S473 D14)${undecided.length > 0 ? ` (${undecidedText})` : ""}`
+      : undecidedText;
     block(cells[0].node.isConst ? "const-cell" : "rhs-decl", cells[0].node.span?.start ?? 0,
-      `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}) beside a local of its name in a block / function body (line${at.length > 1 ? "s" : ""} ${at.map((o) => lineOf(src, o)).join(", ")}: ${whats}) — a local named like a cell in scope is a compile error (SPEC §6.1.3: E-NAME-COLLIDES-STATE; S473 D14)${undecided}; rename the local — every declaration left untouched`);
+      `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}) beside a local of its name in a block / function body (line${at.length > 1 ? "s" : ""} ${at.map((o) => lineOf(src, o)).join(", ")}: ${whats}) — ${verdict}; rename the local — every declaration left untouched`);
   }
   const engineNames = new Set(engines.map((e) => e.node.varName).filter(Boolean));
   for (const [tag, off] of declMode ? tagUses : []) {
