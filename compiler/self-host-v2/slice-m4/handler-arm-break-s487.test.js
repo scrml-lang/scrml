@@ -72,6 +72,28 @@ function o1() -> int { return f(); }`), ["o1"]);
   });
 });
 
+describe("s487-analyze-next5 — check.scrml C-E3: a failure arm leaves to a loop only when EVERY path does", () => {
+  // the first Attempt in `x` (a Core value), found by its tag
+  const firstAttempt = (x) => {
+    if (x === null || typeof x !== "object") return null;
+    if (x.variant === "Attempt") return x;
+    for (const v of Object.values(x)) { const a = firstAttempt(v); if (a) return a; }
+    return null;
+  };
+  // the last `If` among the statements of `b` and its nested blocks
+  const lastIf = (b) => b.stmts[b.stmts.length - 1];
+  test("graft: drop the `continue` from the else branch — C-E3 (the then branch's `break` alone does not leave)", () => {
+    const core = structuredClone(run(prog(`function g(b: bool) -> int { let t = 0; for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { if (b) { break; } else { continue; } } }; t = t + r; } return t; }`)).core);
+    expect(mods.check.checkCore(core)).toEqual([]);
+    const at = firstAttempt(core);
+    expect(at).not.toBeNull();
+    const ifs = lastIf(at.data.arms[0].body);
+    expect(ifs.variant).toBe("If");
+    ifs.data.elseB.stmts = [];
+    expect(mods.check.checkCore(core).filter((s) => s.startsWith("C-E3")).length).toBeGreaterThan(0);
+  });
+});
+
 describe("s487-analyze-next5 — still refused", () => {
   test("no loop around the statement: E-LOOP-001 (§7 does not make it legal there), not E-ERROR-012", () => {
     expect(codes(prog(`function f() -> int { const r = risky(5) !{ _ :> { break; } }; return r; }`))).toEqual(["E-LOOP-001"]);

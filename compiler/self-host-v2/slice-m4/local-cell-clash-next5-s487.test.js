@@ -91,6 +91,11 @@ describe("s487-analyze-next5 (b) — an arm binder named like a cell: E-BOOTSTRA
     expectInterim(H(`match @k { .B(v) :> { @v = "q"; }, else :> { } };`));
     expectInterim(H(`match @k { .B(w) :> { match @k { .B(v) :> { }, else :> { } }; }, else :> { } };`));
   });
+  test("an arm nested inside an expression (a value `match` written to a cell) is reached — as a ONE-expression handler and after a statement", () => {
+    expectInterim(H(`@v = match @k { .B(v) :> "b", else :> "o" };`));
+    expectInterim(H(`const q = 1; @v = "a" + match @k { .B(v) :> "b", else :> "o" };`));
+    expect(codes(H(`@v = match @k { .B(w) :> "b", else :> "o" };`))).toEqual([]);
+  });
   test("a component's handler: an arm binder named like the component's own cell", () => {
     expectInterim(Comp(`const k = K.B(1); match k { .B(n) :> { }, else :> { } };`), "n");
   });
@@ -119,6 +124,14 @@ describe("s487-analyze-next5 — #2299 NIT-1 pins: walks the clash check reaches
     // the handling form in a callback is refused on its own (E-BOOTSTRAP-UNSUPPORTED); the local is reached
     expect(codes(H(`const g = (z: K) => match z { .B(m) :> { const v = m; lift v; }, else :> 0 }; @v = "q";`))).toContain(C);
     expect(codes(H(`const g = (z: K) => match z { .B(m) :> { const w = m; lift w; }, else :> 0 }; @v = "q";`))).not.toContain(C);
+  });
+  test("a ONE-expression handler (`onclick=${ e }`, not a block): a lambda body's local in it is judged, once", () => {
+    const H1 = (e) => `<program>\nlet <v:string="x"/>\nlet <xs:int[]=[1]/>\n<button onclick=\${ ${e} }>b</button>\n<p>\${@v}</p>\n</program>\n`;
+    const r = codes(H1(`@xs = @xs.map((x: int) => { const v = x; return v; })`));
+    expect(r.filter((c) => c === C).length).toBe(1);
+    expect(codes(H1(`@xs = @xs.map((x: int) => { const w = x; return w; })`))).not.toContain(C);
+    // the arrow handler `${() => { … }}` keeps one report
+    expect(codes(`<program>\nlet <v:string="x"/>\n<button onclick=\${() => { const v = 1; }}>b</button>\n<p>\${@v}</p>\n</program>\n`)).toEqual([C]);
   });
   test("the event-parameter handler `${(e) => { … }}` beside a program cell (#2299 N08)", () => {
     expect(codes(`<program>\nlet <v:string="x"/>\n<button onclick=\${(e) => { const v = 1; }}>b</button>\n<p>\${@v}</p>\n</program>\n`)).toEqual([C]);
