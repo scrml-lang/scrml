@@ -4156,8 +4156,11 @@ export function fixS66(source, opts = {}) {
   // function body, and a function nested in one): a `const` / `let` / `lin` (plain or destructuring) impl#1
   // holds as a node — an unbraced `switch` case's included — a `name = …` binding (`IMPL1_COLLIDES`), and
   // a `for … of` loop's DESTRUCTURING binder (`for (const [k, v] of …)`, `for (const { v } of …)` — impl#1
-  // rejects the pattern, not the loop). Every other local stays refused in every mode — impl#1 compiles
-  // it (a plain `for … of` / C-style binder, a text-held lambda / handler / braced-case local) or rejects it
+  // rejects the pattern, not the loop) — none of them inside an attribute's `${…}` value: impl#1 parses
+  // an inline handler block (`onclick=${ a = 1; v = 2 }`, `onclick=${ const v = 2 }`) into the same
+  // nodes but never checks a handler body, so it COMPILES each (#2300 MED-1; `inAttrValue`). Every other
+  // local stays refused in every mode — impl#1 compiles it (a plain `for … of` / C-style binder, a
+  // text-held lambda / handler / braced-case local, any binding in an attribute value) or rejects it
   // with another code (`lin [v] = …`: E-SCOPE-001; `catch`: E-TRY-NOT-IN-SCRML; a block-local `type`:
   // E-SCOPE-001), so the twin could not carry E-NAME-COLLIDES-STATE from impl#1 — and every other mode
   // (verify, review, the CLI) refuses them all.
@@ -4230,6 +4233,13 @@ export function fixS66(source, opts = {}) {
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
   /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
   const impl1Collides = (n) => IMPL1_COLLIDES.has(n.kind) || (n.kind === "for-stmt" && typeof n.variable === "object" && n.variable !== null);
+  /**
+   * Under an attribute's `${…}` value (impl#1 holds it as an `expr` node whose `stmts` it parsed: an
+   * inline handler block `onclick=${ a = 1; v = 2 }`). impl#1 does NOT check a handler body for
+   * E-NAME-COLLIDES-STATE — it COMPILES `onclick=${ v = 2 }` / `onclick=${ const v = 2 }` beside a cell
+   * `v` — so a local there is never one impl#1 rejects itself: refused in twin mode too (#2300 MED-1).
+   */
+  const inAttrValue = (stack) => stack.some((a) => a.kind === "expr");
   // The cells a bare local can collide with: not a compound cell's FIELD (`<bolForm> <filename req> = …`
   // is `@bolForm.filename`, so a local `const filename` names no cell — examples/23 load-detail.scrml).
   const plainCells = decls.filter((d) => !d.stack.some((a) => a.kind === "state-decl"));
@@ -4262,7 +4272,7 @@ export function fixS66(source, opts = {}) {
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
-      if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n), undecided: n.kind === "function-decl" || n.kind === "type-decl" });
+      if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "function-decl" || n.kind === "type-decl" });
       else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off); }
     }
   });
