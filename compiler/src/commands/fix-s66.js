@@ -632,52 +632,54 @@ function patternTextNames(text, out = []) {
 /** Keywords after which a `/` opens a regex literal, not a division (`of` is not one: a common name). */
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
 
-/** A declaration-ish word: a literal region holding one is never blanked (#2300 r2). */
+/** A declaration-ish word: a blanked region holding one is also read as code on its own (#2300 r2). */
 const DECLISH_WORD = /(^|[^\w$])(?:const|let|lin|var|function|class|catch)(?![\w$])/;
 
 /**
  * Code TEXT (a lambda / handler body, a `for` header, a parameter default) with comments, string /
  * template literals and regex literals blanked to spaces (offsets kept; a literal keeps its opening
  * character). One pass, so a quote inside a regex (`/"/`) or a comment opener inside a single-quoted
- * string (`'//'`) is not misread (#2300 LOW-1). FAIL-CLOSED BY CONSTRUCTION (#2300 r2): a misread
- * literal may only leave code visible (an over-read name refuses more), never hide a declaration —
- *  - a `/` is a regex candidate after an operator / `(` `,` `=` `:` `[` `!` `&` `|` `?` `{` `;` (not
- *    `++` / `--`), a keyword such as `return` (not a member or a cell NAMED like one: `o.new`,
- *    `o . in` — impl#1's raw text spaces its tokens —, `o?.in`, `@in`), or at the start. It runs to its
- *    unescaped closing `/` outside a `[…]` class and is blanked ONLY when that `/` is on the same line
- *    and the body holds no `;` and no declaration-ish word (`const` `let` `lin` `var` `function`
- *    `class` `catch`); else the `/` is read as a division and the scan goes on through the code;
- *  - a `"` / `'` string is blanked only when it closes on its line and holds no declaration-ish word;
- *    an unclosed one's quote is an ordinary character (valid code has none: the quote was misread,
- *    e.g. one inside a regex read as a division);
- *  - a template literal's text chunks are blanked unless one holds a declaration-ish word, and each
- *    `${…}` in it is scanned as code by this same scanner (#2300 r2 MED-1), so a regex there
- *    (`` `a${ s.replace(/`/g, "") }b` ``) cannot reopen or close the template.
- * A comment is always blanked.
+ * string (`'//'`) is not misread (#2300 LOW-1). `regions`, when given, collects the TEXT of every
+ * blanked string / template chunk / regex body that holds a declaration-ish word (`const` `let` `lin`
+ * `var` `function` `class` `catch`): `textLocalBinders` reads each of them as code too, so a literal
+ * this scan misreads can never hide a declaration — the worst a misread does is read a name that is
+ * not one, which only refuses more (FAIL-CLOSED BY CONSTRUCTION, #2300 r2 HIGH-1):
+ *  - a `/` opens a regex after an operator / `(` `,` `=` `:` `[` `!` `&` `|` `?` `{` `;` (not `++` /
+ *    `--`), a keyword such as `return` — not a member or a cell NAMED like one (`o.new`, `o . in`:
+ *    impl#1's raw text spaces its tokens, `o?.in`, `@in`) —, or at the start. It runs to its unescaped
+ *    closing `/` outside a `[…]` class on the SAME line; none → the `/` is a division;
+ *  - a `"` / `'` string runs to its closing quote on the same line; none → the quote was misread
+ *    (valid code has no unclosed one, e.g. a quote in a regex read as a division) and is an ordinary
+ *    character;
+ *  - each `${…}` of a template literal is scanned as code by this same scanner (#2300 r2 MED-1), so
+ *    a regex there (`` `a${ s.replace(/`/g, "") }b` ``) cannot close or reopen the template.
+ * A comment is always blanked and never read.
  */
-function blankCodeText(text) {
-  return scanCodeText(text, 0, false).out;
+function blankCodeText(text, regions = null) {
+  return scanCodeText(text, 0, false, regions).out;
 }
-
-/** A literal region `s` (its first character is the opener) blanked, unless it holds a declaration-ish word. */
-const blankRegion = (s) => (DECLISH_WORD.test(s.slice(1)) ? s : s[0] + s.slice(1).replace(/[^\n]/g, " "));
 
 /**
  * `blankCodeText`'s scanner over the code from `start`; `inInterp`: the code of a template's `${…}`,
  * which stops at its closing `}` (returned as `end`, not consumed).
  */
-function scanCodeText(text, start, inInterp) {
+function scanCodeText(text, start, inInterp, regions) {
   let out = "";
   let i = start;
   let prev = ""; // the last significant character, or the last word
   let depth = 0; // `{` depth inside a template's `${…}`
+  /** A literal's inner text, blanked (newlines kept); a declaration-ish one is kept for a reading of its own. */
+  const blank = (s) => {
+    if (regions && DECLISH_WORD.test(s)) regions.push(s);
+    return s.replace(/[^\n]/g, " ");
+  };
   while (i < text.length) {
     const c = text[i];
     if (c === '"' || c === "'") {
       let j = i + 1;
       while (j < text.length && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" && text[j + 1] !== "\n" ? 2 : 1;
       if (text[j] === c) {
-        out += blankRegion(text.slice(i, j + 1));
+        out += c + blank(text.slice(i + 1, j + 1));
         i = j + 1;
         prev = "a";
         continue;
@@ -695,8 +697,8 @@ function scanCodeText(text, start, inInterp) {
       while (j < text.length && text[j] !== "`") {
         if (text[j] === "\\") { j += 2; continue; }
         if (text[j] === "$" && text[j + 1] === "{") {
-          out += blankRegion(" " + text.slice(chunk, j)).slice(1) + "${";
-          const r = scanCodeText(text, j + 2, true);
+          out += blank(text.slice(chunk, j)) + "${";
+          const r = scanCodeText(text, j + 2, true, regions);
           out += r.out;
           j = r.end;
           if (text[j] === "}") { out += "}"; j++; }
@@ -705,9 +707,8 @@ function scanCodeText(text, start, inInterp) {
         }
         j++;
       }
-      j = Math.min(j, text.length);
-      out += blankRegion(" " + text.slice(chunk, j)).slice(1);
-      if (text[j] === "`") { out += " "; j++; }
+      j = Math.min(j + 1, text.length);
+      out += blank(text.slice(chunk, j));
       i = j;
       prev = "a";
       continue;
@@ -728,11 +729,10 @@ function scanCodeText(text, start, inInterp) {
         else if (text[j] === "]") inClass = false;
         else if (text[j] === "/" && !inClass) break;
       }
-      const body = text.slice(i + 1, j);
-      if (text[j] === "/" && !body.includes(";") && !DECLISH_WORD.test(body)) {
+      if (text[j] === "/") {
         j++;
         while (/[A-Za-z]/.test(text[j] ?? "")) j++;
-        out += "/" + " ".repeat(j - i - 1);
+        out += "/" + blank(text.slice(i + 1, j));
         i = j;
         prev = "a";
         continue;
@@ -775,10 +775,12 @@ const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
  * decided), nor a keyword-less `v = 1` (text cannot tell it from an assignment) — see the residue at the
  * local check.
  */
-function textLocalBinders(raw) {
-  const t = blankCodeText(String(raw ?? ""));
-  const names = [];
-  const catches = [];
+function textLocalBinders(raw, names = [], catches = []) {
+  const regions = [];
+  const t = blankCodeText(String(raw ?? ""), regions);
+  // a blanked literal holding a declaration-ish word is read as code too: a literal the scan misread
+  // (`a.x / b; const v = 1; c / d` read as a regex) cannot hide a declaration (#2300 r2)
+  for (const r of regions) textLocalBinders(r, names, catches);
   for (const m of t.matchAll(TEXT_DECL_KW)) {
     let i = m.index + m[0].length;
     for (;;) {
@@ -4440,7 +4442,9 @@ export function fixS66(source, opts = {}) {
         else if (t[k] === ")" || t[k] === "]" || t[k] === "}") depth--;
         else if (t[k] === ";" && depth === 0) return raw.slice(k + 1);
       }
-      return "";
+      // no depth-0 `;` (a literal misread into an unbalanced bracket): the whole header — a name read
+      // twice only reports twice, a lost cond / update would hide its locals (#2300 r2)
+      return raw;
     };
     // `inExpr`: below an expression key (SKIP_KEYS), an attribute's `expr` value, a destructuring
     // pattern (a default's lambda) or a `for` header, where impl#1's spans are relative to the
