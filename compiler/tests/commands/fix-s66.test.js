@@ -3043,6 +3043,27 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     handlerArrow: ["<button onclick=${ () => { const v = 1 } }>b</button>", TEXT_WHAT, "local"],
     handlerBlock: ["<button onclick=${ const v = 2 }>b</button>", TEXT_WHAT, "local"],
     switchCaseBraced: ["switch (1) { case 1: { const v = 1 } }", TEXT_WHAT, "local"],
+    // #2300 r1 MED-1: an inline handler block impl#1 parses into `tilde-decl` / `const-decl` nodes — but
+    // impl#1 never checks a handler body, so it COMPILES these: refused in twin mode too (was let through)
+    handlerTilde: ["<button onclick=${ a = 1; v = 2 }>b</button>", "a `name = …` binding", "local"],
+    handlerTwoConst: ["<button onclick=${ const a = 1; const v = 2 }>b</button>", `a \`const\`, ${TEXT_WHAT}`, "local"],
+    handlerSqSlashBlock: ["<button onclick=${ const s = '//'; const v = 2 }>b</button>", `a \`const\`, ${TEXT_WHAT}`, "local"],
+    // #2300 r1 LOW-1: rewritten in every mode before, with no blocker — a regex literal holding a quote
+    // (blankStrings read the quote as a string to the line end), a single-quoted `//` / `/*` (blankComments
+    // skipped only `"` / backtick strings), a lambda in a `for` header's iterable / condition / update
+    // (the whole header was skipped), a lambda in a parameter default (the default is text impl#1 keeps)
+    regexDq: ['const f = () => { const r = /"/; const v = 1; return v }', TEXT_WHAT, "local"],
+    regexSq: ["const f = () => { const r = /'/; const v = 1; return v }", TEXT_WHAT, "local"],
+    regexBt: ["const f = () => { const r = /`/; const v = 1; return v }", TEXT_WHAT, "local"],
+    regexInIf: ['const f = (s) => { if (/"/.test(s)) { const v = 1 } }', TEXT_WHAT, "local"],
+    regexClass: ['const f = (s) => { const r = /[/"]/; const v = 1; return v }', TEXT_WHAT, "local"],
+    handlerSqSlash: ["<button onclick=${ () => { const s = '//'; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    handlerSqBlockComment: ["<button onclick=${ () => { const s = '/*'; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    forOfIterLambda: ["for (const x of [1].map(() => { const v = 1; return v })) { }", TEXT_WHAT, "local"],
+    forCCondLambda: ["for (let i = 0; i < [1].map(() => { const v = 1; return v }).length; i = i + 1) { }", TEXT_WHAT, "local"],
+    forCUpdateLambda: ["for (let i = 0; i < 2; i = [1].map(() => { let v = 1; return v }).length) { }", TEXT_WHAT, "local"],
+    paramDefaultLambda: ["function g(a = [1].map((x) => { const v = x; return v })) { return a }", TEXT_WHAT, "local"],
+    arrowParamDefaultLambda: ["const f = (a = () => { const v = 1 }) => { return a }", TEXT_WHAT, "local"],
     // impl#1 raises E-SCOPE-001 on these, not E-NAME-COLLIDES-STATE
     linDestrIf: ["if (true) { lin [v] = [1] }", "a `lin`", "local"],
     linObjIf: ["if (true) { lin { v } = { v: 1 } }", "a `lin`", "local"],
@@ -3119,6 +3140,54 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
     }
+  });
+
+  // #2300 r1: decoys the text read must not take for a binding of `v` — a regex literal / a
+  // single-quoted string holding declaration text (NIT-1's `/let v/`), a cell read in a pattern default
+  // (NIT-1), a member in a pattern default (mutant R3)
+  test("#2300 r1 decoys: regex / single-quoted declaration text, `@v` / `o.v` in a pattern default: the cell is rewritten", () => {
+    for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }"]) {
+      const r = fix(srcOf(pre), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
+  });
+
+  test("#2300 r1: a division is not a regex — the declaration after `a / 2`, `(a) / 2` and `i++ / 2` is read", () => {
+    for (const pre of ["const f = (a) => { const x = a / 2; const v = 1; const y = a / 3; return v }", "const f = () => { let i = 0; const w = i++ / 2; const v = i / 3; return v }", "const f = (a) => { const x = (a) / 2; const v = 1; return x / v }"]) {
+      const r = fix(srcOf(pre), { verify: false });
+      const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+      expect([pre, d.length]).toEqual([pre, 1]);
+      expect(d[0].reason).toContain(TEXT_WHAT);
+    }
+  });
+
+  test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is not a binder", () => {
+    const r = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+    // the same names on one declarator line: `v` IS a binder
+    const r2 = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1, v = 2\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r2.blockers.filter((b) => b.reason.includes(CODE)).length).toBe(1);
+  });
+
+  test("#2300 r1 (mutant R9): a FILE-SCOPE `lin [v] = …` is a file-scope duplicate (E-SCOPE-010), not a local", () => {
+    for (const [mode, opts] of MODES) {
+      const r = fixS66(srcOf("lin [v] = [1]"), opts);
+      const d = r.blockers.filter((b) => b.reason.includes("`v`"));
+      expect([mode, d.length]).toEqual([mode, 1]);
+      expect(d[0].reason).toContain("declarations of `v` at file scope (lines 2, 3, one a `lin`)");
+      expect(d[0].reason).toContain("E-SCOPE-010");
+      expect(d[0].reason).not.toContain(CODE);
+      expect(r.output).not.toMatch(/<v[:=]/);
+    }
+  });
+
+  test("#2300 r1: a C-style header's init is read once, as the loop's binder — not also as a text-held local", () => {
+    const r = fix(srcOf("for (let v = 0; v < [1].map(() => { const w = 1; return w }).length; v = v + 1) { }"), { verify: false });
+    const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+    expect(d.length).toBe(1);
+    expect(d[0].reason).toContain("(line 2: a `for` loop binder)");
   });
 
   test("a file-scope duplicate AND a local of one name: both blockers, once each", () => {
