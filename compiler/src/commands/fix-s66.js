@@ -665,15 +665,24 @@ const sepThenDecl = (s) => {
  * v = 1; …`, then hides no `, v` declarator continuation). A misread then only reads a name that is not
  * one, which refuses more.
  */
-function blankCodeText(text, regions = null, semiDivides = false) {
-  return scanCodeText(text, 0, false, regions, semiDivides).out;
+function blankCodeText(text, regions = null, semiDivides = false, info = null) {
+  return scanCodeText(text, 0, false, regions, semiDivides, 0, info).out;
 }
 
 /**
- * `blankCodeText`'s scanner over the code from `start`; `inInterp`: the code of a template's `${…}`,
- * which stops at its closing `}` (returned as `end`, not consumed).
+ * How deep the scan nests: a template's `${…}` inside a `${…}`, and a blanked region's own reading
+ * (`textLocalBinders`) inside a region's. Real code nests a few levels; crafted input (`x = /[/[/[ … ;
+ * const a = 1 ]]]/`, one region per level) would cost super-linear time without a cap (#2300 r3
+ * NIT-1). Past it the scan FAILS CLOSED: the rest of the text is read as code, not blanked.
  */
-function scanCodeText(text, start, inInterp, regions, semiDivides) {
+const SCAN_DEPTH_CAP = 16;
+
+/**
+ * `blankCodeText`'s scanner over the code from `start`; `inInterp`: the code of a template's `${…}`,
+ * which stops at its closing `}` (returned as `end`, not consumed); `level`: the `${…}` nesting depth.
+ * `info.capped` is set when the scan passed SCAN_DEPTH_CAP and kept the rest of the text as code.
+ */
+function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, info = null) {
   let out = "";
   let i = start;
   let prev = ""; // the last significant character, or the last word
@@ -707,8 +716,14 @@ function scanCodeText(text, start, inInterp, regions, semiDivides) {
       while (j < text.length && text[j] !== "`") {
         if (text[j] === "\\") { j += 2; continue; }
         if (text[j] === "$" && text[j + 1] === "{") {
-          out += blank(text.slice(chunk, j)) + "${";
-          const r = scanCodeText(text, j + 2, true, regions, semiDivides);
+          out += blank(text.slice(chunk, j));
+          // past the cap the rest of the text is read as code (fail closed: nothing more is blanked)
+          if (level >= SCAN_DEPTH_CAP) {
+            if (info) info.capped = true;
+            return { out: out + text.slice(j), end: text.length };
+          }
+          out += "${";
+          const r = scanCodeText(text, j + 2, true, regions, semiDivides, level + 1, info);
           out += r.out;
           j = r.end;
           if (text[j] === "}") { out += "}"; j++; }
@@ -724,9 +739,15 @@ function scanCodeText(text, start, inInterp, regions, semiDivides) {
       continue;
     }
     if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
-      let end = text[i + 1] === "/" ? text.indexOf("\n", i) : text.indexOf("*/", i + 2);
-      end = end === -1 ? text.length : text[i + 1] === "/" ? end : end + 2;
-      out += text.slice(i, end).replace(/[^\n]/g, " ");
+      // a comment's body goes through `blank` like a literal's (#2300 r3 HIGH-1): a regex read as a
+      // division can hold a comment opener (`if (s) /https?:\/\//.test(s); const v = 1`, `/[/*]/`)
+      // that blanks a declaration after it — the region read then reads that declaration. The opener
+      // and a `*/` closer are not in the region, so its re-read does not reopen the same comment.
+      const line = text[i + 1] === "/";
+      const close = line ? text.indexOf("\n", i) : text.indexOf("*/", i + 2);
+      const bodyEnd = close === -1 ? text.length : close;
+      const end = close === -1 || line ? bodyEnd : close + 2;
+      out += "  " + blank(text.slice(i + 2, bodyEnd)) + " ".repeat(end - bodyEnd);
       i = end;
       continue;
     }
@@ -785,18 +806,27 @@ const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
  * decided), nor a keyword-less `v = 1` (text cannot tell it from an assignment) — see the residue at the
  * local check.
  */
-function textLocalBinders(raw, names = [], catches = []) {
+function textLocalBinders(raw, names = [], catches = [], depth = 0) {
   const text = String(raw ?? "");
+  // past the depth cap (regions nested in regions, or `${…}` in `${…}`): every identifier the text
+  // holds is read as a declared name — a false name only refuses more (fail closed, #2300 r3 NIT-1)
+  const allNames = () => {
+    for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) names.push(id[0]);
+    return { names, catches };
+  };
+  if (depth > SCAN_DEPTH_CAP) return allNames();
   const read = new Set();
   // two readings (a regex body holding a `;` a regex, then a division), and every blanked region that
   // may hide a declaration read as code too: a literal the scan misread (`a.x / b; const v = 1; c / d`
   // read as a regex) cannot hide a declaration (#2300 r2) — see `blankCodeText`
   for (const semiDivides of [false, true]) {
     const regions = [];
-    const t = blankCodeText(text, regions, semiDivides);
+    const info = { capped: false };
+    const t = blankCodeText(text, regions, semiDivides, info);
+    if (info.capped) return allNames();
     if (read.has(t)) continue;
     read.add(t);
-    for (const r of regions) textLocalBinders(r, names, catches);
+    for (const r of regions) textLocalBinders(r, names, catches, depth + 1);
     declTextBinders(t, names, catches);
   }
   return { names, catches };
@@ -4459,7 +4489,10 @@ export function fixS66(source, opts = {}) {
     };
     /** A C-style header's text `( init ; cond ; update )` from just past the init's depth-0 `;` ("" when none). */
     const afterInit = (raw) => {
-      const t = blankCodeText(raw);
+      const info = { capped: false };
+      const t = blankCodeText(raw, null, false, info);
+      // a scan past its depth cap kept unblanked text, whose brackets / `;` are not the code's: the whole header
+      if (info.capped) return raw;
       let depth = 0;
       for (let k = t.indexOf("(") + 1; k > 0 && k < t.length; k++) {
         if (t[k] === "(" || t[k] === "[" || t[k] === "{") depth++;
