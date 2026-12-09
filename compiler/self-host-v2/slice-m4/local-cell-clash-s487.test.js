@@ -85,6 +85,9 @@ describe("s487-analyze-next4 — unchanged", () => {
     expect(codes(P(`function f() { if (true) { const v = 1; } }`, `\n<button onclick=\${f()}>b</button>`))).toEqual([C]);
     expect(codes(P(`function f() { for (const v of [1]) { } }`, `\n<button onclick=\${f()}>b</button>`))).toEqual([C]);
   });
+  test("a runtime `^{}` block's local is not judged (§22.12: \"A body-LOCAL of any name … is admitted\")", () => {
+    expect(codes(`<program>\nlet <v:string="x"/>\n<div id="o">^{ if (true) { let v = "a"; meta.emit("<p>" + v + "</p>"); } }</div>\n<p>\${@v}</p>\n</program>\n`)).not.toContain(C);
+  });
   test("a parameter named like a cell stays legal (S487 ⚑ OPEN: not refused)", () => {
     expect(codes(P(`function f(v: int) -> int { return v; }`, `\n<p>\${f(1)}</p>`))).toEqual([]);
   });

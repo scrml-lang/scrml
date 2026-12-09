@@ -28120,7 +28120,7 @@ ${
         if (!inProgramCtx(env) || env.own != "") {
             return addDiag(st0, env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "statements here are not in the bootstrap — only a `<program>` / `<page>` body top runs statements (§40.8)");
         }
-        return resolveRunEnv(env, b, st0).st;
+        return runCellClashes(env, b, resolveRunEnv(env, b, st0).st);
     }
 
     // s478-boot-run-locals — a run resolved in the program body (resolveNodes): the env its
@@ -28136,7 +28136,6 @@ ${
         for (const sp of runReturnSpans(b)) {
             st = addDiag(st, env.file, sp, "E-STMT-RETURN-OUTSIDE-FUNCTION", "`return` outside a function — body-top statements (and a `${ … }` at a `<program>` / `<page>` body top) run in place once at mount; they are not a function body, so there is nothing to return from (§34, §40.8). Remove the `return`, or put the statements in a function");
         }
-        st = runCellClashes(env, b, st);
         return { env: r0.env, st: loopChecks(env.file, b, st) };
     }
 
@@ -28152,7 +28151,10 @@ ${
     // (localCellClash — resolveLocal, resolveForLocal, resolveIter: "a for-of binder is a function-body
     // const/let"); a run or a handler is not a function body (isFnCtx), so its locals were never asked.
     // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — dupConsts reports them
-    // (§7.6.1), so `top` is false for a run and they are not re-reported here. A parameter (a lambda's
+    // (§7.6.1), so `top` is false for a run and they are not re-reported here. A runtime `^{}` block is
+    // not walked: it is emitted as a function whose captured bindings exclude cells, and "A body-LOCAL of
+    // any name (a `let` / `const` the body itself declares) is admitted" (§22.12, S458 review round 3).
+    // A parameter (a lambda's
     // included) is never a local here (S487 ⚑ OPEN under §6.1.3: not refused). Only where the program's
     // cells are the cells in scope (resolveRun's condition: the program's markup, not a declaration's
     // renders).
@@ -31759,6 +31761,7 @@ ${
                 const r: RB = resolveRunEnv(nenv, rb, st);
                 st = r.st;
                 if (runMetaOf(n) != "") st = addPending(st, PendRule.MetaBlock(rb, env.file));   // s482 (s482-effect-host)
+                if (runMetaOf(n) == "") st = runCellClashes(nenv, rb, st);                       // s487-analyze-next4: not a runtime `^{}` (§22.12: "A body-LOCAL of any name … is admitted")
                 let added: LocalB[] = [];
                 let i = 0;
                 for (const l of r.env.locals) {

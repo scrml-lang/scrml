@@ -162,6 +162,22 @@ function o7() -> int { return p(K.B(8), 9); }`), ["o1", "o2", "o3", "o4", "o5", 
     expect([program.o4(), program.o5()]).toEqual([31, 8]);
     expect([program.o6(), program.o7()]).toEqual([0, 8]);
   });
+  test("the `match` arm leaving its loop through the inner `match` (`break` / `continue` leave the ARM, not the function)", async () => {
+    const src = prog(`function f(k: K) -> int { let t = 0; for (const j of [K.A, K.B(5), K.C, K.A]) { const y = match k { .A :> { match j { .B(m) :> { break; }, else :> { continue; } }; }, else :> 1 }; t = t + y; } return t; }
+function o1() -> int { return f(K.A); }
+function o2() -> int { return f(K.C); }`);
+    expect(codes(src)).toEqual([]);
+    const { program } = await load(src, ["o1", "o2"]);
+    expect(program.o1()).toBe(0);
+    expect(program.o2()).toBe(4);
+  });
+  test("a statement `match` that is NOT exhaustive keeps its tested last arm: a value with no arm runs none", async () => {
+    const { program } = await load(prog(`function f(n: int) -> string { @log = "-"; match n { 1 :> { @log = "one"; }, 2 :> { @log = "two"; } }; return @log; }
+function o1() -> string { return f(1); }
+function o2() -> string { return f(2); }
+function o3() -> string { return f(3); }`), ["o1", "o2", "o3"]);
+    expect([program.o1(), program.o2(), program.o3()]).toEqual(["one", "two", "-"]);
+  });
   test("a function whose body ends in such a `match` (no trailing `return`) still runs its arms", async () => {
     const { program } = await load(prog(`function f(k: K) -> int { @log = "x"; match k { .A :> { return 1; }, .B(m) :> { return m; }, else :> { return 3; } }; }
 function o1() -> int { return f(K.A); }
