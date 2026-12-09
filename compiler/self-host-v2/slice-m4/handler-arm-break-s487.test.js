@@ -92,6 +92,36 @@ describe("s487-analyze-next5 — check.scrml C-E3: a failure arm leaves to a loo
     ifs.data.elseB.stmts = [];
     expect(mods.check.checkCore(core).filter((s) => s.startsWith("C-E3")).length).toBeGreaterThan(0);
   });
+  // #2303 review LOW-2 (mutants R22 / R24 / R25): the Core-level backstop for each non-leaving tail
+  const c3 = (core) => mods.check.checkCore(core).filter((s) => String(s).startsWith("C-E3")).length;
+  const armOf = (src) => {
+    const core = structuredClone(run(prog(src)).core);
+    expect(mods.check.checkCore(core)).toEqual([]);
+    const at = firstAttempt(core);
+    expect(at).not.toBeNull();
+    return { core, body: at.data.arms[0].body };
+  };
+  test("graft: an `if` with NO else (elseB absent) — C-E3: its then branch's `break` is not every path (R22)", () => {
+    const { core, body } = armOf(`function g(b: bool) -> int { let t = 0; for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { if (b) { break; } else { continue; } } }; t = t + r; } return t; }`);
+    const ifs = lastIf(body);
+    expect(ifs.variant).toBe("If");
+    ifs.data.elseB = null;
+    expect(c3(core)).toBeGreaterThan(0);
+  });
+  test("graft: the arm ends in a LOOP of its own (its final `break` removed) — C-E3: a loop that ends is not a leave (R24)", () => {
+    const { core, body } = armOf(`function g() -> int { let t = 0; for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { for (const q of [1]) { t = t + q; } break; } }; t = t + r; } return t; }`);
+    expect(body.stmts[body.stmts.length - 1].variant).toBe("Break");
+    body.stmts = body.stmts.slice(0, -1);
+    expect(body.stmts[body.stmts.length - 1].variant).toBe("Loop");
+    expect(c3(core)).toBeGreaterThan(0);
+  });
+  test("graft: the arm ends in an EVAL (a call statement; its final `break` removed) — C-E3 (R25)", () => {
+    const { core, body } = armOf(`function noop() { @log = "n"; }\nfunction g() -> int { let t = 0; for (const j of [1, 5, 2]) { const r = risky(j) !{ _ :> { noop(); break; } }; t = t + r; } return t; }`);
+    expect(body.stmts[body.stmts.length - 1].variant).toBe("Break");
+    body.stmts = body.stmts.slice(0, -1);
+    expect(body.stmts[body.stmts.length - 1].variant).toBe("Eval");
+    expect(c3(core)).toBeGreaterThan(0);
+  });
 });
 
 describe("s487-analyze-next5 — still refused", () => {
