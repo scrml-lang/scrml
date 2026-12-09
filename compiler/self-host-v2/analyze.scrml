@@ -27298,8 +27298,9 @@ ${
     // or leave (`return` / `fail`)": an expression arm is its value, a block
     // arm's value is its last expression (§18.5 "The block's result is its
     // **last expression**"); an arm that does neither falls through —
-    // E-ERROR-012. (The bootstrap has no loops, so `break` / `continue` — which
-    // §19.4.3 also counts as leaving — have no source form here.)
+    // E-ERROR-012. A `break` / `continue` leaves too (§19.4.3: "A `break` or
+    // `continue` that targets a loop enclosing the whole statement also leaves,
+    // where §7 makes it legal there") — armBlock asks armBlockLeaves.
     fn resolveArmBody(env: Env, a: AArm, body: AArmBody, cx: ArmCx, st: AS) -> AS {
         return match body {
             .ArmExpr(e: x) :> armExpr(env, a, x, cx, st),
@@ -27383,8 +27384,15 @@ ${
         // s487-analyze-next4: a ONE-statement arm `{ match k { … }; }` keeps the single-expression reading
         // (oneEvalOf; #2289 r1 R6 — the `match` IS the arm's value, judged as one), as its `match`-arm twin
         // reads it first (armValueKind); only a trailing `match` AFTER other statements leaves the arm here
-        // through blockDiverges (matchArmsDiverge).
-        if (oneEvalOf(b) is not && blockDiverges(b)) return resolveBlock(env, b, st0);
+        // (matchArmsLeave).
+        // s487-analyze-next5 (g-boot-handler-value-arm-break-continue-refused-s487): the arm leaves by
+        // armBlockLeaves — the predicate its `match`-arm twin uses — so a `break` / `continue` ending it
+        // (directly, in both branches of an `if`, or in every arm of an exhaustive statement `match`)
+        // leaves, as `return` / `fail` do (§19.4.3 rule 2). Written directly in the arm (in no loop of the
+        // arm's own) it targets a loop around the whole statement; with none, loopChecks reports
+        // E-LOOP-001 (§7 does not make it legal there). Lowered whole (the Attempt's arm, a jump out of the
+        // loop); check.scrml C-E3 reads such an arm as leaving (leavesToLoop).
+        if (oneEvalOf(b) is not && armBlockLeaves(b)) return resolveBlock(env, b, st0);
         if (braceValueUnbuilt(a, b)) return braceValueDiag(env, a, b, st0);
         const n: int = b.stmts.length;
         if (n == 0) return fallsThrough(env, a, cx, st0);
