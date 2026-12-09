@@ -3406,11 +3406,19 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(past.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
     expect(past.output).not.toMatch(/<v[:=]/);
   });
-  test("#2300 r3 NIT-1: a C-style header whose scan passed the cap is read whole", () => {
-    // the init's string holds `;` / `(` unblanked past the cap: the whole header is read, so the
-    // condition's lambda local is not lost
+  test("#2300 r3 NIT-1: past the cap the text's every name is read — a `, v` declarator a raw `(` would hide is read", () => {
+    // read as raw code, the template's `(` would leave the `, v` declarator at depth 1 (not a declarator)
     const deep = `${"`${".repeat(20)}"("${"}`".repeat(20)}`;
-    const pre = `for (let i = ${deep}; i < [1].map(() => { log(1); const v = 1; return v }).length; i = i + 1) { }`;
+    const r = fix(srcOf(`const f = () => { let a = ${deep}, v = 1; return a }`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+    expect(r.output).not.toMatch(/<v[:=]/);
+  });
+  test("#2300 r3 NIT-1: a C-style header whose scan passed the cap is read whole", () => {
+    // past the cap the init's `"("` and the update's `")"` / `";"` stand unblanked: their brackets / `;`
+    // would put the init's end in the update, losing the condition's lambda local (impl#1 splits this
+    // header at the lambda's own `;`s — only the whole-header text holds it)
+    const deep = `${"`${".repeat(20)}"("${"}`".repeat(20)}`;
+    const pre = `for (let i = ${deep}; i < [1].map(() => { log(1); log(2); const v = 1; return v }).length; i = ")" + ";") { }`;
     const r = fix(srcOf(pre), { verify: false });
     expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
   });
