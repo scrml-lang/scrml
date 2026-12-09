@@ -28215,15 +28215,29 @@ ${
         return cellClashesIn(env, cs, b, false, st0);
     }
 
-    fn handlerCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
-        let cs: CellScope | not = not;
+    // The cells in scope of an inline handler: the program's in the program's markup, a declaration's
+    // own child cells in its renders.
+    fn handlerCellScope(env: Env) -> CellScope | not {
         if (inProgramCtx(env)) {
-            if (env.own == "") cs = programCellScope(env);
-        } else {
-            cs = declCellScope(env);
+            if (env.own == "") return programCellScope(env);
+            return not;
         }
+        return declCellScope(env);
+    }
+
+    fn handlerCellClashes(env: Env, b: ABlock, st0: AS) -> AS {
+        const cs: CellScope | not = handlerCellScope(env);
         if (cs is not) return st0;
         return cellClashesIn(env, cs, b, true, st0);
+    }
+
+    // s487-analyze-next5 — a handler that is ONE expression (`onclick=${ @v = match … }`, `${ [1].map((x) =>
+    // { … }) }` — resolveHandler's Bare / Paren forms, not a block): its arm binders and its lambdas'
+    // bodies, as cellClashesIn judges a statement's expressions.
+    fn handlerExprCellClashes(env: Env, e: AExpr, st0: AS) -> AS {
+        const cs: CellScope | not = handlerCellScope(env);
+        if (cs is not) return st0;
+        return exprCellClashes(env, cs, e, st0);
     }
 
     // Every local of `b` (its own statements' only when `top`), at any depth of its in-place blocks and
@@ -28237,12 +28251,18 @@ ${
             }
             st = forBinderCellClash(env, cs, s, st);
             for (const nb of runInPlaceBlocks(s)) { st = cellClashesIn(env, cs, nb, true, st); }
-            for (const e of stmtExprs(s)) {
-                for (const ab of armBindsIn(e)) { st = armBinderCellClash(env, cs, ab, st); }
-                for (const ab of lambdaArmBindsIn(e)) { st = armBinderCellClash(env, cs, ab, st); }
-                for (const lb of lambdaBlocksIn(e)) { st = cellClashesIn(env, cs, lb, true, st); }
-            }
+            for (const e of stmtExprs(s)) { st = exprCellClashes(env, cs, e, st); }
         }
+        return st;
+    }
+
+    // One expression's arm binders (not through a lambda), its expression lambdas' arm binders, and the
+    // locals of its lambdas' blocks.
+    fn exprCellClashes(env: Env, cs: CellScope, e: AExpr, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const ab of armBindsIn(e)) { st = armBinderCellClash(env, cs, ab, st); }
+        for (const ab of lambdaArmBindsIn(e)) { st = armBinderCellClash(env, cs, ab, st); }
+        for (const lb of lambdaBlocksIn(e)) { st = cellClashesIn(env, cs, lb, true, st); }
         return st;
     }
 
@@ -28325,9 +28345,9 @@ ${
         return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
     }
 
-    // An arm binder named like a cell in scope (E-BOOTSTRAP-UNSUPPORTED, INTERIM — see above).
+    // An arm binder named like a cell in scope (E-BOOTSTRAP-UNSUPPORTED, INTERIM — see above). A `_`
+    // discard binds nothing, and no cell is named `_`, so it never matches.
     fn armBinderCellClash(env: Env, cs: CellScope, b: ABind, st: AS) -> AS {
-        if (b.name == "_") return st;
         if (cs.names.indexOf(b.name) < 0) return st;
         return addDiag(st, env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "the arm binder `" + b.name + "` takes the name of " + clashCellLabel(cs, b.name) + " — whether a `match` / `!{}` arm binder may be named like a cell in scope is not settled (⚑ OPEN, g-boot-arm-binder-named-like-cell-s487: §6.1.3 says \"Local names cannot shadow state names\", and §7.3.3 lets an arm binder shadow only as a nested block does, never a cell's name; but §7.6 reads the S473 D14 rule for a `let` / `const` / `lin` local only). The bootstrap refuses it (INTERIM). Rename the binder");
     }
@@ -38452,8 +38472,8 @@ ${
     // its `target` (eventHandler)
     fn resolveHandler(env: Env, v: AAttrValue, evName: string, tag: string, st: AS) -> AS {
         return match v {
-            .Bare(e: e) :> handlerReference(env, e, resolveStmtExpr(withFnRef(env, e.nid), e, st)),
-            .Paren(e: e) :> handlerReference(env, e, resolveStmtExpr(withFnRef(env, e.nid), e, st)),
+            .Bare(e: e) :> handlerReference(env, e, resolveStmtExpr(withFnRef(env, e.nid), e, handlerExprCellClashes(env, e, st))),
+            .Paren(e: e) :> handlerReference(env, e, resolveStmtExpr(withFnRef(env, e.nid), e, handlerExprCellClashes(env, e, st))),
             .Braced(b: b, ev: ev) :> bracedHandler(env, b, ev, evIfaceVia(evName, tag), st),
             .Quoted(v: s) :> st,
             .Dur(text: s) :> st,
