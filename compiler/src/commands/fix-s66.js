@@ -4236,7 +4236,11 @@ export function fixS66(source, opts = {}) {
   // not a silent change): `let a, v` / `let a = 1, v` (impl#1 drops the `v`), a keyword-less `{ v } = …` /
   // `[v] = …` (impl#1 holds a `bare-expr`), a binding inside a bare `{ … }` block (dropped), a keyword-less
   // `v = 1` or `for (v of …)` inside a text-held body (text cannot tell it from an assignment), a body
-  // inside a template literal / string, a function PARAMETER (an arrow's included) and a `function`
+  // inside a template literal / string (`${(() => { const v = 1 })()}` — blanked with the literal), a
+  // declaration on the same line after a regex literal `blankCodeText` reads as a division (one right
+  // after `)` / `}` / a name: `if (s) /"/.test(s); const v = 1` — a quote in it then opens a string to
+  // the line end), a binding impl#1 drops after a statement it mis-parses (`i++ / 2; const v = …` in a
+  // function body: impl#1 E-SCOPE-001), a function PARAMETER (an arrow's included) and a `function`
   // nested in a function body (§6.1.3 ⚑ OPEN; impl#1 compiles both), and a binding in a body impl#1
   // reports as a parse error (string / computed-key / nested-rest patterns: E-PARSE-001).
   const otherOffs = new Map(); // offset → what it declares
@@ -4370,14 +4374,14 @@ export function fixS66(source, opts = {}) {
       }
       return "";
     };
-    // `inExpr`: below an expression key (SKIP_KEYS), an attribute's `expr` value or a `for` header,
-    // where impl#1's spans are relative to the expression text — the offset stays the enclosing
-    // statement's / element's
+    // `inExpr`: below an expression key (SKIP_KEYS), an attribute's `expr` value, a destructuring
+    // pattern (a default's lambda) or a `for` header, where impl#1's spans are relative to the
+    // expression text — the offset stays the enclosing statement's / element's
     const visit = (x, off, inExpr) => {
       if (!x || typeof x !== "object" || seen.has(x)) return;
       seen.add(x);
       if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr); return; }
-      const exprHere = inExpr || x.kind === "expr";
+      const exprHere = inExpr || x.kind === "expr" || x.kind === "destructure-object" || x.kind === "destructure-array";
       const at = !exprHere && typeof x.kind === "string" && typeof x.span?.start === "number" ? x.span.start : off;
       if (x.kind === "escape-hatch") {
         for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at);

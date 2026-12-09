@@ -3183,6 +3183,14 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     }
   });
 
+  test("#2300 r1: a lambda in a destructuring default is reported at its statement's line, not at an expression-relative offset", () => {
+    for (const pre of ["function g() { const { a = () => { const v = 1 } } = {}; return a }", "const [a = () => { const v = 1 }] = []"]) {
+      const d = fix(srcOf(pre), { verify: false }).blockers.filter((b) => b.reason.includes("cell `v`"));
+      expect([pre, d.length]).toEqual([pre, 1]);
+      expect([pre, d[0].reason.includes(`(line 2: ${TEXT_WHAT})`)]).toEqual([pre, true]);
+    }
+  });
+
   test("#2300 r1: a C-style header's init is read once, as the loop's binder — not also as a text-held local", () => {
     const r = fix(srcOf("for (let v = 0; v < [1].map(() => { const w = 1; return w }).length; v = v + 1) { }"), { verify: false });
     const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
