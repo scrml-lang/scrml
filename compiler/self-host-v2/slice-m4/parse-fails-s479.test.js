@@ -264,6 +264,26 @@ describe("§42.10 / D29 — a body-top `not` STATEMENT is code (E-TYPE-045), pro
     expect(codes(run(P(`not 5;\n<p>QQB</p>`)))).toEqual(["E-TYPE-045"]);
   });
 
+  // s487-parse-case — pins notStmtIsCode's `numLike(op)` arm (a review had called it "possibly dead").
+  // It is live: a `not` + number operand with NO `;` and nothing after it on its line reaches it, and
+  // only it, so it is code (E-TYPE-045). Probed by deleting the arm: every form below flipped to ONE
+  // E-UNQUOTED-DISPLAY-TEXT (bare, and with a trailing `// c`); the `;` forms did not (the `;` rule
+  // answers first). A malformed literal (`0x`, `1e`, `1_`, `0b2`, `007`, `1n`) never reaches the arm:
+  // its E-PARSE-EXPR returns prose first (s482), so numLike's numLitWhy half is not consulted here.
+  for (const n of ["5", "0", ".5", "1.5", "5.", "1e3", "1E-3", "1_000", "0x1F", "0b101", "0o17"]) {
+    test(`\`not ${n}\` (line end, number operand) is code: E-TYPE-045`, () => {
+      expect(codes(run(P(`not ${n}\n<p>QQB</p>`)))).toEqual(["E-TYPE-045"]);
+    });
+    test(`\`not ${n} // c\` (a comment after it) is code: E-TYPE-045`, () => {
+      expect(codes(run(P(`not ${n} // c\n<p>QQB</p>`)))).toEqual(["E-TYPE-045"]);
+    });
+  }
+
+  test("a malformed number operand (`not 0x`, `not 1n`) is prose: the E-PARSE answers before the operand arm", () => {
+    expect(codes(run(P(`not 0x\n<p>QQB</p>`)))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+    expect(codes(run(P(`not 1n\n<p>QQB</p>`)))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+  });
+
   test("`not done` (bare word, no `;`) is prose: one E-UNQUOTED-DISPLAY-TEXT", () => {
     expect(codes(run(P(`not done\n<p>QQB</p>`)))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
   });
