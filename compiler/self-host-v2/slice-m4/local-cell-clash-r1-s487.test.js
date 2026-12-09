@@ -93,18 +93,23 @@ describe("r1 LOW-1 — markup interpolations and non-handler attribute values", 
     local(P(`<ul>\${ for (const q of [1]) { lift <li>\${ [1].map((z: int) => { const v = z; return z; })[0] }</li>; } }</ul>`));
     local(P(`<ul>\${ for (const q of [1]) { lift <li class=\${ [1].map((z: int) => { const v = z; return "a"; })[0] }>x</li>; } }</ul>`));
   });
-  test("a component's renders: its own cell `n` is in scope, the program's cell `v` is not", () => {
+  // s487-q11q12 (Q12, ruling:user-voice-scrml.md-S487-q12-program-cell-component-handler): the program's cell `v` is
+  // in scope in a component's renders too — these two pins were "the program's cell `v` is not" (flipped).
+  test("a component's renders: its own cell `n` is in scope, and (Q12) the program's cell `v`", () => {
     const r = errs(`<program>\n${K}<card title:string="x">\n    let <n:int=0/>\n</> renders <div><p>\${ [1].map((q: int) => { const n = q; return q; })[0] }</p></div>\n<main><card title="t"/></main>\n</program>\n`);
     expect(r.map((d) => d.code)).toEqual([C]);
     expect(r[0].message).toContain("the cell `n` of `<card>`");
-    expect(codes(`<program>\n${K}let <v:string="x"/>\n<card title:string="x">\n    let <n:int=0/>\n</> renders <div><p>\${ [1].map((q: int) => { const v = q; return q; })[0] }</p></div>\n<main><card title="t"/><p>\${@v}</p></main>\n</program>\n`)).toEqual([]);
+    expect(codes(`<program>\n${K}let <v:string="x"/>\n<card title:string="x">\n    let <n:int=0/>\n</> renders <div><p>\${ [1].map((q: int) => { const v = q; return q; })[0] }</p></div>\n<main><card title="t"/><p>\${@v}</p></main>\n</program>\n`)).toEqual([C]);
   });
-  test("a component's renders, an attribute value: its own cell `n` is in scope, the program's cell `v` is not", () => {
+  test("a component's renders, an attribute value: its own cell `n` is in scope, and (Q12) the program's cell `v`", () => {
     const D = (nm) => `<program>\n${K}let <v:string="x"/>\n<card title:string="x">\n    let <n:int=0/>\n</> renders <div class=\${ [1].map((q: int) => { const ${nm} = q; return "a"; })[0] }>d</div>\n<main><card title="t"/><p>\${@v}</p></main>\n</program>\n`;
     const r = errs(D("n"));
     expect(r.map((d) => d.code)).toEqual([C]);
     expect(r[0].message).toContain("the cell `n` of `<card>`");
-    expect(codes(D("v"))).toEqual([]);
+    const rv = errs(D("v"));
+    expect(rv.map((d) => d.code)).toEqual([C]);
+    expect(rv[0].message).toContain("the cell `@v`");
+    expect(codes(D("w"))).toEqual([]);
   });
   test("an event handler attribute is walked once (by the handler walk, not again here)", () => {
     local(P(`<button onclick=\${ [1].map((q: int) => { const v = q; return q; }) }>b</button>`));
