@@ -3175,6 +3175,51 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   });
 });
 
+// s487-fix-translator6 (folded tests-only item): a cell in the fixed file and a same-named binding in
+// ANOTHER project file (auxSources). Names are per file (§7.6, S474): another file's const / local / cell
+// of the name is that file's own and never refuses this file's cell; a binding this file IMPORTS under
+// the name is a file-scope binding here (§7.6: "a file that imports a name and also declares it is
+// E-SCOPE-010") — refused in every mode, the cell untouched.
+describe("§31c S487 — a same-named binding in ANOTHER project file (auxSources)", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["verify", { filePath: "t.scrml", rules: NO_TERMINATORS }],
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const A = (pre = "") => wrapP(`${pre}<v> = "x"\n<p>\${@v}</p>`);
+  const CASES = {
+    // [source, auxSources, refused]
+    aFileScopeConstThere: [A(), { "b.scrml": "${ export const w = 1\n const v = 2 }\n" }, false],
+    aFunctionLocalThere: [A(), { "b.scrml": "${ export function f() { const v = 1; return v } }\n" }, false],
+    aLambdaLocalThere: [A(), { "b.scrml": "${ export const f = () => { const v = 1 } }\n" }, false],
+    aCellThere: [A(), { "b.scrml": "<v> = \"y\"\n<p>${@v}</p>\n" }, false],
+    anotherNameImported: [A(`\${ import { w } from "./b.scrml" }\n`), { "b.scrml": "${ export const w = 1\n export const v = 2 }\n" }, false],
+    theNameImported: [A(`\${ import { v } from "./b.scrml" }\n`), { "b.scrml": "${ export const v = 2 }\n" }, true],
+    theNameImportedAsAlias: [A(`\${ import { w as v } from "./b.scrml" }\n`), { "b.scrml": "${ export const w = 2 }\n" }, true],
+    aFunctionOfTheNameImported: [A(`\${ import { v } from "./b.scrml" }\n`), { "b.scrml": "${ export function v() { return 1 } }\n" }, true],
+  };
+  for (const [name, [src, aux, refused]] of Object.entries(CASES)) {
+    for (const [mode, opts] of MODES) {
+      test(`${name} (${mode}): ${refused ? "one E-SCOPE-010 blocker naming the import, the cell untouched" : "the cell rewritten, no blocker naming `v`"}`, () => {
+        const r = fixS66(src, { ...opts, auxSources: aux });
+        const named = r.blockers.filter((b) => b.reason.includes("`v`"));
+        if (refused) {
+          expect(named.length).toBe(1);
+          expect(named[0].reason).toContain("one an import (§41.7)");
+          expect(named[0].reason).toContain("E-SCOPE-010");
+          expect(r.output).toContain(`<v> = "x"`);
+          expect(r.output).not.toMatch(/<v[:=]/);
+        } else {
+          expect(named).toEqual([]);
+          expect(r.output).toContain(`<v="x"/>`);
+        }
+        expect(fixS66(r.output, { ...opts, auxSources: aux }).output).toBe(r.output);
+      });
+    }
+  }
+});
+
 describe("§32 S487 — a legacy declaration split by a line break or a comment is reported, never silent", () => {
   const SURFACE = "did not surface as a declaration";
   const lines32 = (r) => r.blockers.filter((b) => b.reason.includes(SURFACE)).map((b) => b.line);
