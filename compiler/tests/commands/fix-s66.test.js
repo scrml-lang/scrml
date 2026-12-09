@@ -3114,7 +3114,7 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   });
 
   test("a parameter / a read in a lambda / a local of another name / a declaration in a string: the cell is rewritten (§6.1.3 ⚑ OPEN: parameters are not refused)", () => {
-    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { const w = v; return w }", "const f = () => { @v = \"y\" }", "const f = () => { const s = \"const v = 1\" }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }"]) {
+    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { const w = v; return w }", "const f = () => { @v = \"y\" }", "const f = () => { const s = \"const v = 1\" }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }", "const f = () => { const { v: w } = { v: 1 } }", "const f = () => { const w = 1; return [w, v] }"]) {
       const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
       expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
