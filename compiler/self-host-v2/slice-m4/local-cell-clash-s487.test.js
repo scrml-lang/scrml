@@ -77,9 +77,15 @@ describe("s487-analyze-next4 — unchanged", () => {
     for (const logic of [`if (true) { const w = 1; }`, `for (const w of [1]) { const u = w; }`]) expect(codes(P(logic))).toEqual([]);
   });
   test("the run's top-level local keeps its one file-scope report (dupConsts), not a second", () => {
-    const r = errs(P(`const v = 1;`));
-    expect(r.map((d) => d.code)).toEqual([C]);
-    expect(r[0].message).toContain("is also a cell of the program");
+    for (const logic of [`const v = 1;`, `if (true) { } const v = 1;`]) {
+      const r = errs(P(logic));
+      expect(r.map((d) => d.code)).toEqual([C]);
+      expect(r[0].message).toContain("is also a cell of the program");
+    }
+    // a bare body-top run (§40.8) — no `\${ }`
+    const r2 = errs(`<program>\n<v="x"/>\nconst v = 1;\n<p>\${@v}</p>\n</program>\n`);
+    expect(r2.map((d) => d.code)).toEqual([C]);
+    expect(r2[0].message).toContain("is also a cell of the program");
   });
   test("a function body's local and loop binder keep their one report", () => {
     expect(codes(P(`function f() { if (true) { const v = 1; } }`, `\n<button onclick=\${f()}>b</button>`))).toEqual([C]);

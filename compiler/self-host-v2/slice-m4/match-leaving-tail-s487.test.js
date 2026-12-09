@@ -163,7 +163,7 @@ function o7() -> int { return p(K.B(8), 9); }`), ["o1", "o2", "o3", "o4", "o5", 
     expect([program.o6(), program.o7()]).toEqual([0, 8]);
   });
   test("the `match` arm leaving its loop through the inner `match` (`break` / `continue` leave the ARM, not the function)", async () => {
-    const src = prog(`function f(k: K) -> int { let t = 0; for (const j of [K.A, K.B(5), K.C, K.A]) { const y = match k { .A :> { match j { .B(m) :> { break; }, else :> { continue; } }; }, else :> 1 }; t = t + y; } return t; }
+    const src = prog(`function f(k: K) -> int { let t = 0; for (const j of [K.A, K.B(5), K.C, K.A]) { const y = match k { .A :> { @log = "x"; match j { .B(m) :> { break; }, else :> { continue; } }; }, else :> 1 }; t = t + y; } return t; }
 function o1() -> int { return f(K.A); }
 function o2() -> int { return f(K.C); }`);
     expect(codes(src)).toEqual([]);
