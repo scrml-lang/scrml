@@ -3723,10 +3723,18 @@ ${
         // `4px`), and the earlier report is the one cause
         // s488-rulings-a (Q5): a BigInt literal (`10n`, `0x1Fn`, `1_000n`) is refused under its
         // own code, E-BIGINT-NOT-IN-SCRML (§7.2.1, INTERIM — lex.scrml malformedNumberCode)
+        // s488-rulings-a-fu (#2319 r1 review LOW-D): a BigInt literal is then read as the integer it
+        // spells (`10n` as `10`, the number bodyTopRun's bigIntsAsInts reads at a body top), not as a
+        // Recovered operand, and its refusal does not derail what follows (hardErrors): the
+        // statement gets the diagnostics the integer's would — `@x = 10n` without its `;` is
+        // E-STMT-MISSING-SEMICOLON as `@x = 10` is — plus the E-BIGINT-NOT-IN-SCRML. Before: inside
+        // `${ }` the literal's refusal stood alone (§7.2.1 Amendment S488).
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
             const nb: TP = diagAt(tp, malformedNumberCode(t.text), numLitMsg(t), t);
+            const bigNum: string = bigIntNumeral(t.text);
+            if (bigNum != "") return mkE(adv(nb), start, AExprK.Num(bigNum.split("_").join("")));
             return mkE(adv(nb), start, AExprK.Recovered);
         }
         let ofHint = "";
@@ -4300,10 +4308,13 @@ ${
     // an exact place and parsed past without loss, and E-STMT-NO-EFFECT (a
     // whole, well-formed statement). The terminator cascade guard (termAfter)
     // counts these, so one missing `;` or `,` does not hide the next.
+    // s488-rulings-a-fu (#2319 r1 review LOW-D): nor E-BIGINT-NOT-IN-SCRML — the literal is one
+    // token, read whole as the integer it spells (parsePrimary), so the reader is where the
+    // integer would leave it and what follows is reported as after that integer.
     fn hardErrors(ds: Diag[]) -> int {
         let n: int = 0;
         for (const d of ds) {
-            if (d.severity == Severity.Error && !softError(d.code)) n = n + 1;
+            if (d.severity == Severity.Error && !softError(d.code) && d.code != "E-BIGINT-NOT-IN-SCRML") n = n + 1;
         }
         return n;
     }

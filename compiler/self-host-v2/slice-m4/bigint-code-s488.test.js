@@ -146,6 +146,48 @@ describe("Q5 r1 — at a body top, a BigInt literal is classified as its integer
   });
 });
 
+// s488-rulings-a-fu (#2319 r1 review LOW-D): inside `${ }` (and a function body) the literal is read
+// as the integer it spells too (parse.scrml parsePrimary), and its refusal does not hide what
+// follows (hardErrors): a statement reports its integer twin's diagnostics plus one
+// E-BIGINT-NOT-IN-SCRML per literal. Red on the r1 build: each line below WITHOUT its `;` was
+// E-BIGINT-NOT-IN-SCRML alone, where its twin is E-STMT-MISSING-SEMICOLON (review cases
+// lg_const_nosemi, LGB_chain_nl, LGB_if_inner_nosemi, LGB_lone_neg), and `@s = 10n;` lost the
+// twin's E-TYPE-031.
+describe("Q5 fu — inside `${ }`, a BigInt literal's statement reports as its integer's would", () => {
+  const logic = (body) => `<program>\n    let <x:int=0/>\n    let <s:string=""/>\n\${\n${body}\n}\n<p>\${@x}</p>\n</program>\n`;
+  const codes = (src) => run(src).diags.map((d) => d.code);
+  const asInt = (line) => line.replace(/\b(0[xXbBoO][0-9a-fA-F_]+|[0-9][0-9_]*)n\b/g, "$1");
+  const lits = (line) => (line.match(/\b(0[xXbBoO][0-9a-fA-F_]+|[0-9][0-9_]*)n\b/g) ?? []).length;
+  // [body, its integer twin's codes] — the twin is measured too, so the pin is "the twin's, plus"
+  const cases = [
+    ["    const big = 10n", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 10n\n    @x = 2;", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    if (@x > 1) { @x = 10n }", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    -1n", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 10n", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 10n + 5n", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    function f() { return 10n }", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 0x1Fn;", []],
+    ["    const big = 10n;", []],
+    ["    @s = 10n;", ["E-TYPE-031"]],
+  ];
+  for (const [body, twin] of cases) {
+    test(`\`${body.trim()}\` is \`${asInt(body).trim()}\`'s diagnostics plus E-BIGINT-NOT-IN-SCRML`, () => {
+      expect(codes(logic(asInt(body)))).toEqual(twin);
+      const got = codes(logic(body));
+      expect(got.filter((c) => c !== "E-BIGINT-NOT-IN-SCRML")).toEqual(twin);
+      expect(got.filter((c) => c === "E-BIGINT-NOT-IN-SCRML").length).toBe(lits(body));
+    });
+  }
+  test("the refusal is at the literal and comes before the missing `;` after it (source order)", () => {
+    const src = logic("    const big = 10n");
+    const ds = run(src).diags;
+    expect(ds.map((d) => d.code)).toEqual(["E-BIGINT-NOT-IN-SCRML", "E-STMT-MISSING-SEMICOLON"]);
+    expect(ds[0].span.start).toBe(src.indexOf("10n"));
+    expect(ds[1].span.start).toBe(src.indexOf("10n") + 3);
+  });
+});
+
 describe("Q5 — what is NOT a BigInt literal keeps its own refusal", () => {
   test("`1.5n`, `1e3n`: no integer numeral — a malformed number, E-PARSE-EXPR", () => {
     for (const lit of ["1.5n", "1e3n"]) {

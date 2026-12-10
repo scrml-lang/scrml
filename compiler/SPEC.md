@@ -8766,6 +8766,14 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > or `number`.
 > - **Status, bootstrap: built.** `compiler/self-host-v2/lex.scrml` `malformedNumberCode` (one predicate,
 >   `bigIntNumeral`, for the code and the message), reported by `parse.scrml` `parsePrimary`.
+> - **Everywhere else in logic, the statement reports as the integer's would.** The literal is read as the
+>   integer numeral it spells, and its refusal does not hide what follows it: the statement gets the
+>   diagnostics the same statement with the integer gets, plus `E-BIGINT-NOT-IN-SCRML` at the literal. In a
+>   `${ }` body, `const big = 10n` and `-1n` (no `;`) are `E-BIGINT-NOT-IN-SCRML` and
+>   `E-STMT-MISSING-SEMICOLON`, as `const big = 10` and `-1` are `E-STMT-MISSING-SEMICOLON`. Bootstrap:
+>   `parse.scrml` `parsePrimary` (an `AExprK.Num` of the numeral) and `hardErrors` (the refusal is not one
+>   that derails the reader). *(Lane s488-rulings-a-fu, #2319 r1 review LOW-D; before, inside `${ }` the
+>   refusal stood alone.)*
 > - **At a code-default body top (§40.8), a statement holding a BigInt literal is classified as the integer
 >   would be.** Whether it is code or a line that is not valid code is decided as if the literal were the
 >   integer numeral it spells (`10n` as `10`). A statement that is code keeps that integer's diagnostics and
