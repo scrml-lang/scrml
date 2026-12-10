@@ -67,8 +67,15 @@ describe("Q11 — the block-form `<match>` arm binder `<B(v)>` named like a cell
   test("in the program's markup", () => {
     expectOne(M(`<A>"a"</>\n<B(v)>"b"</>\n<C>"c"</>`), B);
   });
-  test("where the arms are untyped (`for=` omitted over an unproven `on=`) — still judged, once", () => {
+  test("`for=` omitted over a proven `on=@cell` (typed arms) — judged, once", () => {
     expectOne(M(`<A>"a"</>\n<B(v)>"b"</>\n<C>"c"</>`, `on=(@k)`), B);
+  });
+  test("where the arms are untyped (`for=` names no type: resolveArmsUntyped) — still judged, once", () => {
+    const r = errs(M(`<A>"a"</>\n<B(v)>"b"</>\n<C>"c"</>`, `for=Nope on=@k`));
+    expect(r.filter((d) => d.code === C).length).toBe(1);
+    expect(r.filter((d) => d.code === C)[0].message).toContain(B);
+    expect(r.map((d) => d.code)).toContain("E-TYPE-UNKNOWN");
+    expect(codes(M(`<A>"a"</>\n<B(w)>"b"</>\n<C>"c"</>`, `for=Nope on=@k`))).not.toContain(C);
   });
   test("an invalid arm's binder is judged too (its body is resolved with it bound)", () => {
     const r = codes(M(`<A>"a"</>\n<B(w)>"b"</>\n<C>"c"</>\n<Zed(v)>"z"</>`));
