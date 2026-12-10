@@ -1,0 +1,12 @@
+{
+  "id": "match-unary-minus-subject-pos",
+  "description": "§18.2 (Amendment S488, Q9): `match -n { … }` is a match-expression over the unary `-n`, not a subtraction on an identifier named `match`. f(-3) matches 3 and renders \"three\".",
+  "language-version": "1.0",
+  "spec": "§18.2",
+  "rationale": "§18.2 RULED (Amendment S488): \"A unary operator (`-`, `+`, `!`, `~`) after `match`, followed — without crossing a statement boundary — by a brace block that carries an arm marker, OPENS a match-expression (the subject is the unary expression)\". Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q9).",
+  "expect": {
+    "codes": [],
+    "notCodePrefixes": ["E-"],
+    "domAnchored": [{ "selector": "#r", "text": "three" }]
+  }
+}

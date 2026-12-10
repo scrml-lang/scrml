@@ -1,0 +1,8 @@
+// §18.2 (Amendment S488, Q9) — a unary `-` after `match`, followed by an arm-bearing brace block, OPENS a
+// match-expression over `-n`: f(-3) matches `-(-3)`, which is 3.
+<program>
+    function f(n: int) -> string {
+        return match -n { 3 :> "three", else :> "other" };
+    }
+    <p id="r">${f(-3)}</p>
+</program>

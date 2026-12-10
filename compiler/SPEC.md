@@ -20940,28 +20940,19 @@ tuple value (no-tuple, §59.7 / §14.11). Full grammar + product-exhaustiveness 
   the identifier. A shadow declaration in a position where `match` IS reserved still surfaces
   **E-RESERVED-IDENTIFIER** (§34); the contextual demotion does not weaken that reservation.
 
-  > ⚑ **OPEN (not ruled) — a unary operator after `match` (S487).** The rule above reserves `match` *"ONLY where
-  > it opens a match-expression … Everywhere else `match` SHALL be a legal identifier"*, and it names *"a `match`
-  > immediately followed by an operator"* as an identifier tell. It does not decide `match -x { .A :> 1, _ :> 0 }`
-  > or `match !b { true :> "on", false :> "off" }`: `-`, `+`, `!` and `~` can each BEGIN a subject (a unary operator
-  > on the subject — the keyword reading) and `-` / `+` can also CONTINUE a value use of the identifier (the binary
-  > reading `match - x`, which then meets a brace block). Read literally, "followed by an operator" makes both the
-  > identifier — but then a match over a negated subject cannot be written without parentheses, and the brace block
-  > with arm markers that follows (the arm-marker test above) is left unexplained. **Today (INTERIM,
-  > pa-ruled:S487-match-unary-subject):** both implementations read them as the KEYWORD — impl#1's fast identifier
-  > tell list (`compiler/src/tokenizer.ts` `MATCH_IDENTIFIER_TELL_TOKENS`) deliberately excludes `-` `+` `!` `~`
-  > (*"it lists only tokens that can never start an expression, so it can never demote a real match-expression"*),
-  > so its forward scan decides by the arm-bearing brace block; the bootstrap does the same (lane s487-parse-next2,
-  > PR #2290). **PA rec, not ruled:** rule that a unary operator (`-`, `+`, `!`, `~`) after `match`, followed —
-  > without crossing a statement boundary — by a brace block that carries an arm marker, OPENS a match-expression
-  > (the subject is the unary expression), and narrow the "followed by an operator" tell to operators that cannot
-  > begin an expression. Who pays while open: an author who names a local `match` and writes `match - x { … }` gets
-  > a match, not a subtraction (a text scan for `match` followed by `-` `+` `!` `~` over `examples/`, `samples/`,
-  > `conformance/`, `stdlib/`, `benchmarks/` and `compiler/self-host-v2/`, S487, finds it only inside comments, as
-  > the word "match-…"). The fork is the owner's.
-  > **Provenance:** pa-ruled:S487-match-unary-subject (INTERIM reading, both implementations) · rule text: GITI-016,
-  > bryan S241 — Option A (above) · supersedes: nothing struck — the box records an undecided case · **Direction of
-  > change:** none until ruled (the PA rec would make the impl reading normative: inert for both implementations).
+  > **RULED (Amendment S488) — a unary operator after `match` opens a match-expression.** A unary operator (`-`,
+  > `+`, `!`, `~`) after `match`, followed — without crossing a statement boundary — by a brace block that carries an
+  > arm marker, OPENS a match-expression (the subject is the unary expression): `match -x { .A :> 1, _ :> 0 }` and
+  > `match !b { true :> "on", false :> "off" }` are matches over `-x` and `!b`. The "followed by an operator"
+  > identifier tell above is narrowed to operators that cannot begin an expression; `-`, `+`, `!` and `~` are not
+  > such a tell. So `match - x { … }` with an arm-bearing brace block is a match, never a subtraction on a local named
+  > `match`; with no arm-bearing block before the statement boundary (`const y = match - x;`) `match` is the
+  > identifier. (Supersedes the S487 ⚑ OPEN box, whose PA rec this is — the reading both implementations already
+  > had: impl#1's `MATCH_IDENTIFIER_TELL_TOKENS` in `compiler/src/tokenizer.ts` excludes `-` `+` `!` `~`, and the
+  > bootstrap decides by the arm-bearing brace block, lane s487-parse-next2, PR #2290.)
+  > **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q9) · rule text: GITI-016, bryan S241 —
+  > Option A (above) · supersedes: the S487 ⚑ OPEN box (its INTERIM reading becomes normative) · **Direction of
+  > change:** inert (both implementations already read it so) · ends pa-ruled:S487-match-unary-subject.
 
 **Worked example — unit variants:**
 ```scrml
