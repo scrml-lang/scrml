@@ -48829,10 +48829,10 @@ ${
         // operation whose own span holds a parser error is not judged.
         if (hasErrIn(env.errs, e.span)) return ts;
         return match op {
-            .Add :> checkPlus(env, e, l, r, a, b, ts),
-            .Concat :> checkPlus(env, e, l, r, a, b, ts),
+            .Add :> notSignHint(l, ts, checkPlus(env, e, l, r, a, b, ts)),
+            .Concat :> notSignHint(l, ts, checkPlus(env, e, l, r, a, b, ts)),
             .Coalesce :> ts,                        // s480: any operand types (typeNullish joins them)
-            .Sub :> checkNumPair(env, e, l, r, a, b, "`-`", ts),
+            .Sub :> notSignHint(l, ts, checkNumPair(env, e, l, r, a, b, "`-`", ts)),
             .Mul :> checkNumPair(env, e, l, r, a, b, "`*`", ts),
             .Mod :> checkNumPair(env, e, l, r, a, b, "`%`", ts),
             .Div :> checkDiv(env, e, l, r, a, b, ts),
@@ -48907,6 +48907,33 @@ ${
 
     fn checkNumPair(env: TEnv, e: AExpr, l: AExpr, r: AExpr, a: VType, b: VType, what: string, ts: TypeState) -> TypeState {
         return checkNumOperand(env, r, b, what, checkNumOperand(env, l, a, what, ts));
+    }
+
+    // s487 (ruling:user-voice-scrml.md-S487-q13-not-minus-hint, owner "C, go") — `not -5`
+    // stays the binary `not - 5` (§7.2.2 rule 4, §42.1: `not` is a value, and an operator
+    // after a complete operand continues the expression). When the LEFT operand of a binary
+    // `-` / `+` is the `not` literal itself (`not - 5`, `(not) + 1`; never a name or cell
+    // that merely holds `not`), each E-OPERATOR-OPERAND-TYPE this operation raised gains
+    // the hint, since the author most likely meant a prefix negation.
+    fn notSignHint(l: AExpr, ts0: TypeState, ts: TypeState) -> TypeState {
+        if (!isNotLit(l) || ts.diags.length == ts0.diags.length) return ts;
+        let ds: Diag[] = ts.diags.slice(0, ts0.diags.length);
+        let i: int = ts0.diags.length;
+        for (; i < ts.diags.length; ) {
+            const d: Diag = ts.diags[i];
+            if (d.code == "E-OPERATOR-OPERAND-TYPE") {
+                ds = ds.concat([newDiag(d.code, d.message + notSignHintText(), d.file, d.span)]);
+            } else {
+                ds = ds.concat([d]);
+            }
+            i = i + 1;
+        }
+        return { exprs: ts.exprs, diags: ds, contribs: ts.contribs, presence: ts.presence, quiet: ts.quiet, bounds: ts.bounds, refines: ts.refines, takes: ts.takes };
+    }
+
+    // the same text as parse.scrml notSignHintText (the body-top statement report)
+    fn notSignHintText() -> string {
+        return " — `not` is the absence value, not negation; to negate, use `!` (§42.1, §42.10)";
     }
 
     // `/` is float-only (dpa-054 #3): two provable `int`s are refused, naming `div`.
