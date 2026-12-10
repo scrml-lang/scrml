@@ -2110,15 +2110,17 @@ function aliasBindingNames(path, source, parseSource) {
 
 /**
  * The names a file's §41.2 `use` declarations bind (S488 r2 MED-2, s66ReadsNothing): `use scrml:ui { A,
- * B as C }` / `use vendor:x { … }` binds each listed name locally — `A`, `C`, and `B` too (over-reading
- * only refuses more) — and any of them may name a §66 declaration, so each is an instance name. Read from
+ * B as C }` / `use vendor:x { … }` / `use ./lib.scrml { … }` / `use ../x { … }` / `use "spec" { … }` (S488 r3
+ * MED-1: every specifier form — `ns:path`, relative, quoted — before or inside `<program>`) binds each listed
+ * name locally — `A`, `C`, and `B` too (over-reading only refuses more) — and any of them may name a §66
+ * declaration, so each is an instance name. Read from
  * impl#1's tree (`use-decl` `names`) when its front end reads the file, AND from the raw text (comments
  * and strings included; a list split over lines read whole) — whatever the `use` resolves to. `bare`: a
- * `use ns:path` with no `{ … }` list (a wide import, §41.2), a tree node with no names, or a list entry
+ * `use <specifier>` with no `{ … }` list (a wide import, §41.2), a tree node with no names, or a list entry
  * that is not `Name` / `Name as Name` — it binds names this scan cannot know: fail closed (the caller then
  * reads every non-HTML tag as a possible instance).
  */
-function useBindings(path, source, parseSource) {
+export function useBindings(path, source, parseSource) {
   const names = new Set();
   let bare = false;
   const addList = (list) => {
@@ -2139,8 +2141,10 @@ function useBindings(path, source, parseSource) {
       else bare = true;
     });
   }
-  for (const m of source.matchAll(/(?<![\w$.@-])use\s+[A-Za-z_$][\w$-]*\s*:/g)) {
-    const lm = /^\s*[^\s{}<>;'"`]*\s*\{([^{}]*)\}/.exec(source.slice(m.index + m[0].length));
+  // a `use` then a specifier: `ns:path` (`IDENT\s*:`), a relative `./x` / `../x`, or a quoted string
+  for (const m of source.matchAll(/(?<![\w$.@-])use\s+(?=[A-Za-z_$][\w$-]*\s*:|\.\.?\/|["'])/g)) {
+    const lm = /^(?:"[^"\n]*"|'[^'\n]*'|[A-Za-z_$][\w$-]*\s*:\s*[^\s{}<>;'"`]*|\.\.?\/[^\s{}<>;'"`]*)\s*\{([^{}]*)\}/
+      .exec(source.slice(m.index + m[0].length));
     if (lm) addList(lm[1]);
     else bare = true;
   }
@@ -3047,8 +3051,11 @@ function lexicalMentions(src, name) {
  */
 const S49_LOOP_TEXT = /\bfor\s*\{|\bfor\s*\((?![^()]*;)(?![^()]*\b(?:of|in)\b)[^()]*(?:\([^()]*\)[^()]*)*\)/;
 
-/** Text that could be an import, a `use` declaration or a re-export (a coarse superset). */
-const IMPORT_TEXT = /\bimport\b|\buse\s+[A-Za-z_][\w-]*:|\bexport\b[^\n]*\bfrom\b/;
+/**
+ * Text that could be an import, a `use` declaration or a re-export (a coarse superset). A `use`'s
+ * specifier is `ns:path`, a relative `./x` / `../x` or a quoted string (S488 r3 MED-1).
+ */
+const IMPORT_TEXT = /\bimport\b|\buse\s+(?:[A-Za-z_][\w-]*\s*:|\.\.?\/|["'])|\bexport\b[^\n]*\bfrom\b/;
 
 /** Offsets of every bare identifier `name` in a source (not `x.name` / `@name` / part of a longer word, not in a `//` comment). */
 function lexicalNameMentions(src, name) {

@@ -22,7 +22,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, re
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents } from "../../src/commands/fix-s66.js";
+import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents, useBindings } from "../../src/commands/fix-s66.js";
 import * as FIX_S66 from "../../src/commands/fix-s66.js";
 import { parseExprToNode } from "../../src/expression-parser.ts";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
@@ -4597,5 +4597,65 @@ describe("§38e S488 r2 — whitespace openers, `use` bindings, block-local `typ
       expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining("E-SCOPE-010")]);
       expect(reasons(r)).not.toContain("a `type` declared in a block");
     }
+  });
+});
+
+describe("§38f S488 r3 — relative / quoted `use` specifiers, the tree `use` reader, body-held locals", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const M = `<mode:string="a"/>\n`;
+  const opts = (allowNonCompiling, auxSources = {}) => ({ filePath: "/x/app.scrml", allowNonCompiling, auxSources });
+
+  // MED-1: a §41.2 `use` specifier is `ns:path`, a relative `./x` / `../x` or a quoted string — each binds
+  // its listed names (instance names); a bare one (no list) fails closed like a bare `use vendor:x`.
+  test("MED-1 (q11 R9/R11): `use ./lib.scrml { card }` / `{ tile }` / `../` / quoted — before or inside <program> — refuses `b`", () => {
+    const LIB = { "/x/lib.scrml": `export <card:struct>\n<a:int=0/>\n</card>\n` };
+    const cases = [
+      ["R9 before", `use ./lib.scrml { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["R9' before + lib", `use ./lib.scrml { card }\n` + P(`<b> = 5\n<card a=@b/>\n<p>\${@b}</p>`), LIB],
+      ["R11 before, tile", `use ./lib.scrml { tile }\n` + P(`<b> = 5\n${M}<tile a=@b/>\n<p>\${@b}</p>`), {}],
+      ["../ before", `use ../x/lib.scrml { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["dq before", `use "vendor:x" { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["sq before", `use './lib.scrml' { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["./ inside", P(`use ./lib.scrml { card }\n<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["ns: space", `use vendor: x { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+    ];
+    for (const [label, src, aux] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(src, { rules: NO_TERMINATORS, ...opts(twin, aux) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  test("MED-1: a BARE `use ./x` / `use \"x\"` (no list) fails closed — a non-HTML tag holding a read refuses `b`", () => {
+    for (const [label, use] of [["./", `use ./x.scrml`], ["../", `use ../x.scrml`], ["quoted", `use "vendor:x"`]]) {
+      for (const where of ["before", "inside"]) {
+        const body = `<b> = 5\n${M}<Widget a=@b/>\n<p>\${@b}</p>`;
+        const src = where === "before" ? `${use}\n` + P(body) : P(`${use}\n${body}`);
+        for (const twin of [false, true]) {
+          const r = fixS66(src, { rules: NO_TERMINATORS, ...opts(twin) });
+          // (impl#1 may read the `use` line on into the next one inside <program> — any refusal is the point)
+          expect([label, where, twin, reasons(r)]).toEqual([label, where, twin, expect.stringMatching(/may already hold a §66 declaration|did not surface as a declaration/)]);
+          expect([label, where, twin, r.output]).toEqual([label, where, twin, expect.not.stringContaining("<b:number=")]);
+          expect(r.output).toContain("<b> = 5");
+        }
+      }
+    }
+  });
+
+  test("MED-1: the relative-`use` text reader binds names from text alone (useBindings, no front end)", () => {
+    const ub = (s) => { const r = useBindings("/x/none.scrml", s, ""); return [[...r.names].sort(), r.bare]; };
+    expect(ub(`use ./lib.scrml { card, a as tile }`)).toEqual([["a", "card", "tile"], false]);
+    expect(ub(`use ../lib.scrml {card}`)).toEqual([["card"], false]);
+    expect(ub(`use "scrml:ui" { card }`)).toEqual([["card"], false]);
+    expect(ub(`use 'x' {\n card,\n}`)).toEqual([["card"], false]);
+    expect(ub(`use ./lib.scrml\n<program></program>`)).toEqual([[], true]);
+    expect(ub(`use "x"`)).toEqual([[], true]);
+    // prose that is no `use` declaration: nothing read
+    expect(ub(`<p>we use it</p>`)).toEqual([[], false]);
   });
 });
