@@ -11,14 +11,17 @@
 // Red on base (5caa33734): a server with no database answered 404, and the 503 body was
 // `{ error: "Service Unavailable", refused, missing }` (no `status`).
 
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { expectHealth } from "./health-pin.js";
 
 const srt = () => import(join(import.meta.dir, "..", "slice-m1", "runtime", "server-runtime.js"));
 const INT = { defs: [], root: { k: "int" } };
 const ROUTE = { path: "/_scrml/call/1", params: [], result: INT, error: null };
 const bag = (h) => { const m = new Map(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v])); return { get: (n) => m.get(n.toLowerCase()) ?? null }; };
-const get = (path) => ({ url: "http://localhost" + path, method: "GET", headers: bag({}), text: async () => "" });
+const get = (path, method = "GET") => ({ url: "http://localhost" + path, method, headers: bag({}), text: async () => "" });
 const post = (path) => ({ url: "http://localhost" + path, method: "POST", headers: bag({ "Content-Type": "application/json", "X-CSRF-Token": "t", Cookie: "scrml_csrf=t" }), text: async () => "[]" });
 const respond = (status, headers, body) => ({ status, headers, text: async () => body ?? "" });
 const read = async (r) => [r.status, JSON.parse(await r.text())];
@@ -28,7 +31,7 @@ describe("Q2 — `/_scrml/health` on every emitted server", () => {
     const s = await srt();
     const srv = s.server({ respond }, [s.route(ROUTE, async () => 7)]);
     const h = await srv.fetch(get("/_scrml/health"));
-    expect(await read(h)).toEqual([200, { status: "ok" }]);
+    expectHealth(await read(h), 200, { status: "ok" });
     expect(h.headers["Content-Type"]).toBe("application/json");
     // the program's own routes are unchanged
     expect((await srv.fetch(post(ROUTE.path))).status).toBe(200);
@@ -37,7 +40,7 @@ describe("Q2 — `/_scrml/health` on every emitted server", () => {
   test("a server with no routes at all answers it too", async () => {
     const s = await srt();
     const srv = s.server({ respond }, []);
-    expect(await read(await srv.fetch(get("/_scrml/health")))).toEqual([200, { status: "ok" }]);
+    expectHealth(await read(await srv.fetch(get("/_scrml/health"))), 200, { status: "ok" });
   });
 
   test("a refused database: 503 `status: \"unavailable\"` with integer counts, naming no relation or database", async () => {
@@ -50,13 +53,97 @@ describe("Q2 — `/_scrml/health` on every emitted server", () => {
     const srv = s.server(host, [s.route(ROUTE, async () => 7)], [conn]);
     const h = await srv.fetch(get("/_scrml/health"));
     const [status, body] = await read(h);
-    expect(status).toBe(503);
-    expect(body).toEqual({ status: "unavailable", missing: 0, refused: 1 });
-    for (const k of ["missing", "refused"]) expect(Number.isInteger(body[k]) && body[k] >= 0).toBe(true);
-    const raw = JSON.stringify(body);
-    for (const leak of ["orders_secret", "private-app", "app.scrml", "sqlite"]) expect(raw).not.toContain(leak);
+    expectHealth([status, body], 503, { status: "unavailable", missing: 0, refused: 1 }, ["orders_secret", "private-app", "app.scrml"]);
     // fixed in place: the health request re-checks, and answers 200
     await sql.unsafe("ALTER TABLE orders_secret RENAME COLUMN tenant_id TO org");
-    expect(await read(await srv.fetch(get("/_scrml/health")))).toEqual([200, { status: "ok" }]);
+    expectHealth(await read(await srv.fetch(get("/_scrml/health"))), 200, { status: "ok" });
   });
+});
+
+// s488-rulings-a r1 (PA ruling on the #2319 review LOW-2): the route answers `GET` and `HEAD` only.
+// `HEAD` is `GET`'s status and headers with no body (RFC 9110 §9.3.2); any other method is `405`
+// with the fixed body every 405 of this server carries and `Allow: GET, HEAD` (RFC 9110 §15.5.6),
+// whether the server is healthy or not — and a refused method runs no tenant check.
+// Red on the r0 build: POST / DELETE / PUT were answered 200 `{ status: "ok" }`.
+describe("Q2 r1 — `/_scrml/health` answers GET and HEAD; other methods are 405", () => {
+  const FIXED405 = { error: "Method Not Allowed" };
+  test("HEAD: GET's status and headers, no body", async () => {
+    const s = await srt();
+    const srv = s.server({ respond }, [s.route(ROUTE, async () => 7)]);
+    const h = await srv.fetch(get("/_scrml/health", "HEAD"));
+    expect(h.status).toBe(200);
+    expect(h.headers["Content-Type"]).toBe("application/json");
+    expect(await h.text()).toBe("");
+  });
+  test("POST, PUT, DELETE, PATCH, OPTIONS: 405, `Allow: GET, HEAD`, the fixed body", async () => {
+    const s = await srt();
+    const srv = s.server({ respond }, [s.route(ROUTE, async () => 7)]);
+    for (const m of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
+      const h = await srv.fetch(get("/_scrml/health", m));
+      expect(h.status, m).toBe(405);
+      expect(h.headers.Allow, m).toBe("GET, HEAD");
+      expect(JSON.parse(await h.text()), m).toEqual(FIXED405);
+    }
+  });
+  test("a refused database: HEAD is 503 with no body; POST is still 405 and runs no check", async () => {
+    const s = await srt();
+    const { SQL } = await import("bun");
+    const sql = new SQL(":memory:");
+    await sql.unsafe("CREATE TABLE orders_secret (id INTEGER, tenant_id INTEGER)");
+    let asked = 0;
+    const host = { connect: () => { asked++; return sql; }, log: () => {}, respond };
+    const conn = s.connection(host, { driver: "sqlite", target: "./private-app.db", file: "app.scrml" });
+    const srv = s.server(host, [s.route(ROUTE, async () => 7)], [conn]);
+    const p = await srv.fetch(get("/_scrml/health", "POST"));
+    expect([p.status, JSON.parse(await p.text())]).toEqual([405, FIXED405]);
+    expect(asked).toBe(0);
+    const h = await srv.fetch(get("/_scrml/health", "HEAD"));
+    expect(h.status).toBe(503);
+    expect(await h.text()).toBe("");
+  });
+});
+
+// s488-rulings-a r1 (PA ruling on the #2319 review LOW-3): `scrml-boot dev` serves a program with
+// no server module itself — before, it answered every `/_scrml/` path that is not a client asset with
+// 404 "this program has no server functions", the health route included. Now the health route is
+// answered as a server with no routes and no database answers it (the runtime's `server`). The real
+// CLI, in a subprocess; `Bun.fetch`, not the global `fetch` (the test preload's DOM fetch applies a
+// browser's same-origin policy).
+describe("Q2 r1 — `scrml-boot dev`, a program with no server module", () => {
+  const dirs = [];
+  afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+  test("answers `/_scrml/health` 200 `{ status: \"ok\" }`; other `/_scrml/` paths stay 404", async () => {
+    const CLI = join(import.meta.dir, "..", "..", "..", "scripts", "scrml-boot.ts");
+    const dir = mkdtempSync(join(tmpdir(), "s488-health-dev-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "app.scrml"), "<program>\n    <main><p>hi</p></main>\n</program>\n");
+    const p = Bun.spawn([process.execPath, CLI, "dev", join(dir, "app.scrml"), "--port", "0"], {
+      env: { ...process.env, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+    });
+    const reader = p.stderr.getReader();
+    let log = "";
+    const until = async (re) => {
+      const end = Date.now() + 120000;
+      while (!re.test(log)) {
+        if (Date.now() > end) throw new Error("dev server: timed out waiting for " + re + "\n" + log);
+        const { value, done } = await reader.read();
+        if (done) throw new Error("dev server exited:\n" + log);
+        log += new TextDecoder().decode(value);
+      }
+    };
+    try {
+      await until(/scrml-boot dev: http:\/\/127\.0\.0\.1:\d+\//);
+      const port = log.match(/scrml-boot dev: http:\/\/127\.0\.0\.1:(\d+)\//)[1];
+      expect(log).not.toContain("✗");
+      const base = "http://127.0.0.1:" + port;
+      const h = await Bun.fetch(base + "/_scrml/health");
+      expectHealth([h.status, await h.json()], 200, { status: "ok" });
+      expect(h.headers.get("content-type")).toBe("application/json");
+      expect((await Bun.fetch(base + "/_scrml/health", { method: "POST" })).status).toBe(405);
+      expect((await Bun.fetch(base + "/_scrml/call/1", { method: "POST" })).status).toBe(404);
+    } finally {
+      p.kill();
+      await p.exited;
+    }
+  }, 180000);
 });

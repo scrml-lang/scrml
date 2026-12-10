@@ -29,6 +29,7 @@ import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, st
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
 import { compile, artifacts, loadServer, post, pathOf, plainRespond } from "./server-artifact-harness.js";
+import { expectHealth } from "./health-pin.js";
 import * as rt from "../slice-m1/runtime/server-runtime.js";
 
 const RUNTIME_DIR = join(import.meta.dir, "..", "slice-m1", "runtime");
@@ -252,7 +253,7 @@ describe("run time: a missing REFERENCED database is not a whole-server refusal 
     const srv = await serverAt(referencer.server, referencer.core, root, logs);
     const ping = await post(srv, pathOf(referencer.server.routes, "ping"), []);
     expect([ping.status, ping.json]).toEqual([200, 7]);
-    expect(await health(srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
+    expectHealth(await health(srv), 503, { status: "unavailable", missing: 1, refused: 0 });
     const use = await post(srv, pathOf(referencer.server.routes, "add"), [1]);
     expect(use.status).toBe(500);
     expect(logs.some((l) => l.includes("database file not found: " + file))).toBe(true);
@@ -270,7 +271,7 @@ describe("run time: a missing REFERENCED database is not a whole-server refusal 
     seed(file, ["CREATE TABLE log (a INTEGER)"]);
     expect((await post(srv, pathOf(referencer.server.routes, "add"), [2])).status).toBe(200);
     expect(rows(file)).toEqual([{ a: 2 }]);
-    expect(await health(srv)).toEqual([200, { status: "ok" }]);
+    expectHealth(await health(srv), 200, { status: "ok" });
   });
   test("seeded with an undeclared tenant_id table: the WHOLE server answers 503 before any row of it is read or written", async () => {
     const root = freshDir("med1-tenant");
@@ -333,7 +334,7 @@ describe("run time: a missing REFERENCED database is not a whole-server refusal 
     expect(startup.length).toBe(1);
     expect(startup[0]).toContain(file);
     expect(startup[0]).toContain("a directory does not count");
-    expect(await health(srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
+    expectHealth(await health(srv), 503, { status: "unavailable", missing: 1, refused: 0 });
     expect((await post(srv, pathOf(referencer.server.routes, "ping"), [])).status).toBe(200);
     expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).toBe(500);
     expect(logs.some((l) => l.includes("database file not found: " + file) && l.includes("a directory does not count"))).toBe(true);

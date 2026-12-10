@@ -2232,7 +2232,11 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
       // name a path, a database or a relation (the route is public)." Before: the route existed only
       // when the program opened a database (a server with none answered 404), and the 503 body was
       // `{ error, refused, missing }` with no `status`.
+      // s488-rulings-a r1 (PA ruling on the #2319 review LOW-2): the route answers `GET` and `HEAD`
+      // (`HEAD`: the same status and headers, no body — RFC 9110 §9.3.2); any other method is `405`
+      // with the fixed body and `Allow: GET, HEAD` (RFC 9110 §15.5.6), before the tenant check runs.
       if (path === "/_scrml/health") {
+        if (request.method !== "GET" && request.method !== "HEAD") return jsonResponse(host, 405, FIXED[405], { Allow: "GET, HEAD" });
         let healthy = true;
         if (conns.length > 0) {
           try { healthy = await gate.admit(true); } catch (e) {
@@ -2241,7 +2245,8 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
           }
           healthy = healthy && gate.healthy;
         }
-        return healthy ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { status: "unavailable", missing: gate.missing, refused: gate.count });
+        const h = healthy ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { status: "unavailable", missing: gate.missing, refused: gate.count });
+        return request.method === "HEAD" ? respond(host, h.status, h.headers, null) : h;
       }
       if (conns.length > 0) {
         let admitted;
