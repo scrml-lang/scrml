@@ -4296,10 +4296,27 @@ export function fixS66(source, opts = {}) {
   const fileScopeAt = (stack) => atDepth0(stack)
     && !stack.some((a) => a.kind === "state-decl" || a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
   /**
+   * The NAME SCOPE a node is in (S488 Q6, ruling:user-voice-scrml.md-S488-s487-qs-your-recs, owner-delegated:
+   * "a nested `<program>` is its own name scope for E-NAME-COLLIDES-STATE and E-SCOPE-010" — §4.12.1 /
+   * §43.3 "fully isolated"): its innermost enclosing `<program>` node, or the file root. A number —
+   * 0 for the file root, else one id per `<program>` node.
+   */
+  const unitIds = new Map(); // program node → id
+  const unitOfNode = (p) => {
+    if (!p) return 0;
+    if (!unitIds.has(p)) unitIds.set(p, unitIds.size + 1);
+    return unitIds.get(p);
+  };
+  const isProgramNode = (a) => a && a.kind === "markup" && a.tag === "program";
+  const unitAt = (stack) => {
+    for (let i = stack.length - 1; i >= 0; i--) if (isProgramNode(stack[i])) return unitOfNode(stack[i]);
+    return 0;
+  };
+  /**
    * A §66 cell opener impl#1's tree holds as a markup element (`<s="b"/>`, `<s:int=1/>`, `let <s/>`)
    * at file scope — a declaration of `s`, not a use of the tag. offset → name.
    */
-  const s66FileOpeners = new Map();
+  const s66FileOpeners = new Map(); // offset → { name, unit }
   const isS66CellOpener = (n, off) => {
     const at = off + 1 + n.tag.length;
     if (src.slice(off, at) !== `<${n.tag}`) return false;
@@ -4311,7 +4328,7 @@ export function fixS66(source, opts = {}) {
     const off = n.span?.start ?? 0;
     if (n.kind === "markup" && typeof n.tag === "string" && n.span && isS66CellOpener(n, off) && fileScopeAt(stack)) {
       markupStarts.add(off);
-      s66FileOpeners.set(off, n.tag);
+      s66FileOpeners.set(off, { name: n.tag, unit: unitAt(stack) });
       return;
     }
     if (n.kind === "state-decl" && n.structuralForm && !n._isReactiveAssign) decls.push({ node: n, stack: [...stack] });
@@ -4334,23 +4351,31 @@ export function fixS66(source, opts = {}) {
   // EVERY declaration of it untouched (S239 #2254 r2 NIT-R2): never half legacy / half §66, and a
   // rewritten one would vanish from impl#1's tree (a §66 opener is markup to it), so run 2 would read
   // the name as declared once and decide differently from run 1.
-  const scopeDecls = new Map(); // name → [offset]
-  const addScope = (name, off) => scopeDecls.set(name, [...(scopeDecls.get(name) ?? []), off]);
-  for (const { node, stack } of decls) if (fileScopeAt(stack)) addScope(node.name, node.span?.start ?? 0);
-  for (const [off, name] of s66FileOpeners) if (cellNames.has(name)) addScope(name, off);
+  // keyed by name SCOPE too (S488 Q6: a nested `<program>` is its own — `unitAt`): `${unit}\0${name}`
+  const scopeDecls = new Map(); // key → { name, unit, offs: [offset] }
+  const addScope = (name, off, unit) => {
+    const key = `${unit}\0${name}`;
+    const e = scopeDecls.get(key) ?? { name, unit, offs: [] };
+    e.offs.push(off);
+    scopeDecls.set(key, e);
+  };
+  for (const { node, stack } of decls) if (fileScopeAt(stack)) addScope(node.name, node.span?.start ?? 0, unitAt(stack));
+  for (const [off, { name, unit }] of s66FileOpeners) if (cellNames.has(name)) addScope(name, off, unit);
   // An IMPORTED name is a file-scope binding too: §7.6 (S474) "a file that imports a name and also
   // declares it is E-SCOPE-010 (the import-vs-local rule above, whatever the import's source)" — a cell
   // named like any name this file's imports bind (a named import's LOCAL name, an alias included; a
   // default import; a namespace import `* as v`, ruled S475 — `importBoundNames`) is a duplicate.
   // (A same-named cell in another file, not imported, is that file's own: names are per file, S474.)
   const importOffs = new Set();
-  walkAst(ast, (n) => {
+  walkAst(ast, (n, stack) => {
     if (n.kind !== "import-decl") return;
     for (const local of new Set(importBoundNames(n))) {
       if (!cellNames.has(local)) continue;
       const off = n.span?.start ?? 0;
       importOffs.add(off);
-      addScope(local, off);
+      // (an import impl#1 hoists to the file's `imports` is reached there first: the file root's scope —
+      // a nested program's import is then read as the root's, which only refuses more)
+      addScope(local, off, unitAt(stack));
     }
   });
   // A same-file `const` / `let` / `function` / `type` of a cell's name is a file-scope binding too: §7.6
@@ -4474,11 +4499,14 @@ export function fixS66(source, opts = {}) {
   };
   // cell name → [{ off, what, collides, undecided }] — collides: impl#1 rejects it itself (twin mode);
   // undecided: no ruling decides the shape (refused in every mode, named so)
+  // keyed by name SCOPE too (S488 Q6 — `unitAt`): `${unit}\0${name}` → { name, unit, locals }
   const localDecls = new Map();
-  const addLocal = (name, l) => {
-    const prev = localDecls.get(name) ?? [];
-    if (prev.some((p) => p.off === l.off && p.what === l.what)) return;
-    localDecls.set(name, [...prev, l]);
+  const addLocal = (name, l, unit) => {
+    const key = `${unit}\0${name}`;
+    const e = localDecls.get(key) ?? { name, unit, locals: [] };
+    if (e.locals.some((p) => p.off === l.off && p.what === l.what)) return;
+    e.locals.push(l);
+    localDecls.set(key, e);
   };
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
   /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
@@ -4498,7 +4526,7 @@ export function fixS66(source, opts = {}) {
     // a `catch (v)` parameter (impl#1 holds the header as text): a parameter — no ruling decides it
     if (n.kind === "try-stmt" && typeof n.catchNode?.header === "string") {
       for (const name of new Set(textLocalBinders(`catch ${n.catchNode.header}`).catches)) {
-        if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true });
+        if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true }, unitAt(stack));
       }
       return;
     }
@@ -4507,8 +4535,8 @@ export function fixS66(source, opts = {}) {
       const fileScope = fileScopeAt(stack);
       for (const name of new Set(textLocalBinders(n.expr).names)) {
         if (!cellNames.has(name)) continue;
-        if (!fileScope || inBlock(stack)) addLocal(name, { off, what: "a `lin`", collides: false, undecided: false });
-        else { otherOffs.set(off, "a `lin`"); addScope(name, off); }
+        if (!fileScope || inBlock(stack)) addLocal(name, { off, what: "a `lin`", collides: false, undecided: false }, unitAt(stack));
+        else { otherOffs.set(off, "a `lin`"); addScope(name, off, unitAt(stack)); }
       }
       return;
     }
@@ -4519,17 +4547,18 @@ export function fixS66(source, opts = {}) {
     // S488-s487-qs-your-recs: "names a BODY introduces (let/const/lin, nested functions, …) are
     // E-NAME-COLLIDES-STATE"): a decided local — impl#1 compiles it, so it is refused in twin mode too.
     // Its PARAMETERS are names a caller supplies — legal, never read here.
-    const nestedFn = n.kind === "function-decl" && !fileScope;
-    // a `type` / `export` inside a function / engine / component body: not decided — passed
-    if ((n.kind === "type-decl" || n.kind === "export-decl") && !fileScope) return;
+    const nestedFn = n.kind === "function-decl" && stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
+    // a `type` / `export` inside a function / engine / component body — or any of the three outside
+    // every item position (a free-text markup body, a nested `<program>`'s own top level): not decided here — passed
+    if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope && !nestedFn) return;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
       : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n)]
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
-      if (nestedFn) addLocal(name, { off, what: "a function nested in a function / engine / component body", collides: false, undecided: false });
-      else if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "function-decl" || n.kind === "type-decl" });
-      else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off); }
+      if (nestedFn) addLocal(name, { off, what: "a function nested in a function / engine / component body", collides: false, undecided: false }, unitAt(stack));
+      else if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "function-decl" || n.kind === "type-decl" }, unitAt(stack));
+      else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off, unitAt(stack)); }
     }
   });
   // The locals impl#1 holds only as TEXT — an escape hatch anywhere in the tree (expression positions
@@ -4544,12 +4573,12 @@ export function fixS66(source, opts = {}) {
   // enclosing statement's line.
   {
     const seen = new WeakSet();
-    const textLocal = (text, at) => {
+    const textLocal = (text, at, unit) => {
       const tb = textLocalBinders(text);
-      for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
-      for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true });
+      for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
+      for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true }, unit);
       // S488 Q3: a `function` / `fn` in a body impl#1 holds as text is nested in that body — decided
-      for (const name of new Set(tb.fns)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a function nested in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
+      for (const name of new Set(tb.fns)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a function nested in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
     };
     /** A C-style header's text `( init ; cond ; update )` from just past the init's depth-0 `;` ("" when none). */
     const afterInit = (raw) => {
@@ -4570,33 +4599,37 @@ export function fixS66(source, opts = {}) {
     // `inExpr`: below an expression key (SKIP_KEYS), an attribute's `expr` value, a destructuring
     // pattern (a default's lambda) or a `for` header, where impl#1's spans are relative to the
     // expression text — the offset stays the enclosing statement's / element's
-    const visit = (x, off, inExpr) => {
+    // `unit`: the name scope (S488 Q6 — `unitAt`), the innermost `<program>` this walk is inside
+    const visit = (x, off, inExpr, unit) => {
       if (!x || typeof x !== "object" || seen.has(x)) return;
       seen.add(x);
-      if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr); return; }
+      if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr, unit); return; }
+      if (isProgramNode(x)) unit = unitOfNode(x);
       const exprHere = inExpr || x.kind === "expr" || x.kind === "destructure-object" || x.kind === "destructure-array";
       const at = !exprHere && typeof x.kind === "string" && typeof x.span?.start === "number" ? x.span.start : off;
       if (x.kind === "escape-hatch") {
-        for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at);
+        for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at, unit);
         return;
       }
-      if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at);
+      if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at, unit);
       const cStyle = x.kind === "for-stmt" && x.cStyleParts && typeof x.cStyleParts === "object";
       for (const [k, v] of Object.entries(x)) {
         if (k === "span" || !v || typeof v !== "object") continue;
-        if (cStyle && k === "iterExpr" && v.kind === "escape-hatch" && typeof v.raw === "string") { seen.add(v); textLocal(afterInit(v.raw), at); continue; }
-        if (cStyle && k === "cStyleParts") { for (const [ck, cv] of Object.entries(v)) if (ck !== "initExpr") visit(cv, at, true); continue; }
-        visit(v, at, exprHere || SKIP_KEYS.has(k) || (x.kind === "for-stmt" && k === "iterExpr"));
+        if (cStyle && k === "iterExpr" && v.kind === "escape-hatch" && typeof v.raw === "string") { seen.add(v); textLocal(afterInit(v.raw), at, unit); continue; }
+        if (cStyle && k === "cStyleParts") { for (const [ck, cv] of Object.entries(v)) if (ck !== "initExpr") visit(cv, at, true, unit); continue; }
+        visit(v, at, exprHere || SKIP_KEYS.has(k) || (x.kind === "for-stmt" && k === "iterExpr"), unit);
       }
     };
-    visit(ast, 0, false);
+    visit(ast, 0, false, 0);
   }
-  const dupNames = new Set();
+  // the declarations reported by name below (a node set, not a name set: S488 Q6 — a name may be a
+  // duplicate in one `<program>` scope and fine in another)
+  const dupDecls = new Set();
   const dupLines = new Set();
-  for (const [name, offs] of declMode ? scopeDecls : []) {
+  for (const { name, unit, offs } of declMode ? scopeDecls.values() : []) {
     if (offs.length < 2) continue;
     offs.sort((a, b) => a - b);
-    dupNames.add(name);
+    for (const d of decls) if (d.node.name === name && unitAt(d.stack) === unit && offs.includes(d.node.span?.start ?? 0)) dupDecls.add(d.node);
     for (const o of offs) if (!importOffs.has(o)) dupLines.add(lineOf(src, o));
     const first = decls.find((d) => (d.node.span?.start ?? 0) === offs[0]);
     const imported = (offs.some((o) => importOffs.has(o)) ? ", one an import (§41.7)" : "")
@@ -4605,12 +4638,13 @@ export function fixS66(source, opts = {}) {
       `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}${imported}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
   }
   // A local named like a cell (§6.1.3, above): one blocker per name, at the cell's first declaration.
-  for (const [name, locals] of declMode ? localDecls : []) {
-    const cells = plainCells.filter((d) => d.node.name === name).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
+  // S488 Q6: a local collides only with a cell of its own name SCOPE (its innermost `<program>` — `unitAt`)
+  for (const { name, unit, locals } of declMode ? localDecls.values() : []) {
+    const cells = plainCells.filter((d) => d.node.name === name && unitAt(d.stack) === unit).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
     if (cells.length === 0) continue;
     // twin mode: impl#1 rejects every one of these locals itself — rewrite, and the error carries (above)
     if (opts.allowNonCompiling && locals.every((l) => l.collides)) continue;
-    dupNames.add(name);
+    for (const d of cells) dupDecls.add(d.node);
     for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
     const at = [...new Set(locals.map((l) => l.off))].sort((a, b) => a - b);
     const whats = [...new Set(locals.map((l) => l.what))].join(", ");
@@ -4700,7 +4734,7 @@ export function fixS66(source, opts = {}) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
     if (!enabled.has(rule)) continue;
-    if (dupNames.has(node.name) && fileScopeAt(stack)) continue; // reported once, by name (§7.6, above)
+    if (dupDecls.has(node) && fileScopeAt(stack)) continue; // reported once, by name (§7.6, above)
     const parentDecl = stack.some((a) => a.kind === "state-decl");
     if (parentDecl) { block(rule, off, "field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)"); continue; }
     if (Array.isArray(node.children) && node.children.length > 0) {

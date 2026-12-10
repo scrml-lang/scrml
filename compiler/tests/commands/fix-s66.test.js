@@ -4256,3 +4256,36 @@ describe("§38b S488 Q3 — a function nested in a body, named like a cell: E-NA
     expect(r.output).toContain("<v> = 1");
   });
 });
+
+// S488 Q6 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs, owner-delegated): "a nested `<program>` is its
+// own name scope for E-NAME-COLLIDES-STATE and E-SCOPE-010" — a name check against a cell considers only
+// the innermost enclosing `<program>`.
+describe("§38c S488 Q6 — a nested `<program>` is its own name scope", () => {
+  const reasonsC = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const COLLIDES = "E-NAME-COLLIDES-STATE";
+
+  test("a local inside a nested `<program>` (a node, or text-held) is not checked against the OUTER program's cell", () => {
+    for (const body of ["function f() { const v = 2; return v }", "const g = (x) => { const v = x; return v }", "function f() { function v() { return 1 } return v() }"]) {
+      const r = fix(`<program>\n<program name="w">\n\${\n  ${body}\n}\n</>\n<v> = 1\n<p>\${@v}</p>\n</program>\n`, { verify: false });
+      expect([body, reasonsC(r)]).toEqual([body, ""]);
+      expect(r.output).toContain("<v:number=1/>");
+    }
+  });
+
+  test("a local in the SAME program scope still collides (the outer program, and the file root without one)", () => {
+    let r = fix(`<program>\n<v> = 1\n\${\n  function f() { const v = 2; return v }\n}\n<program name="w">\n<p>x</p>\n</>\n<p>\${@v}</p>\n</program>\n`, { verify: false });
+    expect(reasonsC(r)).toContain(COLLIDES);
+    expect(r.output).toContain("<v> = 1");
+    r = fix(`<v> = 1\n\${\n  function f() { const v = 2; return v }\n}\n<p>\${@v}</p>\n`, { verify: false });
+    expect(reasonsC(r)).toContain(COLLIDES);
+  });
+
+  test("examples/13-worker.scrml: the worker's `const result` no longer blocks the parent's `result` cell (its other blockers stay)", () => {
+    const ex = join(import.meta.dir, "../../../examples/13-worker.scrml");
+    const r = fixS66(readFileSync(ex, "utf8"), { filePath: ex, rules: NO_TERMINATORS });
+    expect(reasonsC(r)).not.toContain(COLLIDES);
+    expect(reasonsC(r)).not.toContain("beside a local of its name");
+    expect(r.blockers.length).toBeGreaterThan(0);
+    expect(r.output).toContain("<result>  = { count: 0, limit: 0, primes: [] }");
+  });
+});
