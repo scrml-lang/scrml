@@ -3075,10 +3075,13 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     // impl#1 raises E-SCOPE-001 on these, not E-NAME-COLLIDES-STATE
     linDestrIf: ["if (true) { lin [v] = [1] }", "a `lin`", "local"],
     linObjIf: ["if (true) { lin { v } = { v: 1 } }", "a `lin`", "local"],
-    // a parameter: no ruling decides it (SPEC §6.1.3 ⚑ OPEN) — never let through (impl#1: E-TRY-NOT-IN-SCRML)
+    // a `catch` binding: no ruling decides it (S488 Q3 decides parameters and body-introduced names; a
+    // `catch` binding is neither) — never let through (impl#1: E-TRY-NOT-IN-SCRML)
     catchParam: ["try { } catch (v) { }", "a `catch` parameter", "undecided"],
     catchInArrow: ["const f = () => { try { } catch (v) { } }", "a `catch` parameter", "undecided"],
-    ifFn: ["if (true) { function v() { return 1 } }", "a function", "undecided"],
+    // S488 r1 item 5: a `function` in a file-level block is a name that block's body introduces — S488 Q3
+    // decides it (E-NAME-COLLIDES-STATE; impl#1 compiles it: refused in every mode). It was "undecided".
+    ifFn: ["if (true) { function v() { return 1 } }", "a function", "local"],
     // #2300 r2 HIGH-1: a member / cell / variable NAMED like a regex-prefix keyword (`o.new`, `o.delete`,
     // `size.in` — impl#1's raw text spaces it `size . in` —, `@in`, a variable `of`) is a name: the `/`
     // after it is a division, not a regex blanking the `const v` up to the next `/` (rewritten in every
@@ -4332,6 +4335,17 @@ describe("§38b S488 Q3 — a function nested in a body, named like a cell: E-NA
     }
   });
 
+  test("r1 item 5: a `function` / `fn` declared in a file-level block (outside every function) is a decided local clash, in twin mode too", () => {
+    for (const inner of ["function v() { return 2 }", "fn v() { return 2 }"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n\${ if (true) { ${inner} } }\n<p>\${@v}</p>`), { verify: false, allowNonCompiling });
+        expect([inner, allowNonCompiling, reasonsB(r)]).toEqual([inner, allowNonCompiling, expect.stringContaining(COLLIDES)]);
+        expect(reasonsB(r)).not.toContain("no ruling decides it");
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
   test("a PARAMETER (a function's, a lambda's) named like a cell is legal — no blocker; a nested function of another name neither", () => {
     for (const pre of ["function f(v) { return v + 1 }", "const g = (v) => v + 1", "function f() { function w() { return 2 } return w() }"]) {
       const r = fix(wrapP(`<v> = 1\n\${\n  ${pre}\n}\n<p>\${@v}</p>`));
@@ -4340,9 +4354,12 @@ describe("§38b S488 Q3 — a function nested in a body, named like a cell: E-NA
     }
   });
 
-  test("a `catch` parameter stays undecided (refused, named so)", () => {
+  test("a `catch` parameter stays undecided (refused, named so) — the reason no longer calls parameters OPEN", () => {
     const r = fix(wrapP(`<v> = 1\n\${\n  function f() {\n    try { return 1 } catch (v) { return 2 }\n  }\n}\n<p>\${@v}\${f()}</p>`), { verify: false });
     expect(reasonsB(r)).toContain("a `catch` parameter: no ruling decides it");
+    expect(reasonsB(r)).toContain("a `catch` binding is neither");
+    expect(reasonsB(r)).not.toContain("⚑ OPEN for a parameter");
+    expect(reasonsB(r)).not.toContain("block-local `function`");
     expect(r.output).toContain("<v> = 1");
   });
 });

@@ -4449,11 +4449,12 @@ export function fixS66(source, opts = {}) {
   // block-bodied arrow / lambda / `function` expression (`const f = () => { const v = 1 }`,
   // `[1].forEach((x) => { const v = x })`), in an event handler (`onclick=${ () => { const v = 1 } }`,
   // `onclick=${ const v = 2 }`) and in a braced `switch` case (`case 1: { const v = 1 }`); and a block
-  // `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`). Two shapes are refused that NO ruling
-  // decides: a `catch (v)` parameter (a parameter — SPEC §6.1.3 ⚑ OPEN, Amendment S487: parameters are
-  // not decided) and a `function` / `type` declared in a block outside every function ("nested
-  // `function` declarations are not decided by this ruling", §7.6) — refusing loses nothing, rewriting
-  // would guess.
+  // `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`). Shapes refused that NO ruling decides:
+  // a `catch (v)` binding (S488 Q3 rules the names a CALLER supplies legal and the names a BODY introduces
+  // E-NAME-COLLIDES-STATE; a `catch` binding is named by neither) and a `type` declared in a block —
+  // refusing loses nothing, rewriting would guess. A `function` / `fn` declared in a block outside every
+  // function (`${ if (c) { function v() {} } }`) is a name that block's BODY introduces: S488 Q3 decides
+  // it — E-NAME-COLLIDES-STATE (r1 item 5; it was an undecided refusal before).
   //
   // TWIN MODE (`allowNonCompiling`, PA ruling S487-twin-error-carry, option (b)): the bootstrap-conformance
   // twin generator rewrites error cases that fail to compile BY DESIGN — `reactive/name-collides-state-pos`
@@ -4492,7 +4493,7 @@ export function fixS66(source, opts = {}) {
   // A `function` / `fn` nested in a function / engine / component body IS read since S488 Q3 ("names a
   // BODY introduces (… nested functions …) are E-NAME-COLLIDES-STATE") — from impl#1's tree, and by name
   // from a text-held body (`declTextBinders` → `fns`); impl#1 compiles it, so it is refused in twin mode
-  // too. (A `function` in a block outside every function stays an undecided refusal, as above.)
+  // too. (A `function` in a block outside every function is a decided local too — r1 item 5, above.)
   const otherOffs = new Map(); // offset → what it declares
   const OTHER_KINDS = {
     "const-decl": "a `const`", "let-decl": "a `let`", "lin-decl": "a `lin`", "tilde-decl": "a `name = …` binding",
@@ -4635,7 +4636,7 @@ export function fixS66(source, opts = {}) {
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
       if (nestedFn) addLocal(name, { off, what: "a function nested in a function / engine / component body", collides: false, undecided: false }, unitAt(stack));
-      else if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "function-decl" || n.kind === "type-decl" }, unitAt(stack));
+      else if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "type-decl" }, unitAt(stack));
       else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off, unitAt(stack)); }
     }
   });
@@ -4729,7 +4730,13 @@ export function fixS66(source, opts = {}) {
     const whats = [...new Set(locals.map((l) => l.what))].join(", ");
     const decided = locals.filter((l) => !l.undecided);
     const undecided = [...new Set(locals.filter((l) => l.undecided).map((l) => l.what))];
-    const undecidedText = `${undecided.join(", ")}: no ruling decides it (SPEC §6.1.3 ⚑ OPEN for a parameter; §7.6 for a block-local \`function\`) — refused rather than rewritten by guess`;
+    // S488 Q3 decides every parameter (legal) and every name a body introduces (E-NAME-COLLIDES-STATE): what
+    // is left undecided is a `catch` binding — named by neither — and a block-local `type`
+    const undecidedWhy = [
+      ...(undecided.some((w) => w.includes("`catch`")) ? ["S488 Q3 / SPEC §6.1.3 decide a parameter a caller supplies (legal) and a name a body introduces (a collision); a `catch` binding is neither"] : []),
+      ...(undecided.some((w) => !w.includes("`catch`")) ? ["§7.6 does not decide a block-local `type`"] : []),
+    ].join("; ");
+    const undecidedText = `${undecided.join(", ")}: no ruling decides it (${undecidedWhy}) — refused rather than rewritten by guess`;
     const verdict = decided.length > 0
       ? `a local named like a cell in scope is a compile error (SPEC §6.1.3: E-NAME-COLLIDES-STATE; S473 D14)${undecided.length > 0 ? ` (${undecidedText})` : ""}`
       : undecidedText;
