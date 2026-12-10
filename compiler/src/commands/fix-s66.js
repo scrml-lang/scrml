@@ -1821,8 +1821,11 @@ function admitsIntNotNumber(t) {
  * all count): a false positive only makes the tool refuse more. It is a superset of what the
  * bootstrap parses as a §66 declaration that READS something (each exclusion below is a form the
  * bootstrap rejects — probed S239 r4):
- *   - an opener: `<c:` / `<c=` (no space after `<` — `< c` is E-PARSE-TAG); `let` / `const` /
- *     `export` before a void `<c/>`;
+ *   - an opener: `<c:` / `<c=`, whitespace (spaces, tabs, newlines) after `<` / `<*` allowed — the
+ *     deprecated whitespace opener `< c:` (SPEC §4.3 / §4.12: whitespace after `<` does not change how
+ *     the opener classifies; S488 r2 MED-1 — counted here whether or not a parser accepts it, a false
+ *     positive only refuses); `<c :T>` (a space before the `:`) stays a use (§66.2 O52); `let` /
+ *     `const` / `export` before a void `<c/>`;
  *   - a typed attribute WITH a value: `n:T=` — `n` (an identifier, `-` allowed: `data-n`) after any
  *     non-identifier character, `:` straight after it (` :` is the §4.14 `:`-shorthand), then a type
  *     — its first character straight after the `:` (`: T` is E-PARSE-TYPE), then identifier
@@ -1834,7 +1837,7 @@ function admitsIntNotNumber(t) {
  *     (the bootstrap reads those as scrml attributes, not typed ones — any other `on…:` name, e.g.
  *     `onfoo:int=`, IS a typed attribute and counts). A typed attribute with no value reads no cell.
  */
-const S66_OPENER_RE = /<[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on|onclient|onserver):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
+const S66_OPENER_RE = /<\s*\*?\s*[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on|onclient|onserver):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
 export function hasS66Opener(src) {
   return S66_OPENER_RE.test(src ?? "");
 }
@@ -2198,7 +2201,8 @@ function s66ReadsNothing(entries) {
     // a file with no §66 opener of its own reads `T.X` against no enum (fail closed: `T.X` refuses)
     const noRead = noReadOf.get(path) ?? ((v) => { const m = NO_READ_VALUE.exec(v); return !!m && !m[1]; });
     // (`<m.card …>`: a namespace import's `m` — its opener is read whole, or refused when it does not scan)
-    for (const m of s.matchAll(/<\*?([A-Za-z_$][\w$]*)(?=[\s/>.])/g)) {
+    // (`< card …>` / `<*\ncard …>`: the deprecated whitespace opener is the same instance — §4.3 / §4.12)
+    for (const m of s.matchAll(/<\s*\*?\s*([A-Za-z_$][\w$]*)(?=[\s/>.])/g)) {
       if (!declared.has(m[1])) continue;
       const op = scanOpener(s, m.index);
       if (!op) return false;

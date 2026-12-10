@@ -4487,3 +4487,41 @@ describe("§38d S488 — an explicit `<each … as v>` name named like a cell: E
     expect(reasonsD(r)).not.toContain(COLLIDES);
   });
 });
+
+// S488 r2 (PR #2320 re-review r1 → PA decisions): the review's q2 / q6 probe shapes, plain + twin mode.
+describe("§38e S488 r2 — whitespace openers, `use` bindings, block-local `type`", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const opts = (allowNonCompiling, auxSources = {}) => ({ filePath: "/x/app.scrml", allowNonCompiling, auxSources });
+
+  // MED-1: SPEC §4.3 / §4.12 — whitespace after `<` (or `<*`) does not change how an opener classifies, so
+  // the deprecated whitespace opener `< card:struct>` declares `card`, and `< card a=@b/>` / `<\ncard …/>`
+  // is an instance of it. `<card :struct>` (a space before the `:`) stays a use (§66.2 O52).
+  test("MED-1 (q2 2a/2b/2c): a whitespace opener — in the declaration or the instance — refuses `b`, never `:number`", () => {
+    const cases = [
+      ["2a", `<b> = 5\n< card:struct>\n<a:int=0/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["2b", `<b> = 5\n<card:struct>\n<a:int=0/>\n</card>\n< card a=@b/>\n<p>\${@b}</p>`],
+      ["2c", `<b> = 5\n<card:struct>\n<a:int=0/>\n</card>\n<\ncard a=@b/>\n<p>\${@b}</p>`],
+      ["2a tab", `<b> = 5\n<\tcard:struct>\n<a:int=0/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["2b star", `<b> = 5\n<card:struct>\n<a:int=0/>\n</card>\n<* card a=@b/>\n<p>\${@b}</p>`],
+    ];
+    for (const [label, body] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(body), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  test("MED-1: hasS66Opener counts `< c:` / `<\\tc=` / `<\\nc:` / `<* c=`; `<card :struct>` (space before `:`) is still a use", () => {
+    for (const t of ["< card:struct>", "<\tc:int=@b/>", "<\ncard:struct>", "< c=@b/>", "<* c=@b/>", "<*\nc:int=1/>"]) {
+      expect([t, hasS66Opener(t)]).toEqual([t, true]);
+    }
+    for (const t of ["<card :struct>", "< card :struct>", "a < b ? c : d", "< db src=\"t.db\">"]) {
+      expect([t, hasS66Opener(t)]).toEqual([t, false]);
+    }
+  });
+});
