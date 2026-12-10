@@ -4689,3 +4689,18 @@ describe("§38g S488 r3 LOW-1 — the tree `use` reader marks `bare` for every `
     }
   });
 });
+
+describe("§38h S488 r3 LOW-2 — a `type v` in an engine body beside cell `v`", () => {
+  // q8 K19: impl#1 holds the engine body's `type v:enum = { A, B }` as a `type-decl` under the
+  // `engine-decl` — a block-local `type`: refused undecided, never `:number`, every mode
+  test("q8 K19: `<engine name=\"E\" for=Phase>${ type v:enum = { A, B } }</engine>` refuses `v` undecided", () => {
+    const src = `<program>\n<v> = 1\n<p>\${@v}</p>\n<engine name="E" for=Phase>\${ type v:enum = { A, B } }</engine>\n</program>\n`;
+    for (const twin of [false, true]) {
+      const r = fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+      const rs = r.blockers.map((b) => b.reason).join("\n");
+      expect([twin, rs]).toEqual([twin, expect.stringContaining("cell `v` (line 2) beside a local of its name in a block / function body (line 4: a type) — a type: no ruling decides it")]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+      expect(r.output).toContain("<v> = 1");
+    }
+  });
+});
