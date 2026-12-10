@@ -17661,8 +17661,8 @@ ${
     // and `@x = 10n` / `print(10n);` are code exactly as `@x = 10` / `print(10);` are — keeping
     // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals). `lexed`
     // is the run's tokens as lexed (a BigInt literal there is still the malformed-number token).
-    // One exception (notStmtIsCode): a BigInt literal is not a number operand of a line-end
-    // prefix `not` — `not 1n` stays prose, as every malformed literal there (s482).
+    // No exception: `not 1n` at its line's end is code as `not 1` is (E-TYPE-045 + the
+    // literal's E-BIGINT-NOT-IN-SCRML) — PA ruling on the r1 report.
     fn bigIntTok(t: PTok) -> boolean {
         return t.cls == TC.Other && bigIntNumeral(t.text) != "";
     }
@@ -17725,7 +17725,7 @@ ${
             if (d.severity == Severity.Error) {
                 if (d.code.startsWith("E-PARSE-")) {
                     generic = true;
-                } else if (d.code == "E-TYPE-045" && d.span.start == lead.start && lead.text == "not" && !notStmtIsCode(before, r, lexed)) {
+                } else if (d.code == "E-TYPE-045" && d.span.start == lead.start && lead.text == "not" && !notStmtIsCode(before, r)) {
                     generic = true;
                 } else if (!softError(d.code)) {
                     return false;
@@ -17764,7 +17764,7 @@ ${
     // carries an E-PARSE-* error is not code whatever its tokens (`not 100%`, `not @x +`,
     // `not (really`): it did not parse as a statement, so the line is prose (§4.18.7 "not
     // valid code"), one E-UNQUOTED-DISPLAY-TEXT, as any other line that fails to parse.
-    fn notStmtIsCode(before: TP, r: RStmt, lexed: PTok[]) -> boolean {
+    fn notStmtIsCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i <= before.i + 1) return false;
         let i: int = before.diags.length;
         for (; i < r.tp.diags.length; ) {
@@ -17774,9 +17774,6 @@ ${
         const last: PTok = r.tp.toks[r.tp.i - 1];
         if (tk(last, ";")) return true;
         if (!atEnd(r.tp) && cur(r.tp).line == last.line) return false;
-        // s488-rulings-a r1: a BigInt literal operand (`not 1n`, read as `not 1` — see bigIntTok)
-        // is no number here: the line stays prose, as with any malformed literal (s482)
-        if (before.i + 1 < lexed.length && bigIntTok(lexed[before.i + 1])) return false;
         const op: PTok = before.toks[before.i + 1];
         if (op.cls == TC.At || numLike(op) || op.cls == TC.Str || op.cls == TC.TChunk || op.cls == TC.TIStart) return true;
         return op.cls == TC.Punct && (op.text == "(" || op.text == "[");

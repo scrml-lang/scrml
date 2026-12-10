@@ -122,9 +122,10 @@ describe("Q5 r1 — at a body top, a BigInt literal is classified as its integer
     expect(ds.map((d) => d.span.start)).toEqual([src.indexOf("1n"), src.indexOf("2n")]);
   });
 
-  test("`not 1n` (line end) stays prose — the one exception: a BigInt literal is no number operand there", () => {
+  // r1 PA ruling (strict rule, no exception): red on the first r1 build, which kept `not 1n` prose
+  test("`not 1n` (line end) is code, as `not 1` is: E-TYPE-045 and E-BIGINT-NOT-IN-SCRML", () => {
     expect(codes(top("not 1"))).toEqual(["E-TYPE-045"]);
-    expect(codes(top("not 1n"))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+    expect(codes(top("not 1n"))).toEqual(["E-TYPE-045", "E-BIGINT-NOT-IN-SCRML"]);
   });
   test("`not 1n;` is code, as `not 1;` is: E-TYPE-045 (§42.10) and E-BIGINT-NOT-IN-SCRML", () => {
     expect(codes(top("not 1;"))).toEqual(["E-TYPE-045"]);

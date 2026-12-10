@@ -8773,10 +8773,9 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 >   `E-STMT-MISSING-SEMICOLON`, as `@x = 10` is `E-STMT-MISSING-SEMICOLON`; `print(10n);` is code as
 >   `print(10);` is. A line that is not valid code is one `E-UNQUOTED-DISPLAY-TEXT` (§4.18.7), the literal's
 >   refusal covered by it: `Buy 10n;`, `Allocate 2n;`, `Items 1n, 2n;`, `We need 2n+1 slots`, `10n;` (a
->   literal-only statement, as `10;` is). One exception: a BigInt literal is not a number operand of a prefix
->   `not` that ends its line, so `not 1n` is display text, as `not` with any malformed literal is (`not 1n;`,
->   closed by its `;`, is code: `E-TYPE-045` and `E-BIGINT-NOT-IN-SCRML`). Bootstrap: `parse.scrml`
->   `bodyTopRun` (`bigIntsAsInts`, `bigIntRefusals`, `notStmtIsCode`). *(Lane s488-rulings-a r1, PA ruling
+>   literal-only statement, as `10;` is). A prefix `not` is no exception: `not 1n` and `not 1n;` are code as
+>   `not 1` and `not 1;` are (`E-TYPE-045` and `E-BIGINT-NOT-IN-SCRML`). Bootstrap: `parse.scrml`
+>   `bodyTopRun` (`bigIntsAsInts`, `bigIntRefusals`). *(Lane s488-rulings-a r1, PA ruling
 >   on the #2319 review.)*
 > - **Status, impl#1: not built** (it accepts the literal); carried gap `g-impl1-bigint-literal-accepted-s488`.
 >
