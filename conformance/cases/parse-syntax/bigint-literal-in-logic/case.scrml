@@ -1,0 +1,7 @@
+<program>
+    function grow() -> number {
+        const step = 0x1Fn;
+        return 1;
+    }
+    <p>x</p>
+</program>

@@ -1,0 +1,31 @@
+{
+  "id": "parse-syntax-bigint-literal-in-logic",
+  "description": "§7.2.1 (Amendment S488): a BigInt literal in a function body (`const step = 0x1Fn;`) is refused under E-BIGINT-NOT-IN-SCRML (INTERIM until a wide-integer type is designed, capability ledger PS-29), once, at the literal — not as a generic malformed number (E-PARSE-EXPR). Spec-ahead on impl#1, which compiles the literal (carried gap g-impl1-bigint-literal-accepted-s488); the bootstrap builds it (lex.scrml malformedNumberCode, parse.scrml parsePrimary; lane s488-rulings-a).",
+  "language-version": "1.0",
+  "spec": "§7.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S488-s487-qs-your-recs",
+  "source-test": "compiler/self-host-v2/slice-m4/bigint-code-s488.test.js",
+  "rationale": "§7.2.1 Amendment S487: \"A BigInt literal is an integer numeral followed directly by `n` (`10n`, `0x1Fn`); it SHALL be a compile error.\" Amendment S488: \"A BigInt literal … anywhere in scrml logic — a `${ }` body, a function body … SHALL be refused with `E-BIGINT-NOT-IN-SCRML`, reported once, at the literal.\"",
+  "expect": {
+    "codes": [
+      "E-BIGINT-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-PARSE-EXPR"
+    ],
+    "codeCounts": {
+      "E-BIGINT-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-bigint-literal-accepted-s488",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-BIGINT-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "missing:E-BIGINT-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}

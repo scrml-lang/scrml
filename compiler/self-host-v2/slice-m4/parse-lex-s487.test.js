@@ -204,5 +204,7 @@ describe("hand-off Q4 — a BigInt literal is refused by name, INTERIM", () => {
     expect(m.length).toBe(1);
     expect(m[0].message).toContain("the SPEC defines no BigInt literal");
     expect(m[0].message).toContain("INTERIM");
+    // s488-rulings-a (Q5): the code is named — E-BIGINT-NOT-IN-SCRML (§7.2.1), INTERIM
+    expect(m[0].code).toBe("E-BIGINT-NOT-IN-SCRML");
   });
 });

@@ -8731,7 +8731,7 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 | `async` / `await` / `for await` | `E-ASYNC-NOT-IN-SCRML` / `E-AWAIT-NOT-IN-SCRML` / `E-FOR-AWAIT-NOT-IN-SCRML` | §19.9.8 |
 | `switch` | `E-SWITCH-FORBIDDEN` | §17 |
 | a dynamic `import(...)` | `E-DYNAMIC-IMPORT-NOT-IN-SCRML` | §21.3.2 |
-| a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | an `E-*-NOT-IN-SCRML` code, not yet named; the bootstrap reports `E-PARSE-EXPR` (INTERIM) | this section (Amendment S487 below) |
+| a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | `E-BIGINT-NOT-IN-SCRML` (INTERIM, Amendment S488) | this section (Amendments S487, S488 below) |
 
 > **Amendment S487 (spec-text2) — a BigInt literal is not scrml, until designed.** The owner's S440 JS-WAT
 > ruling #4 lists BigInt literals among the JavaScript forms scrml rejects: *"reject with `E-*-NOT-IN-SCRML`
@@ -8740,14 +8740,11 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > literals (until designed)."* The row above records that rejection. A BigInt literal is an integer numeral
 > followed directly by `n` (`10n`, `0x1Fn`); it SHALL be a compile error. The `BigInt` global is OUT as well
 > (Appendix D, S440 #4), so scrml has no BigInt value at all until one is designed; use `int` / `number`.
-> - **The code is not named yet.** The ruling names the `E-*-NOT-IN-SCRML` family, not a member of it, and no
->   front end emits one. This amendment does not mint the name.
-> - **Status, bootstrap: INTERIM.** The bootstrap refuses the literal as a malformed numeric literal, code
->   `E-PARSE-EXPR` (`compiler/self-host-v2/lex.scrml` `malformedNumberWhy`, reported by `parse.scrml`
->   `parsePrimary`). Its message says the refusal is INTERIM (lex.scrml:542): *"a BigInt literal (`10n`) is
->   not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use
->   `int` / `number` (INTERIM: refused until BigInt literals are designed, S440 ruling)"*. The refusal is right;
->   the code is INTERIM until the `E-*-NOT-IN-SCRML` member is named.
+> - **The code is named by Amendment S488 below:** `E-BIGINT-NOT-IN-SCRML`. (As written at S487: the ruling
+>   named the `E-*-NOT-IN-SCRML` family, not a member of it, and this amendment did not mint the name.)
+> - **Status, bootstrap (S487): INTERIM.** The bootstrap refused the literal as a malformed numeric literal,
+>   code `E-PARSE-EXPR` (`compiler/self-host-v2/lex.scrml` `malformedNumberWhy`, reported by `parse.scrml`
+>   `parsePrimary`), its message saying the refusal is INTERIM. Superseded for the code by Amendment S488.
 > - **Status, impl#1: not built.** impl#1 compiles `const x = 10n;` with no diagnostic (measured S487 on
 >   origin/main 6977b6fc9). impl#1 carries it.
 >
@@ -8757,6 +8754,28 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > no BigInt row; §7.2's "all JavaScript … is valid" sentence read literally admitted the literal) · **Direction of
 > change:** inert on the bootstrap (refused before and now; only the record changes); newly-rejecting on impl#1
 > once it is built there.
+
+> **Amendment S488 — the BigInt literal's code is `E-BIGINT-NOT-IN-SCRML` (INTERIM).** A BigInt literal (an
+> integer numeral followed directly by `n`: `10n`, `0x1Fn`, `0b101n`, `1_000n`) anywhere in scrml logic — a
+> `${ }` body, a function body, a `^{ }` meta body, an attribute-value expression, a declaration's value — SHALL
+> be refused with `E-BIGINT-NOT-IN-SCRML`, reported once, at the literal. A numeral with a fraction or an
+> exponent followed by `n` (`1.5n`, `1e3n`) is not a BigInt literal (it is a malformed numeric literal, §7.2),
+> nor is a legacy octal-like numeral (`01n`). The code is **INTERIM**: it holds until a wide-integer type is
+> designed — that type, not a BigInt literal, is the capable form (capability ledger PS-29: *"`int` is a JS safe
+> integer; a larger one is refused"*, alternative *"`number`, or a wide-int type later"*). Until then write `int`
+> or `number`.
+> - **Status, bootstrap: built.** `compiler/self-host-v2/lex.scrml` `malformedNumberCode` (one predicate,
+>   `bigIntNumeral`, for the code and the message), reported by `parse.scrml` `parsePrimary`. At a
+>   code-default body top (§40.8) the bootstrap reads a statement carrying the literal as code when it ends
+>   with its own `;` (§7.2.2 rule 6) — `@x = 10n;` is `E-BIGINT-NOT-IN-SCRML` — and otherwise as a line that
+>   is not valid code, so a prose line holding a BigInt-shaped word (`We need 2n+1 slots`) stays one
+>   `E-UNQUOTED-DISPLAY-TEXT` (§4.18.7), as before the code was named (`parse.scrml` `proseFault`).
+> - **Status, impl#1: not built** (it accepts the literal); carried gap `g-impl1-bigint-literal-accepted-s488`.
+>
+> **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q5, owner-delegated, on the owner veto
+> list) · supersedes: Amendment S487's "The code is not named yet" and its INTERIM `E-PARSE-EXPR` on the
+> bootstrap · **Direction of change:** a code rename on the bootstrap (inert acceptance-wise: the same programs
+> are refused, at the same place); newly-rejecting on impl#1 once it is built there.
 
 **`class` is not scrml (S430 P1).** scrml has no object-oriented construct: no classes, no methods, no virtual dispatch. Data is a struct value (§14); behaviour is a free function over that value; a value changes by the function RETURNING A NEW VALUE, which the caller rebinds. Behaviour selection is a `match` at the use site (exhaustive by construction, §18), never a function looked up on the value. (user-voice S430 P1: *"I am against virtual functions. I don't believe that "methods" clean the code, more than stand alone funtions."* P1b ratified the return-a-new-value shape.)
 
@@ -32210,6 +32229,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-ASYNC-NOT-IN-SCRML | §19.9.8 | The `async` keyword appears on any function or arrow declaration in scrml source. scrml has no `async`/`await` (S114 standing rule); the canonical async surface is the body-split / CPS (§19.9.3). (Catalog addition S114 M4.3 retraction; emitted at the native parser's expression / declaration heads — `compiler/native-parser/parse-stmt.js` + `parse-expr.js`.) | Error |
 | E-AWAIT-NOT-IN-SCRML | §19.9.8 | The `await` keyword appears in any expression context in scrml source. scrml has no `async`/`await` (S114 standing rule); the canonical async surface is the body-split / CPS (§19.9.3). (Catalog addition S114 M4.3 retraction; emitted in `parseUnary` at `compiler/native-parser/parse-expr.js`.) | Error |
 | E-FOR-AWAIT-NOT-IN-SCRML | §19.9.8 | The form `for await ... of` appears in scrml source. scrml has no `async`/`await` (S114 standing rule); the canonical async surface is the body-split / CPS (§19.9.3). (Catalog addition S114 M4.3 retraction; emitted in the for-statement parse path at `compiler/native-parser/parse-stmt.js`.) | Error |
+| E-BIGINT-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs` (Amendment S488; the rejection itself: S440 JS-WAT ruling #4, *"BigInt literals (until designed)"*) A BigInt literal — an integer numeral followed directly by `n` (`10n`, `0x1Fn`, `0b101n`, `1_000n`) — appears in scrml logic: a `${ }` body, a function body, a `^{ }` meta body, an attribute-value expression or a declaration's value. Reported once, at the literal. `1.5n` / `1e3n` (no integer numeral) and `01n` (legacy octal-like) are malformed numeric literals (`E-PARSE-EXPR` on the bootstrap), not this code. scrml has no BigInt value (the `BigInt` global is OUT, Appendix D); write `int` or `number`. **INTERIM** until a wide-integer type is designed (capability ledger PS-29) — that type is the capable form. *(Catalog addition S488; emitted by the bootstrap at `compiler/self-host-v2/lex.scrml` `malformedNumberCode`, reported by `parse.scrml` `parsePrimary`. impl#1 accepts the literal — carried gap `g-impl1-bigint-literal-accepted-s488`.)* | Error |
 | E-CLASS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-S430-P1` A class declaration (`class Name { … }`, incl. `extends`, `export class`, `export default class`) or a class expression (`const C = class { … }`) appears in scrml logic — including a function body, a `^{ }` meta body, or an attribute-value expression. scrml has no `class`: data is a struct value, behaviour is a free function over it, and a value changes by returning a new value (§7.2.1). **The word is not at fault:** `class=` attributes, `x.class`, a `class` object/destructuring key, and a `class` struct field do NOT fire; `_{ }` foreign code is never examined. **Closes the S117 R4 open decision recorded on `E-STMT-CLASS-NAME`** (§34.1) — `class` earns a parse-layer rejection, here; the `E-STMT-CLASS-*` codes are retained as the native parser's complementary malformed-construct diagnostics. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (bootstrap-track migration backlog, P1b); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P1; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-stmt.js` `parseClassDecl` (declarations, and class expressions via `compiler/native-parser/parse-expr.js` `parsePostfix`) + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; in the default pipeline, `forbiddenJsDiagnosticsForDefault` runs the native parser for this family only, with a statement-start fallback where the native tree is silent).)* | Error |
 | E-DYNAMIC-IMPORT-NOT-IN-SCRML | §21.3.2 | `provenance: ruling:user-voice-S430-P4` A dynamic `import(specifier)` expression appears in scrml logic — including a `^{ }` meta body (§21.3.1 already closes the `^{ await import(...) }` path; this code is its diagnostic) and an attribute-value expression. Use a static `import { … } from "…"` (§21.3), or `import:host` (§21.3.1) for a host-language module. Before this code a bare `import("./x.js")` compiled to an un-awaited Promise with no diagnostic. The static `import` declaration, `import:host`, `x.import(…)`, `import.meta` and a QUOTED attribute value (`onclick="import('./x.js')"` — data, §5) do NOT fire; `_{ }` foreign code is never examined. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (the `^{ await import(...) }` bridge — `import:host` migration backlog); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P4; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-expr.js` `parsePostfix` + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; the default pipeline's `forbiddenJsDiagnosticsForDefault`).)* | Error |
 | ~~E-FN-006~~ | §48.4, §54.6.1 | **Retired 2026-04-20 (S32).** Relocated to E-STATE-COMPLETE (§54.6.1) — fires at every state literal's closing tag. | — |

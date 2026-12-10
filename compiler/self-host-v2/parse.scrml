@@ -44,7 +44,7 @@
 // again, S440.)
 // =============================================================================
 ${
-    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, shownText, shownFound } from "./lex.scrml";
+    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, malformedNumberCode, shownText, shownFound } from "./lex.scrml";
     import { Severity } from "./severity.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
@@ -3712,10 +3712,15 @@ ${
         // s486-parse-next (#2235 review LOW-1): not after the reader lost its place (readerLost) —
         // the run is then text the reader took for code (a duration `1s` §6.13, a CSS length
         // `4px`), and the earlier report is the one cause
+        // s488-rulings-a (Q5): a BigInt literal (`10n`, `0x1Fn`, `1_000n`) is refused under its
+        // own code, E-BIGINT-NOT-IN-SCRML (§7.2.1, INTERIM — lex.scrml malformedNumberCode)
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
-            const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + shownText(t.text) + "` is not a numeric literal: " + numWhy + " (§7.2)", t);
+            const numCode: string = malformedNumberCode(t.text);
+            let numSec: string = "§7.2";
+            if (numCode != "E-PARSE-EXPR") numSec = "§7.2.1";
+            const nb: TP = diagAt(tp, numCode, "`" + shownText(t.text) + "` is not a numeric literal: " + numWhy + " (" + numSec + ")", t);
             return mkE(adv(nb), start, AExprK.Recovered);
         }
         let ofHint = "";
@@ -17636,6 +17641,18 @@ ${
     // is otherwise valid (`@a = not @b;`, `if (not (x))`) keeps its E-TYPE-045.
     // s479 r2 (MED-A) — and so does a `not` statement that is code (notStmtIsCode:
     // `not @x;`, `not (@x)` at its line's end): only a prose-shaped one is display text.
+    // s488-rulings-a (Q5): a BigInt literal's E-BIGINT-NOT-IN-SCRML (§7.2.1) is named, so a
+    // statement that carries it is code — when the statement ended with its own `;` (§7.2.2 rule 6,
+    // "`;` is never text", the rule notStmtIsCode uses): `@x = 10n;`, `10n;`. Without its `;` it
+    // reads as the malformed number it was before the code was named (E-PARSE-EXPR, prose): a
+    // prose line holding a BigInt-shaped word (`We need 2n+1 slots`, `not 1n`) stays ONE
+    // E-UNQUOTED-DISPLAY-TEXT, not a run broken around a code statement.
+    fn proseFault(d: Diag, r: RStmt) -> boolean {
+        if (d.code.startsWith("E-PARSE-")) return true;
+        if (d.code != "E-BIGINT-NOT-IN-SCRML") return false;
+        return r.tp.i == 0 || !tk(r.tp.toks[r.tp.i - 1], ";");
+    }
+
     fn notCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i == before.i) return true;
         let generic = false;
@@ -17644,7 +17661,7 @@ ${
         for (; i < r.tp.diags.length; ) {
             const d: Diag = r.tp.diags[i];
             if (d.severity == Severity.Error) {
-                if (d.code.startsWith("E-PARSE-")) {
+                if (proseFault(d, r)) {
                     generic = true;
                 } else if (d.code == "E-TYPE-045" && d.span.start == lead.start && lead.text == "not" && !notStmtIsCode(before, r)) {
                     generic = true;
@@ -17689,7 +17706,7 @@ ${
         if (r.tp.i <= before.i + 1) return false;
         let i: int = before.diags.length;
         for (; i < r.tp.diags.length; ) {
-            if (r.tp.diags[i].code.startsWith("E-PARSE-")) return false;
+            if (proseFault(r.tp.diags[i], r)) return false;   // s488-rulings-a: and an unclosed BigInt literal
             i = i + 1;
         }
         const last: PTok = r.tp.toks[r.tp.i - 1];
