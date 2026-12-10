@@ -514,6 +514,37 @@ ${
         return e;
     }
 
+    // s488-rulings-a (Q5) — the integer numeral of a BigInt literal `text` (`10n` -> `10`,
+    // `0x1Fn` -> `0x1F`, `1_000n` -> `1_000`): an integer numeral followed directly by `n` and
+    // nothing else, or "" when `text` is not one. A legacy octal-like start (`01n`) is that fault,
+    // not a BigInt literal, and a numeral with a `.` or an exponent (`1.5n`, `1e3n`) is no
+    // integer: both stay malformed numbers. malformedNumberWhy's checks before its BigInt branch
+    // cannot fire on a text whose rest is `n` (an `n` is no radix prefix and no separator), so this
+    // is exactly the text that branch names. s488-rulings-a r1: parse.scrml bodyTopRun reads it too
+    // (a body-top BigInt literal is classified as this integer numeral would be).
+    export fn bigIntNumeral(text: string) -> string {
+        const cur: Cursor = makeCursor(text);
+        const c0: int = peekCode(cur, 0);
+        if (!isDigit(c0)) return "";
+        if (c0 == 48 && isDigit(peekCode(cur, 1))) return "";
+        const c: Cursor = numberEnd(cur);
+        if (text.substring(c.pos, text.length) != "n") return "";
+        const ok: string = sliceText(cur, c);
+        const intLit: boolean = radixOf(c0, peekCode(cur, 1)) != 10 || (ok.indexOf(".") < 0 && ok.indexOf("e") < 0 && ok.indexOf("E") < 0);
+        if (!intLit) return "";
+        return ok;
+    }
+
+    // s488-rulings-a (Q5) — the code a malformed numeric literal `text` is refused under (read by
+    // parse.scrml parsePrimary beside malformedNumberWhy): a BigInt literal is
+    // `E-BIGINT-NOT-IN-SCRML` (SPEC §7.2.1, Amendment S488 — INTERIM until a wide-integer type is
+    // designed, capability ledger PS-29; ruling:user-voice-scrml.md-S488-s487-qs-your-recs), every
+    // other malformed literal `E-PARSE-EXPR`.
+    export fn malformedNumberCode(text: string) -> string {
+        if (bigIntNumeral(text) != "") return "E-BIGINT-NOT-IN-SCRML";
+        return "E-PARSE-EXPR";
+    }
+
     // Why `text` (a whole token's text) is not a numeric literal, or "" when it does not
     // begin with a digit (or a `.` and a digit) or is one. Read by parse.scrml to name the refusal (scanNumber).
     export fn malformedNumberWhy(text: string) -> string {
@@ -535,11 +566,12 @@ ${
         if (ch == 95) return "a `_` digit separator stands only between two digits (`1_000`)";
         // a BigInt literal: not built — the SPEC does not define the literal, and the `BigInt`
         // global is OUT (Appendix D, S440 #4)
-        const intLit: boolean = radixOf(c0, peekCode(cur, 1)) != 10 || (ok.indexOf(".") < 0 && ok.indexOf("e") < 0 && ok.indexOf("E") < 0);
         // s487-parse-lex (hand-off Q4): the message says the refusal is INTERIM. The owner's
         // S440 JS-WAT ruling #4 (user-voice-scrml.md) rejects "BigInt literals (until
         // designed)", and the SPEC defines none: the refusal stands until the literal is designed
-        if (rest == "n" && intLit) return "a BigInt literal (`" + ok + "n`) is not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use `int` / `number` (INTERIM: refused until BigInt literals are designed, S440 ruling)";
+        // s488-rulings-a (Q5): one predicate (bigIntNumeral) for this message and its code,
+        // E-BIGINT-NOT-IN-SCRML (malformedNumberCode)
+        if (bigIntNumeral(text) != "") return "a BigInt literal (`" + ok + "n`) is not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use `int` / `number` (INTERIM: refused until a wide-integer type is designed, S440 / S488 rulings)";
         if ((ch == 101 || ch == 69) && radixOf(c0, peekCode(cur, 1)) == 10) return "an exponent needs digits after its `" + String.fromCharCode(ch) + "` (`1e3`, `1e-3`)";
         if (ch >= 128) return "`" + ok + "` is followed directly by " + shownTail(rest) + " — JavaScript does not allow a letter or any other character but a space, a line break or an operator right after a number; put a space or an operator between them";
         return "`" + ok + "` is followed directly by `" + shownText(rest) + "` — JavaScript does not allow a name or a letter right after a number; put a space or an operator between them";

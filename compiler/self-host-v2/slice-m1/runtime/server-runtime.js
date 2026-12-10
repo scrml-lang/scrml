@@ -2225,14 +2225,34 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
     async fetch(request, upgrader) {
       let path;
       try { path = new URL(request.url, "http://localhost").pathname; } catch { return jsonResponse(host, 400, FIXED[400]); }
+      // s488-rulings-a (Q2) — SPEC §47.14 "Health route." (Amendment S488): "Every emitted server SHALL
+      // answer `GET /_scrml/health` with a JSON body, whether or not it opens a database: `200` with
+      // `status: "ok"` while it serves, and `503` with `status: "unavailable"` and the non-negative
+      // integer members `missing` and `refused` while a §47.14 or §14.8.10 condition holds … SHALL NOT
+      // name a path, a database or a relation (the route is public)." Before: the route existed only
+      // when the program opened a database (a server with none answered 404), and the 503 body was
+      // `{ error, refused, missing }` with no `status`.
+      // s488-rulings-a r1 (PA ruling on the #2319 review LOW-2): the route answers `GET` and `HEAD`
+      // (`HEAD`: the same status and headers, no body — RFC 9110 §9.3.2); any other method is `405`
+      // with the fixed body and `Allow: GET, HEAD` (RFC 9110 §15.5.6), before the tenant check runs.
+      if (path === "/_scrml/health") {
+        if (request.method !== "GET" && request.method !== "HEAD") return jsonResponse(host, 405, FIXED[405], { Allow: "GET, HEAD" });
+        let healthy = true;
+        if (conns.length > 0) {
+          try { healthy = await gate.admit(true); } catch (e) {
+            logLine(host, `scrml server: the tenant check failed — ${messageOf(e)}`);
+            healthy = false;
+          }
+          healthy = healthy && gate.healthy;
+        }
+        const h = healthy ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { status: "unavailable", missing: gate.missing, refused: gate.count });
+        return request.method === "HEAD" ? respond(host, h.status, h.headers, null) : h;
+      }
       if (conns.length > 0) {
         let admitted;
-        try { admitted = await gate.admit(path === "/_scrml/health"); } catch (e) {
+        try { admitted = await gate.admit(false); } catch (e) {
           logLine(host, `scrml server: the tenant check failed — ${messageOf(e)}`);
           admitted = false;
-        }
-        if (path === "/_scrml/health") {
-          return admitted && gate.healthy ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { error: "Service Unavailable", refused: gate.count, missing: gate.missing });
         }
         if (!admitted) return jsonResponse(host, 503, FIXED[503]);
       }

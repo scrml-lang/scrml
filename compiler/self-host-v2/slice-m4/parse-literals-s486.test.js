@@ -73,10 +73,12 @@ const decl = (ty, v) => prog(`    function go() { const x: ${ty} = ${v}; @msg = 
 const at = (ty, v) => decl(ty, v).indexOf(`= ${v};`) + 2;
 
 // exactly one error, the named literal refusal, at the literal
-function refusedOnce(ty, v, lit, why) {
+// s488-rulings-a (Q5): a BigInt literal's refusal is E-BIGINT-NOT-IN-SCRML (§7.2.1), every other
+// malformed literal's E-PARSE-EXPR
+function refusedOnce(ty, v, lit, why, code = "E-PARSE-EXPR") {
   const src = decl(ty, v);
   const es = errs(src);
-  expect(es.map((d) => d.code), v).toEqual(["E-PARSE-EXPR"]);
+  expect(es.map((d) => d.code), v).toEqual([code]);
   expect(es[0].message, v).toContain("`" + lit + "` is not a numeric literal");
   expect(es[0].message, v).toContain(why);
   expect(es[0].span.start, v).toBe(at(ty, v));
@@ -154,9 +156,9 @@ describe("review NIT-1 — a number followed directly by a name is refused", () 
     }
   });
 
-  test("a BigInt literal `10n` stays refused, by name (the SPEC defines no BigInt literal — owner question)", () => {
-    refusedOnce("int", "10n", "10n", "a BigInt literal (`10n`) is not in scrml");
-    refusedOnce("int", "0xFn", "0xFn", "a BigInt literal (`0xFn`)");
+  test("a BigInt literal `10n` stays refused, by name, under E-BIGINT-NOT-IN-SCRML (§7.2.1, S488 Q5); `1.5n` is no BigInt literal", () => {
+    refusedOnce("int", "10n", "10n", "a BigInt literal (`10n`) is not in scrml", "E-BIGINT-NOT-IN-SCRML");
+    refusedOnce("int", "0xFn", "0xFn", "a BigInt literal (`0xFn`)", "E-BIGINT-NOT-IN-SCRML");
     refusedOnce("number", "1.5n", "1.5n", "`1.5` is followed directly by `n`");
   });
 

@@ -270,6 +270,9 @@ describe("§42.10 / D29 — a body-top `not` STATEMENT is code (E-TYPE-045), pro
   // E-UNQUOTED-DISPLAY-TEXT (bare, and with a trailing `// c`); the `;` forms did not (the `;` rule
   // answers first). A malformed literal (`0x`, `1e`, `1_`, `0b2`, `007`, `1n`) never reaches the arm:
   // its E-PARSE-EXPR returns prose first (s482), so numLike's numLitWhy half is not consulted here.
+  // (s488-rulings-a r1: `1n` is now E-BIGINT-NOT-IN-SCRML, and a body-top statement holding one is
+  // classified as its integer would be, here too (PA ruling, strict rule): `not 1n` is code as
+  // `not 1` is — E-TYPE-045 + E-BIGINT-NOT-IN-SCRML, bigint-code-s488.)
   for (const n of ["5", "0", ".5", "1.5", "5.", "1e3", "1E-3", "1_000", "0x1F", "0b101", "0o17"]) {
     test(`\`not ${n}\` (line end, number operand) is code: E-TYPE-045`, () => {
       expect(codes(run(P(`not ${n}\n<p>QQB</p>`)))).toEqual(["E-TYPE-045"]);
@@ -279,9 +282,11 @@ describe("§42.10 / D29 — a body-top `not` STATEMENT is code (E-TYPE-045), pro
     });
   }
 
-  test("a malformed number operand (`not 0x`, `not 1n`) is prose: the E-PARSE answers before the operand arm", () => {
+  test("a malformed number operand (`not 0x`) is prose: the E-PARSE answers before the operand arm", () => {
     expect(codes(run(P(`not 0x\n<p>QQB</p>`)))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
-    expect(codes(run(P(`not 1n\n<p>QQB</p>`)))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+  });
+  test("s488-rulings-a r1: a BigInt operand (`not 1n`) is read as its integer — code, as `not 1` is", () => {
+    expect(codes(run(P(`not 1n\n<p>QQB</p>`)))).toEqual(["E-TYPE-045", "E-BIGINT-NOT-IN-SCRML"]);
   });
 
   test("`not done` (bare word, no `;`) is prose: one E-UNQUOTED-DISPLAY-TEXT", () => {
