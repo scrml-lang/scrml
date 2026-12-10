@@ -28164,7 +28164,7 @@ ${
     // (§7.6.1), so `top` is false for a run and they are not re-reported here. A runtime `^{}` block is
     // not walked: it is emitted as a function whose captured bindings exclude cells, and "A body-LOCAL of
     // any name (a `let` / `const` the body itself declares) is admitted" (§22.12, S458 review round 3).
-    // A parameter (a lambda's included) is never a local here (S487 ⚑ OPEN under §6.1.3: not refused).
+    // A parameter (a lambda's included) is never a local here (S488 Q3, ruled: a name the caller supplies is legal).
     // s487-analyze-next5 (#2299 review LOW-2) — WHICH cells are in scope: in the program's markup (a run, an
     // inline handler) the program's cells; in a user declaration's `renders` (a component), the
     // declaration's own CHILD cells (`let <n:int=0/>` in `<card>`), which its renders read by their bare
@@ -29548,8 +29548,8 @@ ${
     // s473 (ruled refusals) — §7.6 (S473 D14): "a LOCAL — a `let` / `const` /
     // `lin` declared inside a function body (at any nesting depth) — with the
     // name of a reactive cell in scope is `E-NAME-COLLIDES-STATE` (§6.1.3),
-    // exactly as at file scope. (Parameters and nested `function` declarations
-    // are not decided by this ruling.)" The cells in scope of a function body:
+    // exactly as at file scope." (S488 Q3: a nested `function` / `fn` is such a local —
+    // resolveLocalFn; a parameter is not.) The cells in scope of a function body:
     // its file's program cells (programInfo — §7.6.1 "in the same file").
     fn localCellClash(env: Env, span: ASpan, name: string, st: AS) -> AS {
         if (!isFnCtx(env)) return st;
@@ -43159,12 +43159,17 @@ ${
         if (f.server) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "the `server` modifier on a nested `" + kw + " " + f.name + "` — a nested function runs where the function that declares it runs (it closes over that function's bindings, §7.3.1), so it is no route of its own; the modifier is deprecated (§52.10) and the bootstrap refuses it here (INTERIM; ruling owed: what `server` on a nested declaration means). Remove `server`");
         if (f.failable) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "a failable nested function `" + kw + " " + f.name + "(…)!` — the language allows it (§7.3.1, §19.4); the bootstrap does not build a nested `!` function yet (INTERIM — its failures, `?` propagation and transaction envelope are not wired through a nested declaration). Declare `" + f.name + "` at file level");
         if (sqlsInBlock(f.body).length > 0) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "a nested function `" + f.name + "` that runs a `?{}` query — the language allows it (§7.3.1; a query is a wait, §13.8); the bootstrap does not build a nested function that waits yet (INTERIM). Run the query in a file-level server function and call it");
-        // §7.6 (S473 D14) rules a LOCAL named like a cell E-NAME-COLLIDES-STATE and says "nested
-        // `function` declarations are not decided by this ruling" — refused by name, INTERIM
+        // S488 Q3 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): a nested `function` / `fn` is a
+        // name the BODY introduces, so one named like a cell in scope is E-NAME-COLLIDES-STATE (§6.1.3,
+        // §7.6) — a parameter (a name the caller supplies) is not judged
         const pi: DeclInfo | not = programInfo(env);
         if (pi is given) {
+            let clashed: boolean = false;
             for (const cf of pi.fields) {
-                if (cf.sym.hint == f.name) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "the nested function `" + f.name + "` takes the name of the cell `@" + f.name + "` — §7.6 rules a LOCAL named like a cell E-NAME-COLLIDES-STATE and leaves \"nested `function` declarations\" undecided (S473 D14); the bootstrap refuses it (INTERIM; ruling owed). Rename the function");
+                if (!clashed && cf.sym.hint == f.name) {
+                    clashed = true;
+                    st = addDiag(st, env.file, f.span, "E-NAME-COLLIDES-STATE", "the nested function `" + kw + " " + f.name + "` takes the name of the cell `@" + f.name + "` — a name a function body introduces (a `let` / `const` / `lin`, a nested `function` / `fn`, a loop or arm binder) cannot take the name of a cell in scope (§6.1.3, §7.6; ruled S488). A parameter of that name is legal. Rename the function");
+                }
             }
         }
         if (fs is not) return st;
