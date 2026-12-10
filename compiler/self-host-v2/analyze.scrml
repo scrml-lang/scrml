@@ -28186,7 +28186,7 @@ ${
     // bindArmTyped / bindWhole; fnGivenBinderCellClash, from resolveGiven): a binder named like a cell in
     // scope is E-NAME-COLLIDES-STATE (§6.1.3; §7.3.3: an arm binder shadows only as a nested block does,
     // which "never extends to a reactive cell's name"). Replaces #2303's INTERIM E-BOOTSTRAP-UNSUPPORTED
-    // (g-boot-arm-binder-named-like-cell-s487, resolved). NOT ruled: `<each as=v>` (still open, s469 gap).
+    // (g-boot-arm-binder-named-like-cell-s487, resolved). `<each as=v>`: ruled S488 (eachAsCellClash).
     type CellScope:struct = { names: string[], whose: string, own: string[] }   // `whose`: "" — the program's cells; else the declaration's name, `own` its own child cells (`names` holds them and the program's)
 
     fn programCellScope(env: Env) -> CellScope | not {
@@ -28434,6 +28434,27 @@ ${
         const cs: CellScope | not = programCellScope(env);
         if (cs is not) return st;
         return binderCellClash(env, cs, span, name, "the `given` binder", st);
+    }
+
+    // S488 (`<each as=v>`, ruling:user-voice-scrml.md-S488-s487-qs-your-recs) — an EXPLICIT `as` row name
+    // named like a cell in scope is E-NAME-COLLIDES-STATE (§17.7.3: "The bound `name` is a local identifier per
+    // §6.1"; §6.1.3: a name a body introduces), at the `as` attribute. The cells in scope are a handler's
+    // (handlerCellScope — the program's in the program's markup; a declaration's own cells and the program's in
+    // its `renders`); in a function body's markup, the program's (localCellClash's reading). The name the
+    // bootstrap mints when `as` is absent (`item`) is the compiler's, not the author's: never judged (resolveEach
+    // calls this only for a written `as`).
+    fn eachCellScope(env: Env) -> CellScope | not {
+        const h: CellScope | not = handlerCellScope(env);
+        if (h is given) return h;
+        if (isFnCtx(env)) return programCellScope(env);
+        return not;
+    }
+
+    fn eachAsCellClash(env: Env, span: ASpan, name: string, st: AS) -> AS {
+        const cs: CellScope | not = eachCellScope(env);
+        if (cs is not) return st;
+        if (cs.names.indexOf(name) < 0) return st;
+        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", "the `<each>` row name `" + name + "` (`as " + name + "`) takes the name of " + clashCellLabel(cs, name) + " — the bound row name is a local of the row (§17.7.3), and a local cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; ruled S488, as an arm binder is, S487 Q11). Rename the row name");
     }
 
     // s487-q11q12 (Q11) — a block-form `<match>` arm's binders (`<B(v)>`, §18.0.1) in markup: the cells in
@@ -39611,6 +39632,7 @@ ${
         st = rs.st;
         const aa: AAttr | not = asA;
         if (aa is given && bareName(aa.value) != "") st = addEachLoc(st, env.file, aa, rs.s, asName);   // s480-unused-sweep: W-UNUSED-BINDING (§7.3.5)
+        if (aa is given && bareName(aa.value) != "") st = eachAsCellClash(env, aa.span, asName, st);    // S488: never the minted `item`
         let rowHandles: HandleInfo[] = [];
         let hsyms: Sym[] = [];
         for (const h of env.g.handles) {

@@ -1,0 +1,9 @@
+// §17.7.3 (Amendment S488) — a row name of another name compiles, and no `as` beside a cell named `item` compiles
+// (the rule judges only a name the author writes).
+<program>
+    let <v:string="x"/>
+    let <item:string="y"/>
+    <ul id="a"><each in=(["a", "b"]) as w><li>${w}</li></each></ul>
+    <ul id="b"><each in=(["c"])><li>${@.}</li></each></ul>
+    <p id="c">${@v}${@item}</p>
+</program>
