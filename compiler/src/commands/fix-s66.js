@@ -2100,7 +2100,12 @@ function enumsInScope(path, source, parseSource, entries) {
  */
 function s66ReadsNothing(entries) {
   const re = new RegExp(S66_OPENER_RE.source, "g");
-  // every name a §66 opener declares (`<N:…`, `<N=…`, `let <N/>`), in any file — its INSTANCES are read below
+  // every name a §66 opener declares (`<N:…`, `<N=…`, `let <N/>`), in any file — its INSTANCES are read below.
+  // A field / variant inside another declaration's body counts too (S488 r1 HIGH-1): the body's extent
+  // comes from elementEnd, which a void element written without `/>` (`<br>`, `<input type="text">`) or a
+  // prose `a<b` widens past its closer — so a body extent never EXCLUDES a name (a later top-level
+  // `<data:struct>` would read as a field and its instances go unread). Over-inclusion only refuses more
+  // (an `<a href=@url>` beside a field `a` refuses) — measured: no examples / twin-conformance result moves.
   const declared = new Set();
   // per file: whether `T.X` names an enum `T` in scope there (instances are checked with the same test)
   const noReadOf = new Map();
@@ -2114,7 +2119,6 @@ function s66ReadsNothing(entries) {
     noReadOf.set(path, noRead);
     const lists = resetOnAttrs(s).attrs;
     const opens = [];
-    const bodies = []; // a §66 declaration's children: its fields / variants, never instantiable names
     for (let m = re.exec(s); m; m = (re.lastIndex = m.index + 1, re.exec(s))) {
       if (opens.some((o) => m.index >= o.start && m.index < o.end)) continue;
       // `<`-led: an opener `<c:` / `<c=` (either alternative that starts at the `<`), or `let <c/>`;
@@ -2139,8 +2143,7 @@ function s66ReadsNothing(entries) {
       if (end < 0) return false;
       const body = s.slice(op.end, end);
       if (/[@`]|\$\{|[\w$]\s*\(/.test(body)) return false;
-      if (!bodies.some((b) => start >= b.start && start < b.end)) declared.add(opener.match(/^\s*([A-Za-z_$][\w$]*)/)[1]);
-      if (!op.selfClosing) bodies.push({ start: op.end, end });
+      declared.add(opener.match(/^\s*([A-Za-z_$][\w$]*)/)[1]);
       opens.push({ start, end: op.end });
     }
   }

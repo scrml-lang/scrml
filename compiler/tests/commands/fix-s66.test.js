@@ -4197,10 +4197,43 @@ describe("§38 S488 — §66.6.1 instances of a §66-declared name (s66ReadsNoth
     }
   });
 
-  test("a field's name is not an instance name: an `<a href=@url>` beside `<a:int=0/>` in a struct body still clears", () => {
+  // S488 r1 HIGH-1: a body extent never EXCLUDES a name — elementEnd widens past a void element written
+  // without `/>`, so a later top-level declaration read as a "field" had its instances go unread. Every
+  // §66 opener's name (a field's included) is an instance name: a field-named element refuses (fail-closed).
+  test("a field's name counts as an instance name too: an `<a href=@url>` beside `<a:int=0/>` in a struct body refuses (fail-closed)", () => {
     const r = fix(wrapP(`<b> = 5\n<url> = "/x"\n${STRUCT}\n<a href=@url>go</a>\n<p>\${@b}</p>`));
-    expect(reasons38(r)).toBe("");
-    expect(r.output).toContain("<b:number=5/>");
+    expect(reasons38(r)).toContain(HALF);
+    expect(r.output).not.toContain("<b:number=");
+  });
+
+  test("r1 HIGH-1: a void element without `/>` (or prose `a<b`, a comment holding `<x>`) in an earlier §66 body does not hide a later declaration's instance", () => {
+    for (const mid of ["<br>", "<p>x<br>y</p>", '<input type="text">', "<p>a<b</p>", "<!-- <x> -->", "<br/>"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const lib = wrapP(`<mode:string="a">\n${mid}\n</mode>\n<data:struct>\n<value:int=0/>\n</data>`);
+        const r = fix(wrapP(`<b> = 5\n<data value=@b/>\n<p>\${@b}</p>`), { allowNonCompiling, auxSources: { "lib.scrml": lib } });
+        expect([mid, allowNonCompiling, reasons38(r)]).toEqual([mid, allowNonCompiling, expect.stringContaining(HALF)]);
+        expect(r.output).not.toContain("<b:number=");
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  test("r1 HIGH-1 through the CLI: `scrml fix --s66 --dry-run` on the review's cli-void (`<br>`) and cli-void-ctl (`<br/>`) projects never writes `b` as `:number`", () => {
+    for (const br of ["<br>", "<br/>"]) {
+      const dir = mkdtempSync(join(tmpdir(), "scrml-fix-"));
+      try {
+        writeFileSync(join(dir, "app.scrml"), `<program>\n<b> = 5\n<data value=@b/>\n<p>\${@b}</p>\n</program>\n`);
+        writeFileSync(join(dir, "lib.scrml"), `<program>\n<mode:string="a">\n${br}\n</mode>\n<data:struct>\n<value:int=0/>\n</data>\n</program>\n`);
+        const o = { out: [], err: [] };
+        const code = runFixCommand([dir, "--s66", "--dry-run"], { out: (x) => o.out.push(x), err: (x) => o.err.push(x) });
+        expect(code).toBe(3); // lib.scrml (a §66 file) does not compile on impl#1 — refused; app.scrml is still read
+        const all = [...o.out, ...o.err].join("\n");
+        expect([br, all]).toEqual([br, expect.stringContaining("app.scrml:2 rhs-decl: untyped `int`-valued cell")]);
+        expect(all).not.toContain("<b:number=");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
   });
 
   test("an instance in ANOTHER project file (the declaration in this one) refuses too", () => {
