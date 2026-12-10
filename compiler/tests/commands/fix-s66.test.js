@@ -4218,6 +4218,22 @@ describe("§38 S488 — §66.6.1 instances of a §66-declared name (s66ReadsNoth
     }
   });
 
+  // r1 LOW (review mutant M23): an instance in a file with NO §66 opener of its own reads `T.X` against no
+  // enum — fail closed, even when that file declares `type T:enum` in code (only a §66 file's enums are read)
+  test("an instance `<card a=T.X/>` in a legacy file with no §66 opener of its own refuses (a literal there still clears)", () => {
+    const lib = { "lib.scrml": wrapP(`<card:struct>\n<a:int=0/>\n</card>`) };
+    for (const pre of ["", "\${ type T:enum = { X, Y } }\n"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`${pre}<b> = 5\n<card a=T.X/>\n<p>\${@b}</p>`), { verify: false, allowNonCompiling, auxSources: lib });
+        expect([pre, allowNonCompiling, reasons38(r)]).toEqual([pre, allowNonCompiling, expect.stringContaining(HALF)]);
+        expect(r.output).not.toContain("<b:number=");
+      }
+    }
+    const ok = fix(wrapP(`<b> = 5\n<card a=1/>\n<p>\${@b}</p>`), { verify: false, auxSources: lib });
+    expect(reasons38(ok)).toBe("");
+    expect(ok.output).toContain("<b:number=5/>");
+  });
+
   // S488 r1 HIGH-3: an instance under ANOTHER name — an import alias, a namespace member, a re-export
   // alias — passes its values into the typed field just the same (the review's pa.mjs / pb.mjs shapes).
   test("r1 HIGH-3: an aliased / namespaced / re-exported instance (`<tile a=@b/>`, `<data …>`, `<m.card …>`) refuses `b`, in twin mode too", () => {
@@ -4301,6 +4317,21 @@ describe("§38b S488 Q3 — a function nested in a body, named like a cell: E-NA
     expect(r.output).toContain("<v> = 1");
   });
 
+  // r1 LOW (review mutant M7): the `fn` keyword is read in a text-held body too, not only `function`
+  test("an `fn v()` nested in a body impl#1 holds as text (a lambda's block body, a handler) — refused by name", () => {
+    for (const body of [
+      `\${\n  const g = (x) => { fn v() { return x } ; return v() }\n}\n<p>\${@v}\${g(2)}</p>`,
+      `<button onclick=\${() => { fn v() { return 1 }; v() }}>x</button>\n<p>\${@v}</p>`,
+    ]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n${body}`), { verify: false, allowNonCompiling });
+        expect([body, allowNonCompiling, reasonsB(r)]).toEqual([body, allowNonCompiling, expect.stringContaining("a function nested in a body impl#1 holds as text")]);
+        expect(reasonsB(r)).toContain(COLLIDES);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
   test("a PARAMETER (a function's, a lambda's) named like a cell is legal — no blocker; a nested function of another name neither", () => {
     for (const pre of ["function f(v) { return v + 1 }", "const g = (v) => v + 1", "function f() { function w() { return 2 } return w() }"]) {
       const r = fix(wrapP(`<v> = 1\n\${\n  ${pre}\n}\n<p>\${@v}</p>`));
@@ -4380,6 +4411,16 @@ describe("§38c S488 Q6 — a nested `<program>` is its own name scope", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // r1 LOW (review mutant M24): duplicates are reported per scope — a duplicate in the outer scope does
+  // not swallow a nested `<program>`'s own declaration of the name (it is still read, and reported for itself)
+  test("a duplicate in one scope does not swallow a same-named declaration in a nested `<program>`", () => {
+    const r = fix(`<program>\n<v> = 1\n<v> = 2\n<p>\${@v}</p>\n<program name="w">\n<v> = "x"\n<p>\${@v}</p>\n</>\n</program>\n`, { verify: false });
+    const dup = r.blockers.filter((b) => b.reason.includes("declarations of `v` at file scope"));
+    expect(dup.map((b) => b.line)).toEqual([2]);
+    expect(dup[0].reason).toContain("(lines 2, 3)");
+    expect(r.blockers.some((b) => b.line === 6)).toBe(true); // the nested one: reported on its own line
   });
 
   test("examples/13-worker.scrml: the worker's `const result` no longer blocks the parent's `result` cell (its other blockers stay)", () => {
