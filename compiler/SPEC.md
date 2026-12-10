@@ -822,6 +822,15 @@ from a shared module, it MUST import them explicitly.
   declarations from the parent SHALL NOT propagate to any nested `<program>`.
 - A `<program>` nested inside another `<program>` SHALL be subject to the same grammar rules
   as a top-level `<program>` (§4.1, §4.2, §4.3, §4.11).
+- Name checks against cells and file-scope bindings (§6.1.3 E-NAME-COLLIDES-STATE, §7.6
+  E-SCOPE-010) consider only the `<program>` unit that most closely encloses the name: a cell
+  of the parent `<program>` is not in scope in a nested one, so a local or a file-scope binding
+  of a nested `<program>` named like a parent cell is neither error, and the reverse holds too.
+  > **Provenance (Amendment S488):** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q6, PA-formed rec, owner-delegated, on the
+  > veto list) · restates this section's isolation for the two name checks · supersedes: nothing
+  > written. **Direction of change:** newly-accepting on impl#1 where it judged a nested `<program>`'s
+  > local against a parent cell (carried, `g-impl1-worker-local-parent-cell-clash-s488`); inert on the
+  > bootstrap (it does not build a nested `<program>`).
 
 #### 4.12.2 Nested `<program>` Attributes
 
@@ -9860,7 +9869,7 @@ ${ let loud = greeting.toUpperCase(); }
 - Re-declaring a name with `let` in a later file-level `${}` block when that name was already declared at file scope SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope).
 - **Two top-level `function` declarations of one name SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope)** — the rule above names `let`; it applies to `function` too (S440 ruling #6). **Named; impl pending — Nominal / not yet emitted for the `function` case** (measured S440: impl#1 compiles two top-level `function f()` declarations in one `<program>` at exit 0); impl#1 carries it (§34.0). A duplicate `function` inside a function body is §7.3.3's concern, not this rule's.
   > **Provenance:** ruling:user-voice-scrml.md S440 (the S440 22-item queue, item 6) — *"duplicate top-level `function` → E-SCOPE-010, §7.6 text fixed to name `function`"*.
-- **A file-scope name is bound once in its file, whatever it names (S473).** A `let` / `const`, a `function`, a `type` and a user declaration (`<card>`) bound at file scope share one namespace. A second binding, in the same file, of a name already bound at file scope — of the same kind or of another (`<card>` beside `function card`, `type T` beside `function T`, a `const` beside a `type` of its name, two declarations of one name) — SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope). A program cell (`<count:int=0/>`) is a file-scope binding too (§7.6.1), so a cell beside a `function` or a `type` of its name in its file is the same error. Across files, only EXPORTED names can collide (next statement). Emitted by the bootstrap (`compiler/self-host-v2/analyze.scrml` `fileNameClashes`, `dupConsts`); Nominal on impl#1, which carries it (§34.0).
+- **A file-scope name is bound once in its file (a nested `<program>` is its own unit, §4.12.1), whatever it names (S473).** A `let` / `const`, a `function`, a `type` and a user declaration (`<card>`) bound at file scope share one namespace. A second binding, in the same file, of a name already bound at file scope — of the same kind or of another (`<card>` beside `function card`, `type T` beside `function T`, a `const` beside a `type` of its name, two declarations of one name) — SHALL be a compile error (E-SCOPE-010: duplicate binding in file scope). A program cell (`<count:int=0/>`) is a file-scope binding too (§7.6.1), so a cell beside a `function` or a `type` of its name in its file is the same error. Across files, only EXPORTED names can collide (next statement). Emitted by the bootstrap (`compiler/self-host-v2/analyze.scrml` `fileNameClashes`, `dupConsts`); Nominal on impl#1, which carries it (§34.0).
   > **Provenance:** ruling:user-voice-scrml.md S473 "⭐ RULED — S473 PA recs, all" item 4 — *"Same-name components across files, and `<card>` beside `fn card`: REFUSED."* The question it answers (docs/known-gaps.md `g-boot-decl-fn-same-name-one-file-s472`, filed S472): *"one file may declare a user declaration `<card>` and a function `card` (or a type and a function of one name) with no diagnostic … the question is whether one file-scope name may denote two kinds"* — so a type beside a function of its name is ruled, not inferred. Two types of one name in one file were already refused (bootstrap-local `E-BOOTSTRAP-REDECLARE`); this sentence names their code. **Direction of change:** newly-rejecting (`<card>` beside `function card`, a type beside a function or a declaration of its name, compiled with no diagnostic before).
 
   > **RULED (Amendment S488) — a file-scope `let` / `const` / `lin` beside a cell of its name is `E-SCOPE-010`.**
@@ -38474,7 +38483,7 @@ A `<program>` element nested inside another `<program>` declares an independent 
 
 ### 43.3 Scope Isolation — Shared-Nothing
 
-Nested programs are fully isolated. No bindings, types, `use`, or `import` declarations propagate across the `<program>` boundary. A reference to a parent-scope name from inside a nested `<program>` SHALL be compile error E-PROG-003.
+Nested programs are fully isolated. No bindings, types, `use`, or `import` declarations propagate across the `<program>` boundary. A reference to a parent-scope name from inside a nested `<program>` SHALL be compile error E-PROG-003. The cell-name and file-scope checks (E-NAME-COLLIDES-STATE, E-SCOPE-010) consider only the innermost enclosing `<program>` unit (§4.12.1, Amendment S488).
 
 Types needed in both parent and child SHALL be extracted to a shared module and imported independently.
 
