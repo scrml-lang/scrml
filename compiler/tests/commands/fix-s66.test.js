@@ -4313,6 +4313,49 @@ describe("§38c S488 Q6 — a nested `<program>` is its own name scope", () => {
     expect(reasonsC(r)).toContain(COLLIDES);
   });
 
+  // S488 r1 HIGH-2: only a `<program>` NESTED in another opens a scope — the outermost `<program>` is the
+  // file's own, one scope with the file root (the review's pf.mjs / pg.mjs / cli-outside shapes).
+  test("r1 HIGH-2: a root cell beside a duplicate / import / `const` / local / `<each as v>` / nested function inside the OUTERMOST `<program>` still refuses", () => {
+    const DUP = "at file scope";
+    const cases = [
+      [`<v> = 1\n<program>\n<v> = 2\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`<v> = "a"\n<program>\n<v> = "b"\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`<v> = 1\n<program>\n\${ import { v } from './lib.scrml' }\n<p>\${@v}</p>\n</program>\n`, DUP, { "lib.scrml": "${ export const v = 3 }\n" }],
+      [`<v> = "a"\n<program>\n\${ import { v } from './lib.scrml' }\n<p>\${@v}</p>\n</program>\n`, DUP, { "lib.scrml": "${ export const v = 3 }\n" }],
+      [`<v> = 1\n<program>\n\${ const v = 3 }\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`<v> = "a"\n<program>\n\${ const v = "c" }\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`\${ const v = 3 }\n<program>\n<v> = 1\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      // (twin mode carries this one: impl#1 rejects the function-local `const v` itself — S487-twin-error-carry)
+      [`<v> = 1\n<program>\n\${ function f() { const v = 2; return v } }\n<p>\${@v}\${f()}</p>\n</program>\n`, COLLIDES, {}, [false]],
+      [`<v> = 1\n<program>\n<xs> = [1]\n<each in=@xs as v>\n<p>\${v}</p>\n</each>\n<p>\${@v}</p>\n</program>\n`, COLLIDES, {}],
+      [`<v> = 1\n<program>\n\${ function f() { function v() { return 2 } return v() } }\n<p>\${@v}\${f()}</p>\n</program>\n`, COLLIDES, {}],
+    ];
+    for (const [src, want, auxSources, modes = [false, true]] of cases) {
+      for (const allowNonCompiling of modes) {
+        const r = fix(src, { verify: false, allowNonCompiling, auxSources });
+        expect([src, allowNonCompiling, reasonsC(r)]).toEqual([src, allowNonCompiling, expect.stringContaining(want)]);
+        expect(r.output).not.toMatch(/<v[:=][^>]*\/>/);
+      }
+    }
+  });
+
+  test("r1 HIGH-2 through the CLI: the review's cli-outside project (root cell, import inside the `<program>`) is not rewritten", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scrml-fix-"));
+    try {
+      const app = `<v> = 1\n<program>\n\${ import { v } from './lib.scrml' }\n<p>\${@v}</p>\n</program>\n`;
+      writeFileSync(join(dir, "app.scrml"), app);
+      writeFileSync(join(dir, "lib.scrml"), "${ export const v = 3 }\n");
+      const o = { out: [], err: [] };
+      runFixCommand([dir, "--s66", "--dry-run"], { out: (x) => o.out.push(x), err: (x) => o.err.push(x) });
+      const all = [...o.out, ...o.err].join("\n");
+      expect(all).toContain("2 declarations of `v` at file scope");
+      expect(all).not.toContain("<v:number=");
+      expect(readFileSync(join(dir, "app.scrml"), "utf8")).toBe(app);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("examples/13-worker.scrml: the worker's `const result` no longer blocks the parent's `result` cell (its other blockers stay)", () => {
     const ex = join(import.meta.dir, "../../../examples/13-worker.scrml");
     const r = fixS66(readFileSync(ex, "utf8"), { filePath: ex, rules: NO_TERMINATORS });

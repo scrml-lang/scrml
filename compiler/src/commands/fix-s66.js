@@ -4301,8 +4301,12 @@ export function fixS66(source, opts = {}) {
   /**
    * The NAME SCOPE a node is in (S488 Q6, ruling:user-voice-scrml.md-S488-s487-qs-your-recs, owner-delegated:
    * "a nested `<program>` is its own name scope for E-NAME-COLLIDES-STATE and E-SCOPE-010" — §4.12.1 /
-   * §43.3 "fully isolated"): its innermost enclosing `<program>` node, or the file root. A number —
-   * 0 for the file root, else one id per `<program>` node.
+   * §43.3 "fully isolated"): its innermost enclosing NESTED `<program>` node, or the file root. A number —
+   * 0 for the file root, else one id per nested `<program>` node. S488 r1 HIGH-2: only a `<program>` that
+   * has an enclosing `<program>` opens a scope — the OUTERMOST `<program>` is the file's own and shares
+   * scope 0 with the file root (a cell at the root beside an import / `const` / local / duplicate inside the
+   * outermost `<program>` is one scope, as before Q6). A file with two top-level `<program>`s reads both as
+   * scope 0 — that only refuses more.
    */
   const unitIds = new Map(); // program node → id
   const unitOfNode = (p) => {
@@ -4312,8 +4316,9 @@ export function fixS66(source, opts = {}) {
   };
   const isProgramNode = (a) => a && a.kind === "markup" && a.tag === "program";
   const unitAt = (stack) => {
-    for (let i = stack.length - 1; i >= 0; i--) if (isProgramNode(stack[i])) return unitOfNode(stack[i]);
-    return 0;
+    let inner = null, depth = 0;
+    for (const a of stack) if (isProgramNode(a)) { depth++; inner = a; }
+    return depth >= 2 ? unitOfNode(inner) : 0;
   };
   /**
    * A §66 cell opener impl#1's tree holds as a markup element (`<s="b"/>`, `<s:int=1/>`, `let <s/>`)
@@ -4635,12 +4640,13 @@ export function fixS66(source, opts = {}) {
     // `inExpr`: below an expression key (SKIP_KEYS), an attribute's `expr` value, a destructuring
     // pattern (a default's lambda) or a `for` header, where impl#1's spans are relative to the
     // expression text — the offset stays the enclosing statement's / element's
-    // `unit`: the name scope (S488 Q6 — `unitAt`), the innermost `<program>` this walk is inside
-    const visit = (x, off, inExpr, unit) => {
+    // `unit`: the name scope (S488 Q6 — `unitAt`), the innermost NESTED `<program>` this walk is inside;
+    // `progs`: how many `<program>`s enclose it (the outermost one is scope 0 — r1 HIGH-2)
+    const visit = (x, off, inExpr, unit, progs = 0) => {
       if (!x || typeof x !== "object" || seen.has(x)) return;
       seen.add(x);
-      if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr, unit); return; }
-      if (isProgramNode(x)) unit = unitOfNode(x);
+      if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr, unit, progs); return; }
+      if (isProgramNode(x) && ++progs >= 2) unit = unitOfNode(x);
       const exprHere = inExpr || x.kind === "expr" || x.kind === "destructure-object" || x.kind === "destructure-array";
       const at = !exprHere && typeof x.kind === "string" && typeof x.span?.start === "number" ? x.span.start : off;
       if (x.kind === "escape-hatch") {
@@ -4652,8 +4658,8 @@ export function fixS66(source, opts = {}) {
       for (const [k, v] of Object.entries(x)) {
         if (k === "span" || !v || typeof v !== "object") continue;
         if (cStyle && k === "iterExpr" && v.kind === "escape-hatch" && typeof v.raw === "string") { seen.add(v); textLocal(afterInit(v.raw), at, unit); continue; }
-        if (cStyle && k === "cStyleParts") { for (const [ck, cv] of Object.entries(v)) if (ck !== "initExpr") visit(cv, at, true, unit); continue; }
-        visit(v, at, exprHere || SKIP_KEYS.has(k) || (x.kind === "for-stmt" && k === "iterExpr"), unit);
+        if (cStyle && k === "cStyleParts") { for (const [ck, cv] of Object.entries(v)) if (ck !== "initExpr") visit(cv, at, true, unit, progs); continue; }
+        visit(v, at, exprHere || SKIP_KEYS.has(k) || (x.kind === "for-stmt" && k === "iterExpr"), unit, progs);
       }
     };
     visit(ast, 0, false, 0);
