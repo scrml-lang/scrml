@@ -1,0 +1,6 @@
+// §22.12 / §22.3 / §6.1.3 (Amendment S488, Q7) — a `^{}` body-local named like a cell in scope.
+<program>
+    let <v:string="x"/>
+    <div id="o">^{ let v = "a"; meta.emit("<p>" + v + "</p>"); }</div>
+    <p>${@v}</p>
+</program>

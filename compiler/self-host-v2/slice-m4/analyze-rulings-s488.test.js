@@ -81,6 +81,22 @@ describe("Tier-0 `${ for … }` in markup — its binder and its body's locals (
   });
 });
 
+describe("Q7 — a `^{}` body-local named like a cell is E-NAME-COLLIDES-STATE (not exempt)", () => {
+  test("a runtime `^{}`: at its top level and nested", () => {
+    for (const body of [`let v = "a"; meta.emit("<p>" + v + "</p>");`, `if (true) { let v = "a"; meta.emit("<p>" + v + "</p>"); }`]) {
+      const r = errs(`<program>\n<v:string="x"/>\n<div id="o">^{ ${body} }</div>\n<p>\${@v}</p>\n</program>\n`);
+      expect(r.map((d) => d.code)).toEqual([C]);
+      expect(r[0].message).toContain("the local `v` takes the name of the cell `@v`");
+    }
+  });
+  test("a compile-time `^{}`", () => {
+    expect(codes(`<program>\n<v:string="x"/>\n^{ const v = 1; }\n<p>\${@v}</p>\n</program>\n`)).toEqual([C]);
+  });
+  test("another name compiles", () => {
+    expect(codes(`<program>\n<v:string="x"/>\n<div id="o">^{ let w = "a"; meta.emit("<p>" + w + "</p>"); }</div>\n<p>\${@v}</p>\n</program>\n`)).toEqual([]);
+  });
+});
+
 describe("O19 RULED — an own value / own `:T` beside attributes or child fields: E-DECL-OWN-VALUE-BESIDE-FIELDS", () => {
   const D = "E-DECL-OWN-VALUE-BESIDE-FIELDS";
   const TOP = (decl) => `${decl}\nrenders <p>c</p>\n<program>\n<card/>\n</program>\n`;

@@ -28246,7 +28246,7 @@ ${
         if (!inProgramCtx(env) || env.own != "") {
             return addDiag(st0, env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a runtime `^{}` block (§22.5) outside the `<program>` markup (a declaration's renders) is not in the bootstrap — every instance would share one `meta.emit` place, and §22.10 makes the block's scope id unique in the document (INTERIM, g-boot-meta-runtime-residue-s482). Move the block into the `<program>` markup");
         }
-        return addPending(resolveRunEnv(env, b, st0).st, PendRule.MetaBlock(b, env.file));   // s482 (s482-effect-host)
+        return runCellClashes(env, b, addPending(resolveRunEnv(env, b, st0).st, PendRule.MetaBlock(b, env.file)));   // s482 (s482-effect-host); S488 Q7
     }
 
     fn resolveRun(env: Env, b: ABlock, st0: AS) -> AS {
@@ -28284,9 +28284,11 @@ ${
     // (localCellClash — resolveLocal, resolveForLocal, resolveIter: "a for-of binder is a function-body
     // const/let"); a run or a handler is not a function body (isFnCtx), so its locals were never asked.
     // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — fileNameClashes reports them
-    // beside a cell (E-SCOPE-010, §7.6; S488 Q4), so `top` is false for a run and they are not re-reported here. A runtime `^{}` block is
-    // not walked: it is emitted as a function whose captured bindings exclude cells, and "A body-LOCAL of
-    // any name (a `let` / `const` the body itself declares) is admitted" (§22.12, S458 review round 3).
+    // beside a cell (E-SCOPE-010, §7.6; S488 Q4), so `top` is false for a run and they are not re-reported here. S488 Q7
+    // (ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt): a runtime `^{}` block IS walked — its body
+    // (meta.scrml wraps it in one bare `{ … }`, so every local of it is nested, never file-scope) is a block
+    // like any other (§7.3.3 "in any block"; §22.3 puts the cells in scope there). §22.12's "A body-LOCAL of
+    // any name … is admitted" governs E-META-001's free-identifier check only.
     // A parameter (a lambda's included) is never a local here (S488 Q3, ruled: a name the caller supplies is legal).
     // s487-analyze-next5 (#2299 review LOW-2) — WHICH cells are in scope: in the program's markup (a run, an
     // inline handler) the program's cells; in a user declaration's `renders` (a component), the
@@ -28526,7 +28528,7 @@ ${
 
     fn runCellClash(env: Env, cs: CellScope, span: ASpan, name: string, what: string, st: AS) -> AS {
         if (cs.names.indexOf(name) < 0) return st;
-        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
+        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in a `^{}` body, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
     }
 
     // An arm binder named like a cell in scope (E-NAME-COLLIDES-STATE, Q11 — see above). A `_` discard
@@ -32137,7 +32139,7 @@ ${
                 const r: RB = resolveRunEnv(nenv, rb, st);
                 st = r.st;
                 if (runMetaOf(n) != "") st = addPending(st, PendRule.MetaBlock(rb, env.file));   // s482 (s482-effect-host)
-                if (runMetaOf(n) == "") st = runCellClashes(nenv, rb, st);                       // s487-analyze-next4: not a runtime `^{}` (§22.12: "A body-LOCAL of any name … is admitted")
+                st = runCellClashes(nenv, rb, st);                                                // s487-analyze-next4; S488 Q7: a runtime `^{}` body too
                 let added: LocalB[] = [];
                 let i = 0;
                 for (const l of r.env.locals) {
