@@ -208,3 +208,62 @@ describe("Q2 r1 — `scrml-boot dev`, a program with no server module", () => {
     }
   }, 180000);
 });
+
+// s488-rulings-a-fu (#2319 r1 review LOW-A): before any successful compile there is no program to
+// serve, so `scrml-boot dev` answers `/_scrml/health` 503 (SPEC §47.14 "Health route.": a
+// development server "before its first successful compile … SHALL answer it `503` with
+// `status: "unavailable"` and `missing` and `refused` both `0`"), whatever server module the
+// program would have; the first successful compile turns it to 200. The real CLI in a subprocess:
+// the file starts broken (a BigInt literal, E-BIGINT-NOT-IN-SCRML), then is fixed in place and the
+// dev server's watch rebuilds it. Red on the r1 build: the broken start answered 200 `{ status: "ok" }`.
+describe("Q2 fu — `scrml-boot dev` before its first successful compile", () => {
+  const dirs = [];
+  afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+  test("first compile fails: 503 `unavailable` (HEAD 503, POST 405); fix the file: 200 `ok`", async () => {
+    const CLI = join(import.meta.dir, "..", "..", "..", "scripts", "scrml-boot.ts");
+    const dir = mkdtempSync(join(tmpdir(), "s488-health-dev-fail-"));
+    dirs.push(dir);
+    const file = join(dir, "app.scrml");
+    writeFileSync(file, "<program>\n    let <x:int=0/>\n    @x = 10n;\n    <main><p>hi</p></main>\n</program>\n");
+    const p = Bun.spawn([process.execPath, CLI, "dev", file, "--port", "0"], {
+      env: { ...process.env, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+    });
+    const reader = p.stderr.getReader();
+    let log = "";
+    const until = async (re) => {
+      const end = Date.now() + 120000;
+      while (!re.test(log)) {
+        if (Date.now() > end) throw new Error("dev server: timed out waiting for " + re + "\n" + log);
+        const { value, done } = await reader.read();
+        if (done) throw new Error("dev server exited:\n" + log);
+        log += new TextDecoder().decode(value);
+      }
+    };
+    try {
+      await until(/scrml-boot dev: http:\/\/127\.0\.0\.1:\d+\//);
+      expect(log).toContain("E-BIGINT-NOT-IN-SCRML");
+      expect(log).toContain("✗ start: compile failed");
+      const port = log.match(/scrml-boot dev: http:\/\/127\.0\.0\.1:(\d+)\//)[1];
+      const health = "http://127.0.0.1:" + port + "/_scrml/health";
+      const g = await Bun.fetch(health);
+      const gBody = await g.text();
+      expectHealth([g.status, JSON.parse(gBody)], 503, { status: "unavailable", missing: 0, refused: 0 }, [dir, "app"]);
+      expect(g.headers.get("content-type")).toBe("application/json");
+      const h = await Bun.fetch(health, { method: "HEAD" });
+      expect(h.status).toBe(503);
+      expect(h.headers.get("content-length")).toBe(String(Buffer.byteLength(gBody, "utf8")));
+      expect(await h.text()).toBe("");
+      const post = await Bun.fetch(health, { method: "POST" });
+      expect(post.status).toBe(405);
+      expect(post.headers.get("allow")).toBe("GET, HEAD");
+      // fixed in place: the watch rebuilds, and the route answers as the program's
+      writeFileSync(file, "<program>\n    let <x:int=0/>\n    @x = 10;\n    <main><p>hi</p></main>\n</program>\n");
+      await until(/✓ changed /);
+      const ok = await Bun.fetch(health);
+      expectHealth([ok.status, await ok.json()], 200, { status: "ok" });
+    } finally {
+      p.kill();
+      await p.exited;
+    }
+  }, 240000);
+});
