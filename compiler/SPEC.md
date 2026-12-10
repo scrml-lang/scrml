@@ -2922,6 +2922,17 @@ ${ function example() {
 > "⭐ RULED — S473 SPEC-coverage audit decisions D1–D34, all PA recs" D14 (*"a function-body local named like a cell
 > is an error (S55 stands)"*) · supersedes: the S487 ⚑ OPEN box (lane:s487-spec-text2) · extends capability-ledger PS-69 (PERMANENT; scrml-support).
 
+**The cells in scope in a declaration's `renders`** are the declaration's own cells (its child fields, read by their
+bare names, §66.5.2) and the program's cells of its file (`@v` there is the program cell, §7.6.1), so a local, loop
+binder or arm binder in a component's `renders` handler named like a program cell is `E-NAME-COLLIDES-STATE` (S487
+Q12). **A prop named like a program cell does not take that cell out of scope (Amendment S488, Q14):** in
+`<card v:string="x"> … renders <button onclick=${ const v = 1; }>` beside a program cell `v`, the handler local `v`
+stays `E-NAME-COLLIDES-STATE`; the prop itself is legal (a name the caller supplies, above; §15.10.1).
+> **Provenance:** ruling:user-voice-scrml.md-S487-q12-program-cell-component-handler (Q12, *"11 and 12 yes."*) ·
+> ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q14: keep) · supersedes: nothing written (the S487 Q12 ruling had no SPEC sentence). **Direction
+> of change:** inert (the bootstrap built Q12 in lane s487-q11q12 and already judges the Q14 shape; impl#1 does not
+> model §66 renders).
+
 #### 6.1.4 Why Two Forms?
 
 The two-form discipline exists for three reasons:
