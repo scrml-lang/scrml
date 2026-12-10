@@ -109,6 +109,19 @@ describe("O19 RULED — an own value / own `:T` beside attributes or child field
   });
 });
 
+describe("Q8 — `<engine>` at any depth of a multi-instance declaration: E-COMPONENT-ENGINE-SCOPE", () => {
+  test("in a child field's body (was E-DECL-STATE-CHILD)", () => {
+    const r = errs(`type Phase:enum = { Idle, Done }\n<card title:string="t">\n<sub:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\nrenders <p>c</p>\n<program>\n<card/>\n</program>\n`);
+    expect(r.map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE"]);
+    expect(r[0].message).toContain("`<engine>` in the body of the field `sub` of `<card>`");
+  });
+  test("in a program cell's body it stays E-DECL-STATE-CHILD (a program cell is no component)", () => {
+    const r = errs(`type Phase:enum = { Idle, Done }\n<program>\n<sub:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n<p>\${@sub}</p>\n</program>\n`);
+    expect(r.map((d) => d.code)).toContain("E-DECL-STATE-CHILD");
+    expect(r.map((d) => d.code)).not.toContain("E-COMPONENT-ENGINE-SCOPE");
+  });
+});
+
 describe("Q1-S1 (O31) — an own `:T` with no `=` carrying a transition graph", () => {
   const SINGLE = `type Phase:enum = { Idle, Done }\n<phase:Phase single>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n<program>\n<button id="b" onclick=\${ @phase = .Done; }>b</button>\n<p id="c">\${@phase}</p>\n</program>\n`;
   test("`single`: builds — starts at the first state-child's variant, W-ENGINE-INITIAL-MISSING (a Warning)", () => {

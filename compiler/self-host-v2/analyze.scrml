@@ -7372,6 +7372,26 @@ ${
         return st;
     }
 
+    // S488 Q8 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs; §34 E-COMPONENT-ENGINE-SCOPE) — below a USER
+    // declaration `owner`, the child field `c`'s body and every field below it: an `<engine>` is
+    // E-COMPONENT-ENGINE-SCOPE at any depth (a child field's body included — it was E-DECL-STATE-CHILD there, a
+    // state-child naming no variant), and so is a `single` declaration below the first level (the first level's
+    // is userFields'). The fields below the first level are refused whole (nestedDeclDiags), so nothing else
+    // judges their bodies: one report per `<engine>`.
+    fn nestedEngineDiags(te: TypeEnv, owner: string, c: ADecl, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const b of c.body) {
+            for (const s of stateChildOf(b)) {
+                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of the field `" + c.name + "` of `<" + owner + ">` — an `<engine>` is a singleton, and inside a declaration that has many instances it would be one per instance (§34 E-COMPONENT-ENGINE-SCOPE, at any depth). Put the machine on the field itself: give `" + c.name + "` an enum type and state-children with `rule=` (`<" + c.name + ":Phase=.Idle> <Idle rule=.Busy/> … </>`, §66.13.2)");
+            }
+        }
+        for (const gc of childFields(c.body)) {
+            if (hasFlag(gc.mods, "single")) st = addDiag(st, te.file, gc.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + gc.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + owner + ">` (below its field `" + c.name + "`) — every `<" + owner + ">` instance would share one `" + gc.name + "` (§66.13.4; §34 E-COMPONENT-ENGINE-SCOPE, at any depth). Drop `single`");
+            st = nestedEngineDiags(te, owner, gc, st);
+        }
+        return st;
+    }
+
     // A declaration body without its `<engine>` children (engineChildDiags reported them).
     fn withoutEngines(body: ADeclChild[]) -> ADeclChild[] {
         let out: ADeclChild[] = [];
@@ -7543,12 +7563,16 @@ ${
             bi = bi + 1;
         }
         for (const c of childFields(d.body)) {
+            // S488 Q8 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs) — an `<engine>` or a `single`
+            // declaration at ANY depth below a user declaration is E-COMPONENT-ENGINE-SCOPE (nestedEngineDiags);
+            // the child field's graph is judged without its `<engine>` children (was E-DECL-STATE-CHILD there)
+            st = nestedEngineDiags(te, d.name, c, st);
             if (hasFlag(c.mods, "single")) {
                 // s442, §66.13.4: the Move-20 invariant — one declaration site
                 // inside N instances cannot be one instance.
                 st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + d.name + ">` — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
             }
-            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
+            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, withoutEngines(c.body), FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
             out = out.concat([r2.f]);
             st = r2.st;
             bi = bi + 1;

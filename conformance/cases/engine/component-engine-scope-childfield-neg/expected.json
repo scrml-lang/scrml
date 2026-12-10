@@ -1,0 +1,35 @@
+{
+  "id": "engine-component-engine-scope-childfield-neg",
+  "description": "§34 E-COMPONENT-ENGINE-SCOPE at any depth (S488 Q8): an `<engine>` in the body of a child field of a multi-instance declaration is E-COMPONENT-ENGINE-SCOPE — NOT E-DECL-STATE-CHILD (a state-child naming no variant), which the bootstrap reported before.",
+  "language-version": "1.0",
+  "spec": "§51.0.Q.1",
+  "rationale": "§34 E-COMPONENT-ENGINE-SCOPE: an engine is a singleton and a component declaration body holds none; S488 Q8 (PA-formed rec, owner-delegated): at ANY depth of a multi-instance declaration, a child field's body included. Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q8).",
+  "expect": {
+    "codes": [
+      "E-COMPONENT-ENGINE-SCOPE"
+    ],
+    "notCodes": [
+      "E-DECL-STATE-CHILD"
+    ],
+    "severity": {
+      "E-COMPONENT-ENGINE-SCOPE": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-decl-rulings-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=3",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-ENGINE-005=1",
+          "emitted:E-ENGINE-STATE-CHILD-MISSING=2",
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-SCOPE-001=1",
+          "missing:E-COMPONENT-ENGINE-SCOPE",
+          "severity:code 'E-COMPONENT-ENGINE-SCOPE' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
