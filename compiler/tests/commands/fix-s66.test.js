@@ -4163,3 +4163,53 @@ describe("§37 S487 — the `scrml fix` help text names every rule fix-s66.js ha
     expect(FIX_S66.RULED_ONLY_RULES.filter((r) => !new RegExp(`(?<![\\w-])${r}(?![\\w-])`).test(header))).toEqual([]);
   });
 });
+
+// S488 (s488-fix-s66-rulings item A; ported from the s488-fix-s66-reads-spike `§S488 spike` instance
+// test, its bootstrap-parser expectations replaced by the fail-closed HALF_MIGRATED refusal): a §66.6.1
+// INSTANCE `<N a=@b/>` of a §66-declared `N` passes `@b` into a typed field — impl#1's tree holds a plain
+// attribute, so s66ReadsNothing must not clear the project.
+describe("§38 S488 — §66.6.1 instances of a §66-declared name (s66ReadsNothing)", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons38 = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const STRUCT = `<card:struct>\n<a:int=0/>\n</card>`;
+
+  test("§66.6.1: an INSTANCE's attribute is that field's initializer — `<card a=@b/>` in legacy markup refuses `b` (not `:number`)", () => {
+    for (const inst of [`<card a=@b/>`, `<*card a=@b/>`, `<card a=@b></card>`, `<card a=(@b + 1)/>`, `<card a=b/>`, `<card a={@b}/>`, `<card a=[@b]/>`, "<card a=`${@b}`/>", `<card a=1>\${@b}</card>`]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<b> = 5\n${STRUCT}\n${inst}\n<p>\${@b}</p>`), { allowNonCompiling });
+        expect([inst, reasons38(r)]).toEqual([inst, expect.stringContaining(HALF)]);
+        expect(r.output).not.toContain("<b:number=");
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+    // the spike's second shape: a declaration that itself reads `@c` — refused on that already
+    const r = fix(wrapP(`<b> = 5\n<c> = 1\n<card:struct>\n<a:int=@c/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`));
+    expect(r.output).not.toContain("<b:number=");
+  });
+
+  test("an instance whose values read nothing (a literal, a flag, a string) still clears", () => {
+    for (const inst of [`<card a=1/>`, `<card a="x" flag/>`, `<*card a=2/>`, `<card/>`, `<card a=1></card>`]) {
+      const r = fix(wrapP(`<b> = 5\n${STRUCT}\n${inst}\n<p>\${@b}</p>`));
+      expect([inst, reasons38(r)]).toEqual([inst, ""]);
+      expect(r.output).toContain("<b:number=5/>");
+    }
+  });
+
+  test("a field's name is not an instance name: an `<a href=@url>` beside `<a:int=0/>` in a struct body still clears", () => {
+    const r = fix(wrapP(`<b> = 5\n<url> = "/x"\n${STRUCT}\n<a href=@url>go</a>\n<p>\${@b}</p>`));
+    expect(reasons38(r)).toBe("");
+    expect(r.output).toContain("<b:number=5/>");
+  });
+
+  test("an instance in ANOTHER project file (the declaration in this one) refuses too", () => {
+    const r = fix(wrapP(`<b> = 5\n${STRUCT}\n<p>\${@b}</p>`), { auxSources: { "other.scrml": `<program>\n<card a=@q/>\n</program>\n` } });
+    expect(reasons38(r)).toContain(HALF);
+    expect(r.output).not.toContain("<b:number=");
+  });
+
+  test("the declaration in another file, the instance in this legacy one (the CLI-reachable shape: an HTML-named struct)", () => {
+    const r = fix(wrapP(`<b> = 5\n<data value=@b/>\n<p>\${@b}</p>`), { auxSources: { "lib.scrml": `<data:struct>\n<value:int=0/>\n</data>\n` } });
+    expect(reasons38(r)).toContain(HALF);
+    expect(r.output).not.toContain("<b:number=");
+  });
+});

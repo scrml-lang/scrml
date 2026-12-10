@@ -2094,6 +2094,10 @@ function enumsInScope(path, source, parseSource, entries) {
  */
 function s66ReadsNothing(entries) {
   const re = new RegExp(S66_OPENER_RE.source, "g");
+  // every name a §66 opener declares (`<N:…`, `<N=…`, `let <N/>`), in any file — its INSTANCES are read below
+  const declared = new Set();
+  // per file: whether `T.X` names an enum `T` in scope there (instances are checked with the same test)
+  const noReadOf = new Map();
   for (const { path, source: s, parseSource } of entries) {
     if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
     const enumNames = enumsInScope(path, s, parseSource ?? s, entries);
@@ -2101,8 +2105,10 @@ function s66ReadsNothing(entries) {
       const m = NO_READ_VALUE.exec(v);
       return !!m && (!m[1] || enumNames.has(m[1]));
     };
+    noReadOf.set(path, noRead);
     const lists = resetOnAttrs(s).attrs;
     const opens = [];
+    const bodies = []; // a §66 declaration's children: its fields / variants, never instantiable names
     for (let m = re.exec(s); m; m = (re.lastIndex = m.index + 1, re.exec(s))) {
       if (opens.some((o) => m.index >= o.start && m.index < o.end)) continue;
       // `<`-led: an opener `<c:` / `<c=` (either alternative that starts at the `<`), or `let <c/>`;
@@ -2127,7 +2133,40 @@ function s66ReadsNothing(entries) {
       if (end < 0) return false;
       const body = s.slice(op.end, end);
       if (/[@`]|\$\{|[\w$]\s*\(/.test(body)) return false;
+      if (!bodies.some((b) => start >= b.start && start < b.end)) declared.add(opener.match(/^\s*([A-Za-z_$][\w$]*)/)[1]);
+      if (!op.selfClosing) bodies.push({ start: op.end, end });
       opens.push({ start, end: op.end });
+    }
+  }
+  // §66.6.1 INSTANCES (S488 spike hole): a plain use `<N a=…/>` / `<*N a=…/>` of a §66-declared `N` —
+  // "Its attributes are that instance's values … each is that field's initializer for that instance" —
+  // passes each value into a TYPED field. impl#1's tree holds it as a plain attribute (a legacy file's
+  // `<card a=@b/>` reads `@b` as an untyped attribute value), so the read is hidden exactly as one in a
+  // declaration is: an instance anywhere in the project, in any file, that holds `@`, `(`, `[`, `{`, a
+  // backtick or a value that is not NO_READ_VALUE (a bare name `a=b` included) does not clear — nor does
+  // one whose body (to its closer) holds `@`, `${`, a call or a backtick. A legacy declaration `<N …> = v`
+  // (the opener followed by `=`) is a declaration, not an instance. Raw text, nothing masked: a false
+  // negative only refuses (an instance named in a comment or a string refuses too).
+  if (declared.size === 0) return true;
+  for (const { path, source: s } of entries) {
+    if (typeof s !== "string") continue;
+    // a file with no §66 opener of its own reads `T.X` against no enum (fail closed: `T.X` refuses)
+    const noRead = noReadOf.get(path) ?? ((v) => { const m = NO_READ_VALUE.exec(v); return !!m && !m[1]; });
+    for (const m of s.matchAll(/<\*?([A-Za-z_$][\w$]*)(?=[\s/>])/g)) {
+      if (!declared.has(m[1])) continue;
+      const op = scanOpener(s, m.index);
+      if (!op) return false;
+      if (!op.selfClosing && /^\s*=(?!=)/.test(s.slice(op.end))) continue; // legacy `<N …> = v`
+      const attrs = s.slice(m.index + m[0].length, op.end - (op.selfClosing ? 2 : 1));
+      if (/[@(\[{`]/.test(attrs)) return false;
+      for (const tok of splitAttrTokens(attrs)) {
+        const fm = tok.match(/^[A-Za-z_$][\w$-]*(?:=(.*))?$/s);
+        if (!fm || (fm[1] !== undefined && !noRead(fm[1]))) return false;
+      }
+      if (op.selfClosing) continue;
+      const end = elementEnd(s, op);
+      if (end < 0) return false;
+      if (/[@`]|\$\{|[\w$]\s*\(/.test(s.slice(op.end, end))) return false;
     }
   }
   return true;
