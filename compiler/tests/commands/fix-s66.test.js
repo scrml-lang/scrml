@@ -17,7 +17,16 @@
  *   §7 the CLI: --dry-run, --check, in-place write, --json
  */
 
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, beforeAll } from "bun:test";
+import { bootParseFile, bootWhy } from "../../src/commands/fix-s66-boot.js";
+
+// S488 spike: a half-migrated project's §66 declarations are read by the bootstrap's parser, loaded once per
+// process from the content-keyed bundle cache. A cache MISS (any compiler/src or self-host-v2 change) builds
+// the bundle in a child process (~50 s, ~2.4 GB) — inside a 5 s test it is killed and the tool fails closed
+// (the S486 refusal), so the load is done here, untimed by any one test.
+beforeAll(() => {
+  if (!bootParseFile()) throw new Error(`the bootstrap parser did not load: ${bootWhy()}`);
+}, 600000);
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
@@ -1458,24 +1467,31 @@ describe("§18 r3 — idempotence of the int-reader refusal; `${}` in a no-progr
     });
   }
 
-  test("NEGATIVE (r2 MED-A, the review's cases7): a half-migrated file — the int reader already a §66 opener — still refuses the cell", () => {
-    for (const t of ["int", "int|not", "int(>0)", "(int|not)", "integer"]) {
+  test("(S488 spike, was NEGATIVE r2 MED-A cases7) a half-migrated file — the int reader a §66 opener the bootstrap reads — decides the cell `:int`; one it does not parse clean keeps the refusal", () => {
+    for (const t of ["int", "int|not", "integer"]) {
       for (const reader of [`let <c:${t}=@b/>`, `<c:${t}=(@b + 1)/>`, `let <c:${t}=(\n  @b * 2\n)/>`]) {
         const src = wrapP(`<b> = 5 + 3\n${reader}\n<p id="c">\${@c}</p>`);
-        const r = blocked(src, "may already hold a §66 declaration"); // its readers are not in impl#1's tree
-        expect(r.output).toBe(src);
+        expect(clean(src)).toContain("let <b:int=(5 + 3)/>"); // the bootstrap reads the opener: an `int` use
       }
     }
-    // the literal path too
+    // `int(>0)` / `int | number` (E-BOOTSTRAP-UNSUPPORTED) and `(int|not)` (E-PARSE-TYPE): not read — refused
+    for (const t of ["int(>0)", "(int|not)"]) {
+      const src = wrapP(`<b> = 5 + 3\nlet <c:${t}=@b/>\n<p id="c">\${@c}</p>`);
+      expect(blocked(src, "may already hold a §66 declaration").output).toBe(src);
+    }
+    // the literal path too: an `int` use read from the opener and a float write — refused, both named
     const src = wrapP(`<a> = 5\nlet <c:int=@a/>\n<button onclick=\${@a = 2.5}>x</button>\n<p>\${@c}</p>`);
-    expect(blocked(src, "may already hold a §66 declaration").output).toBe(src);
+    expect(blocked(src, "a write whose value is not provably an integer").output).toBe(src);
   });
 
   test("(r2 MED-A → r4) a §66 opener typed `number` / admitting `number`, or one in a comment, is not an int reader — but the file is half-migrated, so the cell is refused (r4), never `:number`", () => {
-    for (const reader of ["let <c:number=@b/>", "let <c:int|number=@b/>", "// let <c:int=@b/>", "/* <c:int=@b/> */"]) {
-      const src = wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`);
-      const r = blocked(src, "may already hold a §66 declaration");
-      expect(r.output).toBe(src);
+    // S488 spike: a `number` opener the bootstrap reads is a neutral use — `:number`; `int | number` it does
+    // not build (E-BOOTSTRAP-UNSUPPORTED) — refused. A §66 opener in a comment is read too (the scan is raw
+    // text, coarse on purpose — S239 r3 HIGH-B): an `int` use, so `:int` (over-inclusion; type-safe).
+    expect(clean(wrapP(`<b> = 5 + 3\nlet <c:number=@b/>\n<p>x</p>`))).toContain("let <b:number=(5 + 3)/>");
+    expect(blocked(wrapP(`<b> = 5 + 3\nlet <c:int|number=@b/>\n<p>x</p>`), "may already hold a §66 declaration").output).toContain("<b> = 5 + 3");
+    for (const reader of ["// let <c:int=@b/>", "/* <c:int=@b/> */"]) {
+      expect(fix(wrapP(`<b> = 5 + 3\n${reader}\n<p>x</p>`)).output).toContain("let <b:int=(5 + 3)/>");
     }
     // the same readers in the legacy dialect are in impl#1's tree: a `number` position is neutral, a
     // comment reads nothing — `:number` (S486)
@@ -1511,18 +1527,17 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     for (const c of ["a", "b", "b2", "total", "tot"]) expect(out).not.toMatch(new RegExp(`<${c}:number=`));
   };
 
-  test("NEGATIVE (r3 HIGH-A, cases9/mlval): a newline right after the reader's `=` — refused, run 1 and run 2", () => {
+  test("(S488 spike, was NEGATIVE r3 HIGH-A, cases9/mlval): a newline right after the reader's `=` — the bootstrap reads the opener: `:int`, run 1 and run 2", () => {
     const src = wrapP(`<a> = 5\n<b> = @a + 1\n<b2> = 5 + 3\nlet <c:int=\n  (@b)/>\nlet <d:int=\n  @b2/>\n<p id="c">\${@c}\${@d}</p>`);
     const r = twice(src);
-    expect(r.output).toBe(src);
+    expect(r.output).toContain("<a:int=5/>\nlet <b:int=(@a + 1)/>\nlet <b2:int=(5 + 3)/>");
     noIntAsNumber(r.output);
-    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
   });
 
-  test("NEGATIVE (r3 HIGH-B, cases10/slashstar): a prose `/*` before the reader — refused, run 1 and run 2", () => {
+  test("(S488 spike, was NEGATIVE r3 HIGH-B, cases10/slashstar): a prose `/*` before the reader — still read: `:int`, run 1 and run 2", () => {
     const src = wrapP(`<a> = 5\n<b> = @a + 1\n<p>glob /* all</p>\nlet <c:int=@b/>\n<p id="c">\${@c}</p>`);
     const r = twice(src);
-    expect(r.output).toBe(src);
+    expect(r.output).toContain("<a:int=5/>\nlet <b:int=(@a + 1)/>");
     noIntAsNumber(r.output);
   });
 
@@ -1534,10 +1549,10 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     noIntAsNumber(r.output);
   });
 
-  test("NEGATIVE: a prose `/* … */` span between readers hides them from the scan — the literal and the O35(d) cell are refused, never `:number`", () => {
+  test("(S488 spike) a prose `/* … */` span between readers does not hide them (the scan is raw text) — both `:int`, never `:number`", () => {
     const src = wrapP(`<b> = 5 + 3\n<a> = 5\n<p>glob /* all</p>\nlet <c:int=@b/>\nlet <d:int=@a/>\n<p>x */ y</p>\n<p>\${@c}\${@d}</p>`);
     const r = twice(src);
-    expect(r.output).toBe(src);
+    expect(r.output).toContain("let <b:int=(5 + 3)/>\n<a:int=5/>");
     noIntAsNumber(r.output);
   });
 
@@ -1548,10 +1563,9 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     const r2 = twice(wrapP(`<tot> = 5\n<total> = 5\n<c>: int = @tot + 1\n<p>\${@c}\${@total}</p>`));
     expect(r2.output).toContain("<tot:int=5/>");
     expect(r2.output).toContain("<total:number=5/>");
-    // a §66 reader is not in the tree: in a half-migrated file the cell is refused, not promoted —
-    // so run 2 cannot promote a cell run 1 refused (the reader set does not grow across runs)
+    // S488 spike: a §66 reader is read by the bootstrap's parser — by full name too; run 2 agrees
     const half = wrapP(`<tot> = 5\n<total> = 5\nlet <c:int=@total/>\n<p>\${@c}\${@tot}</p>`);
-    expect(twice(half).output).toBe(half);
+    expect(twice(half).output).toContain("<tot:number=5/>\n<total:int=5/>");
   });
 
   test("NEGATIVE: a TYPED ATTRIBUTE reader (§66.2.2 (ii); r3 never counted one) — `:number` there is E-TYPE-031 on the bootstrap; refused", () => {
@@ -1569,11 +1583,11 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     expect(out).toContain("<n:number=5/>");
     expect(out).toContain("<m:number=(2 + 3)/>"); // S486: O35(d) `int` with only neutral uses → `:number`
     // S487 fix-translator3 item 1: a §66 opener that reads nothing (`let <s:string="x"/>`) no longer
-    // half-migrates (§30); one that reads a cell still does
+    // half-migrates (§30); S488 spike: one that reads a cell is read by the bootstrap's parser — an
+    // unrelated `:string` read does not touch `n` / `m`
     const half = wrapP(`<n> = 5\n<m> = 2 + 3\n<u> = "x"\nlet <s:string=@u/>\n<p>\${@n}\${@m}\${@s}</p>`);
     const r = twice(half);
-    expect(r.output).toContain("<n> = 5\n<m> = 2 + 3\n");
-    expect(r.output).not.toMatch(/<[nm]:/);
+    expect(r.output).toContain("<n:number=5/>\nlet <m:number=(2 + 3)/>\n");
     // non-int cells are unaffected: a `number` literal / a string is still written
     const r3 = twice(wrapP(`<f> = 2.5\n<t> = "a"\nlet <s:string=@t/>\n<p>\${@f}\${@t}\${@s}</p>`));
     expect(r3.output).toContain("<f:number=2.5/>");
@@ -1584,11 +1598,15 @@ describe("§19 r4 — a half-migrated file never writes an `int` cell `:number` 
     const src = wrapP(`<b> = 5 + 3\n<p>\${@b}</p>`);
     const legacySrc = wrapP(`<a> = 5\n<p>\${@a}</p>`);
     expect(fix(legacySrc, { auxSources: { "lib.scrml": "<k>: int = 1\n" } }).output).toContain("<a:number=5/>");
+    // S488 spike: the other file's opener is read by the bootstrap's parser; its `@a` resolves (cellResolver:
+    // the file's own declaration or an `import`) to no declaration of THIS file — not a use of `a`
     for (const lib of ["let <c:int=\n  (@a)/>\n", "<p>glob /* all</p>\nlet <c:int=@a/>\n"]) {
-      const r = fix(legacySrc, { auxSources: { "lib.scrml": lib } });
-      expect(r.output).toBe(legacySrc);
-      expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
+      expect(fix(legacySrc, { auxSources: { "lib.scrml": lib } }).output).toContain("<a:number=5/>");
     }
+    // one the bootstrap does not parse clean keeps the refusal
+    const r = fix(legacySrc, { auxSources: { "lib.scrml": "let <c:int(>0)=(@a)/>\n" } });
+    expect(r.output).toBe(legacySrc);
+    expect(r.blockers.map((b) => b.reason).join("\n")).toContain("may already hold a §66 declaration");
     // S486: an O35(d) `int` cell in a pure-legacy project is decided from its uses (display → `:number`)
     expect(fix(src, { auxSources: { "lib.scrml": "<k>: int = 1\n" } }).output).toContain("<b:number=(5 + 3)/>");
   });
@@ -2449,20 +2467,23 @@ describe("§27 S487 — `reset-on=[…]` (§6.8.4)", () => {
 
   test("rule 6: the entry mentioned elsewhere in §66 text (a §66 value, the engine's own opener) is still refused", () => {
     const HALF = "may already hold a §66 declaration";
-    let r = fix(engine(`<half:number=(@customer / 2)/>\n`));
-    expect(reasons(r)).toContain(HALF);
+    // S488 spike: a §66 value the bootstrap reads is classified — an operand of `/` is number-only
+    expect(fix(engine(`<half:number=(@customer / 2)/>\n`)).output).toContain("let <customer:number=0/>");
+    // a read in an unclassified position (a modifier other than `reset-on=`) refuses the cell
+    let r = fix(engine("", ` label=@customer`));
+    expect(reasons(r)).toContain("the `label=` modifier of a §66 declaration");
     expect(r.output).toContain("<customer> = 0");
-    r = fix(engine("", ` label=@customer`));
-    expect(reasons(r)).toContain(HALF);
     // a typed attribute on an element that is not a §66 opener — never cleared
     r = fix(engine(`<input value:number=@customer/>\n`));
     expect(reasons(r)).toContain(HALF);
     expect(r.output).toContain("<customer> = 0");
     // a read in the engine's body, a call in its opener
     r = fix(wrapP(`type Order:enum = { Draft, Placed }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed>\${@customer}</Draft>\n  <Placed rule=.Draft/>\n</>\n<p>\${@customer}</p>`));
-    expect(reasons(r)).toContain(HALF);
-    r = fix(engine("", ` label=(pick())`));
-    expect(reasons(r)).toContain(HALF);
+    expect(reasons(r)).toContain("an engine state-child / watchdog of a §66 declaration");
+    expect(r.output).toContain("<customer> = 0");
+    // S488 spike: a call that passes no cell reads nothing of `customer` (a declared function's mention
+    // there would refuse ITS group — useEvents coverage)
+    expect(fix(engine("", ` label=(pick())`)).output).toContain("let <customer:number=0/>");
   });
 
   test("INTERIM: a §66 declaration WITHOUT a `reset-on=` list that may read keeps S486's over-refusal; one that reads nothing does not (S487 fix-translator3 item 1)", () => {
@@ -2799,8 +2820,8 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
   test("a §66 engine whose body holds a parenthesised variant set (`rule=(.A | .B)`, §51) reads nothing — not a call (conformance reset-on-engine-refused-*)", () => {
     const src = wrapP(`type Order:enum = { Draft, Placed, Shipped }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed/>\n  <Placed rule=(.Shipped | .Draft)/>\n  <Shipped/>\n</>\n<p>\${@customer}</p>`);
     expect(twice30(src).output).toContain("let <customer:number=0/>");
-    // a call in the body still keeps the over-refusal
-    expect(reasons30(fix(src.replace("<Shipped/>", "<Shipped label=pick()/>")))).toContain(HALF);
+    // S488 spike: a call in the body that passes no cell — read by the bootstrap, reads nothing of `customer`
+    expect(fix(src.replace("<Shipped/>", "<Shipped label=pick()/>")).output).toContain("let <customer:number=0/>");
   });
 
   test("a legacy write INTO a literal-valued §66 cell is still unclear (impl#1 does not see its type) — refused", () => {
@@ -2815,34 +2836,42 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
     expect(r.output).toContain("<n:number=5/>");
   });
 
-  test("INTERIM (S486 over-refusal kept): a §66 declaration that may read something still half-migrates the file", () => {
+  test("(S488 spike) a §66 declaration that may read something: read by the bootstrap's parser when it parses clean, else the S486 over-refusal", () => {
+    // [reader, expected]: "int" / "number" — `n` decided; "HALF" — the over-refusal (the bootstrap does not
+    // read the declaration clean, or it is a typed attribute); any other string — a per-cell refusal reason
     const readers = [
-      "let <k:int=@n/>",                 // reads a cell
-      "let <k:int=q/>",                  // a bare name: a local / const that may hold a cell's value
-      "let <k:int=g()/>",                // a call
-      "let <k:Cfg=Cfg.max/>",            // a member of something that is not a declared enum
-      "let <k:int=(1 + 2)/>",            // a parenthesised expression
-      "let <xs:int[]=[]/>",              // `[` — coarse on purpose
-      "let <s:string=`a${@n}`/>",        // a template
-      "let <s:string=\"x\" label=@n/>",  // an attribute that reads
-      "let <s:string=\"a@b\"/>",         // an `@` anywhere in the opener
-      "<swatch n:int=5/>",               // a typed attribute (§66.2.2 (ii)): its callers' values are hidden
-      "<k:int=7>\n  ${@n}\n</k>",        // a body read
-      "<k:int=7>\n  <A label=g(q)/>\n</k>", // a call in the body
-      "/* <c:int=@n/> */",               // a comment counts (raw text)
+      ["let <k:int=@n/>", "int"],                 // reads a cell into an `int` position
+      ["let <k:int=q/>", "HALF"],                 // E-DECL-OPENER-EXPR-UNPARENTHESIZED
+      ["let <k:int=g()/>", "HALF"],               // E-DECL-OPENER-EXPR-UNPARENTHESIZED
+      ["let <k:Cfg=Cfg.max/>", "HALF"],           // E-DECL-OPENER-EXPR-UNPARENTHESIZED
+      ["let <k:int=(1 + 2)/>", "number"],         // reads nothing
+      ["let <xs:int[]=[]/>", "number"],           // reads nothing
+      ["let <s:string=`a${@n}`/>", "HALF"],       // E-DECL-OPENER-EXPR-UNPARENTHESIZED
+      ["let <s:string=\"x\" label=@n/>", "the `label=` modifier of a §66 declaration"],
+      ["let <s:string=\"a@b\"/>", "number"],      // a quoted literal: no read of `n`
+      ["<swatch n:int=5/>", "HALF"],              // a typed attribute (§66.2.2 (ii)): its callers' values are hidden
+      ["<k:int=7>\n  ${@n}\n</k>", "HALF"],       // E-PARSE-DECL-BODY
+      ["<k:int=7>\n  <A label=g(q)/>\n</k>", "number"], // `g` / `q` mentioned there: THEIR nodes unclear, not `n`
+      ["/* <c:int=@n/> */", "int"],               // a comment counts (raw text — coarse; `:int` is type-safe here)
     ];
-    for (const s66 of readers) {
+    for (const [s66, want] of readers) {
       const src = wrapP(`<n> = 5\nconst q = 1\nfunction g() { return 2 }\n${s66}\n<p>\${@n}</p>`);
       const r = fix(src);
-      expect([s66, reasons30(r)]).toEqual([s66, expect.stringContaining(HALF)]);
-      expect(r.output).toContain("<n> = 5");
+      if (want === "int" || want === "number") expect([s66, r.output.includes(`<n:${want}=5/>`)]).toEqual([s66, true]);
+      else {
+        expect([s66, reasons30(r)]).toEqual([s66, expect.stringContaining(want === "HALF" ? HALF : want)]);
+        expect(r.output).toContain("<n> = 5");
+      }
     }
   });
 
   test("one reading §66 declaration anywhere in the project keeps the over-refusal, however many read nothing", () => {
     const src = wrapP(`<n> = 5\nlet <s:string="x"/>\nlet <t:int=1/>\n<p>\${@n}</p>`);
     expect(fix(src).output).toContain("<n:number=5/>");
-    const r = fix(src, { auxSources: { "lib.scrml": "let <c:int=@a/>\n" } });
+    // S488 spike: a reading one the bootstrap parses clean is read (lib's `@a` is not `n`) ...
+    expect(fix(src, { auxSources: { "lib.scrml": "let <c:int=@a/>\n" } }).output).toContain("<n:number=5/>");
+    // ... one it does not keeps the over-refusal for the whole project
+    const r = fix(src, { auxSources: { "lib.scrml": "let <c:int=g()/>\n" } });
     expect(reasons30(r)).toContain(HALF);
     expect(r.output).toContain("<n> = 5");
     expect(fix(src, { auxSources: { "lib.scrml": "let <c:int=1/>\n" } }).output).toContain("<n:number=5/>");
@@ -4161,5 +4190,63 @@ describe("§37 S487 — the `scrml fix` help text names every rule fix-s66.js ha
     expect(FIX_S66.S66_DECL_RULES.filter((r) => !header.includes(r))).toEqual([]);
     // and the S469 loop rules it now names (#2293 NIT-2: a header dropping `loop-while` survived)
     expect(FIX_S66.RULED_ONLY_RULES.filter((r) => !new RegExp(`(?<![\\w-])${r}(?![\\w-])`).test(header))).toEqual([]);
+  });
+});
+
+// S488 SPIKE (s488-fix-s66-reads-spike) — a §66 declaration's READS, read by the bootstrap's parser
+// (fix-s66-boot.js + s66DeclReads / s66DeclUseEvents). Each decision here was checked against the
+// bootstrap's own front end on the fully-§66 output (the chosen type draws no E-TYPE-031 / E-INT-DIVISION;
+// a "forced" one draws one when flipped) — the spike report lists them.
+describe("§S488 spike — §66 declarations read by the bootstrap's parser", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const HALF = "may already hold a §66 declaration";
+
+  test("s66DeclReads fails closed without a parser", () => {
+    expect(FIX_S66.s66DeclReads([{ path: "/x/t.scrml", source: "let <c:int=@b/>\n" }], null).ok).toBe(false);
+  });
+
+  test("classified positions: an `int` sink through `??` / a ternary branch / a child field; `/` number-only; a comparison neutral", () => {
+    expect(clean(wrapP(`<b> = 5\nlet <c:int=(@b ?? 0)/>\n<p>\${@c}</p>`))).toContain("<b:int=5/>");
+    expect(clean(wrapP(`<b> = 5\n<f> = true\nlet <c:int=(@f ? @b : 0)/>\n<p>\${@c}</p>`))).toContain("<b:int=5/>");
+    expect(clean(wrapP(`<b> = 5\nlet <c:number=(10 / @b)/>\n<p>\${@c}</p>`))).toContain("<b:number=5/>");
+    expect(clean(wrapP(`<b> = 5\nlet <c:bool=(@b > 2)/>\n<p>\${@c}</p>`))).toContain("<b:number=5/>");
+    expect(clean(wrapP(`<b> = 5\nlet <c:number=(@b * 1.5)/>\n<p>\${@c}</p>`))).toContain("<b:number=5/>");
+    // decided together through a legacy edge: `d` flows into an `int` §66 position, so `b` is `int` too
+    expect(clean(wrapP(`<b> = 5\n<d> = @b + 1\nlet <c:int=@d/>\n<p>\${@c}</p>`))).toContain("<b:int=5/>\nlet <d:int=(@b + 1)/>");
+  });
+
+  test("an `int` use and a number-only use, both in §66 text — refused, both named", () => {
+    const r = fix(wrapP(`<b> = 5\nlet <c:int=@b/>\nlet <h:number=(@b / 2)/>\n<p>\${@c}\${@h}</p>`));
+    expect(reasons(r)).toContain("an operand of `/`");
+    expect(reasons(r)).toContain("a position typed `int`");
+    expect(r.output).toContain("<b> = 5");
+  });
+
+  test("an UNTYPED §66 declaration reading the cell — its type is inferred from the value: refused", () => {
+    const r = fix(wrapP(`<b> = 5 + 3\nlet <c=@b/>\n<p>\${@c}</p>`));
+    expect(reasons(r)).toContain("flows into the untyped §66 declaration `c`");
+    expect(r.output).toContain("<b> = 5 + 3");
+  });
+
+  test("§66.6.1: an INSTANCE's attribute is that field's initializer — `<card a=@b/>` in legacy markup refuses `b` (not `:number`)", () => {
+    // a declaration that reads nothing (s66ReadsNothing clears it) — the instance is still read
+    let r = fix(wrapP(`<b> = 5\n<card:struct>\n<a:int=0/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`));
+    expect(reasons(r)).toContain("a mention inside a §66 declaration the bootstrap's parse does not account for");
+    expect(r.output).not.toContain("<b:number=");
+    r = fix(wrapP(`<b> = 5\n<c> = 1\n<card:struct>\n<a:int=@c/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`));
+    expect(r.output).not.toContain("<b:number=");
+    expect(r.output).toContain("<c:int=1/>");
+  });
+
+  test("a §66 declaration of the cell's own name — which one `@x` names is not resolved: refused", () => {
+    const r = fix(wrapP(`<b> = 5\n<page>\n<b:int=1/>\n</page>\n<p>\${@b}</p>`));
+    expect(r.output).not.toContain("<b:number=");
+    expect(r.output).not.toContain("let <b:int=5/>");
+  });
+
+  test("another file's §66 reader that IMPORTS the cell is a use of it", () => {
+    const legacySrc = `<program>\n\${ export <a> = 5 }\n<p>\${@a}</p>\n</program>\n`;
+    const r = fix(legacySrc, { auxSources: { "lib.scrml": `\${ import { a } from "./t.scrml" }\nlet <c:int=@a/>\n` } });
+    expect(r.output).not.toMatch(/<a:number=/);
   });
 });

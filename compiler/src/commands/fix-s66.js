@@ -133,6 +133,7 @@ import { fixSqlFailable } from "./fix-sql-failable.js";
 import { fixTerminators, logicBlockStatements, seedPrefixUnits } from "./fix-terminators.js";
 import { fixLoops, LOOP_RULES } from "./fix-loops.js";
 import { writeScratchProject, errorSeverityCodes, scratchRefusalReason } from "./fix-verify-shared.js";
+import { bootParseFile, bootWhy } from "./fix-s66-boot.js";
 import { compileScrml } from "../api.js";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2131,6 +2132,229 @@ function s66ReadsNothing(entries) {
     }
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// SPIKE (s488-fix-s66-reads-spike) — a §66 declaration's READS, read by the bootstrap's parser.
+//
+// s66ReadsNothing clears only a §66 declaration that provably reads nothing. This reads the others:
+// each §66 declaration's text (opener to closer) is parsed ALONE by the bootstrap parser
+// (fix-s66-boot.js), and every `@cell` it holds becomes a use event in impl#1's event shape
+// (useEvents: `{ name, sink, span, decl: null, pseudo: false }`), classified by the SAME sink rules —
+// so the existing `classify` / `decideIntCells` decide with it. Fail closed throughout:
+//   PROJECT-WIDE (s66DeclReads answers { ok: false }, the S486 refusal stays):
+//     - the bootstrap cannot be loaded;
+//     - an S66_OPENER_RE match that is not a `<`-led §66 opener (a TYPED ATTRIBUTE, §66.2.2 (ii):
+//       its instances — `<swatch n=@b/>` anywhere in legacy markup — pass values into a typed
+//       position impl#1 reads as a plain attribute, NEUTRAL; not read here);
+//     - an opener the scanner does not close, or an element it does not close;
+//     - a declaration the bootstrap does not parse CLEAN as exactly one declaration spanning the
+//       text (any parser error — `errs`, or any `E-` diagnostic);
+//     - a §66 declaration in a file impl#1's front end did not read (no tree to merge into);
+//     - a declaration WITH typed attributes (same reason as the typed attribute above).
+//   PER CELL (an `unclear` use of that cell — its group is refused, others decide):
+//     - a read in any position other than the classified ones below (engine state-children,
+//       `renders`, invariants, validators, non-`reset-on` modifiers, a block value, a call's
+//       arguments, a member / index receiver, a collection element, a lambda …);
+//     - a read flowing into an UNTYPED §66 declaration (its type is inferred from the value);
+//     - a cell whose name a §66 declaration also declares (which declaration `@x` names is not
+//       resolved here) — added by the caller;
+//     - more lexical `@x` mentions inside the declaration's text than reads the parse holds
+//       (coverage — a quoted value, a comment) — added by the caller.
+//   CLASSIFIED (the sinks of useEvents):
+//     - the own value / a child field's value of a TYPED declaration → the type (`sinkType`), through
+//       `+ - * %` (unless the expression is certainly non-integer, nonIntShape), unary `-`, `??`,
+//       a ternary's branches;
+//     - an operand of `/` → SINK_DIV (number-only);
+//     - a comparison / `&&` / `||` / `!` / a ternary's test / a template slot → neutral;
+//     - a `reset-on=[@x, …]` entry → neutral (§6.8.4 rule 2: an entry is a cell, not a value).
+// Functions and locals: impl#1's events INSIDE a declaration's extent are dropped by the caller (they
+// are impl#1's reading of §66 text as markup), so a local's / a function's mention there is
+// uncovered → its node is unclear (useEvents coverage) — a call from a §66 declaration refuses the
+// function's group, never decides through it.
+// ---------------------------------------------------------------------------
+
+/**
+ * The §66 declarations of `entries` (`{ path, source }`), each parsed by the bootstrap parser
+ * `parseFile`. Returns `{ ok: true, files: Map path → [{ start, end, decl, base }], names: Map path → Set }`
+ * (`decl` the bootstrap ADecl, its spans offset by `start - base` into the file) or
+ * `{ ok: false, why }`.
+ */
+export function s66DeclReads(entries, parseFile) {
+  if (typeof parseFile !== "function") return { ok: false, why: "the bootstrap parser is not available" };
+  const re = new RegExp(S66_OPENER_RE.source, "g");
+  const files = new Map();
+  const names = new Map(); // path → the names its §66 declarations declare (child fields included)
+  const tops = new Set(); // the top-level declarations' names (their instances: below)
+  const HEAD = "<program>\n";
+  for (const { path, source: s } of entries) {
+    if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
+    const decls = [];
+    for (let m = re.exec(s); m; m = (re.lastIndex = m.index + 1, re.exec(s))) {
+      if (decls.some((d) => m.index >= d.start && m.index < d.end)) continue;
+      const lt = m[0].startsWith("<") ? 0 : /^(?:let|const|export)\s/.test(m[0]) ? m[0].indexOf("<") : -1;
+      if (lt < 0) return { ok: false, why: `${path}: a typed attribute outside a \`<\`-led §66 opener (its instances' values are not read here)` };
+      const start = m.index + lt;
+      const op = scanOpener(s, start);
+      if (!op) return { ok: false, why: `${path}: a §66 opener the scanner does not close` };
+      const end = elementEnd(s, op);
+      if (end < 0) return { ok: false, why: `${path}: a §66 declaration the scanner does not close` };
+      const text = s.slice(start, end);
+      let r;
+      try { r = parseFile("fix-s66-decl.scrml", HEAD + text + "\n</program>\n", 0); } catch (e) { return { ok: false, why: `${path}: the bootstrap parser threw` }; }
+      const errs = r && r.ast && Array.isArray(r.ast.errs) ? r.ast.errs : null;
+      const bad = !errs || errs.length > 0 || !Array.isArray(r.diags) || r.diags.some((d) => typeof d.code !== "string" || d.code.startsWith("E-"));
+      if (bad) return { ok: false, why: `${path}: the bootstrap does not parse the §66 declaration at offset ${start} clean${r && Array.isArray(r.diags) && r.diags.length ? ` (${r.diags.map((d) => d.code).join(", ")})` : ""}` };
+      const items = r.ast.items;
+      const prog = items.length === 1 && items[0].k && items[0].k.variant === "ProgramItem" ? items[0].k.data.p : null;
+      const one = prog && prog.items.length === 1 && prog.items[0].k && prog.items[0].k.variant === "DeclItem" ? prog.items[0].k.data.d : null;
+      if (!one || one.span.start !== HEAD.length || one.span.end !== HEAD.length + text.length) {
+        return { ok: false, why: `${path}: the bootstrap does not read the text at offset ${start} as exactly one §66 declaration` };
+      }
+      const collect = (d) => {
+        if (!names.has(path)) names.set(path, new Set());
+        names.get(path).add(d.name);
+        for (const c of d.body) if (c && c.variant === "ChildField") collect(c.data.d);
+      };
+      collect(one);
+      const hasAttrs = (d) => d.attrs.length > 0 || d.body.some((c) => c && c.variant === "ChildField" && hasAttrs(c.data.d));
+      if (hasAttrs(one)) return { ok: false, why: `${path}: a §66 declaration with typed attributes (its instances' values are not read here)` };
+      decls.push({ start, end, decl: one, base: HEAD.length });
+      tops.add(one.name);
+    }
+    if (decls.length > 0) files.set(path, decls);
+  }
+  // INSTANCES (§66.6.1: "A plain markup use `<x …/>` … Its attributes are that instance's values … each is
+  // that field's initializer for that instance"): `<card a=@b/>` in LEGACY markup passes `@b` into
+  // `card`'s field `a` — a typed position impl#1 reads as a plain attribute (NEUTRAL). Every opener
+  // `<N …>` / `<*N …>` of a §66 declaration's name outside the declarations is an extent with NO
+  // classified read: impl#1's events in it are dropped and every `@x` in it is unclear (the caller's
+  // coverage check), a local / function mentioned there unclear by useEvents coverage.
+  for (const { path, source: s } of entries) {
+    if (typeof s !== "string" || tops.size === 0) continue;
+    const own = files.get(path) ?? [];
+    const inst = [];
+    for (const m of s.matchAll(/<\*?([A-Za-z_$][\w$-]*)(?=[\s/>])/g)) {
+      if (!tops.has(m[1])) continue;
+      if (own.some((d) => m.index >= d.start && m.index < d.end) || inst.some((d) => m.index >= d.start && m.index < d.end)) continue;
+      const op = scanOpener(s.slice(0, m.index) + "<" + s.slice(m.index + m[0].length - m[1].length), m.index);
+      if (!op) return { ok: false, why: `${path}: an instance of a §66 declaration the scanner does not close` };
+      const shift = m[0].length - m[1].length - 1; // the `*` dropped for the scan
+      // a LEGACY declaration of the name (`<x> = v` / `<x>: T = v`) is not an instance — impl#1 reads it
+      if (shift === 0 && !op.selfClosing && /^[ \t]*(?::[^=\n]*)?=(?![=>])/.test(s.slice(op.end))) continue;
+      inst.push({ start: m.index, end: op.end + shift, decl: null, base: 0 });
+    }
+    if (inst.length > 0) files.set(path, [...own, ...inst]);
+  }
+  return { ok: true, files, names };
+}
+
+const BOOT_ARITH = new Set(["Add", "Sub", "Mul", "Mod"]);
+const BOOT_NEUTRAL_BIN = new Set(["Lt", "Le", "Gt", "Ge", "Eq", "Ne", "And", "Or"]);
+const bootVariant = (v) => (typeof v === "string" ? v : v && typeof v === "object" ? v.variant : undefined);
+
+/** A bootstrap Num literal's raw text an INTEGER literal (as isIntLit: radix, or no fraction / exponent)? */
+const bootIntRaw = (raw) => /^0[xXbBoO]/.test(raw) || !/[.eE]/.test(raw);
+
+/** nonIntShape over a bootstrap AExpr: is its value certainly NOT an integer? */
+function bootNonInt(e, nonIntCell) {
+  const k = e && e.k;
+  const v = bootVariant(k);
+  const d = k && k.data;
+  switch (v) {
+    case "Num": return !bootIntRaw(String(d.raw));
+    case "Str": case "Bool": case "Template": return true;
+    case "At": return nonIntCell(d.name);
+    case "Unary": return bootVariant(d.op) === "Neg" ? bootNonInt(d.e, nonIntCell) : true;
+    case "Binary": {
+      const op = bootVariant(d.op);
+      if (BOOT_ARITH.has(op)) return bootNonInt(d.l, nonIntCell) || bootNonInt(d.r, nonIntCell);
+      return op === "Div" || BOOT_NEUTRAL_BIN.has(op);
+    }
+    case "Ternary": return bootNonInt(d.yes, nonIntCell) || bootNonInt(d.no, nonIntCell);
+    default: return false;
+  }
+}
+
+/**
+ * The use events of ONE parsed §66 declaration (`item` from s66DeclReads; `src` its file's text), in
+ * useEvents' shape. Every event's span is the declaration's extent (the coverage unit). `reads` counts
+ * the `@name` reads per name (the caller's coverage check against the lexical mentions).
+ */
+export function s66DeclUseEvents(item, src, nonIntCell) {
+  const out = [];
+  const reads = new Map();
+  if (!item.decl) return { events: out, reads }; // an instance extent (s66DeclReads): nothing classified
+  const span = { start: item.start, end: item.end };
+  const push = (name, sink) => { out.push({ name, sink, span, decl: null, pseudo: false }); reads.set(name, (reads.get(name) ?? 0) + 1); };
+  /** Every `@name` anywhere under `o`, as `sink` (an unclassified position). */
+  const deep = (o, sink) => {
+    if (!o || typeof o !== "object") return;
+    if (Array.isArray(o)) { for (const x of o) deep(x, sink); return; }
+    if (o.k && bootVariant(o.k) === "At" && o.k.data && typeof o.k.data.name === "string") { push(o.k.data.name, sink); return; }
+    for (const key of Object.keys(o)) if (key !== "span") deep(o[key], sink);
+  };
+  const expr = (e, sink) => {
+    const k = e && e.k;
+    const d = k && k.data;
+    switch (bootVariant(k)) {
+      case "At": return push(d.name, sink);
+      case "Num": case "Str": case "Bool": case "NotLit": case "Variant": case "Name": return;
+      case "Unary":
+        return expr(d.e, bootVariant(d.op) === "Neg" ? sink : SINK_NEUTRAL);
+      case "Binary": {
+        const op = bootVariant(d.op);
+        if (op === "Div") { expr(d.l, SINK_DIV); expr(d.r, SINK_DIV); return; }
+        let s;
+        if (BOOT_ARITH.has(op)) s = bootNonInt(e, nonIntCell) ? SINK_NEUTRAL : sink;
+        else if (op === "Nullish") s = sink;
+        else if (BOOT_NEUTRAL_BIN.has(op)) s = SINK_NEUTRAL;
+        else s = sinkUnclear(`an operand of a §66 \`${op}\``);
+        expr(d.l, s);
+        expr(d.r, s);
+        return;
+      }
+      case "Ternary": {
+        expr(d.test, SINK_NEUTRAL);
+        const s = bootNonInt(e, nonIntCell) ? SINK_NEUTRAL : sink;
+        expr(d.yes, s);
+        expr(d.no, s);
+        return;
+      }
+      case "Template":
+        for (const x of d.slots) expr(x, SINK_NEUTRAL);
+        return;
+      default:
+        return deep(e, sinkUnclear(`a position in a §66 declaration that is not classified (${bootVariant(k) ?? "?"})`));
+    }
+  };
+  const value = (v, sink) => {
+    switch (bootVariant(v)) {
+      case "NoValue": case "Quoted": case "Dur": return; // a literal (its lexical `@` mentions are the caller's coverage check)
+      case "Bare": case "Paren": return expr(v.data.e, sink);
+      default: return deep(v, sinkUnclear("a block value of a §66 declaration"));
+    }
+  };
+  const decl = (dn) => {
+    const ty = dn.ty ? src.slice(item.start + dn.ty.span.start - item.base, item.start + dn.ty.span.end - item.base).trim() : null;
+    value(dn.own, ty ? sinkType(ty) : sinkUnclear(`flows into the untyped §66 declaration \`${dn.name}\` (its type is inferred from the value)`));
+    for (const m of dn.mods) {
+      const v = m.value;
+      const resetList = m.name === "reset-on" && bootVariant(v) === "Bare" && bootVariant(v.data.e.k) === "ArrayLit"
+        && v.data.e.k.data.elems.every((x) => bootVariant(x.k) === "At");
+      if (resetList) { for (const x of v.data.e.k.data.elems) push(x.k.data.name, SINK_NEUTRAL); continue; }
+      deep(v, sinkUnclear(`the \`${m.name}=\` modifier of a §66 declaration`));
+    }
+    deep(dn.validators, sinkUnclear("a validator argument of a §66 declaration"));
+    for (const c of dn.body) {
+      if (c && c.variant === "ChildField") decl(c.data.d);
+      else deep(c, sinkUnclear("an engine state-child / watchdog of a §66 declaration"));
+    }
+    deep(dn.renders, sinkUnclear("the `renders` markup of a §66 declaration"));
+    deep(dn.invs, sinkUnclear("an invariant of a §66 declaration"));
+  };
+  decl(item.decl);
+  return { events: out, reads };
 }
 
 /**
@@ -4607,6 +4831,20 @@ export function fixS66(source, opts = {}) {
     ...scanOnly.map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
   ]);
   const HALF_MIGRATED = "the file / project may already hold a §66 declaration (an opener or a typed attribute), and impl#1's tree does not show what one reads — an `int` use or a `/` on the cell may be hidden there";
+  // SPIKE (s488-fix-s66-reads-spike): otherwise read what each §66 declaration reads with the
+  // bootstrap's parser (s66DeclReads). `s66Reads.ok` clears the project-wide refusal; its use events
+  // join impl#1's (decideUndecided). Not ok → S486's refusal, as before (the reason is appended).
+  const s66Entries = [
+    { path: resolve(filePath), source: src },
+    ...project.map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
+    ...scanOnly.map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
+  ];
+  // (run when s66ReadsNothing cleared too: its text test does not see an INSTANCE `<card a=@b/>` of a
+  // §66 declaration that reads nothing — a typed position in legacy markup, §66.6.1; s66DeclReads does)
+  const s66Reads = halfMigrated
+    ? (() => { const pf = bootParseFile(); return pf ? s66DeclReads(s66Entries, pf) : { ok: false, why: bootWhy() }; })()
+    : null;
+  const halfMigratedRead = !!(s66Reads && s66Reads.ok);
 
   // ---- declarations ----------------------------------------------------------------------------
   // Every per-declaration table below is keyed by declaration NODE, never by cell name (S239 #2254
@@ -4914,6 +5152,36 @@ export function fixS66(source, opts = {}) {
     const walks = cellFiles.map((f, fi) => useEvents(f.ast, { sig: sigOf(fi), fields, nonIntCell: (x) => nonIntCell(fi, x), filePath: f.path, source: f.source ?? "",
       // only an ANNOTATED declaration — an undecided / untyped cell stays a `cell` sink
       declType: (x) => { const r = resolver.resolveCell(fi, x); const d = r && r.decls.length === 1 ? r.decls[0] : null; return d && typeof d.typeAnnotation === "string" && d.typeAnnotation.trim() ? d.typeAnnotation.trim() : null; } }));
+    // SPIKE (s488-fix-s66-reads-spike): in a half-migrated project whose §66 declarations the bootstrap
+    // read (s66DeclReads), impl#1's events INSIDE a declaration's extent are its reading of §66 text as
+    // markup — dropped; the bootstrap's (s66DeclUseEvents) take their place. Per extent, a cell with more
+    // lexical `@name` mentions there than reads in the parse is unclear (s66Uncovered, below).
+    const s66Uncovered = []; // [{ fi, name, at }]
+    if (halfMigratedRead) {
+      const seen = new Set();
+      cellFiles.forEach((f, fi) => {
+        const items = s66Reads.files.get(f.path);
+        if (!items) return;
+        seen.add(f.path);
+        const inside = (ev) => ev.span && items.some((it) => ev.span.start >= it.start && ev.span.start < it.end);
+        const kept = walks[fi].events.filter((ev) => !inside(ev));
+        const raw = s66Entries.find((e) => e.path === f.path)?.source ?? f.source ?? "";
+        for (const it of items) {
+          const { events, reads } = s66DeclUseEvents(it, raw, (x) => nonIntCell(fi, x));
+          kept.push(...events);
+          const names = new Set([...undecided.keys(), ...untypedWritten].map((n) => n.name));
+          for (const name of names) {
+            const ats = lexicalMentions(raw, name).filter((at) => at >= it.start && at < it.end);
+            if (ats.length > (reads.get(name) ?? 0)) s66Uncovered.push({ fi, name, at: ats[0] });
+          }
+        }
+        walks[fi] = { ...walks[fi], events: kept };
+      });
+      // a §66 declaration in a file impl#1's front end did not read: no tree to merge into
+      for (const path of s66Reads.files.keys()) {
+        if (!seen.has(path)) for (const [node] of undecided) s66Uncovered.push({ node, why: `a §66 declaration in a file impl#1 does not read (${path})` });
+      }
+    }
 
     // The decision graph: every undecided cell, and every local / untyped function return of every
     // project file (inferred nodes — the bootstrap types them from what flows into them).
@@ -4929,10 +5197,15 @@ export function fixS66(source, opts = {}) {
     for (const [node] of undecided) {
       const u = cells.get(node).uses;
       if (resolver.resolveCell(0, node.name)?.decls.length !== 1) u.push({ cls: "unclear", why: "the name has two declarations" });
-      if (halfMigrated && !halfMigratedClear) u.push({ cls: "unclear", why: HALF_MIGRATED });
+      if (halfMigrated && !halfMigratedClear && !halfMigratedRead) u.push({ cls: "unclear", why: s66Reads && s66Reads.why ? `${HALF_MIGRATED} (${s66Reads.why})` : HALF_MIGRATED });
+      if (halfMigratedRead && s66Reads.names.get(resolve(filePath))?.has(node.name)) u.push({ cls: "unclear", why: `a §66 declaration also declares \`${node.name}\` (which declaration \`@${node.name}\` names is not resolved here)` });
       if (usesMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
       if (loopHeads) u.push({ cls: "unclear", why: "the file / project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop" });
       if (usesUnknown) u.push({ cls: "unclear", why: `a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}` });
+    }
+    for (const x of s66Uncovered) {
+      const key = x.node ?? ownNode(x.fi, x.name) ?? untypedNode(x.fi, x.name);
+      if (key && cells.has(key)) cells.get(key).uses.push({ cls: "unclear", why: x.why ?? `a mention inside a §66 declaration the bootstrap's parse does not account for${where(x.fi, x.at)}` });
     }
     cellFiles.forEach((f, fi) => {
       const { events, locals, fns } = walks[fi];
