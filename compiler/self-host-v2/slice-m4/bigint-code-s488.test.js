@@ -132,6 +132,20 @@ describe("Q5 r1 — at a body top, a BigInt literal is classified as its integer
     expect(codes(top("not 1n;"))).toEqual(["E-TYPE-045", "E-BIGINT-NOT-IN-SCRML"]);
   });
 
+  // s488-rulings-a-fu (#2319 r1 review NIT-2, mutation M4 survived): bigIntRefusals' readerLost
+  // guard is reachable — a statement that is code by a named refusal (E-TYPE-045) can carry an
+  // E-PARSE-* report; a literal after it is that fault's cascade, reported no more than its integer.
+  test("a literal after the reader lost its place raises nothing, as its integer does", () => {
+    expect(codes(top("    @x = not 1 + ) + 10;"))).toEqual(["E-TYPE-045", "E-PARSE-EXPR"]);
+    expect(codes(top("    @x = not 1 + ) + 10n;"))).toEqual(["E-TYPE-045", "E-PARSE-EXPR"]);
+  });
+
+  test("token-level: `10n.toString()` is code (read as `10` `.` `toString()`), `10.toString()` prose", () => {
+    expect(codes(top("    @x = 10.toString();"))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+    expect(codes(top("    @x = 10n.toString();"))).toContain("E-BIGINT-NOT-IN-SCRML");
+    expect(codes(top("    @x = 10n.toString();"))).not.toContain("E-UNQUOTED-DISPLAY-TEXT");
+  });
+
   test("not BigInt literals — unchanged prose: `10nm`, `1e5n`", () => {
     for (const line of ["The gap is 10nm wide", "Count 1e5n items"]) {
       expect(codes(top(line)), line).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);

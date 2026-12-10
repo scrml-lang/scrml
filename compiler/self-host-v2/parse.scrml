@@ -17536,7 +17536,7 @@ ${
                 }
                 const before: TP = t;
                 const r: RStmt = parseTermStmt(t, hardErrors(t.diags));
-                if (notCode(before, r, lexed) && closedLiteralStmt(before, r)) {
+                if (notCode(before, r) && closedLiteralStmt(before, r)) {
                     // s478 r1 (LOW-2) — a literal-only statement that ended with its own `;`
                     // (`"a"; @n = 5;` — §40.8: the `"a"` is a code string, since more than `;`
                     // follows it on its line) is display text up to that `;`; what follows it
@@ -17552,7 +17552,7 @@ ${
                     badEnd = r.tp.toks[r.tp.i - 1].end;
                     t = { toks: r.tp.toks, i: r.tp.i, nid: r.tp.nid, diags: chain.diags, file: r.tp.file, ns: r.tp.ns, inFn: r.tp.inFn };
                     chainLine = -1;
-                } else if (notCode(before, r, lexed)) {
+                } else if (notCode(before, r)) {
                     // not valid code: drop the chain and read its line as display text
                     const from: int = cur(chain).start;
                     stmts = stmts.slice(0, chainLen);
@@ -17670,8 +17670,10 @@ ${
     // `Allocate 2n;` / `Items 1n, 2n;` / `We need 2n+1 slots` / `10n;` are display text exactly
     // as `Buy 10;` … `10;` are (one E-UNQUOTED-DISPLAY-TEXT, the literal's refusal covered),
     // and `@x = 10n` / `print(10n);` are code exactly as `@x = 10` / `print(10);` are — keeping
-    // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals). `lexed`
-    // is the run's tokens as lexed (a BigInt literal there is still the malformed-number token).
+    // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals, which reads
+    // the run's tokens as lexed — a BigInt literal there is still the malformed-number token).
+    // The substitution is token for token: `10n.toString()` reads as `10` `.` `toString` `(` `)`
+    // (code), though `10.toString()` lexes otherwise and is prose.
     // No exception: `not 1n` at its line's end is code as `not 1` is (E-TYPE-045 + the
     // literal's E-BIGINT-NOT-IN-SCRML) — PA ruling on the r1 report.
     fn bigIntTok(t: PTok) -> boolean {
@@ -17698,8 +17700,12 @@ ${
 
     // A body-top statement read as code (from `before` to `tp`): the E-BIGINT-NOT-IN-SCRML of each
     // BigInt literal among its tokens (`lexed`, as lexed), the refusal parsePrimary makes of one
-    // in any other position — not after the reader lost its place (readerLost, as there) —
-    // placed among the statement's diagnostics by position.
+    // in any other position, placed among the statement's diagnostics by position (a refusal
+    // before a report at the same place). Not a literal after the reader lost its place
+    // (readerLost), the rule parsePrimary applies to a malformed literal: a statement that is
+    // code by a named refusal can still carry an E-PARSE-* report — `@x = not 1 + ) + 10n;` is
+    // E-TYPE-045 (§42.10) and E-PARSE-EXPR at the `)`, and the `10n` after it is that fault's
+    // cascade, as the `10` of `@x = not 1 + ) + 10;` raises nothing.
     fn bigIntRefusals(tp: TP, before: TP, lexed: PTok[]) -> TP {
         let found: Diag[] = [];
         let k: int = before.i;
@@ -17726,7 +17732,7 @@ ${
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: ds, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
-    fn notCode(before: TP, r: RStmt, lexed: PTok[]) -> boolean {
+    fn notCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i == before.i) return true;
         let generic = false;
         let i: int = before.diags.length;

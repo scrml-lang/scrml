@@ -8775,8 +8775,10 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 >   that derails the reader). *(Lane s488-rulings-a-fu, #2319 r1 review LOW-D; before, inside `${ }` the
 >   refusal stood alone.)*
 > - **At a code-default body top (§40.8), a statement holding a BigInt literal is classified as the integer
->   would be.** Whether it is code or a line that is not valid code is decided as if the literal were the
->   integer numeral it spells (`10n` as `10`). A statement that is code keeps that integer's diagnostics and
+>   would be.** Whether it is code or a line that is not valid code is decided with each BigInt token read as
+>   the integer token it spells (`10n` as `10`). The substitution is token-level, not a rewrite of the
+>   source text: `10n.toString()` reads as `10` `.` `toString()` (code), though the text `10.toString()`
+>   lexes otherwise and is not valid code. A statement that is code keeps that integer's diagnostics and
 >   adds `E-BIGINT-NOT-IN-SCRML` at the literal: `@x = 10n` is `E-BIGINT-NOT-IN-SCRML` and
 >   `E-STMT-MISSING-SEMICOLON`, as `@x = 10` is `E-STMT-MISSING-SEMICOLON`; `print(10n);` is code as
 >   `print(10);` is. A line that is not valid code is one `E-UNQUOTED-DISPLAY-TEXT` (§4.18.7), the literal's
