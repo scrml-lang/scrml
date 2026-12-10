@@ -8765,11 +8765,19 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > integer; a larger one is refused"*, alternative *"`number`, or a wide-int type later"*). Until then write `int`
 > or `number`.
 > - **Status, bootstrap: built.** `compiler/self-host-v2/lex.scrml` `malformedNumberCode` (one predicate,
->   `bigIntNumeral`, for the code and the message), reported by `parse.scrml` `parsePrimary`. At a
->   code-default body top (§40.8) the bootstrap reads a statement carrying the literal as code when it ends
->   with its own `;` (§7.2.2 rule 6) — `@x = 10n;` is `E-BIGINT-NOT-IN-SCRML` — and otherwise as a line that
->   is not valid code, so a prose line holding a BigInt-shaped word (`We need 2n+1 slots`) stays one
->   `E-UNQUOTED-DISPLAY-TEXT` (§4.18.7), as before the code was named (`parse.scrml` `proseFault`).
+>   `bigIntNumeral`, for the code and the message), reported by `parse.scrml` `parsePrimary`.
+> - **At a code-default body top (§40.8), a statement holding a BigInt literal is classified as the integer
+>   would be.** Whether it is code or a line that is not valid code is decided as if the literal were the
+>   integer numeral it spells (`10n` as `10`). A statement that is code keeps that integer's diagnostics and
+>   adds `E-BIGINT-NOT-IN-SCRML` at the literal: `@x = 10n` is `E-BIGINT-NOT-IN-SCRML` and
+>   `E-STMT-MISSING-SEMICOLON`, as `@x = 10` is `E-STMT-MISSING-SEMICOLON`; `print(10n);` is code as
+>   `print(10);` is. A line that is not valid code is one `E-UNQUOTED-DISPLAY-TEXT` (§4.18.7), the literal's
+>   refusal covered by it: `Buy 10n;`, `Allocate 2n;`, `Items 1n, 2n;`, `We need 2n+1 slots`, `10n;` (a
+>   literal-only statement, as `10;` is). One exception: a BigInt literal is not a number operand of a prefix
+>   `not` that ends its line, so `not 1n` is display text, as `not` with any malformed literal is (`not 1n;`,
+>   closed by its `;`, is code: `E-TYPE-045` and `E-BIGINT-NOT-IN-SCRML`). Bootstrap: `parse.scrml`
+>   `bodyTopRun` (`bigIntsAsInts`, `bigIntRefusals`, `notStmtIsCode`). *(Lane s488-rulings-a r1, PA ruling
+>   on the #2319 review.)*
 > - **Status, impl#1: not built** (it accepts the literal); carried gap `g-impl1-bigint-literal-accepted-s488`.
 >
 > **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q5, owner-delegated, on the owner veto

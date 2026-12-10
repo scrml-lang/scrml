@@ -520,8 +520,9 @@ ${
     // not a BigInt literal, and a numeral with a `.` or an exponent (`1.5n`, `1e3n`) is no
     // integer: both stay malformed numbers. malformedNumberWhy's checks before its BigInt branch
     // cannot fire on a text whose rest is `n` (an `n` is no radix prefix and no separator), so this
-    // is exactly the text that branch names.
-    fn bigIntNumeral(text: string) -> string {
+    // is exactly the text that branch names. s488-rulings-a r1: parse.scrml bodyTopRun reads it too
+    // (a body-top BigInt literal is classified as this integer numeral would be).
+    export fn bigIntNumeral(text: string) -> string {
         const cur: Cursor = makeCursor(text);
         const c0: int = peekCode(cur, 0);
         if (!isDigit(c0)) return "";

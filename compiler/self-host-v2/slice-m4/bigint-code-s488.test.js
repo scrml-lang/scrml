@@ -60,25 +60,88 @@ describe("Q5 — a BigInt literal is E-BIGINT-NOT-IN-SCRML", () => {
 });
 
 // A `<program>` body top is a code-default body (§40.8): a line that is not valid code is display
-// text, one E-UNQUOTED-DISPLAY-TEXT per run (§4.18.7). A BigInt refusal is named, so a statement
-// closed by its own `;` (§7.2.2 rule 6, "`;` is never text") is code and reports
-// E-BIGINT-NOT-IN-SCRML; without its `;` the line reads as it did before the code was named
-// (prose). parse.scrml proseFault.
-describe("Q5 — at a body top: a `;`-closed statement is code, a prose line stays prose", () => {
+// text, one E-UNQUOTED-DISPLAY-TEXT per run (§4.18.7). s488-rulings-a r1 (PA ruling on the #2319
+// review, MED-1): a statement holding a BigInt literal is classified as code or prose AS IF the
+// literal were the integer it spells (SPEC §7.2.1 Amendment S488, "classified as the integer would
+// be") — each pair below is pinned against its integer twin, not only against a fixed list. A code
+// statement keeps its twin's diagnostics plus E-BIGINT-NOT-IN-SCRML at the literal. parse.scrml
+// bodyTopRun / bigIntsAsInts / bigIntRefusals.
+// Red on the first r0 build (the "ends in its own `;`" rule): `Buy 10n;`, `Wait 10n;` were code
+// (E-STMT-MISSING-SEMICOLON + E-BIGINT + E-SCOPE-001), `10n;` / `(10n);` were E-BIGINT, `@x = 10n`,
+// `@x = 10n // c` and `@x = 1;⏎@x = 10n` were E-UNQUOTED-DISPLAY-TEXT.
+describe("Q5 r1 — at a body top, a BigInt literal is classified as its integer would be", () => {
   const top = (line) => `<program>\n    let <x:int=0/>\n${line}\n<p>QQB</p>\n</program>\n`;
   const codes = (src) => run(src).diags.map((d) => d.code);
-  test("code: `@x = 10n;`, `10n;`, `let y = 0x1Fn;`", () => {
-    for (const line of ["@x = 10n;", "10n;", "let y = 0x1Fn;"]) {
-      expect(codes(top(line)), line).toEqual(["E-BIGINT-NOT-IN-SCRML"]);
-    }
+  const asInt = (line) => line.replace(/\b(0[xXbBoO][0-9a-fA-F_]+|[0-9][0-9_]*)n\b/g, "$1");
+
+  const prose = ["Buy 10n;", "Wait 10n;", "Allocate 2n;", "Items 1n, 2n;", "Price: 10n;", "We need 2n+1 slots",
+    "We need 2n slots;", "It costs 10n dollars.", "10n;", "10n", "(10n);"];
+  for (const line of prose) {
+    test(`prose: \`${line}\` is one E-UNQUOTED-DISPLAY-TEXT, as \`${asInt(line)}\` is`, () => {
+      expect(codes(top(asInt(line)))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+      expect(codes(top(line))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+    });
+  }
+
+  // [line, its integer twin's codes]: the BigInt line is the twin's codes plus E-BIGINT-NOT-IN-SCRML
+  const code = [
+    ["    @x = 10n", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 10n // big", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 1;\n    @x = 10n", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 10n\n    @x = 2;", ["E-STMT-MISSING-SEMICOLON"]],
+    ["    @x = 10n;", []],
+    ["    @x = 10n ;", []],
+    ["    @x = -5n;", []],
+    ["let y = 0x1Fn;", []],
+    ["print(10n);", ["E-BOOTSTRAP-UNSUPPORTED"]],
+    ["return 10n;", ["E-STMT-RETURN-OUTSIDE-FUNCTION"]],
+    ["Set n = 2n;", ["E-STMT-MISSING-SEMICOLON", "E-SCOPE-001"]],
+    ["Then -5n;", ["E-STMT-NO-EFFECT", "E-SCOPE-001"]],
+  ];
+  for (const [line, twin] of code) {
+    test(`code: \`${line.trim()}\` is \`${asInt(line).trim()}\`'s diagnostics plus E-BIGINT-NOT-IN-SCRML`, () => {
+      expect(codes(top(asInt(line)))).toEqual(twin);
+      const got = codes(top(line));
+      expect(got.filter((c) => c !== "E-BIGINT-NOT-IN-SCRML")).toEqual(twin);
+      expect(got.filter((c) => c === "E-BIGINT-NOT-IN-SCRML").length).toBe(1);
+    });
+  }
+
+  test("the refusal at a body top is parsePrimary's: at the literal, its message, §7.2.1", () => {
+    const src = top("    @x = 0x1Fn");
+    const d = run(src).diags.find((x) => x.code === "E-BIGINT-NOT-IN-SCRML");
+    expect(d.span.start).toBe(src.indexOf("0x1Fn"));
+    expect(d.span.end).toBe(src.indexOf("0x1Fn") + 5);
+    expect(d.message).toContain("a BigInt literal (`0x1Fn`) is not in scrml");
+    expect(d.message).toContain("(§7.2.1)");
   });
-  test("`not 1n;` is code: E-TYPE-045 (§42.10) and E-BIGINT-NOT-IN-SCRML", () => {
+
+  test("two literals in one code statement: two refusals, in source order", () => {
+    const src = top("    @x = 1n + 2n;");
+    const ds = run(src).diags.filter((x) => x.code === "E-BIGINT-NOT-IN-SCRML");
+    expect(ds.map((d) => d.span.start)).toEqual([src.indexOf("1n"), src.indexOf("2n")]);
+  });
+
+  test("`not 1n` (line end) stays prose — the one exception: a BigInt literal is no number operand there", () => {
+    expect(codes(top("not 1"))).toEqual(["E-TYPE-045"]);
+    expect(codes(top("not 1n"))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+  });
+  test("`not 1n;` is code, as `not 1;` is: E-TYPE-045 (§42.10) and E-BIGINT-NOT-IN-SCRML", () => {
+    expect(codes(top("not 1;"))).toEqual(["E-TYPE-045"]);
     expect(codes(top("not 1n;"))).toEqual(["E-TYPE-045", "E-BIGINT-NOT-IN-SCRML"]);
   });
-  test("prose: `We need 2n+1 slots`, `It costs 10n dollars.`, `not 1n`, `10n` — one E-UNQUOTED-DISPLAY-TEXT (red on the first build of this lane: a 7-diagnostic run)", () => {
-    for (const line of ["We need 2n+1 slots", "It costs 10n dollars.", "not 1n", "10n"]) {
+
+  test("not BigInt literals — unchanged prose: `10nm`, `1e5n`", () => {
+    for (const line of ["The gap is 10nm wide", "Count 1e5n items"]) {
       expect(codes(top(line)), line).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
     }
+  });
+
+  test("a prose line before a code statement: the run is dropped, the code statement still reports", () => {
+    // (the display-text report is made when its run closes, after the next statement is read:
+    // the order is the body-top reader's, as for any run — compared unordered)
+    expect(codes(top("Buy 10;\n    @x = 10;"))).toEqual(["E-UNQUOTED-DISPLAY-TEXT"]);
+    expect(codes(top("Buy 10n;\n    @x = 10n;")).sort()).toEqual(["E-BIGINT-NOT-IN-SCRML", "E-UNQUOTED-DISPLAY-TEXT"]);
   });
 });
 
