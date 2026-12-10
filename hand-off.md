@@ -24,13 +24,15 @@
 3. **PR #2302 (s487-parse-case) — MERGED** — tests only: pins notStmtIsCode numLike arm (live); sweep found no other local-vs-cell case; New OPEN: `not -5` reads as subtraction (folded-next).
 4. **PR #2304 (s487-parse-notneg) — MERGED** — docs only: `not -5` reads as binary `not - 5` (§42.1 `not` is a value; §7.2.2 rule 4; impl#1 same) → no build; gap g-not-before-signed-operand-reading-s487 (ruling-gated, PA rec close as non-gap).
 5. **PR #2305 (s487-ci-slices-3legs) — MERGED** — CI `slices` job 2 → 3 legs (slices (2/2) had reached 20–24 min vs the 25-min timeout and was CANCELLED twice in #2303's merge-group runs).
-6. Old open PRs left untouched: #1448, #580.
+6. **#2308 (s487-not-hint, Q13) + #2309 (s487-q11q12, Q11/Q12)** — armed; #2309 is stacked on #2303 and lands after it.
+7. **#2310** — MERGED: #2300's nested-regex timing pin 1 s → 5 s (flaked at 1085 ms; failed #2303's queue run + #2307/#2308 PR runs).
+8. Old open PRs left untouched: #1448, #580.
 
 ## 2. Rulings (verbatim in user-voice §S487)
 - Owner, this stretch: "retire it if unneccessary" (Q1(d) → kept, INTERIM, see first hand-off); "your rec on the guarded edge, go" (§51.0.F.2 `given (…)`); "go"; "+keep going".
 - **PA-RULED (veto list):** match-unary-subject (INTERIM); twin-error-carry (twin mode only lets through what impl#1 itself rejects with E-NAME-COLLIDES-STATE); loop binders named like a cell = E-NAME-COLLIDES-STATE; counted-for-head `in` stays INTERIM.
 
-## 3. OWNER QUESTIONS (open — each has a PA rec)
+## 3. OWNER QUESTIONS (1–10 open, each with a PA rec; 11–13 ruled 12-09 — verbatim in user-voice §S487)
 1. **O19 / §66.3 — own value beside fields/attributes.** Rec: allow (INTERIM refusal today: g-boot-decl-own-value-beside-fields-s487).
 2. **Health body shape.** Rec: keep `status`, add `refused` / `missing` (g-health-body-shape-unspecified-s487).
 3. **§6.1.3 — a function parameter / nested fn named like a cell.** Rec: parameter legal; nested fn = E-NAME-COLLIDES-STATE.
@@ -41,9 +43,9 @@
 8. **Single-declaration `<engine>` code** — SPEC:18018 vs the §34 row disagree.
 9. **§18.2 unary match subject** — rec in the ⚑ OPEN box (PA-ruled INTERIM meanwhile).
 10. **§63.4 — does engine-machine count as verified-landed** while its refusals stand?
-11. **Arm binder named like a cell** (`.B(v) :>`, `_ v :>`, `given v = …`, `<B(v)>`) — §7.3.3 puts it under nested-block shadowing (never a cell's name) but §7.6 lists only `let`/`const`/`lin`. Rec: E-NAME-COLLIDES-STATE (one site: `armBinderCellClash`). INTERIM refusal meanwhile (#2303).
-12. **Program cell beside a local in a component's renders handler** — `@v` resolves to the program cell there (§7.6.1) and fn-body locals are judged against program cells everywhere. Rec: judge it (refuses programs that compile today, hence the ask).
-13. **`not -5`** — keep the binary reading (PA rec: close g-not-before-signed-operand-reading-s487 as non-gap) or add a §42.10 sentence making `-`/`+` after `not` a sign?
+11. **RULED "yes" (12-09)** — arm binder named like a cell (`.B(v) :>`, `_ v :>`, `given v = …`, `<B(v)>`) = E-NAME-COLLIDES-STATE; built in **#2309** (S239 CLEAN; stacked on #2303). `<each as=v>` NOT ruled — still open.
+12. **RULED "yes" (12-09)** — a local in a component's renders named like a PROGRAM cell = E-NAME-COLLIDES-STATE; built in **#2309** (0 of 5552 corpus files newly refused). Edge for the owner: a prop `v` beside a program cell `v` does not shield a handler local `v` (Q12 read literally; folded-next "OWNER-EDGE").
+13. **RULED "C, go" (12-09)** — `not -5` stays binary `not - 5`; the E-UNQUOTED-DISPLAY-TEXT / E-OPERATOR-OPERAND-TYPE reports gain "`not` is the absence value, not negation; to negate, use `!`"; built in **#2308** (message text only).
 
 ## 4. PA misses (lessons)
 - **Stale briefs, three times** (translator5 items 2–5, all db-lows items, parse-case items 1–2 — the "possibly dead" note did not exist; the rename landed in #2296). Fix: the backlog audit + `git log -S` on every item BEFORE writing a brief; briefs now also tell the lane to re-check.

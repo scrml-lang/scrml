@@ -3177,3 +3177,6 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2300 verdict=finding by=S487-bryan date=2026-12-09 probe=S239 r0 MED → r1 re-review HIGH (keyword member before `/`) → r2 re-review HIGH (comments in a division-read regex) → r3 9dcf236d4 PA diff-check (fail-closed only; 0 corpus/twin diffs); ~/.cache/scrml/review/s487-2300rev/ -->
 <!-- @review pr=2304 verdict=carve-out by=S487-bryan date=2026-12-09 probe=known-gaps entry only; PA read the SPEC quotes vs §42.1/§42.10/§7.2.2 -->
 <!-- @review pr=2305 verdict=carve-out by=S487-bryan date=2026-12-09 probe=CI matrix count only; ci-slices.ts plan 3 checked; PA-authored -->
+<!-- @review pr=2308 verdict=carve-out by=S487-bryan date=2026-12-10 probe=message text only (Q13 ruling C); PA diff-check: codes/spans/counts unchanged; conformance identical -->
+<!-- @review pr=2309 verdict=clean by=S487-bryan date=2026-12-10 probe=S239 CLEAN (2 LOW pins, 2 NIT → folded-next); ~/.cache/scrml/review/s487-2309rev/review.md -->
+<!-- @review pr=2310 verdict=carve-out by=S487-bryan date=2026-12-10 probe=test-only timing bound; PA-authored -->
