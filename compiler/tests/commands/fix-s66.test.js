@@ -4289,3 +4289,41 @@ describe("§38c S488 Q6 — a nested `<program>` is its own name scope", () => {
     expect(r.output).toContain("<result>  = { count: 0, limit: 0, primes: [] }");
   });
 });
+
+// S488 `<each as=v>` (ruling:user-voice-scrml.md-S488-s487-qs-your-recs, owner-delegated): "an explicit `as`
+// name named like a cell in scope is E-NAME-COLLIDES-STATE" (§17.7.3 "the bound `name` is a local
+// identifier per §6.1"). Never the minted `item` when no `as` is written.
+describe("§38d S488 — an explicit `<each … as v>` name named like a cell: E-NAME-COLLIDES-STATE", () => {
+  const reasonsD = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const COLLIDES = "E-NAME-COLLIDES-STATE";
+
+  test("`as v`, `as=v` (impl#1 drops it — read from the opener text), `as (k, v)` — refused by name, in twin mode too", () => {
+    for (const as of ["as v", "as=v", "as (k, v)"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n<xs> = [1, 2]\n<ul>\n<each in=@xs ${as}>\n<li>x</li>\n</each>\n</ul>\n<p>\${@v}</p>`), { verify: false, allowNonCompiling });
+        expect([as, reasonsD(r)]).toEqual([as, expect.stringContaining(COLLIDES)]);
+        expect(reasonsD(r)).toContain("an `<each … as>` name");
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("a lifted `<each … as v>` (markup origin) in a function body — refused by name", () => {
+    const r = fix(wrapP(`<v> = 1\n<xs> = [1, 2]\n\${ function f() { lift <ul><each in=@xs as v><li>x</li></each></ul> } }\n<p>\${@v}</p>`), { verify: false });
+    expect(reasonsD(r)).toContain(COLLIDES);
+    expect(reasonsD(r)).toContain("an `<each … as>` name");
+  });
+
+  test("no `as` written — the minted `item` is never a local: a cell `item` is not refused for it; an `as` of another name neither", () => {
+    for (const as of ["", "as w"]) {
+      const r = fix(wrapP(`<item> = 1\n<xs> = [1, 2]\n<ul>\n<each in=@xs ${as}>\n<li>x</li>\n</each>\n</ul>\n<p>\${@item}</p>`), { verify: false });
+      expect([as, reasonsD(r)]).toEqual([as, ""]);
+      expect(r.output).toContain("<item:number=1/>");
+    }
+  });
+
+  test("an `<each … as v>` inside a nested `<program>` is not checked against the outer program's cell (S488 Q6)", () => {
+    const r = fix(`<program>\n<program name="w">\n<xs> = [1]\n<ul>\n<each in=@xs as v>\n<li>x</li>\n</each>\n</ul>\n</>\n<v> = 1\n<p>\${@v}</p>\n</program>\n`, { verify: false });
+    expect(reasonsD(r)).not.toContain(COLLIDES);
+  });
+});

@@ -4518,11 +4518,44 @@ export function fixS66(source, opts = {}) {
    * `v` — so a local there is never one impl#1 rejects itself: refused in twin mode too (#2300 MED-1).
    */
   const inAttrValue = (stack) => stack.some((a) => a.kind === "expr");
+  /**
+   * The names an `<each>` opener's explicit `as` clause binds: what impl#1 holds (a structural each's
+   * `asName` / `asNames`; a lifted each's `as` attribute — a `variable-ref`, or the `(k, v)` text), and
+   * what the opener's own TEXT holds — impl#1 drops `as=v` (`asName: null`), so the opener is read from
+   * the source at the node's offset: every `as v` / `as=v` / `as (k, v)` in it (raw text — an `as` inside
+   * another attribute's value is over-read, which only refuses more).
+   */
+  const eachAsNames = (n) => {
+    const out = [];
+    if (typeof n.asName === "string") out.push(n.asName);
+    if (Array.isArray(n.asNames)) for (const a of n.asNames) if (typeof a === "string") out.push(a);
+    for (const a of Array.isArray(n.attrs) ? n.attrs : []) {
+      if (a?.name !== "as" || !a.value) continue;
+      if (typeof a.value.name === "string") out.push(a.value.name.replace(/^@/, ""));
+      if (typeof a.value.raw === "string") for (const m of a.value.raw.matchAll(/[A-Za-z_$][\w$]*/g)) out.push(m[0]);
+    }
+    const at = n.span?.start;
+    if (typeof at === "number" && /^<\s*each\b/.test(src.slice(at, at + 8))) {
+      const op = scanOpener(src, at);
+      const text = op ? src.slice(at, op.end) : "";
+      for (const m of text.matchAll(/(?<![\w$.-])as(?:\s*=\s*|\s+)([A-Za-z_$][\w$]*)/g)) out.push(m[1]);
+      for (const m of text.matchAll(/(?<![\w$.-])as\s*=?\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)/g)) out.push(m[1], m[2]);
+    }
+    return out;
+  };
   // The cells a bare local can collide with: not a compound cell's FIELD (`<bolForm> <filename req> = …`
   // is `@bolForm.filename`, so a local `const filename` names no cell — examples/23 load-detail.scrml).
   const plainCells = decls.filter((d) => !d.stack.some((a) => a.kind === "state-decl"));
   walkAst(ast, (n, stack) => {
     const off = n.span?.start ?? 0;
+    // an `<each … as v>` / `as=v` / `as (k, v)` name (S488, ruling:user-voice-scrml.md-S488-s487-qs-your-recs,
+    // owner-delegated: "an explicit `as` name named like a cell in scope is E-NAME-COLLIDES-STATE" — §17.7.3
+    // "the bound `name` is a local identifier per §6.1"). Never the minted `item` when no `as` is written.
+    if (n.kind === "each-block" || (n.kind === "markup" && n.tag === "each")) {
+      for (const name of new Set(eachAsNames(n))) {
+        if (cellNames.has(name)) addLocal(name, { off, what: "an `<each … as>` name", collides: false, undecided: false }, unitAt(stack));
+      }
+    }
     // a `catch (v)` parameter (impl#1 holds the header as text): a parameter — no ruling decides it
     if (n.kind === "try-stmt" && typeof n.catchNode?.header === "string") {
       for (const name of new Set(textLocalBinders(`catch ${n.catchNode.header}`).catches)) {
