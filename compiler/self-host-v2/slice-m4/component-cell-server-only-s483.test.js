@@ -92,7 +92,7 @@ const PROG = (extra) => `${LIB}
     }
 }
 let <out:string=""/>
-<button id="go" onclick={ @out = label(1) !{ .Transport(t) :> return }; }>go</button>
+<button id="go" onclick={ @out = label(1) !{ .Transport(te) :> return }; }>go</button>
 <p id="c">\${tag(@out)}</p>
 ${extra}
 </program>

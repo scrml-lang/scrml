@@ -929,7 +929,9 @@ ${
     //        whole-error binder, §18.6.1) stands only on a PWild arm
     //   C-E3 an Attempt with a `result`: the ok arm and every arm carry a
     //        `value` or DIVERGE (end in Return / Fail, or an If both of whose
-    //        branches diverge); without one, no branch carries a value
+    //        branches diverge) or LEAVE TO A LOOP outside it (end in Break /
+    //        Continue, or such an If — s487-analyze-next5, §19.4.3 rule 2);
+    //        without one, no branch carries a value
     //   C-E4 a Fail stands only in a Fn / ServerFn whose `err` is the Fail's
     //        `err` (never in a declaration's initializers / views / handlers),
     //        names a variant of it, with one value per payload field
@@ -1295,7 +1297,51 @@ ${
     fn branchOk(needs: boolean, b: Block, v: Expr | not) -> boolean {
         if (!needs) return v is not;
         if (v is given) return true;
-        return diverges(b);
+        return diverges(b) || leavesToLoop(b);
+    }
+
+    // s487-analyze-next5 (g-boot-handler-value-arm-break-continue-refused-s487) — a failure arm
+    // with no value also leaves when every path through it ends in a Break / Continue: §19.4.3
+    // rule 2, "A `break` or `continue` that targets a loop enclosing the whole statement also
+    // leaves". A Break / Continue that ENDS the arm's block stands in no loop of the arm's own (one
+    // inside a loop of the arm is in that Loop's body, not the arm's last statement), so its target
+    // encloses the Attempt (analyze's loopChecks refused one with no loop around it, E-LOOP-001).
+    // The value is never read on that path: the jump skips the Attempt's result.
+    fn leavesToLoop(b: Block) -> boolean {
+        if (b.stmts.length == 0) return false;
+        return stmtLeavesToLoop(b.stmts[b.stmts.length - 1]);
+    }
+
+    fn stmtLeavesToLoop(s: Stmt) -> boolean {
+        return match s {
+            .Break(target: x) :> true,
+            .Continue(target: x) :> true,
+            .If(thenB: t, elseB: el) :> ifLeavesToLoop(t, el),
+            .Return(e: x) :> false,                      // diverges (branchOk asks it first)
+            .Fail(err: x) :> false,
+            .Join(k: x) :> false,
+            .Jump(k: x) :> false,
+            .Loop(label: l) :> false,
+            .Gather(g: g) :> false,
+            .Lift(into: x) :> false,
+            .LocalFn(f: x) :> false,
+            .Attempt(result: x) :> false,
+            .Let(sym: x) :> false,
+            .Assign(local: x) :> false,
+            .Write(cap: x) :> false,
+            .Commit(writes: x) :> false,
+            .Eval(e: x) :> false,
+            .Suspend(bind: x) :> false,
+            .ResetSurface(of: x) :> false,
+            .Defer(body: x) :> false,
+            .Unpersist(decl: x) :> false
+        };
+    }
+
+    // An `if` leaves when each branch does — by a Return / Fail (diverges) or a Break / Continue.
+    fn ifLeavesToLoop(t: Block, el: Block | not) -> boolean {
+        if (el is not) return false;
+        return (diverges(t) || leavesToLoop(t)) && (diverges(el) || leavesToLoop(el));
     }
 
     // Does every path through `b` end in a Return or a Fail?

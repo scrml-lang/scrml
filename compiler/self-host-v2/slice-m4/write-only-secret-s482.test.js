@@ -101,7 +101,7 @@ const PROG = (pre, extra) => `${pre}
     }
 }
 let <out:string=""/>
-<button id="go" onclick={ @out = label(1) !{ .Transport(t) :> return }; }>go</button>
+<button id="go" onclick={ @out = label(1) !{ .Transport(te) :> return }; }>go</button>
 <p id="c">\${tag(@out)}</p>
 ${extra}
 </program>
@@ -158,7 +158,7 @@ describe("a binding the client only writes is server-only when its initializer r
     }
 }
 <button id="b" onclick={ keyLet = "w"; }>b</button>
-<button id="r" onclick={ @out = sk(2) !{ .Transport(t) :> return }; }>r</button>`;
+<button id="r" onclick={ @out = sk(2) !{ .Transport(te) :> return }; }>r</button>`;
     const b3 = await build(PROG(LET, sreads));
     expect(leaked(b3.client, SECRET)).toEqual([]);
     expect(b3.js).toMatch(/^let keyLet\w* = null;$/m);
