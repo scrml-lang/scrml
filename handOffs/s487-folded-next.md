@@ -1,0 +1,197 @@
+# folded LOW/NIT items for next lanes (S487)
+
+## OPEN items by compiler file (audited 2026-12-08, origin/main 6977b6fc9)
+
+Audit key: [LANDED ref] done on main; [IN-FLIGHT #N] covered by an open PR (#2290, #2293, #2294, #2295); [OPEN] still to do (an "audit:" sub-line cites the current code); [OBSOLETE ref] superseded. Counts: 69 LANDED, 5 IN-FLIGHT, 18 OPEN, 3 OBSOLETE (95 bullets). Note: #2294 (runtime.js seed) and #2295 (db tests only) cover no folded item directly; #2295 only pins two items that are already LANDED.
+
+- parse.scrml: notStmtIsCode numLike branch "possibly dead" (parse.scrml ~17342) - prove dead or drop the note [bullet: deferred BigInt/numLike]
+- analyze.scrml: 3000-deep ring overflows in mkElemAt (analyze.scrml:33730; gap g-boot-compile-stack-budget-s484)
+- analyze.scrml: blockDiverges does not see an exhaustive statement match whose arms all return (gap g-boot-blockdiverges-exhaustive-match-return-s487)
+- analyze.scrml: block-local / for-binder const beside a cell compiles in the bootstrap, no E-NAME-COLLIDES-STATE (gap g-bootstrap-local-shadows-state-accepted-s469)
+- lower / print / runtime.js / server-runtime.js: nothing OPEN (every db/runtime item is LANDED)
+- fix-s66.js: wider S486 over-refusal lift for §66 openers that read nothing (fix-s66.js:1681 INTERIM)
+- fix-s66.js: s66ReadsNothing still counts a non-imported `type T:enum` (#2293 NIT-2 residue)
+- fix-s66.js: shapes rewritten in every mode with no blocker (arrow/handler `const v`, `catch (v)`, switch-case, block `lin [v]`, keyword-less C-for binders); #2293 r3 only documents them
+- SPEC.md: BigInt literal row in §7.2.1 (S440 "rejected until designed"; still INTERIM in lex.scrml:542)
+- SPEC.md: §34 counted-for-head `in` -> E-PARSE-FOR-HEAD row (reverted at 92672eb4e; SPEC.md:32968 lacks it)
+- SPEC.md: owner call, does engine-machine count as "verified-landed" for §63.4 while its refusals stand
+- SPEC.md: file-scope `const v` beside a cell: §7.6 E-SCOPE-010 vs bootstrap E-NAME-COLLIDES-STATE, decide which code wins
+- SPEC.md: §6.1.3 decision whether a function parameter / nested function named like a cell is E-NAME-COLLIDES-STATE (then fix-s66.js collection site)
+- known-gaps.md: nothing OPEN (every gap-filing item is LANDED)
+- tests-only: no test probes auxSources same-name cells (fix-s66)
+- tests-only: #2289 R6 test pins the value-arm reading of a one-statement arm match; change only if #2277 LOW-2 is revisited
+- conformance cases: protect/element-alias-write-e006 renames its fn-local `const items` (expects only E-PROTECT-006; impl#1 also raises E-NAME-COLLIDES-STATE)
+- MULTI-FILE (not one compiler file): guard-chain parser marker replacing span-based guardMatchIf (parse+ast+analyze; two bullets); g-boot-gate-reach-inert-every-context-s486 (analyze + lower); typeof/in/instanceof (ast + analyze + core + lower + print; parse already reads and refuses them)
+
+---
+
+## parse lane (from #2250 review s487-2250rev)
+- [LANDED 0e106d4be] LOW-1: readerLost depth counted from reported token; a `;` inside a `(`/`[` opened BEFORE the report ends the window (g(1 +; 2px); const v=[1,2; 3px]) → double report same column. Fix: seed depth with open brackets at the report, or end only at bracket-depth-0 `;`.
+- [LANDED 681bbe574, d7d97843d] NIT-1: missing test: `;` inside a bracket opened after the report, then a literal, no report between.
+- [LANDED fe590a84d] NIT-2: invisible chars named only in literal message; other messages print raw (E-PARSE-EXPR "found `<U+200B>`", tag messages).
+- [LANDED fe590a84d] codePointLabel(NaN) loops forever (unreachable today) — guard.
+- [OPEN] deferred: BigInt needs SPEC §7.2.1 row + code (S440 ruled rejected until designed); notStmtIsCode numLike branch possibly dead.
+  - audit: BigInt SPEC §7.2.1 row still absent (S440 rejection stays INTERIM in lex.scrml:542); notStmtIsCode numLike branch is live code at parse.scrml:17342 area, dead-ness unproven
+- [OPEN] guard-chain parser marker (IfForm variant) to replace #2249's span-based guardMatchIf (needs parse+ast+analyze).
+  - audit: guardMatchIf still span-based (analyze.scrml:25615); no parser marker; needs parse+ast+analyze
+- [LANDED 76ba0c74d, de8947d38 (typeof/in/instanceof read + refused by name; .5 built; typing is the multi-file item below)] bootstrap lacks typeof / in / instanceof (g-boot-expr-typeof-in-operators-s487); `.5`.
+## translator lane (from #2248 review s487-2248rev)
+- [LANDED 0c4115037] reword "byte for byte" comment (impl#1 collapses newline runs in arm literals)
+- [LANDED 0c4115037] pin mutant M1 (%→%25 injectivity: "a%20;b" vs "a b") and M3 (NIT-1 typeAnnotation fallback)
+- [LANDED 7a925ab2d] 6 conformance sources not idempotent under fixS66 (conf-idem-*.txt in s487-2248rev; e.g. reactive/decl-rhs-interp-wrapped-pos); add conformance/cases to the idempotence set
+- [LANDED 970dca290, d9d6eb1dc] reset-on translator rule (design in s487-fix-translator/reset-on.md); `page`→`pageNo` in 6 cases
+## db/runtime lane (from #2251 r1 review s487-2251rev/review-r1.md)
+- [LANDED ad8767aaa (pin strengthened in #2295, in flight)] LOW-r1-1: 0-byte / half-seeded referenced file passes the tenant check and latches; later tables never inspected. Fix: keep awaitingSeed while the file holds no tables (mirror §8.1.1 owned-empty = absent). Else gap sentence.
+- [LANDED 01763e4d4] LOW-r1-2: moved build with a referencing handle refuses whole server; §47.14 says fail "on first use". Fail-closed; note in gap or fix.
+- [LANDED 8f49f3066 (g-health-body-shape-unspecified-s487)] NIT: health body shape differs from impl#1 ({status,reason}) — record divergence.
+- [LANDED 88b69dc96] W-DB-PATH-RESOLVES-ELSEWHERE: driver scan in scripts/scrml-boot.ts beside tenantScan (Db.target/Db.file from analyze).
+- [OBSOLETE owner ruling Q7 (SPEC §8.9.2); gap g-boot-envelope-setup-failure-not-failable-s487 status=resolved by s487-rulings-apply] g-boot-envelope-setup-failure-not-failable-s487 (LOW): route envelope setup failures to the !{} handler as .ConnectionLost (§8.7).
+## analyze lane (from #2249 r1 review s487-2249rev/review-r1.md)
+- [LANDED 4ef6a49e9] NIT-A: pin `outer` through nested statement arms — add r1/m/nested_stmt_arms.scrml as a test (mutant armLift→LiftInArm(0) survives).
+- [LANDED 80177d95a] NIT-B: "value arm between" message fires when a block lambda sits between lift and loop (r1/o/d_lambda_between) — lambdas don't reset lift context (pre-existing).
+- [LANDED 9656bb883] LOW residual: two all-void match returns / recursive return g(…) get E-TYPE-001 where §18.3 is silent.
+- [LANDED 4243bfc1a] #2249 NIT-1: guard vs non-guard twins disagree when the statement match LEAVES (bareTail §18.5 reading).
+- [OPEN] guardMatchIf by span → parser marker (needs parse+ast+analyze).
+  - audit: see parse bullet: guardMatchIf by span still at analyze.scrml:25615
+- [OPEN] mkElemAt skips <db> children; analyze mkElemAt overflows at 3000-deep ring.
+  - audit: overflow half only: 3000-deep ring still overflows in analyze mkElemAt (analyze.scrml:33730; gap g-boot-compile-stack-budget-s484 open); the <db>-children half LANDED a44039640
+- [OPEN] g-boot-gate-reach-inert-every-context-s486 3-file fix (analyze per-form-position + Reach per printed context + lower walk; draft in ~/.cache/scrml/review/s487-lower-gates/).
+  - audit: gap g-boot-gate-reach-inert-every-context-s486 status=open in known-gaps.md; 3-file fix not landed
+- [OPEN] typeof/in/instanceof typing if parse lane leaves it refused.
+  - audit: parse refuses typeof/in/instanceof by name; ast has no node (gap g-boot-expr-typeof-in-operators-s487 status=narrowed); typing not started
+- [LANDED 0e1d81ebd] #2253 NIT-2: retitle resolved gap g-boot-lower-gate-walk-stack-depth-s484 heading (3000-deep now overflows in analyze mkElemAt)
+## from #2260 (case-migrate)
+- [LANDED c3cd7a97e] analyze: `?{…}.acrossTenants().get()` not treated as a `?{}` query → E-ERROR-013 ("handler on expression that cannot fail") on a shape it also refuses as UNSUPPORTED (tenant/substrate-across-read-pos, tenant/program-statement-not-admitted-neg). File gap + fix in analyze lane.
+- [LANDED 988b4f131, 50dc69a2a] w-assign-001-severity-pos: §34 struck W-ASSIGN-001 (S473 D10 → E-ASSIGN-POSITION, Error) but §50.8.1 still says Warning — stale SPEC text (newest ruling wins). Fix §50.8.1 + re-pin the case as E-ASSIGN-POSITION with impl#1 xfail + carried gap.
+- [LANDED fabc875c3, 28effff7b] loop-007-while-as-expr-neg (pins retired `~` accumulator §49.6.1) and loop-007-while-as-expr-pos (bound while that lifts = now legal value form §49.6): re-pin to current SPEC (not delete).
+- [LANDED 4e7afca97, dbd382b6c] client-server-call family: `onclick=${ setup() }` unhandled client→server call (§19.9.10) is the real E-ERROR-002 source in tenant cases; fix rule doesn't rewrite `${…}` handler form. Case lane.
+- [LANDED 611fe8f6a (case now twinned: docs/bootstrap-conformance.md:263 'twin · parse-reject')] loop-007-separate-while-after-decl-neg now NOT-TWINNED on untyped int cell `<n> = 0` (S486 int/number from-uses rule).
+## parse lane (from #2259 review s487-2259rev/review.md) — FIRST
+- [LANDED c3cf4bd52] LOW-1 (regression): shownDiags escapes legitimate text in fix-it suggestions — Persian ZWNJ (U+200C) word in E-UNQUOTED-DISPLAY-TEXT suggestion becomes `\u{200C}` (markup text doesn't read escapes → pasted fix renders literally); decomposed é (U+0301) too. Escape only found-token quotes / lone invisible chars; never a quoted rewrite.
+- [LANDED 185c4ec2f, 592e45040] NIT: `a?.5:1` refused (lexer takes `?.`; ECMAScript: `?.` + digit is ternary) — pre-existing; gap.
+- [LANDED 164e8698d, 4aaa98b0d] NIT: `for (let i = "a" in {}; i;)` refusal message says "valid JavaScript" but it's a SyntaxError — wording.
+- [LANDED 7657414ef] NIT: `- 5 :>` reports "found ``" empty quote; `.5x :>` / `0x :>` add a garbage E-TYPE-001 cascade (analyze side).
+## db lane (from #2256 r2 review s487-2256rev/review-r2.md) — FIRST
+- [LANDED 5b1f43ec8 (moved-build branch pinned in #2295, in flight)] LOW-r2-1 (latent fail-open, HIGH if a host reuses a host object across server() after a use): `adopt` keeps an already-open cached connection — referencing conn opens a tenant file and caches → file deleted → rt.server() marks awaiting seed → clean seed → health 200, serves ["inv"] from the never-inspected old connection. Fix: close/drop the cached connection when marking missing, or adopt replaces it. Not reachable from emitted createServer (print-server.scrml:17-21) or dev host (scrml-boot.ts:1485 fresh host per load).
+- [LANDED 245bded2f] NIT: closing a non-adopted real connection may checkpoint a non-empty -wal (unverified).
+- [LANDED 18bc03121] event-loop residual: 5 s busy wait blocks the loop (same as main) — async retry with short busy timeout if wanted.
+- [LANDED 7837b5af6] tenantScan opens the program db {readonly:true} → can create -wal/-shm (pre-existing).
+## analyze lane (from #2257 review s487-2257rev/review.md)
+- [LANDED 0092e2045] LOW-1: pin nested `<db>` at a template root (`<template><db><db><tr><td>x</td></tr></db><td>y</td></db></template>` → E-HTML-PARSER-REPAIR); one-level-flatten mutant survives.
+- [LANDED fc2d14c67] LOW-2: a NESTED function's call skips settledFns (inner recursive fn → E-TYPE-001 vs INTERIM at top level).
+- [LANDED fc2d14c67] NIT-1: cache settledFns in Globals (≈1.1 s per call site on 1,000-fn chains).
+- [LANDED d503f4beb] NIT-2: bootstrap self-compile misreads named binder `.LiftTo(lam: m)` → E-TYPE-001 at liftLam (analyze.scrml's own corpus entry).
+- [LANDED 4e48ce187] NIT-3: lambda message wins over value-arm when both intervene.
+## translator lane (from #2254 r2 review s487-2254rev/review-r2.md)
+- [LANDED 401e61dc7] NIT-R2: duplicated file-scope name (§7.6 SPEC.md:9806, E-SCOPE-010): emit one blocker per duplicated name citing §7.6/E-SCOPE-010 ("rename one") and leave both decls untouched (no half-legacy/half-§66 pair).
+- [OPEN] wider S486 over-refusal lift for §66 openers that read nothing (own lane, full conformance run).
+  - audit: fix-s66.js:1681 'INTERIM: any OTHER §66 declaration keeps S486's over-refusal' still stands
+- [LANDED 365be0d24, 3fb2d5be1; cell now named in the reason by #2293 (in flight)] safety-net hole: `<x server>\n: T = …` and `<x server>/* c */: T = …` surface no decl in impl#1; fixS66 reports nothing — make the safety net report them.
+- [OPEN] cross-file (auxSources) same-name cells never probed.
+  - audit: no test probes auxSources same-name cells (fix-s66.js:3897 says per-file names, so likely a pin only)
+- [LANDED df11e3e9c (fast path reverted)] PA MISS S487: accepted #2262's admit fast path on reasoning that only covered the awaiting-seed db; check() also re-asks admitted dbs → HIGH (tenant row served). Lesson: an 'answer from last verdict while a check runs' shortcut must be judged against EVERY database the check touches, not the one that triggered it.
+## parse lane (from #2263 review s487-2263rev/review.md)
+- [LANDED c8bf6a037] LOW-1: three messages print the offending char raw (base escaped): E-PARSE-001 malformed display-text escape (parse.scrml:12810,:12850 malformedEscMsg), E-SYNTAX-011 match guard (:1683 cur(adv(t)).text), E-CSS-SYNTAX via parseCssNode (:10788,:14569) → shownFound + ZWSP tests.
+- [LANDED 337311453 (narrowed b10d8d56b; residual gaps g-boot-bidi-escape-outside-diag-s487, g-boot-css-bidi-in-property-name-s487)] PA DECISION: escape bidi controls (U+202A–202E, U+2066–2069) in EVERY message incl. author-text quotes (E-ATTR-UNQUOTED-OPERATOR value, default-import path, invariant text, display-text fix-its); keep ZWNJ/ZWJ/combining as written (Trojan-Source message reordering).
+- [LANDED 4aaa98b0d] NIT-1: forInitIn rewords `for (let i = @o > 0 ? "a" in {} : false; i;)` (valid JS: ternary middle is [+In]).
+- [LANDED f0a66d767] NIT-2: "found nothing (the text ends here)" printed mid-file for an empty arm body (`- 0x :>`) — say "the arm ends here".
+- [OPEN] SPEC §34: counted-for-head `in` → E-PARSE-FOR-HEAD (permanent JS syntax error) needs a §34 row edit.
+  - audit: §34 has no counted-head `in` row (E-PARSE-FOR-HEAD row at SPEC.md:32968 lacks it); 92672eb4e reverted it, head `in` is INTERIM E-BOOTSTRAP-UNSUPPORTED
+## case lane (from #2265 review s487-2265rev/review.md)
+- [LANDED f791bdddf] L1: loop-007-while-as-expr-neg + PR text call the back edge a "PA reading" — cite §32.6 directly ("In a sequential `lift` loop, `~` is reinitialized on every iteration" + lin obligation) — DECIDED by SPEC.
+- [LANDED 1013aa3ad] L2: nested-helper `:> false` arm makes a failed call indistinguishable from server-false on a §19.9.10 compiler — use an arm value the case can't expect.
+- [LANDED 99024f5e4] L3: w-assign bootstrap PASS weak — add a clean companion `if ((x = 5))` case (XFAIL on bootstrap under g-boot-assign-as-expression-unbuilt-s473).
+- [LANDED f791bdddf] L4: loop-007-while-as-expr-pos xfail also carries E-SCOPE-001 (impl#1 can't parse `let <n:int=0/>`) — add the sentence in known-gaps.
+- [LANDED 988b4f131, f791bdddf] Nit: §50.8.1 heading still "W-ASSIGN-001 — …".
+- [LANDED f1fd88031 (gap filed; the build is #2290, in flight)] giti-016: bootstrap rejects  as an identifier (§18.2 contextual keyword) and a regex literal (SPEC-legal) — file gap; now a FAIL after #2267 twins it.
+- [LANDED f1fd88031 (duplicate of the line above)] (corrected line) giti-016: bootstrap rejects `match` used as an identifier (§18.2 contextual keyword) and a regex literal — both SPEC-legal; file gap. Now a FAIL after #2267 twins it.
+## translator lane (from #2267 review s487-2267rev/review.md)
+- [LANDED cc6e84036] LOW-1: giti-016 FAIL is NOT purely a bootstrap gap — its source uses `.match` (string method not in Appendix D.1 table → E-STRING-METHOD-UNKNOWN, SPEC-required). Add dialect.s66 override or rewrite the case's regex path; name both causes. (Correct the hand-off/PR "two SPEC-legal forms" claim.)
+- [LANDED 95c8963dd] NIT-1: duplicate-name check counts imports but not same-file const/function/type with a cell's name (§7.6) — cell rewritten with no blocker, bootstrap then E-SCOPE-010.
+- [LANDED c59976562] NIT-2: reads-nothing enum-name detection by regex over raw text (comments/strings/non-imported files count) — T.X on a const object passes (not exploitable now; use-walk still refuses).
+- [LANDED 95ff972e2] NIT-3: match-arm comment refusal unreachable (impl#1 strips comments from rawArms); PR body wrongly lists them refused.
+
+## analyze lane (from #2277 review s487-2277rev/review.md — CLEAN, LOW-only, merged)
+- [LANDED fa3920243] LOW-1: arity fix untested at handler `!{ .Bad(a, b) :> … }` and markup `<match>` sites (mutants M09/M10 survive; p/ar/01,04,14); also M14 — test a trap site / broadcast() inside a nested fn body (pre-existing line).
+- [LANDED fa3920243] LOW-2: `!{}` twin of #2249 NIT-1 inconsistent — bareTail treats a trailing no-value `match` in a `!{}` value arm as the arm's value (p/tw/01-h-allleave misstated refusal, p/tw/03-h-void E-TYPE-001 on inner match) vs match twin p/tw/04; route to the same no-value report + add a `!{}` twin test.
+- [LANDED fa3920243] NIT-1: `?{…}.acrossTenants().get()?` still E-ERROR-004 beside the by-name refusal (p/nit/01) — apply the sqlChainWords skip at the `?` check.
+- [LANDED fa3920243] NIT-2: pin `(?{…}).get() !{…}` keeps the generic refusal (M02; p/nit/03).
+- [LANDED fa3920243] NIT-3: noValueMatch comment ("arms that write don't yield") wrong for expression arms (p/tw/09,10).
+- [LANDED fa3920243] NIT-4: settledOf comment cost ~1 s → measured ~2.9 s.
+- [OBSOLETE INFO only: §8.1.2 chain is all/get/run/acrossTenants/nobatch (analyze.scrml:26814); .prepare is correctly refused] INFO: `.prepare` not in sqlChainWords (still refused).
+
+## follow-ups from #2280 (s487-fix-translator4) — after its review
+- [LANDED 78ab12c2b] SPEC §66.21 `<engine>` row: fix rule `engine-machine` now EXISTS (partial; list its refusals) — drop "OWED, not written"; step (3) "unparenthesized guard gains parens" contradicts impl#1 (it silently drops such a guard) → rule refuses; amend step (3) text.
+- [IN-FLIGHT #2293] cli.js / fix.js help text: `--s66` rule list still says rhs-decl / const-cell / engine-simple — add engine-machine (fix-s66 carve-out lane).
+- [LANDED 424117f90] 8 conformance cases server-db/*hoisted-loop*-rt: cell + function share a file-scope name (§7.6 E-SCOPE-010 in §66) → rename in case sources so they twin again (case lane).
+- [OPEN] Owner call (surface): does engine-machine count as "verified-landed" for §63.4 while its refusals stand? Nothing scheduled.
+  - audit: owner call, nothing scheduled; no SPEC/PA ruling found
+
+## analyze lane (from #2281 r2) — guard follow-up
+- [LANDED 2a265a85e] A guard that WAITS (server call) is still guardWaitPass's E-BOOTSTRAP-UNSUPPORTED INTERIM; consistent permanent code is §13.7 E-VALUE-SERVER-CALL — add guards to `valuePositions`, retire guardWaitPass, check placement (positionRefs). PA rec yes.
+- [IN-FLIGHT #2290 (item 2)] g-boot-channel-in-component-body-dropped-s487 (MED, open): `<channel>` in a component body silently dropped.
+- [LANDED 3095c968d] (#2281 r2 review INFO D1) a guard reading a derived cell whose formula calls host code (`<hb:bool=(clickB())/>`, `given (@hb)`) compiles; safe only because derived values are eager+cached — add a residue note; if derived becomes lazy this is a guard re-entry path. D4/D5: S483 host check inconsistency (fn reading that derived refused, direct read admitted) — shared with renders, errs to refuse.
+
+## from #2289 (analyze-next3)
+- [LANDED d76b5557d] SPEC: §51.0.F.2 status box (~SPEC.md:43011) still lists "a guard that waits (a server call)" among INTERIM refusals — strike; now E-VALUE-SERVER-CALL (§13.7).
+- [OPEN] analyze LOW: blockDiverges doesn't treat an exhaustive statement `match` whose arms all `return` as leaving → value arm ending in one falsely refused (E-TYPE-001 / E-ERROR-012). SPEC-legal; fail-closed over-refusal. File gap / fold.
+  - audit: gap g-boot-blockdiverges-exhaustive-match-return-s487 filed e37b7c7cd; blockDiverges code unchanged (analyze.scrml ~27609)
+
+## from #2290 (parse-next2)
+- [LANDED e37b7c7cd] impl#1 (frozen) bug: when compiling the bootstrap, impl#1 rewrites `match x { … }` INSIDE A STRING LITERAL in parse.scrml to `__scrml_match__(x, …` — file gap g-impl1-match-rewrite-in-string-s487 (bootstrap worked around by rewording messages + a test).
+- [IN-FLIGHT #2290] p18-zero (zero-arm `match v { }`) newly refused — SPEC §18.2 arm-list requires ≥1 arm; PA: keep (SPEC-decided).
+- [LANDED 103a3a3fa (SPEC §18.2 flag OPEN filed; ruling pending, bootstrap INTERIM)] SPEC question (from #2290 review M1): §18.2 "reserved ONLY where it opens a match-expression … Everywhere else `match` SHALL be a legal identifier" — clarify that a unary operator after `match` (`match -x {…}`, `match !b {…}`) opens a match (impl#1 MATCH_IDENTIFIER_TELL_TOKENS excludes unary - + ! ~). Bootstrap keeps keyword reading INTERIM (pa-ruled:S487-match-unary-subject).
+- [OPEN] (#2289 r1) R6 test pins a questionable reading: a one-statement arm `{ match k {…}; }` reads the inner match as the arm's VALUE (§17.6.10), so its arms get the E-BOOTSTRAP-UNSUPPORTED "match whose value is used" wording #2277 LOW-2 called misstated. If revisited, change that test with it.
+  - audit: R6 test in analyze-next3 tests still pins the value-arm reading; only if revisited
+- [LANDED 3b2730263] (#2289 r1) pre-existing mismatch: interpolation calling a `!` server fn whose enum declares its own Transport gets no E-ERROR-016 (a guard keeps it). Refused either way. In residue item 3.
+
+## from #2293 (fix-translator5)
+- [IN-FLIGHT #2293] LOW: block-scoped `${ if (c) { const v = 1 } }` beside cell `v` refused citing §7.6 E-SCOPE-010; right code is §6.1.3 E-NAME-COLLIDES-STATE (S473 D14). Fix the cited code.
+- [IN-FLIGHT #2293] §31 test pins function-local `const v` letting cell `v` be rewritten — §6.1.3/D14 make that an error; lane rec: refuse by name (check impl#1 behaviour first).
+- [OPEN] NIT-2 residue: `type T:enum` in a non-imported project file still counts (use-walk refuses).
+  - audit: #2293 says 'still open (not changed here)'; fix-s66.js s66ReadsNothing still counts non-imported `type T:enum`
+- [OBSOLETE process lesson, no code; applied by this audit] PA MISS: translator5 brief items 2–5 were already landed (#2267/#2280) — check `git log -S` on each backlog item before writing a brief.
+- [OPEN] (#2293 review LOW-2, bootstrap analyze gap) a block-local `${ if (true) { const v = 1; } }` or `for (const v of …)` beside a cell `v` COMPILES in the bootstrap (only W-UNUSED-BINDING); §6.1.3 / S473 D14 say E-NAME-COLLIDES-STATE. Repro ~/.cache/scrml/review/s487-2293rev/boot/{ifblock-semi,forloop}-out.scrml. File gap + analyze lane.
+  - audit: gap g-bootstrap-local-shadows-state-accepted-s469 status=open; bootstrap has no E-NAME-COLLIDES-STATE emitter for block locals
+- [OPEN] (#2293 review LOW-2) file-scope `const v = 1;` beside a cell: bootstrap says E-NAME-COLLIDES-STATE, §7.6 says E-SCOPE-010 — SPEC-vs-bootstrap code mismatch (pre-existing). Decide which code wins; SPEC lane or analyze lane.
+  - audit: SPEC §7.6 E-SCOPE-010 vs bootstrap E-NAME-COLLIDES-STATE, undecided
+- [LANDED 5b1f43ec8 (adopt) and ad8767aaa (awaitingSeed); pins in #2295 (in flight)] (#2294) db LOWs LOW-r2-1 (adopt keeps cached conn) + LOW-r1-1 (awaitingSeed on 0-byte file) live in slice-m1/runtime/server-runtime.js — db lane.
+- [OPEN] (#2293 r2) a function parameter `function f(v)` or a function nested in a function named like a cell is rewritten with no blocker in every mode (impl#1 compiles both). Decide per §6.1.3 whether a parameter shadowing a cell is E-NAME-COLLIDES-STATE; if so, add the collection site (fn params; non-file-scope function-decls).
+  - audit: function parameter / nested-function name shadowing a cell: §6.1.3 decision needed, then a fix-s66.js collection site; #2293 r2 lists it as unchanged
+- [OPEN] (#2293 r2 review LOW-1) fix-s66.js: shapes beside a cell rewritten in every mode with no blocker — arrow/lambda/handler-body `const v`, `catch (v)`, switch-case `const v`, block `lin [v] =`, destructuring and keyword-less C-style for binders. Decide per §6.1.3 and refuse consistently (the plain `for (let v = 0;…)` is refused as undecided).
+  - audit: PRE-TAGGED by caller; the planned #2293 r3 only extends the 'still does not see' comment (no new refusals), so the refusal decision stays open
+- [OPEN] (#2293 r2 INFO) conformance protect/element-alias-write-e006 expects only E-PROTECT-006 but impl#1 also raises E-NAME-COLLIDES-STATE (fn-local `const items` beside cell) — rename the local in the case (case lane).
+  - audit: PRE-TAGGED by caller; case source still names the colliding local
+- [OPEN] (#2290 r2 review LOW-A, parse.scrml, tests) pin the §18.2 no-arm refusal for string / variant / literal-keyword subjects: `match "s" { }`, `match .A { }`, `match not { }` (mutants Z4/Z5 survive; repro ~/.cache/scrml/review/s487-2290rev/r2/q/z45.json).
+- [OPEN] (#2290 r2 NITs) valueEndIdx TC.TChunk branch unreachable (gap prose "string or template" overstates); `<engine>` in a component's child-field body still E-DECL-STATE-CHILD vs gap prose "any user declaration's body"; double report n14 (named shared instance + nested decl) and slot under O19-refused decl; pre-existing: arm-marker scan counts `=>` inside a brace as an arm (`match - 1 > 0 ? { h: (y: int) => y } : …` refused; repro r2/q/arm.json).
+- [OPEN] (#2299 review LOW-2 — RECORD AT WRAP) g-bootstrap-local-shadows-state-accepted-s469 was marked RESOLVED by #2299 but two shapes still compile: (a) a local in a component's renders handler named like that component's OWN cell (`<card> let <n:int=0/> </> renders … onclick=${ const n = 1; }`; ~/.cache/scrml/review/s487-2299rev/probes/p6 comp_cell_vs_handler_local_inside); (b) match-arm binders `.B(v) :>` / `_ v :>` named like a cell, also inside fn bodies (p5 arm_binder_*, whole_binder_*). File residual gap g-boot-local-shadows-state-residue-s487 (analyze lane).
+- [OPEN] (#2299 LOW-1/NIT-1, tests) pin M16: program cell `v` beside a component renders handler `onclick=${ const v = 1; }` stays CLEAN (p6 comp_renders_handler); pin given-body locals (N03), expression-bodied lambda arm blocks (N06), bracedHandler `ev != ""` branch (N08).
+- [OPEN] (#2299 LOW-3) exhaustive statement `match` now prints its last arm as `else`: a value outside the enum (null / unknown tag) runs the last arm (payload arm → TypeError) where base ran none; the value form still yields null. Unreachable in the bootstrap today (p4). Note in known-gaps; revisit if any path admits an out-of-enum value (K.parse, ^{}, deserialization).
+- [OWNER Q — hand-off] (#2300) nested worker `<program name=…>`: is it an isolated scope? impl#1 + fix-s66 raise E-NAME-COLLIDES-STATE for a worker fn-local named like a PARENT cell (examples/13-worker.scrml). SPEC silent.
+- [OWNER Q — hand-off] (#2300 vs #2299) a local inside a runtime `^{}` body named like a cell: bootstrap (#2299) skips it citing §22.12 "A body-LOCAL of any name … is admitted" (an E-META-001 sentence); impl#1 + fix-s66 refuse (E-NAME-COLLIDES-STATE). Twins may carry an error the bootstrap no longer raises. Needs a ruling; PA rec: §22.12 exempts ^{} body-locals (they run in the meta scope, not the program's).
+
+## from #2302 (s487-parse-case)
+- [OPEN] parse: `not -5;` / `not -.5;` read as `not - 5` (subtraction from a name `not`) → display text, not E-TYPE-045; notOperandAt does not accept a leading `-`. Decide whether a signed number operand is the `not` operator (likely yes, §42.10) — parse.scrml.
+- [OBSOLETE] the "possibly dead" numLike note never existed in source; arm is live and pinned (#2302).
+
+## from #2303 (s487-analyze-next5) r0/r1 reviews
+- [OPEN] SPEC §19.4.3 E-ERROR-012 message template: add "(or 'break' / 'continue' to an enclosing loop)" now that #2303 builds it; then mirror in analyze + error-rulings.test.js.
+- [OPEN] analyze: Tier-0 `${ for (const v of …) }` loop variable + body locals named like a cell compile (care: lifted markup already walked via resolveNode → double report). `<each as=v>` waits on the arm-binder ruling (hand-off Q11).
+- [OPEN] analyze: sqlArmsAdmitted / armValueOf still use blockDiverges (LOW, fails closed).
+- [OPEN] NIT-3 programCellScope/declCellScope concat per call O(cells²) — not visible at N=800.
+- [OPEN] #2303 r1: PA diff-checked (fail-closed only); no S239 re-review of r1 walk (attrsCellClashes / interpCellClashes) — next analyze lane should fuzz for double reports.
+
+## from #2309 (s487-q11q12) review CLEAN
+- [OPEN] LOW-1 pin: `given` binder in a component's renders named like the component's own cell (review probes.js D09) — survivor R11.
+- [OPEN] LOW-2 pin: handlerCellScope `env.own != ""` branch — program child field's own renders refuse a local/`<B(v)>` named like a program cell (probes1.js FO07/FO08) — survivor R13.
+- [OPEN] NIT: `given` binder report spans the whole statement (AST keeps no binder span).
+- [OWNER-EDGE] prop `v` + program cell `v`: a handler local `v` in the component is refused naming `@v` (Q12 literal). Surface if the owner wants props to shadow program cells for that check.
+
+## from #2313 (s487-error012-text)
+- [OPEN] SPEC.md: E-ERROR-012 rows of the two error-code tables (~L24864, ~L32149) and the §19.7.3 bullet (~L23518) say a leave is "`return` / `fail`" only; §19.4.4 (~L23027, S475) already allows break/continue to an enclosing loop. Text-only alignment.
+- [OPEN] fix-s66.js INTERIM (s66ReadsNothing / halfMigrated over-refusal): spike FIRST — call the bootstrap's parser/analyzer from fix-s66.js to get each §66 declaration's cell reads, compare with what the bootstrap's int/number decision uses on the §66 conformance cases. If clean → one lane + review to lift; else keep the INTERIM (cost: a manual annotation).
+
+## from #2315 (s487-clash-pins) — fuzz 4400 programs: 0 double / 0 miss / 0 false refusal
+- [OPEN] analyze: handlerCellScope `inProgramCtx && env.own != ""` branch is unreachable (env.own only set for components) — R13 equivalent; remove or assert in a source lane.
+- [OPEN] NIT label: program-level field `email` with renders — local `email` reported as "the cell `email` of `<email>`".
+- [OPEN] fuzz gap: prop + program cell of the same name (#2309 NIT-1 / OWNER-EDGE shape) not generated.
