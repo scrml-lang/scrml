@@ -7,26 +7,26 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2053 of 2053 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2068 of 2068 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 978 | 47.6% |
+| PASS | 991 | 47.9% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 10 | 0.5% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 607 | 29.6% |
-| UNSUPPORTED | 458 | 22.3% |
+| NOT-TWINNED | 608 | 29.4% |
+| UNSUPPORTED | 459 | 22.2% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 988; of those, 978 hold (99.0%). Runtime half executed on the bootstrap for 339 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1001; of those, 991 hold (99.0%). Runtime half executed on the bootstrap for 345 case(s).
 
-- **Vacuous** passes: 20 of 978 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **958**.
+- **Vacuous** passes: 20 of 991 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **971**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 10; the other 10 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 458.
+UNSUPPORTED by reason: bootstrap-unsupported 459.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
@@ -34,7 +34,7 @@ Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 596 �
 - `dialect.s66` overrides: 9 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (608 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 74 — rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -56,8 +56,8 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 8 — rhs-decl: object literal needs a struct type (CTX)
 - 8 — theme-body: `…` body (§66.17 — blocked on O17)
 - 7 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — needs a `…`)
+- 7 — engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - 6 — engine-machine: a §51.9 derived machine (`…`): its §66 spelling is the typed locked `…` (§51.0.X; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `…` and its bound cell are left untouched
-- 6 — engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - 6 — engine-simple: nested engine (→ enum-valued child field, structural)
 - 6 — program-wrap: impl#1 reads the restructured file differently (+E-FOREIGN-LANG-IN-PROGRAM) — not restructured, no `…` unwrapped
 - 6 — program-wrap: top-level prose (a `…` body reads it as code — §4.18.1 / S441)
@@ -69,6 +69,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 5 — rhs-decl: bare variant .X declared by N enums (needs a type)
 - 5 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a `…` / `…` cell (its value comes from outside this program's writes) — reported, untouched (write `…` or `…`)
 - 5 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 6) — reported, untouched (write `…` or `…`)
+- 4 — program-move: `…` outside `…` (where it renders is not mechanical)
 - 4 — rhs-decl: `…` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `…` cell needs a written `…`, rule 9); the row type is not mechanical (left untouched)
 - 4 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 5) — reported, untouched (write `…` or `…`)
 - 4 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 3 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 2 is not provably free of writes and calls — moving it could change the value it reads
@@ -76,7 +77,6 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 3 — const-cell: a §66 declaration may not stand inside a `…` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `…` to unwrap it into — reported, untouched
 - 3 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the member path `…` (O35(d) — needs a `…`)
 - 3 — engine-simple: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
-- 3 — program-move: `…` outside `…` (where it renders is not mechanical)
 - 3 — rhs-decl: Shape 2 `…` (→ `…`, CTX — ⚑ O25)
 - 3 — rhs-decl: type `…` has a space at its top level that is not a union's `…` — how it stands in an opener is not ruled (§66.2.4 rules refinement / lifecycle / union types only)
 - 3 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a component attribute (its declared type is not resolved here) (line 15) — reported, untouched (write `…` or `…`)
@@ -90,6 +90,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the operator `…` (O35(d) — needs a `…`)
 - 2 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: the statement `…` in a value `…` block arm (only `…` locals with an inferable initializer) (O35(d) — needs a `…`)
 - 2 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` with no declared parameter type (line 8) — reported, untouched (write `…` or `…`)
+- 2 — engine-simple: `…` impl#1's front end did not surface as an engine declaration (left untouched)
 - 2 — engine-simple: engine surface beyond the simple rule: effect (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 2 — engine-simple: engine surface beyond the simple rule: if (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 2 — program-move: impl#1 reads a legacy declaration differently in the restructured file (its initializer, shape or annotation) — not restructured, no `…` unwrapped
@@ -111,7 +112,6 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 - 1 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'object' (O35(d) — needs a `…`)
 - 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 6) — reported, untouched (write `…` or `…`)
 - 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the file / project holds a §49 loop head (`…` / `…`) impl#1 does not read as a loop — reported, untouched (write `…` or `…`)
-- 1 — engine-simple: `…` impl#1's front end did not surface as an engine declaration (left untouched)
 - 1 — engine-simple: engine surface beyond the simple rule: effect, derived (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 1 — inline-typed-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - 1 — program-move: impl#1 reads the restructured file differently (-E-LIFECYCLE-001) — not restructured, no `…` unwrapped
@@ -193,7 +193,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | each | 26 | 1 | · | · | · | 25 | · | · | · |
 | element-refusal | 39 | 27 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 109 | 46 | · | · | · | 50 | 13 | · | · |
+| engine | 110 | 46 | · | · | · | 51 | 13 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 10 | 7 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
@@ -211,17 +211,18 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | loop | 9 | 5 | · | · | · | 2 | 2 | · | · |
 | maps | 13 | · | · | · | · | 13 | · | · | · |
 | markup-handler | 89 | 31 | · | · | · | 55 | 3 | · | · |
+| match | 3 | 3 | · | · | · | · | · | · | · |
 | match-block | 27 | 19 | · | · | · | 5 | 3 | · | · |
 | match-codes | 35 | 26 | · | · | · | 6 | 3 | · | · |
 | match-identifier | 1 | · | · | · | · | · | 1 | · | · |
 | match-leave | 46 | 29 | · | · | · | 8 | 9 | · | · |
 | md | 18 | 1 | · | · | · | 3 | 14 | · | · |
-| meta | 67 | 64 | · | · | · | 3 | · | · | · |
+| meta | 68 | 65 | · | · | · | 3 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
 | module | 51 | 30 | · | · | · | 11 | 10 | · | · |
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
-| own-value-type | 12 | 12 | · | · | · | · | · | · | · |
+| own-value-type | 15 | 15 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
 | parse-syntax | 7 | 5 | · | · | · | 2 | · | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
@@ -229,11 +230,12 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | print | 1 | 1 | · | · | · | · | · | · | · |
 | protect | 81 | · | · | · | · | 47 | 34 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
-| reactive | 135 | 92 | · | 1 | · | 31 | 11 | · | · |
+| reactive | 140 | 97 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | · | · | 23 | 16 | · | · |
 | route-region | 1 | · | · | · | · | · | 1 | · | · |
 | schema | 13 | 8 | · | · | · | · | 5 | · | · |
 | schema-for | 15 | · | · | · | · | · | 15 | · | · |
+| scope | 2 | 1 | · | · | · | · | 1 | · | · |
 | server-db | 93 | 15 | · | · | · | 17 | 61 | · | · |
 | server-fn | 29 | 15 | · | · | · | 7 | 7 | · | · |
 | sql | 22 | 8 | · | · | · | 10 | 4 | · | · |
@@ -276,7 +278,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (978)
+### PASS / CODES-ONLY (991)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -927,12 +929,16 @@ none
 - `match-leave/top-level-if-return-neg` — PASS · TWIN
 - `match-leave/top-level-match-arm-return-neg` — PASS · TWIN
 - `match-leave/value-arm-leave-word-in-string-not-a-leave` — PASS · TWIN
+- `match/match-identifier-minus-neg` — PASS
+- `match/match-not-subject-pos` — PASS
+- `match/match-unary-minus-subject-pos` — PASS
 - `md/in-logic-markup-refused` — PASS · TWIN
 - `meta/emit-single-quote-inside-attr-clean` — PASS
 - `meta/emit-single-quoted-attr-reject` — PASS
 - `meta/meta-allow-list-clean-pos` — PASS
 - `meta/meta-allow-list-computed-key-neg` — PASS
 - `meta/meta-allow-list-constructor-neg` — PASS
+- `meta/meta-body-local-named-like-cell-pos` — PASS
 - `meta/meta-compiler-namespace-neg` — PASS
 - `meta/meta-emit-bare-scope-attr-neg` — PASS
 - `meta/meta-emit-clean-pos` — PASS
@@ -1035,6 +1041,9 @@ none
 - `own-value-type/not-inferable-logical-neg` — PASS
 - `own-value-type/not-inferable-member-neg` — PASS
 - `own-value-type/not-inferable-unproven-call-neg` — PASS
+- `own-value-type/own-value-beside-attribute-pos` — PASS
+- `own-value-type/own-value-beside-child-field-pos` — PASS
+- `own-value-type/owntype-noinit-graph-single-pos` — PASS
 - `own-value-type/unproven-annotation-neg` — PASS
 - `own-value-type/unproven-annotation-pos` — PASS
 - `page/e-page-duplicate-neg` — PASS
@@ -1095,8 +1104,13 @@ none
 - `reactive/mixed-recursion-client-caller-rt` — PASS
 - `reactive/mixed-recursion-inherited-rt` — PASS
 - `reactive/multi-cell-interp` — PASS · TWIN
+- `reactive/name-collides-state-each-as-neg` — PASS
+- `reactive/name-collides-state-each-as-pos` — PASS
 - `reactive/name-collides-state-neg` — PASS · TWIN
+- `reactive/name-collides-state-nested-fn-pos` — PASS
+- `reactive/name-collides-state-param-neg` — PASS
 - `reactive/name-collides-state-pos` — PASS · TWIN
+- `reactive/name-collides-state-tier0-binder-pos` — PASS
 - `reactive/narrowing-ends-at-server-call-reject` — PASS · TWIN (also emitted, unasserted: W-DEPRECATED-SERVER-MODIFIER)
 - `reactive/narrowing-ends-callee-write-reject` — PASS · TWIN
 - `reactive/narrowing-ends-direct-write-reject` — PASS · TWIN
@@ -1189,6 +1203,7 @@ none
 - `schema/schema-018-second-pk-neg` — PASS
 - `schema/schema-type-case-pos` — PASS
 - `schema/w-schema-001-warn` — PASS
+- `scope/e-scope-010-const-beside-cell-pos` — PASS
 - `server-db/event-after-await-e02-dynkey-neg` — PASS · TWIN (also emitted, unasserted: W-DEPRECATED-SERVER-MODIFIER)
 - `server-db/event-after-await-e25-before-ok-pos` — PASS · TWIN (also emitted, unasserted: W-DEPRECATED-SERVER-MODIFIER)
 - `server-db/event-control-after-await-neg` — PASS · TWIN (also emitted, unasserted: W-DEPRECATED-SERVER-MODIFIER)
@@ -1257,7 +1272,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (458)
+### UNSUPPORTED (459)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1566,7 +1581,7 @@ none
 - `reactive/server-fn-ambient-identity-clean` — twin · bootstrap-unsupported: `@currentUser` (§52.15.1) is not in the bootstrap yet; it is refused here by name rather than misread — read the session in a server function and pass the value in
 - `reactive/shape4-refinement-no-default` — twin · bootstrap-unsupported: the refinement `number(>0)` on `@x` whose value is not a literal — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a runtime check for every boundary-zone ass
 - `reactive/shape4-refinement-satisfied-neg` — twin · bootstrap-unsupported: the refinement `number(>=0)` on `@y` whose value is not a literal — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a runtime check for every boundary-zone as
-- `reactive/shape4-struct-not-lifecycle` — twin · bootstrap-unsupported: `user` is declared in `<program>` with no value, and no use site ever supplies one — the program's instance is built when the page boots. What a declaration without a default holds is ⚑ O33 (OPEN, §66
+- `reactive/shape4-struct-not-lifecycle` — twin · bootstrap-unsupported: `user` is declared in `<program>` with no value, and no use site ever supplies one — the program's instance is built when the page boots. What a declaration without a value holds is ruled (§66.2.2 O31
 - `reactive/tape-append-on-returned-tape-rt` — twin · bootstrap-unsupported: member access `.length` on a value that is not a struct or an instance is not in bootstrap slice M2
 - `refinement/array-literal-element-pos` — twin · bootstrap-unsupported: the refinement `string(url)[]` inside the type of `<links>` — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a runtime check for every boundary-zone assignme
 - `refinement/block-arrow-refined-local-pos` — twin · bootstrap-unsupported: the refinement `number(>0)` on the `let` local `k` — each later assignment to it is a boundary-zone write — a value that reaches it is checked at run time (§53.4.3, §53.11: "The compiler SHALL emit a 
@@ -1605,6 +1620,7 @@ none
 - `schema/schema-015-agree-pos` — bootstrap-unsupported: column `assets.tenant_id` makes `assets` a tenant-scoped table (§14.8.10: the `tenant_id` column's presence is the declaration), and the tenant isolation floor is not in the bootstrap (INTERIM) — acce
 - `schema/schema-015-comment-in-head-neg` — bootstrap-unsupported: raw SQL DDL in `<schema>`: a comment inside the statement (write it on its own line, between statements) — the bootstrap does not read it (INTERIM)
 - `schema/schema-015-disagree-neg` — bootstrap-unsupported: column `assets.tenant_id` makes `assets` a tenant-scoped table (§14.8.10: the `tenant_id` column's presence is the declaration), and the tenant isolation floor is not in the bootstrap (INTERIM) — acce
+- `scope/nested-program-local-beside-parent-cell-neg` — bootstrap-unsupported: a nested `<program>` (§4.12 — a worker, sidecar or scoped-db execution context) is not in the bootstrap
 - `server-db/async-call-then-in-handler-neg` — twin · bootstrap-unsupported: `.then(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` 
 - `server-db/async-fn-escapes-as-value-handler-neg` — twin · bootstrap-unsupported: `isOk` names a function without calling it — the bootstrap types a function VALUE by its signature, and `isOk` does not write one it can read: every parameter's type, and the return type (`-> T`, or n
 - `server-db/async-fn-escapes-handler-destructured-scheduler-neg` — twin · bootstrap-unsupported: an arrow function stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed as an argument of a scrml
@@ -1718,7 +1734,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (607)
+### NOT-TWINNED (608)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -1899,6 +1915,7 @@ none
 - `element-refusal/tablefor-let-slot-script-pos` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `engine/accepts-not-enum-pos` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
 - `engine/arm-pipe-legacy-message` — not mechanical: engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
+- `engine/component-engine-scope-childfield-neg` — not mechanical: engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine) · program-move: `markup <card>` outside `<program>` (where it renders is not mechanical) · engine-simple: `<engine>` impl#1's fr
 - `engine/component-engine-scope-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · engine-simple: `<engine>` impl#1's front end did not surface as an engine declaration (left untouched)
 - `engine/composite-inner-colon-shorthand` — not mechanical: engine-simple: nested engine (→ enum-valued child field, structural) · engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
 - `engine/derived-engine-circular-neg` — not mechanical: engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `scrml fix` rule yet, §66.21)
