@@ -4659,3 +4659,33 @@ describe("§38f S488 r3 — relative / quoted `use` specifiers, the tree `use` r
     expect(ub(`<p>we use it</p>`)).toEqual([[], false]);
   });
 });
+
+describe("§38g S488 r3 LOW-1 — the tree `use` reader marks `bare` for every `use` impl#1 holds", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const M = `<mode:string="a"/>\n`;
+  const opts = (allowNonCompiling) => ({ filePath: "/x/app.scrml", allowNonCompiling, auxSources: {} });
+
+  test("q7 U6 / U7: `use ./lib.scrml { card }` / `use \"vendor:x\" { card }` inside <program> refuse `b`", () => {
+    for (const [label, use] of [["U6", `use ./lib.scrml { card }`], ["U7", `use "vendor:x" { card }`]]) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(`${use}\n<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  // q11 R12 (accepted over-refusal): the text reader binds only `tile`, but impl#1 holds the `use` as a
+  // `use-decl` with `names: []`, so the tree reader marks it bare and `<page>${@b}</page>` refuses `b`. Pinned
+  // so dropping the tree reader (the only thing that fails closed on a `use` form the text cannot read) shows.
+  test("q11 R12: a listed `use vendor:x { tile }` impl#1 holds is bare via the tree — `<page>${@b}</page>` refuses `b`", () => {
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`use vendor:x { tile }\n<b> = 5\n${M}<page>\${@b}</page>`), { rules: NO_TERMINATORS, ...opts(twin) });
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(HALF)]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<b:number=")]);
+    }
+  });
+});

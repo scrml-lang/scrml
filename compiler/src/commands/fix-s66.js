@@ -2113,12 +2113,16 @@ function aliasBindingNames(path, source, parseSource) {
  * B as C }` / `use vendor:x { … }` / `use ./lib.scrml { … }` / `use ../x { … }` / `use "spec" { … }` (S488 r3
  * MED-1: every specifier form — `ns:path`, relative, quoted — before or inside `<program>`) binds each listed
  * name locally — `A`, `C`, and `B` too (over-reading only refuses more) — and any of them may name a §66
- * declaration, so each is an instance name. Read from
- * impl#1's tree (`use-decl` `names`) when its front end reads the file, AND from the raw text (comments
- * and strings included; a list split over lines read whole) — whatever the `use` resolves to. `bare`: a
- * `use <specifier>` with no `{ … }` list (a wide import, §41.2), a tree node with no names, or a list entry
- * that is not `Name` / `Name as Name` — it binds names this scan cannot know: fail closed (the caller then
- * reads every non-HTML tag as a possible instance).
+ * declaration, so each is an instance name. The NAMES are read from the raw text (comments and strings
+ * included; a list split over lines read whole) — whatever the `use` resolves to. impl#1's tree yields no
+ * names (S488 r3 LOW-1): its `use-decl` `names` is always `[]` (ast-builder fills it only for a `use
+ * foreign:` sidecar, which impl#1 refuses with E-FOREIGN-SIDECAR-NOMINAL), so the tree reader's real work
+ * is to mark `bare` for ANY `use` impl#1 holds — a `use` form the text reader does not recognise still
+ * fails closed. That over-refuses a listed `use` impl#1 holds (`use vendor:x { tile }` inside `<program>`,
+ * q11 R12: `<page>${@b}</page>` refuses `b` though `page` is no listed name) — accepted, fail-closed.
+ * `bare`: a `use <specifier>` with no `{ … }` list (a wide import, §41.2), any tree `use-decl` (above), or
+ * a list entry that is not `Name` / `Name as Name` — it binds names this scan cannot know: fail closed (the
+ * caller then reads every non-HTML tag as a possible instance).
  */
 export function useBindings(path, source, parseSource) {
   const names = new Set();
@@ -2135,6 +2139,7 @@ export function useBindings(path, source, parseSource) {
   };
   const ast = frontEndMemo(path, parseSource)?.ast;
   if (ast) {
+    // in practice: every `use-decl` here marks `bare` (impl#1's `names` is `[]` — see above)
     walkAst(ast, (n) => {
       if (n.kind !== "use-decl") return;
       if (Array.isArray(n.names) && n.names.length > 0) addList(n.names.join(","));
