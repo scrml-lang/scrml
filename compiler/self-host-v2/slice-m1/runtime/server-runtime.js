@@ -1740,10 +1740,14 @@ function respond(host, status, headers, body) {
   return new globalThis.Response(body, { status, headers });
 }
 
-function jsonResponse(host, status, body, extra) {
+function jsonHeaders(extra) {
   const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
   if (extra) Object.assign(headers, extra);
-  return respond(host, status, headers, JSON.stringify(body));
+  return headers;
+}
+
+function jsonResponse(host, status, body, extra) {
+  return respond(host, status, jsonHeaders(extra), JSON.stringify(body));
 }
 
 function noContent(host) {
@@ -2245,8 +2249,15 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
           }
           healthy = healthy && gate.healthy;
         }
-        const h = healthy ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { status: "unavailable", missing: gate.missing, refused: gate.count });
-        return request.method === "HEAD" ? respond(host, h.status, h.headers, null) : h;
+        const status = healthy ? 200 : 503;
+        const body = healthy ? { status: "ok" } : { status: "unavailable", missing: gate.missing, refused: gate.count };
+        if (request.method === "GET") return jsonResponse(host, status, body);
+        // s488-rulings-a-fu (#2319 review LOW-B): `HEAD` carries every header `GET` would, its
+        // `Content-Length` included (RFC 9110 §9.3.2, §8.6 — "the size of the selected representation
+        // … that would have been sent" for GET) — the length of the body GET sends, stated here, and
+        // no body. Before: no length was given, so the host sent `Content-Length: 0`.
+        const text = JSON.stringify(body);
+        return respond(host, status, jsonHeaders({ "Content-Length": String(Buffer.byteLength(text, "utf8")) }), null);
       }
       if (conns.length > 0) {
         let admitted;

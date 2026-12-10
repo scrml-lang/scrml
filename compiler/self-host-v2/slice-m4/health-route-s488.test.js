@@ -73,6 +73,9 @@ describe("Q2 r1 — `/_scrml/health` answers GET and HEAD; other methods are 405
     const h = await srv.fetch(get("/_scrml/health", "HEAD"));
     expect(h.status).toBe(200);
     expect(h.headers["Content-Type"]).toBe("application/json");
+    // s488-rulings-a-fu (LOW-B): the length of the body GET sends
+    const g = await srv.fetch(get("/_scrml/health"));
+    expect(h.headers["Content-Length"]).toBe(String(Buffer.byteLength(await g.text(), "utf8")));
     expect(await h.text()).toBe("");
   });
   test("POST, PUT, DELETE, PATCH, OPTIONS: 405, `Allow: GET, HEAD`, the fixed body", async () => {
@@ -100,6 +103,64 @@ describe("Q2 r1 — `/_scrml/health` answers GET and HEAD; other methods are 405
     const h = await srv.fetch(get("/_scrml/health", "HEAD"));
     expect(h.status).toBe(503);
     expect(await h.text()).toBe("");
+  });
+});
+
+// s488-rulings-a-fu (#2319 r1 review LOW-B): `HEAD` carries the headers `GET` carries, its
+// `Content-Length` included (RFC 9110 §8.6: on HEAD, "the size of the selected representation …
+// that would have been sent" for GET). Pinned over a REAL `Bun.serve` host (the runtime's default
+// `respond`, a WinterCG `Response`), healthy and unhealthy, since a fake `respond` cannot show the
+// length the host puts on the wire. Red on the r1 build: HEAD answered `Content-Length: 0`.
+describe("Q2 fu — HEAD over a real Bun server: GET's headers, Content-Length included", () => {
+  // The runtime's default `respond` builds `new globalThis.Response(…)`. In a shared test process an
+  // earlier file may leave a DOM shim's `Response` there (the hook's shards do), which is not the
+  // host's; the test puts Bun's own class back for its duration (taken from a response `Bun.fetch`
+  // makes), so it measures the default `respond` over the real host.
+  const over = async (srv, fn) => {
+    const was = globalThis.Response;
+    globalThis.Response = (await Bun.fetch("data:,x")).constructor;
+    const b = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => srv.fetch(req) });
+    try { return await fn("http://127.0.0.1:" + b.port + "/_scrml/health"); } finally { b.stop(true); globalThis.Response = was; }
+  };
+  const both = async (url) => {
+    const g = await Bun.fetch(url);
+    const gBody = await g.text();
+    const h = await Bun.fetch(url, { method: "HEAD" });
+    return { g, gBody, h, hBody: await h.text() };
+  };
+  const sameHeaders = (g, h) => {
+    const pick = (r) => Object.fromEntries([...r.headers].filter(([k]) => k !== "date"));
+    expect(pick(h)).toEqual(pick(g));
+  };
+  test("healthy: 200, the same headers (Content-Length = GET's body length), no body", async () => {
+    const s = await srt();
+    const srv = s.server({}, [s.route(ROUTE, async () => 7)]);
+    await over(srv, async (url) => {
+      const { g, gBody, h, hBody } = await both(url);
+      expect([g.status, h.status]).toEqual([200, 200]);
+      expect(Number(g.headers.get("content-length"))).toBe(Buffer.byteLength(gBody, "utf8"));
+      expect(Number(g.headers.get("content-length"))).toBeGreaterThan(0);
+      expect(h.headers.get("content-length")).toBe(g.headers.get("content-length"));
+      sameHeaders(g, h);
+      expect(hBody).toBe("");
+    });
+  });
+  test("a refused database: 503, the same headers (Content-Length = GET's body length), no body", async () => {
+    const s = await srt();
+    const { SQL } = await import("bun");
+    const sql = new SQL(":memory:");
+    await sql.unsafe("CREATE TABLE orders_secret (id INTEGER, tenant_id INTEGER)");
+    const host = { connect: () => sql, log: () => {} };
+    const conn = s.connection(host, { driver: "sqlite", target: "./private-app.db", file: "app.scrml" });
+    const srv = s.server(host, [s.route(ROUTE, async () => 7)], [conn]);
+    await over(srv, async (url) => {
+      const { g, gBody, h, hBody } = await both(url);
+      expect([g.status, h.status]).toEqual([503, 503]);
+      expect(Number(g.headers.get("content-length"))).toBe(Buffer.byteLength(gBody, "utf8"));
+      expect(h.headers.get("content-length")).toBe(g.headers.get("content-length"));
+      sameHeaders(g, h);
+      expect(hBody).toBe("");
+    });
   });
 });
 
