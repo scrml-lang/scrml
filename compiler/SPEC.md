@@ -18152,7 +18152,7 @@ A non-`bind` prop is evaluated once when the component instantiates. To pass a r
 - §15.13.4 — component reactive scope (multi-instance per-component-state semantics).
 - §21 — cross-file engine import (M18) and cross-file component import (the same `import { ... }` syntax serves both vehicles).
 
-**Error code:** `E-COMPONENT-ENGINE-SCOPE` (§34) — engine declaration appears inside a component body.
+**Error code:** `E-COMPONENT-ENGINE-SCOPE` (§34) — engine declaration appears inside a component body (a component's body or any of its child fields' bodies, §66.13.4). *(Amendment S488, the parenthetical; **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs, Q8.)*
 
 #### 15.13.6 Component reactive scope under V5-strict (Stage 0b D4)
 
@@ -32461,7 +32461,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-DERIVED-ENGINE-NO-WRITE | §51.0.J | Direct write to the auto-declared variable of a derived engine. Derived-engine variables are read-only. | Error |
 | E-DERIVED-ENGINE-INITIAL-ABSENT | §51.0.J | (S90 rename — M-7C-D-12 Track 4 / OQ-6) `derived=expr` returns scrml-absence (`not`) when the source is in its initial state. The derived engine has no initial variant to enter. Add a default arm or use a wildcard arm in the derivation. **Pre-S90 name:** `E-DERIVED-ENGINE-INITIAL-UNDEFINED` (renamed for §42.8 "No scrml program SHALL directly emit JavaScript `undefined`" alignment; the runtime condition is scrml-absence, not JS-`undefined`). | Error |
 | E-DERIVED-ENGINE-CIRCULAR | §51.0.J | Chained derivation (engine A → engine B → engine A) forms a cycle. Detected at compile time by the dependency-graph machinery (§31). Break the cycle. | Error |
-| E-COMPONENT-ENGINE-SCOPE | §51.0.K | A component declaration body contains an `<engine>` element. Engines are singletons; instantiating a component multiple times would produce multiple "singletons", violating the invariant. Use plain reactive cells inside components, or define the engine outside the component. ALSO (S439 ruling #10): an `<engine>` inside an `<each>` row template (a row is a multi-instance context); the message names the per-row form — an ordinary declaration, keyed per row (§66.7.3). Emitted by impl#1 for the `<each>`-row case since S469 (component-body case emitted at `compiler/src/symbol-table.ts:9182`; `<each>`-row case emitted at `compiler/src/symbol-table.ts:9307`). | Error |
+| E-COMPONENT-ENGINE-SCOPE | §51.0.K | A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears inside a multi-instance declaration (a component's body or any of its child fields' bodies, §66.13.4) or an `<each>` row template (S439 #10, S440 #11). *(Amendment S488 — this first sentence; **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q8, owner-delegated, on the owner veto list) · supersedes: "A component declaration body contains an `<engine>` element." · **Direction of change:** inert in the SPEC (§66.13.4 already states the invariant for any `single` declaration inside a multi-instance declaration); on the bootstrap an `<engine>` in a component's child field's body is still `E-DECL-STATE-CHILD`, gap `g-boot-engine-scope-child-field-body-s488`.)* Engines are singletons; instantiating a component multiple times would produce multiple "singletons", violating the invariant. Use plain reactive cells inside components, or define the engine outside the component. ALSO (S439 ruling #10): an `<engine>` inside an `<each>` row template (a row is a multi-instance context); the message names the per-row form — an ordinary declaration, keyed per row (§66.7.3). Emitted by impl#1 for the `<each>`-row case since S469 (component-body case emitted at `compiler/src/symbol-table.ts:9182`; `<each>`-row case emitted at `compiler/src/symbol-table.ts:9307`). | Error |
 | E-ENGINE-MOUNT-NOT-ENGINE | §51.0.D, §21.8 | A self-closing tag `<EngineName/>` mounts an imported binding whose source export is NOT an engine (e.g., a component, channel, type, function, or arbitrary const). Cross-file engine mount via `<EngineName/>` requires the imported name to be the variable of an exported `<engine>` declaration. Either import an engine binding from the source file, or use the appropriate mount form for the imported kind (e.g., component instantiation for components, expression read for const values). (Catalog addition S68 — A1b B14.) | Error |
 | E-ENGINE-STATE-CHILD-MISSING | §51.0.B, §51.0.F | A variant of the engine's `for=Type` has no matching state-child tag in the engine body. Per §51.0.F, every variant must have a corresponding state-child (`<Variant>...</>`) — exhaustiveness over the variant set is what gives `<engine>` its compile-time guarantees. Add the missing `<Variant>` state-child(ren). (Catalog addition S68 — A1b B15.) | Error |
 | E-ENGINE-STATE-CHILD-INVALID-VARIANT | §51.0.B | A state-child tag in the engine body does not match any variant of the engine's `for=Type`. State-child tags are PascalCase variant names; `<UnknownTag>` inside an `<engine for=MarioState>` is rejected because `UnknownTag` is not a `MarioState` variant. Either rename the tag to a valid variant or add the variant to the type. (Catalog addition S68 — A1b B15.) | Error |
@@ -52700,6 +52700,32 @@ prior `bun scrml migrate --fix` flag-overload is itself SOFT-DEPRECATED in favou
   `scrml fix` rule (a spec'd-but-unverified `--fix` claim does not satisfy the gate).
   Removing a codemod-less form forces hand-migration on every adopter site at the major
   boundary — exactly the friction the split exists to dissolve.
+- **Verified-landed.** *(Amendment S488.)* A `scrml fix` rule is **verified-landed** for a form
+  when all of these hold:
+  1. it is merged on the main line with its tests;
+  2. it rewrites EVERY shape the form's mapping defines (the mapping is what the form's home
+     section says the form becomes — for a §66 form, its §66.21 row and the sections that row
+     cites), and each shape is pinned by a test whose rewritten output compiles and means what the
+     original meant (the same behaviour, not merely the same diagnostics);
+  3. every site of the form in the tracked corpus is rewritten by it, or sits in a file `scrml
+     fix` refuses for an unrelated error ("A file that does not compile is refused", below).
+
+  A rule that refuses a shape of its form BY NAME (it reports the shape and leaves it for
+  hand-migration) is *landed*, not verified-landed, for that form: the form stays unscheduled
+  unless a designer-card ruling (the escape hatch, next bullet) covers that shape, or a ruling
+  moves the shape out of the form's mapping. A test that only counts corpus sites does not pin a
+  shape — a form with no corpus sites still needs a test per shape. A form whose shapes are
+  rewritten by several rules is verified-landed only when every one of those rules is.
+  *(**Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q10, owner-delegated, on
+  the owner veto list) · supersedes: nothing (the gate named "verified-landed" without defining
+  it; §66.21 already calls a rule with by-name refusals partial) · **Direction of change:** a
+  stricter reading of the gate, with no form moved: §63.7 schedules no form today (every remaining
+  one is soft and unscheduled; the pre-1.0 `<machine>` removal there is not a §63.4 scheduling, as
+  §63.7 says). The `<engine>` form
+  (§66.21) is served by two rules, `engine-simple` and `engine-machine`; `engine-machine` refuses
+  shapes by name (§66.21's engine row) and reaches 0 corpus sites (measured S488 over the 156
+  engine-bearing corpus files: 0 applied, 0 blocked), so a corpus count says nothing about it and
+  the form stays unscheduled.)*
 - **The escape hatch:** a form MAY be removed without a codemod ONLY by an explicit
   **designer-card** ruling (the form is rare / zero-corpus / hand-migration is trivial),
   recorded as a version-event decision. Without that waiver, a no-codemod form stays
