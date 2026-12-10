@@ -28160,8 +28160,8 @@ ${
     // locals and loop binders (a lambda's inside one included) are judged where they are resolved
     // (localCellClash — resolveLocal, resolveForLocal, resolveIter: "a for-of binder is a function-body
     // const/let"); a run or a handler is not a function body (isFnCtx), so its locals were never asked.
-    // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — dupConsts reports them
-    // (§7.6.1), so `top` is false for a run and they are not re-reported here. A runtime `^{}` block is
+    // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — fileNameClashes reports them
+    // beside a cell (E-SCOPE-010, §7.6; S488 Q4), so `top` is false for a run and they are not re-reported here. A runtime `^{}` block is
     // not walked: it is emitted as a function whose captured bindings exclude cells, and "A body-LOCAL of
     // any name (a `let` / `const` the body itself declares) is admitted" (§22.12, S458 review round 3).
     // A parameter (a lambda's included) is never a local here (S488 Q3, ruled: a name the caller supplies is legal).
@@ -43732,7 +43732,7 @@ ${
     //     name — a user declaration, a type, a function, a constant, in any
     //     pairing (`<card>` beside `fn card`, `type T` beside `fn T`, two
     //     declarations, two types): E-SCOPE-010 (§7.6, ruled S473 "`<card>`
-    //     beside `fn card`: REFUSED") — fileNameClashes, dupConsts;
+    //     beside `fn card`: REFUSED") — fileNameClashes (a constant or body-top local beside a cell too, S488 Q4);
     //   - s474 (door 3, "Same-name components across files, and two files
     //     exporting one name: INTERIM … always per-file qualified"): two files
     //     may each declare or export one name — a component included; a user
@@ -43764,7 +43764,7 @@ ${
     }
 
     fn checkScopes(files: FileAst[], t: Tables, lk: Linkage) -> Diag[] {
-        let out: Diag[] = dupFields(files, t, lk).concat(dupDecls(files, t, lk)).concat(builtinRedeclares(t)).concat(fileNameClashes(files, t, lk)).concat(dupFns(t)).concat(reservedFns(t)).concat(dupHandles(files, t, lk)).concat(dupConsts(files, t));
+        let out: Diag[] = dupFields(files, t, lk).concat(dupDecls(files, t, lk)).concat(builtinRedeclares(t)).concat(fileNameClashes(files, t, lk)).concat(dupFns(t)).concat(reservedFns(t)).concat(dupHandles(files, t, lk));
         for (const f of files) {
             for (const af of allFnItems(f.items)) {      // s477: a nested function's body too
                 out = out.concat(dupParams(f.path, af.params));
@@ -43968,8 +43968,7 @@ ${
     // Each binding after the first of a clash gets ONE report, here, unless:
     //   - another pass already reports AT it (s473 r2 review LOW-1: no two reports
     //     at one span): dupFns (a later function in one file),
-    //     dupFields (a later cell, or a cell named like a visible declaration),
-    //     dupConsts (a constant beside a cell of its file, E-NAME-COLLIDES-STATE);
+    //     dupFields (a later cell, or a cell named like a visible declaration);
     //   - its file imports the name (from a user or a stdlib file) and it is a
     //     kind linkage knows: linkage's report at the import is the one ("an
     //     imported name colliding with a local declaration stays E-SCOPE-010").
@@ -43977,7 +43976,10 @@ ${
     //     name, from ANY source, is reported here, at the cell (review MED-1);
     //   - every earlier binding it clashes with is a pair another pass reports
     //     (an OWNED pair): a cell and a visible declaration (dupFields, at the
-    //     cell), a constant and a cell of one file (dupConsts, at the constant).
+    //     cell). S488 Q4 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): a file-scope
+    //     constant or body-top local beside a cell of its file is E-SCOPE-010 HERE (§7.6:
+    //     two file-scope bindings of one name) — was dupConsts' E-NAME-COLLIDES-STATE;
+    //     inside a body the local stays E-NAME-COLLIDES-STATE (localCellClash, cellClashesIn).
     // One owned pair never hides an unowned one (review LOW-1). The report names
     // the first binding it clashes with, by file:line:col (review LOW-5). A local,
     // a parameter, a loop binder shadow (§7.3.3) and are never compared; a host
@@ -44143,11 +44145,11 @@ ${
 
     // A pair another rule owns, or no clash: two locals of ONE run (blockRedeclares —
     // E-SCOPE-REDECLARE); two locals of two different `<page>`s (a page is its own route
-    // region, so neither is in scope in the other); a local beside a cell
-    // (E-NAME-COLLIDES-STATE, §7.6.1). `nid` of a "local" is its run's start.
+    // region, so neither is in scope in the other). `nid` of a "local" is its run's start.
+    // (S488 Q4, ruling:user-voice-scrml.md-S488-s487-qs-your-recs: a local beside a cell is no
+    // longer owned elsewhere — both are file-scope bindings, E-SCOPE-010 here, §7.6.)
     fn runLocalPairOwned(files: FileAst[], m: FileName, n: FileName) -> boolean {
         if (m.kind != "local" && n.kind != "local") return false;
-        if (m.kind == "cell" || n.kind == "cell") return true;
         if (m.kind == "local" && n.kind == "local") {
             if (m.nid == n.nid) return true;
             const pm: int = pageIndexAt(files, m.file, m.span.start);
@@ -44166,12 +44168,6 @@ ${
             return false;
         }
         // (a declaration: dupDecls reports only a CROSS-file pair — s474 — which never clashes here)
-        if (n.kind == "const") {
-            for (const m of ns) {
-                if (m.kind == "cell" && m.file == n.file && m.name == n.name) return true;
-            }
-            return false;
-        }
         if (n.kind == "cell") {
             for (const m of ns) {
                 if (m.kind == "cell" && m.file == n.file && m.name == n.name && m.span.start < n.span.start) return true;
@@ -44184,7 +44180,6 @@ ${
     // Is the clash of the earlier `m` with `n` reported by another pass (an OWNED pair)?
     fn pairOwned(files: FileAst[], lk: Linkage, t: Tables, m: FileName, n: FileName) -> boolean {
         if (m.kind == "cell" && n.kind == "decl" && visibleDeclNamed(lk, t, m.file, m.name)) return true;
-        if (m.kind == "const" && n.kind == "cell" && m.file == n.file) return true;
         return false;
     }
 
@@ -44595,41 +44590,6 @@ ${
                 let kw: string = "function";
                 if (f.pure) kw = "fn";
                 out = out.concat([mkDiag(f.file, f.span, "E-RESERVED-IDENTIFIER", "`" + kw + " reset` — `reset` is a reserved identifier: `reset(@cell)` is a language keyword (§6.8.2), and a function of that name would shadow it. Rename the function (`resetAll`, `clearForm`, …)")]);
-            }
-        }
-        return out;
-    }
-
-    // s472 — a file-scope constant beside a program cell of its name in the same
-    // file: §1.6 "Local names cannot shadow registered state names — attempting
-    // to declare a local variable with the same name as a registered state cell
-    // is `E-NAME-COLLIDES-STATE`"; §7.6.1: "A V5-strict structural cell `<x>` and
-    // a local `let x` cannot coexist in the same file scope." Every other
-    // file-scope collision of a constant (another constant, a function, a type, a
-    // user declaration) is E-SCOPE-010 in fileNameClashes, once per later binding
-    // (§7.6, S473; s473 review LOW-1); an IMPORT of the name is linkage's. A
-    // function-body local or a parameter of the name SHADOWS it (§7.6 "scoped to
-    // that function"; §7.3.3 shadowing in a nested scope is legal) — no report.
-    fn dupConsts(files: FileAst[], t: Tables) -> Diag[] {
-        let out: Diag[] = [];
-        for (const c of t.consts) {
-            for (const d of t.decls) {
-                if (d.file == c.file && d.sym.id == t.program.id) {
-                    for (const fi of d.fields) {
-                        if (fi.sym.hint == c.name) out = out.concat([mkDiag(c.file, c.span, "E-NAME-COLLIDES-STATE", "`" + c.name + "` is also a cell of the program (`@" + c.name + "`, at " + placeIn(files, c.file, fi.span.start) + ") — a local name cannot take the name of a registered state cell (§1.6, §7.6.1); rename one")]);
-                    }
-                }
-            }
-        }
-        // s478-boot-run-locals: a body-top statement's top-level local is file-scope too
-        // (owner ruling S478) — §7.6.1 "cannot coexist in the same file scope"
-        for (const l of runLocalNames(files)) {
-            for (const d2 of t.decls) {
-                if (d2.file == l.file && d2.sym.id == t.program.id) {
-                    for (const fi2 of d2.fields) {
-                        if (fi2.sym.hint == l.name) out = out.concat([mkDiag(l.file, l.span, "E-NAME-COLLIDES-STATE", "`" + l.name + "` is also a cell of the program (`@" + l.name + "`, at " + placeIn(files, l.file, fi2.span.start) + ") — a body-top statement's top-level local is a file-scope binding (§7.6, owner ruling S478), and a local name cannot take the name of a registered state cell (§1.6, §7.6.1); rename one")]);
-                    }
-                }
             }
         }
         return out;

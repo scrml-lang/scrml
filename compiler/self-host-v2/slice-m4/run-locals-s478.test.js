@@ -132,8 +132,9 @@ describe("§7.6 — ordering, nesting, names", () => {
     expect(codes(run(P(`function token() -> string { return "t"; }\n\${ lin token = "a"; }\n<p>\${token}</p>`)))).toEqual(["E-SCOPE-010"]);
   });
 
-  test("beside a cell of its name: E-NAME-COLLIDES-STATE (§7.6.1)", () => {
-    expect(codes(run(P(`let <token:int=0/>\n\${ lin token = "a"; }\n<p>\${token}</p>`)))).toEqual(["E-NAME-COLLIDES-STATE"]);
+  // S488 Q4 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): two file-scope bindings of one name — §7.6's code
+  test("beside a cell of its name: E-SCOPE-010 (§7.6, S488 Q4; was E-NAME-COLLIDES-STATE)", () => {
+    expect(codes(run(P(`let <token:int=0/>\n\${ lin token = "a"; }\n<p>\${token}</p>`)))).toEqual(["E-SCOPE-010"]);
   });
 });
 

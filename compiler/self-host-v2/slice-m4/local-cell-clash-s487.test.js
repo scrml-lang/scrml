@@ -15,7 +15,8 @@
 //           the name of a reactive cell in scope is `E-NAME-COLLIDES-STATE` (§6.1.3), exactly as at file scope.
 //           *(Parameters and nested `function` declarations are not decided by this ruling.)*"
 // A function body's locals and loop binders were already refused (localCellClash); a run's TOP-LEVEL local is
-// a file-scope binding (owner ruling S478) and keeps its dupConsts report. A parameter stays legal.
+// a file-scope binding (owner ruling S478) and keeps its one file-scope report — E-SCOPE-010 since S488 Q4
+// (fileNameClashes; was dupConsts' E-NAME-COLLIDES-STATE). A parameter stays legal.
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
@@ -76,16 +77,26 @@ describe("s487-analyze-next4 — unchanged", () => {
   test("a nested local or a binder of another name compiles", () => {
     for (const logic of [`if (true) { const w = 1; }`, `for (const w of [1]) { const u = w; }`]) expect(codes(P(logic))).toEqual([]);
   });
-  test("the run's top-level local keeps its one file-scope report (dupConsts), not a second", () => {
-    for (const logic of [`const v = 1;`, `if (true) { } const v = 1;`]) {
+  // S488 Q4 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): a file-scope binding beside a cell of its name is
+  // §7.6's E-SCOPE-010 (two file-scope bindings of one name), reported once at the LATER binding, naming the earlier
+  test("the run's top-level local keeps its one file-scope report — E-SCOPE-010 (S488 Q4), not a second", () => {
+    for (const logic of [`const v = 1;`, `if (true) { } const v = 1;`, `let v = 1;`]) {
       const r = errs(P(logic));
-      expect(r.map((d) => d.code)).toEqual([C]);
-      expect(r[0].message).toContain("is also a cell of the program");
+      expect(r.map((d) => d.code)).toEqual(["E-SCOPE-010"]);
+      expect(r[0].message).toMatch(/^`v` is already bound in this file by the (constant|body-top local) `v`/);   // at the cell
     }
-    // a bare body-top run (§40.8) — no `\${ }`
+    // a bare body-top run (§40.8) — no `\${ }` — AFTER the cell: reported at the local, naming the cell
     const r2 = errs(`<program>\n<v="x"/>\nconst v = 1;\n<p>\${@v}</p>\n</program>\n`);
-    expect(r2.map((d) => d.code)).toEqual([C]);
-    expect(r2[0].message).toContain("is also a cell of the program");
+    expect(r2.map((d) => d.code)).toEqual(["E-SCOPE-010"]);
+    expect(r2[0].message).toContain("`v` is already bound in this file by the cell `@v`");
+    // a file-scope constant outside `<program>`, beside a program cell
+    const r3 = errs(`\${ const v = 1; }\n<program>\n<v="x"/>\n<p>\${@v}</p>\n</program>\n`);
+    expect(r3.map((d) => d.code)).toEqual(["E-SCOPE-010"]);
+    expect(r3[0].message).toContain("the constant `v`");
+  });
+  test("inside a body the local stays E-NAME-COLLIDES-STATE (S488 Q4)", () => {
+    expect(codes(P(`if (true) { const v = 1; }`))).toEqual([C]);
+    expect(codes(P(`function f() { const v = 1; }`, `\n<button onclick=\${f()}>b</button>`))).toEqual([C]);
   });
   test("a function body's local and loop binder keep their one report", () => {
     expect(codes(P(`function f() { if (true) { const v = 1; } }`, `\n<button onclick=\${f()}>b</button>`))).toEqual([C]);
@@ -94,7 +105,7 @@ describe("s487-analyze-next4 — unchanged", () => {
   test("a runtime `^{}` block's local is not judged (§22.12: \"A body-LOCAL of any name … is admitted\")", () => {
     expect(codes(`<program>\nlet <v:string="x"/>\n<div id="o">^{ if (true) { let v = "a"; meta.emit("<p>" + v + "</p>"); } }</div>\n<p>\${@v}</p>\n</program>\n`)).not.toContain(C);
   });
-  test("a parameter named like a cell stays legal (S487 ⚑ OPEN: not refused)", () => {
+  test("a parameter named like a cell stays legal (S488 Q3: a name the caller supplies)", () => {
     expect(codes(P(`function f(v: int) -> int { return v; }`, `\n<p>\${f(1)}</p>`))).toEqual([]);
   });
 });
