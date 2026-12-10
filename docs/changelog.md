@@ -2,6 +2,16 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S487 continuation — 2026-12-07 → 12-09 (bryan · theRog): §51.0.F.2 guarded `rule=` edges (SPEC + bootstrap + `scrml fix` mapping), contextual `match` (§18.2), §6.1.3 / §7.6 locals named like a cell (translator + bootstrap analyze), `break`/`continue` out of a `!{}` arm, runtime owed-seed settle, CI slices 3 legs; 22 PRs + bot regens; bootstrap conformance PASS 978
+
+- **Guarded edges:** #2275 #2283 SPEC §51.0.F.2 (`given (…)` per target, payload bindings, §66.21 arrow-body mapping) · #2281 bootstrap end to end · #2280 `scrml fix` maps §51.3 arrow bodies · #2289 #2292 a waiting guard is §13.7 E-VALUE-SERVER-CALL.
+- **Bootstrap parse/analyze:** #2276 `.5`/`-.5` arm patterns (Q8) · #2277 analyze folds + allExprsIn 2^N · #2290 `match` contextual keyword + valueless declaration bodies · #2299 locals named like a cell outside functions, exhaustive statement match leaves · #2302 numLike pins · #2303 (in flight) component handler locals, one-expression handlers, arm-binder INTERIM, break/continue out of `!{}`.
+- **Runtime:** #2294 `Cell.land` settles an owed seed before a write (engine watches start).
+- **`scrml fix` (Track M):** #2293 help names every rule, §7.6 destructuring/lin/split bindings · #2300 consistent §6.1.3 local-clash refusals, fail-closed text scan (strings, templates, regexes, comments), enum T.X scoped to the file.
+- **SPEC / conformance / docs:** #2278 #2288 #2296 (§7.2.1 BigInt row, §6.1.3/§7.6 ⚑ OPEN boxes) · #2304 `not -5` gap (binary reading).
+- **CI:** #2305 `slices` 2 → 3 legs (leg 2 hit the 25-min timeout).
+- **PA-ruled (veto list, user-voice):** match-unary-subject INTERIM · twin-error-carry · loop binders = E-NAME-COLLIDES-STATE · counted-head `in` INTERIM. 13 owner questions open (hand-off §3).
+
 ## S487 — 2026-12-06 → 12-07 (bryan · theRog): bootstrap SQLite ownership + data root (§8.1.1/§47.14) with a per-database seed gate, parse/lex hygiene (ECMAScript whitespace, invisible chars named, typeof/in/instanceof read, `.5`), analyze folds, iterative lower gate walk, translator rounds (reset-on, idempotence, node-keyed tables, untyped value `match`, §7.6 duplicates), conformance case migration (Track M), seven owner rulings applied after full re-verification; 16 PRs + bot regens; bootstrap conformance PASS 942 → ~960 (+8 pending in #2269)
 
 - **Bootstrap SQLite:** #2251 ownership (only an owning handle creates; referencing handle fails loudly; SCRML_DATA_DIR) · #2256 seed gate (empty/half seed stays awaiting; inspected file IS the served file — admitSeed; moved build per-use; W-DB-PATH-RESOLVES-ELSEWHERE; item 4 reverted to 500 per ruling Q7 — the PR title is stale) · #2262 adopt replaces, tenantScan no-write read, async seed busy wait, un-adopted close without checkpoint (its admit fast path reverted after a HIGH).
