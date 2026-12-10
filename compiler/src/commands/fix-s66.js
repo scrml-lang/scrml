@@ -134,6 +134,7 @@ import { fixTerminators, logicBlockStatements, seedPrefixUnits } from "./fix-ter
 import { fixLoops, LOOP_RULES } from "./fix-loops.js";
 import { writeScratchProject, errorSeverityCodes, scratchRefusalReason } from "./fix-verify-shared.js";
 import { compileScrml } from "../api.js";
+import { isHtmlElement } from "../html-elements.js";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, relative, isAbsolute, sep } from "node:path";
@@ -2098,6 +2099,45 @@ function aliasBindingNames(path, source, parseSource) {
 }
 
 /**
+ * The names a file's §41.2 `use` declarations bind (S488 r2 MED-2, s66ReadsNothing): `use scrml:ui { A,
+ * B as C }` / `use vendor:x { … }` binds each listed name locally — `A`, `C`, and `B` too (over-reading
+ * only refuses more) — and any of them may name a §66 declaration, so each is an instance name. Read from
+ * impl#1's tree (`use-decl` `names`) when its front end reads the file, AND from the raw text (comments
+ * and strings included; a list split over lines read whole) — whatever the `use` resolves to. `bare`: a
+ * `use ns:path` with no `{ … }` list (a wide import, §41.2), a tree node with no names, or a list entry
+ * that is not `Name` / `Name as Name` — it binds names this scan cannot know: fail closed (the caller then
+ * reads every non-HTML tag as a possible instance).
+ */
+function useBindings(path, source, parseSource) {
+  const names = new Set();
+  let bare = false;
+  const addList = (list) => {
+    for (const piece of list.split(",")) {
+      const t = piece.trim();
+      if (t === "") continue;
+      const pm = /^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/.exec(t);
+      if (!pm) { bare = true; continue; }
+      names.add(pm[1]);
+      if (pm[2]) names.add(pm[2]);
+    }
+  };
+  const ast = frontEndMemo(path, parseSource)?.ast;
+  if (ast) {
+    walkAst(ast, (n) => {
+      if (n.kind !== "use-decl") return;
+      if (Array.isArray(n.names) && n.names.length > 0) addList(n.names.join(","));
+      else bare = true;
+    });
+  }
+  for (const m of source.matchAll(/(?<![\w$.@-])use\s+[A-Za-z_$][\w$-]*\s*:/g)) {
+    const lm = /^\s*[^\s{}<>;'"`]*\s*\{([^{}]*)\}/.exec(source.slice(m.index + m[0].length));
+    if (lm) addList(lm[1]);
+    else bare = true;
+  }
+  return { names, bare };
+}
+
+/**
  * Is every §66 declaration in `entries` (`{ path, source, parseSource? }` — each project file) one
  * that reads NOTHING — no cell, no local, no function — save `reset-on=[…]` entries? A §66 declaration hides from impl#1 what it reads (impl#1's tree holds it as
  * a markup element), so an undecided `int`-valued cell is refused wherever one MAY stand (HALF_MIGRATED,
@@ -2191,11 +2231,19 @@ function s66ReadsNothing(entries) {
   // as tile }` then `<tile a=@b/>`, a re-export `export { card as tile }` — so every name an import or a
   // local `export { X as Y }` binds, in any project file, is an instance name too (`aliasBindingNames`;
   // never narrowed by where the import resolves — fail closed).
+  // S488 r2 MED-2: a §41.2 `use ns:x { A, B as C }` binds its listed names the same way (`useBindings`); a
+  // BARE `use ns:x` (no list) binds names nothing here can know — then every tag that is not an HTML
+  // element is a possible instance (the `program` root's opener only: its body is the file).
+  let bareUse = false;
   for (const { path, source: s, parseSource } of entries) {
     if (typeof s !== "string") continue;
     for (const name of aliasBindingNames(path, s, parseSource ?? s)) declared.add(name);
+    const ub = useBindings(path, s, parseSource ?? s);
+    for (const name of ub.names) declared.add(name);
+    if (ub.bare) bareUse = true;
   }
-  if (declared.size === 0) return true;
+  const isHtmlName = (name) => name === name.toLowerCase() && isHtmlElement(name);
+  if (declared.size === 0 && !bareUse) return true;
   for (const { path, source: s } of entries) {
     if (typeof s !== "string") continue;
     // a file with no §66 opener of its own reads `T.X` against no enum (fail closed: `T.X` refuses)
@@ -2203,7 +2251,7 @@ function s66ReadsNothing(entries) {
     // (`<m.card …>`: a namespace import's `m` — its opener is read whole, or refused when it does not scan)
     // (`< card …>` / `<*\ncard …>`: the deprecated whitespace opener is the same instance — §4.3 / §4.12)
     for (const m of s.matchAll(/<\s*\*?\s*([A-Za-z_$][\w$]*)(?=[\s/>.])/g)) {
-      if (!declared.has(m[1])) continue;
+      if (!declared.has(m[1]) && !(bareUse && !isHtmlName(m[1]))) continue;
       const op = scanOpener(s, m.index);
       if (!op) return false;
       if (!op.selfClosing && /^\s*=(?!=)/.test(s.slice(op.end))) continue; // legacy `<N …> = v`
@@ -2214,6 +2262,8 @@ function s66ReadsNothing(entries) {
         if (!fm || (fm[1] !== undefined && !noRead(fm[1]))) return false;
       }
       if (op.selfClosing) continue;
+      // a bare `use`'s `program`: the file root, never an instance — its attributes are read, its body is the file
+      if (m[1] === "program" && !declared.has(m[1])) continue;
       const end = elementEnd(s, op);
       if (end < 0) return false;
       if (/[@`]|\$\{|[\w$]\s*\(/.test(s.slice(op.end, end))) return false;

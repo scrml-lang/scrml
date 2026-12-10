@@ -4524,4 +4524,51 @@ describe("§38e S488 r2 — whitespace openers, `use` bindings, block-local `typ
       expect([t, hasS66Opener(t)]).toEqual([t, false]);
     }
   });
+
+  // MED-2: §41.2 `use ns:x { A, B as C }` binds each listed name locally — any may name a §66 declaration,
+  // so each is an instance name (tree + raw text, a list split over lines). A BARE `use ns:x` binds names
+  // nothing can know: any non-HTML tag holding a read then refuses (fail closed).
+  test("MED-2 (q2 2d/2e): a `use vendor:x { card }` / `use scrml:ui { card }` / multi-line `{ …, card as tile }` instance refuses `b`", () => {
+    const cases = [
+      ["2d", `use vendor:x { card }\n<b> = 5\n<mode:string="a"/>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["2e", `use scrml:ui { card }\n<b> = 5\n<mode:string="a"/>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["multi-line alias", `use scrml:ui {\n  Button,\n  card as tile\n}\n<b> = 5\n<mode:string="a"/>\n<tile a=@b/>\n<p>\${@b}</p>`],
+      ["in logic", `\${ use vendor:x { card } }\n<b> = 5\n<mode:string="a"/>\n<card a=@b/>\n<p>\${@b}</p>`],
+    ];
+    for (const [label, body] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(body), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  test("MED-2: a BARE `use scrml:ui` (no list) refuses when a non-HTML tag holds a read; with none it still converts (control)", () => {
+    for (const [label, inst] of [["attr", `<Widget a=@b/>`], ["body", `<Widget>\${@b}</Widget>`], ["lower", `<card a=(@b)/>`], ["star", `<*card a=@b/>`]]) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(`use scrml:ui\n<b> = 5\n<mode:string="a"/>\n${inst}\n<p>\${@b}</p>`), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+      }
+    }
+    // control: the same bare `use`, every non-HTML tag reading nothing (HTML tags and the `program` root
+    // holding reads are not instances)
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`use scrml:ui\n<b> = 5\n<mode:string="a"/>\n<Widget a=1/>\n<p>\${@b}</p>`), { rules: NO_TERMINATORS, ...opts(twin) });
+      expect([twin, reasons(r)]).toEqual([twin, ""]);
+      expect(r.output).toContain("<b:number=5/>");
+    }
+  });
+
+  // LOW-1 (accepted, fail-closed): an import / field named like an HTML element makes that element's every
+  // use an instance name — `<label>${@b}</label>` beside `import { label }` refuses `b`. Over-refusal by design.
+  test("LOW-1 (q2 2i, accepted over-refusal): an HTML-named import `label` refuses `b` read in `<label>`", () => {
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`import { label } from './l.scrml'\n<b> = 5\n<mode:string="a"/>\n<label>\${@b}</label>`), { rules: NO_TERMINATORS, ...opts(twin, { "/x/l.scrml": "export const label = 1\n" }) });
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(HALF)]);
+      expect(r.output).toContain("<b> = 5");
+    }
+  });
 });
