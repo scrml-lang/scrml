@@ -2768,6 +2768,34 @@ describe("§30 S487 — a §66 declaration that reads nothing does not half-migr
     expect(reasons30(ok)).toBe("");
   });
 
+  // s487-fix-translator6 (#2293 NIT-2 residue): `T.X` clears only for an enum `T` the opener's OWN file
+  // declares or named-imports from a project file that exports it — not one any project file declares.
+  describe("`T.X` reads an enum only in scope of the opener's file (enumsInScope)", () => {
+    const LIB = "${ export type Phase:enum = { A, B } }\n";
+    const opener = (pre, t = "Phase") => wrapP(`${pre}<n> = 5\nlet <ph:${t}=${t}.A/>\n<p>\${@n}</p>`);
+    const IMP = `\${ import { Phase } from "./lib.scrml" }\n`;
+    const CASES = {
+      // [source, auxSources, clears]
+      declaredInAnUnimportedFile: [opener(""), { "lib.scrml": LIB }, false],
+      importedByAnotherFileOnly: [opener(""), { "lib.scrml": LIB, "other.scrml": IMP }, false],
+      imported: [opener(IMP), { "lib.scrml": LIB }, true],
+      importedAlias: [opener(`\${ import { Phase as P } from "./lib.scrml" }\n`, "P"), { "lib.scrml": LIB }, true],
+      aliasUsedByItsImportedName: [opener(`\${ import { Phase as P } from "./lib.scrml" }\n`), { "lib.scrml": LIB }, false],
+      importedButNotExported: [opener(IMP), { "lib.scrml": "${ type Phase:enum = { A, B }\n export const x = 1 }\n" }, false],
+      exportedByALocalList: [opener(IMP), { "lib.scrml": "${ type Phase:enum = { A, B }\n export { Phase } }\n" }, true],
+      exportedInAComment: [opener(IMP), { "lib.scrml": "${ // export type Phase:enum = { A }\n const Phase = { A: 5 }\n export { Phase } }\n" }, false],
+      importedNamespace: [opener(`\${ import * as Phase from "./lib.scrml" }\n`), { "lib.scrml": LIB }, false],
+    };
+    for (const [name, [src, aux, clears]] of Object.entries(CASES)) {
+      test(`${name}: ${clears ? "clears" : "keeps the S486 over-refusal"}`, () => {
+        const r = fix(src, { auxSources: aux, verify: false });
+        expect([name, r.output.includes("<n:number=5/>")]).toEqual([name, clears]);
+        expect([name, reasons30(r).includes("int`-valued cell")]).toEqual([name, !clears]);
+        expect(fix(r.output, { auxSources: aux, verify: false }).output).toBe(r.output);
+      });
+    }
+  });
+
   test("a §66 engine whose body holds a parenthesised variant set (`rule=(.A | .B)`, §51) reads nothing — not a call (conformance reset-on-engine-refused-*)", () => {
     const src = wrapP(`type Order:enum = { Draft, Placed, Shipped }\n<customer> = 0\n<order:Order=.Draft single reset-on=[@customer]>\n  <Draft rule=.Placed/>\n  <Placed rule=(.Shipped | .Draft)/>\n  <Shipped/>\n</>\n<p>\${@customer}</p>`);
     expect(twice30(src).output).toContain("let <customer:number=0/>");
@@ -2968,43 +2996,136 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
   ];
   const CODE = "§6.1.3: E-NAME-COLLIDES-STATE"; // the verify mode also reports impl#1's own E-NAME-COLLIDES-STATE (cannot verify)
+  const TEXT_WHAT = "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)";
+  // [local, what, verdict] — verdict: "collides" (impl#1 itself raises E-NAME-COLLIDES-STATE: let
+  // through in twin mode only), "local" (§6.1.3 E-NAME-COLLIDES-STATE, but impl#1 compiles it or rejects it
+  // with another code: refused in EVERY mode), "undecided" (no ruling decides it: refused in every mode,
+  // named so). A local starting `<` is a markup line, else it stands in a `${ … }` on line 2.
   const CASES = {
     // impl#1 itself raises E-NAME-COLLIDES-STATE on this source (§6.1.3; the bootstrap rejects the
     // rewritten output with the same code) — before r1 the cell was rewritten (#2267 NIT-1's pin).
     // Refused in verify / review; in twin mode the cell is rewritten and the error carries (r2).
-    fnLocal: ["function f() { const v = 1; return v }", "a `const`", true],
-    fnNestedIf: ["function f() { if (true) { let v = 2 } }", "a `let`", true],
-    fnNestedFnLocal: ["function f() { function g() { const v = 1; return v } return 1 }", "a `const`", true],
-    ifConst: ["if (true) { const v = 1 }", "a `const`", true],
-    whileLet: ["while (false) { let v = 1 }", "a `let`", true],
-    whileTilde: ["while (false) { v = 1 }", "a `name = …` binding", true],
-    ifLin: ["if (true) { lin v = 1 }", "a `lin`", true],
-    fnLin: ["function f() { lin v = 5; return v }", "a `lin`", true],
-    ifDestr: ["if (true) { const { v } = { v: 1 } }", "a `const`", true],
-    matchArm: ["match (1) { 1 => { const v = 1 } }", "a `const`", true],
+    fnLocal: ["function f() { const v = 1; return v }", "a `const`", "collides"],
+    fnNestedIf: ["function f() { if (true) { let v = 2 } }", "a `let`", "collides"],
+    fnNestedFnLocal: ["function f() { function g() { const v = 1; return v } return 1 }", "a `const`", "collides"],
+    ifConst: ["if (true) { const v = 1 }", "a `const`", "collides"],
+    whileLet: ["while (false) { let v = 1 }", "a `let`", "collides"],
+    whileTilde: ["while (false) { v = 1 }", "a `name = …` binding", "collides"],
+    ifLin: ["if (true) { lin v = 1 }", "a `lin`", "collides"],
+    fnLin: ["function f() { lin v = 5; return v }", "a `lin`", "collides"],
+    ifDestr: ["if (true) { const { v } = { v: 1 } }", "a `const`", "collides"],
+    matchArm: ["match (1) { 1 => { const v = 1 } }", "a `const`", "collides"],
+    // an UNBRACED `switch` case's `const` is a node in impl#1's tree (it also raises E-SWITCH-FORBIDDEN)
+    switchCase: ["switch (1) { case 1: const v = 1; break }", "a `const`", "collides"],
     // a `for … of` DESTRUCTURING binder: impl#1 rejects the pattern (a plain binder it compiles, below)
-    forDestr: ["for (const [k, v] of [[1, 2]]) { }", "a `for` loop binder", true],
-    forObjDestr: ["for (const { v } of [{ v: 1 }]) { }", "a `for` loop binder", true],
-    fnForDestr: ["function f() { for (let [v] of [[1]]) { } return 1 }", "a `for` loop binder", true],
-    // impl#1 compiles these, and no ruling decides them — refused in EVERY mode rather than rewritten by guess
-    forOf: ["for (const v of [1]) { }", "a `for` loop binder", false],
-    forOfBare: ["for (v of [1]) { }", "a `for` loop binder", false],
-    forC: ["for (let v = 0; v < 2; v++) { }", "a `for` loop binder", false],
+    forDestr: ["for (const [k, v] of [[1, 2]]) { }", "a `for` loop binder", "collides"],
+    forObjDestr: ["for (const { v } of [{ v: 1 }]) { }", "a `for` loop binder", "collides"],
+    fnForDestr: ["function f() { for (let [v] of [[1]]) { } return 1 }", "a `for` loop binder", "collides"],
+    // impl#1 compiles these; §6.1.3 reads every `for` binder as a local (the bootstrap: a `const` / `let`
+    // of the loop → E-NAME-COLLIDES-STATE) — refused in EVERY mode, citing §6.1.3 (s487-fix-translator6:
+    // they said "no ruling decides it" before)
+    forOf: ["for (const v of [1]) { }", "a `for` loop binder", "local"],
+    forOfBare: ["for (v of [1]) { }", "a `for` loop binder", "local"],
+    forC: ["for (let v = 0; v < 2; v++) { }", "a `for` loop binder", "local"],
     // r3 (#2293 r2 M24): the cell's name as the SECOND binder of a one-keyword C-style header
-    forCSecond: ["for (let a = 0, v = 1; a < 2; a++) { }", "a `for` loop binder", false],
-    ifFn: ["if (true) { function v() { return 1 } }", "a function", false],
-    // a mix: one local impl#1 rejects, one it compiles — refused in every mode (the undecided one wins)
-    mixConstFor: ["function f() { const v = 1; for (const v of [1]) { } return 1 }", "a `const`, a `for` loop binder", false],
+    forCSecond: ["for (let a = 0, v = 1; a < 2; a++) { }", "a `for` loop binder", "local"],
+    // s487-fix-translator6 (#2293 r2 LOW-1): rewritten in every mode before, with no blocker
+    forCDestr: ["for (let [a, v] = [0, 0]; a < 1; a++) { }", "a `for` loop binder", "local"],
+    forCKwless: ["for (v = 0; v < 1; v++) { }", "a `for` loop binder", "local"],
+    forCKwlessSeq: ["for (a = 0, v = 1; a < 1; a++) { }", "a `for` loop binder", "local"],
+    arrowConst: ["const f = () => { const v = 1; return v }", TEXT_WHAT, "local"],
+    arrowLet: ["const f = () => { let v = 1; return v }", TEXT_WHAT, "local"],
+    fnExprConst: ["const f = function () { const v = 1 }", TEXT_WHAT, "local"],
+    lambdaInCall: ["[1].forEach((x) => { const v = x })", TEXT_WHAT, "local"],
+    arrowInFn: ["function g() { const f = () => { const v = 1 } }", TEXT_WHAT, "local"],
+    arrowDestr: ["const f = () => { const { a: v } = { a: 1 } }", TEXT_WHAT, "local"],
+    arrowSecond: ["const f = () => { let a = 1, v = 2 }", TEXT_WHAT, "local"],
+    handlerArrow: ["<button onclick=${ () => { const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    handlerBlock: ["<button onclick=${ const v = 2 }>b</button>", TEXT_WHAT, "local"],
+    switchCaseBraced: ["switch (1) { case 1: { const v = 1 } }", TEXT_WHAT, "local"],
+    // #2300 r1 MED-1: an inline handler block impl#1 parses into `tilde-decl` / `const-decl` nodes — but
+    // impl#1 never checks a handler body, so it COMPILES these: refused in twin mode too (was let through)
+    handlerTilde: ["<button onclick=${ a = 1; v = 2 }>b</button>", "a `name = …` binding", "local"],
+    handlerTwoConst: ["<button onclick=${ const a = 1; const v = 2 }>b</button>", `a \`const\`, ${TEXT_WHAT}`, "local"],
+    handlerSqSlashBlock: ["<button onclick=${ const s = '//'; const v = 2 }>b</button>", `a \`const\`, ${TEXT_WHAT}`, "local"],
+    // #2300 r1 LOW-1: rewritten in every mode before, with no blocker — a regex literal holding a quote
+    // (blankStrings read the quote as a string to the line end), a single-quoted `//` / `/*` (blankComments
+    // skipped only `"` / backtick strings), a lambda in a `for` header's iterable / condition / update
+    // (the whole header was skipped), a lambda in a parameter default (the default is text impl#1 keeps)
+    regexDq: ['const f = () => { const r = /"/; const v = 1; return v }', TEXT_WHAT, "local"],
+    regexSq: ["const f = () => { const r = /'/; const v = 1; return v }", TEXT_WHAT, "local"],
+    regexBt: ["const f = () => { const r = /`/; const v = 1; return v }", TEXT_WHAT, "local"],
+    regexInIf: ['const f = (s) => { if (/"/.test(s)) { const v = 1 } }', TEXT_WHAT, "local"],
+    regexClass: ['const f = (s) => { const r = /[/"]/; const v = 1; return v }', TEXT_WHAT, "local"],
+    handlerSqSlash: ["<button onclick=${ () => { const s = '//'; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    handlerSqBlockComment: ["<button onclick=${ () => { const s = '/*'; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    // a quote inside a comment is not a string opener (mutant R2); a regex after `return` (mutant R2f)
+    handlerCommentQuote: ["<button onclick=${ () => { const w = 1 /* don't */; const v = 1 } }>b</button>", TEXT_WHAT, "local"],
+    regexAfterReturn: ['const f = (s) => { if (s) { return /"/.test(s) } const v = 1; return v }', TEXT_WHAT, "local"],
+    forOfIterLambda: ["for (const x of [1].map(() => { const v = 1; return v })) { }", TEXT_WHAT, "local"],
+    forCCondLambda: ["for (let i = 0; i < [1].map(() => { const v = 1; return v }).length; i = i + 1) { }", TEXT_WHAT, "local"],
+    // impl#1 splits this header at the lambda's own `;`s and drops the `const` from both condition and
+    // update (it raises E-CODEGEN-INVALID-LOGIC): only the whole-header text holds it (mutant R16c)
+    forCCondLambdaSplit: ["for (let i = 0; i < [1].map(() => { log(1); log(2); const v = 1; return v }).length; i = i + 1) { }", TEXT_WHAT, "local"],
+    forCUpdateLambda: ["for (let i = 0; i < 2; i = [1].map(() => { let v = 1; return v }).length) { }", TEXT_WHAT, "local"],
+    paramDefaultLambda: ["function g(a = [1].map((x) => { const v = x; return v })) { return a }", TEXT_WHAT, "local"],
+    arrowParamDefaultLambda: ["const f = (a = () => { const v = 1 }) => { return a }", TEXT_WHAT, "local"],
+    // impl#1 raises E-SCOPE-001 on these, not E-NAME-COLLIDES-STATE
+    linDestrIf: ["if (true) { lin [v] = [1] }", "a `lin`", "local"],
+    linObjIf: ["if (true) { lin { v } = { v: 1 } }", "a `lin`", "local"],
+    // a parameter: no ruling decides it (SPEC §6.1.3 ⚑ OPEN) — never let through (impl#1: E-TRY-NOT-IN-SCRML)
+    catchParam: ["try { } catch (v) { }", "a `catch` parameter", "undecided"],
+    catchInArrow: ["const f = () => { try { } catch (v) { } }", "a `catch` parameter", "undecided"],
+    ifFn: ["if (true) { function v() { return 1 } }", "a function", "undecided"],
+    // #2300 r2 HIGH-1: a member / cell / variable NAMED like a regex-prefix keyword (`o.new`, `o.delete`,
+    // `size.in` — impl#1's raw text spaces it `size . in` —, `@in`, a variable `of`) is a name: the `/`
+    // after it is a division, not a regex blanking the `const v` up to the next `/` (rewritten in every
+    // mode at r1; impl#1 compiles each)
+    r2MemberNew: ["const f = (o) => { let q = o.new / o.total; const v = 1; return q / v }", TEXT_WHAT, "local"],
+    r2MemberDelete: ["const f = (counts, c, d) => { let q = counts.delete / 2; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    r2MemberInHandler: ["<button onclick=${ () => { let q = size.in / 2; const v = 1; return q / v } }>b</button>", TEXT_WHAT, "local"],
+    r2CellIn: ["const f = () => { let q = @in / 2; const v = 1; return q / v }", TEXT_WHAT, "local"],
+    r2IdentOf: ["const f = (c, d) => { let of = 2; let q = of / 2; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    // #2300 r2 MED-1: a regex inside a template's `${…}` is scanned as code — its backtick / quote does
+    // not close or reopen the template and hide a later line's declaration (multi-line: the test below);
+    // a `${…}` body is read
+    r2TmplInterpBody: ["const f = () => { let t = `${ (() => { const v = 1; return v })() }`; return t }", TEXT_WHAT, "local"],
+    // #2300 r2: fail-closed by construction — a literal the scan misreads hides no declaration. A regex
+    // after `)` read as a division: its quote opens no string to the line end (an unclosed quote is an
+    // ordinary character), and a string / template it opens that spans a separator then a declaration is
+    // read as code too (was the residue `if (s) /"/.test(s); const v = 1`; the template case: below)
+    r2ParenRegexUnclosed: ['const f = (s) => { if (s) /"/.test(s); const v = 1 }', TEXT_WHAT, "local"],
+    r2ParenRegexSemi: ['const f = (s) => { if (s) /"/.test(s); const v = 1; let t = "x" }', TEXT_WHAT, "local"],
+    r2ParenRegexBrace: ['const f = (s) => { if (s) /"/.test(s) && g(() => { const v = 1 }, "x") }', TEXT_WHAT, "local"],
+    // a regex holding a `;` hides no `, v` declarator (read both as a regex and as a division)
+    r2SemiRegexDeclarator: ["const f = (s) => { let a = s.split(/;/), v = 1 }", TEXT_WHAT, "local"],
+    r2BangDeclarator: ["const f = (x, c, d) => { let a = x! / 2, v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    // a C-style header impl#1 holds with an unbalanced bracket (its raw drops the `"("`): no depth-0 `;`,
+    // so the whole header is read (was: nothing — the condition's lambda local was let through)
+    r2ForInitDroppedString: ['for (let i = "("; i < [1].map(() => { log(1); log(2); const v = 1; return v }).length; i = i + 1) { }', TEXT_WHAT, "local"],
+    // #2300 r1 LOW-1 (mutants M9, M12): an attribute `${…}` `const` after a regex at the text start; the
+    // second parameter's default
+    r2HandlerRegexConst: ['<button onclick=${ /"/.test(s); const v = 1 }>b</button>', "a `const`", "local"],
+    r2SecondParamDefault: ["function g(z = 1, a = () => { const v = 1; return v }) { return a }", TEXT_WHAT, "local"],
+    // #2300 r1 NIT-1 — shapes impl#1 rejects (E-CODEGEN-INVALID-LOGIC / E-MARKUP-STATEMENT-NOT-RENDERED)
+    // whose `/` was read as a regex: refused (the candidate holds a separator then a declaration)
+    r2BangDivision: ["const f = (x, c, d) => { let q = x! / 2; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    r2DroppedUnicode: ["const f = (b, c, d) => { let q = é / b; const v = 1; let w = c / d }", TEXT_WHAT, "local"],
+    r2MarkupClose: ["const f = () => { <p>hi</p>; const v = 1; <b>x</b> }", TEXT_WHAT, "local"],
+    r2LiftClose: ["const f = () => { lift <li>a</li>; const v = 1; <b>x</b> }", TEXT_WHAT, "local"],
+    // a mix: one local impl#1 rejects, one it compiles — refused in every mode (the other one wins)
+    mixConstFor: ["function f() { const v = 1; for (const v of [1]) { } return 1 }", "a `const`, a `for` loop binder", "local"],
   };
+  const srcOf = (pre) => wrapP(`${pre.startsWith("<") ? pre : `\${ ${pre} }`}\n<v> = "x"\n<p>\${@v}</p>`);
   // The let-through set is exactly what impl#1 rejects: impl#1's own errors on each pure source carry
   // E-NAME-COLLIDES-STATE iff the case is let through in twin mode (the mix carries it, and is refused).
-  for (const [name, [pre, what, collides]] of Object.entries(CASES)) {
-    const rejects = collides || what.includes("a `const`");
+  for (const [name, [pre, , verdict]] of Object.entries(CASES)) {
+    const rejects = verdict === "collides" || name === "mixConstFor";
     test(`${name}: impl#1 ${rejects ? "rejects" : "does not reject"} it with E-NAME-COLLIDES-STATE`, () => {
       const dir = mkdtempSync(join(tmpdir(), "scrml-fix-31b-"));
       try {
         const f = join(dir, "t.scrml");
-        writeFileSync(f, wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`));
+        writeFileSync(f, srcOf(pre));
         const r = compileScrml({ inputFiles: [f], write: false, outputDir: join(dir, "out"), log: () => {} });
         expect((r.errors ?? []).some((d) => d.code === "E-NAME-COLLIDES-STATE")).toBe(rejects);
       } finally {
@@ -3012,11 +3133,11 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       }
     });
   }
-  for (const [name, [pre, what, collides]] of Object.entries(CASES)) {
+  for (const [name, [pre, what, verdict]] of Object.entries(CASES)) {
     for (const [mode, opts] of MODES) {
-      if (collides && mode === "twin") {
+      if (verdict === "collides" && mode === "twin") {
         test(`${name} (twin): the cell is rewritten, no ${CODE} blocker; the local left for the error to carry; idempotent`, () => {
-          const src = wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`);
+          const src = srcOf(pre);
           const r = fixS66(src, opts);
           expect(r.output).toContain(`<v="x"/>`);
           expect(r.output).not.toContain(`<v> = "x"`);
@@ -3025,19 +3146,20 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
         });
         continue;
       }
-      test(`${name} (${mode}): one blocker citing ${CODE}, not §7.6; the cell untouched; idempotent`, () => {
-        const src = wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`);
+      const cites = verdict === "undecided" ? "no ruling decides it" : CODE;
+      test(`${name} (${mode}): one blocker citing ${cites}, not §7.6; the cell untouched; idempotent`, () => {
+        const src = srcOf(pre);
         const r = fixS66(src, opts);
         expect(r.output).toContain(`\n<v> = "x"\n`);
         expect(r.output).not.toMatch(/<v[:=]/);
-        const d = r.blockers.filter((b) => b.reason.includes(CODE));
+        const d = r.blockers.filter((b) => b.reason.includes("cell `v` (line 3)"));
         expect(d.length).toBe(1);
         expect(d[0].line).toBe(3);
         expect(d[0].reason).toContain("§6.1.3");
-        expect(d[0].reason).toContain("cell `v` (line 3)");
-        expect(d[0].reason).toContain(`(line${what.includes(",") ? "s 2, 2" : " 2"}: ${what})`);
+        expect(d[0].reason).toContain(`(line${what.includes(", a ") ? "s 2, 2" : " 2"}: ${what})`);
         expect(d[0].reason).toContain("rename the local");
-        expect(d[0].reason.includes("no ruling decides it")).toBe(!collides);
+        expect(d[0].reason.includes(CODE)).toBe(verdict !== "undecided");
+        expect(d[0].reason.includes("no ruling decides it")).toBe(verdict === "undecided");
         expect(r.blockers.filter((b) => b.reason.includes("E-SCOPE-010"))).toEqual([]);
         expect(r.blockers.filter((b) => b.reason.includes("did not surface"))).toEqual([]);
         const r2 = fixS66(r.output, opts);
@@ -3045,6 +3167,263 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       });
     }
   }
+
+  test("a local AND an undecided binder of one name: one blocker citing §6.1.3 and naming the undecided one", () => {
+    const r = fix(wrapP(`\${ function f() { const v = 1; try { } catch (v) { } return 1 } }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+    expect(d.length).toBe(1);
+    expect(d[0].reason).toContain(CODE);
+    expect(d[0].reason).toContain("(a `catch` parameter: no ruling decides it");
+  });
+
+  test("a parameter / a read in a lambda / a local of another name / a declaration in a string: the cell is rewritten (§6.1.3 ⚑ OPEN: parameters are not refused)", () => {
+    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { const w = v; return w }", "const f = () => { @v = \"y\" }", "const f = () => { const s = \"const v = 1\" }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }", "const f = () => { const { v: w } = { v: 1 } }", "const f = () => { const w = 1; return [w, v] }"]) {
+      const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
+  });
+
+  // #2300 r1: decoys the text read must not take for a binding of `v` — a regex literal / a
+  // single-quoted string holding declaration text (NIT-1's `/let v/`), a cell read in a pattern default
+  // (NIT-1), a member in a pattern default (mutant R3)
+  test("#2300 r1 decoys: regex / single-quoted declaration text, `@v` / `o.v` in a pattern default: the cell is rewritten", () => {
+    for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }", "<button onclick=${ () => { /* const v = 1 */ return 1 } }>b</button>"]) {
+      const r = fix(srcOf(pre), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
+  });
+
+  test("#2300 r1: a division is not a regex — the declaration after `a / 2`, `(a) / 2` and `i++ / 2` is read", () => {
+    for (const pre of ["const f = (a) => { const x = a / 2; const v = 1; const y = a / 3; return v }", "const f = () => { let i = 0; const w = i++ / 2; const v = i / 3; return v }", "const f = (a) => { const x = (a) / 2; const v = 1; return x / v }"]) {
+      const r = fix(srcOf(pre), { verify: false });
+      const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+      expect([pre, d.length]).toEqual([pre, 1]);
+      expect(d[0].reason).toContain(TEXT_WHAT);
+    }
+  });
+
+  test("#2300 r1 (mutant R2): a line comment holding declaration text in a handler is blanked", () => {
+    const r = fix(wrapP(`<button onclick=\${ () => {\n  // const v = 1\n  return 1\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+  });
+
+  test("#2300 r1 (mutant R4): a name ending in `let` / `const` / `lin` is not the keyword (`tablet` before a line starting `v`)", () => {
+    const r = fix(wrapP(`<button onclick=\${ (tablet) => {\n  const w = tablet\n  v.push(w)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+  });
+
+  test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is not a binder", () => {
+    const r = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+    // the same names on one declarator line: `v` IS a binder
+    const r2 = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1, v = 2\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r2.blockers.filter((b) => b.reason.includes(CODE)).length).toBe(1);
+  });
+
+  test("#2300 r1 (mutant R9): a FILE-SCOPE `lin [v] = …` is a file-scope duplicate (E-SCOPE-010), not a local", () => {
+    for (const [mode, opts] of MODES) {
+      const r = fixS66(srcOf("lin [v] = [1]"), opts);
+      const d = r.blockers.filter((b) => b.reason.includes("`v`"));
+      expect([mode, d.length]).toEqual([mode, 1]);
+      expect(d[0].reason).toContain("declarations of `v` at file scope (lines 2, 3, one a `lin`)");
+      expect(d[0].reason).toContain("E-SCOPE-010");
+      expect(d[0].reason).not.toContain(CODE);
+      expect(r.output).not.toMatch(/<v[:=]/);
+    }
+  });
+
+  test("#2300 r1: a lambda in a destructuring default is reported at its statement's line, not at an expression-relative offset", () => {
+    for (const pre of ["function g() { const { a = () => { const v = 1 } } = {}; return a }", "const [a = () => { const v = 1 }] = []"]) {
+      const d = fix(srcOf(pre), { verify: false }).blockers.filter((b) => b.reason.includes("cell `v`"));
+      expect([pre, d.length]).toEqual([pre, 1]);
+      expect([pre, d[0].reason.includes(`(line 2: ${TEXT_WHAT})`)]).toEqual([pre, true]);
+    }
+  });
+
+  test("#2300 r1: a C-style header's init is read once, as the loop's binder — not also as a text-held local", () => {
+    const r = fix(srcOf("for (let v = 0; v < [1].map(() => { const w = 1; return w }).length; v = v + 1) { }"), { verify: false });
+    const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+    expect(d.length).toBe(1);
+    expect(d[0].reason).toContain("(line 2: a `for` loop binder)");
+  });
+
+  // #2300 r2 MED-1 + the template twin of the paren residue: multi-line, so out of CASES (line 3)
+  test("#2300 r2: a regex in a template's `${…}`, a template a missed regex opens — a later line's `const v` is read in every mode", () => {
+    for (const pre of [
+      'const f = (s) => {\n  let t = `a${ s.replace(/`/g, "") }b`\n  const v = 1\n  return t\n}',
+      'const f = (s) => {\n  let t = `${ /"/.source }`\n  const v = 1\n  return t\n}',
+      "const f = (s) => {\n  if (s) /`/.test(s)\n  const v = 1\n  let t = `x`\n}",
+    ]) {
+      for (const [mode, opts] of MODES) {
+        const r = fixS66(srcOf(pre), opts);
+        const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+        expect([pre, mode, d.length]).toEqual([pre, mode, 1]);
+        expect(d[0].reason).toContain(`(line 2: ${TEXT_WHAT})`);
+        expect(d[0].reason).toContain(CODE);
+        expect([pre, mode, /<v[:=]/.test(r.output)]).toEqual([pre, mode, false]);
+      }
+    }
+  });
+
+  // #2300 r2: decoys — a regex literal holding declaration text (no separator before it) the scan must
+  // still read as a regex; each kills a mutant of the regex-prefix / class / escape / line / member /
+  // template rules (a mutant reads the regex as a division and the `let v` as a binder)
+  test("#2300 r2 decoys: a regex after `!` `;` `{` `--` a string, a member / cell / `of` named like a keyword; a class, an escape; `${…}` braces: the cell is rewritten", () => {
+    for (const pre of [
+      "const f = (s) => { const k = !/let v/.test(s); return k }", // M1
+      "const f = (s, x) => { x = 1; /let v/.test(s); return 1 }", // M2
+      "const f = (s, a) => { if (a) { /let v/.test(s) } return 1 }", // M2
+      "const f = (s, a) => {\n  let q = a ? /x\n  k = / let v/.test(s)\n  return q\n}", // M3: a regex ends on its line
+      "const f = (s) => { let q = 'ab' / 2 + /let v/.test(s); return q }", // M6
+      "const f = (s, x) => { let q = x-- / 2 + /let v/.test(s); return q }", // M14
+      "const f = () => { const r = /[a]let v/; return r }", // M15
+      "const f = () => { const r = /\\/ let v/; return r }", // M16
+      "const f = (s, o) => { let q = o.in / 2 + /let v/.test(s); return q }", // the member rule
+      "const f = (s, o) => { let q = o.new / 2 + /let v/.test(s); return q }",
+      "const f = (s) => { let q = @in / 2 + /let v/.test(s); return q }", // `@`
+      "const f = (s, o) => { let q = o?.in / 2 + /let v/.test(s); return q }", // `?.` (raw `o ?. in`)
+      "const f = (s) => { let of = 2; let q = of / 2 + /let v/.test(s); return q }", // `of` is no prefix
+      "const f = () => { const t = `${ \"`\" } let v = 1`; return t }", // a `${…}` is code
+      "const f = (g) => { const t = `${ g({ a: 1 }) } let v = 1`; return t }", // its `{ }` depth
+    ]) {
+      const r = fix(srcOf(pre), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+    }
+  });
+
+  // #2300 r3: impl#1's error codes on a pure source (the let-through set is exactly what it rejects)
+  const impl1Codes = (src) => {
+    const dir = mkdtempSync(join(tmpdir(), "scrml-fix-r3-"));
+    try {
+      const f = join(dir, "t.scrml");
+      writeFileSync(f, src);
+      const r = compileScrml({ inputFiles: [f], write: false, outputDir: join(dir, "out"), log: () => {} });
+      return [...new Set((r.errors ?? []).filter((d) => (d.severity ?? "error") === "error").map((d) => d.code))].sort();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  /** `pre` refused in every mode: one blocker naming cell `v`, the cell untouched, idempotent. */
+  const refusedEveryMode = (pre) => {
+    for (const [mode, opts] of MODES) {
+      const r = fixS66(srcOf(pre), opts);
+      const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+      expect([pre, mode, d.length]).toEqual([pre, mode, 1]);
+      expect([pre, mode, /<v[:=]/.test(r.output)]).toEqual([pre, mode, false]);
+      expect(fixS66(r.output, opts).output).toBe(r.output);
+    }
+  };
+
+  // #2300 r3 HIGH-1: a regex read as a division (after `)`, `}`, a name, `of`) can hold `//` or `/*`
+  // at a fresh-token position — a comment opener. Its body went to spaces without the region read, so
+  // a `const v` after it on the line (`//`) or on any later line up to a `*/` (`/*`: a real comment or
+  // another regex `/a*/`) was hidden: rewritten in verify, review AND twin, while impl#1 compiles each
+  // (pa-ruled:S487-twin-error-carry). The comment body now goes through the region read.
+  const R3_COMMENT_HIDES = [
+    // a URL test after `)`: `//` blanks the rest of the line
+    "const f = (s) => {\n  if (s) /https?:\\/\\//.test(s); const v = 1\n  return 1\n}",
+    // a class holding `/*` after `)`: blanks to a later real comment's `*/`
+    "const f = (s) => {\n  if (s) /[/*]/.test(s)\n  const v = 1\n  /* done */\n  return 1\n}",
+    // the same hole in an event handler
+    "<button onclick=${ (e) => {\n  if (e) /x\\//.test(e); const v = 1\n} }>b</button>",
+    // after `of` (no regex prefix since r2): `/*` blanks to a later regex's `*/` — r1 refused it
+    "const f = (s) => {\n  for (const x of /[/*]/.exec(s) ?? []) { s = x }\n  const v = 1\n  return s.match(/a*/)\n}",
+  ];
+  test("#2300 r3 HIGH-1: a comment opener inside a regex read as a division hides no declaration — refused in every mode; impl#1 compiles each", () => {
+    for (const pre of R3_COMMENT_HIDES) {
+      expect([pre, impl1Codes(srcOf(pre))]).toEqual([pre, []]);
+      refusedEveryMode(pre);
+    }
+  });
+
+  // #2300 r3 LOW-1: known OVER-refusals (docs/known-gaps.md) — literal text holding a separator, then a
+  // declaration of the cell's name, is read as code too (the region read). impl#1 compiles each; pinned so
+  // a change to this is deliberate.
+  test("#2300 r3 LOW-1: known over-refusals — a code-building template, `/;let v/`, `\"a; let v = 1\"` — refused in every mode; impl#1 compiles each", () => {
+    for (const pre of [
+      "const f = (s) => {\n  let t = `function g() {\n  const v = ${s}\n}`\n  return t\n}",
+      "const f = (s) => {\n  let t = /;let v/.test(s)\n  return t\n}",
+      'const f = (s) => {\n  let t = "a; let v = 1"\n  return t\n}',
+    ]) {
+      expect([pre, impl1Codes(srcOf(pre))]).toEqual([pre, []]);
+      refusedEveryMode(pre);
+    }
+  });
+
+  // #2300 r3 LOW-2: shapes where ONE scanner layer is the only cover (a regex read as a division opens a
+  // template to a later backtick, in both readings; nothing else after the separator is declaration-ish)
+  test("#2300 r3 LOW-2: the region read is the only cover — a hidden `lin` (sepThenDecl `lin`), `catch (v)` (`catch`), a second region (every region read)", () => {
+    const cases = [
+      // impl#1 rejects a `lin` in a lambda's text with E-CODEGEN-INVALID-LOGIC — refused here regardless
+      ["  if (s) /`/.test(s)\n  lin v = 1\n  g(v, `x`)", ["E-CODEGEN-INVALID-LOGIC"]],
+      ["  if (s) /`/.test(s)\n  try { g() } catch (v) { }\n  g(`x`)", []],
+      // the first region (the string) holds a separator then a declaration of another name
+      ['  g("a; let w = 1")\n  if (s) /`/.test(s)\n  const v = 1\n  g(`x`)', []],
+      ["  if (s) /`/.test(s)\n  let w = 1\n  g(`x`)\n  if (s) /`/.test(s)\n  const v = 1\n  g(`x`)", []],
+    ];
+    for (const [body, codes] of cases) {
+      const pre = `const f = (s) => {\n${body}\n}`;
+      expect([pre, impl1Codes(srcOf(pre))]).toEqual([pre, codes]);
+      refusedEveryMode(pre);
+    }
+    // the control: the hidden declaration of another name — rewritten
+    const r = fix(srcOf("const f = (s) => {\n  if (s) /`/.test(s)\n  const w = 1\n  g(`x`)\n}"), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r.output).toContain(`<v="x"/>`);
+  });
+
+  // #2300 r3 NIT-1: the scan's nesting is capped (a region inside a region, a `${…}` inside a `${…}`);
+  // past the cap it fails closed — every identifier of the text is read as a declared name
+  test("#2300 r3 NIT-1: crafted nested regex classes (6 KB, one region per level) read in under 5 s; refused", () => {
+    const k = 2000;
+    const pre = `const f = () => { x = ${"/[".repeat(k)}; const v = 1${"]".repeat(k)}/ }`;
+    const t0 = performance.now();
+    const r = fix(srcOf(pre), { verify: false });
+    // 5 s, not 1 s: a loaded CI runner took 1085 ms (merge-group run 48368824791); the uncapped scan took
+    // 10.5 s here (r2), so 5 s still catches the regression without flaking.
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+    expect(r.output).not.toMatch(/<v[:=]/);
+  });
+  test("#2300 r3 NIT-1: a declaration only a region nested past the cap holds is still read (every name past the cap)", () => {
+    // `{` (not `;`) separates: the second reading equals the first, so only the region read reaches it
+    for (const k of [3, 40]) {
+      const pre = `const f = () => { x = ${"/[".repeat(k)}{ const v = 1 }${"]".repeat(k)}/ }`;
+      const r = fix(srcOf(pre), { verify: false });
+      expect([k, r.blockers.filter((b) => b.reason.includes("cell `v`")).length]).toEqual([k, 1]);
+    }
+  });
+  test("#2300 r3 NIT-1: a `${…}` nested past the cap reads the rest as code — a template's `v` there refuses (over-refusal, fail closed); under the cap it is text", () => {
+    const nest = (k) => `const f = () => { const t = ${"`${".repeat(k)}\`let v = 1\`${"}`".repeat(k)}; return t }`;
+    const under = fix(srcOf(nest(3)), { verify: false });
+    expect(under.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(under.output).toContain(`<v="x"/>`);
+    const past = fix(srcOf(nest(20)), { verify: false });
+    expect(past.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+    expect(past.output).not.toMatch(/<v[:=]/);
+  });
+  test("#2300 r3 NIT-1: past the cap the text's every name is read — a `, v` declarator a raw `(` would hide is read", () => {
+    // read as raw code, the template's `(` would leave the `, v` declarator at depth 1 (not a declarator)
+    const deep = `${"`${".repeat(20)}"("${"}`".repeat(20)}`;
+    const r = fix(srcOf(`const f = () => { let a = ${deep}, v = 1; return a }`), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+    expect(r.output).not.toMatch(/<v[:=]/);
+  });
+  test("#2300 r3 NIT-1: a C-style header whose scan passed the cap is read whole", () => {
+    // past the cap the init's `"("` and the update's `")"` / `";"` stand unblanked: their brackets / `;`
+    // would put the init's end in the update, losing the condition's lambda local (impl#1 splits this
+    // header at the lambda's own `;`s — only the whole-header text holds it)
+    const deep = `${"`${".repeat(20)}"("${"}`".repeat(20)}`;
+    const pre = `for (let i = ${deep}; i < [1].map(() => { log(1); log(2); const v = 1; return v }).length; i = ")" + ";") { }`;
+    const r = fix(srcOf(pre), { verify: false });
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
+  });
 
   test("a file-scope duplicate AND a local of one name: both blockers, once each", () => {
     const r = fix(wrapP(`\${ const v = 0 }\n\${ function f() { const v = 1; return v } }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
@@ -3098,6 +3477,51 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
     }
   });
+});
+
+// s487-fix-translator6 (folded tests-only item): a cell in the fixed file and a same-named binding in
+// ANOTHER project file (auxSources). Names are per file (§7.6, S474): another file's const / local / cell
+// of the name is that file's own and never refuses this file's cell; a binding this file IMPORTS under
+// the name is a file-scope binding here (§7.6: "a file that imports a name and also declares it is
+// E-SCOPE-010") — refused in every mode, the cell untouched.
+describe("§31c S487 — a same-named binding in ANOTHER project file (auxSources)", () => {
+  const TWIN_RULES = S66_RULES.filter((r) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(r));
+  const MODES = [
+    ["verify", { filePath: "t.scrml", rules: NO_TERMINATORS }],
+    ["review", { filePath: "t.scrml", rules: NO_TERMINATORS, verify: false }],
+    ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
+  ];
+  const A = (pre = "") => wrapP(`${pre}<v> = "x"\n<p>\${@v}</p>`);
+  const CASES = {
+    // [source, auxSources, refused]
+    aFileScopeConstThere: [A(), { "b.scrml": "${ export const w = 1\n const v = 2 }\n" }, false],
+    aFunctionLocalThere: [A(), { "b.scrml": "${ export function f() { const v = 1; return v } }\n" }, false],
+    aLambdaLocalThere: [A(), { "b.scrml": "${ export const f = () => { const v = 1 } }\n" }, false],
+    aCellThere: [A(), { "b.scrml": "<v> = \"y\"\n<p>${@v}</p>\n" }, false],
+    anotherNameImported: [A(`\${ import { w } from "./b.scrml" }\n`), { "b.scrml": "${ export const w = 1\n export const v = 2 }\n" }, false],
+    theNameImported: [A(`\${ import { v } from "./b.scrml" }\n`), { "b.scrml": "${ export const v = 2 }\n" }, true],
+    theNameImportedAsAlias: [A(`\${ import { w as v } from "./b.scrml" }\n`), { "b.scrml": "${ export const w = 2 }\n" }, true],
+    aFunctionOfTheNameImported: [A(`\${ import { v } from "./b.scrml" }\n`), { "b.scrml": "${ export function v() { return 1 } }\n" }, true],
+  };
+  for (const [name, [src, aux, refused]] of Object.entries(CASES)) {
+    for (const [mode, opts] of MODES) {
+      test(`${name} (${mode}): ${refused ? "one E-SCOPE-010 blocker naming the import, the cell untouched" : "the cell rewritten, no blocker naming `v`"}`, () => {
+        const r = fixS66(src, { ...opts, auxSources: aux });
+        const named = r.blockers.filter((b) => b.reason.includes("`v`"));
+        if (refused) {
+          expect(named.length).toBe(1);
+          expect(named[0].reason).toContain("one an import (§41.7)");
+          expect(named[0].reason).toContain("E-SCOPE-010");
+          expect(r.output).toContain(`<v> = "x"`);
+          expect(r.output).not.toMatch(/<v[:=]/);
+        } else {
+          expect(named).toEqual([]);
+          expect(r.output).toContain(`<v="x"/>`);
+        }
+        expect(fixS66(r.output, { ...opts, auxSources: aux }).output).toBe(r.output);
+      });
+    }
+  }
 });
 
 describe("§32 S487 — a legacy declaration split by a line break or a comment is reported, never silent", () => {
