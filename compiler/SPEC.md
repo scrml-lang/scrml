@@ -8740,7 +8740,7 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 | `async` / `await` / `for await` | `E-ASYNC-NOT-IN-SCRML` / `E-AWAIT-NOT-IN-SCRML` / `E-FOR-AWAIT-NOT-IN-SCRML` | §19.9.8 |
 | `switch` | `E-SWITCH-FORBIDDEN` | §17 |
 | a dynamic `import(...)` | `E-DYNAMIC-IMPORT-NOT-IN-SCRML` | §21.3.2 |
-| a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | an `E-*-NOT-IN-SCRML` code, not yet named; the bootstrap reports `E-PARSE-EXPR` (INTERIM) | this section (Amendment S487 below) |
+| a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | `E-BIGINT-NOT-IN-SCRML` (INTERIM, Amendment S488) | this section (Amendments S487, S488 below) |
 
 > **Amendment S487 (spec-text2) — a BigInt literal is not scrml, until designed.** The owner's S440 JS-WAT
 > ruling #4 lists BigInt literals among the JavaScript forms scrml rejects: *"reject with `E-*-NOT-IN-SCRML`
@@ -8749,14 +8749,11 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > literals (until designed)."* The row above records that rejection. A BigInt literal is an integer numeral
 > followed directly by `n` (`10n`, `0x1Fn`); it SHALL be a compile error. The `BigInt` global is OUT as well
 > (Appendix D, S440 #4), so scrml has no BigInt value at all until one is designed; use `int` / `number`.
-> - **The code is not named yet.** The ruling names the `E-*-NOT-IN-SCRML` family, not a member of it, and no
->   front end emits one. This amendment does not mint the name.
-> - **Status, bootstrap: INTERIM.** The bootstrap refuses the literal as a malformed numeric literal, code
->   `E-PARSE-EXPR` (`compiler/self-host-v2/lex.scrml` `malformedNumberWhy`, reported by `parse.scrml`
->   `parsePrimary`). Its message says the refusal is INTERIM (lex.scrml:542): *"a BigInt literal (`10n`) is
->   not in scrml — the SPEC defines no BigInt literal (and the `BigInt` global is not in scrml, Appendix D); use
->   `int` / `number` (INTERIM: refused until BigInt literals are designed, S440 ruling)"*. The refusal is right;
->   the code is INTERIM until the `E-*-NOT-IN-SCRML` member is named.
+> - **The code is named by Amendment S488 below:** `E-BIGINT-NOT-IN-SCRML`. (As written at S487: the ruling
+>   named the `E-*-NOT-IN-SCRML` family, not a member of it, and this amendment did not mint the name.)
+> - **Status, bootstrap (S487): INTERIM.** The bootstrap refused the literal as a malformed numeric literal,
+>   code `E-PARSE-EXPR` (`compiler/self-host-v2/lex.scrml` `malformedNumberWhy`, reported by `parse.scrml`
+>   `parsePrimary`), its message saying the refusal is INTERIM. Superseded for the code by Amendment S488.
 > - **Status, impl#1: not built.** impl#1 compiles `const x = 10n;` with no diagnostic (measured S487 on
 >   origin/main 6977b6fc9). impl#1 carries it.
 >
@@ -8766,6 +8763,35 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > no BigInt row; §7.2's "all JavaScript … is valid" sentence read literally admitted the literal) · **Direction of
 > change:** inert on the bootstrap (refused before and now; only the record changes); newly-rejecting on impl#1
 > once it is built there.
+
+> **Amendment S488 — the BigInt literal's code is `E-BIGINT-NOT-IN-SCRML` (INTERIM).** A BigInt literal (an
+> integer numeral followed directly by `n`: `10n`, `0x1Fn`, `0b101n`, `1_000n`) anywhere in scrml logic — a
+> `${ }` body, a function body, a `^{ }` meta body, an attribute-value expression, a declaration's value — SHALL
+> be refused with `E-BIGINT-NOT-IN-SCRML`, reported once, at the literal. A numeral with a fraction or an
+> exponent followed by `n` (`1.5n`, `1e3n`) is not a BigInt literal (it is a malformed numeric literal, §7.2),
+> nor is a legacy octal-like numeral (`01n`). The code is **INTERIM**: it holds until a wide-integer type is
+> designed — that type, not a BigInt literal, is the capable form (capability ledger PS-29: *"`int` is a JS safe
+> integer; a larger one is refused"*, alternative *"`number`, or a wide-int type later"*). Until then write `int`
+> or `number`.
+> - **Status, bootstrap: built.** `compiler/self-host-v2/lex.scrml` `malformedNumberCode` (one predicate,
+>   `bigIntNumeral`, for the code and the message), reported by `parse.scrml` `parsePrimary`.
+> - **At a code-default body top (§40.8), a statement holding a BigInt literal is classified as the integer
+>   would be.** Whether it is code or a line that is not valid code is decided as if the literal were the
+>   integer numeral it spells (`10n` as `10`). A statement that is code keeps that integer's diagnostics and
+>   adds `E-BIGINT-NOT-IN-SCRML` at the literal: `@x = 10n` is `E-BIGINT-NOT-IN-SCRML` and
+>   `E-STMT-MISSING-SEMICOLON`, as `@x = 10` is `E-STMT-MISSING-SEMICOLON`; `print(10n);` is code as
+>   `print(10);` is. A line that is not valid code is one `E-UNQUOTED-DISPLAY-TEXT` (§4.18.7), the literal's
+>   refusal covered by it: `Buy 10n;`, `Allocate 2n;`, `Items 1n, 2n;`, `We need 2n+1 slots`, `10n;` (a
+>   literal-only statement, as `10;` is). A prefix `not` is no exception: `not 1n` and `not 1n;` are code as
+>   `not 1` and `not 1;` are (`E-TYPE-045` and `E-BIGINT-NOT-IN-SCRML`). Bootstrap: `parse.scrml`
+>   `bodyTopRun` (`bigIntsAsInts`, `bigIntRefusals`). *(Lane s488-rulings-a r1, PA ruling
+>   on the #2319 review.)*
+> - **Status, impl#1: not built** (it accepts the literal); carried gap `g-impl1-bigint-literal-accepted-s488`.
+>
+> **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q5, owner-delegated, on the owner veto
+> list) · supersedes: Amendment S487's "The code is not named yet" and its INTERIM `E-PARSE-EXPR` on the
+> bootstrap · **Direction of change:** a code rename on the bootstrap (inert acceptance-wise: the same programs
+> are refused, at the same place); newly-rejecting on impl#1 once it is built there.
 
 **`class` is not scrml (S430 P1).** scrml has no object-oriented construct: no classes, no methods, no virtual dispatch. Data is a struct value (§14); behaviour is a free function over that value; a value changes by the function RETURNING A NEW VALUE, which the caller rebinds. Behaviour selection is a `match` at the use site (exhaustive by construction, §18), never a function looked up on the value. (user-voice S430 P1: *"I am against virtual functions. I don't believe that "methods" clean the code, more than stand alone funtions."* P1b ratified the return-a-new-value shape.)
 
@@ -15139,7 +15165,9 @@ carries a `tenant_id` column but is in neither is NOT silently scoped and NOT si
    database cannot be inspected, the server SHALL NOT serve: every request answers `503`, each
    finding is printed once to the server log as **`E-DEPLOY-DB-TENANT-UNDECLARED`** naming the
    database, the relation and the fix, and `/_scrml/health` answers `503` naming only a count (the
-   route is public) and re-runs the check, so a database fixed in place is served without a restart
+   route is public; its body is §47.14 "Health route." — `status: "unavailable"`, `missing`,
+   `refused`; Amendment S488, **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs) and
+   re-runs the check, so a database fixed in place is served without a restart
    — the §47.14 referenced-database startup family, except that the WHOLE server refuses, because an
    undeclared tenant table fails open (its rows reach every request) where a missing database fails
    closed. A compilation with no tenant table at all is checked too: its set is empty, so every
@@ -18127,7 +18155,7 @@ A non-`bind` prop is evaluated once when the component instantiates. To pass a r
 - §15.13.4 — component reactive scope (multi-instance per-component-state semantics).
 - §21 — cross-file engine import (M18) and cross-file component import (the same `import { ... }` syntax serves both vehicles).
 
-**Error code:** `E-COMPONENT-ENGINE-SCOPE` (§34) — engine declaration appears inside a component body.
+**Error code:** `E-COMPONENT-ENGINE-SCOPE` (§34) — a `single` declaration, or an `<engine>` element (which is one, §66.13.3), appears anywhere within (at any depth of) a component's body, including its child fields' bodies at any depth (§66.13.4). *(Amendment S488, the `single` / `<engine>` subject and the "at any depth" scope; **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs, Q8.)*
 
 #### 15.13.6 Component reactive scope under V5-strict (Stage 0b D4)
 
@@ -32201,6 +32229,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-ASYNC-NOT-IN-SCRML | §19.9.8 | The `async` keyword appears on any function or arrow declaration in scrml source. scrml has no `async`/`await` (S114 standing rule); the canonical async surface is the body-split / CPS (§19.9.3). (Catalog addition S114 M4.3 retraction; emitted at the native parser's expression / declaration heads — `compiler/native-parser/parse-stmt.js` + `parse-expr.js`.) | Error |
 | E-AWAIT-NOT-IN-SCRML | §19.9.8 | The `await` keyword appears in any expression context in scrml source. scrml has no `async`/`await` (S114 standing rule); the canonical async surface is the body-split / CPS (§19.9.3). (Catalog addition S114 M4.3 retraction; emitted in `parseUnary` at `compiler/native-parser/parse-expr.js`.) | Error |
 | E-FOR-AWAIT-NOT-IN-SCRML | §19.9.8 | The form `for await ... of` appears in scrml source. scrml has no `async`/`await` (S114 standing rule); the canonical async surface is the body-split / CPS (§19.9.3). (Catalog addition S114 M4.3 retraction; emitted in the for-statement parse path at `compiler/native-parser/parse-stmt.js`.) | Error |
+| E-BIGINT-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs` (Amendment S488; the rejection itself: S440 JS-WAT ruling #4, *"BigInt literals (until designed)"*) A BigInt literal — an integer numeral followed directly by `n` (`10n`, `0x1Fn`, `0b101n`, `1_000n`) — appears in scrml logic: a `${ }` body, a function body, a `^{ }` meta body, an attribute-value expression or a declaration's value. Reported once, at the literal. `1.5n` / `1e3n` (no integer numeral) and `01n` (legacy octal-like) are malformed numeric literals (`E-PARSE-EXPR` on the bootstrap), not this code. scrml has no BigInt value (the `BigInt` global is OUT, Appendix D); write `int` or `number`. **INTERIM** until a wide-integer type is designed (capability ledger PS-29) — that type is the capable form. *(Catalog addition S488; emitted by the bootstrap at `compiler/self-host-v2/lex.scrml` `malformedNumberCode`, reported by `parse.scrml` `parsePrimary`. impl#1 accepts the literal — carried gap `g-impl1-bigint-literal-accepted-s488`.)* | Error |
 | E-CLASS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-S430-P1` A class declaration (`class Name { … }`, incl. `extends`, `export class`, `export default class`) or a class expression (`const C = class { … }`) appears in scrml logic — including a function body, a `^{ }` meta body, or an attribute-value expression. scrml has no `class`: data is a struct value, behaviour is a free function over it, and a value changes by returning a new value (§7.2.1). **The word is not at fault:** `class=` attributes, `x.class`, a `class` object/destructuring key, and a `class` struct field do NOT fire; `_{ }` foreign code is never examined. **Closes the S117 R4 open decision recorded on `E-STMT-CLASS-NAME`** (§34.1) — `class` earns a parse-layer rejection, here; the `E-STMT-CLASS-*` codes are retained as the native parser's complementary malformed-construct diagnostics. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (bootstrap-track migration backlog, P1b); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P1; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-stmt.js` `parseClassDecl` (declarations, and class expressions via `compiler/native-parser/parse-expr.js` `parsePostfix`) + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; in the default pipeline, `forbiddenJsDiagnosticsForDefault` runs the native parser for this family only, with a statement-start fallback where the native tree is silent).)* | Error |
 | E-DYNAMIC-IMPORT-NOT-IN-SCRML | §21.3.2 | `provenance: ruling:user-voice-S430-P4` A dynamic `import(specifier)` expression appears in scrml logic — including a `^{ }` meta body (§21.3.1 already closes the `^{ await import(...) }` path; this code is its diagnostic) and an attribute-value expression. Use a static `import { … } from "…"` (§21.3), or `import:host` (§21.3.1) for a host-language module. Before this code a bare `import("./x.js")` compiled to an un-awaited Promise with no diagnostic. The static `import` declaration, `import:host`, `x.import(…)`, `import.meta` and a QUOTED attribute value (`onclick="import('./x.js')"` — data, §5) do NOT fire; `_{ }` foreign code is never examined. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (the `^{ await import(...) }` bridge — `import:host` migration backlog); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P4; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-expr.js` `parsePostfix` + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; the default pipeline's `forbiddenJsDiagnosticsForDefault`).)* | Error |
 | ~~E-FN-006~~ | §48.4, §54.6.1 | **Retired 2026-04-20 (S32).** Relocated to E-STATE-COMPLETE (§54.6.1) — fires at every state literal's closing tag. | — |
@@ -32431,7 +32460,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-DERIVED-ENGINE-NO-WRITE | §51.0.J | Direct write to the auto-declared variable of a derived engine. Derived-engine variables are read-only. | Error |
 | E-DERIVED-ENGINE-INITIAL-ABSENT | §51.0.J | (S90 rename — M-7C-D-12 Track 4 / OQ-6) `derived=expr` returns scrml-absence (`not`) when the source is in its initial state. The derived engine has no initial variant to enter. Add a default arm or use a wildcard arm in the derivation. **Pre-S90 name:** `E-DERIVED-ENGINE-INITIAL-UNDEFINED` (renamed for §42.8 "No scrml program SHALL directly emit JavaScript `undefined`" alignment; the runtime condition is scrml-absence, not JS-`undefined`). | Error |
 | E-DERIVED-ENGINE-CIRCULAR | §51.0.J | Chained derivation (engine A → engine B → engine A) forms a cycle. Detected at compile time by the dependency-graph machinery (§31). Break the cycle. | Error |
-| E-COMPONENT-ENGINE-SCOPE | §51.0.K | A component declaration body contains an `<engine>` element. Engines are singletons; instantiating a component multiple times would produce multiple "singletons", violating the invariant. Use plain reactive cells inside components, or define the engine outside the component. ALSO (S439 ruling #10): an `<engine>` inside an `<each>` row template (a row is a multi-instance context); the message names the per-row form — an ordinary declaration, keyed per row (§66.7.3). Emitted by impl#1 for the `<each>`-row case since S469 (component-body case emitted at `compiler/src/symbol-table.ts:9182`; `<each>`-row case emitted at `compiler/src/symbol-table.ts:9307`). | Error |
+| E-COMPONENT-ENGINE-SCOPE | §51.0.K | A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body, including its child fields' bodies at any depth (§66.13.4), or an `<each>` row template (S439 #10, S440 #11). *(Amendment S488 — this first sentence; **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q8, owner-delegated, on the owner veto list) · supersedes: "A component declaration body contains an `<engine>` element." · **Direction of change:** inert in the SPEC (§66.13.4 already states the invariant for any `single` declaration inside a multi-instance declaration); on the bootstrap an `<engine>` in a component's child field's body is still `E-DECL-STATE-CHILD`, gap `g-boot-engine-scope-child-field-body-s488`.)* Engines are singletons; instantiating a component multiple times would produce multiple "singletons", violating the invariant. Use plain reactive cells inside components, or define the engine outside the component. ALSO (S439 ruling #10): an `<engine>` inside an `<each>` row template (a row is a multi-instance context); the message names the per-row form — an ordinary declaration, keyed per row (§66.7.3). Emitted by impl#1 for the `<each>`-row case since S469 (component-body case emitted at `compiler/src/symbol-table.ts:9182`; `<each>`-row case emitted at `compiler/src/symbol-table.ts:9307`). | Error |
 | E-ENGINE-MOUNT-NOT-ENGINE | §51.0.D, §21.8 | A self-closing tag `<EngineName/>` mounts an imported binding whose source export is NOT an engine (e.g., a component, channel, type, function, or arbitrary const). Cross-file engine mount via `<EngineName/>` requires the imported name to be the variable of an exported `<engine>` declaration. Either import an engine binding from the source file, or use the appropriate mount form for the imported kind (e.g., component instantiation for components, expression read for const values). (Catalog addition S68 — A1b B14.) | Error |
 | E-ENGINE-STATE-CHILD-MISSING | §51.0.B, §51.0.F | A variant of the engine's `for=Type` has no matching state-child tag in the engine body. Per §51.0.F, every variant must have a corresponding state-child (`<Variant>...</>`) — exhaustiveness over the variant set is what gives `<engine>` its compile-time guarantees. Add the missing `<Variant>` state-child(ren). (Catalog addition S68 — A1b B15.) | Error |
 | E-ENGINE-STATE-CHILD-INVALID-VARIANT | §51.0.B | A state-child tag in the engine body does not match any variant of the engine's `for=Type`. State-child tags are PascalCase variant names; `<UnknownTag>` inside an `<engine for=MarioState>` is rejected because `UnknownTag` is not a `MarioState` variant. Either rename the tag to a valid variant or add the variant to the type. (Catalog addition S68 — A1b B15.) | Error |
@@ -39579,6 +39608,7 @@ Every other request that reaches the static fallback SHALL receive `404 Not Foun
 - **No creation outside the data root.** When `SCRML_DATA_DIR` is set, an owning handle whose file is missing SHALL NOT create it at a path outside `SCRML_DATA_DIR`. That can only be a path recorded absolute (outside the project root, or written absolute), which the data root does not move. The module SHALL fail when it loads, with an error that names the path, `SCRML_DATA_DIR` and the fix: move the `db=` path inside the project and rebuild, or set `SCRML_DATA_DIR` to a directory that contains it (read when the program starts, so this needs no rebuild). An existing file at that path still opens. "Inside" is decided on real paths (symlinks resolved; a path that does not exist yet through its nearest existing ancestor), and a path that cannot be resolved counts as outside. A symbolic link that exists but whose target cannot be resolved (it is missing, or the links loop) is not a path that does not exist yet: it is a path that cannot be resolved, so creating the database through it is refused. A relative `SCRML_DATA_DIR` resolves against the running program's working directory. This refusal stops the program at load, while a missing *referenced* database only fails the health check (below). The difference is in the fix. A misplaced owning path is a build or configuration mistake, and only a rebuild or a different `SCRML_DATA_DIR` fixes it. A missing referenced database is fixed by seeding it, which the operator may need to do into the running server.
 - **Referenced databases at startup.** A server built by `scrml build` SHALL know which databases it only references (no server module declares their schema, so none of them creates the file). At startup it SHALL print one error per missing one, naming the path and the declaring file, and its `/_scrml/health` route SHALL answer `503` until every one exists as a regular file (a directory at the path does not count). The health body SHALL NOT name the paths, because the route is public. The server keeps running so the database can be seeded into it, and each use of a still-missing database fails as §8.1.1 requires.
 - **Undeclared tenant tables at startup (S456).** A server built by `scrml build`, and `scrml dev`'s app server, SHALL, before it serves, ask every database it opens which relations carry a `tenant_id` column outside the compiled tenant set (§14.8.10, "An undeclared `tenant_id` table is refused"). While any does, or a database cannot be inspected, it SHALL print `E-DEPLOY-DB-TENANT-UNDECLARED` once per finding, answer `503` to EVERY request — not only `/_scrml/health`, because such a table fails open — and re-run the check on each `/_scrml/health` request, whose body names a count, never a table — and on ordinary requests under a bounded backoff (one check at a time, 1 s doubling to 30 s), so a database unreachable at boot is served once it answers. Both hosts run one gate (`TENANT_GATE_LINES`), so they refuse identically. *(Provenance: ruling:user-voice-scrml.md S456 "b, startup check lands with it"; S457 extends it to `scrml dev`; implementation `compiler/src/commands/build.js` `generateServerEntry` and `compiler/src/commands/dev.js` `loadServerRoutes`, over `compiler/src/codegen/tenant-startup-check.ts`.)*
+- **Health route.** *(Amendment S488.)* Every emitted server SHALL answer `GET /_scrml/health` with a JSON body, whether or not it opens a database; a development server serving a program that has no server module SHALL answer it as such a server would. It SHALL answer `HEAD /_scrml/health` with the status and headers `GET` would get and no body, and any other method on the path with `405` and an `Allow: GET, HEAD` header (the body names nothing about the server's health). While it serves, the answer SHALL be `200` with the member `status: "ok"`. While any condition of this section or of §14.8.10 item (3) holds — a referenced database missing or not yet inspected ("Referenced databases at startup"), an undeclared tenant relation found, or a database that could not be inspected ("Undeclared tenant tables at startup") — the answer SHALL be `503` with `status: "unavailable"` and two members, each a non-negative integer: `missing`, the count of referenced databases not yet present and inspected, and `refused`, the count of tenant findings (undeclared `tenant_id` relations, plus databases that could not be inspected). The body MAY carry other members (for example `uptime`, or a `reason` sentence). It SHALL NOT name a path, a database or a relation, in any member, because the route is public. A program's own route or `<endpoint>` cannot take this path (`/_scrml/` is reserved, §61.7), so a monitor or load-balancer probe can key on `status` for every scrml server. *(**Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q2: PA rec, widened by the finding that the bootstrap had no route without a database) · resolves gap `g-health-body-shape-unspecified-s487` · supersedes: nothing (the section fixed the `503` status and the no-paths rule only, and gave no body shape) · **Direction of change:** on the bootstrap (`compiler/self-host-v2/slice-m1/runtime/server-runtime.js` `server`), a server with no database answers `200` where it answered `404`, and the `503` body gains `status` and loses `error`; r1 (PA ruling on the #2319 review): a method other than `GET` / `HEAD` is `405` where it was answered as `GET`, and `scrml-boot dev` answers the route for a program with no server module (`scripts/scrml-boot.ts`, the runtime's own `server` with no routes) where it answered `404`; impl#1 answers `{ status, uptime }` / `{ status, reason }` with no counts — carried gap `g-impl1-health-body-counts-s488`.)*
 - **Build report.** For a server build, `scrml build` SHALL list each database the server opens under the heading "Databases expected under $SCRML_DATA_DIR", marking each one *owning — created on first run* or *referencing — seed it*. A referencing entry also says that `/_scrml/health` reports unavailable until it is seeded. A path recorded absolute is marked as not under `$SCRML_DATA_DIR`. A database is one (project root, recorded path) pair, so two projects in one build that record the same relative path are listed separately, each with its project. `scrml build` SHALL also warn:
   - `W-DEPLOY-DB-SHARED-PATH` — when two or more project roots in the build record the same relative path. These are different files at compile time, but under `SCRML_DATA_DIR` they become one;
   - `W-DEPLOY-DB-OUTSIDE-DATA-ROOT` — on `--target docker|fly|render|railway`, for each database the server opens whose recorded path is absolute and not under the adapter's `/data`;
@@ -52669,6 +52699,32 @@ prior `bun scrml migrate --fix` flag-overload is itself SOFT-DEPRECATED in favou
   `scrml fix` rule (a spec'd-but-unverified `--fix` claim does not satisfy the gate).
   Removing a codemod-less form forces hand-migration on every adopter site at the major
   boundary — exactly the friction the split exists to dissolve.
+- **Verified-landed.** *(Amendment S488.)* A `scrml fix` rule is **verified-landed** for a form
+  when all of these hold:
+  1. it is merged on the main line with its tests;
+  2. it rewrites EVERY shape the form's mapping defines (the mapping is what the form's home
+     section says the form becomes — for a §66 form, its §66.21 row and the sections that row
+     cites), and each shape is pinned by a test whose rewritten output compiles and means what the
+     original meant (the same behaviour, not merely the same diagnostics);
+  3. every site of the form in the tracked corpus is rewritten by it, or sits in a file `scrml
+     fix` refuses for an unrelated error ("A file that does not compile is refused", below).
+
+  A rule that refuses a shape of its form BY NAME (it reports the shape and leaves it for
+  hand-migration) is *landed*, not verified-landed, for that form: the form stays unscheduled
+  unless a designer card (the escape hatch, next bullet) covers that shape. A test that only
+  counts corpus sites does not pin a shape — a form with no corpus sites still needs a test per
+  shape. A form whose shapes are rewritten by several rules is verified-landed only when every
+  one of those rules is.
+  *(**Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q10, owner-delegated, on
+  the owner veto list) · supersedes: nothing (the gate named "verified-landed" without defining
+  it; §66.21 already calls a rule with by-name refusals partial) · **Direction of change:** a
+  stricter reading of the gate, with no form moved: §63.7 schedules no form today (every remaining
+  one is soft and unscheduled; the pre-1.0 `<machine>` removal there is not a §63.4 scheduling, as
+  §63.7 says). The `<engine>` form
+  (§66.21) is served by two rules, `engine-simple` and `engine-machine`; `engine-machine` refuses
+  shapes by name (§66.21's engine row) and reaches 0 corpus sites (measured S488 over the 156
+  engine-bearing corpus files: 0 applied, 0 blocked), so a corpus count says nothing about it and
+  the form stays unscheduled.)*
 - **The escape hatch:** a form MAY be removed without a codemod ONLY by an explicit
   **designer-card** ruling (the form is rare / zero-corpus / hand-migration is trivial),
   recorded as a version-event decision. Without that waiver, a no-codemod form stays

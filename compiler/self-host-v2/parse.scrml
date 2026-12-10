@@ -44,7 +44,7 @@
 // again, S440.)
 // =============================================================================
 ${
-    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, shownText, shownFound } from "./lex.scrml";
+    import { Token, TokenKind, LexStop, LexRun, LexPause, lexFrom, lexFromMode, lexTier0, lexTier0X, ForeignExtent, foreignOpenAt, foreignExtentAt, isVoidName, markupValueExtentAt, markupAttrValueExtentAt, retiredValueCloserAt, isKeyword, markupOpensAt, malformedNumberWhy, malformedNumberCode, bigIntNumeral, shownText, shownFound } from "./lex.scrml";
     import { Severity } from "./severity.scrml";
     import { ASpan, BinOp, UnOp, AExpr, AProp, AExprK, AStmt, ABlock, AStmtK, IfForm, AEffect, ARequest, AType, ATypeK, AFnFx,
              ATypeField, AVariant, ATypeBody, ATypeDecl, AParam, AFn, AImportName, AImport, ALink,
@@ -3542,6 +3542,15 @@ ${
         return malformedNumberWhy(t.text);
     }
 
+    // The refusal message for a malformed numeric literal token `t` (numLitWhy non-empty), read by
+    // parsePrimary and, for a body-top BigInt literal, by bigIntRefusals. A BigInt literal cites
+    // §7.2.1 (its code E-BIGINT-NOT-IN-SCRML, lex.scrml malformedNumberCode), any other §7.2.
+    fn numLitMsg(t: PTok) -> string {
+        let sec: string = "§7.2";
+        if (malformedNumberCode(t.text) != "E-PARSE-EXPR") sec = "§7.2.1";
+        return "`" + shownText(t.text) + "` is not a numeric literal: " + malformedNumberWhy(t.text) + " (" + sec + ")";
+    }
+
     // A numeric literal, well-formed or not: where one may stand, a malformed one is read
     // (and refused by parsePrimary) rather than ending the construct before it.
     fn numLike(t: PTok) -> boolean {
@@ -3712,10 +3721,12 @@ ${
         // s486-parse-next (#2235 review LOW-1): not after the reader lost its place (readerLost) —
         // the run is then text the reader took for code (a duration `1s` §6.13, a CSS length
         // `4px`), and the earlier report is the one cause
+        // s488-rulings-a (Q5): a BigInt literal (`10n`, `0x1Fn`, `1_000n`) is refused under its
+        // own code, E-BIGINT-NOT-IN-SCRML (§7.2.1, INTERIM — lex.scrml malformedNumberCode)
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
-            const nb: TP = diagAt(tp, "E-PARSE-EXPR", "`" + shownText(t.text) + "` is not a numeric literal: " + numWhy + " (§7.2)", t);
+            const nb: TP = diagAt(tp, malformedNumberCode(t.text), numLitMsg(t), t);
             return mkE(adv(nb), start, AExprK.Recovered);
         }
         let ofHint = "";
@@ -17456,7 +17467,13 @@ ${
     // =========================================================================
     fn bodyTopRun(mp: MP, ctx: string) -> RMItems {
         const run: LexRun = lexFromMode(mp.src, mp.pos, LexStop.CodeBody, false);
-        let t: TP = { toks: nsToks(mp.ns, toPToks(run.tokens)), i: 0, nid: mp.nid, diags: mp.diags, file: mp.file, ns: mp.ns, inFn: 0 };
+        // s488-rulings-a r1: the run's tokens as lexed (`lexed`), and as read — each BigInt literal
+        // read as its integer numeral (bigIntsAsInts), so a statement holding one is classified as
+        // code or prose exactly as the integer would be; a code statement then carries the
+        // literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals), a prose one is covered by the one
+        // E-UNQUOTED-DISPLAY-TEXT (§4.18.7). See notCode.
+        const lexed: PTok[] = nsToks(mp.ns, toPToks(run.tokens));
+        let t: TP = { toks: bigIntsAsInts(lexed), i: 0, nid: mp.nid, diags: mp.diags, file: mp.file, ns: mp.ns, inFn: 0 };
         let items: AItem[] = [];
         let stmts: AStmt[] = [];
         let runStart: int = -1;
@@ -17508,7 +17525,7 @@ ${
                 }
                 const before: TP = t;
                 const r: RStmt = parseTermStmt(t, hardErrors(t.diags));
-                if (notCode(before, r) && closedLiteralStmt(before, r)) {
+                if (notCode(before, r, lexed) && closedLiteralStmt(before, r)) {
                     // s478 r1 (LOW-2) — a literal-only statement that ended with its own `;`
                     // (`"a"; @n = 5;` — §40.8: the `"a"` is a code string, since more than `;`
                     // follows it on its line) is display text up to that `;`; what follows it
@@ -17524,7 +17541,7 @@ ${
                     badEnd = r.tp.toks[r.tp.i - 1].end;
                     t = { toks: r.tp.toks, i: r.tp.i, nid: r.tp.nid, diags: chain.diags, file: r.tp.file, ns: r.tp.ns, inFn: r.tp.inFn };
                     chainLine = -1;
-                } else if (notCode(before, r)) {
+                } else if (notCode(before, r, lexed)) {
                     // not valid code: drop the chain and read its line as display text
                     const from: int = cur(chain).start;
                     stmts = stmts.slice(0, chainLen);
@@ -17553,7 +17570,7 @@ ${
                     badEnd = last;
                     chainLine = -1;
                 } else {
-                    t = bodyTopNoEffect(r.tp, before.diags.length, ctx);
+                    t = bodyTopNoEffect(bigIntRefusals(r.tp, before, lexed), before.diags.length, ctx);
                     if (runStart < 0) runStart = tok.start;
                     stmts = stmts.concat([r.s]);
                     // a statement that ended with its `;` (or is block-like) closes the
@@ -17636,7 +17653,69 @@ ${
     // is otherwise valid (`@a = not @b;`, `if (not (x))`) keeps its E-TYPE-045.
     // s479 r2 (MED-A) — and so does a `not` statement that is code (notStmtIsCode:
     // `not @x;`, `not (@x)` at its line's end): only a prose-shaped one is display text.
-    fn notCode(before: TP, r: RStmt) -> boolean {
+    // s488-rulings-a r1 (PA ruling on #2319 review MED-1): a statement holding a BigInt literal
+    // (`10n`, §7.2.1) is classified as code or prose AS IF the literal were the integer it
+    // spells (`10`): bodyTopRun reads it as that integer (bigIntsAsInts), so `Buy 10n;` /
+    // `Allocate 2n;` / `Items 1n, 2n;` / `We need 2n+1 slots` / `10n;` are display text exactly
+    // as `Buy 10;` … `10;` are (one E-UNQUOTED-DISPLAY-TEXT, the literal's refusal covered),
+    // and `@x = 10n` / `print(10n);` are code exactly as `@x = 10` / `print(10);` are — keeping
+    // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals). `lexed`
+    // is the run's tokens as lexed (a BigInt literal there is still the malformed-number token).
+    // No exception: `not 1n` at its line's end is code as `not 1` is (E-TYPE-045 + the
+    // literal's E-BIGINT-NOT-IN-SCRML) — PA ruling on the r1 report.
+    fn bigIntTok(t: PTok) -> boolean {
+        return t.cls == TC.Other && bigIntNumeral(t.text) != "";
+    }
+
+    // The run's tokens with each BigInt literal token read as its integer numeral (the token
+    // lex.scrml scanNumber makes of that numeral: `.NumberLit` whose payload drops `_`).
+    // Index-for-index with `ts`; `ts` itself when it holds none.
+    fn bigIntsAsInts(ts: PTok[]) -> PTok[] {
+        let out: PTok[] = ts;
+        let i: int = 0;
+        for (; i < ts.length; ) {
+            const x: PTok = ts[i];
+            if (bigIntTok(x)) {
+                const num: string = bigIntNumeral(x.text);
+                const it: PTok = { cls: TC.Num, v: num.split("_").join(""), text: num, start: x.start, end: x.end, line: x.line, bad: "" };
+                out = out.slice(0, i).concat([it]).concat(out.slice(i + 1));
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // A body-top statement read as code (from `before` to `tp`): the E-BIGINT-NOT-IN-SCRML of each
+    // BigInt literal among its tokens (`lexed`, as lexed), the refusal parsePrimary makes of one
+    // in any other position — not after the reader lost its place (readerLost, as there) —
+    // placed among the statement's diagnostics by position.
+    fn bigIntRefusals(tp: TP, before: TP, lexed: PTok[]) -> TP {
+        let found: Diag[] = [];
+        let k: int = before.i;
+        for (; k < tp.i && k < lexed.length; ) {
+            const o: PTok = lexed[k];
+            if (bigIntTok(o) && !readerLost({ toks: tp.toks, i: k, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn })) {
+                found = found.concat([newDiag(malformedNumberCode(o.text), numLitMsg(o), tp.file, mkSpan(o.start, o.end))]);
+            }
+            k = k + 1;
+        }
+        if (found.length == 0) return tp;
+        let ds: Diag[] = tp.diags.slice(0, before.diags.length);
+        let i: int = before.diags.length;
+        let j: int = 0;
+        for (; i < tp.diags.length || j < found.length; ) {
+            if (j < found.length && (i >= tp.diags.length || found[j].span.start <= tp.diags[i].span.start)) {
+                ds = ds.concat([found[j]]);
+                j = j + 1;
+            } else {
+                ds = ds.concat([tp.diags[i]]);
+                i = i + 1;
+            }
+        }
+        return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: ds, file: tp.file, ns: tp.ns, inFn: tp.inFn };
+    }
+
+    fn notCode(before: TP, r: RStmt, lexed: PTok[]) -> boolean {
         if (r.tp.i == before.i) return true;
         let generic = false;
         let i: int = before.diags.length;

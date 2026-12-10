@@ -1495,6 +1495,13 @@ async function dev(file: string, opts: { outDir?: string; port: number; format: 
   // the §61 endpoint paths of the current build (its server manifest's `endpoints`)
   let endpointPaths: Set<string> = new Set();
   let generation = 0;
+  // the runtime server with no routes and no database (the health route of a program with no server
+  // module), made on first use
+  let bare: { fetch(req: Request): Promise<Response | undefined> } | null = null;
+  async function bareServer() {
+    if (bare === null) bare = (await import(pathToFileURL(SERVER_RUNTIME).href)).server({}, []);
+    return bare!;
+  }
   const clients = new Set<ReadableStreamDefaultController>();
   const watchers = new Map<string, ReturnType<typeof watch>>();
 
@@ -1605,7 +1612,14 @@ async function dev(file: string, opts: { outDir?: string; port: number; format: 
         if (host !== null) {
           return new Response(readFileSync(host), { headers: { "Content-Type": MIME[".js"] ?? "text/javascript", "Cache-Control": "no-store" } });
         }
-        if (server === null) return new Response("this program has no server functions", { status: 404 });
+        if (server === null) {
+          // s488-rulings-a r1 (PA ruling on the #2319 review LOW-3): SPEC §47.14 "Health route." —
+          // "Every emitted server SHALL answer `GET /_scrml/health`" — and the dev server stands in
+          // for the program's server when the program has none: it answers the route as a server
+          // with no routes and no database does (the runtime's own `server`, one implementation)
+          if (url.pathname === "/_scrml/health") return (await bareServer()).fetch(req);
+          return new Response("this program has no server functions", { status: 404 });
+        }
         return server.fetch(req);
       }
       if (current === null) return new Response("scrml-boot: no successful compile yet — see the terminal", { status: 503 });

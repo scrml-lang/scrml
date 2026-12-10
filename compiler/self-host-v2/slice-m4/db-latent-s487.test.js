@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
 import { post, plainRespond } from "./server-artifact-harness.js";
+import { expectHealth } from "./health-pin.js";
 import * as rt from "../slice-m1/runtime/server-runtime.js";
 
 const scratch = [];
@@ -68,7 +69,7 @@ describe("item 1: a handle marked awaiting its seed drops its cached connection;
     const s = await reused("reuse-clean");
     expect(() => s.conn.open()).toThrow(/database file not found/);   // the mark blocks every use
     exec(s.file, CLEAN_DDL);
-    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expectHealth(await health(s.srv), 200, { status: "ok" });
     expect(s.conn.awaitingSeed).toBe(false);
     expect(await tablesOf(s.conn)).toEqual(["log"]);
     expect(await rt.query(s.conn, "all", rt.sqlText(["SELECT a FROM log"]), [], [])).toEqual([{ a: 1 }]);
@@ -314,7 +315,7 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
       const h = await hp;
       const healthMs = performance.now() - t0;
       clearInterval(iv);
-      expect(h).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+      expectHealth(h, 503, { status: "unavailable", missing: 1, refused: 0 });
       expect(healthMs).toBeGreaterThanOrEqual(1200);   // it did wait on the lock, about the whole wait
       expect(healthMs).toBeLessThan(4000);
       // r1 (review HIGH-1): the request finds the check running and waits for it — answered on the
@@ -327,7 +328,7 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
     } finally {
       await w.release();
     }
-    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expectHealth(await health(s.srv), 200, { status: "ok" });
     expect(await tablesOf(s.conn)).toEqual(["log"]);
   }, 20000);
   test("the inspection's read: a lock released by a timer within the wait admits the seed (the timer can fire)", async () => {
@@ -337,7 +338,7 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
     });
     exec(s.file, ["PRAGMA journal_mode = PERSIST", ...CLEAN_DDL]);   // a -journal stays: the locking read path
     const t0 = performance.now();
-    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expectHealth(await health(s.srv), 200, { status: "ok" });
     expect(performance.now() - t0).toBeLessThan(2500);
     expect(held).toBe(true);
   }, 20000);
@@ -348,7 +349,7 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
     });
     exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
     const t0 = performance.now();
-    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expectHealth(await health(s.srv), 200, { status: "ok" });
     expect(performance.now() - t0).toBeLessThan(2500);
     expect(held).toBe(true);
     expect(await tablesOf(s.conn)).toEqual(["log"]);
@@ -496,14 +497,14 @@ describe("item 4: a real connection that is not adopted is closed without checkp
     const before = listing(s.root);
     const main = sum(s.file);
     const wal = sum(s.file + "-wal");
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expectHealth(await health(s.srv), 503, { status: "unavailable", missing: 1, refused: 0 });
     expect(bumped).toBe(true);
     await sleep(50);
     expect(listing(s.root)).toBe(before);
     expect(sum(s.file)).toBe(main);
     expect(sum(s.file + "-wal")).toBe(wal);
     // the next check admits it and serves the WAL's rows
-    expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
+    expectHealth(await health(s.srv), 200, { status: "ok" });
     expect(await rt.query(s.conn, "all", rt.sqlText(["SELECT a FROM log"]), [], [])).toEqual([{ a: 1 }]);
   });
   test("a rollback-journal seed abandoned after the open: nothing is created beside it, bytes unchanged", async () => {
@@ -513,7 +514,7 @@ describe("item 4: a real connection that is not adopted is closed without checkp
     });
     exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
     const main = sum(s.file);
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expectHealth(await health(s.srv), 503, { status: "unavailable", missing: 1, refused: 0 });
     await sleep(20);
     expect(readdirSync(s.root).sort()).toEqual(["app.db"]);
     expect(sum(s.file)).toBe(main);
