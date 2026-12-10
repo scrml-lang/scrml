@@ -184,7 +184,7 @@ describe("§19.4.3 ruling 1a — E-ERROR-012: in a value position every arm yiel
   test("an arm that writes (`let r = f() !{ _ :> @n = 1 }`) — the SPEC's message, no Core", () => {
     const src = go(`    function go() {\n        const r = load("x") !{ _ :> @n = 1 };\n    }`);
     expect(codes(src)).toEqual(["E-ERROR-012"]);
-    expect(msg(src, "E-ERROR-012")).toBe("Arm '_' of the handler on 'load(…)' produces no value, but the handler's result is used here (the initializer of `r`). In a value position every arm must yield a value of 'load's success type or leave with 'return' / 'fail'. End the arm with a fallback value (e.g. '| _ :> { @phase = …; fallback }'), leave with 'return', or call 'load(…) !{ … }' as a statement and keep the writes in its arms.");
+    expect(msg(src, "E-ERROR-012")).toBe("Arm '_' of the handler on 'load(…)' produces no value, but the handler's result is used here (the initializer of `r`). In a value position every arm must yield a value of 'load's success type or leave with 'return' / 'fail' (or 'break' / 'continue' to an enclosing loop). End the arm with a fallback value (e.g. '| _ :> { @phase = …; fallback }'), leave with 'return', or call 'load(…) !{ … }' as a statement and keep the writes in its arms.");
     rejected(src, "E-ERROR-012");
   });
 
