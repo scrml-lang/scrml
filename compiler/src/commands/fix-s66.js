@@ -800,6 +800,16 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
 const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
 
 /**
+ * The names a `type N:…` / `type N = …` declares in TEXT impl#1 holds unparsed (S488 r2 LOW-2): impl#1
+ * keeps a `type` declared in a block — an `if` body, a bare `{ … }` block, a function body, a lambda / handler
+ * body — as a `bare-expr` / escape-hatch string (`type v : enum = { A , B }`), never a `type-decl`. Raw
+ * text: a `type` in a comment or a string is over-read, which only refuses more.
+ */
+function textTypeNames(raw) {
+  return [...String(raw ?? "").matchAll(/(?<![\w$.@])type\s+([A-Za-z_$][\w$]*)\s*[:=]/g)].map((m) => m[1]);
+}
+
+/**
  * The locals a piece of code TEXT declares — impl#1 holds some bodies only as text: a block-bodied
  * arrow / `function` expression (an escape hatch's `bodyRaw`: `() => { const v = 1 }`, an event handler
  * `onclick=${ () => { … } }`), an inline handler block it cannot parse (`onclick=${ const v = 2 }`), a
@@ -4663,6 +4673,14 @@ export function fixS66(source, opts = {}) {
       }
       return;
     }
+    // a block-local `type v:…` (S488 r2 LOW-2): impl#1 holds it as a `bare-expr` — in an `if` / bare `{ … }`
+    // block or a function body (`type v : enum = { A , B }`) — never a `type-decl`; no ruling decides it
+    // (§7.6 names file scope only): refused, in every mode (impl#1 raises E-SCOPE-001, never E-NAME-COLLIDES-STATE)
+    if (n.kind === "bare-expr" && typeof n.expr === "string") {
+      for (const name of new Set(textTypeNames(n.expr))) {
+        if (cellNames.has(name)) addLocal(name, { off, what: "a `type` declared in a block", collides: false, undecided: true }, unitAt(stack));
+      }
+    }
     // a `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`; it raises E-SCOPE-001 on it)
     if (n.kind === "bare-expr" && typeof n.expr === "string" && /^\s*lin\s*[[{]/.test(n.expr)) {
       const fileScope = fileScopeAt(stack);
@@ -4683,7 +4701,10 @@ export function fixS66(source, opts = {}) {
     const nestedFn = n.kind === "function-decl" && stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
     // a `type` / `export` inside a function / engine / component body — or any of the three outside
     // every item position (a free-text markup body, a nested `<program>`'s own top level): not decided here — passed
-    if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope && !nestedFn) return;
+    // (S488 r2 LOW-2: a `type-decl` impl#1 does hold inside a function / engine / component body is a
+    // block-local `type` — refused undecided, like the text-held one above)
+    const bodyType = n.kind === "type-decl" && stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
+    if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope && !nestedFn && !bodyType) return;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
       : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n)]
         : boundNames(n.name);
@@ -4710,6 +4731,8 @@ export function fixS66(source, opts = {}) {
       const tb = textLocalBinders(text);
       for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
       for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true }, unit);
+      // S488 r2 LOW-2: a `type` in a text-held body is block-local — no ruling decides it
+      for (const name of new Set(textTypeNames(text))) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `type` declared in a block", collides: false, undecided: true }, unit);
       // S488 Q3: a `function` / `fn` in a body impl#1 holds as text is nested in that body — decided
       for (const name of new Set(tb.fns)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a function nested in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
     };

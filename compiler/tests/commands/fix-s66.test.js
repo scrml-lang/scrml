@@ -4571,4 +4571,31 @@ describe("§38e S488 r2 — whitespace openers, `use` bindings, block-local `typ
       expect(r.output).toContain("<b> = 5");
     }
   });
+
+  // LOW-2: impl#1 holds a block-local `type v:…` as a `bare-expr` / escape-hatch string, never a `type-decl`,
+  // so the "undecided — refused" path never saw it and `v` was written `:number`. Now refused with the
+  // undecided text, every mode. A file-scope `type v` stays E-SCOPE-010.
+  test("LOW-2 (q6): a `type v:…` in an `if` block / function body / bare block / lambda body beside cell `v` is refused undecided", () => {
+    const cases = [
+      ["T1 if", `\${ if (true) { type v:enum = { A, B } } }`],
+      ["T2 fn", `\${ function f() { type v:enum = { A, B }; return 1 } }`],
+      ["T3 bare", `\${ { type v:enum = { A, B } } }`],
+      ["T5 struct", `\${ if (true) { type v:struct = { a: number } } }`],
+      ["lambda", `\${ const f = () => { type v:enum = { A, B }; return 1 } }`],
+    ];
+    for (const [label, tail] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(`<v> = 1\n<p>\${@v}</p>\n${tail}`), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining("a `type` declared in a block: no ruling decides it (§7.6 does not decide a block-local `type`) — refused rather than rewritten by guess")]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+    // control: a file-scope `type v` is §7.6's E-SCOPE-010, as before
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`<v> = 1\n<p>\${@v}</p>\n\${ type v:enum = { A, B } }`), { rules: NO_TERMINATORS, ...opts(twin) });
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining("E-SCOPE-010")]);
+      expect(reasons(r)).not.toContain("a `type` declared in a block");
+    }
+  });
 });
