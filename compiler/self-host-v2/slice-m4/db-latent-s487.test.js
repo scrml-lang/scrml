@@ -314,7 +314,7 @@ describe("item 3: the inspection's lock wait keeps the event loop answering; the
       const h = await hp;
       const healthMs = performance.now() - t0;
       clearInterval(iv);
-      expect(h).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+      expect(h).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
       expect(healthMs).toBeGreaterThanOrEqual(1200);   // it did wait on the lock, about the whole wait
       expect(healthMs).toBeLessThan(4000);
       // r1 (review HIGH-1): the request finds the check running and waits for it — answered on the
@@ -496,7 +496,7 @@ describe("item 4: a real connection that is not adopted is closed without checkp
     const before = listing(s.root);
     const main = sum(s.file);
     const wal = sum(s.file + "-wal");
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     expect(bumped).toBe(true);
     await sleep(50);
     expect(listing(s.root)).toBe(before);
@@ -513,7 +513,7 @@ describe("item 4: a real connection that is not adopted is closed without checkp
     });
     exec(s.file, ["PRAGMA journal_mode = DELETE", ...CLEAN_DDL]);
     const main = sum(s.file);
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     await sleep(20);
     expect(readdirSync(s.root).sort()).toEqual(["app.db"]);
     expect(sum(s.file)).toBe(main);

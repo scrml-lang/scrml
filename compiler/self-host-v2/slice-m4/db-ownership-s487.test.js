@@ -252,7 +252,7 @@ describe("run time: a missing REFERENCED database is not a whole-server refusal 
     const srv = await serverAt(referencer.server, referencer.core, root, logs);
     const ping = await post(srv, pathOf(referencer.server.routes, "ping"), []);
     expect([ping.status, ping.json]).toEqual([200, 7]);
-    expect(await health(srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     const use = await post(srv, pathOf(referencer.server.routes, "add"), [1]);
     expect(use.status).toBe(500);
     expect(logs.some((l) => l.includes("database file not found: " + file))).toBe(true);
@@ -333,7 +333,7 @@ describe("run time: a missing REFERENCED database is not a whole-server refusal 
     expect(startup.length).toBe(1);
     expect(startup[0]).toContain(file);
     expect(startup[0]).toContain("a directory does not count");
-    expect(await health(srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     expect((await post(srv, pathOf(referencer.server.routes, "ping"), [])).status).toBe(200);
     expect((await post(srv, pathOf(referencer.server.routes, "add"), [1])).status).toBe(500);
     expect(logs.some((l) => l.includes("database file not found: " + file) && l.includes("a directory does not count"))).toBe(true);

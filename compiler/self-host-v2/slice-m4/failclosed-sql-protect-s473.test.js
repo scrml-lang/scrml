@@ -329,7 +329,7 @@ describe("1 — §14.8.10 item (3): the built server checks each database before
     // the public health route names only a count, and re-runs the check: fixed in place, served without a restart
     const h = await t.server.fetch(req("/_scrml/health"));
     // s487 r1: `refused` (tenant findings) and `missing` (referenced databases not yet seeded) — counts only
-    expect([h.status, JSON.parse(await h.text())]).toEqual([503, { error: "Service Unavailable", refused: 1, missing: 0 }]);
+    expect([h.status, JSON.parse(await h.text())]).toEqual([503, { status: "unavailable", missing: 0, refused: 1 }]);
     await t.sql.unsafe("ALTER TABLE orders RENAME COLUMN tenant_id TO org");
     expect((await t.server.fetch(req("/_scrml/health"))).status).toBe(200);
     const ok = await t.server.fetch(req(ROUTE.path));
@@ -390,7 +390,10 @@ describe("1 — §14.8.10 item (3): the built server checks each database before
     const s = await srt();
     const bare = s.server({ respond }, [s.route(ROUTE, async () => 7)]);
     expect((await bare.fetch(req(ROUTE.path))).status).toBe(200);
-    expect((await bare.fetch(req("/_scrml/health"))).status).toBe(404);
+    // s488-rulings-a (Q2, §47.14 "Health route."): every emitted server answers the health route,
+    // whether or not it opens a database (was 404 here)
+    const h = await bare.fetch(req("/_scrml/health"));
+    expect([h.status, JSON.parse(await h.text())]).toEqual([200, { status: "ok" }]);
   });
 
   test("the printed server hands its databases to the gate", async () => {

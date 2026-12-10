@@ -59,7 +59,7 @@ describe("item 1: an empty seeded file is still awaiting its seed (§8.1.1 owned
     const s = startMissing("empty0");
     writeFileSync(s.file, "");
     expect(await ordinary(s.srv)).toBe(404);   // other routes serve (§47.14)
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     expect(s.conn.awaitingSeed).toBe(true);
     expect(() => s.conn.open()).toThrow(/holds no table|has not yet passed the tenant check/);
   });
@@ -168,7 +168,7 @@ describe("item 1 r1: the inspection of a file awaiting its seed never touches it
     expect(statSync(s.file).size).toBeGreaterThan(0);
     const hash = sum(s.file);
     const before = listing(s.root);
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     expect(await ordinary(s.srv)).toBe(404);
     expect(s.conn.awaitingSeed).toBe(true);
     expect(phases).toEqual([]);
@@ -274,7 +274,7 @@ describe("item 1 r2: the inspected file is the served file (MED-r1-1)", () => {
     const t = sideDb("r2-pre-t", TENANT_DDL);
     const s = swapAt("r2-pre", { inspected: (x) => renameSync(t, x.file) });
     exec(s.file, CLEAN_DDL);
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     expect(s.phases).toEqual(["inspected"]);   // the file that replaced it was never opened read-write
     expect(readdirSync(s.root).sort()).toEqual(["app.db"]);
     await expectRefusedAfter(s);
@@ -283,7 +283,7 @@ describe("item 1 r2: the inspected file is the served file (MED-r1-1)", () => {
     const t = sideDb("r2-post-t", TENANT_DDL);
     const s = swapAt("r2-post", { opened: (x) => renameSync(t, x.file) });
     exec(s.file, CLEAN_DDL);
-    expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     await expectRefusedAfter(s);
   });
   test("swapped in for the open and back after it (same inode): the catalogue asked ON the real connection refuses it", async () => {
@@ -362,7 +362,7 @@ describe("item 1 r2: a seed under a writer's lock is still seeding, not refused 
     const w = await lockHolder(s.file, "DELETE", true);
     try {
       expect(existsSync(s.file + "-journal")).toBe(true);
-      expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+      expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
       expect(await ordinary(s.srv)).toBe(404);
       expect(s.logs.some((l) => l.includes("could not be checked"))).toBe(false);
     } finally {
@@ -394,7 +394,7 @@ describe("item 1 r2: a seed under a writer's lock is still seeding, not refused 
     try {
       w.exec("PRAGMA journal_mode = WAL");
       for (const d of CLEAN_DDL) w.exec(d);
-      expect(await health(s.srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+      expect(await health(s.srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
       expect(s.conn.awaitingSeed).toBe(true);
       expect(await health(s.srv)).toEqual([200, { status: "ok" }]);
     } finally {
@@ -437,7 +437,7 @@ describe("item 2: a moved build's REFERENCING handle fails on first use, not the
     // one startup line, naming SCRML_DATA_DIR
     expect(logs.filter((l) => l.includes("SCRML_DATA_DIR") && l.includes("./app.db")).length).toBe(1);
     expect(await ordinary(srv)).toBe(404);
-    expect(await health(srv)).toEqual([503, { error: "Service Unavailable", refused: 0, missing: 1 }]);
+    expect(await health(srv)).toEqual([503, { status: "unavailable", missing: 1, refused: 0 }]);
     expect(logs.some((l) => l.includes("E-DEPLOY-DB-TENANT-UNDECLARED"))).toBe(false);
     let err = null;
     try { conn.open(); } catch (e) { err = e; }
