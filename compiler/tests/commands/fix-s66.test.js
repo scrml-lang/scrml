@@ -3380,12 +3380,14 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
 
   // #2300 r3 NIT-1: the scan's nesting is capped (a region inside a region, a `${…}` inside a `${…}`);
   // past the cap it fails closed — every identifier of the text is read as a declared name
-  test("#2300 r3 NIT-1: crafted nested regex classes (6 KB, one region per level) read in under 1 s; refused", () => {
+  test("#2300 r3 NIT-1: crafted nested regex classes (6 KB, one region per level) read in under 5 s; refused", () => {
     const k = 2000;
     const pre = `const f = () => { x = ${"/[".repeat(k)}; const v = 1${"]".repeat(k)}/ }`;
     const t0 = performance.now();
     const r = fix(srcOf(pre), { verify: false });
-    expect(performance.now() - t0).toBeLessThan(1000);
+    // 5 s, not 1 s: a loaded CI runner took 1085 ms (merge-group run 48368824791); the uncapped scan took
+    // 10.5 s here (r2), so 5 s still catches the regression without flaking.
+    expect(performance.now() - t0).toBeLessThan(5000);
     expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
     expect(r.output).not.toMatch(/<v[:=]/);
   });
