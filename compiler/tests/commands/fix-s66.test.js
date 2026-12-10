@@ -4218,6 +4218,32 @@ describe("§38 S488 — §66.6.1 instances of a §66-declared name (s66ReadsNoth
     }
   });
 
+  // S488 r1 HIGH-3: an instance under ANOTHER name — an import alias, a namespace member, a re-export
+  // alias — passes its values into the typed field just the same (the review's pa.mjs / pb.mjs shapes).
+  test("r1 HIGH-3: an aliased / namespaced / re-exported instance (`<tile a=@b/>`, `<data …>`, `<m.card …>`) refuses `b`, in twin mode too", () => {
+    const LIB = `export <card:struct>\n<a:int=0/>\n</card>\n`;
+    const cases = [
+      [`import { card as tile } from './lib.scrml'\n<b> = 5\n<tile a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import { card as data } from './lib.scrml'\n<b> = 5\n<data a=@b/>\n<p>\${@b}</p>`, {}],
+      [`\${ import { card as tile } from './lib.scrml' }\n<b> = 5\n<tile a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import { card as tile } from './lib.scrml'\n<b> = 5\n<tile a=1>\${@b}</tile>\n<p>\${@b}</p>`, {}],
+      [`import * as m from './lib.scrml'\n<b> = 5\n<m.card a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import * as m from './lib.scrml'\n<b> = 5\n<*m.card a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import { tile } from './re.scrml'\n<b> = 5\n<tile a=@b/>\n<p>\${@b}</p>`, { "re.scrml": "${ export { card as tile } from './lib.scrml' }\n" }],
+    ];
+    for (const [body, more] of cases) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(body), { allowNonCompiling, auxSources: { "lib.scrml": LIB, ...more } });
+        expect([body, allowNonCompiling, r.blockers.length > 0]).toEqual([body, allowNonCompiling, true]);
+        expect([body, r.output]).toEqual([body, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+    // the aliases' own reason is the half-migrated refusal
+    const r = fix(wrapP(cases[0][0]), { auxSources: { "lib.scrml": LIB } });
+    expect(reasons38(r)).toContain(HALF);
+  });
+
   test("r1 HIGH-1 through the CLI: `scrml fix --s66 --dry-run` on the review's cli-void (`<br>`) and cli-void-ctl (`<br/>`) projects never writes `b` as `:number`", () => {
     for (const br of ["<br>", "<br/>"]) {
       const dir = mkdtempSync(join(tmpdir(), "scrml-fix-"));

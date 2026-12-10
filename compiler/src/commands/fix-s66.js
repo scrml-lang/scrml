@@ -2067,6 +2067,34 @@ function enumsInScope(path, source, parseSource, entries) {
 }
 
 /**
+ * Every name a file binds that may NAME a §66 declaration under another name (S488 r1 HIGH-3,
+ * s66ReadsNothing): each LOCAL name any import binds — a named import's alias (`import { card as tile }`),
+ * a default, a namespace (`importBoundNames`) — and each name a local `export { X as Y }` list binds (`X`
+ * and `Y`, a `from` re-export's included). Read from impl#1's tree when its front end reads the file, AND
+ * from the raw text (comments and strings included: over-reading only refuses more) — whatever the import
+ * resolves to: a name is never excluded for pointing elsewhere.
+ */
+function aliasBindingNames(path, source, parseSource) {
+  const out = new Set();
+  const ast = frontEndMemo(path, parseSource)?.ast;
+  if (ast) {
+    const imports = new Set(Array.isArray(ast.imports) ? ast.imports : []);
+    walkAst(ast, (n) => { if (n.kind === "import-decl") imports.add(n); });
+    for (const n of imports) if (n) for (const x of importBoundNames(n)) out.add(x);
+  }
+  for (const m of source.matchAll(/\bimport\s+([^;'"`]*?)\s*\bfrom\s*["']/g)) {
+    for (const x of importBoundNames({ raw: `import ${m[1]} from ""` })) out.add(x);
+  }
+  for (const m of source.matchAll(/\bexport\s*\{([^}]*)\}/g)) {
+    for (const piece of m[1].split(",")) {
+      const pm = /^\s*(?:type\s+)?([A-Za-z_$][\w$]*)\s*(?:as\s+([A-Za-z_$][\w$]*)\s*)?$/.exec(piece);
+      if (pm) { out.add(pm[1]); if (pm[2]) out.add(pm[2]); }
+    }
+  }
+  return out;
+}
+
+/**
  * Is every §66 declaration in `entries` (`{ path, source, parseSource? }` — each project file) one
  * that reads NOTHING — no cell, no local, no function — save `reset-on=[…]` entries? A §66 declaration hides from impl#1 what it reads (impl#1's tree holds it as
  * a markup element), so an undecided `int`-valued cell is refused wherever one MAY stand (HALF_MIGRATED,
@@ -2156,12 +2184,21 @@ function s66ReadsNothing(entries) {
   // one whose body (to its closer) holds `@`, `${`, a call or a backtick. A legacy declaration `<N …> = v`
   // (the opener followed by `=`) is a declaration, not an instance. Raw text, nothing masked: a false
   // negative only refuses (an instance named in a comment or a string refuses too).
+  // S488 r1 HIGH-3: a §66 declaration is instantiated under ANOTHER name through an alias — `import { card
+  // as tile }` then `<tile a=@b/>`, a re-export `export { card as tile }` — so every name an import or a
+  // local `export { X as Y }` binds, in any project file, is an instance name too (`aliasBindingNames`;
+  // never narrowed by where the import resolves — fail closed).
+  for (const { path, source: s, parseSource } of entries) {
+    if (typeof s !== "string") continue;
+    for (const name of aliasBindingNames(path, s, parseSource ?? s)) declared.add(name);
+  }
   if (declared.size === 0) return true;
   for (const { path, source: s } of entries) {
     if (typeof s !== "string") continue;
     // a file with no §66 opener of its own reads `T.X` against no enum (fail closed: `T.X` refuses)
     const noRead = noReadOf.get(path) ?? ((v) => { const m = NO_READ_VALUE.exec(v); return !!m && !m[1]; });
-    for (const m of s.matchAll(/<\*?([A-Za-z_$][\w$]*)(?=[\s/>])/g)) {
+    // (`<m.card …>`: a namespace import's `m` — its opener is read whole, or refused when it does not scan)
+    for (const m of s.matchAll(/<\*?([A-Za-z_$][\w$]*)(?=[\s/>.])/g)) {
       if (!declared.has(m[1])) continue;
       const op = scanOpener(s, m.index);
       if (!op) return false;
