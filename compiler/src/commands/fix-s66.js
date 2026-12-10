@@ -810,13 +810,13 @@ const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
  * decided), nor a keyword-less `v = 1` (text cannot tell it from an assignment) — see the residue at the
  * local check.
  */
-function textLocalBinders(raw, names = [], catches = [], depth = 0) {
+function textLocalBinders(raw, names = [], catches = [], depth = 0, fns = []) {
   const text = String(raw ?? "");
   // past the depth cap (regions nested in regions, or `${…}` in `${…}`): every identifier the text
   // holds is read as a declared name — a false name only refuses more (fail closed, #2300 r3 NIT-1)
   const allNames = () => {
     for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) names.push(id[0]);
-    return { names, catches };
+    return { names, catches, fns };
   };
   if (depth > SCAN_DEPTH_CAP) return allNames();
   const read = new Set();
@@ -830,14 +830,20 @@ function textLocalBinders(raw, names = [], catches = [], depth = 0) {
     if (info.capped) return allNames();
     if (read.has(t)) continue;
     read.add(t);
-    for (const r of regions) textLocalBinders(r, names, catches, depth + 1);
-    declTextBinders(t, names, catches);
+    for (const r of regions) textLocalBinders(r, names, catches, depth + 1, fns);
+    declTextBinders(t, names, catches, fns);
   }
-  return { names, catches };
+  return { names, catches, fns };
 }
 
-/** `textLocalBinders` over one blanked reading `t`: its declarators' names and `catch` parameters. */
-function declTextBinders(t, names, catches) {
+/**
+ * `textLocalBinders` over one blanked reading `t`: its declarators' names, `catch` parameters and the
+ * names of `function` / `fn` declarations (`fns` — every one in a text-held body is nested in that body:
+ * S488 Q3, a nested function named like a cell is E-NAME-COLLIDES-STATE; a named function EXPRESSION
+ * `function v() {}` is read the same — over-read, so it only refuses more).
+ */
+function declTextBinders(t, names, catches, fns = []) {
+  for (const m of t.matchAll(/(?<![\w$.])(?:function|fn)\s*\*?\s*([A-Za-z_$][\w$]*)\s*[(<]/g)) fns.push(m[1]);
   for (const m of t.matchAll(TEXT_DECL_KW)) {
     let i = m.index + m[0].length;
     for (;;) {
@@ -873,7 +879,7 @@ function declTextBinders(t, names, catches) {
     if (head[0] === "{" || head[0] === "[") patternTextNames(head.slice(0, closeBracketAt(head, 0)), catches);
     else { const id = /^[A-Za-z_$][\w$]*/.exec(head); if (id) catches.push(id[0]); }
   }
-  return { names, catches };
+  return { names, catches, fns };
 }
 
 /** The cell an lvalue ExprNode is rooted at (`@x`, `@x.a`, `@x[0]`), or null. */
@@ -4409,9 +4415,14 @@ export function fixS66(source, opts = {}) {
   // construction, #2300 r2 / r3: at r2 a comment opener in a regex read as a division after `)` / `}` /
   // a name / `of` still hid one), a binding impl#1
   // drops after a statement it mis-parses (`i++ / 2; const v = …` in a
-  // function body: impl#1 E-SCOPE-001), a function PARAMETER (an arrow's included) and a `function`
-  // nested in a function body (§6.1.3 ⚑ OPEN; impl#1 compiles both), and a binding in a body impl#1
-  // reports as a parse error (string / computed-key / nested-rest patterns: E-PARSE-001).
+  // function body: impl#1 E-SCOPE-001), and a binding in a body impl#1 reports as a parse error (string
+  // / computed-key / nested-rest patterns: E-PARSE-001). A function PARAMETER (an arrow's included) is
+  // not one of these: it is LEGAL (S488 Q3, ruling:user-voice-scrml.md-S488-s487-qs-your-recs — "names a
+  // CALLER supplies (parameters, lambda parameters, component props) are legal"), so it is never read.
+  // A `function` / `fn` nested in a function / engine / component body IS read since S488 Q3 ("names a
+  // BODY introduces (… nested functions …) are E-NAME-COLLIDES-STATE") — from impl#1's tree, and by name
+  // from a text-held body (`declTextBinders` → `fns`); impl#1 compiles it, so it is refused in twin mode
+  // too. (A `function` in a block outside every function stays an undecided refusal, as above.)
   const otherOffs = new Map(); // offset → what it declares
   const OTHER_KINDS = {
     "const-decl": "a `const`", "let-decl": "a `let`", "lin-decl": "a `lin`", "tilde-decl": "a `name = …` binding",
@@ -4504,14 +4515,20 @@ export function fixS66(source, opts = {}) {
     if (!OTHER_KINDS[n.kind]) return;
     const fileScope = fileScopeAt(stack);
     const local = n.kind === "for-stmt" || !fileScope || inBlock(stack);
-    // a `function` / `type` inside a function / engine / component body: not decided (see above) — passed
-    if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope) return;
+    // a `function` / `fn` inside a function / engine / component body (S488 Q3, ruling:user-voice-scrml.md-
+    // S488-s487-qs-your-recs: "names a BODY introduces (let/const/lin, nested functions, …) are
+    // E-NAME-COLLIDES-STATE"): a decided local — impl#1 compiles it, so it is refused in twin mode too.
+    // Its PARAMETERS are names a caller supplies — legal, never read here.
+    const nestedFn = n.kind === "function-decl" && !fileScope;
+    // a `type` / `export` inside a function / engine / component body: not decided — passed
+    if ((n.kind === "type-decl" || n.kind === "export-decl") && !fileScope) return;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
       : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n)]
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
-      if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "function-decl" || n.kind === "type-decl" });
+      if (nestedFn) addLocal(name, { off, what: "a function nested in a function / engine / component body", collides: false, undecided: false });
+      else if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "function-decl" || n.kind === "type-decl" });
       else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off); }
     }
   });
@@ -4531,6 +4548,8 @@ export function fixS66(source, opts = {}) {
       const tb = textLocalBinders(text);
       for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
       for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true });
+      // S488 Q3: a `function` / `fn` in a body impl#1 holds as text is nested in that body — decided
+      for (const name of new Set(tb.fns)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a function nested in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
     };
     /** A C-style header's text `( init ; cond ; update )` from just past the init's depth-0 `;` ("" when none). */
     const afterInit = (raw) => {

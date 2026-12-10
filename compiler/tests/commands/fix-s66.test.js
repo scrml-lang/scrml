@@ -2931,9 +2931,11 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     }
   }
 
-  test("S487 translator5 r1: what a file-scope binding is NOT — `export { v }`, a re-export, an import of `v` AS another name, a parameter, a `function` nested in a function, a `from`-named import (r3)", () => {
+  // (S488 Q3: a `function` nested in a function was in this list — it is a LOCAL now, E-NAME-COLLIDES-STATE,
+  // never E-SCOPE-010: §38b below)
+  test("S487 translator5 r1: what a file-scope binding is NOT — `export { v }`, a re-export, an import of `v` AS another name, a parameter, a `from`-named import (r3)", () => {
     for (const pre of ["export { v }", `export { w as v } from "./m.scrml"`, `import { v as w } from "./m.scrml"`,
-      "function f(v) { return v }", "function f() { function v() { return 1 } return v() }",
+      "function f(v) { return v }",
       // r3: a `from`-named default / namespace import binds `from`, not `v`
       `import from from "./m.scrml"`, `import * as from from "./m.scrml"`, `import { from } from "./m.scrml"`]) {
       const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
@@ -4211,5 +4213,46 @@ describe("§38 S488 — §66.6.1 instances of a §66-declared name (s66ReadsNoth
     const r = fix(wrapP(`<b> = 5\n<data value=@b/>\n<p>\${@b}</p>`), { auxSources: { "lib.scrml": `<data:struct>\n<value:int=0/>\n</data>\n` } });
     expect(reasons38(r)).toContain(HALF);
     expect(r.output).not.toContain("<b:number=");
+  });
+});
+
+// S488 Q3 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): "names a CALLER supplies (parameters, lambda
+// parameters, component props) are legal; names a BODY introduces (let/const/lin, nested functions, …) are
+// E-NAME-COLLIDES-STATE". `catch` parameters stay undecided.
+describe("§38b S488 Q3 — a function nested in a body, named like a cell: E-NAME-COLLIDES-STATE; a parameter stays legal", () => {
+  const reasonsB = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const COLLIDES = "E-NAME-COLLIDES-STATE";
+
+  test("a `function` / `fn` nested in a function body — refused by name, in twin mode too (impl#1 compiles it)", () => {
+    for (const inner of ["function v() { return 2 }", "fn v() { return 2 }"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n\${\n  function f() {\n    ${inner}\n    return v()\n  }\n}\n<p>\${@v}\${f()}</p>`), { allowNonCompiling });
+        expect([inner, reasonsB(r)]).toEqual([inner, expect.stringContaining(COLLIDES)]);
+        expect(reasonsB(r)).toContain("a function nested in a function / engine / component body");
+        expect(reasonsB(r)).not.toContain("no ruling decides it");
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("a `function` nested in a body impl#1 holds as text (a lambda's block body) — refused by name", () => {
+    const r = fix(wrapP(`<v> = 1\n\${\n  const g = (x) => { function v() { return x } ; return v() }\n}\n<p>\${@v}\${g(2)}</p>`));
+    expect(reasonsB(r)).toContain(COLLIDES);
+    expect(reasonsB(r)).toContain("a function nested in a body impl#1 holds as text");
+    expect(r.output).toContain("<v> = 1");
+  });
+
+  test("a PARAMETER (a function's, a lambda's) named like a cell is legal — no blocker; a nested function of another name neither", () => {
+    for (const pre of ["function f(v) { return v + 1 }", "const g = (v) => v + 1", "function f() { function w() { return 2 } return w() }"]) {
+      const r = fix(wrapP(`<v> = 1\n\${\n  ${pre}\n}\n<p>\${@v}</p>`));
+      expect([pre, reasonsB(r)]).toEqual([pre, ""]);
+      expect(r.output).toContain("<v:number=1/>");
+    }
+  });
+
+  test("a `catch` parameter stays undecided (refused, named so)", () => {
+    const r = fix(wrapP(`<v> = 1\n\${\n  function f() {\n    try { return 1 } catch (v) { return 2 }\n  }\n}\n<p>\${@v}\${f()}</p>`), { verify: false });
+    expect(reasonsB(r)).toContain("a `catch` parameter: no ruling decides it");
+    expect(r.output).toContain("<v> = 1");
   });
 });
