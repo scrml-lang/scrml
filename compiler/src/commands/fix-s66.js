@@ -800,6 +800,24 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
 const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
 
 /**
+ * The bodies of every `${ … }` in a piece of markup TEXT (S488 r3 LOW-3 — a component body impl#1 holds as
+ * a string): each from just past its `${` to its closing `}`, the LATER of two readings — brackets counted
+ * raw, and with the body's comments / string literals blanked (`${ "}"; const v = 1 }`) — and to the end
+ * when none closes: an over-read body only refuses more. A `${` nested in one is inside that body, read
+ * with it.
+ */
+function interpolationBodies(text) {
+  const out = [];
+  for (let i = text.indexOf("${"); i >= 0; ) {
+    const rest = text.slice(i + 1);
+    const end = i + 1 + Math.max(closeBracketAt(rest, 0), closeBracketAt(blankCodeText(rest), 0));
+    out.push(text.slice(i + 2, end));
+    i = text.indexOf("${", Math.max(end, i + 2));
+  }
+  return out;
+}
+
+/**
  * The names a `type N:…` / `type N = …` declares in TEXT impl#1 holds unparsed (S488 r2 LOW-2): impl#1
  * keeps a `type` declared in a block — an `if` body, a bare `{ … }` block, a function body, a lambda / handler
  * body — as a `bare-expr` / escape-hatch string (`type v : enum = { A , B }`), never a `type-decl`. Raw
@@ -4711,11 +4729,14 @@ export function fixS66(source, opts = {}) {
     // E-NAME-COLLIDES-STATE"): a decided local — impl#1 compiles it, so it is refused in twin mode too.
     // Its PARAMETERS are names a caller supplies — legal, never read here.
     const nestedFn = n.kind === "function-decl" && stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
-    // a `type` / `export` inside a function / engine / component body — or any of the three outside
-    // every item position (a free-text markup body, a nested `<program>`'s own top level): not decided here — passed
+    // an `export` inside a function / engine / component body — or a `function` / `export` outside every
+    // item position (a free-text markup body, a nested `<program>`'s own top level): not decided here — passed
     // (S488 r2 LOW-2: a `type-decl` impl#1 does hold inside a function / engine / component body is a
-    // block-local `type` — refused undecided, like the text-held one above)
-    const bodyType = n.kind === "type-decl" && stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
+    // block-local `type` — refused undecided, like the text-held one above. S488 r3 LOW-3: so is one in a
+    // `${}` held by markup (`<div>${ type v:enum = { A, B } }</div>`, q9 C4) or at a nested `<program>`'s own
+    // top level — any `type-decl` off file scope; fileScopeAt is false under every function / engine /
+    // component body, so those are in it)
+    const bodyType = n.kind === "type-decl" && !fileScope;
     if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope && !nestedFn && !bodyType) return;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
       : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n)]
@@ -4780,6 +4801,11 @@ export function fixS66(source, opts = {}) {
         for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at, unit);
         return;
       }
+      // a component body impl#1 holds only as TEXT (S488 r3 LOW-3, q9 C1–C3: a `component-def` `raw`, an
+      // `export const C = <…>`): each `${ … }` in it is a body — its `const` / `let` / `type` / nested
+      // function / `catch` read like any text-held body (the markup between is not read: prose is no code)
+      const cbody = componentBodyOf(x);
+      if (cbody !== null) for (const text of interpolationBodies(cbody)) textLocal(text, at, unit);
       if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at, unit);
       const cStyle = x.kind === "for-stmt" && x.cStyleParts && typeof x.cStyleParts === "object";
       for (const [k, v] of Object.entries(x)) {

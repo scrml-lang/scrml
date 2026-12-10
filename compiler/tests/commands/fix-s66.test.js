@@ -4704,3 +4704,48 @@ describe("§38h S488 r3 LOW-2 — a `type v` in an engine body beside cell `v`",
     }
   });
 });
+
+describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body or a markup-held `${}`, beside cell `v`", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const LOCAL = "cell `v` (line 2) beside a local of its name in a block / function body";
+
+  // impl#1 holds a component body as a string (`component-def` `raw`): each `${ … }` in it is now read as a
+  // text-held body — a `type` there refuses undecided, a `const` / `let` with the local-collision blocker
+  test("q9 C1–C3: a component body's `${ type v… }` / `${ const v… }` / nested function's `type v` refuses `v`", () => {
+    const cases = [
+      ["C1 type", `\${ const C = <div>\${ type v:enum = { A, B } }</div> }`, "a `type` declared in a block"],
+      ["C2 const", `\${ const C = <div>\${ const v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+      ["C2 let", `\${ const C = <div>\${ let v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+      ["C3 fn", `\${ const C = <div>\${ function g() { type v:enum = { A, B }; return 1 } }</div> }`, "a `type` declared in a block"],
+      ["string brace", `\${ const C = <div>\${ "}"; const v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+    ];
+    for (const [label, tail, what] of cases) {
+      for (const twin of [false, true]) {
+        const r = run(P(tail), twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 4: ${what}`)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("q9 C4: a `type v` in a `${}` held by markup (no component) refuses `v` undecided", () => {
+    for (const twin of [false, true]) {
+      const r = run(P(`<div>\${ type v:enum = { A, B } }</div>`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 4: a type) — a type: no ruling decides it`)]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+    }
+  });
+
+  test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
+    for (const twin of [false, true]) {
+      const r = run(P(`\${ const C = <div>let v be it; \${ const w = 2 }</div> }`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining(LOCAL)]);
+      const r2 = run(P(`<div>\${ type w:enum = { A, B } }</div>`), twin);
+      expect([twin, reasons(r2)]).toEqual([twin, ""]);
+      expect(r2.output).toContain("<v:number=1/>");
+    }
+  });
+});
