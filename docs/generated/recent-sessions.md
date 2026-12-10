@@ -9,7 +9,7 @@ The last-8 session-wrap anchors: SHA, push state, tag cut. Per-session narrative
 [`docs/changelog.md`](../changelog.md). Context: [`master-list.md`](../../master-list.md) §0.6.
 
 <!-- @generated:recent-sessions START (do not edit — `bun scripts/state.ts --write`) -->
-- `eaf3c7863` — wrap(s487): owner rulings Q11/Q12/Q13 (12-09) + #2308/#2309/#2310 markers — **pushed**
+- `a3f7814ee` — wrap(s487): final addendum 2026-12-10 — nothing in flight; Q11–13 built; backlog snapshot in-repo — **pushed**
 - `08db0808d` — Merge pull request #2246 from scrml-lang/wrap/s486 — **pushed**
 - `7ee93046a` — Merge pull request #2215 from scrml-lang/wrap/s485 — **pushed**
 - `f7df619d5` — Merge pull request #2195 from scrml-lang/wrap/s484 — **pushed**
