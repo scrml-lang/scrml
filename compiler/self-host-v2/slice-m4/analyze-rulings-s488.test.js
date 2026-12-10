@@ -59,3 +59,24 @@ describe("`<each as=v>` — an explicit row name named like a cell in scope (S48
     expect(r[1].message).toContain("the `<each>` row name `v` (`as v`) takes the name of the cell `@v`");
   });
 });
+
+describe("Tier-0 `${ for … }` in markup — its binder and its body's locals (S487 #2299 PA ruling, built S488)", () => {
+  const P = (loop) => `<program>\n<v:string="x"/>\n<ul>${loop}</ul>\n<p>\${@v}</p>\n</program>\n`;
+  test("the `for … of` binder named like a cell — once", () => {
+    const r = errs(P(`\${ for (const v of ["a"]) { lift <li>\${v}</li>; } }`));
+    expect(r.map((d) => d.code)).toEqual([C]);
+    expect(r[0].message).toContain("the loop binder `v` takes the name of the cell `@v`");
+  });
+  test("a body local named like a cell — once (the lifted markup is not walked twice)", () => {
+    const r = errs(P(`\${ for (const q of ["a"]) { const v = q; lift <li>\${v}</li>; } }`));
+    expect(r.map((d) => d.code)).toEqual([C]);
+    expect(r[0].message).toContain("the local `v` takes the name of the cell `@v`");
+  });
+  test("a lambda body's local in the lifted markup's interpolation — once", () => {
+    const r = errs(P(`\${ for (const q of ["a"]) { lift <li>\${ ["b"].map((s: string) => { const v = s; return v; })[0] }</li>; } }`));
+    expect(r.map((d) => d.code)).toEqual([C]);
+  });
+  test("other names compile", () => {
+    expect(codes(P(`\${ for (const q of ["a"]) { const w = q; lift <li>\${w}</li>; } }`))).toEqual([]);
+  });
+});

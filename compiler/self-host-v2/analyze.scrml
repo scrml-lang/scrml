@@ -30215,6 +30215,15 @@ ${
                 st = addDiag(st, env.file, nsp, "E-BOOTSTRAP-UNSUPPORTED", "this loop lifts markup rows inside a KEYED `" + "$" + "{ for (… key …) }`: the bootstrap names a keyed row by its outer key and its place, so the inner rows would be matched by position and a row's DOM state (typed text) could move to another inner item. A nested keyed list is not in the bootstrap yet — drop the outer `key` (the rows rebuild), or lift the inner rows from their own `" + "$" + "{ for … }` (§17.4b)");
             }
         }
+        // S488 (item 4; PA-ruled S487 #2299, residue of g-bootstrap-local-shadows-state-accepted-s469) — the
+        // loop's `for … of` binder and its body's locals named like a cell in scope are E-NAME-COLLIDES-STATE
+        // (§6.1.3; §7.3.3 "in any block"), as a body-top run's loop is. The cells in scope are a handler's
+        // (handlerCellScope); in a function body's markup there are none here — resolveFor's own
+        // localCellClash judges the binder and the locals there, once. The lifted markup is no expression of
+        // the loop (liftExprs of a `lift <li>…</li>` is empty): resolveNode walks it (interpCellClashes,
+        // attrsCellClashes), so nothing is reported twice.
+        const tcs: CellScope | not = handlerCellScope(env);
+        if (tcs is given) st = cellClashesIn(env, tcs, { nid: -1, span: f.span, stmts: [fs] }, false, st);
         return loopChecks(env.file, { nid: -1, span: f.span, stmts: [fs] }, st);
     }
 
