@@ -4545,3 +4545,6 @@ flagged `(deputy)`, observation-only, recording an agent that landed while the P
 [4155] ruling · S487c PA-ruled veto list (user-voice c39968a): match-unary-subject, twin-error-carry, loop binders E-NAME-COLLIDES-STATE, counted-head `in` INTERIM · 13 owner Qs open (hand-off §3)
 [4156] lesson · S487c: stale/wrong brief premises ×4 (audit + git log -S + quote the SPEC line first); CI leg drift (slices 2/2 → 24 min, dropped #2303 twice — read the merge_group run); PA merge commits need SCRML_HOOK_SHARDS=3 SCRML_HOOK_SHARD_MEM_MB=8192
 [4157] state · S487c wrap: main + wrap PR; bootstrap conformance PASS 978; in flight #2303 (re-armed); access ends ~12-10; remove --no-verify grants after
+[4158] land · S487c tail: #2303 #2308 (Q13) #2309 (Q11/Q12) #2313 #2314 (E-ERROR-012 break/continue text) #2315 (clash fuzz 0 double/0 miss) · CI #2305 slices 3 legs, #2310 timing pin · @adv:g-boot-arm-binder-named-like-cell-s487,g-not-before-signed-operand-reading-s487
+[4159] ruling · S487 owner Q11 + Q12 "yes", Q13 "C, go" (user-voice 9b85425, 6e4bfa0)
+[4160] state · S487 FINAL (2026-12-10): nothing in flight; S485 speed-ups expired; next = fix-s66 INTERIM spike (bootstrap parser from fix-s66.js), then folded-next.md

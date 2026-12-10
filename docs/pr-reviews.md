@@ -3180,3 +3180,6 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2308 verdict=carve-out by=S487-bryan date=2026-12-10 probe=message text only (Q13 ruling C); PA diff-check: codes/spans/counts unchanged; conformance identical -->
 <!-- @review pr=2309 verdict=clean by=S487-bryan date=2026-12-10 probe=S239 CLEAN (2 LOW pins, 2 NIT → folded-next); ~/.cache/scrml/review/s487-2309rev/review.md -->
 <!-- @review pr=2310 verdict=carve-out by=S487-bryan date=2026-12-10 probe=test-only timing bound; PA-authored -->
+<!-- @review pr=2313 verdict=carve-out by=S487-bryan date=2026-12-10 probe=message/SPEC text only; PA diff-check; conformance 0 verdict changes -->
+<!-- @review pr=2314 verdict=carve-out by=S487-bryan date=2026-12-10 probe=SPEC text only (3 rows aligned to §19.4.4); PA diff-check -->
+<!-- @review pr=2315 verdict=carve-out by=S487-bryan date=2026-12-10 probe=tests only (D09/FO07/FO08 pins + 40-program fuzz sample); PA diff-check -->
