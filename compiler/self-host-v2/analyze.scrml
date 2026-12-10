@@ -5774,7 +5774,9 @@ ${
         // value, its checks and its graph were dropped with no word (§40.8). Refused by name (INTERIM,
         // g-boot-field-child-decl-dropped-s487) — once, its validators with it (nestedDeclDiags);
         // whether a valued field may carry nested fields at all is ⚑ O19 (§66.3).
-        if (where == 1 || where == 2) st = nestedDeclDiags(te.file, name, where, body, st);
+        // S488 O19: a VALUED field (an own value or own `:T`) with fields below it is E-DECL-OWN-VALUE-BESIDE-FIELDS
+        // (o19Diags, where it is declared) — not also refused here (one report per fault)
+        if ((where == 1 || where == 2) && !fieldValued(init, aty)) st = nestedDeclDiags(te.file, name, where, body, st);
         // s483 (g-boot-bare-sibling-read-not-derived-s483): `bare` — the sibling CELLS the initializer
         // reads by their bare names (userFields), as `@decl.name` tokens: a read like any `@` read, so
         // a locked field is DERIVED and a `let` one SEEDED (§66.9 rules 3–4), as `(@card.o)` makes it
@@ -7323,11 +7325,11 @@ ${
     // transition graph) for a declaration that also has attributes or child fields.
     // s487 r2 (#2290 re-review LOW-2) — ONE report per declaration, naming its children (not one per
     // child), and none where the declaration is already refused whole: an own value or own type
-    // beside attributes is ⚑ O19 (o19Diags), so its body is not judged again (one report per fault).
+    // beside attributes or child fields is O19 (o19Diags, ruled S488), so its body is not judged again (one report per fault).
     fn unbuiltBodyDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
         if (reservedElementName(d.name)) return st0;      // refused whole (E-NAME-COLLIDES-RESERVED)
         let st: AS = declSlotDiags(te, d.body, st0);
-        if ((hasOwnValue(d.own) || hasOwnType(d)) && d.attrs.length > 0) return st;   // refused whole (O19)
+        if (ownValueBesideFields(d)) return engineChildDiags(te, d, st);   // refused whole (O19, E-DECL-OWN-VALUE-BESIDE-FIELDS — S488); an `<engine>` is its own fault
         st = engineChildDiags(te, d, st);
         let kids: AStateChild[] = [];
         for (const c of d.body) {
@@ -7343,6 +7345,12 @@ ${
         }
         let these: string = "this child";
         if (kids.length > 1) these = "these children";
+        if (hasOwnType(d) && !hasOwnValue(d.own) && enumStubNamed(te, ownTypeName(d))) {
+            // S488 Q1-S1: the non-`single` case — O31 starts it at `not` with the implicit `(not to T)` lifecycle
+            // (§66.2.2) and §66.13.2 (S488) lets its first write set any variant; the bootstrap builds no lifecycle
+            // beside a transition graph on any field (§66.22 O7; §14.12.4), so it refuses it by name (INTERIM)
+            return addDiag(st, te.file, kids[0].span, "E-BOOTSTRAP-UNSUPPORTED", names + " in the body of `<" + d.name + ":" + ownTypeName(d) + ">`, which has no initial state — §66.2.2 (O31) starts it at `not` with the implicit `(not to " + ownTypeName(d) + ")` lifecycle and §66.13.2 lets its first write set any variant, but the bootstrap does not build a lifecycle beside a transition graph yet (INTERIM, g-boot-owntype-noinit-graph-plain-s488). Give it an initial state (`<" + d.name + ":" + ownTypeName(d) + "=." + kids[0].name + ">`), or mark it `single` (it then starts at its first state-child, `." + kids[0].name + "`)");
+        }
         return addDiag(st, te.file, kids[0].span, "E-BOOTSTRAP-UNSUPPORTED", names + " in the body of `<" + d.name + ">` — the bootstrap builds no transition graph on `<" + d.name + ">`'s own value (it has no own initializer, or child fields beside one), so " + these + " would be dropped (INTERIM, g-boot-decl-own-value-beside-fields-s487). Move the state onto a child field (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
     }
 
@@ -7555,7 +7563,8 @@ ${
         // writes it (placeAt, §66.14 rule 2); another file's write stays refused (⚑ O2 / O39).
         if (ownValued(te, d)) {
             st = engineChildDiags(te, d, st);
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, withoutEngines(d.body), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
+            st = singleSeedDiag(te, d, st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), withoutEngines(d.body), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
         } else {
@@ -7679,14 +7688,62 @@ ${
 
     // s475-boot-file-scope-own-value — the declarations whose own value is built as their instance's value:
     // an own value written (`=`), and nothing else that would make `@x` mean a struct of fields — no typed
-    // attribute (that is ⚑ O19, refused: o19Diags), no child field, and not a named shared instance
+    // attribute nor child field (that is O19, ruled S488: o19Diags), and not a named shared instance
     // (`<acc:swatch …/>`, §66.8.2 — refused: namedInstanceDiags). A reserved-prefix name is already refused
     // where it is declared (userDeclStub). A `single` declaration's state-children are not child fields.
+    // S488 Q1-S1 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs; O31, §66.2.2 RULED S473 D6; §66.13.2): a
+    // `single` own enum `:T` with NO initializer whose body carries a transition graph (state-children) is an own
+    // value too — it starts at its first state-child's variant (singleSeed; W-ENGINE-INITIAL-MISSING).
     fn ownValued(te: TypeEnv, d: ADecl) -> boolean {
-        if (!hasOwnValue(d.own)) return false;
+        if (!hasOwnValue(d.own) && !noInitGraph(te, d)) return false;
         if (d.attrs.length > 0 || childFields(d.body).length > 0) return false;
         if (te.declNames.indexOf(ownTypeName(d)) >= 0) return false;
         return !(d.name.indexOf("_scrml_") == 0 || d.name.indexOf("__scrml_") == 0);
+    }
+
+    // An own enum `:T`, no `=`, `single`, with state-children (a transition graph) — O31's `single` enum case:
+    // "A **`single`** enum declaration with no initial variant (`<phase:Phase single>`) takes the FIRST
+    // state-child's variant and `W-ENGINE-INITIAL-MISSING` fires" (§66.2.2). The non-`single` case starts at
+    // `not` with the implicit `(not to T)` lifecycle — not built (unbuiltBodyDiags / programNoValue, INTERIM).
+    fn noInitGraph(te: TypeEnv, d: ADecl) -> boolean {
+        if (hasOwnValue(d.own) || !hasOwnType(d)) return false;
+        if (!enumStubNamed(te, ownTypeName(d))) return false;
+        if (!hasFlag(d.mods, "single")) return false;
+        return firstStateChild(d.body) is given;
+    }
+
+    // The own value `d` is built with: its written one, or (noInitGraph) its first state-child's variant —
+    // the expression `.First`, spanned at that state-child.
+    fn singleSeed(te: TypeEnv, d: ADecl) -> AAttrValue {
+        if (!noInitGraph(te, d)) return d.own;
+        const first: AStateChild | not = firstStateChild(d.body);
+        if (first is not) return d.own;
+        return AAttrValue.Bare({ nid: first.nid, span: first.span, k: AExprK.Variant(first.name) });
+    }
+
+    fn singleSeedDiag(te: TypeEnv, d: ADecl, st: AS) -> AS {
+        if (!noInitGraph(te, d)) return st;
+        const first: AStateChild | not = firstStateChild(d.body);
+        if (first is not) return st;
+        return addDiag(st, te.file, d.span, "W-ENGINE-INITIAL-MISSING", "`<" + d.name + ":" + ownTypeName(d) + " single>` has no initial state — it starts at its first state-child's variant, `." + first.name + "` (§66.2.2 O31; §51.0.E). Write it to silence this: `<" + d.name + ":" + ownTypeName(d) + "=." + first.name + " single>`");
+    }
+
+    // Is `name` an enum type of the program (a stub; the own-type spelling reads it by name)?
+    fn enumStubNamed(te: TypeEnv, name: string) -> boolean {
+        for (const ts of te.stubs) {
+            if (ts.name == name && ts.isEnum) return true;
+        }
+        return false;
+    }
+
+    // The first state-child of a declaration body (not a `<slot/>`, not an `<engine>`), or not.
+    fn firstStateChild(body: ADeclChild[]) -> AStateChild | not {
+        for (const c of body) {
+            for (const s of stateChildOf(c)) {
+                if (s.name != "slot" && s.name != "engine") return s;
+            }
+        }
+        return not;
     }
 
     // The index of a declaration's own-value field (userFields), or -1: the field that carries the
@@ -7724,7 +7781,9 @@ ${
                     for (const iv of d.invs) {
                         st = addDiag(st, te.file, iv.span, "E-BOOTSTRAP-UNSUPPORTED", "`invariant (" + iv.text + ")` on the program cell `" + d.name + "` is not judged by the bootstrap — an invariant stands on a declaration that defines fields (`<" + d.name + ":struct> … </> invariant (…)`) or on a `type X:struct` (§66.13.5; INTERIM, g-boot-invariant-nested-field-s483)");
                     }
-                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, [], st);
+                    st = o19Diags(te.file, d, st);      // S488 O19: a program cell beside child fields
+                    st = singleSeedDiag(te, d, st);     // S488 Q1-S1 (O31): a `single` enum cell with no `=`
+                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, [], st);
                     out = out.concat([r.f]);
                     st = r.st;
                 }
@@ -9772,6 +9831,13 @@ ${
     // checks were dropped too (only its validators were refused). fieldOf refuses each child
     // declaration of a child field (where 1) or a program cell (where 2) by name, ONCE: its
     // validators and its own nested declarations go with it (one report per fault).
+    // S488 O19 — a field carries an own value: written (`=`), or an own type other than the `:struct` marker.
+    fn fieldValued(init: AAttrValue, aty: AType | not) -> boolean {
+        if (hasOwnValue(init)) return true;
+        if (aty is not) return false;
+        return aTypeName(aty) != "struct";
+    }
+
     fn nestedDeclDiags(file: string, owner: string, where: int, body: ADeclChild[], st0: AS) -> AS {
         let st: AS = st0;
         let what: string = "a program cell (`" + owner + "`)";
@@ -9960,17 +10026,45 @@ ${
         return "`" + w + "` in a declaration opener is not in the bootstrap — it reads only typed attributes, the own value, `single` and validators there, and never ignores a word it does not implement";
     }
 
-    // r1 G2 / r2 item 1: an own value AND typed attributes on one declaration —
-    // what `@x` then is, is ⚑ O19 (OPEN). Refused, not decided — on the
-    // declaration itself and on every child field, at any depth.
+    // r1 G2 / r2 item 1: an own value AND typed attributes on one declaration (⚑ O19, refused INTERIM until S488).
+    // S488 — O19 RULED (ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error; §66.3): "A declaration
+    // that carries attributes or child fields has no scalar own value: an own value / own `:T` beside attributes or
+    // child fields … is a compile error", E-DECL-OWN-VALUE-BESIDE-FIELDS, whose message names the child-field
+    // spelling. PERMANENT. On the declaration itself and on every child field, at any depth. State-children are
+    // not fields (§66.13.2): an own `:T` with state-children and nothing else is an own value carrying a graph.
     fn o19Diags(file: string, d: ADecl, st0: AS) -> AS {
         let st: AS = st0;
         // r3: an own TYPE with no initializer (`<c:int s:int=7/>`) is an own value too
-        if ((hasOwnValue(d.own) || hasOwnType(d)) && d.attrs.length > 0) {
-            st = addDiag(st, file, d.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + d.name + ">` has an own value (or an own type) AND attributes — what `@" + d.name + "` then names is ⚑ O19 (not ruled); the bootstrap does not decide it");
+        if (ownValueBesideFields(d)) {
+            st = addDiag(st, file, d.span, "E-DECL-OWN-VALUE-BESIDE-FIELDS", "`<" + d.name + ">` has " + ownWhat(d) + " AND " + fieldsWhat(d) + " — a declaration with fields has no scalar own value: `@" + d.name + "` names the struct of its fields (§66.3, O19 ruled S488). Put the state on a child field instead — `<" + d.name + "> <phase:Phase=.Idle>…</> </>`, read as `@" + d.name + ".phase`");
         }
         for (const c of childFields(d.body)) { st = o19Diags(file, c, st); }
         return st;
+    }
+
+    // S488 O19 — an own value (or own `:T`) beside attributes or child fields (o19Diags refuses it).
+    fn ownValueBesideFields(d: ADecl) -> boolean {
+        return (hasOwnValue(d.own) || hasOwnType(d)) && (d.attrs.length > 0 || childFields(d.body).length > 0);
+    }
+
+    fn ownWhat(d: ADecl) -> string {
+        if (hasOwnValue(d.own)) return "an own value";
+        return "an own type `:" + ownTypeName(d) + "`";
+    }
+
+    fn fieldsWhat(d: ADecl) -> string {
+        let names: string = "";
+        for (const a of d.attrs) {
+            if (names != "") names = names + ", ";
+            names = names + "`" + a.name + "`";
+        }
+        for (const c of childFields(d.body)) {
+            if (names != "") names = names + ", ";
+            names = names + "`<" + c.name + ">`";
+        }
+        if (d.attrs.length > 0 && childFields(d.body).length > 0) return "fields (" + names + ")";
+        if (d.attrs.length > 0) return "attributes (" + names + ")";
+        return "child fields (" + names + ")";
     }
 
     // A declared own type other than the `:struct` container marker (§66.2.2).
@@ -9993,6 +10087,11 @@ ${
     fn ownTypeName(d: ADecl) -> string {
         const t: AType | not = d.ty;
         if (t is not) return "";
+        return aTypeName(t);
+    }
+
+    // The name of a named type (`:int`, `:Phase`, `:struct`), else "".
+    fn aTypeName(t: AType) -> string {
         const k: ATypeK = t.k;
         return match k {
             .TName(name: n) :> n,
@@ -12065,13 +12164,13 @@ ${
             const si: InstRef = InstRef.Shared(ud.info.sym);
             const oi1: int = ownFieldOf(ud.info);
             if (oi1 >= 0) return plain(ud.info.fields[oi1].ty, addName(st, e.nid, NameFact.NField(ud.info.sym, si, oi1)));
-            // An own value the bootstrap does not build as the instance's value — one beside child fields, or a
-            // typed own value with no `=` (§66.2.2 O31): `@x` would read the instance, not its value — refused,
-            // never read as "[object Object]". INTERIM. (Beside typed attributes it is ⚑ O19, refused where it
-            // is declared — o19Diags; a named shared instance likewise — namedInstanceDiags.)
+            // An own value the bootstrap does not build as the instance's value — a typed own value with no `=`
+            // (§66.2.2 O31): `@x` would read the instance, not its value — refused, never read as "[object Object]".
+            // INTERIM. (Beside typed attributes or child fields it is O19, ruled S488, refused where it
+            // is declared — o19Diags, E-DECL-OWN-VALUE-BESIDE-FIELDS; a named shared instance likewise — namedInstanceDiags.)
             const ud0: ADecl | not = ud.d;
             if (ud0 is given) {
-                if ((hasOwnValue(ud0.own) || hasOwnType(ud0)) && ud0.attrs.length == 0 && env.g.te.declNames.indexOf(ownTypeName(ud0)) < 0) return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", "`@" + name + "` reads the own value of `<" + ud.info.sym.hint + ">`, declared in `" + ud.file + "` — the bootstrap builds a declaration's own value as its instance's value only for an own value written with `=` and no attributes or child fields beside it (`let <" + ud.info.sym.hint + ":T=v/>`), so it would read the instance, not its value", st);
+                if ((hasOwnValue(ud0.own) || hasOwnType(ud0)) && !ownValueBesideFields(ud0) && env.g.te.declNames.indexOf(ownTypeName(ud0)) < 0) return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", "`@" + name + "` reads the own value of `<" + ud.info.sym.hint + ">`, declared in `" + ud.file + "` — the bootstrap builds a declaration's own value as its instance's value only for an own value written with `=` and no attributes or child fields beside it (`let <" + ud.info.sym.hint + ":T=v/>`), so it would read the instance, not its value", st);
             }
             return { x: { ty: Type.Named(ud.info.sym), inst: si, iDecl: ud.info.sym, maybe: false },
                      st: addName(st, e.nid, NameFact.NInst(ud.info.sym, si)) };
@@ -56183,8 +56282,10 @@ ${
         for (const f of prog.info.fields) {
             if (!hasOwnValue(f.init) && dbCellRecord(g, f.nid) is not && !errorWithin(st, prog.file, f.span) && !hasErrIn(perrs, f.span)) {
                 let what: string = "a value";
-                if (f.graph is given) what = "an initial state — §51.0.E's `initial=` is the declaration's own value under §66 (§66.13.3): `<" + f.sym.hint + ":T=.Variant single>`";
-                st = addDiag(st, prog.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + f.sym.hint + "` is declared in `<program>` with no value, and no use site ever supplies one — the program's instance is built when the page boots. What a declaration without a default holds is ⚑ O33 (OPEN, §66.3); §51.0.E's default-to-the-first-variant and §6.2's canonical empty are not ruled for the §66 form. Give it " + what);
+                if (f.graph is given) what = "an initial state — §51.0.E's `initial=` is the declaration's own value under §66 (§66.13.3): `<" + f.sym.hint + ":T=.Variant>`, or mark it `single` (it then starts at its first state-child, §66.2.2)";
+                // S488: O31 / O33 are RULED (S473 D6) — the canonical empty, `not` with the implicit `(not to T)`
+                // lifecycle where the type has none; the bootstrap builds neither for a program cell yet (INTERIM)
+                st = addDiag(st, prog.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + f.sym.hint + "` is declared in `<program>` with no value, and no use site ever supplies one — the program's instance is built when the page boots. What a declaration without a value holds is ruled (§66.2.2 O31 / §66.3 O33, S473 D6: the type's canonical empty, or `not` with the implicit `(not to T)` lifecycle), but the bootstrap does not build it yet (INTERIM). Give it " + what);
             }
         }
         return st;

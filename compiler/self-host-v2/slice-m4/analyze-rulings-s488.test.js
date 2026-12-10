@@ -80,3 +80,70 @@ describe("Tier-0 `${ for … }` in markup — its binder and its body's locals (
     expect(codes(P(`\${ for (const q of ["a"]) { const w = q; lift <li>\${w}</li>; } }`))).toEqual([]);
   });
 });
+
+describe("O19 RULED — an own value / own `:T` beside attributes or child fields: E-DECL-OWN-VALUE-BESIDE-FIELDS", () => {
+  const D = "E-DECL-OWN-VALUE-BESIDE-FIELDS";
+  const TOP = (decl) => `${decl}\nrenders <p>c</p>\n<program>\n<card/>\n</program>\n`;
+  test("beside an attribute, beside a child field, an own type beside a child field", () => {
+    for (const [decl, what] of [
+      [`<card:int=0 step:int=1/>`, "has an own value AND attributes (`step`)"],
+      [`<card:int=0>\nlet <ok:bool=false/>\n</>`, "has an own value AND child fields (`<ok>`)"],
+      [`<card:int>\nlet <ok:bool=false/>\n</>`, "has an own type `:int` AND child fields (`<ok>`)"],
+    ]) {
+      const r = errs(TOP(decl));
+      expect(r.map((d) => d.code)).toEqual([D]);
+      expect(r[0].message).toContain("`<card>` " + what);
+      expect(r[0].message).toContain("`<card> <phase:Phase=.Idle>…</> </>`, read as `@card.phase`");
+    }
+  });
+  test("at depth: a child field with an own value and fields of its own; a program cell with child fields — one report each", () => {
+    const r = errs(`<card title:string="t">\n<sub:int=0>\nlet <ok:bool=false/>\n</>\n</>\nrenders <p>c</p>\n<program>\n<card/>\n</program>\n`);
+    expect(r.map((d) => d.code)).toEqual([D]);
+    expect(r[0].message).toContain("`<sub>` has an own value AND child fields (`<ok>`)");
+    const r2 = errs(`<program>\nlet <card:int=0>\nlet <ok:bool=false/>\n</>\n<p>\${@card}</p>\n</program>\n`);
+    expect(r2.map((d) => d.code)).toEqual([D]);
+  });
+  test("not this error: the child-field spelling, and an own value with state-children only", () => {
+    expect(codes(`type Phase:enum = { Idle, Done }\n<card>\nlet <phase:Phase=.Idle>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\nrenders <p>\${@card.phase}</p>\n<program>\n<card/>\n</program>\n`)).not.toContain(D);
+    expect(codes(`type Phase:enum = { Idle, Done }\n<phase:Phase=.Idle single>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n<program>\n<p>\${@phase}</p>\n</program>\n`)).toEqual([]);
+  });
+});
+
+describe("Q1-S1 (O31) — an own `:T` with no `=` carrying a transition graph", () => {
+  const SINGLE = `type Phase:enum = { Idle, Done }\n<phase:Phase single>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n<program>\n<button id="b" onclick=\${ @phase = .Done; }>b</button>\n<p id="c">\${@phase}</p>\n</program>\n`;
+  test("`single`: builds — starts at the first state-child's variant, W-ENGINE-INITIAL-MISSING (a Warning)", () => {
+    const r = fe(SINGLE);
+    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
+    const w = r.diags.filter((d) => d.code === "W-ENGINE-INITIAL-MISSING");
+    expect(w.length).toBe(1);
+    expect(w[0].severity).toBe("Warning");
+    expect(w[0].message).toContain("starts at its first state-child's variant, `.Idle`");
+  });
+  test("`single`: runs — `.Idle`, then a click follows the edge to `.Done`", async () => {
+    const r = fe(SINGLE);
+    expect(mods.check.checkCore(r.core)).toEqual([]);
+    await loadProgram(r.core, "s488-o31-" + k++);
+    expect($("#c").textContent).toContain("Idle");
+    click($("#b"));
+    expect($("#c").textContent).toContain("Done");
+  });
+  test("a `single` program cell with no `=`: builds and runs the same way (was refused naming O33)", async () => {
+    const src = `<program>\ntype Phase:enum = { Idle, Done }\n<phase:Phase single>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\nfunction finish() { @phase = .Done; }\n<button id="b" onclick=finish()>b</button>\n<p id="c">\${@phase == .Done ? "done" : "idle"}</p>\n</program>\n`;
+    const r = fe(src);
+    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
+    expect(r.diags.filter((d) => d.code === "W-ENGINE-INITIAL-MISSING").length).toBe(1);
+    await loadProgram(r.core, "s488-o31p-" + k++);
+    expect($("#c").textContent).toBe("idle");
+    click($("#b"));
+    expect($("#c").textContent).toBe("done");
+  });
+  test("a non-enum own type, or no state-children: not this build (unchanged)", () => {
+    expect(errs(`type Phase:enum = { Idle, Done }\n<phase:Phase single>\n</>\n<program>\n<p>c</p>\n</program>\n`).map((d) => d.code)).not.toContain("W-ENGINE-INITIAL-MISSING");
+  });
+  test("not `single`: refused by name (INTERIM — a lifecycle beside a graph is not built), never dropped", () => {
+    const r = errs(`type Phase:enum = { Idle, Done }\n<phase:Phase>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n<program>\n<p>c</p>\n</program>\n`);
+    expect(r.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(r[0].message).toContain("starts it at `not` with the implicit `(not to Phase)` lifecycle");
+    expect(r[0].message).toContain("g-boot-owntype-noinit-graph-plain-s488");
+  });
+});

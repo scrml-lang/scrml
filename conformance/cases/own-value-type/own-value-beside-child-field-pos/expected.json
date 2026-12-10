@@ -1,0 +1,28 @@
+{
+  "id": "own-value-type-own-value-beside-child-field-pos",
+  "description": "§66.3 O19 (RULED S488): a declaration with a child field has no scalar own value — `<card:int=0> let <ok:bool=false/> </>` is E-DECL-OWN-VALUE-BESIDE-FIELDS (it compiled before with an own value nothing could read).",
+  "language-version": "1.0",
+  "spec": "§66.3",
+  "rationale": "§66.3: \"An own value or an own `:T` beside attributes or child fields — …, `<card:int=0> let <ok:bool=false/> </>`, … — is a compile error, **`E-DECL-OWN-VALUE-BESIDE-FIELDS`**\". Provenance: ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error.",
+  "expect": {
+    "codes": [
+      "E-DECL-OWN-VALUE-BESIDE-FIELDS"
+    ],
+    "severity": {
+      "E-DECL-OWN-VALUE-BESIDE-FIELDS": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-decl-rulings-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=3",
+          "emitted:E-SCOPE-001=2",
+          "missing:E-DECL-OWN-VALUE-BESIDE-FIELDS",
+          "severity:code 'E-DECL-OWN-VALUE-BESIDE-FIELDS' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
