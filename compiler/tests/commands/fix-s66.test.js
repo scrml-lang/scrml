@@ -4658,6 +4658,24 @@ describe("§38f S488 r3 — relative / quoted `use` specifiers, the tree `use` r
     // prose that is no `use` declaration: nothing read
     expect(ub(`<p>we use it</p>`)).toEqual([[], false]);
   });
+
+  // #2320 re-review r3 LOW-3 (mutant M9): IMPORT_TEXT — "could this file's text hold an import / `use`?",
+  // asked of a file whose only unresolved reading is a front-end error — reads every §41.2 specifier form:
+  // `ns:path` (a space before the `:` too), a relative `./x` / `../x`, a quoted string. A hit makes the uses
+  // unknown, so the cell is refused; prose `we use it` is no hit (control).
+  test("r3 LOW-3 (M9): a front-end-error file whose text holds `use ./x` / `../x` / a quoted / `ns :` specifier refuses its cell; `we use it` does not", () => {
+    const src = (u) => P(`<page route="/">\n    <x> = 5\n<p>\${@x}</p>\n<p>${u}</p>\n</page>`);
+    for (const u of ["use ./x.scrml", "use ../x.scrml", `use "x"`, `use 'x'`, "use vendor: x", "use vendor:x"]) {
+      for (const twin of [false, true]) {
+        const r = fixS66(src(u), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([u, twin, r.output]).toEqual([u, twin, expect.not.stringContaining("<x:number=")]);
+        expect(r.output).toContain("<x> = 5");
+      }
+    }
+    for (const twin of [false, true]) {
+      expect(fixS66(src("we use it"), { rules: NO_TERMINATORS, ...opts(twin) }).output).toContain("<x:number=5/>");
+    }
+  });
 });
 
 describe("§38g S488 r3 LOW-1 — the tree `use` reader marks `bare` for every `use` impl#1 holds", () => {
