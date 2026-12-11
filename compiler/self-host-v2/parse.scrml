@@ -2458,6 +2458,16 @@ ${
             const rs: RExpr = mkE(adv(adv(ds)), a.start, AExprK.Num("-" + b.v));
             return { pat: APat.PLit(rs.e), tp: rs.tp };
         }
+        // s488-rulings-a-fu r1 (#2323 review sweep, case arm_sp_neg): `- 10n :>` — the same refusal
+        // as `- 10 :>` above, at the `-`, and the arm kept as the negative integer the literal spells,
+        // plus the literal's own refusal (§7.2.1: the integer twin's diagnostics, plus
+        // E-BIGINT-NOT-IN-SCRML). Before: the `-` alone was the pattern, and the arm list cascaded.
+        if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && bigIntNumeral(b.text) != "" && !touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2)) && !readerLost(adv(tp))) {
+            const ds: TP = diagAt(tp, "E-PARSE-ARM", "a negative number as an arm's pattern is written with its `-` against the number — `-" + b.text + " :>`, not `- " + b.text + " :>` (§18.16.1: a literal arm)", a);
+            const bd: TP = diagAt(ds, malformedNumberCode(b.text), numLitMsg(b), b);
+            const rs: RExpr = mkE(adv(adv(bd)), a.start, AExprK.Num("-" + bigIntNumeral(b.text).split("_").join("")));
+            return { pat: APat.PLit(rs.e), tp: rs.tp };
+        }
         // s452 — a bare identifier as the WHOLE pattern (`err :>`, §18.2): a
         // pattern of its own, so analyze reports E-MATCH-BARE-BINDER by name
         // s482-as-adjacency (#2058 LOW-3): a contextual word (`as :>`) is a bare binder too
@@ -4307,9 +4317,13 @@ ${
         return mkE(t, start, AExprK.Template(quasis, slots));
     }
 
+    // s488-rulings-a-fu r1 (#2323 review sweep, case lg_tmpl): not E-BIGINT-NOT-IN-SCRML — the
+    // literal in a template slot is read as the integer it spells (parsePrimary), so the template is
+    // what was written, as the same template with the integer is. Before (with MED-2): the template
+    // was a Recovered node whose only error no longer untrusts it — E-INTERNAL-RECOVERED-UNREPORTED.
     fn errorCount(ds: Diag[]) -> int {
         let n: int = 0;
-        for (const d of ds) { if (d.severity == Severity.Error) n = n + 1; }
+        for (const d of ds) { if (d.severity == Severity.Error && d.code != "E-BIGINT-NOT-IN-SCRML") n = n + 1; }
         return n;
     }
 

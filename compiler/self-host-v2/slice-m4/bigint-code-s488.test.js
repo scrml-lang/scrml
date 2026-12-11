@@ -282,6 +282,27 @@ describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin'
     expect(es.map((d) => d.code)).toEqual(["E-BIGINT-NOT-IN-SCRML"]);
   });
 
+  // The r1 re-run of the review's sweep (c1-c4): two placements left. Red before this commit:
+  // `- 10n :>` (spaced) cascaded (E-PARSE-ARM ×2, E-PARSE-EXPR, E-MATCH-ARM-SEPARATOR, E-SYNTAX-010 ×2)
+  // where `- 10 :>` is E-PARSE-ARM; and a template slot holding the literal made the template a
+  // Recovered node, which with MED-2 drew E-INTERNAL-RECOVERED-UNREPORTED.
+  for (const [wrap, body, twin] of [
+    [P2, "    function f(v: int) -> int { return match v { - 10n :> 1, else :> 2 }; }", ["E-PARSE-ARM"]],
+    [P2, "    function f(v: int) -> int { return match v { - 10n :> 1, -10 :> 3, else :> 2 }; }", ["E-PARSE-ARM", "E-TYPE-023"]],
+    [logic, "    const a = `v${10n}`;", []],
+    [logic, "    @s = `a${`b${10n}`}`;", []],
+    [P2, "    <p>${10n}</p>", []],
+  ]) {
+    test(`sweep: \`${body.trim()}\` is its integer twin's plus the refusal`, () => twinPlus(wrap, body, twin));
+  }
+  test("sweep: the spaced arm's refusals are at the `-` and at the literal", () => {
+    const src = P2("    function f(v: int) -> int { return match v { - 10n :> 1, else :> 2 }; }");
+    expect(run(src).diags.map((d) => [d.code, d.span.start])).toEqual([
+      ["E-PARSE-ARM", src.indexOf("- 10n")],
+      ["E-BIGINT-NOT-IN-SCRML", src.indexOf("10n")],
+    ]);
+  });
+
   // LOW-2 (the §7.2.1 bullet's token-level sentence, inside `${ }`): `10n.toString()` is the tokens
   // `10` `.` `toString()` — the diagnostics of `(10).toString()` — not those of the text `10.toString()`
   test("token-level in `${ }`: `10n.toString()` reads as `(10).toString()`, not as the text `10.toString()`", () => {
