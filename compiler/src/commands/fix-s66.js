@@ -2280,7 +2280,8 @@ function s66ReadsNothing(entries) {
     if (ub.bare) bareUse = true;
   }
   const isHtmlName = (name) => name === name.toLowerCase() && isHtmlElement(name);
-  if (declared.size === 0 && !bareUse) return true;
+  // (no early exit for "nothing declared": with no declared name and no bare `use` the loop below skips
+  // every tag and returns true itself — S488 r3 NIT, the removed guard was dead)
   for (const { path, source: s } of entries) {
     if (typeof s !== "string") continue;
     // a file with no §66 opener of its own reads `T.X` against no enum (fail closed: `T.X` refuses)
