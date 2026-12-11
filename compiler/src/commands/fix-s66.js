@@ -800,21 +800,19 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
 const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
 
 /**
- * The bodies of every `${ … }` in a piece of markup TEXT (S488 r3 LOW-3 — a component body impl#1 holds as
- * a string): each from just past its `${` to its closing `}`, the LATER of two readings — brackets counted
- * raw, and with the body's comments / string literals blanked (`${ "}"; const v = 1 }`) — and to the end
- * when none closes: an over-read body only refuses more. A `${` nested in one is inside that body, read
- * with it.
+ * The code of every `${ … }` in a piece of markup TEXT (S488 r3 LOW-3 — a component body impl#1 holds as
+ * a string), as ONE text: from just past its first `${` to the END of the text ("" when it has none).
+ * FAIL-CLOSED BY CONSTRUCTION (#2320 re-review r3 LOW-1): no `}` is ever taken as a body's end, so a
+ * misread literal (`g(a) /'/ ; f(")") …` — a regex after `)` read as a division, which exposes a `}` in a
+ * string) cannot close a body early and drop the declarations after it: every later body, and the markup
+ * between, is read with it. The markup is read as code too (a `</p>` may open a regex); a literal misread
+ * there that blanks a declaration holds a separator before it (each body begins past a `{`), so the
+ * scanner's region read (`blankCodeText`) reads it. An over-read only refuses more (prose `let me …` reads
+ * `me`). One linear reading — no per-body re-scan (r3 NIT-1: the per-body reading was O(k·n)).
  */
-function interpolationBodies(text) {
-  const out = [];
-  for (let i = text.indexOf("${"); i >= 0; ) {
-    const rest = text.slice(i + 1);
-    const end = i + 1 + Math.max(closeBracketAt(rest, 0), closeBracketAt(blankCodeText(rest), 0));
-    out.push(text.slice(i + 2, end));
-    i = text.indexOf("${", Math.max(end, i + 2));
-  }
-  return out;
+function interpolationText(text) {
+  const i = text.indexOf("${");
+  return i < 0 ? "" : text.slice(i + 2);
 }
 
 /**
@@ -4804,9 +4802,11 @@ export function fixS66(source, opts = {}) {
       }
       // a component body impl#1 holds only as TEXT (S488 r3 LOW-3, q9 C1–C3: a `component-def` `raw`, an
       // `export const C = <…>`): each `${ … }` in it is a body — its `const` / `let` / `type` / nested
-      // function / `catch` read like any text-held body (the markup between is not read: prose is no code)
+      // function / `catch` read like any text-held body: the whole body from its first `${` on, in one
+      // reading — the markup between is read as code too (fail closed: `interpolationText`)
       const cbody = componentBodyOf(x);
-      if (cbody !== null) for (const text of interpolationBodies(cbody)) textLocal(text, at, unit);
+      const ctext = cbody === null ? "" : interpolationText(cbody);
+      if (ctext !== "") textLocal(ctext, at, unit);
       if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at, unit);
       const cStyle = x.kind === "for-stmt" && x.cStyleParts && typeof x.cStyleParts === "object";
       for (const [k, v] of Object.entries(x)) {

@@ -4739,6 +4739,25 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2320 re-review r3 LOW-1 (q13 I7 / I23): a regex after `)` read as a division exposes a `}` in a later
+  // string, which closed the body early in BOTH per-body readings (raw brackets, blanked) — `const v` after it
+  // was never read and `v` was written `:number`. A component body is now read from its first `${` to its
+  // END in one reading: no `}` ends it.
+  test("r3 LOW-1 (q13 I7 / I23): a misread literal's `}` does not end the body — `const v` after it refuses `v`, every mode", () => {
+    const cases = [
+      ["I7", `\${ const C = <div>\${ if (ok) /'/.test(s); const t = '}'; const v = 2 }</div> }`],
+      ["I23", `\${ const C = <div>\${ g(a) /'/ ; f(")"); h('x'); const v = 2 }</div> }`],
+    ];
+    for (const [label, tail] of cases) {
+      for (const twin of [false, true]) {
+        const r = run(P(tail), twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 4: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
   test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
     for (const twin of [false, true]) {
       const r = run(P(`\${ const C = <div>let v be it; \${ const w = 2 }</div> }`), twin);
