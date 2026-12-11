@@ -226,6 +226,44 @@ describe("Q5 fu — inside `${ }`, a BigInt literal's statement reports as its i
   });
 });
 
+// s488-rulings-a-fu r1 (#2323 review MED-1, MED-2, LOW-1): "the statement gets the diagnostics the same
+// statement with the integer gets, plus E-BIGINT-NOT-IN-SCRML at the literal" (§7.2.1) — in a `match`
+// arm, in the typer's judgments, and in a `<db>` body. Each case measures its integer twin too, so the pin
+// is "the twin's codes, plus one E-BIGINT-NOT-IN-SCRML per literal".
+describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin's", () => {
+  const P2 = (body) => `<program>\n    let <n:int=0/>\n    let <s:string=""/>\n${body}\n    <main><p>x</p></main>\n</program>\n`;
+  const logic = (body) => P2("${\n" + body + "\n}");
+  const db = (body) => P2(`    <db src="./app.db">\n${body}\n    </db>`);
+  const codes = (src) => run(src).diags.map((d) => d.code);
+  const asInt = (line) => line.replace(/\b(0[xXbBoO][0-9a-fA-F_]+|[0-9][0-9_]*)n\b/g, "$1");
+  const lits = (line) => (line.match(/\b(0[xXbBoO][0-9a-fA-F_]+|[0-9][0-9_]*)n\b/g) ?? []).length;
+  function twinPlus(wrap, body, twin) {
+    expect(codes(wrap(asInt(body))), asInt(body)).toEqual(twin);
+    const got = codes(wrap(body));
+    expect(got.filter((c) => c !== "E-BIGINT-NOT-IN-SCRML"), body).toEqual(twin);
+    expect(got.filter((c) => c === "E-BIGINT-NOT-IN-SCRML").length, body).toBe(lits(body));
+  }
+
+  // MED-1. Red on d202ec527: `-10n :>` was read as `10` (the `-` dropped) — E-TYPE-023, a duplicate
+  // of the `10` arm, where the twin is clean; and `-10n` and `-10` arms were not duplicates.
+  for (const [body, twin] of [
+    ["    @n = match @n { 10n :> 1, -10n :> 3, else :> 2 };", []],
+    ["    @n = match @n { 10 :> 1, -10n :> 3, else :> 2 };", []],
+    ["    @n = match @n { 10 | -10n :> 1, else :> 2 };", []],
+    ["    @n = match @n { -10n :> 1, -10 :> 3, else :> 2 };", ["E-TYPE-023"]],
+    ["    @n = match @n { -1_000n :> 1, -1000 :> 3, else :> 2 };", ["E-TYPE-023"]],
+    ["    @n = match @n { 10n :> 1, -10n :> 3, 10n :> 4, else :> 2 };", ["E-TYPE-023"]],
+  ]) {
+    test(`arm: \`${body.trim()}\` is its integer twin's plus the refusals`, () => twinPlus(logic, body, twin));
+  }
+  test("arm: the refusal of `-10n :>` is at the literal, once", () => {
+    const src = logic("    @n = match @n { 10 :> 1, -10n :> 3, else :> 2 };");
+    const ds = run(src).diags;
+    expect(ds.map((d) => [d.code, d.span.start])).toEqual([["E-BIGINT-NOT-IN-SCRML", src.indexOf("10n")]]);
+  });
+
+});
+
 describe("Q5 — what is NOT a BigInt literal keeps its own refusal", () => {
   test("`1.5n`, `1e3n`: no integer numeral — a malformed number, E-PARSE-EXPR", () => {
     for (const lit of ["1.5n", "1e3n"]) {

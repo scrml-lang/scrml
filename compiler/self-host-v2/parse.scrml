@@ -2428,6 +2428,17 @@ ${
             return { pat: APat.PLit(rl.e), tp: rl.tp };
         }
         if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2))) {
+            // s488-rulings-a-fu r1 (#2323 review MED-1): a negative BigInt literal arm (`-10n :>`)
+            // is the negative integer it spells, `-10`, as the `-` + number arm below reads `-10 :>`
+            // — refused once at the literal (E-BIGINT-NOT-IN-SCRML, as parsePrimary refuses it).
+            // Before: parsePrimary read the literal alone, so the arm was `10` (a spurious
+            // E-TYPE-023 duplicate beside a `10n :>` / `10 :>` arm, and a lost `-10` case).
+            const bigNeg: string = bigIntNumeral(b.text);
+            if (bigNeg != "" && !readerLost(adv(tp))) {
+                const nd: TP = diagAt(tp, malformedNumberCode(b.text), numLitMsg(b), b);
+                const rg: RExpr = mkE(adv(adv(nd)), a.start, AExprK.Num("-" + bigNeg.split("_").join("")));
+                return { pat: APat.PLit(rg.e), tp: rg.tp };
+            }
             const rb: RExpr = parsePrimary(adv(tp));
             return { pat: APat.PLit(rb.e), tp: rb.tp };
         }
