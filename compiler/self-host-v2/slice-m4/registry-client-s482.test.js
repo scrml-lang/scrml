@@ -50,8 +50,10 @@ const SECRET = `    type Secret:struct = { passwordHash: string, apiKey: string 
     server fn check(u: string) -> boolean { const s: Secret = { passwordHash: "h", apiKey: "k" }; return s.passwordHash == u; }`;
 const CALL = `<button onclick=\${() => { const ok = check("x") !{ .Transport(_) :> false }; }}>b</button>`;
 // a runtime block that renders the computed lookup of the cell `k`: "Name:field=type;…", or "none"
+// S488 Q7: the `^{}` body's accumulator is `acc`, not `s` — a `^{}` body-local named like a cell (the payload case's
+// `<s:Sh>`) is E-NAME-COLLIDES-STATE (ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt)
 const SHOW = (k) => `let <k:string="${k}"/>
-<div id="o">^{ const j = reflect(meta.get("k")); if (j is given) { let s = j.name + ":"; for (const f of j.fields) { s = s + f.name + "=" + f.type + ";"; } meta.emit("<p>" + s + "</p>"); } else { meta.emit("<p>none</p>"); } }</div>`;
+<div id="o">^{ const j = reflect(meta.get("k")); if (j is given) { let acc = j.name + ":"; for (const f of j.fields) { acc = acc + f.name + "=" + f.type + ";"; } meta.emit("<p>" + acc + "</p>"); } else { meta.emit("<p>none</p>"); } }</div>`;
 
 const CASES = {
   secret: P(SECRET, SHOW("Secret") + CALL),
@@ -103,7 +105,7 @@ const XA = `\${\n    export type Config:struct = { dbPasswordZZ: string, adminTo
 const XB = `\${\n    export type Config:struct = { mode: string }\n}\n`;
 const LIT2 = `<div id="o2">^{ const j = reflect(Config); let s = j.name + ":"; for (const f of j.fields) { s = s + f.name + "=" + f.type + ";"; } meta.emit("<p>" + s + "</p>"); }</div>`;
 const SHOWK = (cell, k, id) => `let <${cell}:string="${k}"/>
-<div id="${id}">^{ const j = reflect(meta.get("${cell}")); if (j is given) { let s = j.name + ":"; for (const f of j.fields) { s = s + f.name + "=" + f.type + ";"; } meta.emit("<p>" + s + "</p>"); } else { meta.emit("<p>none</p>"); } }</div>`;
+<div id="${id}">^{ const j = reflect(meta.get("${cell}")); if (j is given) { let acc = j.name + ":"; for (const f of j.fields) { acc = acc + f.name + "=" + f.type + ";"; } meta.emit("<p>" + acc + "</p>"); } else { meta.emit("<p>none</p>"); } }</div>`;
 const SRVBTN = (call) => `<button onclick=\${() => { const r = ${call} !{ .Transport(_) :> false }; }}>b</button>`;
 const R2 = {
   // A12: a literal and a computed reflect of xb's client-used Config; xa's server-only Config imported nowhere as a type

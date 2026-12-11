@@ -1,0 +1,23 @@
+{
+  "id": "reactive-name-collides-state-nested-fn-pos",
+  "description": "§6.1.3 / §7.6 (Amendment S488, Q3): a nested `function` declared inside a function body is a name the BODY introduces, so one named like the cell `count` is E-NAME-COLLIDES-STATE, exactly as a `let count` there is.",
+  "language-version": "1.0",
+  "spec": "§6.1.3",
+  "rationale": "§6.1.3 RULED (Amendment S488): \"names a body introduces (`let` / `const` / `lin`, a nested function, loop / arm / `given` binders, `<each as>`) are `E-NAME-COLLIDES-STATE`.\" §7.6: \"A nested `function` / `fn` is such a local; a parameter is not.\" Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs.",
+  "expect": {
+    "codes": ["E-NAME-COLLIDES-STATE"],
+    "severity": { "E-NAME-COLLIDES-STATE": "error" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-nested-fn-cell-clash-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "missing:E-NAME-COLLIDES-STATE",
+          "severity:code 'E-NAME-COLLIDES-STATE' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

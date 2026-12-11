@@ -325,8 +325,17 @@ describe("INTERIM refusals — by name, never a silent guess (the language allow
   test("the same writing call AFTER the declaration compiles and runs", async () => {
     expect((await run(prog(`    function c(n: int) -> int {\n        let k: int = n;\n        function a() -> int { k = 5; return 1; }\n        const r: int = a();\n        return r + k;\n    }`, "c(1)"))).c).toBe("6");
   });
-  test("a nested function named like a cell — §7.6 D14 leaves it undecided", () => {
-    one(C(`    function f6(n: int) -> int {\n        function hits() -> int { return 1; }\n        return hits();\n    }`), "takes the name of the cell");
+  // S488 Q3 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs) — no longer INTERIM: a nested function is a
+  // name the body introduces, so one named like a cell is E-NAME-COLLIDES-STATE (§6.1.3, §7.6); a parameter is not
+  test("a nested function named like a cell — E-NAME-COLLIDES-STATE (S488 Q3), one report", () => {
+    for (const kw of ["function", "fn"]) {
+      const ds = C(`    function f6(n: int) -> int {\n        ${kw} hits() -> int { return 1; }\n        return hits();\n    }`);
+      expect(ds.map((d) => d.code)).toEqual(["E-NAME-COLLIDES-STATE"]);
+      expect(ds[0].message).toContain("the nested function `" + kw + " hits` takes the name of the cell `@hits`");
+    }
+  });
+  test("a parameter named like a cell stays legal (S488 Q3: a name the caller supplies)", () => {
+    expect(C(`    function f6(hits: int) -> int {\n        function g(out: int) -> int { return out + hits; }\n        return g(hits);\n    }`)).toEqual([]);
   });
   test("`server` on a nested declaration", () => {
     one(C(`    function f4(n: int) -> int {\n        server function s() -> int { return 1; }\n        return n;\n    }`), "the `server` modifier on a nested");

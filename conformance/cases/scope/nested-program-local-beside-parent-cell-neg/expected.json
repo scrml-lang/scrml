@@ -1,0 +1,10 @@
+{
+  "id": "scope-nested-program-local-beside-parent-cell-neg",
+  "description": "§4.12.1 (Amendment S488, Q6): name checks against cells consider only the `<program>` unit that most closely encloses the name — the worker's function-body local `result` is not judged against the parent program's cell `result`, so E-NAME-COLLIDES-STATE does not fire.",
+  "language-version": "1.0",
+  "spec": "§4.12.1",
+  "rationale": "§4.12.1 (Amendment S488): \"Name checks against cells and file-scope bindings (§6.1.3 E-NAME-COLLIDES-STATE, §7.6 E-SCOPE-010) consider only the `<program>` unit that most closely encloses the name\"; §43.3: \"Nested programs are fully isolated.\" Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q6).",
+  "expect": {
+    "notCodes": ["E-NAME-COLLIDES-STATE", "E-SCOPE-010"]
+  }
+}

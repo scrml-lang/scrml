@@ -1,0 +1,6 @@
+// §17.7.3 / §6.1.3 (Amendment S488) — an explicit `<each … as v>` row name named like the cell `v`.
+<program>
+    let <v:string="x"/>
+    <ul><each in=(["a", "b"]) as v><li>${v}</li></each></ul>
+    <p>${@v}</p>
+</program>

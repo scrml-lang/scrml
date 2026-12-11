@@ -144,6 +144,24 @@ describe("Q12 — a component's renders beside a PROGRAM cell", () => {
   });
 });
 
+// S488 Q14 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs: keep) — a PROP named like a program cell does not take
+// that cell out of scope: a handler local of the name stays E-NAME-COLLIDES-STATE; the prop itself is legal (§6.1.3).
+// Shapes: ~/.cache/scrml/review/s488-qverify/q14/{propcell,propread}.boot.scrml.
+describe("Q14 — a prop named like a program cell", () => {
+  test("propcell: a handler local named like the prop AND a program cell — E-NAME-COLLIDES-STATE, once", () => {
+    const src = `<program>\nlet <v:string="x"/>\n<card v:string="p"/> renders <div><p>\${v}</p><button onclick=\${ const v = "a"; @v = v; }>b</button></div>\n<main><card v="t"/><p>\${@v}</p></main>\n</program>\n`;
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([C]);
+    expect(r[0].message).toContain("the local `v` takes the name of the cell `@v`");
+  });
+  test("propread: the prop itself, named like a program cell, is legal — `${v}` is the prop, `${@v}` the cell", () => {
+    expect(codes(`<program>\nlet <v:string="x"/>\n<card v:string="p"/> renders <div><p>\${v}</p><p>\${@v}</p></div>\n<main><card v="t"/></main>\n</program>\n`)).toEqual([]);
+  });
+  test("with no program cell of the name, the handler local named like the prop is legal (§15.10.1)", () => {
+    expect(codes(`<program>\nlet <w:string="x"/>\n<card v:string="p"/> renders <div><p>\${v}</p><button onclick=\${ const v = "a"; @w = v; }>b</button></div>\n<main><card v="t"/><p>\${@w}</p></main>\n</program>\n`)).toEqual([]);
+  });
+});
+
 describe("one report per binder — never both the function-body path and the markup walk", () => {
   test("an arm binder in a function body called from a handler: one report", () => {
     const src = `<program>\nlet <v:string="x"/>\n${K}function f(k: K) -> int { match k { .B(v) :> { }, else :> { } }; return 0; }\n<button onclick=\${ const q = f(K.A); }>b</button>\n<p>\${@v}</p>\n</program>\n`;

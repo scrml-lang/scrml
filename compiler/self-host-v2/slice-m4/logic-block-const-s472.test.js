@@ -264,8 +264,9 @@ describe("collisions and writes", () => {
   test("a constant and a function of one name: E-SCOPE-010", () => {
     expect(codes(one(P("    const A = 1;", "    fn A() -> int { return 1; }")))).toEqual(["E-SCOPE-010"]);
   });
-  test("a constant named like a program cell: E-NAME-COLLIDES-STATE (§1.6)", () => {
-    expect(codes(one(P("    const n = 1;", "", "<p>${@n}</p>")))).toEqual(["E-NAME-COLLIDES-STATE"]);
+  // S488 Q4 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): a file-scope constant beside a cell is §7.6's E-SCOPE-010
+  test("a constant named like a program cell: E-SCOPE-010 (§7.6, S488 Q4; was E-NAME-COLLIDES-STATE)", () => {
+    expect(codes(one(P("    const n = 1;", "", "<p>${@n}</p>")))).toEqual(["E-SCOPE-010"]);
   });
   test("a constant named like a type of its file: E-SCOPE-010 (§7.6, ruled S473; was bootstrap-local)", () => {
     expect(codes(one(P("    const T = 1;", "    type T:enum = { A, B }")))).toEqual(["E-SCOPE-010"]);

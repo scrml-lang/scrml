@@ -13,14 +13,15 @@ const run = (src) => frontEnd(mods, [{ path: "t.scrml", src }]);
 const box = (child, use = "<box/>") => `<program>\n <box a:int=1>\n${child}\n </>\n renders <p>\${a}|\${c}</p>\n <main>${use}</main>\n</program>\n`;
 
 describe("O19 — an own TYPE without an initializer, plus typed attributes, is refused", () => {
-  test("at program level: `<c:int s:int=7/>` → E-BOOTSTRAP-UNSUPPORTED naming O19 (was: renders [object Object])", () => {
+  // S488: O19 RULED — E-DECL-OWN-VALUE-BESIDE-FIELDS (was the INTERIM E-BOOTSTRAP-UNSUPPORTED)
+  test("at program level: `<c:int s:int=7/>` → E-DECL-OWN-VALUE-BESIDE-FIELDS naming O19 (was: renders [object Object])", () => {
     const d = run(`<program>\n <c:int s:int=7/>\n <main><p>\${@c}</p></main>\n</program>\n`).diags;
-    expect(d.map((x) => x.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(d.map((x) => x.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
     expect(d[0].message).toContain("O19");
   });
   test("as a child field, with and without a use-site value (was: `s` dropped from Core)", () => {
-    expect(run(box(" <c:int s:int=7/>")).diags.map((x) => x.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(run(box(" <c:int s:int=7/>", "<box c=3/>")).diags.map((x) => x.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(run(box(" <c:int s:int=7/>")).diags.map((x) => x.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
+    expect(run(box(" <c:int s:int=7/>", "<box c=3/>")).diags.map((x) => x.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
   });
   test("twin: an own type with no initializer and NO attributes compiles and takes the use-site value", async () => {
     const r = run(box(" <c:int/>", "<box c=3/>"));

@@ -1,0 +1,24 @@
+{
+  "id": "reactive-name-collides-state-tier0-binder-pos",
+  "description": "§7.3.3 / §6.1.3: a Tier-0 `${ for (const v of …) }` loop in markup binds `v`, a local of the loop body; beside the cell `v` in scope it is E-NAME-COLLIDES-STATE (PA-ruled S487 #2299; built on the bootstrap S488).",
+  "language-version": "1.0",
+  "spec": "§7.3.3",
+  "rationale": "§7.3.3: shadowing in a nested block \"never extends to a reactive cell's name: a local named like a cell in scope, in any block, is `E-NAME-COLLIDES-STATE` (§6.1.3; S473 D14 …)\". §6.1.3 (Amendment S488): names a body introduces, loop binders included, are E-NAME-COLLIDES-STATE. Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (the §6.1.3 line) · PA ruling S487 (#2299).",
+  "expect": {
+    "codes": ["E-NAME-COLLIDES-STATE"],
+    "severity": { "E-NAME-COLLIDES-STATE": "error" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-tier0-loop-cell-clash-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:E-NAME-COLLIDES-STATE",
+          "severity:code 'E-NAME-COLLIDES-STATE' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

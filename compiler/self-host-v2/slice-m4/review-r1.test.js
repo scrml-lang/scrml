@@ -218,14 +218,15 @@ describe("G1 — `<*x/>` guards", () => {
 
 // ---------------------------------------------------------------------------
 describe("G2 / G3 — OPEN items refused, not decided", () => {
+  // S488: O19 RULED (ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error) — E-DECL-OWN-VALUE-BESIDE-FIELDS
   test("G2 (O19): an own value AND attributes — nested in <program> and at file level — refused naming O19", () => {
     const nested = `<program>\n    <count:int=0 step:int=1/>\n    <main><p>x</p></main>\n</program>\n`;
     const d = run(nested).diags;
-    expect(d.map((x) => x.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(d.map((x) => x.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
     expect(d[0].message).toContain("O19");
     const file = `<count:int=0 step:int=1/>\n<program>\n    <main><p>x</p></main>\n</program>\n`;
     const d2 = run(file).diags;
-    expect(d2.map((x) => x.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(d2.map((x) => x.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
     expect(d2[0].message).toContain("O19");
   });
   test("G3 (O33): `<*card/>` where `card` has an attribute with no default → refused at COMPILE time naming O33", () => {

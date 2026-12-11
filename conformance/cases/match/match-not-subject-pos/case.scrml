@@ -1,0 +1,8 @@
+// §18.2 (Amendment S488, Q9) — a unary `!` after `match`, followed by an arm-bearing brace block, OPENS a
+// match-expression over `!v`: f(false) matches true.
+<program>
+    function f(v: bool) -> string {
+        return match !v { true :> "on", false :> "off" };
+    }
+    <p id="r">${f(false)}</p>
+</program>
