@@ -262,6 +262,26 @@ describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin'
     expect(ds.map((d) => [d.code, d.span.start])).toEqual([["E-BIGINT-NOT-IN-SCRML", src.indexOf("10n")]]);
   });
 
+  // MED-2. Red on d202ec527: the literal's error span untrusted the expression around it ("not judged
+  // across a parse error"), so `10n / 4` lost the twin's E-INT-DIVISION, and `1 / 0n` in a `-> int`
+  // was E-TYPE-031 where its twin is E-INT-DIVISION.
+  for (const [body, twin] of [
+    ["    function f() -> number { return 10n / 4; }", ["E-INT-DIVISION"]],
+    ["    function f() -> int { return 1 / 0n; }", ["E-INT-DIVISION"]],
+    ["    function f() -> number { return (10n) / 4; }", ["E-INT-DIVISION"]],
+    ["    function f() -> string { return 10n + 4; }", ["E-TYPE-031"]],
+    ["    function f() -> number { return 10n + 4; }", []],
+  ]) {
+    test(`type: \`${body.trim()}\` is its integer twin's plus the refusal`, () => twinPlus(P2, body, twin));
+  }
+  test("type: `const q: number = 10n / 4;` in `${ }` is E-INT-DIVISION as its twin is", () => {
+    twinPlus(logic, "    const q: number = 10n / 4;", ["E-INT-DIVISION"]);
+  });
+  test("type: the refusal still fails the compile — every Error is kept", () => {
+    const es = errs(P2("    function f() -> number { return 10n + 4; }"));
+    expect(es.map((d) => d.code)).toEqual(["E-BIGINT-NOT-IN-SCRML"]);
+  });
+
 });
 
 describe("Q5 — what is NOT a BigInt literal keeps its own refusal", () => {

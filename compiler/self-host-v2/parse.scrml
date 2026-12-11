@@ -19417,7 +19417,13 @@ ${
         let errs: ASpan[] = [];
         // (s469: not E-STMT-NO-EFFECT — a whole, well-formed statement: the body around
         // it IS what was written, so analyze still judges it, e.g. E-TYPE-043)
-        for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT") errs = errs.concat([d.span]); }
+        // s488-rulings-a-fu r1 (#2323 review MED-2): nor E-BIGINT-NOT-IN-SCRML — the literal is read
+        // whole as the integer it spells (parsePrimary), so the expression around it is what was
+        // written and is typed as its integer twin's (§7.2.1): `10n / 4` is E-INT-DIVISION as
+        // `10 / 4` is. The refusal still fails the compile (it is in `diags`). Before: its span
+        // untrusted every enclosing expression ("not judged across a parse error"), so the twin's
+        // type diagnostics were lost, or replaced (`1 / 0n` in a `-> int` was E-TYPE-031)
+        for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT" && d.code != "E-BIGINT-NOT-IN-SCRML") errs = errs.concat([d.span]); }
         return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: r.mp.diags, nextId: r.mp.nid };
     }
 
