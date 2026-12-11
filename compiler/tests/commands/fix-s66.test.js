@@ -4788,6 +4788,17 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2320 re-review r3 NIT-1 (q14): the per-body reading re-scanned the body's tail once per `${}` — O(k·n).
+  // The one reading is linear. Measured (best of 3, whole fixS66, twin mode) at 4000 interpolations: 1193 ms
+  // one reading vs 9729 ms per-body; the bound is 5× the measured time.
+  test("r3 NIT-1 (q14): a component body holding 4000 `${}`s is read in under 6 s", () => {
+    const inner = Array.from({ length: 4000 }, (_, i) => `<span class="c${i}">\${ @v + ${i} }</span>`).join("\n");
+    const src = `<program>\n<v> = 1\n<p>\${@v}</p>\n\${ const C = <div>\n${inner}\n</div> }\n</program>\n`;
+    const t0 = performance.now();
+    run(src, true);
+    expect(performance.now() - t0).toBeLessThan(6000);
+  });
+
   test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
     for (const twin of [false, true]) {
       const r = run(P(`\${ const C = <div>let v be it; \${ const w = 2 }</div> }`), twin);
