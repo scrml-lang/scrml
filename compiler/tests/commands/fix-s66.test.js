@@ -4758,6 +4758,18 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2320 re-review r3 LOW-2 (q15, mutant M11): the `const v` sits in the component body's SECOND `${}` —
+  // a reading that stops after the first body (`${ @w }`) misses it
+  test("r3 LOW-2 (q15): a `const v` in a component body's SECOND `${}` refuses `v`, every mode", () => {
+    const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ const C = <div>\${ @w }<b>x</b>\${ const v = 2 }</div> }\n</program>\n`;
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+      expect(r.output).toContain("<v> = 1");
+    }
+  });
+
   test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
     for (const twin of [false, true]) {
       const r = run(P(`\${ const C = <div>let v be it; \${ const w = 2 }</div> }`), twin);
