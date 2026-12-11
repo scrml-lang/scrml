@@ -303,6 +303,37 @@ describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin'
     ]);
   });
 
+  // r2 MED (#2323 r1 review). Red on b72d6c129: the template-slot slash check (lex.scrml slashWhy)
+  // took a `/` after any `.Unknown` token for ambiguous, so `10n / 4` in a slot or a `?{}` bound
+  // parameter was E-PARSE-TEMPLATE (the literal's refusal lost) where its twin is E-INT-DIVISION.
+  // A numeral-led run divides, as it does in every JavaScript reader (a number is a value).
+  const P2db = (body) => `<program db="./data/app.db">\n    let <n:int=0/>\n    let <s:string=""/>\n${body}\n    <main><p>x</p></main>\n</program>\n`;
+  for (const [wrap, body, twin] of [
+    [logic, "    @s = `a${10n / 4}`;", ["E-INT-DIVISION"]],
+    [logic, "    @s = `a${10n/4}`;", ["E-INT-DIVISION"]],
+    [logic, "    @s = `a${0x10n / 4}`;", ["E-INT-DIVISION"]],
+    [logic, "    @s = `a${0b10n / 4}`;", ["E-INT-DIVISION"]],
+    [logic, "    @s = `a${0o10n / 4}`;", ["E-INT-DIVISION"]],
+    [logic, "    @s = `a${1_000n / 4}`;", ["E-INT-DIVISION"]],
+    [P2, "    <p>${10n / 4}</p>", ["E-INT-DIVISION"]],
+    [P2, "    <p title=`a${10n / 4}`>x</p>", ["E-INT-DIVISION"]],
+    [P2db, "    function g() -> int { const r = ?{`SELECT ${10n / 4}`}.get(); return 1; }", ["E-ERROR-002", "E-INT-DIVISION"]],
+  ]) {
+    test(`slot slash: \`${body.trim()}\` is its integer twin's plus the refusal`, () => {
+      expect(codes(wrap(asInt(body))), asInt(body)).toEqual(twin);
+      const got = codes(wrap(body));
+      expect(got.filter((c) => c !== "E-BIGINT-NOT-IN-SCRML"), body).toEqual(twin);
+      expect(got.filter((c) => c === "E-BIGINT-NOT-IN-SCRML").length, body).toBe(lits(body));
+      expect(got, body).not.toContain("E-PARSE-TEMPLATE");
+    });
+  }
+  test("slot slash: a `/` after a non-numeral `.Unknown` (`@`, `#`, `~`) is still ambiguous — E-PARSE-TEMPLATE", () => {
+    for (const u of ["@", "#", "~"]) expect(codes(logic("    @s = `a${" + u + " / 4}`;")), u).toEqual(["E-PARSE-TEMPLATE"]);
+  });
+  test("slot slash: a malformed numeral-led run divides too — its own refusal, not the slot's", () => {
+    for (const u of ["1e", ".5x"]) expect(codes(logic("    @s = `a${" + u + " / 4}`;")), u).toEqual(["E-PARSE-EXPR"]);
+  });
+
   // LOW-2 (the §7.2.1 bullet's token-level sentence, inside `${ }`): `10n.toString()` is the tokens
   // `10` `.` `toString()` — the diagnostics of `(10).toString()` — not those of the text `10.toString()`
   test("token-level in `${ }`: `10n.toString()` reads as `(10).toString()`, not as the text `10.toString()`", () => {
