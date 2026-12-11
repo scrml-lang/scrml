@@ -15035,9 +15035,18 @@ ${
                 out = out.concat(di.nodes);
                 m = di.mp;
             } else {
-                const end: int = dbStatementEnd(m);
+                const se: DbStmtEnd = dbStatementEnd(m);
+                const end: int = se.end;
                 if (end > at) {
+                    // s488-rulings-a-fu r1 (#2323 review LOW-1): the statement's BigInt literals keep
+                    // their refusal (§7.2.1 — the line is classified as its integer twin's, and adds
+                    // E-BIGINT-NOT-IN-SCRML at each literal), in source order: a literal at the
+                    // statement's start (`10n;`) before the statement's report, as bigIntRefusals
+                    // places one at a body top. Before, the scratch read's diagnostics were dropped
+                    // with it, so `@n = 10n;` here was E-DB-BODY-STATEMENT alone.
+                    for (const bd of se.refusals) { if (bd.span.start <= at) m = mDiag(m, bd.code, bd.message, bd.span.start, bd.span.end); }
                     m = mDiag(mAt(m, end), "E-DB-BODY-STATEMENT", dbStmtWhy() + " (Display text here is a markup element, `<p>…</p>`, or a quoted display-text literal, `\"…\"`.)", at, end);
+                    for (const bd of se.refusals) { if (bd.span.start > at) m = mDiag(m, bd.code, bd.message, bd.span.start, bd.span.end); }
                 } else {
                     prose = true;
                     const pe: int = dbProseLineEnd(m);
@@ -15654,18 +15663,29 @@ ${
     // statement (§40.8's reading of a code-default body run): it parses with no
     // error beyond a missing `;`, and ends at its `;`, the run's end, a block's
     // `}` or a line break. Otherwise `mp.pos` — the run is prose.
-    fn dbStatementEnd(mp: MP) -> int {
+    // s488-rulings-a-fu r1 (#2323 review LOW-1): with the statement's E-BIGINT-NOT-IN-SCRML
+    // refusals (`refusals`, from the read that classifies it), which the caller reports — the
+    // refusal is not one that makes the run prose (hardErrors), so a BigInt literal's line reads as
+    // its integer twin's does, and keeps the literal's refusal. `refusals` is empty for prose.
+    type DbStmtEnd:struct = { end: int, refusals: Diag[] }
+
+    fn dbStatementEnd(mp: MP) -> DbStmtEnd {
+        const none: DbStmtEnd = { end: mp.pos, refusals: [] };
         const tp0: TP = codeRegionTP(mp, LexStop.CodeBody);
         const tp: TP = { toks: tp0.toks, i: 0, nid: mp.nid, diags: [], file: mp.file, ns: mp.ns, inFn: 0 };
-        if (atEnd(tp)) return mp.pos;
+        if (atEnd(tp)) return none;
         const rs: RStmt = parseStmt(tp);
         const t: TP = rs.tp;
-        if (t.i == 0 || hardErrors(t.diags) > 0) return mp.pos;
+        if (t.i == 0 || hardErrors(t.diags) > 0) return none;
+        let refusals: Diag[] = [];
+        for (const d of t.diags) {
+            if (d.code == "E-BIGINT-NOT-IN-SCRML") refusals = refusals.concat([d]);
+        }
         const last: PTok = t.toks[t.i - 1];
         const nx: PTok = cur(t);
-        if (isP(t, ";")) return nx.end;
-        if (nx.cls == TC.End || tk(last, "}") || nx.line > last.line) return last.end;
-        return mp.pos;
+        if (isP(t, ";")) return { end: nx.end, refusals: refusals };
+        if (nx.cls == TC.End || tk(last, "}") || nx.line > last.line) return { end: last.end, refusals: refusals };
+        return none;
     }
 
     // A prose line: up to the end of the last token on the run's first line.

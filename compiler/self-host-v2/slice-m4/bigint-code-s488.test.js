@@ -282,6 +282,23 @@ describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin'
     expect(es.map((d) => d.code)).toEqual(["E-BIGINT-NOT-IN-SCRML"]);
   });
 
+  // LOW-1. Red on d202ec527: a `<db>` body classifies a run by a scratch read whose diagnostics were
+  // dropped, so each line below was E-DB-BODY-STATEMENT alone — the literal's refusal lost.
+  for (const body of ["        @n = 10n;", "        10n;", "        const k = 10n;", "        @n = 10n"]) {
+    test(`\`<db>\` body: \`${body.trim()}\` is its integer twin's plus the refusal`, () => twinPlus(db, body, ["E-DB-BODY-STATEMENT"]));
+  }
+  test("`<db>` body: source order — the refusal at the literal, before the report when it starts the statement", () => {
+    const s1 = db("        @n = 10n;");
+    expect(run(s1).diags.map((d) => [d.code, d.span.start])).toEqual([
+      ["E-DB-BODY-STATEMENT", s1.indexOf("@n = 10n")],
+      ["E-BIGINT-NOT-IN-SCRML", s1.indexOf("10n")],
+    ]);
+    const s2 = db("        10n;");
+    expect(run(s2).diags.map((d) => [d.code, d.span.start])).toEqual([
+      ["E-BIGINT-NOT-IN-SCRML", s2.indexOf("10n")],
+      ["E-DB-BODY-STATEMENT", s2.indexOf("10n")],
+    ]);
+  });
 });
 
 describe("Q5 — what is NOT a BigInt literal keeps its own refusal", () => {
