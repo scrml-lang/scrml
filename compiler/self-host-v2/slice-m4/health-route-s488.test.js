@@ -266,4 +266,69 @@ describe("Q2 fu — `scrml-boot dev` before its first successful compile", () =>
       await p.exited;
     }
   }, 240000);
+
+  // s488-rulings-a-fu r1 (#2323 review NIT): the same before a program WITH a server module — its
+  // first compile fails, so there is no server to ask, and the route is 503 as above; fixed in place,
+  // the program's own server (it opens its database: the runtime's DEVELOPMENT notice) answers 200.
+  // Measured, not a mutation kill: the review's B1 (dropping `|| current.server` from the guard)
+  // still survives — the guard's second clause is reached only while a successful build's server
+  // module is being loaded (`current` set, `server` not yet), and a module that fails to load ends
+  // `scrml-boot dev` (an internal error, exit) rather than leaving that state to be asked.
+  test("a program with a server module whose first compile fails: 503; fixed, its own server answers 200", async () => {
+    const CLI = join(import.meta.dir, "..", "..", "..", "scripts", "scrml-boot.ts");
+    const dir = mkdtempSync(join(tmpdir(), "s488-health-dev-srv-"));
+    dirs.push(dir);
+    const file = join(dir, "app.scrml");
+    const SQ = "?" + "{";
+    const prog = (lit) => `<program db="./data/app.db">
+    type E:enum = { QueryFailed(message: string), ConstraintViolation(field: string), ConnectionLost }
+    function setup()! E {
+        ${SQ}\`CREATE TABLE IF NOT EXISTS log (a INTEGER)\`}.run();
+        return ${lit};
+    }
+    let <r:int=0/>
+    <main>
+        <button onclick={ @r = setup() !{ _ :> 0, }; }>s\${@r}</button>
+    </main>
+</program>
+`;
+    writeFileSync(file, prog("1n"));
+    const p = Bun.spawn([process.execPath, CLI, "dev", file, "--port", "0"], {
+      env: { ...process.env, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe",
+    });
+    const reader = p.stderr.getReader();
+    let log = "";
+    const until = async (re) => {
+      const end = Date.now() + 120000;
+      while (!re.test(log)) {
+        if (Date.now() > end) throw new Error("dev server: timed out waiting for " + re + "\n" + log);
+        const { value, done } = await reader.read();
+        if (done) throw new Error("dev server exited:\n" + log);
+        log += new TextDecoder().decode(value);
+      }
+    };
+    try {
+      await until(/scrml-boot dev: http:\/\/127\.0\.0\.1:\d+\//);
+      expect(log).toContain("E-BIGINT-NOT-IN-SCRML");
+      expect(log).toContain("✗ start: compile failed");
+      const port = log.match(/scrml-boot dev: http:\/\/127\.0\.0\.1:(\d+)\//)[1];
+      const health = "http://127.0.0.1:" + port + "/_scrml/health";
+      const g = await Bun.fetch(health);
+      const gBody = await g.text();
+      expectHealth([g.status, JSON.parse(gBody)], 503, { status: "unavailable", missing: 0, refused: 0 }, [dir, "app", "data"]);
+      const h = await Bun.fetch(health, { method: "HEAD" });
+      expect(h.status).toBe(503);
+      expect(await h.text()).toBe("");
+      expect(log).not.toContain("DEVELOPMENT build");
+      writeFileSync(file, prog("1"));
+      await until(/✓ changed /);
+      // the program's server was loaded (it prints the DEVELOPMENT notice when it is made)
+      expect(log).toContain("DEVELOPMENT build");
+      const ok = await Bun.fetch(health);
+      expectHealth([ok.status, await ok.json()], 200, { status: "ok" });
+    } finally {
+      p.kill();
+      await p.exited;
+    }
+  }, 240000);
 });
