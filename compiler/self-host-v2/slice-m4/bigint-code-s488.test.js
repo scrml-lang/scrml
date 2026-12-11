@@ -122,6 +122,30 @@ describe("Q5 r1 — at a body top, a BigInt literal is classified as its integer
     expect(ds.map((d) => d.span.start)).toEqual([src.indexOf("1n"), src.indexOf("2n")]);
   });
 
+  // s488-rulings-a-fu (#2319 r1 review item M5: the mutation that appends every refusal after the
+  // statement's own diagnostics survived): bigIntRefusals places each refusal among the statement's
+  // diagnostics by source position, both ways — before a report after the literal (the missing `;`
+  // at the statement's end), after a report before it (the E-TYPE-045 at a prefix `not`), and
+  // between two (a literal between two missing `;`s). Exact order, not a filtered set.
+  test("the refusal's place among a statement's diagnostics is source order", () => {
+    const src1 = top("    @x = 10n");
+    expect(run(src1).diags.map((d) => [d.code, d.span.start])).toEqual([
+      ["E-BIGINT-NOT-IN-SCRML", src1.indexOf("10n")],
+      ["E-STMT-MISSING-SEMICOLON", src1.indexOf("10n") + 3],
+    ]);
+    // a report before the literal in the same statement (E-TYPE-045 at the prefix `not`, §42.10)
+    expect(codes(top("    @x = not 1 + 10;"))).toEqual(["E-TYPE-045"]);
+    const src2 = top("    @x = not 1 + 10n;");
+    expect(run(src2).diags.map((d) => [d.code, d.span.start])).toEqual([
+      ["E-TYPE-045", src2.indexOf("not")],
+      ["E-BIGINT-NOT-IN-SCRML", src2.indexOf("10n")],
+    ]);
+    const src3 = top("    @x = 1 @x = 2n @x = 3;");
+    expect(run(src3).diags.map((d) => d.code)).toEqual(["E-STMT-MISSING-SEMICOLON", "E-BIGINT-NOT-IN-SCRML", "E-STMT-MISSING-SEMICOLON"]);
+    // the same order as the integer twin's, the refusal at the literal's place
+    expect(run(top("    @x = 1 @x = 2 @x = 3;")).diags.map((d) => d.code)).toEqual(["E-STMT-MISSING-SEMICOLON", "E-STMT-MISSING-SEMICOLON"]);
+  });
+
   // r1 PA ruling (strict rule, no exception): red on the first r1 build, which kept `not 1n` prose
   test("`not 1n` (line end) is code, as `not 1` is: E-TYPE-045 and E-BIGINT-NOT-IN-SCRML", () => {
     expect(codes(top("not 1"))).toEqual(["E-TYPE-045"]);
