@@ -8766,14 +8766,28 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > or `number`.
 > - **Status, bootstrap: built.** `compiler/self-host-v2/lex.scrml` `malformedNumberCode` (one predicate,
 >   `bigIntNumeral`, for the code and the message), reported by `parse.scrml` `parsePrimary`.
-> - **Everywhere else in logic, the statement reports as the integer's would.** The literal is read as the
->   integer numeral it spells, and its refusal does not hide what follows it: the statement gets the
->   diagnostics the same statement with the integer gets, plus `E-BIGINT-NOT-IN-SCRML` at the literal. In a
->   `${ }` body, `const big = 10n` and `-1n` (no `;`) are `E-BIGINT-NOT-IN-SCRML` and
->   `E-STMT-MISSING-SEMICOLON`, as `const big = 10` and `-1` are `E-STMT-MISSING-SEMICOLON`. Bootstrap:
->   `parse.scrml` `parsePrimary` (an `AExprK.Num` of the numeral) and `hardErrors` (the refusal is not one
->   that derails the reader). *(Lane s488-rulings-a-fu, #2319 r1 review LOW-D; before, inside `${ }` the
->   refusal stood alone.)*
+> - **Everywhere else in logic, the statement reports as the integer's would.** Each BigInt token is read
+>   as the integer token it spells (`10n` as `10`; a negative literal arm `-10n :>` as `-10 :>`), and its
+>   refusal neither hides what follows it nor withholds a judgment of the expression around it: the
+>   statement gets the diagnostics, parse and type, that the same statement with the integer gets, plus
+>   `E-BIGINT-NOT-IN-SCRML` at each literal. In a `${ }` body, `const big = 10n` and `-1n` (no `;`) are
+>   `E-BIGINT-NOT-IN-SCRML` and `E-STMT-MISSING-SEMICOLON`, as `const big = 10` and `-1` are
+>   `E-STMT-MISSING-SEMICOLON`; `10n / 4` is `E-INT-DIVISION` as `10 / 4` is; and the `match` arms `10n :>`
+>   and `-10n :>` are two arms, as `10 :>` and `-10 :>` are. The substitution is token-level here too:
+>   `10n.toString()` reads as `10` `.` `toString()` (as `(10).toString()` does), though the text
+>   `10.toString()` lexes otherwise (a malformed number, `E-PARSE-EXPR`). In a `<db>` body (§4.18.1) a line
+>   is classified as its integer twin's is, and a line that is a statement keeps each literal's refusal
+>   beside its `E-DB-BODY-STATEMENT`. The literal never makes a program compile: its refusal is an error.
+>   Bootstrap: `parse.scrml` `parsePrimary` (an `AExprK.Num` of the numeral), `parsePattern` (the negative
+>   arm), `hardErrors` (the refusal is not one that derails the reader), `dbStatementEnd` (it returns the
+>   refusals of the statement it classifies), and the error spans that withhold the typer's judgments
+>   (`parse.scrml` `FileAst.errs`, `analyze.scrml` `errorSpansOf`), which leave the literal out.
+>   *(**Provenance:** pa-ruled:S488-bigint-everywhere-as-integer, which extends
+>   pa-ruled:S488-bigint-bodytop-as-integer from a body top to every logic position. Lane
+>   s488-rulings-a-fu, #2319 r1 review LOW-D; r1, #2323 review MED-1, MED-2, LOW-1. **Direction of
+>   change:** none newly accepted. Before, inside `${ }` the refusal stood alone; a `-10n :>` arm was the
+>   arm `10`; the twin's type diagnostics (`E-INT-DIVISION`) were withheld, or replaced (`1 / 0n` in a
+>   `-> int` function was `E-TYPE-031`); and in a `<db>` body the refusal was dropped.)*
 > - **At a code-default body top (§40.8), a statement holding a BigInt literal is classified as the integer
 >   would be.** Whether it is code or a line that is not valid code is decided with each BigInt token read as
 >   the integer token it spells (`10n` as `10`). The substitution is token-level, not a rewrite of the

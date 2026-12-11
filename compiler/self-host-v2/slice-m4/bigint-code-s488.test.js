@@ -282,6 +282,14 @@ describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin'
     expect(es.map((d) => d.code)).toEqual(["E-BIGINT-NOT-IN-SCRML"]);
   });
 
+  // LOW-2 (the §7.2.1 bullet's token-level sentence, inside `${ }`): `10n.toString()` is the tokens
+  // `10` `.` `toString()` — the diagnostics of `(10).toString()` — not those of the text `10.toString()`
+  test("token-level in `${ }`: `10n.toString()` reads as `(10).toString()`, not as the text `10.toString()`", () => {
+    expect(codes(logic("    @s = 10n.toString();"))).toEqual(["E-BIGINT-NOT-IN-SCRML", "E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(logic("    @s = 10.toString();"))).toEqual(["E-PARSE-EXPR", "E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(logic("    @s = (10).toString();"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+
   // LOW-1. Red on d202ec527: a `<db>` body classifies a run by a scratch read whose diagnostics were
   // dropped, so each line below was E-DB-BODY-STATEMENT alone — the literal's refusal lost.
   for (const body of ["        @n = 10n;", "        10n;", "        const k = 10n;", "        @n = 10n"]) {
