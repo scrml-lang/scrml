@@ -620,14 +620,40 @@ function closeBracketAt(t, i) {
  * (`@v`). A default's other identifiers are read as names too — a false name only refuses more.
  */
 function patternTextNames(text, out = []) {
-  for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
-    if (/\.\s*$/.test(text.slice(0, id.index))) continue;
-    // a cell read in a default (`{ a = @v }`) binds nothing (#2300 NIT-1)
-    if (text[id.index - 1] === "@") continue;
-    if (/^\s*:(?!:)/.test(text.slice(id.index + id[0].length))) continue;
-    out.push(id[0]);
-  }
+  for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) if (patternIdBinds(text, id.index, id[0].length)) out.push(id[0]);
   return out;
+}
+
+const PATTERN_KEY_AFTER = /\s*:(?!:)/y;
+/**
+ * Whether the identifier at `text[i, i + len)` binds in a pattern (`patternTextNames`): not a member (its
+ * previous non-blank character is `.`), not a cell read (`@` right before it — `{ a = @v }`, #2300 NIT-1),
+ * not a field key (`:` — not `::` — after blanks). Read at the identifier, with no slice of the text
+ * (#2325 r3 review MED-1: a slice + regex per identifier made a long pattern quadratic).
+ */
+function patternIdBinds(text, i, len) {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(text[k])) k--;
+  if (text[k] === ".") return false;
+  if (text[i - 1] === "@") return false;
+  PATTERN_KEY_AFTER.lastIndex = i + len;
+  return !PATTERN_KEY_AFTER.test(text);
+}
+
+/**
+ * For each `{` / `[` / `(` of `t`, the index just past the bracket that closes it — `closeBracketAt`'s
+ * matching (every bracket kind counts alike; unclosed → `t.length`) for every opener in ONE stack pass,
+ * so a reading that looks up many openers stays linear (#2325 r3 review MED-1).
+ */
+function bracketMatches(t) {
+  const match = new Int32Array(t.length).fill(t.length);
+  const open = [];
+  for (let k = 0; k < t.length; k++) {
+    const c = t[k];
+    if (c === "{" || c === "[" || c === "(") open.push(k);
+    else if ((c === "}" || c === "]" || c === ")") && open.length) match[open.pop()] = k + 1;
+  }
+  return match;
 }
 
 /** Keywords after which a `/` opens a regex literal, not a division (`of` is not one: a common name). */
@@ -982,10 +1008,17 @@ function supersetTextBinders(raw) {
   const AFTER_DECLARATOR = /[ \t]*(?:=(?![=>])|[,;:}\n\r]|$)/y;
   const AFTER_PATTERN = /\s*=(?![=>])/y;
   const at = (re, i) => { re.lastIndex = i; return re.test(text); };
+  // A pattern `{ … }` / `[ … ]` read at `i` is the span [i, its closer): the spans are gathered and their
+  // names read ONCE below. An identifier's verdict (`patternIdBinds`) is the same in any span holding it
+  // (a span starts at a bracket and ends just past one, or at the text's end), so reading the union of the
+  // spans reads what each span read alone — without re-reading a nested or unclosed span's text per
+  // opener (#2325 r3 review MED-1: 4000 × `const { ` re-read the tail 4000 times, cubic with the slices).
+  const match = bracketMatches(text);
+  const spans = [];
   const takeAt = (i) => {
     while (i < text.length && /[\s*(]/.test(text[i])) i++;
     if (text[i] === "{" || text[i] === "[") {
-      patternTextNames(text.slice(i, closeBracketAt(text, i)), names);
+      spans.push([i, match[i]]);
       return;
     }
     const id = idAt(i);
@@ -1001,12 +1034,27 @@ function supersetTextBinders(raw) {
     let i = k + 1;
     while (i < text.length && /\s/.test(text[i])) i++;
     if (text[i] === "{" || text[i] === "[") {
-      const end = closeBracketAt(text, i);
-      if (at(AFTER_PATTERN, end)) patternTextNames(text.slice(i, end), names);
+      if (at(AFTER_PATTERN, match[i])) spans.push([i, match[i]]);
       continue;
     }
     const id = idAt(i);
     if (id && at(AFTER_DECLARATOR, i + id.length)) names.push(id);
+  }
+  // every pattern span's names: the spans merged, then one pass over the text's identifiers
+  if (spans.length) {
+    spans.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [s, e] of spans) {
+      const last = merged[merged.length - 1];
+      if (last && s < last[1]) last[1] = Math.max(last[1], e);
+      else merged.push([s, e]);
+    }
+    let m = 0;
+    for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
+      while (m < merged.length && merged[m][1] <= id.index) m++;
+      if (m === merged.length) break;
+      if (id.index >= merged[m][0] && patternIdBinds(text, id.index, id[0].length)) names.push(id[0]);
+    }
   }
   return names;
 }
