@@ -889,24 +889,65 @@ function textLocalBinders(raw, names = [], catches = [], depth = 0, fns = []) {
 }
 
 /**
- * The binders a code TEXT holds only inside what reads as a literal or comment — the blanked regions
- * holding a separator then a declaration keyword (`sepThenDecl`), each read as code (`textLocalBinders`),
- * in both readings. For a statement impl#1 MIS-PARSED (#2325 r1 audit: a `bare-expr` whose text impl#1
- * tokenized `'/ ; const v = 2; f('` as a string), the declarations no tree node holds. The code outside
- * every literal is not read here: what impl#1 parsed there (a lambda's body) its nodes hold, and the
- * escape-hatch reading reads. Past the scan's depth cap: every identifier (`textLocalBinders`, fail closed).
+ * The binders a statement's TEXT may hide from impl#1's tree — for a `bare-expr` (impl#1 holds the
+ * statement as one string), the declarations no tree node holds.
+ *
+ * The misparse (#2325 r2 MED-1): a regex right after a statement-position block `}` — `if (s) { g() }
+ * /'/.test(s) ; const v = 2; f('x')`. JS reads `/'/` as a regex and `const v = 2` as a declaration; impl#1
+ * reads the `/` as a division, its `'` opens a string to the next `'`, and the run is held as ONE
+ * `bare-expr` whose text starts at the `/` (`/ "/.test(s) ; const v = 2; f(" x ") } "`). The tool cannot
+ * take either reading as the one that holds, so the text is read BOTH ways: from its start as written (a
+ * leading `/` opens a regex — JS's reading: `const v` is code) and with a leading `/` read as a division
+ * (impl#1's: `const v` is in a string). In each reading:
+ *  - every literal / comment region that may hide a declaration (`sepThenDecl`) is read as code
+ *    (`textLocalBinders`) — what impl#1's reading hides;
+ *  - the code itself is read (`declTextBinders`) when it holds a statement separator OUTSIDE every
+ *    bracket followed by a declaration keyword (`topLevelSepThenDecl`) — a second statement, which one
+ *    expression statement never holds. A lambda's block body (`xs.forEach((x) => { const v = x })`) is
+ *    inside brackets: not read here — impl#1 holds it as an escape hatch, which that reading reads.
+ * Brackets are counted on the BLANKED reading, so a bracket inside a literal (`/'(/`) is not one. An
+ * over-read — a string holding `; let v …` — only refuses more.
+ *
+ * (A `)` then `/'/ ; const v …` — `g(a) /'/ ; …` — is NOT this misparse: after `)` both JS and impl#1
+ * read a division, so `'/ ; const v = 2; f('` is a string in both and declares nothing; the region
+ * reading refuses it all the same, an over-read.)
+ *
+ * Past the scan's depth cap: every identifier (`textLocalBinders`, fail closed).
  */
 function literalHiddenBinders(raw) {
   const text = String(raw ?? "");
   const names = [], catches = [], fns = [];
-  for (const semiDivides of [false, true]) {
-    const regions = [];
-    const info = { capped: false };
-    blankCodeText(text, regions, semiDivides, info);
-    if (info.capped) return textLocalBinders(text);
-    for (const r of regions) textLocalBinders(r, names, catches, 1, fns);
+  // "a " + text: a word before it, so a leading `/` is read as a division (no offset is used)
+  for (const lead of ["", "a "]) {
+    // The second (`semiDivides`) reading is defensive and redundant here (#2325 r1 review NIT-1, its
+    // mutant MK): over the review's probe shapes (mk.mjs) it added no name the first reading missed.
+    // Kept — one more scan — so this reading takes the same two readings `textLocalBinders` takes.
+    for (const semiDivides of [false, true]) {
+      const regions = [];
+      const info = { capped: false };
+      const t = blankCodeText(lead + text, regions, semiDivides, info);
+      if (info.capped) return textLocalBinders(text);
+      for (const r of regions) textLocalBinders(r, names, catches, 1, fns);
+      if (topLevelSepThenDecl(t)) declTextBinders(t, names, catches, fns);
+    }
   }
   return { names, catches, fns };
+}
+
+/**
+ * `sepThenDecl` over the depth-0 code of a blanked reading `t`: every character inside a `(…)` / `[…]` /
+ * `{…}` is read as a space (the bracket itself kept). A `}` / `)` / `]` with no opener in `t` (the text
+ * of a statement impl#1 cut mid-block ends in its block's `}`) is a depth-0 character — the depth stays 0.
+ */
+function topLevelSepThenDecl(t) {
+  let depth = 0;
+  let top = "";
+  for (const c of t) {
+    if (c === "(" || c === "[" || c === "{") { top += depth === 0 ? c : " "; depth++; continue; }
+    if (c === ")" || c === "]" || c === "}") { if (depth > 0) depth--; top += depth === 0 ? c : " "; continue; }
+    top += depth === 0 ? c : " ";
+  }
+  return sepThenDecl(top);
 }
 
 /**
@@ -4693,6 +4734,16 @@ export function fixS66(source, opts = {}) {
     e.locals.push(l);
     localDecls.set(key, e);
   };
+  // cell name → the statements whose text MAY hide a declaration of it (#2325 r2 LOW-1: a `bare-expr`'s
+  // text read both ways — `literalHiddenBinders`): `${unit}\0${name}` → { name, unit, at: [{ off, inBody }] }.
+  // Refused in every mode, by a reason that names the doubt — never a misparse or a duplicate it cannot show.
+  const hiddenDecls = new Map();
+  const addHidden = (name, off, inBody, unit) => {
+    const key = `${unit}\0${name}`;
+    const e = hiddenDecls.get(key) ?? { name, unit, at: [] };
+    if (!e.at.some((a) => a.off === off)) e.at.push({ off, inBody });
+    hiddenDecls.set(key, e);
+  };
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
   /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
   const impl1Collides = (n) => IMPL1_COLLIDES.has(n.kind) || (n.kind === "for-stmt" && typeof n.variable === "object" && n.variable !== null);
@@ -4766,22 +4817,19 @@ export function fixS66(source, opts = {}) {
       }
       return;
     }
-    // a run of statements impl#1 MIS-PARSED into one `bare-expr` (#2325 r1 audit): impl#1's tokenizer can
-    // misread a literal in code it parses — `g(a) /'/ ; const v = 2; f('x')`: the `'` opens a string to the
-    // next `'` — and hold the whole run as ONE `bare-expr` string with the declarations inside it. No tree
-    // node and no text reader saw them (a function / `if` body, file scope; every mode; base included). What
-    // its text holds inside a literal is read as code (`literalHiddenBinders`): in a body, a local (decided — impl#1 compiles the file, so refused in twin mode too; a `catch` binding
-    // undecided); at file scope, a file-scope binding (E-SCOPE-010 with the cell). An over-read — a
-    // statement's string literal holding `; const v …` — only refuses more.
+    // a statement impl#1 holds as one `bare-expr` string may hide declarations no tree node holds
+    // (#2325 r1 audit, r2 MED-1): impl#1's tokenizer can misread a literal in code it parses — a regex
+    // after a statement-position `}` (`if (s) { g() } /'/.test(s) ; const v = 2; f('x')`) read as a
+    // division, its `'` opening a string to the next `'` — and hold the whole run as ONE `bare-expr`. Its
+    // text is read both ways (`literalHiddenBinders`); a name read there is only POSSIBLY a declaration
+    // (a string holding `; let v …` reads the same), so it is reported as such (#2325 r2 LOW-1 — never as
+    // a misparse or a duplicate): refused in every mode (`hiddenDecls`, below). In a body it would be a
+    // local (E-NAME-COLLIDES-STATE), at file scope a second file-scope binding (E-SCOPE-010) — `inBody`
+    // picks the clause. A `catch` binding read there is undecided, as anywhere.
     if (n.kind === "bare-expr" && typeof n.expr === "string") {
       const tb = literalHiddenBinders(n.expr);
       const inBody = !fileScopeAt(stack) || inBlock(stack);
-      const what = "a declaration in a statement impl#1 mis-parsed (held as text)";
-      for (const name of new Set([...tb.names, ...tb.fns])) {
-        if (!cellNames.has(name)) continue;
-        if (inBody) addLocal(name, { off, what, collides: false, undecided: false }, unitAt(stack));
-        else { otherOffs.set(off, what); addScope(name, off, unitAt(stack)); }
-      }
+      for (const name of new Set([...tb.names, ...tb.fns])) if (cellNames.has(name)) addHidden(name, off, inBody, unitAt(stack));
       for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true }, unitAt(stack));
     }
     if (!OTHER_KINDS[n.kind]) return;
@@ -4922,6 +4970,22 @@ export function fixS66(source, opts = {}) {
       : undecidedText;
     block(cells[0].node.isConst ? "const-cell" : "rhs-decl", cells[0].node.span?.start ?? 0,
       `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}) beside a local of its name in a block / function body (line${at.length > 1 ? "s" : ""} ${at.map((o) => lineOf(src, o)).join(", ")}: ${whats}) — ${verdict}; rename the local — every declaration left untouched`);
+  }
+  // A declaration a statement's text MAY hide (#2325 r2 LOW-1, `hiddenDecls` above): one blocker per name,
+  // at the cell's first declaration, in every mode (twin included — whether impl#1 or impl#2 sees a
+  // declaration there is exactly what the tool cannot tell).
+  for (const { name, unit, at } of declMode ? hiddenDecls.values() : []) {
+    const cells = plainCells.filter((d) => d.node.name === name && unitAt(d.stack) === unit).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
+    if (cells.length === 0) continue;
+    for (const d of cells) dupDecls.add(d.node);
+    for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
+    const lines = [...new Set(at.map((a) => lineOf(src, a.off)))].sort((a, b) => a - b);
+    const would = [
+      ...(at.some((a) => !a.inBody) ? ["at file scope: a second file-scope binding of the name, SPEC §7.6 E-SCOPE-010"] : []),
+      ...(at.some((a) => a.inBody) ? ["in a block / function body: a local named like the cell, SPEC §6.1.3 E-NAME-COLLIDES-STATE"] : []),
+    ].join("; ");
+    block(cells[0].node.isConst ? "const-cell" : "rhs-decl", cells[0].node.span?.start ?? 0,
+      `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}): a declaration of \`${name}\` may be hidden inside the text of the statement${lines.length > 1 ? "s" : ""} at line${lines.length > 1 ? "s" : ""} ${lines.join(", ")} — impl#1 holds ${lines.length > 1 ? "each" : "it"} as text, and read as code it may declare \`${name}\` (${would}); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare \`${name}\`; every declaration left untouched`);
   }
   const engineNames = new Set(engines.map((e) => e.node.varName).filter(Boolean));
   for (const [tag, off] of declMode ? tagUses : []) {

@@ -4815,11 +4815,13 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
-  // #2325 r1 HIGH-1 audit: every binder kind the text reading reads, behind each literal misread — in a
-  // component body (markup: an apostrophe, a `"`, a `</p>` read as a regex; code: `g(a) /'/ ;`) and in code
-  // impl#1 PARSES (a function body, an `if` body, file scope: impl#1 tokenizes `'/ ; … f('` as a string and
-  // holds the run as one `bare-expr` — no reader saw its declarations, base included). Each refuses `v`.
-  test("r1 HIGH-1 audit: each binder kind behind a literal misread (component markup / code, impl#1-parsed code) refuses `v`, every mode", () => {
+  // #2325 r1 HIGH-1 audit: every binder kind the text reading reads, behind each literal misread in a
+  // component body (markup: an apostrophe, a `"`, a `</p>` read as a regex; code: `g(a) /'/ ;`). The
+  // fnbody / ifblock / filescope contexts are NOT a misparse (#2325 r2 MED-1, corrected): after `)` both JS
+  // and impl#1 read `/` as a division, so `'/ ; … f('` is a string in both and declares nothing — they are
+  // refuse-more pins (the region reading reads a string holding `; const v …` as code: an over-read that
+  // refuses). The real misparse — a regex after a statement-position `}` — is pinned in "r2 MED-1" below.
+  test("r1 HIGH-1 audit: each binder kind behind a literal misread (component markup / code), and the `)`-then-`/'/` over-read in impl#1-parsed code, refuses `v`, every mode", () => {
     const kinds = {
       const: "const v = 2", "let [a, v]": "let [a, v] = [1, 2]", "let a = 1, v": "let a = 1, v = 2",
       function: "function v() { return 1 }", fn: "fn v() { return 1 }", "catch (v)": "try { f() } catch (v) { g() }",
@@ -4842,6 +4844,81 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
           expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.not.stringContaining("<v:number=")]);
           expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.stringContaining("<v> = 1")]);
         }
+      }
+    }
+  });
+
+  // #2325 r2 MED-1: the real misparse — a regex right after a statement-position block `}`. JS reads `/'/`
+  // as a regex and `const v = 2` as a declaration; impl#1 reads the `/` as a division and `'/.test(s) ;
+  // const v = 2; f('` as a string, holding the run as ONE `bare-expr` whose text starts at the `/`. The r1
+  // reading started that text with a regex and read only literal regions, so `const v` (code in that
+  // reading) was never read and `v` was written (review c4.out: ifblock_regex_const / _dq / _tmpl and
+  // fnthen_regex on the r1 head; block_regex_fn on the base). Both readings are now read, the code included
+  // when it holds a depth-0 separator then a declaration keyword. A bracket inside the misread regex
+  // (`/'(/`) is blanked before brackets are counted.
+  test("r2 MED-1: a regex after a statement-position `}` hiding `const v` / `let v` / `fn v` refuses `v` — every mode", () => {
+    const F = (s) => `\${ function h(s) { ${s} } }`;
+    const cases = [
+      ["block_regex_const", F(`const t = s; { g() } /'/.test(s) ; const v = 2; f('x')`)],
+      ["block_regex_fn", F(`const t = s; { g() } /'/.test(s) ; fn v() { return 1 }; f('x')`)],
+      ["ifblock_regex_const", F(`if (s) { g() } /'/.test(s) ; const v = 2; f('x')`)],
+      ["ifblock_regex_dq", F(`if (s) { g() } /"/.test(s) ; let v = 2; f("x")`)],
+      ["ifblock_regex_tmpl", F("if (s) { g() } /`/.test(s) ; let v = 2; f(`x`)")],
+      ["file_block_regex", `\${ { g() } /'/.test(s) ; const v = 2; f('x') }`],
+      ["fnthen_regex", `\${ function k() { g() } /'/.test(s) ; const v = 2; f('x') }`],
+      ["paren in the regex", F(`if (s) { g() } /'(/.test(s) ; const v = 2; f('x')`)],
+      ["close paren in the regex", F(`if (s) { g() } /')/.test(s) ; const v = 2; f('x')`)],
+      ["pattern", F(`if (s) { g() } /'/.test(s) ; let [a, v] = [1, 2]; f('x')`)],
+      ["line break", F(`if (s) { g() } /'/.test(s)\n const v = 2; f('x')`)],
+      ["else block", F(`if (s) { g() } else { h() } /'/.test(s) ; const v = 2; f('x')`)],
+    ];
+    for (const [label, tail] of cases) {
+      const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
+      for (const twin of [false, true]) {
+        const r = run(src, twin);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.stringContaining("<v> = 1")]);
+        // (with the line break impl#1 holds the run as an escape hatch: the text-held-body reader blocks it)
+        if (label !== "line break") expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining("a declaration of `v` may be hidden inside the text of the statement")]);
+      }
+    }
+  });
+
+  // #2325 r2 MED-1 controls: a lambda's block body is inside brackets — the bare-expr reading leaves it to
+  // the escape-hatch reading (one blocker, its own); a regex after `}` hiding a declaration of ANOTHER name
+  // blocks nothing.
+  test("r2 MED-1 controls: a lambda body's `const v` gets the escape-hatch blocker only; a hidden `const w` blocks nothing", () => {
+    for (const twin of [false, true]) {
+      const r = run(`<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ function h() { [1].forEach((x) => { const v = x }) } }\n</program>\n`, twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("may be hidden")]);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+      const r2 = run(`<program>\n<v> = 1\n<p>\${@v}</p>\n\${ function h(s) { if (s) { g() } /'/.test(s) ; const w = 2; f('x') } }\n</program>\n`, twin);
+      expect([twin, reasons(r2)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      expect(r2.output).toContain("<v:number=1/>");
+    }
+  });
+
+  // #2325 r2 LOW-1: a string holding `; let v …` reads as a declaration — kept refused (the safe direction),
+  // but the reason says only that a declaration MAY be hidden there, never that impl#1 mis-parsed it or that
+  // `v` is declared twice. The clause names what the declaration would be: at file scope a second
+  // file-scope binding (E-SCOPE-010), in a body a local (E-NAME-COLLIDES-STATE) — pinned apart (review
+  // mutants N4 / N5: the in-body flag forced either way).
+  test("r2 LOW-1: a string holding `; let v be` refuses `v` with a may-be-hidden reason — file scope vs body clause, every mode", () => {
+    const cases = [
+      ["file scope", `\${ console.log("saved; let v be") }`, "at file scope: a second file-scope binding of the name, SPEC §7.6 E-SCOPE-010", "E-NAME-COLLIDES-STATE"],
+      ["body", `\${ function h() { log("saved; let v be"); return 1 } }`, "in a block / function body: a local named like the cell, SPEC §6.1.3 E-NAME-COLLIDES-STATE", "E-SCOPE-010"],
+    ];
+    for (const [label, tail, clause, notClause] of cases) {
+      const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
+      for (const twin of [false, true]) {
+        const r = run(src, twin);
+        const rs = reasons(r);
+        expect([label, twin, rs]).toEqual([label, twin, expect.stringContaining("cell `v` (line 2): a declaration of `v` may be hidden inside the text of the statement at line 5 — impl#1 holds it as text, and read as code it may declare `v` (")]);
+        expect([label, twin, rs]).toEqual([label, twin, expect.stringContaining(clause)]);
+        expect([label, twin, rs]).toEqual([label, twin, expect.stringContaining("the tool cannot tell which reading impl#1 uses")]);
+        for (const no of [notClause, "mis-parsed", "2 declarations of `v`", "beside a local of its name"]) expect([label, twin, no, rs]).toEqual([label, twin, no, expect.not.stringContaining(no)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
       }
     }
   });
