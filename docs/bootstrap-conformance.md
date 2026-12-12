@@ -1041,7 +1041,7 @@ none
 - `page/e-page-duplicate-neg` — PASS
 - `page/e-page-duplicate-pos` — PASS
 - `parse-syntax/as-touching-dot-member-neg` — PASS · TWIN
-- `parse-syntax/bigint-literal-in-logic` — PASS
+- `parse-syntax/bigint-literal-in-logic` — PASS (also emitted, unasserted: W-UNUSED-BINDING)
 - `parse-syntax/e-syntax-042-not-value-position-neg` — PASS · TWIN · VACUOUS
 - `parse-syntax/e-syntax-042-null-value-position-pos` — PASS · TWIN
 - `parse-syntax/from-server-names-rt` — PASS · TWIN
