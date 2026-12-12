@@ -8,5 +8,5 @@
         }
     </>
     let <result:number=0/>
-    <p>${@result}</p>
+    <p id="r">${@result}</p>
 </program>
