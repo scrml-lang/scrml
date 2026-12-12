@@ -3235,12 +3235,12 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(r.output).toContain(`<v="x"/>`);
   });
 
-  test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is no local (the superset reads a list to its `;`: possibly hidden only)", () => {
+  test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is no local (the superset reads `, v` then a line break as a declarator: possibly hidden only)", () => {
     const r = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
     expect(r.blockers.filter((b) => b.reason.includes(CODE))).toEqual([]);
     expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).map((b) => b.reason.includes("a declaration of `v` may be hidden"))).toEqual([true]);
-    // with a `;` ending the first line the superset's list ends there: the cell is rewritten
-    const r1 = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1;\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    // a call's argument (`, v` then `)`) is no declarator in either reading: the cell is rewritten
+    const r1 = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  g(a, v)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
     expect(r1.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
     expect(r1.output).toContain(`<v="x"/>`);
     // the same names on one declarator line: `v` IS a binder
@@ -5136,6 +5136,13 @@ describe("§38j #2325 r3 — the conservative superset reading of text impl#1 ho
       ["escaped break, no indent", F("if (s) { s.trim() } /\\/'/.test(s)\nconst v = 2\n return v")],
       ["keyword then escaped break", F("if (s) { s.trim() } /\\/'/.test(s)\n const\n v = 2\n return v")],
       ["declarator list", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const a = 1, v = 2; return v`)],
+      // a `;` in an earlier initializer's literal does not end the list reading (r3 residue closed)
+      ["declarator list past a `;` literal", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const a = ";", v = 2; return v`)],
+      ["declarator list, no initializer", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; let a, v; return v`)],
+      ["declarator list, pattern", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; let a = 1, [b, v] = [1, 2]; return v`)],
+      ["declarator list after an escaped break", F("if (s) { s.trim() } /\\/'/.test(s)\n let a = 1,\n v = 2\n return v")],
+      // `, v` then an ESCAPED break (no initializer): the escape is read as a line break, which ends a declarator
+      ["declarator, no initializer, then an escaped break", F("if (s) { s.trim() } /\\/'/.test(s)\n let a, v\n v = 2\n return v")],
       ["array pattern", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const [a, v] = [1, 2]; return v`)],
       ["object pattern", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; let { k: v } = { k: 1 }; return v`)],
       ["var", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; var v = 2; return v`)],
@@ -5208,6 +5215,9 @@ describe("§38j #2325 r3 — the conservative superset reading of text impl#1 ho
       expect(r.output).toContain("<v:number=1/>");
       const r2 = run(F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const { v: w, a = @v } = o; return w`), twin);
       expect([twin, reasons(r2)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      // after a declarator keyword, a call's `, v)` / an array's `, [v])` / an arrow's `, v) =>` declare nothing
+      const r3 = run(F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const w = g(1, v) + h(2, [v]); k((a, v) => a); return w`), twin);
+      expect([twin, reasons(r3)]).toEqual([twin, expect.not.stringContaining("`v`")]);
     }
   });
 });

@@ -959,10 +959,11 @@ const SUPERSET_KW_RE = new RegExp(`(?<![\\w$])(${kwAlt(SUPERSET_BINDER_KW)})(?![
  * each `SUPERSET_BINDER_KW` keyword (and any `*`, `(` and blanks): a name, or the names of a destructuring
  * pattern `{ … }` / `[ … ]` (`patternTextNames`: a field key `k:`, a member `.x` and a cell read `@x` bind
  * nothing; its brackets counted on the raw text; unclosed → to the text's end). After a
- * declarator keyword (`const` / `let` / `lin` / `var`), the name after each later `,` up to the next `;`
- * (a declarator list `const a = 1, v = 2`; a line break does not end it — `const a = 1,\n v = 2` is one
- * list in JS). Residue: a `;` inside a literal in an earlier declarator's initializer (`const a = ";",
- * v = 2`) ends this list reading early — the precise readings read that list as code.
+ * declarator keyword (`const` / `let` / `lin` / `var`), a declarator list (`const a = ";", v = 2`, `let a,
+ * v`): from the first declarator keyword to the END of the text — no `;`, line break or literal ends it —
+ * after each `,`, a name followed by what follows a declarator's name (`=` not `==` / `=>`; `,` `;` `:` `}`;
+ * a line break; the text's end), or a pattern followed by `=`. (A call's `f(a, v)` — `v` then `)` — is not
+ * read.) An escaped `\n` / `\r` is read as a line break, any other `\c` as a space.
  *
  * An over-read — prose in a string (`"let me"`), a `type` word — only refuses more. The precise readings
  * (`literalHiddenBinders`, `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
@@ -970,27 +971,42 @@ const SUPERSET_KW_RE = new RegExp(`(?<![\\w$])(${kwAlt(SUPERSET_BINDER_KW)})(?![
 function supersetTextBinders(raw) {
   const text = String(raw ?? "").replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g, (m, a, b, c) => {
     const hex = a ?? b ?? c;
-    if (hex === undefined) return " ";
+    if (hex === undefined) return m === "\\n" || m === "\\r" ? "\n" : " ";
     const cp = parseInt(hex, 16);
     return cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
   });
   const names = [];
+  // sticky matches at an offset — no `text.slice` per keyword / comma (a long text stays linear)
+  const ID_AT = /[A-Za-z_$][\w$]*/y;
+  const idAt = (i) => { ID_AT.lastIndex = i; const m = ID_AT.exec(text); return m ? m[0] : null; };
+  const AFTER_DECLARATOR = /[ \t]*(?:=(?![=>])|[,;:}\n\r]|$)/y;
+  const AFTER_PATTERN = /\s*=(?![=>])/y;
+  const at = (re, i) => { re.lastIndex = i; return re.test(text); };
   const takeAt = (i) => {
     while (i < text.length && /[\s*(]/.test(text[i])) i++;
     if (text[i] === "{" || text[i] === "[") {
       patternTextNames(text.slice(i, closeBracketAt(text, i)), names);
       return;
     }
-    const id = /^[A-Za-z_$][\w$]*/.exec(text.slice(i));
-    if (id) names.push(id[0]);
+    const id = idAt(i);
+    if (id) names.push(id);
   };
+  let listFrom = -1;
   for (const m of text.matchAll(SUPERSET_KW_RE)) {
-    const from = m.index + m[0].length;
-    takeAt(from);
-    if (!TEXT_BINDER_KW.decl.includes(m[1])) continue;
-    const semi = text.indexOf(";", from);
-    const end = semi < 0 ? text.length : semi;
-    for (let k = text.indexOf(",", from); k >= 0 && k < end; k = text.indexOf(",", k + 1)) takeAt(k + 1);
+    takeAt(m.index + m[0].length);
+    if (listFrom < 0 && TEXT_BINDER_KW.decl.includes(m[1])) listFrom = m.index + m[0].length;
+  }
+  // a later declarator of a list: after each `,` past the first declarator keyword (one linear pass)
+  for (let k = listFrom < 0 ? -1 : text.indexOf(",", listFrom); k >= 0; k = text.indexOf(",", k + 1)) {
+    let i = k + 1;
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text[i] === "{" || text[i] === "[") {
+      const end = closeBracketAt(text, i);
+      if (at(AFTER_PATTERN, end)) patternTextNames(text.slice(i, end), names);
+      continue;
+    }
+    const id = idAt(i);
+    if (id && at(AFTER_DECLARATOR, i + id.length)) names.push(id);
   }
   return names;
 }
