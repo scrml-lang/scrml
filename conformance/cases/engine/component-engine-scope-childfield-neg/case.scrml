@@ -1,0 +1,15 @@
+// §34 E-COMPONENT-ENGINE-SCOPE (S488 Q8) — an `<engine>` in a CHILD FIELD's body of a multi-instance declaration.
+// The retired `<engine>` element is the subject of the case: where it is refused, and by which code.
+type Phase:enum = { Idle, Done }
+<card title:string="t">
+    <sub:Phase=.Idle>
+        // retired-ok: engine-element — the case pins where a retired `<engine>` is refused (S488 Q8)
+        <engine for=Phase initial=.Idle/>
+        <Idle rule=.Done/>
+        <Done rule=.Idle/>
+    </>
+</>
+renders <p>${title}</p>
+<program>
+    <card/>
+</program>

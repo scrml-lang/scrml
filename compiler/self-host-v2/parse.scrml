@@ -1601,6 +1601,10 @@ ${
     // s487 r2 — does the token at index `q` END a value (a name, a number, a string or template, a
     // variant, a literal keyword, or a closing `)` / `]`)? (matchMisreadIdx: a brace right after one
     // is where a subject's arm block would stand.)
+    // (s489, #2290 r2 NIT-1: a template is never a whole subject here — `match` then a backtick
+    // template lexes as a tagged template and is refused before this — but a subject can END in one:
+    // `match x + ` then a template, then `{ }`, reaches the TC.TChunk disjunct (the template's closing
+    // chunk). Pinned in slice-m4/match-contextual-s487.)
     fn valueEndIdx(toks: PTok[], q: int) -> boolean {
         if (q < 0 || q >= toks.length) return false;
         const t: PTok = toks[q];

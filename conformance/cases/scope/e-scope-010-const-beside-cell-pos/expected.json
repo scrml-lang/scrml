@@ -1,0 +1,24 @@
+{
+  "id": "scope-e-scope-010-const-beside-cell-pos",
+  "description": "§7.6 / §7.6.1 (Amendment S488, Q4): a body-top `const v` (a file-scope binding, S478) beside the program cell `v` (a file-scope binding too) is E-SCOPE-010 — duplicate binding in file scope — and not E-NAME-COLLIDES-STATE, which is for a local inside a body.",
+  "language-version": "1.0",
+  "spec": "§7.6",
+  "rationale": "§7.6 (RULED, Amendment S488): \"a file-scope `let` / `const` / `lin` beside a cell of its name is `E-SCOPE-010`.\" §7.6.1: \"At file scope … both are file-scope bindings of one name — `E-SCOPE-010` … Inside a body … `E-NAME-COLLIDES-STATE`.\" Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs.",
+  "expect": {
+    "codes": ["E-SCOPE-010"],
+    "notCodes": ["E-NAME-COLLIDES-STATE"],
+    "severity": { "E-SCOPE-010": "error" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-file-scope-cell-clash-code-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=1",
+          "missing:E-SCOPE-010",
+          "severity:code 'E-SCOPE-010' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

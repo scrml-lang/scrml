@@ -122,8 +122,9 @@ describe("2c — one file: the §7.6 file scope (cells included) and the import-
   test("a program cell and a type of its name, one file", () => {
     expect(at(prog(P(`    let <tone:string="x"/>\n    type tone:enum = { A, B }`)))).toEqual([["E-SCOPE-010", ENTRY]]);
   });
-  test("a constant beside a cell of its name keeps E-NAME-COLLIDES-STATE (one report)", () => {
-    expect(at(prog(P(`    let <count:int=0/>\n    \${ const count = 1; }`)))).toEqual([["E-NAME-COLLIDES-STATE", ENTRY]]);
+  // S488 Q4 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): E-SCOPE-010 (§7.6), still one report
+  test("a constant beside a cell of its name: E-SCOPE-010 (one report; S488 Q4, was E-NAME-COLLIDES-STATE)", () => {
+    expect(at(prog(P(`    let <count:int=0/>\n    \${ const count = 1; }`)))).toEqual([["E-SCOPE-010", ENTRY]]);
   });
   test("a program cell beside a user IMPORT of its name: E-SCOPE-010 at the cell", () => {
     const A = lib("a.scrml", `    export const count = 3;\n${USE("a")}`);

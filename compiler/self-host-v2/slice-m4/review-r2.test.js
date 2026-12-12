@@ -16,18 +16,19 @@ const rows = () => [...document.querySelectorAll("main > ul > li")].map((li) => 
 
 describe("item 1 — O19 on a CHILD field (own value AND attributes) is refused, not dropped", () => {
   const box = (child) => `<program>\n <box a:int=1>\n${child}\n </>\n renders <p>\${a}|\${c}</p>\n <main><box/></main>\n</program>\n`;
-  test("void child `<c:int=0 s:int=7/>` → E-BOOTSTRAP-UNSUPPORTED naming O19", () => {
+  // S488: O19 RULED — E-DECL-OWN-VALUE-BESIDE-FIELDS (was the INTERIM E-BOOTSTRAP-UNSUPPORTED)
+  test("void child `<c:int=0 s:int=7/>` → E-DECL-OWN-VALUE-BESIDE-FIELDS naming O19", () => {
     const d = run(box(" <c:int=0 s:int=7/>")).diags;
-    expect(d.map((x) => x.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(d.map((x) => x.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
     expect(d[0].message).toContain("O19");
   });
   test("bodied child `<c:int=0 s:int=7></>` → the same", () => {
-    expect(codes(box(" <c:int=0 s:int=7>\n </>"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(box(" <c:int=0 s:int=7>\n </>"))).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
   });
   test("a grandchild, too", () => {
     // (`g:struct` itself may carry its own diagnostic; the grandchild's O19 refusal must be among them)
     const d = run(box(" <c:int=0/>\n <g:struct>\n  <h:int=0 t:int=1/>\n </>")).diags;
-    expect(d.some((x) => x.code === "E-BOOTSTRAP-UNSUPPORTED" && x.message.includes("`<h>`") && x.message.includes("O19"))).toBe(true);
+    expect(d.some((x) => x.code === "E-DECL-OWN-VALUE-BESIDE-FIELDS" && x.message.includes("`<h>`") && x.message.includes("O19"))).toBe(true);
   });
   test("twin: a child with an own value and NO attributes is fine", async () => {
     const r = run(box(" <c:int=0/>"));

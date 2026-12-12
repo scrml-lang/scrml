@@ -1,0 +1,49 @@
+{
+  "id": "own-value-type-owntype-noinit-graph-single-pos",
+  "description": "§66.2.2 O31 (RULED S473 D6) + §66.13.2 (Amendment S488): `<phase:Phase single>` with state-children and no `=` starts at `.Idle` (its first state-child) and W-ENGINE-INITIAL-MISSING fires; clicking #b follows the edge Idle → Done.",
+  "language-version": "1.0",
+  "spec": "§66.2.2",
+  "rationale": "§66.2.2 O31: \"A **`single`** enum declaration with no initial variant (`<phase:Phase single>`) takes the FIRST state-child's variant and `W-ENGINE-INITIAL-MISSING` fires, as for `<engine>` without `initial=` (§51.0.E).\" Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q1-S1); ruling:user-voice-scrml.md S473 D6.",
+  "expect": {
+    "codes": [
+      "W-ENGINE-INITIAL-MISSING"
+    ],
+    "notCodePrefixes": [
+      "E-"
+    ],
+    "severity": {
+      "W-ENGINE-INITIAL-MISSING": "warning"
+    },
+    "domAnchored": [
+      {
+        "selector": "#c",
+        "text": "done"
+      }
+    ],
+    "input": [
+      {
+        "click": "#b"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-decl-rulings-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=2",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-STATE-UNDECLARED=1",
+          "emitted:E-VARIANT-AMBIGUOUS=1",
+          "missing:W-ENGINE-INITIAL-MISSING",
+          "prefix:E-ATTR-001 (matches forbidden E-*)",
+          "prefix:E-COMPONENT-035 (matches forbidden E-*)",
+          "prefix:E-STATE-UNDECLARED (matches forbidden E-*)",
+          "prefix:E-VARIANT-AMBIGUOUS (matches forbidden E-*)",
+          "severity:code 'W-ENGINE-INITIAL-MISSING' did not fire (expected severity warning)"
+        ],
+        "runtime": "sha256:343f8071ac388758"
+      }
+    }
+  }
+}

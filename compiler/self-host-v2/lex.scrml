@@ -1811,9 +1811,13 @@ ${
         if (k is .RParen && braceInSlot(st)) return "a `/` after `)` inside braces" + two;
         if (k is .Increment) return "a `/` after `++`" + two;
         if (k is .Decrement) return "a `/` after `--`" + two;
-        // s488-rulings-a-fu r2: a malformed number (`10n`, `0x10n`, `1_0n`, `1e`) is one `.Unknown`
-        // run that scanNumber took whole; every JavaScript reader takes a `/` after a numeral-led run
-        // for a division (a number is a value). Any other `.Unknown` (`@`, `~`, `#`) stays ambiguous.
+        // s488-rulings-a-fu r2: a numeral-led `.Unknown` is scanNumber's malformed number, one run it
+        // took whole (`10n`, `0x10n`, `1_0n`, `1e`, `.5x`). This lexer divides after it (an `.Unknown`
+        // ends a value, regexAllowedAfter), and no JavaScript reading differs: where JavaScript reads
+        // the run at all it is a numeric literal (`10n`, `0x10n`, `1_0n` are BigInt literals there),
+        // after which a `/` divides; where it does not (`1e`, `0x`, `.5x`) the run itself is a
+        // SyntaxError, so no reading reaches the `/`. The run carries its own refusal either way
+        // (E-BIGINT-NOT-IN-SCRML / E-PARSE-EXPR). Any other `.Unknown` (`@`, `~`, `#`) stays ambiguous.
         if (k is .Unknown) {
             if (numeralLed(t)) return "";
             return "a `/` after `" + t + "`" + two;
