@@ -134,6 +134,7 @@ import { fixTerminators, logicBlockStatements, seedPrefixUnits } from "./fix-ter
 import { fixLoops, LOOP_RULES } from "./fix-loops.js";
 import { writeScratchProject, errorSeverityCodes, scratchRefusalReason } from "./fix-verify-shared.js";
 import { compileScrml } from "../api.js";
+import { isHtmlElement } from "../html-elements.js";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, relative, isAbsolute, sep } from "node:path";
@@ -799,6 +800,34 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
 const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
 
 /**
+ * The bodies of every `${ … }` in a piece of markup TEXT (S488 r3 LOW-3 — a component body impl#1 holds as
+ * a string): each from just past its `${` to its closing `}`, the LATER of two readings — brackets counted
+ * raw, and with the body's comments / string literals blanked (`${ "}"; const v = 1 }`) — and to the end
+ * when none closes: an over-read body only refuses more. A `${` nested in one is inside that body, read
+ * with it.
+ */
+function interpolationBodies(text) {
+  const out = [];
+  for (let i = text.indexOf("${"); i >= 0; ) {
+    const rest = text.slice(i + 1);
+    const end = i + 1 + Math.max(closeBracketAt(rest, 0), closeBracketAt(blankCodeText(rest), 0));
+    out.push(text.slice(i + 2, end));
+    i = text.indexOf("${", Math.max(end, i + 2));
+  }
+  return out;
+}
+
+/**
+ * The names a `type N:…` / `type N = …` declares in TEXT impl#1 holds unparsed (S488 r2 LOW-2): impl#1
+ * keeps a `type` declared in a block — an `if` body, a bare `{ … }` block, a function body, a lambda / handler
+ * body — as a `bare-expr` / escape-hatch string (`type v : enum = { A , B }`), never a `type-decl`. Raw
+ * text: a `type` in a comment or a string is over-read, which only refuses more.
+ */
+function textTypeNames(raw) {
+  return [...String(raw ?? "").matchAll(/(?<![\w$.@])type\s+([A-Za-z_$][\w$]*)\s*[:=]/g)].map((m) => m[1]);
+}
+
+/**
  * The locals a piece of code TEXT declares — impl#1 holds some bodies only as text: a block-bodied
  * arrow / `function` expression (an escape hatch's `bodyRaw`: `() => { const v = 1 }`, an event handler
  * `onclick=${ () => { … } }`), an inline handler block it cannot parse (`onclick=${ const v = 2 }`), a
@@ -810,13 +839,13 @@ const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
  * decided), nor a keyword-less `v = 1` (text cannot tell it from an assignment) — see the residue at the
  * local check.
  */
-function textLocalBinders(raw, names = [], catches = [], depth = 0) {
+function textLocalBinders(raw, names = [], catches = [], depth = 0, fns = []) {
   const text = String(raw ?? "");
   // past the depth cap (regions nested in regions, or `${…}` in `${…}`): every identifier the text
   // holds is read as a declared name — a false name only refuses more (fail closed, #2300 r3 NIT-1)
   const allNames = () => {
     for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) names.push(id[0]);
-    return { names, catches };
+    return { names, catches, fns };
   };
   if (depth > SCAN_DEPTH_CAP) return allNames();
   const read = new Set();
@@ -830,14 +859,20 @@ function textLocalBinders(raw, names = [], catches = [], depth = 0) {
     if (info.capped) return allNames();
     if (read.has(t)) continue;
     read.add(t);
-    for (const r of regions) textLocalBinders(r, names, catches, depth + 1);
-    declTextBinders(t, names, catches);
+    for (const r of regions) textLocalBinders(r, names, catches, depth + 1, fns);
+    declTextBinders(t, names, catches, fns);
   }
-  return { names, catches };
+  return { names, catches, fns };
 }
 
-/** `textLocalBinders` over one blanked reading `t`: its declarators' names and `catch` parameters. */
-function declTextBinders(t, names, catches) {
+/**
+ * `textLocalBinders` over one blanked reading `t`: its declarators' names, `catch` parameters and the
+ * names of `function` / `fn` declarations (`fns` — every one in a text-held body is nested in that body:
+ * S488 Q3, a nested function named like a cell is E-NAME-COLLIDES-STATE; a named function EXPRESSION
+ * `function v() {}` is read the same — over-read, so it only refuses more).
+ */
+function declTextBinders(t, names, catches, fns = []) {
+  for (const m of t.matchAll(/(?<![\w$.])(?:function|fn)\s*\*?\s*([A-Za-z_$][\w$]*)\s*[(<]/g)) fns.push(m[1]);
   for (const m of t.matchAll(TEXT_DECL_KW)) {
     let i = m.index + m[0].length;
     for (;;) {
@@ -873,7 +908,7 @@ function declTextBinders(t, names, catches) {
     if (head[0] === "{" || head[0] === "[") patternTextNames(head.slice(0, closeBracketAt(head, 0)), catches);
     else { const id = /^[A-Za-z_$][\w$]*/.exec(head); if (id) catches.push(id[0]); }
   }
-  return { names, catches };
+  return { names, catches, fns };
 }
 
 /** The cell an lvalue ExprNode is rooted at (`@x`, `@x.a`, `@x[0]`), or null. */
@@ -1815,8 +1850,11 @@ function admitsIntNotNumber(t) {
  * all count): a false positive only makes the tool refuse more. It is a superset of what the
  * bootstrap parses as a §66 declaration that READS something (each exclusion below is a form the
  * bootstrap rejects — probed S239 r4):
- *   - an opener: `<c:` / `<c=` (no space after `<` — `< c` is E-PARSE-TAG); `let` / `const` /
- *     `export` before a void `<c/>`;
+ *   - an opener: `<c:` / `<c=`, whitespace (spaces, tabs, newlines) after `<` / `<*` allowed — the
+ *     deprecated whitespace opener `< c:` (SPEC §4.3 / §4.12: whitespace after `<` does not change how
+ *     the opener classifies; S488 r2 MED-1 — counted here whether or not a parser accepts it, a false
+ *     positive only refuses); `<c :T>` (a space before the `:`) stays a use (§66.2 O52); `let` /
+ *     `const` / `export` before a void `<c/>`;
  *   - a typed attribute WITH a value: `n:T=` — `n` (an identifier, `-` allowed: `data-n`) after any
  *     non-identifier character, `:` straight after it (` :` is the §4.14 `:`-shorthand), then a type
  *     — its first character straight after the `:` (`: T` is E-PARSE-TYPE), then identifier
@@ -1828,7 +1866,7 @@ function admitsIntNotNumber(t) {
  *     (the bootstrap reads those as scrml attributes, not typed ones — any other `on…:` name, e.g.
  *     `onfoo:int=`, IS a typed attribute and counts). A typed attribute with no value reads no cell.
  */
-const S66_OPENER_RE = /<[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on|onclient|onserver):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
+const S66_OPENER_RE = /<\s*\*?\s*[A-Za-z_$][\w$]*[:=]|\b(?:let|const|export)\s+<\s*[A-Za-z_$][\w$]*\s*\/>|(?:^|[^\w$-])(?!(?:bind|class|style|internal|on|onclient|onserver):)[A-Za-z_$][\w$-]*:[A-Za-z_$(\[][\w$|?.,!&<>()\[\]\s-]*(?<=[^\s])=/;
 export function hasS66Opener(src) {
   return S66_OPENER_RE.test(src ?? "");
 }
@@ -2061,6 +2099,82 @@ function enumsInScope(path, source, parseSource, entries) {
 }
 
 /**
+ * Every name a file binds that may NAME a §66 declaration under another name (S488 r1 HIGH-3,
+ * s66ReadsNothing): each LOCAL name any import binds — a named import's alias (`import { card as tile }`),
+ * a default, a namespace (`importBoundNames`) — and each name a local `export { X as Y }` list binds (`X`
+ * and `Y`, a `from` re-export's included). Read from impl#1's tree when its front end reads the file, AND
+ * from the raw text (comments and strings included: over-reading only refuses more) — whatever the import
+ * resolves to: a name is never excluded for pointing elsewhere.
+ */
+function aliasBindingNames(path, source, parseSource) {
+  const out = new Set();
+  const ast = frontEndMemo(path, parseSource)?.ast;
+  if (ast) {
+    const imports = new Set(Array.isArray(ast.imports) ? ast.imports : []);
+    walkAst(ast, (n) => { if (n.kind === "import-decl") imports.add(n); });
+    for (const n of imports) if (n) for (const x of importBoundNames(n)) out.add(x);
+  }
+  for (const m of source.matchAll(/\bimport\s+([^;'"`]*?)\s*\bfrom\s*["']/g)) {
+    for (const x of importBoundNames({ raw: `import ${m[1]} from ""` })) out.add(x);
+  }
+  for (const m of source.matchAll(/\bexport\s*\{([^}]*)\}/g)) {
+    for (const piece of m[1].split(",")) {
+      const pm = /^\s*(?:type\s+)?([A-Za-z_$][\w$]*)\s*(?:as\s+([A-Za-z_$][\w$]*)\s*)?$/.exec(piece);
+      if (pm) { out.add(pm[1]); if (pm[2]) out.add(pm[2]); }
+    }
+  }
+  return out;
+}
+
+/**
+ * The names a file's §41.2 `use` declarations bind (S488 r2 MED-2, s66ReadsNothing): `use scrml:ui { A,
+ * B as C }` / `use vendor:x { … }` / `use ./lib.scrml { … }` / `use ../x { … }` / `use "spec" { … }` (S488 r3
+ * MED-1: every specifier form — `ns:path`, relative, quoted — before or inside `<program>`) binds each listed
+ * name locally — `A`, `C`, and `B` too (over-reading only refuses more) — and any of them may name a §66
+ * declaration, so each is an instance name. The NAMES are read from the raw text (comments and strings
+ * included; a list split over lines read whole) — whatever the `use` resolves to. impl#1's tree yields no
+ * names (S488 r3 LOW-1): its `use-decl` `names` is always `[]` (ast-builder fills it only for a `use
+ * foreign:` sidecar, which impl#1 refuses with E-FOREIGN-SIDECAR-NOMINAL), so the tree reader's real work
+ * is to mark `bare` for ANY `use` impl#1 holds — a `use` form the text reader does not recognise still
+ * fails closed. That over-refuses a listed `use` impl#1 holds (`use vendor:x { tile }` inside `<program>`,
+ * q11 R12: `<page>${@b}</page>` refuses `b` though `page` is no listed name) — accepted, fail-closed.
+ * `bare`: a `use <specifier>` with no `{ … }` list (a wide import, §41.2), any tree `use-decl` (above), or
+ * a list entry that is not `Name` / `Name as Name` — it binds names this scan cannot know: fail closed (the
+ * caller then reads every non-HTML tag as a possible instance).
+ */
+export function useBindings(path, source, parseSource) {
+  const names = new Set();
+  let bare = false;
+  const addList = (list) => {
+    for (const piece of list.split(",")) {
+      const t = piece.trim();
+      if (t === "") continue;
+      const pm = /^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/.exec(t);
+      if (!pm) { bare = true; continue; }
+      names.add(pm[1]);
+      if (pm[2]) names.add(pm[2]);
+    }
+  };
+  const ast = frontEndMemo(path, parseSource)?.ast;
+  if (ast) {
+    // in practice: every `use-decl` here marks `bare` (impl#1's `names` is `[]` — see above)
+    walkAst(ast, (n) => {
+      if (n.kind !== "use-decl") return;
+      if (Array.isArray(n.names) && n.names.length > 0) addList(n.names.join(","));
+      else bare = true;
+    });
+  }
+  // a `use` then a specifier: `ns:path` (`IDENT\s*:`), a relative `./x` / `../x`, or a quoted string
+  for (const m of source.matchAll(/(?<![\w$.@-])use\s+(?=[A-Za-z_$][\w$-]*\s*:|\.\.?\/|["'])/g)) {
+    const lm = /^(?:"[^"\n]*"|'[^'\n]*'|[A-Za-z_$][\w$-]*\s*:\s*[^\s{}<>;'"`]*|\.\.?\/[^\s{}<>;'"`]*)\s*\{([^{}]*)\}/
+      .exec(source.slice(m.index + m[0].length));
+    if (lm) addList(lm[1]);
+    else bare = true;
+  }
+  return { names, bare };
+}
+
+/**
  * Is every §66 declaration in `entries` (`{ path, source, parseSource? }` — each project file) one
  * that reads NOTHING — no cell, no local, no function — save `reset-on=[…]` entries? A §66 declaration hides from impl#1 what it reads (impl#1's tree holds it as
  * a markup element), so an undecided `int`-valued cell is refused wherever one MAY stand (HALF_MIGRATED,
@@ -2094,6 +2208,15 @@ function enumsInScope(path, source, parseSource, entries) {
  */
 function s66ReadsNothing(entries) {
   const re = new RegExp(S66_OPENER_RE.source, "g");
+  // every name a §66 opener declares (`<N:…`, `<N=…`, `let <N/>`), in any file — its INSTANCES are read below.
+  // A field / variant inside another declaration's body counts too (S488 r1 HIGH-1): the body's extent
+  // comes from elementEnd, which a void element written without `/>` (`<br>`, `<input type="text">`) or a
+  // prose `a<b` widens past its closer — so a body extent never EXCLUDES a name (a later top-level
+  // `<data:struct>` would read as a field and its instances go unread). Over-inclusion only refuses more
+  // (an `<a href=@url>` beside a field `a` refuses) — measured: no examples / twin-conformance result moves.
+  const declared = new Set();
+  // per file: whether `T.X` names an enum `T` in scope there (instances are checked with the same test)
+  const noReadOf = new Map();
   for (const { path, source: s, parseSource } of entries) {
     if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
     const enumNames = enumsInScope(path, s, parseSource ?? s, entries);
@@ -2101,6 +2224,7 @@ function s66ReadsNothing(entries) {
       const m = NO_READ_VALUE.exec(v);
       return !!m && (!m[1] || enumNames.has(m[1]));
     };
+    noReadOf.set(path, noRead);
     const lists = resetOnAttrs(s).attrs;
     const opens = [];
     for (let m = re.exec(s); m; m = (re.lastIndex = m.index + 1, re.exec(s))) {
@@ -2127,7 +2251,60 @@ function s66ReadsNothing(entries) {
       if (end < 0) return false;
       const body = s.slice(op.end, end);
       if (/[@`]|\$\{|[\w$]\s*\(/.test(body)) return false;
+      declared.add(opener.match(/^\s*([A-Za-z_$][\w$]*)/)[1]);
       opens.push({ start, end: op.end });
+    }
+  }
+  // §66.6.1 INSTANCES (S488 spike hole): a plain use `<N a=…/>` / `<*N a=…/>` of a §66-declared `N` —
+  // "Its attributes are that instance's values … each is that field's initializer for that instance" —
+  // passes each value into a TYPED field. impl#1's tree holds it as a plain attribute (a legacy file's
+  // `<card a=@b/>` reads `@b` as an untyped attribute value), so the read is hidden exactly as one in a
+  // declaration is: an instance anywhere in the project, in any file, that holds `@`, `(`, `[`, `{`, a
+  // backtick or a value that is not NO_READ_VALUE (a bare name `a=b` included) does not clear — nor does
+  // one whose body (to its closer) holds `@`, `${`, a call or a backtick. A legacy declaration `<N …> = v`
+  // (the opener followed by `=`) is a declaration, not an instance. Raw text, nothing masked: a false
+  // negative only refuses (an instance named in a comment or a string refuses too).
+  // S488 r1 HIGH-3: a §66 declaration is instantiated under ANOTHER name through an alias — `import { card
+  // as tile }` then `<tile a=@b/>`, a re-export `export { card as tile }` — so every name an import or a
+  // local `export { X as Y }` binds, in any project file, is an instance name too (`aliasBindingNames`;
+  // never narrowed by where the import resolves — fail closed).
+  // S488 r2 MED-2: a §41.2 `use ns:x { A, B as C }` binds its listed names the same way (`useBindings`); a
+  // BARE `use ns:x` (no list) binds names nothing here can know — then every tag that is not an HTML
+  // element is a possible instance (the `program` root's opener only: its body is the file).
+  let bareUse = false;
+  for (const { path, source: s, parseSource } of entries) {
+    if (typeof s !== "string") continue;
+    for (const name of aliasBindingNames(path, s, parseSource ?? s)) declared.add(name);
+    const ub = useBindings(path, s, parseSource ?? s);
+    for (const name of ub.names) declared.add(name);
+    if (ub.bare) bareUse = true;
+  }
+  const isHtmlName = (name) => name === name.toLowerCase() && isHtmlElement(name);
+  // (no early exit for "nothing declared": with no declared name and no bare `use` the loop below skips
+  // every tag and returns true itself — S488 r3 NIT, the removed guard was dead)
+  for (const { path, source: s } of entries) {
+    if (typeof s !== "string") continue;
+    // a file with no §66 opener of its own reads `T.X` against no enum (fail closed: `T.X` refuses)
+    const noRead = noReadOf.get(path) ?? ((v) => { const m = NO_READ_VALUE.exec(v); return !!m && !m[1]; });
+    // (`<m.card …>`: a namespace import's `m` — its opener is read whole, or refused when it does not scan)
+    // (`< card …>` / `<*\ncard …>`: the deprecated whitespace opener is the same instance — §4.3 / §4.12)
+    for (const m of s.matchAll(/<\s*\*?\s*([A-Za-z_$][\w$]*)(?=[\s/>.])/g)) {
+      if (!declared.has(m[1]) && !(bareUse && !isHtmlName(m[1]))) continue;
+      const op = scanOpener(s, m.index);
+      if (!op) return false;
+      if (!op.selfClosing && /^\s*=(?!=)/.test(s.slice(op.end))) continue; // legacy `<N …> = v`
+      const attrs = s.slice(m.index + m[0].length, op.end - (op.selfClosing ? 2 : 1));
+      if (/[@(\[{`]/.test(attrs)) return false;
+      for (const tok of splitAttrTokens(attrs)) {
+        const fm = tok.match(/^[A-Za-z_$][\w$-]*(?:=(.*))?$/s);
+        if (!fm || (fm[1] !== undefined && !noRead(fm[1]))) return false;
+      }
+      if (op.selfClosing) continue;
+      // a bare `use`'s `program`: the file root, never an instance — its attributes are read, its body is the file
+      if (m[1] === "program" && !declared.has(m[1])) continue;
+      const end = elementEnd(s, op);
+      if (end < 0) return false;
+      if (/[@`]|\$\{|[\w$]\s*\(/.test(s.slice(op.end, end))) return false;
     }
   }
   return true;
@@ -2898,8 +3075,11 @@ function lexicalMentions(src, name) {
  */
 const S49_LOOP_TEXT = /\bfor\s*\{|\bfor\s*\((?![^()]*;)(?![^()]*\b(?:of|in)\b)[^()]*(?:\([^()]*\)[^()]*)*\)/;
 
-/** Text that could be an import, a `use` declaration or a re-export (a coarse superset). */
-const IMPORT_TEXT = /\bimport\b|\buse\s+[A-Za-z_][\w-]*:|\bexport\b[^\n]*\bfrom\b/;
+/**
+ * Text that could be an import, a `use` declaration or a re-export (a coarse superset). A `use`'s
+ * specifier is `ns:path`, a relative `./x` / `../x` or a quoted string (S488 r3 MED-1).
+ */
+const IMPORT_TEXT = /\bimport\b|\buse\s+(?:[A-Za-z_][\w-]*\s*:|\.\.?\/|["'])|\bexport\b[^\n]*\bfrom\b/;
 
 /** Offsets of every bare identifier `name` in a source (not `x.name` / `@name` / part of a longer word, not in a `//` comment). */
 function lexicalNameMentions(src, name) {
@@ -4251,10 +4431,32 @@ export function fixS66(source, opts = {}) {
   const fileScopeAt = (stack) => atDepth0(stack)
     && !stack.some((a) => a.kind === "state-decl" || a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
   /**
+   * The NAME SCOPE a node is in (S488 Q6, ruling:user-voice-scrml.md-S488-s487-qs-your-recs, owner-delegated:
+   * "a nested `<program>` is its own name scope for E-NAME-COLLIDES-STATE and E-SCOPE-010" — §4.12.1 /
+   * §43.3 "fully isolated"): its innermost enclosing NESTED `<program>` node, or the file root. A number —
+   * 0 for the file root, else one id per nested `<program>` node. S488 r1 HIGH-2: only a `<program>` that
+   * has an enclosing `<program>` opens a scope — the OUTERMOST `<program>` is the file's own and shares
+   * scope 0 with the file root (a cell at the root beside an import / `const` / local / duplicate inside the
+   * outermost `<program>` is one scope, as before Q6). A file with two top-level `<program>`s reads both as
+   * scope 0 — that only refuses more.
+   */
+  const unitIds = new Map(); // program node → id
+  const unitOfNode = (p) => {
+    if (!p) return 0;
+    if (!unitIds.has(p)) unitIds.set(p, unitIds.size + 1);
+    return unitIds.get(p);
+  };
+  const isProgramNode = (a) => a && a.kind === "markup" && a.tag === "program";
+  const unitAt = (stack) => {
+    let inner = null, depth = 0;
+    for (const a of stack) if (isProgramNode(a)) { depth++; inner = a; }
+    return depth >= 2 ? unitOfNode(inner) : 0;
+  };
+  /**
    * A §66 cell opener impl#1's tree holds as a markup element (`<s="b"/>`, `<s:int=1/>`, `let <s/>`)
    * at file scope — a declaration of `s`, not a use of the tag. offset → name.
    */
-  const s66FileOpeners = new Map();
+  const s66FileOpeners = new Map(); // offset → { name, unit }
   const isS66CellOpener = (n, off) => {
     const at = off + 1 + n.tag.length;
     if (src.slice(off, at) !== `<${n.tag}`) return false;
@@ -4266,7 +4468,7 @@ export function fixS66(source, opts = {}) {
     const off = n.span?.start ?? 0;
     if (n.kind === "markup" && typeof n.tag === "string" && n.span && isS66CellOpener(n, off) && fileScopeAt(stack)) {
       markupStarts.add(off);
-      s66FileOpeners.set(off, n.tag);
+      s66FileOpeners.set(off, { name: n.tag, unit: unitAt(stack) });
       return;
     }
     if (n.kind === "state-decl" && n.structuralForm && !n._isReactiveAssign) decls.push({ node: n, stack: [...stack] });
@@ -4289,23 +4491,31 @@ export function fixS66(source, opts = {}) {
   // EVERY declaration of it untouched (S239 #2254 r2 NIT-R2): never half legacy / half §66, and a
   // rewritten one would vanish from impl#1's tree (a §66 opener is markup to it), so run 2 would read
   // the name as declared once and decide differently from run 1.
-  const scopeDecls = new Map(); // name → [offset]
-  const addScope = (name, off) => scopeDecls.set(name, [...(scopeDecls.get(name) ?? []), off]);
-  for (const { node, stack } of decls) if (fileScopeAt(stack)) addScope(node.name, node.span?.start ?? 0);
-  for (const [off, name] of s66FileOpeners) if (cellNames.has(name)) addScope(name, off);
+  // keyed by name SCOPE too (S488 Q6: a nested `<program>` is its own — `unitAt`): `${unit}\0${name}`
+  const scopeDecls = new Map(); // key → { name, unit, offs: [offset] }
+  const addScope = (name, off, unit) => {
+    const key = `${unit}\0${name}`;
+    const e = scopeDecls.get(key) ?? { name, unit, offs: [] };
+    e.offs.push(off);
+    scopeDecls.set(key, e);
+  };
+  for (const { node, stack } of decls) if (fileScopeAt(stack)) addScope(node.name, node.span?.start ?? 0, unitAt(stack));
+  for (const [off, { name, unit }] of s66FileOpeners) if (cellNames.has(name)) addScope(name, off, unit);
   // An IMPORTED name is a file-scope binding too: §7.6 (S474) "a file that imports a name and also
   // declares it is E-SCOPE-010 (the import-vs-local rule above, whatever the import's source)" — a cell
   // named like any name this file's imports bind (a named import's LOCAL name, an alias included; a
   // default import; a namespace import `* as v`, ruled S475 — `importBoundNames`) is a duplicate.
   // (A same-named cell in another file, not imported, is that file's own: names are per file, S474.)
   const importOffs = new Set();
-  walkAst(ast, (n) => {
+  walkAst(ast, (n, stack) => {
     if (n.kind !== "import-decl") return;
     for (const local of new Set(importBoundNames(n))) {
       if (!cellNames.has(local)) continue;
       const off = n.span?.start ?? 0;
       importOffs.add(off);
-      addScope(local, off);
+      // (an import impl#1 hoists to the file's `imports` is reached there first: the file root's scope —
+      // a nested program's import is then read as the root's, which only refuses more)
+      addScope(local, off, unitAt(stack));
     }
   });
   // A same-file `const` / `let` / `function` / `type` of a cell's name is a file-scope binding too: §7.6
@@ -4334,11 +4544,12 @@ export function fixS66(source, opts = {}) {
   // block-bodied arrow / lambda / `function` expression (`const f = () => { const v = 1 }`,
   // `[1].forEach((x) => { const v = x })`), in an event handler (`onclick=${ () => { const v = 1 } }`,
   // `onclick=${ const v = 2 }`) and in a braced `switch` case (`case 1: { const v = 1 }`); and a block
-  // `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`). Two shapes are refused that NO ruling
-  // decides: a `catch (v)` parameter (a parameter — SPEC §6.1.3 ⚑ OPEN, Amendment S487: parameters are
-  // not decided) and a `function` / `type` declared in a block outside every function ("nested
-  // `function` declarations are not decided by this ruling", §7.6) — refusing loses nothing, rewriting
-  // would guess.
+  // `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`). Shapes refused that NO ruling decides:
+  // a `catch (v)` binding (S488 Q3 rules the names a CALLER supplies legal and the names a BODY introduces
+  // E-NAME-COLLIDES-STATE; a `catch` binding is named by neither) and a `type` declared in a block —
+  // refusing loses nothing, rewriting would guess. A `function` / `fn` declared in a block outside every
+  // function (`${ if (c) { function v() {} } }`) is a name that block's BODY introduces: S488 Q3 decides
+  // it — E-NAME-COLLIDES-STATE (r1 item 5; it was an undecided refusal before).
   //
   // TWIN MODE (`allowNonCompiling`, PA ruling S487-twin-error-carry, option (b)): the bootstrap-conformance
   // twin generator rewrites error cases that fail to compile BY DESIGN — `reactive/name-collides-state-pos`
@@ -4370,9 +4581,14 @@ export function fixS66(source, opts = {}) {
   // construction, #2300 r2 / r3: at r2 a comment opener in a regex read as a division after `)` / `}` /
   // a name / `of` still hid one), a binding impl#1
   // drops after a statement it mis-parses (`i++ / 2; const v = …` in a
-  // function body: impl#1 E-SCOPE-001), a function PARAMETER (an arrow's included) and a `function`
-  // nested in a function body (§6.1.3 ⚑ OPEN; impl#1 compiles both), and a binding in a body impl#1
-  // reports as a parse error (string / computed-key / nested-rest patterns: E-PARSE-001).
+  // function body: impl#1 E-SCOPE-001), and a binding in a body impl#1 reports as a parse error (string
+  // / computed-key / nested-rest patterns: E-PARSE-001). A function PARAMETER (an arrow's included) is
+  // not one of these: it is LEGAL (S488 Q3, ruling:user-voice-scrml.md-S488-s487-qs-your-recs — "names a
+  // CALLER supplies (parameters, lambda parameters, component props) are legal"), so it is never read.
+  // A `function` / `fn` nested in a function / engine / component body IS read since S488 Q3 ("names a
+  // BODY introduces (… nested functions …) are E-NAME-COLLIDES-STATE") — from impl#1's tree, and by name
+  // from a text-held body (`declTextBinders` → `fns`); impl#1 compiles it, so it is refused in twin mode
+  // too. (A `function` in a block outside every function is a decided local too — r1 item 5, above.)
   const otherOffs = new Map(); // offset → what it declares
   const OTHER_KINDS = {
     "const-decl": "a `const`", "let-decl": "a `let`", "lin-decl": "a `lin`", "tilde-decl": "a `name = …` binding",
@@ -4424,11 +4640,14 @@ export function fixS66(source, opts = {}) {
   };
   // cell name → [{ off, what, collides, undecided }] — collides: impl#1 rejects it itself (twin mode);
   // undecided: no ruling decides the shape (refused in every mode, named so)
+  // keyed by name SCOPE too (S488 Q6 — `unitAt`): `${unit}\0${name}` → { name, unit, locals }
   const localDecls = new Map();
-  const addLocal = (name, l) => {
-    const prev = localDecls.get(name) ?? [];
-    if (prev.some((p) => p.off === l.off && p.what === l.what)) return;
-    localDecls.set(name, [...prev, l]);
+  const addLocal = (name, l, unit) => {
+    const key = `${unit}\0${name}`;
+    const e = localDecls.get(key) ?? { name, unit, locals: [] };
+    if (e.locals.some((p) => p.off === l.off && p.what === l.what)) return;
+    e.locals.push(l);
+    localDecls.set(key, e);
   };
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
   /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
@@ -4440,40 +4659,94 @@ export function fixS66(source, opts = {}) {
    * `v` — so a local there is never one impl#1 rejects itself: refused in twin mode too (#2300 MED-1).
    */
   const inAttrValue = (stack) => stack.some((a) => a.kind === "expr");
+  /**
+   * The names an `<each>` opener's explicit `as` clause binds: what impl#1 holds (a structural each's
+   * `asName` / `asNames`; a lifted each's `as` attribute — a `variable-ref`, or the `(k, v)` text), and
+   * what the opener's own TEXT holds — impl#1 drops `as=v` (`asName: null`), so the opener is read from
+   * the source at the node's offset: every `as v` / `as=v` / `as (k, v)` in it (raw text — an `as` inside
+   * another attribute's value is over-read, which only refuses more).
+   */
+  const eachAsNames = (n) => {
+    const out = [];
+    if (typeof n.asName === "string") out.push(n.asName);
+    if (Array.isArray(n.asNames)) for (const a of n.asNames) if (typeof a === "string") out.push(a);
+    for (const a of Array.isArray(n.attrs) ? n.attrs : []) {
+      if (a?.name !== "as" || !a.value) continue;
+      if (typeof a.value.name === "string") out.push(a.value.name.replace(/^@/, ""));
+      if (typeof a.value.raw === "string") for (const m of a.value.raw.matchAll(/[A-Za-z_$][\w$]*/g)) out.push(m[0]);
+    }
+    const at = n.span?.start;
+    if (typeof at === "number" && /^<\s*each\b/.test(src.slice(at, at + 8))) {
+      const op = scanOpener(src, at);
+      const text = op ? src.slice(at, op.end) : "";
+      for (const m of text.matchAll(/(?<![\w$.-])as(?:\s*=\s*|\s+)([A-Za-z_$][\w$]*)/g)) out.push(m[1]);
+      for (const m of text.matchAll(/(?<![\w$.-])as\s*=?\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)/g)) out.push(m[1], m[2]);
+    }
+    return out;
+  };
   // The cells a bare local can collide with: not a compound cell's FIELD (`<bolForm> <filename req> = …`
   // is `@bolForm.filename`, so a local `const filename` names no cell — examples/23 load-detail.scrml).
   const plainCells = decls.filter((d) => !d.stack.some((a) => a.kind === "state-decl"));
   walkAst(ast, (n, stack) => {
     const off = n.span?.start ?? 0;
+    // an `<each … as v>` / `as=v` / `as (k, v)` name (S488, ruling:user-voice-scrml.md-S488-s487-qs-your-recs,
+    // owner-delegated: "an explicit `as` name named like a cell in scope is E-NAME-COLLIDES-STATE" — §17.7.3
+    // "the bound `name` is a local identifier per §6.1"). Never the minted `item` when no `as` is written.
+    if (n.kind === "each-block" || (n.kind === "markup" && n.tag === "each")) {
+      for (const name of new Set(eachAsNames(n))) {
+        if (cellNames.has(name)) addLocal(name, { off, what: "an `<each … as>` name", collides: false, undecided: false }, unitAt(stack));
+      }
+    }
     // a `catch (v)` parameter (impl#1 holds the header as text): a parameter — no ruling decides it
     if (n.kind === "try-stmt" && typeof n.catchNode?.header === "string") {
       for (const name of new Set(textLocalBinders(`catch ${n.catchNode.header}`).catches)) {
-        if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true });
+        if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true }, unitAt(stack));
       }
       return;
+    }
+    // a block-local `type v:…` (S488 r2 LOW-2): impl#1 holds it as a `bare-expr` — in an `if` / bare `{ … }`
+    // block or a function body (`type v : enum = { A , B }`) — never a `type-decl`; no ruling decides it
+    // (§7.6 names file scope only): refused, in every mode (impl#1 raises E-SCOPE-001, never E-NAME-COLLIDES-STATE)
+    if (n.kind === "bare-expr" && typeof n.expr === "string") {
+      for (const name of new Set(textTypeNames(n.expr))) {
+        if (cellNames.has(name)) addLocal(name, { off, what: "a `type` declared in a block", collides: false, undecided: true }, unitAt(stack));
+      }
     }
     // a `lin [v] = …` / `lin { v } = …` (impl#1 holds a `bare-expr`; it raises E-SCOPE-001 on it)
     if (n.kind === "bare-expr" && typeof n.expr === "string" && /^\s*lin\s*[[{]/.test(n.expr)) {
       const fileScope = fileScopeAt(stack);
       for (const name of new Set(textLocalBinders(n.expr).names)) {
         if (!cellNames.has(name)) continue;
-        if (!fileScope || inBlock(stack)) addLocal(name, { off, what: "a `lin`", collides: false, undecided: false });
-        else { otherOffs.set(off, "a `lin`"); addScope(name, off); }
+        if (!fileScope || inBlock(stack)) addLocal(name, { off, what: "a `lin`", collides: false, undecided: false }, unitAt(stack));
+        else { otherOffs.set(off, "a `lin`"); addScope(name, off, unitAt(stack)); }
       }
       return;
     }
     if (!OTHER_KINDS[n.kind]) return;
     const fileScope = fileScopeAt(stack);
     const local = n.kind === "for-stmt" || !fileScope || inBlock(stack);
-    // a `function` / `type` inside a function / engine / component body: not decided (see above) — passed
-    if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope) return;
+    // a `function` / `fn` inside a function / engine / component body (S488 Q3, ruling:user-voice-scrml.md-
+    // S488-s487-qs-your-recs: "names a BODY introduces (let/const/lin, nested functions, …) are
+    // E-NAME-COLLIDES-STATE"): a decided local — impl#1 compiles it, so it is refused in twin mode too.
+    // Its PARAMETERS are names a caller supplies — legal, never read here.
+    const nestedFn = n.kind === "function-decl" && stack.some((a) => a.kind === "function-decl" || a.kind === "engine-decl" || a.kind === "component-def");
+    // an `export` inside a function / engine / component body — or a `function` / `export` outside every
+    // item position (a free-text markup body, a nested `<program>`'s own top level): not decided here — passed
+    // (S488 r2 LOW-2: a `type-decl` impl#1 does hold inside a function / engine / component body is a
+    // block-local `type` — refused undecided, like the text-held one above. S488 r3 LOW-3: so is one in a
+    // `${}` held by markup (`<div>${ type v:enum = { A, B } }</div>`, q9 C4) or at a nested `<program>`'s own
+    // top level — any `type-decl` off file scope; fileScopeAt is false under every function / engine /
+    // component body, so those are in it)
+    const bodyType = n.kind === "type-decl" && !fileScope;
+    if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope && !nestedFn && !bodyType) return;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
       : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n)]
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
-      if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "function-decl" || n.kind === "type-decl" });
-      else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off); }
+      if (nestedFn) addLocal(name, { off, what: "a function nested in a function / engine / component body", collides: false, undecided: false }, unitAt(stack));
+      else if (local) addLocal(name, { off, what: OTHER_KINDS[n.kind], collides: impl1Collides(n) && !inAttrValue(stack), undecided: n.kind === "type-decl" }, unitAt(stack));
+      else { otherOffs.set(off, OTHER_KINDS[n.kind]); addScope(name, off, unitAt(stack)); }
     }
   });
   // The locals impl#1 holds only as TEXT — an escape hatch anywhere in the tree (expression positions
@@ -4488,10 +4761,14 @@ export function fixS66(source, opts = {}) {
   // enclosing statement's line.
   {
     const seen = new WeakSet();
-    const textLocal = (text, at) => {
+    const textLocal = (text, at, unit) => {
       const tb = textLocalBinders(text);
-      for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false });
-      for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true });
+      for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
+      for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true }, unit);
+      // S488 r2 LOW-2: a `type` in a text-held body is block-local — no ruling decides it
+      for (const name of new Set(textTypeNames(text))) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `type` declared in a block", collides: false, undecided: true }, unit);
+      // S488 Q3: a `function` / `fn` in a body impl#1 holds as text is nested in that body — decided
+      for (const name of new Set(tb.fns)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a function nested in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
     };
     /** A C-style header's text `( init ; cond ; update )` from just past the init's depth-0 `;` ("" when none). */
     const afterInit = (raw) => {
@@ -4512,33 +4789,43 @@ export function fixS66(source, opts = {}) {
     // `inExpr`: below an expression key (SKIP_KEYS), an attribute's `expr` value, a destructuring
     // pattern (a default's lambda) or a `for` header, where impl#1's spans are relative to the
     // expression text — the offset stays the enclosing statement's / element's
-    const visit = (x, off, inExpr) => {
+    // `unit`: the name scope (S488 Q6 — `unitAt`), the innermost NESTED `<program>` this walk is inside;
+    // `progs`: how many `<program>`s enclose it (the outermost one is scope 0 — r1 HIGH-2)
+    const visit = (x, off, inExpr, unit, progs = 0) => {
       if (!x || typeof x !== "object" || seen.has(x)) return;
       seen.add(x);
-      if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr); return; }
+      if (Array.isArray(x)) { for (const y of x) visit(y, off, inExpr, unit, progs); return; }
+      if (isProgramNode(x) && ++progs >= 2) unit = unitOfNode(x);
       const exprHere = inExpr || x.kind === "expr" || x.kind === "destructure-object" || x.kind === "destructure-array";
       const at = !exprHere && typeof x.kind === "string" && typeof x.span?.start === "number" ? x.span.start : off;
       if (x.kind === "escape-hatch") {
-        for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at);
+        for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at, unit);
         return;
       }
-      if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at);
+      // a component body impl#1 holds only as TEXT (S488 r3 LOW-3, q9 C1–C3: a `component-def` `raw`, an
+      // `export const C = <…>`): each `${ … }` in it is a body — its `const` / `let` / `type` / nested
+      // function / `catch` read like any text-held body (the markup between is not read: prose is no code)
+      const cbody = componentBodyOf(x);
+      if (cbody !== null) for (const text of interpolationBodies(cbody)) textLocal(text, at, unit);
+      if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at, unit);
       const cStyle = x.kind === "for-stmt" && x.cStyleParts && typeof x.cStyleParts === "object";
       for (const [k, v] of Object.entries(x)) {
         if (k === "span" || !v || typeof v !== "object") continue;
-        if (cStyle && k === "iterExpr" && v.kind === "escape-hatch" && typeof v.raw === "string") { seen.add(v); textLocal(afterInit(v.raw), at); continue; }
-        if (cStyle && k === "cStyleParts") { for (const [ck, cv] of Object.entries(v)) if (ck !== "initExpr") visit(cv, at, true); continue; }
-        visit(v, at, exprHere || SKIP_KEYS.has(k) || (x.kind === "for-stmt" && k === "iterExpr"));
+        if (cStyle && k === "iterExpr" && v.kind === "escape-hatch" && typeof v.raw === "string") { seen.add(v); textLocal(afterInit(v.raw), at, unit); continue; }
+        if (cStyle && k === "cStyleParts") { for (const [ck, cv] of Object.entries(v)) if (ck !== "initExpr") visit(cv, at, true, unit, progs); continue; }
+        visit(v, at, exprHere || SKIP_KEYS.has(k) || (x.kind === "for-stmt" && k === "iterExpr"), unit, progs);
       }
     };
-    visit(ast, 0, false);
+    visit(ast, 0, false, 0);
   }
-  const dupNames = new Set();
+  // the declarations reported by name below (a node set, not a name set: S488 Q6 — a name may be a
+  // duplicate in one `<program>` scope and fine in another)
+  const dupDecls = new Set();
   const dupLines = new Set();
-  for (const [name, offs] of declMode ? scopeDecls : []) {
+  for (const { name, unit, offs } of declMode ? scopeDecls.values() : []) {
     if (offs.length < 2) continue;
     offs.sort((a, b) => a - b);
-    dupNames.add(name);
+    for (const d of decls) if (d.node.name === name && unitAt(d.stack) === unit && offs.includes(d.node.span?.start ?? 0)) dupDecls.add(d.node);
     for (const o of offs) if (!importOffs.has(o)) dupLines.add(lineOf(src, o));
     const first = decls.find((d) => (d.node.span?.start ?? 0) === offs[0]);
     const imported = (offs.some((o) => importOffs.has(o)) ? ", one an import (§41.7)" : "")
@@ -4547,18 +4834,25 @@ export function fixS66(source, opts = {}) {
       `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}${imported}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
   }
   // A local named like a cell (§6.1.3, above): one blocker per name, at the cell's first declaration.
-  for (const [name, locals] of declMode ? localDecls : []) {
-    const cells = plainCells.filter((d) => d.node.name === name).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
+  // S488 Q6: a local collides only with a cell of its own name SCOPE (its innermost `<program>` — `unitAt`)
+  for (const { name, unit, locals } of declMode ? localDecls.values() : []) {
+    const cells = plainCells.filter((d) => d.node.name === name && unitAt(d.stack) === unit).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
     if (cells.length === 0) continue;
     // twin mode: impl#1 rejects every one of these locals itself — rewrite, and the error carries (above)
     if (opts.allowNonCompiling && locals.every((l) => l.collides)) continue;
-    dupNames.add(name);
+    for (const d of cells) dupDecls.add(d.node);
     for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
     const at = [...new Set(locals.map((l) => l.off))].sort((a, b) => a - b);
     const whats = [...new Set(locals.map((l) => l.what))].join(", ");
     const decided = locals.filter((l) => !l.undecided);
     const undecided = [...new Set(locals.filter((l) => l.undecided).map((l) => l.what))];
-    const undecidedText = `${undecided.join(", ")}: no ruling decides it (SPEC §6.1.3 ⚑ OPEN for a parameter; §7.6 for a block-local \`function\`) — refused rather than rewritten by guess`;
+    // S488 Q3 decides every parameter (legal) and every name a body introduces (E-NAME-COLLIDES-STATE): what
+    // is left undecided is a `catch` binding — named by neither — and a block-local `type`
+    const undecidedWhy = [
+      ...(undecided.some((w) => w.includes("`catch`")) ? ["S488 Q3 / SPEC §6.1.3 decide a parameter a caller supplies (legal) and a name a body introduces (a collision); a `catch` binding is neither"] : []),
+      ...(undecided.some((w) => !w.includes("`catch`")) ? ["§7.6 does not decide a block-local `type`"] : []),
+    ].join("; ");
+    const undecidedText = `${undecided.join(", ")}: no ruling decides it (${undecidedWhy}) — refused rather than rewritten by guess`;
     const verdict = decided.length > 0
       ? `a local named like a cell in scope is a compile error (SPEC §6.1.3: E-NAME-COLLIDES-STATE; S473 D14)${undecided.length > 0 ? ` (${undecidedText})` : ""}`
       : undecidedText;
@@ -4642,7 +4936,7 @@ export function fixS66(source, opts = {}) {
     const off = node.span?.start ?? 0;
     const rule = node.isConst ? "const-cell" : "rhs-decl";
     if (!enabled.has(rule)) continue;
-    if (dupNames.has(node.name) && fileScopeAt(stack)) continue; // reported once, by name (§7.6, above)
+    if (dupDecls.has(node) && fileScopeAt(stack)) continue; // reported once, by name (§7.6, above)
     const parentDecl = stack.some((a) => a.kind === "state-decl");
     if (parentDecl) { block(rule, off, "field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)"); continue; }
     if (Array.isArray(node.children) && node.children.length > 0) {
