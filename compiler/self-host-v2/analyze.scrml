@@ -5705,6 +5705,12 @@ ${
         return "";
     }
 
+    // s489 — is `t` the `struct` declaration marker (`<card:struct>`, §66.2.2)?
+    fn structMarkerTy(t: AType | not) -> boolean {
+        if (t is not) return false;
+        return aTypeName(t) == "struct";
+    }
+
     fn hasFlag(mods: AAttr[], name: string) -> boolean {
         for (const m of mods) {
             if (m.name == name) return true;
@@ -5735,7 +5741,16 @@ ${
         let seqRep = false;
         let resolved = true;
         let origin: TypeOrigin = TypeOrigin.Written;
-        if (aty is given) {
+        if (where == 1 && structMarkerTy(aty)) {
+            // s489 (#2321 r1 review aside) — `<sub:struct>` is the §66.2.2 declaration marker ("A pure container
+            // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`"),
+            // legal on a child declaration (§66.4 rule 2: a child field is "a state kind in its own right"), never a
+            // type name — it was E-TYPE-UNKNOWN "unknown type `struct`". Its value is the struct of ITS fields, a
+            // level the bootstrap does not build (g-boot-field-child-decl-dropped-s487): with fields they are
+            // refused below (nestedDeclDiags); with none the field itself is, by name. Untrusted either way.
+            resolved = false;
+            if (childFields(body).length == 0) st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct>` is a child field whose value is a struct of its own fields (§66.2.2, §66.4) — the bootstrap builds one level of fields, so a `:struct` child field is not built (INTERIM, g-boot-field-child-decl-dropped-s487). Write its fields as child fields of the declaration itself");
+        } else if (aty is given) {
             const rt: RType = resolveType(te, aty, st);
             ty = rt.t;
             resolved = !rt.unresolved;     // r8: an unknown type name → untrusted

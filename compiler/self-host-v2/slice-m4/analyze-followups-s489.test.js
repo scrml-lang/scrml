@@ -128,3 +128,28 @@ describe("an arm binder in a nested program's function body is not judged agains
     expect(src.slice(r[0].span.start)).toMatch(/^result\) :>/);
   });
 });
+
+// #2321 r1 review aside — `<sub:struct>` on a child field was E-TYPE-UNKNOWN "unknown type `struct`". §66.2.2: "A pure
+// container with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`" — the
+// declaration marker, legal on a child declaration (§66.4 rule 2). The bootstrap builds no field below a child field
+// (g-boot-field-child-decl-dropped-s487), so the file stays refused — by name, never as an unknown type.
+describe("a `:struct` child field is the declaration marker, not an unknown type", () => {
+  const card = (body) => `<card title:string="t">\n${body}\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`;
+  test("with fields: the nested-field refusal only", () => {
+    const r = errs(card(`<sub:struct>\nlet <x:int=0/>\n</>`));
+    expect(r.map((d) => d.code)).toEqual([U]);
+    expect(r[0].message).toContain("`<x>` is a field nested below a child field (`sub`)");
+  });
+  test("with none (`<sub:struct></sub>`, `<sub:struct/>`): refused by name at the field", () => {
+    for (const body of [`<sub:struct></sub>`, `<sub:struct/>`]) {
+      const src = card(body);
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual([U]);
+      expect(r[0].message).toContain("`<sub:struct>` is a child field whose value is a struct of its own fields");
+      expect(src.slice(r[0].span.start)).toMatch(/^<sub:struct/);
+    }
+  });
+  test("an unknown type on a child field is still E-TYPE-UNKNOWN", () => {
+    expect(codes(card(`<sub:Zork/>`))).toContain("E-TYPE-UNKNOWN");
+  });
+});
