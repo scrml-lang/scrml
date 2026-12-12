@@ -7759,7 +7759,22 @@ ${
         if (!noInitGraph(te, d)) return st;
         const first: AStateChild | not = firstStateChild(d.body);
         if (first is not) return st;
+        // r1 (#2321 review NIT): a first state-child that names no variant (`<Bogus>` — E-DECL-STATE-CHILD, graphOf)
+        // gives no initial state to suggest: the warning states the rule and suggests nothing
+        if (!enumStubHasVariant(te, ownTypeName(d), first.name)) return addDiag(st, te.file, d.span, "W-ENGINE-INITIAL-MISSING", "`<" + d.name + ":" + ownTypeName(d) + " single>` has no initial state — it starts at its first state-child's variant (§66.2.2 O31; §51.0.E), and its first state-child `<" + first.name + ">` names no variant of `" + ownTypeName(d) + "`. Write the initial state: `<" + d.name + ":" + ownTypeName(d) + "=.V single>`, `.V` a variant of `" + ownTypeName(d) + "`");
         return addDiag(st, te.file, d.span, "W-ENGINE-INITIAL-MISSING", "`<" + d.name + ":" + ownTypeName(d) + " single>` has no initial state — it starts at its first state-child's variant, `." + first.name + "` (§66.2.2 O31; §51.0.E). Write it to silence this: `<" + d.name + ":" + ownTypeName(d) + "=." + first.name + " single>`");
+    }
+
+    // Does the enum type `name` (a stub, read by name as enumStubNamed does) have the variant `v`?
+    fn enumStubHasVariant(te: TypeEnv, name: string, v: string) -> boolean {
+        for (const ts of te.stubs) {
+            if (ts.name == name && ts.isEnum) {
+                for (const m of ts.members) {
+                    if (m.hint == v) return true;
+                }
+            }
+        }
+        return false;
     }
 
     // Is `name` an enum type of the program (a stub; the own-type spelling reads it by name)?
@@ -28583,22 +28598,22 @@ ${
     // named like a cell in scope is E-NAME-COLLIDES-STATE (§17.7.3: "The bound `name` is a local identifier per
     // §6.1"; §6.1.3: a name a body introduces), at the `as` attribute. The cells in scope are a handler's
     // (handlerCellScope — the program's in the program's markup; a declaration's own cells and the program's in
-    // its `renders`); in a function body's markup, the program's (localCellClash's reading). The name the
-    // bootstrap mints when `as` is absent (`item`) is the compiler's, not the author's: never judged (resolveEach
-    // calls this only for a written `as`).
-    fn eachCellScope(env: Env) -> CellScope | not {
-        const h: CellScope | not = handlerCellScope(env);
-        if (h is given) return h;
-        if (isFnCtx(env)) return programCellScope(env);
-        return not;
-    }
-
+    // its `renders`). The name the bootstrap mints when `as` is absent (`item`) is the compiler's, not the
+    // author's: never judged (resolveEach calls this only for a written `as`).
+    // r1 (#2321 review NIT, mutant M3): an `<each>` in a FUNCTION BODY's markup is not reached — the bootstrap
+    // builds no markup there (`lift <ul>…</ul>` in a function body is E-SYNTAX-002 / E-BOOTSTRAP-UNSUPPORTED) — so
+    // the function-body scope this walk once took (the program's cells) was dead code. Should such markup ever
+    // reach here it is refused by name (fail closed), never left unjudged.
+    // The message names the row name, not its spelling: the AST keeps `as v` and `as=v` alike (review NIT).
     fn eachAsCellClash(env: Env, span: ASpan, name: string, st: AS) -> AS {
-        const cs: CellScope | not = eachCellScope(env);
-        if (cs is not) return st;
+        const cs: CellScope | not = handlerCellScope(env);
+        if (cs is not) {
+            if (isFnCtx(env)) return addDiag(st, env.file, span, "E-BOOTSTRAP-UNSUPPORTED", "the `<each>` row name `" + name + "` in a function body's markup — the bootstrap builds no markup in a function body, so it does not judge this row name against the cells in scope (§17.7.3, §6.1.3; INTERIM). Build the list in the program's markup");
+            return st;
+        }
         if (cs.names.indexOf(name) < 0) return st;
         if (progCellOutOfUnit(env, cs, span, name)) return st;     // r1 LOW-3: Q6
-        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", "the `<each>` row name `" + name + "` (`as " + name + "`) takes the name of " + clashCellLabel(cs, name) + " — the bound row name is a local of the row (§17.7.3), and a local cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; ruled S488, as an arm binder is, S487 Q11). Rename the row name");
+        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", "the `<each>` row name `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — the bound row name is a local of the row (§17.7.3), and a local cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; ruled S488, as an arm binder is, S487 Q11). Rename the row name");
     }
 
     // s487-q11q12 (Q11) — a block-form `<match>` arm's binders (`<B(v)>`, §18.0.1) in markup: the cells in

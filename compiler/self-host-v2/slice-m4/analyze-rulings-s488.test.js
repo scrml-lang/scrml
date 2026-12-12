@@ -43,7 +43,7 @@ describe("`<each as=v>` — an explicit row name named like a cell in scope (S48
       const src = P(each);
       const r = errs(src);
       expect(r.map((d) => d.code)).toEqual([C]);
-      expect(r[0].message).toContain("the `<each>` row name `v` (`as v`) takes the name of the cell `@v`");
+      expect(r[0].message).toContain("the `<each>` row name `v` takes the name of the cell `@v`");
       expect(src.slice(r[0].span.start, r[0].span.end)).toMatch(/^as=?\s*v$/);
     }
   });
@@ -55,8 +55,8 @@ describe("`<each as=v>` — an explicit row name named like a cell in scope (S48
     const src = `<program>\n<v:string="x"/>\n<card t:string="a"> let <n:int=0/> </> renders <ul><each in=(["a"]) as n><li>\${n}</li></each><each in=(["a"]) as v><li>\${v}</li></each><each in=(["a"]) as t><li>\${t}</li></each></ul>\n<card/>\n<p>\${@v}</p>\n</program>\n`;
     const r = errs(src);
     expect(r.map((d) => d.code)).toEqual([C, C]);
-    expect(r[0].message).toContain("the `<each>` row name `n` (`as n`) takes the name of the cell `n` of `<card>`");
-    expect(r[1].message).toContain("the `<each>` row name `v` (`as v`) takes the name of the cell `@v`");
+    expect(r[0].message).toContain("the `<each>` row name `n` takes the name of the cell `n` of `<card>`");
+    expect(r[1].message).toContain("the `<each>` row name `v` takes the name of the cell `@v`");
   });
 });
 
@@ -261,5 +261,17 @@ describe("O19 at depth 2 — one report per span (r1 LOW-4)", () => {
     const src = `<card title:string="t">\n<sub:struct>\n<leaf:struct>\nlet <ok:bool=false/>\n</>\n</>\n</>\nrenders <p>c</p>\n<program>\n<card/>\n</program>\n`;
     const r = errs(src);
     expect(r.some((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("`<leaf>` is a field nested below a child field (`sub`)"))).toBe(true);
+  });
+});
+
+// r1 (#2321 review NIT) — W-ENGINE-INITIAL-MISSING suggests only a variant.
+describe("W-ENGINE-INITIAL-MISSING never suggests a non-variant (r1 NIT)", () => {
+  test("a first state-child naming no variant: the warning states the rule and suggests no `=.Bogus`", () => {
+    const r = fe(`type Phase:enum = { Idle, Done }\n<phase:Phase single>\n<Bogus rule=.Done/>\n<Done rule=.Idle/>\n</>\n<program>\n<p>\${@phase}</p>\n</program>\n`);
+    const w = r.diags.filter((d) => d.code === "W-ENGINE-INITIAL-MISSING");
+    expect(w.length).toBe(1);
+    expect(w[0].message).toContain("its first state-child `<Bogus>` names no variant of `Phase`");
+    expect(w[0].message).not.toContain("=.Bogus");
+    expect(r.diags.map((d) => d.code)).toContain("E-DECL-STATE-CHILD");
   });
 });
