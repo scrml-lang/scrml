@@ -2998,7 +2998,7 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     ["twin", { filePath: "case.scrml", entry: true, rules: TWIN_RULES, allowNonCompiling: true, wrapPageRoot: true }],
   ];
   const CODE = "§6.1.3: E-NAME-COLLIDES-STATE"; // the verify mode also reports impl#1's own E-NAME-COLLIDES-STATE (cannot verify)
-  const TEXT_WHAT = "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)";
+  const TEXT_WHAT = "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text (a lambda / handler / `switch` case)";
   // [local, what, verdict] — verdict: "collides" (impl#1 itself raises E-NAME-COLLIDES-STATE: let
   // through in twin mode only), "local" (§6.1.3 E-NAME-COLLIDES-STATE, but impl#1 compiles it or rejects it
   // with another code: refused in EVERY mode), "undecided" (no ruling decides it: refused in every mode,
@@ -4735,10 +4735,10 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
   test("q9 C1–C3: a component body's `${ type v… }` / `${ const v… }` / nested function's `type v` refuses `v`", () => {
     const cases = [
       ["C1 type", `\${ const C = <div>\${ type v:enum = { A, B } }</div> }`, "a `type` declared in a block"],
-      ["C2 const", `\${ const C = <div>\${ const v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
-      ["C2 let", `\${ const C = <div>\${ let v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+      ["C2 const", `\${ const C = <div>\${ const v = 2 }</div> }`, "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text"],
+      ["C2 let", `\${ const C = <div>\${ let v = 2 }</div> }`, "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text"],
       ["C3 fn", `\${ const C = <div>\${ function g() { type v:enum = { A, B }; return 1 } }</div> }`, "a `type` declared in a block"],
-      ["string brace", `\${ const C = <div>\${ "}"; const v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+      ["string brace", `\${ const C = <div>\${ "}"; const v = 2 }</div> }`, "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text"],
     ];
     for (const [label, tail, what] of cases) {
       for (const twin of [false, true]) {
@@ -4770,7 +4770,7 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     for (const [label, tail] of cases) {
       for (const twin of [false, true]) {
         const r = run(P(tail), twin);
-        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 4: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 4: a \`const\` / \`let\` / \`lin\` / \`var\` in a body impl#1 holds as text`)]);
         expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
         expect(r.output).toContain("<v> = 1");
       }
@@ -4783,7 +4783,7 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ const C = <div>\${ @w }<b>x</b>\${ const v = 2 }</div> }\n</program>\n`;
     for (const twin of [false, true]) {
       const r = run(src, twin);
-      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` / \`var\` in a body impl#1 holds as text`)]);
       expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
       expect(r.output).toContain("<v> = 1");
     }
@@ -4891,7 +4891,7 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     for (const twin of [false, true]) {
       const r = run(`<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ function h() { [1].forEach((x) => { const v = x }) } }\n</program>\n`, twin);
       expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("may be hidden")]);
-      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` / \`var\` in a body impl#1 holds as text`)]);
       const r2 = run(`<program>\n<v> = 1\n<p>\${@v}</p>\n\${ function h(s) { if (s) { g() } /'/.test(s) ; const w = 2; f('x') } }\n</program>\n`, twin);
       expect([twin, reasons(r2)]).toEqual([twin, expect.not.stringContaining("`v`")]);
       expect(r2.output).toContain("<v:number=1/>");
@@ -4923,6 +4923,43 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2325 r2 item 5a (pre-existing, review cli/var-handler, var-comp): `var` binds — impl#1 compiles a
+  // `var v` in a handler / component body beside cell `v`, and the text reading treated `var` as a re-read
+  // trigger only ("binds nothing after"), so `v` was written. It is a `decl` keyword now: the text reading,
+  // a C-style `for (var v = 0; …)` init (cStyleBinders) and a `for (var v of xs)` head impl#1 misreads
+  // (`variable: "var"`, `iterable: "v of xs"`) all bind `v`. Refused in every mode.
+  test("r2 5a: a `var v` in a handler / component body / `for` head refuses `v`, every mode", () => {
+    const cases = [
+      ["handler", `<button onclick=\${ () => { var v = 1; g() } }>b</button>`, "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text"],
+      ["component", `\${ const C = <div>\${ @w }<p>a</p>\${ var v = 1 }<b/></div> }`, "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text"],
+      ["handler for init", `<button onclick=\${ () => { for (var v = 0; v < 2; v++) { g() } } }>b</button>`, "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text"],
+      ["fn for init", `\${ function h() { for (var v = 0; v < 2; v++) { g() } } }`, "a `for` loop binder"],
+      ["fn for-of", `\${ function h(xs) { for (var v of xs) { g(v) } } }`, "a `for` loop binder"],
+      ["fn for-of pattern", `\${ function h(xs) { for (var [a, v] of xs) { g(a) } } }`, "a `for` loop binder"],
+    ];
+    for (const [label, tail, what] of cases) {
+      const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
+      for (const twin of [false, true]) {
+        const r = run(src, twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 5: ${what}`)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  // #2325 r2 item 3 (review mutant N1 — `TEXT_TRIGGER_ONLY_KW` emptied): `class` is a re-read trigger. A
+  // literal region whose only declaration-ish word after its first separator is `class` is still read as
+  // code, so the `const v` BEFORE that separator is read (an over-read of string text — it refuses more;
+  // pinned for the trigger's membership, not as a real hidden declaration).
+  test("r2 N1: a string region triggered only by `class` is re-read — `\"const v = 1; class K\"` refuses `v`, every mode", () => {
+    for (const twin of [false, true]) {
+      const r = run(`<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n<button onclick=\${ () => { log("const v = 1; class K") } }>b</button>\n</program>\n`, twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` / \`var\` in a body impl#1 holds as text`)]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+    }
+  });
+
   // #2325 review r1 LOW-1 (surviving mutants MA_last, MD_skip1): the reading starts at the FIRST `${` — a
   // `const v` in the first of several bodies (a reading from the last `${` misses it), and right after the
   // `{` with no space (`${const v…}` — a reading that skips one character more reads `onst v`).
@@ -4936,7 +4973,7 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
       const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
       for (const twin of [false, true]) {
         const r = run(src, twin);
-        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` / \`var\` in a body impl#1 holds as text`)]);
         expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
         expect(r.output).toContain("<v> = 1");
       }

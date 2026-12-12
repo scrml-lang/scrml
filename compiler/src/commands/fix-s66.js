@@ -638,18 +638,24 @@ const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in"
  * reading AND for the misread-literal re-read trigger (`sepThenDecl`), so a binder kind the reading
  * learns is re-read from a misread literal too (#2325 r1 HIGH-1: the trigger kept its own list, which
  * lacked `fn` — a literal misread in markup or code hid a `fn v` from every reading, and the cell beside
- * it was rewritten). `decl`: a declarator (`const v`, `let [a, v]`, `lin { v }`); `fn`: a function's
+ * it was rewritten). `decl`: a declarator (`const v`, `let [a, v]`, `lin { v }`, `var v`); `fn`: a function's
  * name (`function v(`, `fn v(`); `catch`: a `catch (v)` parameter. (A `type v:` is read from the RAW
  * text — `textTypeNames` — which no misread blanks.)
  */
 const TEXT_BINDER_KW = Object.freeze({
-  decl: Object.freeze(["const", "let", "lin"]),
+  decl: Object.freeze(["const", "let", "lin", "var"]),
   fn: Object.freeze(["function", "fn"]),
   catch: Object.freeze(["catch"]),
 });
 const kwAlt = (kws) => kws.join("|");
-/** Words that open a declaration the reading binds nothing after — a re-read trigger only (an over-read refuses more). */
-const TEXT_TRIGGER_ONLY_KW = Object.freeze(["var", "class"]);
+/**
+ * Words that open a declaration the reading binds nothing after — a re-read trigger only (an over-read
+ * refuses more): `class` (scrml has none — impl#1 refuses it, E-CLASS-NOT-IN-SCRML — so its name is not
+ * read). `var` DOES bind, and is a `decl` keyword above (#2325 r2: impl#1 compiles a `var v` in a
+ * handler / component body beside cell `v`, and the reading must refuse it — scrml refuses `var`
+ * elsewhere, but `scrml fix` reads what impl#1 compiles).
+ */
+const TEXT_TRIGGER_ONLY_KW = Object.freeze(["class"]);
 /** Every `TEXT_BINDER_KW` keyword and every `TEXT_TRIGGER_ONLY_KW` word, as a whole word. */
 const SEP_THEN_DECL_KW = new RegExp(`(?:^|[^\\w$])(?:${kwAlt([...Object.values(TEXT_BINDER_KW).flat(), ...TEXT_TRIGGER_ONLY_KW])})(?![\\w$])`);
 
@@ -817,7 +823,7 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
   return { out, end: i };
 }
 
-/** A `let` / `const` / `lin` keyword in code TEXT, then a name or a pattern. */
+/** A `let` / `const` / `lin` / `var` keyword in code TEXT, then a name or a pattern. */
 const TEXT_DECL_KW = new RegExp(`(^|[^\\w$.])(?:${kwAlt(TEXT_BINDER_KW.decl)})\\s+(?=[A-Za-z_$[{])`, "g");
 /** A `function` / `fn` keyword in code TEXT, then the function's name (group 1) and its `(` / `<`. */
 const TEXT_FN_KW = new RegExp(`(?<![\\w$.])(?:${kwAlt(TEXT_BINDER_KW.fn)})\\s*\\*?\\s*([A-Za-z_$][\\w$]*)\\s*[(<]`, "g");
@@ -856,7 +862,7 @@ function textTypeNames(raw) {
  * `onclick=${ () => { … } }`), an inline handler block it cannot parse (`onclick=${ const v = 2 }`), a
  * braced `switch` case (`case 1: { const v = 1 }`), a C-style `for` header's destructuring init. Read
  * with comments, string literals and regex literals blanked (`blankCodeText`): every `let` / `const` /
- * `lin` declarator (a name or a pattern; each `,`-separated one after the first, to the statement's `;`
+ * `lin` / `var` declarator (a name or a pattern; each `,`-separated one after the first, to the statement's `;`
  * / line end / closing bracket), and every `catch (v)` parameter (`catches`). Coarse on purpose — an
  * over-read name only refuses more. A parameter is not read (§6.1.3 ⚑ OPEN: parameters are not
  * decided), nor a keyword-less `v = 1` (text cannot tell it from an assignment) — see the residue at the
@@ -4706,7 +4712,7 @@ export function fixS66(source, opts = {}) {
     }
     const raw = typeof init.raw === "string" ? init.raw.trim().replace(/^\(([\s\S]*)\)$/, "$1") : null;
     if (raw === null) return [];
-    if (/^(?:let|const|lin)\s/.test(raw)) return textLocalBinders(raw).names;
+    if (new RegExp(`^(?:${kwAlt(TEXT_BINDER_KW.decl)})\\s`).test(raw)) return textLocalBinders(raw).names;
     // keyword-less: each depth-0 `,`-separated `name = …` / `[a, v] = …` / `{ v } = …`
     const out = [];
     let depth = 0, from = 0;
@@ -4744,6 +4750,13 @@ export function fixS66(source, opts = {}) {
     if (!e.at.some((a) => a.off === off)) e.at.push({ off, inBody });
     hiddenDecls.set(key, e);
   };
+  /**
+   * A `for (var v of xs)` head impl#1 misreads (#2325 r2): it holds `variable: "var"` (the keyword) and
+   * `iterable: "v of xs"` (a `ruledHead: "condition"` loop) — the binder is in the iterable's text. Read
+   * `<keyword> <iterable>` as a declaration (`textLocalBinders`); an over-read only refuses more.
+   */
+  const keywordHeadBinders = (n) => typeof n.variable === "string" && TEXT_BINDER_KW.decl.includes(n.variable) && typeof n.iterable === "string"
+    ? textLocalBinders(`${n.variable} ${n.iterable}`).names : [];
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
   /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
   const impl1Collides = (n) => IMPL1_COLLIDES.has(n.kind) || (n.kind === "for-stmt" && typeof n.variable === "object" && n.variable !== null);
@@ -4850,7 +4863,7 @@ export function fixS66(source, opts = {}) {
     const bodyType = n.kind === "type-decl" && !fileScope;
     if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope && !nestedFn && !bodyType) return;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
-      : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n)]
+      : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n), ...keywordHeadBinders(n)]
         : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
@@ -4873,7 +4886,7 @@ export function fixS66(source, opts = {}) {
     const seen = new WeakSet();
     const textLocal = (text, at, unit) => {
       const tb = textLocalBinders(text);
-      for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
+      for (const name of new Set(tb.names)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
       for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `catch` parameter", collides: false, undecided: true }, unit);
       // S488 r2 LOW-2: a `type` in a text-held body is block-local — no ruling decides it
       for (const name of new Set(textTypeNames(text))) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `type` declared in a block", collides: false, undecided: true }, unit);
