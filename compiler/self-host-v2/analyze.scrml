@@ -5705,6 +5705,12 @@ ${
         return "";
     }
 
+    // s489 — is `t` the `struct` declaration marker (`<card:struct>`, §66.2.2)?
+    fn structMarkerTy(t: AType | not) -> boolean {
+        if (t is not) return false;
+        return aTypeName(t) == "struct";
+    }
+
     fn hasFlag(mods: AAttr[], name: string) -> boolean {
         for (const m of mods) {
             if (m.name == name) return true;
@@ -5735,7 +5741,16 @@ ${
         let seqRep = false;
         let resolved = true;
         let origin: TypeOrigin = TypeOrigin.Written;
-        if (aty is given) {
+        if (where == 1 && structMarkerTy(aty)) {
+            // s489 (#2321 r1 review aside) — `<sub:struct>` is the §66.2.2 declaration marker ("A pure container
+            // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`"),
+            // legal on a child declaration (§66.4 rule 2: a child field is "a state kind in its own right"), never a
+            // type name — it was E-TYPE-UNKNOWN "unknown type `struct`". Its value is the struct of ITS fields, a
+            // level the bootstrap does not build (g-boot-field-child-decl-dropped-s487): with fields they are
+            // refused below (nestedDeclDiags); with none the field itself is, by name. Untrusted either way.
+            resolved = false;
+            if (childFields(body).length == 0) st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct>` is a child field whose value is a struct of its own fields (§66.2.2, §66.4) — the bootstrap builds one level of fields, so a `:struct` child field is not built (INTERIM, g-boot-field-child-decl-dropped-s487). Write its fields as child fields of the declaration itself");
+        } else if (aty is given) {
             const rt: RType = resolveType(te, aty, st);
             ty = rt.t;
             resolved = !rt.unresolved;     // r8: an unknown type name → untrusted
@@ -7332,9 +7347,12 @@ ${
         if (ownValueBesideFields(d)) return engineChildDiags(te, d, st);   // refused whole (O19, E-DECL-OWN-VALUE-BESIDE-FIELDS — S488); an `<engine>` is its own fault
         st = engineChildDiags(te, d, st);
         let kids: AStateChild[] = [];
+        const single: boolean = hasFlag(d.mods, "single");
         for (const c of d.body) {
             for (const s of stateChildOf(c).concat(idleOf(c))) {
-                if (s.name != "slot" && s.name != "engine") kids = kids.concat([s]);
+                // an `<engine>` is engineChildDiags' below a multi-instance declaration; below a `single` one
+                // (s489, #2321 r1 review LOW-1) it is a child like any other here, refused by name, never dropped
+                if (s.name != "slot" && (s.name != "engine" || single)) kids = kids.concat([s]);
             }
         }
         if (kids.length == 0) return st;
@@ -7345,7 +7363,7 @@ ${
         }
         let these: string = "this child";
         if (kids.length > 1) these = "these children";
-        if (hasOwnType(d) && !hasOwnValue(d.own) && enumStubNamed(te, ownTypeName(d))) {
+        if (!single && hasOwnType(d) && !hasOwnValue(d.own) && enumStubNamed(te, ownTypeName(d))) {
             // S488 Q1-S1: the non-`single` case — O31 starts it at `not` with the implicit `(not to T)` lifecycle
             // (§66.2.2) and §66.13.2 (S488) lets its first write set any variant; the bootstrap builds no lifecycle
             // beside a transition graph on any field (§66.22 O7; §14.12.4), so it refuses it by name (INTERIM)
@@ -7362,8 +7380,16 @@ ${
     // valued or unbuilt one too (it was E-DECL-STATE-CHILD / E-BOOTSTRAP-UNSUPPORTED). A program cell
     // is no component (it is the program's one value): there it stays a state-child naming no
     // variant (graphOf, E-DECL-STATE-CHILD).
+    // s489 (#2321 r1 review LOW-1) — MULTI-instance declarations only. §66.13.4: "`E-COMPONENT-ENGINE-SCOPE` fires
+    // when a `single` declaration appears inside a multi-instance declaration (one declaration site inside N
+    // instances cannot be one instance)"; a `single` declaration has one instance. Below one an `<engine>` is judged
+    // as any other child of its body (bodyEngines): a state-child naming no variant where the own value is a field
+    // (graphOf, E-DECL-STATE-CHILD — what the §34 row keeps for a child field's body below a `single`), refused by
+    // name where it is not (unbuiltBodyDiags). (A VALUELESS or `:struct` body never reaches here with one: the
+    // parser fences it, parse.scrml strayStateChild.)
     fn engineChildDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
         let st: AS = st0;
+        if (hasFlag(d.mods, "single")) return st;
         for (const c of d.body) {
             for (const s of stateChildOf(c)) {
                 if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
@@ -7390,6 +7416,25 @@ ${
             st = nestedEngineDiags(te, owner, gc, st);
         }
         return st;
+    }
+
+    // s489 (#2321 r1 review LOW-1) — a `single` child field `c` of the `single` declaration `d`. Not
+    // E-COMPONENT-ENGINE-SCOPE: §66.13.4 "fires when a `single` declaration appears inside a multi-instance
+    // declaration", and `d` has one instance. The SPEC states no meaning for it: §66.13.3 reaches a `single`
+    // declaration's shared instance "as `<*x/>` in markup and `@x` in logic", and does not say whether a `single`
+    // CHILD FIELD is reached that way, nor how it differs from the ordinary child field `d`'s one instance already
+    // holds one of. Built as a plain field, `single` would be read by nothing — so it is refused by name (INTERIM,
+    // g-boot-single-in-single-s489; an `<engine>` in the same place is bodyEngines', the deeper levels are
+    // nestedDeclDiags' refusal of a field below a child field).
+    fn singleInSingleDiag(te: TypeEnv, d: ADecl, c: ADecl, st: AS) -> AS {
+        return addDiag(st, te.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + c.name + " … single>` is a `single` child field of the `single` declaration `<" + d.name + ">` — not E-COMPONENT-ENGINE-SCOPE (`<" + d.name + ">` has one instance, §66.13.4), but the SPEC does not say what `single` on a child field means (whether `<*" + c.name + "/>` / `@" + c.name + "` reach it, §66.13.3), so the bootstrap does not build it (INTERIM, g-boot-single-in-single-s489). Drop `single`: `<" + d.name + ">`'s one instance holds one `" + c.name + "` (read it `@" + d.name + "." + c.name + "`)");
+    }
+
+    // s489 (#2321 r1 review LOW-1) — the body of `d` as its own value's graph reads it: without its `<engine>`
+    // children where engineChildDiags reported them (a multi-instance declaration), whole below a `single` one.
+    fn bodyEngines(d: ADecl) -> ADeclChild[] {
+        if (hasFlag(d.mods, "single")) return d.body;
+        return withoutEngines(d.body);
     }
 
     // A declaration body without its `<engine>` children (engineChildDiags reported them).
@@ -7577,9 +7622,13 @@ ${
                 st = nestedEngineDiags(te, d.name, c, st);
                 cbody = withoutEngines(c.body);
             }
-            if (hasFlag(c.mods, "single")) {
+            if (hasFlag(c.mods, "single") && !multi) {
+                st = singleInSingleDiag(te, d, c, st);
+            } else if (hasFlag(c.mods, "single")) {
                 // s442, §66.13.4: the Move-20 invariant — one declaration site
-                // inside N instances cannot be one instance.
+                // inside N instances cannot be one instance. s489 (#2321 r1 review LOW-1): only inside a
+                // MULTI-instance declaration ("fires when a `single` declaration appears inside a multi-instance
+                // declaration") — below a `single` one, singleInSingleDiag.
                 st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + d.name + ">` — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
             }
             const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, cbody, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
@@ -7598,7 +7647,7 @@ ${
         if (ownValued(te, d)) {
             st = engineChildDiags(te, d, st);
             st = singleSeedDiag(te, d, st);
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), withoutEngines(d.body), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), bodyEngines(d), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
         } else {
@@ -29758,6 +29807,15 @@ ${
 
     // Is the program cell `name` out of scope at `span` — the site is inside a nested `<program>` (Q6, above)?
     // `cs`: the cells in scope there; a declaration's OWN cells (cs.own) are in its own unit wherever it stands.
+    // s489 (#2321 r1 review NIT-1, mutant R1) — which callers reach a site inside a nested program, measured with
+    // this function returning `false` (~/.cache/scrml/review/s489-analyze-b/n1):
+    //   - binderCellClash: REACHED — an arm binder in a FUNCTION body of a nested program (fnArmBinderCellClash:
+    //     functions are resolved wherever they stand); pinned in slice-m4/analyze-followups-s489.test.js.
+    //   - runCellClash, eachAsCellClash: NOT reached — the resolve walk (resolveNodes, the handler and `<each>`
+    //     walks) never enters a nested program's body-top `${ }`, markup, handlers or `<each>` (nestedProgramDiags
+    //     refuses the program whole and only looks deeper for programs). Their guards stay, so the cell-name checks
+    //     keep Q6's unit rule should that walk ever be built; until then the nested program is refused
+    //     (E-BOOTSTRAP-UNSUPPORTED) and nothing inside it compiles.
     fn progCellOutOfUnit(env: Env, cs: CellScope, span: ASpan, name: string) -> boolean {
         if (cs.own.indexOf(name) >= 0) return false;
         return nestedProgramAt(env.g.files, env.file, span.start) >= 0;
