@@ -4976,6 +4976,22 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2325 r2 item 3 (review mutant N6 — the capped scan returning nothing): a misparsed statement's text
+  // holding templates nested past SCAN_DEPTH_CAP is read fail-closed — every identifier is a name — so
+  // `v` inside it refuses (the same text 3 levels deep reads `v` as a plain use and is written). Only the
+  // bare-expr reading sees this text: impl#1 holds the templates inside its misread string.
+  test("r2 N6: a bare-expr's text nested past the scan cap refuses `v` (fail closed), every mode; under the cap it does not", () => {
+    const nest = (n) => { let s = "v"; for (let k = 0; k < n; k++) s = "`a${ " + s + " }b`"; return s; };
+    const src = (n) => `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ function h(s) { if (s) { g() } /'/.test(s) ; f(${nest(n)}); f('x') } }\n</program>\n`;
+    for (const twin of [false, true]) {
+      const r = run(src(18), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining("a declaration of `v` may be hidden inside the text of the statement")]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+      const r2 = run(src(3), twin);
+      expect([twin, reasons(r2)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+    }
+  });
+
   // #2325 r2 item 3 (review mutant N1 — `TEXT_TRIGGER_ONLY_KW` emptied): `class` is a re-read trigger. A
   // literal region whose only declaration-ish word after its first separator is `class` is still read as
   // code, so the `const v` BEFORE that separator is read (an over-read of string text — it refuses more;
