@@ -2428,6 +2428,17 @@ ${
             return { pat: APat.PLit(rl.e), tp: rl.tp };
         }
         if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2))) {
+            // s488-rulings-a-fu r1 (#2323 review MED-1): a negative BigInt literal arm (`-10n :>`)
+            // is the negative integer it spells, `-10`, as the `-` + number arm below reads `-10 :>`
+            // — refused once at the literal (E-BIGINT-NOT-IN-SCRML, as parsePrimary refuses it).
+            // Before: parsePrimary read the literal alone, so the arm was `10` (a spurious
+            // E-TYPE-023 duplicate beside a `10n :>` / `10 :>` arm, and a lost `-10` case).
+            const bigNeg: string = bigIntNumeral(b.text);
+            if (bigNeg != "" && !readerLost(adv(tp))) {
+                const nd: TP = diagAt(tp, malformedNumberCode(b.text), numLitMsg(b), b);
+                const rg: RExpr = mkE(adv(adv(nd)), a.start, AExprK.Num("-" + bigNeg.split("_").join("")));
+                return { pat: APat.PLit(rg.e), tp: rg.tp };
+            }
             const rb: RExpr = parsePrimary(adv(tp));
             return { pat: APat.PLit(rb.e), tp: rb.tp };
         }
@@ -2445,6 +2456,16 @@ ${
             if (dotNumTok(b)) lit = "0" + b.text;
             const ds: TP = diagAt(tp, "E-PARSE-ARM", "a negative number as an arm's pattern is written with its `-` against the number — `-" + lit + " :>`, not `- " + b.text + " :>` (§18.16.1: a literal arm)", a);
             const rs: RExpr = mkE(adv(adv(ds)), a.start, AExprK.Num("-" + b.v));
+            return { pat: APat.PLit(rs.e), tp: rs.tp };
+        }
+        // s488-rulings-a-fu r1 (#2323 review sweep, case arm_sp_neg): `- 10n :>` — the same refusal
+        // as `- 10 :>` above, at the `-`, and the arm kept as the negative integer the literal spells,
+        // plus the literal's own refusal (§7.2.1: the integer twin's diagnostics, plus
+        // E-BIGINT-NOT-IN-SCRML). Before: the `-` alone was the pattern, and the arm list cascaded.
+        if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && bigIntNumeral(b.text) != "" && !touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2)) && !readerLost(adv(tp))) {
+            const ds: TP = diagAt(tp, "E-PARSE-ARM", "a negative number as an arm's pattern is written with its `-` against the number — `-" + b.text + " :>`, not `- " + b.text + " :>` (§18.16.1: a literal arm)", a);
+            const bd: TP = diagAt(ds, malformedNumberCode(b.text), numLitMsg(b), b);
+            const rs: RExpr = mkE(adv(adv(bd)), a.start, AExprK.Num("-" + bigIntNumeral(b.text).split("_").join("")));
             return { pat: APat.PLit(rs.e), tp: rs.tp };
         }
         // s452 — a bare identifier as the WHOLE pattern (`err :>`, §18.2): a
@@ -3723,10 +3744,18 @@ ${
         // `4px`), and the earlier report is the one cause
         // s488-rulings-a (Q5): a BigInt literal (`10n`, `0x1Fn`, `1_000n`) is refused under its
         // own code, E-BIGINT-NOT-IN-SCRML (§7.2.1, INTERIM — lex.scrml malformedNumberCode)
+        // s488-rulings-a-fu (#2319 r1 review LOW-D): a BigInt literal is then read as the integer it
+        // spells (`10n` as `10`, the number bodyTopRun's bigIntsAsInts reads at a body top), not as a
+        // Recovered operand, and its refusal does not derail what follows (hardErrors): the
+        // statement gets the diagnostics the integer's would — `@x = 10n` without its `;` is
+        // E-STMT-MISSING-SEMICOLON as `@x = 10` is — plus the E-BIGINT-NOT-IN-SCRML. Before: inside
+        // `${ }` the literal's refusal stood alone (§7.2.1 Amendment S488).
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
             const nb: TP = diagAt(tp, malformedNumberCode(t.text), numLitMsg(t), t);
+            const bigNum: string = bigIntNumeral(t.text);
+            if (bigNum != "") return mkE(adv(nb), start, AExprK.Num(bigNum.split("_").join("")));
             return mkE(adv(nb), start, AExprK.Recovered);
         }
         let ofHint = "";
@@ -4288,9 +4317,13 @@ ${
         return mkE(t, start, AExprK.Template(quasis, slots));
     }
 
+    // s488-rulings-a-fu r1 (#2323 review sweep, case lg_tmpl): not E-BIGINT-NOT-IN-SCRML — the
+    // literal in a template slot is read as the integer it spells (parsePrimary), so the template is
+    // what was written, as the same template with the integer is. Before (with MED-2): the template
+    // was a Recovered node whose only error no longer untrusts it — E-INTERNAL-RECOVERED-UNREPORTED.
     fn errorCount(ds: Diag[]) -> int {
         let n: int = 0;
-        for (const d of ds) { if (d.severity == Severity.Error) n = n + 1; }
+        for (const d of ds) { if (d.severity == Severity.Error && d.code != "E-BIGINT-NOT-IN-SCRML") n = n + 1; }
         return n;
     }
 
@@ -4300,10 +4333,13 @@ ${
     // an exact place and parsed past without loss, and E-STMT-NO-EFFECT (a
     // whole, well-formed statement). The terminator cascade guard (termAfter)
     // counts these, so one missing `;` or `,` does not hide the next.
+    // s488-rulings-a-fu (#2319 r1 review LOW-D): nor E-BIGINT-NOT-IN-SCRML — the literal is one
+    // token, read whole as the integer it spells (parsePrimary), so the reader is where the
+    // integer would leave it and what follows is reported as after that integer.
     fn hardErrors(ds: Diag[]) -> int {
         let n: int = 0;
         for (const d of ds) {
-            if (d.severity == Severity.Error && !softError(d.code)) n = n + 1;
+            if (d.severity == Severity.Error && !softError(d.code) && d.code != "E-BIGINT-NOT-IN-SCRML") n = n + 1;
         }
         return n;
     }
@@ -15013,9 +15049,18 @@ ${
                 out = out.concat(di.nodes);
                 m = di.mp;
             } else {
-                const end: int = dbStatementEnd(m);
+                const se: DbStmtEnd = dbStatementEnd(m);
+                const end: int = se.end;
                 if (end > at) {
+                    // s488-rulings-a-fu r1 (#2323 review LOW-1): the statement's BigInt literals keep
+                    // their refusal (§7.2.1 — the line is classified as its integer twin's, and adds
+                    // E-BIGINT-NOT-IN-SCRML at each literal), in source order: a literal at the
+                    // statement's start (`10n;`) before the statement's report, as bigIntRefusals
+                    // places one at a body top. Before, the scratch read's diagnostics were dropped
+                    // with it, so `@n = 10n;` here was E-DB-BODY-STATEMENT alone.
+                    for (const bd of se.refusals) { if (bd.span.start <= at) m = mDiag(m, bd.code, bd.message, bd.span.start, bd.span.end); }
                     m = mDiag(mAt(m, end), "E-DB-BODY-STATEMENT", dbStmtWhy() + " (Display text here is a markup element, `<p>…</p>`, or a quoted display-text literal, `\"…\"`.)", at, end);
+                    for (const bd of se.refusals) { if (bd.span.start > at) m = mDiag(m, bd.code, bd.message, bd.span.start, bd.span.end); }
                 } else {
                     prose = true;
                     const pe: int = dbProseLineEnd(m);
@@ -15632,18 +15677,29 @@ ${
     // statement (§40.8's reading of a code-default body run): it parses with no
     // error beyond a missing `;`, and ends at its `;`, the run's end, a block's
     // `}` or a line break. Otherwise `mp.pos` — the run is prose.
-    fn dbStatementEnd(mp: MP) -> int {
+    // s488-rulings-a-fu r1 (#2323 review LOW-1): with the statement's E-BIGINT-NOT-IN-SCRML
+    // refusals (`refusals`, from the read that classifies it), which the caller reports — the
+    // refusal is not one that makes the run prose (hardErrors), so a BigInt literal's line reads as
+    // its integer twin's does, and keeps the literal's refusal. `refusals` is empty for prose.
+    type DbStmtEnd:struct = { end: int, refusals: Diag[] }
+
+    fn dbStatementEnd(mp: MP) -> DbStmtEnd {
+        const none: DbStmtEnd = { end: mp.pos, refusals: [] };
         const tp0: TP = codeRegionTP(mp, LexStop.CodeBody);
         const tp: TP = { toks: tp0.toks, i: 0, nid: mp.nid, diags: [], file: mp.file, ns: mp.ns, inFn: 0 };
-        if (atEnd(tp)) return mp.pos;
+        if (atEnd(tp)) return none;
         const rs: RStmt = parseStmt(tp);
         const t: TP = rs.tp;
-        if (t.i == 0 || hardErrors(t.diags) > 0) return mp.pos;
+        if (t.i == 0 || hardErrors(t.diags) > 0) return none;
+        let refusals: Diag[] = [];
+        for (const d of t.diags) {
+            if (d.code == "E-BIGINT-NOT-IN-SCRML") refusals = refusals.concat([d]);
+        }
         const last: PTok = t.toks[t.i - 1];
         const nx: PTok = cur(t);
-        if (isP(t, ";")) return nx.end;
-        if (nx.cls == TC.End || tk(last, "}") || nx.line > last.line) return last.end;
-        return mp.pos;
+        if (isP(t, ";")) return { end: nx.end, refusals: refusals };
+        if (nx.cls == TC.End || tk(last, "}") || nx.line > last.line) return { end: last.end, refusals: refusals };
+        return none;
     }
 
     // A prose line: up to the end of the last token on the run's first line.
@@ -17525,7 +17581,7 @@ ${
                 }
                 const before: TP = t;
                 const r: RStmt = parseTermStmt(t, hardErrors(t.diags));
-                if (notCode(before, r, lexed) && closedLiteralStmt(before, r)) {
+                if (notCode(before, r) && closedLiteralStmt(before, r)) {
                     // s478 r1 (LOW-2) — a literal-only statement that ended with its own `;`
                     // (`"a"; @n = 5;` — §40.8: the `"a"` is a code string, since more than `;`
                     // follows it on its line) is display text up to that `;`; what follows it
@@ -17541,7 +17597,7 @@ ${
                     badEnd = r.tp.toks[r.tp.i - 1].end;
                     t = { toks: r.tp.toks, i: r.tp.i, nid: r.tp.nid, diags: chain.diags, file: r.tp.file, ns: r.tp.ns, inFn: r.tp.inFn };
                     chainLine = -1;
-                } else if (notCode(before, r, lexed)) {
+                } else if (notCode(before, r)) {
                     // not valid code: drop the chain and read its line as display text
                     const from: int = cur(chain).start;
                     stmts = stmts.slice(0, chainLen);
@@ -17659,8 +17715,10 @@ ${
     // `Allocate 2n;` / `Items 1n, 2n;` / `We need 2n+1 slots` / `10n;` are display text exactly
     // as `Buy 10;` … `10;` are (one E-UNQUOTED-DISPLAY-TEXT, the literal's refusal covered),
     // and `@x = 10n` / `print(10n);` are code exactly as `@x = 10` / `print(10);` are — keeping
-    // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals). `lexed`
-    // is the run's tokens as lexed (a BigInt literal there is still the malformed-number token).
+    // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals, which reads
+    // the run's tokens as lexed — a BigInt literal there is still the malformed-number token).
+    // The substitution is token for token: `10n.toString()` reads as `10` `.` `toString` `(` `)`
+    // (code), though `10.toString()` lexes otherwise and is prose.
     // No exception: `not 1n` at its line's end is code as `not 1` is (E-TYPE-045 + the
     // literal's E-BIGINT-NOT-IN-SCRML) — PA ruling on the r1 report.
     fn bigIntTok(t: PTok) -> boolean {
@@ -17687,8 +17745,12 @@ ${
 
     // A body-top statement read as code (from `before` to `tp`): the E-BIGINT-NOT-IN-SCRML of each
     // BigInt literal among its tokens (`lexed`, as lexed), the refusal parsePrimary makes of one
-    // in any other position — not after the reader lost its place (readerLost, as there) —
-    // placed among the statement's diagnostics by position.
+    // in any other position, placed among the statement's diagnostics by position (a refusal
+    // before a report at the same place). Not a literal after the reader lost its place
+    // (readerLost), the rule parsePrimary applies to a malformed literal: a statement that is
+    // code by a named refusal can still carry an E-PARSE-* report — `@x = not 1 + ) + 10n;` is
+    // E-TYPE-045 (§42.10) and E-PARSE-EXPR at the `)`, and the `10n` after it is that fault's
+    // cascade, as the `10` of `@x = not 1 + ) + 10;` raises nothing.
     fn bigIntRefusals(tp: TP, before: TP, lexed: PTok[]) -> TP {
         let found: Diag[] = [];
         let k: int = before.i;
@@ -17715,7 +17777,7 @@ ${
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: ds, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
-    fn notCode(before: TP, r: RStmt, lexed: PTok[]) -> boolean {
+    fn notCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i == before.i) return true;
         let generic = false;
         let i: int = before.diags.length;
@@ -19389,7 +19451,13 @@ ${
         let errs: ASpan[] = [];
         // (s469: not E-STMT-NO-EFFECT — a whole, well-formed statement: the body around
         // it IS what was written, so analyze still judges it, e.g. E-TYPE-043)
-        for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT") errs = errs.concat([d.span]); }
+        // s488-rulings-a-fu r1 (#2323 review MED-2): nor E-BIGINT-NOT-IN-SCRML — the literal is read
+        // whole as the integer it spells (parsePrimary), so the expression around it is what was
+        // written and is typed as its integer twin's (§7.2.1): `10n / 4` is E-INT-DIVISION as
+        // `10 / 4` is. The refusal still fails the compile (it is in `diags`). Before: its span
+        // untrusted every enclosing expression ("not judged across a parse error"), so the twin's
+        // type diagnostics were lost, or replaced (`1 / 0n` in a `-> int` was E-TYPE-031)
+        for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT" && d.code != "E-BIGINT-NOT-IN-SCRML") errs = errs.concat([d.span]); }
         return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: r.mp.diags, nextId: r.mp.nid };
     }
 

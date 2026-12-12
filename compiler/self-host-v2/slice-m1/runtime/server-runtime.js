@@ -1740,10 +1740,14 @@ function respond(host, status, headers, body) {
   return new globalThis.Response(body, { status, headers });
 }
 
-function jsonResponse(host, status, body, extra) {
+function jsonHeaders(extra) {
   const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
   if (extra) Object.assign(headers, extra);
-  return respond(host, status, headers, JSON.stringify(body));
+  return headers;
+}
+
+function jsonResponse(host, status, body, extra) {
+  return respond(host, status, jsonHeaders(extra), JSON.stringify(body));
 }
 
 function noContent(host) {
@@ -1759,6 +1763,34 @@ const FIXED = {
   500: { error: "Internal Server Error" },
   503: { error: "Service Unavailable" },
 };
+
+// SPEC §47.14 "Health route." — the method rule: `GET` and `HEAD` are answered; any other method is
+// `405` with the fixed body and `Allow: GET, HEAD` (RFC 9110 §15.5.6). `null` for GET / HEAD.
+function healthMethodRefused(host, request) {
+  if (request.method === "GET" || request.method === "HEAD") return null;
+  return jsonResponse(host, 405, FIXED[405], { Allow: "GET, HEAD" });
+}
+
+// The health answer `body` with `status`, for a GET or HEAD request.
+// s488-rulings-a-fu (#2319 review LOW-B): `HEAD` carries every header `GET` would, its
+// `Content-Length` included (RFC 9110 §9.3.2, §8.6 — "the size of the selected representation …
+// that would have been sent" for GET) — the length of the body GET sends, stated here, and no body.
+// Before: no length was given, so the host sent `Content-Length: 0`.
+function healthAnswer(host, request, status, body) {
+  if (request.method !== "HEAD") return jsonResponse(host, status, body);
+  const text = JSON.stringify(body);
+  return respond(host, status, jsonHeaders({ "Content-Length": String(Buffer.byteLength(text, "utf8")) }), null);
+}
+
+// s488-rulings-a-fu (#2319 r1 review LOW-A): the health route of a development server that has no
+// program to serve yet — its first compile failed (or built a `kind="tool"` program, which has no
+// server). SPEC §47.14 "Health route.": `503`, `status: "unavailable"`, and `missing` / `refused`
+// (no database is referenced or inspected yet: both `0`); the method rule as every server's.
+export function healthUnavailable(host, request) {
+  const refused = healthMethodRefused(host, request);
+  if (refused !== null) return refused;
+  return healthAnswer(host, request, 503, { status: "unavailable", missing: 0, refused: 0 });
+}
 
 // A route: its wire descriptor (the SAME table the client artifact's
 // `route$<fn>` constant holds — print.scrml `routeJs`, one function for both
@@ -2236,7 +2268,8 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
       // (`HEAD`: the same status and headers, no body — RFC 9110 §9.3.2); any other method is `405`
       // with the fixed body and `Allow: GET, HEAD` (RFC 9110 §15.5.6), before the tenant check runs.
       if (path === "/_scrml/health") {
-        if (request.method !== "GET" && request.method !== "HEAD") return jsonResponse(host, 405, FIXED[405], { Allow: "GET, HEAD" });
+        const refused = healthMethodRefused(host, request);
+        if (refused !== null) return refused;
         let healthy = true;
         if (conns.length > 0) {
           try { healthy = await gate.admit(true); } catch (e) {
@@ -2245,8 +2278,8 @@ export function server(host, routes, conns = [], endpoints = [], channels = []) 
           }
           healthy = healthy && gate.healthy;
         }
-        const h = healthy ? jsonResponse(host, 200, { status: "ok" }) : jsonResponse(host, 503, { status: "unavailable", missing: gate.missing, refused: gate.count });
-        return request.method === "HEAD" ? respond(host, h.status, h.headers, null) : h;
+        if (healthy) return healthAnswer(host, request, 200, { status: "ok" });
+        return healthAnswer(host, request, 503, { status: "unavailable", missing: gate.missing, refused: gate.count });
       }
       if (conns.length > 0) {
         let admitted;
