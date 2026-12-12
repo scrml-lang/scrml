@@ -201,3 +201,25 @@ describe("Q8 at depth ≥ 2 of a multi-instance declaration (r1 LOW-1)", () => {
     expect(e[0].message).toContain("`<inner … single>` is a `single` declaration inside the multi-instance declaration `<card>` (below its field `sub`)");
   });
 });
+
+// r1 (#2321 review LOW-2) — Q8 is about a MULTI-instance owner ("at ANY depth of a multi-instance declaration"). Below a
+// `single` declaration an `<engine>` in a child field's body is what it was on base 5caa33734: a state-child naming no
+// variant (E-DECL-STATE-CHILD, §66.4 rule 4 / O52); deeper, the nested-field refusal alone (as on base).
+describe("Q8 — a `single` owner is no multi-instance declaration (r1 LOW-2)", () => {
+  const E = "E-COMPONENT-ENGINE-SCOPE";
+  test("an `<engine>` in a child field of a `single` declaration: E-DECL-STATE-CHILD, as on base", () => {
+    const r = errs(`<program>\ntype Phase:enum = { Idle, Done }\n<cfg title:string="t" single>\n<sub:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`);
+    expect(r.map((d) => d.code)).toEqual(["E-DECL-STATE-CHILD"]);
+    expect(r[0].message).toContain("`<engine>` is not a variant of `Phase`");
+  });
+  test("an `<engine>` in a grandchild field of a `single` declaration: the nested-field refusal only, as on base", () => {
+    const r = errs(`<program>\ntype Phase:enum = { Idle, Done }\n<cfg title:string="t" single>\n<sub:struct>\n<inner:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`);
+    expect(r.map((d) => d.code)).not.toContain(E);
+    expect(r.some((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("`<inner>` is a field nested below a child field (`sub`)"))).toBe(true);
+  });
+  test("the same body under a multi-instance declaration stays E-COMPONENT-ENGINE-SCOPE", () => {
+    const r = errs(`<program>\ntype Phase:enum = { Idle, Done }\n<cfg title:string="t">\n<sub:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\n<cfg/>\n</program>\n`);
+    expect(r.map((d) => d.code)).toContain(E);
+    expect(r.map((d) => d.code)).not.toContain("E-DECL-STATE-CHILD");
+  });
+});

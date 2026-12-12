@@ -7372,9 +7372,9 @@ ${
         return st;
     }
 
-    // S488 Q8 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs; §34 E-COMPONENT-ENGINE-SCOPE) — below a USER
-    // declaration `owner`, the child field `c`'s body and every field below it: an `<engine>` is
-    // E-COMPONENT-ENGINE-SCOPE at any depth (a child field's body included — it was E-DECL-STATE-CHILD there, a
+    // S488 Q8 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs; §34 E-COMPONENT-ENGINE-SCOPE) — below a
+    // MULTI-instance USER declaration `owner` (userFields: not `single`, r1 LOW-2), the child field `c`'s body and
+    // every field below it: an `<engine>` is E-COMPONENT-ENGINE-SCOPE at any depth (a child field's body included — it was E-DECL-STATE-CHILD there, a
     // state-child naming no variant), and so is a `single` declaration below the first level (the first level's
     // is userFields'). The fields below the first level are refused whole (nestedDeclDiags), so nothing else
     // judges their bodies: one report per `<engine>`.
@@ -7555,6 +7555,11 @@ ${
         let st: AS = st0;
         let out: FieldInfo[] = [];
         const bare: SibReads[] = sibCellReads(te, g, d, ix, tab, hostNames, st);
+        // r1 (#2321 review LOW-2) — Q8 is "E-COMPONENT-ENGINE-SCOPE for a `single`/`<engine>` at ANY depth of a
+        // MULTI-instance declaration" (ruling:user-voice-scrml.md-S488-s487-qs-your-recs). A `single` declaration
+        // has one instance, so below it an `<engine>` is no many-instance fault: in a child field's body it stays
+        // what it was before Q8 — a state-child naming no variant (graphOf, E-DECL-STATE-CHILD; §66.4 rule 4)
+        const multi: boolean = !hasFlag(d.mods, "single");
         let bi: int = 0;
         for (const a of d.attrs) {
             const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, sibTokens(d.name, bare, bi), st);
@@ -7564,15 +7569,20 @@ ${
         }
         for (const c of childFields(d.body)) {
             // S488 Q8 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs) — an `<engine>` or a `single`
-            // declaration at ANY depth below a user declaration is E-COMPONENT-ENGINE-SCOPE (nestedEngineDiags);
-            // the child field's graph is judged without its `<engine>` children (was E-DECL-STATE-CHILD there)
-            st = nestedEngineDiags(te, d.name, c, st);
+            // declaration at ANY depth below a MULTI-instance user declaration is E-COMPONENT-ENGINE-SCOPE
+            // (nestedEngineDiags); the child field's graph is then judged without its `<engine>` children (was
+            // E-DECL-STATE-CHILD there). Below a `single` declaration (r1 LOW-2) the body is judged whole.
+            let cbody: ADeclChild[] = c.body;
+            if (multi) {
+                st = nestedEngineDiags(te, d.name, c, st);
+                cbody = withoutEngines(c.body);
+            }
             if (hasFlag(c.mods, "single")) {
                 // s442, §66.13.4: the Move-20 invariant — one declaration site
                 // inside N instances cannot be one instance.
                 st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + d.name + ">` — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
             }
-            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, withoutEngines(c.body), FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
+            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, cbody, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
             out = out.concat([r2.f]);
             st = r2.st;
             bi = bi + 1;
