@@ -6560,7 +6560,7 @@ ${
     fn parseNestedLogic(mp: MP) -> RNodeOne {
         const start: int = mp.pos;
         const lr: RLogicRegion = logicBlockTP(mp, false);
-        const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false);
+        const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false, false);
         let t: TP = expectRegionEnd(expectP(inner.tp, "}"));
         let hoisted: AItem[] = [];
         for (const it of inner.items) {
@@ -9720,7 +9720,9 @@ ${
 
     // Items until the end of the token run (or `close`, when not "").
     // `top`: the run stands at file top level, outside `${}` and `<program>` (s472, §21.3.1).
-    export fn parseLogicItems(tp: TP, close: string, top: boolean) -> RItems {
+    // `nested` (s489-parse-b): the block stands at a NESTED `<program>`'s body top, where a
+    // worker's `when message(data) { … }` hook is read (whenMessageTok).
+    export fn parseLogicItems(tp: TP, close: string, top: boolean, nested: boolean) -> RItems {
         let t: TP = tp;
         let out: AItem[] = [];
         let going = true;
@@ -9731,12 +9733,14 @@ ${
                 going = false;
             } else if (isP(t, ";")) {
                 t = adv(t);
+            } else if (nested && whenMessageAhead(t)) {
+                t = whenMessageTok(t);
             } else if (close == "}" && !logicItemAhead(t)) {
                 // s478 — statements at the top level of a `${ … }` logic block
                 // (§17.3, §40.8). (`close` is "" for a declaration's own region —
                 // logicRegionItem — which holds that one item and nothing else.)
                 const before: int = t.i;
-                const rs: RItems = parseStmtRun(t, close);
+                const rs: RItems = parseStmtRun(t, close, nested);
                 out = out.concat(rs.items);
                 t = rs.tp;
                 if (t.i == before) t = adv(t);
@@ -9863,14 +9867,14 @@ ${
         return { items: [], tp: t };
     }
 
-    fn parseStmtRun(tp: TP, close: string) -> RItems {
+    fn parseStmtRun(tp: TP, close: string, nested: boolean) -> RItems {
         const start: int = cur(tp).start;
         const b0: int = hardErrors(tp.diags);
         let t: TP = tp;
         let stmts: AStmt[] = [];
         let going = true;
         for (; going; ) {
-            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t)) {
+            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t) || (nested && whenMessageAhead(t))) {
                 going = false;
             } else if (isP(t, ";")) {
                 t = adv(t);
@@ -17422,7 +17426,7 @@ ${
         if (atInterp(mp)) {
             // s478 — markup in the block is read as markup (logicBlockTP)
             const lr: RLogicRegion = logicBlockTP(mp, true);
-            const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false);
+            const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false, ctx == "nested");
             const t2: TP = expectRegionEnd(expectP(inner.tp, "}"));
             return { items: inner.items, mp: backToMarkup(lr.mp, t2) };
         }
@@ -17496,7 +17500,29 @@ ${
     // SPEC meaning there).
     // =========================================================================
     fn nestedWhenMessage(mp: MP) -> RMItems {
-        let t: TP = adv(adv(regionTP(mp, LexStop.Statement)));   // `when` `message`
+        const t: TP = whenMessageTok(regionTP(mp, LexStop.Statement));
+        return { items: [], mp: backToMarkup(mp, expectRegionEnd(t)) };
+    }
+
+    // s489-parse-b — the same hook written inside a `${ … }` at the nested `<program>`'s body top
+    // (`<program name="w"> ${ function calc(…) { … } when message(data) { send(calc(data)); } } </>`,
+    // conformance scope/nested-program-local-beside-parent-cell-neg) — the `${ … }` reader
+    // (parseLogicItems, `nested`) read it as an expression statement: E-STMT-MISSING-SEMICOLON ×2 on
+    // valid code. `when message (` — the name `message` right after `when`, then `(` — is no
+    // expression (two names side by side); the parent-side `when message from <#w> (…)` (§43) is
+    // not this shape and is not read here.
+    fn whenMessageAhead(tp: TP) -> boolean {
+        if (!isWord(tp, "when")) return false;
+        const m: PTok = peekAt(tp, 1);
+        if (!((m.cls == TC.Ident || m.cls == TC.Keyword) && m.v == "message")) return false;
+        const p: PTok = peekAt(tp, 2);
+        return p.cls != TC.Str && tk(p, "(");
+    }
+
+    // At `when` of `when message(data) { … }`: past the hook (its binding and its body, whose own
+    // syntax errors report). It keeps nothing — see nestedWhenMessage.
+    fn whenMessageTok(tp: TP) -> TP {
+        let t: TP = adv(adv(tp));   // `when` `message`
         t = expectP(t, "(");
         if (bindNameTok(cur(t))) {
             t = adv(t);
@@ -17508,7 +17534,7 @@ ${
         }
         t = expectP(t, ")");
         const rb: RBlock = parseBlock(t);
-        return { items: [], mp: backToMarkup(mp, expectRegionEnd(rb.tp)) };
+        return rb.tp;
     }
 
     // =========================================================================
@@ -18146,7 +18172,7 @@ ${
             if (atEnd(t)) return { items: r1.items, mp: back };
             return { items: r1.items, mp: mAt(back, cur(t).start) };
         }
-        const r: RItems = parseLogicItems(tp, "", top);
+        const r: RItems = parseLogicItems(tp, "", top, false);
         return { items: r.items, mp: backToMarkup(mp, r.tp) };
     }
 
