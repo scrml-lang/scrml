@@ -52901,9 +52901,7 @@ ${
             let i: int = lo;
             for (; i < hi; ) {
                 const d: Diag = ds[i];
-                // s488-rulings-a-fu r1 (#2323 review MED-2): not E-BIGINT-NOT-IN-SCRML — the literal
-                // is an integer operand (parse.scrml parsePrimary), and blames nothing around it
-                if (d.file == path && d.severity == Severity.Error && d.code != "E-BIGINT-NOT-IN-SCRML") out = out.concat([d.span]);
+                if (d.file == path && d.severity == Severity.Error) out = out.concat([d.span]);
                 i = i + 1;
             }
             return out;

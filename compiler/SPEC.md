@@ -8781,7 +8781,7 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 >   Bootstrap: `parse.scrml` `parsePrimary` (an `AExprK.Num` of the numeral), `parsePattern` (the negative
 >   arm), `hardErrors` (the refusal is not one that derails the reader), `dbStatementEnd` (it returns the
 >   refusals of the statement it classifies), and the error spans that withhold the typer's judgments
->   (`parse.scrml` `FileAst.errs`, `analyze.scrml` `errorSpansOf`), which leave the literal out.
+>   (`parse.scrml` `FileAst.errs`), which leave the literal out.
 >   *(**Provenance:** pa-ruled:S488-bigint-everywhere-as-integer, which extends
 >   pa-ruled:S488-bigint-bodytop-as-integer from a body top to every logic position. Lane
 >   s488-rulings-a-fu, #2319 r1 review LOW-D; r1, #2323 review MED-1, MED-2, LOW-1. **Direction of
