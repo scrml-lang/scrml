@@ -8770,9 +8770,9 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 >   as the integer token it spells (`10n` as `10`; a negative literal arm `-10n :>` as `-10 :>`), and its
 >   refusal neither hides what follows it nor withholds a judgment of the expression around it: the
 >   statement gets the diagnostics, parse and type, that the same statement with the integer gets, plus
->   `E-BIGINT-NOT-IN-SCRML` at each literal. In a `${ }` body, `const big = 10n` and `-1n` (no `;`) are
->   `E-BIGINT-NOT-IN-SCRML` and `E-STMT-MISSING-SEMICOLON`, as `const big = 10` and `-1` are
->   `E-STMT-MISSING-SEMICOLON`; `10n / 4` is `E-INT-DIVISION` as `10 / 4` is; and the `match` arms `10n :>`
+>   `E-BIGINT-NOT-IN-SCRML` at each literal the reader reaches. In a `${ }` body, `const big = 10n` and
+>   `-1n` (no `;`) are `E-BIGINT-NOT-IN-SCRML` and `E-STMT-MISSING-SEMICOLON`, as `const big = 10` and
+>   `-1` are `E-STMT-MISSING-SEMICOLON`; `10n / 4` is `E-INT-DIVISION` as `10 / 4` is; and the `match` arms `10n :>`
 >   and `-10n :>` are two arms, as `10 :>` and `-10 :>` are. The substitution is token-level here too:
 >   `10n.toString()` reads as `10` `.` `toString()` (as `(10).toString()` does), though the text
 >   `10.toString()` lexes otherwise (a malformed number, `E-PARSE-EXPR`). In a `<db>` body (§4.18.1) a line
