@@ -1,0 +1,7 @@
+// §7.6 (Amendment S488, Q4) — a file-scope `const` beside a program cell of its name: two file-scope
+// bindings of one name, E-SCOPE-010 (not E-NAME-COLLIDES-STATE, which is for a local inside a body).
+<program>
+    let <v:string="x"/>
+    const v = 1;
+    <p>${@v}</p>
+</program>

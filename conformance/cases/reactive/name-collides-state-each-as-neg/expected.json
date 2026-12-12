@@ -1,0 +1,39 @@
+{
+  "id": "reactive-name-collides-state-each-as-neg",
+  "description": "§17.7.3 (Amendment S488): `as w` (no cell `w`) compiles and renders its rows; an `<each>` with no `as` binds no author name, so a cell named `item` beside it is no collision.",
+  "language-version": "1.0",
+  "spec": "§17.7.3",
+  "rationale": "§17.7.3 Amendment S488: \"The rule judges the name the author WRITES (`as v`, `as=v`); an `<each>` with no `as` binds no author name, so no name is judged\". Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-NAME-COLLIDES-STATE"
+    ],
+    "domAnchored": [
+      {
+        "selector": "#a",
+        "text": "ab"
+      },
+      {
+        "selector": "#b",
+        "text": "c"
+      },
+      {
+        "selector": "#c",
+        "text": "xy"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-body-top-fn-cell-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STATE-UNDECLARED=2"
+        ],
+        "runtime": "sha256:b7624df35ef5d3f8"
+      }
+    }
+  }
+}

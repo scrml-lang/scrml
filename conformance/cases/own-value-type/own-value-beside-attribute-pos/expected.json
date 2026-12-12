@@ -1,0 +1,28 @@
+{
+  "id": "own-value-type-own-value-beside-attribute-pos",
+  "description": "§66.3 O19 (RULED S488): a declaration with an attribute has no scalar own value — `<count:int=0 step:int=1/>` is E-DECL-OWN-VALUE-BESIDE-FIELDS.",
+  "language-version": "1.0",
+  "spec": "§66.3",
+  "rationale": "§66.3: \"An own value or an own `:T` beside attributes or child fields — `<count:int=0 step:int=1/>`, … — is a compile error, **`E-DECL-OWN-VALUE-BESIDE-FIELDS`**\". Provenance: ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error.",
+  "expect": {
+    "codes": [
+      "E-DECL-OWN-VALUE-BESIDE-FIELDS"
+    ],
+    "severity": {
+      "E-DECL-OWN-VALUE-BESIDE-FIELDS": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-decl-rulings-s488",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=2",
+          "missing:E-DECL-OWN-VALUE-BESIDE-FIELDS",
+          "severity:code 'E-DECL-OWN-VALUE-BESIDE-FIELDS' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

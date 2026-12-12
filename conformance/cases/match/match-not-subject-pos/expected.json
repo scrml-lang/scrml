@@ -1,0 +1,12 @@
+{
+  "id": "match-not-subject-pos",
+  "description": "§18.2 (Amendment S488, Q9): `match !v { … }` is a match-expression over the unary `!v`. f(false) matches true and renders \"on\".",
+  "language-version": "1.0",
+  "spec": "§18.2",
+  "rationale": "§18.2 RULED (Amendment S488): \"A unary operator (`-`, `+`, `!`, `~`) after `match`, followed — without crossing a statement boundary — by a brace block that carries an arm marker, OPENS a match-expression (the subject is the unary expression)\". Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q9).",
+  "expect": {
+    "codes": [],
+    "notCodePrefixes": ["E-"],
+    "domAnchored": [{ "selector": "#r", "text": "on" }]
+  }
+}

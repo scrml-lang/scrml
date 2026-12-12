@@ -1,0 +1,12 @@
+// §4.12.1 (Amendment S488, Q6) — a nested `<program>` is its own unit for the cell-name checks: a function-body
+// local of the worker named like a cell of the PARENT program is no collision.
+<program>
+    <program name="w">
+        ${
+            function calc(n: number) -> number { const result = n * 2; return result; }
+            when message(data) { send(calc(data.n)); }
+        }
+    </>
+    let <result:number=0/>
+    <p>${@result}</p>
+</program>

@@ -219,10 +219,11 @@ describe("own values the bootstrap does not build as the instance's value are re
     expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     expect(e[0].message).toContain("reads the own value of `<n>`");
   });
-  test("an own value beside a child field — refused at the read", () => {
+  // S488 O19 RULED (ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error): refused where it is declared
+  test("an own value beside a child field — E-DECL-OWN-VALUE-BESIDE-FIELDS at the declaration, not again at the read", () => {
     const e = errs(fe([one("<c4:int=1>\n    let <k:int=2/>\n</>", '<p id="c">${@c4}</p>')]));
-    expect(e.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
-    expect(e[0].message).toContain("reads the own value of `<c4>`");
+    expect(e.map((d) => d.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
+    expect(e[0].message).toContain("`<c4>` has an own value AND child fields (`<k>`)");
   });
   test("(N1) no refusal names a form that is itself refused", () => {
     for (const files of [[one("<n:int/>", '<p id="c">${@n}</p>')], [one("<c4:int=1>\n    let <k:int=2/>\n</>", '<p id="c">${@c4}</p>')]]) {

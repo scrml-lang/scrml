@@ -1,0 +1,5 @@
+// §66.3 O19 (RULED S488) — an own value beside an attribute.
+<count:int=0 step:int=1/>
+<program>
+    <p>x</p>
+</program>

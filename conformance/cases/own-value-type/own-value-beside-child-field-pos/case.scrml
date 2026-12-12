@@ -1,0 +1,8 @@
+// §66.3 O19 (RULED S488) — an own value beside a child field.
+<card:int=0>
+    let <ok:bool=false/>
+</>
+renders <p>card</p>
+<program>
+    <card/>
+</program>
