@@ -1811,7 +1811,13 @@ ${
         if (k is .RParen && braceInSlot(st)) return "a `/` after `)` inside braces" + two;
         if (k is .Increment) return "a `/` after `++`" + two;
         if (k is .Decrement) return "a `/` after `--`" + two;
-        if (k is .Unknown) return "a `/` after `" + t + "`" + two;
+        // s488-rulings-a-fu r2: a malformed number (`10n`, `0x10n`, `1_0n`, `1e`) is one `.Unknown`
+        // run that scanNumber took whole; every JavaScript reader takes a `/` after a numeral-led run
+        // for a division (a number is a value). Any other `.Unknown` (`@`, `~`, `#`) stays ambiguous.
+        if (k is .Unknown) {
+            if (numeralLed(t)) return "";
+            return "a `/` after `" + t + "`" + two;
+        }
         if (k is .Ident) {
             if (wordSlashAgrees(t, false)) return "";
             return "a `/` after `" + t + "`" + two;
@@ -1821,6 +1827,14 @@ ${
             return "a `/` after `" + t + "`" + two;
         }
         return "";
+    }
+
+    // Is `t` (an `.Unknown` token's text) a numeral-led run — scanNumber's malformed number,
+    // led by a digit or by a `.` and a digit (`10n`, `0x1Fn`, `1_000n`, `.5x`)?
+    fn numeralLed(t: string) -> boolean {
+        const c: Cursor = makeCursor(t);
+        const c0: int = peekCode(c, 0);
+        return isDigit(c0) || (c0 == 46 && isDigit(peekCode(c, 1)));
     }
 
     // Does JavaScript read a `/` after the word `w` as this lexer does
