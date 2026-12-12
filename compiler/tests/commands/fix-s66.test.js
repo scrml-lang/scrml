@@ -4867,14 +4867,30 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
   });
 
   // #2320 re-review r3 NIT-1 (q14): the per-body reading re-scanned the body's tail once per `${}` — O(k·n).
-  // The one reading is linear. Measured (best of 3, whole fixS66, twin mode) at 4000 interpolations: 1193 ms
-  // one reading vs 9729 ms per-body; the bound is 5× the measured time.
-  test("r3 NIT-1 (q14): a component body holding 4000 `${}`s is read in under 6 s", () => {
-    const inner = Array.from({ length: 4000 }, (_, i) => `<span class="c${i}">\${ @v + ${i} }</span>`).join("\n");
-    const src = `<program>\n<v> = 1\n<p>\${@v}</p>\n\${ const C = <div>\n${inner}\n</div> }\n</program>\n`;
-    const t0 = performance.now();
-    run(src, true);
-    expect(performance.now() - t0).toBeLessThan(6000);
+  // The one reading is linear. #2325 r1 LOW-2: an absolute bound is load-dependent (CI shards, other work),
+  // so the pin is a RATIO — doubling the `${}`s must not quadruple the time: t(4000) / t(2000) < 3, each the
+  // best of 3 (whole fixS66, twin mode). Measured (theRog, idle): one reading 183 / 290 ms → 1.58; the base
+  // per-body reading (0968adfbb) 1473 / 5266 ms → 3.58 (fails). No `class=` on the spans: impl#1's tailwind
+  // class check (`offsetToLineCol`, in the compile fixS66 runs) is itself quadratic in unrecognised classes
+  // and would swamp the reading's own growth (with `class="c${i}"`: 2.5 at 2000 → 4000, 3.15 at 4000 → 8000).
+  test("r3 NIT-1 (q14) / r1 LOW-2: doubling a component body's `${}`s (2000 → 4000) less than triples the time — best of 3", () => {
+    const src = (n) => {
+      const inner = Array.from({ length: n }, (_, i) => `<span>\${ @v + ${i} }</span>`).join("\n");
+      return `<program>\n<v> = 1\n<p>\${@v}</p>\n\${ const C = <div>\n${inner}\n</div> }\n</program>\n`;
+    };
+    const best = (n) => {
+      const s = src(n);
+      let b = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        run(s, true);
+        b = Math.min(b, performance.now() - t0);
+      }
+      return b;
+    };
+    const t2000 = best(2000);
+    const t4000 = best(4000);
+    expect([t2000, t4000, t4000 / t2000 < 3]).toEqual([t2000, t4000, true]);
   });
 
   test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
