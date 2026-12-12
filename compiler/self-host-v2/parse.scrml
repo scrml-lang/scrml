@@ -16349,7 +16349,16 @@ ${
     // After the opener: the body (child fields + state-children), the closer,
     // then an optional `renders <element>`.
     fn finishDecl(o: Opener, mp: MP, exported: boolean) -> RDecl {
-        return finishDeclIn(o, mp, exported, false);
+        return finishDeclIn(o, mp, exported, false, false);
+    }
+
+    // s489-parse-b — does the opener carry the `single` modifier (§66.13.3)? A bare `single`
+    // stays in `attrs` (it is no validator word), as analyze's `hasFlag(d.mods, "single")` reads it.
+    fn openerSingle(o: Opener) -> boolean {
+        for (const a of o.attrs) {
+            if (a.name == "single") return true;
+        }
+        return false;
     }
 
     // s478 — the zone of a declaration's own refinement (§53.4). A fixed
@@ -16403,7 +16412,8 @@ ${
         };
     }
 
-    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean) -> RDecl {
+    // `outerMulti` (read only when `child`): the owner's multiplicity — see parseDeclBody `multi`.
+    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean, outerMulti: boolean) -> RDecl {
         let m: MP = mp;
         if (isNamespace(o.name)) {
             m = mDiag(m, "E-DECL-ILLEGAL-FIELD-NAME", "`" + o.name + "` cannot name a declaration or field — it is reserved for namespaced attributes (`" + o.name + ":…`, §66.2.3)", o.start, m.pos);
@@ -16435,7 +16445,10 @@ ${
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            const rb: RChildren = parseDeclBody(m, o.name, declFence(o));
+            // a top-level user declaration is multi-instance unless `single`; a child field is in
+            // its owner's context (one `single` owner instance holds one of each of its fields)
+            const multi: boolean = child ? outerMulti : !openerSingle(o);
+            const rb: RChildren = parseDeclBody(m, o.name, declFence(o), multi);
             body = rb.cs;
             m = rb.mp;
         }
@@ -16643,7 +16656,9 @@ ${
     // `<request>`, `<effect>`, `<each>`, `<match>`, an unknown `<zzz>` / `<Zzz>`, `<onTransition>` /
     // `<onTimeout>` / `<onIdle>`. Each is now refused by name (strayDeclChild) with the code the SPEC
     // gives its shape; a `<slot/>` is kept for analyze's E-DECL-SLOT-OUTSIDE-RENDERS (§66.15.2 rule 3).
-    fn parseDeclBody(mp: MP, tag: string, fence: string) -> RChildren {
+    // s489-parse-b — `multi`: is this body inside a multi-instance declaration (the top-level user
+    // declaration it belongs to is not `single`)? It decides an `<engine>` child (strayStateChild).
+    fn parseDeclBody(mp: MP, tag: string, fence: string, multi: boolean) -> RChildren {
         let m: MP = mp;
         let out: ADeclChild[] = [];
         let going = true;
@@ -16674,8 +16689,8 @@ ${
                     // s462: §4.17 — no child of a declaration either
                     m = refuseScriptStyle(m);
                 } else if (chAt(m, 0) == "<") {
-                    const rc: RChild = parseDeclChild(m, exported, isLet);
-                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence);
+                    const rc: RChild = parseDeclChild(m, exported, isLet, multi);
+                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence, multi);
                     if (sd.code == "") {
                         out = out.concat([rc.c]);
                         m = rc.mp;
@@ -16726,8 +16741,10 @@ ${
     //     whose value is not an enum" (§34; §66.13.2); a valueless declaration has no value.
     //   - `<onIdle …/>`: E-IDLE-MISPLACED — §51.0.R "Placement: ONLY at engine-root scope (sibling
     //     of state-children)".
-    //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A component
-    //     declaration body contains an `<engine>` element".
+    //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A `single`
+    //     declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within
+    //     (at any depth of) a multi-instance declaration's body". Only there (s489-parse-b, `multi`):
+    //     in a `single` declaration's body, at any depth, it is E-DECL-STATE-CHILD, as above.
     //   - `<slot/>` is KEPT: analyze reports it, E-DECL-SLOT-OUTSIDE-RENDERS — §66.15.2 rule 3 "a
     //     `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
     //     `renders`)" (analyze.scrml userFields / graphOf).
@@ -16735,13 +16752,13 @@ ${
     // graphOf judges them where its own value is a field (E-DECL-STATE-CHILD, once), and
     // unbuiltBodyDiags refuses each by name where it is not (a top-level declaration with no own
     // initializer, or attributes / child fields beside one — g-boot-decl-own-value-beside-fields-s487).
-    fn strayDeclChild(c: ADeclChild, tag: string, fence: string) -> StrayChild {
+    fn strayDeclChild(c: ADeclChild, tag: string, fence: string, multi: boolean) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (fence == "") return none;
         return match c {
             .ChildField(d: d) :> none,
             .Idle(s: s) :> { code: "E-IDLE-MISPLACED", msg: "`<onIdle>` in `<" + tag + ">`, a declaration that " + fence + " and so no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)", span: s.span },
-            .StateChild(s: s) :> strayStateChild(s, tag, fence)
+            .StateChild(s: s) :> strayStateChild(s, tag, fence, multi)
         };
     }
 
@@ -16771,11 +16788,20 @@ ${
         };
     }
 
-    fn strayStateChild(s: AStateChild, tag: string, fence: string) -> StrayChild {
+    fn strayStateChild(s: AStateChild, tag: string, fence: string, multi: boolean) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (s.name == "slot") return none;
         if (capLead(s.name)) {
             return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + "; a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
+        }
+        if (s.name == "engine" && !multi) {
+            // s489-parse-b (#2330 review) — below a `single` declaration an `<engine>` is no
+            // many-instance fault: §66.13.4 "`E-COMPONENT-ENGINE-SCOPE` fires when a `single`
+            // declaration appears inside a multi-instance declaration", and a `single` declaration
+            // has one instance. As in a valued `single` body (analyze graphOf) and the §34 row's
+            // "below a `single` declaration … stays a state-child naming no variant,
+            // `E-DECL-STATE-CHILD`", it is a state-child here, and this body has no enum value.
+            return { code: "E-DECL-STATE-CHILD", msg: "`<engine>` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Not E-COMPONENT-ENGINE-SCOPE: this is inside a `single` declaration, which has one instance, §66.13.4.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         if (s.name == "engine") {
             return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
@@ -16791,7 +16817,7 @@ ${
         return { code: "E-PARSE-DECL-BODY", msg: msg, span: s.span };
     }
 
-    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean) -> RChild {
+    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean, multi: boolean) -> RChild {
         // s487 (s487-guarded-build) — §51.0.B.1's parenthesized opener binding `<Shipped(carrier) …>`
         // (a state-child: no declaration opener has a `(` after its name): read by the rule-binder
         // reader (positional or named, §18.7), and the opener read past it as an arm's is — the
@@ -16814,7 +16840,7 @@ ${
         const o: Opener = ro.o;
         if (isDeclOpener(o)) {
             const od: Opener = isLet ? withLet(o) : o;
-            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true);
+            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true, multi);
             return { c: ADeclChild.ChildField(rd.d), mp: rd.mp };
         }
         let m: MP = keywordOnUse(ro.mp, o, exported, isLet);
