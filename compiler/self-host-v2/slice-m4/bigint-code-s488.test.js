@@ -347,6 +347,19 @@ describe("Q5 fu r1 — arms, types and `<db>` bodies report as the integer twin'
   for (const body of ["        @n = 10n;", "        10n;", "        const k = 10n;", "        @n = 10n"]) {
     test(`\`<db>\` body: \`${body.trim()}\` is its integer twin's plus the refusal`, () => twinPlus(db, body, ["E-DB-BODY-STATEMENT"]));
   }
+  // r2 LOW (#2323 r1 review, M12): a statement whose scratch read also holds a soft error (the missing
+  // `,` between arms, E-MATCH-ARM-SEPARATOR) keeps ONLY the literal's refusal beside its
+  // E-DB-BODY-STATEMENT, as the twin drops the soft error — dbStatementEnd's refusals are the
+  // E-BIGINT-NOT-IN-SCRML diagnostics, not every diagnostic of the read.
+  test("`<db>` body: a soft error in the statement is not carried with the refusal", () => {
+    const body = "        @n = match @n { 10n :> 1 else :> 2 };";
+    twinPlus(db, body, ["E-DB-BODY-STATEMENT"]);
+    const src = db(body);
+    expect(run(src).diags.map((d) => [d.code, d.span.start])).toEqual([
+      ["E-DB-BODY-STATEMENT", src.indexOf("@n = match")],
+      ["E-BIGINT-NOT-IN-SCRML", src.indexOf("10n")],
+    ]);
+  });
   test("`<db>` body: source order — the refusal at the literal, before the report when it starts the statement", () => {
     const s1 = db("        @n = 10n;");
     expect(run(s1).diags.map((d) => [d.code, d.span.start])).toEqual([
