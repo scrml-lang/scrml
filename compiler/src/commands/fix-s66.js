@@ -4925,6 +4925,14 @@ export function fixS66(source, opts = {}) {
         for (const text of new Set([x.raw, x.bodyRaw])) if (typeof text === "string") textLocal(text, at, unit);
         return;
       }
+      // a template literal impl#1 holds as ONE `lit` (`raw`: the whole backtick text) — its `${ … }`
+      // interiors are code it never parsed into nodes, so a lambda there (`a${ [1].map((x) => { const v
+      // = x }) }b`) was read by nothing (#2325 r2 item 5b, review cli/tmpl-interp-lambda2). Read with the
+      // same text reader: `scanCodeText` reads each `${ … }` as code and blanks the literal chunks (a
+      // chunk holding a separator then a declaration keyword is re-read — an over-read refuses more).
+      // Every declaration in an interior is inside a function body (an expression holds no statement),
+      // so a local.
+      if (x.kind === "lit" && x.litType === "template" && typeof x.raw === "string" && x.raw.includes("${")) textLocal(x.raw, at, unit);
       // a component body impl#1 holds only as TEXT (S488 r3 LOW-3, q9 C1–C3: a `component-def` `raw`, an
       // `export const C = <…>`): each `${ … }` in it is a body — its `const` / `let` / `type` / nested
       // function / `catch` read like any text-held body: the whole body from its first `${` on, in one

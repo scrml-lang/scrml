@@ -4948,6 +4948,34 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2325 r2 item 5b (pre-existing, review cli/tmpl-interp-lambda2): impl#1 holds a template literal as ONE
+  // `lit` whose `raw` is the whole backtick text — a lambda inside a `${ … }` interior was read by nothing,
+  // so its `const v` let `v` be written (outside a template the same lambda refuses). The interiors are now
+  // read by the text reader: in a function body, at file scope, in an attribute value, nested templates.
+  test("r2 5b: a lambda's `const v` / `let v` inside a template's `${}` refuses `v`, every mode; another name blocks nothing", () => {
+    const what = "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text";
+    const cases = [
+      ["fn body", "${ function h() { const s = `a${ [1].map((x) => { const v = x; return v }) }b`; return s } }"],
+      ["file scope", "${ const s = `a${ [1].map((x) => { const v = x; return v }) }b` }"],
+      ["attribute", "<p title=${ `a${ [1].map((x) => { const v = x; return v }) }b` }>x</p>"],
+      ["nested template", "${ function h() { const s = `a${ `b${ [1].map((x) => { let v = x; return v }) }` }c`; return s } }"],
+    ];
+    for (const [label, tail] of cases) {
+      const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
+      for (const twin of [false, true]) {
+        const r = run(src, twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 5: ${what}`)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+    for (const twin of [false, true]) {
+      const r = run("<program>\n<v> = 1\n<w> = \"a\"\n<p>${@v}</p>\n${ function h() { const s = `a${ [1].map((x) => { const w = x; return w }) }b`; return s } }\n</program>\n", twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      expect(r.output).toContain("<v:number=1/>");
+    }
+  });
+
   // #2325 r2 item 3 (review mutant N1 — `TEXT_TRIGGER_ONLY_KW` emptied): `class` is a re-read trigger. A
   // literal region whose only declaration-ish word after its first separator is `class` is still read as
   // code, so the `const v` BEFORE that separator is read (an over-read of string text — it refuses more;
