@@ -1,0 +1,9 @@
+// §18.2 (Amendment S488, Q9) — with no arm-bearing brace block before the statement boundary, `match` followed by
+// `-` is the identifier: `match - n` is a subtraction (10 - 3).
+<program>
+    function f(n: int) -> int {
+        const match = 10;
+        return match - n;
+    }
+    <p id="r">${f(3)}</p>
+</program>

@@ -1,0 +1,12 @@
+// §66.2.2 O31 / §66.13.2 (S488 Q1-S1) — a `single` enum own value with no initializer that carries a transition
+// graph starts at its first state-child's variant (W-ENGINE-INITIAL-MISSING); a write follows the graph.
+<program>
+    type Phase:enum = { Idle, Done }
+    <phase:Phase single>
+        <Idle rule=.Done/>
+        <Done rule=.Idle/>
+    </>
+    function finish() { @phase = .Done; }
+    <button id="b" onclick=finish()>go</button>
+    <p id="c">${@phase == .Done ? "done" : "idle"}</p>
+</program>

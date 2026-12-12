@@ -201,7 +201,7 @@ A vendored plain-JavaScript library (ESM) is imported with a relative path inste
 
 If your external code is not JavaScript at all — Go, Rust, Python, etc. — the specified pattern is a sidecar: nest a `<program name="…" lang="…">` that declares, in scrml types, the functions the sidecar exports, and import them with `use foreign:` at the top level of the outer program:
 
-<!-- gate: spec-ahead [E-BOOTSTRAP-UNSUPPORTED×2, E-SCOPE-010(Features)] — the bootstrap has no nested <program> (sidecar; it reads the inner Features as a second binding of the name in one file, E-SCOPE-010) and no use foreign: declaration yet -->
+<!-- gate: spec-ahead [E-BOOTSTRAP-UNSUPPORTED×2] — the bootstrap has no nested <program> (sidecar) and no use foreign: declaration yet (the inner Features is in the nested program's own name scope, §4.12.1 — not a second binding of the name, S488 Q6) -->
 ```scrml
 <program>
   type Features:struct = { values: number[], modelId: string }   // declared on both sides: a type does not cross a <program> boundary (§40.4)
