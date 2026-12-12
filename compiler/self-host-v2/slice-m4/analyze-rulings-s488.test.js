@@ -223,3 +223,25 @@ describe("Q8 — a `single` owner is no multi-instance declaration (r1 LOW-2)", 
     expect(r.map((d) => d.code)).not.toContain("E-DECL-STATE-CHILD");
   });
 });
+
+// r1 (#2321 review LOW-3) — Q6: "a nested `<program>` is its own name scope for E-NAME-COLLIDES-STATE and E-SCOPE-010"
+// (ruling:user-voice-scrml.md-S488-s487-qs-your-recs); §4.12.1 "consider only the innermost enclosing `<program>` unit".
+// The file still gets E-BOOTSTRAP-UNSUPPORTED for the nested program (not in the bootstrap).
+describe("Q6 — a nested `<program>` is its own unit for the cell-name checks (r1 LOW-3)", () => {
+  const NESTED = "a nested `<program>` (§4.12";
+  test("a body-top `const` of a worker beside the parent's cell: no E-SCOPE-010", () => {
+    const r = errs(`<program>\n<program name="w">\n\${ const result = 3; }\n</>\nlet <result:number=0/>\n<p>\${@result}</p>\n</program>\n`);
+    expect(r.map((d) => d.code)).not.toContain("E-SCOPE-010");
+    expect(r.map((d) => d.code)).not.toContain(C);
+    expect(r.some((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes(NESTED))).toBe(true);
+  });
+  test("a worker function-body local and nested function beside the parent's cell: no E-NAME-COLLIDES-STATE", () => {
+    const r = errs(`<program>\n<program name="w">\n\${\nfunction calc(n: number) -> number { const result = n * 2; function total() -> number { return 1; } return result + total(); }\n}\n</>\nlet <result:number=0/>\nlet <total:number=0/>\n<p>\${@result}\${@total}</p>\n</program>\n`);
+    expect(r.map((d) => d.code)).not.toContain(C);
+    expect(r.some((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes(NESTED))).toBe(true);
+  });
+  test("the same names in the parent's own unit are still judged", () => {
+    expect(codes(`<program>\n\${ const result = 3; }\nlet <result:number=0/>\n<p>\${@result}</p>\n</program>\n`)).toContain("E-SCOPE-010");
+    expect(codes(`<program>\nfunction calc(n: number) -> number { const result = n * 2; return result; }\nlet <result:number=0/>\n<p>\${@result}\${calc(1)}</p>\n</program>\n`)).toContain(C);
+  });
+});

@@ -33188,6 +33188,17 @@ structuralOwner refuses `<schema>` (§39) and `topProgramAttrDiags` / `resolveDb
 analyze.scrml (~2111) refuses a nested `<program>`, and `restart=` / `max-restarts=` / `within=` are refused nested-program attributes; `when message from <#worker>` gives E-PARSE-ITEM. Honest refusals, invisible to gap tooling. Probes `docs/changes/s473-spec-coverage/probes/part-4/D/worker.scrml`, `worker-when.scrml`. Audit source: P4 §43, §46, §41.8.
 
 **Rule to apply when this is built (S488 Q6, ruling:user-voice-scrml.md-S488-s487-qs-your-recs; SPEC §4.12.1, §43.3, §7.6):** name checks against cells and file-scope bindings — E-NAME-COLLIDES-STATE (§6.1.3) and E-SCOPE-010 (§7.6) — consider only the `<program>` unit that most closely encloses the name. A worker's function-body local named like a PARENT cell is no collision, nor is a parent local named like a worker cell; a file-scope name is bound once per unit, not once per file. Today the bootstrap refuses the nested `<program>` whole and ALSO judges the worker's locals against the parent's cells (measured S488, `~/.cache/scrml/review/s488-qverify/q6/wlocal.boot.scrml`: E-BOOTSTRAP-UNSUPPORTED for the nested program plus E-NAME-COLLIDES-STATE for `const result` beside the parent's `<result>`) — a cascade under an already-refused construct, but the build must key `programInfo` / `programCellScope` / `fileNames` per unit. Conformance pin: `scope/nested-program-local-beside-parent-cell-neg` (bootstrap UNSUPPORTED until built; impl#1 PASS).
+
+**Partly applied S488 r1 (s488-analyze-rulings, #2321 review LOW-3).** The cell-name and file-scope clash walks now key the
+`<program>` unit (`analyze.scrml` `nestedProgramAt`): a name written inside a nested `<program>` is not judged against the
+file's (top unit's) program cells — `localCellClash`, the nested-function check in `resolveLocalFn`, `runCellClash`,
+`binderCellClash`, `eachAsCellClash` — and `fileNameClashes` pairs two file-scope bindings (a body-top local, a constant, a
+type, a declaration, a cell) only within one unit (`bindingsClash`). So the measured cascade above is gone: the file gets the
+nested-program E-BOOTSTRAP-UNSUPPORTED alone (pinned in `compiler/self-host-v2/slice-m4/analyze-rulings-s488.test.js`).
+**Residue (not built; the nested program stays refused whole, so each only adds or drops a cascade on an already-refused
+file):** (1) two top-level `function`s of one name, one in a nested program and one in its parent, are still E-SCOPE-010
+(`dupFns` and the `fn` case of `reportedElsewhereAt` compare files, not units); (2) nothing inside a nested program is judged
+against the NESTED program's own cells (the bootstrap builds no cell table per unit) — both belong to this gap's build.
 <!-- @gap id=g-boot-nested-program-workers-unbuilt-s473 sev=LOW status=open locus=compiler/self-host-v2/analyze.scrml(nestedProgramDiags ~2111) prov=audit:s473-spec-coverage(P4_§43+_§46+_§41.8) -->
 
 ### g-boot-middleware-attrs-unbuilt-s473 — the §40.2 compiler-auto middleware attributes (cors / log / headers / csrf / ratelimit / idempotency-store / auth) are refused by name, with no gap — `NEW S473; LOW; open`
