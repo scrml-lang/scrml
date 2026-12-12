@@ -941,6 +941,61 @@ function literalHiddenBinders(raw) {
 }
 
 /**
+ * The keywords the CONSERVATIVE SUPERSET reading (`supersetTextBinders`) takes a binder after: every
+ * `TEXT_BINDER_KW` keyword, `class` (its name), and `type` (a block-local `type v:` — `textTypeNames`).
+ */
+const SUPERSET_BINDER_KW = Object.freeze([...TEXT_BINDER_KW.decl, ...TEXT_BINDER_KW.fn, ...TEXT_BINDER_KW.catch, "class", "type"]);
+const SUPERSET_KW_RE = new RegExp(`(?<![\\w$])(${kwAlt(SUPERSET_BINDER_KW)})(?![\\w$])`, "g");
+
+/**
+ * The CONSERVATIVE SUPERSET reading of a piece of TEXT impl#1 holds unparsed (#2325 r3 — a `bare-expr`'s
+ * `expr`, an escape hatch's / template's / component body's text): every name that FOLLOWS a binder
+ * keyword token anywhere in the text — literal boundaries, bracket depth and statement separators are
+ * ignored, so no misread of impl#1's lexer (a regex read as a division, an escaped `\n` / `\r` it wrote
+ * into a string it re-quoted, a lost backslash, an unbalanced bracket) can hide a binder from it.
+ *
+ * Escape sequences are read first: `\uXXXX` / `\u{…}` / `\xXX` as the character they spell, any other
+ * `\c` as a space (an escaped line break `\n` separates words: `…\nconst v` is `… const v`). Then, after
+ * each `SUPERSET_BINDER_KW` keyword (and any `*`, `(` and blanks): a name, or the names of a destructuring
+ * pattern `{ … }` / `[ … ]` (`patternTextNames`: a field key `k:`, a member `.x` and a cell read `@x` bind
+ * nothing; its brackets counted on the raw text; unclosed → to the text's end). After a
+ * declarator keyword (`const` / `let` / `lin` / `var`), the name after each later `,` up to the next `;`
+ * (a declarator list `const a = 1, v = 2`; a line break does not end it — `const a = 1,\n v = 2` is one
+ * list in JS). Residue: a `;` inside a literal in an earlier declarator's initializer (`const a = ";",
+ * v = 2`) ends this list reading early — the precise readings read that list as code.
+ *
+ * An over-read — prose in a string (`"let me"`), a `type` word — only refuses more. The precise readings
+ * (`literalHiddenBinders`, `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
+ */
+function supersetTextBinders(raw) {
+  const text = String(raw ?? "").replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g, (m, a, b, c) => {
+    const hex = a ?? b ?? c;
+    if (hex === undefined) return " ";
+    const cp = parseInt(hex, 16);
+    return cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+  });
+  const names = [];
+  const takeAt = (i) => {
+    while (i < text.length && /[\s*(]/.test(text[i])) i++;
+    if (text[i] === "{" || text[i] === "[") {
+      patternTextNames(text.slice(i, closeBracketAt(text, i)), names);
+      return;
+    }
+    const id = /^[A-Za-z_$][\w$]*/.exec(text.slice(i));
+    if (id) names.push(id[0]);
+  };
+  for (const m of text.matchAll(SUPERSET_KW_RE)) {
+    const from = m.index + m[0].length;
+    takeAt(from);
+    if (!TEXT_BINDER_KW.decl.includes(m[1])) continue;
+    const semi = text.indexOf(";", from);
+    const end = semi < 0 ? text.length : semi;
+    for (let k = text.indexOf(",", from); k >= 0 && k < end; k = text.indexOf(",", k + 1)) takeAt(k + 1);
+  }
+  return names;
+}
+
+/**
  * `sepThenDecl` over the depth-0 code of a blanked reading `t`: every character inside a `(…)` / `[…]` /
  * `{…}` is read as a space (the bracket itself kept). A `}` / `)` / `]` with no opener in `t` (the text
  * of a statement impl#1 cut mid-block ends in its block's `}`) is a depth-0 character — the depth stays 0.
@@ -4744,10 +4799,13 @@ export function fixS66(source, opts = {}) {
   // text read both ways — `literalHiddenBinders`): `${unit}\0${name}` → { name, unit, at: [{ off, inBody }] }.
   // Refused in every mode, by a reason that names the doubt — never a misparse or a duplicate it cannot show.
   const hiddenDecls = new Map();
-  const addHidden = (name, off, inBody, unit) => {
+  // `sup`: read ONLY by the superset reading (#2325 r3 — `supersetTextBinders`)
+  const addHidden = (name, off, inBody, unit, sup = false) => {
     const key = `${unit}\0${name}`;
     const e = hiddenDecls.get(key) ?? { name, unit, at: [] };
-    if (!e.at.some((a) => a.off === off)) e.at.push({ off, inBody });
+    const had = e.at.find((a) => a.off === off);
+    if (had) had.sup = had.sup && sup;
+    else e.at.push({ off, inBody, sup });
     hiddenDecls.set(key, e);
   };
   /**
@@ -4758,8 +4816,31 @@ export function fixS66(source, opts = {}) {
   const keywordHeadBinders = (n) => typeof n.variable === "string" && TEXT_BINDER_KW.decl.includes(n.variable) && typeof n.iterable === "string"
     ? textLocalBinders(`${n.variable} ${n.iterable}`).names : [];
   const IMPL1_COLLIDES = new Set(["const-decl", "let-decl", "lin-decl", "tilde-decl"]);
+  /**
+   * The declarations impl#1 splits off a keyword it does not know as one (#2325 r3 LOW-1): `var v = 1` is held
+   * as a `bare-expr` `var` (an escape hatch: impl#1 raises E-SCOPE-001 on it) then a `tilde-decl` `v`. The
+   * twin's error there is not the one impl#2 raises (E-NAME-COLLIDES-STATE), so the local is never let
+   * through in twin mode: every node right after a `bare-expr` whose text ENDS in a binder keyword.
+   */
+  const kwSplitDecls = new WeakSet();
+  const kwEndRe = new RegExp(`(?<![\\w$])(?:${kwAlt(TEXT_BINDER_KW.decl)})\\s*$`);
+  {
+    const seenArr = new WeakSet();
+    const scan = (x) => {
+      if (!x || typeof x !== "object" || seenArr.has(x)) return;
+      seenArr.add(x);
+      if (Array.isArray(x)) {
+        for (let k = 1; k < x.length; k++) {
+          const p = x[k - 1];
+          if (p?.kind === "bare-expr" && typeof p.expr === "string" && kwEndRe.test(p.expr) && x[k] && typeof x[k] === "object") kwSplitDecls.add(x[k]);
+        }
+      }
+      for (const [k, v] of Object.entries(x)) if (k !== "span" && v && typeof v === "object") scan(v);
+    };
+    scan(ast);
+  }
   /** impl#1 raises E-NAME-COLLIDES-STATE on this local binding of a cell's name (twin mode, above). */
-  const impl1Collides = (n) => IMPL1_COLLIDES.has(n.kind) || (n.kind === "for-stmt" && typeof n.variable === "object" && n.variable !== null);
+  const impl1Collides = (n) => !kwSplitDecls.has(n) && (IMPL1_COLLIDES.has(n.kind) || (n.kind === "for-stmt" && typeof n.variable === "object" && n.variable !== null));
   /**
    * Under an attribute's `${…}` value (impl#1 holds it as an `expr` node whose `stmts` it parsed: an
    * inline handler block `onclick=${ a = 1; v = 2 }`). impl#1 does NOT check a handler body for
@@ -4843,6 +4924,9 @@ export function fixS66(source, opts = {}) {
       const tb = literalHiddenBinders(n.expr);
       const inBody = !fileScopeAt(stack) || inBlock(stack);
       for (const name of new Set([...tb.names, ...tb.fns])) if (cellNames.has(name)) addHidden(name, off, inBody, unitAt(stack));
+      // #2325 r3: the conservative superset reading — every name after a binder keyword anywhere in the
+      // text, literal boundaries / brackets / separators / escapes ignored — ADDS possibly-hidden names
+      for (const name of new Set(supersetTextBinders(n.expr))) if (cellNames.has(name)) addHidden(name, off, inBody, unitAt(stack), true);
       for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true }, unitAt(stack));
     }
     if (!OTHER_KINDS[n.kind]) return;
@@ -4892,6 +4976,10 @@ export function fixS66(source, opts = {}) {
       for (const name of new Set(textTypeNames(text))) if (cellNames.has(name)) addLocal(name, { off: at, what: "a `type` declared in a block", collides: false, undecided: true }, unit);
       // S488 Q3: a `function` / `fn` in a body impl#1 holds as text is nested in that body — decided
       for (const name of new Set(tb.fns)) if (cellNames.has(name)) addLocal(name, { off: at, what: "a function nested in a body impl#1 holds as text (a lambda / handler / `switch` case)", collides: false, undecided: false }, unit);
+      // #2325 r3: the conservative superset reading of the same text (`supersetTextBinders`) — a name a
+      // misread literal / escape hides from the readings above is refused as possibly hidden (every
+      // declaration in a text-held body is inside a body)
+      for (const name of new Set(supersetTextBinders(text))) if (cellNames.has(name)) addHidden(name, at, true, unit, true);
     };
     /** A C-style header's text `( init ; cond ; update )` from just past the init's depth-0 `;` ("" when none). */
     const afterInit = (raw) => {
@@ -4966,6 +5054,9 @@ export function fixS66(source, opts = {}) {
     block(first?.node.isConst ? "const-cell" : "rhs-decl", offs[0],
       `${offs.length} declarations of \`${name}\` at file scope (lines ${offs.map((o) => lineOf(src, o)).join(", ")}${imported}) — a file-scope name is bound once in its file (SPEC §7.6: E-SCOPE-010, duplicate binding in file scope); rename one — every declaration left untouched`);
   }
+  // the name scopes whose local blocker below is reported — a name ONLY the superset reading (#2325 r3)
+  // reads as possibly hidden there is not reported a second time (the cell is refused by that blocker)
+  const localBlocked = new Set();
   // A local named like a cell (§6.1.3, above): one blocker per name, at the cell's first declaration.
   // S488 Q6: a local collides only with a cell of its own name SCOPE (its innermost `<program>` — `unitAt`)
   for (const { name, unit, locals } of declMode ? localDecls.values() : []) {
@@ -4973,6 +5064,7 @@ export function fixS66(source, opts = {}) {
     if (cells.length === 0) continue;
     // twin mode: impl#1 rejects every one of these locals itself — rewrite, and the error carries (above)
     if (opts.allowNonCompiling && locals.every((l) => l.collides)) continue;
+    localBlocked.add(`${unit}\0${name}`);
     for (const d of cells) dupDecls.add(d.node);
     for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
     const at = [...new Set(locals.map((l) => l.off))].sort((a, b) => a - b);
@@ -4996,6 +5088,7 @@ export function fixS66(source, opts = {}) {
   // at the cell's first declaration, in every mode (twin included — whether impl#1 or impl#2 sees a
   // declaration there is exactly what the tool cannot tell).
   for (const { name, unit, at } of declMode ? hiddenDecls.values() : []) {
+    if (localBlocked.has(`${unit}\0${name}`) && at.every((a) => a.sup)) continue;
     const cells = plainCells.filter((d) => d.node.name === name && unitAt(d.stack) === unit).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
     if (cells.length === 0) continue;
     for (const d of cells) dupDecls.add(d.node);

@@ -2999,6 +2999,14 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   ];
   const CODE = "§6.1.3: E-NAME-COLLIDES-STATE"; // the verify mode also reports impl#1's own E-NAME-COLLIDES-STATE (cannot verify)
   const TEXT_WHAT = "a `const` / `let` / `lin` / `var` in a body impl#1 holds as text (a lambda / handler / `switch` case)";
+  // #2325 r3: declaration TEXT in a literal / comment of a text-held body — the precise readings read no local
+  // there (no §6.1.3 local blocker), but the conservative superset reading (a binder keyword then a name,
+  // literal boundaries ignored) refuses the cell as POSSIBLY hidden, in every mode: an over-read, the safe direction
+  const supersetOnly = (label, r) => {
+    const d = r.blockers.filter((b) => b.reason.includes("cell `v`"));
+    expect([label, d.length, d.every((b) => b.reason.includes("a declaration of `v` may be hidden") && !b.reason.includes(CODE))]).toEqual([label, 1, true]);
+    expect([label, /<v[:=]/.test(r.output)]).toEqual([label, false]);
+  };
   // [local, what, verdict] — verdict: "collides" (impl#1 itself raises E-NAME-COLLIDES-STATE: let
   // through in twin mode only), "local" (§6.1.3 E-NAME-COLLIDES-STATE, but impl#1 compiles it or rejects it
   // with another code: refused in EVERY mode), "undecided" (no ruling decides it: refused in every mode,
@@ -3181,8 +3189,10 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(d[0].reason).toContain("(a `catch` parameter: no ruling decides it");
   });
 
-  test("a parameter / a read in a lambda / a local of another name / a declaration in a string: the cell is rewritten (§6.1.3 ⚑ OPEN: parameters are not refused)", () => {
-    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { const w = v; return w }", "const f = () => { @v = \"y\" }", "const f = () => { const s = \"const v = 1\" }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }", "const f = () => { const { v: w } = { v: 1 } }", "const f = () => { const w = 1; return [w, v] }"]) {
+  test("a parameter / a read in a lambda / a local of another name: the cell is rewritten (§6.1.3 ⚑ OPEN: parameters are not refused); a declaration in a string: superset-refused only", () => {
+    const sp = "const f = () => { const s = \"const v = 1\" }";
+    supersetOnly(sp, fix(wrapP(`\${ ${sp} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false }));
+    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { const w = v; return w }", "const f = () => { @v = \"y\" }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }", "const f = () => { const { v: w } = { v: 1 } }", "const f = () => { const w = 1; return [w, v] }"]) {
       const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
       expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
@@ -3192,8 +3202,11 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   // #2300 r1: decoys the text read must not take for a binding of `v` — a regex literal / a
   // single-quoted string holding declaration text (NIT-1's `/let v/`), a cell read in a pattern default
   // (NIT-1), a member in a pattern default (mutant R3)
-  test("#2300 r1 decoys: regex / single-quoted declaration text, `@v` / `o.v` in a pattern default: the cell is rewritten", () => {
-    for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }", "<button onclick=${ () => { /* const v = 1 */ return 1 } }>b</button>"]) {
+  test("#2300 r1 decoys: regex / single-quoted declaration text is no local (superset-refused only); `@v` / `o.v` in a pattern default: the cell is rewritten", () => {
+    for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "<button onclick=${ () => { /* const v = 1 */ return 1 } }>b</button>"]) {
+      supersetOnly(pre, fix(srcOf(pre), { verify: false }));
+    }
+    for (const pre of ["const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }"]) {
       const r = fix(srcOf(pre), { verify: false });
       expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
@@ -3209,10 +3222,11 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     }
   });
 
-  test("#2300 r1 (mutant R2): a line comment holding declaration text in a handler is blanked", () => {
+  test("#2300 r1 (mutant R2): a line comment holding declaration text in a handler is blanked — no local (superset-refused only)", () => {
     const r = fix(wrapP(`<button onclick=\${ () => {\n  // const v = 1\n  return 1\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
-    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
-    expect(r.output).toContain(`<v="x"/>`);
+    expect(r.blockers.filter((b) => b.reason.includes(CODE))).toEqual([]);
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).map((b) => b.reason.includes("a declaration of `v` may be hidden"))).toEqual([true]);
+    expect(r.output).not.toMatch(/<v[:=]/);
   });
 
   test("#2300 r1 (mutant R4): a name ending in `let` / `const` / `lin` is not the keyword (`tablet` before a line starting `v`)", () => {
@@ -3221,10 +3235,14 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(r.output).toContain(`<v="x"/>`);
   });
 
-  test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is not a binder", () => {
+  test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is no local (the superset reads a list to its `;`: possibly hidden only)", () => {
     const r = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
-    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
-    expect(r.output).toContain(`<v="x"/>`);
+    expect(r.blockers.filter((b) => b.reason.includes(CODE))).toEqual([]);
+    expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).map((b) => b.reason.includes("a declaration of `v` may be hidden"))).toEqual([true]);
+    // with a `;` ending the first line the superset's list ends there: the cell is rewritten
+    const r1 = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1;\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    expect(r1.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
+    expect(r1.output).toContain(`<v="x"/>`);
     // the same names on one declarator line: `v` IS a binder
     const r2 = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1, v = 2\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
     expect(r2.blockers.filter((b) => b.reason.includes(CODE)).length).toBe(1);
@@ -3278,7 +3296,7 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   // #2300 r2: decoys — a regex literal holding declaration text (no separator before it) the scan must
   // still read as a regex; each kills a mutant of the regex-prefix / class / escape / line / member /
   // template rules (a mutant reads the regex as a division and the `let v` as a binder)
-  test("#2300 r2 decoys: a regex after `!` `;` `{` `--` a string, a member / cell / `of` named like a keyword; a class, an escape; `${…}` braces: the cell is rewritten", () => {
+  test("#2300 r2 decoys: a regex after `!` `;` `{` `--` a string, a member / cell / `of` named like a keyword; a class, an escape; `${…}` braces: no local (superset-refused only)", () => {
     for (const pre of [
       "const f = (s) => { const k = !/let v/.test(s); return k }", // M1
       "const f = (s, x) => { x = 1; /let v/.test(s); return 1 }", // M2
@@ -3296,9 +3314,7 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
       "const f = () => { const t = `${ \"`\" } let v = 1`; return t }", // a `${…}` is code
       "const f = (g) => { const t = `${ g({ a: 1 }) } let v = 1`; return t }", // its `{ }` depth
     ]) {
-      const r = fix(srcOf(pre), { verify: false });
-      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
-      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+      supersetOnly(pre, fix(srcOf(pre), { verify: false }));
     }
   });
 
@@ -3406,9 +3422,8 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   });
   test("#2300 r3 NIT-1: a `${…}` nested past the cap reads the rest as code — a template's `v` there refuses (over-refusal, fail closed); under the cap it is text", () => {
     const nest = (k) => `const f = () => { const t = ${"`${".repeat(k)}\`let v = 1\`${"}`".repeat(k)}; return t }`;
-    const under = fix(srcOf(nest(3)), { verify: false });
-    expect(under.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
-    expect(under.output).toContain(`<v="x"/>`);
+    // under the cap: no local (the superset reading still refuses it as possibly hidden — #2325 r3)
+    supersetOnly("under", fix(srcOf(nest(3)), { verify: false }));
     const past = fix(srcOf(nest(20)), { verify: false });
     expect(past.blockers.filter((b) => b.reason.includes("cell `v`")).length).toBe(1);
     expect(past.output).not.toMatch(/<v[:=]/);
