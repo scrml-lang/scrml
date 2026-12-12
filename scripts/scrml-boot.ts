@@ -1502,6 +1502,11 @@ async function dev(file: string, opts: { outDir?: string; port: number; format: 
     if (bare === null) bare = (await import(pathToFileURL(SERVER_RUNTIME).href)).server({}, []);
     return bare!;
   }
+  // s488-rulings-a-fu (#2319 r1 review LOW-A): the health route before any successful compile —
+  // there is no program yet, with or without a server module — is the runtime's 503
+  async function healthUnavailable(req: Request): Promise<Response> {
+    return (await import(pathToFileURL(SERVER_RUNTIME).href)).healthUnavailable({}, req);
+  }
   const clients = new Set<ReadableStreamDefaultController>();
   const watchers = new Map<string, ReturnType<typeof watch>>();
 
@@ -1617,7 +1622,15 @@ async function dev(file: string, opts: { outDir?: string; port: number; format: 
           // "Every emitted server SHALL answer `GET /_scrml/health`" — and the dev server stands in
           // for the program's server when the program has none: it answers the route as a server
           // with no routes and no database does (the runtime's own `server`, one implementation)
-          if (url.pathname === "/_scrml/health") return (await bareServer()).fetch(req);
+          // s488-rulings-a-fu (#2319 r1 review LOW-A): only once a compile has succeeded and built
+          // no server module (`current !== null`, and `server === null` because `!current.server`).
+          // Before any successful compile — the first build failed, or built a `kind="tool"`
+          // program, whatever server module the program would have — it answers 503 (§47.14).
+          // Before: 200 `{ status: "ok" }` with nothing served.
+          if (url.pathname === "/_scrml/health") {
+            if (current === null || current.server) return healthUnavailable(req);
+            return (await bareServer()).fetch(req);
+          }
           return new Response("this program has no server functions", { status: 404 });
         }
         return server.fetch(req);
