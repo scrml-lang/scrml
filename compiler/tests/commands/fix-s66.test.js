@@ -5083,3 +5083,95 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 });
+
+// #2325 r3 (PA direction): three rounds chased impl#1's lexer misreads shape by shape. A statement impl#1 holds
+// as text — a `bare-expr`'s `expr`, an escape hatch's / template's / component body's text — is now ALSO read
+// by a conservative superset (`supersetTextBinders`): every name after a binder keyword anywhere in the text,
+// literal boundaries / brackets / separators ignored, escapes decoded. A cell name read there is refused as
+// possibly hidden, in every mode. Shapes: the r2 review's cli/ files, its c7 probes, a sample of its sweep2.
+describe("§38j #2325 r3 — the conservative superset reading of text impl#1 holds", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const F = (s) => P(`\${ function h(s) { ${s} } }`);
+  const HIDDEN = "a declaration of `v` may be hidden inside the text of the statement";
+  const LOCAL = "cell `v` (line 2) beside a local of its name in a block / function body";
+  const refused = (label, src, expectReason = HIDDEN) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(expectReason)]);
+    }
+  };
+
+  test("HIGH-1 / HIGH-2: the review's cli/ shapes — an escaped `/` before `(` / `[`, an escaped line break, a `}` then an escape — refuse `v`, every mode", () => {
+    const cases = [
+      ["esc-slash-x-paren-c", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const v = 2; return v`)],
+      ["esc-slash-x-brack-c", F(String.raw`if (s) { s.trim() } /\/x\[/.test(s) ; const v = 2; return v`)],
+      ["nl-esc-slash-quote-c", F("if (s) { s.trim() } /\\/'/.test(s)\n const v = 2\n return v")],
+      // LOW-2 (mutant O7): a `}` closing the outer block, then the misread
+      ["r10-close-then-esc", F(String.raw`if (s) { if (s) { s.trim() } /\/x\(/.test(s) ; s.trim() } const v = 2; return v`)],
+    ];
+    for (const [label, src] of cases) refused(label, src);
+  });
+
+  test("HIGH-1 / HIGH-2: the review's c7 probes — `let` / `fn` / a `\"` quote / file scope / a quote after the `}` — refuse `v`, every mode", () => {
+    const cases = [
+      ["esc_x_paren_let", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; let v = 2; return v`)],
+      ["esc_x_paren_fn", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; fn v() { return 1 }`)],
+      ["nl_esc_dq", F("if (s) { s.trim() } /\\/\"/.test(s)\n let v = 2\n return v")],
+      ["file_esc_x_paren", P("${" + String.raw` if (@v) { @v } /\/x\(/.test("a") ; const v = 2 }`)],
+      ["r10_close_then_q", F(String.raw`if (s) { if (s) { s.trim() } /\/x'/.test(s) ; s.trim() } const v = 2; return v`)],
+    ];
+    for (const [label, src] of cases) refused(label, src);
+  });
+
+  test("the superset reads through escapes and lists — a `\\n` with no indentation, `const\\n v`, a declarator list, a pattern, a `class` — refuses `v`, every mode", () => {
+    const cases = [
+      // impl#1 re-quotes the run with `\n` escapes: `…\nconst v` (no blank) — the escape is decoded to a break
+      ["escaped break, no indent", F("if (s) { s.trim() } /\\/'/.test(s)\nconst v = 2\n return v")],
+      ["keyword then escaped break", F("if (s) { s.trim() } /\\/'/.test(s)\n const\n v = 2\n return v")],
+      ["declarator list", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const a = 1, v = 2; return v`)],
+      ["array pattern", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const [a, v] = [1, 2]; return v`)],
+      ["object pattern", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; let { k: v } = { k: 1 }; return v`)],
+      ["var", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; var v = 2; return v`)],
+      ["function", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; function v() { return 1 }`)],
+    ];
+    for (const [label, src] of cases) refused(label, src);
+  });
+
+  test("a sample of the review's sweep2 (cell `v` written in plain mode at bed59074f): every one refused, every mode", () => {
+    const ctx = {
+      ifblk: (r) => `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ function h(s) { if (s) { s.trim() } /${r}/.test(s) ; const v = 2; s.trim() } }\n</program>\n`,
+      ifblk_nl: (r) => `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ function h(s) { if (s) { s.trim() } /${r}/.test(s)\n const v = 2\n s.trim() } }\n</program>\n`,
+    };
+    const sample = [
+      ["ifblk", String.raw`\/x\(`], ["ifblk", String.raw`\/x\[`],
+      ["ifblk_nl", String.raw`'"\[`], ["ifblk_nl", String.raw`;'\/`], ["ifblk_nl", String.raw`;\']`],
+      ["ifblk_nl", String.raw`"\[\'`], ["ifblk_nl", "\\'\\[`"], ["ifblk_nl", String.raw`\)"\'`],
+      ["ifblk_nl", String.raw`\)\["`], ["ifblk_nl", String.raw`\/"\[`], ["ifblk_nl", String.raw`\/\[\'`],
+      ["ifblk_nl", String.raw`\[\'`], ["ifblk_nl", String.raw`]'\[`], ["ifblk_nl", "]\\'`"],
+      ["ifblk_nl", String.raw`\'\[x`], ["ifblk_nl", String.raw`]"x`],
+    ];
+    for (const [c, body] of sample) refused(`${c} /${body}/`, ctx[c](body), "`v`");
+  });
+
+  test("LOW-1: a `var v` impl#1 splits into a `var` bare-expr and a `v` declaration is refused in twin mode too (impl#1 raises E-SCOPE-001, not E-NAME-COLLIDES-STATE)", () => {
+    refused("var-fn-c", P("${ function h() { var v = 1; return v } }"), LOCAL);
+    refused("var at a block", P("${ function h(s) { if (s) { var v = 1; g(v) } } }"), LOCAL);
+    // control: a real `const v` impl#1 holds as a `const-decl` — impl#1 rejects it itself, so twin mode rewrites
+    const r = run(P("${ function h() { const v = 1; return v } }"), true);
+    expect(r.output).toContain("<v:number=1/>");
+  });
+
+  test("controls: a name after a binder keyword that is no cell, and a pattern's field key / default read, block nothing", () => {
+    for (const twin of [false, true]) {
+      const r = run(F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const w = 2; return w`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      expect(r.output).toContain("<v:number=1/>");
+      const r2 = run(F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const { v: w, a = @v } = o; return w`), twin);
+      expect([twin, reasons(r2)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+    }
+  });
+});
