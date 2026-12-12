@@ -634,14 +634,35 @@ function patternTextNames(text, out = []) {
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
 
 /**
- * A statement separator (`;` `{` `}` or a line break), then a declaration-ish word (`const` `let` `lin`
- * `var` `function` `class` `catch`). A literal starts inside an expression, so a declaration it hides
- * — one the scan misread as part of the literal — comes after a separator in it; real literal text
- * holding declaration text (`"const v = 1"`, `/let v/`, `'// const v'`) has none before it (#2300 r2).
+ * The keywords a text-held body's reading (`declTextBinders`) reads a binder after — ONE source for that
+ * reading AND for the misread-literal re-read trigger (`sepThenDecl`), so a binder kind the reading
+ * learns is re-read from a misread literal too (#2325 r1 HIGH-1: the trigger kept its own list, which
+ * lacked `fn` — a literal misread in markup or code hid a `fn v` from every reading, and the cell beside
+ * it was rewritten). `decl`: a declarator (`const v`, `let [a, v]`, `lin { v }`); `fn`: a function's
+ * name (`function v(`, `fn v(`); `catch`: a `catch (v)` parameter. (A `type v:` is read from the RAW
+ * text — `textTypeNames` — which no misread blanks.)
+ */
+const TEXT_BINDER_KW = Object.freeze({
+  decl: Object.freeze(["const", "let", "lin"]),
+  fn: Object.freeze(["function", "fn"]),
+  catch: Object.freeze(["catch"]),
+});
+const kwAlt = (kws) => kws.join("|");
+/** Words that open a declaration the reading binds nothing after — a re-read trigger only (an over-read refuses more). */
+const TEXT_TRIGGER_ONLY_KW = Object.freeze(["var", "class"]);
+/** Every `TEXT_BINDER_KW` keyword and every `TEXT_TRIGGER_ONLY_KW` word, as a whole word. */
+const SEP_THEN_DECL_KW = new RegExp(`(?:^|[^\\w$])(?:${kwAlt([...Object.values(TEXT_BINDER_KW).flat(), ...TEXT_TRIGGER_ONLY_KW])})(?![\\w$])`);
+
+/**
+ * A statement separator (`;` `{` `}` or a line break), then a declaration-ish word (`SEP_THEN_DECL_KW`:
+ * every keyword the reading binds after, and `var` / `class`). A literal starts inside an expression, so
+ * a declaration it hides — one the scan misread as part of the literal — comes after a separator in it;
+ * real literal text holding declaration text (`"const v = 1"`, `/let v/`, `'// const v'`) has none
+ * before it (#2300 r2).
  */
 const sepThenDecl = (s) => {
   const k = s.search(/[;{}\n]/);
-  return k >= 0 && /(?:^|[^\w$])(?:const|let|lin|var|function|class|catch)(?![\w$])/.test(s.slice(k + 1));
+  return k >= 0 && SEP_THEN_DECL_KW.test(s.slice(k + 1));
 };
 
 /**
@@ -797,7 +818,11 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
 }
 
 /** A `let` / `const` / `lin` keyword in code TEXT, then a name or a pattern. */
-const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
+const TEXT_DECL_KW = new RegExp(`(^|[^\\w$.])(?:${kwAlt(TEXT_BINDER_KW.decl)})\\s+(?=[A-Za-z_$[{])`, "g");
+/** A `function` / `fn` keyword in code TEXT, then the function's name (group 1) and its `(` / `<`. */
+const TEXT_FN_KW = new RegExp(`(?<![\\w$.])(?:${kwAlt(TEXT_BINDER_KW.fn)})\\s*\\*?\\s*([A-Za-z_$][\\w$]*)\\s*[(<]`, "g");
+/** A `catch` keyword in code TEXT, then its `(`. */
+const TEXT_CATCH_KW = new RegExp(`\\b(?:${kwAlt(TEXT_BINDER_KW.catch)})\\s*\\(`, "g");
 
 /**
  * The code of every `${ … }` in a piece of markup TEXT (S488 r3 LOW-3 — a component body impl#1 holds as
@@ -870,7 +895,7 @@ function textLocalBinders(raw, names = [], catches = [], depth = 0, fns = []) {
  * `function v() {}` is read the same — over-read, so it only refuses more).
  */
 function declTextBinders(t, names, catches, fns = []) {
-  for (const m of t.matchAll(/(?<![\w$.])(?:function|fn)\s*\*?\s*([A-Za-z_$][\w$]*)\s*[(<]/g)) fns.push(m[1]);
+  for (const m of t.matchAll(TEXT_FN_KW)) fns.push(m[1]);
   for (const m of t.matchAll(TEXT_DECL_KW)) {
     let i = m.index + m[0].length;
     for (;;) {
@@ -899,7 +924,7 @@ function declTextBinders(t, names, catches, fns = []) {
       while (/\s/.test(t[i] ?? "")) i++;
     }
   }
-  for (const m of t.matchAll(/\bcatch\s*\(/g)) {
+  for (const m of t.matchAll(TEXT_CATCH_KW)) {
     const open = m.index + m[0].length - 1;
     const head = t.slice(open + 1, closeBracketAt(t, open) - 1).trim();
     // a pattern (`catch ({ v })`), else the leading name (`catch (v)`, `catch (v: Error)`)

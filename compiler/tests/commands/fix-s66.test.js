@@ -4788,6 +4788,32 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2325 review r1 HIGH-1: the misread-literal re-read trigger (`sepThenDecl`) kept its own keyword list,
+  // which lacked `fn` — a literal misread in markup (an apostrophe in `don't`, a `"`, a `</p>` read as a
+  // regex) or in code (`g(a) /'/ ; …`) blanked a `fn v` and no reading saw it: `v` was written `:number`
+  // (the base per-body reading refused F1 / F4 / F6). The trigger now shares the reading's keyword source
+  // (TEXT_BINDER_KW). F7 (`http://` opens a comment) is refused by another reader; F8 (one body) never hid
+  // it — both pinned so neither can regress.
+  test("r1 HIGH-1: a `fn v` a misread literal blanks (markup or code) refuses `v`, every mode", () => {
+    const cases = [
+      ["F1 apostrophes", `\${ const C = <div>\${ @w }<p>don't</p>\${ fn v() { return 1 } }<p>won't</p></div> }`],
+      ["F4 double quote", `\${ const C = <div>\${ @w }<p>say "hi</p>\${ fn v() { return 1 } }<p>bye" now</p></div> }`],
+      ["F6 </p> as a regex", `\${ const C = <div>\${ @w }<p>a</p>\${ fn v() { return 1 } }<b/></div> }`],
+      ["F7 // in markup", `\${ const C = <div>\${ @w }<p>see http://x \${ fn v() { return 1 } }</p></div> }`],
+      ["F8 one body", `\${ const C = <div><p>don't</p>\${ fn v() { return 1 } }<p>won't</p></div> }`],
+      ["p7 code body", `\${ const C = <div>\${ g(a) /'/ ; fn v() { return 1 }; f('x') }</div> }`],
+    ];
+    for (const [label, tail] of cases) {
+      const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
+      for (const twin of [false, true]) {
+        const r = run(src, twin);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.stringContaining("<v> = 1")]);
+        if (label !== "F7 // in markup") expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 5: a function nested in a body impl#1 holds as text`)]);
+      }
+    }
+  });
+
   // #2320 re-review r3 NIT-1 (q14): the per-body reading re-scanned the body's tail once per `${}` — O(k·n).
   // The one reading is linear. Measured (best of 3, whole fixS66, twin mode) at 4000 interpolations: 1193 ms
   // one reading vs 9729 ms per-body; the bound is 5× the measured time.
