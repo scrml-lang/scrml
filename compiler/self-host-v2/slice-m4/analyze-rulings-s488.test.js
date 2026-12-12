@@ -245,3 +245,21 @@ describe("Q6 — a nested `<program>` is its own unit for the cell-name checks (
     expect(codes(`<program>\nfunction calc(n: number) -> number { const result = n * 2; return result; }\nlet <result:number=0/>\n<p>\${@result}\${calc(1)}</p>\n</program>\n`)).toContain(C);
   });
 });
+
+// r1 (#2321 review LOW-4) — one report per span: a depth-2 field with an own value AND child fields of its own gets the
+// ruled E-DECL-OWN-VALUE-BESIDE-FIELDS (O19) at its opener, not also the "nested below a child field" refusal there.
+describe("O19 at depth 2 — one report per span (r1 LOW-4)", () => {
+  test("a grandchild field with an own value and fields: E-DECL-OWN-VALUE-BESIDE-FIELDS only, at its opener", () => {
+    const src = `<card title:string="t">\n<sub:struct>\n<leaf:int=0>\nlet <ok:bool=false/>\n</>\n</>\n</>\nrenders <p>c</p>\n<program>\n<card/>\n</program>\n`;
+    const r = errs(src);
+    const at = src.indexOf("<leaf");
+    const here = r.filter((d) => d.span.start === at);
+    expect(here.map((d) => d.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
+    expect(here[0].message).toContain("`<leaf>` has an own value AND child fields (`<ok>`)");
+  });
+  test("a grandchild field WITHOUT an own value is still refused as an unbuilt depth", () => {
+    const src = `<card title:string="t">\n<sub:struct>\n<leaf:struct>\nlet <ok:bool=false/>\n</>\n</>\n</>\nrenders <p>c</p>\n<program>\n<card/>\n</program>\n`;
+    const r = errs(src);
+    expect(r.some((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED" && d.message.includes("`<leaf>` is a field nested below a child field (`sub`)"))).toBe(true);
+  });
+});

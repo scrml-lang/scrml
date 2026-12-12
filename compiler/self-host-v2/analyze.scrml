@@ -9877,9 +9877,15 @@ ${
         let what: string = "a program cell (`" + owner + "`)";
         if (where == 1) what = "a child field (`" + owner + "`)";
         for (const g of childFields(body)) {
-            let vals: string = "";
-            if (g.validators.length > 0) vals = ", its validators";
-            st = addDiag(st, file, g.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + g.name + ">` is a field nested below " + what + " — the bootstrap builds one level of fields, so `" + g.name + "` (its value" + vals + ", its children and their checks) would be dropped (INTERIM, g-boot-field-child-decl-dropped-s487; whether a valued declaration carries nested fields is ⚑ O19, §66.3). Move it up one level — a sibling of `<" + owner + ">` (a child field of the same declaration, or a program cell)");
+            // r1 (#2321 review LOW-4) — one report per span: a nested field with an own value AND fields of its own is
+            // E-DECL-OWN-VALUE-BESIDE-FIELDS at its opener (o19Diags reaches every depth — O19, ruling:user-voice-scrml.md-
+            // S488-o19-own-value-beside-fields-error: "a compile error"), the specific ruled code; it is not also refused
+            // here as a field below the one level the bootstrap builds
+            if (!ownValueBesideFields(g)) {
+                let vals: string = "";
+                if (g.validators.length > 0) vals = ", its validators";
+                st = addDiag(st, file, g.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + g.name + ">` is a field nested below " + what + " — the bootstrap builds one level of fields, so `" + g.name + "` (its value" + vals + ", its children and their checks) would be dropped (INTERIM, g-boot-field-child-decl-dropped-s487; whether a valued declaration carries nested fields is ⚑ O19, §66.3). Move it up one level — a sibling of `<" + owner + ">` (a child field of the same declaration, or a program cell)");
+            }
         }
         return st;
     }
