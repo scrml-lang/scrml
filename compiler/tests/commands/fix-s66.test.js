@@ -4871,6 +4871,13 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
       ["pattern", F(`if (s) { g() } /'/.test(s) ; let [a, v] = [1, 2]; f('x')`)],
       ["line break", F(`if (s) { g() } /'/.test(s)\n const v = 2; f('x')`)],
       ["else block", F(`if (s) { g() } else { h() } /'/.test(s) ; const v = 2; f('x')`)],
+      // a `/` inside a regex class: impl#1 reads `/[/]'/` as a regex itself, yet still holds the rest of the
+      // block — `; const v = 2 ; f("x") }` — in the same `bare-expr`; no literal hides `const v` in EITHER
+      // reading, so only the code reading reads it (r2 mutant R3). With a `\(` in the regex, a bracket count
+      // on the RAW text would put `const v` at depth 1 (r2 mutant R4b).
+      ["class slash", F(`if (s) { g() } /[/]'/.test(s) ; const v = 2; f('x')`)],
+      ["class slash dq", F(`if (s) { g() } /[/]"/.test(s) ; let v = 2; f("x")`)],
+      ["class slash paren", F(`if (s) { g() } /[/]'\\(/.test(s) ; const v = 2; f('x')`)],
     ];
     for (const [label, tail] of cases) {
       const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
