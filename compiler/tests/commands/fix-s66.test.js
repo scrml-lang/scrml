@@ -4858,6 +4858,9 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
           const r = run(src, twin);
           expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.not.stringContaining("<v:number=")]);
           expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.stringContaining("<v> = 1")]);
+          // #2325 r3: the superset reading also refuses a `catch (v)` (as possibly hidden); the precise reading
+          // still names it what it is — a `catch` parameter, undecided (r2 mutant N2)
+          if (k === "catch (v)") expect([k, c, twin, reasons(r)]).toEqual([k, c, twin, expect.stringContaining("a `catch` parameter")]);
         }
       }
     }
@@ -5163,6 +5166,39 @@ describe("§38j #2325 r3 — the conservative superset reading of text impl#1 ho
     // control: a real `const v` impl#1 holds as a `const-decl` — impl#1 rejects it itself, so twin mode rewrites
     const r = run(P("${ function h() { const v = 1; return v } }"), true);
     expect(r.output).toContain("<v:number=1/>");
+  });
+
+  test("the superset's other binder keywords — a hidden `catch (v)`, `class v`, a `type v` after an escaped break — refuse `v`, every mode", () => {
+    const cases = [
+      ["catch", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; try { f() } catch (v) { g() }; return 1`)],
+      ["class", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; class v { }; return 1`)],
+      // impl#1 re-quotes the run: `…\ntype v :` — the raw `type` reading (`textTypeNames`) sees `ntype`
+      ["type after an escaped break", F("if (s) { s.trim() } /\\/'/.test(s)\ntype v:enum = { A, B }\n return 1")],
+    ];
+    for (const [label, src] of cases) refused(label, src, "`v`");
+  });
+
+  test("O5: a lambda's `const v` inside a template's `${` with no blank (`a${[1].map(…)}b`) refuses `v`, every mode", () => {
+    refused("o5_tmpl_nospace", F("const t = `a${[1].map((x) => { const v = x; return v })}b`; return t"), LOCAL);
+  });
+
+  // The precise readings still name a hidden declaration they read: beside a real local of the same name (a
+  // lambda's `const v` elsewhere), both blockers' lines are reported — only a name the superset ALONE reads is
+  // folded into the local blocker (r2 mutants O7 / R3 / R4b: the precise reading of the bare-expr's code)
+  test("a hidden declaration the precise reading reads is reported beside a real local's blocker (r10 close-then-escape, class-slash regexes)", () => {
+    const other = "\n${ function k() { [1].forEach((x) => { const v = x }) } }";
+    const cases = [
+      ["r10-close-then-esc", String.raw`if (s) { if (s) { s.trim() } /\/x\(/.test(s) ; s.trim() } const v = 2; return v`],
+      ["class slash", "if (s) { g() } /[/]'/.test(s) ; const v = 2; f('x')"],
+      ["class slash paren", "if (s) { g() } /[/]'\\(/.test(s) ; const v = 2; f('x')"],
+    ];
+    for (const [label, body] of cases) {
+      for (const twin of [false, true]) {
+        const r = run(F(body).replace("\n</program>", `${other}\n</program>`), twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(LOCAL)]);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HIDDEN)]);
+      }
+    }
   });
 
   test("controls: a name after a binder keyword that is no cell, and a pattern's field key / default read, block nothing", () => {
