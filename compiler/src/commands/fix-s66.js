@@ -634,14 +634,35 @@ function patternTextNames(text, out = []) {
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
 
 /**
- * A statement separator (`;` `{` `}` or a line break), then a declaration-ish word (`const` `let` `lin`
- * `var` `function` `class` `catch`). A literal starts inside an expression, so a declaration it hides
- * — one the scan misread as part of the literal — comes after a separator in it; real literal text
- * holding declaration text (`"const v = 1"`, `/let v/`, `'// const v'`) has none before it (#2300 r2).
+ * The keywords a text-held body's reading (`declTextBinders`) reads a binder after — ONE source for that
+ * reading AND for the misread-literal re-read trigger (`sepThenDecl`), so a binder kind the reading
+ * learns is re-read from a misread literal too (#2325 r1 HIGH-1: the trigger kept its own list, which
+ * lacked `fn` — a literal misread in markup or code hid a `fn v` from every reading, and the cell beside
+ * it was rewritten). `decl`: a declarator (`const v`, `let [a, v]`, `lin { v }`); `fn`: a function's
+ * name (`function v(`, `fn v(`); `catch`: a `catch (v)` parameter. (A `type v:` is read from the RAW
+ * text — `textTypeNames` — which no misread blanks.)
+ */
+const TEXT_BINDER_KW = Object.freeze({
+  decl: Object.freeze(["const", "let", "lin"]),
+  fn: Object.freeze(["function", "fn"]),
+  catch: Object.freeze(["catch"]),
+});
+const kwAlt = (kws) => kws.join("|");
+/** Words that open a declaration the reading binds nothing after — a re-read trigger only (an over-read refuses more). */
+const TEXT_TRIGGER_ONLY_KW = Object.freeze(["var", "class"]);
+/** Every `TEXT_BINDER_KW` keyword and every `TEXT_TRIGGER_ONLY_KW` word, as a whole word. */
+const SEP_THEN_DECL_KW = new RegExp(`(?:^|[^\\w$])(?:${kwAlt([...Object.values(TEXT_BINDER_KW).flat(), ...TEXT_TRIGGER_ONLY_KW])})(?![\\w$])`);
+
+/**
+ * A statement separator (`;` `{` `}` or a line break), then a declaration-ish word (`SEP_THEN_DECL_KW`:
+ * every keyword the reading binds after, and `var` / `class`). A literal starts inside an expression, so
+ * a declaration it hides — one the scan misread as part of the literal — comes after a separator in it;
+ * real literal text holding declaration text (`"const v = 1"`, `/let v/`, `'// const v'`) has none
+ * before it (#2300 r2).
  */
 const sepThenDecl = (s) => {
   const k = s.search(/[;{}\n]/);
-  return k >= 0 && /(?:^|[^\w$])(?:const|let|lin|var|function|class|catch)(?![\w$])/.test(s.slice(k + 1));
+  return k >= 0 && SEP_THEN_DECL_KW.test(s.slice(k + 1));
 };
 
 /**
@@ -797,24 +818,26 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
 }
 
 /** A `let` / `const` / `lin` keyword in code TEXT, then a name or a pattern. */
-const TEXT_DECL_KW = /(^|[^\w$.])(?:const|let|lin)\s+(?=[A-Za-z_$[{])/g;
+const TEXT_DECL_KW = new RegExp(`(^|[^\\w$.])(?:${kwAlt(TEXT_BINDER_KW.decl)})\\s+(?=[A-Za-z_$[{])`, "g");
+/** A `function` / `fn` keyword in code TEXT, then the function's name (group 1) and its `(` / `<`. */
+const TEXT_FN_KW = new RegExp(`(?<![\\w$.])(?:${kwAlt(TEXT_BINDER_KW.fn)})\\s*\\*?\\s*([A-Za-z_$][\\w$]*)\\s*[(<]`, "g");
+/** A `catch` keyword in code TEXT, then its `(`. */
+const TEXT_CATCH_KW = new RegExp(`\\b(?:${kwAlt(TEXT_BINDER_KW.catch)})\\s*\\(`, "g");
 
 /**
- * The bodies of every `${ … }` in a piece of markup TEXT (S488 r3 LOW-3 — a component body impl#1 holds as
- * a string): each from just past its `${` to its closing `}`, the LATER of two readings — brackets counted
- * raw, and with the body's comments / string literals blanked (`${ "}"; const v = 1 }`) — and to the end
- * when none closes: an over-read body only refuses more. A `${` nested in one is inside that body, read
- * with it.
+ * The code of every `${ … }` in a piece of markup TEXT (S488 r3 LOW-3 — a component body impl#1 holds as
+ * a string), as ONE text: from just past its first `${` to the END of the text ("" when it has none).
+ * FAIL-CLOSED BY CONSTRUCTION (#2320 re-review r3 LOW-1): no `}` is ever taken as a body's end, so a
+ * misread literal (`g(a) /'/ ; f(")") …` — a regex after `)` read as a division, which exposes a `}` in a
+ * string) cannot close a body early and drop the declarations after it: every later body, and the markup
+ * between, is read with it. The markup is read as code too (a `</p>` may open a regex); a literal misread
+ * there that blanks a declaration holds a separator before it (each body begins past a `{`), so the
+ * scanner's region read (`blankCodeText`) reads it. An over-read only refuses more (prose `let me …` reads
+ * `me`). One linear reading — no per-body re-scan (r3 NIT-1: the per-body reading was O(k·n)).
  */
-function interpolationBodies(text) {
-  const out = [];
-  for (let i = text.indexOf("${"); i >= 0; ) {
-    const rest = text.slice(i + 1);
-    const end = i + 1 + Math.max(closeBracketAt(rest, 0), closeBracketAt(blankCodeText(rest), 0));
-    out.push(text.slice(i + 2, end));
-    i = text.indexOf("${", Math.max(end, i + 2));
-  }
-  return out;
+function interpolationText(text) {
+  const i = text.indexOf("${");
+  return i < 0 ? "" : text.slice(i + 2);
 }
 
 /**
@@ -866,13 +889,34 @@ function textLocalBinders(raw, names = [], catches = [], depth = 0, fns = []) {
 }
 
 /**
+ * The binders a code TEXT holds only inside what reads as a literal or comment — the blanked regions
+ * holding a separator then a declaration keyword (`sepThenDecl`), each read as code (`textLocalBinders`),
+ * in both readings. For a statement impl#1 MIS-PARSED (#2325 r1 audit: a `bare-expr` whose text impl#1
+ * tokenized `'/ ; const v = 2; f('` as a string), the declarations no tree node holds. The code outside
+ * every literal is not read here: what impl#1 parsed there (a lambda's body) its nodes hold, and the
+ * escape-hatch reading reads. Past the scan's depth cap: every identifier (`textLocalBinders`, fail closed).
+ */
+function literalHiddenBinders(raw) {
+  const text = String(raw ?? "");
+  const names = [], catches = [], fns = [];
+  for (const semiDivides of [false, true]) {
+    const regions = [];
+    const info = { capped: false };
+    blankCodeText(text, regions, semiDivides, info);
+    if (info.capped) return textLocalBinders(text);
+    for (const r of regions) textLocalBinders(r, names, catches, 1, fns);
+  }
+  return { names, catches, fns };
+}
+
+/**
  * `textLocalBinders` over one blanked reading `t`: its declarators' names, `catch` parameters and the
  * names of `function` / `fn` declarations (`fns` — every one in a text-held body is nested in that body:
  * S488 Q3, a nested function named like a cell is E-NAME-COLLIDES-STATE; a named function EXPRESSION
  * `function v() {}` is read the same — over-read, so it only refuses more).
  */
 function declTextBinders(t, names, catches, fns = []) {
-  for (const m of t.matchAll(/(?<![\w$.])(?:function|fn)\s*\*?\s*([A-Za-z_$][\w$]*)\s*[(<]/g)) fns.push(m[1]);
+  for (const m of t.matchAll(TEXT_FN_KW)) fns.push(m[1]);
   for (const m of t.matchAll(TEXT_DECL_KW)) {
     let i = m.index + m[0].length;
     for (;;) {
@@ -901,7 +945,7 @@ function declTextBinders(t, names, catches, fns = []) {
       while (/\s/.test(t[i] ?? "")) i++;
     }
   }
-  for (const m of t.matchAll(/\bcatch\s*\(/g)) {
+  for (const m of t.matchAll(TEXT_CATCH_KW)) {
     const open = m.index + m[0].length - 1;
     const head = t.slice(open + 1, closeBracketAt(t, open) - 1).trim();
     // a pattern (`catch ({ v })`), else the leading name (`catch (v)`, `catch (v: Error)`)
@@ -4722,6 +4766,24 @@ export function fixS66(source, opts = {}) {
       }
       return;
     }
+    // a run of statements impl#1 MIS-PARSED into one `bare-expr` (#2325 r1 audit): impl#1's tokenizer can
+    // misread a literal in code it parses — `g(a) /'/ ; const v = 2; f('x')`: the `'` opens a string to the
+    // next `'` — and hold the whole run as ONE `bare-expr` string with the declarations inside it. No tree
+    // node and no text reader saw them (a function / `if` body, file scope; every mode; base included). What
+    // its text holds inside a literal is read as code (`literalHiddenBinders`): in a body, a local (decided — impl#1 compiles the file, so refused in twin mode too; a `catch` binding
+    // undecided); at file scope, a file-scope binding (E-SCOPE-010 with the cell). An over-read — a
+    // statement's string literal holding `; const v …` — only refuses more.
+    if (n.kind === "bare-expr" && typeof n.expr === "string") {
+      const tb = literalHiddenBinders(n.expr);
+      const inBody = !fileScopeAt(stack) || inBlock(stack);
+      const what = "a declaration in a statement impl#1 mis-parsed (held as text)";
+      for (const name of new Set([...tb.names, ...tb.fns])) {
+        if (!cellNames.has(name)) continue;
+        if (inBody) addLocal(name, { off, what, collides: false, undecided: false }, unitAt(stack));
+        else { otherOffs.set(off, what); addScope(name, off, unitAt(stack)); }
+      }
+      for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true }, unitAt(stack));
+    }
     if (!OTHER_KINDS[n.kind]) return;
     const fileScope = fileScopeAt(stack);
     const local = n.kind === "for-stmt" || !fileScope || inBlock(stack);
@@ -4804,9 +4866,11 @@ export function fixS66(source, opts = {}) {
       }
       // a component body impl#1 holds only as TEXT (S488 r3 LOW-3, q9 C1–C3: a `component-def` `raw`, an
       // `export const C = <…>`): each `${ … }` in it is a body — its `const` / `let` / `type` / nested
-      // function / `catch` read like any text-held body (the markup between is not read: prose is no code)
+      // function / `catch` read like any text-held body: the whole body from its first `${` on, in one
+      // reading — the markup between is read as code too (fail closed: `interpolationText`)
       const cbody = componentBodyOf(x);
-      if (cbody !== null) for (const text of interpolationBodies(cbody)) textLocal(text, at, unit);
+      const ctext = cbody === null ? "" : interpolationText(cbody);
+      if (ctext !== "") textLocal(ctext, at, unit);
       if (Array.isArray(x.params)) for (const p of x.params) if (typeof p?.defaultValue === "string") textLocal(p.defaultValue, at, unit);
       const cStyle = x.kind === "for-stmt" && x.cStyleParts && typeof x.cStyleParts === "object";
       for (const [k, v] of Object.entries(x)) {

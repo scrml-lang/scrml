@@ -4658,6 +4658,24 @@ describe("§38f S488 r3 — relative / quoted `use` specifiers, the tree `use` r
     // prose that is no `use` declaration: nothing read
     expect(ub(`<p>we use it</p>`)).toEqual([[], false]);
   });
+
+  // #2320 re-review r3 LOW-3 (mutant M9): IMPORT_TEXT — "could this file's text hold an import / `use`?",
+  // asked of a file whose only unresolved reading is a front-end error — reads every §41.2 specifier form:
+  // `ns:path` (a space before the `:` too), a relative `./x` / `../x`, a quoted string. A hit makes the uses
+  // unknown, so the cell is refused; prose `we use it` is no hit (control).
+  test("r3 LOW-3 (M9): a front-end-error file whose text holds `use ./x` / `../x` / a quoted / `ns :` specifier refuses its cell; `we use it` does not", () => {
+    const src = (u) => P(`<page route="/">\n    <x> = 5\n<p>\${@x}</p>\n<p>${u}</p>\n</page>`);
+    for (const u of ["use ./x.scrml", "use ../x.scrml", `use "x"`, `use 'x'`, "use vendor: x", "use vendor:x"]) {
+      for (const twin of [false, true]) {
+        const r = fixS66(src(u), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([u, twin, r.output]).toEqual([u, twin, expect.not.stringContaining("<x:number=")]);
+        expect(r.output).toContain("<x> = 5");
+      }
+    }
+    for (const twin of [false, true]) {
+      expect(fixS66(src("we use it"), { rules: NO_TERMINATORS, ...opts(twin) }).output).toContain("<x:number=5/>");
+    }
+  });
 });
 
 describe("§38g S488 r3 LOW-1 — the tree `use` reader marks `bare` for every `use` impl#1 holds", () => {
@@ -4737,6 +4755,105 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
       expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 4: a type) — a type: no ruling decides it`)]);
       expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
     }
+  });
+
+  // #2320 re-review r3 LOW-1 (q13 I7 / I23): a regex after `)` read as a division exposes a `}` in a later
+  // string, which closed the body early in BOTH per-body readings (raw brackets, blanked) — `const v` after it
+  // was never read and `v` was written `:number`. A component body is now read from its first `${` to its
+  // END in one reading: no `}` ends it.
+  test("r3 LOW-1 (q13 I7 / I23): a misread literal's `}` does not end the body — `const v` after it refuses `v`, every mode", () => {
+    const cases = [
+      ["I7", `\${ const C = <div>\${ if (ok) /'/.test(s); const t = '}'; const v = 2 }</div> }`],
+      ["I23", `\${ const C = <div>\${ g(a) /'/ ; f(")"); h('x'); const v = 2 }</div> }`],
+    ];
+    for (const [label, tail] of cases) {
+      for (const twin of [false, true]) {
+        const r = run(P(tail), twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 4: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  // #2320 re-review r3 LOW-2 (q15, mutant M11): the `const v` sits in the component body's SECOND `${}` —
+  // a reading that stops after the first body (`${ @w }`) misses it
+  test("r3 LOW-2 (q15): a `const v` in a component body's SECOND `${}` refuses `v`, every mode", () => {
+    const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n\${ const C = <div>\${ @w }<b>x</b>\${ const v = 2 }</div> }\n</program>\n`;
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+      expect(r.output).toContain("<v> = 1");
+    }
+  });
+
+  // #2325 review r1 HIGH-1: the misread-literal re-read trigger (`sepThenDecl`) kept its own keyword list,
+  // which lacked `fn` — a literal misread in markup (an apostrophe in `don't`, a `"`, a `</p>` read as a
+  // regex) or in code (`g(a) /'/ ; …`) blanked a `fn v` and no reading saw it: `v` was written `:number`
+  // (the base per-body reading refused F1 / F4 / F6). The trigger now shares the reading's keyword source
+  // (TEXT_BINDER_KW). F7 (`http://` opens a comment) is refused by another reader; F8 (one body) never hid
+  // it — both pinned so neither can regress.
+  test("r1 HIGH-1: a `fn v` a misread literal blanks (markup or code) refuses `v`, every mode", () => {
+    const cases = [
+      ["F1 apostrophes", `\${ const C = <div>\${ @w }<p>don't</p>\${ fn v() { return 1 } }<p>won't</p></div> }`],
+      ["F4 double quote", `\${ const C = <div>\${ @w }<p>say "hi</p>\${ fn v() { return 1 } }<p>bye" now</p></div> }`],
+      ["F6 </p> as a regex", `\${ const C = <div>\${ @w }<p>a</p>\${ fn v() { return 1 } }<b/></div> }`],
+      ["F7 // in markup", `\${ const C = <div>\${ @w }<p>see http://x \${ fn v() { return 1 } }</p></div> }`],
+      ["F8 one body", `\${ const C = <div><p>don't</p>\${ fn v() { return 1 } }<p>won't</p></div> }`],
+      ["p7 code body", `\${ const C = <div>\${ g(a) /'/ ; fn v() { return 1 }; f('x') }</div> }`],
+    ];
+    for (const [label, tail] of cases) {
+      const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
+      for (const twin of [false, true]) {
+        const r = run(src, twin);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.stringContaining("<v> = 1")]);
+        if (label !== "F7 // in markup") expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 5: a function nested in a body impl#1 holds as text`)]);
+      }
+    }
+  });
+
+  // #2325 r1 HIGH-1 audit: every binder kind the text reading reads, behind each literal misread — in a
+  // component body (markup: an apostrophe, a `"`, a `</p>` read as a regex; code: `g(a) /'/ ;`) and in code
+  // impl#1 PARSES (a function body, an `if` body, file scope: impl#1 tokenizes `'/ ; … f('` as a string and
+  // holds the run as one `bare-expr` — no reader saw its declarations, base included). Each refuses `v`.
+  test("r1 HIGH-1 audit: each binder kind behind a literal misread (component markup / code, impl#1-parsed code) refuses `v`, every mode", () => {
+    const kinds = {
+      const: "const v = 2", "let [a, v]": "let [a, v] = [1, 2]", "let a = 1, v": "let a = 1, v = 2",
+      function: "function v() { return 1 }", fn: "fn v() { return 1 }", "catch (v)": "try { f() } catch (v) { g() }",
+      type: "type v:enum = { A, B }", "for (const v of)": "for (const v of xs) { g(v) }",
+    };
+    const ctx = {
+      apos: (d) => `\${ const C = <div>\${ @w }<p>don't</p>\${ ${d} }<p>won't</p></div> }`,
+      dq: (d) => `\${ const C = <div>\${ @w }<p>say "hi</p>\${ ${d} }<p>bye" now</p></div> }`,
+      regex: (d) => `\${ const C = <div>\${ @w }<p>a</p>\${ ${d} }<b/></div> }`,
+      code: (d) => `\${ const C = <div>\${ g(a) /'/ ; ${d}; f('x') }</div> }`,
+      fnbody: (d) => `\${ function h() { g(a) /'/ ; ${d}; f('x') } }`,
+      ifblock: (d) => `\${ if (@w) { g(a) /'/ ; ${d}; f('x') } }`,
+      filescope: (d) => `\${ g(a) /'/ ; ${d}; f('x') }`,
+    };
+    for (const [k, d] of Object.entries(kinds)) {
+      for (const [c, f] of Object.entries(ctx)) {
+        const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${f(d)}\n</program>\n`;
+        for (const twin of [false, true]) {
+          const r = run(src, twin);
+          expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.not.stringContaining("<v:number=")]);
+          expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.stringContaining("<v> = 1")]);
+        }
+      }
+    }
+  });
+
+  // #2320 re-review r3 NIT-1 (q14): the per-body reading re-scanned the body's tail once per `${}` — O(k·n).
+  // The one reading is linear. Measured (best of 3, whole fixS66, twin mode) at 4000 interpolations: 1193 ms
+  // one reading vs 9729 ms per-body; the bound is 5× the measured time.
+  test("r3 NIT-1 (q14): a component body holding 4000 `${}`s is read in under 6 s", () => {
+    const inner = Array.from({ length: 4000 }, (_, i) => `<span class="c${i}">\${ @v + ${i} }</span>`).join("\n");
+    const src = `<program>\n<v> = 1\n<p>\${@v}</p>\n\${ const C = <div>\n${inner}\n</div> }\n</program>\n`;
+    const t0 = performance.now();
+    run(src, true);
+    expect(performance.now() - t0).toBeLessThan(6000);
   });
 
   test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
