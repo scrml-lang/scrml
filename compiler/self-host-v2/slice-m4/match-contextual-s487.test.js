@@ -338,10 +338,11 @@ describe("the no-arm refusal after each kind of value end (valueEndIdx; #2290 r2
     refused(`fn f(x: string) -> string { return match x + \`a\` { }; }`);
     refused(`fn f(x: string) -> string { return match x + \`a\${x}\` { }; }`);
   });
-  test("a literal-keyword subject: `match not { }`, `match true { }`, `match false { }` (Z5)", () => {
+  test("a literal-keyword subject: `match not { }`, `match true { }`, `match false { }`, `match this { }` (Z5; #2327 r1 LOW-1)", () => {
     refused(`fn f(x: int) -> string { return match not { }; }`);
     refused(`fn f(x: int) -> string { return match true { }; }`);
     refused(`fn f(x: int) -> string { return match false { }; }`);
+    refused(`fn f(x: int) -> string { return match this { }; }`);
   });
   test("the same subjects with an arm are matches (no false refusal)", () => {
     clean(prog(`${ENUM}\n    fn f(x: string) -> string { return match x + \`a\` { "ba" :> "y", else :> "z" }; }`));
