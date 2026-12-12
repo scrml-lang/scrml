@@ -4814,6 +4814,37 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     }
   });
 
+  // #2325 r1 HIGH-1 audit: every binder kind the text reading reads, behind each literal misread — in a
+  // component body (markup: an apostrophe, a `"`, a `</p>` read as a regex; code: `g(a) /'/ ;`) and in code
+  // impl#1 PARSES (a function body, an `if` body, file scope: impl#1 tokenizes `'/ ; … f('` as a string and
+  // holds the run as one `bare-expr` — no reader saw its declarations, base included). Each refuses `v`.
+  test("r1 HIGH-1 audit: each binder kind behind a literal misread (component markup / code, impl#1-parsed code) refuses `v`, every mode", () => {
+    const kinds = {
+      const: "const v = 2", "let [a, v]": "let [a, v] = [1, 2]", "let a = 1, v": "let a = 1, v = 2",
+      function: "function v() { return 1 }", fn: "fn v() { return 1 }", "catch (v)": "try { f() } catch (v) { g() }",
+      type: "type v:enum = { A, B }", "for (const v of)": "for (const v of xs) { g(v) }",
+    };
+    const ctx = {
+      apos: (d) => `\${ const C = <div>\${ @w }<p>don't</p>\${ ${d} }<p>won't</p></div> }`,
+      dq: (d) => `\${ const C = <div>\${ @w }<p>say "hi</p>\${ ${d} }<p>bye" now</p></div> }`,
+      regex: (d) => `\${ const C = <div>\${ @w }<p>a</p>\${ ${d} }<b/></div> }`,
+      code: (d) => `\${ const C = <div>\${ g(a) /'/ ; ${d}; f('x') }</div> }`,
+      fnbody: (d) => `\${ function h() { g(a) /'/ ; ${d}; f('x') } }`,
+      ifblock: (d) => `\${ if (@w) { g(a) /'/ ; ${d}; f('x') } }`,
+      filescope: (d) => `\${ g(a) /'/ ; ${d}; f('x') }`,
+    };
+    for (const [k, d] of Object.entries(kinds)) {
+      for (const [c, f] of Object.entries(ctx)) {
+        const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${f(d)}\n</program>\n`;
+        for (const twin of [false, true]) {
+          const r = run(src, twin);
+          expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.not.stringContaining("<v:number=")]);
+          expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.stringContaining("<v> = 1")]);
+        }
+      }
+    }
+  });
+
   // #2320 re-review r3 NIT-1 (q14): the per-body reading re-scanned the body's tail once per `${}` — O(k·n).
   // The one reading is linear. Measured (best of 3, whole fixS66, twin mode) at 4000 interpolations: 1193 ms
   // one reading vs 9729 ms per-body; the bound is 5× the measured time.

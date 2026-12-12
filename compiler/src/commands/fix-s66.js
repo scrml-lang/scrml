@@ -889,6 +889,27 @@ function textLocalBinders(raw, names = [], catches = [], depth = 0, fns = []) {
 }
 
 /**
+ * The binders a code TEXT holds only inside what reads as a literal or comment — the blanked regions
+ * holding a separator then a declaration keyword (`sepThenDecl`), each read as code (`textLocalBinders`),
+ * in both readings. For a statement impl#1 MIS-PARSED (#2325 r1 audit: a `bare-expr` whose text impl#1
+ * tokenized `'/ ; const v = 2; f('` as a string), the declarations no tree node holds. The code outside
+ * every literal is not read here: what impl#1 parsed there (a lambda's body) its nodes hold, and the
+ * escape-hatch reading reads. Past the scan's depth cap: every identifier (`textLocalBinders`, fail closed).
+ */
+function literalHiddenBinders(raw) {
+  const text = String(raw ?? "");
+  const names = [], catches = [], fns = [];
+  for (const semiDivides of [false, true]) {
+    const regions = [];
+    const info = { capped: false };
+    blankCodeText(text, regions, semiDivides, info);
+    if (info.capped) return textLocalBinders(text);
+    for (const r of regions) textLocalBinders(r, names, catches, 1, fns);
+  }
+  return { names, catches, fns };
+}
+
+/**
  * `textLocalBinders` over one blanked reading `t`: its declarators' names, `catch` parameters and the
  * names of `function` / `fn` declarations (`fns` — every one in a text-held body is nested in that body:
  * S488 Q3, a nested function named like a cell is E-NAME-COLLIDES-STATE; a named function EXPRESSION
@@ -4744,6 +4765,24 @@ export function fixS66(source, opts = {}) {
         else { otherOffs.set(off, "a `lin`"); addScope(name, off, unitAt(stack)); }
       }
       return;
+    }
+    // a run of statements impl#1 MIS-PARSED into one `bare-expr` (#2325 r1 audit): impl#1's tokenizer can
+    // misread a literal in code it parses — `g(a) /'/ ; const v = 2; f('x')`: the `'` opens a string to the
+    // next `'` — and hold the whole run as ONE `bare-expr` string with the declarations inside it. No tree
+    // node and no text reader saw them (a function / `if` body, file scope; every mode; base included). What
+    // its text holds inside a literal is read as code (`literalHiddenBinders`): in a body, a local (decided — impl#1 compiles the file, so refused in twin mode too; a `catch` binding
+    // undecided); at file scope, a file-scope binding (E-SCOPE-010 with the cell). An over-read — a
+    // statement's string literal holding `; const v …` — only refuses more.
+    if (n.kind === "bare-expr" && typeof n.expr === "string") {
+      const tb = literalHiddenBinders(n.expr);
+      const inBody = !fileScopeAt(stack) || inBlock(stack);
+      const what = "a declaration in a statement impl#1 mis-parsed (held as text)";
+      for (const name of new Set([...tb.names, ...tb.fns])) {
+        if (!cellNames.has(name)) continue;
+        if (inBody) addLocal(name, { off, what, collides: false, undecided: false }, unitAt(stack));
+        else { otherOffs.set(off, what); addScope(name, off, unitAt(stack)); }
+      }
+      for (const name of new Set(tb.catches)) if (cellNames.has(name)) addLocal(name, { off, what: "a `catch` parameter", collides: false, undecided: true }, unitAt(stack));
     }
     if (!OTHER_KINDS[n.kind]) return;
     const fileScope = fileScopeAt(stack);
