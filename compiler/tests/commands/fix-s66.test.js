@@ -22,7 +22,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, cpSync, mkdirSync, re
 import { resolveModulePathNative } from "../../src/module-resolver.js";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents } from "../../src/commands/fix-s66.js";
+import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents, useBindings } from "../../src/commands/fix-s66.js";
 import * as FIX_S66 from "../../src/commands/fix-s66.js";
 import { parseExprToNode } from "../../src/expression-parser.ts";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
@@ -2931,9 +2931,11 @@ describe("§31 S487 — a duplicated file-scope cell name: one E-SCOPE-010 block
     }
   }
 
-  test("S487 translator5 r1: what a file-scope binding is NOT — `export { v }`, a re-export, an import of `v` AS another name, a parameter, a `function` nested in a function, a `from`-named import (r3)", () => {
+  // (S488 Q3: a `function` nested in a function was in this list — it is a LOCAL now, E-NAME-COLLIDES-STATE,
+  // never E-SCOPE-010: §38b below)
+  test("S487 translator5 r1: what a file-scope binding is NOT — `export { v }`, a re-export, an import of `v` AS another name, a parameter, a `from`-named import (r3)", () => {
     for (const pre of ["export { v }", `export { w as v } from "./m.scrml"`, `import { v as w } from "./m.scrml"`,
-      "function f(v) { return v }", "function f() { function v() { return 1 } return v() }",
+      "function f(v) { return v }",
       // r3: a `from`-named default / namespace import binds `from`, not `v`
       `import from from "./m.scrml"`, `import * as from from "./m.scrml"`, `import { from } from "./m.scrml"`]) {
       const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
@@ -3073,10 +3075,13 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     // impl#1 raises E-SCOPE-001 on these, not E-NAME-COLLIDES-STATE
     linDestrIf: ["if (true) { lin [v] = [1] }", "a `lin`", "local"],
     linObjIf: ["if (true) { lin { v } = { v: 1 } }", "a `lin`", "local"],
-    // a parameter: no ruling decides it (SPEC §6.1.3 ⚑ OPEN) — never let through (impl#1: E-TRY-NOT-IN-SCRML)
+    // a `catch` binding: no ruling decides it (S488 Q3 decides parameters and body-introduced names; a
+    // `catch` binding is neither) — never let through (impl#1: E-TRY-NOT-IN-SCRML)
     catchParam: ["try { } catch (v) { }", "a `catch` parameter", "undecided"],
     catchInArrow: ["const f = () => { try { } catch (v) { } }", "a `catch` parameter", "undecided"],
-    ifFn: ["if (true) { function v() { return 1 } }", "a function", "undecided"],
+    // S488 r1 item 5: a `function` in a file-level block is a name that block's body introduces — S488 Q3
+    // decides it (E-NAME-COLLIDES-STATE; impl#1 compiles it: refused in every mode). It was "undecided".
+    ifFn: ["if (true) { function v() { return 1 } }", "a function", "local"],
     // #2300 r2 HIGH-1: a member / cell / variable NAMED like a regex-prefix keyword (`o.new`, `o.delete`,
     // `size.in` — impl#1's raw text spaces it `size . in` —, `@in`, a variable `of`) is a name: the `/`
     // after it is a division, not a regex blanking the `const v` up to the next `/` (rewritten in every
@@ -4161,5 +4166,586 @@ describe("§37 S487 — the `scrml fix` help text names every rule fix-s66.js ha
     expect(FIX_S66.S66_DECL_RULES.filter((r) => !header.includes(r))).toEqual([]);
     // and the S469 loop rules it now names (#2293 NIT-2: a header dropping `loop-while` survived)
     expect(FIX_S66.RULED_ONLY_RULES.filter((r) => !new RegExp(`(?<![\\w-])${r}(?![\\w-])`).test(header))).toEqual([]);
+  });
+});
+
+// S488 (s488-fix-s66-rulings item A; ported from the s488-fix-s66-reads-spike `§S488 spike` instance
+// test, its bootstrap-parser expectations replaced by the fail-closed HALF_MIGRATED refusal): a §66.6.1
+// INSTANCE `<N a=@b/>` of a §66-declared `N` passes `@b` into a typed field — impl#1's tree holds a plain
+// attribute, so s66ReadsNothing must not clear the project.
+describe("§38 S488 — §66.6.1 instances of a §66-declared name (s66ReadsNothing)", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons38 = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const STRUCT = `<card:struct>\n<a:int=0/>\n</card>`;
+
+  test("§66.6.1: an INSTANCE's attribute is that field's initializer — `<card a=@b/>` in legacy markup refuses `b` (not `:number`)", () => {
+    for (const inst of [`<card a=@b/>`, `<*card a=@b/>`, `<card a=@b></card>`, `<card a=(@b + 1)/>`, `<card a=b/>`, `<card a={@b}/>`, `<card a=[@b]/>`, "<card a=`${@b}`/>", `<card a=1>\${@b}</card>`]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<b> = 5\n${STRUCT}\n${inst}\n<p>\${@b}</p>`), { allowNonCompiling });
+        expect([inst, reasons38(r)]).toEqual([inst, expect.stringContaining(HALF)]);
+        expect(r.output).not.toContain("<b:number=");
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+    // the spike's second shape: a declaration that itself reads `@c` — refused on that already
+    const r = fix(wrapP(`<b> = 5\n<c> = 1\n<card:struct>\n<a:int=@c/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`));
+    expect(r.output).not.toContain("<b:number=");
+  });
+
+  test("an instance whose values read nothing (a literal, a flag, a string) still clears", () => {
+    for (const inst of [`<card a=1/>`, `<card a="x" flag/>`, `<*card a=2/>`, `<card/>`, `<card a=1></card>`]) {
+      const r = fix(wrapP(`<b> = 5\n${STRUCT}\n${inst}\n<p>\${@b}</p>`));
+      expect([inst, reasons38(r)]).toEqual([inst, ""]);
+      expect(r.output).toContain("<b:number=5/>");
+    }
+  });
+
+  // S488 r1 HIGH-1: a body extent never EXCLUDES a name — elementEnd widens past a void element written
+  // without `/>`, so a later top-level declaration read as a "field" had its instances go unread. Every
+  // §66 opener's name (a field's included) is an instance name: a field-named element refuses (fail-closed).
+  test("a field's name counts as an instance name too: an `<a href=@url>` beside `<a:int=0/>` in a struct body refuses (fail-closed)", () => {
+    const r = fix(wrapP(`<b> = 5\n<url> = "/x"\n${STRUCT}\n<a href=@url>go</a>\n<p>\${@b}</p>`));
+    expect(reasons38(r)).toContain(HALF);
+    expect(r.output).not.toContain("<b:number=");
+  });
+
+  test("r1 HIGH-1: a void element without `/>` (or prose `a<b`, a comment holding `<x>`) in an earlier §66 body does not hide a later declaration's instance", () => {
+    for (const mid of ["<br>", "<p>x<br>y</p>", '<input type="text">', "<p>a<b</p>", "<!-- <x> -->", "<br/>"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const lib = wrapP(`<mode:string="a">\n${mid}\n</mode>\n<data:struct>\n<value:int=0/>\n</data>`);
+        const r = fix(wrapP(`<b> = 5\n<data value=@b/>\n<p>\${@b}</p>`), { allowNonCompiling, auxSources: { "lib.scrml": lib } });
+        expect([mid, allowNonCompiling, reasons38(r)]).toEqual([mid, allowNonCompiling, expect.stringContaining(HALF)]);
+        expect(r.output).not.toContain("<b:number=");
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  // r1 LOW (review mutant M23): an instance in a file with NO §66 opener of its own reads `T.X` against no
+  // enum — fail closed, even when that file declares `type T:enum` in code (only a §66 file's enums are read)
+  test("an instance `<card a=T.X/>` in a legacy file with no §66 opener of its own refuses (a literal there still clears)", () => {
+    const lib = { "lib.scrml": wrapP(`<card:struct>\n<a:int=0/>\n</card>`) };
+    for (const pre of ["", "\${ type T:enum = { X, Y } }\n"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`${pre}<b> = 5\n<card a=T.X/>\n<p>\${@b}</p>`), { verify: false, allowNonCompiling, auxSources: lib });
+        expect([pre, allowNonCompiling, reasons38(r)]).toEqual([pre, allowNonCompiling, expect.stringContaining(HALF)]);
+        expect(r.output).not.toContain("<b:number=");
+      }
+    }
+    const ok = fix(wrapP(`<b> = 5\n<card a=1/>\n<p>\${@b}</p>`), { verify: false, auxSources: lib });
+    expect(reasons38(ok)).toBe("");
+    expect(ok.output).toContain("<b:number=5/>");
+  });
+
+  // S488 r1 HIGH-3: an instance under ANOTHER name — an import alias, a namespace member, a re-export
+  // alias — passes its values into the typed field just the same (the review's pa.mjs / pb.mjs shapes).
+  test("r1 HIGH-3: an aliased / namespaced / re-exported instance (`<tile a=@b/>`, `<data …>`, `<m.card …>`) refuses `b`, in twin mode too", () => {
+    const LIB = `export <card:struct>\n<a:int=0/>\n</card>\n`;
+    const cases = [
+      [`import { card as tile } from './lib.scrml'\n<b> = 5\n<tile a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import { card as data } from './lib.scrml'\n<b> = 5\n<data a=@b/>\n<p>\${@b}</p>`, {}],
+      [`\${ import { card as tile } from './lib.scrml' }\n<b> = 5\n<tile a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import { card as tile } from './lib.scrml'\n<b> = 5\n<tile a=1>\${@b}</tile>\n<p>\${@b}</p>`, {}],
+      [`import * as m from './lib.scrml'\n<b> = 5\n<m.card a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import * as m from './lib.scrml'\n<b> = 5\n<*m.card a=@b/>\n<p>\${@b}</p>`, {}],
+      [`import { tile } from './re.scrml'\n<b> = 5\n<tile a=@b/>\n<p>\${@b}</p>`, { "re.scrml": "${ export { card as tile } from './lib.scrml' }\n" }],
+    ];
+    for (const [body, more] of cases) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(body), { allowNonCompiling, auxSources: { "lib.scrml": LIB, ...more } });
+        expect([body, allowNonCompiling, r.blockers.length > 0]).toEqual([body, allowNonCompiling, true]);
+        expect([body, r.output]).toEqual([body, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+    // the aliases' own reason is the half-migrated refusal
+    const r = fix(wrapP(cases[0][0]), { auxSources: { "lib.scrml": LIB } });
+    expect(reasons38(r)).toContain(HALF);
+  });
+
+  test("r1 HIGH-1 through the CLI: `scrml fix --s66 --dry-run` on the review's cli-void (`<br>`) and cli-void-ctl (`<br/>`) projects never writes `b` as `:number`", () => {
+    for (const br of ["<br>", "<br/>"]) {
+      const dir = mkdtempSync(join(tmpdir(), "scrml-fix-"));
+      try {
+        writeFileSync(join(dir, "app.scrml"), `<program>\n<b> = 5\n<data value=@b/>\n<p>\${@b}</p>\n</program>\n`);
+        writeFileSync(join(dir, "lib.scrml"), `<program>\n<mode:string="a">\n${br}\n</mode>\n<data:struct>\n<value:int=0/>\n</data>\n</program>\n`);
+        const o = { out: [], err: [] };
+        const code = runFixCommand([dir, "--s66", "--dry-run"], { out: (x) => o.out.push(x), err: (x) => o.err.push(x) });
+        expect(code).toBe(3); // lib.scrml (a §66 file) does not compile on impl#1 — refused; app.scrml is still read
+        const all = [...o.out, ...o.err].join("\n");
+        expect([br, all]).toEqual([br, expect.stringContaining("app.scrml:2 rhs-decl: untyped `int`-valued cell")]);
+        expect(all).not.toContain("<b:number=");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("an instance in ANOTHER project file (the declaration in this one) refuses too", () => {
+    const r = fix(wrapP(`<b> = 5\n${STRUCT}\n<p>\${@b}</p>`), { auxSources: { "other.scrml": `<program>\n<card a=@q/>\n</program>\n` } });
+    expect(reasons38(r)).toContain(HALF);
+    expect(r.output).not.toContain("<b:number=");
+  });
+
+  test("the declaration in another file, the instance in this legacy one (the CLI-reachable shape: an HTML-named struct)", () => {
+    const r = fix(wrapP(`<b> = 5\n<data value=@b/>\n<p>\${@b}</p>`), { auxSources: { "lib.scrml": `<data:struct>\n<value:int=0/>\n</data>\n` } });
+    expect(reasons38(r)).toContain(HALF);
+    expect(r.output).not.toContain("<b:number=");
+  });
+});
+
+// S488 Q3 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): "names a CALLER supplies (parameters, lambda
+// parameters, component props) are legal; names a BODY introduces (let/const/lin, nested functions, …) are
+// E-NAME-COLLIDES-STATE". `catch` parameters stay undecided.
+describe("§38b S488 Q3 — a function nested in a body, named like a cell: E-NAME-COLLIDES-STATE; a parameter stays legal", () => {
+  const reasonsB = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const COLLIDES = "E-NAME-COLLIDES-STATE";
+
+  test("a `function` / `fn` nested in a function body — refused by name, in twin mode too (impl#1 compiles it)", () => {
+    for (const inner of ["function v() { return 2 }", "fn v() { return 2 }"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n\${\n  function f() {\n    ${inner}\n    return v()\n  }\n}\n<p>\${@v}\${f()}</p>`), { allowNonCompiling });
+        expect([inner, reasonsB(r)]).toEqual([inner, expect.stringContaining(COLLIDES)]);
+        expect(reasonsB(r)).toContain("a function nested in a function / engine / component body");
+        expect(reasonsB(r)).not.toContain("no ruling decides it");
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("a `function` nested in a body impl#1 holds as text (a lambda's block body) — refused by name", () => {
+    const r = fix(wrapP(`<v> = 1\n\${\n  const g = (x) => { function v() { return x } ; return v() }\n}\n<p>\${@v}\${g(2)}</p>`));
+    expect(reasonsB(r)).toContain(COLLIDES);
+    expect(reasonsB(r)).toContain("a function nested in a body impl#1 holds as text");
+    expect(r.output).toContain("<v> = 1");
+  });
+
+  // r1 LOW (review mutant M7): the `fn` keyword is read in a text-held body too, not only `function`
+  test("an `fn v()` nested in a body impl#1 holds as text (a lambda's block body, a handler) — refused by name", () => {
+    for (const body of [
+      `\${\n  const g = (x) => { fn v() { return x } ; return v() }\n}\n<p>\${@v}\${g(2)}</p>`,
+      `<button onclick=\${() => { fn v() { return 1 }; v() }}>x</button>\n<p>\${@v}</p>`,
+    ]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n${body}`), { verify: false, allowNonCompiling });
+        expect([body, allowNonCompiling, reasonsB(r)]).toEqual([body, allowNonCompiling, expect.stringContaining("a function nested in a body impl#1 holds as text")]);
+        expect(reasonsB(r)).toContain(COLLIDES);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("r1 item 5: a `function` / `fn` declared in a file-level block (outside every function) is a decided local clash, in twin mode too", () => {
+    for (const inner of ["function v() { return 2 }", "fn v() { return 2 }"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n\${ if (true) { ${inner} } }\n<p>\${@v}</p>`), { verify: false, allowNonCompiling });
+        expect([inner, allowNonCompiling, reasonsB(r)]).toEqual([inner, allowNonCompiling, expect.stringContaining(COLLIDES)]);
+        expect(reasonsB(r)).not.toContain("no ruling decides it");
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("a PARAMETER (a function's, a lambda's) named like a cell is legal — no blocker; a nested function of another name neither", () => {
+    for (const pre of ["function f(v) { return v + 1 }", "const g = (v) => v + 1", "function f() { function w() { return 2 } return w() }"]) {
+      const r = fix(wrapP(`<v> = 1\n\${\n  ${pre}\n}\n<p>\${@v}</p>`));
+      expect([pre, reasonsB(r)]).toEqual([pre, ""]);
+      expect(r.output).toContain("<v:number=1/>");
+    }
+  });
+
+  test("a `catch` parameter stays undecided (refused, named so) — the reason no longer calls parameters OPEN", () => {
+    const r = fix(wrapP(`<v> = 1\n\${\n  function f() {\n    try { return 1 } catch (v) { return 2 }\n  }\n}\n<p>\${@v}\${f()}</p>`), { verify: false });
+    expect(reasonsB(r)).toContain("a `catch` parameter: no ruling decides it");
+    expect(reasonsB(r)).toContain("a `catch` binding is neither");
+    expect(reasonsB(r)).not.toContain("⚑ OPEN for a parameter");
+    expect(reasonsB(r)).not.toContain("block-local `function`");
+    expect(r.output).toContain("<v> = 1");
+  });
+});
+
+// S488 Q6 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs, owner-delegated): "a nested `<program>` is its
+// own name scope for E-NAME-COLLIDES-STATE and E-SCOPE-010" — a name check against a cell considers only
+// the innermost enclosing `<program>`.
+describe("§38c S488 Q6 — a nested `<program>` is its own name scope", () => {
+  const reasonsC = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const COLLIDES = "E-NAME-COLLIDES-STATE";
+
+  test("a local inside a nested `<program>` (a node, or text-held) is not checked against the OUTER program's cell", () => {
+    for (const body of ["function f() { const v = 2; return v }", "const g = (x) => { const v = x; return v }", "function f() { function v() { return 1 } return v() }"]) {
+      const r = fix(`<program>\n<program name="w">\n\${\n  ${body}\n}\n</>\n<v> = 1\n<p>\${@v}</p>\n</program>\n`, { verify: false });
+      expect([body, reasonsC(r)]).toEqual([body, ""]);
+      expect(r.output).toContain("<v:number=1/>");
+    }
+  });
+
+  test("a local in the SAME program scope still collides (the outer program, and the file root without one)", () => {
+    let r = fix(`<program>\n<v> = 1\n\${\n  function f() { const v = 2; return v }\n}\n<program name="w">\n<p>x</p>\n</>\n<p>\${@v}</p>\n</program>\n`, { verify: false });
+    expect(reasonsC(r)).toContain(COLLIDES);
+    expect(r.output).toContain("<v> = 1");
+    r = fix(`<v> = 1\n\${\n  function f() { const v = 2; return v }\n}\n<p>\${@v}</p>\n`, { verify: false });
+    expect(reasonsC(r)).toContain(COLLIDES);
+  });
+
+  // S488 r1 HIGH-2: only a `<program>` NESTED in another opens a scope — the outermost `<program>` is the
+  // file's own, one scope with the file root (the review's pf.mjs / pg.mjs / cli-outside shapes).
+  test("r1 HIGH-2: a root cell beside a duplicate / import / `const` / local / `<each as v>` / nested function inside the OUTERMOST `<program>` still refuses", () => {
+    const DUP = "at file scope";
+    const cases = [
+      [`<v> = 1\n<program>\n<v> = 2\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`<v> = "a"\n<program>\n<v> = "b"\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`<v> = 1\n<program>\n\${ import { v } from './lib.scrml' }\n<p>\${@v}</p>\n</program>\n`, DUP, { "lib.scrml": "${ export const v = 3 }\n" }],
+      [`<v> = "a"\n<program>\n\${ import { v } from './lib.scrml' }\n<p>\${@v}</p>\n</program>\n`, DUP, { "lib.scrml": "${ export const v = 3 }\n" }],
+      [`<v> = 1\n<program>\n\${ const v = 3 }\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`<v> = "a"\n<program>\n\${ const v = "c" }\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      [`\${ const v = 3 }\n<program>\n<v> = 1\n<p>\${@v}</p>\n</program>\n`, DUP, {}],
+      // (twin mode carries this one: impl#1 rejects the function-local `const v` itself — S487-twin-error-carry)
+      [`<v> = 1\n<program>\n\${ function f() { const v = 2; return v } }\n<p>\${@v}\${f()}</p>\n</program>\n`, COLLIDES, {}, [false]],
+      [`<v> = 1\n<program>\n<xs> = [1]\n<each in=@xs as v>\n<p>\${v}</p>\n</each>\n<p>\${@v}</p>\n</program>\n`, COLLIDES, {}],
+      [`<v> = 1\n<program>\n\${ function f() { function v() { return 2 } return v() } }\n<p>\${@v}\${f()}</p>\n</program>\n`, COLLIDES, {}],
+    ];
+    for (const [src, want, auxSources, modes = [false, true]] of cases) {
+      for (const allowNonCompiling of modes) {
+        const r = fix(src, { verify: false, allowNonCompiling, auxSources });
+        expect([src, allowNonCompiling, reasonsC(r)]).toEqual([src, allowNonCompiling, expect.stringContaining(want)]);
+        expect(r.output).not.toMatch(/<v[:=][^>]*\/>/);
+      }
+    }
+  });
+
+  test("r1 HIGH-2 through the CLI: the review's cli-outside project (root cell, import inside the `<program>`) is not rewritten", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scrml-fix-"));
+    try {
+      const app = `<v> = 1\n<program>\n\${ import { v } from './lib.scrml' }\n<p>\${@v}</p>\n</program>\n`;
+      writeFileSync(join(dir, "app.scrml"), app);
+      writeFileSync(join(dir, "lib.scrml"), "${ export const v = 3 }\n");
+      const o = { out: [], err: [] };
+      runFixCommand([dir, "--s66", "--dry-run"], { out: (x) => o.out.push(x), err: (x) => o.err.push(x) });
+      const all = [...o.out, ...o.err].join("\n");
+      expect(all).toContain("2 declarations of `v` at file scope");
+      expect(all).not.toContain("<v:number=");
+      expect(readFileSync(join(dir, "app.scrml"), "utf8")).toBe(app);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // r1 LOW (review mutant M24): duplicates are reported per scope — a duplicate in the outer scope does
+  // not swallow a nested `<program>`'s own declaration of the name (it is still read, and reported for itself)
+  test("a duplicate in one scope does not swallow a same-named declaration in a nested `<program>`", () => {
+    const r = fix(`<program>\n<v> = 1\n<v> = 2\n<p>\${@v}</p>\n<program name="w">\n<v> = "x"\n<p>\${@v}</p>\n</>\n</program>\n`, { verify: false });
+    const dup = r.blockers.filter((b) => b.reason.includes("declarations of `v` at file scope"));
+    expect(dup.map((b) => b.line)).toEqual([2]);
+    expect(dup[0].reason).toContain("(lines 2, 3)");
+    expect(r.blockers.some((b) => b.line === 6)).toBe(true); // the nested one: reported on its own line
+  });
+
+  test("examples/13-worker.scrml: the worker's `const result` no longer blocks the parent's `result` cell (its other blockers stay)", () => {
+    const ex = join(import.meta.dir, "../../../examples/13-worker.scrml");
+    const r = fixS66(readFileSync(ex, "utf8"), { filePath: ex, rules: NO_TERMINATORS });
+    expect(reasonsC(r)).not.toContain(COLLIDES);
+    expect(reasonsC(r)).not.toContain("beside a local of its name");
+    expect(r.blockers.length).toBeGreaterThan(0);
+    expect(r.output).toContain("<result>  = { count: 0, limit: 0, primes: [] }");
+  });
+});
+
+// S488 `<each as=v>` (ruling:user-voice-scrml.md-S488-s487-qs-your-recs, owner-delegated): "an explicit `as`
+// name named like a cell in scope is E-NAME-COLLIDES-STATE" (§17.7.3 "the bound `name` is a local
+// identifier per §6.1"). Never the minted `item` when no `as` is written.
+describe("§38d S488 — an explicit `<each … as v>` name named like a cell: E-NAME-COLLIDES-STATE", () => {
+  const reasonsD = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const COLLIDES = "E-NAME-COLLIDES-STATE";
+
+  test("`as v`, `as=v` (impl#1 drops it — read from the opener text), `as (k, v)` — refused by name, in twin mode too", () => {
+    for (const as of ["as v", "as=v", "as (k, v)"]) {
+      for (const allowNonCompiling of [false, true]) {
+        const r = fix(wrapP(`<v> = 1\n<xs> = [1, 2]\n<ul>\n<each in=@xs ${as}>\n<li>x</li>\n</each>\n</ul>\n<p>\${@v}</p>`), { verify: false, allowNonCompiling });
+        expect([as, reasonsD(r)]).toEqual([as, expect.stringContaining(COLLIDES)]);
+        expect(reasonsD(r)).toContain("an `<each … as>` name");
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("a lifted `<each … as v>` (markup origin) in a function body — refused by name", () => {
+    const r = fix(wrapP(`<v> = 1\n<xs> = [1, 2]\n\${ function f() { lift <ul><each in=@xs as v><li>x</li></each></ul> } }\n<p>\${@v}</p>`), { verify: false });
+    expect(reasonsD(r)).toContain(COLLIDES);
+    expect(reasonsD(r)).toContain("an `<each … as>` name");
+  });
+
+  test("no `as` written — the minted `item` is never a local: a cell `item` is not refused for it; an `as` of another name neither", () => {
+    for (const as of ["", "as w"]) {
+      const r = fix(wrapP(`<item> = 1\n<xs> = [1, 2]\n<ul>\n<each in=@xs ${as}>\n<li>x</li>\n</each>\n</ul>\n<p>\${@item}</p>`), { verify: false });
+      expect([as, reasonsD(r)]).toEqual([as, ""]);
+      expect(r.output).toContain("<item:number=1/>");
+    }
+  });
+
+  test("an `<each … as v>` inside a nested `<program>` is not checked against the outer program's cell (S488 Q6)", () => {
+    const r = fix(`<program>\n<program name="w">\n<xs> = [1]\n<ul>\n<each in=@xs as v>\n<li>x</li>\n</each>\n</ul>\n</>\n<v> = 1\n<p>\${@v}</p>\n</program>\n`, { verify: false });
+    expect(reasonsD(r)).not.toContain(COLLIDES);
+  });
+});
+
+// S488 r2 (PR #2320 re-review r1 → PA decisions): the review's q2 / q6 probe shapes, plain + twin mode.
+describe("§38e S488 r2 — whitespace openers, `use` bindings, block-local `type`", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const opts = (allowNonCompiling, auxSources = {}) => ({ filePath: "/x/app.scrml", allowNonCompiling, auxSources });
+
+  // MED-1: SPEC §4.3 / §4.12 — whitespace after `<` (or `<*`) does not change how an opener classifies, so
+  // the deprecated whitespace opener `< card:struct>` declares `card`, and `< card a=@b/>` / `<\ncard …/>`
+  // is an instance of it. `<card :struct>` (a space before the `:`) stays a use (§66.2 O52).
+  test("MED-1 (q2 2a/2b/2c): a whitespace opener — in the declaration or the instance — refuses `b`, never `:number`", () => {
+    const cases = [
+      ["2a", `<b> = 5\n< card:struct>\n<a:int=0/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["2b", `<b> = 5\n<card:struct>\n<a:int=0/>\n</card>\n< card a=@b/>\n<p>\${@b}</p>`],
+      ["2c", `<b> = 5\n<card:struct>\n<a:int=0/>\n</card>\n<\ncard a=@b/>\n<p>\${@b}</p>`],
+      ["2a tab", `<b> = 5\n<\tcard:struct>\n<a:int=0/>\n</card>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["2b star", `<b> = 5\n<card:struct>\n<a:int=0/>\n</card>\n<* card a=@b/>\n<p>\${@b}</p>`],
+    ];
+    for (const [label, body] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(body), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  test("MED-1: hasS66Opener counts `< c:` / `<\\tc=` / `<\\nc:` / `<* c=`; `<card :struct>` (space before `:`) is still a use", () => {
+    for (const t of ["< card:struct>", "<\tc:int=@b/>", "<\ncard:struct>", "< c=@b/>", "<* c=@b/>", "<*\nc:int=1/>"]) {
+      expect([t, hasS66Opener(t)]).toEqual([t, true]);
+    }
+    for (const t of ["<card :struct>", "< card :struct>", "a < b ? c : d", "< db src=\"t.db\">"]) {
+      expect([t, hasS66Opener(t)]).toEqual([t, false]);
+    }
+  });
+
+  // MED-2: §41.2 `use ns:x { A, B as C }` binds each listed name locally — any may name a §66 declaration,
+  // so each is an instance name (tree + raw text, a list split over lines). A BARE `use ns:x` binds names
+  // nothing can know: any non-HTML tag holding a read then refuses (fail closed).
+  test("MED-2 (q2 2d/2e): a `use vendor:x { card }` / `use scrml:ui { card }` / multi-line `{ …, card as tile }` instance refuses `b`", () => {
+    const cases = [
+      ["2d", `use vendor:x { card }\n<b> = 5\n<mode:string="a"/>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["2e", `use scrml:ui { card }\n<b> = 5\n<mode:string="a"/>\n<card a=@b/>\n<p>\${@b}</p>`],
+      ["multi-line alias", `use scrml:ui {\n  Button,\n  card as tile\n}\n<b> = 5\n<mode:string="a"/>\n<tile a=@b/>\n<p>\${@b}</p>`],
+      ["in logic", `\${ use vendor:x { card } }\n<b> = 5\n<mode:string="a"/>\n<card a=@b/>\n<p>\${@b}</p>`],
+    ];
+    for (const [label, body] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(body), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  test("MED-2: a BARE `use scrml:ui` (no list) refuses when a non-HTML tag holds a read; with none it still converts (control)", () => {
+    for (const [label, inst] of [["attr", `<Widget a=@b/>`], ["body", `<Widget>\${@b}</Widget>`], ["lower", `<card a=(@b)/>`], ["star", `<*card a=@b/>`]]) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(`use scrml:ui\n<b> = 5\n<mode:string="a"/>\n${inst}\n<p>\${@b}</p>`), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+      }
+    }
+    // control: the same bare `use`, every non-HTML tag reading nothing (HTML tags and the `program` root
+    // holding reads are not instances)
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`use scrml:ui\n<b> = 5\n<mode:string="a"/>\n<Widget a=1/>\n<p>\${@b}</p>`), { rules: NO_TERMINATORS, ...opts(twin) });
+      expect([twin, reasons(r)]).toEqual([twin, ""]);
+      expect(r.output).toContain("<b:number=5/>");
+    }
+  });
+
+  // LOW-1 (accepted, fail-closed): an import / field named like an HTML element makes that element's every
+  // use an instance name — `<label>${@b}</label>` beside `import { label }` refuses `b`. Over-refusal by design.
+  test("LOW-1 (q2 2i, accepted over-refusal): an HTML-named import `label` refuses `b` read in `<label>`", () => {
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`import { label } from './l.scrml'\n<b> = 5\n<mode:string="a"/>\n<label>\${@b}</label>`), { rules: NO_TERMINATORS, ...opts(twin, { "/x/l.scrml": "export const label = 1\n" }) });
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(HALF)]);
+      expect(r.output).toContain("<b> = 5");
+    }
+  });
+
+  // LOW-2: impl#1 holds a block-local `type v:…` as a `bare-expr` / escape-hatch string, never a `type-decl`,
+  // so the "undecided — refused" path never saw it and `v` was written `:number`. Now refused with the
+  // undecided text, every mode. A file-scope `type v` stays E-SCOPE-010.
+  test("LOW-2 (q6): a `type v:…` in an `if` block / function body / bare block / lambda body beside cell `v` is refused undecided", () => {
+    const cases = [
+      ["T1 if", `\${ if (true) { type v:enum = { A, B } } }`],
+      ["T2 fn", `\${ function f() { type v:enum = { A, B }; return 1 } }`],
+      ["T3 bare", `\${ { type v:enum = { A, B } } }`],
+      ["T5 struct", `\${ if (true) { type v:struct = { a: number } } }`],
+      ["lambda", `\${ const f = () => { type v:enum = { A, B }; return 1 } }`],
+    ];
+    for (const [label, tail] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(`<v> = 1\n<p>\${@v}</p>\n${tail}`), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining("a `type` declared in a block: no ruling decides it (§7.6 does not decide a block-local `type`) — refused rather than rewritten by guess")]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+    // control: a file-scope `type v` is §7.6's E-SCOPE-010, as before
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`<v> = 1\n<p>\${@v}</p>\n\${ type v:enum = { A, B } }`), { rules: NO_TERMINATORS, ...opts(twin) });
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining("E-SCOPE-010")]);
+      expect(reasons(r)).not.toContain("a `type` declared in a block");
+    }
+  });
+});
+
+describe("§38f S488 r3 — relative / quoted `use` specifiers, the tree `use` reader, body-held locals", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const M = `<mode:string="a"/>\n`;
+  const opts = (allowNonCompiling, auxSources = {}) => ({ filePath: "/x/app.scrml", allowNonCompiling, auxSources });
+
+  // MED-1: a §41.2 `use` specifier is `ns:path`, a relative `./x` / `../x` or a quoted string — each binds
+  // its listed names (instance names); a bare one (no list) fails closed like a bare `use vendor:x`.
+  test("MED-1 (q11 R9/R11): `use ./lib.scrml { card }` / `{ tile }` / `../` / quoted — before or inside <program> — refuses `b`", () => {
+    const LIB = { "/x/lib.scrml": `export <card:struct>\n<a:int=0/>\n</card>\n` };
+    const cases = [
+      ["R9 before", `use ./lib.scrml { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["R9' before + lib", `use ./lib.scrml { card }\n` + P(`<b> = 5\n<card a=@b/>\n<p>\${@b}</p>`), LIB],
+      ["R11 before, tile", `use ./lib.scrml { tile }\n` + P(`<b> = 5\n${M}<tile a=@b/>\n<p>\${@b}</p>`), {}],
+      ["../ before", `use ../x/lib.scrml { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["dq before", `use "vendor:x" { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["sq before", `use './lib.scrml' { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["./ inside", P(`use ./lib.scrml { card }\n<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+      ["ns: space", `use vendor: x { card }\n` + P(`<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), {}],
+    ];
+    for (const [label, src, aux] of cases) {
+      for (const twin of [false, true]) {
+        const r = fixS66(src, { rules: NO_TERMINATORS, ...opts(twin, aux) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  test("MED-1: a BARE `use ./x` / `use \"x\"` (no list) fails closed — a non-HTML tag holding a read refuses `b`", () => {
+    for (const [label, use] of [["./", `use ./x.scrml`], ["../", `use ../x.scrml`], ["quoted", `use "vendor:x"`]]) {
+      for (const where of ["before", "inside"]) {
+        const body = `<b> = 5\n${M}<Widget a=@b/>\n<p>\${@b}</p>`;
+        const src = where === "before" ? `${use}\n` + P(body) : P(`${use}\n${body}`);
+        for (const twin of [false, true]) {
+          const r = fixS66(src, { rules: NO_TERMINATORS, ...opts(twin) });
+          // (impl#1 may read the `use` line on into the next one inside <program> — any refusal is the point)
+          expect([label, where, twin, reasons(r)]).toEqual([label, where, twin, expect.stringMatching(/may already hold a §66 declaration|did not surface as a declaration/)]);
+          expect([label, where, twin, r.output]).toEqual([label, where, twin, expect.not.stringContaining("<b:number=")]);
+          expect(r.output).toContain("<b> = 5");
+        }
+      }
+    }
+  });
+
+  test("MED-1: the relative-`use` text reader binds names from text alone (useBindings, no front end)", () => {
+    const ub = (s) => { const r = useBindings("/x/none.scrml", s, ""); return [[...r.names].sort(), r.bare]; };
+    expect(ub(`use ./lib.scrml { card, a as tile }`)).toEqual([["a", "card", "tile"], false]);
+    expect(ub(`use ../lib.scrml {card}`)).toEqual([["card"], false]);
+    expect(ub(`use "scrml:ui" { card }`)).toEqual([["card"], false]);
+    expect(ub(`use 'x' {\n card,\n}`)).toEqual([["card"], false]);
+    expect(ub(`use ./lib.scrml\n<program></program>`)).toEqual([[], true]);
+    expect(ub(`use "x"`)).toEqual([[], true]);
+    // prose that is no `use` declaration: nothing read
+    expect(ub(`<p>we use it</p>`)).toEqual([[], false]);
+  });
+});
+
+describe("§38g S488 r3 LOW-1 — the tree `use` reader marks `bare` for every `use` impl#1 holds", () => {
+  const HALF = "may already hold a §66 declaration";
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const M = `<mode:string="a"/>\n`;
+  const opts = (allowNonCompiling) => ({ filePath: "/x/app.scrml", allowNonCompiling, auxSources: {} });
+
+  test("q7 U6 / U7: `use ./lib.scrml { card }` / `use \"vendor:x\" { card }` inside <program> refuse `b`", () => {
+    for (const [label, use] of [["U6", `use ./lib.scrml { card }`], ["U7", `use "vendor:x" { card }`]]) {
+      for (const twin of [false, true]) {
+        const r = fixS66(P(`${use}\n<b> = 5\n${M}<card a=@b/>\n<p>\${@b}</p>`), { rules: NO_TERMINATORS, ...opts(twin) });
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HALF)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<b:number=")]);
+        expect(r.output).toContain("<b> = 5");
+      }
+    }
+  });
+
+  // q11 R12 (accepted over-refusal): the text reader binds only `tile`, but impl#1 holds the `use` as a
+  // `use-decl` with `names: []`, so the tree reader marks it bare and `<page>${@b}</page>` refuses `b`. Pinned
+  // so dropping the tree reader (the only thing that fails closed on a `use` form the text cannot read) shows.
+  test("q11 R12: a listed `use vendor:x { tile }` impl#1 holds is bare via the tree — `<page>${@b}</page>` refuses `b`", () => {
+    for (const twin of [false, true]) {
+      const r = fixS66(P(`use vendor:x { tile }\n<b> = 5\n${M}<page>\${@b}</page>`), { rules: NO_TERMINATORS, ...opts(twin) });
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(HALF)]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<b:number=")]);
+    }
+  });
+});
+
+describe("§38h S488 r3 LOW-2 — a `type v` in an engine body beside cell `v`", () => {
+  // q8 K19: impl#1 holds the engine body's `type v:enum = { A, B }` as a `type-decl` under the
+  // `engine-decl` — a block-local `type`: refused undecided, never `:number`, every mode
+  test("q8 K19: `<engine name=\"E\" for=Phase>${ type v:enum = { A, B } }</engine>` refuses `v` undecided", () => {
+    const src = `<program>\n<v> = 1\n<p>\${@v}</p>\n<engine name="E" for=Phase>\${ type v:enum = { A, B } }</engine>\n</program>\n`;
+    for (const twin of [false, true]) {
+      const r = fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+      const rs = r.blockers.map((b) => b.reason).join("\n");
+      expect([twin, rs]).toEqual([twin, expect.stringContaining("cell `v` (line 2) beside a local of its name in a block / function body (line 4: a type) — a type: no ruling decides it")]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+      expect(r.output).toContain("<v> = 1");
+    }
+  });
+});
+
+describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body or a markup-held `${}`, beside cell `v`", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const LOCAL = "cell `v` (line 2) beside a local of its name in a block / function body";
+
+  // impl#1 holds a component body as a string (`component-def` `raw`): each `${ … }` in it is now read as a
+  // text-held body — a `type` there refuses undecided, a `const` / `let` with the local-collision blocker
+  test("q9 C1–C3: a component body's `${ type v… }` / `${ const v… }` / nested function's `type v` refuses `v`", () => {
+    const cases = [
+      ["C1 type", `\${ const C = <div>\${ type v:enum = { A, B } }</div> }`, "a `type` declared in a block"],
+      ["C2 const", `\${ const C = <div>\${ const v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+      ["C2 let", `\${ const C = <div>\${ let v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+      ["C3 fn", `\${ const C = <div>\${ function g() { type v:enum = { A, B }; return 1 } }</div> }`, "a `type` declared in a block"],
+      ["string brace", `\${ const C = <div>\${ "}"; const v = 2 }</div> }`, "a `const` / `let` / `lin` in a body impl#1 holds as text"],
+    ];
+    for (const [label, tail, what] of cases) {
+      for (const twin of [false, true]) {
+        const r = run(P(tail), twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 4: ${what}`)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
+      }
+    }
+  });
+
+  test("q9 C4: a `type v` in a `${}` held by markup (no component) refuses `v` undecided", () => {
+    for (const twin of [false, true]) {
+      const r = run(P(`<div>\${ type v:enum = { A, B } }</div>`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${LOCAL} (line 4: a type) — a type: no ruling decides it`)]);
+      expect([twin, r.output]).toEqual([twin, expect.not.stringContaining("<v:number=")]);
+    }
+  });
+
+  test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
+    for (const twin of [false, true]) {
+      const r = run(P(`\${ const C = <div>let v be it; \${ const w = 2 }</div> }`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining(LOCAL)]);
+      const r2 = run(P(`<div>\${ type w:enum = { A, B } }</div>`), twin);
+      expect([twin, reasons(r2)]).toEqual([twin, ""]);
+      expect(r2.output).toContain("<v:number=1/>");
+    }
   });
 });

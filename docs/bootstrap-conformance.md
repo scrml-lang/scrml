@@ -7,22 +7,22 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2053 of 2053 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2055 of 2055 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 978 | 47.6% |
+| PASS | 980 | 47.7% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 10 | 0.5% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 607 | 29.6% |
+| NOT-TWINNED | 607 | 29.5% |
 | UNSUPPORTED | 458 | 22.3% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 988; of those, 978 hold (99.0%). Runtime half executed on the bootstrap for 339 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 990; of those, 980 hold (99.0%). Runtime half executed on the bootstrap for 339 case(s).
 
-- **Vacuous** passes: 20 of 978 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **958**.
+- **Vacuous** passes: 20 of 980 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **960**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 10; the other 10 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -181,7 +181,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | attr-executable-sink | 28 | 12 | · | · | · | 11 | 5 | · | · |
 | auth | 65 | 12 | · | · | · | 18 | 35 | · | · |
 | block-grammar | 15 | 12 | · | · | · | 1 | 2 | · | · |
-| body-top | 50 | 42 | · | · | · | 3 | 5 | · | · |
+| body-top | 51 | 43 | · | · | · | 3 | 5 | · | · |
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 14 | · | 7 | · | 14 | 14 | · | · |
 | codegen | 4 | 2 | · | · | · | 1 | 1 | · | · |
@@ -223,7 +223,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 12 | 12 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 7 | 5 | · | · | · | 2 | · | · | · |
+| parse-syntax | 8 | 6 | · | · | · | 2 | · | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
@@ -276,7 +276,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (978)
+### PASS / CODES-ONLY (980)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -333,6 +333,7 @@ none
 - `body-top/fn-value-reaches-later-binding-neg` — PASS · TWIN
 - `body-top/free-display-reads-in-place` — PASS
 - `body-top/js-construct-await` — PASS
+- `body-top/js-construct-bigint` — PASS
 - `body-top/js-construct-class` — PASS
 - `body-top/js-construct-dynamic-import` — PASS
 - `body-top/js-construct-throw` — PASS
@@ -1040,6 +1041,7 @@ none
 - `page/e-page-duplicate-neg` — PASS
 - `page/e-page-duplicate-pos` — PASS
 - `parse-syntax/as-touching-dot-member-neg` — PASS · TWIN
+- `parse-syntax/bigint-literal-in-logic` — PASS
 - `parse-syntax/e-syntax-042-not-value-position-neg` — PASS · TWIN · VACUOUS
 - `parse-syntax/e-syntax-042-null-value-position-pos` — PASS · TWIN
 - `parse-syntax/from-server-names-rt` — PASS · TWIN
