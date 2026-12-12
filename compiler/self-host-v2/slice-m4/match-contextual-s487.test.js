@@ -314,3 +314,37 @@ describe("`match match …`: the inner `match` is the keyword exactly when a sec
     expect(await run(src, ["g", "h"])).toEqual(["one", "two"]);
   }, 60000);
 });
+
+// s489-parse-a (#2290 r2 review LOW-A, mutants Z4 / Z5; NIT-1). valueEndIdx's string / variant /
+// template and literal-keyword disjuncts each decide a no-arm refusal: without them the brace after
+// such a subject is not "directly after the end of a value", the `match` is read as the name, and the
+// refusal becomes a cascade. NIT-1 said the template disjunct was unreachable — a template SUBJECT is
+// (`match \`a\` { }` lexes as a tagged template, E-BOOTSTRAP-UNSUPPORTED, before this check), but a
+// subject that ENDS in a template reaches it: `match x + \`a\` { }`. Pinned rather than removed.
+describe("the no-arm refusal after each kind of value end (valueEndIdx; #2290 r2 LOW-A, Z4 / Z5)", () => {
+  const refused = (body) => {
+    const src = prog(`${ENUM}\n    ${body}`);
+    expect(errorsOf(src).length).toBe(1);
+    expect(errorsOf(src)[0]).toContain("E-PARSE-EXPECTED");
+    expect(errorsOf(src)[0]).toContain("carries no arm");
+  };
+  test("a string subject: `match \"s\" { }` (Z4)", () => {
+    refused(`fn f(x: int) -> string { return match "s" { }; }`);
+  });
+  test("a bare-variant subject: `match .A { }` (Z4)", () => {
+    refused(`fn f(x: int) -> string { return match .A { }; }`);
+  });
+  test("a subject that ends in a template: `match x + \`a\` { }`, `match x + \`a\${x}\` { }` (Z4; NIT-1)", () => {
+    refused(`fn f(x: string) -> string { return match x + \`a\` { }; }`);
+    refused(`fn f(x: string) -> string { return match x + \`a\${x}\` { }; }`);
+  });
+  test("a literal-keyword subject: `match not { }`, `match true { }`, `match false { }` (Z5)", () => {
+    refused(`fn f(x: int) -> string { return match not { }; }`);
+    refused(`fn f(x: int) -> string { return match true { }; }`);
+    refused(`fn f(x: int) -> string { return match false { }; }`);
+  });
+  test("the same subjects with an arm are matches (no false refusal)", () => {
+    clean(prog(`${ENUM}\n    fn f(x: string) -> string { return match x + \`a\` { "ba" :> "y", else :> "z" }; }`));
+    clean(prog(`${ENUM}\n    fn f(x: int) -> string { return match "s" { "s" :> "y", else :> "z" }; }`));
+  });
+});
