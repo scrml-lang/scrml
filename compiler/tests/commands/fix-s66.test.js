@@ -4665,7 +4665,8 @@ describe("§38f S488 r3 — relative / quoted `use` specifiers, the tree `use` r
   // unknown, so the cell is refused; prose `we use it` is no hit (control).
   test("r3 LOW-3 (M9): a front-end-error file whose text holds `use ./x` / `../x` / a quoted / `ns :` specifier refuses its cell; `we use it` does not", () => {
     const src = (u) => P(`<page route="/">\n    <x> = 5\n<p>\${@x}</p>\n<p>${u}</p>\n</page>`);
-    for (const u of ["use ./x.scrml", "use ../x.scrml", `use "x"`, `use 'x'`, "use vendor: x", "use vendor:x"]) {
+    // `use vendor :x` / `use vendor : x` — a space BEFORE the `:` (#2325 r1 LOW-1, surviving mutant MF_nospace)
+    for (const u of ["use ./x.scrml", "use ../x.scrml", `use "x"`, `use 'x'`, "use vendor: x", "use vendor:x", "use vendor :x", "use vendor : x"]) {
       for (const twin of [false, true]) {
         const r = fixS66(src(u), { rules: NO_TERMINATORS, ...opts(twin) });
         expect([u, twin, r.output]).toEqual([u, twin, expect.not.stringContaining("<x:number=")]);
@@ -4841,6 +4842,26 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
           expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.not.stringContaining("<v:number=")]);
           expect([k, c, twin, r.output]).toEqual([k, c, twin, expect.stringContaining("<v> = 1")]);
         }
+      }
+    }
+  });
+
+  // #2325 review r1 LOW-1 (surviving mutants MA_last, MD_skip1): the reading starts at the FIRST `${` — a
+  // `const v` in the first of several bodies (a reading from the last `${` misses it), and right after the
+  // `{` with no space (`${const v…}` — a reading that skips one character more reads `onst v`).
+  test("r1 LOW-1 (MA_last / MD_skip1): a `const v` in the FIRST of several bodies, and in `${const v…}` (no space), refuses `v`, every mode", () => {
+    const cases = [
+      ["first of two", `\${ const C = <div>\${ const v = 2 }<b>x</b>\${ @w }</div> }`],
+      ["first of three", `\${ const C = <div>\${ const v = 2 }<b>x</b>\${ @w }<i>y</i>\${ @w }</div> }`],
+      ["no space", `\${ const C = <div>\${const v = 2}</div> }`],
+    ];
+    for (const [label, tail] of cases) {
+      const src = `<program>\n<v> = 1\n<w> = "a"\n<p>\${@v}</p>\n${tail}\n</program>\n`;
+      for (const twin of [false, true]) {
+        const r = run(src, twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${LOCAL} (line 5: a \`const\` / \`let\` / \`lin\` in a body impl#1 holds as text`)]);
+        expect([label, twin, r.output]).toEqual([label, twin, expect.not.stringContaining("<v:number=")]);
+        expect(r.output).toContain("<v> = 1");
       }
     }
   });
