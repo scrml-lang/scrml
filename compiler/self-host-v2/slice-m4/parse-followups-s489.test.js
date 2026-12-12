@@ -84,3 +84,71 @@ describe("item 2 — a worker's `when message(data) { … }` in a `${ … }` at 
     expect(es.find((d) => d.code === "E-PARSE-EXPECTED").message).toContain("when message(data)");
   });
 });
+
+// ---- r1 (#2332 S239 review, ~/.cache/scrml/review/s489-2332rev) -------------------------------------
+// MED-1 / LOW-1: the hook is read ONLY in a `${ … }` at a NESTED `<program>`'s body top, and only in the
+//   `when message (` shape. A top-level program is no worker: `when message(data) { … }` there stays the
+//   malformed expression statement it was (§4.12.4: "valid inside worker `<program>` elements");
+//   `when message { … }`, the parent-side `when message from <#w> (data)` (§43) and another name after
+//   `when` keep the reports they had before the hook reader existed.
+// LOW-2: §34 E-COMPONENT-ENGINE-SCOPE (Amendment S488): "A `single` declaration — or an `<engine>`
+//   element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance
+//   declaration's body". A declaration directly in an `<engine>` element's body is below a `single`
+//   owner: an `<engine>` in ITS body is E-DECL-STATE-CHILD, not E-COMPONENT-ENGINE-SCOPE.
+// NIT-1: the multi-instance message quotes that row, not the superseded "A component declaration body
+//   contains an `<engine>` element".
+const front = (src) => frontEnd(mods, [{ path: "app.scrml", src }], "app.scrml");
+const errCodes = (r) => r.diags.filter((d) => d.severity === "Error").map((d) => d.code);
+
+describe("r1 MED-1 — `when message(data) { … }` in a `${ … }` at the TOP-LEVEL `<program>` body stays refused", () => {
+  test("the review's w01: E-STMT-MISSING-SEMICOLON ×2, no core", () => {
+    const r = front(`<program>\n\${\n  when message(data) { console.log(data); }\n}\n<p>x</p>\n</program>\n`);
+    expect(errCodes(r).filter((c) => c === "E-STMT-MISSING-SEMICOLON").length).toBe(2);
+    expect(r.core).toBeFalsy();
+  });
+});
+
+describe("r1 LOW-1 — in a nested `<program>`'s `${ … }`, only `when message (` is the hook", () => {
+  const worker = (hook) => `<program>\n<program name="w">\n\${\n  ${hook}\n}\n</program>\n<p>x</p>\n</program>\n`;
+  test("the review's w06 `when message { … }` (no binding): the expression-statement reports, as before", () => {
+    expect(codes(worker("when message { send(1); }"))).toEqual(["E-STMT-MISSING-SEMICOLON", "E-STMT-MISSING-SEMICOLON", "E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("the review's w11 `when message from <#w> (data) { … }` (§43, the parent side): as before", () => {
+    expect(codes(worker("when message from <#w> (data) { send(data); }"))).toEqual(["E-STMT-MISSING-SEMICOLON", "E-STMT-MISSING-SEMICOLON", "E-PARSE-EXPR", "E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+  test("`when foo(x) {}` — another name after `when` is no hook: as before", () => {
+    expect(codes(worker("when foo(x) {}"))).toEqual(["E-STMT-MISSING-SEMICOLON", "E-STMT-MISSING-SEMICOLON", "E-BOOTSTRAP-UNSUPPORTED"]);
+  });
+});
+
+describe("r1 LOW-2 — an `<engine>` element is a `single` declaration (§34, §66.13.3): its body's declarations are below a `single` owner", () => {
+  const notScope = (cs) => {
+    expect(cs).toContain("E-DECL-STATE-CHILD");
+    expect(cs).not.toContain("E-COMPONENT-ENGINE-SCOPE");
+  };
+  test("the review's e14 (in a `<program>`): `<engine name=\"E\"> <sub:struct> … <engine/> </> </engine>` — E-DECL-STATE-CHILD, still refused", () => {
+    const r = front(`<program>\n<engine name="E">\n  <sub:struct>\n    let <x:int=0/>\n    <engine/>\n  </>\n</engine>\n<p>x</p>\n</program>\n`);
+    notScope(errCodes(r));
+    expect(r.core).toBeFalsy();
+  });
+  test("the review's e01 (at the file top level)", () => {
+    notScope(codes(`<engine name="E">\n  <sub:struct>\n    let <x:int=0/>\n    <engine/>\n  </>\n</engine>\n<program>\n<p>x</p>\n</program>\n`));
+  });
+  test("the review's e16 (a valueless `<sub title:string=\"t\">`)", () => {
+    const es = errs(`<program>\n<engine name="E">\n  <sub title:string="t">\n    <engine/>\n  </>\n</engine>\n<p>x</p>\n</program>\n`);
+    notScope(es.map((d) => d.code));
+    expect(es.find((d) => d.code === "E-DECL-STATE-CHILD").message).toContain("an `<engine>` element, which is one (§66.13.3)");
+  });
+  test("the same declaration in a plain element stays multi-instance: E-COMPONENT-ENGINE-SCOPE", () => {
+    expect(codes(`<program>\n<div>\n  <sub:struct>\n    let <x:int=0/>\n    <engine/>\n  </>\n</div>\n<p>x</p>\n</program>\n`)).toContain("E-COMPONENT-ENGINE-SCOPE");
+  });
+});
+
+describe("r1 NIT-1 — the multi-instance E-COMPONENT-ENGINE-SCOPE message quotes the current §34 row (Amendment S488)", () => {
+  test("it names the `single` / `<engine>` subject and the multi-instance scope; not the superseded wording", () => {
+    const m = errs(`<cfg:struct>\n  let <x:int=0/>\n  <engine/>\n</>\n<program>\n<p>x</p>\n</program>\n`).find((d) => d.code === "E-COMPONENT-ENGINE-SCOPE").message;
+    expect(m).toContain("A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body");
+    expect(m).toContain("§66.13.4");
+    expect(m).not.toContain("holds no `<engine>` element");
+  });
+});
