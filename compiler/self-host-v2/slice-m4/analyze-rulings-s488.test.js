@@ -176,3 +176,28 @@ describe("Q1-S1 (O31) — an own `:T` with no `=` carrying a transition graph", 
     expect(r[0].message).toContain("g-boot-owntype-noinit-graph-plain-s488");
   });
 });
+
+// r1 (#2321 review LOW-1) — Q8 at depth >= 2: the recursion of nestedEngineDiags (mutant M12) and its `single` check of a
+// grandchild field (mutant M13) are pinned. (`:struct` marks the middle field a struct of fields — a bare `<sub>` with a
+// body is markup in a declaration body, E-PARSE-DECL-BODY.)
+describe("Q8 at depth ≥ 2 of a multi-instance declaration (r1 LOW-1)", () => {
+  const E = "E-COMPONENT-ENGINE-SCOPE";
+  test("an `<engine>` in a grandchild field's body", () => {
+    const r = errs(`type Phase:enum = { Idle, Done }\n<card title:string="t">\n<sub:struct>\n<inner:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`);
+    const e = r.filter((d) => d.code === E);
+    expect(e.length).toBe(1);
+    expect(e[0].message).toContain("`<engine>` in the body of the field `inner` of `<card>`");
+  });
+  test("an `<engine>` at depth 3", () => {
+    const r = errs(`type Phase:enum = { Idle, Done }\n<card title:string="t">\n<a:struct>\n<b:struct>\n<c:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\n</>\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`);
+    const e = r.filter((d) => d.code === E);
+    expect(e.length).toBe(1);
+    expect(e[0].message).toContain("`<engine>` in the body of the field `c` of `<card>`");
+  });
+  test("a `single` grandchild field", () => {
+    const r = errs(`type Phase:enum = { Idle, Done }\n<card title:string="t">\n<sub:struct>\n<inner:Phase=.Idle single>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n</>\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`);
+    const e = r.filter((d) => d.code === E);
+    expect(e.length).toBe(1);
+    expect(e[0].message).toContain("`<inner … single>` is a `single` declaration inside the multi-instance declaration `<card>` (below its field `sub`)");
+  });
+});
