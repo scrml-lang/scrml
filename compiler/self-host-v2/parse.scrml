@@ -6560,7 +6560,7 @@ ${
     fn parseNestedLogic(mp: MP) -> RNodeOne {
         const start: int = mp.pos;
         const lr: RLogicRegion = logicBlockTP(mp, false);
-        const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false);
+        const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false, false);
         let t: TP = expectRegionEnd(expectP(inner.tp, "}"));
         let hoisted: AItem[] = [];
         for (const it of inner.items) {
@@ -9720,7 +9720,9 @@ ${
 
     // Items until the end of the token run (or `close`, when not "").
     // `top`: the run stands at file top level, outside `${}` and `<program>` (s472, §21.3.1).
-    export fn parseLogicItems(tp: TP, close: string, top: boolean) -> RItems {
+    // `nested` (s489-parse-b): the block stands at a NESTED `<program>`'s body top, where a
+    // worker's `when message(data) { … }` hook is read (whenMessageTok).
+    export fn parseLogicItems(tp: TP, close: string, top: boolean, nested: boolean) -> RItems {
         let t: TP = tp;
         let out: AItem[] = [];
         let going = true;
@@ -9731,12 +9733,14 @@ ${
                 going = false;
             } else if (isP(t, ";")) {
                 t = adv(t);
+            } else if (nested && whenMessageAhead(t)) {
+                t = whenMessageTok(t);
             } else if (close == "}" && !logicItemAhead(t)) {
                 // s478 — statements at the top level of a `${ … }` logic block
                 // (§17.3, §40.8). (`close` is "" for a declaration's own region —
                 // logicRegionItem — which holds that one item and nothing else.)
                 const before: int = t.i;
-                const rs: RItems = parseStmtRun(t, close);
+                const rs: RItems = parseStmtRun(t, close, nested);
                 out = out.concat(rs.items);
                 t = rs.tp;
                 if (t.i == before) t = adv(t);
@@ -9863,14 +9867,14 @@ ${
         return { items: [], tp: t };
     }
 
-    fn parseStmtRun(tp: TP, close: string) -> RItems {
+    fn parseStmtRun(tp: TP, close: string, nested: boolean) -> RItems {
         const start: int = cur(tp).start;
         const b0: int = hardErrors(tp.diags);
         let t: TP = tp;
         let stmts: AStmt[] = [];
         let going = true;
         for (; going; ) {
-            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t)) {
+            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t) || (nested && whenMessageAhead(t))) {
                 going = false;
             } else if (isP(t, ";")) {
                 t = adv(t);
@@ -16349,7 +16353,16 @@ ${
     // After the opener: the body (child fields + state-children), the closer,
     // then an optional `renders <element>`.
     fn finishDecl(o: Opener, mp: MP, exported: boolean) -> RDecl {
-        return finishDeclIn(o, mp, exported, false);
+        return finishDeclIn(o, mp, exported, false, false);
+    }
+
+    // s489-parse-b — does the opener carry the `single` modifier (§66.13.3)? A bare `single`
+    // stays in `attrs` (it is no validator word), as analyze's `hasFlag(d.mods, "single")` reads it.
+    fn openerSingle(o: Opener) -> boolean {
+        for (const a of o.attrs) {
+            if (a.name == "single") return true;
+        }
+        return false;
     }
 
     // s478 — the zone of a declaration's own refinement (§53.4). A fixed
@@ -16403,7 +16416,8 @@ ${
         };
     }
 
-    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean) -> RDecl {
+    // `outerMulti` (read only when `child`): the owner's multiplicity — see parseDeclBody `multi`.
+    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean, outerMulti: boolean) -> RDecl {
         let m: MP = mp;
         if (isNamespace(o.name)) {
             m = mDiag(m, "E-DECL-ILLEGAL-FIELD-NAME", "`" + o.name + "` cannot name a declaration or field — it is reserved for namespaced attributes (`" + o.name + ":…`, §66.2.3)", o.start, m.pos);
@@ -16435,7 +16449,10 @@ ${
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            const rb: RChildren = parseDeclBody(m, o.name, declFence(o));
+            // a top-level user declaration is multi-instance unless `single`; a child field is in
+            // its owner's context (one `single` owner instance holds one of each of its fields)
+            const multi: boolean = child ? outerMulti : !openerSingle(o);
+            const rb: RChildren = parseDeclBody(m, o.name, declFence(o), multi);
             body = rb.cs;
             m = rb.mp;
         }
@@ -16643,7 +16660,9 @@ ${
     // `<request>`, `<effect>`, `<each>`, `<match>`, an unknown `<zzz>` / `<Zzz>`, `<onTransition>` /
     // `<onTimeout>` / `<onIdle>`. Each is now refused by name (strayDeclChild) with the code the SPEC
     // gives its shape; a `<slot/>` is kept for analyze's E-DECL-SLOT-OUTSIDE-RENDERS (§66.15.2 rule 3).
-    fn parseDeclBody(mp: MP, tag: string, fence: string) -> RChildren {
+    // s489-parse-b — `multi`: is this body inside a multi-instance declaration (the top-level user
+    // declaration it belongs to is not `single`)? It decides an `<engine>` child (strayStateChild).
+    fn parseDeclBody(mp: MP, tag: string, fence: string, multi: boolean) -> RChildren {
         let m: MP = mp;
         let out: ADeclChild[] = [];
         let going = true;
@@ -16674,8 +16693,8 @@ ${
                     // s462: §4.17 — no child of a declaration either
                     m = refuseScriptStyle(m);
                 } else if (chAt(m, 0) == "<") {
-                    const rc: RChild = parseDeclChild(m, exported, isLet);
-                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence);
+                    const rc: RChild = parseDeclChild(m, exported, isLet, multi);
+                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence, multi);
                     if (sd.code == "") {
                         out = out.concat([rc.c]);
                         m = rc.mp;
@@ -16726,8 +16745,10 @@ ${
     //     whose value is not an enum" (§34; §66.13.2); a valueless declaration has no value.
     //   - `<onIdle …/>`: E-IDLE-MISPLACED — §51.0.R "Placement: ONLY at engine-root scope (sibling
     //     of state-children)".
-    //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A component
-    //     declaration body contains an `<engine>` element".
+    //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A `single`
+    //     declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within
+    //     (at any depth of) a multi-instance declaration's body". Only there (s489-parse-b, `multi`):
+    //     in a `single` declaration's body, at any depth, it is E-DECL-STATE-CHILD, as above.
     //   - `<slot/>` is KEPT: analyze reports it, E-DECL-SLOT-OUTSIDE-RENDERS — §66.15.2 rule 3 "a
     //     `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
     //     `renders`)" (analyze.scrml userFields / graphOf).
@@ -16735,13 +16756,13 @@ ${
     // graphOf judges them where its own value is a field (E-DECL-STATE-CHILD, once), and
     // unbuiltBodyDiags refuses each by name where it is not (a top-level declaration with no own
     // initializer, or attributes / child fields beside one — g-boot-decl-own-value-beside-fields-s487).
-    fn strayDeclChild(c: ADeclChild, tag: string, fence: string) -> StrayChild {
+    fn strayDeclChild(c: ADeclChild, tag: string, fence: string, multi: boolean) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (fence == "") return none;
         return match c {
             .ChildField(d: d) :> none,
             .Idle(s: s) :> { code: "E-IDLE-MISPLACED", msg: "`<onIdle>` in `<" + tag + ">`, a declaration that " + fence + " and so no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)", span: s.span },
-            .StateChild(s: s) :> strayStateChild(s, tag, fence)
+            .StateChild(s: s) :> strayStateChild(s, tag, fence, multi)
         };
     }
 
@@ -16771,14 +16792,27 @@ ${
         };
     }
 
-    fn strayStateChild(s: AStateChild, tag: string, fence: string) -> StrayChild {
+    fn strayStateChild(s: AStateChild, tag: string, fence: string, multi: boolean) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (s.name == "slot") return none;
         if (capLead(s.name)) {
             return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + "; a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
         }
+        if (s.name == "engine" && !multi) {
+            // s489-parse-b (#2330 review) — below a `single` declaration an `<engine>` is no
+            // many-instance fault: §66.13.4 "`E-COMPONENT-ENGINE-SCOPE` fires when a `single`
+            // declaration appears inside a multi-instance declaration", and a `single` declaration
+            // has one instance. As in a valued `single` body (analyze graphOf) and the §34 row's
+            // "below a `single` declaration … stays a state-child naming no variant,
+            // `E-DECL-STATE-CHILD`", it is a state-child here, and this body has no enum value.
+            // The message claims only what `multi` false backs — the body is within a declaration
+            // marked `single` — never that it has one instance: multiplicity is not tracked
+            // through markup (a `single` declaration in a multi-instance component's state-child
+            // body also lands here; g-boot-single-in-single-s489).
+            return { code: "E-DECL-STATE-CHILD", msg: "`<engine>` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE, because `<" + tag + ">` is within a declaration marked `single`, §66.13.3.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+        }
         if (s.name == "engine") {
-            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">`, within a multi-instance declaration — an `<engine>` element is a `single` declaration, and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         // a locus-bound structural element (§4.15: "These element names are ONLY recognised in their
         // owning loci … Use outside the owning locus is `E-STRUCTURAL-ELEMENT-MISPLACED`"; `<endpoint>`
@@ -16791,7 +16825,7 @@ ${
         return { code: "E-PARSE-DECL-BODY", msg: msg, span: s.span };
     }
 
-    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean) -> RChild {
+    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean, multi: boolean) -> RChild {
         // s487 (s487-guarded-build) — §51.0.B.1's parenthesized opener binding `<Shipped(carrier) …>`
         // (a state-child: no declaration opener has a `(` after its name): read by the rule-binder
         // reader (positional or named, §18.7), and the opener read past it as an arm's is — the
@@ -16814,7 +16848,7 @@ ${
         const o: Opener = ro.o;
         if (isDeclOpener(o)) {
             const od: Opener = isLet ? withLet(o) : o;
-            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true);
+            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true, multi);
             return { c: ADeclChild.ChildField(rd.d), mp: rd.mp };
         }
         let m: MP = keywordOnUse(ro.mp, o, exported, isLet);
@@ -17396,7 +17430,7 @@ ${
         if (atInterp(mp)) {
             // s478 — markup in the block is read as markup (logicBlockTP)
             const lr: RLogicRegion = logicBlockTP(mp, true);
-            const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false);
+            const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false, ctx == "nested");
             const t2: TP = expectRegionEnd(expectP(inner.tp, "}"));
             return { items: inner.items, mp: backToMarkup(lr.mp, t2) };
         }
@@ -17470,7 +17504,29 @@ ${
     // SPEC meaning there).
     // =========================================================================
     fn nestedWhenMessage(mp: MP) -> RMItems {
-        let t: TP = adv(adv(regionTP(mp, LexStop.Statement)));   // `when` `message`
+        const t: TP = whenMessageTok(regionTP(mp, LexStop.Statement));
+        return { items: [], mp: backToMarkup(mp, expectRegionEnd(t)) };
+    }
+
+    // s489-parse-b — the same hook written inside a `${ … }` at the nested `<program>`'s body top
+    // (`<program name="w"> ${ function calc(…) { … } when message(data) { send(calc(data)); } } </>`,
+    // conformance scope/nested-program-local-beside-parent-cell-neg) — the `${ … }` reader
+    // (parseLogicItems, `nested`) read it as an expression statement: E-STMT-MISSING-SEMICOLON ×2 on
+    // valid code. `when message (` — the name `message` right after `when`, then `(` — is no
+    // expression (two names side by side); the parent-side `when message from <#w> (…)` (§43) is
+    // not this shape and is not read here.
+    fn whenMessageAhead(tp: TP) -> boolean {
+        if (!isWord(tp, "when")) return false;
+        const m: PTok = peekAt(tp, 1);
+        if (!((m.cls == TC.Ident || m.cls == TC.Keyword) && m.v == "message")) return false;
+        const p: PTok = peekAt(tp, 2);
+        return p.cls != TC.Str && tk(p, "(");
+    }
+
+    // At `when` of `when message(data) { … }`: past the hook (its binding and its body, whose own
+    // syntax errors report). It keeps nothing — see nestedWhenMessage.
+    fn whenMessageTok(tp: TP) -> TP {
+        let t: TP = adv(adv(tp));   // `when` `message`
         t = expectP(t, "(");
         if (bindNameTok(cur(t))) {
             t = adv(t);
@@ -17482,7 +17538,7 @@ ${
         }
         t = expectP(t, ")");
         const rb: RBlock = parseBlock(t);
-        return { items: [], mp: backToMarkup(mp, expectRegionEnd(rb.tp)) };
+        return rb.tp;
     }
 
     // =========================================================================
@@ -18120,7 +18176,7 @@ ${
             if (atEnd(t)) return { items: r1.items, mp: back };
             return { items: r1.items, mp: mAt(back, cur(t).start) };
         }
-        const r: RItems = parseLogicItems(tp, "", top);
+        const r: RItems = parseLogicItems(tp, "", top, false);
         return { items: r.items, mp: backToMarkup(mp, r.tp) };
     }
 
