@@ -5298,4 +5298,38 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining(BY_HAND)]);
     }
   });
+
+  // #2325 r5 (r4 S239 review): the r4 diff's surviving fail-open mutants — each shape sits in the review's
+  // e2eprobe contexts (behind the misread prefix; a string a function returns) and refuses `v`, every mode.
+  // Q4: the first identifier right after the bracket is read; Q3: a merged span keeps the max end, not the
+  // last; Q6: the spans are sorted before merging; Q7: a `::` after a pattern name is no key `:`; Q10: every
+  // merged span is read, not only the first.
+  test("r5 (r4 review mutants Q3 / Q4 / Q6 / Q7 / Q10): pattern spans — first identifier, merge end, order, `::`, every span — refuse `v`, every mode", () => {
+    const cases = [
+      ["Q4 object, tight", F("const {v} = s; return 1")],
+      ["Q4 array, tight", F("const [v] = s; return 1")],
+      ["Q4 list, tight", F("let a = 1, [v] = s; return a")],
+      ["Q4 string", F(`return "const {v} = s"`)],
+      ["Q4 unclosed string", F("return 'let [v'")],
+      ["Q3 nested, max end", F("const [a = () => { const {y} = s }, v] = s; return a")],
+      ["Q6 list then keyword", F("let a = 1, [v] = s; const {w} = s; return a")],
+      ["Q7 `::`", F("const { v :: T } = s; return 1")],
+      ["Q7 `::` string", F(`return "const { v::T } = s"`)],
+      ["Q10 second span", F("const {a} = s; const {v} = s; return a")],
+      ["Q10 second span string", F(`return "const {a} = s; const {v} = s"`)],
+    ];
+    for (const [label, src] of cases) refused(label, src);
+  });
+
+  // Q8 (LOW-2 `some` → `every`): ONE superset-only statement beside one the precise reading finds, in the
+  // same file, still names the by-hand way out
+  test("r5 (r4 review mutant Q8): a precise-reading statement beside a superset-only one still names the by-hand way out, every mode", () => {
+    const src = P(`\${ function h() { g("a; let v = 1") } }\n\${ function k() { f("let v be") } }\n<button onclick=h()>b</button>`);
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${HIDDEN}s at lines 4, 5`)]);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`rename it if it does declare \`v\`; ${BY_HAND}; every declaration left untouched`)]);
+      expect([twin, r.output.includes("<v> = 1")]).toEqual([twin, true]);
+    }
+  });
 });
