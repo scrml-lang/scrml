@@ -5741,7 +5741,7 @@ ${
         let seqRep = false;
         let resolved = true;
         let origin: TypeOrigin = TypeOrigin.Written;
-        if (where == 1 && structMarkerTy(aty)) {
+        if ((where == 1 || where == 3) && structMarkerTy(aty)) {
             // s489 (#2321 r1 review aside) — `<sub:struct>` is the §66.2.2 declaration marker ("A pure container
             // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`"),
             // legal on a child declaration (§66.4 rule 2: a child field is "a state kind in its own right"), never a
@@ -5754,8 +5754,12 @@ ${
             // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`" — the
             // marker names a container, which has no own value. The SPEC names no code for it, so the bootstrap's
             // refusal code is kept; the message names the mistake.
+            // r1 (#2337 review LOW-2) — the same own value on a TOP-LEVEL declaration (`<x:struct=5/>` at file scope or
+            // in a `<program>` body: a user declaration, isNestedUserDecl; ownValued builds its own value here, `where`
+            // 3) was E-TYPE-UNKNOWN "unknown type `struct`" — the same mistake, so the same code and message. `where` 3
+            // is reached only with an own value and no fields (ownValued), so the first arm always takes it.
             if (childFields(body).length == 0 && hasOwnValue(init)) {
-                st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container, the struct of its own fields, which has no own value of its own (§66.2.2: \"A pure container with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`\"). Give `" + name + "` a value type instead (`<" + name + ":int=…/>`), or drop the `=` and give it fields");
+                st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container (its value is the struct of its fields), which has no own value (§66.2.2: \"A pure container with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`\"). Give `" + name + "` a value type instead (`<" + name + ":int=…/>`), or drop the `=` and give it fields");
             } else if (childFields(body).length == 0) st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct>` is a child field whose value is a struct of its own fields (§66.2.2, §66.4) — the bootstrap builds one level of fields, so a `:struct` child field is not built (INTERIM, g-boot-field-child-decl-dropped-s487). Write its fields as child fields of the declaration itself");
         } else if (aty is given) {
             const rt: RType = resolveType(te, aty, st);

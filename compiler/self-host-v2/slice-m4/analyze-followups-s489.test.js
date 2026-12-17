@@ -104,6 +104,25 @@ describe("single-in-single is E-DECL-SINGLE-REDUNDANT (§66.13.3, S489), never E
     expect(r.map((d) => d.code)).toEqual([E]);
     expect(r[0].message).toContain("`<sub … single>` is a `single` declaration inside the multi-instance declaration `<card>`");
   });
+  // r1 (#2337 review LOW-1) — `fieldOf`'s `one` keeps the nested-field refusal off a `single` field's span ONLY below a
+  // `single` owner (one report per span, the ruled code). Below a multi-instance owner nothing changed: a `single` field
+  // at depth 2 is E-COMPONENT-ENGINE-SCOPE AND, at the same opener, the nested-field refusal
+  // (g-boot-field-child-decl-dropped-s487) — two faults, two reports, whether or not the depth-1 field is `single`.
+  test("below a multi-instance owner, a depth-2 `single` field keeps the nested-field refusal beside E-COMPONENT-ENGINE-SCOPE", () => {
+    const nested = "`<inner>` is a field nested below a child field (`sub`)";
+    for (const [mid, nE] of [["<sub:struct>", 1], ["<sub:struct single>", 2]]) {
+      const src = `${T}<card title:string="t">\n${mid}\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`;
+      const r = errs(src);
+      const at = src.indexOf("<inner:");
+      expect(r.map((d) => d.code)).not.toContain("E-DECL-SINGLE-REDUNDANT");
+      expect(r.filter((d) => d.code === E).length).toBe(nE);
+      expect(r.filter((d) => d.code === U).length).toBe(1);
+      const u = r.find((d) => d.code === U);
+      expect(u.message).toContain(nested);
+      expect(u.span.start).toBe(at);
+      expect(r.some((d) => d.code === E && d.span.start === at)).toBe(true);
+    }
+  });
 });
 
 describe("an `<engine>` directly in a `single` declaration's body is no E-COMPONENT-ENGINE-SCOPE", () => {
@@ -235,6 +254,36 @@ describe("a `:struct` child field is the declaration marker, not an unknown type
       expect(r[0].message).not.toContain("g-boot-field-child-decl-dropped-s487");
       expect(src.slice(r[0].span.start)).toMatch(/^<sub:struct=5/);
     }
+  });
+  // r1 (#2337 review LOW-2) — the same own value on a TOP-LEVEL `:struct` declaration (file scope, or in a `<program>`
+  // body) was E-TYPE-UNKNOWN "unknown type `struct`"; it is the same mistake, so the same code and message.
+  test("with an own value at file scope or in a `<program>` body: the same code and message, no E-TYPE-UNKNOWN", () => {
+    const shapes = [
+      `<x:struct=5/>\n<program>\n<p>\${@x}</p>\n</program>\n`,
+      `export <x:struct=5/>\n<program>\n<p>hi</p>\n</program>\n`,
+      `let <x:struct=5/>\n<program>\n<p>\${@x}</p>\n</program>\n`,
+      `<program>\n<x:struct=5/>\n<p>\${@x}</p>\n</program>\n`,
+      `<program>\n<x:struct=5></x>\n<p>\${@x}</p>\n</program>\n`,
+      `<program>\nlet <x:struct=5/>\n<p>\${@x}</p>\n</program>\n`,
+    ];
+    for (const src of shapes) {
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual([U]);
+      expect(r[0].message).toContain("`<x:struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container");
+      expect(r[0].message).toContain("Give `x` a value type instead (`<x:int=…/>`), or drop the `=` and give it fields");
+      expect(r[0].message).not.toContain("g-boot-field-child-decl-dropped-s487");
+      expect(src.slice(r[0].span.start)).toMatch(/^<x:struct=5/);
+    }
+  });
+  test("a top-level `:struct` with no own value is unchanged (compiles, with fields or without)", () => {
+    for (const src of [
+      `<program>\n<x:struct/>\n<p>hi</p>\n</program>\n`,
+      `<x:struct/>\n<program>\n<p>hi</p>\n</program>\n`,
+      `<program>\n<x:struct>\nlet <n:int=0/>\n</>\n<p>\${@x.n}</p>\n</program>\n`,
+    ]) expect(errs(src)).toEqual([]);
+  });
+  test("an unknown type on a top-level own value is still E-TYPE-UNKNOWN", () => {
+    expect(codes(`<program>\n<x:Zork=5/>\n<p>\${@x}</p>\n</program>\n`)).toEqual(["E-TYPE-UNKNOWN"]);
   });
   test("with an own value and fields: O19 (E-DECL-OWN-VALUE-BESIDE-FIELDS), unchanged", () => {
     expect(codes(card(`<sub:struct=5>\nlet <x:int=0/>\n</>`))).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
