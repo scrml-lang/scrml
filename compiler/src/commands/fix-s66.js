@@ -656,6 +656,33 @@ function bracketMatches(t) {
   return match;
 }
 
+/**
+ * The names the destructuring patterns at `spans` (`[start, end)` of `text`, each `{ … }` / `[ … ]` from
+ * its opener to `bracketMatches`' closer) bind — what `patternTextNames` reads of each span's slice, read
+ * ONCE: the spans merged, then one pass over the text's identifiers. An identifier's verdict
+ * (`patternIdBinds`) is the same in every span holding it — a span starts at a bracket and ends just past
+ * one or at the text's end, so no identifier straddles its edge and its blanks-then-`.` / `@` / `:` checks
+ * stop inside it — so the union reads what each span read alone, without re-reading a nested or unclosed
+ * span's text once per opener (#2325 r3 review MED-1). Duplicates fold (every reader takes a set).
+ */
+function spanPatternNames(text, spans, out = []) {
+  if (spans.length === 0) return out;
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [s, e] of spans) {
+    const last = merged[merged.length - 1];
+    if (last && s < last[1]) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  let m = 0;
+  for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    while (m < merged.length && merged[m][1] <= id.index) m++;
+    if (m === merged.length) break;
+    if (id.index >= merged[m][0] && patternIdBinds(text, id.index, id[0].length)) out.push(id[0]);
+  }
+  return out;
+}
+
 /** Keywords after which a `/` opens a regex literal, not a division (`of` is not one: a common name). */
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
 
@@ -1008,11 +1035,8 @@ function supersetTextBinders(raw) {
   const AFTER_DECLARATOR = /[ \t]*(?:=(?![=>])|[,;:}\n\r]|$)/y;
   const AFTER_PATTERN = /\s*=(?![=>])/y;
   const at = (re, i) => { re.lastIndex = i; return re.test(text); };
-  // A pattern `{ … }` / `[ … ]` read at `i` is the span [i, its closer): the spans are gathered and their
-  // names read ONCE below. An identifier's verdict (`patternIdBinds`) is the same in any span holding it
-  // (a span starts at a bracket and ends just past one, or at the text's end), so reading the union of the
-  // spans reads what each span read alone — without re-reading a nested or unclosed span's text per
-  // opener (#2325 r3 review MED-1: 4000 × `const { ` re-read the tail 4000 times, cubic with the slices).
+  // A pattern `{ … }` / `[ … ]` read at `i` is the span [i, its closer); the spans' names are read once, at
+  // the end (`spanPatternNames` — #2325 r3 review MED-1: 4000 × `const { ` re-read the tail 4000 times).
   const match = bracketMatches(text);
   const spans = [];
   const takeAt = (i) => {
@@ -1040,23 +1064,7 @@ function supersetTextBinders(raw) {
     const id = idAt(i);
     if (id && at(AFTER_DECLARATOR, i + id.length)) names.push(id);
   }
-  // every pattern span's names: the spans merged, then one pass over the text's identifiers
-  if (spans.length) {
-    spans.sort((a, b) => a[0] - b[0]);
-    const merged = [];
-    for (const [s, e] of spans) {
-      const last = merged[merged.length - 1];
-      if (last && s < last[1]) last[1] = Math.max(last[1], e);
-      else merged.push([s, e]);
-    }
-    let m = 0;
-    for (const id of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
-      while (m < merged.length && merged[m][1] <= id.index) m++;
-      if (m === merged.length) break;
-      if (id.index >= merged[m][0] && patternIdBinds(text, id.index, id[0].length)) names.push(id[0]);
-    }
-  }
-  return names;
+  return spanPatternNames(text, spans, names);
 }
 
 /**
@@ -1083,13 +1091,16 @@ function topLevelSepThenDecl(t) {
  */
 function declTextBinders(t, names, catches, fns = []) {
   for (const m of t.matchAll(TEXT_FN_KW)) fns.push(m[1]);
+  // a declarator pattern's span, its names read once at the end (`spanPatternNames`, #2325 r3 review MED-1)
+  let match = null;
+  const spans = [];
   for (const m of t.matchAll(TEXT_DECL_KW)) {
     let i = m.index + m[0].length;
     for (;;) {
       if (t[i] === "{" || t[i] === "[") {
-        const end = closeBracketAt(t, i);
-        patternTextNames(t.slice(i, end), names);
-        i = end;
+        match ??= bracketMatches(t);
+        spans.push([i, match[i]]);
+        i = match[i];
       } else {
         const id = /^[A-Za-z_$][\w$]*/.exec(t.slice(i));
         if (!id) break;
@@ -1111,6 +1122,7 @@ function declTextBinders(t, names, catches, fns = []) {
       while (/\s/.test(t[i] ?? "")) i++;
     }
   }
+  spanPatternNames(t, spans, names);
   for (const m of t.matchAll(TEXT_CATCH_KW)) {
     const open = m.index + m[0].length - 1;
     const head = t.slice(open + 1, closeBracketAt(t, open) - 1).trim();
@@ -5162,8 +5174,11 @@ export function fixS66(source, opts = {}) {
       ...(at.some((a) => !a.inBody) ? ["at file scope: a second file-scope binding of the name, SPEC §7.6 E-SCOPE-010"] : []),
       ...(at.some((a) => a.inBody) ? ["in a block / function body: a local named like the cell, SPEC §6.1.3 E-NAME-COLLIDES-STATE"] : []),
     ].join("; ");
+    // #2325 r3 review LOW-2: a name ONLY the superset reading found (at some statement) may be prose in a
+    // string or a comment — no rename is called for then, and the tool still cannot convert it: by hand.
+    const byHand = at.some((a) => a.sup) ? `; if it does not declare \`${name}\` (it is in a string or comment), convert this cell by hand` : "";
     block(cells[0].node.isConst ? "const-cell" : "rhs-decl", cells[0].node.span?.start ?? 0,
-      `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}): a declaration of \`${name}\` may be hidden inside the text of the statement${lines.length > 1 ? "s" : ""} at line${lines.length > 1 ? "s" : ""} ${lines.join(", ")} — impl#1 holds ${lines.length > 1 ? "each" : "it"} as text, and read as code it may declare \`${name}\` (${would}); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare \`${name}\`; every declaration left untouched`);
+      `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}): a declaration of \`${name}\` may be hidden inside the text of the statement${lines.length > 1 ? "s" : ""} at line${lines.length > 1 ? "s" : ""} ${lines.join(", ")} — impl#1 holds ${lines.length > 1 ? "each" : "it"} as text, and read as code it may declare \`${name}\` (${would}); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare \`${name}\`${byHand}; every declaration left untouched`);
   }
   const engineNames = new Set(engines.map((e) => e.node.varName).filter(Boolean));
   for (const [tag, off] of declMode ? tagUses : []) {
