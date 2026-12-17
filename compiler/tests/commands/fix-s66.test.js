@@ -5317,8 +5317,19 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       ["Q7 `::` string", F(`return "const { v::T } = s"`)],
       ["Q10 second span", F("const {a} = s; const {v} = s; return a")],
       ["Q10 second span string", F(`return "const {a} = s; const {v} = s"`)],
+      // the rest of the review's e2eprobe table, so it is pinned whole (of these, only mutant Q4 writes the first)
+      ["Q6 list then keyword string", F(`return "let a = 1, [v] = s; const {w} = s"`)],
+      ["Q3 nested lambda", F("const { a = [x => { let [y] = x }], v } = s; return a")],
+      ["Q3 nested lambda string", F(`return "const { a = [x => { let [y] = x }], v } = s"`)],
     ];
     for (const [label, src] of cases) refused(label, src);
+    // an unclosed `{` in a string: impl#1's front end does not find the root (`<program>` malformed) — the
+    // cell is left untouched by that blocker instead, every mode
+    for (const twin of [false, true]) {
+      const r = run(F(`return "const { v, w"`), twin);
+      expect([twin, /<v[:=]/.test(r.output), r.output.includes("<v> = 1")]).toEqual([twin, false, true]);
+      expect([twin, r.blockers.length > 0]).toEqual([twin, true]);
+    }
   });
 
   // Q8 (LOW-2 `some` → `every`): ONE superset-only statement beside one the precise reading finds, in the
