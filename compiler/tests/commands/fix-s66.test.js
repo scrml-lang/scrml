@@ -5388,13 +5388,24 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       ["array rest", F("const [...v] = s; return 1")],
       ["object rest", F("const {a, ...v} = s; return 1")],
       ["array rest, unclosed", F(`return "let [...v"`)],
+      // a list's last name / pattern at the very end of the text (a top-level logic block's text ends in a
+      // blank, not a `}`), and a line comment after it
+      ["name at the text's end", P(`\${ if (s) { s.trim() } /\\/x\\(/.test(s) ; let a = 1, v }`)],
+      ["pattern at the text's end", P(`\${ if (s) { s.trim() } /\\/x\\(/.test(s) ; let a = 1, [v] }`)],
+      ["line comment after the last name", F("let a = 1, v // c\n")],
+      // a handler's text is held raw (not re-spaced): a comment closed right after it opened
+      ["handler, `/**/`", P(`<button onclick=\${ (s) => { f("const /**/ v") } }>b</button>`)],
+      ["handler, `//` then a line break", P(`<button onclick=\${ (s) => { f("const //\\n v") } }>b</button>`)],
+      ["handler, `/* c */`", P(`<button onclick=\${ (s) => { f("const /* c */ v") } }>b</button>`)],
     ];
     for (const [label, src] of cases) refused(label, src);
   });
 
   // the comment skip stays linear: an unclosed comment opener repeated must not re-scan the tail per opener
-  test("r6: doubling an unclosed-comment text (`const /* ` 4000 → 8000, `let a, // ` 4000 → 8000) less than triples the time — best of 3", () => {
-    const src = (unit, n) => P(`\${ function h() { f("${unit.repeat(n)}") } }\n<button onclick=h()>b</button>`);
+  // Measured (theRog, whole fixS66, twin): head `const /* ` 8000 → 16000 89 / 164 ms (1.83); a mutant that
+  // re-runs the close search per lookup (no one-pass index) 380 / 1306 ms (3.44).
+  test("r6: doubling an unclosed-comment handler text (`const /* `, `let a, // `, 8000 → 16000) less than triples the time — best of 3", () => {
+    const src = (unit, n) => P(`<button onclick=\${ () => { f("${unit.repeat(n)}") } }>b</button>`);
     const best = (s) => {
       let b = Infinity;
       for (let k = 0; k < 3; k++) {
@@ -5405,8 +5416,8 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       return b;
     };
     for (const unit of ["const /* ", "let a, // "]) {
-      const t1 = best(src(unit, 4000));
-      const t2 = best(src(unit, 8000));
+      const t1 = best(src(unit, 8000));
+      const t2 = best(src(unit, 16000));
       expect([unit, t1, t2, t2 / t1 < 3]).toEqual([unit, t1, t2, true]);
     }
   });
