@@ -5733,7 +5733,7 @@ ${
     // compile (boundaryOf: "persist" / "server" / "export", or "").
     fn fieldOf(te: TypeEnv, g: TypeInfo[], nid: int, span: ASpan, name: string, isLet: boolean, exported: boolean,
                aty: AType | not, init: AAttrValue, body: ADeclChild[], role: FieldRole, vals: AValidator[], where: int,
-               ix: InferCx, tab: OwnT[], bnd: string, pend: boolean, bare: string[], st0: AS) -> RField {
+               ix: InferCx, tab: OwnT[], bnd: string, pend: boolean, one: boolean, bare: string[], st0: AS) -> RField {
         let st: AS = st0;
         const rs: RSym = mint(reservedName(st, te.file, span, name), name);
         st = rs.st;
@@ -5749,7 +5749,14 @@ ${
             // level the bootstrap does not build (g-boot-field-child-decl-dropped-s487): with fields they are
             // refused below (nestedDeclDiags); with none the field itself is, by name. Untrusted either way.
             resolved = false;
-            if (childFields(body).length == 0) st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct>` is a child field whose value is a struct of its own fields (§66.2.2, §66.4) — the bootstrap builds one level of fields, so a `:struct` child field is not built (INTERIM, g-boot-field-child-decl-dropped-s487). Write its fields as child fields of the declaration itself");
+            // s489 lane s489-analyze-c (#2330 review LOW-1) — an own value on the marker (`<sub:struct=5/>`, no fields;
+            // with fields it is O19, o19Diags) is the author's mistake, not an unbuilt form: §66.2.2 "A pure container
+            // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`" — the
+            // marker names a container, which has no own value. The SPEC names no code for it, so the bootstrap's
+            // refusal code is kept; the message names the mistake.
+            if (childFields(body).length == 0 && hasOwnValue(init)) {
+                st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container, the struct of its own fields, which has no own value of its own (§66.2.2: \"A pure container with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`\"). Give `" + name + "` a value type instead (`<" + name + ":int=…/>`), or drop the `=` and give it fields");
+            } else if (childFields(body).length == 0) st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct>` is a child field whose value is a struct of its own fields (§66.2.2, §66.4) — the bootstrap builds one level of fields, so a `:struct` child field is not built (INTERIM, g-boot-field-child-decl-dropped-s487). Write its fields as child fields of the declaration itself");
         } else if (aty is given) {
             const rt: RType = resolveType(te, aty, st);
             ty = rt.t;
@@ -5791,7 +5798,7 @@ ${
         // whether a valued field may carry nested fields at all is ⚑ O19 (§66.3).
         // S488 O19: a VALUED field (an own value or own `:T`) with fields below it is E-DECL-OWN-VALUE-BESIDE-FIELDS
         // (o19Diags, where it is declared) — not also refused here (one report per fault)
-        if ((where == 1 || where == 2) && !fieldValued(init, aty)) st = nestedDeclDiags(te.file, name, where, body, st);
+        if ((where == 1 || where == 2) && !fieldValued(init, aty)) st = nestedDeclDiags(te.file, name, where, body, one, st);
         // s483 (g-boot-bare-sibling-read-not-derived-s483): `bare` — the sibling CELLS the initializer
         // reads by their bare names (userFields), as `@decl.name` tokens: a read like any `@` read, so
         // a locked field is DERIVED and a `let` one SEEDED (§66.9 rules 3–4), as `(@card.o)` makes it
@@ -7348,11 +7355,25 @@ ${
         st = engineChildDiags(te, d, st);
         let kids: AStateChild[] = [];
         const single: boolean = hasFlag(d.mods, "single");
+        // s489 lane s489-analyze-c (#2330 review LOW-2) — an `<engine>` in the body of a `single` declaration with an own
+        // `:T` and no initial value (`<phase:Phase single> <engine/> </>`) is never legal (§66.4 rule 4: a declaration's
+        // body holds child declarations and the transition-graph children of §66.13, never markup), so it is what it is
+        // where the own value is built (graphOf): a state-child naming no variant, E-DECL-STATE-CHILD — not refused as
+        // an unbuilt form
+        const noInit: boolean = single && hasOwnType(d) && !hasOwnValue(d.own);
         for (const c of d.body) {
             for (const s of stateChildOf(c).concat(idleOf(c))) {
-                // an `<engine>` is engineChildDiags' below a multi-instance declaration; below a `single` one
-                // (s489, #2321 r1 review LOW-1) it is a child like any other here, refused by name, never dropped
-                if (s.name != "slot" && (s.name != "engine" || single)) kids = kids.concat([s]);
+                if (noInit && s.name == "engine") {
+                    if (enumStubNamed(te, ownTypeName(d))) {
+                        st = addDiag(st, te.file, s.span, "E-DECL-STATE-CHILD", "`<engine>` is not a variant of `" + ownTypeName(d) + "` (O52: a state-child names a variant of the enclosing field)");
+                    } else {
+                        st = addDiag(st, te.file, s.span, "E-DECL-STATE-CHILD", "state-children need an enum-valued field (§66.13.2)");
+                    }
+                } else if (s.name != "slot" && (s.name != "engine" || single)) {
+                    // an `<engine>` is engineChildDiags' below a multi-instance declaration; below a `single` one
+                    // (s489, #2321 r1 review LOW-1) it is a child like any other here, refused by name, never dropped
+                    kids = kids.concat([s]);
+                }
             }
         }
         if (kids.length == 0) return st;
@@ -7373,9 +7394,11 @@ ${
     }
 
     // s487 r2 (#2290 re-review LOW-3) — an `<engine>` in a USER declaration's body (userFields: a
-    // top-level declaration, or one nested in a program body) is §34's E-COMPONENT-ENGINE-SCOPE:
-    // "A component declaration body contains an `<engine>` element. Engines are singletons;
-    // instantiating a component multiple times would produce multiple 'singletons'" — the code the
+    // top-level declaration, or one nested in a program body) is §34's E-COMPONENT-ENGINE-SCOPE (the
+    // S488 row: "A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears
+    // anywhere within (at any depth of) a multi-instance declaration's body, including its child fields'
+    // bodies at any depth (§66.13.4)"; s489 lane s489-analyze-c — it superseded the row's "A component
+    // declaration body contains an `<engine>` element" this comment quoted) — the code the
     // parser gives it in a valueless or `:struct` body (parse.scrml strayStateChild), now for a
     // valued or unbuilt one too (it was E-DECL-STATE-CHILD / E-BOOTSTRAP-UNSUPPORTED). A program cell
     // is no component (it is the program's one value): there it stays a state-child naming no
@@ -7392,7 +7415,7 @@ ${
         if (hasFlag(d.mods, "single")) return st;
         for (const c of d.body) {
             for (const s of stateChildOf(c)) {
-                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
+                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — an `<engine>` element is a `single` declaration (§66.13.3), and none appears anywhere within a multi-instance declaration's body: every `<" + d.name + ">` instance would share it (§34 E-COMPONENT-ENGINE-SCOPE; §66.13.4; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
             }
         }
         return st;
@@ -7418,16 +7441,37 @@ ${
         return st;
     }
 
-    // s489 (#2321 r1 review LOW-1) — a `single` child field `c` of the `single` declaration `d`. Not
-    // E-COMPONENT-ENGINE-SCOPE: §66.13.4 "fires when a `single` declaration appears inside a multi-instance
-    // declaration", and `d` has one instance. The SPEC states no meaning for it: §66.13.3 reaches a `single`
-    // declaration's shared instance "as `<*x/>` in markup and `@x` in logic", and does not say whether a `single`
-    // CHILD FIELD is reached that way, nor how it differs from the ordinary child field `d`'s one instance already
-    // holds one of. Built as a plain field, `single` would be read by nothing — so it is refused by name (INTERIM,
-    // g-boot-single-in-single-s489; an `<engine>` in the same place is bodyEngines', the deeper levels are
-    // nestedDeclDiags' refusal of a field below a child field).
-    fn singleInSingleDiag(te: TypeEnv, d: ADecl, c: ADecl, st: AS) -> AS {
-        return addDiag(st, te.file, c.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + c.name + " … single>` is a `single` child field of the `single` declaration `<" + d.name + ">` — not E-COMPONENT-ENGINE-SCOPE (`<" + d.name + ">` has one instance, §66.13.4), but the SPEC does not say what `single` on a child field means (whether `<*" + c.name + "/>` / `@" + c.name + "` reach it, §66.13.3), so the bootstrap does not build it (INTERIM, g-boot-single-in-single-s489). Drop `single`: `<" + d.name + ">`'s one instance holds one `" + c.name + "` (read it `@" + d.name + "." + c.name + "`)");
+    // s489 lane s489-analyze-c — §66.13.3 (Amendment S489; ruling:user-voice-scrml.md-S489-single-in-single, owner
+    // verbatim "single-in-single per your rec"; rec as put: "make it an error that says it's redundant, since every
+    // child field of a `single` declaration already has exactly one instance"): a `single` modifier on a field of a
+    // `single` declaration `owner`, at any depth, is E-DECL-SINGLE-REDUNDANT at the field's opener. `chain`: the
+    // fields between `owner` and `c` ("" at depth 1, "a" or "a.b" deeper). Not E-COMPONENT-ENGINE-SCOPE: §66.13.4
+    // "fires when a `single` declaration appears inside a multi-instance declaration", and `owner` has one instance
+    // (with a multi-instance declaration anywhere above, that code applies instead — userFields walks the
+    // multi-instance case with nestedEngineDiags, never this). Replaces the INTERIM E-BOOTSTRAP-UNSUPPORTED of
+    // g-boot-single-in-single-s489. INTERIM: the `<engine>`-element owner (§34: an `<engine>` "is one" `single`
+    // declaration) is not tracked by the parser (pa-ruled:S489-engine-owner-revert) — only a `single`-modified one.
+    fn singleRedundantDiag(te: TypeEnv, owner: string, chain: string, c: ADecl, st: AS) -> AS {
+        let below: string = "";
+        let path: string = owner + ".";
+        if (chain != "") {
+            below = " (below its field `" + chain + "`)";
+            path = path + chain + ".";
+        }
+        return addDiag(st, te.file, c.span, "E-DECL-SINGLE-REDUNDANT", "`<" + c.name + " … single>` — `single` is redundant here: `" + c.name + "` is a field of the `single` declaration `<" + owner + ">`" + below + ", which has one instance, so every field of it already has exactly one instance (§66.13.3). Drop `single`; read the field through its declaration, `@" + path + c.name + "`");
+    }
+
+    // The fields below the child field `c` (at `chain`, its path from `owner`) of the `single` declaration `owner`:
+    // a `single` one at any depth is E-DECL-SINGLE-REDUNDANT (singleRedundantDiag). The walk enters every field —
+    // those the bootstrap refuses whole as nested below a child field too (nestedDeclDiags), as nestedEngineDiags does
+    // below a multi-instance declaration.
+    fn nestedSingleDiags(te: TypeEnv, owner: string, chain: string, c: ADecl, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const gc of childFields(c.body)) {
+            if (hasFlag(gc.mods, "single")) st = singleRedundantDiag(te, owner, chain, gc, st);
+            st = nestedSingleDiags(te, owner, chain + "." + gc.name, gc, st);
+        }
+        return st;
     }
 
     // s489 (#2321 r1 review LOW-1) — the body of `d` as its own value's graph reads it: without its `<engine>`
@@ -7607,7 +7651,7 @@ ${
         const multi: boolean = !hasFlag(d.mods, "single");
         let bi: int = 0;
         for (const a of d.attrs) {
-            const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, sibTokens(d.name, bare, bi), st);
+            const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, false, sibTokens(d.name, bare, bi), st);
             out = out.concat([r.f]);
             st = r.st;
             bi = bi + 1;
@@ -7621,17 +7665,22 @@ ${
             if (multi) {
                 st = nestedEngineDiags(te, d.name, c, st);
                 cbody = withoutEngines(c.body);
+            } else {
+                // s489 (ruling:user-voice-scrml.md-S489-single-in-single) — below a `single` declaration a `single`
+                // field at any depth is E-DECL-SINGLE-REDUNDANT (nestedSingleDiags; fieldOf's `one` keeps the
+                // nested-field refusal off its span)
+                st = nestedSingleDiags(te, d.name, c.name, c, st);
             }
             if (hasFlag(c.mods, "single") && !multi) {
-                st = singleInSingleDiag(te, d, c, st);
+                st = singleRedundantDiag(te, d.name, "", c, st);
             } else if (hasFlag(c.mods, "single")) {
                 // s442, §66.13.4: the Move-20 invariant — one declaration site
                 // inside N instances cannot be one instance. s489 (#2321 r1 review LOW-1): only inside a
                 // MULTI-instance declaration ("fires when a `single` declaration appears inside a multi-instance
-                // declaration") — below a `single` one, singleInSingleDiag.
+                // declaration") — below a `single` one, singleRedundantDiag (E-DECL-SINGLE-REDUNDANT, S489).
                 st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + d.name + ">` — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
             }
-            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, cbody, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
+            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, cbody, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, !multi, sibTokens(d.name, bare, bi), st);
             out = out.concat([r2.f]);
             st = r2.st;
             bi = bi + 1;
@@ -7647,7 +7696,7 @@ ${
         if (ownValued(te, d)) {
             st = engineChildDiags(te, d, st);
             st = singleSeedDiag(te, d, st);
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), bodyEngines(d), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), bodyEngines(d), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
         } else {
@@ -7695,12 +7744,12 @@ ${
         let cells: int[] = [];
         let i: int = 0;
         for (const a of d.attrs) {
-            const ra: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, [], st);
+            const ra: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, false, [], st);
             if (fieldIsCell(ra.f)) cells = cells.concat([i]);
             i = i + 1;
         }
         for (const c of kids) {
-            const rc: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, [], st);
+            const rc: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, hasFlag(d.mods, "single"), [], st);
             if (fieldIsCell(rc.f)) cells = cells.concat([i]);
             i = i + 1;
         }
@@ -7881,7 +7930,7 @@ ${
                     }
                     st = o19Diags(te.file, d, st);      // S488 O19: a program cell beside child fields
                     st = singleSeedDiag(te, d, st);     // S488 Q1-S1 (O31): a `single` enum cell with no `=`
-                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, [], st);
+                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, false, [], st);
                     out = out.concat([r.f]);
                     st = r.st;
                 }
@@ -9936,11 +9985,16 @@ ${
         return aTypeName(aty) != "struct";
     }
 
-    fn nestedDeclDiags(file: string, owner: string, where: int, body: ADeclChild[], st0: AS) -> AS {
+    // `one` (s489, ruling:user-voice-scrml.md-S489-single-in-single): the field whose body this is belongs to a
+    // `single` declaration. A `single` field below it is E-DECL-SINGLE-REDUNDANT (nestedSingleDiags, at its opener) and
+    // is not also refused here as a field below the one level the bootstrap builds — one report per span, the ruled
+    // code (as O19's, below). Below a multi-instance declaration (`one` false) nothing changes.
+    fn nestedDeclDiags(file: string, owner: string, where: int, body: ADeclChild[], one: boolean, st0: AS) -> AS {
         let st: AS = st0;
         let what: string = "a program cell (`" + owner + "`)";
         if (where == 1) what = "a child field (`" + owner + "`)";
         for (const g of childFields(body)) {
+            if (one && hasFlag(g.mods, "single")) continue;
             // r1 (#2321 review LOW-4) — one report per span: a nested field with an own value AND fields of its own is
             // E-DECL-OWN-VALUE-BESIDE-FIELDS at its opener (o19Diags reaches every depth — O19, ruling:user-voice-scrml.md-
             // S488-o19-own-value-beside-fields-error: "a compile error"), the specific ruled code; it is not also refused

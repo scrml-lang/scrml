@@ -3,7 +3,7 @@
   "description": "§34 E-COMPONENT-ENGINE-SCOPE at any depth (S488 Q8): an `<engine>` in the body of a child field of a multi-instance declaration is E-COMPONENT-ENGINE-SCOPE — NOT E-DECL-STATE-CHILD (a state-child naming no variant), which the bootstrap reported before.",
   "language-version": "1.0",
   "spec": "§51.0.Q.1",
-  "rationale": "§34 E-COMPONENT-ENGINE-SCOPE: an engine is a singleton and a component declaration body holds none; S488 Q8 (PA-formed rec, owner-delegated): at ANY depth of a multi-instance declaration, a child field's body included. Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q8).",
+  "rationale": "§34 E-COMPONENT-ENGINE-SCOPE (Amendment S488): \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body, including its child fields' bodies at any depth (§66.13.4)\" — S488 Q8 (PA-formed rec, owner-delegated), which superseded the row's \"A component declaration body contains an `<engine>` element.\" Provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q8).",
   "expect": {
     "codes": [
       "E-COMPONENT-ENGINE-SCOPE"
