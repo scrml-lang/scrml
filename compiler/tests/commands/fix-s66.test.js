@@ -5221,3 +5221,79 @@ describe("§38j #2325 r3 — the conservative superset reading of text impl#1 ho
     }
   });
 });
+
+// #2325 r4 (r3 S239 review): MED-1 — the superset reading was cubic on an unclosed `{` / `[` (each opener's
+// pattern ran to the text's end, and each identifier in it sliced + regex-tested the text before it): 500 ×
+// `const {a.b.c.d.e.f ` took 16.6 s, 4000 × `const { ` 17.9 s. Bracket matches are now found in one stack
+// pass, the pattern spans' identifiers read once, and each identifier checked at its own offset. LOW-1: pins
+// for the review's live mutants P2 (`function*`), P4 (a list's later keyword), P5 (`\u` escape). LOW-2: a name
+// only the superset reads may sit in a string or comment — the reason says to convert the cell by hand then.
+describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; its by-hand advice", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  // the r3 review's misread prefix: impl#1 reads the regex as a division, so the rest is held as text
+  const F = (s) => P(`\${ function h(s) { if (s) { s.trim() } /\\/x\\(/.test(s) ; ${s} } }`);
+  const HIDDEN = "a declaration of `v` may be hidden inside the text of the statement";
+  const BY_HAND = "if it does not declare `v` (it is in a string or comment), convert this cell by hand";
+  const refused = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HIDDEN)]);
+    }
+  };
+
+  // MED-1: a RATIO, as the q14 pin above — doubling the units must not quadruple the time (t(2n) / t(n) < 3,
+  // each the best of 3, whole fixS66, twin mode). Small sizes: impl#1's own front end (`splitBlocks`, a lint
+  // regex) grows super-linearly in `{`s too, past ~1000 units — not this reading's cost. Measured (theRog):
+  // r4 `const {a.b.c ` 250 → 500 26 / 29 ms, `const { ` 500 → 1000 18 / 29 ms; the r3 head (7340b69e0)
+  // 543 / 3725 ms (6.9) and 120 / 625 ms (5.2) — fails both.
+  test("MED-1: doubling an unclosed-pattern text (`const {a.b.c ` 250 → 500, `const { ` 500 → 1000) less than triples the time — best of 3", () => {
+    const src = (unit, n) => P(`\${ function h() { f("${unit.repeat(n)}") } }\n<button onclick=h()>b</button>`);
+    const best = (s) => {
+      let b = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        run(s, true);
+        b = Math.min(b, performance.now() - t0);
+      }
+      return b;
+    };
+    for (const [unit, n] of [["const {a.b.c ", 250], ["const { ", 500]]) {
+      const t1 = best(src(unit, n));
+      const t2 = best(src(unit, 2 * n));
+      expect([unit, t1, t2, t2 / t1 < 3]).toEqual([unit, t1, t2, true]);
+    }
+  });
+
+  test("LOW-1 (mutants P2 / P4 / P5): a hidden `function* v`, a list's `, v` before a later `let`, an escaped `\\u0076` — refuse `v`, every mode", () => {
+    const cases = [
+      ["P2 function* v", F("function* v() {}")],
+      ["P2 function *v", F("function *v() {}")],
+      ["P4 list then a later keyword", F("const b = 2, v = 3; let q = 1")],
+      ["P5 \\u escape", F(String.raw`const v = 2; return 1`)],
+    ];
+    for (const [label, src] of cases) refused(label, src);
+  });
+
+  test("LOW-2: a name only the superset reads names the by-hand way out (it may be in a string or comment); a precise reading's does not", () => {
+    const H = (call) => P(`\${ function h() { ${call} } }\n<button onclick=h()>b</button>`);
+    for (const twin of [false, true]) {
+      // superset only: behind the misread, and prose in a string (`"let v be"` — an over-read)
+      for (const [label, src] of [["misread", F("const v = 2; return v")], ["string prose", H(`f("let v be")`)]]) {
+        const r = run(src, twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`${HIDDEN} at line 4`)]);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(`rename it if it does declare \`v\`; ${BY_HAND}; every declaration left untouched`)]);
+        expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      }
+      // the precise reading's re-read of a literal holding a separator (`"a; let v = 1"`, a known
+      // over-refusal) is not superset-only: rename advice alone
+      const r = run(H(`g("a; let v = 1")`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining(`${HIDDEN} at line 4`)]);
+      expect([twin, reasons(r)]).toEqual([twin, expect.stringContaining("rename it if it does declare `v`; every declaration left untouched")]);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining(BY_HAND)]);
+    }
+  });
+});
