@@ -104,7 +104,7 @@ describe("every other non-declaration child of a valueless declaration is refuse
   test("a comment is still nothing", () => {
     expect(codesOf(`<!-- note -->`)).toEqual([]);
   });
-  test("`<engine>` — E-COMPONENT-ENGINE-SCOPE (§34: \"A component declaration body contains an `<engine>` element\"; #2290 review M2)", () => {
+  test("`<engine>` — E-COMPONENT-ENGINE-SCOPE (§34, Amendment S488: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; #2290 review M2)", () => {
     one(`<engine name="e" for=Phase></engine>`, "E-COMPONENT-ENGINE-SCOPE", ["`<engine>`", "<card>"]);
   });
   test("`<slot/>` — E-DECL-SLOT-OUTSIDE-RENDERS, analyze's (§66.15.2 rule 3: \"a declaration body outside `renders`\"; #2290 review M2)", () => {
