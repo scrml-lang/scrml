@@ -5343,4 +5343,71 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       expect([twin, r.output.includes("<v> = 1")]).toEqual([twin, true]);
     }
   });
+
+  // #2325 r6 (r5's finding): a declarator list's LAST item cut off — at the text's end, by an unclosed `[`,
+  // at a string's end — was read only when an `=` / terminator followed it, so the cell was written in both
+  // modes. Every list item is now read as a keyword-led binder is (`let [v` was already refused).
+  test("r6: a declarator list whose last item is unclosed / unterminated refuses `v`, every mode", () => {
+    const cases = [
+      ["string, unclosed `[`", F(`return "let a = 1, [v"`)],
+      ["string, no initializer", F(`return "let a, [v"`)],
+      ["string, trailing comma", F(`return "let a = 1, [v,"`)],
+      ["string, second element", F(`return "let a = 1, [b, v"`)],
+      ["string, closed, no `=`", F(`return "let a = 1, [v]"`)],
+      ["string, name at the end", F(`return "let a = 1, v"`)],
+      ["bare, unclosed `[`", F("let a = 1, [v")],
+      ["bare, name at the end", F("let a = 1, v")],
+      ["string, nested unclosed `[`", F(`return 'let a = 1, [b, [v'`)],
+    ];
+    for (const [label, src] of cases) refused(label, src);
+  });
+
+  // r6 audit: every other binder the superset reads, cut off at the text's end / an unclosed bracket (all
+  // refused at r5 already — pinned), plus the two shapes the audit found written: a comment before the
+  // binder (impl#1 re-spaces it to `/ * c * /`) and a rest element `...v` (read as a member `.v`).
+  test("r6 audit: binders cut off at the text's end; a comment before the binder; a rest element — refuse `v`, every mode", () => {
+    const cases = [
+      ["catch (v", F(`return "catch (v"`)],
+      ["catch ([v", F(`return "catch ([v"`)],
+      ["catch(v", F("try { s() } catch(v")],
+      ["function v", F(`return "function v"`)],
+      ["fn v", F(`return "fn v"`)],
+      ["function * v", F(`return "function * v"`)],
+      ["class v", F(`return "class v"`)],
+      ["type v", F(`return "type v"`)],
+      ["for (const v", F(`return "for (const v"`)],
+      ["for (let [a, v", F(`return "for (let [a, v"`)],
+      ["for (let i = 0, v", F(`return "for (let i = 0, v"`)],
+      ["let [a, [b, v", F(`return "let [a, [b, v"`)],
+      ["let [, v", F(`return "let [, v"`)],
+      // the audit's two writes
+      ["block comment after the keyword", F("const /* c */ v = 1; return v")],
+      ["block comment after the keyword, string", F(`return "const /* c */ v"`)],
+      ["block comment after a list comma", F("let a = 1, /* c */ v = 2; return a")],
+      ["line comment after the keyword", F("const // c\n v = 1; return v")],
+      ["array rest", F("const [...v] = s; return 1")],
+      ["object rest", F("const {a, ...v} = s; return 1")],
+      ["array rest, unclosed", F(`return "let [...v"`)],
+    ];
+    for (const [label, src] of cases) refused(label, src);
+  });
+
+  // the comment skip stays linear: an unclosed comment opener repeated must not re-scan the tail per opener
+  test("r6: doubling an unclosed-comment text (`const /* ` 4000 → 8000, `let a, // ` 4000 → 8000) less than triples the time — best of 3", () => {
+    const src = (unit, n) => P(`\${ function h() { f("${unit.repeat(n)}") } }\n<button onclick=h()>b</button>`);
+    const best = (s) => {
+      let b = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        run(s, true);
+        b = Math.min(b, performance.now() - t0);
+      }
+      return b;
+    };
+    for (const unit of ["const /* ", "let a, // "]) {
+      const t1 = best(src(unit, 4000));
+      const t2 = best(src(unit, 8000));
+      expect([unit, t1, t2, t2 / t1 < 3]).toEqual([unit, t1, t2, true]);
+    }
+  });
 });
