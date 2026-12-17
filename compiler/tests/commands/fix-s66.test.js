@@ -5273,7 +5273,9 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       ["P2 function* v", F("function* v() {}")],
       ["P2 function *v", F("function *v() {}")],
       ["P4 list then a later keyword", F("const b = 2, v = 3; let q = 1")],
-      ["P5 \\u escape", F(String.raw`const v = 2; return 1`)],
+      // the text holds a backslash, `u`, then the code point of `v` in hex (built so no editor decodes it)
+      ["P5 \\u escape", F("const \\" + "u" + (0x76).toString(16).padStart(4, "0") + " = 2; return 1")],
+      ["P5 \\u{…} escape", F("let \\" + "u{" + (0x76).toString(16) + "} = 2; return 1")],
     ];
     for (const [label, src] of cases) refused(label, src);
   });
