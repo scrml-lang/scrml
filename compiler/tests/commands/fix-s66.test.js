@@ -5392,6 +5392,10 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       // blank, not a `}`), and a line comment after it
       ["name at the text's end", P(`\${ if (s) { s.trim() } /\\/x\\(/.test(s) ; let a = 1, v }`)],
       ["pattern at the text's end", P(`\${ if (s) { s.trim() } /\\/x\\(/.test(s) ; let a = 1, [v] }`)],
+      // no `}` after it in the text to close it: an unclosed `[` runs to the text's end (#2325 r4 review
+      // mutant Q2 — `bracketMatches` filling an unclosed opener's end with 0 — survived r5)
+      ["keyword-led `[` never closed", P(`\${ if (s) { s.trim() } /\\/x\\(/.test(s) ; let [v }`)],
+      ["list `[` never closed", P(`\${ if (s) { s.trim() } /\\/x\\(/.test(s) ; let a = 1, [v }`)],
       ["line comment after the last name", F("let a = 1, v // c\n")],
       // a handler's text is held raw (not re-spaced): a comment closed right after it opened
       ["handler, `/**/`", P(`<button onclick=\${ (s) => { f("const /**/ v") } }>b</button>`)],
