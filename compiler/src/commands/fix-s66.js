@@ -634,7 +634,8 @@ const PATTERN_KEY_AFTER = /\s*:(?!:)/y;
 function patternIdBinds(text, i, len) {
   let k = i - 1;
   while (k >= 0 && /\s/.test(text[k])) k--;
-  if (text[k] === ".") return false;
+  // a member `.x` binds nothing; a rest element `...v` binds `v` (#2325 r6: `const [...v]` was read as a member)
+  if (text[k] === "." && !(text[k - 1] === "." && text[k - 2] === ".")) return false;
   if (text[i - 1] === "@") return false;
   PATTERN_KEY_AFTER.lastIndex = i + len;
   return !PATTERN_KEY_AFTER.test(text);
@@ -1009,14 +1010,17 @@ const SUPERSET_KW_RE = new RegExp(`(?<![\\w$])(${kwAlt(SUPERSET_BINDER_KW)})(?![
  *
  * Escape sequences are read first: `\uXXXX` / `\u{…}` / `\xXX` as the character they spell, any other
  * `\c` as a space (an escaped line break `\n` separates words: `…\nconst v` is `… const v`). Then, after
- * each `SUPERSET_BINDER_KW` keyword (and any `*`, `(` and blanks): a name, or the names of a destructuring
+ * each `SUPERSET_BINDER_KW` keyword (and any `*`, `(`, blanks and comments): a name, or the names of a destructuring
  * pattern `{ … }` / `[ … ]` (`patternTextNames`: a field key `k:`, a member `.x` and a cell read `@x` bind
  * nothing; its brackets counted on the raw text; unclosed → to the text's end). After a
  * declarator keyword (`const` / `let` / `lin` / `var`), a declarator list (`const a = ";", v = 2`, `let a,
  * v`): from the first declarator keyword to the END of the text — no `;`, line break or literal ends it —
  * after each `,`, a name followed by what follows a declarator's name (`=` not `==` / `=>`; `,` `;` `:` `}`;
- * a line break; the text's end), or a pattern followed by `=`. (A call's `f(a, v)` — `v` then `)` — is not
- * read.) An escaped `\n` / `\r` is read as a line break, any other `\c` as a space.
+ * a line break; the text's end), or a pattern followed by `=`, `;`, `}`, a line break or the text's end —
+ * read past blanks, comments and QUOTE characters, and an unclosed pattern runs to the text's end (#2325
+ * r6: a list's last item cut off — `"let a = 1, [v"`, `"let a = 1, v"`, `let a, [b, v` — was not read).
+ * (A call's `f(a, v)` — `v` then `)` — is not read.) An escaped `\n` / `\r` is read as a line break, any
+ * other `\c` as a space.
  *
  * An over-read — prose in a string (`"let me"`), a `type` word — only refuses more. The precise readings
  * (`literalHiddenBinders`, `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
@@ -1032,15 +1036,41 @@ function supersetTextBinders(raw) {
   // sticky matches at an offset — no `text.slice` per keyword / comma (a long text stays linear)
   const ID_AT = /[A-Za-z_$][\w$]*/y;
   const idAt = (i) => { ID_AT.lastIndex = i; const m = ID_AT.exec(text); return m ? m[0] : null; };
-  const AFTER_DECLARATOR = /[ \t]*(?:=(?![=>])|[,;:}\n\r]|$)/y;
-  const AFTER_PATTERN = /\s*=(?![=>])/y;
-  const at = (re, i) => { re.lastIndex = i; return re.test(text); };
   // A pattern `{ … }` / `[ … ]` read at `i` is the span [i, its closer); the spans' names are read once, at
   // the end (`spanPatternNames` — #2325 r3 review MED-1: 4000 × `const { ` re-read the tail 4000 times).
   const match = bracketMatches(text);
   const spans = [];
+  // The end of the first match of `re` (global) starting at or after `from` (none: the text's end): every
+  // match found in ONE pass, then a binary search per lookup — any order of lookups stays O(n log n)
+  // (#2325 r6: a comment skipped around a binder; `const /* ` × 4000 unclosed must not re-scan the tail
+  // once per opener; a nested pattern's closers are looked up out of text order).
+  const endOfNext = (re) => {
+    const starts = [], ends = [];
+    for (const m of text.matchAll(re)) { starts.push(m.index); ends.push(m.index + m[0].length); }
+    return (from) => {
+      let lo = 0, hi = starts.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid] < from) lo = mid + 1; else hi = mid; }
+      return lo < starts.length ? ends[lo] : text.length;
+    };
+  };
+  // a comment as impl#1 holds it: its lexer re-spaces a statement's text (`/* c */` → `/ * c * /`); the
+  // matches of a close can not overlap (each holds one `*`, first), so the pass finds every one
+  const COMMENT_OPEN = /\/[ \t]*([*/])/y;
+  const blockEnd = endOfNext(/\*[ \t]*\//g);
+  const lineEnd = endOfNext(/[\n\r]/g);
+  // past blanks (and `skip`'s other characters) and comments, from `i`
+  const pastBlanks = (i, skip) => {
+    for (;;) {
+      while (i < text.length && skip.test(text[i])) i++;
+      COMMENT_OPEN.lastIndex = i;
+      const open = COMMENT_OPEN.exec(text);
+      if (!open) return i;
+      i = (open[1] === "*" ? blockEnd : lineEnd)(COMMENT_OPEN.lastIndex);
+    }
+  };
   const takeAt = (i) => {
-    while (i < text.length && /[\s*(]/.test(text[i])) i++;
+    // blanks, `*`, `(` and comments (#2325 r6: `const /* c */ v`, `const // c⏎ v`) before the binder
+    i = pastBlanks(i, /[\s*(]/);
     if (text[i] === "{" || text[i] === "[") {
       spans.push([i, match[i]]);
       return;
@@ -1053,16 +1083,23 @@ function supersetTextBinders(raw) {
     takeAt(m.index + m[0].length);
     if (listFrom < 0 && TEXT_BINDER_KW.decl.includes(m[1])) listFrom = m.index + m[0].length;
   }
-  // a later declarator of a list: after each `,` past the first declarator keyword (one linear pass)
+  // a later declarator of a list: after each `,` past the first declarator keyword (one linear pass), a
+  // name or a pattern followed — past blanks, comments and quote characters (a literal's boundary is not
+  // trusted: #2325 r6, `"let a = 1, v"` / `"let a = 1, [v]"`) — by what may follow a declarator: a name by
+  // `=` (not `==` / `=>`), `,` `;` `:` `}`, a line break or the text's end; a pattern by `=`, `;` `}`, a
+  // line break or the text's end. A pattern left unclosed runs to the text's end (`let a = 1, [v`, `let a,
+  // [b, v`). A call's `f(a, v)`, an array's `[w, v]`, an arrow's `(a, v) =>` are not read.
+  const AFTER_NAME = /(?:=(?![=>])|[,;:}\n\r]|$)/y;
+  const AFTER_PATTERN = /(?:=(?![=>])|[;}\n\r]|$)/y;
+  const followedBy = (re, i) => { re.lastIndex = pastBlanks(i, /[ \t"'`]/); return re.test(text); };
   for (let k = listFrom < 0 ? -1 : text.indexOf(",", listFrom); k >= 0; k = text.indexOf(",", k + 1)) {
-    let i = k + 1;
-    while (i < text.length && /\s/.test(text[i])) i++;
+    const i = pastBlanks(k + 1, /\s/);
     if (text[i] === "{" || text[i] === "[") {
-      if (at(AFTER_PATTERN, match[i])) spans.push([i, match[i]]);
+      if (followedBy(AFTER_PATTERN, match[i])) spans.push([i, match[i]]);
       continue;
     }
     const id = idAt(i);
-    if (id && at(AFTER_DECLARATOR, i + id.length)) names.push(id);
+    if (id && followedBy(AFTER_NAME, i + id.length)) names.push(id);
   }
   return spanPatternNames(text, spans, names);
 }
