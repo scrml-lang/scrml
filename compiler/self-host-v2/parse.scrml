@@ -13986,10 +13986,7 @@ ${
         // s472 (S472 ruling Q3): a `<db>` body is a code-default ITEM body
         if (isDbOpener(o)) return finishDb(o, mp);
         // FRAGMENT MODE: the children are one level deeper (bounded — no recursion past it)
-        // s489-parse-b r1 — an `<engine>` element is a `single` declaration (§34
-        // E-COMPONENT-ENGINE-SCOPE, §66.13.3): a declaration directly in its body is below a
-        // `single` owner (parseKidsIn `outerMulti` false)
-        const kids: RNodes = parseKidsIn(fragDepth(mp, 1), o.name, o.star || o.name != "engine");
+        const kids: RNodes = parseKids(fragDepth(mp, 1), o.name);
         return elemFrom(o, kids.nodes, fragDepth(kids.mp, -1));
     }
 
@@ -14338,12 +14335,6 @@ ${
 
     // Markup children until `</…>` (consumed).
     fn parseKids(mp: MP, tag: string) -> RNodes {
-        return parseKidsIn(mp, tag, true);
-    }
-
-    // `outerMulti` (s489-parse-b r1): false in an `<engine>` element's body (finishElem) — passed
-    // to a declaration directly in it (parseMarkupNodeIn, finishDeclIn).
-    fn parseKidsIn(mp: MP, tag: string, outerMulti: boolean) -> RNodes {
         let m: MP = mp;
         let out: ANode[] = [];
         let text: string = "";
@@ -14427,7 +14418,7 @@ ${
                     m = fragNodes(mBump(m), 1);
                     text = "";
                 }
-                const rn: RNodeOne = parseMarkupNodeIn(m, outerMulti);
+                const rn: RNodeOne = parseMarkupNode(m);
                 out = out.concat([rn.n]);
                 m = fragNodes(rn.mp, 1);
                 textStart = m.pos;
@@ -16016,12 +16007,6 @@ ${
 
     // A tag in markup position: an element, a `<*x>` reference, or a declaration.
     fn parseMarkupNode(mp: MP) -> RNodeOne {
-        return parseMarkupNodeIn(mp, true);
-    }
-
-    // `outerMulti` (s489-parse-b r1): false for a tag directly in an `<engine>` element's body —
-    // a declaration there is below a `single` owner (finishDeclIn).
-    fn parseMarkupNodeIn(mp: MP, outerMulti: boolean) -> RNodeOne {
         if (scriptStyleAt(mp) != "") return refusedNode(refuseScriptStyle(mp), mp.pos);
         const ro: ROpener = parseOpener(mp);
         if (fragOn(ro.mp)) {
@@ -16038,7 +16023,7 @@ ${
         if (isRequestBody(ro.o, ro.mp)) return requestNode(finishRequest(ro.o, ro.mp));
         const k: TagKind = tagKind(ro.o);
         return match k {
-            .IsDecl :> declNode(finishDeclIn(ro.o, ro.mp, false, false, outerMulti)),
+            .IsDecl :> declNode(finishDecl(ro.o, ro.mp, false)),
             .IsElem :> elemNode(finishElem(ro.o, ro.mp)),
             .IsProgram :> markupProgram(ro.o, ro.mp)
         };
@@ -16368,7 +16353,7 @@ ${
     // After the opener: the body (child fields + state-children), the closer,
     // then an optional `renders <element>`.
     fn finishDecl(o: Opener, mp: MP, exported: boolean) -> RDecl {
-        return finishDeclIn(o, mp, exported, false, true);
+        return finishDeclIn(o, mp, exported, false, false);
     }
 
     // s489-parse-b — does the opener carry the `single` modifier (§66.13.3)? A bare `single`
@@ -16431,11 +16416,7 @@ ${
         };
     }
 
-    // `outerMulti`: the owner's multiplicity — see parseDeclBody `multi`. For a child field it is
-    // the owning declaration's; for a declaration that is no child field it is true, except
-    // directly in an `<engine>` element's body (s489-parse-b r1, parseKidsIn): §34
-    // E-COMPONENT-ENGINE-SCOPE "A `single` declaration — or an `<engine>` element, which is one
-    // (§66.13.3)", so what it holds is below a `single` owner, one instance.
+    // `outerMulti` (read only when `child`): the owner's multiplicity — see parseDeclBody `multi`.
     fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean, outerMulti: boolean) -> RDecl {
         let m: MP = mp;
         if (isNamespace(o.name)) {
@@ -16468,10 +16449,9 @@ ${
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            // a top-level user declaration is multi-instance unless `single` (or held by an
-            // `<engine>` element: `outerMulti` false); a child field is in its owner's context
-            // (one `single` owner instance holds one of each of its fields)
-            const multi: boolean = child ? outerMulti : (outerMulti && !openerSingle(o));
+            // a top-level user declaration is multi-instance unless `single`; a child field is in
+            // its owner's context (one `single` owner instance holds one of each of its fields)
+            const multi: boolean = child ? outerMulti : !openerSingle(o);
             const rb: RChildren = parseDeclBody(m, o.name, declFence(o), multi);
             body = rb.cs;
             m = rb.mp;
@@ -16768,8 +16748,7 @@ ${
     //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A `single`
     //     declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within
     //     (at any depth of) a multi-instance declaration's body". Only there (s489-parse-b, `multi`):
-    //     in a `single` declaration's body — an `<engine>` element's included (s489-parse-b r1) — at
-    //     any depth, it is E-DECL-STATE-CHILD, as above.
+    //     in a `single` declaration's body, at any depth, it is E-DECL-STATE-CHILD, as above.
     //   - `<slot/>` is KEPT: analyze reports it, E-DECL-SLOT-OUTSIDE-RENDERS — §66.15.2 rule 3 "a
     //     `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
     //     `renders`)" (analyze.scrml userFields / graphOf).
@@ -16826,7 +16805,11 @@ ${
             // has one instance. As in a valued `single` body (analyze graphOf) and the §34 row's
             // "below a `single` declaration … stays a state-child naming no variant,
             // `E-DECL-STATE-CHILD`", it is a state-child here, and this body has no enum value.
-            return { code: "E-DECL-STATE-CHILD", msg: "`<engine>` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Not E-COMPONENT-ENGINE-SCOPE: this is inside a `single` declaration — or an `<engine>` element, which is one (§66.13.3) — and it has one instance, §66.13.4.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+            // The message claims only what `multi` false backs — the body is within a declaration
+            // marked `single` — never that it has one instance: multiplicity is not tracked
+            // through markup (a `single` declaration in a multi-instance component's state-child
+            // body also lands here; g-boot-single-in-single-s489).
+            return { code: "E-DECL-STATE-CHILD", msg: "`<engine>` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE, because `<" + tag + ">` is within a declaration marked `single`, §66.13.3.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         if (s.name == "engine") {
             return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">`, within a multi-instance declaration — an `<engine>` element is a `single` declaration, and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
