@@ -1,0 +1,14 @@
+// §66.13.3 (Amendment S489) — the fix E-DECL-SINGLE-REDUNDANT names: drop `single` from the child field. `<cfg>` has one
+// instance, so its field `sub` has one; it is read through its declaration, `@cfg.sub`, and its graph is followed.
+<program>
+    type Phase:enum = { Idle, Done }
+    <cfg title:string="t" single>
+        <sub:Phase=.Idle>
+            <Idle rule=.Done/>
+            <Done rule=.Idle/>
+        </>
+    </>
+    function finish() { @cfg.sub = .Done; }
+    <button id="b" onclick=finish()>go</button>
+    <p id="c">${@cfg.sub == .Done ? "done" : "idle"}</p>
+</program>
