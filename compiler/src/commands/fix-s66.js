@@ -997,11 +997,26 @@ function literalHiddenBinders(raw) {
 
 /**
  * The keywords that open the CONSERVATIVE SUPERSET reading (`supersetTextBinders`): every `TEXT_BINDER_KW`
- * keyword (`const` `let` `lin` `var` `function` `fn` `catch`), `class` and `type`.
+ * keyword (`const` `let` `lin` `var` `function` `fn` `catch`), `class`, `type` and `for` (#2325 r7 MED: a
+ * keyword-less `for (v of s)` / `for (v in s)` binds a local `v` with no binder keyword before it).
  */
-const SUPERSET_BINDER_KW = new Set([...TEXT_BINDER_KW.decl, ...TEXT_BINDER_KW.fn, ...TEXT_BINDER_KW.catch, "class", "type"]);
+const SUPERSET_BINDER_KW = new Set([...TEXT_BINDER_KW.decl, ...TEXT_BINDER_KW.fn, ...TEXT_BINDER_KW.catch, "class", "type", "for"]);
 /** An identifier-character run: JS IdentifierName characters (Unicode ID_Continue — ID_Start included — `$`, ZWNJ, ZWJ). */
 const ID_RUN = /[\p{ID_Continue}$\u200C\u200D]+/gu;
+
+/**
+ * TEXT with its escape sequences read: `\uXXXX` / `\u{…}` / `\xXX` as the character they spell (one past
+ * U+10FFFF as a space), any other `\c` as a space (`supersetTextBinders`; the arm and escaped-identifier
+ * readings of a whole file).
+ */
+function decodeEscapes(raw) {
+  return String(raw ?? "").replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g, (m, a, b, c) => {
+    const hex = a ?? b ?? c;
+    if (hex === undefined) return " ";
+    const cp = parseInt(hex, 16);
+    return cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+  });
+}
 
 /**
  * The CONSERVATIVE SUPERSET reading of a piece of TEXT impl#1 holds unparsed (#2325 r3 — a `bare-expr`'s
@@ -1016,26 +1031,188 @@ const ID_RUN = /[\p{ID_Continue}$\u200C\u200D]+/gu;
  * `SUPERSET_BINDER_KW` keyword has been seen, every later run is returned — except a run DIRECTLY preceded
  * by `@` in the decoded text (pa-ruled:S489-fix-s66-at-exempt, narrowing the ruling above): `@v` is a cell
  * reference, and no binder is ever written `@v` (`const @v` declares nothing; an escaped `\@v` decodes to
- * ` v`, which IS read). The caller keeps the runs that are cell names. Nothing else is read about literals,
+ * ` v`, which IS read). Before the gate opens, a run is read too when it is ASSIGNED or UPDATED as a bare
+ * name (`bareAssigned`: `v = 2`, `v += 1`, `v++`, `({ v = 1 } = o)` — #2325 r7 MED: a keyword-less
+ * assignment of a name binds or writes a LOCAL of it), unless it follows `@` directly or a `.` (a member,
+ * whitespace allowed: `o . v = 1`); and anywhere, the binders of a match / error arm (`armBinderRuns`:
+ * `.Some(v) :>`, `!{ .Transport(v) :> … }` — #2325 r7 LOW). The caller keeps the runs that are cell names. Nothing else is read about literals,
  * comments, brackets, separators or whitespace kinds, so nothing can hide a binder from it; an over-read
  * (`const w = g(v)`, prose in a string) only refuses more. The precise readings (`literalHiddenBinders`,
  * `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
  */
 function supersetTextBinders(raw) {
-  const text = String(raw ?? "").replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g, (m, a, b, c) => {
-    const hex = a ?? b ?? c;
-    if (hex === undefined) return " ";
-    const cp = parseInt(hex, 16);
-    return cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
-  });
+  const text = decodeEscapes(raw);
   const names = new Set();
+  const skip = spaceCommentSkipper(text);
   let gate = false;
   for (const m of text.matchAll(ID_RUN)) {
     // pa-ruled:S489-fix-s66-at-exempt: a run right after `@` (decoded text) is a cell reference, never a binder
     if (gate) { if (text[m.index - 1] !== "@") names.add(m[0]); }
     else if (SUPERSET_BINDER_KW.has(m[0])) gate = true;
+    // #2325 r7 MED: a keyword-less assignment / update of a bare name (`v = 2`, `v += 1`, `v++`, `--v`,
+    // `({ v = 1 } = o)`) assigns a LOCAL of that name — no keyword opens the gate before it
+    else if (text[m.index - 1] !== "@" && !memberBefore(text, m.index) && bareAssigned(text, m.index, m[0].length, skip)) names.add(m[0]);
   }
+  // #2325 r7 LOW: a match / error arm's binders (`.Some(v) :>`, `!{ .Transport(v) :> … }`)
+  for (const [name] of armBinderRuns(text, skip)) names.add(name);
   return names;
+}
+
+/** `text[i]` (a run's start) follows a `.` — whitespace / line breaks between allowed (`o . v`, impl#1's spaced text): a member name. */
+function memberBefore(text, i) {
+  let k = i - 1;
+  while (k >= 0 && /\s/u.test(text[k])) k--;
+  return text[k] === ".";
+}
+
+/**
+ * A skipper over one TEXT: `skip(i)` is the index past whitespace and `/* … *\/` / `// …` comments from `i`
+ * (an unclosed one runs to the end) — after a name or a `)`, a `/` then `/` or `*` always opens a comment.
+ * impl#1's re-joined text of a run it misread spaces those characters (`v / * c * / = 2`, `/ / c`), so a
+ * blank may stand inside an opener or a `*\/` closer (JS has no `/ *` or `/ /` after a name either).
+ * Linear over any number of queries: each closer search is memoized (a query at or before the last answer's
+ * closer gets that closer — `a/*a/*a/*…`), and every comment opener a skip passes is recorded with where
+ * that skip landed, so a later skip reaching it jumps there (`const/* const/* … *\/ /**\/ /**\/ …`: one
+ * walk over the `/**\/` run, not one per name).
+ */
+function spaceCommentSkipper(text) {
+  const CLOSE = { block: /\*\s*\//g, line: /\n/g };
+  const memo = { block: { from: Infinity, at: -1, end: -1 }, line: { from: Infinity, at: -1, end: -1 } };
+  // the end of the first closer at or after `p` (-1: none)
+  const closer = (kind, p) => {
+    const c = memo[kind];
+    if (p >= c.from && (c.at < 0 || p <= c.at)) return c.end;
+    const re = CLOSE[kind];
+    re.lastIndex = p;
+    const m = re.exec(text);
+    memo[kind] = { from: p, at: m ? m.index : -1, end: m ? m.index + m[0].length : -1 };
+    return memo[kind].end;
+  };
+  const landing = new Map(); // comment opener index → where a skip through it landed
+  return (i) => {
+    const passed = [];
+    for (;;) {
+      while (i < text.length && /\s/u.test(text[i])) i++;
+      if (text[i] !== "/") break;
+      let k = i + 1;
+      while (k < text.length && /\s/u.test(text[k])) k++;
+      if (text[k] !== "*" && text[k] !== "/") break;
+      if (landing.has(i)) { i = landing.get(i); break; }
+      passed.push(i);
+      const e = closer(text[k] === "*" ? "block" : "line", k + 1);
+      i = e < 0 ? text.length : e;
+    }
+    for (const k of passed) landing.set(k, i);
+    return i;
+  };
+}
+
+/**
+ * An assignment operator at `lastIndex` (sticky): `=` (not `==` / `===` / `=>`), or a compound one (`+=` …
+ * `**=` `<<=` `>>=` `>>>=` `&&=` `||=` `??=`) — blanks allowed between its characters (impl#1's re-joined text
+ * of a misread run: `v / = 2`; JS has none of those spaced forms, so reading them only refuses more). `<=` /
+ * `>=` / `!=` are comparisons (no assignment operator ends in them).
+ */
+const ASSIGN_OP = /(?:\*\s*\*|<\s*<|>\s*>\s*>|>\s*>|&\s*&|\|\s*\||\?\s*\?|[-+*/%&|^])?\s*=(?![=>])/y;
+/** `++` / `--` at `lastIndex` (sticky), blanks allowed between (`a + +b` reads too — an over-read refuses more). */
+const UPDATE_OP = /\+\s*\+|-\s*-/y;
+
+/**
+ * The run `text[i, i+len)` is ASSIGNED or UPDATED as a bare name (#2325 r7 MED): followed — past whitespace /
+ * comments (`skip`) — by an assignment operator (`ASSIGN_OP`) or `++` / `--` (`UPDATE_OP`), or preceded by
+ * `++` / `--`. Coarse on purpose: a string or comment holding `v = 1` reads too (an over-read refuses more).
+ */
+function bareAssigned(text, i, len, skip) {
+  const j = skip(i + len);
+  ASSIGN_OP.lastIndex = j;
+  if (ASSIGN_OP.test(text)) return true;
+  UPDATE_OP.lastIndex = j;
+  if (UPDATE_OP.test(text)) return true;
+  // a prefix `++` / `--` (blanks between its characters and before the name allowed)
+  let k = i - 1;
+  while (k >= 0 && /\s/u.test(text[k])) k--;
+  const c = text[k];
+  if (c !== "+" && c !== "-") return false;
+  k--;
+  while (k >= 0 && /\s/u.test(text[k])) k--;
+  return text[k] === c;
+}
+
+/** An identifier-character run that may hold `\u` escapes (`\u0076`, `v\u{61}r`) — an IdentifierName as JS spells it. */
+const ESCAPED_ID_RUN = /(?:[\p{ID_Continue}$\u200C\u200D]|\\u\{[0-9a-fA-F]+\}|\\u[0-9a-fA-F]{4})+/gu;
+
+/** An arm arrow at `j`: `:>` (canonical), `=>` / `->` (deprecated aliases, §18.2). */
+const armArrowAt = (text, j) => text.startsWith(":>", j) || text.startsWith("=>", j) || text.startsWith("->", j);
+/** An identifier character, or a low surrogate (the second half of an astral identifier character). */
+const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
+
+/**
+ * The names a match / error arm may bind in TEXT impl#1 holds (#2325 r7 LOW — `.Some(v) :>`, `!{ .Transport(v)
+ * :> … }`, the paren-free `.Transport v :>`): an arm binder named like a cell in scope is E-NAME-COLLIDES-STATE
+ * (SPEC §6.1.3: "loop / arm / `given` binders"). Superset, literals ignored:
+ *  - every run inside a `( … )` group directly followed (past whitespace / comments) by an arm arrow, when
+ *    the group follows a run (the variant: `.Some(v) =>`, `Some(v) :>`) or the arrow is `:>` (no JS meaning).
+ *    A bare `(a, v) =>` / `v =>` is an arrow function's PARAMETER list — legal (S488 Q3), not read;
+ *    `async (v) =>` reads (an over-read only refuses more). Nor is a function's parameter list (`fn f(v) ->
+ *    int`, `function f(v) -> T` — a return type, `function (v)`). A group's `(` is matched by one bracket pass; a
+ *    `)` with no `(` reads every run before it (fail closed). Groups are merged into disjoint spans first,
+ *    so nested groups (`((v) =>) =>`) cost linear time;
+ *  - a run directly followed by an arm arrow when a run precedes it (`.Transport v :>`), or the arrow is `:>`.
+ * Returns `[name, index]` pairs (`index`: the run's offset in `text`).
+ */
+function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
+  const out = [];
+  const runBefore = (k) => {
+    while (k >= 0 && /\s/u.test(text[k])) k--;
+    return k >= 0 && ID_CHAR_OR_LOW.test(text[k]);
+  };
+  // the run ending right before `k` (whitespace skipped) and where it starts, or null
+  const prevRun = (k) => {
+    while (k >= 0 && /\s/u.test(text[k])) k--;
+    const end = k + 1;
+    while (k >= 0 && ID_CHAR_OR_LOW.test(text[k])) k--;
+    return end > k + 1 ? { run: text.slice(k + 1, end), start: k + 1 } : null;
+  };
+  // a function's parameter list (`function f(a) -> T`, `fn f(a) -> T`, `function (a)`, `function* f(a)`):
+  // its names are PARAMETERS — legal (S488 Q3) — not an arm's binders
+  const FN_KW = new Set(TEXT_BINDER_KW.fn);
+  const paramList = (open) => {
+    const r = prevRun(open - 1);
+    if (!r) return false;
+    if (FN_KW.has(r.run)) return true;
+    let k = r.start - 1;
+    while (k >= 0 && /[\s*]/u.test(text[k])) k--;
+    const r2 = prevRun(k);
+    return !!r2 && FN_KW.has(r2.run);
+  };
+  const spans = [];
+  let unmatchedTo = -1;
+  const opens = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "(") { opens.push(i); continue; }
+    if (text[i] !== ")") continue;
+    const k = opens.length > 0 ? opens.pop() : -1;
+    const j = skip(i + 1);
+    if (!armArrowAt(text, j)) continue;
+    if (k < 0) { unmatchedTo = i; continue; }
+    if ((text.startsWith(":>", j) || runBefore(k - 1)) && !paramList(k)) spans.push([k, i]);
+  }
+  if (unmatchedTo >= 0) spans.push([0, unmatchedTo]);
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const s of spans) {
+    const last = merged[merged.length - 1];
+    if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]);
+    else merged.push([...s]);
+  }
+  let g = 0;
+  for (const m of text.matchAll(ID_RUN)) {
+    while (g < merged.length && merged[g][1] <= m.index) g++;
+    if (g < merged.length && m.index >= merged[g][0]) { out.push([m[0], m.index]); continue; }
+    const j = skip(m.index + m[0].length);
+    if (armArrowAt(text, j) && (text.startsWith(":>", j) || runBefore(m.index - 1))) out.push([m[0], m.index]);
+  }
+  return out;
 }
 
 /**
@@ -5097,6 +5274,9 @@ export function fixS66(source, opts = {}) {
   const OTHER_KINDS = {
     "const-decl": "a `const`", "let-decl": "a `let`", "lin-decl": "a `lin`", "tilde-decl": "a `name = …` binding",
     "function-decl": "a function", "type-decl": "a type", "export-decl": "an `export`", "for-stmt": "a `for` loop binder",
+    // s489-fix-s66-fu2: `const v = f()?` / `let v = f()?` (§19.5) — impl#1 holds a `propagate-expr` whose
+    // `binding` is the declared name, never a `const-decl` / `let-decl`: it was read by nothing
+    "propagate-expr": "a `const` / `let` bound by `?` propagation",
   };
   /** Inside a block — some ancestor below the innermost markup / state node is not a `${}` logic node. */
   const inBlock = (stack) => {
@@ -5306,7 +5486,8 @@ export function fixS66(source, opts = {}) {
     if ((n.kind === "function-decl" || n.kind === "type-decl" || n.kind === "export-decl") && !fileScope && !nestedFn && !bodyType) return;
     const names = n.kind === "export-decl" ? exportBoundNames(n)
       : n.kind === "for-stmt" ? [...boundNames(n.variable), ...cStyleBinders(n), ...keywordHeadBinders(n)]
-        : boundNames(n.name);
+        : n.kind === "propagate-expr" ? (typeof n.binding === "string" ? [n.binding] : [])
+          : boundNames(n.name);
     for (const name of new Set(names)) {
       if (!cellNames.has(name)) continue;
       if (nestedFn) addLocal(name, { off, what: "a function nested in a function / engine / component body", collides: false, undecided: false }, unitAt(stack));
@@ -5397,6 +5578,32 @@ export function fixS66(source, opts = {}) {
     };
     visit(ast, 0, false, 0);
   }
+  // The name scopes holding a plain cell of `name` — a reading of the file's TEXT knows no scope, so a name it
+  // reads is charged to every one (fail closed: refuses more).
+  const cellUnits = (name) => new Set(plainCells.filter((d) => d.node.name === name).map((d) => unitAt(d.stack)));
+  // #2325 r7 LOW: a match / error arm's binders (`.Some(v) :>`, `!{ .Transport(v) :> … }`), read from the
+  // file's TEXT in every context (`armBinderRuns`) — impl#1 holds some arms as nodes (`binding` /
+  // `payloadBindings`), some only as text, and DROPS a paren-free `!{ .Transport v :> … }` arm altogether.
+  // An arm binder named like a cell in scope is E-NAME-COLLIDES-STATE (SPEC §6.1.3: "loop / arm / `given`
+  // binders"); impl#1 compiles it, so it is refused in twin mode too. Read on the raw text (offsets) and on
+  // its escape-decoded text (`.Some(\u0076)` — reported at the file's first `\`).
+  {
+    const firstEsc = src.indexOf("\\");
+    const dec = firstEsc < 0 ? [] : armBinderRuns(decodeEscapes(src)).map(([name]) => [name, firstEsc]);
+    for (const [name, at] of [...armBinderRuns(src), ...dec]) {
+      if (!cellNames.has(name)) continue;
+      for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a match / error-arm binder", collides: false, undecided: false }, unit);
+    }
+  }
+  // #2325 r7 NIT: an identifier spelled with a `\u` escape (`let \u0076 = 2`) — impl#1 drops the `\` and reads
+  // `u0076`, so its tree shows neither a declaration nor a use of the name JS reads (`v`). The first one per
+  // cell name (raw text: one in a string or comment reads too — an over-read refuses more).
+  const escapedIds = new Map(); // name → offset
+  for (const m of src.matchAll(ESCAPED_ID_RUN)) {
+    if (!m[0].includes("\\")) continue;
+    const name = decodeEscapes(m[0]);
+    if (cellNames.has(name) && !escapedIds.has(name)) escapedIds.set(name, m.index);
+  }
   // the declarations reported by name below (a node set, not a name set: S488 Q6 — a name may be a
   // duplicate in one `<program>` scope and fine in another)
   const dupDecls = new Set();
@@ -5461,6 +5668,17 @@ export function fixS66(source, opts = {}) {
     const byHand = at.some((a) => a.sup) ? `; if it does not declare \`${name}\` (it is in a string or comment), convert this cell by hand` : "";
     block(cells[0].node.isConst ? "const-cell" : "rhs-decl", cells[0].node.span?.start ?? 0,
       `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}): a declaration of \`${name}\` may be hidden inside the text of the statement${lines.length > 1 ? "s" : ""} at line${lines.length > 1 ? "s" : ""} ${lines.join(", ")} — impl#1 holds ${lines.length > 1 ? "each" : "it"} as text, and read as code it may declare \`${name}\` (${would}); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare \`${name}\`${byHand}; every declaration left untouched`);
+  }
+  // An escaped identifier spelling a cell's name (`escapedIds`, above): one blocker per name, at the cell's
+  // first declaration, in every mode and every name scope holding the cell — what the name declares or
+  // reads is exactly what impl#1's tree cannot show.
+  for (const [name, at] of declMode ? escapedIds : []) {
+    const cells = plainCells.filter((d) => d.node.name === name).sort((a, b) => (a.node.span?.start ?? 0) - (b.node.span?.start ?? 0));
+    if (cells.length === 0) continue;
+    for (const d of cells) dupDecls.add(d.node);
+    for (const d of cells) dupLines.add(lineOf(src, d.node.span?.start ?? 0));
+    block(cells[0].node.isConst ? "const-cell" : "rhs-decl", cells[0].node.span?.start ?? 0,
+      `cell \`${name}\` (line ${lineOf(src, cells[0].node.span?.start ?? 0)}): the identifier at line ${lineOf(src, at)} spells \`${name}\` with a \`\\u\` escape — impl#1 drops the \`\\\` and reads another name, so the tool cannot see whether it declares \`${name}\` (a local named like the cell: SPEC §6.1.3 E-NAME-COLLIDES-STATE); refused rather than rewritten by guess — spell it without the escape; every declaration left untouched`);
   }
   const engineNames = new Set(engines.map((e) => e.node.varName).filter(Boolean));
   for (const [tag, off] of declMode ? tagUses : []) {
