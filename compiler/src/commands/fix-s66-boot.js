@@ -25,7 +25,8 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-const SELF_HOST_V2 = join(import.meta.dir, "..", "..", "self-host-v2");
+const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
+const SELF_HOST_V2 = join(REPO_ROOT, "compiler", "self-host-v2");
 const HARNESS_M1 = join(SELF_HOST_V2, "slice-m1", "harness.js");
 const HARNESS_M2 = join(SELF_HOST_V2, "slice-m2", "harness.js");
 const BUNDLE_CACHE = join(SELF_HOST_V2, "slice-m1", "bundle-cache.js");
@@ -46,16 +47,32 @@ function bootModules() {
   return { m1, m2, bc };
 }
 
+/** The slice-m2 bundle entry, relative to the repo root. */
+export const M2_BUNDLE_REL = join("compiler", "self-host-v2", "slice-m2", "bundle.scrml");
+
 /**
- * The load cache's location for the bundle this loads: `{ key, dir, file }` — `key` the content key
- * (bundle-cache.js bundleKey over the slice-m2 bundle's inputs and identity), `file` the entry a hit reads.
- * Null when the bootstrap sources are not present.
+ * The input files of the bundle this loads, under the repo `root`: the slice-m2 `bundle.scrml` and every
+ * M2 module that exists (as slice-m1/harness.js bundleInputFiles — what the bundle cache keys). Null when
+ * the bootstrap sources are not present.
  */
-export function bootCacheEntry() {
+export function bootInputFiles(root = REPO_ROOT) {
   const b = bootModules();
   if (!b) return null;
-  const { m1, m2, bc } = b;
-  const key = bc.bundleKey(m1.bundleInputFiles(M2_BUNDLE, m2.M2_MODULES), bc.bundleIdentity(M2_BUNDLE, m2.M2_MODULES));
+  const shv2 = join(root, "compiler", "self-host-v2");
+  return [join(root, M2_BUNDLE_REL), ...b.m2.M2_MODULES.map((m) => join(shv2, m))].filter((f) => existsSync(f));
+}
+
+/**
+ * The load cache's location for the bundle this loads: `{ key, dir, file }` — `key` the content key
+ * (bundle-cache.js bundleKey over the slice-m2 bundle's inputs and identity, under the repo `root`), `file`
+ * the entry a hit reads. Null when the bootstrap sources are not present. (`root` other than the repo's:
+ * the invalidation test's fake tree.)
+ */
+export function bootCacheEntry(root = REPO_ROOT) {
+  const b = bootModules();
+  if (!b) return null;
+  const { m2, bc } = b;
+  const key = bc.bundleKey(bootInputFiles(root), bc.bundleIdentity(join(root, M2_BUNDLE_REL), m2.M2_MODULES, root), root);
   const dir = bc.cacheDir();
   return { key, dir, file: join(dir, key + ".json") };
 }
