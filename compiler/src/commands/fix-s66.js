@@ -1012,11 +1012,13 @@ const ID_RUN = /[\p{ID_Continue}$\u200C\u200D]+/gu;
  * hid a binder: a `]` in a literal closing a pattern early, a whitespace kind, a `* /` in a comment). Escape
  * sequences are read first: `\uXXXX` / `\u{…}` / `\xXX` as the character they spell, any other `\c` as a
  * space. Then the text is walked as identifier-character runs (`ID_RUN`); once a run equal to a
- * `SUPERSET_BINDER_KW` keyword has been seen, EVERY later run is returned. The caller keeps the ones that
- * are cell names. Nothing is read about literals, comments, brackets, separators or whitespace kinds, so
- * nothing can hide a binder from it; an over-read (`const w = g(v)`, prose in a string, a cell read `@v`)
- * only refuses more. The precise readings (`literalHiddenBinders`, `textLocalBinders`) still run; this
- * reading only ADDS possibly-hidden names.
+ * `SUPERSET_BINDER_KW` keyword has been seen, every later run is returned — except a run DIRECTLY preceded
+ * by `@` in the decoded text (pa-ruled:S489-fix-s66-at-exempt, narrowing the ruling above): `@v` is a cell
+ * reference, and no binder is ever written `@v` (`const @v` declares nothing; an escaped `\@v` decodes to
+ * ` v`, which IS read). The caller keeps the runs that are cell names. Nothing else is read about literals,
+ * comments, brackets, separators or whitespace kinds, so nothing can hide a binder from it; an over-read
+ * (`const w = g(v)`, prose in a string) only refuses more. The precise readings (`literalHiddenBinders`,
+ * `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
  */
 function supersetTextBinders(raw) {
   const text = String(raw ?? "").replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g, (m, a, b, c) => {
@@ -1028,7 +1030,8 @@ function supersetTextBinders(raw) {
   const names = new Set();
   let gate = false;
   for (const m of text.matchAll(ID_RUN)) {
-    if (gate) names.add(m[0]);
+    // pa-ruled:S489-fix-s66-at-exempt: a run right after `@` (decoded text) is a cell reference, never a binder
+    if (gate) { if (text[m.index - 1] !== "@") names.add(m[0]); }
     else if (SUPERSET_BINDER_KW.has(m[0])) gate = true;
   }
   return names;

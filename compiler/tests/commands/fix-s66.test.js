@@ -3208,14 +3208,20 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   // #2300 r1: decoys the text read must not take for a binding of `v` — a regex literal / a
   // single-quoted string holding declaration text (NIT-1's `/let v/`), a cell read in a pattern default
   // (NIT-1), a member in a pattern default (mutant R3)
-  // #2325 r7 (pa-ruled:S489-fix-s66-superset): `@v` / `o.v` in a pattern default follow `const` in the same text —
+  // #2325 r7 (pa-ruled:S489-fix-s66-superset): `o.v` in a pattern default follows `const` in the same text —
   // superset-refused now (no §6.1.3 local blocker: the precise reading still reads no local there). Was: rewritten.
-  test("#2300 r1 decoys: regex / single-quoted declaration text is no local (superset-refused only); `@v` / `o.v` in a pattern default: no local, superset-refused only (r7)", () => {
+  // `@v` there is a cell reference, never a binder (pa-ruled:S489-fix-s66-at-exempt): still rewritten.
+  test("#2300 r1 decoys: regex / single-quoted declaration text is no local (superset-refused only); `o.v` in a pattern default: no local, superset-refused only (r7); `@v` there: rewritten", () => {
     for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "<button onclick=${ () => { /* const v = 1 */ return 1 } }>b</button>"]) {
       supersetOnly(pre, fix(srcOf(pre), { verify: false }));
     }
-    for (const pre of ["const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }"]) {
+    for (const pre of ["const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }"]) {
       supersetOnly(pre, fix(srcOf(pre), { verify: false }));
+    }
+    for (const pre of ["const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }"]) {
+      const r = fix(srcOf(pre), { verify: false });
+      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
+      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
     }
   });
 
@@ -5617,5 +5623,58 @@ describe("§38l #2325 r7 — the superset reading is one token scan: every name 
       expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("`v`")]);
       expect([twin, /<v[:=]/.test(r.output)]).toEqual([twin, true]);
     }
+  });
+});
+
+// pa-ruled:S489-fix-s66-at-exempt (narrows pa-ruled:S489-fix-s66-superset): in the superset scan, an identifier
+// run DIRECTLY preceded by `@` in the escape-decoded text is a cell reference, not a possible binder. Only the
+// character right before the run counts; an escaped `\@` decodes to a space, so `\@v` is read as `v`.
+describe("§38m #2325 r7 — `@v` after a binder keyword is a cell reference, not a possible binder", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = "a"\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const H = (text) => P(`<button onclick=\${ () => { f(${JSON.stringify(text)}) } }>b</button>`);
+  const B = (body) => P(`<button onclick=\${ () => { ${body} } }>b</button>`);
+  const HIDDEN = "a declaration of `v` may be hidden inside the text of the statement";
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+  const refused = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HIDDEN)]);
+    }
+  };
+
+  test("a cell read / write `@v` after a keyword in a handler body is rewritten, plain + twin (the corpus shapes)", () => {
+    written("const then @v", B("const n = @v + \"b\"; @v = n"));
+    written("for const then @v", B("for (const i of [1, 2]) { @v = String(i) }"));
+    written("function then @v", B("function g(x) { return x } @v = g(\"c\")"));
+    written("string `x@v`", H("let a = 1; x@v"));
+    // `@@v`: the run `v` is directly preceded by `@`
+    written("@@v", H("let a = 1; @@v"));
+    // an escaped `@` (`@`) decodes to `@` before the scan: exempt like a plain `@`
+    // (a single backslash in the handler text: `f("let a = 1; \u0040v")` — H's JSON quoting would double it)
+    written("\\u0040v", B('f("let a = 1; ' + "\\" + 'u0040v")'));
+  });
+
+  test("an escaped `\\@v`, `@ v` (a blank between), `@` earlier in the text, and a bare `v` beside `@v` stay refused, plain + twin", () => {
+    // `\@` decodes to a space: ` v`
+    refused("\\@v", B('f("let a = 1; ' + "\\" + '@v = 2")'));
+    refused("@ v", H("let a = 1; @ v = 2"));
+    refused("@\\tv", H("let a = 1; @\tv = 2"));
+    refused("@ earlier", H("@ let a = 1; v = 2"));
+    refused("@x then v", H("let a = @x; v = 2"));
+    refused("@w.v", H("let a = @w.v"));
+    refused("@v then bare v", H("const n = @v + 1; g(v)"));
+    // a pattern's field key `v:` beside a default `@v` (the §38j control): refused by the key
+    refused("{ v: w, a = @v }", B("const { v: w, a = @v } = o; g(w, a)"));
+    // `@` after the run, not before it
+    refused("v@", H("let a = 1; v@"));
   });
 });
