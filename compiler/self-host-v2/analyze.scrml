@@ -5706,9 +5706,16 @@ ${
     }
 
     // s489 — is `t` the `struct` declaration marker (`<card:struct>`, §66.2.2)?
-    fn structMarkerTy(t: AType | not) -> boolean {
+    // s489 lane s489-analyze-d (#2337 review LOW-A) — INTERIM (g-boot-user-type-named-struct-s489): not when a
+    // user type named `struct` is in scope in `te.file` (declared there or imported — `type struct:enum = { A, B }`):
+    // the bootstrap accepts that declaration and resolveTypeName lets a user type in scope win, so `<x:struct=.A/>`
+    // is a cell of the author's type, not the marker given an own value. Whether the SPEC reserves `struct` (and
+    // `int`, …) as a `type` name is an owner question; the known-gaps entry carries both readings.
+    fn structMarkerTy(te: TypeEnv, t: AType | not) -> boolean {
         if (t is not) return false;
-        return aTypeName(t) == "struct";
+        if (aTypeName(t) != "struct") return false;
+        if (stubNamed(te, "struct") is given) return false;
+        return declTypeNamed(te, "struct") is not;
     }
 
     fn hasFlag(mods: AAttr[], name: string) -> boolean {
@@ -5741,7 +5748,7 @@ ${
         let seqRep = false;
         let resolved = true;
         let origin: TypeOrigin = TypeOrigin.Written;
-        if ((where == 1 || where == 3) && structMarkerTy(aty)) {
+        if ((where == 1 || where == 3) && structMarkerTy(te, aty)) {
             // s489 (#2321 r1 review aside) — `<sub:struct>` is the §66.2.2 declaration marker ("A pure container
             // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`"),
             // legal on a child declaration (§66.4 rule 2: a child field is "a state kind in its own right"), never a
@@ -5757,7 +5764,11 @@ ${
             // r1 (#2337 review LOW-2) — the same own value on a TOP-LEVEL declaration (`<x:struct=5/>` at file scope or
             // in a `<program>` body: a user declaration, isNestedUserDecl; ownValued builds its own value here, `where`
             // 3) was E-TYPE-UNKNOWN "unknown type `struct`" — the same mistake, so the same code and message. `where` 3
-            // is reached only with an own value and no fields (ownValued), so the first arm always takes it.
+            // is reached with no fields and an own value (ownValued): the written one, or — no `=`, noInitGraph — the
+            // one singleSeed makes from the first state-child (`init` is then that `.First`, not `d.own`). The second
+            // never reaches this branch: noInitGraph needs hasOwnType, which the `:struct` marker is not. So here
+            // `init` is the written own value and the first arm always takes it.
+            // lane s489-analyze-d (#2337 review NIT-C): the reason above corrected (it read "only with an own value").
             if (childFields(body).length == 0 && hasOwnValue(init)) {
                 st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container (its value is the struct of its fields), which has no own value (§66.2.2: \"A pure container with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`\"). Give `" + name + "` a value type instead (`<" + name + ":int=…/>`), or drop the `=` and give it fields");
             } else if (childFields(body).length == 0) st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct>` is a child field whose value is a struct of its own fields (§66.2.2, §66.4) — the bootstrap builds one level of fields, so a `:struct` child field is not built (INTERIM, g-boot-field-child-decl-dropped-s487). Write its fields as child fields of the declaration itself");
