@@ -432,6 +432,14 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
 
   test("an instance after a bare `use`: its extent's read is unclear (coverage), not impl#1's plain attribute", () => {
     refusedFor(P(`use scrml:ui\n<c> = 1\nlet <k:int=@c/>\n<Widget a=@b/>`), "a mention inside a §66 declaration the bootstrap's parse does not account for (line 6)");
+    // every §66 declaration reads nothing, but the `Widget` instance after the bare `use` may pass `@b` into
+    // a typed field: the default (s66ReadsNothing) does not clear the project — off: the HALF_MIGRATED
+    // refusal; on: the bootstrap reads it, the instance's read unclear
+    const nothing = P(`use scrml:ui\nlet <k:int=1/>\n<Widget a=@b/>`);
+    const r = off(nothing);
+    expect(r.output).toContain("<b> = 5");
+    expect(reasons(r)).toContain(HALF);
+    refusedFor(nothing, "a mention inside a §66 declaration the bootstrap's parse does not account for (line 5)");
   });
 
   test("a unary operator other than `-` is neutral: `!@b` in a `bool` / an `int` position decides nothing — `b` is `:number`", () => {
