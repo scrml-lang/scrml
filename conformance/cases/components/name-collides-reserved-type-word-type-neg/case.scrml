@@ -1,0 +1,8 @@
+type struct:enum = { A, B }
+type int:struct = { a: number }
+type string:enum = { X, Y }
+type bool:enum = { Yes, No }
+<program>
+    ${ type number = int; }
+    <p>hi</p>
+</program>

@@ -1,0 +1,34 @@
+{
+  "id": "components-name-collides-reserved-type-word-cell-neg",
+  "description": "§4.15 (S489) — a program cell named with a reserved built-in type word (`struct`, `Int`, `number` keywordless, `string`, `bool`) is E-NAME-COLLIDES-RESERVED, once per cell, at its declaration.",
+  "language-version": "1.0",
+  "spec": "§4.15, §24.4, §34",
+  "provenance": "ruling:user-voice-scrml.md-S489-reserve-struct (\"reserve struct, per your rec\"); ruling:user-voice-scrml.md-S489-reserve-int (\"int too, same rule\"); ruling:user-voice-scrml.md-S489-reserve-number-string-bool (\"number, string and bool too, same rule\")",
+  "rationale": "§4.15 (S489 bullet), site 1: a cell named with one of the words, compared lowercase (§24.4), in a `<program>` body as at file scope.",
+  "expect": {
+    "codes": [
+      "E-NAME-COLLIDES-RESERVED"
+    ],
+    "codeCounts": {
+      "E-NAME-COLLIDES-RESERVED": 5
+    },
+    "severity": {
+      "E-NAME-COLLIDES-RESERVED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reserved-type-words-unemitted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-NAME-COLLIDES-RESERVED' fired 0 time(s), expected exactly 5",
+          "emitted:E-COMPONENT-035=1",
+          "emitted:E-MARKUP-001=4",
+          "emitted:E-SCOPE-001=5",
+          "missing:E-NAME-COLLIDES-RESERVED",
+          "severity:code 'E-NAME-COLLIDES-RESERVED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

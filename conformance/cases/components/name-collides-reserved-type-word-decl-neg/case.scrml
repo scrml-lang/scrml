@@ -1,0 +1,8 @@
+<struct a:int=1/>
+<Int a:int=1/>
+<number a:int=1/>
+<string a:int=1/>
+<BOOL a:int=1/>
+<program>
+    <p>hi</p>
+</program>
