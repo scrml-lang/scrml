@@ -2,10 +2,8 @@
     // live.db (built from live.db.sql) holds `assets` (tenant_id) and `audit_log` (no
     // tenant_id). `tables=` declares `assets`, the only tenant table: nothing refused.
     <db src="./live.db" tables="assets">
-        ${
-            function mine() {
-                return ?{`SELECT name FROM assets`}.all() !{ _ :> [] };
-            }
+        function mine() {
+            return ?{`SELECT name FROM assets`}.all() !{ _ :> [] };
         }
         <button onclick=${ mine() !{ .Transport(_) :> return } }>mine</button>
     </db>

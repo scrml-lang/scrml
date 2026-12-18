@@ -3,12 +3,10 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function handle(request, resolve) {
-        const u = ?{`SELECT id, name, passwordHash FROM users WHERE id = 1`}.get() !{ _ :> not };
-        const { Response: R } = globalThis;
-        return R.json(u);
-      }
+    function handle(request, resolve) {
+      const u = ?{`SELECT id, name, passwordHash FROM users WHERE id = 1`}.get() !{ _ :> not };
+      const { Response: R } = globalThis;
+      return R.json(u);
     }
   </db>
   <p>hi</p>

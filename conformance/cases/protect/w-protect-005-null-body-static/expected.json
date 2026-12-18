@@ -9,5 +9,17 @@
     "codes": ["W-PROTECT-005"],
     "notCodes": ["E-PROTECT-005", "E-PROTECT-004"],
     "severity": { "W-PROTECT-005": "warning" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCHEMA-001=1",
+          "missing:W-PROTECT-005",
+          "severity:code 'W-PROTECT-005' did not fire (expected severity warning)"
+        ]
+      }
+    }
   }
 }

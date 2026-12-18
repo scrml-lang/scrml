@@ -34,5 +34,17 @@
     "state": {
       "name": "Alice"
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "prefix:E-SCOPE-001 (matches forbidden E-*)"
+        ],
+        "runtime": "sha256:db2324cdec0f5f8c"
+      }
+    }
   }
 }

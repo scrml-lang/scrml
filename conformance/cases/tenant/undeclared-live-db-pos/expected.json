@@ -15,5 +15,16 @@
     "notCodePrefixes": [
       "E-TENANT-"
     ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "missing:I-TENANT-STRIP"
+        ]
+      }
+    }
   }
 }
