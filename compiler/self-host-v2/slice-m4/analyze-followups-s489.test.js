@@ -7,6 +7,8 @@
 //   §34      E-COMPONENT-ENGINE-SCOPE (Amendment S488): "below a `single` declaration, which has one instance, an
 //            `<engine>` in a child field's body stays a state-child naming no variant, `E-DECL-STATE-CHILD`."
 //   §4.12.1  a nested `<program>` is its own unit for the cell-name checks (S488 Q6) — at any depth.
+//   §66.13.3 (Amendment S489, lane s489-analyze-c) a `single` modifier on a field (any depth) of a `single` declaration
+//            is `E-DECL-SINGLE-REDUNDANT`; a multi-instance declaration anywhere above → E-COMPONENT-ENGINE-SCOPE instead.
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
@@ -25,36 +27,101 @@ const GRAPH = "<Idle rule=.Done/>\n<Done rule=.Idle/>\n";
 
 // #2321 r1 review LOW-1 — the s442 depth-1 `single` child check (userFields) and engineChildDiags were not guarded by
 // the multi-instance test the depth ≥ 2 walk uses, so a `single` owner got "inside the multi-instance declaration".
-// Below a `single` declaration the file stays REFUSED — the SPEC states no meaning for a `single` child field
-// (g-boot-single-in-single-s489) — but never with E-COMPONENT-ENGINE-SCOPE.
-describe("single-in-single is no E-COMPONENT-ENGINE-SCOPE (§66.13.4: only inside a multi-instance declaration)", () => {
-  test("depth 1, in a program body: refused by name (E-BOOTSTRAP-UNSUPPORTED, g-boot-single-in-single-s489)", () => {
-    const r = errs(`<program>\n${T}<cfg title:string="t" single>\n<sub:Phase=.Idle single>\n${GRAPH}</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`);
-    expect(r.map((d) => d.code)).toEqual([U]);
-    expect(r[0].message).toContain("`<sub … single>` is a `single` child field of the `single` declaration `<cfg>`");
-    expect(r[0].message).toContain("g-boot-single-in-single-s489");
+// s489 lane s489-analyze-c — RULED (ruling:user-voice-scrml.md-S489-single-in-single; owner verbatim "single-in-single
+// per your rec"; rec as put: "make it an error that says it's redundant, since every child field of a `single`
+// declaration already has exactly one instance"): §66.13.3 (Amendment S489) "a `single` modifier on a field of a
+// `single` declaration, at any depth, is an error, `E-DECL-SINGLE-REDUNDANT`" — it replaces the INTERIM
+// E-BOOTSTRAP-UNSUPPORTED of g-boot-single-in-single-s489 (resolved). With a multi-instance declaration anywhere above,
+// E-COMPONENT-ENGINE-SCOPE (§66.13.4) applies instead.
+describe("single-in-single is E-DECL-SINGLE-REDUNDANT (§66.13.3, S489), never E-COMPONENT-ENGINE-SCOPE", () => {
+  const R = "E-DECL-SINGLE-REDUNDANT";
+  test("depth 1, in a program body: exactly E-DECL-SINGLE-REDUNDANT, at the inner `single` field", () => {
+    const src = `<program>\n${T}<cfg title:string="t" single>\n<sub:Phase=.Idle single>\n${GRAPH}</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`;
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([R]);
+    expect(src.slice(r[0].span.start)).toMatch(/^<sub:Phase=\.Idle single>/);
+    expect(r[0].message).toContain("`<sub … single>` — `single` is redundant here: `sub` is a field of the `single` declaration `<cfg>`");
+    expect(r[0].message).toContain("every field of it already has exactly one instance (§66.13.3). Drop `single`");
+    expect(r[0].message).toContain("`@cfg.sub`");
+    expect(r[0].message).not.toContain("g-boot-single-in-single-s489");
   });
   test("depth 1, at file scope: the same", () => {
     const src = `${T}<cfg title:string="t" single>\n<sub:Phase=.Idle single>\n${GRAPH}</>\n</>\n<program>\n<p>\${@cfg.title}</p>\n</program>\n`;
     const r = errs(src);
-    expect(r.map((d) => d.code)).toEqual([U]);
+    expect(r.map((d) => d.code)).toEqual([R]);
     expect(src.slice(r[0].span.start)).toMatch(/^<sub:Phase=\.Idle single>/);
     expect(fe(src).core).toBeFalsy();
   });
-  test("depth 2: the nested-field refusal only", () => {
-    const r = errs(`<program>\n${T}<cfg title:string="t" single>\n<sub:struct>\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`);
-    expect(r.map((d) => d.code)).not.toContain(E);
-    expect(r.some((d) => d.code === U && d.message.includes("`<inner>` is a field nested below a child field (`sub`)"))).toBe(true);
+  test("depth 1, a `:struct` owner and a plain `let` field: the same", () => {
+    expect(codes(`<program>\n${T}<cfg:struct single>\n<sub:Phase=.Idle single>\n${GRAPH}</>\n</>\n<p>\${@cfg.sub}</p>\n</program>\n`)).toEqual([R]);
+    expect(codes(`<program>\n<cfg title:string="t" single>\nlet <n:int=0 single/>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`)).toEqual([R]);
   });
-  test("depth 3: the nested-field refusal (of the depth-2 field that holds it) only", () => {
-    const r = errs(`<program>\n${T}<cfg title:string="t" single>\n<a:struct>\n<b:struct>\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`);
+  test("depth 2: exactly E-DECL-SINGLE-REDUNDANT at the inner field — not also the nested-field refusal there (one report per span)", () => {
+    const src = `<program>\n${T}<cfg title:string="t" single>\n<sub:struct>\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`;
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([R]);
+    expect(src.slice(r[0].span.start)).toMatch(/^<inner:Phase=\.Idle single>/);
+    expect(r[0].message).toContain("`inner` is a field of the `single` declaration `<cfg>` (below its field `sub`)");
+    expect(r[0].message).toContain("`@cfg.sub.inner`");
+  });
+  test("depth 2 below a `single` depth-1 field: each `single` is reported, once, at its own opener", () => {
+    const src = `<program>\n${T}<cfg title:string="t" single>\n<sub:struct single>\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`;
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([R, R]);
+    expect(r.map((d) => src.slice(d.span.start).split(">")[0]).sort()).toEqual(["<inner:Phase=.Idle single", "<sub:struct single"]);
+  });
+  test("depth 3: E-DECL-SINGLE-REDUNDANT at the inner field; the depth-2 field that holds it keeps its own nested-field refusal", () => {
+    const src = `<program>\n${T}<cfg title:string="t" single>\n<a:struct>\n<b:struct>\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`;
+    const r = errs(src);
+    const red = r.filter((d) => d.code === R);
+    expect(red.length).toBe(1);
+    expect(src.slice(red[0].span.start)).toMatch(/^<inner:Phase=\.Idle single>/);
+    expect(red[0].message).toContain("(below its field `a.b`)");
     expect(r.map((d) => d.code)).not.toContain(E);
-    expect(r.some((d) => d.code === U && d.message.includes("`<b>` is a field nested below a child field (`a`)"))).toBe(true);
+    // `b` (not `single`) is a field below a child field — a different span, a different fault (INTERIM, not built)
+    const rest = r.filter((d) => d.code !== R);
+    expect(rest.length).toBe(1);
+    expect(rest[0].code).toBe(U);
+    expect(rest[0].message).toContain("`<b>` is a field nested below a child field (`a`)");
+  });
+  test("depth 2 `single` with a non-single field below it: exactly E-DECL-SINGLE-REDUNDANT", () => {
+    expect(codes(`<program>\n${T}<cfg title:string="t" single>\n<a:struct>\n<b:struct single>\n<inner:Phase=.Idle/>\n</>\n</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`)).toEqual([R]);
+  });
+  test("a `single` top-level declaration with a non-single child field: unchanged (compiles)", () => {
+    const src = `<program>\n${T}<cfg title:string="t" single>\n<sub:Phase=.Idle>\n${GRAPH}</>\n</>\n<p>\${@cfg.sub == .Idle ? "idle" : "done"}</p>\n</program>\n`;
+    const r = fe(src);
+    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
+    expect(r.core).toBeTruthy();
+  });
+  test("single-in-single-in-multi: E-COMPONENT-ENGINE-SCOPE (unchanged), never E-DECL-SINGLE-REDUNDANT", () => {
+    const r = errs(`${T}<card title:string="t">\n<sub:struct single>\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`);
+    expect(r.map((d) => d.code)).not.toContain(R);
+    expect(r.filter((d) => d.code === E).length).toBe(2);
+    expect(r.some((d) => d.code === E && d.message.includes("`<inner … single>` is a `single` declaration inside the multi-instance declaration `<card>` (below its field `sub`)"))).toBe(true);
   });
   test("the multi-instance counterparts stay E-COMPONENT-ENGINE-SCOPE", () => {
     const r = errs(`${T}<card title:string="t">\n<sub:Phase=.Idle single>\n${GRAPH}</>\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`);
     expect(r.map((d) => d.code)).toEqual([E]);
     expect(r[0].message).toContain("`<sub … single>` is a `single` declaration inside the multi-instance declaration `<card>`");
+  });
+  // r1 (#2337 review LOW-1) — `fieldOf`'s `one` keeps the nested-field refusal off a `single` field's span ONLY below a
+  // `single` owner (one report per span, the ruled code). Below a multi-instance owner nothing changed: a `single` field
+  // at depth 2 is E-COMPONENT-ENGINE-SCOPE AND, at the same opener, the nested-field refusal
+  // (g-boot-field-child-decl-dropped-s487) — two faults, two reports, whether or not the depth-1 field is `single`.
+  test("below a multi-instance owner, a depth-2 `single` field keeps the nested-field refusal beside E-COMPONENT-ENGINE-SCOPE", () => {
+    const nested = "`<inner>` is a field nested below a child field (`sub`)";
+    for (const [mid, nE] of [["<sub:struct>", 1], ["<sub:struct single>", 2]]) {
+      const src = `${T}<card title:string="t">\n${mid}\n<inner:Phase=.Idle single>\n${GRAPH}</>\n</>\n</>\nrenders <p>\${title}</p>\n<program>\n<card/>\n</program>\n`;
+      const r = errs(src);
+      const at = src.indexOf("<inner:");
+      expect(r.map((d) => d.code)).not.toContain("E-DECL-SINGLE-REDUNDANT");
+      expect(r.filter((d) => d.code === E).length).toBe(nE);
+      expect(r.filter((d) => d.code === U).length).toBe(1);
+      const u = r.find((d) => d.code === U);
+      expect(u.message).toContain(nested);
+      expect(u.span.start).toBe(at);
+      expect(r.some((d) => d.code === E && d.span.start === at)).toBe(true);
+    }
   });
 });
 
@@ -64,13 +131,32 @@ describe("an `<engine>` directly in a `single` declaration's body is no E-COMPON
     expect(r.map((d) => d.code)).toEqual(["E-DECL-STATE-CHILD"]);
     expect(r[0].message).toContain("`<engine>` is not a variant of `Phase`");
   });
-  test("an own value that is not built: refused by name (unbuiltBodyDiags), never dropped", () => {
-    const src = `${T}<phase:Phase single>\n<engine for=Phase initial=.Idle/>\n</>\n<program>\n<p>\${@phase}</p>\n</program>\n`;
+  // s489 lane s489-analyze-c (#2330 review LOW-2) — with no initial value the own value is not built, but an `<engine>`
+  // there is never legal (§66.4 rule 4), so it is E-DECL-STATE-CHILD like its valued siblings — no longer the INTERIM
+  // E-BOOTSTRAP-UNSUPPORTED "would be dropped" refusal of an unbuilt form. (The `@phase` read stays refused: that own
+  // value is not built — a separate fault at another span.)
+  test("an own value with no initial value: E-DECL-STATE-CHILD at the `<engine>`, as where the own value is built", () => {
+    for (const eng of ["<engine for=Phase initial=.Idle/>", "<engine/>"]) {
+      const src = `${T}<phase:Phase single>\n${eng}\n</>\n<program>\n<p>\${@phase}</p>\n</program>\n`;
+      const r = errs(src);
+      expect(r.map((d) => d.code)).not.toContain(E);
+      const sc = r.filter((d) => d.code === "E-DECL-STATE-CHILD");
+      expect(sc.length).toBe(1);
+      expect(sc[0].message).toContain("`<engine>` is not a variant of `Phase`");
+      expect(src.slice(sc[0].span.start)).toMatch(/^<engine/);
+      expect(r.some((d) => d.code === U && d.message.startsWith("`<engine>`"))).toBe(false);
+    }
+  });
+  test("an own value with no initial value, not an enum: E-DECL-STATE-CHILD (state-children need an enum-valued field)", () => {
+    const src = `<phase:int single>\n<engine/>\n</>\n<program>\n<p>x</p>\n</program>\n`;
     const r = errs(src);
-    expect(r.map((d) => d.code)).not.toContain(E);
-    const u = r.find((d) => d.code === U && d.message.startsWith("`<engine>` in the body of `<phase>`"));
-    expect(u).toBeTruthy();
-    expect(src.slice(u.span.start)).toMatch(/^<engine for=Phase/);
+    const sc = r.filter((d) => d.code === "E-DECL-STATE-CHILD");
+    expect(sc.length).toBe(1);
+    expect(sc[0].message).toContain("state-children need an enum-valued field (§66.13.2)");
+    expect(r.some((d) => d.code === U && d.message.startsWith("`<engine>`"))).toBe(false);
+  });
+  test("an `<engine>` beside other state-children with no initial value: unchanged (built from the first state-child; E-DECL-STATE-CHILD)", () => {
+    expect(codes(`${T}<phase:Phase single>\n<engine for=Phase initial=.Idle/>\n${GRAPH}</>\n<program>\n<p>\${@phase}</p>\n</program>\n`)).toEqual(["E-DECL-STATE-CHILD"]);
   });
   test("an own value beside attributes (O19): refused whole, once — the `<engine>` is no fault of its own there", () => {
     expect(codes(`${T}<cfg:Phase=.Idle title:string="t" single>\n<engine for=Phase initial=.Idle/>\n</>\n<program>\n<p>x</p>\n</program>\n`)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
@@ -81,7 +167,13 @@ describe("an `<engine>` directly in a `single` declaration's body is no E-COMPON
     const r = errs(`<program>\n${T}<cfg title:string="t" single>\n<engine for=Phase initial=.Idle>\n${GRAPH}</>\n</>\n<p>\${@cfg.title}</p>\n</program>\n`);
     expect(r.length).toBeGreaterThan(0);
   });
-  test("the multi-instance counterparts stay E-COMPONENT-ENGINE-SCOPE", () => {
+  test("the multi-instance counterparts stay E-COMPONENT-ENGINE-SCOPE — the message is the S488 §34 row's", () => {
+    // s489 lane s489-analyze-c (folded-next NIT): §34 E-COMPONENT-ENGINE-SCOPE (Amendment S488) "A `single` declaration
+    // — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance
+    // declaration's body", superseding "A component declaration body contains an `<engine>` element."
+    const m = errs(`${T}<phase:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n${GRAPH}</>\n<program>\n<p>\${@phase}</p>\n</program>\n`);
+    expect(m[0].message).toContain("an `<engine>` element is a `single` declaration (§66.13.3), and none appears anywhere within a multi-instance declaration's body");
+    expect(m[0].message).not.toContain("component declaration body");
     expect(codes(`${T}<phase:Phase=.Idle>\n<engine for=Phase initial=.Idle/>\n${GRAPH}</>\n<program>\n<p>\${@phase}</p>\n</program>\n`)).toEqual([E]);
     expect(codes(`${T}<phase:Phase>\n<engine for=Phase initial=.Idle/>\n</>\n<program>\n<p>x</p>\n</program>\n`)).toEqual([E]);
   });
@@ -148,6 +240,53 @@ describe("a `:struct` child field is the declaration marker, not an unknown type
       expect(r[0].message).toContain("`<sub:struct>` is a child field whose value is a struct of its own fields");
       expect(src.slice(r[0].span.start)).toMatch(/^<sub:struct/);
     }
+  });
+  // s489 lane s489-analyze-c (#2330 review LOW-1) — an own value on the marker is the author's mistake: §66.2.2 "A pure
+  // container with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`". The
+  // SPEC names no code for it, so the code stays; the message names the mistake, not an unbuilt form.
+  test("with an own value and no fields (`<sub:struct=5/>`): the message names the author's mistake", () => {
+    for (const body of [`<sub:struct=5/>`, `<sub:struct=5></sub>`]) {
+      const src = card(body);
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual([U]);
+      expect(r[0].message).toContain("`<sub:struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container");
+      expect(r[0].message).toContain("Give `sub` a value type instead (`<sub:int=…/>`), or drop the `=` and give it fields");
+      expect(r[0].message).not.toContain("g-boot-field-child-decl-dropped-s487");
+      expect(src.slice(r[0].span.start)).toMatch(/^<sub:struct=5/);
+    }
+  });
+  // r1 (#2337 review LOW-2) — the same own value on a TOP-LEVEL `:struct` declaration (file scope, or in a `<program>`
+  // body) was E-TYPE-UNKNOWN "unknown type `struct`"; it is the same mistake, so the same code and message.
+  test("with an own value at file scope or in a `<program>` body: the same code and message, no E-TYPE-UNKNOWN", () => {
+    const shapes = [
+      `<x:struct=5/>\n<program>\n<p>\${@x}</p>\n</program>\n`,
+      `export <x:struct=5/>\n<program>\n<p>hi</p>\n</program>\n`,
+      `let <x:struct=5/>\n<program>\n<p>\${@x}</p>\n</program>\n`,
+      `<program>\n<x:struct=5/>\n<p>\${@x}</p>\n</program>\n`,
+      `<program>\n<x:struct=5></x>\n<p>\${@x}</p>\n</program>\n`,
+      `<program>\nlet <x:struct=5/>\n<p>\${@x}</p>\n</program>\n`,
+    ];
+    for (const src of shapes) {
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual([U]);
+      expect(r[0].message).toContain("`<x:struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container");
+      expect(r[0].message).toContain("Give `x` a value type instead (`<x:int=…/>`), or drop the `=` and give it fields");
+      expect(r[0].message).not.toContain("g-boot-field-child-decl-dropped-s487");
+      expect(src.slice(r[0].span.start)).toMatch(/^<x:struct=5/);
+    }
+  });
+  test("a top-level `:struct` with no own value is unchanged (compiles, with fields or without)", () => {
+    for (const src of [
+      `<program>\n<x:struct/>\n<p>hi</p>\n</program>\n`,
+      `<x:struct/>\n<program>\n<p>hi</p>\n</program>\n`,
+      `<program>\n<x:struct>\nlet <n:int=0/>\n</>\n<p>\${@x.n}</p>\n</program>\n`,
+    ]) expect(errs(src)).toEqual([]);
+  });
+  test("an unknown type on a top-level own value is still E-TYPE-UNKNOWN", () => {
+    expect(codes(`<program>\n<x:Zork=5/>\n<p>\${@x}</p>\n</program>\n`)).toEqual(["E-TYPE-UNKNOWN"]);
+  });
+  test("with an own value and fields: O19 (E-DECL-OWN-VALUE-BESIDE-FIELDS), unchanged", () => {
+    expect(codes(card(`<sub:struct=5>\nlet <x:int=0/>\n</>`))).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
   });
   test("an unknown type on a child field is still E-TYPE-UNKNOWN", () => {
     expect(codes(card(`<sub:Zork/>`))).toContain("E-TYPE-UNKNOWN");

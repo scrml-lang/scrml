@@ -7,22 +7,22 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2071 of 2071 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2073 of 2073 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 994 | 48.0% |
+| PASS | 996 | 48.0% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 10 | 0.5% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 608 | 29.4% |
-| UNSUPPORTED | 459 | 22.2% |
+| NOT-TWINNED | 608 | 29.3% |
+| UNSUPPORTED | 459 | 22.1% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1004; of those, 994 hold (99.0%). Runtime half executed on the bootstrap for 346 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1006; of those, 996 hold (99.0%). Runtime half executed on the bootstrap for 347 case(s).
 
-- **Vacuous** passes: 20 of 994 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **974**.
+- **Vacuous** passes: 20 of 996 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **976**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 0 of 10; the other 10 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -193,7 +193,7 @@ NOT-TWINNED by reason (608 cases; a case counts once per distinct reason):
 | each | 26 | 1 | · | · | · | 25 | · | · | · |
 | element-refusal | 39 | 27 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 110 | 46 | · | · | · | 51 | 13 | · | · |
+| engine | 112 | 48 | · | · | · | 51 | 13 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 10 | 7 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
@@ -278,7 +278,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (994)
+### PASS / CODES-ONLY (996)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -606,6 +606,8 @@ none
 - `engine/self-write-neg` — PASS · TWIN
 - `engine/self-write-outside-state-child-neg` — PASS · TWIN
 - `engine/self-write-pos` — PASS · TWIN
+- `engine/single-in-single-dropped-pos` — PASS
+- `engine/single-in-single-redundant-neg` — PASS
 - `engine/state-child-invalid-variant-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `engine/state-child-invalid-variant-pos` — PASS · TWIN
 - `engine/state-child-missing-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)

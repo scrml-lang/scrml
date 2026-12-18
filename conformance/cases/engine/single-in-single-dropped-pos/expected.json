@@ -1,0 +1,41 @@
+{
+  "id": "engine-single-in-single-dropped-pos",
+  "description": "§66.13.3 (Amendment S489): the fix E-DECL-SINGLE-REDUNDANT names — the child field `sub` of the `single` declaration `<cfg>` without `single` — compiles; `@cfg.sub` reads it and a write follows its graph (clicking #b moves Idle → Done).",
+  "language-version": "1.0",
+  "spec": "§66.13.3",
+  "rationale": "§66.13.3: \"A `single` declaration has one instance, so every child field of it … already has exactly one instance\"; the message names the fix — \"drop `single` (the field is read through its declaration, `@cfg.sub`)\". Provenance: ruling:user-voice-scrml.md-S489-single-in-single.",
+  "expect": {
+    "notCodePrefixes": [
+      "E-"
+    ],
+    "domAnchored": [
+      {
+        "selector": "#c",
+        "text": "done"
+      }
+    ],
+    "input": [
+      {
+        "click": "#b"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-single-redundant-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=3",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "prefix:E-ATTR-001 (matches forbidden E-*)",
+          "prefix:E-COMPONENT-035 (matches forbidden E-*)",
+          "prefix:E-MARKUP-001 (matches forbidden E-*)",
+          "prefix:E-STATE-UNDECLARED (matches forbidden E-*)"
+        ],
+        "runtime": "sha256:8d5ff4e97e585f92"
+      }
+    }
+  }
+}
