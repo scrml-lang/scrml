@@ -68920,10 +68920,28 @@ ${
                 for (const n of r.names) {
                     const miss: NsMiss = exportMiss(g.te.link.exps, r.from, target, n.orig);
                     if (miss.code != "") st = addDiag(st, f.path, n.span, miss.code, miss.why + " — a named re-export binds a name its source exports (§21.4)");
+                    else st = reservedReexport(st, f.path, g.te.link.exps, target, r.from, n);
                 }
             }
         }
         return st;
+    }
+
+    // s489-reserve-fu (§4.15; ruling:user-voice-scrml.md-S489-reserve-reexports, owner verbatim "refuse
+    // re-exports") — a named re-export that exports a TYPE under the name `struct`, `int`, `number`, `string` or
+    // `bool` (as written, reservedTypeName) or a user DECLARATION under one of those names in any case
+    // (reservedTypeWord, §24.4) — `export { Foo as int } from './lib.scrml'`, or unaliased `export { int } from …`
+    // — is E-NAME-COLLIDES-RESERVED at the re-exporter, by the import rule (linkage above): it publishes a user
+    // type of that name for every importer. A function or constant so re-exported is no type: not covered. An
+    // `export *` adds no rule: it surfaces only names its source exports, and a reserved one is already refused
+    // where the source declares it (or names it in a re-export); an `import { int }` of it is refused at the importer.
+    fn reservedReexport(st0: AS, file: string, exps: ExpTable[], target: string, from: string, n: AImportName) -> AS {
+        for (const e of tableEntries(exps, target, n.orig, n.name)) {
+            if ((e.kind == NameKind.KType && reservedTypeName(n.name)) || (e.kind == NameKind.KDecl && reservedTypeWord(n.name))) {
+                return addDiag(st0, file, n.span, "E-NAME-COLLIDES-RESERVED", "`export { " + n.orig + importAsShown(n) + " } from \"" + from + "\"` exports `" + n.name + "` from this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): a re-exported type or declaration is a type in scope in every file that imports it, so it would change what `:" + n.name.toLowerCase() + "` means there. Re-export it under another name (`export { " + n.orig + " as " + n.orig + "T } from \"" + from + "\"`)");
+            }
+        }
+        return st0;
     }
 
     // s478 — a local export list (`export { a, b };`, no `from`). §21.2: "A reactive state cell

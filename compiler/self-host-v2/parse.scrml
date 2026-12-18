@@ -16719,13 +16719,17 @@ ${
 
     // §4.15's reserved structural-element names, compared lowercase — the SAME list as
     // analyze.scrml `reservedElementName` (which reports E-NAME-COLLIDES-RESERVED on a
-    // declaration so named); keep the two equal. DRIFT RISK: the lists are two copies (parse does
+    // declaration so named), with its `reservedTypeWord` tail (`struct`, `int`, `number`, `string`,
+    // `bool` — s489, §4.15); keep the two equal. DRIFT RISK: the lists are two copies (parse does
     // not import analyze); a name added to analyze's `reservedElementName` and not here fences a body
-    // analyze then refuses whole — an extra report, never a silent accept. parseDeclBody does not
+    // analyze then refuses whole — an extra report, never a silent accept (s489-reserve-fu: the five
+    // type words were missed so, and `<int a:int=1><zzz/></>` gave two reports;
+    // slice-m4/reserved-type-words-s489.test.js now reads both sources and asserts the lists are
+    // equal). parseDeclBody does not
     // fence the body of such a declaration: the declaration is refused whole
     // (endpoint/typed-attr-declaration-neg).
     fn reservedDeclName(name: string) -> boolean {
-        return ["engine", "match", "each", "errors", "ontransition", "ontimeout", "onidle", "onmount", "render", "page", "endpoint", "onchange", "theme", "defaults", "md", "schema", "db"].indexOf(name.toLowerCase()) >= 0;
+        return ["engine", "match", "each", "errors", "ontransition", "ontimeout", "onidle", "onmount", "render", "page", "endpoint", "onchange", "theme", "defaults", "md", "schema", "db", "struct", "int", "number", "string", "bool"].indexOf(name.toLowerCase()) >= 0;
     }
 
     // s487-parse-next2 — a child of a VALUELESS declaration's body that is not a child
