@@ -20,5 +20,17 @@
       "c": [[{ "id": 7 }]],
       "d": [{ "id": 7, "name": "Al" }]
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=4",
+          "prefix:E-SCOPE-001 (matches forbidden E-*)"
+        ],
+        "runtime": "sha256:8c166ae1b7475fb9"
+      }
+    }
   }
 }

@@ -1,13 +1,13 @@
 <program db="sqlite:./app.db">
+<schema>
+  ?{`CREATE TABLE ticks (id INTEGER PRIMARY KEY, n INTEGER)`}
+</schema>
+<status> = 0
 <db src="sqlite:./app.db" tables="ticks">
-  ${
-    ?{`CREATE TABLE IF NOT EXISTS ticks (id INTEGER PRIMARY KEY, n INTEGER)`}.run();
-    server function* tick() {
-        yield ?{`SELECT n FROM ticks`}.prepare();
-    }
-    <status> = 0
-    @status = tick();
+  server function* tick() {
+      yield ?{`SELECT n FROM ticks`}.prepare();
   }
   <p id="n">n: ${@status}</p>
 </db>
+@status = tick();
 </program>

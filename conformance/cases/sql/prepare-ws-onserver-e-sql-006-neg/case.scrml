@@ -1,6 +1,8 @@
 <program db="sqlite:./app.db">
+  <schema>
+    ?{`CREATE TABLE msgs (id INTEGER PRIMARY KEY, body TEXT)`}
+  </schema>
   <db src="sqlite:./app.db" tables="msgs">
-    ${ ?{`CREATE TABLE IF NOT EXISTS msgs (id INTEGER PRIMARY KEY, body TEXT)`}.run() }
     <channel name="chat" onserver:message=handleMessage(msg)>
       <log> = []
       ${

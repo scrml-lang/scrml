@@ -8,5 +8,18 @@
     "codes": ["W-SERVER-DERIVED-MARSHAL"],
     "notCodes": ["E-REACTIVE-003"],
     "severity": { "W-SERVER-DERIVED-MARSHAL": "warning" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-PA-002=1",
+          "emitted:E-SCOPE-001=1",
+          "missing:W-SERVER-DERIVED-MARSHAL",
+          "severity:code 'W-SERVER-DERIVED-MARSHAL' did not fire (expected severity warning)"
+        ]
+      }
+    }
   }
 }

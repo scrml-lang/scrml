@@ -3,11 +3,9 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function getUser(id) {
-        const v = ?{`SELECT * FROM USERS WHERE id = ${id}`}.get() !{ _ :> not };
-        return v.passwordHash;
-      }
+    function getUser(id) {
+      const v = ?{`SELECT * FROM USERS WHERE id = ${id}`}.get() !{ _ :> not };
+      return v.passwordHash;
     }
   </db>
   <user> = not

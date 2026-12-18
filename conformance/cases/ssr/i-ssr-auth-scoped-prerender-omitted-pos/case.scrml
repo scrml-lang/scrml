@@ -1,13 +1,13 @@
 <program auth="required" db="sqlite:./app.db">
+<schema>
+  ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)`}
+</schema>
 <db src="sqlite:./app.db" tables="users">
-  ${
-    ?{`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT)`}.run()
-    < Account authority="server" table="users">
-      id: number
-      name: string
-    </>
-    <Account> @accounts
-  }
+  < Account authority="server" table="users">
+    id: number
+    name: string
+  </>
+  <Account> @accounts
   <main><ul><each in=@accounts key=@.id><li : @.name></each></ul></main>
 </db>
 </program>
