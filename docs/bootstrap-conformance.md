@@ -11,18 +11,18 @@ Scope: **2073 of 2073 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 996 | 48.0% |
+| PASS | 994 | 47.9% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 92 | 4.4% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 608 | 29.3% |
+| NOT-TWINNED | 610 | 29.4% |
 | UNSUPPORTED | 377 | 18.2% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1088; of those, 996 hold (91.5%). Runtime half executed on the bootstrap for 347 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1086; of those, 994 hold (91.5%). Runtime half executed on the bootstrap for 345 case(s).
 
-- **Vacuous** passes: 20 of 996 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **976**.
+- **Vacuous** passes: 20 of 994 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **974**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 39 of 92; the other 53 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -30,11 +30,11 @@ UNSUPPORTED by reason: bootstrap-unsupported 377.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 596 · FAIL 48 · UNSUPPORTED 303. Twin holds 596 (non-vacuous 581). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **945** — PASS 594 · FAIL 48 · UNSUPPORTED 303. Twin holds 594 (non-vacuous 579). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 9 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (608 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 74 — rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -122,6 +122,8 @@ NOT-TWINNED by reason (608 cases; a case counts once per distinct reason):
 - 1 — program-wrap: impl#1 reads the restructured file differently (-E-LOOP-006) — not restructured, no `…` unwrapped
 - 1 — program-wrap: impl#1 reads the restructured file differently (-E-OUTLET-OUTSIDE-SHELL) — not restructured, no `…` unwrapped
 - 1 — program-wrap: the restructured file does not parse to one top-level `…` (malformed source) — not restructured, no `…` unwrapped
+- 1 — rhs-decl: cell `…` (line 2): a declaration of `…` may be hidden inside the text of the statement at line 7 — impl#1 holds it as text, and read as code it may declare `…` (in a block / function body: a local named like the cell, SPEC §6.1.3 E-NAME-COLLIDES-STATE); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare `…`; if it does not declare `…` (it is in a string or comment), convert this cell by hand; every declaration left untouched
+- 1 — rhs-decl: cell `…` (line 2): a declaration of `…` may be hidden inside the text of the statements at lines 3, 6 — impl#1 holds each as text, and read as code it may declare `…` (in a block / function body: a local named like the cell, SPEC §6.1.3 E-NAME-COLLIDES-STATE); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare `…`; if it does not declare `…` (it is in a string or comment), convert this cell by hand; every declaration left untouched
 - 1 — rhs-decl: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 1 — rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — rhs-decl: initializer kind 'escape-hatch' (positional / escape-hatch form — §66.18)
@@ -217,7 +219,7 @@ NOT-TWINNED by reason (608 cases; a case counts once per distinct reason):
 | match-identifier | 1 | · | · | 1 | · | · | · | · | · |
 | match-leave | 46 | 29 | · | · | · | 8 | 9 | · | · |
 | md | 18 | 1 | · | 4 | · | 3 | 10 | · | · |
-| meta | 68 | 65 | · | · | · | 3 | · | · | · |
+| meta | 68 | 63 | · | · | · | 5 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
 | module | 51 | 30 | · | 2 | · | 11 | 8 | · | · |
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
@@ -563,7 +565,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (996)
+### PASS / CODES-ONLY (994)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -1237,11 +1239,9 @@ none
 - `meta/meta-emit-closed-attr-list-neg` — PASS
 - `meta/meta-emit-closed-attr-list-rt` — PASS · TWIN
 - `meta/meta-emit-data-attr-pos` — PASS · TWIN
-- `meta/meta-emit-document-clobber-pos` — PASS · TWIN
 - `meta/meta-emit-form-member-name-pos` — PASS
 - `meta/meta-emit-label-for-neg` — PASS
 - `meta/meta-emit-label-output-pos` — PASS · TWIN (also emitted, unasserted: E-DG-002)
-- `meta/meta-emit-legit-attrs-pos` — PASS · TWIN
 - `meta/meta-emit-map-name-neg` — PASS
 - `meta/meta-emit-meta-descriptive-pos` — PASS
 - `meta/meta-emit-meta-http-equiv-neg` — PASS
@@ -1942,7 +1942,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (608)
+### NOT-TWINNED (610)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -2345,6 +2345,8 @@ none
 - `md/component-text-slot-in-each` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `md/each-row-md` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `meta/meta-allow-list-runtime-host-neg` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@n` has a use whose type is not mechani
+- `meta/meta-emit-document-clobber-pos` — not mechanical: rhs-decl: cell `label` (line 2): a declaration of `label` may be hidden inside the text of the statement at line 7 — impl#1 holds it as text, and read as code it may declare `label` (in a block / function body: a local named
+- `meta/meta-emit-legit-attrs-pos` — not mechanical: rhs-decl: cell `label` (line 2): a declaration of `label` may be hidden inside the text of the statements at lines 3, 6 — impl#1 holds each as text, and read as code it may declare `label` (in a block / function body: a loca
 - `meta/meta-lift-in-block-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `meta/meta-proto-cell-name-pos` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@x` has a use whose type is not mechani
 - `module/e-export-003-attr-conflict-reject` — excluded (dialect.s66): S478 open-Qs ruling (user-voice) item 26 (2): in the §66 dialect `export <Card title:string> … </Card>` reads as a §66 declaration export (§66.2.5 — `title:string` a field), not a §21.2 Form 1 component export, and F
