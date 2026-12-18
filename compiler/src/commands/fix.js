@@ -30,7 +30,9 @@
  *     that already holds a §66 declaration which may read a cell, read what each one reads with the
  *     bootstrap's parser (fix-s66.js s66DeclReads, fix-s66-boot.js) instead of refusing every undecided
  *     `int`-valued cell (the default, S486). The parser is built once per bootstrap source and cached on
- *     disk (`~/.cache/scrml/boot-bundle`); without the flag the output is byte-identical to before.
+ *     disk — `$SCRML_BOOT_CACHE_DIR` when set, else `$XDG_CACHE_HOME/scrml/boot-bundle`, else
+ *     `~/.cache/scrml/boot-bundle` (slice-m1/bundle-cache.js cacheDir); without the flag the output is
+ *     byte-identical to before.
  *
  * Usage:
  *   scrml fix <file|dir> [options]
@@ -105,7 +107,8 @@ cell is, by default, not decided — impl#1 cannot see what the declaration read
 \`int\`-valued cell is refused. With --boot-reads, each §66 declaration is read by the bootstrap's own
 parser (compiler/self-host-v2) and its reads join the decision; a declaration it does not parse cleanly
 keeps the refusal. The parser is built once per bootstrap source (about a minute, ~2.5 GB) and cached
-under ~/.cache/scrml/boot-bundle ($SCRML_BOOT_CACHE_DIR overrides); later runs load it in ~0.1 s. Needs
+in $SCRML_BOOT_CACHE_DIR if set, else $XDG_CACHE_HOME/scrml/boot-bundle, else ~/.cache/scrml/boot-bundle;
+later runs load it in ~0.1 s. Needs
 a scrml checkout that carries compiler/self-host-v2 (else the refusal stands, with the reason).
 
 --loop-interim (INTERIM, S481: the self-host, whose bundle today's compiler builds): the loop rules

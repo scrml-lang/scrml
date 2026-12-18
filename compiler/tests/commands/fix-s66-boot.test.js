@@ -13,6 +13,10 @@
  *   §B5 the CLI: `--boot-reads` parsed, needs `--s66`, reaches fixS66; help names it
  *   §B6 the load cache: the key fix-s66-boot.js reports is the one the bundle cache used; it is a function
  *       of every bootstrap source (and impl#1), and of nothing else
+ *   §B7 flag on: every fail-closed guard, each by its OWN refusal reason (S239 r1 MED-1 — a bare "refused"
+ *       let impl#1's own backstops mask the loss of a guard: 10 of 16 reviewer mutants survived)
+ *   §B8 a malformed bootstrap result (a stub parser): s66DeclReads refuses with a reason, never throws
+ *       (S239 r1 LOW-1)
  */
 
 import { describe, test, expect, beforeAll } from "bun:test";
@@ -305,10 +309,12 @@ describe("§B5 the CLI", () => {
     }
   });
 
-  test("the help text names `--boot-reads`", () => {
+  test("the help text names `--boot-reads` and the real cache location (bundle-cache.js cacheDir: the override, then $XDG_CACHE_HOME, then ~/.cache)", () => {
     const o = [];
     runFixCommand(["--help"], { out: (x) => o.push(x), err: () => {} });
-    expect(o.join("\n")).toContain("--boot-reads");
+    const help = o.join("\n").replace(/\s+/g, " ");
+    expect(help).toContain("--boot-reads");
+    expect(help).toContain("in $SCRML_BOOT_CACHE_DIR if set, else $XDG_CACHE_HOME/scrml/boot-bundle, else ~/.cache/scrml/boot-bundle");
   });
 });
 
@@ -361,5 +367,147 @@ describe("§B6 the load cache", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
+  // `@b` is the undecided `int`-valued cell; each case asserts the reason THIS guard gives (a cell's
+  // refusal names its first unclear use; a project-wide refusal appends s66DeclReads' `why`)
+  const P = (body) => wrapP(`<b> = 5\n${body}\n<p>\${@b}</p>`);
+  const refusedFor = (src, needle, opts) => {
+    const r = fix(src, opts);
+    expect(r.output).toContain("<b> = 5");
+    expect(r.output).not.toMatch(/<b:(int|number)=5\/>/); // the cell (a child field `b` is not it)
+    expect(reasons(r)).toContain(needle);
+    return r;
+  };
+
+  test("a typed attribute outside a `<`-led opener — the attribute alone, before or after its instance (reviewer cases9 T-typed-attr-inst)", () => {
+    const WHY = "a typed attribute outside a `<`-led §66 opener (its instances' values are not read here)";
+    for (const body of [
+      "<swatch n:int=0/>\n<swatch n=@b/>\nlet <k:number=@b/>",
+      "let <k:number=@b/>\n<swatch n:int=0/>\n<swatch n=@b/>",
+      "<swatch n:int=0/>\nlet <k:number=@b/>",
+    ]) refusedFor(P(body), WHY);
+  });
+
+  test("a §66 declaration with typed attributes — its own, or a child field's (reviewer cases9 T-decl-attrs-inst)", () => {
+    const WHY = "a §66 declaration with typed attributes (its instances' values are not read here)";
+    refusedFor(P("let <card:int=1 n:int=0/>\n<card n=@b/>\nlet <k:number=@b/>"), WHY);
+    refusedFor(P("let <card:int=1 n:int=0/>\nlet <k:number=@b/>"), WHY);
+    refusedFor(P("<card:struct>\n<a:int=0 n:int=1/>\n</card>\nlet <k:number=@b/>"), WHY);
+  });
+
+  test("an opener / a declaration / an instance the scanner does not close (raw text — a comment in another file is read too)", () => {
+    const lib = (text) => ({ auxSources: { "/x/lib.scrml": text } });
+    refusedFor(P("let <k:number=@b/>"), "/x/lib.scrml: a §66 opener the scanner does not close", lib("// let <q:int=(1/>\n"));
+    refusedFor(P("let <k:number=@b/>"), "/x/lib.scrml: a §66 declaration the scanner does not close", lib("// <card:struct>\n"));
+    // an instance's opener; an instance's body
+    refusedFor(P("<card:int=0/>\nlet <k:number=@b/>"), "/x/lib.scrml: an instance of a §66 declaration the scanner does not close", lib("// <card a=(1\n"));
+    refusedFor(P("<card:int=0/>\nlet <k:number=@b/>"), "/x/lib.scrml: an instance of a §66 declaration the scanner does not close", lib("// <card a=1>\n"));
+  });
+
+  test("a parse with an error: the codes named", () => {
+    refusedFor(P("<card:struct>\n<let:int=0/>\n</card>\nlet <k:number=@b/>"), "does not parse the §66 declaration at offset 18 clean (E-DECL-LET-IN-OPENER)");
+  });
+
+  test("a §66 declaration in a file impl#1 does not read — named, ahead of the generic unreadable-file refusal", () => {
+    // impl#1's front end overflows its stack on this file (no tree); the bootstrap reads its declaration
+    const DEEP = "let <q:int=1/>\n" + "<div>".repeat(20000) + "</div>".repeat(20000) + "\n";
+    const r = refusedFor(P("let <k:int=@b/>"), "a §66 declaration in a file impl#1 does not read (/x/other.scrml)", { scanSources: { "/x/other.scrml": DEEP } });
+    expect(reasons(r)).not.toContain("a file impl#1 cannot read or resolve may use it");
+  });
+
+  test("a §66 declaration also declares the cell's name (a child field `b`)", () => {
+    refusedFor(P("<card:struct>\n<b:int=0/>\n</card>\nlet <k:int=@b/>"), "a §66 declaration also declares `b` (which declaration `@b` names is not resolved here)");
+  });
+
+  test("coverage: a mention the parse does not read — a quoted value", () => {
+    refusedFor(P(`let <k:string="@b"/>`), "a mention inside a §66 declaration the bootstrap's parse does not account for (line 3)");
+  });
+
+  test("a read in a child field's `renders` markup", () => {
+    refusedFor(P(`<card:struct>\n<a:int=0/> renders <p>\${@b}</p>\n</card>\nlet <k:number=@b/>`), "the `renders` markup of a §66 declaration (line 3)");
+  });
+
+  test("an instance after a bare `use`: its extent's read is unclear (coverage), not impl#1's plain attribute", () => {
+    refusedFor(P(`use scrml:ui\n<c> = 1\nlet <k:int=@c/>\n<Widget a=@b/>`), "a mention inside a §66 declaration the bootstrap's parse does not account for (line 6)");
+  });
+
+  test("a unary operator other than `-` is neutral: `!@b` in a `bool` / an `int` position decides nothing — `b` is `:number`", () => {
+    for (const reader of ["let <f:bool=(!@b)/>", "let <f:int=(!@b)/>"]) {
+      expect([reader, clean(P(reader))]).toEqual([reader, expect.stringContaining("<b:number=5/>")]);
+    }
+    // control: `-` carries the position's type
+    expect(clean(P("let <f:int=(-@b)/>"))).toContain("<b:int=5/>");
+  });
+});
+
+describe("§B8 s66DeclReads over a malformed bootstrap result: refused with a reason, never a throw", () => {
+  const SRC = "<program>\n<b> = 5\nlet <c:int=@b/>\n</program>\n";
+  const ENTRIES = [{ path: "/x/t.scrml", source: SRC }];
+  const AT = "at offset 22"; // the `<` of `let <c…`
+  const MAL = `the bootstrap's parse of the §66 declaration ${AT} is malformed`;
+  const read = (pf) => FIX_S66.s66DeclReads(ENTRIES, pf);
+  const clone = (r) => JSON.parse(JSON.stringify(r));
+  /** The real parser's result for the declaration, cloned, then changed by `mut`. */
+  const via = (mut) => (f, s, n) => { const r = clone(bootParseFile()(f, s, n)); mut(r); return r; };
+  const declOf = (r) => r.ast.items[0].k.data.p.items[0].k.data.d;
+  const refusesWith = (pf, needle) => {
+    let out;
+    expect(() => { out = read(pf); }).not.toThrow();
+    expect(out.ok).toBe(false);
+    expect(out.why).toContain(needle);
+  };
+
+  test("control: the real result, cloned, reads", () => {
+    const out = read(via(() => {}));
+    expect(out.ok).toBe(true);
+    expect(out.files.get("/x/t.scrml").map((d) => d.decl.name)).toEqual(["c"]);
+  });
+
+  test("the result's top: missing / not a list", () => {
+    refusesWith(() => undefined, `${MAL} (no result)`);
+    refusesWith(() => ({}), `${MAL} (no \`ast\`)`);
+    refusesWith(() => ({ ast: { items: [] }, diags: [] }), `${MAL} (no \`ast.errs\` list)`);
+    refusesWith(() => ({ ast: { errs: [] }, diags: [] }), `${MAL} (no \`ast.items\` list)`);
+    refusesWith(() => ({ ast: { errs: [], items: [] } }), `${MAL} (no \`diags\` list)`);
+    refusesWith(via((r) => r.diags.push({})), `${MAL} (a diagnostic without a code)`);
+    refusesWith(via((r) => r.diags.push(null)), `${MAL} (a diagnostic without a code)`);
+  });
+
+  test("the declaration: a field absent or of the wrong shape", () => {
+    refusesWith(via((r) => { delete declOf(r).body; }), `${MAL} (\`c\` without a \`body\` list)`);
+    refusesWith(via((r) => { delete declOf(r).attrs; }), `${MAL} (\`c\` without an \`attrs\` list)`);
+    refusesWith(via((r) => { delete declOf(r).mods; }), `${MAL} (\`c\` without a \`mods\` list)`);
+    refusesWith(via((r) => { declOf(r).mods = [{}]; }), `${MAL} (a modifier of \`c\` without a name)`);
+    refusesWith(via((r) => { delete declOf(r).span; }), `${MAL} (\`c\` without a span)`);
+    refusesWith(via((r) => { declOf(r).ty = {}; }), `${MAL} (\`c\`'s type without a span)`);
+    refusesWith(via((r) => { declOf(r).name = 7; }), `${MAL} (a declaration without a name)`);
+    refusesWith(via((r) => { declOf(r).body = [{ variant: "ChildField", data: {} }]; }), `${MAL} (a declaration that is not an object)`);
+  });
+
+  test("the declaration's value: a shape s66DeclUseEvents cannot walk — refused before the caller walks it", () => {
+    // a `Bare` value without its expression
+    refusesWith(via((r) => { declOf(r).own = { variant: "Bare" }; }), `${MAL} (reading it threw:`);
+    // a cell read without a name
+    refusesWith(via((r) => { declOf(r).own.data.e.k.data.name = 5; }), `${MAL} (a cell read without a name)`);
+    // a getter that throws
+    refusesWith(() => ({ get ast() { throw new Error("boom"); } }), `${MAL} (reading it threw: boom)`);
+  });
+
+  test("an `E-` diagnostic with no parser error (`errs` empty) is still not clean — the code named; a `W-` one is clean", () => {
+    refusesWith(via((r) => r.diags.push({ code: "E-SOME-CHECK" })), `the bootstrap does not parse the §66 declaration ${AT} clean (E-SOME-CHECK)`);
+    expect(read(via((r) => r.diags.push({ code: "W-SOME-LINT" }))).ok).toBe(true);
+  });
+
+  test("not exactly one declaration spanning the text: two items, none, not a declaration, a span off the text", () => {
+    const ONE = `the bootstrap does not read the text ${AT} as exactly one §66 declaration`;
+    refusesWith(via((r) => { const p = r.ast.items[0].k.data.p; p.items.push(clone(p.items[0])); }), ONE);
+    refusesWith(via((r) => { r.ast.items[0].k.data.p.items = []; }), ONE);
+    refusesWith(via((r) => { r.ast.items.push(clone(r.ast.items[0])); }), ONE);
+    refusesWith(via((r) => { r.ast.items[0].k.data.p.items[0].k.variant = "StmtItem"; }), ONE);
+    refusesWith(via((r) => { declOf(r).span.end -= 1; }), `${ONE} (its span is not the text's)`);
+    refusesWith(via((r) => { declOf(r).span.start += 1; }), `${ONE} (its span is not the text's)`);
   });
 });
