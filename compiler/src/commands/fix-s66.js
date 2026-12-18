@@ -2744,6 +2744,16 @@ export function s66DeclReads(entries, parseFile) {
   const names = new Map(); // path → the names its §66 declarations declare (child fields included)
   const declared = new Set(); // every name any §66 declaration declares, in any file (instances: below)
   const HEAD = "<program>\n";
+  // s489-fix-s66-fu2 (#2346 r1 LOW-2): two entries for ONE file (`/x/o.scrml` and `o.scrml`, a `..` path — the
+  // caller keys them by `absKey`) — a declaration's offsets would come from one text and the caller's slices
+  // from the other. The same text twice reads once; two texts refuse.
+  const seen = new Map(); // path → source
+  for (const { path, source } of entries) {
+    if (!seen.has(path)) { seen.set(path, source); continue; }
+    if (seen.get(path) !== source) return { ok: false, why: `${path}: two project entries name this file with different texts` };
+  }
+  const firstOf = new Set();
+  entries = entries.filter((e) => !firstOf.has(e.path) && !!firstOf.add(e.path));
   for (const { path, source: s } of entries) {
     if (typeof s !== "string" || !S66_OPENER_RE.test(s)) continue;
     const decls = [];
@@ -4821,6 +4831,22 @@ function translateMachineBody(rulesRaw, variants) {
  *             blockers: Array<{rule:string,line:number,reason:string,snippet:string}> }}
  */
 export function fixS66(source, opts = {}) {
+  try {
+    return fixS66Unguarded(source, opts);
+  } catch (e) {
+    // s489-fix-s66-fu2 (#2346 r1): input nested deeper than the walkers' recursion can follow (~7,000-deep
+    // markup in a project / scanned file: a tree impl#1 builds, then a walker over it overflows the stack)
+    // threw a RangeError out of the tool. Fail closed: the file is left untouched and refused with the reason.
+    if (!(e instanceof RangeError)) throw e;
+    const why = String(e && e.message ? e.message : e).split("\n")[0];
+    return {
+      output: source, changed: false, applied: [], infos: [],
+      blockers: [{ rule: "parse", line: 0, reason: `the file or a project file is nested too deep for the tool to read (${why}) — nothing rewritten`, snippet: "" }],
+    };
+  }
+}
+
+function fixS66Unguarded(source, opts = {}) {
   const filePath = opts.filePath ?? "input.scrml";
   const entry = opts.entry !== false;
   const enabled = new Set(opts.rules ?? S66_RULES);
@@ -5727,10 +5753,13 @@ export function fixS66(source, opts = {}) {
   // `s66Reads.ok` lifts the project-wide refusal and its use events join impl#1's (decideUndecided); not ok
   // → the HALF_MIGRATED refusal, as without the flag (the reason appended). Without the flag nothing here
   // runs and the bootstrap is never loaded.
+  // s489-fix-s66-fu2 (#2346 r1 LOW-2): a scanned file a project file shadows (one absolute key in both) is passed
+  // too — s66DeclReads reads one text per file, and refuses when one file is given two texts
   const s66Entries = [
     { path: resolve(filePath), source: src, parseSource: rd },
     ...project.map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
     ...scanOnly.map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
+    ...Object.entries(opts.scanSources ?? {}).filter(([p]) => projKeys.has(absKey(filePath, p))).map(([p, s]) => ({ path: absKey(filePath, p), source: s })),
   ];
   const s66Reads = opts.bootReads === true && halfMigrated && !halfMigratedClear
     ? (() => { const pf = bootParseFile(opts.bootNotify); return pf ? s66DeclReads(s66Entries, pf) : { ok: false, why: bootWhy() }; })()
