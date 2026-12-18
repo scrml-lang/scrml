@@ -1,12 +1,10 @@
 <program db="sqlite:./app.db">
+  <price> = 10
+  const <total> = @price * 3
+  <lastRows> = []
   <db src="sqlite:./app.db" tables="orders">
-    ${
-      <price> = 10
-      const <total> = @price * 3
-      <lastRows> = []
-      function saveOrder() {
-        @lastRows = ?{`INSERT INTO orders (amount) VALUES (${@total}) RETURNING id`}.all();
-      }
+    function saveOrder() {
+      @lastRows = ?{`INSERT INTO orders (amount) VALUES (${@total}) RETURNING id`}.all();
     }
     <button on:click={ saveOrder() !{ .Transport(_) :> return }; }>Save</button>
     <ul>${ for (let r of @lastRows) { lift <li>${r.id}</li>; } }</ul>

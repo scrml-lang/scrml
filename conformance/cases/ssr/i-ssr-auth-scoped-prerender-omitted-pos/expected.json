@@ -9,5 +9,20 @@
     "codes": ["I-SSR-AUTH-SCOPED-CLIENT-HYDRATED"],
     "notCodePrefixes": ["E-"],
     "severity": { "I-SSR-AUTH-SCOPED-CLIENT-HYDRATED": "info" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-CTX-001=2",
+          "emitted:E-CTX-003=1",
+          "missing:I-SSR-AUTH-SCOPED-CLIENT-HYDRATED",
+          "prefix:E-CTX-001 (matches forbidden E-*)",
+          "prefix:E-CTX-003 (matches forbidden E-*)",
+          "severity:code 'I-SSR-AUTH-SCOPED-CLIENT-HYDRATED' did not fire (expected severity info)"
+        ]
+      }
+    }
   }
 }
