@@ -148,7 +148,7 @@ function stdlibModules(): string[] {
 function cliVerbs(): string[] {
   const d = join(ROOT, "compiler/src/commands");
   if (!existsSync(d)) return [];
-  const NOT_A_VERB = new Set(["module-format-notice", "diagnostic-format", "select-request-onion", "refusal-gate", "listen", "fix-s66", "fix-arm-pipe", "fix-client-server-call", "fix-sql-failable", "fix-is-some"]);
+  const NOT_A_VERB = new Set(["module-format-notice", "diagnostic-format", "select-request-onion", "refusal-gate", "listen", "fix-s66", "fix-s66-boot", "fix-arm-pipe", "fix-client-server-call", "fix-sql-failable", "fix-is-some"]);
   return readdirSync(d)
     .filter((e) => extname(e) === ".js")
     .map((e) => e.replace(/\.js$/, ""))
