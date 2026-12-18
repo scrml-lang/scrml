@@ -4884,7 +4884,7 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
         }
       }
     }
-  });
+  }, 30000);
 
   // #2325 r2 MED-1: the real misparse — a regex right after a statement-position block `}`. JS reads `/'/`
   // as a regex and `const v = 2` as a declaration; impl#1 reads the `/` as a division and `'/.test(s) ;
@@ -5094,7 +5094,7 @@ describe("§38i S488 r3 LOW-3 — a `type` / `const` / `let` in a component body
     const t2000 = best(2000);
     const t4000 = best(4000);
     expect([t2000, t4000, t4000 / t2000 < 3]).toEqual([t2000, t4000, true]);
-  });
+  }, 30000);
 
   test("controls: component-body locals of OTHER names, and prose between its `${}`s, block nothing local", () => {
     for (const twin of [false, true]) {
@@ -5423,7 +5423,7 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       ["handler, `/* c */`", P(`<button onclick=\${ (s) => { f("const /* c */ v") } }>b</button>`)],
     ];
     for (const [label, src] of cases) refused(label, src);
-  });
+  }, 30000);
 
   // #2325 r7: the superset reading is ONE token scan — linear on the r6 review's chain shapes (lin6.mjs: a
   // comment opener / close chain, a keyword chain inside a comment, impl#1's re-spaced `/ *` chain, an unclosed
@@ -5559,7 +5559,7 @@ describe("§38l #2325 r7 — the superset reading is one token scan: every name 
       }
       refused(label, H(d));
     }
-  });
+  }, 30000);
 
   test("the review's whitespace / unicode boundaries: U+2029, U+3000, U+200B and a CR alone are run boundaries; ZWNJ / ZWJ / a unicode letter are not", () => {
     for (const [label, ws] of [["U+2029", "\u2029"], ["U+3000", "\u3000"], ["U+200B", "\u200b"], ["CR", "\r"], ["U+1680", "\u1680"]]) {

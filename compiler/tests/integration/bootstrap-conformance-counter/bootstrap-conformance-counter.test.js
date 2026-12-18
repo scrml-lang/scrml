@@ -158,6 +158,27 @@ describe("fixture corpus — each case lands in its known bucket", () => {
     expect(neg.bucket).toBe("FAIL");
   }, { timeout: 60000 });
 
+  // s489-grader-reorder (#2330 review LOW-3, #2332 item 3): D30 — "UNSUPPORTED is reserved for … and for
+  // nothing else; an unexpected parse-phase error is not UNSUPPORTED". A case carrying BOTH a named refusal
+  // and an unexpected parse error is FAIL/parse-reject (the parse check runs first; before s489 the refusal,
+  // checked first, hid the parse error in UNSUPPORTED). The parser's OWN named refusal is not a parse reject.
+  test("D30 order: a parse error beside a refusal is FAIL/parse-reject; the parser's own refusal alone is UNSUPPORTED", async () => {
+    const base = loadCases(FIXTURES).find((x) => x.relDir === "refused/unsupported");
+    const withSrc = (source) => ({ ...structuredClone(base), source });
+    // the refusal alone (the fixture as written): UNSUPPORTED
+    const alone = await classifyCase(boot, base);
+    expect([alone.bucket, alone.reason]).toEqual(["UNSUPPORTED", "bootstrap-unsupported"]);
+    // the same refusal plus a parse error elsewhere (a `)` with no opener, in another function): FAIL
+    const both = await classifyCase(boot, withSrc(base.source.replace("</program>", "    function g() -> int { return 1); }\n</program>")));
+    expect(both.emitted).toContain("E-BOOTSTRAP-UNSUPPORTED");
+    expect([both.bucket, both.reason]).toEqual(["FAIL", "parse-reject"]);
+    expect(both.failures.some((f) => f.startsWith("E-PARSE-"))).toBe(true);
+    // a refusal the PARSER raises (compound assignment, parse.scrml) is a refusal, not a parse reject
+    const parserRefusal = "<program>\n    let <a:int=1/>\n    function f() { @a += 1; }\n    <button onclick=f()>${@a}</button>\n</program>\n";
+    const pr = await classifyCase(boot, withSrc(parserRefusal));
+    expect([pr.bucket, pr.reason, pr.unexpectedErrors]).toEqual(["UNSUPPORTED", "bootstrap-unsupported", ["E-BOOTSTRAP-UNSUPPORTED"]]);
+  }, { timeout: 60000 });
+
   test("UNSUPPORTED names the refusal; --no-twins grades a legacy case as written → LEGACY, naming the marker", async () => {
     const cs = loadCases(FIXTURES);
     const u = await classifyCase(boot, cs.find((x) => x.relDir === "refused/unsupported"));
