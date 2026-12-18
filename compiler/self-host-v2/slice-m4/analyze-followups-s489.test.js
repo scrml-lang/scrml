@@ -329,6 +329,14 @@ describe("a user type named `struct` in scope is the author's type, not the `:st
     const r = frontEnd(mods, [lib, { path: ENTRY, src }], ENTRY);
     expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
   });
+  test("a user DECLARATION named `struct` is a type in scope too: a child field `:struct` is typed by it, as `:foo` is", () => {
+    const card = (decl, body) => `${decl}<card t:string="x">\n${body}\n</>\nrenders <p>\${t}</p>\n<program>\n<card/>\n</program>\n`;
+    expect(errs(card(`<foo a:int=1/>\n`, `<sub:foo/>`))).toEqual([]);
+    expect(errs(card(`<struct a:int=1/>\n`, `<sub:struct/>`))).toEqual([]);
+    const r = errs(card(`<struct a:int=1/>\n`, `<sub:struct=5/>`));
+    expect(r.map((d) => d.code)).toEqual(["E-TYPE-031"]);
+    expect(r[0].message).not.toContain("`:struct` marker");
+  });
   test("controls: no user `struct` type → the marker message, at file scope and on a child field", () => {
     for (const [src, n] of [
       [`<x:struct=5/>\n<program>\n<p>hi</p>\n</program>\n`, "x"],
