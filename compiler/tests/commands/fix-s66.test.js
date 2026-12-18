@@ -5752,6 +5752,18 @@ describe("§38n s489-fix-s66-fu2 — keyword-less `for` / assignment, arm binder
     })) written(label, B(s));
     // the bare `v` controls (a read, a comparison, an arrow parameter): no assignment, no keyword
     for (const [label, s] of Object.entries({ eq_v: "g(v == 2)", le_v: "g(v <= 2)", ne_v: "g(v !== 2)", arrow_v: "g(v => 1)", arrow_v_paren: "g((v) => 1)" })) written(label, B(s));
+    // template text `v=${…}` is not an assignment (JS has no `v = ${…}` outside a template); an HTML `for=` in a
+    // string does not open the gate (a `for` opens it only as a loop head: `for (` / `for await (`)
+    written("template v=${}", B("g(`v=${@v}`)"));
+    written("template v = ${}", B("g(`v = ${@v} w`)"));
+    written("html for=", B('meta.emit("<label for=\\"x\\">v</label>")'));
+    written("word for", B('g("made for v")'));
+  });
+
+  test("MED: `for` opens the gate only as a loop head — `for (`, `for await (`, a comment or line break between", () => {
+    for (const [label, s] of Object.entries({ paren: "for (v of s) {}", await: "for await (v of s) {}", comment: "for /* c */ (v of s) {}", line: "for\n(v of s) {}" })) {
+      refused(`handler: ${label}`, B(s), HIDDEN);
+    }
   });
 
   test("LOW: a match / error arm binder named like the cell — in a clean body, a handler and behind the misread prefix; `:>` / `=>` / `->`, paren-free, product, inline, escaped", () => {
@@ -5779,6 +5791,16 @@ describe("§38n s489-fix-s66-fu2 — keyword-less `for` / assignment, arm binder
 
   test("LOW controls: an arm binding another name, a function's parameter list before `->` (a return type) — the cell is still rewritten", () => {
     written("arm binds w", N("match s { .Some(w) :> { return w } else :> { return 0 } }"));
+    // a cell after `given` (`given @v :>`, a presence guard on the cell) and a variant named like the cell (`.v :>`):
+    // no binder read (the cell may still be refused for its `int` / `number` use — not by these readings)
+    for (const [label, src] of Object.entries({
+      "given @v :>": N("given @v :> { s.trim() }"), "variant .v :>": N("match s { .v :> 1 else :> 0 }"), "given @v, handler": B("given @v :> { f() }"),
+    })) {
+      for (const twin of [false, true]) {
+        const r = reasons(run(src, twin));
+        expect([label, twin, r.includes(ARM) || r.includes(HIDDEN)]).toEqual([label, twin, false]);
+      }
+    }
     written("err arm binds w", N("g(s) !{ .Transport(w) :> { return 1 } }"));
     written("fn param + return type", P("${ fn k(v: number) -> number { return 1 } }"));
     written("function param + return type", P("${ function k(v: number) -> number { return 1 } }"));

@@ -998,7 +998,9 @@ function literalHiddenBinders(raw) {
 /**
  * The keywords that open the CONSERVATIVE SUPERSET reading (`supersetTextBinders`): every `TEXT_BINDER_KW`
  * keyword (`const` `let` `lin` `var` `function` `fn` `catch`), `class`, `type` and `for` (#2325 r7 MED: a
- * keyword-less `for (v of s)` / `for (v in s)` binds a local `v` with no binder keyword before it).
+ * keyword-less `for (v of s)` / `for (v in s)` binds a local `v` with no binder keyword before it). `for` opens
+ * the gate only as a loop head — followed (past whitespace / comments) by `(` or `await` (`forHead`): every JS
+ * `for` statement is one, and an HTML `for=` attribute in text (`<label for="x">`) is not.
  */
 const SUPERSET_BINDER_KW = new Set([...TEXT_BINDER_KW.decl, ...TEXT_BINDER_KW.fn, ...TEXT_BINDER_KW.catch, "class", "type", "for"]);
 /** An identifier-character run: JS IdentifierName characters (Unicode ID_Continue — ID_Start included — `$`, ZWNJ, ZWJ). */
@@ -1048,7 +1050,7 @@ function supersetTextBinders(raw) {
   for (const m of text.matchAll(ID_RUN)) {
     // pa-ruled:S489-fix-s66-at-exempt: a run right after `@` (decoded text) is a cell reference, never a binder
     if (gate) { if (text[m.index - 1] !== "@") names.add(m[0]); }
-    else if (SUPERSET_BINDER_KW.has(m[0])) gate = true;
+    else if (SUPERSET_BINDER_KW.has(m[0]) && (m[0] !== "for" || forHead(text, m.index + 3, skip))) gate = true;
     // #2325 r7 MED: a keyword-less assignment / update of a bare name (`v = 2`, `v += 1`, `v++`, `--v`,
     // `({ v = 1 } = o)`) assigns a LOCAL of that name — no keyword opens the gate before it
     else if (text[m.index - 1] !== "@" && !memberBefore(text, m.index) && bareAssigned(text, m.index, m[0].length, skip)) names.add(m[0]);
@@ -1056,6 +1058,12 @@ function supersetTextBinders(raw) {
   // #2325 r7 LOW: a match / error arm's binders (`.Some(v) :>`, `!{ .Transport(v) :> … }`)
   for (const [name] of armBinderRuns(text, skip)) names.add(name);
   return names;
+}
+
+/** A `for` keyword ending at `i` heads a loop: past whitespace / comments (`skip`), a `(` or `await` follows. */
+function forHead(text, i, skip) {
+  const j = skip(i);
+  return text[j] === "(" || (text.startsWith("await", j) && !/[\p{ID_Continue}$\u200C\u200D]/u.test(text[j + 5] ?? ""));
 }
 
 /** `text[i]` (a run's start) follows a `.` — whitespace / line breaks between allowed (`o . v`, impl#1's spaced text): a member name. */
@@ -1120,12 +1128,14 @@ const UPDATE_OP = /\+\s*\+|-\s*-/y;
 /**
  * The run `text[i, i+len)` is ASSIGNED or UPDATED as a bare name (#2325 r7 MED): followed — past whitespace /
  * comments (`skip`) — by an assignment operator (`ASSIGN_OP`) or `++` / `--` (`UPDATE_OP`), or preceded by
- * `++` / `--`. Coarse on purpose: a string or comment holding `v = 1` reads too (an over-read refuses more).
+ * `++` / `--`. Coarse on purpose: a string or comment holding `v = 1` reads too (an over-read refuses more) —
+ * save an operator whose right side opens a template interpolation (`n=${@n}` in a template's text): JS has no
+ * `v = ${…}` outside a template literal, so that run is never an assignment.
  */
 function bareAssigned(text, i, len, skip) {
   const j = skip(i + len);
   ASSIGN_OP.lastIndex = j;
-  if (ASSIGN_OP.test(text)) return true;
+  if (ASSIGN_OP.test(text) && !text.slice(ASSIGN_OP.lastIndex).trimStart().startsWith("${")) return true;
   UPDATE_OP.lastIndex = j;
   if (UPDATE_OP.test(text)) return true;
   // a prefix `++` / `--` (blanks between its characters and before the name allowed)
@@ -1158,7 +1168,7 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  *    `)` with no `(` reads every run before it (fail closed). Groups are merged into disjoint spans first,
  *    so nested groups (`((v) =>) =>`) cost linear time;
  *  - a run directly followed by an arm arrow when a run precedes it (`.Transport v :>`), or the arrow is `:>`.
- * Returns `[name, index]` pairs (`index`: the run's offset in `text`).
+ * Never a run right after `@` (a cell: `given @x :>`) or `.` (a variant / member: `.A :>`, `o.v`). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
  */
 function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   const out = [];
@@ -1207,6 +1217,8 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   }
   let g = 0;
   for (const m of text.matchAll(ID_RUN)) {
+    // a cell (`given @x :>`, pa-ruled:S489-fix-s66-at-exempt) or a variant / member (`.A :>`) is never a binder
+    if (text[m.index - 1] === "@" || memberBefore(text, m.index)) continue;
     while (g < merged.length && merged[g][1] <= m.index) g++;
     if (g < merged.length && m.index >= merged[g][0]) { out.push([m[0], m.index]); continue; }
     const j = skip(m.index + m[0].length);
