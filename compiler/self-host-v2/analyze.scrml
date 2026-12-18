@@ -5705,6 +5705,19 @@ ${
         return "";
     }
 
+    // s489 — is `t` the `struct` declaration marker (`<card:struct>`, §66.2.2)?
+    // s489 lane s489-analyze-d (#2337 review LOW-A) — INTERIM (g-boot-user-type-named-struct-s489): not when a
+    // user type named `struct` is in scope in `te.file` (declared there or imported — `type struct:enum = { A, B }`):
+    // the bootstrap accepts that declaration and resolveTypeName lets a user type in scope win, so `<x:struct=.A/>`
+    // is a cell of the author's type, not the marker given an own value. Whether the SPEC reserves `struct` (and
+    // `int`, …) as a `type` name is an owner question; the known-gaps entry carries both readings.
+    fn structMarkerTy(te: TypeEnv, t: AType | not) -> boolean {
+        if (t is not) return false;
+        if (aTypeName(t) != "struct") return false;
+        if (stubNamed(te, "struct") is given) return false;
+        return declTypeNamed(te, "struct") is not;
+    }
+
     fn hasFlag(mods: AAttr[], name: string) -> boolean {
         for (const m of mods) {
             if (m.name == name) return true;
@@ -5727,7 +5740,7 @@ ${
     // compile (boundaryOf: "persist" / "server" / "export", or "").
     fn fieldOf(te: TypeEnv, g: TypeInfo[], nid: int, span: ASpan, name: string, isLet: boolean, exported: boolean,
                aty: AType | not, init: AAttrValue, body: ADeclChild[], role: FieldRole, vals: AValidator[], where: int,
-               ix: InferCx, tab: OwnT[], bnd: string, pend: boolean, bare: string[], st0: AS) -> RField {
+               ix: InferCx, tab: OwnT[], bnd: string, pend: boolean, one: boolean, bare: string[], st0: AS) -> RField {
         let st: AS = st0;
         const rs: RSym = mint(reservedName(st, te.file, span, name), name);
         st = rs.st;
@@ -5735,7 +5748,31 @@ ${
         let seqRep = false;
         let resolved = true;
         let origin: TypeOrigin = TypeOrigin.Written;
-        if (aty is given) {
+        if ((where == 1 || where == 3) && structMarkerTy(te, aty)) {
+            // s489 (#2321 r1 review aside) — `<sub:struct>` is the §66.2.2 declaration marker ("A pure container
+            // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`"),
+            // legal on a child declaration (§66.4 rule 2: a child field is "a state kind in its own right"), never a
+            // type name — it was E-TYPE-UNKNOWN "unknown type `struct`". Its value is the struct of ITS fields, a
+            // level the bootstrap does not build (g-boot-field-child-decl-dropped-s487): with fields they are
+            // refused below (nestedDeclDiags); with none the field itself is, by name. Untrusted either way.
+            resolved = false;
+            // s489 lane s489-analyze-c (#2330 review LOW-1) — an own value on the marker (`<sub:struct=5/>`, no fields;
+            // with fields it is O19, o19Diags) is the author's mistake, not an unbuilt form: §66.2.2 "A pure container
+            // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`" — the
+            // marker names a container, which has no own value. The SPEC names no code for it, so the bootstrap's
+            // refusal code is kept; the message names the mistake.
+            // r1 (#2337 review LOW-2) — the same own value on a TOP-LEVEL declaration (`<x:struct=5/>` at file scope or
+            // in a `<program>` body: a user declaration, isNestedUserDecl; ownValued builds its own value here, `where`
+            // 3) was E-TYPE-UNKNOWN "unknown type `struct`" — the same mistake, so the same code and message. `where` 3
+            // is reached with no fields and an own value (ownValued): the written one, or — no `=`, noInitGraph — the
+            // one singleSeed makes from the first state-child (`init` is then that `.First`, not `d.own`). The second
+            // never reaches this branch: noInitGraph needs hasOwnType, which the `:struct` marker is not. So here
+            // `init` is the written own value and the first arm always takes it.
+            // lane s489-analyze-d (#2337 review NIT-C): the reason above corrected (it read "only with an own value").
+            if (childFields(body).length == 0 && hasOwnValue(init)) {
+                st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct=…>` gives an own value to the `:struct` marker — `:struct` marks a pure container (its value is the struct of its fields), which has no own value (§66.2.2: \"A pure container with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`\"). Give `" + name + "` a value type instead (`<" + name + ":int=…/>`), or drop the `=` and give it fields");
+            } else if (childFields(body).length == 0) st = addDiag(st, te.file, span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + name + ":struct>` is a child field whose value is a struct of its own fields (§66.2.2, §66.4) — the bootstrap builds one level of fields, so a `:struct` child field is not built (INTERIM, g-boot-field-child-decl-dropped-s487). Write its fields as child fields of the declaration itself");
+        } else if (aty is given) {
             const rt: RType = resolveType(te, aty, st);
             ty = rt.t;
             resolved = !rt.unresolved;     // r8: an unknown type name → untrusted
@@ -5774,7 +5811,9 @@ ${
         // value, its checks and its graph were dropped with no word (§40.8). Refused by name (INTERIM,
         // g-boot-field-child-decl-dropped-s487) — once, its validators with it (nestedDeclDiags);
         // whether a valued field may carry nested fields at all is ⚑ O19 (§66.3).
-        if (where == 1 || where == 2) st = nestedDeclDiags(te.file, name, where, body, st);
+        // S488 O19: a VALUED field (an own value or own `:T`) with fields below it is E-DECL-OWN-VALUE-BESIDE-FIELDS
+        // (o19Diags, where it is declared) — not also refused here (one report per fault)
+        if ((where == 1 || where == 2) && !fieldValued(init, aty)) st = nestedDeclDiags(te.file, name, where, body, one, st);
         // s483 (g-boot-bare-sibling-read-not-derived-s483): `bare` — the sibling CELLS the initializer
         // reads by their bare names (userFields), as `@decl.name` tokens: a read like any `@` read, so
         // a locked field is DERIVED and a `let` one SEEDED (§66.9 rules 3–4), as `(@card.o)` makes it
@@ -7323,16 +7362,33 @@ ${
     // transition graph) for a declaration that also has attributes or child fields.
     // s487 r2 (#2290 re-review LOW-2) — ONE report per declaration, naming its children (not one per
     // child), and none where the declaration is already refused whole: an own value or own type
-    // beside attributes is ⚑ O19 (o19Diags), so its body is not judged again (one report per fault).
+    // beside attributes or child fields is O19 (o19Diags, ruled S488), so its body is not judged again (one report per fault).
     fn unbuiltBodyDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
         if (reservedElementName(d.name)) return st0;      // refused whole (E-NAME-COLLIDES-RESERVED)
         let st: AS = declSlotDiags(te, d.body, st0);
-        if ((hasOwnValue(d.own) || hasOwnType(d)) && d.attrs.length > 0) return st;   // refused whole (O19)
+        if (ownValueBesideFields(d)) return engineChildDiags(te, d, st);   // refused whole (O19, E-DECL-OWN-VALUE-BESIDE-FIELDS — S488); an `<engine>` is its own fault
         st = engineChildDiags(te, d, st);
         let kids: AStateChild[] = [];
+        const single: boolean = hasFlag(d.mods, "single");
+        // s489 lane s489-analyze-c (#2330 review LOW-2) — an `<engine>` in the body of a `single` declaration with an own
+        // `:T` and no initial value (`<phase:Phase single> <engine/> </>`) is never legal (§66.4 rule 4: a declaration's
+        // body holds child declarations and the transition-graph children of §66.13, never markup), so it is what it is
+        // where the own value is built (graphOf): a state-child naming no variant, E-DECL-STATE-CHILD — not refused as
+        // an unbuilt form
+        const noInit: boolean = single && hasOwnType(d) && !hasOwnValue(d.own);
         for (const c of d.body) {
             for (const s of stateChildOf(c).concat(idleOf(c))) {
-                if (s.name != "slot" && s.name != "engine") kids = kids.concat([s]);
+                if (noInit && s.name == "engine") {
+                    if (enumStubNamed(te, ownTypeName(d))) {
+                        st = addDiag(st, te.file, s.span, "E-DECL-STATE-CHILD", "`<engine>` is not a variant of `" + ownTypeName(d) + "` (O52: a state-child names a variant of the enclosing field)");
+                    } else {
+                        st = addDiag(st, te.file, s.span, "E-DECL-STATE-CHILD", "state-children need an enum-valued field (§66.13.2)");
+                    }
+                } else if (s.name != "slot" && (s.name != "engine" || single)) {
+                    // an `<engine>` is engineChildDiags' below a multi-instance declaration; below a `single` one
+                    // (s489, #2321 r1 review LOW-1) it is a child like any other here, refused by name, never dropped
+                    kids = kids.concat([s]);
+                }
             }
         }
         if (kids.length == 0) return st;
@@ -7343,25 +7399,101 @@ ${
         }
         let these: string = "this child";
         if (kids.length > 1) these = "these children";
+        if (!single && hasOwnType(d) && !hasOwnValue(d.own) && enumStubNamed(te, ownTypeName(d))) {
+            // S488 Q1-S1: the non-`single` case — O31 starts it at `not` with the implicit `(not to T)` lifecycle
+            // (§66.2.2) and §66.13.2 (S488) lets its first write set any variant; the bootstrap builds no lifecycle
+            // beside a transition graph on any field (§66.22 O7; §14.12.4), so it refuses it by name (INTERIM)
+            return addDiag(st, te.file, kids[0].span, "E-BOOTSTRAP-UNSUPPORTED", names + " in the body of `<" + d.name + ":" + ownTypeName(d) + ">`, which has no initial state — §66.2.2 (O31) starts it at `not` with the implicit `(not to " + ownTypeName(d) + ")` lifecycle and §66.13.2 lets its first write set any variant, but the bootstrap does not build a lifecycle beside a transition graph yet (INTERIM, g-boot-owntype-noinit-graph-plain-s488). Give it an initial state (`<" + d.name + ":" + ownTypeName(d) + "=." + kids[0].name + ">`), or mark it `single` (it then starts at its first state-child, `." + kids[0].name + "`)");
+        }
         return addDiag(st, te.file, kids[0].span, "E-BOOTSTRAP-UNSUPPORTED", names + " in the body of `<" + d.name + ">` — the bootstrap builds no transition graph on `<" + d.name + ">`'s own value (it has no own initializer, or child fields beside one), so " + these + " would be dropped (INTERIM, g-boot-decl-own-value-beside-fields-s487). Move the state onto a child field (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
     }
 
     // s487 r2 (#2290 re-review LOW-3) — an `<engine>` in a USER declaration's body (userFields: a
-    // top-level declaration, or one nested in a program body) is §34's E-COMPONENT-ENGINE-SCOPE:
-    // "A component declaration body contains an `<engine>` element. Engines are singletons;
-    // instantiating a component multiple times would produce multiple 'singletons'" — the code the
+    // top-level declaration, or one nested in a program body) is §34's E-COMPONENT-ENGINE-SCOPE (the
+    // S488 row: "A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears
+    // anywhere within (at any depth of) a multi-instance declaration's body, including its child fields'
+    // bodies at any depth (§66.13.4)"; s489 lane s489-analyze-c — it superseded the row's "A component
+    // declaration body contains an `<engine>` element" this comment quoted) — the code the
     // parser gives it in a valueless or `:struct` body (parse.scrml strayStateChild), now for a
     // valued or unbuilt one too (it was E-DECL-STATE-CHILD / E-BOOTSTRAP-UNSUPPORTED). A program cell
     // is no component (it is the program's one value): there it stays a state-child naming no
     // variant (graphOf, E-DECL-STATE-CHILD).
+    // s489 (#2321 r1 review LOW-1) — MULTI-instance declarations only. §66.13.4: "`E-COMPONENT-ENGINE-SCOPE` fires
+    // when a `single` declaration appears inside a multi-instance declaration (one declaration site inside N
+    // instances cannot be one instance)"; a `single` declaration has one instance. Below one an `<engine>` is judged
+    // as any other child of its body (bodyEngines): a state-child naming no variant where the own value is a field
+    // (graphOf, E-DECL-STATE-CHILD — what the §34 row keeps for a child field's body below a `single`), refused by
+    // name where it is not (unbuiltBodyDiags). (A VALUELESS or `:struct` body never reaches here with one: the
+    // parser fences it, parse.scrml strayStateChild.)
     fn engineChildDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
         let st: AS = st0;
+        if (hasFlag(d.mods, "single")) return st;
         for (const c of d.body) {
             for (const s of stateChildOf(c)) {
-                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
+                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — an `<engine>` element is a `single` declaration (§66.13.3), and none appears anywhere within a multi-instance declaration's body: every `<" + d.name + ">` instance would share it (§34 E-COMPONENT-ENGINE-SCOPE; §66.13.4; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
             }
         }
         return st;
+    }
+
+    // S488 Q8 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs; §34 E-COMPONENT-ENGINE-SCOPE) — below a
+    // MULTI-instance USER declaration `owner` (userFields: not `single`, r1 LOW-2), the child field `c`'s body and
+    // every field below it: an `<engine>` is E-COMPONENT-ENGINE-SCOPE at any depth (a child field's body included — it was E-DECL-STATE-CHILD there, a
+    // state-child naming no variant), and so is a `single` declaration below the first level (the first level's
+    // is userFields'). The fields below the first level are refused whole (nestedDeclDiags), so nothing else
+    // judges their bodies: one report per `<engine>`.
+    fn nestedEngineDiags(te: TypeEnv, owner: string, c: ADecl, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const b of c.body) {
+            for (const s of stateChildOf(b)) {
+                if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of the field `" + c.name + "` of `<" + owner + ">` — an `<engine>` is a singleton, and inside a declaration that has many instances it would be one per instance (§34 E-COMPONENT-ENGINE-SCOPE, at any depth). Put the machine on the field itself: give `" + c.name + "` an enum type and state-children with `rule=` (`<" + c.name + ":Phase=.Idle> <Idle rule=.Busy/> … </>`, §66.13.2)");
+            }
+        }
+        for (const gc of childFields(c.body)) {
+            if (hasFlag(gc.mods, "single")) st = addDiag(st, te.file, gc.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + gc.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + owner + ">` (below its field `" + c.name + "`) — every `<" + owner + ">` instance would share one `" + gc.name + "` (§66.13.4; §34 E-COMPONENT-ENGINE-SCOPE, at any depth). Drop `single`");
+            st = nestedEngineDiags(te, owner, gc, st);
+        }
+        return st;
+    }
+
+    // s489 lane s489-analyze-c — §66.13.3 (Amendment S489; ruling:user-voice-scrml.md-S489-single-in-single, owner
+    // verbatim "single-in-single per your rec"; rec as put: "make it an error that says it's redundant, since every
+    // child field of a `single` declaration already has exactly one instance"): a `single` modifier on a field of a
+    // `single` declaration `owner`, at any depth, is E-DECL-SINGLE-REDUNDANT at the field's opener. `chain`: the
+    // fields between `owner` and `c` ("" at depth 1, "a" or "a.b" deeper). Not E-COMPONENT-ENGINE-SCOPE: §66.13.4
+    // "fires when a `single` declaration appears inside a multi-instance declaration", and `owner` has one instance
+    // (with a multi-instance declaration anywhere above, that code applies instead — userFields walks the
+    // multi-instance case with nestedEngineDiags, never this). Replaces the INTERIM E-BOOTSTRAP-UNSUPPORTED of
+    // g-boot-single-in-single-s489. INTERIM: the `<engine>`-element owner (§34: an `<engine>` "is one" `single`
+    // declaration) is not tracked by the parser (pa-ruled:S489-engine-owner-revert) — only a `single`-modified one.
+    fn singleRedundantDiag(te: TypeEnv, owner: string, chain: string, c: ADecl, st: AS) -> AS {
+        let below: string = "";
+        let path: string = owner + ".";
+        if (chain != "") {
+            below = " (below its field `" + chain + "`)";
+            path = path + chain + ".";
+        }
+        return addDiag(st, te.file, c.span, "E-DECL-SINGLE-REDUNDANT", "`<" + c.name + " … single>` — `single` is redundant here: `" + c.name + "` is a field of the `single` declaration `<" + owner + ">`" + below + ", which has one instance, so every field of it already has exactly one instance (§66.13.3). Drop `single`; read the field through its declaration, `@" + path + c.name + "`");
+    }
+
+    // The fields below the child field `c` (at `chain`, its path from `owner`) of the `single` declaration `owner`:
+    // a `single` one at any depth is E-DECL-SINGLE-REDUNDANT (singleRedundantDiag). The walk enters every field —
+    // those the bootstrap refuses whole as nested below a child field too (nestedDeclDiags), as nestedEngineDiags does
+    // below a multi-instance declaration.
+    fn nestedSingleDiags(te: TypeEnv, owner: string, chain: string, c: ADecl, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const gc of childFields(c.body)) {
+            if (hasFlag(gc.mods, "single")) st = singleRedundantDiag(te, owner, chain, gc, st);
+            st = nestedSingleDiags(te, owner, chain + "." + gc.name, gc, st);
+        }
+        return st;
+    }
+
+    // s489 (#2321 r1 review LOW-1) — the body of `d` as its own value's graph reads it: without its `<engine>`
+    // children where engineChildDiags reported them (a multi-instance declaration), whole below a `single` one.
+    fn bodyEngines(d: ADecl) -> ADeclChild[] {
+        if (hasFlag(d.mods, "single")) return d.body;
+        return withoutEngines(d.body);
     }
 
     // A declaration body without its `<engine>` children (engineChildDiags reported them).
@@ -7527,20 +7659,43 @@ ${
         let st: AS = st0;
         let out: FieldInfo[] = [];
         const bare: SibReads[] = sibCellReads(te, g, d, ix, tab, hostNames, st);
+        // r1 (#2321 review LOW-2) — Q8 is "E-COMPONENT-ENGINE-SCOPE for a `single`/`<engine>` at ANY depth of a
+        // MULTI-instance declaration" (ruling:user-voice-scrml.md-S488-s487-qs-your-recs). A `single` declaration
+        // has one instance, so below it an `<engine>` is no many-instance fault: in a child field's body it stays
+        // what it was before Q8 — a state-child naming no variant (graphOf, E-DECL-STATE-CHILD; §66.4 rule 4)
+        const multi: boolean = !hasFlag(d.mods, "single");
         let bi: int = 0;
         for (const a of d.attrs) {
-            const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, sibTokens(d.name, bare, bi), st);
+            const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, false, sibTokens(d.name, bare, bi), st);
             out = out.concat([r.f]);
             st = r.st;
             bi = bi + 1;
         }
         for (const c of childFields(d.body)) {
-            if (hasFlag(c.mods, "single")) {
+            // S488 Q8 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs) — an `<engine>` or a `single`
+            // declaration at ANY depth below a MULTI-instance user declaration is E-COMPONENT-ENGINE-SCOPE
+            // (nestedEngineDiags); the child field's graph is then judged without its `<engine>` children (was
+            // E-DECL-STATE-CHILD there). Below a `single` declaration (r1 LOW-2) the body is judged whole.
+            let cbody: ADeclChild[] = c.body;
+            if (multi) {
+                st = nestedEngineDiags(te, d.name, c, st);
+                cbody = withoutEngines(c.body);
+            } else {
+                // s489 (ruling:user-voice-scrml.md-S489-single-in-single) — below a `single` declaration a `single`
+                // field at any depth is E-DECL-SINGLE-REDUNDANT (nestedSingleDiags; fieldOf's `one` keeps the
+                // nested-field refusal off its span)
+                st = nestedSingleDiags(te, d.name, c.name, c, st);
+            }
+            if (hasFlag(c.mods, "single") && !multi) {
+                st = singleRedundantDiag(te, d.name, "", c, st);
+            } else if (hasFlag(c.mods, "single")) {
                 // s442, §66.13.4: the Move-20 invariant — one declaration site
-                // inside N instances cannot be one instance.
+                // inside N instances cannot be one instance. s489 (#2321 r1 review LOW-1): only inside a
+                // MULTI-instance declaration ("fires when a `single` declaration appears inside a multi-instance
+                // declaration") — below a `single` one, singleRedundantDiag (E-DECL-SINGLE-REDUNDANT, S489).
                 st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + d.name + ">` — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
             }
-            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, sibTokens(d.name, bare, bi), st);
+            const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, cbody, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, !multi, sibTokens(d.name, bare, bi), st);
             out = out.concat([r2.f]);
             st = r2.st;
             bi = bi + 1;
@@ -7555,7 +7710,8 @@ ${
         // writes it (placeAt, §66.14 rule 2); another file's write stays refused (⚑ O2 / O39).
         if (ownValued(te, d)) {
             st = engineChildDiags(te, d, st);
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, withoutEngines(d.body), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, [], st);
+            st = singleSeedDiag(te, d, st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), bodyEngines(d), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
         } else {
@@ -7603,12 +7759,12 @@ ${
         let cells: int[] = [];
         let i: int = 0;
         for (const a of d.attrs) {
-            const ra: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, [], st);
+            const ra: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, false, [], st);
             if (fieldIsCell(ra.f)) cells = cells.concat([i]);
             i = i + 1;
         }
         for (const c of kids) {
-            const rc: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, [], st);
+            const rc: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, hasFlag(d.mods, "single"), [], st);
             if (fieldIsCell(rc.f)) cells = cells.concat([i]);
             i = i + 1;
         }
@@ -7679,14 +7835,77 @@ ${
 
     // s475-boot-file-scope-own-value — the declarations whose own value is built as their instance's value:
     // an own value written (`=`), and nothing else that would make `@x` mean a struct of fields — no typed
-    // attribute (that is ⚑ O19, refused: o19Diags), no child field, and not a named shared instance
+    // attribute nor child field (that is O19, ruled S488: o19Diags), and not a named shared instance
     // (`<acc:swatch …/>`, §66.8.2 — refused: namedInstanceDiags). A reserved-prefix name is already refused
     // where it is declared (userDeclStub). A `single` declaration's state-children are not child fields.
+    // S488 Q1-S1 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs; O31, §66.2.2 RULED S473 D6; §66.13.2): a
+    // `single` own enum `:T` with NO initializer whose body carries a transition graph (state-children) is an own
+    // value too — it starts at its first state-child's variant (singleSeed; W-ENGINE-INITIAL-MISSING).
     fn ownValued(te: TypeEnv, d: ADecl) -> boolean {
-        if (!hasOwnValue(d.own)) return false;
+        if (!hasOwnValue(d.own) && !noInitGraph(te, d)) return false;
         if (d.attrs.length > 0 || childFields(d.body).length > 0) return false;
         if (te.declNames.indexOf(ownTypeName(d)) >= 0) return false;
         return !(d.name.indexOf("_scrml_") == 0 || d.name.indexOf("__scrml_") == 0);
+    }
+
+    // An own enum `:T`, no `=`, `single`, with state-children (a transition graph) — O31's `single` enum case:
+    // "A **`single`** enum declaration with no initial variant (`<phase:Phase single>`) takes the FIRST
+    // state-child's variant and `W-ENGINE-INITIAL-MISSING` fires" (§66.2.2). The non-`single` case starts at
+    // `not` with the implicit `(not to T)` lifecycle — not built (unbuiltBodyDiags / programNoValue, INTERIM).
+    fn noInitGraph(te: TypeEnv, d: ADecl) -> boolean {
+        if (hasOwnValue(d.own) || !hasOwnType(d)) return false;
+        if (!enumStubNamed(te, ownTypeName(d))) return false;
+        if (!hasFlag(d.mods, "single")) return false;
+        return firstStateChild(d.body) is given;
+    }
+
+    // The own value `d` is built with: its written one, or (noInitGraph) its first state-child's variant —
+    // the expression `.First`, spanned at that state-child.
+    fn singleSeed(te: TypeEnv, d: ADecl) -> AAttrValue {
+        if (!noInitGraph(te, d)) return d.own;
+        const first: AStateChild | not = firstStateChild(d.body);
+        if (first is not) return d.own;
+        return AAttrValue.Bare({ nid: first.nid, span: first.span, k: AExprK.Variant(first.name) });
+    }
+
+    fn singleSeedDiag(te: TypeEnv, d: ADecl, st: AS) -> AS {
+        if (!noInitGraph(te, d)) return st;
+        const first: AStateChild | not = firstStateChild(d.body);
+        if (first is not) return st;
+        // r1 (#2321 review NIT): a first state-child that names no variant (`<Bogus>` — E-DECL-STATE-CHILD, graphOf)
+        // gives no initial state to suggest: the warning states the rule and suggests nothing
+        if (!enumStubHasVariant(te, ownTypeName(d), first.name)) return addDiag(st, te.file, d.span, "W-ENGINE-INITIAL-MISSING", "`<" + d.name + ":" + ownTypeName(d) + " single>` has no initial state — it starts at its first state-child's variant (§66.2.2 O31; §51.0.E), and its first state-child `<" + first.name + ">` names no variant of `" + ownTypeName(d) + "`. Write the initial state: `<" + d.name + ":" + ownTypeName(d) + "=.V single>`, `.V` a variant of `" + ownTypeName(d) + "`");
+        return addDiag(st, te.file, d.span, "W-ENGINE-INITIAL-MISSING", "`<" + d.name + ":" + ownTypeName(d) + " single>` has no initial state — it starts at its first state-child's variant, `." + first.name + "` (§66.2.2 O31; §51.0.E). Write it to silence this: `<" + d.name + ":" + ownTypeName(d) + "=." + first.name + " single>`");
+    }
+
+    // Does the enum type `name` (a stub, read by name as enumStubNamed does) have the variant `v`?
+    fn enumStubHasVariant(te: TypeEnv, name: string, v: string) -> boolean {
+        for (const ts of te.stubs) {
+            if (ts.name == name && ts.isEnum) {
+                for (const m of ts.members) {
+                    if (m.hint == v) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Is `name` an enum type of the program (a stub; the own-type spelling reads it by name)?
+    fn enumStubNamed(te: TypeEnv, name: string) -> boolean {
+        for (const ts of te.stubs) {
+            if (ts.name == name && ts.isEnum) return true;
+        }
+        return false;
+    }
+
+    // The first state-child of a declaration body (not a `<slot/>`, not an `<engine>`), or not.
+    fn firstStateChild(body: ADeclChild[]) -> AStateChild | not {
+        for (const c of body) {
+            for (const s of stateChildOf(c)) {
+                if (s.name != "slot" && s.name != "engine") return s;
+            }
+        }
+        return not;
     }
 
     // The index of a declaration's own-value field (userFields), or -1: the field that carries the
@@ -7724,7 +7943,9 @@ ${
                     for (const iv of d.invs) {
                         st = addDiag(st, te.file, iv.span, "E-BOOTSTRAP-UNSUPPORTED", "`invariant (" + iv.text + ")` on the program cell `" + d.name + "` is not judged by the bootstrap — an invariant stands on a declaration that defines fields (`<" + d.name + ":struct> … </> invariant (…)`) or on a `type X:struct` (§66.13.5; INTERIM, g-boot-invariant-nested-field-s483)");
                     }
-                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, d.own, d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, [], st);
+                    st = o19Diags(te.file, d, st);      // S488 O19: a program cell beside child fields
+                    st = singleSeedDiag(te, d, st);     // S488 Q1-S1 (O31): a `single` enum cell with no `=`
+                    const r: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), d.body, FieldRole.Child, d.validators, 2, ix, tab, boundaryOf(d.exported, d.mods), pend.indexOf(d.nid) >= 0, false, [], st);
                     out = out.concat([r.f]);
                     st = r.st;
                 }
@@ -9772,14 +9993,32 @@ ${
     // checks were dropped too (only its validators were refused). fieldOf refuses each child
     // declaration of a child field (where 1) or a program cell (where 2) by name, ONCE: its
     // validators and its own nested declarations go with it (one report per fault).
-    fn nestedDeclDiags(file: string, owner: string, where: int, body: ADeclChild[], st0: AS) -> AS {
+    // S488 O19 — a field carries an own value: written (`=`), or an own type other than the `:struct` marker.
+    fn fieldValued(init: AAttrValue, aty: AType | not) -> boolean {
+        if (hasOwnValue(init)) return true;
+        if (aty is not) return false;
+        return aTypeName(aty) != "struct";
+    }
+
+    // `one` (s489, ruling:user-voice-scrml.md-S489-single-in-single): the field whose body this is belongs to a
+    // `single` declaration. A `single` field below it is E-DECL-SINGLE-REDUNDANT (nestedSingleDiags, at its opener) and
+    // is not also refused here as a field below the one level the bootstrap builds — one report per span, the ruled
+    // code (as O19's, below). Below a multi-instance declaration (`one` false) nothing changes.
+    fn nestedDeclDiags(file: string, owner: string, where: int, body: ADeclChild[], one: boolean, st0: AS) -> AS {
         let st: AS = st0;
         let what: string = "a program cell (`" + owner + "`)";
         if (where == 1) what = "a child field (`" + owner + "`)";
         for (const g of childFields(body)) {
-            let vals: string = "";
-            if (g.validators.length > 0) vals = ", its validators";
-            st = addDiag(st, file, g.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + g.name + ">` is a field nested below " + what + " — the bootstrap builds one level of fields, so `" + g.name + "` (its value" + vals + ", its children and their checks) would be dropped (INTERIM, g-boot-field-child-decl-dropped-s487; whether a valued declaration carries nested fields is ⚑ O19, §66.3). Move it up one level — a sibling of `<" + owner + ">` (a child field of the same declaration, or a program cell)");
+            if (one && hasFlag(g.mods, "single")) continue;
+            // r1 (#2321 review LOW-4) — one report per span: a nested field with an own value AND fields of its own is
+            // E-DECL-OWN-VALUE-BESIDE-FIELDS at its opener (o19Diags reaches every depth — O19, ruling:user-voice-scrml.md-
+            // S488-o19-own-value-beside-fields-error: "a compile error"), the specific ruled code; it is not also refused
+            // here as a field below the one level the bootstrap builds
+            if (!ownValueBesideFields(g)) {
+                let vals: string = "";
+                if (g.validators.length > 0) vals = ", its validators";
+                st = addDiag(st, file, g.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + g.name + ">` is a field nested below " + what + " — the bootstrap builds one level of fields, so `" + g.name + "` (its value" + vals + ", its children and their checks) would be dropped (INTERIM, g-boot-field-child-decl-dropped-s487; whether a valued declaration carries nested fields is ⚑ O19, §66.3). Move it up one level — a sibling of `<" + owner + ">` (a child field of the same declaration, or a program cell)");
+            }
         }
         return st;
     }
@@ -9960,17 +10199,45 @@ ${
         return "`" + w + "` in a declaration opener is not in the bootstrap — it reads only typed attributes, the own value, `single` and validators there, and never ignores a word it does not implement";
     }
 
-    // r1 G2 / r2 item 1: an own value AND typed attributes on one declaration —
-    // what `@x` then is, is ⚑ O19 (OPEN). Refused, not decided — on the
-    // declaration itself and on every child field, at any depth.
+    // r1 G2 / r2 item 1: an own value AND typed attributes on one declaration (⚑ O19, refused INTERIM until S488).
+    // S488 — O19 RULED (ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error; §66.3): "A declaration
+    // that carries attributes or child fields has no scalar own value: an own value / own `:T` beside attributes or
+    // child fields … is a compile error", E-DECL-OWN-VALUE-BESIDE-FIELDS, whose message names the child-field
+    // spelling. PERMANENT. On the declaration itself and on every child field, at any depth. State-children are
+    // not fields (§66.13.2): an own `:T` with state-children and nothing else is an own value carrying a graph.
     fn o19Diags(file: string, d: ADecl, st0: AS) -> AS {
         let st: AS = st0;
         // r3: an own TYPE with no initializer (`<c:int s:int=7/>`) is an own value too
-        if ((hasOwnValue(d.own) || hasOwnType(d)) && d.attrs.length > 0) {
-            st = addDiag(st, file, d.span, "E-BOOTSTRAP-UNSUPPORTED", "`<" + d.name + ">` has an own value (or an own type) AND attributes — what `@" + d.name + "` then names is ⚑ O19 (not ruled); the bootstrap does not decide it");
+        if (ownValueBesideFields(d)) {
+            st = addDiag(st, file, d.span, "E-DECL-OWN-VALUE-BESIDE-FIELDS", "`<" + d.name + ">` has " + ownWhat(d) + " AND " + fieldsWhat(d) + " — a declaration with fields has no scalar own value: `@" + d.name + "` names the struct of its fields (§66.3, O19 ruled S488). Put the state on a child field instead — `<" + d.name + "> <phase:Phase=.Idle>…</> </>`, read as `@" + d.name + ".phase`");
         }
         for (const c of childFields(d.body)) { st = o19Diags(file, c, st); }
         return st;
+    }
+
+    // S488 O19 — an own value (or own `:T`) beside attributes or child fields (o19Diags refuses it).
+    fn ownValueBesideFields(d: ADecl) -> boolean {
+        return (hasOwnValue(d.own) || hasOwnType(d)) && (d.attrs.length > 0 || childFields(d.body).length > 0);
+    }
+
+    fn ownWhat(d: ADecl) -> string {
+        if (hasOwnValue(d.own)) return "an own value";
+        return "an own type `:" + ownTypeName(d) + "`";
+    }
+
+    fn fieldsWhat(d: ADecl) -> string {
+        let names: string = "";
+        for (const a of d.attrs) {
+            if (names != "") names = names + ", ";
+            names = names + "`" + a.name + "`";
+        }
+        for (const c of childFields(d.body)) {
+            if (names != "") names = names + ", ";
+            names = names + "`<" + c.name + ">`";
+        }
+        if (d.attrs.length > 0 && childFields(d.body).length > 0) return "fields (" + names + ")";
+        if (d.attrs.length > 0) return "attributes (" + names + ")";
+        return "child fields (" + names + ")";
     }
 
     // A declared own type other than the `:struct` container marker (§66.2.2).
@@ -9993,6 +10260,11 @@ ${
     fn ownTypeName(d: ADecl) -> string {
         const t: AType | not = d.ty;
         if (t is not) return "";
+        return aTypeName(t);
+    }
+
+    // The name of a named type (`:int`, `:Phase`, `:struct`), else "".
+    fn aTypeName(t: AType) -> string {
         const k: ATypeK = t.k;
         return match k {
             .TName(name: n) :> n,
@@ -12065,13 +12337,13 @@ ${
             const si: InstRef = InstRef.Shared(ud.info.sym);
             const oi1: int = ownFieldOf(ud.info);
             if (oi1 >= 0) return plain(ud.info.fields[oi1].ty, addName(st, e.nid, NameFact.NField(ud.info.sym, si, oi1)));
-            // An own value the bootstrap does not build as the instance's value — one beside child fields, or a
-            // typed own value with no `=` (§66.2.2 O31): `@x` would read the instance, not its value — refused,
-            // never read as "[object Object]". INTERIM. (Beside typed attributes it is ⚑ O19, refused where it
-            // is declared — o19Diags; a named shared instance likewise — namedInstanceDiags.)
+            // An own value the bootstrap does not build as the instance's value — a typed own value with no `=`
+            // (§66.2.2 O31): `@x` would read the instance, not its value — refused, never read as "[object Object]".
+            // INTERIM. (Beside typed attributes or child fields it is O19, ruled S488, refused where it
+            // is declared — o19Diags, E-DECL-OWN-VALUE-BESIDE-FIELDS; a named shared instance likewise — namedInstanceDiags.)
             const ud0: ADecl | not = ud.d;
             if (ud0 is given) {
-                if ((hasOwnValue(ud0.own) || hasOwnType(ud0)) && ud0.attrs.length == 0 && env.g.te.declNames.indexOf(ownTypeName(ud0)) < 0) return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", "`@" + name + "` reads the own value of `<" + ud.info.sym.hint + ">`, declared in `" + ud.file + "` — the bootstrap builds a declaration's own value as its instance's value only for an own value written with `=` and no attributes or child fields beside it (`let <" + ud.info.sym.hint + ":T=v/>`), so it would read the instance, not its value", st);
+                if ((hasOwnValue(ud0.own) || hasOwnType(ud0)) && !ownValueBesideFields(ud0) && env.g.te.declNames.indexOf(ownTypeName(ud0)) < 0) return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", "`@" + name + "` reads the own value of `<" + ud.info.sym.hint + ">`, declared in `" + ud.file + "` — the bootstrap builds a declaration's own value as its instance's value only for an own value written with `=` and no attributes or child fields beside it (`let <" + ud.info.sym.hint + ":T=v/>`), so it would read the instance, not its value", st);
             }
             return { x: { ty: Type.Named(ud.info.sym), inst: si, iDecl: ud.info.sym, maybe: false },
                      st: addName(st, e.nid, NameFact.NInst(ud.info.sym, si)) };
@@ -28123,7 +28395,7 @@ ${
         if (!inProgramCtx(env) || env.own != "") {
             return addDiag(st0, env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a runtime `^{}` block (§22.5) outside the `<program>` markup (a declaration's renders) is not in the bootstrap — every instance would share one `meta.emit` place, and §22.10 makes the block's scope id unique in the document (INTERIM, g-boot-meta-runtime-residue-s482). Move the block into the `<program>` markup");
         }
-        return addPending(resolveRunEnv(env, b, st0).st, PendRule.MetaBlock(b, env.file));   // s482 (s482-effect-host)
+        return runCellClashes(env, b, addPending(resolveRunEnv(env, b, st0).st, PendRule.MetaBlock(b, env.file)));   // s482 (s482-effect-host); S488 Q7
     }
 
     fn resolveRun(env: Env, b: ABlock, st0: AS) -> AS {
@@ -28160,11 +28432,13 @@ ${
     // locals and loop binders (a lambda's inside one included) are judged where they are resolved
     // (localCellClash — resolveLocal, resolveForLocal, resolveIter: "a for-of binder is a function-body
     // const/let"); a run or a handler is not a function body (isFnCtx), so its locals were never asked.
-    // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — dupConsts reports them
-    // (§7.6.1), so `top` is false for a run and they are not re-reported here. A runtime `^{}` block is
-    // not walked: it is emitted as a function whose captured bindings exclude cells, and "A body-LOCAL of
-    // any name (a `let` / `const` the body itself declares) is admitted" (§22.12, S458 review round 3).
-    // A parameter (a lambda's included) is never a local here (S487 ⚑ OPEN under §6.1.3: not refused).
+    // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — fileNameClashes reports them
+    // beside a cell (E-SCOPE-010, §7.6; S488 Q4), so `top` is false for a run and they are not re-reported here. S488 Q7
+    // (ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt): a runtime `^{}` block IS walked — its body
+    // (meta.scrml wraps it in one bare `{ … }`, so every local of it is nested, never file-scope) is a block
+    // like any other (§7.3.3 "in any block"; §22.3 puts the cells in scope there). §22.12's "A body-LOCAL of
+    // any name … is admitted" governs E-META-001's free-identifier check only.
+    // A parameter (a lambda's included) is never a local here (S488 Q3, ruled: a name the caller supplies is legal).
     // s487-analyze-next5 (#2299 review LOW-2) — WHICH cells are in scope: in the program's markup (a run, an
     // inline handler) the program's cells; in a user declaration's `renders` (a component), the
     // declaration's own CHILD cells (`let <n:int=0/>` in `<card>`), which its renders read by their bare
@@ -28186,7 +28460,7 @@ ${
     // bindArmTyped / bindWhole; fnGivenBinderCellClash, from resolveGiven): a binder named like a cell in
     // scope is E-NAME-COLLIDES-STATE (§6.1.3; §7.3.3: an arm binder shadows only as a nested block does,
     // which "never extends to a reactive cell's name"). Replaces #2303's INTERIM E-BOOTSTRAP-UNSUPPORTED
-    // (g-boot-arm-binder-named-like-cell-s487, resolved). NOT ruled: `<each as=v>` (still open, s469 gap).
+    // (g-boot-arm-binder-named-like-cell-s487, resolved). `<each as=v>`: ruled S488 (eachAsCellClash).
     type CellScope:struct = { names: string[], whose: string, own: string[] }   // `whose`: "" — the program's cells; else the declaration's name, `own` its own child cells (`names` holds them and the program's)
 
     fn programCellScope(env: Env) -> CellScope | not {
@@ -28403,7 +28677,8 @@ ${
 
     fn runCellClash(env: Env, cs: CellScope, span: ASpan, name: string, what: string, st: AS) -> AS {
         if (cs.names.indexOf(name) < 0) return st;
-        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
+        if (progCellOutOfUnit(env, cs, span, name)) return st;     // r1 LOW-3: Q6
+        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in a `^{}` body, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
     }
 
     // An arm binder named like a cell in scope (E-NAME-COLLIDES-STATE, Q11 — see above). A `_` discard
@@ -28415,6 +28690,7 @@ ${
     // ruling:user-voice-scrml.md-S487-q11-arm-binder-collides — one message for every binder form.
     fn binderCellClash(env: Env, cs: CellScope, span: ASpan, name: string, what: string, st: AS) -> AS {
         if (cs.names.indexOf(name) < 0) return st;
+        if (progCellOutOfUnit(env, cs, span, name)) return st;     // r1 LOW-3: Q6
         return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — an arm binder (`.B(v) :>`, `_ v :>`, `<B(v)>`) or a `given v = … :>` binder is a local of its arm, and a local cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: an arm binder shadows only as a nested block does, which never extends to a cell's name; ruled S487 Q11). Rename the binder");
     }
 
@@ -28434,6 +28710,28 @@ ${
         const cs: CellScope | not = programCellScope(env);
         if (cs is not) return st;
         return binderCellClash(env, cs, span, name, "the `given` binder", st);
+    }
+
+    // S488 (`<each as=v>`, ruling:user-voice-scrml.md-S488-s487-qs-your-recs) — an EXPLICIT `as` row name
+    // named like a cell in scope is E-NAME-COLLIDES-STATE (§17.7.3: "The bound `name` is a local identifier per
+    // §6.1"; §6.1.3: a name a body introduces), at the `as` attribute. The cells in scope are a handler's
+    // (handlerCellScope — the program's in the program's markup; a declaration's own cells and the program's in
+    // its `renders`). The name the bootstrap mints when `as` is absent (`item`) is the compiler's, not the
+    // author's: never judged (resolveEach calls this only for a written `as`).
+    // r1 (#2321 review NIT, mutant M3): an `<each>` in a FUNCTION BODY's markup is not reached — the bootstrap
+    // builds no markup there (`lift <ul>…</ul>` in a function body is E-SYNTAX-002 / E-BOOTSTRAP-UNSUPPORTED) — so
+    // the function-body scope this walk once took (the program's cells) was dead code. Should such markup ever
+    // reach here it is refused by name (fail closed), never left unjudged.
+    // The message names the row name, not its spelling: the AST keeps `as v` and `as=v` alike (review NIT).
+    fn eachAsCellClash(env: Env, span: ASpan, name: string, st: AS) -> AS {
+        const cs: CellScope | not = handlerCellScope(env);
+        if (cs is not) {
+            if (isFnCtx(env)) return addDiag(st, env.file, span, "E-BOOTSTRAP-UNSUPPORTED", "the `<each>` row name `" + name + "` in a function body's markup — the bootstrap builds no markup in a function body, so it does not judge this row name against the cells in scope (§17.7.3, §6.1.3; INTERIM). Build the list in the program's markup");
+            return st;
+        }
+        if (cs.names.indexOf(name) < 0) return st;
+        if (progCellOutOfUnit(env, cs, span, name)) return st;     // r1 LOW-3: Q6
+        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", "the `<each>` row name `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — the bound row name is a local of the row (§17.7.3), and a local cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; ruled S488, as an arm binder is, S487 Q11). Rename the row name");
     }
 
     // s487-q11q12 (Q11) — a block-form `<match>` arm's binders (`<B(v)>`, §18.0.1) in markup: the cells in
@@ -29545,16 +29843,64 @@ ${
     }
 
 
+    // r1 (#2321 review LOW-3) — S488 Q6 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): "a nested `<program>`
+    // is its own name scope for E-NAME-COLLIDES-STATE and E-SCOPE-010"; §4.12.1: "The cell-name and file-scope checks
+    // (E-NAME-COLLIDES-STATE, E-SCOPE-010) consider only the innermost enclosing `<program>` unit". The start offset
+    // of the innermost NESTED `<program>` of `file` that holds `offset`, or -1 when `offset` is in the file's own unit
+    // (its top-level `<program>`, or outside any). The file's program cells are its own unit's, so a name written
+    // inside a nested program is never judged against them. (The bootstrap refuses a nested program —
+    // E-BOOTSTRAP-UNSUPPORTED, nestedProgramDiags — so nothing inside one is judged against ITS cells either.)
+    fn nestedProgramAt(files: FileAst[], file: string, offset: int) -> int {
+        for (const f of files) {
+            if (f.path == file) {
+                for (const it of f.items) {
+                    const p: AProgram | not = programOfItem(it);
+                    if (p is given && offset >= p.span.start && offset < p.span.end) return nestedProgramIn(p.items, offset);
+                }
+            }
+        }
+        return -1;
+    }
+
+    fn nestedProgramIn(items: AItem[], offset: int) -> int {
+        for (const it of items) {
+            const p: AProgram | not = programOfItem(it);
+            if (p is given && offset >= p.span.start && offset < p.span.end) {
+                const inner: int = nestedProgramIn(p.items, offset);
+                if (inner >= 0) return inner;
+                return p.span.start;
+            }
+        }
+        return -1;
+    }
+
+    // Is the program cell `name` out of scope at `span` — the site is inside a nested `<program>` (Q6, above)?
+    // `cs`: the cells in scope there; a declaration's OWN cells (cs.own) are in its own unit wherever it stands.
+    // s489 (#2321 r1 review NIT-1, mutant R1) — which callers reach a site inside a nested program, measured with
+    // this function returning `false` (~/.cache/scrml/review/s489-analyze-b/n1):
+    //   - binderCellClash: REACHED — an arm binder in a FUNCTION body of a nested program (fnArmBinderCellClash:
+    //     functions are resolved wherever they stand); pinned in slice-m4/analyze-followups-s489.test.js.
+    //   - runCellClash, eachAsCellClash: NOT reached — the resolve walk (resolveNodes, the handler and `<each>`
+    //     walks) never enters a nested program's body-top `${ }`, markup, handlers or `<each>` (nestedProgramDiags
+    //     refuses the program whole and only looks deeper for programs). Their guards stay, so the cell-name checks
+    //     keep Q6's unit rule should that walk ever be built; until then the nested program is refused
+    //     (E-BOOTSTRAP-UNSUPPORTED) and nothing inside it compiles.
+    fn progCellOutOfUnit(env: Env, cs: CellScope, span: ASpan, name: string) -> boolean {
+        if (cs.own.indexOf(name) >= 0) return false;
+        return nestedProgramAt(env.g.files, env.file, span.start) >= 0;
+    }
+
     // s473 (ruled refusals) — §7.6 (S473 D14): "a LOCAL — a `let` / `const` /
     // `lin` declared inside a function body (at any nesting depth) — with the
     // name of a reactive cell in scope is `E-NAME-COLLIDES-STATE` (§6.1.3),
-    // exactly as at file scope. (Parameters and nested `function` declarations
-    // are not decided by this ruling.)" The cells in scope of a function body:
+    // exactly as at file scope." (S488 Q3: a nested `function` / `fn` is such a local —
+    // resolveLocalFn; a parameter is not.) The cells in scope of a function body:
     // its file's program cells (programInfo — §7.6.1 "in the same file").
     fn localCellClash(env: Env, span: ASpan, name: string, st: AS) -> AS {
         if (!isFnCtx(env)) return st;
         const pi: DeclInfo | not = programInfo(env);
         if (pi is not) return st;
+        if (nestedProgramAt(env.g.files, env.file, span.start) >= 0) return st;     // r1 LOW-3: Q6, its own unit
         for (const f of pi.fields) {
             if (f.sym.hint == name) return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", "the local `" + name + "` takes the name of the cell `@" + name + "` — a local declared in a function body cannot take the name of a cell in scope (§7.6, §6.1.3; ruled S473 D14: function scoping does not license it). Rename the local");
         }
@@ -30194,6 +30540,15 @@ ${
                 st = addDiag(st, env.file, nsp, "E-BOOTSTRAP-UNSUPPORTED", "this loop lifts markup rows inside a KEYED `" + "$" + "{ for (… key …) }`: the bootstrap names a keyed row by its outer key and its place, so the inner rows would be matched by position and a row's DOM state (typed text) could move to another inner item. A nested keyed list is not in the bootstrap yet — drop the outer `key` (the rows rebuild), or lift the inner rows from their own `" + "$" + "{ for … }` (§17.4b)");
             }
         }
+        // S488 (item 4; PA-ruled S487 #2299, residue of g-bootstrap-local-shadows-state-accepted-s469) — the
+        // loop's `for … of` binder and its body's locals named like a cell in scope are E-NAME-COLLIDES-STATE
+        // (§6.1.3; §7.3.3 "in any block"), as a body-top run's loop is. The cells in scope are a handler's
+        // (handlerCellScope); in a function body's markup there are none here — resolveFor's own
+        // localCellClash judges the binder and the locals there, once. The lifted markup is no expression of
+        // the loop (liftExprs of a `lift <li>…</li>` is empty): resolveNode walks it (interpCellClashes,
+        // attrsCellClashes), so nothing is reported twice.
+        const tcs: CellScope | not = handlerCellScope(env);
+        if (tcs is given) st = cellClashesIn(env, tcs, { nid: -1, span: f.span, stmts: [fs] }, false, st);
         return loopChecks(env.file, { nid: -1, span: f.span, stmts: [fs] }, st);
     }
 
@@ -31984,7 +32339,7 @@ ${
                 const r: RB = resolveRunEnv(nenv, rb, st);
                 st = r.st;
                 if (runMetaOf(n) != "") st = addPending(st, PendRule.MetaBlock(rb, env.file));   // s482 (s482-effect-host)
-                if (runMetaOf(n) == "") st = runCellClashes(nenv, rb, st);                       // s487-analyze-next4: not a runtime `^{}` (§22.12: "A body-LOCAL of any name … is admitted")
+                st = runCellClashes(nenv, rb, st);                                                // s487-analyze-next4; S488 Q7: a runtime `^{}` body too
                 let added: LocalB[] = [];
                 let i = 0;
                 for (const l of r.env.locals) {
@@ -39611,6 +39966,7 @@ ${
         st = rs.st;
         const aa: AAttr | not = asA;
         if (aa is given && bareName(aa.value) != "") st = addEachLoc(st, env.file, aa, rs.s, asName);   // s480-unused-sweep: W-UNUSED-BINDING (§7.3.5)
+        if (aa is given && bareName(aa.value) != "") st = eachAsCellClash(env, aa.span, asName, st);    // S488: never the minted `item`
         let rowHandles: HandleInfo[] = [];
         let hsyms: Sym[] = [];
         for (const h of env.g.handles) {
@@ -43159,12 +43515,17 @@ ${
         if (f.server) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "the `server` modifier on a nested `" + kw + " " + f.name + "` — a nested function runs where the function that declares it runs (it closes over that function's bindings, §7.3.1), so it is no route of its own; the modifier is deprecated (§52.10) and the bootstrap refuses it here (INTERIM; ruling owed: what `server` on a nested declaration means). Remove `server`");
         if (f.failable) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "a failable nested function `" + kw + " " + f.name + "(…)!` — the language allows it (§7.3.1, §19.4); the bootstrap does not build a nested `!` function yet (INTERIM — its failures, `?` propagation and transaction envelope are not wired through a nested declaration). Declare `" + f.name + "` at file level");
         if (sqlsInBlock(f.body).length > 0) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "a nested function `" + f.name + "` that runs a `?{}` query — the language allows it (§7.3.1; a query is a wait, §13.8); the bootstrap does not build a nested function that waits yet (INTERIM). Run the query in a file-level server function and call it");
-        // §7.6 (S473 D14) rules a LOCAL named like a cell E-NAME-COLLIDES-STATE and says "nested
-        // `function` declarations are not decided by this ruling" — refused by name, INTERIM
+        // S488 Q3 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): a nested `function` / `fn` is a
+        // name the BODY introduces, so one named like a cell in scope is E-NAME-COLLIDES-STATE (§6.1.3,
+        // §7.6) — a parameter (a name the caller supplies) is not judged
         const pi: DeclInfo | not = programInfo(env);
-        if (pi is given) {
+        if (pi is given && nestedProgramAt(env.g.files, env.file, f.span.start) < 0) {     // r1 LOW-3: Q6, a nested program is its own unit
+            let clashed: boolean = false;
             for (const cf of pi.fields) {
-                if (cf.sym.hint == f.name) st = addDiag(st, env.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "the nested function `" + f.name + "` takes the name of the cell `@" + f.name + "` — §7.6 rules a LOCAL named like a cell E-NAME-COLLIDES-STATE and leaves \"nested `function` declarations\" undecided (S473 D14); the bootstrap refuses it (INTERIM; ruling owed). Rename the function");
+                if (!clashed && cf.sym.hint == f.name) {
+                    clashed = true;
+                    st = addDiag(st, env.file, f.span, "E-NAME-COLLIDES-STATE", "the nested function `" + kw + " " + f.name + "` takes the name of the cell `@" + f.name + "` — a name a function body introduces (a `let` / `const` / `lin`, a nested `function` / `fn`, a loop or arm binder) cannot take the name of a cell in scope (§6.1.3, §7.6; ruled S488). A parameter of that name is legal. Rename the function");
+                }
             }
         }
         if (fs is not) return st;
@@ -43727,7 +44088,7 @@ ${
     //     name — a user declaration, a type, a function, a constant, in any
     //     pairing (`<card>` beside `fn card`, `type T` beside `fn T`, two
     //     declarations, two types): E-SCOPE-010 (§7.6, ruled S473 "`<card>`
-    //     beside `fn card`: REFUSED") — fileNameClashes, dupConsts;
+    //     beside `fn card`: REFUSED") — fileNameClashes (a constant or body-top local beside a cell too, S488 Q4);
     //   - s474 (door 3, "Same-name components across files, and two files
     //     exporting one name: INTERIM … always per-file qualified"): two files
     //     may each declare or export one name — a component included; a user
@@ -43759,7 +44120,7 @@ ${
     }
 
     fn checkScopes(files: FileAst[], t: Tables, lk: Linkage) -> Diag[] {
-        let out: Diag[] = dupFields(files, t, lk).concat(dupDecls(files, t, lk)).concat(builtinRedeclares(t)).concat(fileNameClashes(files, t, lk)).concat(dupFns(t)).concat(reservedFns(t)).concat(dupHandles(files, t, lk)).concat(dupConsts(files, t));
+        let out: Diag[] = dupFields(files, t, lk).concat(dupDecls(files, t, lk)).concat(builtinRedeclares(t)).concat(fileNameClashes(files, t, lk)).concat(dupFns(t)).concat(reservedFns(t)).concat(dupHandles(files, t, lk));
         for (const f of files) {
             for (const af of allFnItems(f.items)) {      // s477: a nested function's body too
                 out = out.concat(dupParams(f.path, af.params));
@@ -43963,8 +44324,7 @@ ${
     // Each binding after the first of a clash gets ONE report, here, unless:
     //   - another pass already reports AT it (s473 r2 review LOW-1: no two reports
     //     at one span): dupFns (a later function in one file),
-    //     dupFields (a later cell, or a cell named like a visible declaration),
-    //     dupConsts (a constant beside a cell of its file, E-NAME-COLLIDES-STATE);
+    //     dupFields (a later cell, or a cell named like a visible declaration);
     //   - its file imports the name (from a user or a stdlib file) and it is a
     //     kind linkage knows: linkage's report at the import is the one ("an
     //     imported name colliding with a local declaration stays E-SCOPE-010").
@@ -43972,7 +44332,10 @@ ${
     //     name, from ANY source, is reported here, at the cell (review MED-1);
     //   - every earlier binding it clashes with is a pair another pass reports
     //     (an OWNED pair): a cell and a visible declaration (dupFields, at the
-    //     cell), a constant and a cell of one file (dupConsts, at the constant).
+    //     cell). S488 Q4 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs): a file-scope
+    //     constant or body-top local beside a cell of its file is E-SCOPE-010 HERE (§7.6:
+    //     two file-scope bindings of one name) — was dupConsts' E-NAME-COLLIDES-STATE;
+    //     inside a body the local stays E-NAME-COLLIDES-STATE (localCellClash, cellClashesIn).
     // One owned pair never hides an unowned one (review LOW-1). The report names
     // the first binding it clashes with, by file:line:col (review LOW-5). A local,
     // a parameter, a loop binder shadow (§7.3.3) and are never compared; a host
@@ -44042,8 +44405,11 @@ ${
     // resolves to one of them; the output names each per file (print.scrml's NameSupply mints
     // one JS name per Sym; a declaration's names carry its file key). Two of them imported into
     // ONE file is the collision, reported there (linkage).
-    fn bindingsClash(m: FileName, n: FileName) -> boolean {
-        return m.file == n.file;
+    // r1 (#2321 review LOW-3) — and only in ONE `<program>` unit of that file: S488 Q6 (ruling:user-voice-scrml.md-
+    // S488-s487-qs-your-recs), §4.12.1 "consider only the innermost enclosing `<program>` unit" (nestedProgramAt).
+    fn bindingsClash(files: FileAst[], m: FileName, n: FileName) -> boolean {
+        if (m.file != n.file) return false;
+        return nestedProgramAt(files, m.file, m.span.start) == nestedProgramAt(files, n.file, n.span.start);
     }
 
     // "file:line:col" of `offset` in `file` (parse.scrml records each file's line starts).
@@ -44138,11 +44504,11 @@ ${
 
     // A pair another rule owns, or no clash: two locals of ONE run (blockRedeclares —
     // E-SCOPE-REDECLARE); two locals of two different `<page>`s (a page is its own route
-    // region, so neither is in scope in the other); a local beside a cell
-    // (E-NAME-COLLIDES-STATE, §7.6.1). `nid` of a "local" is its run's start.
+    // region, so neither is in scope in the other). `nid` of a "local" is its run's start.
+    // (S488 Q4, ruling:user-voice-scrml.md-S488-s487-qs-your-recs: a local beside a cell is no
+    // longer owned elsewhere — both are file-scope bindings, E-SCOPE-010 here, §7.6.)
     fn runLocalPairOwned(files: FileAst[], m: FileName, n: FileName) -> boolean {
         if (m.kind != "local" && n.kind != "local") return false;
-        if (m.kind == "cell" || n.kind == "cell") return true;
         if (m.kind == "local" && n.kind == "local") {
             if (m.nid == n.nid) return true;
             const pm: int = pageIndexAt(files, m.file, m.span.start);
@@ -44161,12 +44527,6 @@ ${
             return false;
         }
         // (a declaration: dupDecls reports only a CROSS-file pair — s474 — which never clashes here)
-        if (n.kind == "const") {
-            for (const m of ns) {
-                if (m.kind == "cell" && m.file == n.file && m.name == n.name) return true;
-            }
-            return false;
-        }
         if (n.kind == "cell") {
             for (const m of ns) {
                 if (m.kind == "cell" && m.file == n.file && m.name == n.name && m.span.start < n.span.start) return true;
@@ -44179,7 +44539,6 @@ ${
     // Is the clash of the earlier `m` with `n` reported by another pass (an OWNED pair)?
     fn pairOwned(files: FileAst[], lk: Linkage, t: Tables, m: FileName, n: FileName) -> boolean {
         if (m.kind == "cell" && n.kind == "decl" && visibleDeclNamed(lk, t, m.file, m.name)) return true;
-        if (m.kind == "const" && n.kind == "cell" && m.file == n.file) return true;
         return false;
     }
 
@@ -44240,7 +44599,7 @@ ${
                     // the first earlier binding `n` clashes with, in a pair no other pass reports
                     let first: FileName | not = not;
                     for (const m of same) {
-                        if (m.name == n.name && bindsBefore(files, m, n) && bindingsClash(m, n) && !pairOwned(files, lk, t, m, n) && !runLocalPairOwned(files, m, n)) {
+                        if (m.name == n.name && bindsBefore(files, m, n) && bindingsClash(files, m, n) && !pairOwned(files, lk, t, m, n) && !runLocalPairOwned(files, m, n)) {
                             const cur: FileName | not = first;
                             if (cur is not || bindsBefore(files, m, cur)) first = m;
                         }
@@ -44590,41 +44949,6 @@ ${
                 let kw: string = "function";
                 if (f.pure) kw = "fn";
                 out = out.concat([mkDiag(f.file, f.span, "E-RESERVED-IDENTIFIER", "`" + kw + " reset` — `reset` is a reserved identifier: `reset(@cell)` is a language keyword (§6.8.2), and a function of that name would shadow it. Rename the function (`resetAll`, `clearForm`, …)")]);
-            }
-        }
-        return out;
-    }
-
-    // s472 — a file-scope constant beside a program cell of its name in the same
-    // file: §1.6 "Local names cannot shadow registered state names — attempting
-    // to declare a local variable with the same name as a registered state cell
-    // is `E-NAME-COLLIDES-STATE`"; §7.6.1: "A V5-strict structural cell `<x>` and
-    // a local `let x` cannot coexist in the same file scope." Every other
-    // file-scope collision of a constant (another constant, a function, a type, a
-    // user declaration) is E-SCOPE-010 in fileNameClashes, once per later binding
-    // (§7.6, S473; s473 review LOW-1); an IMPORT of the name is linkage's. A
-    // function-body local or a parameter of the name SHADOWS it (§7.6 "scoped to
-    // that function"; §7.3.3 shadowing in a nested scope is legal) — no report.
-    fn dupConsts(files: FileAst[], t: Tables) -> Diag[] {
-        let out: Diag[] = [];
-        for (const c of t.consts) {
-            for (const d of t.decls) {
-                if (d.file == c.file && d.sym.id == t.program.id) {
-                    for (const fi of d.fields) {
-                        if (fi.sym.hint == c.name) out = out.concat([mkDiag(c.file, c.span, "E-NAME-COLLIDES-STATE", "`" + c.name + "` is also a cell of the program (`@" + c.name + "`, at " + placeIn(files, c.file, fi.span.start) + ") — a local name cannot take the name of a registered state cell (§1.6, §7.6.1); rename one")]);
-                    }
-                }
-            }
-        }
-        // s478-boot-run-locals: a body-top statement's top-level local is file-scope too
-        // (owner ruling S478) — §7.6.1 "cannot coexist in the same file scope"
-        for (const l of runLocalNames(files)) {
-            for (const d2 of t.decls) {
-                if (d2.file == l.file && d2.sym.id == t.program.id) {
-                    for (const fi2 of d2.fields) {
-                        if (fi2.sym.hint == l.name) out = out.concat([mkDiag(l.file, l.span, "E-NAME-COLLIDES-STATE", "`" + l.name + "` is also a cell of the program (`@" + l.name + "`, at " + placeIn(files, l.file, fi2.span.start) + ") — a body-top statement's top-level local is a file-scope binding (§7.6, owner ruling S478), and a local name cannot take the name of a registered state cell (§1.6, §7.6.1); rename one")]);
-                    }
-                }
             }
         }
         return out;
@@ -56187,8 +56511,10 @@ ${
         for (const f of prog.info.fields) {
             if (!hasOwnValue(f.init) && dbCellRecord(g, f.nid) is not && !errorWithin(st, prog.file, f.span) && !hasErrIn(perrs, f.span)) {
                 let what: string = "a value";
-                if (f.graph is given) what = "an initial state — §51.0.E's `initial=` is the declaration's own value under §66 (§66.13.3): `<" + f.sym.hint + ":T=.Variant single>`";
-                st = addDiag(st, prog.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + f.sym.hint + "` is declared in `<program>` with no value, and no use site ever supplies one — the program's instance is built when the page boots. What a declaration without a default holds is ⚑ O33 (OPEN, §66.3); §51.0.E's default-to-the-first-variant and §6.2's canonical empty are not ruled for the §66 form. Give it " + what);
+                if (f.graph is given) what = "an initial state — §51.0.E's `initial=` is the declaration's own value under §66 (§66.13.3): `<" + f.sym.hint + ":T=.Variant>`, or mark it `single` (it then starts at its first state-child, §66.2.2)";
+                // S488: O31 / O33 are RULED (S473 D6) — the canonical empty, `not` with the implicit `(not to T)`
+                // lifecycle where the type has none; the bootstrap builds neither for a program cell yet (INTERIM)
+                st = addDiag(st, prog.file, f.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + f.sym.hint + "` is declared in `<program>` with no value, and no use site ever supplies one — the program's instance is built when the page boots. What a declaration without a value holds is ruled (§66.2.2 O31 / §66.3 O33, S473 D6: the type's canonical empty, or `not` with the implicit `(not to T)` lifecycle), but the bootstrap does not build it yet (INTERIM). Give it " + what);
             }
         }
         return st;

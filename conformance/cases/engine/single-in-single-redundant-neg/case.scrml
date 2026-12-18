@@ -1,0 +1,13 @@
+// §66.13.3 (Amendment S489) — a `single` modifier on a child field of a `single` declaration is E-DECL-SINGLE-REDUNDANT:
+// `<cfg>` has one instance, so its field `sub` already has exactly one. Not E-COMPONENT-ENGINE-SCOPE (§66.13.4 fires
+// only inside a multi-instance declaration).
+<program>
+    type Phase:enum = { Idle, Done }
+    <cfg title:string="t" single>
+        <sub:Phase=.Idle single>
+            <Idle rule=.Done/>
+            <Done rule=.Idle/>
+        </>
+    </>
+    <p>${@cfg.title}</p>
+</program>

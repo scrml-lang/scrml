@@ -1,0 +1,33 @@
+{
+  "id": "engine-single-in-single-redundant-neg",
+  "description": "§66.13.3 (Amendment S489): `<sub:Phase=.Idle single>` as a child field of the `single` declaration `<cfg>` is E-DECL-SINGLE-REDUNDANT — every field of a `single` declaration already has exactly one instance. Not E-COMPONENT-ENGINE-SCOPE (that fires only inside a multi-instance declaration, §66.13.4).",
+  "language-version": "1.0",
+  "spec": "§66.13.3",
+  "rationale": "§66.13.3: \"A `single` modifier on such a field says nothing, and SHALL be refused with `E-DECL-SINGLE-REDUNDANT` at the field's opener; the message SHALL name the redundancy and the fix — drop `single`\". Provenance: ruling:user-voice-scrml.md-S489-single-in-single — owner, verbatim: \"single-in-single per your rec\"; the rec as put: \"make it an error that says it's redundant, since every child field of a `single` declaration already has exactly one instance.\"",
+  "expect": {
+    "codes": [
+      "E-DECL-SINGLE-REDUNDANT"
+    ],
+    "notCodes": [
+      "E-COMPONENT-ENGINE-SCOPE"
+    ],
+    "severity": {
+      "E-DECL-SINGLE-REDUNDANT": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-single-redundant-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=3",
+          "emitted:E-COMPONENT-035=2",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:E-DECL-SINGLE-REDUNDANT",
+          "severity:code 'E-DECL-SINGLE-REDUNDANT' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

@@ -1601,6 +1601,10 @@ ${
     // s487 r2 — does the token at index `q` END a value (a name, a number, a string or template, a
     // variant, a literal keyword, or a closing `)` / `]`)? (matchMisreadIdx: a brace right after one
     // is where a subject's arm block would stand.)
+    // (s489, #2290 r2 NIT-1: a template is never a whole subject here — `match` then a backtick
+    // template lexes as a tagged template and is refused before this — but a subject can END in one:
+    // `match x + ` then a template, then `{ }`, reaches the TC.TChunk disjunct (the template's closing
+    // chunk). Pinned in slice-m4/match-contextual-s487.)
     fn valueEndIdx(toks: PTok[], q: int) -> boolean {
         if (q < 0 || q >= toks.length) return false;
         const t: PTok = toks[q];
@@ -2428,6 +2432,17 @@ ${
             return { pat: APat.PLit(rl.e), tp: rl.tp };
         }
         if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2))) {
+            // s488-rulings-a-fu r1 (#2323 review MED-1): a negative BigInt literal arm (`-10n :>`)
+            // is the negative integer it spells, `-10`, as the `-` + number arm below reads `-10 :>`
+            // — refused once at the literal (E-BIGINT-NOT-IN-SCRML, as parsePrimary refuses it).
+            // Before: parsePrimary read the literal alone, so the arm was `10` (a spurious
+            // E-TYPE-023 duplicate beside a `10n :>` / `10 :>` arm, and a lost `-10` case).
+            const bigNeg: string = bigIntNumeral(b.text);
+            if (bigNeg != "" && !readerLost(adv(tp))) {
+                const nd: TP = diagAt(tp, malformedNumberCode(b.text), numLitMsg(b), b);
+                const rg: RExpr = mkE(adv(adv(nd)), a.start, AExprK.Num("-" + bigNeg.split("_").join("")));
+                return { pat: APat.PLit(rg.e), tp: rg.tp };
+            }
             const rb: RExpr = parsePrimary(adv(tp));
             return { pat: APat.PLit(rb.e), tp: rb.tp };
         }
@@ -2445,6 +2460,16 @@ ${
             if (dotNumTok(b)) lit = "0" + b.text;
             const ds: TP = diagAt(tp, "E-PARSE-ARM", "a negative number as an arm's pattern is written with its `-` against the number — `-" + lit + " :>`, not `- " + b.text + " :>` (§18.16.1: a literal arm)", a);
             const rs: RExpr = mkE(adv(adv(ds)), a.start, AExprK.Num("-" + b.v));
+            return { pat: APat.PLit(rs.e), tp: rs.tp };
+        }
+        // s488-rulings-a-fu r1 (#2323 review sweep, case arm_sp_neg): `- 10n :>` — the same refusal
+        // as `- 10 :>` above, at the `-`, and the arm kept as the negative integer the literal spells,
+        // plus the literal's own refusal (§7.2.1: the integer twin's diagnostics, plus
+        // E-BIGINT-NOT-IN-SCRML). Before: the `-` alone was the pattern, and the arm list cascaded.
+        if (a.cls == TC.Punct && tk(a, "-") && numLitWhy(b) != "" && bigIntNumeral(b.text) != "" && !touching(a, b) && (sepAt(tp, 2) || altBarAt(tp, 2)) && !readerLost(adv(tp))) {
+            const ds: TP = diagAt(tp, "E-PARSE-ARM", "a negative number as an arm's pattern is written with its `-` against the number — `-" + b.text + " :>`, not `- " + b.text + " :>` (§18.16.1: a literal arm)", a);
+            const bd: TP = diagAt(ds, malformedNumberCode(b.text), numLitMsg(b), b);
+            const rs: RExpr = mkE(adv(adv(bd)), a.start, AExprK.Num("-" + bigIntNumeral(b.text).split("_").join("")));
             return { pat: APat.PLit(rs.e), tp: rs.tp };
         }
         // s452 — a bare identifier as the WHOLE pattern (`err :>`, §18.2): a
@@ -3723,10 +3748,18 @@ ${
         // `4px`), and the earlier report is the one cause
         // s488-rulings-a (Q5): a BigInt literal (`10n`, `0x1Fn`, `1_000n`) is refused under its
         // own code, E-BIGINT-NOT-IN-SCRML (§7.2.1, INTERIM — lex.scrml malformedNumberCode)
+        // s488-rulings-a-fu (#2319 r1 review LOW-D): a BigInt literal is then read as the integer it
+        // spells (`10n` as `10`, the number bodyTopRun's bigIntsAsInts reads at a body top), not as a
+        // Recovered operand, and its refusal does not derail what follows (hardErrors): the
+        // statement gets the diagnostics the integer's would — `@x = 10n` without its `;` is
+        // E-STMT-MISSING-SEMICOLON as `@x = 10` is — plus the E-BIGINT-NOT-IN-SCRML. Before: inside
+        // `${ }` the literal's refusal stood alone (§7.2.1 Amendment S488).
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
             const nb: TP = diagAt(tp, malformedNumberCode(t.text), numLitMsg(t), t);
+            const bigNum: string = bigIntNumeral(t.text);
+            if (bigNum != "") return mkE(adv(nb), start, AExprK.Num(bigNum.split("_").join("")));
             return mkE(adv(nb), start, AExprK.Recovered);
         }
         let ofHint = "";
@@ -4288,9 +4321,13 @@ ${
         return mkE(t, start, AExprK.Template(quasis, slots));
     }
 
+    // s488-rulings-a-fu r1 (#2323 review sweep, case lg_tmpl): not E-BIGINT-NOT-IN-SCRML — the
+    // literal in a template slot is read as the integer it spells (parsePrimary), so the template is
+    // what was written, as the same template with the integer is. Before (with MED-2): the template
+    // was a Recovered node whose only error no longer untrusts it — E-INTERNAL-RECOVERED-UNREPORTED.
     fn errorCount(ds: Diag[]) -> int {
         let n: int = 0;
-        for (const d of ds) { if (d.severity == Severity.Error) n = n + 1; }
+        for (const d of ds) { if (d.severity == Severity.Error && d.code != "E-BIGINT-NOT-IN-SCRML") n = n + 1; }
         return n;
     }
 
@@ -4300,10 +4337,13 @@ ${
     // an exact place and parsed past without loss, and E-STMT-NO-EFFECT (a
     // whole, well-formed statement). The terminator cascade guard (termAfter)
     // counts these, so one missing `;` or `,` does not hide the next.
+    // s488-rulings-a-fu (#2319 r1 review LOW-D): nor E-BIGINT-NOT-IN-SCRML — the literal is one
+    // token, read whole as the integer it spells (parsePrimary), so the reader is where the
+    // integer would leave it and what follows is reported as after that integer.
     fn hardErrors(ds: Diag[]) -> int {
         let n: int = 0;
         for (const d of ds) {
-            if (d.severity == Severity.Error && !softError(d.code)) n = n + 1;
+            if (d.severity == Severity.Error && !softError(d.code) && d.code != "E-BIGINT-NOT-IN-SCRML") n = n + 1;
         }
         return n;
     }
@@ -6520,7 +6560,7 @@ ${
     fn parseNestedLogic(mp: MP) -> RNodeOne {
         const start: int = mp.pos;
         const lr: RLogicRegion = logicBlockTP(mp, false);
-        const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false);
+        const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false, false);
         let t: TP = expectRegionEnd(expectP(inner.tp, "}"));
         let hoisted: AItem[] = [];
         for (const it of inner.items) {
@@ -9680,7 +9720,9 @@ ${
 
     // Items until the end of the token run (or `close`, when not "").
     // `top`: the run stands at file top level, outside `${}` and `<program>` (s472, §21.3.1).
-    export fn parseLogicItems(tp: TP, close: string, top: boolean) -> RItems {
+    // `nested` (s489-parse-b): the block stands at a NESTED `<program>`'s body top, where a
+    // worker's `when message(data) { … }` hook is read (whenMessageTok).
+    export fn parseLogicItems(tp: TP, close: string, top: boolean, nested: boolean) -> RItems {
         let t: TP = tp;
         let out: AItem[] = [];
         let going = true;
@@ -9691,12 +9733,14 @@ ${
                 going = false;
             } else if (isP(t, ";")) {
                 t = adv(t);
+            } else if (nested && whenMessageAhead(t)) {
+                t = whenMessageTok(t);
             } else if (close == "}" && !logicItemAhead(t)) {
                 // s478 — statements at the top level of a `${ … }` logic block
                 // (§17.3, §40.8). (`close` is "" for a declaration's own region —
                 // logicRegionItem — which holds that one item and nothing else.)
                 const before: int = t.i;
-                const rs: RItems = parseStmtRun(t, close);
+                const rs: RItems = parseStmtRun(t, close, nested);
                 out = out.concat(rs.items);
                 t = rs.tp;
                 if (t.i == before) t = adv(t);
@@ -9823,14 +9867,14 @@ ${
         return { items: [], tp: t };
     }
 
-    fn parseStmtRun(tp: TP, close: string) -> RItems {
+    fn parseStmtRun(tp: TP, close: string, nested: boolean) -> RItems {
         const start: int = cur(tp).start;
         const b0: int = hardErrors(tp.diags);
         let t: TP = tp;
         let stmts: AStmt[] = [];
         let going = true;
         for (; going; ) {
-            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t)) {
+            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t) || (nested && whenMessageAhead(t))) {
                 going = false;
             } else if (isP(t, ";")) {
                 t = adv(t);
@@ -15013,9 +15057,18 @@ ${
                 out = out.concat(di.nodes);
                 m = di.mp;
             } else {
-                const end: int = dbStatementEnd(m);
+                const se: DbStmtEnd = dbStatementEnd(m);
+                const end: int = se.end;
                 if (end > at) {
+                    // s488-rulings-a-fu r1 (#2323 review LOW-1): the statement's BigInt literals keep
+                    // their refusal (§7.2.1 — the line is classified as its integer twin's, and adds
+                    // E-BIGINT-NOT-IN-SCRML at each literal), in source order: a literal at the
+                    // statement's start (`10n;`) before the statement's report, as bigIntRefusals
+                    // places one at a body top. Before, the scratch read's diagnostics were dropped
+                    // with it, so `@n = 10n;` here was E-DB-BODY-STATEMENT alone.
+                    for (const bd of se.refusals) { if (bd.span.start <= at) m = mDiag(m, bd.code, bd.message, bd.span.start, bd.span.end); }
                     m = mDiag(mAt(m, end), "E-DB-BODY-STATEMENT", dbStmtWhy() + " (Display text here is a markup element, `<p>…</p>`, or a quoted display-text literal, `\"…\"`.)", at, end);
+                    for (const bd of se.refusals) { if (bd.span.start > at) m = mDiag(m, bd.code, bd.message, bd.span.start, bd.span.end); }
                 } else {
                     prose = true;
                     const pe: int = dbProseLineEnd(m);
@@ -15632,18 +15685,29 @@ ${
     // statement (§40.8's reading of a code-default body run): it parses with no
     // error beyond a missing `;`, and ends at its `;`, the run's end, a block's
     // `}` or a line break. Otherwise `mp.pos` — the run is prose.
-    fn dbStatementEnd(mp: MP) -> int {
+    // s488-rulings-a-fu r1 (#2323 review LOW-1): with the statement's E-BIGINT-NOT-IN-SCRML
+    // refusals (`refusals`, from the read that classifies it), which the caller reports — the
+    // refusal is not one that makes the run prose (hardErrors), so a BigInt literal's line reads as
+    // its integer twin's does, and keeps the literal's refusal. `refusals` is empty for prose.
+    type DbStmtEnd:struct = { end: int, refusals: Diag[] }
+
+    fn dbStatementEnd(mp: MP) -> DbStmtEnd {
+        const none: DbStmtEnd = { end: mp.pos, refusals: [] };
         const tp0: TP = codeRegionTP(mp, LexStop.CodeBody);
         const tp: TP = { toks: tp0.toks, i: 0, nid: mp.nid, diags: [], file: mp.file, ns: mp.ns, inFn: 0 };
-        if (atEnd(tp)) return mp.pos;
+        if (atEnd(tp)) return none;
         const rs: RStmt = parseStmt(tp);
         const t: TP = rs.tp;
-        if (t.i == 0 || hardErrors(t.diags) > 0) return mp.pos;
+        if (t.i == 0 || hardErrors(t.diags) > 0) return none;
+        let refusals: Diag[] = [];
+        for (const d of t.diags) {
+            if (d.code == "E-BIGINT-NOT-IN-SCRML") refusals = refusals.concat([d]);
+        }
         const last: PTok = t.toks[t.i - 1];
         const nx: PTok = cur(t);
-        if (isP(t, ";")) return nx.end;
-        if (nx.cls == TC.End || tk(last, "}") || nx.line > last.line) return last.end;
-        return mp.pos;
+        if (isP(t, ";")) return { end: nx.end, refusals: refusals };
+        if (nx.cls == TC.End || tk(last, "}") || nx.line > last.line) return { end: last.end, refusals: refusals };
+        return none;
     }
 
     // A prose line: up to the end of the last token on the run's first line.
@@ -16289,7 +16353,16 @@ ${
     // After the opener: the body (child fields + state-children), the closer,
     // then an optional `renders <element>`.
     fn finishDecl(o: Opener, mp: MP, exported: boolean) -> RDecl {
-        return finishDeclIn(o, mp, exported, false);
+        return finishDeclIn(o, mp, exported, false, false);
+    }
+
+    // s489-parse-b — does the opener carry the `single` modifier (§66.13.3)? A bare `single`
+    // stays in `attrs` (it is no validator word), as analyze's `hasFlag(d.mods, "single")` reads it.
+    fn openerSingle(o: Opener) -> boolean {
+        for (const a of o.attrs) {
+            if (a.name == "single") return true;
+        }
+        return false;
     }
 
     // s478 — the zone of a declaration's own refinement (§53.4). A fixed
@@ -16343,7 +16416,8 @@ ${
         };
     }
 
-    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean) -> RDecl {
+    // `outerMulti` (read only when `child`): the owner's multiplicity — see parseDeclBody `multi`.
+    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean, outerMulti: boolean) -> RDecl {
         let m: MP = mp;
         if (isNamespace(o.name)) {
             m = mDiag(m, "E-DECL-ILLEGAL-FIELD-NAME", "`" + o.name + "` cannot name a declaration or field — it is reserved for namespaced attributes (`" + o.name + ":…`, §66.2.3)", o.start, m.pos);
@@ -16375,7 +16449,10 @@ ${
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            const rb: RChildren = parseDeclBody(m, o.name, declFence(o));
+            // a top-level user declaration is multi-instance unless `single`; a child field is in
+            // its owner's context (one `single` owner instance holds one of each of its fields)
+            const multi: boolean = child ? outerMulti : !openerSingle(o);
+            const rb: RChildren = parseDeclBody(m, o.name, declFence(o), multi);
             body = rb.cs;
             m = rb.mp;
         }
@@ -16583,7 +16660,9 @@ ${
     // `<request>`, `<effect>`, `<each>`, `<match>`, an unknown `<zzz>` / `<Zzz>`, `<onTransition>` /
     // `<onTimeout>` / `<onIdle>`. Each is now refused by name (strayDeclChild) with the code the SPEC
     // gives its shape; a `<slot/>` is kept for analyze's E-DECL-SLOT-OUTSIDE-RENDERS (§66.15.2 rule 3).
-    fn parseDeclBody(mp: MP, tag: string, fence: string) -> RChildren {
+    // s489-parse-b — `multi`: is this body inside a multi-instance declaration (the top-level user
+    // declaration it belongs to is not `single`)? It decides an `<engine>` child (strayStateChild).
+    fn parseDeclBody(mp: MP, tag: string, fence: string, multi: boolean) -> RChildren {
         let m: MP = mp;
         let out: ADeclChild[] = [];
         let going = true;
@@ -16614,8 +16693,8 @@ ${
                     // s462: §4.17 — no child of a declaration either
                     m = refuseScriptStyle(m);
                 } else if (chAt(m, 0) == "<") {
-                    const rc: RChild = parseDeclChild(m, exported, isLet);
-                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence);
+                    const rc: RChild = parseDeclChild(m, exported, isLet, multi);
+                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence, multi);
                     if (sd.code == "") {
                         out = out.concat([rc.c]);
                         m = rc.mp;
@@ -16666,8 +16745,10 @@ ${
     //     whose value is not an enum" (§34; §66.13.2); a valueless declaration has no value.
     //   - `<onIdle …/>`: E-IDLE-MISPLACED — §51.0.R "Placement: ONLY at engine-root scope (sibling
     //     of state-children)".
-    //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A component
-    //     declaration body contains an `<engine>` element".
+    //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A `single`
+    //     declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within
+    //     (at any depth of) a multi-instance declaration's body". Only there (s489-parse-b, `multi`):
+    //     in a `single` declaration's body, at any depth, it is E-DECL-STATE-CHILD, as above.
     //   - `<slot/>` is KEPT: analyze reports it, E-DECL-SLOT-OUTSIDE-RENDERS — §66.15.2 rule 3 "a
     //     `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
     //     `renders`)" (analyze.scrml userFields / graphOf).
@@ -16675,13 +16756,13 @@ ${
     // graphOf judges them where its own value is a field (E-DECL-STATE-CHILD, once), and
     // unbuiltBodyDiags refuses each by name where it is not (a top-level declaration with no own
     // initializer, or attributes / child fields beside one — g-boot-decl-own-value-beside-fields-s487).
-    fn strayDeclChild(c: ADeclChild, tag: string, fence: string) -> StrayChild {
+    fn strayDeclChild(c: ADeclChild, tag: string, fence: string, multi: boolean) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (fence == "") return none;
         return match c {
             .ChildField(d: d) :> none,
             .Idle(s: s) :> { code: "E-IDLE-MISPLACED", msg: "`<onIdle>` in `<" + tag + ">`, a declaration that " + fence + " and so no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)", span: s.span },
-            .StateChild(s: s) :> strayStateChild(s, tag, fence)
+            .StateChild(s: s) :> strayStateChild(s, tag, fence, multi)
         };
     }
 
@@ -16711,14 +16792,27 @@ ${
         };
     }
 
-    fn strayStateChild(s: AStateChild, tag: string, fence: string) -> StrayChild {
+    fn strayStateChild(s: AStateChild, tag: string, fence: string, multi: boolean) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (s.name == "slot") return none;
         if (capLead(s.name)) {
             return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + "; a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
         }
+        if (s.name == "engine" && !multi) {
+            // s489-parse-b (#2330 review) — below a `single` declaration an `<engine>` is no
+            // many-instance fault: §66.13.4 "`E-COMPONENT-ENGINE-SCOPE` fires when a `single`
+            // declaration appears inside a multi-instance declaration", and a `single` declaration
+            // has one instance. As in a valued `single` body (analyze graphOf) and the §34 row's
+            // "below a `single` declaration … stays a state-child naming no variant,
+            // `E-DECL-STATE-CHILD`", it is a state-child here, and this body has no enum value.
+            // The message claims only what `multi` false backs — the body is within a declaration
+            // marked `single` — never that it has one instance: multiplicity is not tracked
+            // through markup (a `single` declaration in a multi-instance component's state-child
+            // body also lands here; g-boot-single-in-single-s489).
+            return { code: "E-DECL-STATE-CHILD", msg: "`<engine>` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE, because `<" + tag + ">` is within a declaration marked `single`, §66.13.3.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+        }
         if (s.name == "engine") {
-            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">` — a component declaration body holds no `<engine>` element (§34 E-COMPONENT-ENGINE-SCOPE; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">`, within a multi-instance declaration — an `<engine>` element is a `single` declaration, and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         // a locus-bound structural element (§4.15: "These element names are ONLY recognised in their
         // owning loci … Use outside the owning locus is `E-STRUCTURAL-ELEMENT-MISPLACED`"; `<endpoint>`
@@ -16731,7 +16825,7 @@ ${
         return { code: "E-PARSE-DECL-BODY", msg: msg, span: s.span };
     }
 
-    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean) -> RChild {
+    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean, multi: boolean) -> RChild {
         // s487 (s487-guarded-build) — §51.0.B.1's parenthesized opener binding `<Shipped(carrier) …>`
         // (a state-child: no declaration opener has a `(` after its name): read by the rule-binder
         // reader (positional or named, §18.7), and the opener read past it as an arm's is — the
@@ -16754,7 +16848,7 @@ ${
         const o: Opener = ro.o;
         if (isDeclOpener(o)) {
             const od: Opener = isLet ? withLet(o) : o;
-            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true);
+            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true, multi);
             return { c: ADeclChild.ChildField(rd.d), mp: rd.mp };
         }
         let m: MP = keywordOnUse(ro.mp, o, exported, isLet);
@@ -17336,7 +17430,7 @@ ${
         if (atInterp(mp)) {
             // s478 — markup in the block is read as markup (logicBlockTP)
             const lr: RLogicRegion = logicBlockTP(mp, true);
-            const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false);
+            const inner: RItems = parseLogicItems(expectP(lr.tp, "{"), "}", false, ctx == "nested");
             const t2: TP = expectRegionEnd(expectP(inner.tp, "}"));
             return { items: inner.items, mp: backToMarkup(lr.mp, t2) };
         }
@@ -17410,7 +17504,29 @@ ${
     // SPEC meaning there).
     // =========================================================================
     fn nestedWhenMessage(mp: MP) -> RMItems {
-        let t: TP = adv(adv(regionTP(mp, LexStop.Statement)));   // `when` `message`
+        const t: TP = whenMessageTok(regionTP(mp, LexStop.Statement));
+        return { items: [], mp: backToMarkup(mp, expectRegionEnd(t)) };
+    }
+
+    // s489-parse-b — the same hook written inside a `${ … }` at the nested `<program>`'s body top
+    // (`<program name="w"> ${ function calc(…) { … } when message(data) { send(calc(data)); } } </>`,
+    // conformance scope/nested-program-local-beside-parent-cell-neg) — the `${ … }` reader
+    // (parseLogicItems, `nested`) read it as an expression statement: E-STMT-MISSING-SEMICOLON ×2 on
+    // valid code. `when message (` — the name `message` right after `when`, then `(` — is no
+    // expression (two names side by side); the parent-side `when message from <#w> (…)` (§43) is
+    // not this shape and is not read here.
+    fn whenMessageAhead(tp: TP) -> boolean {
+        if (!isWord(tp, "when")) return false;
+        const m: PTok = peekAt(tp, 1);
+        if (!((m.cls == TC.Ident || m.cls == TC.Keyword) && m.v == "message")) return false;
+        const p: PTok = peekAt(tp, 2);
+        return p.cls != TC.Str && tk(p, "(");
+    }
+
+    // At `when` of `when message(data) { … }`: past the hook (its binding and its body, whose own
+    // syntax errors report). It keeps nothing — see nestedWhenMessage.
+    fn whenMessageTok(tp: TP) -> TP {
+        let t: TP = adv(adv(tp));   // `when` `message`
         t = expectP(t, "(");
         if (bindNameTok(cur(t))) {
             t = adv(t);
@@ -17422,7 +17538,7 @@ ${
         }
         t = expectP(t, ")");
         const rb: RBlock = parseBlock(t);
-        return { items: [], mp: backToMarkup(mp, expectRegionEnd(rb.tp)) };
+        return rb.tp;
     }
 
     // =========================================================================
@@ -17525,7 +17641,7 @@ ${
                 }
                 const before: TP = t;
                 const r: RStmt = parseTermStmt(t, hardErrors(t.diags));
-                if (notCode(before, r, lexed) && closedLiteralStmt(before, r)) {
+                if (notCode(before, r) && closedLiteralStmt(before, r)) {
                     // s478 r1 (LOW-2) — a literal-only statement that ended with its own `;`
                     // (`"a"; @n = 5;` — §40.8: the `"a"` is a code string, since more than `;`
                     // follows it on its line) is display text up to that `;`; what follows it
@@ -17541,7 +17657,7 @@ ${
                     badEnd = r.tp.toks[r.tp.i - 1].end;
                     t = { toks: r.tp.toks, i: r.tp.i, nid: r.tp.nid, diags: chain.diags, file: r.tp.file, ns: r.tp.ns, inFn: r.tp.inFn };
                     chainLine = -1;
-                } else if (notCode(before, r, lexed)) {
+                } else if (notCode(before, r)) {
                     // not valid code: drop the chain and read its line as display text
                     const from: int = cur(chain).start;
                     stmts = stmts.slice(0, chainLen);
@@ -17659,8 +17775,10 @@ ${
     // `Allocate 2n;` / `Items 1n, 2n;` / `We need 2n+1 slots` / `10n;` are display text exactly
     // as `Buy 10;` … `10;` are (one E-UNQUOTED-DISPLAY-TEXT, the literal's refusal covered),
     // and `@x = 10n` / `print(10n);` are code exactly as `@x = 10` / `print(10);` are — keeping
-    // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals). `lexed`
-    // is the run's tokens as lexed (a BigInt literal there is still the malformed-number token).
+    // their own diagnostics plus the literal's E-BIGINT-NOT-IN-SCRML (bigIntRefusals, which reads
+    // the run's tokens as lexed — a BigInt literal there is still the malformed-number token).
+    // The substitution is token for token: `10n.toString()` reads as `10` `.` `toString` `(` `)`
+    // (code), though `10.toString()` lexes otherwise and is prose.
     // No exception: `not 1n` at its line's end is code as `not 1` is (E-TYPE-045 + the
     // literal's E-BIGINT-NOT-IN-SCRML) — PA ruling on the r1 report.
     fn bigIntTok(t: PTok) -> boolean {
@@ -17687,8 +17805,12 @@ ${
 
     // A body-top statement read as code (from `before` to `tp`): the E-BIGINT-NOT-IN-SCRML of each
     // BigInt literal among its tokens (`lexed`, as lexed), the refusal parsePrimary makes of one
-    // in any other position — not after the reader lost its place (readerLost, as there) —
-    // placed among the statement's diagnostics by position.
+    // in any other position, placed among the statement's diagnostics by position (a refusal
+    // before a report at the same place). Not a literal after the reader lost its place
+    // (readerLost), the rule parsePrimary applies to a malformed literal: a statement that is
+    // code by a named refusal can still carry an E-PARSE-* report — `@x = not 1 + ) + 10n;` is
+    // E-TYPE-045 (§42.10) and E-PARSE-EXPR at the `)`, and the `10n` after it is that fault's
+    // cascade, as the `10` of `@x = not 1 + ) + 10;` raises nothing.
     fn bigIntRefusals(tp: TP, before: TP, lexed: PTok[]) -> TP {
         let found: Diag[] = [];
         let k: int = before.i;
@@ -17715,7 +17837,7 @@ ${
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: ds, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
-    fn notCode(before: TP, r: RStmt, lexed: PTok[]) -> boolean {
+    fn notCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i == before.i) return true;
         let generic = false;
         let i: int = before.diags.length;
@@ -18054,7 +18176,7 @@ ${
             if (atEnd(t)) return { items: r1.items, mp: back };
             return { items: r1.items, mp: mAt(back, cur(t).start) };
         }
-        const r: RItems = parseLogicItems(tp, "", top);
+        const r: RItems = parseLogicItems(tp, "", top, false);
         return { items: r.items, mp: backToMarkup(mp, r.tp) };
     }
 
@@ -19389,7 +19511,13 @@ ${
         let errs: ASpan[] = [];
         // (s469: not E-STMT-NO-EFFECT — a whole, well-formed statement: the body around
         // it IS what was written, so analyze still judges it, e.g. E-TYPE-043)
-        for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT") errs = errs.concat([d.span]); }
+        // s488-rulings-a-fu r1 (#2323 review MED-2): nor E-BIGINT-NOT-IN-SCRML — the literal is read
+        // whole as the integer it spells (parsePrimary), so the expression around it is what was
+        // written and is typed as its integer twin's (§7.2.1): `10n / 4` is E-INT-DIVISION as
+        // `10 / 4` is. The refusal still fails the compile (it is in `diags`). Before: its span
+        // untrusted every enclosing expression ("not judged across a parse error"), so the twin's
+        // type diagnostics were lost, or replaced (`1 / 0n` in a `-> int` was E-TYPE-031)
+        for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT" && d.code != "E-BIGINT-NOT-IN-SCRML") errs = errs.concat([d.span]); }
         return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: r.mp.diags, nextId: r.mp.nid };
     }
 

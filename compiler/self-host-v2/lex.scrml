@@ -1811,7 +1811,17 @@ ${
         if (k is .RParen && braceInSlot(st)) return "a `/` after `)` inside braces" + two;
         if (k is .Increment) return "a `/` after `++`" + two;
         if (k is .Decrement) return "a `/` after `--`" + two;
-        if (k is .Unknown) return "a `/` after `" + t + "`" + two;
+        // s488-rulings-a-fu r2: a numeral-led `.Unknown` is scanNumber's malformed number, one run it
+        // took whole (`10n`, `0x10n`, `1_0n`, `1e`, `.5x`). This lexer divides after it (an `.Unknown`
+        // ends a value, regexAllowedAfter), and no JavaScript reading differs: where JavaScript reads
+        // the run at all it is a numeric literal (`10n`, `0x10n`, `1_0n` are BigInt literals there),
+        // after which a `/` divides; where it does not (`1e`, `0x`, `.5x`) the run itself is a
+        // SyntaxError, so no reading reaches the `/`. The run carries its own refusal either way
+        // (E-BIGINT-NOT-IN-SCRML / E-PARSE-EXPR). Any other `.Unknown` (`@`, `~`, `#`) stays ambiguous.
+        if (k is .Unknown) {
+            if (numeralLed(t)) return "";
+            return "a `/` after `" + t + "`" + two;
+        }
         if (k is .Ident) {
             if (wordSlashAgrees(t, false)) return "";
             return "a `/` after `" + t + "`" + two;
@@ -1821,6 +1831,14 @@ ${
             return "a `/` after `" + t + "`" + two;
         }
         return "";
+    }
+
+    // Is `t` (an `.Unknown` token's text) a numeral-led run — scanNumber's malformed number,
+    // led by a digit or by a `.` and a digit (`10n`, `0x1Fn`, `1_000n`, `.5x`)?
+    fn numeralLed(t: string) -> boolean {
+        const c: Cursor = makeCursor(t);
+        const c0: int = peekCode(c, 0);
+        return isDigit(c0) || (c0 == 46 && isDigit(peekCode(c, 1)));
     }
 
     // Does JavaScript read a `/` after the word `w` as this lexer does

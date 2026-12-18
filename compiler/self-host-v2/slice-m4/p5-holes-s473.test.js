@@ -127,8 +127,15 @@ describe("4 — §47.1.1: `_scrml_` / `__scrml_` names are reserved (E-NAME-COLL
 });
 
 describe("5 — §51.0.E / ⚑ O33: a `<program>` declaration with no value is refused at compile time", () => {
-  test("p51-noinitial: `<phase:Phase single>` over state-children — E-BOOTSTRAP-UNSUPPORTED naming O33 (was: clean, then a boot throw)", () => {
+  // S488 Q1-S1 (ruling:user-voice-scrml.md-S488-s487-qs-your-recs; §66.2.2 O31, RULED S473 D6): built — a `single`
+  // enum declaration with no initial variant takes its FIRST state-child's variant, W-ENGINE-INITIAL-MISSING fires
+  test("p51-noinitial: `<phase:Phase single>` over state-children — builds at `.Idle` with W-ENGINE-INITIAL-MISSING (S488; was refused naming O33)", () => {
     const src = P("    type Phase:enum = { Idle, Loading, Done }\n    <phase:Phase single>\n        <Idle rule=.Loading : \"i\">\n        <Loading rule=.Done : \"l\">\n        <Done rule=.Idle : \"d\">\n    </>", "<p><*phase/></p>");
+    expect(codes(src)).toEqual(["W-ENGINE-INITIAL-MISSING"]);
+    expect(diag(src, "W-ENGINE-INITIAL-MISSING").message).toContain("starts at its first state-child's variant, `.Idle`");
+  });
+  test("the non-`single` one stays refused by name (a lifecycle beside a graph is not built), naming O33 / O31", () => {
+    const src = P("    type Phase:enum = { Idle, Loading, Done }\n    <phase:Phase>\n        <Idle rule=.Loading/>\n        <Loading rule=.Done/>\n        <Done rule=.Idle/>\n    </>", "<p>${@phase}</p>");
     expect(codes(src)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     const m = diag(src, "E-BOOTSTRAP-UNSUPPORTED").message;
     expect(m).toContain("O33");
