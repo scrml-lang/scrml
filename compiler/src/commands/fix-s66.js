@@ -2524,9 +2524,12 @@ function s66ReadsNothing(entries) {
 //     - an opener the scanner does not close, or an element it does not close;
 //     - a declaration the bootstrap does not parse CLEAN as exactly one declaration spanning the
 //       text (any parser error — `errs`, or any `E-` diagnostic);
-//     - a §66 declaration in a file impl#1's front end did not read (no tree to merge into);
+//     - a MALFORMED parse result (bootResultMalformed / bootDeclMalformed: a field missing or of the
+//       wrong shape; any throw reading it, or walking it as s66DeclUseEvents will) — never a throw;
 //     - a declaration WITH typed attributes (same reason as the typed attribute above);
 //     - an instance (below) the scanner does not close.
+//   EVERY UNDECIDED CELL (an `unclear` use of each, ahead of the generic unreadable-file one, naming it):
+//     - a §66 declaration in a file impl#1's front end did not read (no tree to merge into);
 //   PER CELL (an `unclear` use of that cell — its group is refused, others decide):
 //     - a read in any position other than the classified ones below (engine state-children,
 //       `renders`, invariants, validators, non-`reset-on` modifiers, a block value, a call's
@@ -2579,14 +2582,34 @@ export function s66DeclReads(entries, parseFile) {
       const text = s.slice(start, end);
       let r;
       try { r = parseFile("fix-s66-decl.scrml", HEAD + text + "\n</program>\n", 0); } catch { return { ok: false, why: `${path}: the bootstrap parser threw` }; }
-      const errs = r && r.ast && Array.isArray(r.ast.errs) ? r.ast.errs : null;
-      const bad = !errs || errs.length > 0 || !Array.isArray(r.diags) || r.diags.some((d) => typeof d.code !== "string" || d.code.startsWith("E-"));
-      if (bad) return { ok: false, why: `${path}: the bootstrap does not parse the §66 declaration at offset ${start} clean${r && Array.isArray(r.diags) && r.diags.length ? ` (${r.diags.map((d) => d.code).join(", ")})` : ""}` };
-      const items = r.ast.items;
-      const prog = items.length === 1 && items[0].k && items[0].k.variant === "ProgramItem" ? items[0].k.data.p : null;
-      const one = prog && prog.items.length === 1 && prog.items[0].k && prog.items[0].k.variant === "DeclItem" ? prog.items[0].k.data.d : null;
-      if (!one || one.span.start !== HEAD.length || one.span.end !== HEAD.length + text.length) {
-        return { ok: false, why: `${path}: the bootstrap does not read the text at offset ${start} as exactly one §66 declaration` };
+      // Everything read from the result is checked before use, and any throw reading it (a getter, a
+      // shape this code did not expect) refuses too (S239 r1 LOW-1): a malformed result never throws out
+      // of fixS66 and never decides a cell.
+      let one;
+      try {
+        const malformed = bootResultMalformed(r);
+        if (malformed) return { ok: false, why: `${path}: the bootstrap's parse of the §66 declaration at offset ${start} is malformed (${malformed})` };
+        const bad = r.ast.errs.length > 0 || r.diags.some((d) => d.code.startsWith("E-"));
+        if (bad) return { ok: false, why: `${path}: the bootstrap does not parse the §66 declaration at offset ${start} clean${r.diags.length ? ` (${r.diags.map((d) => d.code).join(", ")})` : ""}` };
+        const items = r.ast.items;
+        const prog = items.length === 1 && items[0] && items[0].k && items[0].k.variant === "ProgramItem" && items[0].k.data ? items[0].k.data.p : null;
+        const pItems = prog && Array.isArray(prog.items) ? prog.items : null;
+        one = pItems && pItems.length === 1 && pItems[0] && pItems[0].k && pItems[0].k.variant === "DeclItem" && pItems[0].k.data ? pItems[0].k.data.d : null;
+        if (!one) return { ok: false, why: `${path}: the bootstrap does not read the text at offset ${start} as exactly one §66 declaration` };
+        const shape = bootDeclMalformed(one);
+        if (shape) return { ok: false, why: `${path}: the bootstrap's parse of the §66 declaration at offset ${start} is malformed (${shape})` };
+        if (one.span.start !== HEAD.length || one.span.end !== HEAD.length + text.length) {
+          return { ok: false, why: `${path}: the bootstrap does not read the text at offset ${start} as exactly one §66 declaration (its span is not the text's)` };
+        }
+        // a dry run of what the caller does with the declaration (s66DeclUseEvents): a shape it cannot
+        // walk refuses here, not as a throw from fixS66
+        const dry = s66DeclUseEvents({ start, end, decl: one, base: HEAD.length }, s, (x) => {
+          if (typeof x !== "string") throw new Error("a cell read without a name");
+          return false;
+        });
+        if (dry.events.some((ev) => typeof ev.name !== "string")) return { ok: false, why: `${path}: the bootstrap's parse of the §66 declaration at offset ${start} is malformed (a cell read without a name)` };
+      } catch (e) {
+        return { ok: false, why: `${path}: the bootstrap's parse of the §66 declaration at offset ${start} is malformed (reading it threw: ${e && e.message ? e.message : String(e)})` };
       }
       const collect = (d) => {
         if (!names.has(path)) names.set(path, new Set());
@@ -2641,6 +2664,46 @@ export function s66DeclReads(entries, parseFile) {
     if (inst.length > 0) files.set(path, [...own, ...inst]);
   }
   return { ok: true, files, names };
+}
+
+/**
+ * What is malformed in a bootstrap parse result `r` at the top (s66DeclReads), or null: it must be an
+ * object with `ast.errs` and `ast.items` arrays and a `diags` array of objects each with a string `code`.
+ */
+function bootResultMalformed(r) {
+  if (!r || typeof r !== "object") return "no result";
+  if (!r.ast || typeof r.ast !== "object") return "no `ast`";
+  if (!Array.isArray(r.ast.errs)) return "no `ast.errs` list";
+  if (!Array.isArray(r.ast.items)) return "no `ast.items` list";
+  if (!Array.isArray(r.diags)) return "no `diags` list";
+  if (r.diags.some((d) => !d || typeof d.code !== "string")) return "a diagnostic without a code";
+  return null;
+}
+
+const isSpan = (sp) => !!sp && typeof sp === "object" && Number.isInteger(sp.start) && Number.isInteger(sp.end);
+
+/**
+ * What is malformed in a bootstrap ADecl `d` (and its child fields), or null — every field s66DeclReads /
+ * s66DeclUseEvents reads: `name` a string, `span` (and `ty.span` when typed) integer offsets, `body` /
+ * `attrs` / `mods` lists, each modifier with a string `name`, each child field a declaration.
+ */
+function bootDeclMalformed(d, depth = 0) {
+  if (depth > 200) return "declarations nested too deep";
+  if (!d || typeof d !== "object") return "a declaration that is not an object";
+  if (typeof d.name !== "string" || d.name === "") return "a declaration without a name";
+  if (!isSpan(d.span)) return `\`${d.name}\` without a span`;
+  if (d.ty != null && !isSpan(d.ty.span)) return `\`${d.name}\`'s type without a span`;
+  if (!Array.isArray(d.body)) return `\`${d.name}\` without a \`body\` list`;
+  if (!Array.isArray(d.attrs)) return `\`${d.name}\` without an \`attrs\` list`;
+  if (!Array.isArray(d.mods)) return `\`${d.name}\` without a \`mods\` list`;
+  if (d.mods.some((m) => !m || typeof m.name !== "string")) return `a modifier of \`${d.name}\` without a name`;
+  for (const c of d.body) {
+    if (c && c.variant === "ChildField") {
+      const why = bootDeclMalformed(c.data && c.data.d, depth + 1);
+      if (why) return why;
+    }
+  }
+  return null;
 }
 
 const BOOT_ARITH = new Set(["Add", "Sub", "Mul", "Mod"]);
@@ -5767,6 +5830,7 @@ export function fixS66(source, opts = {}) {
     // as markup — dropped; the bootstrap's (s66DeclUseEvents) take their place. Per extent, a cell with more
     // lexical `@name` mentions there than reads in the parse is unclear (s66Uncovered, below).
     const s66Uncovered = []; // [{ fi, name, at }] | [{ node, why }]
+    const s66Unseen = []; // paths: a §66 declaration / instance in a file impl#1 does not read
     if (halfMigratedRead) {
       const seen = new Set();
       const names = new Set([...undecided.keys(), ...untypedWritten].map((n) => n.name));
@@ -5787,10 +5851,10 @@ export function fixS66(source, opts = {}) {
         }
         walks[fi] = { ...walks[fi], events: kept };
       });
-      // a §66 declaration / instance in a file impl#1's front end did not read: no tree to merge into
-      for (const path of s66Reads.files.keys()) {
-        if (!seen.has(path)) for (const [node] of undecided) s66Uncovered.push({ node, why: `a §66 declaration in a file impl#1 does not read (${path})` });
-      }
+      // a §66 declaration / instance in a file impl#1's front end did not read: no tree to merge into —
+      // every undecided cell is unclear (pushed in the loop below, ahead of the generic "a file impl#1
+      // cannot read" use, so the refusal names the file and the reason; S239 r1 MED-1)
+      for (const path of s66Reads.files.keys()) if (!seen.has(path)) s66Unseen.push(path);
     }
 
     // The decision graph: every undecided cell, and every local / untyped function return of every
@@ -5811,6 +5875,7 @@ export function fixS66(source, opts = {}) {
       if (halfMigratedRead && s66Reads.names.get(resolve(filePath))?.has(node.name)) u.push({ cls: "unclear", why: `a §66 declaration also declares \`${node.name}\` (which declaration \`@${node.name}\` names is not resolved here)` });
       if (usesMeta) u.push({ cls: "unclear", why: "a `^{}` meta block can read any cell at runtime" });
       if (loopHeads) u.push({ cls: "unclear", why: "the file / project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop" });
+      for (const path of s66Unseen) u.push({ cls: "unclear", why: `a §66 declaration in a file impl#1 does not read (${path})` });
       if (usesUnknown) u.push({ cls: "unclear", why: `a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}` });
     }
     for (const x of s66Uncovered) {
