@@ -1,6 +1,6 @@
 {
   "id": "server-db-server-fn-writes-reactive-cell-neg",
-  "description": "The same server-escalated function RETURNING the value instead of assigning it. Same query, same escalation — only the reactive write is removed, which is the condition the code keys on.",
+  "description": "The same server-escalated function RETURNING the value instead of assigning it. Same query, same escalation — only the reactive write is removed, which is the condition the code keys on. (S489, lane s489-conf-stale: the `?{}` body is now a backtick template (until S489 it was unbackticked, which §8.1 refuses as E-SQL-003: a `?{}` body is one backtick SQL template); the query takes its terminator (`.all()`, §19.8.3: a `!{}` handler is written after the terminator) and the click handles the server call (`!{ .Transport(_) :> return }`, §19.9.10 — E-ERROR-002 unhandled). The subject is unchanged.)",
   "language-version": "1.0",
   "spec": "§12.2",
   "rationale": "§12.2 — reactive state is CLIENT-side. A function that touches a server resource auto-escalates to the server (§12), and a server function has no client-reactive referent to write: the assignment would compile to a store update on a process that holds no store. Rejecting it is what keeps the inferred split honest — the alternative is a write that silently does nothing on the tier it actually runs on. §51.0.E (`server=@source`) and §38.4 (a channel cell) are the sanctioned ways to move server-owned values to the client.",

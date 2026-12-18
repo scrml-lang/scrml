@@ -1,6 +1,6 @@
 {
   "id": "e-type-lifecycle-variant-not-transitioned-neg",
-  "description": "Discriminating the source variant WITHOUT accessing any post-transition variant field does not fire E-TYPE-LIFECYCLE-VARIANT-NOT-TRANSITIONED (§14.12.6.2). The cell `phase` has the `(.Draft to .Published)` lifecycle; inside `if (@phase is .Draft)` the body renders a constant and reads no post-transition field, so there is no premature access and the check stays silent. The clean twin of e-type-lifecycle-variant-not-transitioned-pos.",
+  "description": "Discriminating the source variant WITHOUT accessing any post-transition variant field does not fire E-TYPE-LIFECYCLE-VARIANT-NOT-TRANSITIONED (§14.12.6.2). The cell `phase` has the `(.Draft to .Published)` lifecycle; inside `if (@phase is .Draft)` the body renders a constant and reads no post-transition field, so there is no premature access and the check stays silent. The clean twin of e-type-lifecycle-variant-not-transitioned-pos. (S489, lane s489-conf-stale: the discrimination sits in a function (`if (@phase is .Draft) { return \"draft\"; }`, rendered as `<p>${shown()}</p>`) where it was a body-top `${ if (…) { <p>draft</p>; } }` — markup as a statement in a body-top `${ … }` renders nothing and is E-MARKUP-STATEMENT-NOT-RENDERED (§17.6.10.1, S478). The logic `if (@phase is .Draft)` discrimination the rule keys on is kept (an `if=` attribute cannot host the `transition()` §14.12.6.2 names as the fix).)",
   "language-version": "1.0",
   "source-test": "compiler/tests/unit/type-system.test.js",
   "spec": "§14.12.6.2",

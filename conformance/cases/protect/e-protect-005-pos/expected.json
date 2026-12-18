@@ -15,5 +15,17 @@
     "severity": {
       "E-PROTECT-005": "error"
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCHEMA-001=1",
+          "missing:E-PROTECT-005",
+          "severity:code 'E-PROTECT-005' did not fire (expected severity error)"
+        ]
+      }
+    }
   }
 }

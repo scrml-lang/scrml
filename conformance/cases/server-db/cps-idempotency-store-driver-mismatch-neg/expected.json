@@ -1,6 +1,6 @@
 {
   "id": "server-db-cps-idempotency-store-driver-mismatch-neg",
-  "description": "The identical program with `idempotency-store=\"sqlite\"`, matching `db=`. Isolates the driver agreement from the attribute itself.",
+  "description": "The identical program with `idempotency-store=\"sqlite\"`, matching `db=`. Isolates the driver agreement from the attribute itself. (S489, lane s489-conf-stale: the `?{}` body is now a backtick template (until S489 it was unbackticked, which §8.1 refuses as E-SQL-003: a `?{}` body is one backtick SQL template); the query is written as a statement of a `!` function (`function bump()! -> SqlError`) and the click handles the call (`bump() !{ _ :> return }`), as §19.8.3 (S451 R11: a `?{}` outside a `!` function is handled at the site or moved into a `!` function) and §19.9.10 (a client call of a server-reaching function is handled) require — both were E-ERROR-002. The subject (the CPS split's idempotency-store rules) is unchanged.)",
   "language-version": "1.0",
   "spec": "§39.2.6",
   "rationale": "§39.2.6 — the idempotency store is a real table in a real database. Naming a driver that differs from the closest-ancestor `db=` asks the compiler to write keys to a connection the app does not have; `\"auto\"` exists precisely so the author does not have to restate the driver. The mismatch is decidable from two attributes, so it is a compile error rather than a connection failure at first retry.",

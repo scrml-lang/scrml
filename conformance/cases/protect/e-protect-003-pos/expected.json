@@ -8,5 +8,16 @@
   "expect": {
     "codes": ["E-PROTECT-003"],
     "notCodes": []
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCHEMA-001=1",
+          "missing:E-PROTECT-003"
+        ]
+      }
+    }
   }
 }

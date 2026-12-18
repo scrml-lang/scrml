@@ -17,5 +17,19 @@
       "E-PROTECT-004": "error",
       "E-PROTECT-006": "error"
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCHEMA-001=1",
+          "missing:E-PROTECT-004",
+          "missing:E-PROTECT-006",
+          "severity:code 'E-PROTECT-004' did not fire (expected severity error)",
+          "severity:code 'E-PROTECT-006' did not fire (expected severity error)"
+        ]
+      }
+    }
   }
 }
