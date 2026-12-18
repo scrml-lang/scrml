@@ -16,17 +16,18 @@
     <hit> = "init"
     <miss> = "init"
     <failed> = "init"
-    // §19.8.3 handling form 1 on a `lift` in a server function body: `lift` there
-    // IS the function's result, so the handled query's value — the rows on
-    // success, the arm's value on failure — is what the caller receives.
+    // §19.8.3 handling form 1 on the value a server function body hands back.
+    // (Written `lift` until S489: `lift` in a bare `function` body is E-SYNTAX-002,
+    // §10.4, so the function's result is `return`ed.) The handled query's value —
+    // the rows on success, the arm's value on failure — is what the caller receives.
     function liftHit() {
-        lift ?{`SELECT id FROM notes`}.all() !{ _ :> [] };
+        return ?{`SELECT id FROM notes`}.all() !{ _ :> [] };
     }
     function liftMiss() {
-        lift ?{`SELECT id FROM empties`}.all() !{ _ :> [] };
+        return ?{`SELECT id FROM empties`}.all() !{ _ :> [] };
     }
     function liftFailed() {
-        lift ?{`SELECT id FROM gone`}.all() !{ _ :> [] };
+        return ?{`SELECT id FROM gone`}.all() !{ _ :> [] };
     }
     function go() {
         const a = liftHit() !{ .Transport(_) :> return };

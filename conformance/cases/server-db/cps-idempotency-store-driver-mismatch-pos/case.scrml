@@ -4,12 +4,12 @@
   counters { id: integer primary key, n: integer }
 </>
 ${
-    function bump() {
+    function bump()! -> SqlError {
         @status = "loading";
-        ?{ update counters set n = n + 1 where id = 1 };
+        ?{`update counters set n = n + 1 where id = 1`}.run();
         @status = "done";
     }
 }
 <p id="s">${@status}</p>
-<button id="b" onclick=bump()>go</button>
+<button id="b" onclick={ bump() !{ _ :> return }; }>go</button>
 </program>

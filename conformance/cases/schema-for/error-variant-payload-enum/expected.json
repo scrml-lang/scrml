@@ -1,6 +1,6 @@
 {
   "id": "schema-for-error-variant-payload-enum",
-  "description": "§41.15.6 (a) compile-time rejection — the Job struct has a field (result) typed as a PAYLOAD-bearing enum (JobResult = { Ok(integer), Err(string) } — variants carry payload data). v1.0 does not lower payload enums to SQL (JSON-column vs separate-table-join is deferred to v1.next), so it rejects with E-SCHEMAFOR-VARIANT-PAYLOAD-ENUM-V1 to surface the design tension rather than silently discard payload data. Contrast the happy-enum-lowering case: a BARE-variant enum (no payloads) DOES lower to oneOf([...]).",
+  "description": "§41.15.6 (a) compile-time rejection — the Job struct has a field (result) typed as a PAYLOAD-bearing enum (JobResult = { Ok(value: int), Err(message: string) } — variants carry payload data). v1.0 does not lower payload enums to SQL (JSON-column vs separate-table-join is deferred to v1.next), so it rejects with E-SCHEMAFOR-VARIANT-PAYLOAD-ENUM-V1 to surface the design tension rather than silently discard payload data. Contrast the happy-enum-lowering case: a BARE-variant enum (no payloads) DOES lower to oneOf([...]). (S489, lane s489-conf-stale: the payload fields are named — `{ Ok(value: int), Err(message: string) }`; they were positional (`Ok(integer)`), which §14.4 does not admit: \"A variant with `(field:type, ...)` is a payload variant. Each named field has a type annotation.\" The subject (a payload enum in a schemaFor struct) is unchanged.)",
   "language-version": "1.0",
   "source-test": "compiler/tests/unit/schema-for.test.js",
   "spec": "§41.15",
