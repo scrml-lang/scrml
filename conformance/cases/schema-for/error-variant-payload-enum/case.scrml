@@ -1,7 +1,7 @@
 ${
   import { schemaFor } from 'scrml:data';
 
-  type JobResult:enum = { Ok(integer), Err(string) }
+  type JobResult:enum = { Ok(value: int), Err(message: string) }
 
   type Job:struct = {
     name:   string req

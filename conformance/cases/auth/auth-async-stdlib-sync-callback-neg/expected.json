@@ -8,5 +8,16 @@
   "expect": {
     "codes": ["E-ASYNC-STDLIB-IN-SYNC-CALLBACK"],
     "notCodes": []
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-PA-002=1",
+          "missing:E-ASYNC-STDLIB-IN-SYNC-CALLBACK"
+        ]
+      }
+    }
   }
 }

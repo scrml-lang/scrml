@@ -12,8 +12,8 @@ function loadUser(id: number) -> User | not {
 </>
 
 function showSecond() {
-    @userId = 2
-    <#userReq>.refetch()
+    @userId = 2;
+    <#userReq>.refetch();
 }
 
 <button id="again" onclick=showSecond()>user 2</button>
