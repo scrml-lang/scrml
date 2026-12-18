@@ -5496,11 +5496,11 @@ describe("§38l #2325 r7 — the superset reading is one token scan: every name 
     forof_str: 'for (const [w = "]", v] of s) {} return 1',
     kw_arr_charcode: 'const [w = s["]"], v] = s; return w',
     // finding 3: whitespace kinds after the name; `* /` inside a comment
-    nbsp: "let a = 1, v = 2; return a",
+    nbsp: "let a = 1, v\u00a0= 2; return a",
     vtab: "let a = 1, v\u000b= 2; return a",
     ff: "let a = 1, v\f= 2; return a",
-    feff: "let a = 1, v﻿= 2; return a",
-    ls2028: "let a = 1, v return a",
+    feff: "let a = 1, v\ufeff= 2; return a",
+    ls2028: "let a = 1, v\u2028return a",
     cmt_fakeclose: "let a = 1, /* x * / y */ v = 2; return a",
     cmt_fakeclose_kw: "const /* x * / y */ v = 2; return 1",
     // NIT: a typed pattern / name
@@ -5556,19 +5556,19 @@ describe("§38l #2325 r7 — the superset reading is one token scan: every name 
   });
 
   test("the review's whitespace / unicode boundaries: U+2029, U+3000, U+200B and a CR alone are run boundaries; ZWNJ / ZWJ / a unicode letter are not", () => {
-    for (const [label, ws] of [["U+2029", " "], ["U+3000", "　"], ["U+200B", "​"], ["CR", "\r"], ["U+1680", " "]]) {
+    for (const [label, ws] of [["U+2029", "\u2029"], ["U+3000", "\u3000"], ["U+200B", "\u200b"], ["CR", "\r"], ["U+1680", "\u1680"]]) {
       refused(label, F(`let a = 1, v${ws}= 2; return a`));
     }
     // a run continued by an ID character is another name, not `v`: written (no other name is the cell)
-    for (const [label, tail] of [["ZWNJ", "‌"], ["ZWJ", "‍"], ["e-acute", "é"], ["digit", "1"], ["dollar", "$"], ["underscore", "_"]]) {
+    for (const [label, tail] of [["ZWNJ", "\u200c"], ["ZWJ", "\u200d"], ["e-acute", "\u00e9"], ["digit", "1"], ["dollar", "$"], ["underscore", "_"]]) {
       for (const twin of [false, true]) {
         const r = run(P(`<button onclick=\${ () => { f("let a = 1, v${tail} = 2") } }>b</button>`), twin);
         expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
         expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, true]);
       }
     }
-    // a unicode letter BEFORE the name likewise: `év` is not `v`
-    const r = run(P(`<button onclick=\${ () => { f("let a = 1, év = 2") } }>b</button>`), true);
+    // a unicode letter BEFORE the name likewise: `\u00e9v` is not `v`
+    const r = run(P(`<button onclick=\${ () => { f("let a = 1, \u00e9v = 2") } }>b</button>`), true);
     expect(/<v[:=]/.test(r.output)).toBe(true);
   });
 

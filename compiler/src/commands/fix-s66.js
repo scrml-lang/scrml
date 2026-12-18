@@ -1000,7 +1000,7 @@ function literalHiddenBinders(raw) {
  */
 const SUPERSET_BINDER_KW = new Set([...TEXT_BINDER_KW.decl, ...TEXT_BINDER_KW.fn, ...TEXT_BINDER_KW.catch, "class", "type"]);
 /** An identifier-character run: JS IdentifierName characters (Unicode ID_Continue — ID_Start included — `$`, ZWNJ, ZWJ). */
-const ID_RUN = /[\p{ID_Continue}$‌‍]+/gu;
+const ID_RUN = /[\p{ID_Continue}$\u200C\u200D]+/gu;
 
 /**
  * The CONSERVATIVE SUPERSET reading of a piece of TEXT impl#1 holds unparsed (#2325 r3 — a `bare-expr`'s
