@@ -2110,6 +2110,20 @@ ${
                     // a reserved `_scrml_` / `__scrml_` one is refused at the import (§47.1.1),
                     // as a declaration's is, not only at a use
                     if (n.name != n.orig) st = reservedName(st, f.path, n.span, n.name);
+                    // s489 (§4.15; ruling:user-voice-scrml.md-S489-reserve-struct / -reserve-int /
+                    // -reserve-number-string-bool) — an import that binds a TYPE under the local name `struct`,
+                    // `int`, `number`, `string` or `bool` (as written, reservedTypeName) or a user DECLARATION under
+                    // one of those names in any case (reservedTypeWord, §24.4) — `import { Foo as struct }` — puts
+                    // a user type of that name in this file's scope, as `type struct …` / `<struct …>` would:
+                    // E-NAME-COLLIDES-RESERVED at the import. A function or constant so bound is no type: not covered.
+                    if (target != "") {
+                        for (const e of tableEntries(exps, target, n.orig, n.name)) {
+                            if ((e.kind == NameKind.KType && reservedTypeName(n.name)) || (e.kind == NameKind.KDecl && reservedTypeWord(n.name))) {
+                                st = addDiag(st, f.path, n.span, "E-NAME-COLLIDES-RESERVED", "`import { " + n.orig + importAsShown(n) + " }` binds `" + n.name + "` in this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): an imported type or declaration is a type in scope, so it would change what `:" + n.name.toLowerCase() + "` means here. Import it under another name (`import { " + n.orig + " as " + n.orig + "T }`)");
+                                break;
+                            }
+                        }
+                    }
                     if (target != "" && tableHas(exps, target, n.orig)) {
                         if (mine.indexOf(n.name) >= 0) {
                             st = addDiag(st, f.path, n.span, "E-SCOPE-010", "`" + n.name + "` is imported from `" + imp.from + "` and also declared in this file — a name is bound once in file scope (duplicate binding in file scope, §7.6); rename one, drop the import, or import it under another name (`import { " + n.orig + " as " + n.orig + "2 } from \"" + imp.from + "\"`)");
@@ -2157,6 +2171,12 @@ ${
 
     // s475 — how an earlier import that bound a local name is shown: `orig` from `from`, or (orig
     // "*", linkage) the namespace of `from`.
+    // s489 — ` as x` when an import entry is aliased, else nothing.
+    fn importAsShown(n: AImportName) -> string {
+        if (n.name == n.orig) return "";
+        return " as " + n.name;
+    }
+
     fn importedShown(orig: string, from: string) -> string {
         if (orig == "*") return "as the namespace of `" + from + "` (`import * as …`)";
         return "`" + orig + "` from `" + from + "`";
@@ -3127,6 +3147,9 @@ ${
             // … makes the opener a declaration (§66.2.2 …), and a declaration named `endpoint`
             // is `E-NAME-COLLIDES-RESERVED` (§4.15)" — said in the author's terms
             st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "`<endpoint>` with a typed attribute (`name:type=…`) — a typed attribute makes this a declaration (§66.2.2), and `endpoint` is a reserved scrml structural-element name (§4.15); an `<endpoint>` opener carries path/method/accepts/cors only (§61.2 `endpoint-attrs ::= path-attr method-attr accepts-attr cors-attr?`). Remove the `:type` from the attribute, or remove the attribute");
+        } else if (reservedTypeWord(d.name)) {
+            // s489 (ruling:user-voice-scrml.md-S489-reserve-struct / -reserve-int / -reserve-number-string-bool)
+            st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "a declaration named `" + d.name + "` takes a reserved name — " + reservedTypeWhy(d.name) + " (§4.15, compared lowercase per §24.4: a user declaration, a cell or a component may not be named `struct`, `int`, `number`, `string` or `bool`): a declaration is a type in scope, so it could change what `:" + d.name.toLowerCase() + "` means in a type position. Rename the declaration");
         } else if (reservedElementName(d.name)) {
             st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "`<" + d.name + ">` is a reserved scrml structural-element name (§4.15, §24.4: a user declaration named `engine`, `match`, `each`, `errors`, `render`, `page`, `onMount`, `md`, `schema`, `db`, … is E-NAME-COLLIDES-RESERVED) — a use `<" + d.name + ">` names the structural element, not this declaration. Rename the declaration");
         }
@@ -3174,8 +3197,32 @@ ${
             "md"           :> true,
             "schema"       :> true,
             "db"           :> true,
-            _              :> false
+            _              :> reservedTypeWord(name)
         };
+    }
+
+    // s489 — the built-in type words §4.15 reserves (E-NAME-COLLIDES-RESERVED), compared lowercase per §24.4 for a
+    // user declaration, a cell or a component (reservedElementName above takes them in): `struct` — the §66.2.2
+    // declaration marker (ruling:user-voice-scrml.md-S489-reserve-struct, owner verbatim "reserve struct, per your
+    // rec"); `int` (ruling:user-voice-scrml.md-S489-reserve-int, "int too, same rule"); `number`, `string`, `bool`
+    // (ruling:user-voice-scrml.md-S489-reserve-number-string-bool, "number, string and bool too, same rule").
+    // Reserved because a declaration of that name is a type in scope (declTypeNamed), so one declaration, possibly in
+    // another file, could quietly change what `<x:struct>` / `<x:int>` means. No other built-in type name is ruled.
+    fn reservedTypeWord(name: string) -> boolean {
+        const t: string = name.toLowerCase();
+        return t == "struct" || t == "int" || t == "number" || t == "string" || t == "bool";
+    }
+
+    // s489 — the same words as a `type` NAME (`type struct:enum = { … }`, `type int = number`) or as the local name
+    // of an imported type (`import { Foo as struct }`): refused as written, case-sensitively — type names resolve
+    // case-sensitively, so `type Struct` / `type Int` rebind nothing (§4.15, the S489 rulings above).
+    fn reservedTypeName(name: string) -> boolean {
+        return name == "struct" || name == "int" || name == "number" || name == "string" || name == "bool";
+    }
+
+    fn reservedTypeWhy(name: string) -> string {
+        if (name.toLowerCase() == "struct") return "`struct` is the declaration marker (`<x:struct>…</>`, §66.2.2)";
+        return "`" + name.toLowerCase() + "` is a built-in type (§14)";
     }
 
     // s442: a declaration with typed attributes or a `renders` written inside
@@ -5705,17 +5752,13 @@ ${
         return "";
     }
 
-    // s489 — is `t` the `struct` declaration marker (`<card:struct>`, §66.2.2)?
-    // s489 lane s489-analyze-d (#2337 review LOW-A) — INTERIM (g-boot-user-type-named-struct-s489): not when a
-    // user type named `struct` is in scope in `te.file` (declared there or imported — `type struct:enum = { A, B }`):
-    // the bootstrap accepts that declaration and resolveTypeName lets a user type in scope win, so `<x:struct=.A/>`
-    // is a cell of the author's type, not the marker given an own value. Whether the SPEC reserves `struct` (and
-    // `int`, …) as a `type` name is an owner question; the known-gaps entry carries both readings.
-    fn structMarkerTy(te: TypeEnv, t: AType | not) -> boolean {
+    // s489 — is `t` the `struct` declaration marker (`<card:struct>`, §66.2.2)? Always, by spelling: `struct` is
+    // reserved (§4.15; ruling:user-voice-scrml.md-S489-reserve-struct), so no user type or declaration of that name
+    // is in scope — `type struct …`, a type imported as `struct` and a declaration named `struct` are each
+    // E-NAME-COLLIDES-RESERVED. (Supersedes the INTERIM skip of lane s489-analyze-d, g-boot-user-type-named-struct-s489.)
+    fn structMarkerTy(t: AType | not) -> boolean {
         if (t is not) return false;
-        if (aTypeName(t) != "struct") return false;
-        if (stubNamed(te, "struct") is given) return false;
-        return declTypeNamed(te, "struct") is not;
+        return aTypeName(t) == "struct";
     }
 
     fn hasFlag(mods: AAttr[], name: string) -> boolean {
@@ -5748,7 +5791,7 @@ ${
         let seqRep = false;
         let resolved = true;
         let origin: TypeOrigin = TypeOrigin.Written;
-        if ((where == 1 || where == 3) && structMarkerTy(te, aty)) {
+        if ((where == 1 || where == 3) && structMarkerTy(aty)) {
             // s489 (#2321 r1 review aside) — `<sub:struct>` is the §66.2.2 declaration marker ("A pure container
             // with neither an own value nor a typed attribute spells its kind explicitly: `<name:struct>…</>`"),
             // legal on a child declaration (§66.4 rule 2: a child field is "a state kind in its own right"), never a
@@ -7934,7 +7977,9 @@ ${
                 if (isNestedUserDecl(d)) {
                     // a user declaration (stubbed by withNestedStubs), not a field
                 } else {
-                    if (reservedElementName(d.name)) {
+                    if (reservedTypeWord(d.name)) {
+                        st = addDiag(st, te.file, d.span, "E-NAME-COLLIDES-RESERVED", "a cell named `" + d.name + "` takes a reserved name — " + reservedTypeWhy(d.name) + " (§4.15, compared lowercase per §24.4: a cell, like a user declaration, may not be named `struct`, `int`, `number`, `string` or `bool`). Rename the cell");
+                    } else if (reservedElementName(d.name)) {
                         st = addDiag(st, te.file, d.span, "E-NAME-COLLIDES-RESERVED", "a cell named `" + d.name + "` takes a reserved scrml structural-element name (§4.15: a cell, like a user declaration, may not be named `engine`, `match`, `each`, `errors`, `render`, `page`, `theme`, `defaults`, `md`, `schema`, `db`, … — compared lowercase, §24.4). Rename the cell");
                     }
                     // s483 (Q21 lane 1): a program cell is no declaration that defines fields
@@ -44120,7 +44165,7 @@ ${
     }
 
     fn checkScopes(files: FileAst[], t: Tables, lk: Linkage) -> Diag[] {
-        let out: Diag[] = dupFields(files, t, lk).concat(dupDecls(files, t, lk)).concat(builtinRedeclares(t)).concat(fileNameClashes(files, t, lk)).concat(dupFns(t)).concat(reservedFns(t)).concat(dupHandles(files, t, lk));
+        let out: Diag[] = dupFields(files, t, lk).concat(dupDecls(files, t, lk)).concat(builtinRedeclares(t)).concat(fileNameClashes(files, t, lk)).concat(dupFns(t)).concat(reservedFns(t)).concat(dupHandles(files, t, lk)).concat(reservedTypeNames(files));
         for (const f of files) {
             for (const af of allFnItems(f.items)) {      // s477: a nested function's body too
                 out = out.concat(dupParams(f.path, af.params));
@@ -44942,6 +44987,22 @@ ${
     // program declares — file-scope or nested (§7.3.1) — in a user or stdlib file.
     // (`match` is not reserved as a function name: §18.2 lists `function match(a, b)` as
     // the identifier; `render` / `log` / `print` are shadowable built-ins, W-*-SHADOWED.)
+    // s489 (§4.15; ruling:user-voice-scrml.md-S489-reserve-struct / -reserve-int / -reserve-number-string-bool) — a
+    // `type` declaration named `struct`, `int`, `number`, `string` or `bool` (any kind, an alias included; any
+    // scope — file scope, a `<program>` body, a logic block) is E-NAME-COLLIDES-RESERVED: a user type in scope wins
+    // in a type position (resolveTypeName), so it would rebind the marker / the built-in type.
+    fn reservedTypeNames(files: FileAst[]) -> Diag[] {
+        let out: Diag[] = [];
+        for (const f of files) {
+            for (const td of typeItems(f.items)) {
+                if (reservedTypeName(td.name)) {
+                    out = out.concat([mkDiag(f.path, td.span, "E-NAME-COLLIDES-RESERVED", "`type " + td.name + "` — " + reservedTypeWhy(td.name) + ", a reserved name a `type` may not take (§4.15): a user type in scope wins in a type position, so it would change what `:" + td.name + "` means wherever it is in scope. Rename the type")]);
+                }
+            }
+        }
+        return out;
+    }
+
     fn reservedFns(t: Tables) -> Diag[] {
         let out: Diag[] = [];
         for (const f of t.fns) {

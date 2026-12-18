@@ -293,51 +293,51 @@ describe("a `:struct` child field is the declaration marker, not an unknown type
   });
 });
 
-// lane s489-analyze-d (#2337 review LOW-A) — INTERIM (g-boot-user-type-named-struct-s489): the bootstrap accepts
-// `type struct:enum = { A, B }`, and a user type in scope wins in type position (resolveTypeName), so `<x:struct=.A/>`
-// is a cell of that enum, not the `:struct` marker given an own value. It compiled before #2337 at file scope (read as
-// `@x == .A`); #2337 refused it with the marker message. The child-field form was refused before #2337 too (the
-// marker's nested-field refusal). Both now compile. Whether the SPEC reserves `struct` as a `type` name is the owner's.
-describe("a user type named `struct` in scope is the author's type, not the `:struct` marker (INTERIM)", () => {
+// lane s489-reserve-struct — the INTERIM of lane s489-analyze-d (a user type named `struct` in scope turned the `:struct`
+// marker reading off, g-boot-user-type-named-struct-s489) is superseded: `struct` is reserved (§4.15,
+// ruling:user-voice-scrml.md-S489-reserve-struct, owner verbatim "reserve struct, per your rec"), so no user type or
+// declaration named `struct` can be in scope. `type struct …`, a type imported as `struct` and a declaration named
+// `struct` are each E-NAME-COLLIDES-RESERVED; `:struct` is always the marker. The full reservation (`struct`, `int`,
+// `number`, `string`, `bool`) is pinned in reserved-type-words-s489.test.js.
+describe("`struct` is reserved: a user type / declaration named `struct` is refused, and `:struct` is always the marker", () => {
   const TS = "type struct:enum = { A, B }\n";
-  test("file scope, a `<program>` body, `let`, `export`: compiles", () => {
+  const R = "E-NAME-COLLIDES-RESERVED";
+  test("`type struct:enum` is refused at the type, in every scope the INTERIM pinned", () => {
     for (const src of [
-      `${TS}<x:struct=.A/>\n<program>\n<p>\${@x == .A ? "a" : "b"}</p>\n</program>\n`,
-      `${TS}let <x:struct=.A/>\n<program>\n<p>\${@x == .A ? "a" : "b"}</p>\n</program>\n`,
-      `${TS}export <x:struct=.A/>\n<program>\n<p>hi</p>\n</program>\n`,
-      `${TS}<program>\n<x:struct=.A/>\n<p>\${@x == .A ? "a" : "b"}</p>\n</program>\n`,
+      `${TS}<x:struct/>\n<program>\n<p>hi</p>\n</program>\n`,
+      `${TS}let <x:struct/>\n<program>\n<p>hi</p>\n</program>\n`,
+      `${TS}<program>\n<x:struct/>\n<p>hi</p>\n</program>\n`,
     ]) {
-      const r = fe(src);
-      expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
-      expect(r.core).toBeTruthy();
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual([R]);
+      expect(src.slice(r[0].span.start)).toMatch(/^type struct:enum/);
     }
   });
-  test("a child field (`<sub:struct=.A/>` in a declaration's body): compiles", () => {
-    const src = `${TS}<card t:string="x">\n<sub:struct=.A/>\n</>\nrenders <p>\${t}</p>\n<program>\n<card/>\n</program>\n`;
-    const r = fe(src);
-    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
-    expect(r.core).toBeTruthy();
+  test("with the type refused, `<x:struct=.A/>` is the marker given an own value (no user type is in scope)", () => {
+    const r = errs(`${TS}<x:struct=.A/>\n<program>\n<p>hi</p>\n</program>\n`);
+    expect(r.map((d) => d.code).sort()).toEqual([U, R]);
+    expect(r.find((d) => d.code === U).message).toContain("`<x:struct=…>` gives an own value to the `:struct` marker");
   });
-  test("the cell is typed by the author's enum: a value outside it is refused, not a marker message", () => {
-    const r = errs(`${TS}<x:struct=5/>\n<program>\n<p>\${@x}</p>\n</program>\n`);
-    expect(r.length).toBeGreaterThan(0);
-    for (const d of r) expect(d.message).not.toContain("`:struct` marker");
+  test("a child field `<sub:struct=.A/>` with `type struct` declared: the type refused, the field read as the marker", () => {
+    const r = errs(`${TS}<card t:string="x">\n<sub:struct=.A/>\n</>\nrenders <p>\${t}</p>\n<program>\n<card/>\n</program>\n`);
+    expect(r.map((d) => d.code).sort()).toEqual([U, R]);
+    expect(r.find((d) => d.code === U).message).toContain("`<sub:struct=…>` gives an own value to the `:struct` marker");
   });
-  test("an imported user type named `struct` is in scope too", () => {
+  test("an imported user type named `struct` is refused at the import and at its declaration", () => {
     const lib = { path: "lib.scrml", src: "${ export type struct:enum = { A, B } }\n" };
-    const src = `<program>\n\${ import { struct } from './lib.scrml'; }\n<x:struct=.A/>\n<p>\${@x == .A ? "a" : "b"}</p>\n</program>\n`;
-    const r = frontEnd(mods, [lib, { path: ENTRY, src }], ENTRY);
-    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
+    const src = `<program>\n\${ import { struct } from './lib.scrml'; }\n<x:struct/>\n<p>hi</p>\n</program>\n`;
+    const r = frontEnd(mods, [lib, { path: ENTRY, src }], ENTRY).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([R, R]);
+    expect(r.map((d) => d.file).sort()).toEqual([ENTRY, "lib.scrml"]);
   });
-  test("a user DECLARATION named `struct` is a type in scope too: a child field `:struct` is typed by it, as `:foo` is", () => {
+  test("a user DECLARATION named `struct` is refused; a child field `:struct` is the marker, not typed by it", () => {
     const card = (decl, body) => `${decl}<card t:string="x">\n${body}\n</>\nrenders <p>\${t}</p>\n<program>\n<card/>\n</program>\n`;
     expect(errs(card(`<foo a:int=1/>\n`, `<sub:foo/>`))).toEqual([]);
-    expect(errs(card(`<struct a:int=1/>\n`, `<sub:struct/>`))).toEqual([]);
     const r = errs(card(`<struct a:int=1/>\n`, `<sub:struct=5/>`));
-    expect(r.map((d) => d.code)).toEqual(["E-TYPE-031"]);
-    expect(r[0].message).not.toContain("`:struct` marker");
+    expect(r.map((d) => d.code).sort()).toEqual([U, R]);
+    expect(r.find((d) => d.code === U).message).toContain("`<sub:struct=…>` gives an own value to the `:struct` marker");
   });
-  test("controls: no user `struct` type → the marker message, at file scope and on a child field", () => {
+  test("controls: no user `struct` type → the marker message, at file scope and on a child field (unchanged)", () => {
     for (const [src, n] of [
       [`<x:struct=5/>\n<program>\n<p>hi</p>\n</program>\n`, "x"],
       [`<card t:string="x">\n<sub:struct=5/>\n</>\nrenders <p>\${t}</p>\n<program>\n<card/>\n</program>\n`, "sub"],
@@ -347,14 +347,11 @@ describe("a user type named `struct` in scope is the author's type, not the `:st
       expect(r[0].message).toContain("`<" + n + ":struct=…>` gives an own value to the `:struct` marker");
     }
   });
-  test("`type Struct` (capital) does not shadow the marker; `:Struct` is the author's type", () => {
+  test("`type Struct` (capital) is not reserved as a type name and does not shadow the marker (unchanged)", () => {
     const TC = "type Struct:enum = { A, B }\n";
     const m = errs(`${TC}<x:struct=5/>\n<program>\n<p>hi</p>\n</program>\n`);
     expect(m.map((d) => d.code)).toEqual([U]);
     expect(m[0].message).toContain("`<x:struct=…>` gives an own value to the `:struct` marker");
-    const c = errs(`${TC}<card t:string="x">\n<sub:struct=5/>\n</>\nrenders <p>\${t}</p>\n<program>\n<card/>\n</program>\n`);
-    expect(c.map((d) => d.code)).toEqual([U]);
-    expect(c[0].message).toContain("`<sub:struct=…>` gives an own value to the `:struct` marker");
     expect(errs(`${TC}<x:Struct=.A/>\n<program>\n<p>\${@x == .A ? "a" : "b"}</p>\n</program>\n`)).toEqual([]);
   });
 });

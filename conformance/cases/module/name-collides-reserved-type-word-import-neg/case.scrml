@@ -1,0 +1,4 @@
+<program>
+    ${ import { Foo as struct, Bar as int, Baz as number, Qux as string, Quux as bool, card as Int } from './lib.scrml'; }
+    <p>hi</p>
+</program>

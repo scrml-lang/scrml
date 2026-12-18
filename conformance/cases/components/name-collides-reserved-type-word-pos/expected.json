@@ -1,0 +1,14 @@
+{
+  "id": "components-name-collides-reserved-type-word-pos",
+  "description": "§4.15 (S489) — what the built-in type-word reservation does NOT cover compiles clean: a child field named `struct` / `string` (read `@card.struct`, not a cell — the S480 rule), and a capitalised `type Struct` / `type Int` (type names are compared as written).",
+  "language-version": "1.0",
+  "spec": "§4.15, §24.4",
+  "provenance": "ruling:user-voice-scrml.md-S489-reserve-struct (\"reserve struct, per your rec\"); ruling:user-voice-scrml.md-S489-reserve-int (\"int too, same rule\"); ruling:user-voice-scrml.md-S489-reserve-number-string-bool (\"number, string and bool too, same rule\")",
+  "rationale": "§4.15 (S489 bullet), site 4: \"Not covered: a child field of a declaration (`<card:struct><struct:int=1/></card>`, read `@card.struct`)\"; site 2: a `type` name is \"Compared as written … `type Struct` / `type Int` rebind nothing and are not refused\".",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-NAME-COLLIDES-RESERVED"
+    ]
+  }
+}
