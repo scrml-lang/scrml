@@ -1,0 +1,35 @@
+{
+  "id": "module-name-collides-reserved-type-word-reexport-neg",
+  "description": "§4.15 (S489) — a named re-export that binds a reserved built-in type word to a type (`Foo as struct`, `Bar as int`, `Baz as number`, `Qux as string`, `Quux as bool`, as written) or to a user declaration (`card as Int`, compared lowercase) is E-NAME-COLLIDES-RESERVED at the re-export, once per binding.",
+  "language-version": "1.0",
+  "spec": "§4.15, §24.4, §34",
+  "provenance": "ruling:user-voice-scrml.md-S489-reserve-reexports (\"refuse re-exports\"); ruling:user-voice-scrml.md-S489-reserve-struct (\"reserve struct, per your rec\"); ruling:user-voice-scrml.md-S489-reserve-int (\"int too, same rule\"); ruling:user-voice-scrml.md-S489-reserve-number-string-bool (\"number, string and bool too, same rule\")",
+  "rationale": "§4.15 (S489 bullet), site 3: \"A named re-export that binds one of the words by the same comparison (a type as written, a user declaration lowercase) is refused too, reported at the re-export in the re-exporting file\".",
+  "expect": {
+    "codes": [
+      "E-NAME-COLLIDES-RESERVED"
+    ],
+    "codeCounts": {
+      "E-NAME-COLLIDES-RESERVED": 6
+    },
+    "severity": {
+      "E-NAME-COLLIDES-RESERVED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reserved-type-words-unemitted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-NAME-COLLIDES-RESERVED' fired 0 time(s), expected exactly 6",
+          "emitted:E-IMPORT-001=1",
+          "emitted:E-IMPORT-004=1",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=1",
+          "missing:E-NAME-COLLIDES-RESERVED",
+          "severity:code 'E-NAME-COLLIDES-RESERVED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

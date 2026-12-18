@@ -35,10 +35,10 @@ describe("item 1 — an `<engine>` in a fenced declaration body: E-COMPONENT-ENG
     const es = errs(`<cfg title:string="t" single>\n  <engine/>\n</>\n<program>\n<p>\${@cfg.title}</p>\n</program>\n`);
     expect(es.map((d) => d.code)).toEqual(["E-DECL-STATE-CHILD"]);
     expect(es[0].message).toContain("`<engine>` in `<cfg>`");
-    // r2: the message claims only what fired — the body is within a declaration marked `single` —
-    // never that it has one instance (multiplicity is not tracked through markup; the review's a11)
-    expect(es[0].message).toContain("within a declaration marked `single`, §66.13.3");
-    expect(es[0].message).not.toContain("one instance");
+    // s489-parse-c: multiplicity is threaded through markup (parse.scrml Mult), so a file-scope
+    // `single` declaration is KNOWN to have one instance, and the message says so (r2 claimed only
+    // the marking, "within a declaration marked `single`", while it was not tracked)
+    expect(es[0].message).toContain("`<cfg>` is a declaration marked `single`, which has one instance, §66.13.4");
     expect(es[0].message).not.toContain("an `<engine>` element, which is one");
   });
   test("a `:struct` `single` declaration — E-DECL-STATE-CHILD", () => {
@@ -126,10 +126,22 @@ describe("r1 LOW-1 — in a nested `<program>`'s `${ … }`, only `when message 
   });
 });
 
-describe("r2 — an `<engine>` element owner is not read as single (r1 LOW-2 reverted): E-COMPONENT-ENGINE-SCOPE, every file refused", () => {
+// s489-parse-c (#2332 r1 review MED-1 root) — the r2 pins below were INTERIM (multiplicity was not
+// tracked through markup, so an `<engine>`-element owner could not be read as single without dropping
+// the required E-COMPONENT-ENGINE-SCOPE in a1 / a3). Multiplicity is now threaded (parse.scrml `Mult`):
+// an `<engine>` element standing in one instance is one (§34 E-COMPONENT-ENGINE-SCOPE: "or an
+// `<engine>` element, which is one (§66.13.3)"), so e14 / e01 / e16 are E-DECL-STATE-CHILD; a1 / a3 /
+// e32 keep E-COMPONENT-ENGINE-SCOPE; a11 is E-COMPONENT-ENGINE-SCOPE (§66.13.4). Every file stays
+// refused. More pins: parse-multiplicity-s489.test.js.
+describe("s489-parse-c — an `<engine>` element owner is single where it stands in one instance; every file refused", () => {
   const scope = (r) => {
     expect(errCodes(r)).toContain("E-COMPONENT-ENGINE-SCOPE");
     expect(errCodes(r)).not.toContain("E-DECL-STATE-CHILD");
+    expect(r.core).toBeFalsy();
+  };
+  const one = (r) => {
+    expect(errCodes(r)).toContain("E-DECL-STATE-CHILD");
+    expect(errCodes(r)).not.toContain("E-COMPONENT-ENGINE-SCOPE");
     expect(r.core).toBeFalsy();
   };
   const inner = `<sub:struct>\n    let <x:int=0/>\n    <engine/>\n  </>`;
@@ -139,27 +151,26 @@ describe("r2 — an `<engine>` element owner is not read as single (r1 LOW-2 rev
   test("the r1 review's a3: an `<engine>` element in an `<each>` row", () => {
     scope(front(`<program>\n    <items:int=0/>\n    <ul>\n        <each in=@items as it>\n            <engine name="E">\n                ${inner}\n            </engine>\n        </each>\n    </ul>\n</program>\n`));
   });
-  test("the r1 review's e32: the star form `<*engine>`", () => {
+  test("the r1 review's e32: the star form `<*engine>` is no `<engine>` element", () => {
     scope(front(`<program>\n<*engine>\n  ${inner}\n</>\n<p>x</p>\n</program>\n`));
   });
-  test("the review's e14 (in a `<program>`)", () => {
-    scope(front(`<program>\n<engine name="E">\n  ${inner}\n</engine>\n<p>x</p>\n</program>\n`));
+  test("the review's e14 (in a `<program>`): E-DECL-STATE-CHILD", () => {
+    one(front(`<program>\n<engine name="E">\n  ${inner}\n</engine>\n<p>x</p>\n</program>\n`));
   });
-  test("the review's e01 (at the file top level)", () => {
-    scope(front(`<engine name="E">\n  ${inner}\n</engine>\n<program>\n<p>x</p>\n</program>\n`));
+  test("the review's e01 (at the file top level): E-DECL-STATE-CHILD", () => {
+    one(front(`<engine name="E">\n  ${inner}\n</engine>\n<program>\n<p>x</p>\n</program>\n`));
   });
-  test("the review's e16 (a valueless `<sub title:string=\"t\">`)", () => {
-    scope(front(`<program>\n<engine name="E">\n  <sub title:string="t">\n    <engine/>\n  </>\n</engine>\n<p>x</p>\n</program>\n`));
+  test("the review's e16 (a valueless `<sub title:string=\"t\">`): E-DECL-STATE-CHILD", () => {
+    one(front(`<program>\n<engine name="E">\n  <sub title:string="t">\n    <engine/>\n  </>\n</engine>\n<p>x</p>\n</program>\n`));
   });
-  test("the same declaration in a plain element: E-COMPONENT-ENGINE-SCOPE", () => {
+  test("the same declaration in a plain element is its own, multi-instance: E-COMPONENT-ENGINE-SCOPE", () => {
     expect(codes(`<program>\n<div>\n  ${inner}\n</div>\n<p>x</p>\n</program>\n`)).toContain("E-COMPONENT-ENGINE-SCOPE");
   });
-  test("the r1 review's a11: a `single` declaration in a multi-instance component's state-child body — E-DECL-STATE-CHILD (multiplicity is lost through the state-child body); the message makes no one-instance claim", () => {
+  test("the r1 review's a11: a `single` declaration in a multi-instance component's state-child body is inside N instances — E-COMPONENT-ENGINE-SCOPE (§66.13.4), naming `<comp>`", () => {
     const r = front(`<program>\n    type Phase:enum = { Idle, Done }\n    <comp:Phase=.Idle>\n        <Idle rule=.Done>\n            <s:struct single>\n                <engine/>\n            </>\n        </>\n        <Done rule=.Idle/>\n    </>\n    <p>x</p>\n</program>\n`);
-    const d = r.diags.find((x) => x.code === "E-DECL-STATE-CHILD");
-    expect(d.message).toContain("`<s>` is within a declaration marked `single`");
-    expect(d.message).not.toContain("one instance");
-    expect(r.core).toBeFalsy();
+    scope(r);
+    const d = r.diags.find((x) => x.code === "E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<s>` is within `<comp>`, a declaration not marked `single`");
   });
 });
 

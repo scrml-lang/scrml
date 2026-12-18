@@ -13219,13 +13219,14 @@ ${
     // literal; a nested tag is markup (a free-text body of its own); `${…}` is
     // an interpolation. A run that is not ONE valid expression is
     // E-UNQUOTED-DISPLAY-TEXT (§4.18.7), suggesting the quoted literal.
-    fn parseCodeBody(mp: MP, tag: string) -> RNodes {
-        return parseCodeBodyX(mp, tag, true);
+    // `ctx` (s489-parse-c): the multiplicity the body's markup stands in (Mult).
+    fn parseCodeBody(mp: MP, tag: string, ctx: Mult) -> RNodes {
+        return parseCodeBodyX(mp, tag, true, ctx);
     }
 
     // `recover`: whether the runaway-literal reading may be taken (off inside
     // runawayDisplayAt's own trials, which read the rest of the body as-is).
-    fn parseCodeBodyX(mp: MP, tag: string, recover: boolean) -> RNodes {
+    fn parseCodeBodyX(mp: MP, tag: string, recover: boolean, ctx: Mult) -> RNodes {
         let m: MP = mp;
         let out: ANode[] = [];
         let going = true;
@@ -13241,7 +13242,7 @@ ${
                 out = out.concat([ri.n]);
                 m = ri.mp;
             } else if (chAt(m, 0) == "<") {
-                const tagNode: RNodeOne = parseMarkupNode(m);
+                const tagNode: RNodeOne = parseMarkupNodeIn(m, ctx, false);
                 out = out.concat([tagNode.n]);
                 m = tagNode.mp;
             } else if (keywordTagAt(m) >= 0) {
@@ -13260,7 +13261,7 @@ ${
                 const ck: RCook = cookRecovered(mAt(m, stop), open + 1, stop);
                 out = out.concat([textNode(ck.mp, open + 1, ck.text)]);
                 m = mBump(ck.mp);
-            } else if (recover && runawayDisplayAt(m, tag)) {
+            } else if (recover && runawayDisplayAt(m, tag, ctx)) {
                 // s471 — the same recovery for a RUNAWAY literal (runawayDisplayAt)
                 const stop2: int = firstBodyCloser(m.src, m.pos + 1, tag);
                 const open2: int = m.pos;
@@ -13336,17 +13337,17 @@ ${
     // clean body means — it moves the report from the cascade
     // (E-UNQUOTED-DISPLAY-TEXT to end of file, then E-PARSE-UNCLOSED for every
     // open element) to the opening `"`, and parsing resumes at the closer.
-    fn runawayDisplayAt(mp: MP, tag: string) -> boolean {
+    fn runawayDisplayAt(mp: MP, tag: string, ctx: Mult) -> boolean {
         if (chAt(mp, 0) != "\"") return false;
         const close: int = displayCloseAt(mp.src, mp.pos);
         if (close < 0) return false;
         const stop: int = firstBodyCloser(mp.src, mp.pos + 1, tag);
         if (stop >= close) return false;
-        const closed: RNodes = parseCodeBodyX(mp, tag, false);
+        const closed: RNodes = parseCodeBodyX(mp, tag, false, ctx);
         if (codeCount(closed.mp.diags, "E-PARSE-UNCLOSED") == codeCount(mp.diags, "E-PARSE-UNCLOSED")) return false;
         const closedHard: int = runawayTrigger(closed.mp.diags) - runawayTrigger(mp.diags);
         const ck: RCook = cookRecovered(mAt(mp, stop), mp.pos + 1, stop);
-        const cut: RNodes = parseCodeBodyX(ck.mp, tag, false);
+        const cut: RNodes = parseCodeBodyX(ck.mp, tag, false, ctx);
         const cutHard: int = 1 + runawayTrigger(cut.mp.diags) - runawayTrigger(mp.diags);
         return closedHard > cutHard;
     }
@@ -13955,15 +13956,20 @@ ${
         return { e: e, mp: mBump(mp) };
     }
 
-    // An element after its opener: children until its closer.
+    // An element after its opener: children until its closer. `ctx` (s489-parse-c): the
+    // multiplicity it stands in — not tracked by this entry (finishElemIn).
     fn finishElem(o: Opener, mp: MP) -> RElem {
+        return finishElemIn(o, mp, multUnknown());
+    }
+
+    fn finishElemIn(o: Opener, mp: MP, ctx: Mult) -> RElem {
         // s473 (§21.3.3 rule 1): a `<host>` is read at an item position only (parseTagItem)
         if (isHostOpener(o)) return refuseHostPlacement(o, mp, "inside another element");
         // s478 — a `<schema>` body is §39.2's declaration language, never markup
         if (isSchemaOpener(o)) return finishSchema(o, mp);
         if (o.vals.length > 0) {
             // s444 Phase B: a validator binds a DECLARATION's own value (§66.4 rule 3) — an element has none
-            return finishElem(noVals(o), mDiag(mp, "E-PARSE-ATTR", "the validator `" + o.vals[0].name + "(…)` is on the element `<" + o.name + ">` — a validator belongs in a declaration's opener, binding its own value (§66.4 rule 3, §55.2)", o.vals[0].span.start, o.vals[0].span.end));
+            return finishElemIn(noVals(o), mDiag(mp, "E-PARSE-ATTR", "the validator `" + o.vals[0].name + "(…)` is on the element `<" + o.name + ">` — a validator belongs in a declaration's opener, binding its own value (§66.4 rule 3, §55.2)", o.vals[0].span.start, o.vals[0].span.end), ctx);
         }
         if (o.typed.length > 0 && o.star) {
             // a typed attribute on `<*x …>` is meaningless — a reference declares nothing
@@ -13979,14 +13985,22 @@ ${
         }
         if (o.selfClosing || isVoidTag(o.name)) return elemFrom(o, [], mp);
         // s478 — a block-form `<match>` (§18.0.1): its body is a list of ARMS
-        if (!o.star && o.name == "match") return finishMatch(o, mp);
+        if (!o.star && o.name == "match") return finishMatch(o, mp, ctx);
         // s487 — an `<onTransition>`'s body is its logic block (§51.0.H)
         if (!o.star && o.name == "onTransition") return finishOnTransition(o, mp);
         if (isRawContentOpener(o)) return finishRaw(o, mp);
         // s472 (S472 ruling Q3): a `<db>` body is a code-default ITEM body
         if (isDbOpener(o)) return finishDb(o, mp);
+        // s489-parse-c — the children's multiplicity (Mult): an `<engine>` element (compared
+        // lowercase, §24.4) is one (§34 E-COMPONENT-ENGINE-SCOPE), and a declaration directly in
+        // its body is its own (`held`); an `<each>`'s children are its ROW (§66.13.4, S439 #10),
+        // but for its `<empty>` (§17.7: it renders when there is no row); any other element's are
+        // where the element is.
+        let kc: KidsCx = { m: ctx, held: false, empty: ctx };
+        if (!o.star && engineName(o.name)) kc = { m: engineMult(ctx), held: true, empty: engineMult(ctx) };
+        if (!o.star && o.name == "each") kc = { m: { k: MultK.Multi, owner: "", why: "an `<each>` row — each row is an instance (§66.13.4, S439 #10)" }, held: false, empty: ctx };
         // FRAGMENT MODE: the children are one level deeper (bounded — no recursion past it)
-        const kids: RNodes = parseKids(fragDepth(mp, 1), o.name);
+        const kids: RNodes = parseKidsIn(fragDepth(mp, 1), o.name, kc);
         return elemFrom(o, kids.nodes, fragDepth(kids.mp, -1));
     }
 
@@ -14055,7 +14069,7 @@ ${
     // position that is not a tag (text, a `${…}`) is not an arm — refused by name;
     // a tag that does not name a variant is the analyzer's (E-MATCH-INVALID-ARM).
     // `<script>` / `<style>` there is refused as everywhere (§4.17).
-    fn finishMatch(o: Opener, mp: MP) -> RElem {
+    fn finishMatch(o: Opener, mp: MP, ctx: Mult) -> RElem {
         let m: MP = mp;
         let arms: ANode[] = [];
         let going = true;
@@ -14081,7 +14095,7 @@ ${
                 if (sh is given) {
                     body = sh;
                 } else if (!ao.selfClosing) {
-                    const kids: RNodes = parseCodeBody(am, ao.name);
+                    const kids: RNodes = parseCodeBody(am, ao.name, ctx);
                     body = kids.nodes;
                     am = kids.mp;
                 }
@@ -14333,8 +14347,17 @@ ${
                  typed: o.typed, attrs: o.attrs, selfClosing: o.selfClosing, short: o.short, vals: [] };
     }
 
-    // Markup children until `</…>` (consumed).
+    // Markup children until `</…>` (consumed). Their multiplicity (s489-parse-c) is not tracked by
+    // this entry (parseKidsIn).
     fn parseKids(mp: MP, tag: string) -> RNodes {
+        return parseKidsIn(mp, tag, { m: multUnknown(), held: false, empty: multUnknown() });
+    }
+
+    // s489-parse-c — the children's multiplicity (finishElemIn): `m` for each child, but `empty` for
+    // an `<empty>` one; `held`: a declaration child stands directly in an `<engine>` element's body.
+    type KidsCx:struct = { m: Mult, held: boolean, empty: Mult }
+
+    fn parseKidsIn(mp: MP, tag: string, kc: KidsCx) -> RNodes {
         let m: MP = mp;
         let out: ANode[] = [];
         let text: string = "";
@@ -14418,7 +14441,7 @@ ${
                     m = fragNodes(mBump(m), 1);
                     text = "";
                 }
-                const rn: RNodeOne = parseMarkupNode(m);
+                const rn: RNodeOne = parseMarkupNodeIn(m, openerNameAt(m) == "empty" ? kc.empty : kc.m, kc.held);
                 out = out.concat([rn.n]);
                 m = fragNodes(rn.mp, 1);
                 textStart = m.pos;
@@ -16005,8 +16028,15 @@ ${
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: tp.diags.concat([d]), file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
-    // A tag in markup position: an element, a `<*x>` reference, or a declaration.
+    // A tag in markup position: an element, a `<*x>` reference, or a declaration. Its multiplicity
+    // (s489-parse-c) is not tracked by this entry (parseMarkupNodeIn).
     fn parseMarkupNode(mp: MP) -> RNodeOne {
+        return parseMarkupNodeIn(mp, multUnknown(), false);
+    }
+
+    // `ctx`: the multiplicity the tag stands in (Mult); `held`: directly in an `<engine>` element's
+    // body (a declaration there is that element's, declBodyMult).
+    fn parseMarkupNodeIn(mp: MP, ctx: Mult, held: boolean) -> RNodeOne {
         if (scriptStyleAt(mp) != "") return refusedNode(refuseScriptStyle(mp), mp.pos);
         const ro: ROpener = parseOpener(mp);
         if (fragOn(ro.mp)) {
@@ -16023,8 +16053,8 @@ ${
         if (isRequestBody(ro.o, ro.mp)) return requestNode(finishRequest(ro.o, ro.mp));
         const k: TagKind = tagKind(ro.o);
         return match k {
-            .IsDecl :> declNode(finishDecl(ro.o, ro.mp, false)),
-            .IsElem :> elemNode(finishElem(ro.o, ro.mp)),
+            .IsDecl :> declNode(finishDeclIn(ro.o, ro.mp, false, false, ctx, held)),
+            .IsElem :> elemNode(finishElemIn(ro.o, ro.mp, ctx)),
             .IsProgram :> markupProgram(ro.o, ro.mp)
         };
     }
@@ -16352,8 +16382,10 @@ ${
     // ---- declarations -------------------------------------------------------
     // After the opener: the body (child fields + state-children), the closer,
     // then an optional `renders <element>`.
+    // `ctx` (s489-parse-c): the multiplicity it stands in — not tracked here (an item position
+    // passes its own, parseTagItem).
     fn finishDecl(o: Opener, mp: MP, exported: boolean) -> RDecl {
-        return finishDeclIn(o, mp, exported, false, false);
+        return finishDeclIn(o, mp, exported, false, multUnknown(), false);
     }
 
     // s489-parse-b — does the opener carry the `single` modifier (§66.13.3)? A bare `single`
@@ -16363,6 +16395,74 @@ ${
             if (a.name == "single") return true;
         }
         return false;
+    }
+
+    // s489-parse-c (#2332 r1 review MED-1) — MULTIPLICITY, threaded through markup: how many
+    // instances a markup position stands in (§66.13.3 "multi-instance unless `single`"; §66.13.4
+    // "`E-COMPONENT-ENGINE-SCOPE` fires when a `single` declaration appears inside a multi-instance
+    // declaration"). It is passed down element children (parseKidsIn), declaration bodies
+    // (parseDeclBody), state-child bodies and `<match>` arms (parseCodeBodyX), `renders` and
+    // `<each>` rows, and it decides an `<engine>` in a valueless or `:struct` body (strayStateChild).
+    //   Single  — one instance, KNOWN: a file's top level or a `<program>` / `<page>` / `<channel>`
+    //             body (its items: one program), and below it the body of a `single` declaration or
+    //             of an `<engine>` element — §34 E-COMPONENT-ENGINE-SCOPE "A `single` declaration —
+    //             or an `<engine>` element, which is one (§66.13.3)" — standing in one instance.
+    //   Multi   — inside N instances, KNOWN: at any depth of the body (its state-child bodies and
+    //             `renders` included) of a declaration not marked `single`, or of an `<each>` row
+    //             (§66.13.4, S439 #10: "An `<each>` row is a multi-instance context"). An `<each>`'s
+    //             `<empty>` body is not a row (it renders when there is none, §17.7): it keeps the
+    //             `<each>`'s own multiplicity.
+    //   Unknown — NOT TRACKED: markup reached through logic (a `${ … }`, a function body, a Tier-0
+    //             `for`), a nested `<program>`'s body, a `<db>` body, a `:`-shorthand body, an
+    //             `<onTransition>` / `<effect>` / `<request>` / `<endpoint>` body, a meta fragment.
+    //             Read as multi-instance (fail closed), and worded so (strayStateChild).
+    //   Marked  — below a declaration marked `single` that stands where multiplicity is Unknown: the
+    //             body is a `single` declaration's (one instance of IT), but whether that declaration
+    //             stands inside N instances is not known. Read as below a `single` declaration (as
+    //             before s489-parse-c), and the message claims only the marking.
+    // `owner`: the declaration whose body sets it ("" for an `<each>` row, an `<engine>` element or a
+    // body's top); `why`: the phrase after "is within".
+    type MultK:enum = { Single, Multi, Unknown, Marked }
+    type Mult:struct = { k: MultK, owner: string, why: string }
+
+    fn multUnknown() -> Mult {
+        return { k: MultK.Unknown, owner: "", why: "" };
+    }
+
+    // an item position (parseTagItem `ctx`): one instance — but a nested `<program>`'s body, which
+    // may stand in markup anywhere (markupProgram), is not tracked
+    fn multItem(ctx: string) -> Mult {
+        if (ctx == "nested") return multUnknown();
+        return { k: MultK.Single, owner: "", why: "the top level of a file or a `<program>` / `<page>` / `<channel>` body" };
+    }
+
+    // The body of a declaration that is no child field (`held`: one directly in an `<engine>`
+    // element's body, which is that element's — `ctx` is already the element's, engineMult).
+    // A child field's body is its owner's (one `single` owner instance holds one of each field).
+    fn declBodyMult(o: Opener, child: boolean, held: boolean, ctx: Mult) -> Mult {
+        if (child || held) return ctx;
+        if (!openerSingle(o)) return { k: MultK.Multi, owner: o.name, why: "`<" + o.name + ">`, a declaration not marked `single`, read as multi-instance (§66.13.3)" };
+        if (ctx.k == MultK.Single) return { k: MultK.Single, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`" };
+        if (ctx.k == MultK.Unknown) return { k: MultK.Marked, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`" };
+        return ctx;
+    }
+
+    // An `<engine>` element's body: one instance where the element stands in one.
+    fn engineMult(ctx: Mult) -> Mult {
+        if (ctx.k == MultK.Single) return { k: MultK.Single, owner: "", why: "an `<engine>` element, a `single` declaration (§66.13.3)" };
+        return ctx;
+    }
+
+    // Is `name` the `<engine>` element's — compared lowercase (§24.4)?
+    fn engineName(name: string) -> boolean {
+        return name.toLowerCase() == "engine";
+    }
+
+    // Where the body of `<tag>` stands, for a message: "`<tag>` is …" / "`<tag>` is within …".
+    fn multPlace(m: Mult, tag: string) -> string {
+        if (m.owner == tag && m.k == MultK.Multi) return "`<" + tag + ">` is a declaration not marked `single`, read as multi-instance (§66.13.3)";
+        if (m.owner == tag && m.k != MultK.Multi) return "`<" + tag + ">` is a declaration marked `single`";
+        return "`<" + tag + ">` is within " + m.why;
     }
 
     // s478 — the zone of a declaration's own refinement (§53.4). A fixed
@@ -16416,8 +16516,9 @@ ${
         };
     }
 
-    // `outerMulti` (read only when `child`): the owner's multiplicity — see parseDeclBody `multi`.
-    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean, outerMulti: boolean) -> RDecl {
+    // `ctx`: the multiplicity the declaration stands in (Mult) — for a child field its owner's body's;
+    // `held`: it stands directly in an `<engine>` element's body (parseKidsIn), as that element's.
+    fn finishDeclIn(o: Opener, mp: MP, exported: boolean, child: boolean, ctx: Mult, held: boolean) -> RDecl {
         let m: MP = mp;
         if (isNamespace(o.name)) {
             m = mDiag(m, "E-DECL-ILLEGAL-FIELD-NAME", "`" + o.name + "` cannot name a declaration or field — it is reserved for namespaced attributes (`" + o.name + ":…`, §66.2.3)", o.start, m.pos);
@@ -16446,13 +16547,14 @@ ${
         m = rz.mp;
         const dty: AType | not = rz.ty;
         let body: ADeclChild[] = [];
+        // its body's multiplicity, and its `renders`' (one render per instance): a user declaration is
+        // multi-instance unless `single`; a child field is in its owner's context (one `single` owner
+        // instance holds one of each of its fields) — declBodyMult
+        const bm: Mult = declBodyMult(o, child, held, ctx);
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            // a top-level user declaration is multi-instance unless `single`; a child field is in
-            // its owner's context (one `single` owner instance holds one of each of its fields)
-            const multi: boolean = child ? outerMulti : !openerSingle(o);
-            const rb: RChildren = parseDeclBody(m, o.name, declFence(o), multi);
+            const rb: RChildren = parseDeclBody(m, o.name, declFence(o, child), bm);
             body = rb.cs;
             m = rb.mp;
         }
@@ -16475,7 +16577,7 @@ ${
                     tail = false;
                 } else if (chAt(at, 0) == "<" && !mLooking(at, "</")) {
                     const ro: ROpener = parseOpener(at);
-                    const re: RElem = finishElem(ro.o, ro.mp);
+                    const re: RElem = finishElemIn(ro.o, ro.mp, bm);
                     renders = re.e;
                     m = re.mp;
                 } else {
@@ -16660,9 +16762,9 @@ ${
     // `<request>`, `<effect>`, `<each>`, `<match>`, an unknown `<zzz>` / `<Zzz>`, `<onTransition>` /
     // `<onTimeout>` / `<onIdle>`. Each is now refused by name (strayDeclChild) with the code the SPEC
     // gives its shape; a `<slot/>` is kept for analyze's E-DECL-SLOT-OUTSIDE-RENDERS (§66.15.2 rule 3).
-    // s489-parse-b — `multi`: is this body inside a multi-instance declaration (the top-level user
-    // declaration it belongs to is not `single`)? It decides an `<engine>` child (strayStateChild).
-    fn parseDeclBody(mp: MP, tag: string, fence: string, multi: boolean) -> RChildren {
+    // s489-parse-b — `multi`: how many instances this body stands in (Mult, s489-parse-c: threaded
+    // through markup). It decides an `<engine>` child (strayStateChild).
+    fn parseDeclBody(mp: MP, tag: string, fence: string, multi: Mult) -> RChildren {
         let m: MP = mp;
         let out: ADeclChild[] = [];
         let going = true;
@@ -16719,13 +16821,17 @@ ${
 
     // §4.15's reserved structural-element names, compared lowercase — the SAME list as
     // analyze.scrml `reservedElementName` (which reports E-NAME-COLLIDES-RESERVED on a
-    // declaration so named); keep the two equal. DRIFT RISK: the lists are two copies (parse does
+    // declaration so named), with its `reservedTypeWord` tail (`struct`, `int`, `number`, `string`,
+    // `bool` — s489, §4.15); keep the two equal. DRIFT RISK: the lists are two copies (parse does
     // not import analyze); a name added to analyze's `reservedElementName` and not here fences a body
-    // analyze then refuses whole — an extra report, never a silent accept. parseDeclBody does not
+    // analyze then refuses whole — an extra report, never a silent accept (s489-reserve-fu: the five
+    // type words were missed so, and `<int a:int=1><zzz/></>` gave two reports;
+    // slice-m4/reserved-type-words-s489.test.js now reads both sources and asserts the lists are
+    // equal). parseDeclBody does not
     // fence the body of such a declaration: the declaration is refused whole
     // (endpoint/typed-attr-declaration-neg).
     fn reservedDeclName(name: string) -> boolean {
-        return ["engine", "match", "each", "errors", "ontransition", "ontimeout", "onidle", "onmount", "render", "page", "endpoint", "onchange", "theme", "defaults", "md", "schema", "db"].indexOf(name.toLowerCase()) >= 0;
+        return ["engine", "match", "each", "errors", "ontransition", "ontimeout", "onidle", "onmount", "render", "page", "endpoint", "onchange", "theme", "defaults", "md", "schema", "db", "struct", "int", "number", "string", "bool"].indexOf(name.toLowerCase()) >= 0;
     }
 
     // s487-parse-next2 — a child of a VALUELESS declaration's body that is not a child
@@ -16747,8 +16853,12 @@ ${
     //     of state-children)".
     //   - `<engine>` (s487 r1, #2290 review M2): E-COMPONENT-ENGINE-SCOPE — §34 "A `single`
     //     declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within
-    //     (at any depth of) a multi-instance declaration's body". Only there (s489-parse-b, `multi`):
-    //     in a `single` declaration's body, at any depth, it is E-DECL-STATE-CHILD, as above.
+    //     (at any depth of) a multi-instance declaration's body". Only there (s489-parse-b, `multi`;
+    //     s489-parse-c, `Mult` threaded through markup): where the body is KNOWN to stand in one
+    //     instance — a `single` declaration's or an `<engine>` element's standing in one — at any
+    //     depth, it is E-DECL-STATE-CHILD, as above; where it is not tracked, E-COMPONENT-ENGINE-SCOPE
+    //     worded so (fail closed), or E-DECL-STATE-CHILD below a declaration marked `single` there.
+    //     Compared lowercase (§24.4).
     //   - `<slot/>` is KEPT: analyze reports it, E-DECL-SLOT-OUTSIDE-RENDERS — §66.15.2 rule 3 "a
     //     `<slot/>` anywhere but inside a declaration's `renders` (… a declaration body outside
     //     `renders`)" (analyze.scrml userFields / graphOf).
@@ -16756,7 +16866,7 @@ ${
     // graphOf judges them where its own value is a field (E-DECL-STATE-CHILD, once), and
     // unbuiltBodyDiags refuses each by name where it is not (a top-level declaration with no own
     // initializer, or attributes / child fields beside one — g-boot-decl-own-value-beside-fields-s487).
-    fn strayDeclChild(c: ADeclChild, tag: string, fence: string, multi: boolean) -> StrayChild {
+    fn strayDeclChild(c: ADeclChild, tag: string, fence: string, multi: Mult) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (fence == "") return none;
         return match c {
@@ -16771,9 +16881,14 @@ ${
     // no own initializer — a component) and a `:struct` one (§66.4 rule 6: "the declaration/use
     // marker then comes from `:struct`" — its value is its fields, never an enum, so no state-child
     // can name a variant of it, and analyze builds no graph for it). Not fenced: a declaration with a
-    // reserved structural name (refused whole by analyze — E-NAME-COLLIDES-RESERVED, §4.15).
-    fn declFence(o: Opener) -> string {
-        if (reservedDeclName(o.name)) return "";
+    // reserved structural name (refused whole by analyze — E-NAME-COLLIDES-RESERVED, §4.15) — but
+    // only one that is no CHILD FIELD (`child`, s489-parse-c, s489-reserve-fu S239 F1): a child field
+    // may take one of the words (§4.15 item 4, "Not covered: a child field of a declaration
+    // (`<card:struct><struct:int=1/></card>`, read `@card.struct`"), so it is not refused whole, and
+    // its body is fenced as any other's (`<card:struct><string a:int=1><zzz/></></card>`:
+    // E-PARSE-DECL-BODY, not the analyzer's E-DECL-STATE-CHILD).
+    fn declFence(o: Opener, child: boolean) -> string {
+        if (!child && reservedDeclName(o.name)) return "";
         if (structMarker(o.ty)) return "is a `:struct` (its value is its fields, never an enum)";
         if (o.ty is given || !isNoValue(o.own)) return "";
         return "has no value (no `:T`, no own initializer)";
@@ -16792,27 +16907,40 @@ ${
         };
     }
 
-    fn strayStateChild(s: AStateChild, tag: string, fence: string, multi: boolean) -> StrayChild {
+    fn strayStateChild(s: AStateChild, tag: string, fence: string, multi: Mult) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (s.name == "slot") return none;
+        // s489-parse-c — `<engine>` compared lowercase (§24.4: `<Engine>` is the element too, as
+        // the bootstrap's structural-element refusal reads it), before the uppercase-led
+        // state-child rule below would take `<Engine>`.
+        if (engineName(s.name) && multi.k == MultK.Single) {
+            // s489-parse-b (#2330 review) — where the body stands in ONE instance an `<engine>` is
+            // no many-instance fault: §66.13.4 "`E-COMPONENT-ENGINE-SCOPE` fires when a `single`
+            // declaration appears inside a multi-instance declaration". As in a valued `single`
+            // body (analyze graphOf) and the §34 row's "below a `single` declaration … stays a
+            // state-child naming no variant, `E-DECL-STATE-CHILD`", it is a state-child here, and
+            // this body has no enum value. s489-parse-c: `multi` is threaded through markup, so
+            // `Single` is known (not merely "marked `single`") — a `single` declaration inside a
+            // multi-instance one's state-child body or an `<each>` row is `Multi`, below; and an
+            // `<engine>` element standing in one instance is one (§34), so the body of a
+            // declaration held by it is `Single` too (engineMult).
+            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE: " + multPlace(multi, tag) + ", which has one instance, §66.13.4.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+        }
+        if (engineName(s.name) && multi.k == MultK.Marked) {
+            // below a declaration marked `single` whose own place is not tracked (Marked): read as
+            // below a `single` declaration, as before s489-parse-c, claiming only the marking
+            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE: " + multPlace(multi, tag) + ", §66.13.3; whether it stands inside N instances is not traced here.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+        }
+        if (engineName(s.name) && multi.k == MultK.Multi) {
+            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<" + s.name + ">` in the body of `<" + tag + ">`: " + multPlace(multi, tag) + " — an `<engine>` element is a `single` declaration, and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+        }
+        if (engineName(s.name)) {
+            // s489-parse-c (#2332 r2 review LOW-1) — multiplicity NOT tracked here (Unknown): refused
+            // as if multi-instance (fail closed), and the message says only that.
+            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<" + s.name + ">` in the body of `<" + tag + ">` — an `<engine>` element is a `single` declaration, refused within (at any depth of) a multi-instance declaration's body or an `<each>` row (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). How many instances `<" + tag + ">` stands in is not known here — its markup is reached through a logic block, a nested `<program>`, a `<db>` body, a `:`-shorthand body or another position the bootstrap does not trace — so it is read as multi-instance and refused (INTERIM, fail closed). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+        }
         if (capLead(s.name)) {
             return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + "; a component's state is its child declarations (`let <x:T=v/>`, §66.4 rule 2)", span: s.span };
-        }
-        if (s.name == "engine" && !multi) {
-            // s489-parse-b (#2330 review) — below a `single` declaration an `<engine>` is no
-            // many-instance fault: §66.13.4 "`E-COMPONENT-ENGINE-SCOPE` fires when a `single`
-            // declaration appears inside a multi-instance declaration", and a `single` declaration
-            // has one instance. As in a valued `single` body (analyze graphOf) and the §34 row's
-            // "below a `single` declaration … stays a state-child naming no variant,
-            // `E-DECL-STATE-CHILD`", it is a state-child here, and this body has no enum value.
-            // The message claims only what `multi` false backs — the body is within a declaration
-            // marked `single` — never that it has one instance: multiplicity is not tracked
-            // through markup (a `single` declaration in a multi-instance component's state-child
-            // body also lands here; g-boot-single-in-single-s489).
-            return { code: "E-DECL-STATE-CHILD", msg: "`<engine>` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE, because `<" + tag + ">` is within a declaration marked `single`, §66.13.3.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
-        }
-        if (s.name == "engine") {
-            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<engine>` in the body of `<" + tag + ">`, within a multi-instance declaration — an `<engine>` element is a `single` declaration, and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         // a locus-bound structural element (§4.15: "These element names are ONLY recognised in their
         // owning loci … Use outside the owning locus is `E-STRUCTURAL-ELEMENT-MISPLACED`"; `<endpoint>`
@@ -16825,7 +16953,7 @@ ${
         return { code: "E-PARSE-DECL-BODY", msg: msg, span: s.span };
     }
 
-    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean, multi: boolean) -> RChild {
+    fn parseDeclChild(mp: MP, exported: boolean, isLet: boolean, multi: Mult) -> RChild {
         // s487 (s487-guarded-build) — §51.0.B.1's parenthesized opener binding `<Shipped(carrier) …>`
         // (a state-child: no declaration opener has a `(` after its name): read by the rule-binder
         // reader (positional or named, §18.7), and the opener read past it as an arm's is — the
@@ -16848,7 +16976,7 @@ ${
         const o: Opener = ro.o;
         if (isDeclOpener(o)) {
             const od: Opener = isLet ? withLet(o) : o;
-            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true, multi);
+            const rd: RDecl = finishDeclIn(od, ro.mp, exported, true, multi, false);
             return { c: ADeclChild.ChildField(rd.d), mp: rd.mp };
         }
         let m: MP = keywordOnUse(ro.mp, o, exported, isLet);
@@ -16863,8 +16991,9 @@ ${
         if (sh is given) {
             body = sh;
         } else if (!o.selfClosing) {
-            // r1 F4: a state-child body is CODE-DEFAULT (§4.18.1)
-            const kids: RNodes = parseCodeBody(m, o.name);
+            // r1 F4: a state-child body is CODE-DEFAULT (§4.18.1); it renders per instance of
+            // the declaration (s489-parse-c: its markup stands in `multi`)
+            const kids: RNodes = parseCodeBody(m, o.name, multi);
             body = kids.nodes;
             m = kids.mp;
         }
@@ -18232,8 +18361,8 @@ ${
         const od: Opener = isLet ? withLet(o) : o;
         return match k {
             .IsProgram :> programItem(o, programOpenerDiags(o, letOnNonDecl(ro.mp, o, isLet), exported), ctx == ""),
-            .IsDecl :> declItem(finishDecl(od, ro.mp, exported)),
-            .IsElem :> elemItem(finishElem(o, letOnNonDecl(ro.mp, o, isLet)), exported)
+            .IsDecl :> declItem(finishDeclIn(od, ro.mp, exported, false, multItem(ctx), false)),
+            .IsElem :> elemItem(finishElemIn(o, letOnNonDecl(ro.mp, o, isLet), multItem(ctx)), exported)
         };
     }
 
