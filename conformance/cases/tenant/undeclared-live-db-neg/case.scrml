@@ -2,10 +2,8 @@
     // live.db (built from live.db.sql) holds `assets` AND `invoices`, both with tenant_id.
     // `tables=` names only `assets`, and no <schema> declares `invoices`: refused.
     <db src="./live.db" tables="assets">
-        ${
-            function mine() {
-                return ?{`SELECT name FROM assets`}.all() !{ _ :> [] };
-            }
+        function mine() {
+            return ?{`SELECT name FROM assets`}.all() !{ _ :> [] };
         }
         <button onclick=${ mine() !{ .Transport(_) :> return } }>mine</button>
     </db>

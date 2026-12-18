@@ -3,11 +3,9 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function goHome(id) {
-        let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        return Response.redirect("/home", 302);
-      }
+    function goHome(id) {
+      let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return Response.redirect("/home", 302);
     }
   </db>
   <div><p>hi</p></div>
