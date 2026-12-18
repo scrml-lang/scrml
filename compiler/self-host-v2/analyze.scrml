@@ -7507,8 +7507,13 @@ ${
     // "fires when a `single` declaration appears inside a multi-instance declaration", and `owner` has one instance
     // (with a multi-instance declaration anywhere above, that code applies instead — userFields walks the
     // multi-instance case with nestedEngineDiags, never this). Replaces the INTERIM E-BOOTSTRAP-UNSUPPORTED of
-    // g-boot-single-in-single-s489. INTERIM: the `<engine>`-element owner (§34: an `<engine>` "is one" `single`
-    // declaration) is not tracked by the parser (pa-ruled:S489-engine-owner-revert) — only a `single`-modified one.
+    // g-boot-single-in-single-s489. Only a `single`-MODIFIED owner reaches here. The `<engine>`-element owner (§34: an
+    // `<engine>` "is one" `single` declaration): since #2351 (lane s489-parse-c, superseding the r2 revert of
+    // pa-ruled:S489-engine-owner-revert) the parser threads multiplicity through markup and treats an `<engine>`
+    // element standing in one instance as a single owner — a declaration directly in its body is held by it, and an
+    // `<engine>` / state-child there is E-DECL-STATE-CHILD, not E-COMPONENT-ENGINE-SCOPE. Still INTERIM: the
+    // `<engine>` element itself is refused by name (E-BOOTSTRAP-UNSUPPORTED) and its body is not judged here, so a
+    // `single` field of an `<engine>` element gets no E-DECL-SINGLE-REDUNDANT (the file is refused either way).
     fn singleRedundantDiag(te: TypeEnv, owner: string, chain: string, c: ADecl, st: AS) -> AS {
         let below: string = "";
         let path: string = owner + ".";
@@ -49508,7 +49513,29 @@ ${
         const x: Type = unMaybe(x0);
         const y: Type = unMaybe(y0);
         if (eqSameType(env, x, y)) return ts;
+        if (eqDeclOf(env, x) != "" || eqDeclOf(env, y) != "") return report(ts, env, e.span, "E-EQ-001", "`==` compares values of one type, and this is " + eqLabel(env, x) + " with " + eqLabel(env, y) + " — a declaration's instance is the struct of its fields (§66.2.2) and equals only another instance of the same declaration; compare a field (`@" + eqDeclName(env, x, y) + ".f == …`) (§45.3)");
         return report(ts, env, e.span, "E-EQ-001", "`==` compares values of one type, and this is `" + typeName(x) + "` with `" + typeName(y) + "` — convert one first (`T.parse(s)`, or a template for text) (§45, §14.13.1)");
+    }
+
+    // s489 lane s489-analyze-f — the E-EQ-001 wording for an operand typed as a user declaration (its instance):
+    // the declaration's name, or "" for any other type.
+    fn eqDeclOf(env: TEnv, t: Type) -> string {
+        const s: Sym | not = namedOf(t);
+        if (s is not) return "";
+        if (isDeclSym(env, s)) return s.hint;
+        return "";
+    }
+
+    fn eqLabel(env: TEnv, t: Type) -> string {
+        const d: string = eqDeclOf(env, t);
+        if (d != "") return "an instance of `<" + d + ">`";
+        return "`" + typeName(t) + "`";
+    }
+
+    fn eqDeclName(env: TEnv, x: Type, y: Type) -> string {
+        const d: string = eqDeclOf(env, x);
+        if (d != "") return d;
+        return eqDeclOf(env, y);
     }
 
     // s475 (#1777 review r1 F2; r1 of #1782 F1) — an operand that is a choice or
@@ -49555,9 +49582,17 @@ ${
     // included; `int` and `number` count as one kind. Two named types are the
     // same when they name the same declaration; two tapes when their elements
     // are (a `T | not` element read as its `T`, as an operand is). A DECLARATION's
-    // type (an instance / cell of a user declaration, §66.8) is not judged here:
-    // its reads have their own §45.6 rules, and a shared cell's read can stand for
-    // its value (`@mode == .Dark`, §66.19.4) — provable-or-silent.
+    // type (an instance of a user declaration, §66.8) is judged the same way: it is
+    // the same type only as another instance of the same declaration.
+    // s489 lane s489-analyze-f (#2339 review, "not this PR") — it was silent ("a shared cell's read can stand
+    // for its value, `@mode == .Dark`, §66.19.4"), so `@x == .A` compiled for a `:struct` container `x` whenever
+    // any enum in scope had a variant `A` (the bare `.A` resolves to that enum with no other context), and
+    // `@x == @y` for two different declarations. That reason no longer holds: since
+    // s475-boot-file-scope-own-value a declaration's own value is read as its own-value field's type
+    // (resolveAtOf: `ownFieldOf`), never as the declaration, and an own value the bootstrap does not build that
+    // way is refused at the read — so a read typed as the declaration is always its instance, the struct of its
+    // fields / attributes (§66.2.2), which an enum variant, another declaration's instance or a `type X:struct`
+    // value is not: §45.3 "`==` between incompatible types is a compile error" (E-EQ-001); S469 "same type only".
     fn eqSameType(env: TEnv, x: Type, y: Type) -> boolean {
         if (isNumericKind(x) && isNumericKind(y)) return true;
         const kx: int = kindOf(x);
@@ -49566,7 +49601,6 @@ ${
             const sx: Sym | not = namedOf(x);
             const sy: Sym | not = namedOf(y);
             if (sx is not || sy is not) return true;            // not provable: silent
-            if (isDeclSym(env, sx) || isDeclSym(env, sy)) return true;
             return sx.id == sy.id;
         }
         if (kx == 5) {
