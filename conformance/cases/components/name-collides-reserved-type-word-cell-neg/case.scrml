@@ -1,0 +1,8 @@
+<program>
+    let <struct:int=1/>
+    let <Int:number=2/>
+    <number:int=3/>
+    let <string:int=4/>
+    let <bool:int=5/>
+    <p>hi</p>
+</program>

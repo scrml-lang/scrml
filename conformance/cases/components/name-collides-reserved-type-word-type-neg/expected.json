@@ -1,0 +1,32 @@
+{
+  "id": "components-name-collides-reserved-type-word-type-neg",
+  "description": "§4.15 (S489) — a `type` declaration named with a reserved built-in type word is E-NAME-COLLIDES-RESERVED, of any kind (an enum, a struct, an alias) and in any scope (file scope, a `${ }` logic block in a `<program>` body), once per `type`, at the declaration.",
+  "language-version": "1.0",
+  "spec": "§4.15, §24.4, §34",
+  "provenance": "ruling:user-voice-scrml.md-S489-reserve-struct (\"reserve struct, per your rec\"); ruling:user-voice-scrml.md-S489-reserve-int (\"int too, same rule\"); ruling:user-voice-scrml.md-S489-reserve-number-string-bool (\"number, string and bool too, same rule\")",
+  "rationale": "§4.15 (S489 bullet), site 2: \"A `type` declaration named with one of the words, of any kind and in any scope\" — a user type in scope wins in a type position, so `type int:enum` would rebind the built-in `int` (before S489 it was accepted and ignored).",
+  "expect": {
+    "codes": [
+      "E-NAME-COLLIDES-RESERVED"
+    ],
+    "codeCounts": {
+      "E-NAME-COLLIDES-RESERVED": 5
+    },
+    "severity": {
+      "E-NAME-COLLIDES-RESERVED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reserved-type-words-unemitted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-NAME-COLLIDES-RESERVED' fired 0 time(s), expected exactly 5",
+          "emitted:E-ENUM-TYPE-CASE=3",
+          "missing:E-NAME-COLLIDES-RESERVED",
+          "severity:code 'E-NAME-COLLIDES-RESERVED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

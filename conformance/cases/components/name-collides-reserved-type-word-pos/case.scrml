@@ -1,0 +1,11 @@
+type Struct:enum = { A, B }
+type Int:enum = { C, D }
+<card:struct>
+    <struct:int=1/>
+    <string:number=2/>
+</card>
+<program>
+    <x:Struct=.A/>
+    <y:Int=.C/>
+    <p>${@card.struct} ${@card.string}</p>
+</program>

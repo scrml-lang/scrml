@@ -1,0 +1,8 @@
+${
+    export type Foo:enum = { A, B }
+    export type Bar:enum = { C, D }
+    export type Baz:enum = { E, F }
+    export type Qux:enum = { G, H }
+    export type Quux:enum = { I, J }
+}
+export <card a:int=1/>
