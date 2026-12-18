@@ -1,0 +1,35 @@
+{
+  "id": "module-name-collides-reserved-type-word-import-neg",
+  "description": "§4.15 (S489) — an import that binds a reserved built-in type word to a type (`Foo as struct`, `Bar as int`, `Baz as number`, `Qux as string`, `Quux as bool`, as written) or to a user declaration (`card as Int`, compared lowercase) is E-NAME-COLLIDES-RESERVED at the import, once per binding.",
+  "language-version": "1.0",
+  "spec": "§4.15, §24.4, §34",
+  "provenance": "ruling:user-voice-scrml.md-S489-reserve-struct (\"reserve struct, per your rec\"); ruling:user-voice-scrml.md-S489-reserve-int (\"int too, same rule\"); ruling:user-voice-scrml.md-S489-reserve-number-string-bool (\"number, string and bool too, same rule\")",
+  "rationale": "§4.15 (S489 bullet), site 3: \"An import that binds one of the words to a type (as written) or to a user declaration (compared lowercase)\" puts a user type of that name in the importing file's scope.",
+  "expect": {
+    "codes": [
+      "E-NAME-COLLIDES-RESERVED"
+    ],
+    "codeCounts": {
+      "E-NAME-COLLIDES-RESERVED": 6
+    },
+    "severity": {
+      "E-NAME-COLLIDES-RESERVED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reserved-type-words-unemitted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-NAME-COLLIDES-RESERVED' fired 0 time(s), expected exactly 6",
+          "emitted:E-IMPORT-001=1",
+          "emitted:E-IMPORT-004=1",
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=1",
+          "missing:E-NAME-COLLIDES-RESERVED",
+          "severity:code 'E-NAME-COLLIDES-RESERVED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

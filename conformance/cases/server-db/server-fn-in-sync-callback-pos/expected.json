@@ -12,5 +12,17 @@
     "severity": {
       "E-SERVER-FN-IN-SYNC-CALLBACK": "error"
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-PA-002=1",
+          "missing:E-SERVER-FN-IN-SYNC-CALLBACK",
+          "severity:code 'E-SERVER-FN-IN-SYNC-CALLBACK' did not fire (expected severity error)"
+        ]
+      }
+    }
   }
 }

@@ -3,11 +3,9 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function getUser(id: number(>0 && <10000)) {
-        let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        return u;
-      }
+    function getUser(id: number(>0 && <10000)) {
+      let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return u;
     }
   </db>
   <div><p>hi</p></div>

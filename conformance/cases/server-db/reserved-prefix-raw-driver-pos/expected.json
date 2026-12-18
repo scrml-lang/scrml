@@ -9,5 +9,18 @@
     "codes": ["E-NAME-COLLIDES-RESERVED-PREFIX"],
     "codeCounts": { "E-NAME-COLLIDES-RESERVED-PREFIX": 1 },
     "severity": { "E-NAME-COLLIDES-RESERVED-PREFIX": "error" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-NAME-COLLIDES-RESERVED-PREFIX' fired 0 time(s), expected exactly 1",
+          "emitted:E-SCOPE-001=1",
+          "missing:E-NAME-COLLIDES-RESERVED-PREFIX",
+          "severity:code 'E-NAME-COLLIDES-RESERVED-PREFIX' did not fire (expected severity error)"
+        ]
+      }
+    }
   }
 }
