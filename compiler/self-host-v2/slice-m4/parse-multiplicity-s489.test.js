@@ -229,6 +229,16 @@ describe("s489-parse-d LOW-1: a declaration named `empty` in an `<each>` row is 
     expect(d.code).toBe("E-DECL-STATE-CHILD");
     expect(d.message).toContain("`<sub>` is a declaration marked `single`, which has one instance, §66.13.4");
   });
+  test("`<Empty>` is no `<empty>` (§4.15 classifies the lowercase opener; a capitalized tag is a component, §15.14.2): in the row", () => {
+    const d = stray(front(prog(`<each in=@items as it>\n  <p/>\n  <Empty>\n    ${sInner}\n  </Empty>\n</each>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<sub>` is within an `<each>` row");
+  });
+  test("a `<*empty>` reference is no `<empty>` element: its body is in the row", () => {
+    const d = stray(front(prog(`<each in=@items as it>\n  <p/>\n  <*empty>\n    ${sInner}\n  </>\n</each>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<sub>` is within an `<each>` row");
+  });
   test("an `<empty>` element NOT directly in the `<each>` (inside a `<div>` of the row) is in the row", () => {
     const d = stray(front(prog(`<each in=@items as it>\n  <div>\n    <empty>\n      ${sInner}\n    </empty>\n  </div>\n</each>`)));
     expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
