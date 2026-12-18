@@ -53,6 +53,25 @@ describe("an `<engine>` in any letter case is the same element (§24.4)", () => 
       expect(r[0].message).toContain("`<" + w + ">` is not a variant of `Phase`");
     });
   }
+  // The file-scope declarations that are not ownValued (no graph built) go through unbuiltBodyDiags.
+  test("`<phase:Phase single>` holding only `<Engine/>` (no graph, unbuiltBodyDiags' noInit arm): one E-DECL-STATE-CHILD", () => {
+    const src = `${T}<phase:Phase single>\n<Engine/>\n</>\n<program>\n<p>x</p>\n</program>\n`;
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([S]);
+    expect(r[0].message).toContain("`<Engine>` is not a variant of `Phase`");
+  });
+  test("`<card:Phase>` (no initial value, not `single`) holding `<Engine/>`: E-COMPONENT-ENGINE-SCOPE only, not also an unbuilt-body refusal", () => {
+    const src = `${T}<card:Phase>\n<Engine/>\n</>\n<program>\n<p>x</p>\n</program>\n`;
+    expect(errs(src).map((d) => d.code)).toEqual([E]);
+  });
+  test("`<Engine/>` FIRST in a `single` declaration with no initial value: the seed is the first variant state-child (`.Idle`), not `.Engine`", () => {
+    const src = `${T}<phase:Phase single>\n<Engine/>\n${G}</>\n<program>\n<p>x</p>\n</program>\n`;
+    const all = frontEnd(mods, [{ path: ENTRY, src }], ENTRY).diags;
+    expect(all.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([S]);
+    const w = all.filter((d) => d.code === "W-ENGINE-INITIAL-MISSING");
+    expect(w.length).toBe(1);
+    expect(w[0].message).toContain("its first state-child's variant, `.Idle`");
+  });
   test("a single-owner field body is unchanged: `<Engine/>` there is a state-child naming no variant", () => {
     const src = `<program>\n${T}<comp:Phase=.Idle single>\n${G}<Engine/>\n</>\n<p>x</p>\n</program>\n`;
     expect(errs(src).map((d) => d.code)).toEqual([S]);
