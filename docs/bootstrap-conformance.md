@@ -7,22 +7,22 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2073 of 2073 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2078 of 2078 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 997 | 48.1% |
+| PASS | 1002 | 48.2% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 35 | 1.7% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 610 | 29.4% |
-| UNSUPPORTED | 431 | 20.8% |
+| UNSUPPORTED | 431 | 20.7% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1032; of those, 997 hold (96.6%). Runtime half executed on the bootstrap for 347 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1037; of those, 1002 hold (96.6%). Runtime half executed on the bootstrap for 347 case(s).
 
-- **Vacuous** passes: 20 of 997 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **977**.
+- **Vacuous** passes: 20 of 1002 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **982**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 9 of 35; the other 26 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -30,7 +30,7 @@ UNSUPPORTED by reason: bootstrap-unsupported 431.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **945** — PASS 597 · FAIL 28 · UNSUPPORTED 320. Twin holds 597 (non-vacuous 582). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 599 · FAIL 28 · UNSUPPORTED 320. Twin holds 599 (non-vacuous 584). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -187,7 +187,7 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 14 | · | 7 | · | 14 | 14 | · | · |
 | codegen | 4 | 2 | · | · | · | 1 | 1 | · | · |
-| components | 87 | 20 | · | 2 | · | 65 | · | · | · |
+| components | 91 | 24 | · | 2 | · | 65 | · | · | · |
 | condition | 37 | 29 | · | · | · | 2 | 6 | · | · |
 | control-flow | 77 | 47 | · | 1 | · | 22 | 7 | · | · |
 | defer | 51 | 27 | · | 2 | · | 1 | 21 | · | · |
@@ -221,7 +221,7 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 | md | 18 | 1 | · | 4 | · | 3 | 10 | · | · |
 | meta | 68 | 63 | · | · | · | 5 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
-| module | 51 | 30 | · | 2 | · | 11 | 8 | · | · |
+| module | 52 | 31 | · | 2 | · | 11 | 8 | · | · |
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 16 | 16 | · | · | · | · | · | · | · |
@@ -371,7 +371,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (997)
+### PASS / CODES-ONLY (1002)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -485,6 +485,10 @@ none
 - `components/name-collides-reserved-cell-neg` — PASS
 - `components/name-collides-reserved-cell-pos` — PASS
 - `components/name-collides-reserved-db-neg` — PASS
+- `components/name-collides-reserved-type-word-cell-neg` — PASS
+- `components/name-collides-reserved-type-word-decl-neg` — PASS
+- `components/name-collides-reserved-type-word-pos` — PASS (also emitted, unasserted: E-DG-002)
+- `components/name-collides-reserved-type-word-type-neg` — PASS · TWIN
 - `components/post-ce-residual-component-reject` — PASS
 - `components/render-cycle-star-direct-neg` — PASS · TWIN
 - `components/render-cycle-star-field-renders-neg` — PASS
@@ -1127,6 +1131,7 @@ none
 - `module/file-scope-let-foreign-write-alias-pos` — PASS · TWIN
 - `module/file-scope-let-foreign-write-named-pos` — PASS · TWIN
 - `module/file-scope-let-foreign-write-neg` — PASS · TWIN (also emitted, unasserted: W-DISPLAY-UNTRACKED)
+- `module/name-collides-reserved-type-word-import-neg` — PASS · TWIN
 - `own-value-type/base-type-neg` — PASS
 - `own-value-type/base-type-pos` — PASS
 - `own-value-type/boundary-export-neg` — PASS
