@@ -995,113 +995,43 @@ function literalHiddenBinders(raw) {
 }
 
 /**
- * The keywords the CONSERVATIVE SUPERSET reading (`supersetTextBinders`) takes a binder after: every
- * `TEXT_BINDER_KW` keyword, `class` (its name), and `type` (a block-local `type v:` — `textTypeNames`).
+ * The keywords that open the CONSERVATIVE SUPERSET reading (`supersetTextBinders`): every `TEXT_BINDER_KW`
+ * keyword (`const` `let` `lin` `var` `function` `fn` `catch`), `class` and `type`.
  */
-const SUPERSET_BINDER_KW = Object.freeze([...TEXT_BINDER_KW.decl, ...TEXT_BINDER_KW.fn, ...TEXT_BINDER_KW.catch, "class", "type"]);
-const SUPERSET_KW_RE = new RegExp(`(?<![\\w$])(${kwAlt(SUPERSET_BINDER_KW)})(?![\\w$])`, "g");
+const SUPERSET_BINDER_KW = new Set([...TEXT_BINDER_KW.decl, ...TEXT_BINDER_KW.fn, ...TEXT_BINDER_KW.catch, "class", "type"]);
+/** An identifier-character run: JS IdentifierName characters (Unicode ID_Continue — ID_Start included — `$`, ZWNJ, ZWJ). */
+const ID_RUN = /[\p{ID_Continue}$‌‍]+/gu;
 
 /**
  * The CONSERVATIVE SUPERSET reading of a piece of TEXT impl#1 holds unparsed (#2325 r3 — a `bare-expr`'s
- * `expr`, an escape hatch's / template's / component body's text): every name that FOLLOWS a binder
- * keyword token anywhere in the text — literal boundaries, bracket depth and statement separators are
- * ignored, so no misread of impl#1's lexer (a regex read as a division, an escaped `\n` / `\r` it wrote
- * into a string it re-quoted, a lost backslash, an unbalanced bracket) can hide a binder from it.
+ * `expr`, an escape hatch's / template's / component body's text), as ruled (pa-ruled:S489-fix-s66-superset):
+ * "any name after a binder keyword anywhere in an impl#1 bare-expr / escape-hatch text (escapes decoded;
+ * literal boundaries, bracket depth and separators IGNORED) that is a cell name refuses that cell".
  *
- * Escape sequences are read first: `\uXXXX` / `\u{…}` / `\xXX` as the character they spell, any other
- * `\c` as a space (an escaped line break `\n` separates words: `…\nconst v` is `… const v`). Then, after
- * each `SUPERSET_BINDER_KW` keyword (and any `*`, `(`, blanks and comments): a name, or the names of a destructuring
- * pattern `{ … }` / `[ … ]` (`patternTextNames`: a field key `k:`, a member `.x` and a cell read `@x` bind
- * nothing; its brackets counted on the raw text; unclosed → to the text's end). After a
- * declarator keyword (`const` / `let` / `lin` / `var`), a declarator list (`const a = ";", v = 2`, `let a,
- * v`): from the first declarator keyword to the END of the text — no `;`, line break or literal ends it —
- * after each `,`, a name followed by what follows a declarator's name (`=` not `==` / `=>`; `,` `;` `:` `}`;
- * a line break; the text's end), or a pattern followed by `=`, `;`, `}`, a line break or the text's end —
- * read past blanks, comments and QUOTE characters, and an unclosed pattern runs to the text's end (#2325
- * r6: a list's last item cut off — `"let a = 1, [v"`, `"let a = 1, v"`, `let a, [b, v` — was not read).
- * (A call's `f(a, v)` — `v` then `)` — is not read.) An escaped `\n` / `\r` is read as a line break, any
- * other `\c` as a space.
- *
- * An over-read — prose in a string (`"let me"`), a `type` word — only refuses more. The precise readings
- * (`literalHiddenBinders`, `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
+ * ONE linear token scan (#2325 r7 — six rounds of follow-checks and bracket spans each left a shape that
+ * hid a binder: a `]` in a literal closing a pattern early, a whitespace kind, a `* /` in a comment). Escape
+ * sequences are read first: `\uXXXX` / `\u{…}` / `\xXX` as the character they spell, any other `\c` as a
+ * space. Then the text is walked as identifier-character runs (`ID_RUN`); once a run equal to a
+ * `SUPERSET_BINDER_KW` keyword has been seen, EVERY later run is returned. The caller keeps the ones that
+ * are cell names. Nothing is read about literals, comments, brackets, separators or whitespace kinds, so
+ * nothing can hide a binder from it; an over-read (`const w = g(v)`, prose in a string, a cell read `@v`)
+ * only refuses more. The precise readings (`literalHiddenBinders`, `textLocalBinders`) still run; this
+ * reading only ADDS possibly-hidden names.
  */
 function supersetTextBinders(raw) {
   const text = String(raw ?? "").replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g, (m, a, b, c) => {
     const hex = a ?? b ?? c;
-    if (hex === undefined) return m === "\\n" || m === "\\r" ? "\n" : " ";
+    if (hex === undefined) return " ";
     const cp = parseInt(hex, 16);
     return cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
   });
-  const names = [];
-  // sticky matches at an offset — no `text.slice` per keyword / comma (a long text stays linear)
-  const ID_AT = /[A-Za-z_$][\w$]*/y;
-  const idAt = (i) => { ID_AT.lastIndex = i; const m = ID_AT.exec(text); return m ? m[0] : null; };
-  // A pattern `{ … }` / `[ … ]` read at `i` is the span [i, its closer); the spans' names are read once, at
-  // the end (`spanPatternNames` — #2325 r3 review MED-1: 4000 × `const { ` re-read the tail 4000 times).
-  const match = bracketMatches(text);
-  const spans = [];
-  // The end of the first match of `re` (global) starting at or after `from` (none: the text's end): every
-  // match found in ONE pass, then a binary search per lookup — any order of lookups stays O(n log n)
-  // (#2325 r6: a comment skipped around a binder; `const /* ` × 4000 unclosed must not re-scan the tail
-  // once per opener; a nested pattern's closers are looked up out of text order).
-  const endOfNext = (re) => {
-    const starts = [], ends = [];
-    for (const m of text.matchAll(re)) { starts.push(m.index); ends.push(m.index + m[0].length); }
-    return (from) => {
-      let lo = 0, hi = starts.length;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid] < from) lo = mid + 1; else hi = mid; }
-      return lo < starts.length ? ends[lo] : text.length;
-    };
-  };
-  // a comment as impl#1 holds it: its lexer re-spaces a statement's text (`/* c */` → `/ * c * /`); the
-  // matches of a close can not overlap (each holds one `*`, first), so the pass finds every one
-  const COMMENT_OPEN = /\/[ \t]*([*/])/y;
-  const blockEnd = endOfNext(/\*[ \t]*\//g);
-  const lineEnd = endOfNext(/[\n\r]/g);
-  // past blanks (and `skip`'s other characters) and comments, from `i`
-  const pastBlanks = (i, skip) => {
-    for (;;) {
-      while (i < text.length && skip.test(text[i])) i++;
-      COMMENT_OPEN.lastIndex = i;
-      const open = COMMENT_OPEN.exec(text);
-      if (!open) return i;
-      i = (open[1] === "*" ? blockEnd : lineEnd)(COMMENT_OPEN.lastIndex);
-    }
-  };
-  const takeAt = (i) => {
-    // blanks, `*`, `(` and comments (#2325 r6: `const /* c */ v`, `const // c⏎ v`) before the binder
-    i = pastBlanks(i, /[\s*(]/);
-    if (text[i] === "{" || text[i] === "[") {
-      spans.push([i, match[i]]);
-      return;
-    }
-    const id = idAt(i);
-    if (id) names.push(id);
-  };
-  let listFrom = -1;
-  for (const m of text.matchAll(SUPERSET_KW_RE)) {
-    takeAt(m.index + m[0].length);
-    if (listFrom < 0 && TEXT_BINDER_KW.decl.includes(m[1])) listFrom = m.index + m[0].length;
+  const names = new Set();
+  let gate = false;
+  for (const m of text.matchAll(ID_RUN)) {
+    if (gate) names.add(m[0]);
+    else if (SUPERSET_BINDER_KW.has(m[0])) gate = true;
   }
-  // a later declarator of a list: after each `,` past the first declarator keyword (one linear pass), a
-  // name or a pattern followed — past blanks, comments and quote characters (a literal's boundary is not
-  // trusted: #2325 r6, `"let a = 1, v"` / `"let a = 1, [v]"`) — by what may follow a declarator: a name by
-  // `=` (not `==` / `=>`), `,` `;` `:` `}`, a line break or the text's end; a pattern by `=`, `;` `}`, a
-  // line break or the text's end. A pattern left unclosed runs to the text's end (`let a = 1, [v`, `let a,
-  // [b, v`). A call's `f(a, v)`, an array's `[w, v]`, an arrow's `(a, v) =>` are not read.
-  const AFTER_NAME = /(?:=(?![=>])|[,;:}\n\r]|$)/y;
-  const AFTER_PATTERN = /(?:=(?![=>])|[;}\n\r]|$)/y;
-  const followedBy = (re, i) => { re.lastIndex = pastBlanks(i, /[ \t"'`]/); return re.test(text); };
-  for (let k = listFrom < 0 ? -1 : text.indexOf(",", listFrom); k >= 0; k = text.indexOf(",", k + 1)) {
-    const i = pastBlanks(k + 1, /\s/);
-    if (text[i] === "{" || text[i] === "[") {
-      if (followedBy(AFTER_PATTERN, match[i])) spans.push([i, match[i]]);
-      continue;
-    }
-    const id = idAt(i);
-    if (id && followedBy(AFTER_NAME, i + id.length)) names.push(id);
-  }
-  return spanPatternNames(text, spans, names);
+  return names;
 }
 
 /**

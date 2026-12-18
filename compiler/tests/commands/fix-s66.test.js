@@ -3189,10 +3189,16 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(d[0].reason).toContain("(a `catch` parameter: no ruling decides it");
   });
 
-  test("a parameter / a read in a lambda / a local of another name: the cell is rewritten (§6.1.3 ⚑ OPEN: parameters are not refused); a declaration in a string: superset-refused only", () => {
+  // #2325 r7 (pa-ruled:S489-fix-s66-superset, "separators ignored"): a read / key / member / array item named
+  // like the cell AFTER a binder keyword in the same text-held body (`const w = v`, `{ v: 1 }`, `o.v`, `{ v: w }`,
+  // `[w, v]`) is superset-refused — the ruling reads every name after a binder keyword. Was: rewritten.
+  test("a parameter / a cell write in a lambda with no binder keyword before the name: the cell is rewritten (§6.1.3 ⚑ OPEN: parameters are not refused); a declaration in a string, or the name after a binder keyword: superset-refused only", () => {
     const sp = "const f = () => { const s = \"const v = 1\" }";
     supersetOnly(sp, fix(wrapP(`\${ ${sp} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false }));
-    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { const w = v; return w }", "const f = () => { @v = \"y\" }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }", "const f = () => { const { v: w } = { v: 1 } }", "const f = () => { const w = 1; return [w, v] }"]) {
+    for (const pre of ["const f = () => { const w = v; return w }", "const f = () => { const w = { v: 1 } }", "const f = () => { const w = o.v }", "const f = () => { const { v: w } = { v: 1 } }", "const f = () => { const w = 1; return [w, v] }"]) {
+      supersetOnly(pre, fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false }));
+    }
+    for (const pre of ["const f = (v) => v", "function f(v) { return v }", "const f = () => { @v = \"y\" }"]) {
       const r = fix(wrapP(`\${ ${pre} }\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
       expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
       expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
@@ -3202,14 +3208,14 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
   // #2300 r1: decoys the text read must not take for a binding of `v` — a regex literal / a
   // single-quoted string holding declaration text (NIT-1's `/let v/`), a cell read in a pattern default
   // (NIT-1), a member in a pattern default (mutant R3)
-  test("#2300 r1 decoys: regex / single-quoted declaration text is no local (superset-refused only); `@v` / `o.v` in a pattern default: the cell is rewritten", () => {
+  // #2325 r7 (pa-ruled:S489-fix-s66-superset): `@v` / `o.v` in a pattern default follow `const` in the same text —
+  // superset-refused now (no §6.1.3 local blocker: the precise reading still reads no local there). Was: rewritten.
+  test("#2300 r1 decoys: regex / single-quoted declaration text is no local (superset-refused only); `@v` / `o.v` in a pattern default: no local, superset-refused only (r7)", () => {
     for (const pre of ["const f = () => { const r = /let v/; return r }", "const f = () => { const r = /const v = 1/g; return r }", "const f = () => { const s = '// const v = 1'; return s }", "const f = () => { const s = '/* let v'; return s }", "<button onclick=${ () => { const s = 'let v = 1' } }>b</button>", "<button onclick=${ () => { /* const v = 1 */ return 1 } }>b</button>"]) {
       supersetOnly(pre, fix(srcOf(pre), { verify: false }));
     }
     for (const pre of ["const f = () => { const { a = @v } = {}; return a }", "const f = () => { const [a = @v] = []; return a }", "const f = () => { const { a = o.v } = {}; return a }", "const f = () => { const [a = o.v] = []; return a }"]) {
-      const r = fix(srcOf(pre), { verify: false });
-      expect([pre, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([pre, []]);
-      expect([pre, r.output.includes(`<v="x"/>`)]).toEqual([pre, true]);
+      supersetOnly(pre, fix(srcOf(pre), { verify: false }));
     }
   });
 
@@ -3229,18 +3235,26 @@ describe("§31b S487 — a block / function-local binding of a cell's name: one 
     expect(r.output).not.toMatch(/<v[:=]/);
   });
 
+  // #2325 r7: the original shape holds `const w` before `v` — superset-refused now (pa-ruled:S489-fix-s66-superset);
+  // the mutant's point (a name ENDING in a keyword is not the keyword) is pinned on shapes with no keyword token
   test("#2300 r1 (mutant R4): a name ending in `let` / `const` / `lin` is not the keyword (`tablet` before a line starting `v`)", () => {
-    const r = fix(wrapP(`<button onclick=\${ (tablet) => {\n  const w = tablet\n  v.push(w)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
-    expect(r.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
-    expect(r.output).toContain(`<v="x"/>`);
+    supersetOnly("tablet then const w", fix(wrapP(`<button onclick=\${ (tablet) => {\n  const w = tablet\n  v.push(w)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false }));
+    for (const word of ["tablet", "noconst", "berlin", "covar", "myfn", "typed", "classy", "nocatch", "functions"]) {
+      const r = fix(wrapP(`<button onclick=\${ (${word}) => {\n  g(${word})\n  v.push(1)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+      expect([word, r.blockers.filter((b) => b.reason.includes("cell `v`"))]).toEqual([word, []]);
+      expect([word, r.output.includes(`<v="x"/>`)]).toEqual([word, true]);
+    }
   });
 
   test("#2300 r1 (mutant R5): a newline ends a declarator — a later line's `, v` in a multi-line handler is no local (the superset reads `, v` then a line break as a declarator: possibly hidden only)", () => {
     const r = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  a = 2, v\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
     expect(r.blockers.filter((b) => b.reason.includes(CODE))).toEqual([]);
     expect(r.blockers.filter((b) => b.reason.includes("cell `v`")).map((b) => b.reason.includes("a declaration of `v` may be hidden"))).toEqual([true]);
-    // a call's argument (`, v` then `)`) is no declarator in either reading: the cell is rewritten
-    const r1 = fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  g(a, v)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
+    // a call's argument (`, v` then `)`) after `let` in the same text: no local, but superset-refused (#2325 r7,
+    // pa-ruled:S489-fix-s66-superset "separators ignored"; was: rewritten)
+    supersetOnly("let then g(a, v)", fix(wrapP(`<button onclick=\${ () => {\n  let a = 1\n  g(a, v)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false }));
+    // with no binder keyword in the text the call argument is rewritten
+    const r1 = fix(wrapP(`<button onclick=\${ () => {\n  g(1, v)\n} }>b</button>\n<v> = "x"\n<p>\${@v}</p>`), { verify: false });
     expect(r1.blockers.filter((b) => b.reason.includes("cell `v`"))).toEqual([]);
     expect(r1.output).toContain(`<v="x"/>`);
     // the same names on one declarator line: `v` IS a binder
@@ -5208,17 +5222,17 @@ describe("§38j #2325 r3 — the conservative superset reading of text impl#1 ho
     }
   });
 
-  test("controls: a name after a binder keyword that is no cell, and a pattern's field key / default read, block nothing", () => {
+  // #2325 r7 (pa-ruled:S489-fix-s66-superset, "separators ignored"): a pattern's field key / default read and a
+  // call's `, v)` / an array's `, [v])` / an arrow's `, v) =>` after a binder keyword in the same text are
+  // refused now (were: controls that blocked nothing); a text with no cell name after its keyword stays written
+  test("controls: a name after a binder keyword that is no cell blocks nothing; a pattern's field key / default read and call / array / arrow names after a keyword are refused (r7)", () => {
     for (const twin of [false, true]) {
       const r = run(F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const w = 2; return w`), twin);
       expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("`v`")]);
       expect(r.output).toContain("<v:number=1/>");
-      const r2 = run(F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const { v: w, a = @v } = o; return w`), twin);
-      expect([twin, reasons(r2)]).toEqual([twin, expect.not.stringContaining("`v`")]);
-      // after a declarator keyword, a call's `, v)` / an array's `, [v])` / an arrow's `, v) =>` declare nothing
-      const r3 = run(F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const w = g(1, v) + h(2, [v]); k((a, v) => a); return w`), twin);
-      expect([twin, reasons(r3)]).toEqual([twin, expect.not.stringContaining("`v`")]);
     }
+    refused("field key / default read", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const { v: w, a = @v } = o; return w`));
+    refused("call / array / arrow", F(String.raw`if (s) { s.trim() } /\/x\(/.test(s) ; const w = g(1, v) + h(2, [v]); k((a, v) => a); return w`));
   });
 });
 
@@ -5405,11 +5419,13 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
     for (const [label, src] of cases) refused(label, src);
   });
 
-  // the comment skip stays linear: an unclosed comment opener repeated must not re-scan the tail per opener
-  // Measured (theRog, whole fixS66, twin): head `const /* ` 8000 → 16000 89 / 164 ms (1.83); a mutant that
-  // re-runs the close search per lookup (no one-pass index) 380 / 1306 ms (3.44).
-  test("r6: doubling an unclosed-comment handler text (`const /* `, `let a, // `, 8000 → 16000) less than triples the time — best of 3", () => {
-    const src = (unit, n) => P(`<button onclick=\${ () => { f("${unit.repeat(n)}") } }>b</button>`);
+  // #2325 r7: the superset reading is ONE token scan — linear on the r6 review's chain shapes (lin6.mjs: a
+  // comment opener / close chain, a keyword chain inside a comment, impl#1's re-spaced `/ *` chain, an unclosed
+  // `[` run, a long list, a quote chain), and on r6's unclosed-comment units. Whole fixS66, twin, best of 3.
+  // Measured (theRog, r7 head, whole fixS66, twin, 4000 / 8000): block 47 / 70 ms, line 39 / 61, kw 58 / 105,
+  // respaced 61 / 103, unclosed `[` 13 / 15, list 21 / 35, `const /* ` 44 / 76, `let a, // ` 47 / 82 (all ≤ 1.81).
+  test("r7: doubling the r6 review's chain texts (4000 → 8000) less than triples the time — best of 3", () => {
+    const src = (text) => P(`<button onclick=\${ () => { f("${text}") } }>b</button>`);
     const best = (s) => {
       let b = Infinity;
       for (let k = 0; k < 3; k++) {
@@ -5419,10 +5435,187 @@ describe("§38k #2325 r4 — the superset reading is linear; its mutant pins; it
       }
       return b;
     };
-    for (const unit of ["const /* ", "let a, // "]) {
-      const t1 = best(src(unit, 8000));
-      const t2 = best(src(unit, 16000));
-      expect([unit, t1, t2, t2 / t1 < 3]).toEqual([unit, t1, t2, true]);
+    const gens = {
+      block_chain: (n) => "let a = 1 /*" + ",/*".repeat(n) + "*/" + " /**/".repeat(n) + " v",
+      line_chain: (n) => "let a = 1 //" + ",//".repeat(n) + "\\n" + "//\\n".repeat(n) + " v",
+      kw_chain: (n) => "/*" + " const/*".repeat(n) + "*/" + " /**/".repeat(n) + " v",
+      respaced_chain: (n) => "let a = 1 / *" + ", / *".repeat(n) + "* /" + " / * * /".repeat(n) + " v",
+      unclosed_br: (n) => "let a, " + "[".repeat(n) + " v",
+      list_long: (n) => "let a" + ", v".repeat(n),
+      unclosed_comment: (n) => "const /* ".repeat(n) + " v",
+      list_line_comment: (n) => "let a, // ".repeat(n) + " v",
+    };
+    for (const [label, g] of Object.entries(gens)) {
+      // each shape reads `v` (it follows a binder keyword): refused
+      const small = run(src(g(3)), true);
+      expect([label, /<v[:=]/.test(small.output), reasons(small)]).toEqual([label, false, expect.stringContaining(HIDDEN)]);
+      const t1 = best(src(g(4000)));
+      const t2 = best(src(g(8000)));
+      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+    }
+  }, 60000);
+});
+
+// #2325 r7 — the superset reading AS RULED (pa-ruled:S489-fix-s66-superset): "any name after a binder keyword
+// anywhere in an impl#1 bare-expr / escape-hatch text (escapes decoded; literal boundaries, bracket depth and
+// separators IGNORED) that is a cell name refuses that cell". r1–r6 read the binder positions (follow checks,
+// bracket spans, comment skips); each review found a shape that hid one. r7 reads every identifier-character run
+// after the first binder keyword: the r6 review's shapes (a `]` / `)` in a literal closing a pattern span early,
+// NBSP / \v / \f / U+FEFF / U+2028 after the name, `* /` inside a comment, `{v}: T`) all refuse `v`.
+describe("§38l #2325 r7 — the superset reading is one token scan: every name after a binder keyword", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  // the r6 review's e2e6.mjs context: the misread prefix (impl#1 reads the regex as a division, so the rest is text)
+  const F = (s) => P(`\${ function h(s) { if (s) { s.trim() } /\\/x\\(/.test(s) ; ${s} } }`);
+  const HIDDEN = "a declaration of `v` may be hidden inside the text of the statement";
+  const refused = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(HIDDEN)]);
+    }
+  };
+  // the review's c1–c4.json shapes (the keyword-free control `return 1` is the written one, below)
+  const SHAPES = {
+    // finding 1: a `]` / `)` / `}` inside a literal closed the pattern span early
+    str_rbrack: 'let a = 1, [v = "]"] = s; return a',
+    str_rparen: 'let a = 1, [v = ")"] = s; return a',
+    re_rbrack: "let a = 1, [v = /]/] = s; return a",
+    obj_str_rbrack: 'let a = 1, {v = "]"} = s; return a',
+    nest_str: 'let a = 1, [[v], w = "]"] = s; return a',
+    tmpl_rbrack: "let a = 1, [v = `]`] = s; return a",
+    kw_arr_str: 'const [w = "]", v] = s; return w',
+    kw_obj_str: 'const {w = "}", v} = s; return w',
+    kw_arr_paren: 'const [w = ")", v] = s; return w',
+    kw_obj_tmpl: "const {w = `}`, v} = s; return w",
+    kw_arr_re: "const [w = /]/, v] = s; return w",
+    kw_obj_nested: 'const {w: {x = "}"}, v} = s; return w',
+    catch_obj_str: 'try {} catch ({w = "}", v}) {} return 1',
+    forof_str: 'for (const [w = "]", v] of s) {} return 1',
+    kw_arr_charcode: 'const [w = s["]"], v] = s; return w',
+    // finding 3: whitespace kinds after the name; `* /` inside a comment
+    nbsp: "let a = 1, v = 2; return a",
+    vtab: "let a = 1, v\u000b= 2; return a",
+    ff: "let a = 1, v\f= 2; return a",
+    feff: "let a = 1, v﻿= 2; return a",
+    ls2028: "let a = 1, v return a",
+    cmt_fakeclose: "let a = 1, /* x * / y */ v = 2; return a",
+    cmt_fakeclose_kw: "const /* x * / y */ v = 2; return 1",
+    // NIT: a typed pattern / name
+    pat_colon: "let a = 1, {v}: T = s; return a",
+    name_colon: "let a = 1, v: number = 2; return a",
+    // the rest of c1–c4 (r7: every name after a keyword, parameters included)
+    ctrl_plain: "const v = 2; return v",
+    ctrl_list: "let a = 1, v = 2; return a",
+    fn_params: "function g(a, v) { return v } return g",
+    fn_param1: "function g(v) { return v } return g",
+    arrow_params: "const g = (a, v) => v; return g",
+    arrow_one: "const g = v => v; return g",
+    for_of_list: "for (let a = 0, v of s) {} return 1",
+    catch_two: "try {} catch (v) {} return 1",
+    rest_nested: "let a = 1, [b, [...v]] = s; return a",
+    rest_obj_comp: "let a = 1, {[k]: b, ...v} = s; return a",
+    rest_default_hole: "let a = 1, [, b = 2, ...v] = s; return a",
+    tmpl_v: "let a = 1, v`x`; return a",
+    excl: "let a = 1, v!; return a",
+    linecmt_name: "let a = 1, v // note\nreturn a",
+    linecmt_name_semi: "let a = 1, v // note\n; return a",
+    blockcmt_name_nl: "let a = 1, v /* note */\nreturn a",
+    linecmt_after_comma: "let a = 1, // note\n v = 2; return a",
+    linecmt_kw: "const // note\n v = 2; return 1",
+    nl_only: "let a = 1, v\nreturn a",
+    crlf_linecmt: "let a = 1, v // note\r\nreturn a",
+    linecmt_pattern_unclosed: "let a = 1, [v // ]\n] = s; return a",
+    pat_eq_cmt: "let a = 1, [v] // c\n= s; return a",
+    tmpl_nested: "return `${ (() => { let a = 1, v // c\n return a })() }`",
+    nested_fn: "function v() { return 1 } return 1",
+  };
+
+  test("the r6 review's shapes behind the misread prefix (e2e6.mjs) refuse `v`, plain + twin, with the hidden-declaration reason", () => {
+    for (const [label, d] of Object.entries(SHAPES)) refused(label, F(d));
+  });
+
+  test("the r6 review's shapes in a string a handler passes (superset-only text) refuse `v`, plain + twin", () => {
+    const H = (d) => P(`<button onclick=\${ () => { f(${JSON.stringify(d)}) } }>b</button>`);
+    for (const [label, d] of Object.entries(SHAPES)) {
+      // a string holding a `${` is a template interpolation in scrml markup text: skipped (tmpl_nested is pinned above)
+      if (d.includes("${")) continue;
+      // a `catch (v)` in a string is read by the precise re-read of a literal holding a separator too: refused
+      // as an undecided `catch` parameter, which folds the superset-only hidden blocker (one blocker per cell)
+      if (label === "catch_two") {
+        for (const twin of [false, true]) {
+          const r = run(H(d), twin);
+          expect([label, twin, /<v[:=]/.test(r.output), reasons(r)]).toEqual([label, twin, false, expect.stringContaining("(line 4: a `catch` parameter)")]);
+        }
+        continue;
+      }
+      refused(label, H(d));
+    }
+  });
+
+  test("the review's whitespace / unicode boundaries: U+2029, U+3000, U+200B and a CR alone are run boundaries; ZWNJ / ZWJ / a unicode letter are not", () => {
+    for (const [label, ws] of [["U+2029", " "], ["U+3000", "　"], ["U+200B", "​"], ["CR", "\r"], ["U+1680", " "]]) {
+      refused(label, F(`let a = 1, v${ws}= 2; return a`));
+    }
+    // a run continued by an ID character is another name, not `v`: written (no other name is the cell)
+    for (const [label, tail] of [["ZWNJ", "‌"], ["ZWJ", "‍"], ["e-acute", "é"], ["digit", "1"], ["dollar", "$"], ["underscore", "_"]]) {
+      for (const twin of [false, true]) {
+        const r = run(P(`<button onclick=\${ () => { f("let a = 1, v${tail} = 2") } }>b</button>`), twin);
+        expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+        expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, true]);
+      }
+    }
+    // a unicode letter BEFORE the name likewise: `év` is not `v`
+    const r = run(P(`<button onclick=\${ () => { f("let a = 1, év = 2") } }>b</button>`), true);
+    expect(/<v[:=]/.test(r.output)).toBe(true);
+  });
+
+  test("escapes are decoded before the scan: `\\u0076`, `\\u{76}`, `\\x76` spell `v`; an escaped break separates", () => {
+    const bs = "\\";
+    for (const [label, esc] of [["u4", bs + "u0076"], ["u{}", bs + "u{76}"], ["x2", bs + "x76"]]) {
+      refused(label, P(`<button onclick=\${ () => { f("let a = 1, ${esc} = 2") } }>b</button>`));
+      // an escaped keyword opens the scan too
+      refused(`${label} keyword`, P(`<button onclick=\${ () => { f("${bs}u006cet a = 1, v = 2") } }>b</button>`));
+    }
+    refused("escaped break", P(`<button onclick=\${ () => { f("let a = 1,${bs}nv = 2") } }>b</button>`));
+  });
+
+  test("the keyword gate: each binder keyword opens the scan; a name before the first keyword is not read; a word holding a keyword is no keyword", () => {
+    for (const kw of ["const", "let", "lin", "var", "function", "fn", "catch", "class", "type"]) {
+      refused(kw, P(`<button onclick=\${ () => { f("${kw} x; g(v)") } }>b</button>`));
+    }
+    for (const twin of [false, true]) {
+      // `v` before the only keyword: not read
+      const r = run(P(`<button onclick=\${ () => { f("g(v); const w = 1") } }>b</button>`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      expect([twin, /<v[:=]/.test(r.output)]).toEqual([twin, true]);
+      // no keyword token at all (`constant`, `letter`, `$let`, `let_`, `let1`): not read
+      const r2 = run(P(`<button onclick=\${ () => { f("constant letter $let let_ let1 fnx typeof classes v") } }>b</button>`), twin);
+      expect([twin, reasons(r2)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      expect([twin, /<v[:=]/.test(r2.output)]).toEqual([twin, true]);
+    }
+  });
+
+  test("a cell name is matched whole: `vv`, `v2`, `av` after a keyword do not refuse `v`; the cell named `vv` is refused by `vv`", () => {
+    for (const twin of [false, true]) {
+      const r = run(P(`<button onclick=\${ () => { f("let vv = 1, v2 = 2, av = 3") } }>b</button>`), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      expect([twin, /<v[:=]/.test(r.output)]).toEqual([twin, true]);
+    }
+    const src = `<program>\n<vv> = 1\n<p>\${@vv}</p>\n<button onclick=\${ () => { f("let vv = 1") } }>b</button>\n</program>\n`;
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([twin, /<vv[:=]/.test(r.output), reasons(r)]).toEqual([twin, false, expect.stringContaining("a declaration of `vv` may be hidden")]);
+    }
+  });
+
+  test("the keyword-free control (`return 1`) is written, plain + twin", () => {
+    for (const twin of [false, true]) {
+      const r = run(F("return 1"), twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining("`v`")]);
+      expect([twin, /<v[:=]/.test(r.output)]).toEqual([twin, true]);
     }
   });
 });
