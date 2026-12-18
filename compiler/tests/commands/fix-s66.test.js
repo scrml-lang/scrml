@@ -5735,6 +5735,7 @@ describe("§38n s489-fix-s66-fu2 — keyword-less `for` / assignment, arm binder
       block_comment: "v /* c */ = 2", line_comment: "v // c\n= 2", line_break: "v\n= 2",
       // impl#1's re-joined text of a misread run spaces `/` (`v / = 2`, `v / * c * / = 2`): read either way
       spaced_div: "v / = 2", spaced_comment: "v / * c * / = 2", spaced_inc: "v + +", spaced_pre_dec: "- - v",
+      spaced_pow: "v * * = 2", spaced_shr: "v > > = 1", spaced_ushr: "v > > > = 1", spaced_nullish: "v ? ? = 1", spaced_land: "v & & = 1",
       escaped: "\\u0076 = 2", escaped_braced: "\\u{76} += 1",
       no_space: "g();v=2",
     };
