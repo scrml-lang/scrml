@@ -13,20 +13,20 @@ Scope: **2081 of 2081 cases attempted** — every attempted case reached the pur
 |---|---:|---:|
 | PASS | 1011 | 48.6% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 44 | 2.1% |
+| FAIL | 43 | 2.1% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 552 | 26.5% |
-| UNSUPPORTED | 474 | 22.8% |
+| UNSUPPORTED | 475 | 22.8% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1055; of those, 1011 hold (95.8%). Runtime half executed on the bootstrap for 348 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1054; of those, 1011 hold (95.9%). Runtime half executed on the bootstrap for 348 case(s).
 
 - **Vacuous** passes: 20 of 1011 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **991**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 16 of 44; the other 28 are implemented checks that answered wrong.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 15 of 43; the other 28 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 474.
+UNSUPPORTED by reason: bootstrap-unsupported 475.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
@@ -184,7 +184,7 @@ NOT-TWINNED by reason (552 cases; a case counts once per distinct reason):
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 19 | · | 7 | · | 8 | 15 | · | · |
 | codegen | 4 | 2 | · | · | · | 1 | 1 | · | · |
-| components | 91 | 24 | · | 2 | · | 65 | · | · | · |
+| components | 91 | 24 | · | 1 | · | 65 | 1 | · | · |
 | condition | 37 | 29 | · | · | · | 2 | 6 | · | · |
 | control-flow | 77 | 47 | · | 1 | · | 22 | 7 | · | · |
 | defer | 51 | 27 | · | 2 | · | 1 | 21 | · | · |
@@ -245,7 +245,7 @@ NOT-TWINNED by reason (552 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (44)
+### FAIL (43)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -281,9 +281,6 @@ NOT-TWINNED by reason (552 cases; a case counts once per distinct reason):
 - `components/invalid-prop-decl-syntax-clean` (parse-reject)
   - E-STMT-MISSING-SEMICOLON: Expected `;` to end the statement — insert `;` after `label`. A `;` ends every statement that is not block-like, the last one before a `}` included (`{ @n = @n + 1; }`); a newline does not end a statement (dpa-073 F1 / F3).
   - E-PARSE-EXPR: expected an expression, found `:`
-- `components/invalid-prop-decl-syntax-reject` (parse-reject; not in the bootstrap: E-COMPONENT-019)
-  - missing E-COMPONENT-019
-  - E-STMT-MISSING-SEMICOLON: Expected `;` to end the statement — insert `;` after `label`. A `;` ends every statement that is not block-like, the last one before a `}` included (`{ @n = @n + 1; }`); a newline does not end a statement (dpa-073 F1 / F3).
 - `control-flow/loop-007-separate-while-after-decl-neg` (twin · parse-reject)
   - E-LOOP-WHILE-RETIRED: `while` is not a scrml loop — write `for (cond) { … }`: a `for` with a condition head runs while the condition is true (§49.1, §49.4.1)
 - `defer/outside-function-when-body-neg` (twin · twin-extra-error)
@@ -1422,7 +1419,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (474)
+### UNSUPPORTED (475)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1501,6 +1498,7 @@ none
 - `channel/server-fn-uses-arg` — twin · bootstrap-unsupported: `broadcast()` is not in the bootstrap — the channel's server-side fan-out (§38.6, the §12.2 Trigger 7 server placement of `tally()`) is not built; the channel's cells still synchronize across its clie
 - `channel/watches-broadcast-member-call-ok` — bootstrap-unsupported: `.broadcast(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.revers
 - `codegen/reserved-prefix-double-underscore-neg` — twin · bootstrap-unsupported: `.then(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` 
+- `components/invalid-prop-decl-syntax-reject` — bootstrap-unsupported: `props={…}` on `<div>` — a `{…}` value on an attribute that is not an event handler is one expression (§5.2.4), which the bootstrap does not lower; it would be written as `props=""` and the value drop
 - `condition/given-rebind-no-presence-lint` — twin · bootstrap-unsupported: `given` over a value that is not an instance handle is not in bootstrap slice M2 (O56: writes through it would be errors)
 - `condition/unresolved-call-markup-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
 - `condition/unresolved-call-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
