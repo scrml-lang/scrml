@@ -170,6 +170,24 @@ describe("a named shared instance compares as an instance of the declaration it 
     expect(codes(prog(CY, "@b == @a"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-BOOTSTRAP-UNSUPPORTED"]);
     expect(codes(prog(CY + "<c:b/>\n", "@a == @c"))).toEqual(Array(3).fill("E-BOOTSTRAP-UNSUPPORTED"));
   });
+  // r2 — DeclInfo.instOf survives the rebuild of a declaration whose fields are blamed for a derived cycle
+  // (derivedCycles' `hit` arm, kills mutant R3).
+  test("a named instance whose own fields form a derived cycle still compares as its declaration: no E-EQ-001", () => {
+    const r = errs(prog(SWATCH + ACC.replace("/>", ">") + "<a=(@accent.b + 1)/>\n<b=(@accent.a + 1)/>\n</>\n<warn:swatch/>\n", "@accent == @warn"));
+    expect(r.map((d) => d.code)).toEqual([U, U, "E-DERIVED-CIRCULAR-DEP"]);
+  });
+  // r2 — instOf is looked up by the declaration's identity, not its name (kills mutant R4): a local `<accent:struct>`
+  // beside an imported named instance also called `accent` (`<accent:sw/>` in lib.scrml, imported as `acc2`).
+  test("two declarations named `accent` (a local struct; an imported named instance of `sw`): each keeps its own type", () => {
+    const lib = { path: "lib.scrml", src: "export <sw:struct>\nlet <n:int=0/>\n</>\nexport <accent:sw/>\n" };
+    const app = (expr) => ({ path: ENTRY, src: '${ import { accent as acc2 } from "./lib.scrml"; }\n<accent:struct>\nlet <k:int=0/>\n</>\n' + prog("", expr) });
+    const r1 = errsOf([lib, app("@acc2 == @accent")]);
+    expect(r1.map((d) => d.code)).toEqual([U, Q]);
+    expect(r1[1].message).toContain("this is an instance of `<sw>` with an instance of `<accent>`");
+    const r2 = errsOf([lib, app("@accent == @acc2")]);
+    expect(r2.map((d) => d.code)).toEqual([U, Q]);
+    expect(r2[1].message).toContain("this is an instance of `<accent>` with an instance of `<sw>`");
+  });
   test("a cycle against another declaration: E-EQ-001, and the cycle is labelled by the same member from either entry", () => {
     const CY = "<a:b/>\n<b:a/>\n";
     const label = (expr) => {
