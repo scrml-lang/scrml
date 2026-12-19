@@ -6610,9 +6610,30 @@ describe("§38s s489-fix-s66-fu3-r3 — the r1 and r2 misread readings as a unio
       // the stack refilled ABOVE the true opener (its bottom is no longer below it)
       two_close_two_open: "return match s { .Pair(v, \"))((\") :> 1 else :> 0 }",
       lc_close_open: "return match s {\n  .Pair(v, // )(\n    w) :> 1\n  else :> 0\n}",
+      // the raw opener looks like a function's parameter list, but it is in a `//` comment
+      lc_close_fn_open: "return match s {\n  .Pair(v, // ) fn f(\n    w) -> 1\n  else -> 0\n}",
     })) for (const [c, wrap] of Object.entries({ M, R })) refused(`${c}: ${label}`, wrap(s));
     refused("med3-close-open-literal-misread", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { return match s { .Pair(v, \")(\") :> 1 else :> 0 } } }\n</program>\n");
+    // a stray `(` in markup text before the region never closes: the REGION's part of the stack emptied (the
+    // whole stack did not) — still a suspect emptying
+    const MP = (s) => P(`<p>a /* b (see</p>\n\${ function h(s) { ${s} } }`);
+    refused("markup paren: lc_close_open", MP("return match s {\n  .Pair(v, // )(\n    w) :> 1\n  else :> 0\n}"));
+    refused("markup paren: close_open_fat", MP("return match s { .Pair(v, \")(\") => 1 else => 0 }"));
   }, 300000);
+
+  test("(4) MED-3 control: a suspect emptying in an EARLIER code region does not bound a later region's groups", () => {
+    // the fail-closed span runs from the closer's own region's start — a lambda's parameter in a later region is
+    // not read (unbounded, the span would run from the file's start and read the cell's own declaration)
+    written("earlier-region suspect, lambda", P("<p>a /* b</p>\n<i>${ g(\")(\") }</i>\n${ function h(s) { g((v) => 1); return 1 } }"));
+    written("earlier-region suspect, other binder", P("<p>a /* b</p>\n<i>${ g(\")(\") }</i>\n${ function h(s) { return match s { .Pair(x, w) => 1 else => 0 } } }"));
+    // ...in the escape-decoded reading too (its regions are mapped through the decoding — examples/28-flux.scrml)
+    written("earlier-region suspect, escapes", P("<p>a /* b</p>\n<i>${ g(\")(\") }</i>\n${ function h(s) { const q = \"\\n\\u0061\"; g((v) => 1); return 1 } }"));
+    // ...and a function's parameter list (`fn f(v: int) -> int`, a code `(` with no literal before its `)`) after a
+    // suspect emptying in its own region is no arm (S488 Q3: a parameter named like a cell is legal)
+    written("same-region suspect, fn parameter list", P("<p>a /* b</p>\n${\n  // a (comment\n  // spanning lines)\n  fn f(v: int) -> int { return 1 }\n}"));
+    // ...and in the SAME region it does — fail closed, an accepted over-refusal: the lambda's `v` is read
+    refused("same-region suspect, lambda (over-refusal by design)", P("<p>a /* b</p>\n${ function h(s) { g(\")(\"); g((v) => 1); return 1 } }"));
+  }, 120000);
 
   test("(5) LOW-1: a comment before an arm's group after a string holding `/*` — the blanked reading's comments are walked too", () => {
     for (const [c, wrap] of Object.entries({ N, T, B, M, R })) {

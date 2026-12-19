@@ -1043,6 +1043,26 @@ function decodeEscapes(raw, lineEscapes = false) {
 }
 
 /**
+ * `decodeEscapes(RAW)` (no `lineEscapes`) with an offset map (s489-fix-s66-fu3-r3): `map[s]` is the offset in the
+ * decoded text of RAW's offset `s` (an escape's every character maps to where its decoded text starts). Linear.
+ */
+function decodeEscapesMapped(raw) {
+  const src = String(raw ?? "");
+  const map = new Int32Array(src.length + 1);
+  let out = "";
+  let last = 0;
+  for (const m of src.matchAll(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g)) {
+    for (let p = last; p < m.index; p++) map[p] = out.length + (p - last);
+    out += src.slice(last, m.index);
+    for (let p = m.index; p < m.index + m[0].length; p++) map[p] = out.length;
+    out += decodeEscapes(m[0]);
+    last = m.index + m[0].length;
+  }
+  for (let p = last; p <= src.length; p++) map[p] = out.length + (p - last);
+  return { text: out + src.slice(last), map };
+}
+
+/**
  * The CONSERVATIVE SUPERSET reading of a piece of TEXT impl#1 holds unparsed (#2325 r3 — a `bare-expr`'s
  * `expr`, an escape hatch's / template's / component body's text), as ruled (pa-ruled:S489-fix-s66-superset):
  * "any name after a binder keyword anywhere in an impl#1 bare-expr / escape-hatch text (escapes decoded;
@@ -1589,7 +1609,11 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false) 
     let forced = false;
     if (misread && kRaw >= 0) {
       const lo = lowestFrom(rs);
-      if (wasSuspect) { ks.push(rs); forced = true; }
+      // ...except a function's parameter list (`fn f(a: int) -> int`) with no delimiter in its group whose `(` is in
+      // no `//` comment (`lineLiteralMask`): a `(` in a string / template / block comment / regex would have its
+      // literal's closing delimiter before a code closer, so this `(` is code, and a code `(` with no literal
+      // before its closer IS that closer's opener (the true opener was not popped)
+      if (wasSuspect && !(paramList(kRaw) && !lineLit()[kRaw] && !delimBetween(kRaw, i))) { ks.push(rs); forced = true; }
       else if (lo >= 0 && delimBetween(lo, i)) ks.push(lo);
     }
     const k = ks.some((o) => o < 0) ? -1 : Math.min(...ks);
@@ -1734,7 +1758,8 @@ function rawCommentStarts(text) {
  * text can open a literal / comment that runs into code (`<p>a /* b</p>`, `<p>see src/*.js</p>`, a lone backtick,
  * `</b>` read as a regex), and so can markup INSIDE code (`${ … lift <p>a /* b</p>; … }`). By impl#1's own tree
  * (AST: every outermost `logic` node — a `${ … }` block, default logic — and every expression attribute value,
- * `onclick=${ … }`, is a CODE REGION whose extent impl#1 knows) a literal / comment of the reading never crosses a
+ * `onclick=${ … }`, is a CODE REGION whose extent impl#1 knows; s489-fix-s66-fu3-r3 HIGH-1: synthetic §40.8
+ * default logic — a top-level `function h(s) { … }` — too) a literal / comment of the reading never crosses a
  * code region's boundary: it is a misread when one STRADDLES the start or the end of a region (it opened outside
  * and runs into one, or opened inside and runs out — past the region's own closing `}`). A capped / length-changing
  * reading or an unusable region span is a misread too (fail closed). In a misread file every arm-binder candidate
@@ -1742,8 +1767,10 @@ function rawCommentStarts(text) {
  * arrow, and a group whose raw opener has a delimiter before its closer spans from the bottom of the raw opener
  * stack. Refusing more there is the accepted cost. NOT seen (no literal crosses a boundary): a misread that opens
  * and closes inside one region — markup text in code holding a quote on an arm's own line
- * (`lift <p>don't</p>; return match s { .Pair(v, '(') :> … }`), as at r1. `why`, when given, gets `why.at` (the
- * reason). Linear: one whole-file reading, one pass over its runs and the sorted region boundaries.
+ * (`lift <p>don't</p>; return match s { .Pair(v, '(') :> … }`) — which is why r3 keeps the r1 line-local mask
+ * (`lineLiteralMask`) beside this detector as a UNION. `why`, when given, gets `why.at` (the reason) and, when
+ * the spans were usable, `why.regions` (each region's `[start, end)`). Linear: one whole-file reading, one pass
+ * over its runs and the sorted region boundaries.
  */
 export function blankerMisread(src, ast, why = null) {
   const info = { capped: false, runs: [] };
@@ -6327,10 +6354,20 @@ function fixS66Unguarded(source, opts = {}) {
   {
     const firstEsc = src.indexOf("\\");
     // s489-fix-s66-fu3-r2: a file the whole-file blanked reading MISREADS is read fail-closed (`blankerMisread`)
-    // (r3: its code regions bound the fail-closed spans; the decoded text's offsets are not the file's — unbounded)
+    // (r3: its code regions bound the fail-closed spans — in the decoded text, mapped through `decodeEscapesMapped`;
+    // a decoding that differs from `decodeEscapes`' leaves them unbounded)
     const mw = {};
     const misread = blankerMisread(src, ast, mw) ? { regions: mw.regions ?? null } : false;
-    const dec = firstEsc < 0 ? [] : armBinderRuns(decodeEscapes(src), undefined, misread && { regions: null }).map(([name]) => [name, firstEsc]);
+    let dec = [];
+    if (firstEsc >= 0) {
+      const dText = decodeEscapes(src);
+      let dMisread = misread && { regions: null };
+      if (misread && misread.regions) {
+        const { text: mText, map } = decodeEscapesMapped(src);
+        if (mText === dText) dMisread = { regions: misread.regions.map(([s, e]) => [map[s], map[e]]) };
+      }
+      dec = armBinderRuns(dText, undefined, dMisread).map(([name]) => [name, firstEsc]);
+    }
     // s489-fix-s66-fu3: plus a reading whose `//` comments end at any JS line terminator (a union — see supersetTextBinders)
     const anyEnd = NON_LF_BREAK.test(src) ? armBinderRuns(src, spaceCommentSkipper(src, true), misread) : [];
     for (const [name, at] of [...armBinderRuns(src, undefined, misread), ...dec, ...anyEnd]) {
