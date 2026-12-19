@@ -18576,6 +18576,8 @@ ${
     // s489-parse-f r1 — is a body-top statement holding a construct refusal (and no E-PARSE-*
     // error — notCode reads one first) CODE, so its named refusal stands? The `not` rule's shape
     // (notStmtIsCode), structural — the statement's own tokens, never a word list:
+    //  - built only from literals and operators (constructLiteralOnly: `+1`, `+44;`, `void 0`,
+    //    `/s/`) → prose, as `-1` / `-1;` are (§40.8);
     //  - another statement stands before it on its line, not closed by its `;` (`call g(...args)
     //    to spread them`: `call` is read, then `g(...args)`) → prose: a line of words, the chain
     //    bodyTopRun drops whole;
@@ -18583,9 +18585,12 @@ ${
     //    "`;` is never text";
     //  - more follows it on its line (`+44 is the country code`, `/s/ marks a typo`, `+ add
     //    another item`, `new features are coming`) → prose;
+    //  - an operator and one bare word, no `;` (`+ add⏎`, `+n⏎`, `new Map⏎`) → prose, the `not`
+    //    rule's sentence fragment (`not done⏎`);
     //  - else (it ends its line or the region: `@x = +@y⏎`, `@m = new Map()⏎`) → code.
     fn constructStmtIsCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i <= before.i) return false;
+        if (constructLiteralOnly(before, r)) return false;
         const lead: PTok = before.toks[before.i];
         if (before.i > 0) {
             const pv: PTok = before.toks[before.i - 1];
@@ -18593,7 +18598,30 @@ ${
         }
         const last: PTok = r.tp.toks[r.tp.i - 1];
         if (tk(last, ";")) return true;
+        // the `not` rule's fragment: an operator and one bare word, no `;` (`+ add⏎`, `+n⏎`,
+        // `void x⏎`) — `not done⏎` is display text for the same reason
+        if (r.tp.i == before.i + 2 && (before.toks[before.i + 1].cls == TC.Ident || before.toks[before.i + 1].cls == TC.Keyword)) return false;
         return atEnd(r.tp) || cur(r.tp).line != endLine(last);
+    }
+
+    // §40.8: "A bare expression statement at this body-top built only from literals and operators
+    // — `404`, `-1`, `true`, `[1, 2]`, `"a" + 1` — computes nothing observable … it is
+    // `E-UNQUOTED-DISPLAY-TEXT`" (literalOnly). A refused construct leaves a placeholder literalOnly
+    // cannot see into, so the statement's tokens are read instead: only numbers, strings, regex
+    // literals, `true` / `false` / `not`, the `void` operator and punctuators (`+1`, `+44;`,
+    // `void 0`, `/s/`, `+1 + 1;`) — display text exactly as `-1` / `-1;` is. A name, a cell, a
+    // template or any other word makes it code (`+n;`, `/a/.test(s);`).
+    fn constructLiteralOnly(before: TP, r: RStmt) -> boolean {
+        let k: int = before.i;
+        for (; k < r.tp.i; ) {
+            const t: PTok = before.toks[k];
+            const word: boolean = t.cls == TC.Ident || t.cls == TC.Keyword;
+            const lit: boolean = t.cls == TC.Num || t.cls == TC.Str || t.cls == TC.Punct || isRegexLit(t)
+                || (word && (t.v == "void" || t.v == "true" || t.v == "false" || t.v == "not"));
+            if (!lit) return false;
+            k = k + 1;
+        }
+        return true;
     }
 
     // §40.8: "A bare expression statement at this body-top built only from

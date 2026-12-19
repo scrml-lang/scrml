@@ -181,14 +181,29 @@ describe("r1 F1 — a construct refusal does not turn a body-top prose line into
       expect(shown(top(line))).toEqual([UDT + "@" + line]);
     });
   }
+  test("a construct ending a line of words is prose: `call g(...args)` (another statement before it on its line)", () => {
+    expect(shown(top("call g(...args)"))).toEqual([UDT + "@call g(...args)"]);
+  });
   test("a code line continued by a prose line is one display-text run, as before s489-parse-f", () => {
     expect(shown(top("<a:int=1/>\n@a = +@a\n+44 is the country code"))).toEqual([UDT + "@@a = +@a\n+44 is the country code"]);
   });
   // code-shaped: closed by its own `;`, or ending its line with no statement before it on the line (green on 8922b5348 — guards)
   const code = [
     ["+n;", "+"], ["g(...xs);", "..."], ["/a/.test(s);", "/a/"], ["new Map();", "new"], ["delete o.a;", "delete"],
-    ["void 0;", "void"], ["+n", "+"], ["@x = new Map()", "new"],
+    ["void n;", "void"], ["+n * 2", "+"], ["@x = new Map()", "new"],
   ];
+  // the `not` rule's fragment (`not done⏎`): an operator and one bare word, no `;`
+  for (const line of ["+n", "+ add", "new Map", "void x"]) {
+    test(`fragment: \`${line}\` is display text`, () => {
+      expect(shown(top(line))).toEqual([UDT + "@" + line]);
+    });
+  }
+  // §40.8: built only from literals and operators — display text, as `-1` / `-1;` are
+  for (const line of ["+1", "+44;", "+1 + 1;", "void 0", "void 0;", "/s/", "/api/;"]) {
+    test(`literal-only: \`${line}\` is display text (§40.8)`, () => {
+      expect(shown(top(line))).toEqual([UDT + "@" + line]);
+    });
+  }
   for (const [line, at] of code) {
     test(`code keeps its named refusal: \`${line}\``, () => {
       const s = shown(top(line));
