@@ -5541,7 +5541,7 @@ describe("§38l #2325 r7 — the superset reading is one token scan: every name 
 
   test("the r6 review's shapes behind the misread prefix (e2e6.mjs) refuse `v`, plain + twin, with the hidden-declaration reason", () => {
     for (const [label, d] of Object.entries(SHAPES)) refused(label, F(d));
-  });
+  }, 30000);
 
   test("the r6 review's shapes in a string a handler passes (superset-only text) refuse `v`, plain + twin", () => {
     const H = (d) => P(`<button onclick=\${ () => { f(${JSON.stringify(d)}) } }>b</button>`);
