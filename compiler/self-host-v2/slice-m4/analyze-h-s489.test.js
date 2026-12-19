@@ -302,6 +302,14 @@ describe("r1: #2374 review fixes", () => {
     expect(where(fn("const s = this?.x?.y;"))).toEqual([THIS + "@this"]);
     expect(where(fn("const s = this?.f(zz);"))).toEqual([THIS + "@this", SCOPE + "@zz"]);
     expect(where(fn("const s = arguments[zz]?.x;"))).toEqual([ARGS + "@arguments", SCOPE + "@zz"]);
+    // #2374 r1 review LOW-B (mutant V6): `Promise` is the third refused word — once on a `?.` chain too
+    expect(where(fn("const s = Promise?.x;"))).toEqual(["E-PROMISE-NOT-IN-SCRML@Promise"]);
+  });
+
+  // #2374 r1 review LOW-A (mutant V1): only a `?.` chain's cloned `is given` test is skipped — a written
+  // `this is given ? 1 : 2` keeps its refusal (without the optChain guard it compiled clean)
+  test("LOW-A control — a written `x is given` ternary test on a refused word is still refused", () => {
+    expect(where(fn("const s = this is given ? 1 : 2;"))).toEqual([THIS + "@this"]);
   });
 
   test("NIT — E-EQ-001 between two declarations' instances names the field of the side that has one (H07)", () => {
