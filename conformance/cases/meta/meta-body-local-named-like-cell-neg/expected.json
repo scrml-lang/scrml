@@ -1,0 +1,14 @@
+{
+  "id": "meta-body-local-named-like-cell-neg",
+  "description": "§22.3 / §22.12 (S489): a `let` the `^{}` body declares, named like the cell `v` in scope, is NOT E-NAME-COLLIDES-STATE — a `^{ }` body-local may reuse a cell's name. Reverses the S488 Q7 reading this case pinned (it was `meta-body-local-named-like-cell-pos`, expecting the code). Owed on the bootstrap, which still reports the code in a runtime `^{}` body (g-boot-meta-local-cell-name-s489, a bootstrap FAIL until built).",
+  "language-version": "1.0",
+  "spec": "§22.3, §22.12",
+  "provenance": "ruling:user-voice-scrml.md-S489-meta-local-names",
+  "rationale": "PA, as put: \"`<count:int=0/>` then `^{ const count = 3; emit(count) }` — Bootstrap allows it; impl#1 and `scrml fix` refuse. Rec: allow it — a `^{ }` body runs in the meta scope at compile time; bring impl#1 and `scrml fix` in line with the bootstrap.\" Owner, verbatim: \"all per your rec\". Recorded: \"a `^{ }` body-local may reuse a cell's name (§22.12 meta scope)\". This case's body is a runtime one (`meta.emit`); the recorded ruling is unqualified (see §22.3's ⚑ scope note). Provenance: ruling:user-voice-scrml.md-S489-meta-local-names (supersedes ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt).",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-NAME-COLLIDES-STATE"
+    ]
+  }
+}

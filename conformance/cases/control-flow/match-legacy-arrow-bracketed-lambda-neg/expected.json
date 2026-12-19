@@ -1,0 +1,19 @@
+{
+  "id": "control-flow-match-legacy-arrow-bracketed-lambda-neg",
+  "description": "§18.2 (S489): within a `match` arm, a `=>` inside an open `( )` is never an arm arrow — in `.Fast => xs.some((x) => x > 1),` the second `=>` is the callback's, so the match has two arms and compiles (the deprecated `=>` separator surfaces W-MATCH-ARROW-LEGACY, info); the page shows `yes`.",
+  "language-version": "1.0",
+  "spec": "§18.2",
+  "provenance": "ruling:user-voice-scrml.md-S489-match-lambda-arrow",
+  "rationale": "PA, as put: \"`let ops = match @mode { .Fast => { run: (n: int) => n * 2 } .Slow => { run: (n: int) => n } }` — Rec: a `=>` inside an open `{ }` / `( )` / `[ ]` is never an arm arrow; only a `=>` at the arm's own level starts one.\" Owner, verbatim: \"all per your rec\". (The question's own example stores a function in a field, E-VALUE-FUNCTION-STORED, and has no arm commas; this case keeps its subject — a bracketed lambda in a `=>` arm — in a program that is otherwise valid.)",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-MATCH-ARM-SEPARATOR",
+      "E-PARSE-EXPECTED",
+      "E-PARSE-EXPR"
+    ],
+    "domAnchored": [
+      { "selector": "#o", "text": "yes" }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "id": "parse-syntax-notin-promise-return-type",
+  "description": "§7.2.1 (Amendment S489-b), §13.1: `Promise` in a type position (`-> Promise<int>`) is refused under E-PROMISE-NOT-IN-SCRML, once, at `Promise`, the message naming `waiting T` — not an unknown-type error as well. Nominal / not yet emitted by either implementation: the bootstrap reports E-TYPE-UNKNOWN plus a parse cascade (g-boot-promise-type-s489). On the bootstrap the case grades NOT-TWINNED: the §66 twin generator reads the file through impl#1, which takes `<int>` for markup and does not find the `<program>` root; the sibling `notin-promise-type` (a local annotation) is graded. impl#1 reads `<int>` as markup (carried, g-promise-not-rejected-despite-13-1).",
+  "language-version": "1.0",
+  "spec": "§7.2.1, §13.1",
+  "provenance": "ruling:user-voice-scrml.md-S489-promise-type-out",
+  "rationale": "Owner, verbatim: \"I gotta say, I don't like any of these questions. new, promise, these are javascript messes\" and, to the restatement \"`Promise` is out everywhere, including as a type — `-> Promise<T>` is refused, the message pointing at `waiting T`.\", \"yes, and rewrite the rest as scrml examples\". §7.2.1 Amendment S489-b: \"`Promise` named in any type position — a return type (`-> Promise<T>`) … SHALL be `E-PROMISE-NOT-IN-SCRML`, reported once, at the name `Promise`, and not also an unknown-type error (§14.1.2).\"",
+  "expect": {
+    "codes": [
+      "E-PROMISE-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-TYPE-UNKNOWN",
+      "E-TYPE-UNKNOWN-NAME",
+      "E-PARSE-EXPECTED"
+    ],
+    "codeCounts": {
+      "E-PROMISE-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-promise-not-rejected-despite-13-1",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PROMISE-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "emitted:E-CTX-001=1",
+          "emitted:E-CTX-003=1",
+          "missing:E-PROMISE-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}

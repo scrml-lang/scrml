@@ -1,0 +1,8 @@
+<program>
+    function one(k: string) -> int {
+        const o = {};
+        o[k] = 1;
+        return 1;
+    }
+    <p>${one("a")}</p>
+</program>

@@ -1,0 +1,14 @@
+{
+  "id": "meta-ct-body-local-named-like-cell-neg",
+  "description": "§22.3 (S489): a `const count` in a compile-time `^{}` body, beside the cell `count`, is not E-NAME-COLLIDES-STATE; the program compiles. The owner-ruled example (`emit(count)`), with the cell written in the §66 dialect.",
+  "language-version": "1.0",
+  "spec": "§22.3",
+  "provenance": "ruling:user-voice-scrml.md-S489-meta-local-names",
+  "rationale": "PA, as put: \"`<count:int=0/>` then `^{ const count = 3; emit(count) }` — Bootstrap allows it; impl#1 and `scrml fix` refuse. Rec: allow it — a `^{ }` body runs in the meta scope at compile time\". Owner, verbatim: \"all per your rec\".",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-NAME-COLLIDES-STATE"
+    ]
+  }
+}

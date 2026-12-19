@@ -1,0 +1,11 @@
+// §7.2.1 (Amendment S489-b) — the word is not at fault: a struct field named `new`, a member read `b.new`, an
+// object-literal key `new`, and the text "new Date()" in a string and in markup are not a construction.
+<program>
+    type Box:struct = { new: int }
+    function one(b: Box) -> int {
+        const k: Box = { new: 2 };
+        const s = "new Date()";
+        return b.new + k.new + s.length;
+    }
+    <p id="o">${one({ new: 1 })} new Date()</p>
+</program>

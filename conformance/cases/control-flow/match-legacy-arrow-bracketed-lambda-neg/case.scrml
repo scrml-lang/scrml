@@ -1,0 +1,14 @@
+// §18.2 (S489) — a `=>` inside an open `( )` within an arm is never an arm arrow: in the deprecated `=>` arm
+// spelling, `(x) => x > 1` is the callback of `.some`, not a third arm.
+<program>
+    type Mode:enum = { Fast, Slow }
+    function big(m: Mode) -> bool {
+        const xs: int[] = [1, 2, 3];
+        const b = match m {
+            .Fast => xs.some((x) => x > 1),   // retired-ok: match-arrow-arm — the §18.2 S489 rule decides the deprecated `=>` arm
+            .Slow => false,                    // retired-ok: match-arrow-arm — the §18.2 S489 rule decides the deprecated `=>` arm
+        };
+        return b;
+    }
+    <p id="o">${big(Mode.Fast) ? "yes" : "no"}</p>
+</program>
