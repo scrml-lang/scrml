@@ -6513,3 +6513,143 @@ describe("§38r s489-fix-s66-fu3-r2 — a misread whole-file reading reads every
     }
   }, 120000);
 });
+
+// §38s s489-fix-s66-fu3-r3 — PR #2368 review r2 fix round. r2 replaced the r1 line-local literal mask with the
+// whole-file misread detector (`blankerMisread`); the two catch DIFFERENT misreads (the mask: one that opens and
+// closes inside a code region — markup text in code, `lift <p>see src/*.js</p> … /* c */`; the detector: one that
+// straddles a region boundary — a regex holding a quote), so r2 newly WROTE what r1 refused. r3 is the UNION: a
+// closer / guard start counts as reached / unmatched if EITHER reading says so — it refuses at least everything
+// c7b928421 (r1) and b507db068 (r2) refused. Plus: (HIGH-1) synthetic (§40.8 default) logic is a code region;
+// (MED-2) a misread file's group spans from the opener stack's bottom when a delimiter stands anywhere between it
+// and the closer (the raw opener may be IN a comment / literal); (MED-3) after a raw group that emptied the opener
+// stack with a delimiter in it, a misread file's later arm groups are unmatched; (LOW-1) a comment before an arm's
+// group is walked over `blankCodeText`'s comments too. Every refused case binds `v`, shadowing the cell `<v>`.
+describe("§38s s489-fix-s66-fu3-r3 — the r1 and r2 misread readings as a union; default-logic regions; a raw opener in a literal", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const N = (s) => P(`\${ function h(s) { ${s} } }`);
+  const T = (s) => P(`\${ ${s} }`);
+  const B = (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`);
+  const M = (s) => P(`<p>a /* b</p>\n\${ function h(s) { ${s} } }`);
+  const R = (s) => P(`<p>see src/*.js</p>\n<button onclick=\${ () => { ${s} } }>b</button>`);
+  // the reviewer's r2 contexts: default (synthetic) logic after a markup glob; markup in code opening a comment a
+  // later comment closes; markup in code holding two backticks
+  const D = (s) => P(`<p>see src/*.js</p>\nfunction h(s) { ${s} }`);
+  const Z = (s) => P(`\${ function h(s) { lift <p>see src/*.js</p>\n ${s}\n }\n /* c */ }`);
+  const Y = (s) => P(`\${ function h(s) { lift <p>a \` b</p>\n ${s}\n lift <p>c \` d</p> } }`);
+  const ARM = "a match / error-arm binder";
+  const refused = (label, src, why = ARM) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      if (why) expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+  const astOf = (src) => buildAST(splitBlocks("/x/app.scrml", src)).ast;
+  const misreadOf = (src, why) => FIX_S66.blankerMisread(src, astOf(src), why);
+
+  test("(1) union: the shapes r2 newly wrote in the reviewer's D / Z / Y contexts — every one refused, both modes", () => {
+    const shapes = {
+      pair_str: "return match s { .Pair(v, \"(\") :> 1 else :> 0 }",
+      pair_sq: "return match s { .Pair(v, '(') :> 1 else :> 0 }",
+      guard_semi: "return match s { .Some(v) if v == \";\" :> 1 else :> 0 }",
+      guard_sq: "return match s { .Some(v) if v == ';' :> 1 else :> 0 }",
+      ml_pair: "return match s {\n  .Pair(v, \"(\") :> 1\n  else :> 0\n}",
+      ml_alt: "return match s {\n  .A(x) | .B(v) if v == \";\" :> 1\n  else :> 0\n}",
+      fat_pair: "return match s { .Pair(v, \"(\") => 1 else => 0 }",
+      bang_guard: "g(s) !{ .Transport v if v == \";\" :> 1 }",
+    };
+    for (const [label, s] of Object.entries(shapes)) for (const [c, wrap] of Object.entries({ D, Z, Y })) refused(`${c}: ${label}`, wrap(s));
+  }, 300000);
+
+  test("(1) union: the reviewer's r2 repro files, verbatim — refused", () => {
+    refused("high2-inregion-cmt-closed-later", "<program>\n<v> = 1\n<p>${@v}</p>\n${\n  function h(s) {\n    lift <p>see src/*.js</p>\n    return match s {\n      .Pair(v, \"(\") :> 1\n      else :> 0\n    }\n  }\n  /** doc */\n  function k() { return 1 }\n}\n</program>\n");
+    refused("high2-inregion-tick-pair", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { lift <p>a ` b</p>\n return match s { .Pair(v, \"(\") :> 1 else :> 0 }\n lift <p>c ` d</p> } }\n</program>\n");
+    refused("med1-regex-cmt-opener-pure-code", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { if (s) /[/*]/.test(s)\n return match s {\n .Pair(v, \"(\") :> 1\n else :> 0 }\n /* c */ } }\n</program>\n");
+    // rx_cmt (written at b507db068 in every context): a regex holding `/*` before an arm, a comment after it
+    for (const [c, wrap] of Object.entries({ N, T, B })) refused(`${c}: rx_cmt`, wrap("if (s) /[/*]/.test(s)\n return match s {\n .Pair(v, \"(\") :> 1\n else :> 0 }\n /* c */"));
+  }, 120000);
+
+  test("(2) HIGH-1: default (§40.8 synthetic) logic is a code region — a markup glob running into it is a misread", () => {
+    const pair = D("return match s { .Pair(v, \"(\") :> 1 else :> 0 }");
+    const why = {};
+    expect(misreadOf(pair, why)).toBe(true);
+    expect(why.at[0]).toBe("cross");
+    // the synthetic block's span is the source's own offsets (the region it bounds holds `function h(s)`)
+    const logic = astOf(pair).nodes.flatMap((n) => n.children ?? []).filter((n) => n.kind === "logic" && n._synthetic);
+    expect(logic.some((n) => pair.slice(n.span.start, n.span.end).trimStart().startsWith("function h(s)"))).toBe(true);
+    refused("high1-synthetic-default-logic-pair", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>see src/*.js</p>\nfunction h(s) { return match s { .Pair(v, \"(\") :> 1 else :> 0 } }\n</program>\n");
+    refused("high1-synthetic-default-logic-guard", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>see src/*.js</p>\nfunction h(s) { return match s { .Some(v) if v == \";\" :> 1 else :> 0 } }\n</program>\n");
+    // control: a clean default-logic file is no misread
+    expect(misreadOf(P("function h(s) { return match s { .Pair(v, \"(\") :> 1 else :> 0 } }"))).toBe(false);
+  }, 120000);
+
+  test("(3) MED-2: the raw opener is IN a comment / literal (no delimiter between it and the closer) — misread files, both modes", () => {
+    for (const [label, s] of Object.entries({
+      lc_open: "return match s {\n  .Pair(v, // note (\n    w) :> 1\n  else :> 0\n}",
+      lc_open_guard: "return match s {\n  .Pair(v, // note (\n    w) if w > 0 :> 1\n  else :> 0\n}",
+      bc_open: "return match s { .Pair(v, /* ( */ w) :> 1 else :> 0 }",
+    })) for (const [c, wrap] of Object.entries({ M, R })) refused(`${c}: ${label}`, wrap(s));
+    refused("med2-linecomment-paren-in-misread", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { return match s {\n  .Pair(v, // note (\n    w) :> 1\n  else :> 0\n} } }\n</program>\n");
+  }, 300000);
+
+  test("(4) MED-3: a `)` in a literal empties the opener stack, a `(` after it pairs the closer — unmatched in a misread file", () => {
+    for (const [label, s] of Object.entries({
+      close_open: "return match s { .Pair(v, \")(\") :> 1 else :> 0 }",
+      close_open_guard: "return match s { .Pair(v, \")(\") if v > 0 :> 1 else :> 0 }",
+      close_open_fat: "return match s { .Pair(v, \")(\") => 1 else => 0 }",
+      // the stack refilled ABOVE the true opener (its bottom is no longer below it)
+      two_close_two_open: "return match s { .Pair(v, \"))((\") :> 1 else :> 0 }",
+      lc_close_open: "return match s {\n  .Pair(v, // )(\n    w) :> 1\n  else :> 0\n}",
+    })) for (const [c, wrap] of Object.entries({ M, R })) refused(`${c}: ${label}`, wrap(s));
+    refused("med3-close-open-literal-misread", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { return match s { .Pair(v, \")(\") :> 1 else :> 0 } } }\n</program>\n");
+  }, 300000);
+
+  test("(5) LOW-1: a comment before an arm's group after a string holding `/*` — the blanked reading's comments are walked too", () => {
+    for (const [c, wrap] of Object.entries({ N, T, B, M, R })) {
+      refused(`${c}: str_cmt_walk`, wrap("const q = \"/*\"; return match s { .Some/* c */(v) => 1 else => 0 }"));
+      refused(`${c}: str_lc_walk`, wrap("const q = \"/*\"; return match s { .Some // c\n(v) => 1 else => 0 }"));
+    }
+    refused("low-str-cmt-defeats-walk", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { const q = \"/*\"; return match s { .Some/* c */(v) => 1 else => 0 } } }\n</program>\n");
+    // control: a lambda after a comment after such a string is no arm
+    for (const [c, wrap] of Object.entries({ N, T })) written(`${c}: lambda after a comment`, wrap("const q = \"/*\"; const f = /* c */ (v) => 1; return f(1)"));
+  }, 300000);
+
+  test("(6) blankerMisread pins: template runs are visited in START order (X5); an unusable region span is a misread (X8); `${x}\"q\"` is none (X2)", () => {
+    // X5: a template's own run is recorded AFTER the runs of its `${…}` (they are scanned first); visited in
+    // recording order, the inner `'q'` would move the boundary cursor past the default-logic region's start, and
+    // the template running from the markup backtick into the region would not be seen
+    const tpl = P("<p>a ` b</p>\nfunction h(s) { const t = \"${'q'}`\"; return 1 }");
+    const w5 = {};
+    expect(misreadOf(tpl, w5)).toBe(true);
+    expect(w5.at[0]).toBe("cross");
+    // X8: an unusable span (start past end, past the text, negative, missing) — the fail-closed path, with its reason
+    for (const sp of [{ start: 2, end: 1 }, { start: 0, end: 99 }, { start: -1, end: 1 }, null]) {
+      const why = {};
+      expect([sp, FIX_S66.blankerMisread("abc", { nodes: [{ kind: "logic", span: sp }] }, why), why.at]).toEqual([sp, true, ["span"]]);
+    }
+    // ...an expression attribute value's span too
+    const wa = {};
+    expect(FIX_S66.blankerMisread("abc", { nodes: [{ kind: "markup", attrs: [{ value: { kind: "expr", span: { start: 3, end: 2 } } }] }] }, wa)).toBe(true);
+    expect(wa.at).toEqual(["span"]);
+    // X2: a literal that STARTS exactly where a region ends does not straddle it
+    for (const src of [P("<p>${@v}\"q\"</p>\n${ function h(s) { return 1 } }"), P("<p>${@v}'q'</p>"), P("<i>${ function h(s) { return 1 } }\"q\"</i>")]) expect([src, misreadOf(src)]).toEqual([src, false]);
+  });
+
+  test("controls: no binder named like the cell, a lambda's parameters, operators — still written in clean AND misread files", () => {
+    for (const [label, s] of Object.entries({
+      other_binder: "return match s { .Pair(x, \")(\") :> 1 else :> 0 }",
+      arrow_param_in_call: "g((v) => 1); return 1",
+      or_or: "return match s { .A :> g(v) || s else :> 0 }",
+    })) for (const [c, wrap] of Object.entries({ N, M, R, D })) written(`${c}: ${label}`, wrap(s));
+  }, 300000);
+});
