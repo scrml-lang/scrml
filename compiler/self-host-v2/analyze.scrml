@@ -168,6 +168,10 @@ ${
 
     // `nid` = the ADecl (user) / AProgram node. `file` = the defining file (E2).
     // s483 (Q21 lane 1) — `invs`: the declaration's invariants (§66.13.5, InvInfo).
+    // s489 lane s489-analyze-f-r1 (#2355 S239 review MED-1) — `instOf`: for a NAMED SHARED INSTANCE (§66.8.2,
+    // `<accent:swatch …/>`, `let <y:x/>` — an own type naming a declaration in scope), the declaration it is an
+    // instance of; else not. The bootstrap refuses the form where it is written (namedInstanceDiags), but `@accent`
+    // is still typed (as `accent`'s own Sym), so `==` reads its type through this (eqDecl).
     export type DeclInfo:struct = {
         nid: int,
         span: ASpan,
@@ -178,6 +182,7 @@ ${
         fields: FieldInfo[],
         handles: Sym[],
         invs: InvInfo[],
+        instOf: Sym | not,
     }
 
     // s483 (Q21 lane 1) — one declaration invariant `invariant (e) [label]` (§66.13.5),
@@ -10045,6 +10050,17 @@ ${
         };
     }
 
+    // s489 lane s489-analyze-f-r1 (#2355 MED-1) — the declaration `d` is a named shared instance of (§66.8.2: its own
+    // type names a declaration in scope, as namedInstanceDiags reads it), or not (DeclInfo.instOf).
+    fn instanceOf(g0: ScopedStub[], d: ADecl | not) -> Sym | not {
+        if (d is not) return not;
+        const n: string = ownTypeName(d);
+        if (n == "") return not;
+        const t: DeclStub | not = stubNamedDecl(g0, n);
+        if (t is not) return not;
+        return t.sym;
+    }
+
     // s442: `<accent:swatch label="Accent" …/>` — a declaration whose own type
     // names a DECLARATION is a named shared instance (§66.8.2; `:Decl` is a
     // typed own value, #16). Not in the bootstrap: it is reported where it is
@@ -10527,7 +10543,7 @@ ${
             }
             let kind: DeclKind = DeclKind.User;
             if (ds.isProgram) kind = DeclKind.Program;
-            const info: DeclInfo = { nid: ds.nid, span: declSpan(ds), sym: ds.sym, kind: kind, single: single, file: ds.file, fields: fields, handles: own, invs: declInvInfos(ds.d, fields) };
+            const info: DeclInfo = { nid: ds.nid, span: declSpan(ds), sym: ds.sym, kind: kind, single: single, file: ds.file, fields: fields, handles: own, invs: declInvInfos(ds.d, fields), instOf: instanceOf(stubsInScope(rd.ds, lk, ds.file), d) };
             decls = decls.concat([{ info: info, file: ds.file, isProgram: ds.isProgram, d: ds.d, p: ds.p }]);
         }
         const rc: RCycles = derivedCycles(decls, files, lk, handles, st);
@@ -10674,7 +10690,7 @@ ${
             }
             if (hit) {
                 const oi: DeclInfo = ds.info;
-                const ni: DeclInfo = { nid: oi.nid, span: oi.span, sym: oi.sym, kind: oi.kind, single: oi.single, file: oi.file, fields: nf, handles: oi.handles, invs: declInvInfos(ds.d, nf) };
+                const ni: DeclInfo = { nid: oi.nid, span: oi.span, sym: oi.sym, kind: oi.kind, single: oi.single, file: oi.file, fields: nf, handles: oi.handles, invs: declInvInfos(ds.d, nf), instOf: oi.instOf };
                 out = out.concat([{ info: ni, file: ds.file, isProgram: ds.isProgram, d: ds.d, p: ds.p }]);
             } else {
                 out = out.concat([ds]);
@@ -49591,10 +49607,40 @@ ${
         return "";
     }
 
+    // The operand's label: a named shared instance (`@accent`, `<accent:swatch …/>`) is labelled by the declaration
+    // it is an instance of (`<swatch>`, eqDecl); the field hint (eqDeclName) keeps the operand's own name.
     fn eqLabel(env: TEnv, t: Type) -> string {
-        const d: string = eqDeclOf(env, t);
-        if (d != "") return "an instance of `<" + d + ">`";
+        const s: Sym | not = namedOf(t);
+        if (s is given) {
+            if (isDeclSym(env, s)) return "an instance of `<" + eqDecl(env, s).hint + ">`";
+        }
         return "`" + typeName(t) + "`";
+    }
+
+    // s489 lane s489-analyze-f-r1 (#2355 S239 review MED-1) — the declaration whose instance a value typed by the
+    // declaration Sym `s` is: `s` itself, or for a named shared instance (§66.8.2: "`<accent:swatch …/>` … is an
+    // instance of `swatch`") the declaration it names (DeclInfo.instOf), followed while it is one again (`let <z:y/>`,
+    // `y` itself `<y:x/>`; at most one step per declaration, so a cycle ends). `@accent == @warn` (both `swatch`),
+    // `@accent == s` (`s: swatch` — a parameter, a tape element, a field, a return) and `@y == @x` (`let <y:x/>`)
+    // are one type; it was E-EQ-001 "an instance of `<accent>` with an instance of `<warn>`".
+    fn eqDecl(env: TEnv, s: Sym) -> Sym {
+        let cur: Sym = s;
+        let i: int = 0;
+        for (; i < env.t.decls.length; ) {
+            const next: Sym | not = declInstOf(env, cur);
+            if (next is not) return cur;
+            cur = next;
+            i = i + 1;
+        }
+        return cur;
+    }
+
+    // DeclInfo.instOf of the declaration Sym `s`, or not.
+    fn declInstOf(env: TEnv, s: Sym) -> Sym | not {
+        for (const d of env.t.decls) {
+            if (d.sym.id == s.id) return d.instOf;
+        }
+        return not;
     }
 
     fn eqDeclName(env: TEnv, x: Type, y: Type) -> string {
@@ -49666,7 +49712,7 @@ ${
             const sx: Sym | not = namedOf(x);
             const sy: Sym | not = namedOf(y);
             if (sx is not || sy is not) return true;            // not provable: silent
-            return sx.id == sy.id;
+            return eqDecl(env, sx).id == eqDecl(env, sy).id;
         }
         if (kx == 5) {
             const ex: Type | not = seqElem(x);

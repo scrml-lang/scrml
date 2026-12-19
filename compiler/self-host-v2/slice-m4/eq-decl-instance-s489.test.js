@@ -94,6 +94,65 @@ describe("a declaration's instance against another type's value is E-EQ-001", ()
   });
 });
 
+// #2355 S239 review LOW-1 — which operand the field hint names when BOTH sides are declarations: the left one.
+describe("the field hint (`@d.f == …`) names the LEFT declaration when both sides are one", () => {
+  test("`@x == @y` hints `@x.f`, `@y == @x` hints `@y.f`", () => {
+    const m1 = one(prog(X + Y, "@x == @y"), "@x == @y");
+    expect(m1).toContain("compare a field (`@x.f == …`)");
+    expect(m1).not.toContain("`@y.f");
+    const m2 = one(prog(X + Y, "@y == @x"), "@y == @x");
+    expect(m2).toContain("compare a field (`@y.f == …`)");
+    expect(m2).not.toContain("`@x.f");
+  });
+});
+
+// #2355 S239 review MED-1 — a NAMED SHARED INSTANCE (§66.8.2: `<accent:swatch …/>` "is an instance of `swatch`") is
+// typed as its own declaration Sym; `==` reads it as the declaration it names (analyze.scrml eqDecl, DeclInfo.instOf).
+// The bootstrap refuses the form where it is written (E-BOOTSTRAP-UNSUPPORTED, namedInstanceDiags) — these pin that
+// `==` adds no SECOND, bogus refusal (r0: E-EQ-001 "an instance of `<accent>` with an instance of `<warn>`"), while a
+// named instance against another type stays E-EQ-001. Repro: ~/.cache/scrml/review/s489-2355rev/repro-named-instance-eq.scrml.
+describe("a named shared instance compares as an instance of the declaration it names (§66.8.2)", () => {
+  const SWATCH = `<swatch:struct>\nlet <label:string="Brand"/>\nlet <hex:string="#338967"/>\n</>\nrenders <span>\${label}</span>\n`;
+  const ACC = `<accent:swatch label="A" hex="#000"/>\n`;
+  const U = "E-BOOTSTRAP-UNSUPPORTED";
+  const N = "is a named shared instance of `<swatch>` (§66.8.2)";
+  const onlyUnsupported = (src, n) => {
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual(Array(n).fill(U));
+    for (const d of r) expect(d.message).toContain(N);
+  };
+  test("`@accent == @warn`, two named instances of `swatch`: only the named-instance refusals, no E-EQ-001", () => {
+    onlyUnsupported(prog(SWATCH + ACC + `<warn:swatch label="W" hex="#fff"/>\n`, "@accent == @warn"), 2);
+  });
+  test("`@x.s == @accent`, a child field typed `swatch`: no E-EQ-001", () => {
+    onlyUnsupported(prog(SWATCH + ACC + "<x:struct>\nlet <s:swatch/>\n</>\n", "@x.s == @accent"), 1);
+  });
+  test("`s == @accent` (`s: swatch` parameter), `ss[0] == @accent` (tape element), `g() == @accent` (return): no E-EQ-001", () => {
+    const fnSrc = (fn, call) => `${SWATCH}${ACC}<program>\n\${ ${fn} }\n<p>\${${call} ? "a" : "b"}</p>\n</program>\n`;
+    for (const src of [
+      fnSrc("function f(s: swatch) -> bool { return s == @accent; }", "f(@accent)"),
+      fnSrc("function f(ss: swatch[]) -> bool { return ss[0] == @accent; }", "f([@accent])"),
+      fnSrc("function g() -> swatch { return @accent; }", "g() == @accent"),
+    ]) {
+      expect(codes(src)).not.toContain(Q);
+      expect(codes(src)).toContain(U);
+    }
+  });
+  test("`let <y:x/>` (a named instance of `x`) against `@x`: no E-EQ-001", () => {
+    const r = errs(prog(X + "let <y:x/>\n", "@y == @x"));
+    expect(r.map((d) => d.code)).toEqual([U]);
+  });
+  test("still refused: a named instance against an enum value or another declaration, labelled by its declaration", () => {
+    const r1 = errs(prog(O + SWATCH + ACC, "@accent == .A"));
+    expect(r1.map((d) => d.code)).toEqual([U, Q]);
+    expect(r1[1].message).toContain("this is an instance of `<swatch>` with `Other`");
+    expect(r1[1].message).toContain("compare a field (`@accent.f == …`)");
+    const r2 = errs(prog(X + SWATCH + ACC, "@accent == @x"));
+    expect(r2.map((d) => d.code)).toEqual([U, Q]);
+    expect(r2[1].message).toContain("this is an instance of `<swatch>` with an instance of `<x>`");
+  });
+});
+
 describe("controls (unchanged): same declaration, own values, fields, enums", () => {
   test("an instance against itself / another instance of the same declaration compiles", () => {
     expect(codes(prog(X, "@x == @x"))).toEqual([]);
