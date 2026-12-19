@@ -1,4 +1,4 @@
-<items> = []
+<items>: int[] = []
 <last> = 0
 ${
     function f() { @last = @last + 1 }

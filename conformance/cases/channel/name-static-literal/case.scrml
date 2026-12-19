@@ -3,9 +3,9 @@
   <room> = "general"
 
   <channel name="chat-general">
-    <messages> = []
+    <messages>: string[] = []
   </channel>
 
-  <p>Room: ${@room} — ${@messages}</p>
+  <p>Room: ${@room} — ${@messages.length}</p>
 
 </program>

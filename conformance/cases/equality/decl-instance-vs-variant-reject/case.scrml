@@ -1,0 +1,9 @@
+// §45.3 — `@x` is the instance of the `:struct` declaration `<x>` (the struct of its fields, §66.2.2); `.A` is a
+// variant of the unrelated enum `Other`. `==` between incompatible types is E-EQ-001.
+<program>
+    type Other:enum = { A, B }
+    <x:struct>
+        let <n:int=0/>
+    </>
+    <p>${@x == .A ? "a" : "b"}</p>
+</program>

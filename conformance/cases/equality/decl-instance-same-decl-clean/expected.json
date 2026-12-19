@@ -1,0 +1,13 @@
+{
+  "id": "equality-decl-instance-same-decl-clean",
+  "description": "§45.3 — the clean twin of `equality/decl-instance-vs-variant-reject`: a field of a `:struct` declaration's instance (`@x.n == 0`, two `int`s) and an enum cell (`<o:Other=.A/>`) against a variant of its own enum (`@o == .A`) are same-type comparisons — no E-EQ-001.",
+  "language-version": "1.0",
+  "spec": "§45.3",
+  "rationale": "§45.3: only `==` between incompatible types is a compile error; §45.5: \"`==` compares two values of the same type\". A field read has the field's type; `@o` (an `Other` cell, §66.3) against `.A` resolves the variant against `Other` (§14.10).",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-EQ-001"
+    ]
+  }
+}

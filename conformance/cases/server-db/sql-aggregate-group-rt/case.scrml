@@ -1,6 +1,7 @@
 <program db="./app.db">
 ${
-    <totals> = []
+    type RegionTotal:struct = { region: string, total: int }
+    <totals>: RegionTotal[] = []
     function regionTotals() {
         return ?{`SELECT region, SUM(amount) AS total FROM sales GROUP BY region ORDER BY region`}.all() !{ _ :> [] };
     }
