@@ -190,7 +190,7 @@ describe("r1 F1 — a construct refusal does not turn a body-top prose line into
   // code-shaped: closed by its own `;`, or ending its line with no statement before it on the line (green on 8922b5348 — guards)
   const code = [
     ["+n;", "+"], ["g(...xs);", "..."], ["/a/.test(s);", "/a/"], ["new Map();", "new"], ["delete o.a;", "delete"],
-    ["void n;", "void"], ["+n * 2", "+"], ["@x = new Map()", "new"],
+    ["void n;", "void"], ["+n * 2", "+"], ["@x = new Map()", "new"], ["+{};", "+"], ["+(() => 1);", "+"],
   ];
   // the `not` rule's fragment (`not done⏎`): an operator and one bare word, no `;`
   for (const line of ["+n", "+ add", "new Map", "void x"]) {

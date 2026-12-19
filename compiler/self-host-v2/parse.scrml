@@ -18616,7 +18616,9 @@ ${
         for (; k < r.tp.i; ) {
             const t: PTok = before.toks[k];
             const word: boolean = t.cls == TC.Ident || t.cls == TC.Keyword;
-            const lit: boolean = t.cls == TC.Num || t.cls == TC.Str || t.cls == TC.Punct || isRegexLit(t)
+            // not `=>` / `{` / `}`: a function or an object literal is not literal-only (literalOnly)
+            const punct: boolean = t.cls == TC.Punct && !tk(t, "=>") && !tk(t, "{") && !tk(t, "}");
+            const lit: boolean = t.cls == TC.Num || t.cls == TC.Str || punct || isRegexLit(t)
                 || (word && (t.v == "void" || t.v == "true" || t.v == "false" || t.v == "not"));
             if (!lit) return false;
             k = k + 1;
