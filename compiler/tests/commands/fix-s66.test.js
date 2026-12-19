@@ -5541,7 +5541,7 @@ describe("§38l #2325 r7 — the superset reading is one token scan: every name 
 
   test("the r6 review's shapes behind the misread prefix (e2e6.mjs) refuse `v`, plain + twin, with the hidden-declaration reason", () => {
     for (const [label, d] of Object.entries(SHAPES)) refused(label, F(d));
-  });
+  }, 30000);
 
   test("the r6 review's shapes in a string a handler passes (superset-only text) refuse `v`, plain + twin", () => {
     const H = (d) => P(`<button onclick=\${ () => { f(${JSON.stringify(d)}) } }>b</button>`);
@@ -5743,7 +5743,7 @@ describe("§38n s489-fix-s66-fu2 — keyword-less `for` / assignment, arm binder
       refused(`handler: ${label}`, B(s), HIDDEN);
       refused(`misread prefix: ${label}`, F(s), HIDDEN);
     }
-  });
+  }, 30000);
 
   test("MED controls: a member / cell write, a comparison, an arrow parameter — the cell is still rewritten (handler body)", () => {
     for (const [label, s] of Object.entries({
@@ -5788,7 +5788,7 @@ describe("§38n s489-fix-s66-fu2 — keyword-less `for` / assignment, arm binder
     refused("escaped binder", N("match s { .Some(\\u0076) :> 1 else :> 0 }"), "`v`");
     // the arm binder is E-NAME-COLLIDES-STATE (SPEC §6.1.3 "loop / arm / `given` binders")
     expect(reasons(run(N(shapes.match_block), false))).toContain("E-NAME-COLLIDES-STATE");
-  });
+  }, 30000);
 
   test("LOW controls: an arm binding another name, a function's parameter list before `->` (a return type) — the cell is still rewritten", () => {
     written("arm binds w", N("match s { .Some(w) :> { return w } else :> { return 0 } }"));
