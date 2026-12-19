@@ -5832,8 +5832,9 @@ describe("§38n s489-fix-s66-fu2 — keyword-less `for` / assignment, arm binder
 
 // #2356 r1 (the S239 review of s489-fix-s66-fu2): two closures were bypassable, plus three gaps. MED-1: the member
 // test skipped back over whitespace only, so a `//` comment ending in `.` (`// reset.\nv = 2`) or a spread `...v`
-// made `v` look like a member — now comments are skipped back, a dot inside a possible comment is not one, and a
-// member dot is a single `.` after an identifier / `)` / `]` (`memberReader`). MED-2: a `?`-propagation binding
+// made `v` look like a member — now a dot inside a possible comment is not one, and a member dot is a single `.`
+// after an identifier / `)` / `]` (`memberReader`); a comment between the dot and the name is not looked through
+// (`o./* c */v = 2` stays refused, as at base — looking through it would newly write a cell base refused). MED-2: a `?`-propagation binding
 // was read only as a string (`const { v } = g(s)?` read nothing). LOW-3: a keyword-less destructuring /
 // parenthesized assignment (`[a, v] = s`, `({ a: v } = s)`, `(v) = 2`). LOW-4: a `given v = s :>` rebind head.
 // NIT: a product arm with `->` (`(a, v) -> 1`); mutant pins (M8 mid-run escape, M13 single `+` / `-`, M14 a `)`
@@ -5879,6 +5880,8 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
       spread_update: "g(...v++)",
       spread_spaced: "g(. . .v = [1])",
       spread_comment: "g(.../* c */v = [1])",
+      // a comment between a member dot and the name is not looked through (fail closed, as at base)
+      member_comment: "o./* c */v = 2", member_line_comment: "o.\n// c\nv = 2",
     };
     for (const [label, s] of Object.entries(shapes)) {
       refused(`handler: ${label}`, B(s), HIDDEN);
@@ -5897,10 +5900,10 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
     }
   }, 30000);
 
-  test("MED-1 controls: a member dot through whitespace, a line break or a comment, after `)` / `]` / a cell — still rewritten", () => {
+  test("MED-1 controls: a member dot through whitespace or a line break, after `)` / `]` / a cell — still rewritten", () => {
     for (const [label, s] of Object.entries({
-      member: "o.v = 2", member_spaced: "o . v = 2", member_line: "o\n.v = 2", member_comment: "o./* c */v = 2",
-      member_line_comment: "o.\n// c\nv = 2", after_call: "f().v = 2", after_index: "a[0].v = 2", cell_member: "@w.v = 2",
+      member: "o.v = 2", member_spaced: "o . v = 2", member_line: "o\n.v = 2", member_line_after: "o.\nv = 2",
+      after_call: "f().v = 2", after_index: "a[0].v = 2", cell_member: "@w.v = 2",
       comment_then_member: "// note.\no.v = 2", period_in_comment_then_member: "/* a. */ o.v++",
     })) written(label, B(s));
     // a variant named like the cell after a comment (`.v :>`): no binder (the arm reading's variant dot)

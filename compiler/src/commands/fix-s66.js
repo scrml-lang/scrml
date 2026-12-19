@@ -1051,8 +1051,8 @@ function decodeEscapes(raw) {
  * ` v`, which IS read). Before the gate opens, a run is read too when it is ASSIGNED or UPDATED as a bare
  * name (`bareAssigned`: `v = 2`, `v += 1`, `v++`, `({ v = 1 } = o)` — #2325 r7 MED: a keyword-less
  * assignment of a name binds or writes a LOCAL of it), unless it follows `@` directly or a member dot
- * (`memberReader`: whitespace and comments skipped back, `o . v = 1`; a dot in a comment or the last of a `...`
- * is not one — #2356 r1 MED-1), or sits in the TARGET of a keyword-less destructuring / parenthesized
+ * (`memberReader`: whitespace skipped back, `o . v = 1`; a dot in a possible comment or the last of a `...` is
+ * not one — #2356 r1 MED-1), or sits in the TARGET of a keyword-less destructuring / parenthesized
  * assignment (`assignTargetSpans`: `[a, v] = s`, `({ a: v } = s)`, `(v) = 2` — #2356 r1 LOW-3); and anywhere,
  * the binders of a match / error arm (`armBinderRuns`:
  * `.Some(v) :>`, `!{ .Transport(v) :> … }` — #2325 r7 LOW). The caller keeps the runs that are cell names. Nothing else is read about literals,
@@ -1097,61 +1097,51 @@ function forHead(text, i, skip) {
 }
 
 /**
- * Where a COMMENT may stand in TEXT (#2356 r1 MED-1), read in one forward pass, literals ignored (a `//` or
- * `/*` in a string reads as an opener too — an over-read only refuses more):
- *  - `maybe[p]` is 1 when `text[p]` may be inside a comment: on a line after a `/` `/` (blanks between allowed:
- *    impl#1's re-joined text spaces them, as `spaceCommentSkipper` reads them), or after the LATEST `/*` with
- *    no `*\/` after it. A block opener is read inside a line comment too (`"http://x" /* a.` — a URL in a string
- *    must not hide the real opener after it), so a stray `/*` marks the rest of the text (fail closed);
- *  - `lineOpen`: a line break ending a possible line comment → the index of that comment's first `/`;
- *  - `closeOpen`: a block closer's `/` → the index of the `/` of the latest opener before it.
- * Linear: one pass, every position visited once.
+ * Where a COMMENT may stand in TEXT (#2356 r1 MED-1): `maybe[p]` is 1 when `text[p]` may be inside a comment —
+ * on a line after a `/` `/` (blanks between allowed: impl#1's re-joined text spaces them, as `spaceCommentSkipper`
+ * reads them), or after the LATEST `/*` with no `*\/` after it. One forward pass, literals ignored: a `//` or `/*`
+ * in a string reads as an opener too, and a block opener is read inside a line comment too (`"http://x" /* a\n
+ * a.` — a URL in a string must not hide the real opener after it), so a stray `/*` marks the rest of the text.
+ * Every misreading marks MORE text — a dot it marks is no member dot, which only refuses more. Linear.
  */
 function commentShadow(text) {
   const maybe = new Uint8Array(text.length);
-  const lineOpen = new Map();
-  const closeOpen = new Map();
   let prevNs = -1; // the last non-whitespace index
   let openStar = -1; // the `*` of the latest block opener
-  let openSlash = -1; // the `/` of that opener
   let inBlock = false;
-  let lineFrom = -1; // the first `/` of the possible line comment this line holds (-1: none)
+  let inLine = false; // a possible line comment runs to this line's end
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === "\n" && lineFrom >= 0) { lineOpen.set(i, lineFrom); lineFrom = -1; }
+    if (c === "\n") inLine = false;
     const pc = prevNs >= 0 ? text[prevNs] : "";
-    if (c === "*" && pc === "/") { inBlock = true; openStar = i; openSlash = prevNs; maybe[prevNs] = 1; }
-    else if (c === "/" && pc === "*" && inBlock && prevNs > openStar) { inBlock = false; closeOpen.set(i, openSlash); maybe[i] = 1; }
-    else if (c === "/" && pc === "/" && lineFrom < 0) { lineFrom = prevNs; maybe[prevNs] = 1; }
-    if (inBlock || lineFrom >= 0) maybe[i] = 1;
+    if (c === "*" && pc === "/") { inBlock = true; openStar = i; maybe[prevNs] = 1; }
+    else if (c === "/" && pc === "*" && inBlock && prevNs > openStar) { inBlock = false; maybe[i] = 1; }
+    else if (c === "/" && pc === "/") { inLine = true; maybe[prevNs] = 1; }
+    if (inBlock || inLine) maybe[i] = 1;
     if (!/\s/u.test(c)) prevNs = i;
   }
-  return { maybe, lineOpen, closeOpen };
+  return maybe;
 }
 
 /**
  * A reader of member / variant dots in TEXT (#2356 r1 MED-1): `isMember(i)` — the run starting at `text[i]`
- * follows a dot, looking back past whitespace, line breaks and COMMENTS (`o . v`, `o.\n v`, `o./* c *\/v`). The
- * dot counts only when it is a single `.` (not the last of a spread / rest `...`, which binds or writes the
- * name: `g(...v = [1])`, `.Pair(...v) :>`) and is not inside a possible comment (`commentShadow` — `// reset
- * the counter.\nv = 2`: the `.` ends prose, and `v` is a bare name). `variant` (the arm reading): any such dot
- * (`.A :>`, `{ .Some(x) :> …`); otherwise a MEMBER dot: preceded (past whitespace) by an identifier character,
- * `)` or `]` (`o.v`, `f().v`, `a[0].v`, `@o.v`). Everything else reads the run as a bare name (refuses more).
+ * follows a dot, looking back past whitespace and line breaks only (`o . v`, `o\n.v`). The dot counts only when
+ * it is a single `.` (not the last of a spread / rest `...`, which binds or writes the name: `g(...v = [1])`,
+ * `.Pair(...v) :>`) and is not inside a possible comment (`commentShadow` — `// reset the counter.\nv = 2`: the
+ * `.` ends prose, and `v` is a bare name). `variant` (the arm reading): any such dot (`.A :>`, `{ .Some(x) :> …`);
+ * otherwise a MEMBER dot: preceded (past whitespace) by an identifier character, `)` or `]` (`o.v`, `f().v`,
+ * `a[0].v`, `@o.v`). A comment BETWEEN the dot and the run (`o./* c *\/v`, `o.\n// c\nv`) is not looked through:
+ * the run reads as a bare name, as before r1 — looking through it would newly write a cell the base refused.
+ * Everything that is not a member reads the run as a bare name (refuses more).
  */
 function memberReader(text) {
-  let shadow = null;
+  let maybe = null;
   return (i, variant = false) => {
-    shadow ??= commentShadow(text);
     let k = i - 1;
-    for (;;) {
-      while (k >= 0 && /\s/u.test(text[k])) {
-        if (text[k] === "\n" && shadow.lineOpen.has(k)) { k = shadow.lineOpen.get(k) - 1; continue; }
-        k--;
-      }
-      if (k >= 0 && shadow.closeOpen.has(k)) { k = shadow.closeOpen.get(k) - 1; continue; }
-      break;
-    }
-    if (k < 0 || text[k] !== "." || text[k - 1] === "." || shadow.maybe[k]) return false;
+    while (k >= 0 && /\s/u.test(text[k])) k--;
+    if (k < 0 || text[k] !== "." || text[k - 1] === ".") return false;
+    maybe ??= commentShadow(text);
+    if (maybe[k]) return false;
     if (variant) return true;
     let p = k - 1;
     while (p >= 0 && /\s/u.test(text[p])) p--;
@@ -1403,7 +1393,7 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  *    so nested groups (`((v) =>) =>`) cost linear time;
  *  - a run directly followed by an arm arrow when a run precedes it (`.Transport v :>`), or the arrow is `:>`.
  * Never a run right after `@` (a cell: `given @x :>`) or a single `.` outside a comment (a variant / member: `.A :>`,
- * `o.v` — `memberReader`, whitespace and comments skipped back). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
+ * `o.v` — `memberReader`: whitespace skipped back; a dot in a comment or ending a `...` is none). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
  */
 function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   const out = [];
