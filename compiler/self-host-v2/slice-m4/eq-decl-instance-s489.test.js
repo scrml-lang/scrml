@@ -47,7 +47,7 @@ describe("a declaration's instance against an enum value is E-EQ-001 (§45.3)", 
     const m = one(prog(O + X, "@x == .A"), "@x == .A");
     expect(m).toContain("this is an instance of `<x>` with `Other`");
     expect(m).toContain("a declaration's instance is the struct of its fields (§66.2.2)");
-    expect(m).toContain("compare a field (`@x.f == …`)");
+    expect(m).toContain("compare a field (`@x.n == …`)");
     expect(m).not.toContain("T.parse");
   });
   test("`@x != .A` and the qualified `@x == Other.A`", () => {
@@ -57,7 +57,7 @@ describe("a declaration's instance against an enum value is E-EQ-001 (§45.3)", 
   test("reversed: `.A == @x` (the declaration on the right) — the same wording, the field hint names `x`", () => {
     const m = one(prog(O + X, ".A == @x"), ".A == @x");
     expect(m).toContain("this is `Other` with an instance of `<x>`");
-    expect(m).toContain("`@x.f == …`");
+    expect(m).toContain("`@x.n == …`");
   });
   test("a `:struct` cell in a `<program>` body", () => {
     one(`${O}<program>\n${X}<p>\${@x == .A ? "a" : "b"}</p>\n</program>\n`, "@x == .A");
@@ -95,14 +95,14 @@ describe("a declaration's instance against another type's value is E-EQ-001", ()
 });
 
 // #2355 S239 review LOW-1 — which operand the field hint names when BOTH sides are declarations: the left one.
-describe("the field hint (`@d.f == …`) names the LEFT declaration when both sides are one", () => {
-  test("`@x == @y` hints `@x.f`, `@y == @x` hints `@y.f`", () => {
+describe("the field hint (`@d.<field> == …`) names the LEFT declaration when both sides are one", () => {
+  test("`@x == @y` hints `@x.n`, `@y == @x` hints `@y.k`", () => {
     const m1 = one(prog(X + Y, "@x == @y"), "@x == @y");
-    expect(m1).toContain("compare a field (`@x.f == …`)");
-    expect(m1).not.toContain("`@y.f");
+    expect(m1).toContain("compare a field (`@x.n == …`)");
+    expect(m1).not.toContain("`@y.k");
     const m2 = one(prog(X + Y, "@y == @x"), "@y == @x");
-    expect(m2).toContain("compare a field (`@y.f == …`)");
-    expect(m2).not.toContain("`@x.f");
+    expect(m2).toContain("compare a field (`@y.k == …`)");
+    expect(m2).not.toContain("`@x.n");
   });
 });
 
@@ -146,7 +146,7 @@ describe("a named shared instance compares as an instance of the declaration it 
     const r1 = errs(prog(O + SWATCH + ACC, "@accent == .A"));
     expect(r1.map((d) => d.code)).toEqual([U, Q]);
     expect(r1[1].message).toContain("this is an instance of `<swatch>` with `Other`");
-    expect(r1[1].message).toContain("compare a field (`@accent.f == …`)");
+    expect(r1[1].message).toContain("compare a field (`@accent.label == …`)");
     const r2 = errs(prog(X + SWATCH + ACC, "@accent == @x"));
     expect(r2.map((d) => d.code)).toEqual([U, Q]);
     expect(r2[1].message).toContain("this is an instance of `<swatch>` with an instance of `<x>`");
