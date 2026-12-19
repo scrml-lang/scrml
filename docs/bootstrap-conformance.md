@@ -7,11 +7,11 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2079 of 2079 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2081 of 2081 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1003 | 48.2% |
+| PASS | 1005 | 48.3% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 36 | 1.7% |
 | LEGACY | 0 | 0.0% |
@@ -20,9 +20,9 @@ Scope: **2079 of 2079 cases attempted** — every attempted case reached the pur
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1039; of those, 1003 hold (96.5%). Runtime half executed on the bootstrap for 347 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1041; of those, 1005 hold (96.5%). Runtime half executed on the bootstrap for 347 case(s).
 
-- **Vacuous** passes: 20 of 1003 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **983**.
+- **Vacuous** passes: 20 of 1005 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **985**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 9 of 36; the other 27 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
@@ -195,7 +195,7 @@ NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
 | engine | 112 | 48 | · | 5 | · | 51 | 8 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
-| equality | 10 | 7 | · | · | · | 3 | · | · | · |
+| equality | 12 | 9 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
 | error-boundary | 11 | 1 | · | · | · | · | 10 | · | · |
 | files | 1 | 1 | · | · | · | · | · | · | · |
@@ -372,7 +372,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1003)
+### PASS / CODES-ONLY (1005)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -720,6 +720,8 @@ none
 - `enum/variant-colons-deprecated-warn` — PASS · TWIN
 - `enum/variant-name-lowercase-reject` — PASS · TWIN
 - `equality/cross-type-primitive-reject` — PASS · TWIN
+- `equality/decl-instance-same-decl-clean` — PASS
+- `equality/decl-instance-vs-variant-reject` — PASS
 - `equality/eq-not-reject` — PASS · TWIN
 - `equality/equality-operator-clean` — PASS · TWIN · VACUOUS
 - `equality/is-not-clean` — PASS · TWIN
