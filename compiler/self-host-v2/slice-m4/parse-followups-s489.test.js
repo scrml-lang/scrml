@@ -268,11 +268,76 @@ describe("s489-parse-e-r1: the one-expression `;` drop (#2359 MED-1, LOW-1, LOW-
     expect(src.slice(pe[0].span.start - 1, pe[0].span.start + 1)).toBe("+;");
     expect(semis(src)).toBe(0);
   });
-  test("NIT-1: `effect={ f() }` keeps the `;` its statement list owes; `effect={ f(); }` owes none", () => {
-    expect(semis(app(`<div effect={ f() }>x</div>`))).toBe(1);
-    expect(semis(app(`<div effect={(true)}>x</div>`))).toBe(1);
-    expect(semis(app(`<div effect={ f(); }>x</div>`))).toBe(0);
+  test("NIT-1: an engine's `effect={ f() }` keeps the `;` its statement list owes; `effect={ f(); }` owes none", () => {
+    // s489-parse-e-r2 (#2359 r1 LOW-3): on the `<engine>` opener — on a `<div>` `effect=` is a plain
+    // attribute (the r2 section below)
+    const eng = (v) => app(`<engine for=Phase effect=${v}>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</engine>`).replace("function f()", "type Phase:enum = { Idle, Done }\nfunction f()");
+    expect(semis(eng(`{ f() }`))).toBe(1);
+    expect(semis(eng(`{(true)}`))).toBe(1);
+    expect(semis(eng(`{ f(); }`))).toBe(0);
     // another attribute's one expression still owes none
     expect(semis(app(`<div effects={ f() }>x</div>`))).toBe(0);
+  });
+});
+
+// s489-parse-e-r2 (#2359 r1 S239 LOW-1, LOW-3).
+// LOW-1 — r1 called reviewer mutant R13 ("drop any code at the expression's end") equivalent. It is not:
+//    expectP reports WITHOUT consuming, so `title={a?.}` reports E-PARSE-EXPECTED at the `}`, whose start is
+//    the `.`'s end — the drop's offset. Pinned (reviewer repro low-r13-witness-optchain): that report stays.
+// LOW-3 — NIT-1 (r1) kept the `;` for every `effect=`. §5.2.4: "An `effect=` value on an engine opener or an
+//    engine state-child (§51.0.H) is a logic-context block and is not judged either; `effect=` on any other
+//    element is a plain attribute and is." So `<div effect={ f() }>` carried a `;` report beside analyze's
+//    one-expression refusal (reviewer repro low-effect-div-contradiction). The parser now drops it once the
+//    opener is classified (parseOpenerB, effectSemis) unless the opener is the `<engine>` element, a
+//    declaration, or stands where a state-child stands (a declaration body's child; directly in an
+//    `<engine>` element's body).
+describe("s489-parse-e-r2: R13's witness; `effect=` is a statement list only where an engine's is (#2359 r1 LOW-1, LOW-3)", () => {
+  const semis = (src) => codes(src).filter((c) => c === "E-STMT-MISSING-SEMICOLON").length;
+  const app = (b) => `<program>\ntype Phase:enum = { Idle, Done }\nfunction f() -> int { return 1; }\n${b}\n<p>x</p>\n</program>\n`;
+  const expectedAtClose = (src) => {
+    const pe = errs(src).filter((d) => d.code === "E-PARSE-EXPECTED");
+    expect(pe.length).toBe(1);
+    expect(src.slice(pe[0].span.start - 1, pe[0].span.start + 1)).toBe(".}");
+  };
+  test("LOW-1 (R13 witness): `title={a?.}` keeps E-PARSE-EXPECTED at the `}` — the drop's own offset", () => {
+    const src = app(`<div title={a?.}>x</div>`);
+    expectedAtClose(src);
+    expect(semis(src)).toBe(0);
+  });
+  test("LOW-1 (R13 witness): `single={a?.}` in a declaration opener keeps it too", () => {
+    expectedAtClose(app(`<cfg:struct single={a?.}>\n<x:int=0/>\n</>`));
+  });
+  test("LOW-1: and on a plain `effect={a?.}`, whose `;` is dropped once the opener is classified", () => {
+    expectedAtClose(app(`<div effect={a?.}>x</div>`));
+  });
+  test("LOW-3 (reviewer repro): `<div effect={ f() }>` — one report, the `{…}` refusal", () => {
+    const es = errs(app(`<div effect={ f() }>x</div>`));
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("`effect={…}` on `<div>`");
+    for (const v of [`{(true)}`, `{ f(); }`, `{ (f()) + (1) }`]) expect([v, codes(app(`<div effect=${v}>x</div>`))]).toEqual([v, ["E-BOOTSTRAP-UNSUPPORTED"]]);
+  });
+  test("LOW-3: an element nested below an `<engine>` element's child, an instance use and a markup value: plain", () => {
+    expect(semis(app(`<engine for=Phase>\n<div><span effect={ f() }>a</span></div>\n</engine>`))).toBe(0);
+    expect(semis(app(`<card label:string="a">\n</>\n<card effect={ f() }/>`))).toBe(0);
+    expect(semis(app(`\${\n const m = <span effect={ f() }>q</span>;\n}`))).toBe(0);
+  });
+  test("LOW-3: a `;` owed INSIDE a plain `effect=`'s one expression is still reported", () => {
+    const src = app(`<div effect={ (() => { const a = 1\n return a })() }>x</div>`);
+    const ss = errs(src).filter((d) => d.code === "E-STMT-MISSING-SEMICOLON");
+    expect(ss.map((d) => src.slice(d.span.start - 1, d.span.start))).toEqual(["1", "a"]);
+  });
+  test("LOW-3: the engine opener (`<engine>`, `<Engine>`, §24.4) keeps its statement list's `;`", () => {
+    expect(semis(app(`<engine for=Phase effect={ f() }>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</engine>`))).toBe(1);
+    expect(semis(app(`<Engine for=Phase effect={ f() }>\n<Idle rule=.Done/>\n</Engine>`))).toBe(1);
+  });
+  test("LOW-3: an engine state-child keeps it — directly in an `<engine>` element's body, or a declaration's state-child", () => {
+    expect(semis(app(`<engine for=Phase>\n<Idle effect={ f() } rule=.Done/>\n<Done rule=.Idle/>\n</engine>`))).toBe(1);
+    expect(semis(app(`<div><engine for=Phase>\n<Idle effect={ f() } rule=.Done/>\n</engine></div>`))).toBe(1);
+    expect(semis(app(`<cm:Phase=.Idle>\n<Idle effect={ f() } rule=.Done/>\n<Done rule=.Idle/>\n</>`))).toBe(1);
+  });
+  test("LOW-3: a declaration opener keeps it (a §66 field carries the transition graph) — top level or a child field", () => {
+    expect(semis(app(`<cm:Phase=.Idle effect={ f() }>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>`))).toBe(1);
+    expect(semis(app(`<card label:string="a" effect={ f() }/>`))).toBe(1);
+    expect(semis(app(`<cfg:struct>\n<x:int=0 effect={ f() }/>\n</>`))).toBe(1);
   });
 });

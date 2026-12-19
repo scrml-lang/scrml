@@ -559,3 +559,50 @@ describe("s489-parse-e-r1 NIT-2: a same-named outer declaration is named by its 
     expect(d.message).toContain("`<card>` is a declaration marked `single`, within the `<card>` on line 7, a declaration marked `single`, within the `renders` of `<card>`");
   });
 });
+
+// ---- s489-parse-e-r2 (#2359 r1 S239 LOW-2, NIT-1, NIT-3) ------------------------------------------------
+// 12. LOW-2: a markup value in logic (`return <div>…</div>`, parseMarkupValue) was read by the element's own
+//    reader over a copy of the file padded with SPACES up to the token — every offset held, but every line
+//    feed before it was gone, so a same-named owner's line (srcLineAt over that copy) counted only the
+//    token's own lines ("on line 2" for an opener on line 5). The pad now keeps the file's line feeds
+//    (`t.line - 1` of them; lex counts `\n` only, so a CRLF file reads the same lines). Reviewer repro
+//    ~/.cache/scrml/review/s489-2359rev-r1/repro/low-markupvalue-wrong-line.scrml.
+// 13. NIT-1: reviewer mutants X9 (the Unknown-context `single` branch's line = 0) and X10 (the line read at
+//    the opener's `>`, not its `<`) survived r1. Pinned: an outer `single` declaration under a lift (Marked)
+//    and a multi-line opener. NIT-3: the line is read lazily now (whyFor, off the opener's `at`), only when a
+//    message names it; these pins and section 11's hold its text byte-for-byte.
+describe("s489-parse-e-r2: a same-named owner's line is the file's line (LOW-2, NIT-1 pins, NIT-3)", () => {
+  const mv = (nl) => `<program>${nl}\${${nl}function g() {${nl}  return <div>${nl}<cfg:struct SINGLE>${nl}  <cfg:struct single>${nl}    <engine/>${nl}  </>${nl}</>${nl}</div>;${nl}}${nl}}${nl}<p>x</p>${nl}</program>${nl}`;
+  test("LOW-2 (reviewer repro): a markup value's same-named owner is on line 5, not 2", () => {
+    const src = mv("\n");
+    const es = errs(front(src));
+    const d = es.find((x) => x.code === "E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<cfg>` is within the `<cfg>` on line 5, a declaration not marked `single`");
+    expect(src.slice(0, src.indexOf("<cfg:struct SINGLE>")).split("\n").length).toBe(5);
+    // every offset holds: the reports stand at their places in the file
+    expect(d.span.start).toBe(src.indexOf("<engine/>"));
+    const mvd = es.find((x) => x.code === "E-BOOTSTRAP-UNSUPPORTED");
+    expect(mvd.span.start).toBe(src.indexOf("<div>"));
+  });
+  test("LOW-2: CRLF line ends read the same line, at the same offsets", () => {
+    const src = mv("\r\n");
+    const d = errs(front(src)).find((x) => x.code === "E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<cfg>` is within the `<cfg>` on line 5, a declaration not marked `single`");
+    expect(d.span.start).toBe(src.indexOf("<engine/>"));
+  });
+  test("LOW-2: a markup value further down a logic body, past a blank line in the value", () => {
+    const src = `<program>\n<p>a</p>\n\${\nfunction g() {\n  const k = 1;\n  return <div>\n\n<cfg:struct>\n  <cfg:struct single>\n    <engine/>\n  </>\n</>\n</div>;\n}\n}\n<p>x</p>\n</program>\n`;
+    const d = errs(front(src)).find((x) => x.code === "E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<cfg>` is within the `<cfg>` on line 8, a declaration not marked `single`");
+  });
+  test("NIT-1 (reviewer mutant X9): an outer `single` declaration where multiplicity is not tracked (a lift) is named by its line", () => {
+    const src = `<program>\n${ENUM}\n\${\n lift <div><cfg:struct single>\n<cfg:struct single>\n<engine/>\n</>\n</></div>;\n}\n<p>x</p>\n</program>\n`;
+    const d = errs(front(src)).find((x) => x.code === "E-DECL-STATE-CHILD");
+    expect(d.message).toContain("`<cfg>` is within the `<cfg>` on line 4, a declaration marked `single`");
+  });
+  test("NIT-1 (reviewer mutant X10): a multi-line opener is named by the line of its `<`, not its `>`", () => {
+    const src = `<program>\n<cfg:struct\n  title:string="a"\n  SINGLE>\n  <cfg:struct single>\n    <engine/>\n  </>\n</>\n<p>x</p>\n</program>\n`;
+    const d = errs(front(src)).find((x) => x.code === "E-COMPONENT-ENGINE-SCOPE" && x.span.start === src.indexOf("<engine/>"));
+    expect(d.message).toContain("`<cfg>` is within the `<cfg>` on line 2, a declaration not marked `single`");
+  });
+});
