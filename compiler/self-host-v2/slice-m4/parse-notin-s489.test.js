@@ -224,9 +224,10 @@ describe("object-literal getter / setter / method shorthand — E-OBJECT-METHOD-
     const typed = (lit) => P(`\${\ntype R:struct = { m: int }\nfunction f() -> int {\n  const r: R = ${lit};\n  return 1;\n}\n}\n<p>x</p>`);
     expect(shown(typed("{ async m() { } }"))).toEqual(["E-ASYNC-NOT-IN-SCRML@async", OBJ + "@m"]);
     expect(shown(typed("{\n    async m() { }\n  }"))).toEqual(["E-ASYNC-NOT-IN-SCRML@async", OBJ + "@m"]);
-    // (where an unrelated cascade code lands on the same line, refusals.scrml's `async` row re-labels
-    // that line to its one E-ASYNC-NOT-IN-SCRML — the table's rule, unchanged: still refused)
-    expect(errs(fnBody("const v = g({ async m() { } });")).map((d) => d.code)).toContain("E-ASYNC-NOT-IN-SCRML");
+    // r1 (#2375 review LOW-1): where an unrelated cascade code lands on the same line, refusals.scrml's
+    // `async` row re-labels that line — but leaves the parser's E-OBJECT-METHOD-NOT-IN-SCRML standing
+    // (parseNamedNotIn): both constructs keep one report each (red on d4db5815d: E-ASYNC only)
+    expect(shown(fnBody("const v = g({ async m() { } });"))).toEqual([OBJ + "@m", "E-ASYNC-NOT-IN-SCRML@async"]);
   });
   test("not fired: a key named get / set, a shorthand `{ get }`, a function-valued field, a call in an arm", () => {
     for (const e of ["{ get: 1 }", "{ set: 1, get: 2 }", "{ get }", "{ m: () => 1 }", "{ get: () => 1 }"]) {
@@ -316,5 +317,105 @@ describe("unchanged here — name resolution's (analyze): `this`, `arguments`, `
     expect(errs(fnBody("const v = this;")).map((d) => d.code)).toEqual(["E-SCOPE-001"]);
     expect(errs(fnBody("const v = arguments;")).map((d) => d.code)).toEqual(["E-SCOPE-001"]);
     expect(errs(fnBody("const v = Promise.resolve(1);")).map((d) => d.code)).toEqual([UNS]);
+  });
+});
+
+// ---- r1 (PR #2375 review, fix round) — red on d4db5815d unless a test says otherwise ----
+
+describe("r1 MED-1 — `var` / `with` FIRST in a markup-nested `${ }`: one report, as the `let` twin", () => {
+  const at = (src) => errs(src).map((d) => d.code + "@" + d.span.start + "-" + d.span.end);
+  const cases = {
+    // the reviewer's F1 / F1c repros (~/.cache/scrml/review/s489-2375rev/repro/)
+    F1: P("<div>\n${\nvar x = 1;\n}\n<p>${x}</p>\n</div>"),
+    F1c: P("<p>a ${ var x = 1; } b</p>"),
+    div: P("<div>${ var x = 1; }</div>"),
+    each: P("<xs:int[]=[1]/>\n<each in=@xs as=\"r\">${ var { a } = r; }</each>"),
+    comp: P("<C>\n  <p>${ var { a } = o; }</p>\n</>\n<C/>"),
+  };
+  for (const [n, src] of Object.entries(cases)) {
+    test(`${n}: E-VAR-NOT-IN-SCRML at \`var\`, then exactly the \`let\` twin's reports`, () => {
+      const s = shown(src);
+      expect(s.filter((x) => x === VAR + "@var").length).toBe(1);
+      // (by span: a twin's report on the declaration names `let` where this one names `var`)
+      expect(at(src).filter((x) => !x.startsWith(VAR + "@"))).toEqual(at(src.split("var ").join("let ")));
+      expect(s.filter((x) => /^E-(PARSE|SCOPE)-/.test(x))).toEqual([]);
+    });
+  }
+  test("F1b: `with` first — one E-WITH-NOT-IN-SCRML, no statement refusal beside it (its run is the refused statement alone)", () => {
+    expect(shown(P("<div>\n${\nwith (o) { g(1); }\n}\n<p>x</p>\n</div>"))).toEqual([WITH + "@with"]);
+    expect(shown(P("<div>${ with (o) { g(1); } }</div>"))).toEqual([WITH + "@with"]);
+    expect(shown(P("<div>${ let x = 1; with (o) { g(1); } }</div>"))).toEqual([WITH + "@with"]);
+  });
+  test("a `with` beside another statement: the nested block's statement refusal still names the run (green on d4db5815d only for the `let`-first form)", () => {
+    expect(shown(P("<div>${ with (o) { g(1); } g(2); }</div>"))).toEqual([WITH + "@with", UNS + "@with (o) { g(1); } g(2)"]);
+  });
+  test("`${ with }` / `${ var }` with nothing a declaration needs after them stay interpolations (no new report)", () => {
+    expect(errs(P("<p>${ with }</p>")).map((d) => d.code)).not.toContain(WITH);
+    expect(errs(P("<p>${ var }</p>")).map((d) => d.code)).not.toContain(VAR);
+  });
+});
+
+describe("r1 LOW-2 — `var` / `with` are reserved: a line break after them changes nothing", () => {
+  const forms = [
+    ["var\n  x = 1;\n  g(x);", VAR + "@var"],
+    ["for (var\n i of xs) { g(i); }", VAR + "@var"],
+    ["with\n(xs) { g(1); }", WITH + "@with"],
+  ];
+  for (const [s, one] of forms) {
+    test(`F3: \`${s.replace(/\n/g, "⏎")}\` — one report, no cascade`, () => {
+      expect(shown(fnBody(s))).toEqual([one]);
+    });
+  }
+  test("at a body top, a logic-block top and after `export`", () => {
+    expect(shown(P("<n:int=1/>\nvar\nx = 1;\n<p>x</p>"))).toEqual([VAR + "@var"]);
+    expect(shown(P("${\nvar\nx = 1;\n}\n<p>x</p>"))).toEqual([VAR + "@var"]);
+    expect(shown(P("${\nexport var\nx = 1;\n}\n<p>x</p>"))).toEqual([VAR + "@var"]);
+  });
+});
+
+describe("r1 LOW-3 — `void {…}` after a conditional's or an object field's `:` is the operator; after an annotation it is type text", () => {
+  for (const e of ["n > 0 ? 1 : void {}", "n > 0 ? g(1) : void {}", "n > 0 ? (1) : void {}"]) {
+    test(`\`${e}\`: one E-VOID-NOT-IN-SCRML`, () => {
+      expect(shown(fnBody(`const v = ${e};`))).toEqual([VOID + "@void"]);
+    });
+  }
+  test("`{ a: void {} }`: one E-VOID-NOT-IN-SCRML, no parse cascade", () => {
+    for (const s of ["const v = { a: void {} };", "const v = g({ a: void {} });"]) {
+      const r = shown(fnBody(s));
+      expect(r.filter((x) => x.startsWith("E-VOID"))).toEqual([VOID + "@void"]);
+      expect(r.filter((x) => /^E-(PARSE|SCOPE|STMT)-/.test(x))).toEqual([]);
+    }
+  });
+  test("type text keeps its reports (green on d4db5815d): `() => void {}`, `-> void {`, `x: void`, `onGo?: void {}`, `(a: int): void {`", () => {
+    expect(shown(fnBody("const h = () => void {};"))).toEqual(["E-STMT-MISSING-SEMICOLON@", "E-SCOPE-001@void", UNS + "@() => void"]);
+    expect(shown(P("${\nfunction h() -> void {\n  return;\n}\n}\n<p>x</p>"))).toEqual([]);
+    expect(shown(fnBody("let x: void = g(1);"))).toEqual(["E-TYPE-UNKNOWN@void"]);
+    const comp = (p) => P(`<Comp props={ ${p} }>\n  <p>x</p>\n</>\n<Comp/>`);
+    expect(shown(comp("onGo?: void {}"))).toEqual(["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", UNS + "@props={ onGo?: void {} }", "E-COMPONENT-035@<Comp/>"]);
+    expect(errs(fnBody("const h = (a: int): void { };")).map((d) => d.code)).not.toContain(VOID);
+  });
+});
+
+describe("r1 LOW-4 — a scrml-typed method shorthand `m(x: int) -> int { … }`: one E-OBJECT-METHOD-NOT-IN-SCRML", () => {
+  test("F4", () => {
+    expect(shown(P("${\nfunction f() -> int {\n  const o = { m(x: int) -> int { return x; } };\n  return 1;\n}\n}\n<p>x</p>"))).toEqual([OBJ + "@m", "E-TYPE-STRUCT-CONTEXT@{ m(x: int) -> int { return x; } }"]);
+    const r = shown(fnBody("const v = g({ m(x: int) -> int { return x; } });"));
+    expect(r.filter((x) => x.startsWith(OBJ))).toEqual([OBJ + "@m"]);
+    expect(r.filter((x) => /^E-(PARSE|SCOPE|STMT)-/.test(x))).toEqual([]);
+  });
+  test("a call then `->` with no body is no method (green on d4db5815d)", () => {
+    expect(errs(fnBody("const v = g({ f(1) -> 2 });")).map((d) => d.code)).not.toContain(OBJ);
+  });
+});
+
+describe("r1 LOW-1 — F2: `{ async m() { } }` keeps both reports where the `async` row fires", () => {
+  test("the reviewer's F2 repro", () => {
+    expect(shown(P("${\nfunction g(a: int) -> int { return a; }\nfunction f() -> int {\n  const o = { async m() { } };\n  return 1;\n}\n}\n<p>x</p>"))).toEqual([OBJ + "@m", "E-ASYNC-NOT-IN-SCRML@async"]);
+  });
+});
+
+describe("r1 NIT-3 — the O11 path: `<v:int=new Promise(g)/>` (green on d4db5815d)", () => {
+  test("E-PROMISE-NOT-IN-SCRML at the name, and the opener's E-DECL-OPENER-EXPR-UNPARENTHESIZED kept", () => {
+    expect(shown(P("<v:int=new Promise(g)/>\n<p>x</p>"))).toEqual([PROM + "@Promise", "E-DECL-OPENER-EXPR-UNPARENTHESIZED@new Promise(g)"]);
   });
 });

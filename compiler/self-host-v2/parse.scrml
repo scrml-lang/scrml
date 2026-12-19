@@ -874,10 +874,48 @@ ${
         if (tk(t, "[")) return !touching(w, t);
         if (tk(t, "{")) {
             const b: PTok = peekAt(tp, -2);
-            const typeLead: boolean = tp.i >= 2 && b.cls == TC.Punct && (tk(b, "=>") || tk(b, "->") || tk(b, ":"));
+            const typeLead: boolean = tp.i >= 2 && b.cls == TC.Punct && (tk(b, "=>") || tk(b, "->") || (tk(b, ":") && annotColonAt(tp, tp.i - 2)));
             return t.line == endLine(w) && !typeLead;
         }
         return tk(t, "(") || tk(t, "!") || tk(t, "-") || tk(t, "+") || tk(t, "++") || tk(t, "--");
+    }
+
+    // s489-parse-g r1 (#2375 review LOW-3) — is the `:` at index `k` an ANNOTATION's colon (a type
+    // follows it), not a conditional's `:` or an object field's? A return annotation (`(a: int):
+    // void {` — a `)` before it, with no conditional's `?` open before that group) or an optional
+    // name's (`onGo?: void {` — a `?` touching it). So `n > 0 ? 1 : void {}`, `c ? g(1) : void {}`
+    // and `{ a: void {} }` read `void` as the operator (one E-VOID-NOT-IN-SCRML), while the type
+    // text keeps its reports.
+    fn annotColonAt(tp: TP, k: int) -> boolean {
+        if (k < 1) return false;
+        const c: PTok = tp.toks[k];
+        const p: PTok = tp.toks[k - 1];
+        if (p.cls != TC.Punct) return false;
+        if (tk(p, "?")) return touching(p, c);
+        return tk(p, ")") && !condOpenBefore(tp, k - 1);
+    }
+
+    // Walking back from the `)` at `at` (its group skipped whole): a conditional's `?` at depth 0
+    // before the expression's start (an unmatched opener, `;`, `,`, `=`, `=>` or another `:`).
+    fn condOpenBefore(tp: TP, at: int) -> boolean {
+        let depth: int = 0;
+        let j: int = at;
+        for (; j >= 0; ) {
+            const x: PTok = tp.toks[j];
+            if (x.cls == TC.Punct) {
+                if (tk(x, ")") || tk(x, "]") || tk(x, "}")) {
+                    depth = depth + 1;
+                } else if (tk(x, "(") || tk(x, "[") || tk(x, "{")) {
+                    if (depth == 0) return false;
+                    depth = depth - 1;
+                } else if (depth == 0) {
+                    if (tk(x, "?")) return true;
+                    if (tk(x, ";") || tk(x, ",") || tk(x, "=") || tk(x, "=>") || tk(x, ":")) return false;
+                }
+            }
+            j = j - 1;
+        }
+        return false;
     }
 
     // After a word: `:` or `?:` — the word is a field's name.
@@ -4998,8 +5036,21 @@ ${
 
     // At a method's parameter list: `( … )` then its body's `{` — the JavaScript MethodDefinition
     // shape. A key followed by a call (`{ f(1) }`) is not one: it keeps its reports as before.
+    // s489-parse-g r1 (#2375 review LOW-4): a scrml-typed head too — `m(x: int) -> int { … }`, the
+    // declaration's return annotation (§7) written on the member: the `->` and its type read
+    // (methodRet), then the `{`.
     fn methodTail(tp: TP) -> boolean {
-        return isP(tp, "(") && isP(skipParens(tp), "{");
+        if (!isP(tp, "(")) return false;
+        const t: TP = skipParens(tp);
+        if (isP(t, "{")) return true;
+        return methodRetAhead(t) && isP(parseType(advN(t, 2)).tp, "{");
+    }
+
+    // A glued `->` (two tokens, `-` touching `>`, as parseFnDecl reads it).
+    fn methodRetAhead(tp: TP) -> boolean {
+        const a: PTok = cur(tp);
+        const b: PTok = peekAt(tp, 1);
+        return a.cls == TC.Punct && tk(a, "-") && tk(b, ">") && touching(a, b);
     }
 
     // A member key written as a token: a name (a reserved word too — `{ delete() { … } }`), a
@@ -5046,6 +5097,7 @@ ${
             const rp: RParams = parseParamList(adv(t), false);
             t = expectP(rp.tp, ")");
         }
+        if (methodRetAhead(t)) t = parseType(advN(t, 2)).tp;   // r1 LOW-4: `-> T` read (its own errors reported)
         if (isP(t, "{")) {
             const b: RBlock = parseBlock(withInFn(t, 2));
             t = withInFn(b.tp, tp.inFn);
@@ -5930,7 +5982,7 @@ ${
     // with the `else` refused, nothing downstream resolves or types it.
     // s489-parse-g — a `with (obj) statement` is not scrml: §7.2.1 Amendment S489,
     // E-WITH-NOT-IN-SCRML, reported once, at `with`. `with` is a strict-mode reserved word
-    // (strictReserved), never a name, so `with` then `(` on its line at a statement's start is the
+    // (strictReserved), never a name, so `with` then `(` at a statement's start is the
     // statement; `xs.with(…)` (a member name) never starts one. The object expression and the body
     // (a block or one statement) are READ — their own syntax errors are reported — and dropped (a
     // Recovered node): what a name in the body means depends on the object's members, which only
@@ -5939,7 +5991,9 @@ ${
     fn withStmtAhead(tp: TP) -> boolean {
         if (!isWord(tp, "with")) return false;
         const p: PTok = peekAt(tp, 1);
-        return p.cls == TC.Punct && tk(p, "(") && p.line == cur(tp).line;
+        // (r1 LOW-2: `(` on any line — `with` is reserved, never a name, so `with⏎(o) { … }` is the
+        // statement too)
+        return p.cls == TC.Punct && tk(p, "(");
     }
 
     fn withStmt(tp: TP) -> RStmt {
@@ -6995,6 +7049,10 @@ ${
         // `type Name =` / `type Name:kind` / `type Name<…>`; `${ type }` / `${ type + 1 }`
         // read a binding named `type` (an `<each … as="type">` row binder) as before
         if (isWord(t, "type")) return typeDeclShapeAhead(adv(t));
+        // s489-parse-g r1 (MED-1): a `var` declaration opens the block as `let`'s does (it is read
+        // as `let`, parseLogicItems), and a `with (…)` statement is read whole where it stands
+        // (withStmt) — both reserved words, neither ever an interpolated expression's first token
+        if (varDeclAt(t, t.i) || withStmtAhead(t)) return true;
         return logicItemAhead(t) && !whenAhead(t);
     }
 
@@ -7012,7 +7070,10 @@ ${
         let hoisted: AItem[] = [];
         for (const it of inner.items) {
             const why: string = nestedItemRefusal(it);
-            if (why == "") {
+            if (refusedRunOnly(it)) {
+                // r1 (MED-1): a run of statements each already refused by name and read past (a
+                // Recovered placeholder — `${ with (o) { … } }`) — its one report stands alone
+            } else if (why == "") {
                 hoisted = hoisted.concat([it]);
             } else {
                 const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", why, t.file, it.span);
@@ -7031,6 +7092,46 @@ ${
     }
 
     // "" — the item is hoisted (a file-scope declaration, §7.6 S439 #12); else why it is refused.
+    // s489-parse-g r1 (#2375 review MED-1) — a statement-run item whose every statement is the
+    // parser's Recovered placeholder: what it held was refused where it stood (a `with` statement,
+    // withStmt), so the nested block's statement refusal would be a second report of it.
+    fn refusedRunOnly(it: AItem) -> boolean {
+        const k: AItemK = it.k;
+        return match k {
+            .MarkupItem(n: x) :> recoveredRun(x),
+            // no-default-arm: one question of an item — is it a run of statements
+            _ :> false
+        };
+    }
+
+    fn recoveredRun(n: ANode) -> boolean {
+        const k: ANodeK = n.k;
+        return match k {
+            .Run(b: x) :> allRecoveredStmts(x.stmts),
+            // no-default-arm: one question of a node — is it a statement run
+            _ :> false
+        };
+    }
+
+    fn allRecoveredStmts(ss: AStmt[]) -> boolean {
+        if (ss.length == 0) return false;
+        for (const s of ss) {
+            const x: AExpr | not = stmtExpr(s);
+            if (x is not) return false;
+            if (!recoveredExpr(x)) return false;
+        }
+        return true;
+    }
+
+    fn recoveredExpr(x: AExpr) -> boolean {
+        const k: AExprK = x.k;
+        return match k {
+            .Recovered :> true,
+            // no-default-arm: one question of an expression — is it the parser's recovery node
+            _ :> false
+        };
+    }
+
     fn nestedItemRefusal(it: AItem) -> string {
         const k: AItemK = it.k;
         return match k {
@@ -7843,7 +7944,7 @@ ${
     // s489-parse-g — a `var` declaration is not scrml: §7.2.1 Amendment S489, E-VAR-NOT-IN-SCRML,
     // "a statement, `export var`, and the head of `for (var …;…;…)` / `for (var … of …)` / `for
     // (var … in …)`", reported once, at the `var` keyword, with no cascade. At `j` (an index into
-    // the tokens): a `var` keyword with, on its line, a binding name or a destructuring pattern
+    // the tokens): a `var` keyword with a binding name or a destructuring pattern
     // after it. A `var` with anything else after it (`var;`, `var = 1`, `var.x`) is no
     // declaration, and keeps its reports as before.
     fn varDeclAt(tp: TP, j: int) -> boolean {
@@ -7851,7 +7952,8 @@ ${
         const v: PTok = tp.toks[j];
         if (v.cls != TC.Keyword || v.v != "var") return false;
         const n: PTok = tp.toks[j + 1];
-        if (n.line != v.line) return false;
+        // (r1 LOW-2: on any line — `var` is a reserved word, so a line break after it cannot make
+        // it a name, and `var⏎x = 1;` is the same declaration)
         if (bindNameTok(n)) return true;
         return n.cls == TC.Punct && (tk(n, "{") || tk(n, "["));
     }

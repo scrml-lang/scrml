@@ -203,6 +203,13 @@ ${
                 "E-TYPE-STRUCT-CONTEXT"].indexOf(c) >= 0;
     }
 
+    // s489-parse-g r1 — the §7.2.1 Amendment S489 codes the parser reports at the construct itself
+    // (parse.scrml), never as a misreading's symptom: a firing on their line leaves them standing.
+    fn parseNamedNotIn(c: string) -> boolean {
+        return ["E-VOID-NOT-IN-SCRML", "E-DELETE-NOT-IN-SCRML", "E-VAR-NOT-IN-SCRML", "E-WITH-NOT-IN-SCRML",
+                "E-OBJECT-METHOD-NOT-IN-SCRML", "E-PROMISE-NOT-IN-SCRML"].indexOf(c) >= 0;
+    }
+
     // The codes a row accepts as its symptom when it names none: the cascade
     // codes, and the line-local statement codes a misread construct produces.
     fn symptomCode(c: string) -> boolean {
@@ -395,6 +402,10 @@ ${
     fn refReplaced(d: Diag, fs: Firing[], starts: int[]) -> boolean {
         if (!refIsError(d)) return false;
         if (cascadeCode(d.code)) return true;
+        // s489-parse-g r1 (#2375 review LOW-1): a §7.2.1 Amendment S489 refusal the parser already
+        // named at its own construct is no misreading — a firing on its line (`{ async m() { } }`:
+        // the `async` row) does not take it, so both constructs keep their one report each
+        if (parseNamedNotIn(d.code)) return false;
         const l: int = refLineOf(starts, d.span.start);
         for (const f of fs) {
             if (l >= f.first && l <= f.last) return true;
