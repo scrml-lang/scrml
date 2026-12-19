@@ -471,7 +471,9 @@ const engineAt = (r) => {
   return ds[0];
 };
 describe("s489-parse-e LOW-1: a same-named nested declaration is another declaration (identity, not name)", () => {
-  const within = (tag, owner, note) => "`<" + tag + ">` is within `<" + owner + ">`, a declaration not marked `single`" + note + ", read as multi-instance (§66.13.3)";
+  // s489-parse-e-r1 (#2359 NIT-2): the outer same-named declaration is named by its line (`prog`'s body
+  // starts on line 5)
+  const within = (tag, owner, note) => "`<" + tag + ">` is within the `<" + owner + ">` on line 5, a declaration not marked `single`" + note + ", read as multi-instance (§66.13.3)";
   const upNote = " (its `SINGLE` marks nothing: the modifier `single` is compared exactly)";
   test("repro-sameName-rendersUp: `<card … SINGLE/>` renders a `<card:struct single>` — the inner is WITHIN the outer", () => {
     const d = stray(front(prog(`<card title:string SINGLE/>\nrenders <article>\n  <card:struct single>\n    <engine/>\n  </>\n</article>\n<*card/>`)));
@@ -494,7 +496,7 @@ describe("s489-parse-e LOW-1: a same-named nested declaration is another declara
   test("a same-named child field of a `single` owner: within it, one instance", () => {
     const d = stray(front(prog(`<cfg:struct single>\n  <cfg:struct>\n    <engine/>\n  </>\n</>`)));
     expect(d.code).toBe("E-DECL-STATE-CHILD");
-    expect(d.message).toContain("`<cfg>` is within `<cfg>`, a declaration marked `single`, which has one instance, §66.13.4");
+    expect(d.message).toContain("`<cfg>` is within the `<cfg>` on line 5, a declaration marked `single`, which has one instance, §66.13.4");
   });
   test("the declaration's OWN body still reads \"`<tag>` is a declaration …\"", () => {
     const d = stray(front(prog(`<card:struct SINGLE>\n  <engine/>\n</>`)));
@@ -532,5 +534,28 @@ describe("s489-parse-e NIT: the note rides only a declaration that is NOT marked
     const comp = engineAt(front(prog(`<cfg:struct>\n  ${sInner}\n</>`)));
     expect(comp.message).toContain("A component's machine is a child field with a transition graph");
     expect(comp.message).not.toContain("Per row");
+  });
+});
+
+// ---- s489-parse-e-r1 (#2359 r1 S239 NIT-2) -------------------------------------------------------------
+// 11. A message about a declaration nested in the body of ANOTHER declaration of the same name named both
+//    the same way ("`<cfg>` is within `<cfg>`, …"), which reads as one declaration within itself. The outer
+//    one is now named by the line of its opener ("within the `<cfg>` on line 5, …", whyFor); a differently
+//    named owner reads as before, and a declaration's own body still reads "`<tag>` is a declaration …".
+describe("s489-parse-e-r1 NIT-2: a same-named outer declaration is named by its line", () => {
+  test("the outer one's line follows the opener (not a fixed line)", () => {
+    const d = engineAt(front(prog(`<p>a</p>\n<p>b</p>\n<cfg:struct SINGLE>\n  <cfg:struct single>\n    <engine/>\n  </>\n</>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<cfg>` is within the `<cfg>` on line 7, a declaration not marked `single`");
+  });
+  test("a differently named owner: no line (`<sub>` is within `<cfg>`, …)", () => {
+    const d = engineAt(front(prog(`<cfg:struct>\n  ${sInner}\n</>`)));
+    expect(d.message).toContain("`<sub>` is within `<cfg>`, a declaration not marked `single`");
+    expect(d.message).not.toContain(" on line ");
+  });
+  test("Marked: a `single` declaration within a same-named `single` one names the outer by line too", () => {
+    const d = stray(front(prog(`<card title:string single/>\nrenders <article>\n  <card:struct single>\n    <x:int=0/>\n  </>\n  renders <div>\n    <card:struct single>\n      <engine/>\n    </>\n  </div>\n</article>\n<*card/>`)));
+    expect(d.code).toBe("E-DECL-STATE-CHILD");
+    expect(d.message).toContain("`<card>` is a declaration marked `single`, within the `<card>` on line 7, a declaration marked `single`, within the `renders` of `<card>`");
   });
 });

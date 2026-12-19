@@ -11273,10 +11273,13 @@ ${
             // report beside the one the value gets (analyze: a `{…}` value on a non-handler attribute,
             // a valued `single=`; checkOpenerValue) and one that hid analyze's report in a declaration
             // opener. Dropped at that expression's end only: a `;` owed inside it (a nested function
-            // body) is kept.
-            if (!handler) {
-                const one: RExpr | not = oneExprIn(tp2);
-                if (one is given) t3 = dropSemiAt(t3, n0, one.e.span.end);
+            // body) is kept. s489-parse-e-r1 (#2359 MED-1): "that expression's end" is the end of its
+            // last token (oneExprOf `end`, where missingSemi reports), not its node's span — a
+            // parenthesised one's node is the inner expression. NIT-1: not `effect=` — on an engine
+            // opener / state-child its value is a logic block, a statement list (§5.2.4, §51.0.H).
+            if (!handler && name != "effect") {
+                const one: ROneExpr | not = oneExprOf(tp2);
+                if (one is given) t3 = dropSemiAt(t3, n0, one.end);
             }
             return { v: AAttrValue.Braced(b.b, ""), mp: backToMarkup(mp, t3) };
         }
@@ -11795,16 +11798,28 @@ ${
     // `{ expr }` / `{ expr; }` — the whole region one expression, else `not`.
     // (A braced-arrow body is reported by parseLambda, and still one expression.)
     fn oneExprIn(tp: TP) -> RExpr | not {
+        const o: ROneExpr | not = oneExprOf(tp);
+        if (o is not) return not;
+        return { e: o.e, tp: o.tp };
+    }
+
+    // oneExprIn's read, with `end`: the end of the last token the expression consumed — where
+    // missingSemi puts a `;` owed after it. Not `e.span.end`: a parenthesised expression's node is
+    // its inner one (parenMark), whose span ends before the `)` (s489-parse-e-r1, #2359 MED-1).
+    type ROneExpr:struct = { e: AExpr, end: int, tp: TP }
+
+    fn oneExprOf(tp: TP) -> ROneExpr | not {
         if (!isP(tp, "{")) return not;
         const t: TP = adv(tp);
         if (isP(t, "}") || isP(t, ";")) return not;
         const r: RExpr = parseAssign(t);
+        const end: int = r.tp.toks[r.tp.i - 1].end;
         let t2: TP = r.tp;
         if (isP(t2, ";")) t2 = adv(t2);
         if (!isP(t2, "}")) return not;
         t2 = adv(t2);
         if (!atEnd(t2)) return not;
-        return { e: r.e, tp: t2 };
+        return { e: r.e, end: end, tp: t2 };
     }
 
     type RLam:struct = { params: string[], body: AExpr }
@@ -14035,7 +14050,7 @@ ${
         // where the element is.
         let kc: KidsCx = { m: ctx, held: false, empty: ctx };
         if (!o.star && engineName(o.name)) kc = { m: engineMult(ctx), held: true, empty: engineMult(ctx) };
-        if (!o.star && o.name == "each") kc = { m: { k: MultK.Multi, src: MultSrc.Row, at: -1, own: "", why: "an `<each>` row — each row is an instance (§66.13.4, S439 #10)" }, held: false, empty: ctx };
+        if (!o.star && o.name == "each") kc = { m: { k: MultK.Multi, src: MultSrc.Row, at: -1, own: "", why: "an `<each>` row — each row is an instance (§66.13.4, S439 #10)", name: "", line: 0 }, held: false, empty: ctx };
         // FRAGMENT MODE: the children are one level deeper (bounded — no recursion past it)
         const kids: RNodes = parseKidsIn(fragDepth(mp, 1), o.name, kc);
         return elemFrom(o, kids.nodes, fragDepth(kids.mp, -1));
@@ -16496,19 +16511,42 @@ ${
     // its IDENTITY, which multPlace compares (never its name: a same-named declaration nested in its
     // body is another declaration); -1 otherwise. `own`: for `Decl`, the phrase after "`<o>` is " that
     // describes it ("a declaration not marked `single` …"); `why`: the phrase after "is within".
+    // `name` / `line` (s489-parse-e-r1, #2359 NIT-2): for `Decl`, that declaration's name and the
+    // 1-based line of its opener — a message about a same-named declaration nested in its body names
+    // the outer one by its line (whyFor); "" / 0 otherwise.
     type MultK:enum = { Single, Multi, Unknown, Marked }
     type MultSrc:enum = { Place, Row, Decl }
-    type Mult:struct = { k: MultK, src: MultSrc, at: int, own: string, why: string }
+    type Mult:struct = { k: MultK, src: MultSrc, at: int, own: string, why: string, name: string, line: int }
 
     // A place that is no declaration's own body (`src` Place) — its `why`.
     fn multAt(k: MultK, why: string) -> Mult {
-        return { k: k, src: MultSrc.Place, at: -1, own: "", why: why };
+        return { k: k, src: MultSrc.Place, at: -1, own: "", why: why, name: "", line: 0 };
     }
 
-    // The OWN body of the declaration opened by `o` (declBodyMult): `own` describes it; its `why` is
-    // "`<o>`, " + `own`.
-    fn multOwn(k: MultK, o: Opener, own: string) -> Mult {
-        return { k: k, src: MultSrc.Decl, at: o.start, own: own, why: "`<" + o.name + ">`, " + own };
+    // The OWN body of the declaration opened by `o` on `line` (declBodyMult): `own` describes it;
+    // its `why` is "`<o>`, " + `own`.
+    fn multOwn(k: MultK, o: Opener, line: int, own: string) -> Mult {
+        return { k: k, src: MultSrc.Decl, at: o.start, own: own, why: "`<" + o.name + ">`, " + own, name: o.name, line: line };
+    }
+
+    // `m`'s phrase after "within", for a message about `<tag>`: `m.why` — but where `m` was set by
+    // another declaration named `tag` (one nested in its body: multPlace's `at` differs), that one
+    // is named by its line, so "`<cfg>` is within `<cfg>`" does not read as one declaration
+    // (s489-parse-e-r1, #2359 NIT-2).
+    fn whyFor(m: Mult, tag: string) -> string {
+        if (m.src == MultSrc.Decl && m.name == tag) return "the `<" + tag + ">` on line " + m.line + ", " + m.own;
+        return m.why;
+    }
+
+    // The 1-based line of offset `pos` in `src`.
+    fn srcLineAt(src: string, pos: int) -> int {
+        let n: int = 1;
+        let i: int = src.indexOf("\n");
+        for (; i >= 0 && i < pos; ) {
+            n = n + 1;
+            i = src.indexOf("\n", i + 1);
+        }
+        return n;
     }
 
     fn multUnknown() -> Mult {
@@ -16529,12 +16567,14 @@ ${
     // s489-parse-d-r1: a `single` one in a
     // Marked place keeps both its marking and that place (#2353 NIT-1); in a Multi place the
     // multi-instance place above wins (§66.13.4) and is what the message names.
-    fn declBodyMult(o: Opener, child: boolean, held: boolean, ctx: Mult) -> Mult {
+    // `src`: the file's text (the opener's line, multOwn).
+    fn declBodyMult(o: Opener, child: boolean, held: boolean, ctx: Mult, src: string) -> Mult {
         if (child || held) return ctx;
-        if (!openerSingle(o)) return multOwn(MultK.Multi, o, "a declaration not marked `single`" + notSingleNote(o) + ", read as multi-instance (§66.13.3)");
-        if (ctx.k == MultK.Single) return multOwn(MultK.Single, o, "a declaration marked `single`");
-        if (ctx.k == MultK.Unknown) return multOwn(MultK.Marked, o, "a declaration marked `single`");
-        if (ctx.k == MultK.Marked) return multOwn(MultK.Marked, o, "a declaration marked `single`, within " + ctx.why);
+        const line: int = srcLineAt(src, o.start);
+        if (!openerSingle(o)) return multOwn(MultK.Multi, o, line, "a declaration not marked `single`" + notSingleNote(o) + ", read as multi-instance (§66.13.3)");
+        if (ctx.k == MultK.Single) return multOwn(MultK.Single, o, line, "a declaration marked `single`");
+        if (ctx.k == MultK.Unknown) return multOwn(MultK.Marked, o, line, "a declaration marked `single`");
+        if (ctx.k == MultK.Marked) return multOwn(MultK.Marked, o, line, "a declaration marked `single`, within " + whyFor(ctx, o.name));
         return ctx;
     }
 
@@ -16587,7 +16627,7 @@ ${
     // other — set above it, by a same-named declaration too — is where it stands.
     fn multPlace(m: Mult, tag: string, at: int) -> string {
         if (m.src == MultSrc.Decl && m.at == at) return "`<" + tag + ">` is " + m.own;
-        return "`<" + tag + ">` is within " + m.why;
+        return "`<" + tag + ">` is within " + whyFor(m, tag);
     }
 
     // s478 — the zone of a declaration's own refinement (§53.4). A fixed
@@ -16675,7 +16715,7 @@ ${
         // its body's multiplicity, and its `renders`' (one render per instance): a user declaration is
         // multi-instance unless `single`; a child field is in its owner's context (one `single` owner
         // instance holds one of each of its fields) — declBodyMult
-        const bm: Mult = declBodyMult(o, child, held, ctx);
+        const bm: Mult = declBodyMult(o, child, held, ctx, m.src);
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {

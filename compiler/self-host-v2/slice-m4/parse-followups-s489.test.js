@@ -227,3 +227,52 @@ describe("s489-parse-e: a non-handler `{expr}` value owes no `;` (§5.2.4)", () 
     expect(codes(app(`<p title={f(); 1}>x</p>`))).toContain("E-ATTR-MULTI-STATEMENT");
   });
 });
+
+// s489-parse-e-r1 (#2359 r1 S239): the drop's position, and what it must leave.
+// MED-1 — the `;` the statement-list reading owes after the ONE expression is reported at the end of the
+//    expression's last token (missingSemi). The drop compared it with the expression node's span end, and a
+//    parenthesised expression's node is the inner one (parenMark), which ends before the `)` — so
+//    `single={(true)}` kept the bogus report and hid analyze's. Now the drop takes the last token's end
+//    (oneExprOf `end`).
+// LOW-1 — a `;` owed inside the expression, the value's last token followed by a `;`, keeps its report
+//    (reviewer mutant R04: "drop the last diagnostic").
+// LOW-2 — only E-STMT-MISSING-SEMICOLON is dropped: another report starting at the same offset stays
+//    (reviewer mutant R13: "drop any code there").
+// NIT-1 — not `effect=`: on an engine opener / state-child its value is a logic block, a statement list
+//    (§5.2.4: "An `effect=` value on an engine opener or an engine state-child (§51.0.H) is a logic-context
+//    block"), whose last statement owes its `;`.
+describe("s489-parse-e-r1: the one-expression `;` drop (#2359 MED-1, LOW-1, LOW-2, NIT-1)", () => {
+  const semis = (src) => codes(src).filter((c) => c === "E-STMT-MISSING-SEMICOLON").length;
+  const app = (b) => `<program>\nfunction f() -> int { return 1; }\n${b}\n<p>x</p>\n</program>\n`;
+  test("MED-1: `<cfg:struct single={(true)}>` — one report, analyze's valued-`single` refusal", () => {
+    const es = errs(app(`<cfg:struct single={(true)}>\n  <x:int=0/>\n</>`));
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("`single` is a bare modifier and takes no value (§66.13.3)");
+  });
+  test("MED-1: the reviewer's parenthesised values — `(f())`, `(1 + 2)`, `({a: 1})`, nested: only the bootstrap's `{…}` refusal", () => {
+    for (const v of ["{ (f()) }", "{ (1 + 2) }", "{ ({a: 1}) }", "{(true)}", "{ ((f())) }", "{ (f()); }", "{ (f()) + (1) }"]) {
+      const src = app(`<div title=${v}>x</div>`);
+      expect([v, semis(src)]).toEqual([v, 0]);
+      expect(codes(src)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    }
+  });
+  test("LOW-1 (reviewer repro testgap-R04): the `;`s owed inside an IIFE are kept, the value's own trailing `;` notwithstanding", () => {
+    const src = app(`<div title={ (() => { const a = 1\n return a })(); }>x</div>`);
+    const ss = errs(src).filter((d) => d.code === "E-STMT-MISSING-SEMICOLON");
+    expect(ss.map((d) => src.slice(d.span.start - 1, d.span.start))).toEqual(["1", "a"]);
+  });
+  test("LOW-2: a parse error at the same offset as the dropped `;` stays (`{ f() +;}`: the operand-less `+`)", () => {
+    const src = app(`<div title={ f() +;}>x</div>`);
+    const pe = errs(src).filter((d) => d.code === "E-PARSE-EXPR");
+    expect(pe.length).toBe(1);
+    expect(src.slice(pe[0].span.start - 1, pe[0].span.start + 1)).toBe("+;");
+    expect(semis(src)).toBe(0);
+  });
+  test("NIT-1: `effect={ f() }` keeps the `;` its statement list owes; `effect={ f(); }` owes none", () => {
+    expect(semis(app(`<div effect={ f() }>x</div>`))).toBe(1);
+    expect(semis(app(`<div effect={(true)}>x</div>`))).toBe(1);
+    expect(semis(app(`<div effect={ f(); }>x</div>`))).toBe(0);
+    // another attribute's one expression still owes none
+    expect(semis(app(`<div effects={ f() }>x</div>`))).toBe(0);
+  });
+});
