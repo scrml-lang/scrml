@@ -1,0 +1,10 @@
+<program>
+    function ping() -> int {
+        return 1;
+    }
+    function run() -> int {
+        void ping();
+        return 2;
+    }
+    <p>${run()}</p>
+</program>
