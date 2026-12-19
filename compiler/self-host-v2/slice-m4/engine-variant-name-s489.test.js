@@ -53,6 +53,11 @@ describe("HIGH-1 — `<Engine>` naming a variant of the field's enum is a state-
     expect(r.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     expect(r[0].message).toContain("`<Engine>`, `<Wheel>` in the body of `<card:Part>`");
   });
+  test("a `single` own enum with no initial value that is NOT built (a reserved-prefix name — unbuiltBodyDiags' noInit arm): `<Engine>` is named among the unbuilt children, never \"not a variant of `Part`\"", () => {
+    const r = errs(`${PART}<_scrml_p:Part single>\n${G}</>\n<program>\n<p>x</p>\n</program>\n`);
+    expect(r.map((d) => d.code)).toEqual(["E-NAME-COLLIDES-RESERVED-PREFIX", "E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(r[1].message).toContain("`<Engine>`, `<Wheel>` in the body of `<_scrml_p>`");
+  });
   test("controls: the element spelled `<engine>` / `<ENGINE>` (no such variant) is still refused in a multi-instance field body", () => {
     for (const w of ["engine", "ENGINE"]) {
       const src = `${PART}<car:struct>\nlet <part:Part=.Wheel>\n${G}<${w}/>\n</>\n</>\nrenders <p>x</p>\n<program>\n<car/>\n</program>\n`;
