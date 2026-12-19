@@ -212,8 +212,9 @@ describe("compile — the other spellings do not compile either (never written f
   };
   test("a spread `{...@u}`", () => { refusedAs(`<form {...@u}></form>`, ["E-PARSE-TAG"]); refusedAs(`<meta {...@u}/>`, ["E-PARSE-TAG"]); });
   test("a braced `action={@u}` / `content={@u}`", () => {
-    refusedAs(`<form action={@u}></form>`, ["E-STMT-MISSING-SEMICOLON", "E-BOOTSTRAP-UNSUPPORTED"]);
-    refusedAs(`<meta http-equiv="refresh" content={@u}/>`, ["E-STMT-MISSING-SEMICOLON", "E-BOOTSTRAP-UNSUPPORTED"]);
+    // s489-parse-e: a non-handler `{expr}` is one expression (§5.2.4) and owes no `;` — the bootstrap's own `{…}` refusal alone
+    refusedAs(`<form action={@u}></form>`, ["E-BOOTSTRAP-UNSUPPORTED"]);
+    refusedAs(`<meta http-equiv="refresh" content={@u}/>`, ["E-BOOTSTRAP-UNSUPPORTED"]);
   });
   test("a quoted template `action=\"${@u}\"` / `content=\"0;url=${@u}\"`", () => {
     refusedAs(`<form action="\${@u}"></form>`, ["E-BOOTSTRAP-UNSUPPORTED"]);
