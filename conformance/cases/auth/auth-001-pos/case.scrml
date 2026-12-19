@@ -1,6 +1,6 @@
 <program db="sqlite:./kanban.db">
 
-<editingId> = not    // client-local
+<editingId>: int | not = not    // client-local
 
 ${
     // ERROR: @editingId is client-local. It cannot appear as a bound

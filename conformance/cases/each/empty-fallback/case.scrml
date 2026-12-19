@@ -1,5 +1,6 @@
 ${
-    <items> = []
+    type Item:struct = { id: int, label: string }
+    <items>: Item[] = []
 }
 <ul id="list">
     <each in=@items key=@.id as item>

@@ -1,11 +1,11 @@
 <program db="postgres://localhost/app">
 
   <channel name="app-feed">
-    <messages> = []
+    <messages>: string[] = []
   </channel>
 
   <page>
-    <p>${@messages}</p>
+    <p>${@messages.length}</p>
   </page>
 
 </program>

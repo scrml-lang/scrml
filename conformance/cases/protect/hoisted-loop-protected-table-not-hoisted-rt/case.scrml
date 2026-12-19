@@ -38,10 +38,10 @@
       return out;
     }
   </db>
-  <a> = not
-  <b> = not
-  <c> = not
-  <d> = not
+  <a>: asIs = not
+  <b>: asIs = not
+  <c>: asIs = not
+  <d>: asIs = not
   <button id="load" onclick={
     @a = aliased([{ id: 7 }]) !{ .Transport(_) :> return };
     @b = computed([{ id: 7 }]) !{ .Transport(_) :> return };

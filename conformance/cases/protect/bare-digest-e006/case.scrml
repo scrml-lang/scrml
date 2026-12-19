@@ -9,6 +9,6 @@ import { hash } from "scrml:crypto";
       return hash("md5", u.pin);
     }
   </db>
-  <fp> = not
+  <fp>: string | not = not
   <button id="load" onclick={ @fp = pinFingerprint(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

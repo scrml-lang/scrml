@@ -6,7 +6,8 @@ ${ type Light:enum = { Red, Green } }
   <Green rule=.Red/>
   audit @slog
 </>
-<slog> = []
+${ type LightEntry:struct = { from: Light, to: Light, at: number, rule: string, label: string | not } }
+<slog>: LightEntry[] = []
 ${ function r() { replay(42, @slog); } }
 <p id="s">${@light} ${@slog.length}</p>
 <button id="b" onclick=r()>replay</button>

@@ -1,6 +1,7 @@
 <program db="./app.db">
 ${
-    <list> = []
+    type Book:struct = { title: string, author: string }
+    <list>: Book[] = []
     function booksByAuthor(name: string) {
         return ?{`SELECT b.title AS title, a.name AS author FROM books b JOIN authors a ON a.id = b.author_id WHERE a.name = ${name} ORDER BY b.id`}.all() !{ _ :> [] };
     }

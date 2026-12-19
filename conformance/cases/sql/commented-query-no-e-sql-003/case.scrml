@@ -1,5 +1,6 @@
 ${
-    <items> = []
+    type Task:struct = { id: int, text: string }
+    <items>: Task[] = []
     function loadTasks(uid) {
         return ?{`/* fetch active */ SELECT id, text FROM tasks WHERE user_id = ${uid}`}.all() !{ _ :> [] };
     }

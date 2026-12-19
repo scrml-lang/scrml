@@ -5,8 +5,10 @@
             body: text not null
         }
     </schema>
-    <inserted> = []
-    <total> = not
+    type Note:struct = { id: int, body: string }
+    type Count:struct = { n: int }
+    <inserted>: Note[] = []
+    <total>: Count | not = not
     function addNote(body: string) {
         return ?{`INSERT INTO notes (body) VALUES (${body}) RETURNING id, body`}.all();
     }
