@@ -131,7 +131,9 @@ describe("a unary `-` / `+` / `!` / `~` after `match` begins its subject (#2290 
   });
   test("`match +x { … }` is read as a match (its subject's unary `+` is the bootstrap's own report — not a `match` refusal)", () => {
     const es = errorsOf(prog(`    fn f(x: int) -> string { return match +x { 1 :> "a", _ :> "b" }; }`));
-    expect(es[0]).toBe("E-PARSE-EXPR: expected an expression, found `+`");
+    // s489-parse-f: unary `+` is read and refused by name (was E-PARSE-EXPR "found `+`")
+    expect(es.length).toBe(1);
+    expect(es[0]).toStartWith("E-BOOTSTRAP-UNSUPPORTED: unary `+` is not in the bootstrap yet");
     expect(es.join("\n")).not.toContain("NAME `match`");
     expect(es.join("\n")).not.toContain("`match` is not declared");
   });
