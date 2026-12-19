@@ -818,21 +818,55 @@ ${
 
     fn parsePostfix(tp: TP) -> RExpr {
         const start: int = cur(tp).start;
+        if (newTargetHere(tp)) return parsePostfixFrom(refusedChain(newTargetRefusal(tp), start), start);
         if (isWord(tp, "new") && operandAhead(adv(tp))) return parsePostfixFrom(refusedChain(parseNew(tp), start), start);
         if (regexHere(tp)) return parsePostfixFrom(refusedChain(parsePrimary(tp), start), start);
         return parsePostfixFrom(parsePrimary(tp), start);
     }
 
-    // s489-parse-f — a word operator (`delete`, `void`, `new`) is one only with an operand after it:
-    // not at the end, nor before a closer / separator / `=` / `=>` / `?` / `:` — there the word is
-    // something else the reader took for code (`props={ onGo?: () => void }`, a function TYPE's
-    // `void` result written where an expression is read) and stays a name, its own reports as before.
+    // s489-parse-f r1 (#2366 review F6) — `new.target` (ECMAScript MetaProperty) is not a
+    // construction: it names the constructor the running function was called with by `new`. The
+    // lexer reads `.target` touching `new` as one bare-variant token. Refused once by its own name
+    // (E-BOOTSTRAP-UNSUPPORTED, INTERIM): §7.2.1 has no row for it, the bootstrap has no node for
+    // it, and §22's `^{}` allow-list names it among the forms a meta body refuses (E-META-001).
+    // Its hops (`new.target.name`) fold into the placeholder (refusedChain).
+    fn newTargetHere(tp: TP) -> boolean {
+        if (!isWord(tp, "new")) return false;
+        const n: PTok = peekAt(tp, 1);
+        return n.cls == TC.Variant && n.v == "target" && touching(cur(tp), n);
+    }
+
+    fn newTargetRefusal(tp: TP) -> RExpr {
+        const op: PTok = cur(tp);
+        const d: TP = diagAt(adv(adv(tp)), "E-BOOTSTRAP-UNSUPPORTED", "`new.target` is not in the bootstrap — it is valid JavaScript (§7.2; §7.2.1 has no row for it), the meta-property naming the constructor a function was called with by `new`, but the bootstrap has no node for it, so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        return mkE(d, op.start, AExprK.Recovered);
+    }
+
+    // s489-parse-f — a word operator (`delete`, `void`, `new`) is one only with an operand after it.
+    // s489-parse-f r1 (#2366 review F4): the operand must be a token that can START a unary
+    // operand (ECMAScript UnaryExpression) — a word, a literal, `@`, a template, a regex, or one of
+    // `(` `!` `-` `+` `++` `--` and a `[` not touching the word — never an operator or a closer:
+    // there the word is something else the reader took for code — a function TYPE's `void` result
+    // written where an expression is read (`() => void | not`, `Promise<void>`, `void & X`,
+    // `g<void>(1)`, `props={ onGo?: () => void }`), a member of it (`void.x`, the bare-variant token
+    // touching it), `void[]` — and stays a name, its own reports as before. Nor a word on a LATER
+    // line that opens a field (`name:` / `name?:`): `props={ onGo?: () => void⏎ onStop?: … }` is two
+    // fields, the second not `void`'s operand.
     fn operandAhead(tp: TP) -> boolean {
         const t: PTok = cur(tp);
-        if (atEnd(tp) || t.cls == TC.End) return false;
+        if (atEnd(tp) || t.cls == TC.End || t.cls == TC.TIEnd) return false;
+        const w: PTok = peekAt(tp, -1);
+        if (t.cls == TC.Variant && touching(w, t)) return false;
+        if ((t.cls == TC.Ident || t.cls == TC.Keyword) && t.line > endLine(w) && fieldKeyAhead(adv(tp))) return false;
         if (t.cls != TC.Punct) return true;
-        return !(tk(t, ")") || tk(t, "}") || tk(t, "]") || tk(t, ",") || tk(t, ";") || tk(t, ":") || tk(t, "=")
-                 || tk(t, "=>") || tk(t, "?") || tk(t, "."));
+        if (tk(t, "[")) return !touching(w, t);
+        return tk(t, "(") || tk(t, "!") || tk(t, "-") || tk(t, "+") || tk(t, "++") || tk(t, "--");
+    }
+
+    // After a word: `:` or `?:` — the word is a field's name.
+    fn fieldKeyAhead(tp: TP) -> boolean {
+        if (isP(tp, ":")) return true;
+        return isP(tp, "?") && isP(adv(tp), ":");
     }
 
     // s489-parse-f — the lexer's RegexLit token (class Other, raw text `/…/flags`; a lone `/` is
@@ -881,6 +915,9 @@ ${
                 t = parseArgs(adv(t), false).tp;
             } else if (c.cls == TC.Punct && tk(c, "[") && touching(prev, c)) {
                 t = expectP(parseAssign(adv(t)).tp, "]");
+            } else if (c.cls == TC.TChunk && c.line == endLine(prev)) {
+                // s489-parse-f r1: a tagged template on the refused value (`new X()`…``)
+                t = parseTemplate(t).tp;
             } else {
                 going = false;
             }
@@ -939,6 +976,11 @@ ${
                 t = adv(t);
             } else if (c.cls == TC.Punct && tk(c, "[") && touching(peekAt(t, -1), c)) {
                 t = expectP(parseAssign(adv(t)).tp, "]");
+            } else if (c.cls == TC.TChunk && c.line == endLine(peekAt(t, -1))) {
+                // s489-parse-f r1 (#2366 review F6): `new X`…`` — a tagged template is part of the
+                // callee (ECMAScript MemberExpression TemplateLiteral), read here so the one
+                // refusal at `new` covers it (not a second, tagged-template refusal)
+                t = parseTemplate(t).tp;
             } else {
                 going = false;
             }
@@ -974,8 +1016,12 @@ ${
                 if (args.spread) {
                     // s489-parse-f: a spread argument was refused at its `...` (parseArgs) — the
                     // call is a Recovered placeholder, so no arity / argument-type check judges a
-                    // call whose argument count is the spread's
-                    r = mkE(args.tp, start, AExprK.Recovered);
+                    // call whose argument count is the spread's. s489-parse-f r1 (#2366 review F2):
+                    // the hops read on it (`g(...xs).toString()`, `g(...xs)(1)`, `g(...xs)[0]`)
+                    // fold into the same placeholder (refusedChain), as on a `new` or a regex
+                    // literal — a hop on the placeholder would otherwise draw analyze's generic
+                    // refusal as a second report of the one construct
+                    r = refusedChain(mkE(args.tp, start, AExprK.Recovered), start);
                 } else {
                     r = mkE(args.tp, start, AExprK.Call(r.e, args.es));
                 }
@@ -17115,8 +17161,36 @@ ${
     }
 
     fn checkBareOpenerExpr(mp: MP, e: AExpr) -> MP {
-        if (isBareOpenerExpr(e)) return mp;
+        if (isBareOpenerExpr(e) && !refusedConstructValue(mp, e)) return mp;
         return mDiag(mp, "E-DECL-OPENER-EXPR-UNPARENTHESIZED", "an opener value that is not a literal or a plain `@ref` must be parenthesized (§66.2.4)", e.span.start, e.span.end);
+    }
+
+    // s489-parse-f r1 (#2366 review F3) — a Recovered opener value that is a construct the parser
+    // READ and refused by name (constructRefusalText: `+(@n)`, `g(...[1])`, `new X()`,
+    // `/a/.test(s)`), not a parse error: its shape is known — an operator, a call, a construction —
+    // so §66.2.4's rule judges it as it judged the shape before s489-parse-f (a literal or a plain
+    // `@ref` bare, anything else parenthesized). A value with a parse error in it stays unjudged (the
+    // error is its one report), and so does a lone regex literal (a literal; its own refusal stands).
+    // Asked only of a value isBareOpenerExpr admits — of those, only a Recovered one spans a refusal.
+    fn refusedConstructValue(mp: MP, e: AExpr) -> boolean {
+        let named = false;
+        for (const d of mp.diags) {
+            if (d.span.start >= e.span.start && d.span.start < e.span.end) {
+                if (d.code.startsWith("E-PARSE-")) return false;
+                if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && constructRefusalText(mp.src, d)) {
+                    if (d.span.start == e.span.start && d.span.end == e.span.end) return false;
+                    named = true;
+                }
+            }
+        }
+        return named;
+    }
+
+    // constructRefusal (the body-top judgment) read on the source text: the refusal stands on a
+    // unary `+`, a `delete` / `void` / `new`, a regex literal, or a spread's `...`.
+    fn constructRefusalText(src: string, d: Diag) -> boolean {
+        const s: string = src.substring(d.span.start, d.span.end);
+        return s == "+" || s == "delete" || s == "void" || s == "new" || s == "..." || (s.length > 1 && s.substring(0, 1) == "/");
     }
 
     fn isBareOpenerExpr(e: AExpr) -> boolean {
@@ -18401,9 +18475,19 @@ ${
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: ds, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
+    // s489-parse-f r1 (#2366 review F1) — a construct refusal (constructRefusal: unary `+`,
+    // `delete` / `void` / `new`, a regex literal, a spread argument) is the parser naming JavaScript
+    // it READ; at a body top the same tokens are as often prose (`+44 is the country code`,
+    // `/api/users is the endpoint`, `+ add another item`, `call g(...args) to spread them`,
+    // `void (see below)`), which before s489-parse-f failed to parse there (E-PARSE-EXPR) and was
+    // one E-UNQUOTED-DISPLAY-TEXT. So, as the s479 / s482 `not` rule (notStmtIsCode) does for
+    // E-TYPE-045, the refusal makes the statement code only when the statement is code-shaped
+    // (constructStmtIsCode); otherwise it counts as "did not parse" (§4.18.7 "statements that are
+    // not valid code": one diagnostic, the statements it covers raise no other).
     fn notCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i == before.i) return true;
         let generic = false;
+        let construct = false;
         let i: int = before.diags.length;
         const lead: PTok = before.toks[before.i];
         for (; i < r.tp.diags.length; ) {
@@ -18413,6 +18497,8 @@ ${
                     generic = true;
                 } else if (d.code == "E-TYPE-045" && d.span.start == lead.start && lead.text == "not" && !notStmtIsCode(before, r)) {
                     generic = true;
+                } else if (constructRefusal(before, r, d)) {
+                    construct = true;
                 } else if (!softError(d.code)) {
                     return false;
                 }
@@ -18420,6 +18506,7 @@ ${
             i = i + 1;
         }
         if (generic) return true;
+        if (construct) return !constructStmtIsCode(before, r);
         // a token the lexer could not read (`©`, `★`)
         let k: int = before.i;
         for (; k < r.tp.i; ) {
@@ -18463,6 +18550,50 @@ ${
         const op: PTok = before.toks[before.i + 1];
         if (op.cls == TC.At || numLike(op) || op.cls == TC.Str || op.cls == TC.TChunk || op.cls == TC.TIStart) return true;
         return op.cls == TC.Punct && (op.text == "(" || op.text == "[");
+    }
+
+    // s489-parse-f r1 — is `d` (among the statement's diagnostics) a by-name refusal of a construct
+    // the parser reads but does not build, made at the construct's own first token: unary `+`
+    // (unaryRefusal), `delete` / `void` (unaryRefusal), `new` / `new.target` (parseNew /
+    // newTargetRefusal), a regex literal (parsePrimary), a spread argument's `...` (parseArgs).
+    // Structural — the code and the token the report stands on, never the message text.
+    fn constructRefusal(before: TP, r: RStmt, d: Diag) -> boolean {
+        if (d.code != "E-BOOTSTRAP-UNSUPPORTED") return false;
+        let k: int = before.i;
+        for (; k < r.tp.i; ) {
+            const t: PTok = before.toks[k];
+            if (t.start == d.span.start) {
+                if (t.cls == TC.Punct && tk(t, "+")) return true;
+                if ((t.cls == TC.Ident || t.cls == TC.Keyword) && (t.v == "delete" || t.v == "void" || t.v == "new")) return true;
+                if (isRegexLit(t)) return true;
+                return t.cls == TC.Punct && tk(t, ".") && d.span.end == t.start + 3;
+            }
+            k = k + 1;
+        }
+        return false;
+    }
+
+    // s489-parse-f r1 — is a body-top statement holding a construct refusal (and no E-PARSE-*
+    // error — notCode reads one first) CODE, so its named refusal stands? The `not` rule's shape
+    // (notStmtIsCode), structural — the statement's own tokens, never a word list:
+    //  - another statement stands before it on its line, not closed by its `;` (`call g(...args)
+    //    to spread them`: `call` is read, then `g(...args)`) → prose: a line of words, the chain
+    //    bodyTopRun drops whole;
+    //  - it ended with its own `;` → code (`+n;`, `g(...xs);`, `/a/.test(s);`) — §7.2.2 rule 6
+    //    "`;` is never text";
+    //  - more follows it on its line (`+44 is the country code`, `/s/ marks a typo`, `+ add
+    //    another item`, `new features are coming`) → prose;
+    //  - else (it ends its line or the region: `@x = +@y⏎`, `@m = new Map()⏎`) → code.
+    fn constructStmtIsCode(before: TP, r: RStmt) -> boolean {
+        if (r.tp.i <= before.i) return false;
+        const lead: PTok = before.toks[before.i];
+        if (before.i > 0) {
+            const pv: PTok = before.toks[before.i - 1];
+            if (endLine(pv) == lead.line && !tk(pv, ";") && !tk(pv, "{") && !tk(pv, "}")) return false;
+        }
+        const last: PTok = r.tp.toks[r.tp.i - 1];
+        if (tk(last, ";")) return true;
+        return atEnd(r.tp) || cur(r.tp).line != endLine(last);
     }
 
     // §40.8: "A bare expression statement at this body-top built only from
