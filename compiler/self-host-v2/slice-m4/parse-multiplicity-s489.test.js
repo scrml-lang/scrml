@@ -250,7 +250,8 @@ describe("s489-parse-d LOW-2: a `single` declaration's `renders` shown by `<*car
   test("Marked: E-DECL-STATE-CHILD, the message claims no one instance", () => {
     const d = stray(front(prog(`<card title:string single/>\nrenders <article>\n  ${sInner}\n</article>\n<each in=@items as i>\n  <*card/>\n</each>`)));
     expect(d.code).toBe("E-DECL-STATE-CHILD");
-    expect(d.message).toContain("`<sub>` is within the `renders` of `<card>` (shown at each of its mounts, §66.6.2), §66.13.3; whether it stands inside N instances is not traced here");
+    // s489-parse-d-r1 (#2353 NIT-1): `<sub>`'s own `single` marking is named alongside the place
+    expect(d.message).toContain("`<sub>` is a declaration marked `single`, within the `renders` of `<card>` (shown at each of its mounts, §66.6.2), §66.13.3; whether it stands inside N instances is not traced here");
     expect(d.message).not.toContain("which has one instance");
   });
   test("a multi-instance declaration's `renders` stays Multi", () => {
@@ -359,7 +360,7 @@ describe("s489-parse-d: a valued `single=` is no `single` marking (#2332 r2 NIT)
     for (const v of ['"false"', '"true"']) {
       const d = stray(front(prog(`<cfg:struct single=${v}>\n  let <x:int=0/>\n  <engine/>\n</>`)));
       expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
-      expect(d.message).toContain("`<cfg>` is a declaration not marked `single`, read as multi-instance (§66.13.3)");
+      expect(d.message).toContain("`<cfg>` is a declaration not marked `single` (`single=…` takes no value (§66.13.3), so `<cfg>` is not marked `single`), read as multi-instance (§66.13.3)");
     }
   });
   test("the valued word itself is refused (analyze): `single` takes no value", () => {
@@ -370,5 +371,85 @@ describe("s489-parse-d: a valued `single=` is no `single` marking (#2332 r2 NIT)
   test("the bare word is still `single`", () => {
     const d = stray(front(prog(`<cfg:struct single>\n  let <x:int=0/>\n  <engine/>\n</>`)));
     expect(d.code).toBe("E-DECL-STATE-CHILD");
+  });
+});
+
+// ---- s489-parse-d-r1 (#2353 S239 fix round) ---------------------------------------------------------
+describe("s489-parse-d-r1 LOW-A: a valued or wrong-case `single` — the multiplicity message says why it marks nothing", () => {
+  test("`single=\"\"` on an owner, a child field's stray `<engine/>` (repro declSingle_q__sDeclEng)", () => {
+    const d = stray(front(prog(`<cfg:struct single="">\n  <sub:struct single>\n    <engine/>\n  </>\n</>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<sub>` is within `<cfg>`, a declaration not marked `single` (`single=…` takes no value (§66.13.3), so `<cfg>` is not marked `single`), read as multi-instance (§66.13.3)");
+  });
+  test("`single=\"true\"` on a state-machine component: the `<engine>` element's scope report says it (repro stateSingle_qt__engB)", () => {
+    const r = front(prog(`<comp:Phase=.Idle single="true">\n  <Idle rule=.Done>\n    <engine name="R">\n      <p/>\n    </engine>\n  </>\n  <Done rule=.Idle/>\n</>`));
+    const ds = scopeMsgs(r);
+    expect(ds.length).toBe(1);
+    expect(ds[0].message).toContain("`<engine>` here is within `<comp>`, a declaration not marked `single` (`single=…` takes no value (§66.13.3), so `<comp>` is not marked `single`), read as multi-instance (§66.13.3)");
+    expect(r.core).toBeFalsy();
+  });
+  test("`SINGLE` / `Single`: `single` is compared exactly — the component is multi-instance, and the message says so (repro stateSingle_up__engB; mutant R06)", () => {
+    for (const w of ["SINGLE", "Single"]) {
+      const r = front(prog(`<comp:Phase=.Idle ${w}>\n  <Idle rule=.Done>\n    <engine name="R">\n      <p/>\n    </engine>\n  </>\n  <Done rule=.Idle/>\n</>`));
+      const ds = scopeMsgs(r);
+      expect(ds.length).toBe(1);
+      expect(ds[0].message).toContain("`<engine>` here is within `<comp>`, a declaration not marked `single` (`" + w + "` is not the modifier `single`, which is compared exactly (§66.13.3), so `<comp>` is not marked `single`), read as multi-instance (§66.13.3)");
+      expect(r.core).toBeFalsy();
+    }
+  });
+  test("`SINGLE` on a `:struct` owner: its stray `<engine/>` is E-COMPONENT-ENGINE-SCOPE, not the one-instance E-DECL-STATE-CHILD (mutant R06)", () => {
+    const d = stray(front(prog(`<cfg:struct SINGLE>\n  let <x:int=0/>\n  <engine/>\n</>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<cfg>` is a declaration not marked `single` (`SINGLE` is not the modifier `single`, which is compared exactly (§66.13.3), so `<cfg>` is not marked `single`), read as multi-instance (§66.13.3)");
+  });
+  test("no `single`-like word: no note", () => {
+    const d = stray(front(prog(`<cfg:struct>\n  let <x:int=0/>\n  <engine/>\n</>`)));
+    expect(d.message).toContain("`<cfg>` is a declaration not marked `single`, read as multi-instance (§66.13.3)");
+    expect(d.message).not.toContain("takes no value");
+    expect(d.message).not.toContain("compared exactly");
+  });
+});
+
+describe("s489-parse-d-r1 LOW-B: the `<engine>` element's own scope report (a12) — pins R01 / R05", () => {
+  test("NOT in a `single` declaration's `renders` (Marked — shown at each mount, count not claimed): no E-COMPONENT-ENGINE-SCOPE (mutant R01)", () => {
+    for (const e of [`<engine name="R">\n    <p/>\n  </engine>`, `<engine/>`]) {
+      for (const mount of [`<*card/>`, `<each in=@items as i>\n  <*card/>\n</each>`]) {
+        const r = front(prog(`<card title:string single/>\nrenders <article>\n  ${e}\n</article>\n${mount}`));
+        expect(errs(r).filter((d) => d.code === "E-COMPONENT-ENGINE-SCOPE")).toEqual([]);
+        expect(r.core).toBeFalsy();
+      }
+    }
+  });
+  test("a `:`-shorthand `<engine : \"x\">` in an `<each>` row: E-COMPONENT-ENGINE-SCOPE, the per-row form (mutant R05)", () => {
+    const src = prog(`<each in=@items as it>\n  <engine : "x">\n</each>`);
+    const ds = scopeMsgs(front(src));
+    expect(ds.length).toBe(1);
+    expect(ds[0].message).toContain("`<engine>` here is within an `<each>` row — each row is an instance (§66.13.4, S439 #10)");
+    expect(ds[0].message).toContain("Per row, write an ordinary (non-`single`) declaration");
+    expect(src.slice(ds[0].span.start, ds[0].span.start + 7)).toBe("<engine");
+  });
+  test("a `:`-shorthand `<engine : \"x\">` in a multi-instance state-child body: E-COMPONENT-ENGINE-SCOPE (mutant R05)", () => {
+    const ds = scopeMsgs(front(prog(`<comp:Phase=.Idle>\n  <Idle rule=.Done>\n    <engine : "x">\n  </>\n  <Done rule=.Idle/>\n</>`)));
+    expect(ds.length).toBe(1);
+    expect(ds[0].message).toContain("`<engine>` here is within `<comp>`, a declaration not marked `single`, read as multi-instance (§66.13.3)");
+    expect(ds[0].message).toContain("A component's machine is a child field with a transition graph");
+  });
+});
+
+describe("s489-parse-d-r1 NIT-1 / NIT-2: a `single` declaration in a Marked place; an `<empty>` element in a code-default body", () => {
+  test("NIT-1: a `single` declaration in a `single` one's `renders` keeps its own marking alongside the place", () => {
+    const d = stray(front(prog(`<card title:string single/>\nrenders <article>\n  ${sInner}\n</article>\n<*card/>`)));
+    expect(d.code).toBe("E-DECL-STATE-CHILD");
+    expect(d.message).toContain("(Read as a state-child, not E-COMPONENT-ENGINE-SCOPE: `<sub>` is a declaration marked `single`, within the `renders` of `<card>` (shown at each of its mounts, §66.6.2), §66.13.3; whether it stands inside N instances is not traced here.)");
+  });
+  test("NIT-2: an `<empty>` element in a `single` component's state-child body keeps that body's one instance (mutant R11)", () => {
+    const d = stray(front(prog(`<comp:Phase=.Idle single>\n  <Idle rule=.Done>\n    <empty>\n      ${sInner}\n    </empty>\n  </>\n  <Done rule=.Idle/>\n</>`)));
+    expect(d.code).toBe("E-DECL-STATE-CHILD");
+    expect(d.message).toContain("`<sub>` is a declaration marked `single`, which has one instance, §66.13.4");
+  });
+  test("NIT-2: an `<empty>` element in a multi-instance component's state-child body stands in it (mutant R11)", () => {
+    const d = stray(front(prog(`<comp:Phase=.Idle>\n  <Idle rule=.Done>\n    <empty>\n      ${sInner}\n    </empty>\n  </>\n  <Done rule=.Idle/>\n</>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain("`<sub>` is within `<comp>`, a declaration not marked `single`, read as multi-instance (§66.13.3)");
   });
 });

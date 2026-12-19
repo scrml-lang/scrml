@@ -16425,6 +16425,19 @@ ${
         return false;
     }
 
+    // s489-parse-d-r1 (#2353 S239 LOW-A) — why an opener that WRITES a `single`-like word is not
+    // marked `single` (openerSingle false), for the multiplicity message: a valued `single=…` or a
+    // wrong-case `SINGLE` / `Single`. analyze's own "takes no value" refusal of the word is not shown
+    // once a parse error sits in the opener's span, so the parse message says it itself. "" when the
+    // opener writes no such word.
+    fn notSingleNote(o: Opener) -> string {
+        for (const a of o.attrs) {
+            if (a.name == "single" && !isNoValue(a.value)) return " (`single=…` takes no value (§66.13.3), so `<" + o.name + ">` is not marked `single`)";
+            if (a.name != "single" && a.name.toLowerCase() == "single") return " (`" + a.name + "` is not the modifier `single`, which is compared exactly (§66.13.3), so `<" + o.name + ">` is not marked `single`)";
+        }
+        return "";
+    }
+
     // s489-parse-c (#2332 r1 review MED-1) — MULTIPLICITY, threaded through markup: how many
     // instances a markup position stands in (§66.13.3 "multi-instance unless `single`"; §66.13.4
     // "`E-COMPONENT-ENGINE-SCOPE` fires when a `single` declaration appears inside a multi-instance
@@ -16469,11 +16482,15 @@ ${
     // The body of a declaration that is no child field (`held`: one directly in an `<engine>`
     // element's body, which is that element's — `ctx` is already the element's, engineMult).
     // A child field's body is its owner's (one `single` owner instance holds one of each field).
+    // An owner's `why` starts "`<o>`, " (multPlace reads it so). s489-parse-d-r1: a `single` one in a
+    // Marked place keeps both its marking and that place (#2353 NIT-1); in a Multi place the
+    // multi-instance place above wins (§66.13.4) and is what the message names.
     fn declBodyMult(o: Opener, child: boolean, held: boolean, ctx: Mult) -> Mult {
         if (child || held) return ctx;
-        if (!openerSingle(o)) return { k: MultK.Multi, owner: o.name, why: "`<" + o.name + ">`, a declaration not marked `single`, read as multi-instance (§66.13.3)" };
+        if (!openerSingle(o)) return { k: MultK.Multi, owner: o.name, why: "`<" + o.name + ">`, a declaration not marked `single`" + notSingleNote(o) + ", read as multi-instance (§66.13.3)" };
         if (ctx.k == MultK.Single) return { k: MultK.Single, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`" };
         if (ctx.k == MultK.Unknown) return { k: MultK.Marked, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`" };
+        if (ctx.k == MultK.Marked) return { k: MultK.Marked, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`, within " + ctx.why };
         return ctx;
     }
 
@@ -16520,9 +16537,11 @@ ${
     }
 
     // Where the body of `<tag>` stands, for a message: "`<tag>` is …" / "`<tag>` is within …".
+    // The body's own declaration (`owner` == `tag`): its `why` ("`<tag>`, a declaration …",
+    // declBodyMult) read as "`<tag>` is a declaration …" — its place, and the note on a
+    // `single`-like word that marks nothing, kept.
     fn multPlace(m: Mult, tag: string) -> string {
-        if (m.owner == tag && m.k == MultK.Multi) return "`<" + tag + ">` is a declaration not marked `single`, read as multi-instance (§66.13.3)";
-        if (m.owner == tag && m.k != MultK.Multi) return "`<" + tag + ">` is a declaration marked `single`";
+        if (m.owner == tag) return "`<" + tag + ">` is" + m.why.substring(tag.length + 5);
         return "`<" + tag + ">` is within " + m.why;
     }
 
