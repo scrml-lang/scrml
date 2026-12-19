@@ -6154,14 +6154,21 @@ describe("§38p s489-fix-s66-fu3 — guarded arm binders, non-`\\n` line breaks 
       call_then_if_then_arm: "g(v)\nif (s) { return 2 }\nreturn match s { .A :> 1 else :> 0 }",
       member_then_if: "o.v\nif (s) { h() }; return 1",
       iffy: "g(s.if); const iffy = 1; return iffy",
+      // the guard reading stops at a `;` at its depth, and counts only an arrow at its own depth
+      semi_then_arrow: "g(v)\nif (s) h(); const f = (x) => x; return 1",
+      arrow_deeper: "g(v)\nif (s) { xs.map((x) => x) }\nreturn 1",
+      // a word that only STARTS with `if` is no guard (`iff = (x) => x`)
+      if_prefix_word: "g(v)\niff = (x) => x; return 1",
     })) written(label, CTX["clean body"](s));
+    // a `)` with no `(` followed by a guard that reaches an arrow reads every run before it (fail closed)
+    refused("unmatched `)` + guard", CTX["clean body"]("g(s) // a stray v) if 1 :> note\n return 1"), ARM);
   }, 60000);
 
   test("(2) LOW-B: a lone `\\r` / U+2028 / U+2029 before a destructuring / parenthesized target is a line break (a pattern, not an index) — every context", () => {
     const shapes = {
       cr: "g(s)\r[a, v] = s; return 1",
-      ls: "g(s) [a, v] = s; return 1",
-      ps: "g(s) [a, v] = s; return 1",
+      ls: "g(s)\u2028[a, v] = s; return 1",
+      ps: "g(s)\u2029[a, v] = s; return 1",
       cr_paren: "g(s)\r(v) = 2; return 1",
     };
     for (const [label, s] of Object.entries(shapes)) for (const [c, wrap] of Object.entries(CTX)) refused(`${c}: ${label}`, wrap(s), "`v`");
@@ -6172,6 +6179,26 @@ describe("§38p s489-fix-s66-fu3 — guarded arm binders, non-`\\n` line breaks 
     written("index, spaced", CTX.handler("a [v] = s; return 1"));
     written("index, clean body", CTX["clean body"]("g(s)[a, v] = s; return 1"));
   }, 120000);
+
+  test("(2) LOW-B: a `//` comment ends at a lone `\\r` / U+2028 too — read IN ADDITION to the `\\n` reading (a union), never instead", () => {
+    // newly refused (handler text): the comment ends at the `\r`, and what follows is code
+    for (const [label, s] of Object.entries({
+      assign: "v // c\r= 2; return 1",
+      assign_ls: "v // c\u2028= 2; return 1",
+      arm: "return match s { .Some(v) // c\r:> 1 else :> 0 }",
+      guarded_arm: "return match s { .Some(v) // c\r if v > 0 :> 1 else :> 0 }",
+      given: "given v // c\r= s :> { return 1 }",
+      for_head: "for // c\r(v of s) {} return 1",
+      paren: "(v) // c\r= 2; return 1",
+    })) refused(`handler: ${label}`, CTX.handler(s), "`v`");
+    // a skip that ends at the `\r` lands on the `:` — a property KEY read alone would write the cell; the `\n`
+    // reading keeps it refused (as at base)
+    for (const [label, s] of Object.entries({
+      key: "({ v // c\r: w } = s); return 1",
+      key_ls: "({ v // c\u2028: w } = s); return 1",
+      key_spaced: "({ v // c\r : w } = s)",
+    })) refused(`handler: ${label}`, CTX.handler(s), "`v`");
+  }, 60000);
 
   test("(3) LOW-A: an escaped `given` keyword (`\\u0067iven v = s :>`) is a `given` rebind — refused in twin mode too (kills #2356's N21)", () => {
     for (const c of ["clean body", "switch case"]) {

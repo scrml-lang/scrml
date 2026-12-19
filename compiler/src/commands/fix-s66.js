@@ -1063,18 +1063,26 @@ function decodeEscapes(raw, lineEscapes = false) {
  * `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
  */
 function supersetTextBinders(raw) {
-  const names = supersetDecodedBinders(decodeEscapes(raw));
+  const texts = [decodeEscapes(raw)];
   // #2356 r1: impl#1's text of a misread run holds the source's line breaks as `\n` / `\r` escapes, and a line
   // break decides readings here (a `[` after one is a pattern, not an index — `.test(s)\n[a, v] = s`; a `//`
   // comment ends at one): the text is read a second time with them decoded as line breaks (a union — more names)
-  if (/\\[nr]/.test(String(raw ?? ""))) for (const n of supersetDecodedBinders(decodeEscapes(raw, true))) names.add(n);
+  if (/\\[nr]/.test(String(raw ?? ""))) texts.push(decodeEscapes(raw, true));
+  const names = new Set();
+  for (const text of texts) {
+    for (const n of supersetDecodedBinders(text)) names.add(n);
+    // s489-fix-s66-fu3 (#2356 r1 LOW-B): a `//` comment ends at ANY JS line terminator — read once more with a
+    // skipper that ends it at a lone `\r` / U+2028 / U+2029 too, as a UNION (a skip that ends earlier can land
+    // on a property key's `:` sooner and read LESS — `({ v // c\r: w } = s)` — so it never replaces the `\n` one)
+    if (NON_LF_BREAK.test(text)) for (const n of supersetDecodedBinders(text, true)) names.add(n);
+  }
   return names;
 }
 
 /** `supersetTextBinders` over one decoded TEXT. */
-function supersetDecodedBinders(text) {
+function supersetDecodedBinders(text, anyLineEnd = false) {
   const names = new Set();
-  const skip = spaceCommentSkipper(text);
+  const skip = spaceCommentSkipper(text, anyLineEnd);
   const isMember = memberReader(text);
   // #2356 r1 LOW-3: the target of a keyword-less destructuring / parenthesized assignment (`[a, v] = s`,
   // `({ a: v } = s)`, `(v) = 2`, `((v)) += 1`)
@@ -1109,6 +1117,8 @@ function forHead(text, i, skip) {
 
 /** A JS line terminator. */
 const LINE_END = /[\n\r\u2028\u2029]/u;
+/** A JS line terminator that is not a `\n` (a lone `\r` — a CRLF's `\r` too — U+2028, U+2029). */
+const NON_LF_BREAK = /[\r\u2028\u2029]/u;
 
 /**
  * Where a LINE COMMENT may stand in TEXT (#2356 r1 MED-1): `maybe[p]` is 1 when `text[p]` is on a line after a
@@ -1171,8 +1181,10 @@ function memberReader(text) {
  * that skip landed, so a later skip reaching it jumps there (`const/* const/* … *\/ /**\/ /**\/ …`: one
  * walk over the `/**\/` run, not one per name).
  */
-function spaceCommentSkipper(text) {
-  const CLOSE = { block: /\*\s*\//g, line: /\n/g };
+function spaceCommentSkipper(text, anyLineEnd = false) {
+  // `anyLineEnd` (s489-fix-s66-fu3): a `//` comment ends at any JS line terminator, not only `\n` — callers read
+  // with it only IN ADDITION to the `\n` reading (a union), never instead
+  const CLOSE = { block: /\*\s*\//g, line: anyLineEnd ? /[\n\r\u2028\u2029]/g : /\n/g };
   const memo = { block: { from: Infinity, at: -1, end: -1 }, line: { from: Infinity, at: -1, end: -1 } };
   // the end of the first closer at or after `p` (-1: none)
   const closer = (kind, p) => {
@@ -5994,14 +6006,17 @@ function fixS66Unguarded(source, opts = {}) {
   {
     const firstEsc = src.indexOf("\\");
     const dec = firstEsc < 0 ? [] : armBinderRuns(decodeEscapes(src)).map(([name]) => [name, firstEsc]);
-    for (const [name, at] of [...armBinderRuns(src), ...dec]) {
+    // s489-fix-s66-fu3: plus a reading whose `//` comments end at any JS line terminator (a union — see supersetTextBinders)
+    const anyEnd = NON_LF_BREAK.test(src) ? armBinderRuns(src, spaceCommentSkipper(src, true)) : [];
+    for (const [name, at] of [...armBinderRuns(src), ...dec, ...anyEnd]) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a match / error-arm binder", collides: false, undecided: false }, unit);
     }
     // #2356 r1 LOW-4: a `given` rebind head's binder (`given v = s :> { … }`) — §6.1.3 lists `given` binders with
     // arm binders; read the same way (raw text and escape-decoded text, every context, every mode)
     const decGiven = firstEsc < 0 ? [] : givenRebindRuns(decodeEscapes(src)).map(([name]) => [name, firstEsc]);
-    for (const [name, at] of [...givenRebindRuns(src), ...decGiven]) {
+    const anyEndGiven = NON_LF_BREAK.test(src) ? givenRebindRuns(src, spaceCommentSkipper(src, true)) : [];
+    for (const [name, at] of [...givenRebindRuns(src), ...decGiven, ...anyEndGiven]) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a `given` rebind binder", collides: false, undecided: false }, unit);
     }
