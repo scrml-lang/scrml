@@ -170,6 +170,16 @@ describe("a named shared instance compares as an instance of the declaration it 
     expect(codes(prog(CY, "@b == @a"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-BOOTSTRAP-UNSUPPORTED"]);
     expect(codes(prog(CY + "<c:b/>\n", "@a == @c"))).toEqual(Array(3).fill("E-BOOTSTRAP-UNSUPPORTED"));
   });
+  // #2355 r2 LOW (reviewer case T1; lane s489-analyze-g) — a TAIL declared before its ring (`<d:a/>` first, then the
+  // cycle `<a:b/>` `<b:a/>`): `d` is no member of the ring, so it answers with the ring's lowest-id member as `a` does.
+  // Kills the mutant that starts the visited set empty (`ids = []`, the walk then counts `d` as a ring member) and,
+  // since the O(chain) rewrite, one that answers a ring by the member the walk first stood on.
+  test("a tail declared before its ring: `@d == @a`, `@b == @d` (and a 2-tail into a 3-ring) give no E-EQ-001", () => {
+    const TR = "<d:a/>\n<a:b/>\n<b:a/>\n";
+    expect(codes(prog(TR, "@d == @a"))).toEqual(Array(3).fill("E-BOOTSTRAP-UNSUPPORTED"));
+    expect(codes(prog(TR, "@b == @d"))).toEqual(Array(3).fill("E-BOOTSTRAP-UNSUPPORTED"));
+    expect(codes(prog("<e:d/>\n<d:a/>\n<a:b/>\n<b:c/>\n<c:a/>\n", "@e == @c"))).toEqual(Array(5).fill("E-BOOTSTRAP-UNSUPPORTED"));
+  });
   // r2 — DeclInfo.instOf survives the rebuild of a declaration whose fields are blamed for a derived cycle
   // (derivedCycles' `hit` arm, kills mutant R3).
   test("a named instance whose own fields form a derived cycle still compares as its declaration: no E-EQ-001", () => {
