@@ -6080,3 +6080,134 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
     }
   }, 120000);
 });
+
+// s489-fix-s66-fu3 (#2356 r0 / r1 follow-ups). (1) A GUARDED arm's binder (`.Some(v) if v > 0 :>`) was converted
+// though `v` shadows the cell (pre-existing, every context): the arm reading took a group / run only when an arm
+// arrow followed it directly — now a group / run followed by an `if` guard that reaches an arm arrow at its own
+// depth (`guardsReachingArrow`) reads too, whatever the arrow. (2) LOW-B: a `[` / `(` after a lone `\r` / U+2028 /
+// U+2029 line break is a pattern, not an index (`assignTargetSpans`), and impl#1's tree of such a statement (an
+// index — it reads past the break) is backed by a file-text reading. (3) LOW-A: an escaped `given` keyword
+// (`given v = s :>`) is refused by the decoded `given` reading — #2356's "N21 equivalent" note was wrong.
+describe("§38p s489-fix-s66-fu3 — guarded arm binders, non-`\\n` line breaks before a pattern, an escaped `given`", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const CTX = {
+    "clean body": (s) => P(`\${ function h(s) { ${s} } }`),
+    "misread prefix": (s) => P(`\${ function h(s) { if (s) { s.trim() } /\\/x\\(/.test(s) ; ${s} } }`),
+    handler: (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`),
+    "top-level ${}": (s) => P(`\${ ${s} }`),
+    lambda: (s) => P(`\${ const f = (s) => { ${s} } }`),
+    "switch case": (s) => P(`\${ function h(s) { switch (s) { case 1: ${s} } } }`),
+  };
+  const ARM = "a match / error-arm binder";
+  const GIVEN = "a `given` rebind binder";
+  const refused = (label, src, why) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      if (why) expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+
+  test("(1) a guarded arm's binder refuses the cell — every arm arrow, nested patterns, guards with parens / calls / lambdas, paren-free, every context", () => {
+    const shapes = {
+      colon: "return match s { .Some(v) if v > 0 :> 1 else :> 0 }",
+      fat: "return match s { .Some(v) if v > 0 => 1 else => 0 }",
+      thin: "return match s { .Some(v) if v > 0 -> 1 else -> 0 }",
+      call_guard: "return match s { .Some(v) if ok(v) && v > g(1) :> 1 else :> 0 }",
+      paren_then_more: "return match s { .Some(v) if (s) && v > 0 :> 1 else :> 0 }",
+      lambda_guard: "return match s { .Some(v) if xs.some((x) => x > 0) :> 1 else :> 0 }",
+      nested: "return match s { .Some(.Pair(a, v)) if a > 0 :> 1 else :> 0 }",
+      nested_inner: "return match s { .Pair(a, .Some(v)) if a > 0 => 1 else => 0 }",
+      product: "return match (s, s) { (a, v) if a > 0 -> 1 else -> 0 }",
+      comment: "return match s { .Some(v) /* c */ if v > 0 :> 1 else :> 0 }",
+      line_breaks: "return match s { .Some(v)\n  if v > 0\n  :> 1 else :> 0 }",
+      block_body: "return match s { .Some(v) if v > 0 :> { return 1 } else :> 0 }",
+      // a `;` / `(` / `)` in a string in the guard: the blanked reading still reaches the arrow
+      str_semi: "return match s { .Some(v) if v == \";\" :> 1 else :> 0 }",
+      str_open: "return match s { .Some(v) if v == \"(\" :> 1 else :> 0 }",
+      str_close: "return match s { .Some(v) if v == \")\" :> 1 else :> 0 }",
+      error_arm: "g(s) !{ .Bad(v) if v > 0 :> 1 }",
+      paren_free: "g(s) !{ .Transport v if v > 0 :> 1 }",
+      escaped_if: "return match s { .Some(v) \\u0069f v > 0 :> 1 else :> 0 }",
+    };
+    for (const [label, s] of Object.entries(shapes)) for (const [c, wrap] of Object.entries(CTX)) refused(`${c}: ${label}`, wrap(s), "`v`");
+    // the arm reading names it (a clean body's tree holds no other reading of the guarded arm)
+    refused("clean body: colon (reason)", CTX["clean body"](shapes.colon), ARM);
+    refused("clean body: fat (reason)", CTX["clean body"](shapes.fat), ARM);
+    refused("clean body: paren_free (reason)", CTX["clean body"](shapes.paren_free), ARM);
+  }, 120000);
+
+  test("(1) controls — a guard binding another name, a JS `if` after a call / member, a word starting `if`: still rewritten", () => {
+    for (const [label, s] of Object.entries({
+      other_binder: "return match s { .Some(x) if x > 0 :> 1 else :> 0 }",
+      call_then_if: "g(v)\nif (s) { h() }\nreturn 1",
+      call_then_if_then_arm: "g(v)\nif (s) { return 2 }\nreturn match s { .A :> 1 else :> 0 }",
+      member_then_if: "o.v\nif (s) { h() }; return 1",
+      iffy: "g(s.if); const iffy = 1; return iffy",
+    })) written(label, CTX["clean body"](s));
+  }, 60000);
+
+  test("(2) LOW-B: a lone `\\r` / U+2028 / U+2029 before a destructuring / parenthesized target is a line break (a pattern, not an index) — every context", () => {
+    const shapes = {
+      cr: "g(s)\r[a, v] = s; return 1",
+      ls: "g(s) [a, v] = s; return 1",
+      ps: "g(s) [a, v] = s; return 1",
+      cr_paren: "g(s)\r(v) = 2; return 1",
+    };
+    for (const [label, s] of Object.entries(shapes)) for (const [c, wrap] of Object.entries(CTX)) refused(`${c}: ${label}`, wrap(s), "`v`");
+    // impl#1 parses `g(s)\r[a, v] = s` as an index in a clean body: the file-text reading names it
+    refused("clean body: cr (reason)", CTX["clean body"](shapes.cr), "after a `\\r` / U+2028 / U+2029 line break");
+    // controls: an index / call with no line break between (`g(s)[a, v] = s`, `a [v] = s`) writes no bare `v`
+    written("index", CTX.handler("g(s)[a, v] = s; return 1"));
+    written("index, spaced", CTX.handler("a [v] = s; return 1"));
+    written("index, clean body", CTX["clean body"]("g(s)[a, v] = s; return 1"));
+  }, 120000);
+
+  test("(3) LOW-A: an escaped `given` keyword (`\\u0067iven v = s :>`) is a `given` rebind — refused in twin mode too (kills #2356's N21)", () => {
+    for (const c of ["clean body", "switch case"]) {
+      const r = run(CTX[c]("\\u0067iven v = s :> { return 1 }"), true);
+      expect([c, /<v[:=]/.test(r.output), reasons(r)]).toEqual([c, false, expect.stringContaining(GIVEN)]);
+    }
+  });
+
+  // Whole fixS66, doubling 4000 → 8000 less than triples the time, best of 3 (the new readings: guard resolution,
+  // the non-`\n` break reading). A chain of guards all pending at one depth (`g(w) if g(w) if … :>`) or of
+  // paren-free ones (`w if w if …`) is super-linear in impl#1's own front end at base 4fb36e7a1 too (measured,
+  // theRog, handler context, 2000 / 4000 / 8000: 144 / 341 / 1220 ms and 96 / 225 / 575 — head 152 / 356 / 1096,
+  // 90 / 206 / 513), so it is not timed here.
+  test("linear: doubling the new readings' chain texts (4000 → 8000) less than triples the time — best of 3", () => {
+    const src = (text) => CTX.handler(`g(1); ${text}`);
+    const best = (s) => {
+      let b = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        run(s, true);
+        b = Math.min(b, performance.now() - t0);
+      }
+      return b;
+    };
+    const gens = {
+      guarded_arms: (n) => "match s { " + ".A(w) if w > 0 :> 1 ".repeat(n) + ".Some(v) if v > 0 :> 1 else :> 0 }",
+      unreached_guards: (n) => "g(w)\nif (s) { h() }\n".repeat(n) + "match s { .Some(v) if v :> 1 }",
+      cr_patterns: (n) => "g(s)\r[a, w] = s; ".repeat(n) + "g(s)\r[v] = s",
+      cr_parens: (n) => "g(s)\r(w) = 1; ".repeat(n) + "g(s)\r(v) = s",
+    };
+    for (const [label, g] of Object.entries(gens)) {
+      const small = run(src(g(3)), true);
+      expect([label, /<v[:=]/.test(small.output)]).toEqual([label, false]);
+      const t1 = best(src(g(4000)));
+      const t2 = best(src(g(8000)));
+      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+    }
+  }, 180000);
+});
