@@ -199,10 +199,13 @@ describe("s489-parse-e: a non-handler `{expr}` value owes no `;` (§5.2.4)", () 
     expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
     expect(es[0].message).toContain("`single` is a bare modifier and takes no value (§66.13.3)");
   });
-  test("`<cfg:struct single={true}>` holding an `<engine/>`: the scope report, which says why `single={…}` marks nothing", () => {
+  test("`<cfg:struct single={true}>` holding an `<engine/>`: the scope report, which says why `single={…}` marks nothing, and analyze's valued-`single` refusal", () => {
     const es = errs(app(`<cfg:struct single={true}>\n  <engine/>\n</>`));
-    expect(es.map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE"]);
+    // s489-analyze-g (#2364): the scope report lands inside `<cfg>`, which no longer drops analyze's refusal of the
+    // valued word itself (valuedSingleDiags: an error on the word's own span is still debris, Rule C)
+    expect(es.map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE", "E-BOOTSTRAP-UNSUPPORTED"]);
     expect(es[0].message).toContain("(its `single=…` marks nothing: the modifier takes no value)");
+    expect(es[1].message).toContain("`single` is a bare modifier and takes no value (§66.13.3)");
   });
   test("`title={true}` / `{x}` / `{ f() }` / `{true;}` on an element: only the bootstrap's `{…}` refusal", () => {
     for (const v of ["{true}", "{x}", "{ f() }", "{true;}", "{ @n + 1 }"]) {

@@ -1,0 +1,13 @@
+{
+  "id": "own-value-type-decl-instance-text-pos",
+  "description": "§14.13.2 / §66.3 — the clean twin of `own-value-type/decl-instance-text-neg`: a field of a `:struct` declaration's instance (`${@x.n}`) and a declaration's own value (`${@cnt}`, an `int`; `${@mode}`, a unit enum value) are text — no E-TEXT-NON-PRIMITIVE.",
+  "language-version": "1.0",
+  "spec": "§14.13.2",
+  "rationale": "§14.13.2 accepts \"`string`, `int`, `number`, `bool`, a unit enum value\" in markup text. A field read has the field's type; a declaration with an own value is read as that value (§66.3: the own value \"takes its type from its INITIALIZER\"; §66.19.4 interpolates `${@brand}` of `<brand:string=…/>`).",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-TEXT-NON-PRIMITIVE"
+    ]
+  }
+}

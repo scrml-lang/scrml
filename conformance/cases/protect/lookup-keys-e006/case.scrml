@@ -8,7 +8,7 @@
       let h = u.passwordHash;
       const A = "0123456789abcdefABCDEF-_$./ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ";
       const L = {};
-      for (const c of A) { L[c] = { [c]: 1 }; }
+      for (const c of A) { const e = {}; e[c] = 1; L[c] = e; }
       return [...h].map(c => Object.keys(L[c])[0]).join("");
     }
   </db>
