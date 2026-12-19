@@ -280,9 +280,11 @@ describe("C2 — judged: the operand is a tape of the element type; a whole writ
     expect(codes(prog("", `        let xs: int[free, append] = [];\n        const a: int[] = [1];\n        xs = [...a, 2];`))).toEqual(["E-WRITE-NOT-GRANTED"]);
   });
 
-  test("a call-argument spread `f(...xs)` stays refused — the parser takes no spread argument (gap g-boot-call-spread-s477)", () => {
+  test("a call-argument spread `f(...xs)` stays refused — read and refused by name at the `...` (gap g-boot-call-spread-s477, narrowed s489-parse-f)", () => {
     const r = run(prog("    fn f(a: int, b: int) -> int { return a + b; }", `        const xs: int[] = [1, 2];\n        const n: int = f(...xs);`));
-    expect(r.diags.map((d) => d.code)).toContain("E-PARSE-EXPR");
+    const es = r.diags.filter((d) => d.severity === "Error");
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("a spread argument `...` is not in the bootstrap yet");
   });
 });
 

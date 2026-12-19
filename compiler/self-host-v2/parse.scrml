@@ -765,7 +765,34 @@ ${
             const inner: RExpr = parseUnary(adv(tp));
             return mkE(wordOpRefusal(inner.tp, op), start, AExprK.Recovered);
         }
+        // s489-parse-f — unary `+` (ECMAScript UnaryExpression `+ UnaryExpression`), at `-`'s
+        // level, and the word operators `delete` / `void` (`delete UnaryExpression`, `void
+        // UnaryExpression`): read with their one operand and refused ONCE, at the operator
+        // (unaryRefusal). Before: E-PARSE-EXPR at the `+` and a cascade after it; `delete` /
+        // `void` were read as undeclared names (E-SCOPE-001 + E-STMT-MISSING-SEMICOLON).
+        if (isP(tp, "+") || ((isWord(tp, "delete") || isWord(tp, "void")) && operandAhead(adv(tp)))) {
+            const op: PTok = cur(tp);
+            const inner: RExpr = parseUnary(adv(tp));
+            return mkE(unaryRefusal(inner.tp, op), start, AExprK.Recovered);
+        }
         return parsePostfix(tp);
+    }
+
+    // s489-parse-f — the refusal of a unary operator the bootstrap reads but does not build.
+    // §7.2: "All JavaScript that is valid in a Bun execution context is valid inside `${ }`,
+    // except the constructs §7.2.1 excludes" — §7.2.1's table names none of unary `+`, `delete`,
+    // `void`, and §14.8.9 reads `+u.pin` as live arithmetic. ast.scrml has no node for them
+    // (UnOp is `Not` / `Neg` / `IsGiven` / `IsNot`), so analyze cannot type them and print
+    // cannot emit them: the expression is a Recovered placeholder, never typed, never emitted as
+    // other JavaScript (INTERIM). `delete` / `void`: the owner's S440 JS-WAT ruling #4 (quoted in
+    // §7.2.1 Amendment S487) lists both among the forms scrml rejects "with `E-*-NOT-IN-SCRML`
+    // codes", but no code is minted and §7.2.1 has no row for either — the message says so, and
+    // the SPEC row is owed (g-boot-unary-plus-delete-void-new-s489).
+    fn unaryRefusal(tp: TP, op: PTok) -> TP {
+        if (tk(op, "+")) {
+            return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "unary `+` is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2; §14.8.9 reads `+x` as arithmetic), and the expression is read, but the bootstrap cannot type it (its value is a `number`) or emit it, so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        }
+        return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "the `" + op.v + "` operator is not in the bootstrap — the expression is read, but it is not built: §7.2.1 has no row for it, though the owner's S440 JS-WAT ruling #4 (§7.2.1 Amendment S487) names `" + op.v + "` among the JavaScript forms scrml rejects, with no code minted yet; it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
     }
 
     // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — the word operators `in` /
@@ -791,7 +818,174 @@ ${
 
     fn parsePostfix(tp: TP) -> RExpr {
         const start: int = cur(tp).start;
+        if (newTargetHere(tp)) return parsePostfixFrom(refusedChain(newTargetRefusal(tp), start), start);
+        if (isWord(tp, "new") && operandAhead(adv(tp))) return parsePostfixFrom(refusedChain(parseNew(tp), start), start);
+        if (regexHere(tp)) return parsePostfixFrom(refusedChain(parsePrimary(tp), start), start);
         return parsePostfixFrom(parsePrimary(tp), start);
+    }
+
+    // s489-parse-f r1 (#2366 review F6) — `new.target` (ECMAScript MetaProperty) is not a
+    // construction: it names the constructor the running function was called with by `new`. The
+    // lexer reads `.target` touching `new` as one bare-variant token. Refused once by its own name
+    // (E-BOOTSTRAP-UNSUPPORTED, INTERIM): §7.2.1 has no row for it, the bootstrap has no node for
+    // it, and §22's `^{}` allow-list names it among the forms a meta body refuses (E-META-001).
+    // Its hops (`new.target.name`) fold into the placeholder (refusedChain).
+    fn newTargetHere(tp: TP) -> boolean {
+        if (!isWord(tp, "new")) return false;
+        const n: PTok = peekAt(tp, 1);
+        return n.cls == TC.Variant && n.v == "target" && touching(cur(tp), n);
+    }
+
+    fn newTargetRefusal(tp: TP) -> RExpr {
+        const op: PTok = cur(tp);
+        const d: TP = diagAt(adv(adv(tp)), "E-BOOTSTRAP-UNSUPPORTED", "`new.target` is not in the bootstrap — it is valid JavaScript (§7.2; §7.2.1 has no row for it), the meta-property naming the constructor a function was called with by `new`, but the bootstrap has no node for it, so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        return mkE(d, op.start, AExprK.Recovered);
+    }
+
+    // s489-parse-f — a word operator (`delete`, `void`, `new`) is one only with an operand after it.
+    // s489-parse-f r1 (#2366 review F4): the operand must be a token that can START a unary
+    // operand (ECMAScript UnaryExpression) — a word, a literal, `@`, a template, a regex, or one of
+    // `(` `!` `-` `+` `++` `--` and a `[` not touching the word — never an operator or a closer:
+    // there the word is something else the reader took for code — a function TYPE's `void` result
+    // written where an expression is read (`() => void | not`, `Promise<void>`, `void & X`,
+    // `g<void>(1)`, `props={ onGo?: () => void }`), a member of it (`void.x`, the bare-variant token
+    // touching it), `void[]` — and stays a name, its own reports as before. Nor a word on a LATER
+    // line that opens a field (`name:` / `name?:`): `props={ onGo?: () => void⏎ onStop?: … }` is two
+    // fields, the second not `void`'s operand.
+    fn operandAhead(tp: TP) -> boolean {
+        const t: PTok = cur(tp);
+        if (atEnd(tp) || t.cls == TC.End || t.cls == TC.TIEnd) return false;
+        const w: PTok = peekAt(tp, -1);
+        if (t.cls == TC.Variant && touching(w, t)) return false;
+        if ((t.cls == TC.Ident || t.cls == TC.Keyword) && t.line > endLine(w) && fieldKeyAhead(adv(tp))) return false;
+        if (t.cls != TC.Punct) return true;
+        if (tk(t, "[")) return !touching(w, t);
+        return tk(t, "(") || tk(t, "!") || tk(t, "-") || tk(t, "+") || tk(t, "++") || tk(t, "--");
+    }
+
+    // After a word: `:` or `?:` — the word is a field's name.
+    fn fieldKeyAhead(tp: TP) -> boolean {
+        if (isP(tp, ":")) return true;
+        return isP(tp, "?") && isP(adv(tp), ":");
+    }
+
+    // s489-parse-f — the lexer's RegexLit token (class Other, raw text `/…/flags`; a lone `/` is
+    // the Slash punctuator, never Other)
+    fn isRegexLit(t: PTok) -> boolean {
+        return t.cls == TC.Other && t.text.length > 1 && t.text.substring(0, 1) == "/";
+    }
+
+    // A regex literal the parser reads as one (and refuses by name): not after the reader lost its
+    // place (readerLost — the `/…/` is text taken for code, a cascade), and not touching a `<` before
+    // it — `</p>` in text the statement reader took for code (a body-top prose line, `not (really⏎
+    // <p>hi</p>`) is a closing tag the lexer scanned as `<` + RegexLit, never a regex; both keep the
+    // generic E-PARSE-EXPR, which the body-top prose judgment (notCode) reads as "did not parse".
+    fn regexHere(tp: TP) -> boolean {
+        const t: PTok = cur(tp);
+        if (!isRegexLit(t)) return false;
+        if (tp.i > 0) {
+            const pv: PTok = peekAt(tp, -1);
+            if (pv.cls == TC.Punct && tk(pv, "<") && touching(pv, t)) return false;
+        }
+        return !readerLost(tp);
+    }
+
+    // s489-parse-f — the member / index / call hops read ON a value already refused by name (a
+    // `new` construction, a regex literal): `new Date().getTime()`, `/a/.test(s)`. They are read
+    // (so what follows parses as written) and folded into the one Recovered placeholder, so the
+    // refusal stands alone — a call on the placeholder would otherwise draw analyze's generic
+    // "only calls of a named function …" refusal as a second report of the same construct. The
+    // hops' own operands (arguments, index expressions) are parsed and report their own errors.
+    fn refusedChain(first: RExpr, start: int) -> RExpr {
+        let t: TP = first.tp;
+        let going = true;
+        for (; going; ) {
+            const c: PTok = cur(t);
+            const nx: PTok = peekAt(t, 1);
+            const prev: PTok = peekAt(t, -1);
+            if (c.cls == TC.Punct && (tk(c, ".") || tk(c, "?.")) && (nx.cls == TC.Ident || nx.cls == TC.Keyword)) {
+                t = adv(adv(t));
+            } else if (c.cls == TC.Variant && touching(prev, c)) {
+                t = adv(t);
+            } else if (c.cls == TC.Punct && tk(c, "?.") && nx.cls == TC.Punct && tk(nx, "(")) {
+                t = parseArgs(adv(adv(t)), false).tp;
+            } else if (c.cls == TC.Punct && tk(c, "?.") && nx.cls == TC.Punct && tk(nx, "[")) {
+                t = expectP(parseAssign(adv(adv(t))).tp, "]");
+            } else if (c.cls == TC.Punct && tk(c, "(") && c.line == endLine(prev)) {
+                t = parseArgs(adv(t), false).tp;
+            } else if (c.cls == TC.Punct && tk(c, "[") && touching(prev, c)) {
+                t = expectP(parseAssign(adv(t)).tp, "]");
+            } else if (c.cls == TC.TChunk && c.line == endLine(prev)) {
+                // s489-parse-f r1: a tagged template on the refused value (`new X()`…``)
+                t = parseTemplate(t).tp;
+            } else {
+                going = false;
+            }
+        }
+        return mkE(t, start, AExprK.Recovered);
+    }
+
+    // s489-parse-f — `new` (ECMAScript MemberExpression `new MemberExpression Arguments`,
+    // NewExpression `new NewExpression`): the callee is a member chain (`new Intl.NumberFormat(…)`,
+    // `new new X()()`), its argument list optional (`new Map`); a call or member after it applies
+    // to the construction (`new Date().getTime()`, parsePostfix). Refused ONCE, at `new`, by name
+    // (E-BOOTSTRAP-UNSUPPORTED, INTERIM): Appendix D leaves the constructors OPEN (`Date`, `Map`,
+    // `RegExp`, `Promise`, … "not yet decided in or out") and the bootstrap has no node for a
+    // construction. The whole construction is a Recovered placeholder (its callee and arguments are
+    // not judged). Before: `new` was read as an undeclared name and the refusals table re-labelled
+    // the cascade (refusals.scrml row `new X(…)`) — file-wide, and only where the cascade landed.
+    fn parseNew(tp: TP) -> RExpr {
+        const op: PTok = cur(tp);
+        const start: int = op.start;
+        let t: TP = adv(tp);
+        if (isWord(t, "new")) {
+            t = parseNewInner(t);
+        } else {
+            t = newCallee(t);
+        }
+        if (isP(t, "(") && cur(t).line == endLine(peekAt(t, -1))) t = parseArgs(adv(t), false).tp;
+        const d: TP = diagAt(t, "E-BOOTSTRAP-UNSUPPORTED", "`new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: \"not yet decided in or out\"), so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        return mkE(d, start, AExprK.Recovered);
+    }
+
+    // `new new X()()` — the inner construction takes the first argument list; no refusal of its
+    // own (the outer `new` is the one report).
+    fn parseNewInner(tp: TP) -> TP {
+        let t: TP = adv(tp);
+        if (isWord(t, "new")) {
+            t = parseNewInner(t);
+        } else {
+            t = newCallee(t);
+        }
+        if (isP(t, "(") && cur(t).line == endLine(peekAt(t, -1))) t = parseArgs(adv(t), false).tp;
+        return t;
+    }
+
+    // The callee of a `new`: a primary, then `.name` / touching `[…]` hops — no call (the first
+    // `(` is the construction's argument list).
+    fn newCallee(tp: TP) -> TP {
+        let t: TP = parsePrimary(tp).tp;
+        let going = true;
+        for (; going; ) {
+            const c: PTok = cur(t);
+            const nx: PTok = peekAt(t, 1);
+            if (c.cls == TC.Punct && tk(c, ".") && (nx.cls == TC.Ident || nx.cls == TC.Keyword)) {
+                t = adv(adv(t));
+            } else if (c.cls == TC.Variant && touching(peekAt(t, -1), c)) {
+                // `.Name` touching the callee — the lexer's bare-variant token, a member here
+                t = adv(t);
+            } else if (c.cls == TC.Punct && tk(c, "[") && touching(peekAt(t, -1), c)) {
+                t = expectP(parseAssign(adv(t)).tp, "]");
+            } else if (c.cls == TC.TChunk && c.line == endLine(peekAt(t, -1))) {
+                // s489-parse-f r1 (#2366 review F6): `new X`…`` — a tagged template is part of the
+                // callee (ECMAScript MemberExpression TemplateLiteral), read here so the one
+                // refusal at `new` covers it (not a second, tagged-template refusal)
+                t = parseTemplate(t).tp;
+            } else {
+                going = false;
+            }
+        }
+        return t;
     }
 
     fn parsePostfixFrom(first: RExpr, start: int) -> RExpr {
@@ -818,8 +1012,19 @@ ${
                 // bare-variant token (a `.` in value position); touching `<#id>` it is the member
                 r = mkE(adv(r.tp), start, AExprK.Member(r.e, t.v));
             } else if (t.cls == TC.Punct && tk(t, "(") && t.line == endLine(prev)) {
-                const args: RExprs = parseList(adv(r.tp), ")");
-                r = mkE(args.tp, start, AExprK.Call(r.e, args.es));
+                const args: RArgs = parseArgs(adv(r.tp), true);
+                if (args.spread) {
+                    // s489-parse-f: a spread argument was refused at its `...` (parseArgs) — the
+                    // call is a Recovered placeholder, so no arity / argument-type check judges a
+                    // call whose argument count is the spread's. s489-parse-f r1 (#2366 review F2):
+                    // the hops read on it (`g(...xs).toString()`, `g(...xs)(1)`, `g(...xs)[0]`)
+                    // fold into the same placeholder (refusedChain), as on a `new` or a regex
+                    // literal — a hop on the placeholder would otherwise draw analyze's generic
+                    // refusal as a second report of the one construct
+                    r = refusedChain(mkE(args.tp, start, AExprK.Recovered), start);
+                } else {
+                    r = mkE(args.tp, start, AExprK.Call(r.e, args.es));
+                }
             } else if (t.cls == TC.Punct && tk(t, "[") && touching(prev, t)) {
                 // `a[i]` — the `[` touches what it indexes (a spaced `[` starts a new expression)
                 const ix: RExpr = parseAssign(adv(r.tp));
@@ -945,8 +1150,12 @@ ${
             const ix: RExpr = parseAssign(adv(adv(t)));
             out = mkE(expectP(ix.tp, "]"), start, AExprK.Index(recv, ix.e));
         } else if (n.cls == TC.Punct && tk(n, "(")) {
-            const args: RExprs = parseList(adv(adv(t)), ")");
-            out = mkE(args.tp, start, AExprK.Call(recv, args.es));
+            const args: RArgs = parseArgs(adv(adv(t)), true);
+            if (args.spread) {
+                out = mkE(args.tp, start, AExprK.Recovered);
+            } else {
+                out = mkE(args.tp, start, AExprK.Call(recv, args.es));
+            }
         } else {
             const dt: TP = diagAt(t, "E-PARSE-EXPECTED", "expected a field name, `[` or `(` after `?.` (§42.3.6: `recv?.field`, `recv?.[key]`, `recv?.method(args)`)", n);
             return { r: mkE(adv(dt), start, AExprK.Recovered), recv: recv, ok: false };
@@ -3525,6 +3734,47 @@ ${
         return { es: out, tp: expectP(t, close) };
     }
 
+    // s489-parse-f (g-boot-call-spread-s477) — a call's arguments, up to (and consuming) `)`,
+    // where an argument may be a spread `...expr` (ECMAScript ArgumentList `... AssignmentExpression`;
+    // §7.2). The spread is READ (its operand parsed, so the call and what follows parse as written)
+    // and, when `refuse`, refused ONCE at its `...` (E-BOOTSTRAP-UNSUPPORTED, INTERIM): rest
+    // parameters are not built (§7.5 "A rest parameter is annotated like any other (`...xs:
+    // int[]`)"), and whether a spread may fill fixed positional parameters is the §7.3 S440 PA
+    // reading still flagged for veto. `spread` says one was written; the caller makes the call a
+    // Recovered placeholder. Before: E-PARSE-EXPR at each `.` and a cascade (E-TYPE-VARIANT,
+    // E-SCOPE-001 on the callee).
+    type RArgs:struct = { es: AExpr[], tp: TP, spread: boolean }
+
+    fn parseArgs(tp: TP, refuse: boolean) -> RArgs {
+        let t: TP = tp;
+        let out: AExpr[] = [];
+        let spread = false;
+        let going = !isP(t, ")") && !atEnd(t);
+        for (; going; ) {
+            if (isSpread(t)) {
+                const dots: PTok = cur(t);
+                if (refuse && !spread) {
+                    const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", "a spread argument `...` is not in the bootstrap yet — the call is read, but a spread argument fills a rest parameter (§7.5 `...xs: int[]`), which the bootstrap does not build, so it is refused here by name rather than misread; pass the tape itself to a tape parameter (INTERIM: g-boot-call-spread-s477)", t.file, mkSpan(dots.start, dots.start + 3));
+                    t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
+                }
+                spread = true;
+                const sv: RExpr = parseSpreadValue(t);
+                t = sv.tp;
+            } else {
+                const r: RExpr = parseAssign(t);
+                out = out.concat([r.e]);
+                t = r.tp;
+            }
+            if (isP(t, ",")) {
+                t = adv(t);
+                if (isP(t, ")")) going = false;
+            } else {
+                going = false;
+            }
+        }
+        return { es: out, tp: expectP(t, ")"), spread: spread };
+    }
+
     // s469 — W-STRING-INTERP-LITERAL (code name provisional; its §34 row, a
     // Warning, landed in s469-spec-followup, so severity.scrml reads it from
     // §34 like any other code). A quoted
@@ -3754,6 +4004,17 @@ ${
         // statement gets the diagnostics the integer's would — `@x = 10n` without its `;` is
         // E-STMT-MISSING-SEMICOLON as `@x = 10` is — plus the E-BIGINT-NOT-IN-SCRML. Before: inside
         // `${ }` the literal's refusal stood alone (§7.2.1 Amendment S488).
+        // s489-parse-f (g-boot-regex-literal-parse-reject-s489) — a regular-expression literal
+        // (the lexer's one RegexLit token, class Other, its raw text `/…/flags`): an expression
+        // start (§7.2.2 rule 5: "a regex literal" is among the tokens that "can start an
+        // expression"), whose TYPE is open — Appendix D lists `RegExp` as "⚑ OPEN (not yet decided
+        // in or out)". Refused ONCE, at the literal, by name (E-BOOTSTRAP-UNSUPPORTED, INTERIM),
+        // consuming exactly its token; a member / call after it reads on as usual. Not after the
+        // reader lost its place (readerLost): the `/…/` is then text taken for code, kept as before.
+        if (regexHere(tp)) {
+            const rb: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "a regular-expression literal `" + shownFound(t.text) + "` is not in the bootstrap — §7.2.2 reads it as an expression, but its type is open (Appendix D: `RegExp` is \"not yet decided in or out\"), so it is refused here by name rather than misread (INTERIM: g-boot-regex-literal-parse-reject-s489)", t);
+            return mkE(adv(rb), start, AExprK.Recovered);
+        }
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
@@ -3968,8 +4229,16 @@ ${
         const an: string = angleReadName(t.text);
         if (an != "") return angleCellRead(tp, t.start, t.end, an);
         // the element's own reader, over the file's offsets (the span is padded to
-        // its offset, so every diagnostic it reports is at its place in the file)
-        const m0: MP = { src: " ".repeat(t.start) + t.text, pos: t.start, nid: tp.nid, diags: [], file: tp.file, hoist: [], dbFns: [], hosts: [], pages: [], eps: [], chans: [], onchs: [], schemaN: 0, tables: [], ns: tp.ns, lim: noLim(), slash: noSlash() };
+        // its offset, so every diagnostic it reports is at its place in the file).
+        // s489-parse-e-r2 (#2359 r1 LOW-2): and on its line — the pad keeps the file's line
+        // feeds (t.line - 1 of them stand before the token; lex counts `\n` only, a `\r` is a
+        // code unit like any other), so a line read off the reader's text (srcLineAt: a
+        // same-named declaration "on line N") is the file's. Same length: every offset holds.
+        // (`nl` is clamped to [0, t.start]: a pad is never shorter or longer than the offset.)
+        let nl: int = t.line - 1;
+        if (nl < 0) nl = 0;
+        if (nl > t.start) nl = t.start;
+        const m0: MP = { src: "\n".repeat(nl) + " ".repeat(t.start - nl) + t.text, pos: t.start, nid: tp.nid, diags: [], file: tp.file, hoist: [], dbFns: [], hosts: [], pages: [], eps: [], chans: [], onchs: [], schemaN: 0, tables: [], ns: tp.ns, lim: noLim(), slash: noSlash() };
         const rn: RNodeOne = parseMarkupNode(m0);
         // s482-retired-lint (#2095 r1 review LOW-4) — the retired closers the element's own reader
         // found are named here (RETIRED CLOSERS: slashDiags), not dropped with its MP
@@ -11266,6 +11535,23 @@ ${
             // §5.2.4: two or more statements in a non-handler `{…}` value
             if (!handler && !decl && isStatementList(tp2, b.b, t3)) return multiStatementValue(mp, backToMarkup(mp, t3), name, "{…}");
             if (!handler || oneNameBlock(b.b)) t3 = dropNoEffect(t3, n0);
+            // s489-parse-e — §5.2.4: a non-handler `{…}` value is ONE expression, and "A value that
+            // parses whole as ONE expression is one expression" — it owes no `;` (as `${…}` reads it,
+            // oneExprIn). parseBlock read the braces as a statement list and reported
+            // E-STMT-MISSING-SEMICOLON after that expression (`single={true}`, `title={x}`), a second
+            // report beside the one the value gets (analyze: a `{…}` value on a non-handler attribute,
+            // a valued `single=`; checkOpenerValue) and one that hid analyze's report in a declaration
+            // opener. Dropped at that expression's end only: a `;` owed inside it (a nested function
+            // body) is kept. s489-parse-e-r1 (#2359 MED-1): "that expression's end" is the end of its
+            // last token (oneExprOf `end`, where missingSemi reports), not its node's span — a
+            // parenthesised one's node is the inner expression. NIT-1: not `effect=` — on an engine
+            // opener / state-child its value is a logic block, a statement list (§5.2.4, §51.0.H).
+            // s489-parse-e-r2 (#2359 r1 LOW-3): on any other element `effect=` is a plain attribute —
+            // its `;` is dropped once the opener is classified (parseOpenerB, effectSemis).
+            if (!handler && name != "effect") {
+                const one: ROneExpr | not = oneExprOf(tp2);
+                if (one is given) t3 = dropSemiAt(t3, n0, one.end);
+            }
             return { v: AAttrValue.Braced(b.b, ""), mp: backToMarkup(mp, t3) };
         }
         const tp3: TP = withInFn(regionTP(mp, LexStop.BareValue), 2);
@@ -11783,16 +12069,28 @@ ${
     // `{ expr }` / `{ expr; }` — the whole region one expression, else `not`.
     // (A braced-arrow body is reported by parseLambda, and still one expression.)
     fn oneExprIn(tp: TP) -> RExpr | not {
+        const o: ROneExpr | not = oneExprOf(tp);
+        if (o is not) return not;
+        return { e: o.e, tp: o.tp };
+    }
+
+    // oneExprIn's read, with `end`: the end of the last token the expression consumed — where
+    // missingSemi puts a `;` owed after it. Not `e.span.end`: a parenthesised expression's node is
+    // its inner one (parenMark), whose span ends before the `)` (s489-parse-e-r1, #2359 MED-1).
+    type ROneExpr:struct = { e: AExpr, end: int, tp: TP }
+
+    fn oneExprOf(tp: TP) -> ROneExpr | not {
         if (!isP(tp, "{")) return not;
         const t: TP = adv(tp);
         if (isP(t, "}") || isP(t, ";")) return not;
         const r: RExpr = parseAssign(t);
+        const end: int = r.tp.toks[r.tp.i - 1].end;
         let t2: TP = r.tp;
         if (isP(t2, ";")) t2 = adv(t2);
         if (!isP(t2, "}")) return not;
         t2 = adv(t2);
         if (!atEnd(t2)) return not;
-        return { e: r.e, tp: t2 };
+        return { e: r.e, end: end, tp: t2 };
     }
 
     type RLam:struct = { params: string[], body: AExpr }
@@ -11990,6 +12288,20 @@ ${
 
     // `tp` without the E-STMT-NO-EFFECT reports made since it had `from` diagnostics
     // (a region whose statements are not a statement list: see the callers).
+    // s489-parse-e — `tp` without the E-STMT-MISSING-SEMICOLON reported since diag `from` at `at`.
+    fn dropSemiAt(tp: TP, from: int, at: int) -> TP {
+        let ds: Diag[] = [];
+        let k: int = from;
+        if (k < 0) k = 0;
+        let i: int = k;
+        for (; i < tp.diags.length; ) {
+            const d: Diag = tp.diags[i];
+            if (d.code != "E-STMT-MISSING-SEMICOLON" || d.span.start != at) ds = ds.concat([d]);
+            i = i + 1;
+        }
+        return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: tp.diags.slice(0, k).concat(ds), file: tp.file, ns: tp.ns, inFn: tp.inFn };
+    }
+
     fn dropNoEffect(tp: TP, from: int) -> TP {
         let ds: Diag[] = [];
         let k: int = from;
@@ -12545,7 +12857,14 @@ ${
 
     // At `<` (not `</`, not `<!--`).
     fn parseOpener(mp: MP) -> ROpener {
-        const r: RArmOpener = parseOpenerB(mp, false);
+        return parseOpenerIn(mp, false);
+    }
+
+    // `eng` (s489-parse-e-r2, #2359 r1 LOW-3): the opener stands where an engine state-child stands —
+    // a declaration body's child (parseDeclChild) or directly in an `<engine>` element's body
+    // (parseMarkupNodeIn, `kc.held`) — so its `effect=` may be §51.0.H's logic block (effectSemis).
+    fn parseOpenerIn(mp: MP, eng: boolean) -> ROpener {
+        const r: RArmOpener = parseOpenerB(mp, false, eng);
         return { o: r.o, mp: r.mp };
     }
 
@@ -12555,8 +12874,9 @@ ${
     // that arm's body". Only there: anywhere else `(` in a tag is E-PARSE-TAG.
     type RArmOpener:struct = { o: Opener, binds: ABind[], parens: boolean, mp: MP }
 
-    fn parseOpenerB(mp: MP, arm: boolean) -> RArmOpener {
+    fn parseOpenerB(mp: MP, arm: boolean, eng: boolean) -> RArmOpener {
         const start: int = mp.pos;
+        const d0: int = mp.diags.length;
         let m: MP = mAdv(mp, 1);
         let star = false;
         if (chAt(m, 0) == "*") {
@@ -12708,7 +13028,44 @@ ${
                 m = mDiag(m, "E-PARSE-ATTR", "`invariant (…)` cannot stand inside the opener of `<" + nm.w + ">` — an invariant is a declaration's clause, written after its closer (§66.13.5)", sp.start, sp.end);
             }
         }
+        // s489-parse-e-r2 (#2359 r1 LOW-3): an `effect=` that is no engine's is a plain attribute
+        if (!eng && !(!star && engineName(nm.w)) && !isDeclOpener(o)) m = effectSemis(m, d0, attrs);
         return { o: o, binds: binds, parens: parens, mp: m };
+    }
+
+    // s489-parse-e-r2 (#2359 r1 LOW-3) — §5.2.4: "An `effect=` value on an engine opener or an engine
+    // state-child (§51.0.H) is a logic-context block and is not judged either; `effect=` on any other
+    // element is a plain attribute and is." parseAttrValue keeps the `;` an `effect={…}` value's
+    // statement list owes (NIT-1, s489-parse-e-r1): it reads the value before the opener is
+    // classified. Here, on an opener that is none of an engine's — not the `<engine>` element (§24.4:
+    // compared lowercase), not a declaration (a §66 field carries the transition graph, O5), not where
+    // a state-child stands (`eng`) — that `{…}` value is ONE expression, as every other attribute's
+    // (`<div effect={ f() }>`): the E-STMT-MISSING-SEMICOLON at the end of its one expression
+    // (oneExprOf `end`, as parseAttrValue drops it, dropSemiAt) is dropped; analyze's one-expression
+    // refusal of the `{…}` value stays the one report. Diagnostics from `from` (the opener's own).
+    fn effectSemis(mp: MP, from: int, attrs: AAttr[]) -> MP {
+        let m: MP = mp;
+        for (const a of attrs) {
+            if (a.name == "effect") {
+                const eq: int = m.src.indexOf("=", a.span.start);
+                if (eq >= 0 && eq < a.span.end && m.src.substring(eq + 1, eq + 2) == "{") {
+                    const one: ROneExpr | not = oneExprOf(withInFn(regionTP(mAt(m, eq + 1), LexStop.Balanced), 2));
+                    if (one is given) m = withDiagsOf(m, semiDropped(m.diags, from, one.end));
+                }
+            }
+        }
+        return m;
+    }
+
+    // `ds` without the E-STMT-MISSING-SEMICOLON at `at` among those from index `from`.
+    fn semiDropped(ds: Diag[], from: int, at: int) -> Diag[] {
+        let out: Diag[] = [];
+        let i: int = 0;
+        for (const d of ds) {
+            if (i < from || d.code != "E-STMT-MISSING-SEMICOLON" || d.span.start != at) out = out.concat([d]);
+            i = i + 1;
+        }
+        return out;
     }
 
     // s478 — at the `(` after an arm's variant name: `name (, name)*` up to `)`
@@ -14009,7 +14366,7 @@ ${
         // where the element is.
         let kc: KidsCx = { m: ctx, held: false, empty: ctx };
         if (!o.star && engineName(o.name)) kc = { m: engineMult(ctx), held: true, empty: engineMult(ctx) };
-        if (!o.star && o.name == "each") kc = { m: { k: MultK.Multi, owner: "", why: "an `<each>` row — each row is an instance (§66.13.4, S439 #10)" }, held: false, empty: ctx };
+        if (!o.star && o.name == "each") kc = { m: { k: MultK.Multi, src: MultSrc.Row, at: -1, own: "", why: "an `<each>` row — each row is an instance (§66.13.4, S439 #10)", name: "" }, held: false, empty: ctx };
         // FRAGMENT MODE: the children are one level deeper (bounded — no recursion past it)
         const kids: RNodes = parseKidsIn(fragDepth(mp, 1), o.name, kc);
         return elemFrom(o, kids.nodes, fragDepth(kids.mp, -1));
@@ -14095,7 +14452,7 @@ ${
             } else if (scriptStyleAt(m) != "") {
                 m = refuseScriptStyle(m);
             } else if (chAt(m, 0) == "<") {
-                const ra: RArmOpener = parseOpenerB(m, true);
+                const ra: RArmOpener = parseOpenerB(m, true, false);
                 const ao: Opener = ra.o;
                 let am: MP = ra.mp;
                 // a type, an own value, a typed attribute or a validator would make
@@ -16053,7 +16410,7 @@ ${
     // declaration there does; before, the name alone picked `kc.empty`.
     fn parseMarkupNodeIn(mp: MP, kc: KidsCx) -> RNodeOne {
         if (scriptStyleAt(mp) != "") return refusedNode(refuseScriptStyle(mp), mp.pos);
-        const ro: ROpener = parseOpener(mp);
+        const ro: ROpener = parseOpenerIn(mp, kc.held);
         if (fragOn(ro.mp)) {
             // FRAGMENT MODE: an opener that is no plain element stops the reader here
             const why: string = fragOpenerWhy(ro.o, ro.mp);
@@ -16432,8 +16789,8 @@ ${
     // opener writes no such word.
     fn notSingleNote(o: Opener) -> string {
         for (const a of o.attrs) {
-            if (a.name == "single" && !isNoValue(a.value)) return " (`single=…` takes no value (§66.13.3), so `<" + o.name + ">` is not marked `single`)";
-            if (a.name != "single" && a.name.toLowerCase() == "single") return " (`" + a.name + "` is not the modifier `single`, which is compared exactly (§66.13.3), so `<" + o.name + ">` is not marked `single`)";
+            if (a.name == "single" && !isNoValue(a.value)) return " (its `single=…` marks nothing: the modifier takes no value)";
+            if (a.name != "single" && a.name.toLowerCase() == "single") return " (its `" + a.name + "` marks nothing: the modifier `single` is compared exactly)";
         }
         return "";
     }
@@ -16463,34 +16820,77 @@ ${
     //             before s489-parse-c), and the message claims only the marking. s489-parse-d: also the
     //             `renders` of a declaration whose body is Single (rendersMult — it is shown at each
     //             mount, and one instance vs one per mount is not settled).
-    // `owner`: the declaration whose body sets it ("" for an `<each>` row, an `<engine>` element or a
-    // body's top); `why`: the phrase after "is within".
+    // `src` (s489-parse-e, #2353 r1 S239 NIT): what set it, as an explicit kind — `Decl` a declaration's
+    // OWN body (declBodyMult's own-body returns only), `Row` an `<each>` row (engineScopeFix's per-row
+    // fix), `Place` anything else (a file's top level, an `<engine>` element, a `renders`, untracked).
+    // `at` (s489-parse-e, #2353 r1 S239 LOW-1): for `Decl`, the start of that declaration's opener —
+    // its IDENTITY, which multPlace compares (never its name: a same-named declaration nested in its
+    // body is another declaration); -1 otherwise. `own`: for `Decl`, the phrase after "`<o>` is " that
+    // describes it ("a declaration not marked `single` …"); `why`: the phrase after "is within".
+    // `name` (s489-parse-e-r1, #2359 NIT-2): for `Decl`, that declaration's name — a message about a
+    // same-named declaration nested in its body names the outer one by the line of its opener (whyFor,
+    // read off `at` when the message is made: s489-parse-e-r2, #2359 r1 NIT-3); "" otherwise.
     type MultK:enum = { Single, Multi, Unknown, Marked }
-    type Mult:struct = { k: MultK, owner: string, why: string }
+    type MultSrc:enum = { Place, Row, Decl }
+    type Mult:struct = { k: MultK, src: MultSrc, at: int, own: string, why: string, name: string }
+
+    // A place that is no declaration's own body (`src` Place) — its `why`.
+    fn multAt(k: MultK, why: string) -> Mult {
+        return { k: k, src: MultSrc.Place, at: -1, own: "", why: why, name: "" };
+    }
+
+    // The OWN body of the declaration opened by `o` (declBodyMult): `own` describes it;
+    // its `why` is "`<o>`, " + `own`.
+    fn multOwn(k: MultK, o: Opener, own: string) -> Mult {
+        return { k: k, src: MultSrc.Decl, at: o.start, own: own, why: "`<" + o.name + ">`, " + own, name: o.name };
+    }
+
+    // `m`'s phrase after "within", for a message about `<tag>`: `m.why` — but where `m` was set by
+    // another declaration named `tag` (one nested in its body: multPlace's `at` differs), that one
+    // is named by its line, so "`<cfg>` is within `<cfg>`" does not read as one declaration
+    // (s489-parse-e-r1, #2359 NIT-2). s489-parse-e-r2 (#2359 r1 NIT-3): the line is read here, off
+    // `src` (the file's text) at the opener `m.at`, only when a message names it — not per declaration.
+    fn whyFor(m: Mult, tag: string, src: string) -> string {
+        if (m.src == MultSrc.Decl && m.name == tag) return "the `<" + tag + ">` on line " + srcLineAt(src, m.at) + ", " + m.own;
+        return m.why;
+    }
+
+    // The 1-based line of offset `pos` in `src`.
+    fn srcLineAt(src: string, pos: int) -> int {
+        let n: int = 1;
+        let i: int = src.indexOf("\n");
+        for (; i >= 0 && i < pos; ) {
+            n = n + 1;
+            i = src.indexOf("\n", i + 1);
+        }
+        return n;
+    }
 
     fn multUnknown() -> Mult {
-        return { k: MultK.Unknown, owner: "", why: "" };
+        return multAt(MultK.Unknown, "");
     }
 
     // an item position (parseTagItem `ctx`): one instance — but a nested `<program>`'s body, which
     // may stand in markup anywhere (markupProgram), is not tracked
     fn multItem(ctx: string) -> Mult {
         if (ctx == "nested") return multUnknown();
-        return { k: MultK.Single, owner: "", why: "the top level of a file or a `<program>` / `<page>` / `<channel>` body" };
+        return multAt(MultK.Single, "the top level of a file or a `<program>` / `<page>` / `<channel>` body");
     }
 
     // The body of a declaration that is no child field (`held`: one directly in an `<engine>`
     // element's body, which is that element's — `ctx` is already the element's, engineMult).
     // A child field's body is its owner's (one `single` owner instance holds one of each field).
-    // An owner's `why` starts "`<o>`, " (multPlace reads it so). s489-parse-d-r1: a `single` one in a
+    // Only its own-body returns are `Decl` (multOwn); a passed-through `ctx` keeps its own identity.
+    // s489-parse-d-r1: a `single` one in a
     // Marked place keeps both its marking and that place (#2353 NIT-1); in a Multi place the
     // multi-instance place above wins (§66.13.4) and is what the message names.
-    fn declBodyMult(o: Opener, child: boolean, held: boolean, ctx: Mult) -> Mult {
+    // `src`: the file's text (a same-named owner's line, whyFor).
+    fn declBodyMult(o: Opener, child: boolean, held: boolean, ctx: Mult, src: string) -> Mult {
         if (child || held) return ctx;
-        if (!openerSingle(o)) return { k: MultK.Multi, owner: o.name, why: "`<" + o.name + ">`, a declaration not marked `single`" + notSingleNote(o) + ", read as multi-instance (§66.13.3)" };
-        if (ctx.k == MultK.Single) return { k: MultK.Single, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`" };
-        if (ctx.k == MultK.Unknown) return { k: MultK.Marked, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`" };
-        if (ctx.k == MultK.Marked) return { k: MultK.Marked, owner: o.name, why: "`<" + o.name + ">`, a declaration marked `single`, within " + ctx.why };
+        if (!openerSingle(o)) return multOwn(MultK.Multi, o, "a declaration not marked `single`" + notSingleNote(o) + ", read as multi-instance (§66.13.3)");
+        if (ctx.k == MultK.Single) return multOwn(MultK.Single, o, "a declaration marked `single`");
+        if (ctx.k == MultK.Unknown) return multOwn(MultK.Marked, o, "a declaration marked `single`");
+        if (ctx.k == MultK.Marked) return multOwn(MultK.Marked, o, "a declaration marked `single`, within " + whyFor(ctx, o.name, src));
         return ctx;
     }
 
@@ -16503,7 +16903,7 @@ ${
     // declaration marked `single`, claiming no more. A multi-instance `bm` stays Multi (every instance
     // renders its own); Unknown / Marked stay.
     fn rendersMult(o: Opener, bm: Mult) -> Mult {
-        if (bm.k == MultK.Single) return { k: MultK.Marked, owner: "", why: "the `renders` of `<" + o.name + ">` (shown at each of its mounts, §66.6.2)" };
+        if (bm.k == MultK.Single) return multAt(MultK.Marked, "the `renders` of `<" + o.name + ">` (shown at each of its mounts, §66.6.2)");
         return bm;
     }
 
@@ -16518,16 +16918,16 @@ ${
         return "`<" + o.name + ">` here is within " + ctx.why + " — an `<engine>` element is a `single` declaration (§66.13.3), and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). " + engineScopeFix(ctx);
     }
 
-    // The capable form, for an E-COMPONENT-ENGINE-SCOPE message: in an `<each>` row (a Multi with no
-    // owner — finishElemIn) the per-row form §66.13.4 / §34 say the message SHALL name; else a component's.
+    // The capable form, for an E-COMPONENT-ENGINE-SCOPE message: in an `<each>` row (`src` Row —
+    // finishElemIn) the per-row form §66.13.4 / §34 say the message SHALL name; else a component's.
     fn engineScopeFix(ctx: Mult) -> string {
-        if (ctx.owner == "") return "Per row, write an ordinary (non-`single`) declaration — each row gets its own keyed instance (§66.7.3) — whose field carries the transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)";
+        if (ctx.src == MultSrc.Row) return "Per row, write an ordinary (non-`single`) declaration — each row gets its own keyed instance (§66.7.3) — whose field carries the transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)";
         return "A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)";
     }
 
     // An `<engine>` element's body: one instance where the element stands in one.
     fn engineMult(ctx: Mult) -> Mult {
-        if (ctx.k == MultK.Single) return { k: MultK.Single, owner: "", why: "an `<engine>` element, a `single` declaration (§66.13.3)" };
+        if (ctx.k == MultK.Single) return multAt(MultK.Single, "an `<engine>` element, a `single` declaration (§66.13.3)");
         return ctx;
     }
 
@@ -16536,13 +16936,14 @@ ${
         return name.toLowerCase() == "engine";
     }
 
-    // Where the body of `<tag>` stands, for a message: "`<tag>` is …" / "`<tag>` is within …".
-    // The body's own declaration (`owner` == `tag`): its `why` ("`<tag>`, a declaration …",
-    // declBodyMult) read as "`<tag>` is a declaration …" — its place, and the note on a
-    // `single`-like word that marks nothing, kept.
-    fn multPlace(m: Mult, tag: string) -> string {
-        if (m.owner == tag) return "`<" + tag + ">` is" + m.why.substring(tag.length + 5);
-        return "`<" + tag + ">` is within " + m.why;
+    // Where the body of `<tag>` (its opener at `at`) stands, for a message: "`<tag>` is …" /
+    // "`<tag>` is within …". The body's OWN multiplicity — set by this declaration (`src` Decl, `at`
+    // its opener: identity, s489-parse-e) — reads "`<tag>` is " + its `own` ("a declaration …",
+    // declBodyMult): its place, and the note on a `single`-like word that marks nothing, kept. Any
+    // other — set above it, by a same-named declaration too — is where it stands.
+    fn multPlace(m: Mult, tag: string, at: int, src: string) -> string {
+        if (m.src == MultSrc.Decl && m.at == at) return "`<" + tag + ">` is " + m.own;
+        return "`<" + tag + ">` is within " + whyFor(m, tag, src);
     }
 
     // s478 — the zone of a declaration's own refinement (§53.4). A fixed
@@ -16630,11 +17031,11 @@ ${
         // its body's multiplicity, and its `renders`' (one render per instance): a user declaration is
         // multi-instance unless `single`; a child field is in its owner's context (one `single` owner
         // instance holds one of each of its fields) — declBodyMult
-        const bm: Mult = declBodyMult(o, child, held, ctx);
+        const bm: Mult = declBodyMult(o, child, held, ctx, m.src);
         if (o.short is given) {
             m = mDiag(m, "E-PARSE-SHORTHAND", "a declaration has no `:`-shorthand body — its markup is its `renders` (§66.5); a `:`-shorthand body belongs to an element or a state-child (§4.14)", o.start, m.pos);
         } else if (!o.selfClosing) {
-            const rb: RChildren = parseDeclBody(m, o.name, declFence(o, child), bm);
+            const rb: RChildren = parseDeclBody(m, o.name, o.start, declFence(o, child), bm);
             body = rb.cs;
             m = rb.mp;
         }
@@ -16760,8 +17161,36 @@ ${
     }
 
     fn checkBareOpenerExpr(mp: MP, e: AExpr) -> MP {
-        if (isBareOpenerExpr(e)) return mp;
+        if (isBareOpenerExpr(e) && !refusedConstructValue(mp, e)) return mp;
         return mDiag(mp, "E-DECL-OPENER-EXPR-UNPARENTHESIZED", "an opener value that is not a literal or a plain `@ref` must be parenthesized (§66.2.4)", e.span.start, e.span.end);
+    }
+
+    // s489-parse-f r1 (#2366 review F3) — a Recovered opener value that is a construct the parser
+    // READ and refused by name (constructRefusalText: `+(@n)`, `g(...[1])`, `new X()`,
+    // `/a/.test(s)`), not a parse error: its shape is known — an operator, a call, a construction —
+    // so §66.2.4's rule judges it as it judged the shape before s489-parse-f (a literal or a plain
+    // `@ref` bare, anything else parenthesized). A value with a parse error in it stays unjudged (the
+    // error is its one report), and so does a lone regex literal (a literal; its own refusal stands).
+    // Asked only of a value isBareOpenerExpr admits — of those, only a Recovered one spans a refusal.
+    fn refusedConstructValue(mp: MP, e: AExpr) -> boolean {
+        let named = false;
+        for (const d of mp.diags) {
+            if (d.span.start >= e.span.start && d.span.start < e.span.end) {
+                if (d.code.startsWith("E-PARSE-")) return false;
+                if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && constructRefusalText(mp.src, d)) {
+                    if (d.span.start == e.span.start && d.span.end == e.span.end) return false;
+                    named = true;
+                }
+            }
+        }
+        return named;
+    }
+
+    // constructRefusal (the body-top judgment) read on the source text: the refusal stands on a
+    // unary `+`, a `delete` / `void` / `new`, a regex literal, or a spread's `...`.
+    fn constructRefusalText(src: string, d: Diag) -> boolean {
+        const s: string = src.substring(d.span.start, d.span.end);
+        return s == "+" || s == "delete" || s == "void" || s == "new" || s == "..." || (s.length > 1 && s.substring(0, 1) == "/");
     }
 
     fn isBareOpenerExpr(e: AExpr) -> boolean {
@@ -16844,7 +17273,7 @@ ${
     // gives its shape; a `<slot/>` is kept for analyze's E-DECL-SLOT-OUTSIDE-RENDERS (§66.15.2 rule 3).
     // s489-parse-b — `multi`: how many instances this body stands in (Mult, s489-parse-c: threaded
     // through markup). It decides an `<engine>` child (strayStateChild).
-    fn parseDeclBody(mp: MP, tag: string, fence: string, multi: Mult) -> RChildren {
+    fn parseDeclBody(mp: MP, tag: string, at: int, fence: string, multi: Mult) -> RChildren {
         let m: MP = mp;
         let out: ADeclChild[] = [];
         let going = true;
@@ -16876,7 +17305,7 @@ ${
                     m = refuseScriptStyle(m);
                 } else if (chAt(m, 0) == "<") {
                     const rc: RChild = parseDeclChild(m, exported, isLet, multi);
-                    const sd: StrayChild = strayDeclChild(rc.c, tag, fence, multi);
+                    const sd: StrayChild = strayDeclChild(rc.c, tag, at, fence, multi, m.src);
                     if (sd.code == "") {
                         out = out.concat([rc.c]);
                         m = rc.mp;
@@ -16946,13 +17375,13 @@ ${
     // graphOf judges them where its own value is a field (E-DECL-STATE-CHILD, once), and
     // unbuiltBodyDiags refuses each by name where it is not (a top-level declaration with no own
     // initializer, or attributes / child fields beside one — g-boot-decl-own-value-beside-fields-s487).
-    fn strayDeclChild(c: ADeclChild, tag: string, fence: string, multi: Mult) -> StrayChild {
+    fn strayDeclChild(c: ADeclChild, tag: string, at: int, fence: string, multi: Mult, src: string) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (fence == "") return none;
         return match c {
             .ChildField(d: d) :> none,
             .Idle(s: s) :> { code: "E-IDLE-MISPLACED", msg: "`<onIdle>` in `<" + tag + ">`, a declaration that " + fence + " and so no state-children — the watchdog sits at an engine's root, a sibling of its state-children (§51.0.R)", span: s.span },
-            .StateChild(s: s) :> strayStateChild(s, tag, fence, multi)
+            .StateChild(s: s) :> strayStateChild(s, tag, at, fence, multi, src)
         };
     }
 
@@ -16987,7 +17416,7 @@ ${
         };
     }
 
-    fn strayStateChild(s: AStateChild, tag: string, fence: string, multi: Mult) -> StrayChild {
+    fn strayStateChild(s: AStateChild, tag: string, at: int, fence: string, multi: Mult, src: string) -> StrayChild {
         const none: StrayChild = { code: "", msg: "", span: mkSpan(0, 0) };
         if (s.name == "slot") return none;
         // s489-parse-c — `<engine>` compared lowercase (§24.4: `<Engine>` is the element too, as
@@ -17004,15 +17433,15 @@ ${
             // multi-instance one's state-child body or an `<each>` row is `Multi`, below; and an
             // `<engine>` element standing in one instance is one (§34), so the body of a
             // declaration held by it is `Single` too (engineMult).
-            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE: " + multPlace(multi, tag) + ", which has one instance, §66.13.4.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE: " + multPlace(multi, tag, at, src) + ", which has one instance, §66.13.4.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         if (engineName(s.name) && multi.k == MultK.Marked) {
             // below a declaration marked `single` whose own place is not tracked (Marked): read as
             // below a `single` declaration, as before s489-parse-c, claiming only the marking
-            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE: " + multPlace(multi, tag) + ", §66.13.3; whether it stands inside N instances is not traced here.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
+            return { code: "E-DECL-STATE-CHILD", msg: "`<" + s.name + ">` in `<" + tag + ">` — read as a state-child, it names no variant: state-children need an enum-valued field (§66.13.2), and `<" + tag + ">` " + fence + ". (Read as a state-child, not E-COMPONENT-ENGINE-SCOPE: " + multPlace(multi, tag, at, src) + ", §66.13.3; whether it stands inside N instances is not traced here.) A machine is a field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)", span: s.span };
         }
         if (engineName(s.name) && multi.k == MultK.Multi) {
-            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<" + s.name + ">` in the body of `<" + tag + ">`: " + multPlace(multi, tag) + " — an `<engine>` element is a `single` declaration, and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). " + engineScopeFix(multi), span: s.span };
+            return { code: "E-COMPONENT-ENGINE-SCOPE", msg: "`<" + s.name + ">` in the body of `<" + tag + ">`: " + multPlace(multi, tag, at, src) + " — an `<engine>` element is a `single` declaration, and one declaration site inside N instances cannot be one instance (§34 E-COMPONENT-ENGINE-SCOPE: \"A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body\"; §66.13.4). " + engineScopeFix(multi), span: s.span };
         }
         if (engineName(s.name)) {
             // s489-parse-c (#2332 r2 review LOW-1) — multiplicity NOT tracked here (Unknown): refused
@@ -17050,7 +17479,7 @@ ${
             bindEnd = bm.pos;
             mo = mAt(bm, mp.pos);
         }
-        const ro0: RArmOpener = parseOpenerB(mo, bindAt >= 0);
+        const ro0: RArmOpener = parseOpenerB(mo, bindAt >= 0, true);
         let ro: ROpener = { o: ro0.o, mp: ro0.mp };
         if (bindAt >= 0) ro = { o: ro0.o, mp: withDiagsOf(ro0.mp, dropDiagsIn(ro0.mp.diags, mo.diags.length, bindAt, bindEnd)) };
         const o: Opener = ro.o;
@@ -18046,9 +18475,19 @@ ${
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: ds, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
+    // s489-parse-f r1 (#2366 review F1) — a construct refusal (constructRefusal: unary `+`,
+    // `delete` / `void` / `new`, a regex literal, a spread argument) is the parser naming JavaScript
+    // it READ; at a body top the same tokens are as often prose (`+44 is the country code`,
+    // `/api/users is the endpoint`, `+ add another item`, `call g(...args) to spread them`,
+    // `void (see below)`), which before s489-parse-f failed to parse there (E-PARSE-EXPR) and was
+    // one E-UNQUOTED-DISPLAY-TEXT. So, as the s479 / s482 `not` rule (notStmtIsCode) does for
+    // E-TYPE-045, the refusal makes the statement code only when the statement is code-shaped
+    // (constructStmtIsCode); otherwise it counts as "did not parse" (§4.18.7 "statements that are
+    // not valid code": one diagnostic, the statements it covers raise no other).
     fn notCode(before: TP, r: RStmt) -> boolean {
         if (r.tp.i == before.i) return true;
         let generic = false;
+        let construct = false;
         let i: int = before.diags.length;
         const lead: PTok = before.toks[before.i];
         for (; i < r.tp.diags.length; ) {
@@ -18058,6 +18497,8 @@ ${
                     generic = true;
                 } else if (d.code == "E-TYPE-045" && d.span.start == lead.start && lead.text == "not" && !notStmtIsCode(before, r)) {
                     generic = true;
+                } else if (constructRefusal(before, r, d)) {
+                    construct = true;
                 } else if (!softError(d.code)) {
                     return false;
                 }
@@ -18065,6 +18506,7 @@ ${
             i = i + 1;
         }
         if (generic) return true;
+        if (construct) return !constructStmtIsCode(before, r);
         // a token the lexer could not read (`©`, `★`)
         let k: int = before.i;
         for (; k < r.tp.i; ) {
@@ -18108,6 +18550,80 @@ ${
         const op: PTok = before.toks[before.i + 1];
         if (op.cls == TC.At || numLike(op) || op.cls == TC.Str || op.cls == TC.TChunk || op.cls == TC.TIStart) return true;
         return op.cls == TC.Punct && (op.text == "(" || op.text == "[");
+    }
+
+    // s489-parse-f r1 — is `d` (among the statement's diagnostics) a by-name refusal of a construct
+    // the parser reads but does not build, made at the construct's own first token: unary `+`
+    // (unaryRefusal), `delete` / `void` (unaryRefusal), `new` / `new.target` (parseNew /
+    // newTargetRefusal), a regex literal (parsePrimary), a spread argument's `...` (parseArgs).
+    // Structural — the code and the token the report stands on, never the message text.
+    fn constructRefusal(before: TP, r: RStmt, d: Diag) -> boolean {
+        if (d.code != "E-BOOTSTRAP-UNSUPPORTED") return false;
+        let k: int = before.i;
+        for (; k < r.tp.i; ) {
+            const t: PTok = before.toks[k];
+            if (t.start == d.span.start) {
+                if (t.cls == TC.Punct && tk(t, "+")) return true;
+                if ((t.cls == TC.Ident || t.cls == TC.Keyword) && (t.v == "delete" || t.v == "void" || t.v == "new")) return true;
+                if (isRegexLit(t)) return true;
+                return t.cls == TC.Punct && tk(t, ".") && d.span.end == t.start + 3;
+            }
+            k = k + 1;
+        }
+        return false;
+    }
+
+    // s489-parse-f r1 — is a body-top statement holding a construct refusal (and no E-PARSE-*
+    // error — notCode reads one first) CODE, so its named refusal stands? The `not` rule's shape
+    // (notStmtIsCode), structural — the statement's own tokens, never a word list:
+    //  - built only from literals and operators (constructLiteralOnly: `+1`, `+44;`, `void 0`,
+    //    `/s/`) → prose, as `-1` / `-1;` are (§40.8);
+    //  - another statement stands before it on its line, not closed by its `;` (`call g(...args)
+    //    to spread them`: `call` is read, then `g(...args)`) → prose: a line of words, the chain
+    //    bodyTopRun drops whole;
+    //  - it ended with its own `;` → code (`+n;`, `g(...xs);`, `/a/.test(s);`) — §7.2.2 rule 6
+    //    "`;` is never text";
+    //  - more follows it on its line (`+44 is the country code`, `/s/ marks a typo`, `+ add
+    //    another item`, `new features are coming`) → prose;
+    //  - an operator and one bare word, no `;` (`+ add⏎`, `+n⏎`, `new Map⏎`) → prose, the `not`
+    //    rule's sentence fragment (`not done⏎`);
+    //  - else (it ends its line or the region: `@x = +@y⏎`, `@m = new Map()⏎`) → code.
+    fn constructStmtIsCode(before: TP, r: RStmt) -> boolean {
+        if (r.tp.i <= before.i) return false;
+        if (constructLiteralOnly(before, r)) return false;
+        const lead: PTok = before.toks[before.i];
+        if (before.i > 0) {
+            const pv: PTok = before.toks[before.i - 1];
+            if (endLine(pv) == lead.line && !tk(pv, ";") && !tk(pv, "{") && !tk(pv, "}")) return false;
+        }
+        const last: PTok = r.tp.toks[r.tp.i - 1];
+        if (tk(last, ";")) return true;
+        // the `not` rule's fragment: an operator and one bare word, no `;` (`+ add⏎`, `+n⏎`,
+        // `void x⏎`) — `not done⏎` is display text for the same reason
+        if (r.tp.i == before.i + 2 && (before.toks[before.i + 1].cls == TC.Ident || before.toks[before.i + 1].cls == TC.Keyword)) return false;
+        return atEnd(r.tp) || cur(r.tp).line != endLine(last);
+    }
+
+    // §40.8: "A bare expression statement at this body-top built only from literals and operators
+    // — `404`, `-1`, `true`, `[1, 2]`, `"a" + 1` — computes nothing observable … it is
+    // `E-UNQUOTED-DISPLAY-TEXT`" (literalOnly). A refused construct leaves a placeholder literalOnly
+    // cannot see into, so the statement's tokens are read instead: only numbers, strings, regex
+    // literals, `true` / `false` / `not`, the `void` operator and punctuators (`+1`, `+44;`,
+    // `void 0`, `/s/`, `+1 + 1;`) — display text exactly as `-1` / `-1;` is. A name, a cell, a
+    // template or any other word makes it code (`+n;`, `/a/.test(s);`).
+    fn constructLiteralOnly(before: TP, r: RStmt) -> boolean {
+        let k: int = before.i;
+        for (; k < r.tp.i; ) {
+            const t: PTok = before.toks[k];
+            const word: boolean = t.cls == TC.Ident || t.cls == TC.Keyword;
+            // not `=>` / `{` / `}`: a function or an object literal is not literal-only (literalOnly)
+            const punct: boolean = t.cls == TC.Punct && !tk(t, "=>") && !tk(t, "{") && !tk(t, "}");
+            const lit: boolean = t.cls == TC.Num || t.cls == TC.Str || punct || isRegexLit(t)
+                || (word && (t.v == "void" || t.v == "true" || t.v == "false" || t.v == "not"));
+            if (!lit) return false;
+            k = k + 1;
+        }
+        return true;
     }
 
     // §40.8: "A bare expression statement at this body-top built only from
