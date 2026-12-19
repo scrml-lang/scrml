@@ -137,6 +137,8 @@
 [esm] conformance/cases/own-value-type/boundary-persist-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved — §66 opener; §66 is Nominal on impl#1 (s462-own-value-inference)
 [esm] conformance/cases/own-value-type/infer-nonliteral-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved — §66 opener; §66 is Nominal on impl#1 (s462-own-value-inference)
 [esm] conformance/cases/own-value-type/not-inferable-logical-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved — §66 opener; §66 is Nominal on impl#1 (s462-own-value-inference)
+[esm] conformance/cases/parse-syntax/notin-object-method/case.scrml  # emit-client-esm: Unexpected token (an expect-reject case: E-OBJECT-METHOD-NOT-IN-SCRML, §7.2.1 Amendment S489; impl#1 Nominal, emits the getter verbatim)
+[esm] conformance/cases/parse-syntax/notin-with/case.scrml  # emit-client-esm: 'with' in strict mode (an expect-reject case: E-WITH-NOT-IN-SCRML, §7.2.1 Amendment S489; impl#1 Nominal)
 [esm] conformance/cases/persist/counter-persist-local-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/persist/prepaint-without-persist-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/persist/storage-unknown-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved
