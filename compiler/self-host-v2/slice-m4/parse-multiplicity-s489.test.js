@@ -360,7 +360,7 @@ describe("s489-parse-d: a valued `single=` is no `single` marking (#2332 r2 NIT)
     for (const v of ['"false"', '"true"']) {
       const d = stray(front(prog(`<cfg:struct single=${v}>\n  let <x:int=0/>\n  <engine/>\n</>`)));
       expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
-      expect(d.message).toContain("`<cfg>` is a declaration not marked `single` (`single=…` takes no value (§66.13.3), so `<cfg>` is not marked `single`), read as multi-instance (§66.13.3)");
+      expect(d.message).toContain("`<cfg>` is a declaration not marked `single` (its `single=…` marks nothing: the modifier takes no value), read as multi-instance (§66.13.3)");
     }
   });
   test("the valued word itself is refused (analyze): `single` takes no value", () => {
@@ -379,13 +379,13 @@ describe("s489-parse-d-r1 LOW-A: a valued or wrong-case `single` — the multipl
   test("`single=\"\"` on an owner, a child field's stray `<engine/>` (repro declSingle_q__sDeclEng)", () => {
     const d = stray(front(prog(`<cfg:struct single="">\n  <sub:struct single>\n    <engine/>\n  </>\n</>`)));
     expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
-    expect(d.message).toContain("`<sub>` is within `<cfg>`, a declaration not marked `single` (`single=…` takes no value (§66.13.3), so `<cfg>` is not marked `single`), read as multi-instance (§66.13.3)");
+    expect(d.message).toContain("`<sub>` is within `<cfg>`, a declaration not marked `single` (its `single=…` marks nothing: the modifier takes no value), read as multi-instance (§66.13.3)");
   });
   test("`single=\"true\"` on a state-machine component: the `<engine>` element's scope report says it (repro stateSingle_qt__engB)", () => {
     const r = front(prog(`<comp:Phase=.Idle single="true">\n  <Idle rule=.Done>\n    <engine name="R">\n      <p/>\n    </engine>\n  </>\n  <Done rule=.Idle/>\n</>`));
     const ds = scopeMsgs(r);
     expect(ds.length).toBe(1);
-    expect(ds[0].message).toContain("`<engine>` here is within `<comp>`, a declaration not marked `single` (`single=…` takes no value (§66.13.3), so `<comp>` is not marked `single`), read as multi-instance (§66.13.3)");
+    expect(ds[0].message).toContain("`<engine>` here is within `<comp>`, a declaration not marked `single` (its `single=…` marks nothing: the modifier takes no value), read as multi-instance (§66.13.3)");
     expect(r.core).toBeFalsy();
   });
   test("`SINGLE` / `Single`: `single` is compared exactly — the component is multi-instance, and the message says so (repro stateSingle_up__engB; mutant R06)", () => {
@@ -393,20 +393,21 @@ describe("s489-parse-d-r1 LOW-A: a valued or wrong-case `single` — the multipl
       const r = front(prog(`<comp:Phase=.Idle ${w}>\n  <Idle rule=.Done>\n    <engine name="R">\n      <p/>\n    </engine>\n  </>\n  <Done rule=.Idle/>\n</>`));
       const ds = scopeMsgs(r);
       expect(ds.length).toBe(1);
-      expect(ds[0].message).toContain("`<engine>` here is within `<comp>`, a declaration not marked `single` (`" + w + "` is not the modifier `single`, which is compared exactly (§66.13.3), so `<comp>` is not marked `single`), read as multi-instance (§66.13.3)");
+      expect(ds[0].message).toContain("`<engine>` here is within `<comp>`, a declaration not marked `single` (its `" + w + "` marks nothing: the modifier `single` is compared exactly), read as multi-instance (§66.13.3)");
       expect(r.core).toBeFalsy();
     }
   });
   test("`SINGLE` on a `:struct` owner: its stray `<engine/>` is E-COMPONENT-ENGINE-SCOPE, not the one-instance E-DECL-STATE-CHILD (mutant R06)", () => {
     const d = stray(front(prog(`<cfg:struct SINGLE>\n  let <x:int=0/>\n  <engine/>\n</>`)));
     expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
-    expect(d.message).toContain("`<cfg>` is a declaration not marked `single` (`SINGLE` is not the modifier `single`, which is compared exactly (§66.13.3), so `<cfg>` is not marked `single`), read as multi-instance (§66.13.3)");
+    expect(d.message).toContain("`<cfg>` is a declaration not marked `single` (its `SINGLE` marks nothing: the modifier `single` is compared exactly), read as multi-instance (§66.13.3)");
   });
   test("no `single`-like word: no note", () => {
     const d = stray(front(prog(`<cfg:struct>\n  let <x:int=0/>\n  <engine/>\n</>`)));
     expect(d.message).toContain("`<cfg>` is a declaration not marked `single`, read as multi-instance (§66.13.3)");
     expect(d.message).not.toContain("takes no value");
     expect(d.message).not.toContain("compared exactly");
+    expect(d.message).not.toContain("marks nothing");
   });
 });
 
@@ -451,5 +452,85 @@ describe("s489-parse-d-r1 NIT-1 / NIT-2: a `single` declaration in a Marked plac
     const d = stray(front(prog(`<comp:Phase=.Idle>\n  <Idle rule=.Done>\n    <empty>\n      ${sInner}\n    </empty>\n  </>\n  <Done rule=.Idle/>\n</>`)));
     expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
     expect(d.message).toContain("`<sub>` is within `<comp>`, a declaration not marked `single`, read as multi-instance (§66.13.3)");
+  });
+});
+
+// ---- s489-parse-e (#2353 r1 S239 LOW-1 / NIT) ----------------------------------------------------------
+// 9. (LOW-1) multPlace decided "this body is the declaration's OWN" by NAME (`owner == tag`), so a
+//    same-named declaration nested in a body took the outer one's place and note ("`<card>` is a
+//    declaration not marked `single` (… `SINGLE` …)" of an inner `<card:struct single>`). Now by
+//    IDENTITY: `Mult.src` Decl + `at` (the opener's start), set only by declBodyMult's own-body returns.
+// 10. (NIT) the note on a `single`-like word that marks nothing never rides a declaration that IS marked
+//    (`<cfg:struct single SINGLE>`, reviewer mutant S10); one "not marked", one §66.13.3 cite; an `<each>`
+//    row is an explicit `src` kind (Row), not an empty owner.
+// the parse report at the stray `<engine/>` itself (analyze may also refuse a `single` child field there)
+const engineAt = (r) => {
+  const ds = errs(r).filter((d) => (d.code === "E-DECL-STATE-CHILD" || d.code === "E-COMPONENT-ENGINE-SCOPE") && d.message.startsWith("`<engine>` in "));
+  expect(ds.length).toBe(1);
+  expect(r.core).toBeFalsy();
+  return ds[0];
+};
+describe("s489-parse-e LOW-1: a same-named nested declaration is another declaration (identity, not name)", () => {
+  const within = (tag, owner, note) => "`<" + tag + ">` is within `<" + owner + ">`, a declaration not marked `single`" + note + ", read as multi-instance (§66.13.3)";
+  const upNote = " (its `SINGLE` marks nothing: the modifier `single` is compared exactly)";
+  test("repro-sameName-rendersUp: `<card … SINGLE/>` renders a `<card:struct single>` — the inner is WITHIN the outer", () => {
+    const d = stray(front(prog(`<card title:string SINGLE/>\nrenders <article>\n  <card:struct single>\n    <engine/>\n  </>\n</article>\n<*card/>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain(within("card", "card", upNote));
+    expect(d.message).not.toContain("`<card>` is a declaration");
+  });
+  test("repro-sameName-childUp: a same-named CHILD FIELD of a `SINGLE` owner", () => {
+    const d = engineAt(front(prog(`<cfg:struct SINGLE>\n  <cfg:struct single>\n    <engine/>\n  </>\n</>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain(within("cfg", "cfg", upNote));
+    expect(d.message).not.toContain("`<cfg>` is a declaration");
+  });
+  test("repro-sameName-rendersBare: an unmarked `<card>` renders a `<card:struct single>`", () => {
+    const d = stray(front(prog(`<card title:string/>\nrenders <article>\n  <card:struct single>\n    <engine/>\n  </>\n</article>\n<card title="a"/>`)));
+    expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
+    expect(d.message).toContain(within("card", "card", ""));
+    expect(d.message).not.toContain("`<card>` is a declaration");
+  });
+  test("a same-named child field of a `single` owner: within it, one instance", () => {
+    const d = stray(front(prog(`<cfg:struct single>\n  <cfg:struct>\n    <engine/>\n  </>\n</>`)));
+    expect(d.code).toBe("E-DECL-STATE-CHILD");
+    expect(d.message).toContain("`<cfg>` is within `<cfg>`, a declaration marked `single`, which has one instance, §66.13.4");
+  });
+  test("the declaration's OWN body still reads \"`<tag>` is a declaration …\"", () => {
+    const d = stray(front(prog(`<card:struct SINGLE>\n  <engine/>\n</>`)));
+    expect(d.message).toContain("`<card>` is a declaration not marked `single`" + upNote + ", read as multi-instance (§66.13.3)");
+  });
+});
+
+describe("s489-parse-e NIT: the note rides only a declaration that is NOT marked; one cite", () => {
+  test("`<cfg:struct single SINGLE>` / `SINGLE single` at the top level: marked `single`, no note (reviewer mutant S10)", () => {
+    for (const w of ["single SINGLE", "SINGLE single", "single Single", 'single single=""']) {
+      const d = stray(front(prog(`<cfg:struct ${w}>\n  <engine/>\n</>`)));
+      expect(d.code).toBe("E-DECL-STATE-CHILD");
+      expect(d.message).toContain("`<cfg>` is a declaration marked `single`, which has one instance, §66.13.4");
+      expect(d.message).not.toContain("marks nothing");
+      expect(d.message).not.toContain("not marked");
+    }
+  });
+  test("`<cfg:struct single SINGLE>` where multiplicity is not tracked (Marked): no note", () => {
+    const d = stray(front(prog(`\${\n  lift <div><cfg:struct single SINGLE>\n    <engine/>\n  </></div>;\n}`)));
+    expect(d.code).toBe("E-DECL-STATE-CHILD");
+    expect(d.message).toContain("`<cfg>` is a declaration marked `single`, §66.13.3; whether it stands inside N instances is not traced here.");
+    expect(d.message).not.toContain("marks nothing");
+  });
+  test("one \"not marked\" and one §66.13.3 in the multi-instance phrase", () => {
+    for (const w of ["SINGLE", 'single="x"']) {
+      const d = stray(front(prog(`<cfg:struct ${w}>\n  <engine/>\n</>`)));
+      const phrase = d.message.slice(0, d.message.indexOf(" — an `<engine>` element"));
+      expect(phrase.split("not marked").length - 1).toBe(1);
+      expect(phrase.split("§66.13.3").length - 1).toBe(1);
+    }
+  });
+  test("an `<each>` row names the per-row fix; a multi-instance declaration the component's", () => {
+    const row = stray(front(prog(`<each in=@items as it>\n  ${sInner}\n</each>`)));
+    expect(row.message).toContain("Per row, write an ordinary (non-`single`) declaration");
+    const comp = engineAt(front(prog(`<cfg:struct>\n  ${sInner}\n</>`)));
+    expect(comp.message).toContain("A component's machine is a child field with a transition graph");
+    expect(comp.message).not.toContain("Per row");
   });
 });

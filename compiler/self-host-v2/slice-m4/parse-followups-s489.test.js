@@ -182,3 +182,48 @@ describe("r1 NIT-1 — the multi-instance E-COMPONENT-ENGINE-SCOPE message quote
     expect(m).not.toContain("holds no `<engine>` element");
   });
 });
+
+// s489-parse-e (folded-next "`single={true}` in a declaration opener also gives E-STMT-MISSING-SEMICOLON"):
+// a `{…}` value on an attribute that is not an event handler is ONE expression (§5.2.4: "A value that
+// parses whole as ONE expression is one expression"; "A trailing `;` after the one expression … does not
+// make a second statement"). parseAttrValue read the braces as a statement list (parseBlock), and the one
+// expression drew E-STMT-MISSING-SEMICOLON — a second, wrong report beside the value's own refusal, and in
+// a declaration opener one that hid analyze's ("`single` is a bare modifier and takes no value"). The `;`
+// after that ONE expression is not owed (dropSemiAt); one owed inside it (a nested function body), or in
+// an event handler's statement list, still is. Every case stays refused.
+describe("s489-parse-e: a non-handler `{expr}` value owes no `;` (§5.2.4)", () => {
+  const semis = (src) => codes(src).filter((c) => c === "E-STMT-MISSING-SEMICOLON").length;
+  const app = (b) => `<program>\n${b}\n<p>x</p>\n</program>\n`;
+  test("`<cfg:struct single={true}>`: one report — analyze's valued-`single` refusal", () => {
+    const es = errs(app(`<cfg:struct single={true}>\n  <x:int=1/>\n</>`));
+    expect(es.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(es[0].message).toContain("`single` is a bare modifier and takes no value (§66.13.3)");
+  });
+  test("`<cfg:struct single={true}>` holding an `<engine/>`: the scope report, which says why `single={…}` marks nothing", () => {
+    const es = errs(app(`<cfg:struct single={true}>\n  <engine/>\n</>`));
+    expect(es.map((d) => d.code)).toEqual(["E-COMPONENT-ENGINE-SCOPE"]);
+    expect(es[0].message).toContain("(its `single=…` marks nothing: the modifier takes no value)");
+  });
+  test("`title={true}` / `{x}` / `{ f() }` / `{true;}` on an element: only the bootstrap's `{…}` refusal", () => {
+    for (const v of ["{true}", "{x}", "{ f() }", "{true;}", "{ @n + 1 }"]) {
+      const cs = codes(app(`<p title=${v}>x</p>`));
+      expect(semis(app(`<p title=${v}>x</p>`))).toBe(0);
+      expect(cs).toContain("E-BOOTSTRAP-UNSUPPORTED");
+    }
+  });
+  test("a declaration's braced own value: only E-DECL-OPENER-EXPR-UNPARENTHESIZED", () => {
+    expect(codes(app(`<v:int={1}/>`))).toEqual(["E-DECL-OPENER-EXPR-UNPARENTHESIZED"]);
+  });
+  test("a `;` owed INSIDE the one expression is still reported", () => {
+    const src = app(`<p title={ (() => { f() })() }>x</p>`);
+    expect(semis(src)).toBe(1);
+    const d = errs(src).find((x) => x.code === "E-STMT-MISSING-SEMICOLON");
+    expect(src.slice(d.span.start - 3, d.span.start)).toBe("f()");
+  });
+  test("an event handler's `{ … }` is a statement list: its last statement still owes `;`", () => {
+    expect(semis(app(`<button onclick={ f() }>x</button>`))).toBe(1);
+  });
+  test("two statements stay E-ATTR-MULTI-STATEMENT", () => {
+    expect(codes(app(`<p title={f(); 1}>x</p>`))).toContain("E-ATTR-MULTI-STATEMENT");
+  });
+});
