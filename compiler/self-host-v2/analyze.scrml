@@ -9897,20 +9897,6 @@ ${
     }
 
 
-    // The 1-based line of `offset` in `file` (its line starts, FileAst.lines), or 0 when the file is not among `files`.
-    fn lineInFiles(files: FileAst[], file: string, offset: int) -> int {
-        for (const f of files) {
-            if (f.path == file) {
-                let n: int = 0;
-                for (const st of f.lines) {
-                    if (st <= offset) n = n + 1;
-                }
-                return n;
-            }
-        }
-        return 0;
-    }
-
     fn fileErrs(files: FileAst[], path: string) -> ASpan[] {
         for (const f of files) {
             if (f.path == path) return f.errs;
@@ -10525,7 +10511,7 @@ ${
                 st = r.st;
                 single = true;
             } else if (d is given) {
-                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, hostNamesOf(files, ds.file), lineInFiles(files, ds.file, d.span.start), st);
+                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, hostNamesOf(files, ds.file), fileLineOf(files, ds.file, d.span.start), st);
                 fields = r2.fs;
                 st = r2.st;
                 single = isSingle(d.mods);
@@ -45551,6 +45537,7 @@ ${
                  refines: ts.refines.concat([{ nid: nid, base: top.base, pred: top.pred, what: what, file: file, offset: offset }]), takes: ts.takes };
     }
 
+    // The 1-based line of `offset` in `file` (its line starts, FileAst.lines), or 0 when the file is not among `files`.
     fn fileLineOf(files: FileAst[], file: string, offset: int) -> int {
         for (const f of files) {
             if (f.path == file) {
@@ -50605,9 +50592,13 @@ ${
         const inner: Type | not = maybeInner(t);
         if (inner is given) {
             if (isTextPrimitive(env, inner)) return report(ts, env, s.span, "E-OPERAND-NOT-NARROWED", "a template slot holds a `" + typeName(t) + "` — it may be `not`, which has no text; narrow it first (`if (x is given) { … }`) (§14.13.2, S440 Gotcha Q3)");
+            const iw: string = instTextWhat(env, t, inner, true);
+            if (iw != "") return notTextFix(env, s, iw, instTextFix(env, inner), ts);
             return notText(env, s, "a `" + typeName(t) + "`", ts);
         }
         if (isTextPrimitive(env, t)) return ts;
+        const w: string = instTextWhat(env, t, t, false);
+        if (w != "") return notTextFix(env, s, w, instTextFix(env, t), ts);
         return notText(env, s, textWhat(env, t), ts);
     }
 
@@ -50624,7 +50615,39 @@ ${
     }
 
     fn notText(env: TEnv, s: AExpr, what: string, ts: TypeState) -> TypeState {
-        return report(ts, env, s.span, "E-TEXT-NON-PRIMITIVE", "a template slot is text, and this is " + what + " — only a `string`, `int`, `number`, `bool` or unit enum value has one honest text (§14.13.2). Interpolate a field (`p.name`), a `scrml:format` call, or show it with `log()`");
+        return notTextFix(env, s, what, "Interpolate a field (`p.name`)", ts);
+    }
+
+    fn notTextFix(env: TEnv, s: AExpr, what: string, fix: string, ts: TypeState) -> TypeState {
+        return report(ts, env, s.span, "E-TEXT-NON-PRIMITIVE", "a template slot is text, and this is " + what + " — only a `string`, `int`, `number`, `bool` or unit enum value has one honest text (§14.13.2). " + fix + ", a `scrml:format` call, or show it with `log()`");
+    }
+
+    // s489 lane s489-analyze-g-r1 (#2364 review NIT) — a value typed as a user declaration (its instance) in a text
+    // sink, worded alike in markup text (markupTextKnown) and a template slot (textKnown): "an instance of `<x>`"
+    // (eqDecl: a named shared instance is labelled by the declaration it names), also when it may be `not` (`maybe`:
+    // `t` is a `x | not`, `u` its inner `x`); "" when `u` is no declaration's type.
+    fn instTextWhat(env: TEnv, t: Type, u: Type, maybe: boolean) -> string {
+        const ds: Sym | not = namedOf(u);
+        if (ds is not) return "";
+        if (!isDeclSym(env, ds)) return "";
+        const inst: string = "an instance of `<" + eqDecl(env, ds).hint + ">` (a declaration's instance is the struct of its fields, §66.2.2)";
+        if (maybe) return "a `" + typeName(t) + "` — " + inst + ", or `not`";
+        return inst;
+    }
+
+    // The fix for instTextWhat: name a field the declaration really has — its first field other than its own value —
+    // or, when none is known (a cycle of named instances, a declaration with no such field), "one of its fields".
+    // Before, it always said `@x.n`, a field and a name the program may not have.
+    fn instTextFix(env: TEnv, u: Type) -> string {
+        const ds: Sym | not = namedOf(u);
+        if (ds is not) return "Interpolate one of its fields";
+        const ix: int = declIxOf(env.t.decls, eqDecl(env, ds));
+        if (ix < 0) return "Interpolate one of its fields";
+        const d: DeclInfo = env.t.decls[ix];
+        for (const f of d.fields) {
+            if (!isOwnField(d, f)) return "Interpolate one of its fields (such as `" + f.sym.hint + "`)";
+        }
+        return "Interpolate one of its fields";
     }
 
     fn maybeSpreadHint(t: Type) -> string {
@@ -53097,17 +53120,20 @@ ${
         if (inner is given) u = inner;
         if (isTextPrimitive(env, u)) return ts;
         let what: string = textWhat(env, u);
+        if (inner is given) what = "a `" + typeName(t) + "`";
         let fix: string = "Interpolate a field (`p.name`)";
         const ds: Sym | not = namedOf(u);
         if (ds is given) {
             // O19 (refused where it is declared, E-DECL-OWN-VALUE-BESIDE-FIELDS): not again at the read
             if (declO19(env, ds)) return ts;
-            if (isDeclSym(env, ds)) {
-                what = "an instance of `<" + eqDecl(env, ds).hint + ">` (a declaration's instance is the struct of its fields, §66.2.2)";
-                fix = "Interpolate one of its fields (`@x.n`)";
+            let maybe: boolean = false;
+            if (inner is given) maybe = true;
+            const iw: string = instTextWhat(env, t, u, maybe);
+            if (iw != "") {
+                what = iw;
+                fix = instTextFix(env, u);
             }
         }
-        if (inner is given) what = "a `" + typeName(t) + "`";
         return report(ts, env, x.span, "E-TEXT-NON-PRIMITIVE", "markup text `${…}` is text, and this is " + what + " — only a `string`, `int`, `number`, `bool` or unit enum value has one honest text (§14.13.2). " + fix + ", a `scrml:format` call, or show it with `log()`");
     }
 

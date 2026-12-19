@@ -50,13 +50,9 @@ const ENUM = `type Phase:enum = { Idle, Done }`;
 
 // the `<engine>` element's own scope report (s489-parse-d a12), at its opener
 const elemScope = (d) => /^`<[A-Za-z]+>` here is within /.test(d.message);
-// analyze's report of a bare-`single` FIELD inside a multi-instance owner (userFields / nestedEngineDiags), at the
-// field's opener — not the stray's. s489-analyze-g: a valued `single=…` owner is multi-instance to analyze too
-// (isSingle), so `<cfg:struct single=""><sub:struct single><engine/>…` carries it as the bare-multi owner does.
-const singleField = (d) => /^`<[A-Za-z]+ … single>` is a `single` declaration inside /.test(d.message);
 // the `<engine>` stray's report, at the inner `<engine/>` (one per file here)
 const stray = (r) => {
-  const ds = errs(r).filter((d) => (d.code === "E-DECL-STATE-CHILD" || d.code === "E-COMPONENT-ENGINE-SCOPE") && !elemScope(d) && !singleField(d));
+  const ds = errs(r).filter((d) => (d.code === "E-DECL-STATE-CHILD" || d.code === "E-COMPONENT-ENGINE-SCOPE") && !elemScope(d));
   expect(ds.length).toBe(1);
   expect(r.core).toBeFalsy();
   return ds[0];
@@ -381,7 +377,16 @@ describe("s489-parse-d: a valued `single=` is no `single` marking (#2332 r2 NIT)
 // ---- s489-parse-d-r1 (#2353 S239 fix round) ---------------------------------------------------------
 describe("s489-parse-d-r1 LOW-A: a valued or wrong-case `single` — the multiplicity message says why it marks nothing", () => {
   test("`single=\"\"` on an owner, a child field's stray `<engine/>` (repro declSingle_q__sDeclEng)", () => {
-    const d = stray(front(prog(`<cfg:struct single="">\n  <sub:struct single>\n    <engine/>\n  </>\n</>`)));
+    // s489-analyze-g: a valued `single=…` owner is multi-instance to analyze too (isSingle), so the bare-`single`
+    // FIELD `<sub>` inside it also gets analyze's own report at the field's opener (userFields / nestedEngineDiags),
+    // as under a bare multi-instance owner. Scoped to this test: that report is set aside here, and pinned present.
+    const r = front(prog(`<cfg:struct single="">\n  <sub:struct single>\n    <engine/>\n  </>\n</>`));
+    const singleField = (x) => /^`<[A-Za-z]+ … single>` is a `single` declaration inside /.test(x.message);
+    expect(errs(r).filter((x) => x.code === "E-COMPONENT-ENGINE-SCOPE" && singleField(x)).length).toBe(1);
+    const ds = errs(r).filter((x) => (x.code === "E-DECL-STATE-CHILD" || x.code === "E-COMPONENT-ENGINE-SCOPE") && !elemScope(x) && !singleField(x));
+    expect(ds.length).toBe(1);
+    expect(r.core).toBeFalsy();
+    const d = ds[0];
     expect(d.code).toBe("E-COMPONENT-ENGINE-SCOPE");
     expect(d.message).toContain("`<sub>` is within `<cfg>`, a declaration not marked `single` (`single=…` takes no value (§66.13.3), so `<cfg>` is not marked `single`), read as multi-instance (§66.13.3)");
   });

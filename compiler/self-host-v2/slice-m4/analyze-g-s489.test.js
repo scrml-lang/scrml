@@ -47,7 +47,7 @@ describe("a declaration's instance in markup text is E-TEXT-NON-PRIMITIVE (§14.
   test("`${@x}`, `x` a `:struct` container: refused, named as the instance, with the field fix", () => {
     const m = one(prog(X + "<p>${@x}</p>"), "@x");
     expect(m).toContain("markup text `${…}` is text, and this is an instance of `<x>` (a declaration's instance is the struct of its fields, §66.2.2)");
-    expect(m).toContain("Interpolate one of its fields (`@x.n`)");
+    expect(m).toContain("Interpolate one of its fields (such as `n`)");
   });
   test("a declaration with typed attributes, a `single` container, an `as=` handle, an imported declaration", () => {
     one(prog("<sw color:string=\"red\"/>\n<p>${@sw}</p>"), "@sw");
@@ -61,7 +61,7 @@ describe("a declaration's instance in markup text is E-TEXT-NON-PRIMITIVE (§14.
   });
   test("through a choice, a `T | not`, and a markup gather's `lift`", () => {
     one("<counter:struct>\nlet <n:int=0/>\n</>\nrenders <span>${n}</span>\n" + prog("let <b:bool=true/>\n<p>${@b ? @counter : \"x\"}</p>"), "@b ? @counter : \"x\"");
-    expect(one(prog(X + "let <ok:bool=true/>\n<p>${@ok ? @x : not}</p>"), "@ok ? @x : not")).toContain("this is a `x | not`");
+    expect(one(prog(X + "let <ok:bool=true/>\n<p>${@ok ? @x : not}</p>"), "@ok ? @x : not")).toContain("this is a `x | not` — an instance of `<x>` (a declaration's instance is the struct of its fields, §66.2.2), or `not`");
     expect(codes(prog(X + "<ul>${ for (const i of [1, 2]) { lift @x; } }</ul>"))).toEqual([TXT]);
   });
   test("a named shared instance is labelled by the declaration it names, beside the form's own refusal", () => {
@@ -161,5 +161,79 @@ describe("E-EQ-001 names the operator as written", () => {
   test("control — `==` keeps its wording", () => {
     expect(msg("1 == \"s\"")).toStartWith("`==` compares values of one type, and this is `int` with `string`");
     expect(msg("@x == .A", "type Other:enum = { A, B }\n" + X)).toContain("compare a field (`@x.f == …`)");
+  });
+});
+
+// ---- s489-analyze-g-r1 (#2364 S239 fix round) ------------------------------------------------------------------
+// NIT — the E-TEXT-NON-PRIMITIVE fix named `@x.n` whatever the declaration: a field and a name the program may not
+// have. It now names the declaration's first field (other than its own value), or says "one of its fields"; the
+// `| not` form keeps "an instance of `<x>`"; a template slot is worded as markup text (instTextWhat / instTextFix).
+describe("r1: the E-TEXT-NON-PRIMITIVE wording for a declaration's instance names a real field", () => {
+  const txt = (src) => {
+    const r = errs(src).filter((d) => d.code === TXT);
+    expect(r.length).toBe(1);
+    return r[0].message;
+  };
+  test("the first field: a typed attribute, a child field; none: \"one of its fields\"", () => {
+    const a = txt(prog("<sw color:string=\"red\" size:int=1/>\n<p>${@sw}</p>"));
+    expect(a).toContain("Interpolate one of its fields (such as `color`), a `scrml:format` call");
+    const c = txt(prog("<cfg:struct>\nlet <title:string=\"t\"/>\nlet <n:int=0/>\n</>\n<p>${@cfg}</p>"));
+    expect(c).toContain("Interpolate one of its fields (such as `title`), a `scrml:format` call");
+    const e = txt(prog("<e:struct>\n</>\n<p>${@e}</p>"));
+    expect(e).toContain("Interpolate one of its fields, a `scrml:format` call");
+    for (const m of [a, c, e]) expect(m).not.toContain("@x.n");
+  });
+  test("a `T | not` (`as=` handle of a conditional instance) keeps \"an instance of `<card>`\" and names `t`", () => {
+    const m = txt("<card t:string=\"x\">\n</>\nrenders <p>${t}</p>\n" + prog("let <b:bool=true/>\n<card if=(@b) as=c1/>\n<p>${@c1}</p>"));
+    expect(m).toContain("this is a `card | not` — an instance of `<card>` (a declaration's instance is the struct of its fields, §66.2.2), or `not`");
+    expect(m).toContain("(such as `t`)");
+  });
+  test("a template slot is worded as markup text: the instance of the declaration a named instance names (mutant M8)", () => {
+    const SW = "<swatch:struct>\nlet <n:int=0/>\n</>\n<accent:swatch/>\n";
+    const m = txt(SW + prog("${ fn f(x: accent) -> string { return `v=${x}`; } }\n<p>x</p>"));
+    expect(m).toContain("a template slot is text, and this is an instance of `<swatch>` (a declaration's instance is the struct of its fields, §66.2.2)");
+    expect(m).toContain("Interpolate one of its fields (such as `n`)");
+    // markup text — `${@accent}` names `<swatch>`, the declaration `accent` is an instance of
+    expect(txt(prog(SW + "<p>${@accent}</p>"))).toContain("this is an instance of `<swatch>`");
+    expect(txt(SW + prog("<each in=[@accent] as a>\n<p>${a}</p>\n</each>"))).toContain("this is an instance of `<swatch>`");
+  });
+  test("control — a `type P:struct` value keeps the struct wording in both sinks", () => {
+    const T = "type P:struct = { name: string }\n";
+    expect(txt(prog(T + "${ const p: P = { name: \"a\" }; const s: string = `v=${p}`; }\n<p>x</p>"))).toContain("this is a `P` value (a struct or an instance) — only a `string`");
+  });
+});
+
+// LOW pins for the reviewer's surviving mutants (M2, M3, M7).
+describe("r1: pins for valuedSingleDiags and the cycle representative", () => {
+  const VAL = "`single=` — `single` is a bare modifier and takes no value (§66.13.3)";
+  // M2 — valuedSingleDiags recurses: a valued `single=` two levels below an owner that holds a parse error
+  // (here parse's E-COMPONENT-ENGINE-SCOPE for the `<engine/>`, inside `<cfg>`) is still refused, at its own line.
+  test("a valued `single=` at depth 2 / 3 below an owner holding an error is still refused where written", () => {
+    for (const [src, lines] of [
+      [prog("<cfg:struct single=\"false\">\n<a:struct>\n<sub:struct single=\"x\">\n<engine/>\n</>\n</>\n</>\n<p>x</p>"), [2, 4]],
+      [prog("<cfg:struct single=\"false\">\n<a:struct>\n<b:struct>\n<sub:struct single=\"x\">\n<engine/>\n</>\n</>\n</>\n</>\n<p>x</p>"), [2, 5]],
+    ]) {
+      const v = errs(src).filter((d) => d.code === U && d.message.includes(VAL));
+      expect(v.map((d) => lineOf(src, d))).toEqual(lines);
+    }
+  });
+  // M3 — the `!hasErrIn(errs, a.span)` guard: a `single=` whose own value holds the parse error is recovery debris
+  // (Rule C) — only the parse errors and the stray's scope report, no valued-word refusal.
+  test("`single=(1 +)` (the error in the word's own value): no valued-`single=` refusal", () => {
+    for (const v of ["single=(1 +)", "single={1 +}"]) {
+      const r = errs(prog(`<cfg:struct ${v}>\n<engine/>\n</>\n<p>x</p>`));
+      expect(r.filter((d) => d.message.includes(VAL)).length).toBe(0);
+      expect(r.map((d) => d.code)).toEqual(["E-PARSE-EXPR", "E-PARSE-EXPECTED", E]);
+    }
+  });
+  // M7 — a ring of named instances is answered by its lowest-id member, whichever member is read.
+  test("a ring `<a:b/> <b:c/> <c:a/>`: `${@b}` and `${@c}` are each an instance of `<a>`", () => {
+    const RING = "<a:b/>\n<b:c/>\n<c:a/>\n";
+    for (const at of ["@b", "@c"]) {
+      const m = errs(RING + prog(`<p>\${${at}}</p>`)).filter((d) => d.code === TXT);
+      expect(m.length).toBe(1);
+      expect(m[0].message).toContain("this is an instance of `<a>` (a declaration's instance is the struct of its fields, §66.2.2)");
+      expect(m[0].message).toContain("Interpolate one of its fields, a `scrml:format` call");
+    }
   });
 });
