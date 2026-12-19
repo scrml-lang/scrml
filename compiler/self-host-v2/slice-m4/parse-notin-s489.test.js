@@ -312,11 +312,13 @@ describe("#2366 r1 NIT-1 — reviewer shapes M1 M3 M5 M7 M9 M10 pinned (head of 
   });
 });
 
-describe("unchanged here — name resolution's (analyze): `this`, `arguments`, `Promise` as a bare value", () => {
-  test("they keep their pre-S489 codes (owed: g-boot-notin-codes-s489)", () => {
-    expect(errs(fnBody("const v = this;")).map((d) => d.code)).toEqual(["E-SCOPE-001"]);
-    expect(errs(fnBody("const v = arguments;")).map((d) => d.code)).toEqual(["E-SCOPE-001"]);
-    expect(errs(fnBody("const v = Promise.resolve(1);")).map((d) => d.code)).toEqual([UNS]);
+describe("not this lane's — name resolution's (analyze): `this`, `arguments`, `Promise` as a bare value", () => {
+  // r2: built by lane s489-analyze-h (#2374, merged into this branch at ce40651e8) — before it they were
+  // E-SCOPE-001 / E-SCOPE-001 / E-BOOTSTRAP-UNSUPPORTED (this pin then read "unchanged here")
+  test("each is its own Amendment S489 code, from analyze (#2374)", () => {
+    expect(errs(fnBody("const v = this;")).map((d) => d.code)).toEqual(["E-THIS-NOT-IN-SCRML"]);
+    expect(errs(fnBody("const v = arguments;")).map((d) => d.code)).toEqual(["E-ARGUMENTS-NOT-IN-SCRML"]);
+    expect(errs(fnBody("const v = Promise.resolve(1);")).map((d) => d.code)).toEqual([PROM]);
   });
 });
 
@@ -346,8 +348,8 @@ describe("r1 MED-1 — `var` / `with` FIRST in a markup-nested `${ }`: one repor
     expect(shown(P("<div>${ with (o) { g(1); } }</div>"))).toEqual([WITH + "@with"]);
     expect(shown(P("<div>${ let x = 1; with (o) { g(1); } }</div>"))).toEqual([WITH + "@with"]);
   });
-  test("a `with` beside another statement: the nested block's statement refusal still names the run (green on d4db5815d only for the `let`-first form)", () => {
-    expect(shown(P("<div>${ with (o) { g(1); } g(2); }</div>"))).toEqual([WITH + "@with", UNS + "@with (o) { g(1); } g(2)"]);
+  test("a `with` beside another statement: the nested block's statement refusal still names the run — from its first statement not already refused (r2 LOW-1: was `@with (o) { g(1); } g(2)`)", () => {
+    expect(shown(P("<div>${ with (o) { g(1); } g(2); }</div>"))).toEqual([WITH + "@with", UNS + "@g(2)"]);
   });
   test("`${ with }` / `${ var }` with nothing a declaration needs after them stay interpolations (no new report)", () => {
     expect(errs(P("<p>${ with }</p>")).map((d) => d.code)).not.toContain(WITH);
@@ -423,5 +425,137 @@ describe("r1 LOW-1 — F2: `{ async m() { } }` keeps both reports where the `asy
 describe("r1 NIT-3 — the O11 path: `<v:int=new Promise(g)/>` (green on d4db5815d)", () => {
   test("E-PROMISE-NOT-IN-SCRML at the name, and the opener's E-DECL-OPENER-EXPR-UNPARENTHESIZED kept", () => {
     expect(shown(P("<v:int=new Promise(g)/>\n<p>x</p>"))).toEqual([PROM + "@Promise", "E-DECL-OPENER-EXPR-UNPARENTHESIZED@new Promise(g)"]);
+  });
+});
+
+// ---- r2 (PR #2375 r1 review, fix round) — red on 2cd27a3b3 unless a test says otherwise ----
+// Reviewer repros: ~/.cache/scrml/review/s489-2375rev-r1/repro/; the lane's probe set:
+// ~/.cache/scrml/review/s489-parse-g-r2/t/gen.py.
+
+const AWAIT = "E-AWAIT-NOT-IN-SCRML", ASYNC = "E-ASYNC-NOT-IN-SCRML";
+const PRE = "<n:int=1/>\n${\nfunction g(a: int) -> int { return a; }\n}\n";
+
+describe("r2 LOW-1 — after a `with` in a markup-nested `${ }`, the next refused statement keeps its named code", () => {
+  // what each statement reports after `let z = 1;` (its twin) — after `with (g) { }` it is that, plus the one E-WITH
+  const NEXT = {
+    await: ["await g(1);", [AWAIT + "@await"]],
+    switch: ["switch (n) { }", ["E-SWITCH-FORBIDDEN@switch (n) {"]],
+    try: ["try { } catch (e) { }", ["E-TRY-NOT-IN-SCRML@try {", "E-TRY-NOT-IN-SCRML@} catch (e) {"]],
+    throw: ["throw 1;", ["E-THROW-NOT-IN-SCRML@throw"]],
+    "async function": ["async function h() { }", [ASYNC + "@async"]],
+    "for await": ["for await (const x of xs) { }", ["E-FOR-AWAIT-NOT-IN-SCRML@for await (const x of xs) {"]],
+  };
+  for (const [k, [s, named]] of Object.entries(NEXT)) {
+    test(`\`with (g) { } ${k}\` — one line and across lines, as the \`let\` twin plus E-WITH`, () => {
+      expect(shown(P(PRE + `<div>\${ let z = 1; ${s} }</div>`))).toEqual(named);
+      expect(shown(P(PRE + `<div>\${ with (g) { } ${s} }</div>`))).toEqual([WITH + "@with", ...named]);
+      expect(shown(P(PRE + `<div>\n\${\nwith (g) { }\n${s}\n}\n</div>`))).toEqual([WITH + "@with", ...named]);
+    });
+  }
+  test("`class` on its own line (a same-line `class K { }` reads as the `let` twin reads it)", () => {
+    expect(shown(P(PRE + "<div>\n${\nwith (g) { }\nclass K { }\n}\n</div>"))).toEqual([WITH + "@with", "E-CLASS-NOT-IN-SCRML@class K"]);
+  });
+  test("in `<p>` text and an `<each>` body; and a braceless `with` and two `with`s first", () => {
+    expect(shown(P(PRE + "<p>a ${ with (g) { } await g(1); } b</p>"))).toEqual([WITH + "@with", AWAIT + "@await"]);
+    expect(shown(P("<xs:int[]=([1])/>\n" + PRE + "<each in=@xs as=\"r\">${ with (g) { } await g(1); }</each>"))).toEqual([WITH + "@with", AWAIT + "@await"]);
+    expect(shown(P(PRE + "<div>${ with (g) g(1); await g(1); }</div>"))).toEqual([WITH + "@with", AWAIT + "@await"]);
+    expect(shown(P(PRE + "<div>${ with (g) { } with (g) { } await g(1); }</div>"))).toEqual([WITH + "@with", WITH + "@with", AWAIT + "@await"]);
+  });
+  test("a refusal read whole arms no cascade guard: the statements after it are judged for `;` and effect", () => {
+    expect(shown(fnBody("with (g) { } n;"))).toEqual([WITH + "@with", "E-STMT-NO-EFFECT@n"]);
+    expect(shown(fnBody("with (g) { }\n  g(1)\n  g(2);"))).toEqual([WITH + "@with", "E-STMT-MISSING-SEMICOLON@"]);
+    expect(shown(fnBody("void 0;\n  g(1)\n  g(2);"))).toEqual([VOID + "@void", "E-STMT-MISSING-SEMICOLON@"]);
+  });
+});
+
+describe("r2 LOW-2 — `void await x` / `delete await x`: E-VOID / E-DELETE beside the `await` row's E-AWAIT", () => {
+  const forms = {
+    statement: fnBody("void await n;"),
+    "statement, a call operand": fnBody("void await g(1);"),
+    "statement, split": fnBody("void await\n  n;"),
+    initializer: fnBody("const v = void await n;"),
+    return: fnBody("return void await n;"),
+    argument: fnBody("g(void await n);"),
+    "conditional branch": fnBody("const v = n > 0 ? 1 : void await n;"),
+    interpolation: P("<n:int=1/>\n<p>${ void await @n }</p>"),
+    "parenthesized opener": P("<n:int=1/>\n<v:int=(void await @n)/>\n<p>x</p>"),
+    "logic-block top": P("${\nlet r = void await 1;\n}\n<p>x</p>"),
+    "markup-nested statement": P("<n:int=1/>\n<div>${ let z = 1; void await z; }</div>"),
+  };
+  for (const [k, src] of Object.entries(forms)) {
+    test(`${k}`, () => {
+      expect(shown(src)).toEqual([VOID + "@void", AWAIT + "@await"]);
+    });
+  }
+  test("`delete await x` as a statement and an initializer", () => {
+    expect(shown(fnBody("delete await n;"))).toEqual([DEL + "@delete", AWAIT + "@await"]);
+    expect(shown(fnBody("const v = delete await n;"))).toEqual([DEL + "@delete", AWAIT + "@await"]);
+  });
+  test("a `void` / `new Promise(…)` statement takes its `;` (its placeholder is no misreading)", () => {
+    expect(shown(fnBody("void 0\n  g(1);"))).toEqual([VOID + "@void", "E-STMT-MISSING-SEMICOLON@"]);
+    expect(shown(fnBody("new Promise(g)\n  g(1);"))).toEqual([PROM + "@Promise", "E-STMT-MISSING-SEMICOLON@"]);
+  });
+  test("where it does not hold (recorded, g-boot-notin-codes-s489 limit 5; green on 2cd27a3b3): `^{}`, a bare opener, a body-top line, an operand split inside a group", () => {
+    expect(shown(fnBody("^{ void await 1; }"))).toEqual([VOID + "@void"]);
+    expect(shown(P("<v:int=void await 1/>\n<p>x</p>"))).toEqual([AWAIT + "@await"]);
+    expect(shown(P("<n:int=1/>\nvoid await @n;\n<p>x</p>"))).toEqual([AWAIT + "@await"]);
+    expect(shown(fnBody("g(void await\n  n);"))).toEqual([VOID + "@void", "E-PARSE-EXPECTED@n", "E-PARSE-EXPR@)"]);
+  });
+});
+
+describe("r2 LOW-4 — `async get` / `async set` / `async [k]()` in an object literal: E-OBJECT-METHOD + E-ASYNC, the body a function's", () => {
+  const forms = {
+    "async get a()": ["async get a() { return 1; }", [OBJ + "@get", ASYNC + "@async"]],
+    "async set a(v)": ["async set a(v) { }", [OBJ + "@set", ASYNC + "@async"]],
+    "async [s]()": ["async [s]() { return 1; }", [ASYNC + "@async", OBJ + "@["]],
+    "async *[s]()": ["async *[s]() { }", [ASYNC + "@async", OBJ + "@*"]],
+    "async get [s]()": ["async get [s]() { return 1; }", [ASYNC + "@async", OBJ + "@get"]],
+  };
+  for (const [k, [m, want]] of Object.entries(forms)) {
+    test(`\`{ ${k} {…} }\` as an initializer and an argument — no E-STMT-RETURN-OUTSIDE-FUNCTION`, () => {
+      expect(shown(fnBody(`const v = { ${m} };`))).toEqual(want);
+      expect(shown(fnBody(`g({ ${m} });`))).toEqual(want);
+    });
+  }
+  test("a getter and a setter of one name: two members, two pairs, no duplicate key", () => {
+    expect(shown(fnBody("const v = { async get a() { return 1; }, async set a(v) { } };"))).toEqual([OBJ + "@get", OBJ + "@set", ASYNC + "@async", ASYNC + "@async"]);
+  });
+  test("not a method (green on 2cd27a3b3): `{ async: 1 }`, `{ async get }`", () => {
+    expect(shown(fnBody("const v = { async: 1 };"))).toEqual([ASYNC + "@async"]);
+    expect(shown(fnBody("const v = { async get };"))).toEqual([ASYNC + "@async"]);
+  });
+});
+
+describe("r2 NIT-1 — a nested conditional before `void {…}`: its `:` pairs with its own `?`, the outer `?` is still open", () => {
+  for (const e of ["n > 0 ? n > 1 ? (1) : (2) : void {}", "n > 0 ? n > 1 ? n > 2 ? (1) : (2) : (3) : void {}", "n > 0 ? n > 1 ? g(1) : g(2) : void {}"]) {
+    test(`\`${e}\`: one E-VOID-NOT-IN-SCRML`, () => {
+      expect(shown(fnBody(`const v = ${e};`))).toEqual([VOID + "@void"]);
+    });
+  }
+  test("`delete {}` there too; an annotation after a whole conditional keeps its reports", () => {
+    expect(shown(fnBody("const v = n > 0 ? n > 1 ? (1) : (2) : delete {};"))).toEqual([DEL + "@delete"]);
+    expect(errs(fnBody("const v = n > 0 ? n > 1 ? 1 : 2 : (a: int): void {};")).map((d) => d.code)).not.toContain(VOID);
+  });
+  test("the scan counts only depth-0 `:` (mutant R11 re-expressed): a group holding a field's `:` is skipped whole", () => {
+    // (the struct literal's own E-TYPE-STRUCT-CONTEXT is analyze's, unrelated; the mutant reads the
+    // `:` inside the group, pairs the `?` with it and takes `void {}` for type text: no E-VOID)
+    expect(shown(fnBody("const v = n > 0 ? g({ a: 1 }) : void {};"))).toEqual([VOID + "@void", "E-TYPE-STRUCT-CONTEXT@{ a: 1 }"]);
+  });
+});
+
+describe("r2 LOW-3 — the r1 reviewer's surviving mutants M9 / M10 / M11 / R11, pinned (green on 2cd27a3b3)", () => {
+  test("M10: E-VOID survives the `async` / `await` row on its line (refusals.scrml parseNamedNotIn)", () => {
+    expect(shown(fnBody("const v = { async m() { void 0; } };"))).toEqual([OBJ + "@m", VOID + "@void", ASYNC + "@async"]);
+    expect(shown(fnBody("await void g(1);"))).toEqual([VOID + "@void", AWAIT + "@await"]);
+    expect(shown(fnBody("void (await g(1));"))).toEqual([VOID + "@void", AWAIT + "@await"]);
+  });
+  test("M9: `new Promise(async (r) => {})` keeps E-PROMISE beside the `async` row's E-ASYNC", () => {
+    expect(shown(fnBody("const p = new Promise(async (r) => {});"))).toEqual([PROM + "@Promise", ASYNC + "@async"]);
+  });
+  test("M11: `<p>${ with⏎(g) { } }</p>` — the line break after `with` still opens the nested block: one E-WITH", () => {
+    expect(shown(P(PRE + "<p>${ with\n(g) { } }</p>"))).toEqual([WITH + "@with"]);
+  });
+  test("R11: `n > 0 ? (n > 1 ? 1 : 2) : void {}` — one E-VOID", () => {
+    expect(shown(fnBody("const v = n > 0 ? (n > 1 ? 1 : 2) : void {};"))).toEqual([VOID + "@void"]);
   });
 });
