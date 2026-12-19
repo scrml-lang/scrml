@@ -5965,6 +5965,12 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
     };
     // a closer pairing no opener (or one of another kind) before `=`: every run before it reads (fail closed)
     refused("handler: unpaired closer", B("g(1); v ] = s"), HIDDEN);
+    // the misread prefix on its own line (the r1 sweep's `ifblk_nl`): impl#1 holds the rest of the body as a STRING
+    // whose re-joined text spells the line breaks `\n` — read with them as line breaks, the `[` after one opens a
+    // pattern, not an index of `.test(s)`
+    for (const re of ["\\/\\/'", "\\/\\('", "\\/\\/\""]) {
+      refused(`misread prefix, line breaks: /${re}/`, P(`\${ function h(s) { if (s) { s.trim() } /${re}/.test(s)\n [a, v] = s\n s.trim() } }`), HIDDEN);
+    }
     for (const [label, s] of Object.entries(shapes)) {
       refused(`handler: ${label}`, B(s), HIDDEN);
       refused(`misread prefix: ${label}`, F(s), HIDDEN);

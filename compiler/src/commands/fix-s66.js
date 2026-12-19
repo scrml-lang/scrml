@@ -1026,10 +1026,12 @@ const ID_RUN = /[\p{ID_Continue}$\u200C\u200D]+/gu;
  * U+10FFFF as a space), any other `\c` as a space (`supersetTextBinders`; the arm and escaped-identifier
  * readings of a whole file).
  */
-function decodeEscapes(raw) {
+function decodeEscapes(raw, lineEscapes = false) {
   return String(raw ?? "").replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[\s\S]?)/g, (m, a, b, c) => {
     const hex = a ?? b ?? c;
-    if (hex === undefined) return " ";
+    // `lineEscapes` (#2356 r1): `\n` / `\r` as the line break they spell — impl#1's re-joined text of a run it
+    // misread as a string holds the source's line breaks as those escapes
+    if (hex === undefined) return lineEscapes && (m === "\\n" || m === "\\r") ? (m === "\\n" ? "\n" : "\r") : " ";
     const cp = parseInt(hex, 16);
     return cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
   });
@@ -1061,7 +1063,16 @@ function decodeEscapes(raw) {
  * `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
  */
 function supersetTextBinders(raw) {
-  const text = decodeEscapes(raw);
+  const names = supersetDecodedBinders(decodeEscapes(raw));
+  // #2356 r1: impl#1's text of a misread run holds the source's line breaks as `\n` / `\r` escapes, and a line
+  // break decides readings here (a `[` after one is a pattern, not an index — `.test(s)\n[a, v] = s`; a `//`
+  // comment ends at one): the text is read a second time with them decoded as line breaks (a union — more names)
+  if (/\\[nr]/.test(String(raw ?? ""))) for (const n of supersetDecodedBinders(decodeEscapes(raw, true))) names.add(n);
+  return names;
+}
+
+/** `supersetTextBinders` over one decoded TEXT. */
+function supersetDecodedBinders(text) {
   const names = new Set();
   const skip = spaceCommentSkipper(text);
   const isMember = memberReader(text);
