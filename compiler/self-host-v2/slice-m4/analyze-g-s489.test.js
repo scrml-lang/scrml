@@ -155,12 +155,12 @@ describe("E-EQ-001 names the operator as written", () => {
     expect(msg("1 != \"s\"")).toStartWith("`!=` compares values of one type, and this is `int` with `string`");
     const m = msg("@x != .A", "type Other:enum = { A, B }\n" + X);
     expect(m).toStartWith("`!=` compares values of one type, and this is an instance of `<x>` with `Other`");
-    expect(m).toContain("compare a field (`@x.f != …`)");
+    expect(m).toContain("compare a field (`@x.n != …`)");
     expect(msg("(@ok ? 1 : \"s\") != 1", "let <ok:bool=true/>\n")).toStartWith("`!=` compares values of one type, and one side may be `string`");
   });
   test("control — `==` keeps its wording", () => {
     expect(msg("1 == \"s\"")).toStartWith("`==` compares values of one type, and this is `int` with `string`");
-    expect(msg("@x == .A", "type Other:enum = { A, B }\n" + X)).toContain("compare a field (`@x.f == …`)");
+    expect(msg("@x == .A", "type Other:enum = { A, B }\n" + X)).toContain("compare a field (`@x.n == …`)");
   });
 });
 
@@ -203,11 +203,16 @@ describe("r1: the E-TEXT-NON-PRIMITIVE wording for a declaration's instance name
     expect(m).toContain("Interpolate one of its fields (such as `n`)");
   });
   // the own value is no field to interpolate: an O19 declaration (refused where declared) read through a parameter
-  // typed as it names `step`, never `count` (mutant N7)
+  // typed as it names `step`, never `count` (mutant N7).
+  // s489-analyze-h (#2364 r1 LOW-2): a template slot no longer refuses an O19 declaration's read again (one report,
+  // E-DECL-OWN-VALUE-BESIDE-FIELDS, as markup text) — the own-value skip is pinned through E-EQ-001's fix, which
+  // names the same field (declTextField).
   test("the hint skips the own-value field: `<count:int=0 step:int=1/>` names `step`; an own value alone names none", () => {
     const r = errs("<count:int=0 step:int=1/>\n" + prog("${ fn f(v: count) -> string { return `v=${v}`; } }\n<p>x</p>"));
-    expect(r.map((d) => d.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS", TXT]);
-    expect(r[1].message).toContain("Interpolate one of its fields (such as `step`)");
+    expect(r.map((d) => d.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS"]);
+    const q = errs("type Other:enum = { A, B }\n<count:int=0 step:int=1/>\n" + prog("${ fn f(v: count) -> bool { return v == .A; } }\n<p>x</p>"));
+    expect(q.map((d) => d.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS", "E-EQ-001"]);
+    expect(q[1].message).toContain("compare a field (`@count.step == …`)");
     // an own value and nothing else (`<cnt:int=0/>`, a parameter typed as it): no field to name — never `cnt`
     for (const [d, n] of [["<cnt:int=0/>\n", "cnt"], ["type Phase:enum = { Idle, Done }\n<comp:Phase=.Idle>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n", "comp"]]) {
       const m = txt(d + prog(`\${ fn f(v: ${n}) -> string { return \`v=\${v}\`; } }\n<p>x</p>`));
