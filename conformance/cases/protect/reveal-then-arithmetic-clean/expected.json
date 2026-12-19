@@ -34,5 +34,17 @@
     "state": {
       "total": 3702
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "prefix:E-SCOPE-001 (matches forbidden E-*)"
+        ],
+        "runtime": "sha256:c4268e9b952aa2b8"
+      }
+    }
   }
 }

@@ -3,7 +3,7 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${ function noop() { return 1; } }
+    function noop() { return 1; }
   </db>
   <channel name="chat" topic="lobby">
     ${

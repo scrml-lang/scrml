@@ -3,11 +3,9 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function getUsers() {
-        let rows = ?{`SELECT * FROM users`}.run();
-        return rows;
-      }
+    function getUsers() {
+      let rows = ?{`SELECT * FROM users`}.run();
+      return rows;
     }
   </db>
   <users> = []

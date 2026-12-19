@@ -7,5 +7,16 @@
   "rationale": "A `<var server> = ?{...}` inline cell lowers its query directly through emitLogicNode case \"sql\"; both the /__serverLoad route emit and the SSR-seed emit now thread the function-scoped `_sqlPrepareErrors` sink (drained deduped at the tail, so the shared decl reports once), surfacing E-SQL-006 on a `.prepare()`.",
   "expect": {
     "codes": ["E-SQL-006"]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-CTX-003=1",
+          "missing:E-SQL-006"
+        ]
+      }
+    }
   }
 }

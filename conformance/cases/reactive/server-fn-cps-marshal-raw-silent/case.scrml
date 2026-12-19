@@ -1,11 +1,9 @@
 <program db="sqlite:./app.db">
+  <items> = []
+  <draft> = ""
   <db src="sqlite:./app.db" tables="todos">
-    ${
-      <items> = []
-      <draft> = ""
-      function add() {
-        @items = ?{`INSERT INTO todos (text) VALUES (${@draft}) RETURNING id, text`}.all();
-      }
+    function add() {
+      @items = ?{`INSERT INTO todos (text) VALUES (${@draft}) RETURNING id, text`}.all();
     }
     <input bind:value=@draft>
     <button on:click={ add() !{ .Transport(_) :> return }; }>Add</button>

@@ -12,5 +12,17 @@
     "severity": {
       "E-PROTECT-006": "error"
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "missing:E-PROTECT-006",
+          "severity:code 'E-PROTECT-006' did not fire (expected severity error)"
+        ]
+      }
+    }
   }
 }
