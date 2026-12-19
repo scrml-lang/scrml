@@ -1,6 +1,6 @@
 {
   "id": "protect-marker-removal-alias-e006",
-  "description": "§14.8.9 S443 round 6b (L4) — removing a property by a key the compiler cannot read from a row copy may remove a column marker, whatever produced the key (here an ALIAS of Symbol): E-PROTECT-006.",
+  "description": "§14.8.9 S443 round 6b (L4) — removing a property by a key the compiler cannot read from a row copy may remove a column marker, whatever produced the key (here an ALIAS of Symbol): E-PROTECT-006. S489 (lane s489-spec-notin): the removal is now an object-rest pattern that excludes the aliased-Symbol key, not `delete c[S.for(…)]` — `delete` is not scrml (§7.2.1 Amendment S489, E-DELETE-NOT-IN-SCRML), and §14.8.9 lists the object-rest exclusion among the removals. The subject (a key from an ALIAS of Symbol) and the expected code are unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",

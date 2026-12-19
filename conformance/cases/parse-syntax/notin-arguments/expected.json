@@ -1,0 +1,30 @@
+{
+  "id": "parse-syntax-notin-arguments",
+  "description": "§7.2.1 (Amendment S489): `arguments` in a function body (`const all = arguments;`) is refused under E-ARGUMENTS-NOT-IN-SCRML, once, at `arguments` — not as an undeclared name. The scrml form names each parameter. Nominal / not yet emitted by either implementation: the bootstrap refuses it under another code (g-boot-notin-codes-s489, open, a bootstrap FAIL until the switch lands); impl#1 is carried (g-js-constructs-not-rejected-with-named-codes). The scrml form of the same program compiles clean on both (measured S489).",
+  "language-version": "1.0",
+  "spec": "§7.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S440-JS-WAT-decisions-4-12-#4",
+  "rationale": "S440 JS-WAT ruling #4 (verbatim): \"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt literals (until designed).\" Amendment S489 table: \"`arguments` (the host's implicit arguments object) in any function body | `E-ARGUMENTS-NOT-IN-SCRML` | `arguments`\".",
+  "expect": {
+    "codes": [
+      "E-ARGUMENTS-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-SCOPE-001"
+    ],
+    "codeCounts": {
+      "E-ARGUMENTS-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-js-constructs-not-rejected-with-named-codes",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-ARGUMENTS-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "missing:E-ARGUMENTS-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}

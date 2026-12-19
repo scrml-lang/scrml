@@ -8746,6 +8746,15 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 | `switch` | `E-SWITCH-FORBIDDEN` | §17 |
 | a dynamic `import(...)` | `E-DYNAMIC-IMPORT-NOT-IN-SCRML` | §21.3.2 |
 | a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | `E-BIGINT-NOT-IN-SCRML` (INTERIM, Amendment S488) | this section (Amendments S487, S488 below) |
+| a `var` declaration (a statement, a `for` / `for … of` / `for … in` head) | `E-VAR-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| `this` | `E-THIS-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| the unary `void` operator | `E-VOID-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| the unary `delete` operator | `E-DELETE-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| a `with (…)` statement | `E-WITH-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| `eval` / `globalThis.eval` / `new Function` | `E-LOGIC-EXECUTABLE-SINK` (an existing code, not a new one — Amendment S489 below) | §5.2 "Executable sinks in plain logic (S473)" rule 3 |
+| `Promise` / `new Promise` / `Promise.all` | `E-PROMISE-NOT-IN-SCRML` | §13.1 (Amendment S489 below) |
+| `arguments` | `E-ARGUMENTS-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| a getter, a setter or a method shorthand in an object literal | `E-OBJECT-METHOD-NOT-IN-SCRML` | this section (Amendment S489 below) |
 
 > **Amendment S487 (spec-text2) — a BigInt literal is not scrml, until designed.** The owner's S440 JS-WAT
 > ruling #4 lists BigInt literals among the JavaScript forms scrml rejects: *"reject with `E-*-NOT-IN-SCRML`
@@ -8824,6 +8833,96 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > list) · supersedes: Amendment S487's "The code is not named yet" and its INTERIM `E-PARSE-EXPR` on the
 > bootstrap · **Direction of change:** a code rename on the bootstrap (inert acceptance-wise: the same programs
 > are refused, at the same place); newly-rejecting on impl#1 once it is built there.
+
+> **Amendment S489 (spec-notin) — the rest of S440 ruling #4: `var`, `this`, `void`, `delete`, `with`,
+> `eval` / `new Function`, `Promise`, `arguments`, and object-literal getters / setters / methods are not
+> scrml.** The owner's ruling, verbatim: *"**4** — reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`,
+> `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` / `new Promise` /
+> `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt literals (until
+> designed). Labels KEPT (fix the labeled-`for` codegen). Each newly-rejecting, measured by compiling the
+> corpus before landing."* Amendments S487 and S488 recorded the BigInt item. This amendment records the
+> rest: the eight rows above that name a `NOT-IN-SCRML` code, and the `eval` row. **Labels are not excluded**
+> (the ruling keeps them). The ruling names nothing else: `new` in general is NOT excluded here (see "`new`"
+> below).
+>
+> Each construct below SHALL be a compile error anywhere in scrml logic — a `${ }` body, a function or `fn`
+> body, an inline handler, an `on mount` / `when` body, an attribute-value expression, a declaration's value,
+> the statements of a code-default body (§40.8) — reported **once, at the construct**, under its own code.
+> Where the construct also makes its statement unreadable as JavaScript would read it, the rest of the
+> statement is still read (the operand of `void` / `delete`, the body of `with`, the members of the object
+> literal), so a separate error elsewhere in the statement is still reported, and the construct's refusal is
+> not followed by a parse cascade. Code inside `_{ }` foreign code is opaque (§23.2.3) and is never examined
+> for these codes. **The word is not at fault** (as for `class`): a member name (`m.delete`, `xs.with(…)`,
+> `x.this`), an object-literal or destructuring key, a struct field, an enum variant, a string, a comment,
+> markup text, CSS (`var(--x)`) and an HTML element (`<var>`) do not fire. Whether a construct is present SHALL
+> be decided from the parsed program, never from source text.
+>
+> | Construct | Code | Reported at | Not this code | The scrml form the message names |
+> |---|---|---|---|---|
+> | a `var` declaration: a statement, `export var`, and the head of `for (var …;…;…)` / `for (var … of …)` / `for (var … in …)` | `E-VAR-NOT-IN-SCRML` | the `var` keyword | — | `let` (or `const`) — block-scoped, no hoisting |
+> | a `this` expression, in any function (an arrow, a `function` declaration or expression, a `fn`) or at a body top | `E-THIS-NOT-IN-SCRML` | `this` | — | pass the value as a parameter: a free function over a struct value (this section, "`class` is not scrml") |
+> | the unary `void` operator (`void 0`, `void f()`) | `E-VOID-NOT-IN-SCRML` | `void` | `void` as a TYPE (`-> void`, `() => void`, a type argument `<void>`): a type, not the operator | `not` for an absent value (§42); a call written as a statement (`f();`) to discard its result |
+> | the unary `delete` operator (`delete o.k`, `delete o[k]`, `delete @c.k`) | `E-DELETE-NOT-IN-SCRML` | `delete` | — | build a new value without the entry: a map's `.remove(k)` (§59), a tape's `.remove(i)` (§66.12.6), or an object-rest pattern (`const { k: _, ...rest } = o;`) |
+> | a `with (obj) statement` | `E-WITH-NOT-IN-SCRML` | `with` | — | name the member on its value (`o.a`), or bind it first (`const { a } = o;`) |
+> | `eval(…)` / `globalThis.eval(…)` / `new Function(…)`, and `eval` / `Function` as a value | `E-LOGIC-EXECUTABLE-SINK` | as §5.2 rule 3 says | — | as §5.2 rule 3 says (scrml never builds or runs code from a string) |
+> | the host global `Promise` as a value: `Promise.all(…)`, `Promise.resolve(…)`, `new Promise(…)`, `const P = Promise` | `E-PROMISE-NOT-IN-SCRML` | the name `Promise` | — | none to write: the compiler manages asynchrony (§13.2) — call the function and use its value; a waiting value is `waiting T` |
+> | `arguments` (the host's implicit arguments object) in any function body | `E-ARGUMENTS-NOT-IN-SCRML` | `arguments` | — | name each parameter in the function's head |
+> | in an object literal: a getter (`get a() { … }`), a setter (`set a(v) { … }`), or a method shorthand (`m() { … }`, `*g() { … }`, a computed-name `[k]() { … }`) | `E-OBJECT-METHOD-NOT-IN-SCRML` | the member's `get` / `set` keyword, or its name for a method shorthand (`*` for a generator) | a key named `get` / `set` with a value (`{ get: 1 }`); a field whose VALUE is a function (`{ m: () => 1 }` is E-VALUE-FUNCTION-STORED, §14.3) | a struct field holding data, and a free function over the struct (this section, "`class` is not scrml") |
+>
+> - **One report per construct.** A getter, setter or method shorthand is reported under
+>   E-OBJECT-METHOD-NOT-IN-SCRML only, not also under E-VALUE-FUNCTION-STORED (which keeps every other
+>   function-in-a-value shape). `new Promise(…)` is one report, E-PROMISE-NOT-IN-SCRML, not also a refusal of
+>   the `new`. An `async` method shorthand (`async m() { … }`) is E-ASYNC-NOT-IN-SCRML (§19.9.8) and also
+>   E-OBJECT-METHOD-NOT-IN-SCRML: two constructs.
+> - **`eval` / `new Function` keep their existing code.** §5.2 rule 3 (S473) already refuses `eval`, `Function`
+>   and `constructor` calls, and `eval` / `Function` as a value, in every body, a server function's included.
+>   That covers each form the ruling lists (`globalThis.eval(…)` is an `eval` call on a receiver, `new
+>   Function(…)` refers to `Function`). A second code for the same programs would make the catalog disagree
+>   with itself, so no `E-EVAL-NOT-IN-SCRML` is minted. The ruling's literal text names the `E-*-NOT-IN-SCRML`
+>   family; the code it gets is outside the family. This is a reading of the ruling (record, owner veto).
+> - **`^{ }` bodies.** A `^{ }` body's free names are governed by its §22.12 allow-list: `Promise` and
+>   `arguments` there are E-META-001, which already refuses them, and these codes are not also reported.
+>   `this`, `var`, `void`, `delete`, `with` and the object-literal members are not free names; in a `^{ }`
+>   body they get the codes above.
+> - **`Promise` in a type annotation is not decided here.** The ruling names the value forms (`Promise`,
+>   `new Promise`, `Promise.all`). Whether `-> Promise<T>` is this code, a type-name error, or the WebIDL
+>   reading of Appendix H (*"a WebIDL `Promise<T>` is `waiting T`"*) is ⚑ OPEN.
+> - **`new`.** The ruling lists `new Function` and `new Promise`; it does not list `new` itself. A `new X(…)`
+>   of any other `X` is not refused by this amendment. (Its status is the subject of other sections and
+>   Appendix D; the bootstrap refuses it by name, INTERIM, until it is designed.)
+> - **Status, bootstrap: not built; INTERIM refusals in its place.** The bootstrap refuses each construct,
+>   under other codes: `void` and `delete` by name as E-BOOTSTRAP-UNSUPPORTED (`compiler/self-host-v2/parse.scrml`
+>   `unaryRefusal`, landing with #2366, lane s489-parse-f; before it, `void` / `delete` read as undeclared names,
+>   E-SCOPE-001); `Promise.all(…)` / `Promise.resolve(…)` / `new Promise(…)` as E-BOOTSTRAP-UNSUPPORTED (an
+>   unsupported call, or the `new` refusal); `this` and `arguments` as E-SCOPE-001; `var` as E-SCOPE-001 +
+>   E-STMT-MISSING-SEMICOLON (and a cascade in a `for` head); `with (…)` as E-SCOPE-001 + E-STMT-MISSING-SEMICOLON
+>   + E-STMT-NO-EFFECT;
+>   the object-literal members as a parse cascade (E-PARSE-EXPECTED / E-PARSE-ITEM); `new Function(…)` as the
+>   `new` refusal (E-BOOTSTRAP-UNSUPPORTED) rather than E-LOGIC-EXECUTABLE-SINK. `eval(…)` and
+>   `globalThis.eval(…)` are E-LOGIC-EXECUTABLE-SINK, built. Every one fails closed. Gap
+>   `g-boot-notin-codes-s489`.
+> - **Status, impl#1: Nominal (carried).** impl#1 compiles `this`, `void`, `delete`, `arguments`, `Promise`
+>   (all three forms) and `for (var …)` with no error; it reports a `var` statement as E-STMT-MISSING-SEMICOLON
+>   + E-MU-001, `with` as E-CODEGEN-INVALID-LOGIC, the object-literal members as E-VALUE-FUNCTION-STORED, and
+>   `eval` / `new Function` as E-SCOPE-001, and it compiles `globalThis.eval("1")` (E-LOGIC-EXECUTABLE-SINK is
+>   Nominal on impl#1, `g-impl1-plain-logic-dom-sinks-s473`). Measured S489 on origin/main eec8a8311 (probes
+>   `~/.cache/scrml/review/s489-spec-notin/probes/`). impl#1 is frozen (S435); §34.0 (S440 #12) carries a newly
+>   named error there. Gaps `g-js-constructs-not-rejected-with-named-codes` and (for `Promise`) `g-promise-not-rejected-despite-13-1` — open since S440, carried from S489.
+>
+> **Provenance:** ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)"
+> item 4 (quoted above; the full rec text, which the ruling ratifies, is
+> `scrml-support/docs/deep-dives/js-wat-gauntlet-2026-09-28/REPORT.md` Q4) · lane:s489-spec-notin · the code
+> names `E-VAR-` / `E-THIS-` / `E-VOID-` / `E-DELETE-` / `E-WITH-` / `E-PROMISE-` / `E-ARGUMENTS-` /
+> `E-OBJECT-METHOD-NOT-IN-SCRML` are lane-chosen within the family the ruling names; the reuse of
+> E-LOGIC-EXECUTABLE-SINK for `eval` / `new Function` and the per-construct "not this code" column are PA
+> readings (owner veto) · supersedes: §7.2's "all JavaScript … is valid" for these constructs (§7.2.1 named no
+> row for them; the JS-WAT probes found each compiling or half-compiling, REPORT.md Q4); Appendix D's ⚑ OPEN
+> listing of `Promise` (it is OUT, S440 #4 — Appendix D amended to match) · **Direction of change:**
+> **newly-rejecting** on impl#1 for `this`, `void`, `delete`, `arguments`, `Promise`, `for (var …)` and
+> `globalThis.eval` (it compiles them today); a code change only for the rest there (already refused,
+> under other codes). On the bootstrap a code change only (every construct is refused today, under other codes).
+> The ruling's "measured by compiling the corpus before landing" binds the emitter lanes, which change what
+> programs compile; this amendment changes the record only.
 
 **`class` is not scrml (S430 P1).** scrml has no object-oriented construct: no classes, no methods, no virtual dispatch. Data is a struct value (§14); behaviour is a free function over that value; a value changes by the function RETURNING A NEW VALUE, which the caller rebinds. Behaviour selection is a `match` at the use site (exhaustive by construction, §18), never a function looked up on the value. (user-voice S430 P1: *"I am against virtual functions. I don't believe that "methods" clean the code, more than stand alone funtions."* P1b ratified the return-a-new-value shape.)
 
@@ -12231,6 +12330,8 @@ The compiler inserts `await` automatically per §13.
 
 The developer SHALL NOT write `async`, `await`, `Promise`, `Promise.all`, or any other explicit asynchrony construct in scrml source code.
 
+*(S489: `async` / `await` / `for await` are E-ASYNC- / E-AWAIT- / E-FOR-AWAIT-NOT-IN-SCRML (§19.9.8); `Promise` as a value — `Promise.all(…)`, `new Promise(…)`, any other reference to the host global — is `E-PROMISE-NOT-IN-SCRML` (§7.2.1 Amendment S489; ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4). Before S489 this sentence named `Promise` with no code. Direction of change: none here (§7.2.1 carries it).)*
+
 ### 13.2 Compiler-Managed Asynchrony
 
 The compiler SHALL:
@@ -14296,6 +14397,31 @@ the redact wraps the published broadcast frame and each SSE `data:` chunk identi
 server-fn return — a protected row reaching `broadcast(row)` (or a channel-cell-write `@cell = row`,
 which lowers to `broadcast({__type:"__sync",__val:row})` and strips transitively) or an SSE
 `yield` is stripped at the sink.
+
+> **Amendment S489 (spec-notin) — the JavaScript constructs this section reasons about that are not scrml.**
+> Below, this section's provenance rules name `delete` (a removal by a non-literal key; the derived-flow
+> allowlist's `void` and `delete`), `this` (a function stored on an object, its receiver), `arguments`,
+> object-literal getters, setters and methods, `eval` / `Function`, and `Promise` resolution. Those rules were
+> written (S441–S447) for an implementation that compiles them; they read as if each construct were live
+> scrml. Under §7.2.1 (Amendment S489; ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions
+> 4-12 = PA recs (S440)" item 4) each is a compile error (`E-DELETE-`, `E-VOID-`, `E-THIS-`,
+> `E-ARGUMENTS-`, `E-OBJECT-METHOD-`, `E-PROMISE-NOT-IN-SCRML`, and E-LOGIC-EXECUTABLE-SINK for `eval` /
+> `Function`). The two do not conflict, and nothing below is struck:
+> - A program that writes one of these constructs is refused by §7.2.1, so its egress is never reached. The
+>   §7.2.1 refusal is the answer to it; this section's diagnostic for the same construct is not required in
+>   addition.
+> - The rules stay BINDING on an implementation that still compiles the construct (impl#1 today: carried gaps
+>   `g-js-constructs-not-rejected-with-named-codes`, `g-promise-not-rejected-despite-13-1`). There they are the
+>   confidentiality floor, and §7.2.1's refusal does not relax it.
+> - The constructs that ARE scrml keep every rule below unchanged: `Reflect.deleteProperty` /
+>   `Object.defineProperty` / `defineProperties` (as reachable as Appendix D makes them), an object-rest pattern
+>   that excludes a computed key, a function stored in a field (E-VALUE-FUNCTION-STORED permitting), and the
+>   host-call rules.
+>
+> **Provenance:** ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)"
+> item 4 (quoted in §7.2.1 Amendment S489) · lane:s489-spec-notin · supersedes: nothing (a reconciliation note:
+> the ruling is the authority for what is scrml; this section's rules govern egress of what compiles) ·
+> **Direction of change:** inert (no program's acceptance changes through this note).
 
 §11.3 (`protect=`) and §14.8.4 (full/client view selection) keep a protected column off the
 *client-visible generated type*. They do **not** govern what a **server function RETURNS across
@@ -25789,8 +25915,14 @@ The following are explicitly out of scope for this version but noted for future 
   > **Provenance:** ruling:user-voice-scrml.md S471 "your recs on F0 and F1" (dpa-075 F1 (e): *"Appendix D lists
   > `window`/`document`/`navigator` (IN for client bodies, OUT elsewhere, aligned with E-ROUTE-005)"*) · **Direction of
   > change:** clarifying — it names what §6.7.4 rule 5 and E-ROUTE-005 already treat as client-only.
+- **OUT (S440 JS-WAT #4, recorded S489):** `Promise` — as a value (`Promise.all(…)`, `new Promise(…)`, any
+  reference), `E-PROMISE-NOT-IN-SCRML` (§7.2.1 Amendment S489, §13.1). *(Provenance: ruling:user-voice-scrml.md
+  S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4 — *"reject with `E-*-NOT-IN-SCRML`
+  codes: … `Promise` / `new Promise` / `Promise.all` …"*. Supersedes: this appendix's S469 ⚑ OPEN listing of
+  `Promise`, which missed the S440 ruling. Direction of change: as §7.2.1 Amendment S489. Its type-position
+  reading is ⚑ OPEN there.)*
 - ⚑ **OPEN (not yet decided in or out):** every other name of the struck lists (`Boolean`, `Date`, `Error`,
-  `Map`, `Object`, `Promise`, `RegExp`, `Set`, `Symbol`, `TypeError`, `RangeError`, `WeakMap`, `WeakSet`, `WeakRef`,
+  `Map`, `Object`, ~~`Promise`~~ *(OUT, above — S489)*, `RegExp`, `Set`, `Symbol`, `TypeError`, `RangeError`, `WeakMap`, `WeakSet`, `WeakRef`,
   `JSON`, `console`, `Intl`, `encodeURI`, `decodeURI`, `encodeURIComponent`, `decodeURIComponent`, `structuredClone`,
   `queueMicrotask`, `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`). R1's *"the value-ish
   constructors that already work"* is IN by ruling; which of these it names is not enumerated in the ruling, so this
@@ -32264,6 +32396,14 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-BIGINT-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs` (Amendment S488; the rejection itself: S440 JS-WAT ruling #4, *"BigInt literals (until designed)"*) A BigInt literal — an integer numeral followed directly by `n` (`10n`, `0x1Fn`, `0b101n`, `1_000n`) — appears in scrml logic: a `${ }` body, a function body, a `^{ }` meta body, an attribute-value expression or a declaration's value. Reported once, at the literal. `1.5n` / `1e3n` (no integer numeral) and `01n` (legacy octal-like) are malformed numeric literals (`E-PARSE-EXPR` on the bootstrap), not this code. scrml has no BigInt value (the `BigInt` global is OUT, Appendix D); write `int` or `number`. **INTERIM** until a wide-integer type is designed (capability ledger PS-29) — that type is the capable form. *(Catalog addition S488; emitted by the bootstrap at `compiler/self-host-v2/lex.scrml` `malformedNumberCode`, reported by `parse.scrml` `parsePrimary`. impl#1 accepts the literal — carried gap `g-impl1-bigint-literal-accepted-s488`.)* | Error |
 | E-CLASS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-S430-P1` A class declaration (`class Name { … }`, incl. `extends`, `export class`, `export default class`) or a class expression (`const C = class { … }`) appears in scrml logic — including a function body, a `^{ }` meta body, or an attribute-value expression. scrml has no `class`: data is a struct value, behaviour is a free function over it, and a value changes by returning a new value (§7.2.1). **The word is not at fault:** `class=` attributes, `x.class`, a `class` object/destructuring key, and a `class` struct field do NOT fire; `_{ }` foreign code is never examined. **Closes the S117 R4 open decision recorded on `E-STMT-CLASS-NAME`** (§34.1) — `class` earns a parse-layer rejection, here; the `E-STMT-CLASS-*` codes are retained as the native parser's complementary malformed-construct diagnostics. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (bootstrap-track migration backlog, P1b); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P1; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-stmt.js` `parseClassDecl` (declarations, and class expressions via `compiler/native-parser/parse-expr.js` `parsePostfix`) + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; in the default pipeline, `forbiddenJsDiagnosticsForDefault` runs the native parser for this family only, with a statement-start fallback where the native tree is silent).)* | Error |
 | E-DYNAMIC-IMPORT-NOT-IN-SCRML | §21.3.2 | `provenance: ruling:user-voice-S430-P4` A dynamic `import(specifier)` expression appears in scrml logic — including a `^{ }` meta body (§21.3.1 already closes the `^{ await import(...) }` path; this code is its diagnostic) and an attribute-value expression. Use a static `import { … } from "…"` (§21.3), or `import:host` (§21.3.1) for a host-language module. Before this code a bare `import("./x.js")` compiled to an un-awaited Promise with no diagnostic. The static `import` declaration, `import:host`, `x.import(…)`, `import.meta` and a QUOTED attribute value (`onclick="import('./x.js')"` — data, §5) do NOT fire; `_{ }` foreign code is never examined. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (the `^{ await import(...) }` bridge — `import:host` migration backlog); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P4; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-expr.js` `parsePostfix` + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; the default pipeline's `forbiddenJsDiagnosticsForDefault`).)* | Error |
+| E-ARGUMENTS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"reject with `E-*-NOT-IN-SCRML` codes: … `arguments` …"*; §7.2.1 Amendment S489) `arguments` — the host's implicit arguments object — appears in a function body in scrml logic. Reported once, at `arguments`. Message names the scrml form: name each parameter in the function's head. Not fired: a member name (`x.arguments`), a key or struct field, `_{ }` foreign code; in a `^{ }` body the name is E-META-001 (§22.12) and not also this code. **Direction of change:** newly-rejecting on impl#1 (it compiles `arguments.length`); a code change on the bootstrap (E-SCOPE-001 today). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports E-SCOPE-001 (switch owed, `g-boot-notin-codes-s489`); **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-DELETE-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `delete` …"*; §7.2.1 Amendment S489) The unary `delete` operator (`delete o.k`, `delete o[k]`, `delete @c.k`) appears in scrml logic. Reported once, at `delete`; its operand is still read (an error in it is still reported). Message names the scrml form: build a new value without the entry — a map's `.remove(k)` (§59), a tape's `.remove(i)` (§66.12.6), an object-rest pattern (`const { k: _, ...rest } = o;`). Not fired: a member named `delete` (`m.delete(k)`), a key or struct field, `_{ }` foreign code. §14.8.9's provenance rules that name `delete` bind an implementation that compiles it (§14.8.9, Amendment S489 note). **Direction of change:** newly-rejecting on impl#1 (it compiles `delete o.a`); a code change on the bootstrap. *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap refuses `delete` by name as E-BOOTSTRAP-UNSUPPORTED, INTERIM, in the bootstrap parser's unary-operator refusal (landing with #2366, lane s489-parse-f; before it, E-SCOPE-001 + E-STMT-MISSING-SEMICOLON) — the switch to this code is owed, `g-boot-notin-codes-s489`; **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-OBJECT-METHOD-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… getters/setters/method shorthand in object literals …"*; §7.2.1 Amendment S489) An object literal in scrml logic holds a getter (`get a() { … }`), a setter (`set a(v) { … }`) or a method shorthand (`m() { … }`, `*g() { … }`, a computed-name `[k]() { … }`). Reported once per member, at its `get` / `set` keyword, or at its name for a method shorthand (`*` for a generator); the other members are still read. E-VALUE-FUNCTION-STORED is not also reported for that member. Message names the scrml form: a struct field holding data, and a free function over the struct (§7.2.1, "`class` is not scrml"). Not fired: a key named `get` / `set` with a value (`{ get: 1 }`); a field whose value is a function expression (`{ m: () => 1 }` — E-VALUE-FUNCTION-STORED); a class body (E-CLASS-NOT-IN-SCRML); `_{ }` foreign code. An `async` method shorthand is also E-ASYNC-NOT-IN-SCRML. **Direction of change:** a code change on both implementations (each refuses these today, under other codes). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports a parse cascade (E-PARSE-EXPECTED / E-PARSE-ITEM; `g-boot-notin-codes-s489`); impl#1 reports E-VALUE-FUNCTION-STORED (**Nominal on impl#1**, carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-PROMISE-NOT-IN-SCRML | §7.2.1, §13.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `Promise` / `new Promise` / `Promise.all` …"*; §7.2.1 Amendment S489; §13.1 *"The developer SHALL NOT write `async`, `await`, `Promise`, `Promise.all`"*) The host global `Promise` appears as a value in scrml logic: `Promise.all(…)`, `Promise.resolve(…)`, `new Promise(…)` (one report, not also a refusal of the `new`), `const P = Promise`. Reported once, at the name `Promise`. Message names the scrml form: none to write — the compiler manages asynchrony (§13.2); call the function and use its value (a waiting value is `waiting T`). Not fired: a member named `Promise`, a key or struct field, `_{ }` foreign code; in a `^{ }` body the name is E-META-001 (§22.12) and not also this code. `Promise` in a type annotation is not decided by this row (⚑ OPEN, §7.2.1 Amendment S489). **Direction of change:** newly-rejecting on impl#1 (it compiles all three forms); a code change on the bootstrap. *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports E-BOOTSTRAP-UNSUPPORTED (an unsupported call, or the `new` refusal; `g-boot-notin-codes-s489`); **Nominal on impl#1** (carried, §34.0; `g-promise-not-rejected-despite-13-1`).)* | Error |
+| E-THIS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `this` …"*; §7.2.1 Amendment S489) A `this` expression appears in scrml logic — in any function (an arrow, a `function` declaration or expression, a `fn`), at a body top, or in a `^{ }` body. Reported once, at `this`. Message names the scrml form: pass the value as a parameter (a free function over a struct value, §7.2.1 "`class` is not scrml"). Not fired: a member named `this` (`x.this`), a key or struct field, `_{ }` foreign code. §14.8.9's provenance rules that name `this` bind an implementation that compiles it (§14.8.9, Amendment S489 note). **Direction of change:** newly-rejecting on impl#1 (it compiles `this`); a code change on the bootstrap (E-SCOPE-001 today). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports E-SCOPE-001 (`g-boot-notin-codes-s489`); **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-VAR-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `var` …"*; §7.2.1 Amendment S489) A `var` declaration appears in scrml logic: a statement, `export var`, or the head of `for (var …;…;…)` / `for (var … of …)` / `for (var … in …)`. Reported once, at `var`; the declaration is still read. Message names the scrml form: `let` (or `const`) — block-scoped, no hoisting. Not fired: a member, key or struct field named `var`, CSS `var(--x)`, the HTML element `<var>`, `_{ }` foreign code. **Direction of change:** newly-rejecting on impl#1 for a `for (var …)` head (it compiles one); a code change for a `var` statement (impl#1: E-STMT-MISSING-SEMICOLON + E-MU-001) and on the bootstrap (E-SCOPE-001 + E-STMT-MISSING-SEMICOLON). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation (`g-boot-notin-codes-s489`; **Nominal on impl#1**, carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-VOID-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `void` …"*; §7.2.1 Amendment S489) The unary `void` operator (`void 0`, `void f()`) appears in scrml logic. Reported once, at `void`; its operand is still read. Message names the scrml form: `not` for an absent value (§42), or the call written as a statement (`f();`) to discard its result. Not fired: `void` as a TYPE (`-> void`, `() => void`, a type argument `<void>`), a member, key or struct field named `void`, `_{ }` foreign code. **Direction of change:** newly-rejecting on impl#1 (it compiles `void 0`); a code change on the bootstrap. *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap refuses `void` by name as E-BOOTSTRAP-UNSUPPORTED, INTERIM, in the bootstrap parser's unary-operator refusal (landing with #2366, lane s489-parse-f; before it, E-SCOPE-001 + E-STMT-MISSING-SEMICOLON) — the switch to this code is owed, `g-boot-notin-codes-s489`; **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-WITH-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `with` …"*; §7.2.1 Amendment S489) A `with (obj) statement` appears in scrml logic. Reported once, at `with`; its object and body are still read. Message names the scrml form: name the member on its value (`o.a`), or bind it first (`const { a } = o;`). Not fired: a member named `with` (a tape's or the host's `.with(i, v)`), a key or struct field, `_{ }` foreign code. **Direction of change:** a code change on both implementations (impl#1: E-CODEGEN-INVALID-LOGIC; the bootstrap: E-SCOPE-001 + E-STMT-MISSING-SEMICOLON + E-STMT-NO-EFFECT). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation (`g-boot-notin-codes-s489`; **Nominal on impl#1**, carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
 | ~~E-FN-006~~ | §48.4, §54.6.1 | **Retired 2026-04-20 (S32).** Relocated to E-STATE-COMPLETE (§54.6.1) — fires at every state literal's closing tag. | — |
 | E-STATE-COMPLETE | §54.6.1 | State literal reaches closing tag with declared field unassigned on some evaluation path | Error |
 | E-STATE-FIELD-MISSING | §54.6.2 | Read of a field declared on a different substate than the binding is narrowed to | Error |

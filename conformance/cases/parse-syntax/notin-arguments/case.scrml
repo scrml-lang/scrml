@@ -1,0 +1,7 @@
+<program>
+    function add(a: int, b: int) -> int {
+        const all = arguments;
+        return a + b;
+    }
+    <p>${add(1, 2)}</p>
+</program>
