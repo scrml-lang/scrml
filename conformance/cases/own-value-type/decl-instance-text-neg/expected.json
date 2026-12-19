@@ -1,0 +1,29 @@
+{
+  "id": "own-value-type-decl-instance-text-neg",
+  "description": "§14.13.2 — `${@x}` in markup text, where `@x` is the instance of the `:struct` declaration `<x>` (the struct of its fields, §66.2.2), is E-TEXT-NON-PRIMITIVE. Clean twin: `own-value-type/decl-instance-text-pos` (a field, or a declaration's own value).",
+  "language-version": "1.0",
+  "spec": "§14.13.2",
+  "rationale": "§14.13.2: \"Refused: a struct, a tape, a tuple, a map or set, a payload enum value, a function, … In markup text, a quoted attribute or a logic template this SHALL be compile error `E-TEXT-NON-PRIMITIVE`\"; only \"`string`, `int`, `number`, `bool`, a unit enum value\" have one honest text. §66.2.2: a `<name:struct>…</>` is \"a pure container with neither an own value nor a typed attribute\" — its instance is the struct of its fields, never a text value.",
+  "expect": {
+    "codes": [
+      "E-TEXT-NON-PRIMITIVE"
+    ],
+    "severity": {
+      "E-TEXT-NON-PRIMITIVE": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-text-decl-instance-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:E-TEXT-NON-PRIMITIVE",
+          "severity:code 'E-TEXT-NON-PRIMITIVE' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
