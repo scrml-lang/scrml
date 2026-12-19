@@ -1,0 +1,11 @@
+// §45.3 — the fix E-EQ-001 names for `@x == .A`: compare a field of the instance (`@x.n`, an `int`), or two
+// values of the same type. Both comparisons below are same-type: clean.
+<program>
+    type Other:enum = { A, B }
+    <x:struct>
+        let <n:int=0/>
+    </>
+    <o:Other=.A/>
+    <p>${@x.n == 0 ? "a" : "b"}</p>
+    <p>${@o == .A ? "a" : "b"}</p>
+</program>
