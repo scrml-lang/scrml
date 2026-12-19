@@ -6375,6 +6375,12 @@ describe("§38q s489-fix-s66-fu3-r1 — misread targets after a non-`\\n` break,
       arrow_param_in_call: "g((v) => 1); return 1",
       product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
     })) for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) written(`${c}: ${label}`, CTX[c](s));
+    // a node-held body (the tree is the reader): `||` is no or-pattern bar, and a guard-like text in a string a
+    // line-local reading holds as a literal is not reached even when the whole-file blanked reading misread
+    for (const [label, s] of Object.entries({
+      or_or: "return match s { .A :> g(v) || s else :> 0 }",
+      guard_in_string: "const q = \"a(v) if x; y :> 1\"; return q",
+    })) for (const c of ["clean body", "markup block-comment opener"]) written(`${c}: ${label}`, CTX[c](s));
   }, 120000);
 
   test("(5) a capped blanked reading reaches every guard start (fail closed) — kills the 'capped reaches none' mutant", () => {
