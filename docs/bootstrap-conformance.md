@@ -11,22 +11,22 @@ Scope: **2091 of 2091 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1015 | 48.5% |
+| PASS | 1018 | 48.7% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 39 | 1.9% |
+| FAIL | 37 | 1.8% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 553 | 26.4% |
-| UNSUPPORTED | 484 | 23.1% |
+| UNSUPPORTED | 483 | 23.1% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1054; of those, 1015 hold (96.3%). Runtime half executed on the bootstrap for 350 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1055; of those, 1018 hold (96.5%). Runtime half executed on the bootstrap for 350 case(s).
 
-- **Vacuous** passes: 20 of 1015 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **995**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 13 of 39; the other 26 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 1018 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **998**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 11 of 37; the other 26 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 484.
+UNSUPPORTED by reason: bootstrap-unsupported 483.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
@@ -223,7 +223,7 @@ NOT-TWINNED by reason (553 cases; a case counts once per distinct reason):
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 18 | 18 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 16 | 6 | · | 5 | · | 2 | 3 | · | · |
+| parse-syntax | 16 | 9 | · | 3 | · | 2 | 2 | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
@@ -245,7 +245,7 @@ NOT-TWINNED by reason (553 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (39)
+### FAIL (37)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -331,10 +331,6 @@ NOT-TWINNED by reason (553 cases; a case counts once per distinct reason):
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
 - `module/e-export-002-component-single-root-clean` (twin · parse-reject)
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
-- `parse-syntax/notin-arguments` (codes; not in the bootstrap: E-ARGUMENTS-NOT-IN-SCRML)
-  - missing E-ARGUMENTS-NOT-IN-SCRML
-  - forbidden E-SCOPE-001 fired
-  - count: E-ARGUMENTS-NOT-IN-SCRML fired 0 time(s), expected exactly 1
 - `parse-syntax/notin-object-method` (parse-reject; not in the bootstrap: E-OBJECT-METHOD-NOT-IN-SCRML)
   - missing E-OBJECT-METHOD-NOT-IN-SCRML
   - forbidden E-PARSE-EXPECTED fired
@@ -343,10 +339,6 @@ NOT-TWINNED by reason (553 cases; a case counts once per distinct reason):
   - E-PARSE-EXPECTED: expected `:`, found `area`
   - E-PARSE-EXPECTED: expected `}`, found `{`
   - E-PARSE-ITEM: expected `import`, `type`, `const`, `function` or `fn` in a logic block, found `return` (other statements at logic-block level are not in the bootstrap)
-- `parse-syntax/notin-this` (codes; not in the bootstrap: E-THIS-NOT-IN-SCRML)
-  - missing E-THIS-NOT-IN-SCRML
-  - forbidden E-SCOPE-001 fired
-  - count: E-THIS-NOT-IN-SCRML fired 0 time(s), expected exactly 1
 - `parse-syntax/notin-var` (parse-reject; not in the bootstrap: E-VAR-NOT-IN-SCRML)
   - missing E-VAR-NOT-IN-SCRML
   - forbidden E-SCOPE-001 fired
@@ -395,7 +387,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1015)
+### PASS / CODES-ONLY (1018)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -1191,6 +1183,9 @@ none
 - `parse-syntax/e-syntax-042-null-value-position-pos` — PASS · TWIN
 - `parse-syntax/from-server-names-rt` — PASS · TWIN
 - `parse-syntax/keyword-named-member-rt` — PASS · TWIN
+- `parse-syntax/notin-arguments` — PASS
+- `parse-syntax/notin-promise` — PASS
+- `parse-syntax/notin-this` — PASS
 - `parse-variant/alias-of-struct-neg` — PASS · TWIN
 - `parse-variant/alias-type-arg` — PASS · TWIN
 - `parse-variant/error-extra-key` — PASS · TWIN
@@ -1413,7 +1408,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (484)
+### UNSUPPORTED (483)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1663,7 +1658,6 @@ none
 - `outlet/recognized-clean` — bootstrap-unsupported: `<outlet>` is a scrml structural element (§20.8), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `page/keep-alive-accepted` — twin · bootstrap-unsupported: `<page keep-alive>` is not in the bootstrap — it emits no `<outlet>` region and no route cache (§20.8.4), so the setting would be dropped
 - `parse-syntax/notin-delete` — bootstrap-unsupported: the `delete` operator is not in the bootstrap — the expression is read, but it is not built: §7.2.1 has no row for it, though the owner's S440 JS-WAT ruling #4 (§7.2.1 Amendment S487) names `delete` a
-- `parse-syntax/notin-promise` — bootstrap-unsupported: `.resolve(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse(
 - `parse-syntax/notin-void` — bootstrap-unsupported: the `void` operator is not in the bootstrap — the expression is read, but it is not built: §7.2.1 has no row for it, though the owner's S440 JS-WAT ruling #4 (§7.2.1 Amendment S487) names `void` among
 - `protect/alias-write-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/arithmetic-e006` — twin · bootstrap-unsupported: unary `+` is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2; §14.8.9 reads `+x` as arithmetic), and the expression is read, but the bootstrap cannot type it (its value is a `n
