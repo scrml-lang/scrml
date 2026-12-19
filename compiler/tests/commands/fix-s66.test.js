@@ -5871,6 +5871,7 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
       line_comment_period_inc: "// bump.\nv++",
       line_comment_period_plus: "// bump.\nv += 1",
       line_comment_period_crlf: "// bump.\r\nv = 2",
+      spaced_line_comment_period: "/ / bump.\nv = 2",
       two_comment_lines: "// a.\n// b\nv = 2",
       block_comment_period: "/* reset. */ v = 2",
       block_comment_lines: "/* reset\n the counter. */\nv = 2",
@@ -5887,9 +5888,12 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
       refused(`handler: ${label}`, B(s), HIDDEN);
       refused(`misread prefix: ${label}`, F(s), HIDDEN);
     }
+    // every JS line terminator ends a line comment — `\r` alone, U+2028, U+2029 (in a handler's text: impl#1's own
+    // reading of a function body runs such a comment to the next `\n` and rejects the file)
+    for (const [label, s] of Object.entries({ cr: "// bump.\rv = 2", ls: "// bump.\u2028v = 2", ps: "// bump.\u2029v = 2" })) refused(`handler: ${label}`, B(s), HIDDEN);
   }, 30000);
 
-  test("MED-1: the arm reading skips comments back too — `.Pair(a, // first.\\nv) :>`, a rest `...v` in an arm", () => {
+  test("MED-1: in the arm reading too, a dot ending a line comment or a `...` is no variant dot — `.Pair(a, // first.\\nv) :>`, `.Pair(...v) :>`", () => {
     for (const [label, s] of Object.entries({
       comment_period: "match s { .Pair(a, // first.\nv) :> a else :> 0 }",
       block_comment_period: "match s { .Pair(a, /* first. */ v) :> a else :> 0 }",
@@ -5905,6 +5909,8 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
       member: "o.v = 2", member_spaced: "o . v = 2", member_line: "o\n.v = 2", member_line_after: "o.\nv = 2",
       after_call: "f().v = 2", after_index: "a[0].v = 2", cell_member: "@w.v = 2",
       comment_then_member: "// note.\no.v = 2", period_in_comment_then_member: "/* a. */ o.v++",
+      // a `//` earlier on the member's own line (a URL in a string) does not unmake the member: no line break crossed
+      url_same_line: "g(\"http://x\"); o.v = 2", url_same_line_spaced: "g(\"http://x\"); o . v = 2",
     })) written(label, B(s));
     // a variant named like the cell after a comment (`.v :>`): no binder (the arm reading's variant dot)
     for (const twin of [false, true]) {
