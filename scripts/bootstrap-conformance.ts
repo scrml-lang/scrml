@@ -49,7 +49,9 @@
  *                a printer refusal — and NOTHING else (SPEC §62.2, S473 D30: "UNSUPPORTED is only
  *                for E-BOOTSTRAP-UNSUPPORTED"). An unexpected Error-severity PARSE-phase
  *                diagnostic is a FAIL (sub-reason `parse-reject`): before D30 it was bucketed
- *                UNSUPPORTED, which hid code drift on error cases and the import-cycle hole. A
+ *                UNSUPPORTED, which hid code drift on error cases and the import-cycle hole. It
+ *                is a FAIL even when the case ALSO carries a refusal (s489: the parse-reject check
+ *                runs first; the parser's own E-BOOTSTRAP-UNSUPPORTED is not a reject). A
  *                parse-phase Warning / Info lint is an ACCEPTED form, not a reject.
  *   CRASH        the bootstrap THREW (front end, printer, or the runtime half) — not a verdict.
  *   INVALID      the case's own `expect` block is malformed (S365 container policy) — the
@@ -1017,23 +1019,32 @@ async function gradeCase(boot: Bootstrap, c: LoadedCase, g: GradeInput): Promise
   const base = { emitted, unexpected, unexpectedErrors };
 
   if (legacy.length > 0 && unexpected.length > 0) return v("LEGACY", legacy.join("+"), base);
-  if (unexpected.includes("E-BOOTSTRAP-UNSUPPORTED")) {
-    const msgs = [...new Set(fe.diags.filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").map((d) => d.message))];
-    return v("UNSUPPORTED", "bootstrap-unsupported", { ...base, failures: msgs });
-  }
   // s452-boot-arm-pipe: only an ERROR-severity parse diagnostic is a parse rejection. A parse-phase
   // Warning / Info (W-ARM-PIPE-LEGACY, §19.4.5 — the first one) means the parser KNEW the form and
   // accepted it (§34: Warning and Info "do not fail the compile"); it is graded like any other
   // unasserted non-error code (allowed), never bucketed UNSUPPORTED.
   // S473 D30 (SPEC §62.2 "Grading an implementation against a case"): an unexpected Error-severity
   // parse-phase diagnostic is a FAIL — the parser rejected or misread the program as written. It is
-  // NOT UNSUPPORTED (only E-BOOTSTRAP-UNSUPPORTED is, above): bucketing it there hid code drift on
+  // NOT UNSUPPORTED (only E-BOOTSTRAP-UNSUPPORTED is, below): bucketing it there hid code drift on
   // error cases (a case expecting E-CTX-001 answered E-PARSE-UNCLOSED) and the import-cycle hole.
-  const parseRejects = fe.parseDiags.filter((d) => !expectedCodes.has(d.code) && errorCodes.has(d.code));
+  // s489-grader-reorder (#2330 review LOW-3, #2332 item 3): so this check runs BEFORE the UNSUPPORTED one —
+  // D30: UNSUPPORTED is "for nothing else; an unexpected parse-phase error is not UNSUPPORTED". Checked after
+  // it, a parse error on a case that also carried a named refusal was hidden in UNSUPPORTED (a worker's
+  // `when message(data) { … }` misread as two missing `;`, beside the nested-`<program>` refusal — 82 cases
+  // at 36b094c81). The parser's own named refusal (E-BOOTSTRAP-UNSUPPORTED raised in parse.scrml) is that
+  // refusal, not a parse reject. No parse error is excused as a "follow-on" of a refusal: D30 names no such
+  // rule, and a span rule would hide exactly the drift D30 exposes (an error case refused around its whole
+  // text answering E-PARSE-* for its asserted code). A cascade a refusal leaves behind is a recovery defect
+  // in the bootstrap (the refusal does not cover the construct it names) — a FAIL, filed as a gap.
+  const parseRejects = fe.parseDiags.filter((d) => d.code !== "E-BOOTSTRAP-UNSUPPORTED" && !expectedCodes.has(d.code) && errorCodes.has(d.code));
   if (parseRejects.length > 0 || unexpected.some((code) => PARSE_PHASE_HINT.test(code) && errorCodes.has(code))) {
     const shown = parseRejects.length > 0 ? parseRejects : fe.diags.filter((d) => !expectedCodes.has(d.code) && PARSE_PHASE_HINT.test(d.code) && errorCodes.has(d.code));
     const msgs = [...codesHalfFailures(ex, fe.diags, fe.infos), ...shown.slice(0, 3).map((d) => `${d.code}: ${d.message}`)];
     return v("FAIL", "parse-reject", { ...base, failures: msgs });
+  }
+  if (unexpected.includes("E-BOOTSTRAP-UNSUPPORTED")) {
+    const msgs = [...new Set(fe.diags.filter((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").map((d) => d.message))];
+    return v("UNSUPPORTED", "bootstrap-unsupported", { ...base, failures: msgs });
   }
 
   const codeFailures = codesHalfFailures(ex, fe.diags, fe.infos);

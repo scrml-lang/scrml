@@ -9,5 +9,17 @@
     "codes": ["I-PROTECT-STRIP-001"],
     "notCodes": [],
     "severity": { "I-PROTECT-STRIP-001": "info" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCHEMA-001=1",
+          "missing:I-PROTECT-STRIP-001",
+          "severity:code 'I-PROTECT-STRIP-001' did not fire (expected severity info)"
+        ]
+      }
+    }
   }
 }

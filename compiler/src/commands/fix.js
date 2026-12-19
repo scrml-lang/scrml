@@ -26,6 +26,13 @@
  *     is the §66 dialect, which impl#1 CANNOT compile; `--s66` is dry-run unless `--write` is also
  *     given, and always prints that warning. (The bootstrap conformance counter calls fix-s66.js
  *     directly with every rule — it is not affected by this CLI default.)
+ *   - `--boot-reads` (with `--s66`; OPT-IN, ruling:user-voice-scrml.md-S489-fix-s66-spike) — in a project
+ *     that already holds a §66 declaration which may read a cell, read what each one reads with the
+ *     bootstrap's parser (fix-s66.js s66DeclReads, fix-s66-boot.js) instead of refusing every undecided
+ *     `int`-valued cell (the default, S486). The parser is built once per bootstrap source and cached on
+ *     disk — `$SCRML_BOOT_CACHE_DIR` when set, else `$XDG_CACHE_HOME/scrml/boot-bundle`, else
+ *     `~/.cache/scrml/boot-bundle` (slice-m1/bundle-cache.js cacheDir); without the flag the output is
+ *     byte-identical to before.
  *
  * Usage:
  *   scrml fix <file|dir> [options]
@@ -37,6 +44,7 @@
  *   --s66                Add the §66 declaration rules (impl#1 cannot compile the result); dry-run
  *                        unless --write
  *   --write              With --s66: actually write the §66 rewrite
+ *   --boot-reads         With --s66: read existing §66 declarations with the bootstrap's parser (opt-in)
  *   --entry              Treat every file as an application entry (program-wrap applies)
  *   --no-program-wrap    Never wrap a file in <program>
  *   --rules=<a,b,...>    Restrict to these rules (default: all — see fix-s66.js S66_RULES)
@@ -94,6 +102,15 @@ that changes what the compiler reports is withdrawn and reported.
 (loop-while, loop-do-while). Their output is the ruled dialect, which TODAY'S COMPILER CANNOT
 COMPILE. --s66 is a preview: dry-run unless --write is given.
 
+--boot-reads (with --s66; OPT-IN): a project that already holds a §66 declaration which may read a
+cell is, by default, not decided — impl#1 cannot see what the declaration reads, so every undecided
+\`int\`-valued cell is refused. With --boot-reads, each §66 declaration is read by the bootstrap's own
+parser (compiler/self-host-v2) and its reads join the decision; a declaration it does not parse cleanly
+keeps the refusal. The parser is built once per bootstrap source (about a minute, ~2.5 GB) and cached
+in $SCRML_BOOT_CACHE_DIR if set, else $XDG_CACHE_HOME/scrml/boot-bundle, else ~/.cache/scrml/boot-bundle;
+later runs load it in ~0.1 s. Needs
+a scrml checkout that carries compiler/self-host-v2 (else the refusal stands, with the reason).
+
 --loop-interim (INTERIM, S481: the self-host, whose bundle today's compiler builds): the loop rules
 write heads today's compiler DOES compile — \`while (cond)\` → \`for (; cond; )\`, \`do … while (cond)\` →
 \`for (;;) { …; if (!(cond)) { break; } }\` — so they need no --s66 and write in place, verified like
@@ -106,6 +123,7 @@ Options:
                        was left untouched, else 0 (3 if a file was refused, in every mode)
   --s66                Add the §66 declaration rules (dry-run unless --write; output not compilable today)
   --write              With --s66: write the §66 rewrite in place
+  --boot-reads         With --s66: read existing §66 declarations with the bootstrap's parser (opt-in)
   --loop-interim       Loop rules in the INTERIM impl#1-compilable spelling (no --s66 needed)
   --entry              Treat every file as an application entry (program-wrap applies)
   --no-program-wrap    Never wrap a file in <program>
@@ -201,7 +219,7 @@ export function lineDiff(a, b, label) {
 }
 
 export function parseFixArgs(args) {
-  const o = { targets: [], dryRun: false, check: false, entry: false, noWrap: false, rules: null, json: false, help: false, s66: false, write: false, loopInterim: false };
+  const o = { targets: [], dryRun: false, check: false, entry: false, noWrap: false, rules: null, json: false, help: false, s66: false, write: false, loopInterim: false, bootReads: false };
   for (const a of args) {
     if (a === "--dry-run") o.dryRun = true;
     else if (a === "--check") o.check = true;
@@ -211,6 +229,7 @@ export function parseFixArgs(args) {
     else if (a === "--s66") o.s66 = true;
     else if (a === "--write") o.write = true;
     else if (a === "--loop-interim") o.loopInterim = true;
+    else if (a === "--boot-reads") o.bootReads = true;
     else if (a === "--help" || a === "-h") o.help = true;
     else if (a.startsWith("--rules=")) o.rules = a.slice(8).split(",").map((s) => s.trim()).filter(Boolean);
     else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
@@ -223,6 +242,7 @@ export function parseFixArgs(args) {
     if (decl.length) throw new Error(`rule(s) ${decl.join(", ")} produce ruled-dialect output (§66 openers / the S469 \`for\` heads), which impl#1 cannot compile — pass --s66 to preview them`);
   }
   if (o.write && !o.s66) throw new Error("--write is only for --s66 (the default rules write in place already)");
+  if (o.bootReads && !o.s66) throw new Error("--boot-reads is only for --s66 (it reads §66 declarations for the §66 declaration rules)");
   // --s66 is a preview unless --write: its output does not compile with today's compiler.
   if (o.s66 && !o.write && !o.check) o.dryRun = true;
   return o;
@@ -250,7 +270,8 @@ export function applyFixRules(file, source, rel, o, files = [file], extra = {}) 
   const project = resolveProject(file);
   const scan = {};
   if (rules.some((x) => S66_DECL_RULES.includes(x))) for (const f of files) if (f !== file && !(f in project)) scan[f] = readCached(f);
-  const r = fixS66(source, { filePath: file, entry: cls.entry, rules, auxSources: project, scanSources: scan, inPlaceClean: extra.inPlaceClean === true, loopInterim: o.loopInterim === true });
+  const r = fixS66(source, { filePath: file, entry: cls.entry, rules, auxSources: project, scanSources: scan, inPlaceClean: extra.inPlaceClean === true, loopInterim: o.loopInterim === true,
+    bootReads: o.bootReads === true, bootNotify: extra.notify });
   return { cls, r };
 }
 
@@ -439,7 +460,7 @@ export function runFixCommand(args, io = { out: (s) => console.log(s), err: (s) 
           continue;
         }
       }
-      const { cls, r } = applyFixRules(file, source, rel, o, files, { inPlaceClean: gate.clean.has(file) });
+      const { cls, r } = applyFixRules(file, source, rel, o, files, { inPlaceClean: gate.clean.has(file), notify: (s) => io.err(`scrml fix --boot-reads: ${s}`) });
       report.push({ file: rel, entry: cls.entry, entryWhy: cls.why, changed: r.changed, applied: r.applied, blockers: r.blockers, infos: r.infos ?? [] });
       if (!o.json) {
         for (const b of r.blockers) io.err(`${rel}:${b.line} ${b.rule}: ${b.reason}${b.snippet ? `  [${b.snippet}]` : ""}`);
