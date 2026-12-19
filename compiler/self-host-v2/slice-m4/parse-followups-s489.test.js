@@ -320,6 +320,8 @@ describe("s489-parse-e-r2: R13's witness; `effect=` is a statement list only whe
     expect(semis(app(`<engine for=Phase>\n<div><span effect={ f() }>a</span></div>\n</engine>`))).toBe(0);
     expect(semis(app(`<card label:string="a">\n</>\n<card effect={ f() }/>`))).toBe(0);
     expect(semis(app(`\${\n const m = <span effect={ f() }>q</span>;\n}`))).toBe(0);
+    // the star form `<*engine …>` is an instance reference, no `<engine>` element (r1 review e32)
+    expect(semis(app(`<*engine effect={ f() }/>`))).toBe(0);
   });
   test("LOW-3: a `;` owed INSIDE a plain `effect=`'s one expression is still reported", () => {
     const src = app(`<div effect={ (() => { const a = 1\n return a })() }>x</div>`);
