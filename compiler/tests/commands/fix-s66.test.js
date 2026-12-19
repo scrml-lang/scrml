@@ -5963,6 +5963,8 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
       // a bracket in a literal pairs the closer with an opener INSIDE the pattern: the blanked reading spans the whole
       stray_open: "[v, w = \"[\"] = s", stray_paren: "[v, w = \")\"] = s", stray_obj: "({ v, w = \"[\" } = s)",
     };
+    // a closer pairing no opener (or one of another kind) before `=`: every run before it reads (fail closed)
+    refused("handler: unpaired closer", B("g(1); v ] = s"), HIDDEN);
     for (const [label, s] of Object.entries(shapes)) {
       refused(`handler: ${label}`, B(s), HIDDEN);
       refused(`misread prefix: ${label}`, F(s), HIDDEN);
@@ -6007,7 +6009,8 @@ describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-l
     expect(reasons(run(N("given v = s :> { return v }"), false))).toContain("E-NAME-COLLIDES-STATE");
     // another name, a cell rebound from (`given w = @v`), a comparison: no `given` binder of `v`
     written("given w", N("given w = s :> { return w }"));
-    for (const [label, s] of Object.entries({ "given w = @v": "given w = @v :> { return w }", "given w == v": "given w = s :> { return w == v }", "o.given v = s": "o.given v = s" })) {
+    // (`given v == s` / `given v => …`: a comparison / the legacy presence separator — no `=` rebind)
+    for (const [label, s] of Object.entries({ "given w = @v": "given w = @v :> { return w }", "given w == v": "given w = s :> { return w == v }", "o.given v = s": "o.given v = s", "given v == s": "given v == s :> { g() }", "given v =>": "given v => { g() }" })) {
       for (const twin of [false, true]) expect([label, twin, reasons(run(N(s), twin)).includes(GIVEN)]).toEqual([label, twin, false]);
     }
   }, 30000);
