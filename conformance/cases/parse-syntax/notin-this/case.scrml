@@ -1,0 +1,7 @@
+<program>
+    function width() -> int {
+        const self = this;
+        return 1;
+    }
+    <p>${width()}</p>
+</program>

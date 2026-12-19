@@ -1,0 +1,34 @@
+{
+  "id": "parse-syntax-notin-object-method",
+  "description": "§7.2.1 (Amendment S489): a getter in an object literal (`{ w: 2, h: 3, get area() { return 6; } }`) is refused under E-OBJECT-METHOD-NOT-IN-SCRML, once, at `get` — not also E-VALUE-FUNCTION-STORED, and not a parse cascade. The scrml form is a struct field holding data. Nominal / not yet emitted by either implementation: the bootstrap refuses it under another code (g-boot-notin-codes-s489, open, a bootstrap FAIL until the switch lands); impl#1 is carried (g-js-constructs-not-rejected-with-named-codes). The scrml form of the same program compiles clean on both (measured S489).",
+  "language-version": "1.0",
+  "spec": "§7.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S440-JS-WAT-decisions-4-12-#4",
+  "rationale": "S440 JS-WAT ruling #4 (verbatim): \"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt literals (until designed).\" Amendment S489 table: \"in an object literal: a getter (`get a() { … }`), a setter …, or a method shorthand … | `E-OBJECT-METHOD-NOT-IN-SCRML` | the member's `get` / `set` keyword\". \"One report per construct … not also under E-VALUE-FUNCTION-STORED\".",
+  "expect": {
+    "codes": [
+      "E-OBJECT-METHOD-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-VALUE-FUNCTION-STORED",
+      "E-PARSE-EXPECTED",
+      "E-PARSE-ITEM"
+    ],
+    "codeCounts": {
+      "E-OBJECT-METHOD-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-js-constructs-not-rejected-with-named-codes",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-OBJECT-METHOD-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "emitted:E-VALUE-FUNCTION-STORED=1",
+          "forbidden:E-VALUE-FUNCTION-STORED",
+          "missing:E-OBJECT-METHOD-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}
