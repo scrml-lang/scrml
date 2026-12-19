@@ -162,3 +162,116 @@ describe("unchanged neighbours", () => {
     expect(es.filter((d) => d.message.includes("spread argument"))).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------
+// r1 (#2366 review). Each pin below was red on 8922b5348 (the PR's first head) unless it says otherwise.
+// ---------------------------------------------------------------------------------------------------
+const UDT = "E-UNQUOTED-DISPLAY-TEXT";
+const top = (line) => `<program>\n${line}\n<p>x</p>\n</program>\n`;
+
+describe("r1 F1 — a construct refusal does not turn a body-top prose line into code (§4.18.7)", () => {
+  // before s489-parse-f each of these failed to parse (E-PARSE-EXPR) or was a name cascade; now ONE display-text report
+  const prose = [
+    "+44 is the country code", "/api/users is the endpoint", "/s/ marks a typo", "+ add another item",
+    "call g(...args) to spread them", "+1 for this idea", "void (see below)",
+    "delete the old rows first", "new features are coming", "new X() is how you build it",
+  ];
+  for (const line of prose) {
+    test(`prose: \`${line}\``, () => {
+      expect(shown(top(line))).toEqual([UDT + "@" + line]);
+    });
+  }
+  test("a code line continued by a prose line is one display-text run, as before s489-parse-f", () => {
+    expect(shown(top("<a:int=1/>\n@a = +@a\n+44 is the country code"))).toEqual([UDT + "@@a = +@a\n+44 is the country code"]);
+  });
+  // code-shaped: closed by its own `;`, or ending its line with no statement before it on the line (green on 8922b5348 — guards)
+  const code = [
+    ["+n;", "+"], ["g(...xs);", "..."], ["/a/.test(s);", "/a/"], ["new Map();", "new"], ["delete o.a;", "delete"],
+    ["void 0;", "void"], ["+n", "+"], ["@x = new Map()", "new"],
+  ];
+  for (const [line, at] of code) {
+    test(`code keeps its named refusal: \`${line}\``, () => {
+      const s = shown(top(line));
+      expect(s).toContain(UNS + "@" + at);
+      expect(s.filter((x) => x.startsWith(UDT))).toEqual([]);
+    });
+  }
+  test("a statement after `;` on its line is code: `${ @a = 1; @a = +@a }`", () => {
+    const s = shown(top("<a:int=1/>\n${ @a = 1; @a = +@a }"));
+    expect(s).toContain(UNS + "@+");
+    expect(s.filter((x) => x.startsWith(UDT))).toEqual([]);
+  });
+});
+
+describe("r1 F2 — hops on a spread call fold into its one refusal", () => {
+  for (const e of ["g(...xs).toString()", "g(...xs)(1)", "g(...xs)[0]", "xs.concat(...xs).length"]) {
+    test(`\`${e}\``, () => {
+      expect(shown(fnBody(`const v = ${e};`))).toEqual([UNS + "@..."]);
+    });
+  }
+});
+
+describe("r1 F3 — an opener value holding a refused construct is still judged by §66.2.4", () => {
+  const OPR = "E-DECL-OPENER-EXPR-UNPARENTHESIZED";
+  const fnDecl = "${\nfunction g(a: int) -> int { return a; }\n}\n";
+  const cases = [
+    [fnDecl + "<v:int=g(...[1])/>", "...", "g(...[1])"],
+    ["<n:int=1/>\n<v:int=+(@n)/>", "+", "+(@n)"],
+    ["<v:int=new X()/>", "new", "new X()"],
+    ["<v:bool=/a/.test(\"s\")/>", "/a/", "/a/.test(\"s\")"],
+  ];
+  for (const [body, at, whole] of cases) {
+    test(`\`${whole}\` bare: the construct refusal AND ${OPR}`, () => {
+      expect(shown(top(body))).toEqual([UNS + "@" + at, OPR + "@" + whole]);
+    });
+  }
+  test("parenthesized, only the construct refusal; a lone regex literal is a literal (no opener report)", () => {
+    expect(shown(top("<n:int=1/>\n<v:int=(+@n)/>"))).toEqual([UNS + "@+"]);
+    expect(shown(top("<v:int=/a/ />"))).toEqual([UNS + "@/a/"]);
+  });
+});
+
+describe("r1 F4 — `void` in a TYPE written where an expression is read is not the operator (pre-s489-parse-f reports)", () => {
+  const comp = (p) => `<program>\n<Comp props={ ${p} }>\n  <p>x</p>\n</>\n<Comp/>\n</program>\n`;
+  const fnTop = (s) => `<program>\n\${\nfunction f(n: int) -> int {\n  ${s}\n  return 1;\n}\n}\n<p>x</p>\n</program>\n`;
+  // each expected list is exactly the reports at 31882d49c (before s489-parse-f)
+  const pins = [
+    ["`() => void | not`", comp("onGo?: () => void | not"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", UNS + "@props={ onGo?: () => void | not }", "E-COMPONENT-035@<Comp/>"]],
+    ["`() => void⏎ onStop?: …`", comp("onGo?: () => void\n   onStop?: () => void"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", UNS + "@props={ onGo?: () => void\n   onStop?: () => void }", "E-COMPONENT-035@<Comp/>"]],
+    ["`-> Promise<void>`", "<program>\n${\nserver function f() -> Promise<void> { }\n}\n<p>x</p>\n</program>\n", ["E-PARSE-EXPECTED@<", "E-PARSE-EXPR@<", "E-PARSE-EXPECTED@", "E-TYPE-UNKNOWN@Promise", "E-SCOPE-001@void", "E-TYPE-STRUCT-CONTEXT@{ }"]],
+    ["props `Promise<void>`", comp("onGo: Promise<void>"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@}", "E-PARSE-EXPECTED@", UNS + "@props={ onGo: Promise<void> }", "E-COMPONENT-035@<Comp/>"]],
+    ["type alias `Promise<void>`", "<program>\n${\ntype P = Promise<void>\n}\n<p>x</p>\n</program>\n", ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@<", "E-PARSE-EXPR@}", "E-PARSE-EXPECTED@", "E-TYPE-UNKNOWN@Promise", "E-SCOPE-001@void"]],
+    ["`g<void>(1)` keeps E-OPERATOR-OPERAND-TYPE", fnTop("const a = g<void>(1);"), ["E-SCOPE-001@g", "E-SCOPE-001@void", "E-OPERATOR-OPERAND-TYPE@g<void"]],
+    ["`() => void & X`", comp("onGo?: () => void & X"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", "E-PARSE-EXPR@&", UNS + "@props={ onGo?: () => void & X }", "E-COMPONENT-035@<Comp/>"]],
+    ["`void ? 1 : 2`", fnTop("const a = void ? 1 : 2;"), ["E-SCOPE-001@void"]],
+    ["`void.length` (a member of the word)", fnTop("const a = void.length;"), ["E-STMT-MISSING-SEMICOLON@", "E-SCOPE-001@void", "E-TYPE-VARIANT@.length"]],
+    ["`void[]` (an index touching the word)", fnTop("const a = void[];"), ["E-PARSE-EXPR@]", "E-PARSE-EXPECTED@;", "E-SCOPE-001@void", UNS + "@void[]"]],
+  ];
+  for (const [what, src, want] of pins) {
+    test(what, () => { expect(shown(src)).toEqual(want); });
+  }
+});
+
+describe("r1 F6 / reviewer mutants R2–R4 — single refusals and kept neighbours", () => {
+  test("`new.target` is refused by its own name, once; its hops fold", () => {
+    for (const e of ["new.target", "new.target.name"]) {
+      const es = errs(fnBody(`const v = ${e};`));
+      expect(es.map((d) => d.code)).toEqual([UNS]);
+      expect(es[0].message).toContain("`new.target` is not in the bootstrap");
+    }
+  });
+  test("`new X`a`` — the tagged template is the callee's: one refusal", () => {
+    expect(shown(fnBody("const v = new X`a`;"))).toEqual([UNS + "@new"]);
+  });
+  test("R2: `?.[…]` on a refused value folds (`/a/?.[0]`, `new X()?.[0]`)", () => {
+    expect(shown(fnBody("const v = /a/?.[0];"))).toEqual([UNS + "@/a/"]);
+    expect(shown(fnBody("const v = new X()?.[0];"))).toEqual([UNS + "@new"]);
+  });
+  test("R3: a spaced `n < /a/` is a regex (its refusal, no E-PARSE-EXPR); a touching `n </a/` is not", () => {
+    expect(shown(fnBody("const v = n < /a/;"))).toEqual([UNS + "@/a/"]);
+    expect(shown(fnBody("const v = n </a/;"))).toEqual(["E-PARSE-EXPR@/a/"]);
+  });
+  test("R4: `new Map⏎(1)` — the `(` on the next line is not its argument list (E-STMT-SPLIT-CONTINUATION kept)", () => {
+    expect(shown(fnBody("const v = new Map\n(1);"))).toEqual([UNS + "@new", "E-STMT-SPLIT-CONTINUATION@"]);
+  });
+});
