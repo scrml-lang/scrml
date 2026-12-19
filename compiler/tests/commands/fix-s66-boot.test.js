@@ -449,16 +449,21 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
   test("deep markup in a scanned file: never a throw — the cell is refused at every depth, flag off and on", () => {
     const APP = P("let <k:int=@b/>");
     const reasonsSeen = new Set();
-    for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000]) {
+    for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000, 20000, 40000, 80000]) {
       const DEEP = "let <q:int=1/>\n" + "<div>".repeat(n) + "</div>".repeat(n) + "\n";
       for (const bootReads of [false, true]) {
         let r;
         expect(() => { r = fixS66(APP, { filePath: "/x/app.scrml", rules: NO_TERMINATORS, auxSources: {}, scanSources: { "/x/other.scrml": DEEP }, bootReads }); }).not.toThrow();
-        expect([n, bootReads, r.output.includes("<b> = 5"), /<b:(int|number)=5\/>/.test(r.output)]).toEqual([n, bootReads, true, false]);
+        // refused, or — only with the flag, when the bootstrap reads the deep file clean — decided right: nothing
+        // there reads `@b`, and `let <k:int=@b/>` makes it `:int` (S489: a CI-dependent depth reached each branch)
+        const refused = r.output.includes("<b> = 5") && !/<b:(int|number)=5\/>/.test(r.output);
+        const decided = bootReads && r.output.includes("<b:int=5/>") && !r.output.includes("<b> = 5");
+        expect([n, bootReads, refused || decided]).toEqual([n, bootReads, true]);
         for (const b of r.blockers) reasonsSeen.add(b.reason);
       }
     }
     // the stack overflow's own refusal is among them (the depth that reaches it depends on the stack size)
+    // (CI runners have a larger stack than local machines: 12,000 did not overflow there — S489 — so the depths reach 80,000)
     expect([...reasonsSeen].some((x) => x.startsWith("the file or a project file is nested too deep for the tool to read ("))).toBe(true);
   }, 120000);
 
