@@ -62,6 +62,8 @@ describe("`var` — E-VAR-NOT-IN-SCRML once, at `var`; the declaration read as `
   const forms = [
     "var x = 1;", "var x: int = 1;", "for (var i = 0; i < 3; i = i + 1) { g(i); }", "for (var x of xs) { g(x); }",
     "var { a } = xs;", "var x = 1;\n  var y = x;",
+    // a missing `;` after it is still reported, as after `let` (E-VAR does not trip the cascade guard)
+    "var x = 1\n  const y = 2;",
   ];
   for (const [pn, mk] of Object.entries(STMT)) {
     for (const s of forms) {
@@ -231,6 +233,9 @@ describe("object-literal getter / setter / method shorthand — E-OBJECT-METHOD-
       expect(errs(fnBody(`const v = g(${e});`)).map((d) => d.code)).not.toContain(OBJ);
     }
     expect(errs(fnBody("const o = match n { _ :> { f(1) } };")).map((d) => d.code)).not.toContain(OBJ);
+    // a key followed by a call with no `{ … }` body after it is no method (MethodDefinition needs the body)
+    expect(errs(fnBody("const v = g({ f(1) });")).map((d) => d.code)).not.toContain(OBJ);
+    expect(errs(fnBody("const v = g({ get a(), b: 1 });")).map((d) => d.code)).not.toContain(OBJ);
   });
 });
 
