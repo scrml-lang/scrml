@@ -61,24 +61,28 @@ const EXPR = {
 describe("`var` — E-VAR-NOT-IN-SCRML once, at `var`; the declaration read as `let`'s (no cascade)", () => {
   const forms = [
     "var x = 1;", "var x: int = 1;", "for (var i = 0; i < 3; i = i + 1) { g(i); }", "for (var x of xs) { g(x); }",
+    "var { a } = xs;", "var x = 1;\n  var y = x;",
   ];
   for (const [pn, mk] of Object.entries(STMT)) {
     for (const s of forms) {
       test(`${pn}: \`${s}\``, () => {
         const src = mk(s);
         const vs = errs(src).filter((d) => d.code === VAR);
-        expect(vs.length).toBe(1);
+        expect(vs.length).toBe(s.split("var ").length - 1);
         expect(src.slice(vs[0].span.start, vs[0].span.end)).toBe("var");
         expect(vs[0].message).toContain("write `let` (or `const`)");
         // exactly the reports of the `let` twin, plus the one refusal (no E-SCOPE-001 / E-STMT-MISSING-SEMICOLON)
         const rest = errs(src).filter((d) => d.code !== VAR).map((d) => d.code + "@" + d.span.start);
-        const twin = errs(mk(s.replace("var ", "let "))).map((d) => d.code + "@" + d.span.start);
+        const twin = errs(mk(s.split("var ").join("let "))).map((d) => d.code + "@" + d.span.start);
         expect(rest.sort()).toEqual(twin.sort());
       });
     }
   }
   test("the declared name is bound: a later use is no E-SCOPE-001", () => {
     expect(shown(fnBody("var x = 1;\n  const y = x + 1;"))).toEqual([VAR + "@var"]);
+    // a body-top `var` is the body-top `let` item: markup reads its name
+    expect(shown(P("<n:int=1/>\nvar x = 1;\n<p>${x}</p>"))).toEqual([VAR + "@var"]);
+    expect(shown(P("<n:int=1/>\nvar x = 1;\nconst y = x + 1;\n<p>${y}</p>"))).toEqual([VAR + "@var"]);
   });
   test("`export var` and a file-scope `var` are the file-scope `let` item", () => {
     expect(shown(P("${\nexport var x = 1;\nfunction f() -> int { return x; }\n}\n<p>${f()}</p>"))).toEqual([VAR + "@var"]);
@@ -146,6 +150,9 @@ describe("#2366 r1 LOW-1 — an object-literal operand (`{`) is admitted: one na
       expect(v.filter((x) => x.startsWith("E-PARSE-") || x.startsWith("E-SCOPE-") || x.startsWith("E-STMT-"))).toEqual([]);
     });
   }
+  test("a `{` on the NEXT line is not the operand (`void⏎{}`): the word stays a name, as at base", () => {
+    expect(shown(fnBody("const v = void\n{};"))).toEqual(["E-STMT-MISSING-SEMICOLON@", "E-SCOPE-001@void"]);
+  });
   test("type positions unchanged: a `{` after a function type's `void` result is not its operand", () => {
     const comp = (p) => P(`<Comp props={ ${p} }>\n  <p>x</p>\n</>\n<Comp/>`);
     // exactly the base (297ac2570) reports

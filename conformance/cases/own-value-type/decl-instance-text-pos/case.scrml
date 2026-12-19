@@ -1,0 +1,12 @@
+// §14.13.2 / §66.3 — the clean twin of `own-value-type/decl-instance-text-neg`: a field of a declaration's
+// instance (`@x.n`, an `int`) and a declaration's OWN VALUE (`@cnt`, an `int`; `@mode`, a unit enum value) each
+// have one honest text, so markup text interpolates them.
+<program>
+    type Mode:enum = { Light, Dark }
+    <x:struct>
+        let <n:int=0/>
+    </>
+    <cnt:int=7/>
+    <mode:Mode=.Light/>
+    <p>${@x.n} ${@cnt} ${@mode}</p>
+</program>

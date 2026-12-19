@@ -14273,8 +14273,8 @@ ${
     // Spaces and tabs only (not a line break).
     // s489-parse-g — at a body-top item's first word (`mp`): is its `k`-th token (0, or 1 after
     // `export`) a `var` declaration — the one varDeclAt reads in tokens, so the region reader and
-    // parseLogicItem agree. Anything else (`var;`, `var = 1`, `var is a keyword`) is the bare run
-    // it was before.
+    // parseLogicItem agree. Anything else (`var;`, `var = 1`, `var is a keyword`) is read as it
+    // was before.
     fn varDeclText(mp: MP, k: int) -> boolean {
         return varDeclAt(regionTP(mp, LexStop.Decl), k);
     }
@@ -18358,7 +18358,7 @@ ${
             // s478: `export const NAME = …;` ends at its `;` (LexStop.Decl), not at a later `}`
             if (!fileTop && wl.w == "type") return typeRegionItem(mp, LexStop.Decl);
             if (!fileTop && (wl.w == "const" || wl.w == "let")) return logicRegionItem(mp, LexStop.Decl, false);
-            if (!fileTop && wl.w == "var" && varDeclText(mp, 1)) return logicRegionItem(mp, LexStop.Decl, false);   // s489-parse-g
+            if (!fileTop && wl.w == "var" && varDeclText(mp, 1)) return logicRegionItem(mp, LexStop.Decl, false);   // s489-parse-g (varDeclText)
             if (wl.w == "type") return typeRegionItem(mp, LexStop.Statement);
             return logicRegionItem(mp, LexStop.Statement, false);
         }
@@ -18380,7 +18380,8 @@ ${
         // parseConstItem) / a file-scope `let` (s479, parseLetItem)
         if (!fileTop && (w.w == "const" || w.w == "let")) return logicRegionItem(mp, LexStop.Decl, false);
         // s489-parse-g — and a `var` declaration (§7.2.1 Amendment S489): the same region, read as
-        // `let`'s (parseLogicItem refuses the `var`, E-VAR-NOT-IN-SCRML, and reads the rest)
+        // `let`'s (parseLogicItem refuses the `var`, E-VAR-NOT-IN-SCRML, and reads the rest) — so a
+        // later body-top declaration reads its name, as it reads a body-top `let`'s
         if (!fileTop && w.w == "var" && varDeclText(mp, 0)) return logicRegionItem(mp, LexStop.Decl, false);
         // s478 r1 (MED-1) — a keywordless declaration analysis proved (PNs.kw) is that same item
         // (§50.8.5: it "declares `x` exactly as `const x = 1` does"; parseKwConstItem)
