@@ -7,6 +7,7 @@
       return ?{`SELECT id, name, PASSWORDHASH FROM users WHERE id = ${id}`}.get() !{ _ :> not };
     }
   </db>
-  <user> = not
+  type User:struct = { id: int, name: string | not }
+  <user>: User | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

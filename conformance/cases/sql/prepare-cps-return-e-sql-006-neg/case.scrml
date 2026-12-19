@@ -2,7 +2,8 @@
 <schema>
   ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)`}
 </schema>
-<items> = []
+type UserRow:struct = { id: int, username: string | not }
+<items>: UserRow[] = []
 <flag> = false
 <db src="sqlite:./app.db" tables="users">
   function load() {

@@ -168,6 +168,10 @@ ${
 
     // `nid` = the ADecl (user) / AProgram node. `file` = the defining file (E2).
     // s483 (Q21 lane 1) — `invs`: the declaration's invariants (§66.13.5, InvInfo).
+    // s489 lane s489-analyze-f-r1 (#2355 S239 review MED-1) — `instOf`: for a NAMED SHARED INSTANCE (§66.8.2,
+    // `<accent:swatch …/>`, `let <y:x/>` — an own type naming a declaration in scope), the declaration it is an
+    // instance of; else not. The bootstrap refuses the form where it is written (namedInstanceDiags), but `@accent`
+    // is still typed (as `accent`'s own Sym), so `==` reads its type through this (eqDecl).
     export type DeclInfo:struct = {
         nid: int,
         span: ASpan,
@@ -178,6 +182,7 @@ ${
         fields: FieldInfo[],
         handles: Sym[],
         invs: InvInfo[],
+        instOf: Sym | not,
     }
 
     // s483 (Q21 lane 1) — one declaration invariant `invariant (e) [label]` (§66.13.5),
@@ -7507,8 +7512,13 @@ ${
     // "fires when a `single` declaration appears inside a multi-instance declaration", and `owner` has one instance
     // (with a multi-instance declaration anywhere above, that code applies instead — userFields walks the
     // multi-instance case with nestedEngineDiags, never this). Replaces the INTERIM E-BOOTSTRAP-UNSUPPORTED of
-    // g-boot-single-in-single-s489. INTERIM: the `<engine>`-element owner (§34: an `<engine>` "is one" `single`
-    // declaration) is not tracked by the parser (pa-ruled:S489-engine-owner-revert) — only a `single`-modified one.
+    // g-boot-single-in-single-s489. Only a `single`-MODIFIED owner reaches here. The `<engine>`-element owner (§34: an
+    // `<engine>` "is one" `single` declaration): since #2351 (lane s489-parse-c, superseding the r2 revert of
+    // pa-ruled:S489-engine-owner-revert) the parser threads multiplicity through markup and treats an `<engine>`
+    // element standing in one instance as a single owner — a declaration directly in its body is held by it, and an
+    // `<engine>` / state-child there is E-DECL-STATE-CHILD, not E-COMPONENT-ENGINE-SCOPE. Still INTERIM: the
+    // `<engine>` element itself is refused by name (E-BOOTSTRAP-UNSUPPORTED) and its body is not judged here, so a
+    // `single` field of an `<engine>` element gets no E-DECL-SINGLE-REDUNDANT (the file is refused either way).
     fn singleRedundantDiag(te: TypeEnv, owner: string, chain: string, c: ADecl, st: AS) -> AS {
         let below: string = "";
         let path: string = owner + ".";
@@ -9975,6 +9985,17 @@ ${
         };
     }
 
+    // s489 lane s489-analyze-f-r1 (#2355 MED-1) — the declaration `d` is a named shared instance of (§66.8.2: its own
+    // type names a declaration in scope, as namedInstanceDiags reads it), or not (DeclInfo.instOf).
+    fn instanceOf(g0: ScopedStub[], d: ADecl | not) -> Sym | not {
+        if (d is not) return not;
+        const n: string = ownTypeName(d);
+        if (n == "") return not;
+        const t: DeclStub | not = stubNamedDecl(g0, n);
+        if (t is not) return not;
+        return t.sym;
+    }
+
     // s442: `<accent:swatch label="Accent" …/>` — a declaration whose own type
     // names a DECLARATION is a named shared instance (§66.8.2; `:Decl` is a
     // typed own value, #16). Not in the bootstrap: it is reported where it is
@@ -10457,7 +10478,7 @@ ${
             }
             let kind: DeclKind = DeclKind.User;
             if (ds.isProgram) kind = DeclKind.Program;
-            const info: DeclInfo = { nid: ds.nid, span: declSpan(ds), sym: ds.sym, kind: kind, single: single, file: ds.file, fields: fields, handles: own, invs: declInvInfos(ds.d, fields) };
+            const info: DeclInfo = { nid: ds.nid, span: declSpan(ds), sym: ds.sym, kind: kind, single: single, file: ds.file, fields: fields, handles: own, invs: declInvInfos(ds.d, fields), instOf: instanceOf(stubsInScope(rd.ds, lk, ds.file), d) };
             decls = decls.concat([{ info: info, file: ds.file, isProgram: ds.isProgram, d: ds.d, p: ds.p }]);
         }
         const rc: RCycles = derivedCycles(decls, files, lk, handles, st);
@@ -10604,7 +10625,7 @@ ${
             }
             if (hit) {
                 const oi: DeclInfo = ds.info;
-                const ni: DeclInfo = { nid: oi.nid, span: oi.span, sym: oi.sym, kind: oi.kind, single: oi.single, file: oi.file, fields: nf, handles: oi.handles, invs: declInvInfos(ds.d, nf) };
+                const ni: DeclInfo = { nid: oi.nid, span: oi.span, sym: oi.sym, kind: oi.kind, single: oi.single, file: oi.file, fields: nf, handles: oi.handles, invs: declInvInfos(ds.d, nf), instOf: oi.instOf };
                 out = out.concat([{ info: ni, file: ds.file, isProgram: ds.isProgram, d: ds.d, p: ds.p }]);
             } else {
                 out = out.concat([ds]);
@@ -49508,7 +49529,80 @@ ${
         const x: Type = unMaybe(x0);
         const y: Type = unMaybe(y0);
         if (eqSameType(env, x, y)) return ts;
+        if (eqDeclOf(env, x) != "" || eqDeclOf(env, y) != "") return report(ts, env, e.span, "E-EQ-001", "`==` compares values of one type, and this is " + eqLabel(env, x) + " with " + eqLabel(env, y) + " — a declaration's instance is the struct of its fields (§66.2.2) and equals only another instance of the same declaration; compare a field (`@" + eqDeclName(env, x, y) + ".f == …`) (§45.3)");
         return report(ts, env, e.span, "E-EQ-001", "`==` compares values of one type, and this is `" + typeName(x) + "` with `" + typeName(y) + "` — convert one first (`T.parse(s)`, or a template for text) (§45, §14.13.1)");
+    }
+
+    // s489 lane s489-analyze-f — the E-EQ-001 wording for an operand typed as a user declaration (its instance):
+    // the declaration's name, or "" for any other type.
+    fn eqDeclOf(env: TEnv, t: Type) -> string {
+        const s: Sym | not = namedOf(t);
+        if (s is not) return "";
+        if (isDeclSym(env, s)) return s.hint;
+        return "";
+    }
+
+    // The operand's label: a named shared instance (`@accent`, `<accent:swatch …/>`) is labelled by the declaration
+    // it is an instance of (`<swatch>`, eqDecl); the field hint (eqDeclName) keeps the operand's own name.
+    fn eqLabel(env: TEnv, t: Type) -> string {
+        const s: Sym | not = namedOf(t);
+        if (s is given) {
+            if (isDeclSym(env, s)) return "an instance of `<" + eqDecl(env, s).hint + ">`";
+        }
+        return "`" + typeName(t) + "`";
+    }
+
+    // s489 lane s489-analyze-f-r1 (#2355 S239 review MED-1) — the declaration whose instance a value typed by the
+    // declaration Sym `s` is: `s` itself, or for a named shared instance (§66.8.2: "`<accent:swatch …/>` … is an
+    // instance of `swatch`") the declaration it names (DeclInfo.instOf), followed while it is one again (`let <z:y/>`,
+    // `y` itself `<y:x/>`). `@accent == @warn` (both `swatch`), `@accent == s` (`s: swatch` — a parameter, a tape
+    // element, a field, a return) and `@y == @x` (`let <y:x/>`) are one type; it was E-EQ-001 "an instance of
+    // `<accent>` with an instance of `<warn>`".
+    // s489 lane s489-analyze-f-r2 (#2355 r1 NIT, C05b) — a CYCLE (`<a:b/> <b:a/>`, refused where it is written, but
+    // still typed) is detected with the visited chain and answered by ONE member for every entry: the cycle's
+    // lowest-id Sym. Before, the walk stopped after a step count, so `a` and `b` landed on different members by the
+    // parity of that count and `@a == @b` got a bogus E-EQ-001 "an instance of `<b>` with an instance of `<a>`".
+    fn eqDecl(env: TEnv, s: Sym) -> Sym {
+        let chain: Sym[] = [s];
+        let ids: int[] = [s.id];
+        let cur: Sym = s;
+        // every step adds a distinct declaration to `chain`, so the walk ends within one step per declaration
+        for (const d of env.t.decls) {
+            const next: Sym | not = declInstOf(env, cur);
+            if (next is not) return cur;
+            const at: int = ids.indexOf(next.id);
+            if (at >= 0) return cycleRep(chain, at, next);
+            chain = chain.concat([next]);
+            ids = ids.concat([next.id]);
+            cur = next;
+        }
+        return cur;
+    }
+
+    // The lowest-id Sym of `chain` from position `at` on (a cycle; `first` = the Sym at `at`) — one answer for the
+    // cycle whichever member the walk entered it by.
+    fn cycleRep(chain: Sym[], at: int, first: Sym) -> Sym {
+        let best: Sym = first;
+        let i: int = 0;
+        for (const c of chain) {
+            if (i >= at && c.id < best.id) best = c;
+            i = i + 1;
+        }
+        return best;
+    }
+
+    // DeclInfo.instOf of the declaration Sym `s`, or not.
+    fn declInstOf(env: TEnv, s: Sym) -> Sym | not {
+        for (const d of env.t.decls) {
+            if (d.sym.id == s.id) return d.instOf;
+        }
+        return not;
+    }
+
+    fn eqDeclName(env: TEnv, x: Type, y: Type) -> string {
+        const d: string = eqDeclOf(env, x);
+        if (d != "") return d;
+        return eqDeclOf(env, y);
     }
 
     // s475 (#1777 review r1 F2; r1 of #1782 F1) — an operand that is a choice or
@@ -49555,9 +49649,17 @@ ${
     // included; `int` and `number` count as one kind. Two named types are the
     // same when they name the same declaration; two tapes when their elements
     // are (a `T | not` element read as its `T`, as an operand is). A DECLARATION's
-    // type (an instance / cell of a user declaration, §66.8) is not judged here:
-    // its reads have their own §45.6 rules, and a shared cell's read can stand for
-    // its value (`@mode == .Dark`, §66.19.4) — provable-or-silent.
+    // type (an instance of a user declaration, §66.8) is judged the same way: it is
+    // the same type only as another instance of the same declaration.
+    // s489 lane s489-analyze-f (#2339 review, "not this PR") — it was silent ("a shared cell's read can stand
+    // for its value, `@mode == .Dark`, §66.19.4"), so `@x == .A` compiled for a `:struct` container `x` whenever
+    // any enum in scope had a variant `A` (the bare `.A` resolves to that enum with no other context), and
+    // `@x == @y` for two different declarations. That reason no longer holds: since
+    // s475-boot-file-scope-own-value a declaration's own value is read as its own-value field's type
+    // (resolveAtOf: `ownFieldOf`), never as the declaration, and an own value the bootstrap does not build that
+    // way is refused at the read — so a read typed as the declaration is always its instance, the struct of its
+    // fields / attributes (§66.2.2), which an enum variant, another declaration's instance or a `type X:struct`
+    // value is not: §45.3 "`==` between incompatible types is a compile error" (E-EQ-001); S469 "same type only".
     fn eqSameType(env: TEnv, x: Type, y: Type) -> boolean {
         if (isNumericKind(x) && isNumericKind(y)) return true;
         const kx: int = kindOf(x);
@@ -49566,8 +49668,7 @@ ${
             const sx: Sym | not = namedOf(x);
             const sy: Sym | not = namedOf(y);
             if (sx is not || sy is not) return true;            // not provable: silent
-            if (isDeclSym(env, sx) || isDeclSym(env, sy)) return true;
-            return sx.id == sy.id;
+            return eqDecl(env, sx).id == eqDecl(env, sy).id;
         }
         if (kx == 5) {
             const ex: Type | not = seqElem(x);

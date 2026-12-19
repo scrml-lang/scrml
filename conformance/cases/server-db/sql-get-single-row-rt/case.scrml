@@ -1,10 +1,11 @@
 <program db="./app.db">
 ${
     type User:struct = { id: number, name: string }
-    <current> = not
+    <current>: User | not = not
     function loadOne() -> User {
         return ?{`SELECT id, name FROM users`}.get() !{ _ :> not };
     }
 }
 <button id="load" onclick={ @current = loadOne() !{ .Transport(_) :> return }; }>Load</>
+<p id="who">${@current?.name}</p>
 </program>

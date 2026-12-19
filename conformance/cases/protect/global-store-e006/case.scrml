@@ -13,7 +13,7 @@
       return process.env.LAST_HASH;
     }
   </db>
-  <out> = not
+  <out>: asIs = not
   <button id="stash" onclick={ @out = stash(1) !{ .Transport(_) :> return }; }>stash</button>
   <button id="peek" onclick={ @out = peek() !{ .Transport(_) :> return }; }>peek</button>
 </program>

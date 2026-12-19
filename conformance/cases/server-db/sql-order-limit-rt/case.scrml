@@ -1,6 +1,7 @@
 <program db="./app.db">
 ${
-    <top> = []
+    type Score:struct = { player: string, points: int }
+    <top>: Score[] = []
     function topTwo() {
         return ?{`SELECT player, points FROM scores ORDER BY points DESC LIMIT 2`}.all() !{ _ :> [] };
     }

@@ -1,0 +1,29 @@
+{
+  "id": "equality-decl-instance-vs-variant-reject",
+  "description": "§45.3 — `@x == .A`, where `@x` is the instance of the `:struct` declaration `<x>` (the struct of its fields, §66.2.2) and `.A` a variant of an unrelated enum in scope, compares two incompatible types: E-EQ-001. Clean twin: `equality/decl-instance-same-decl-clean` (compare a field, or two values of one enum).",
+  "language-version": "1.0",
+  "spec": "§45.3",
+  "rationale": "§45.3: \"`==` between incompatible types is a compile error. `0 == false` is E-EQ-001. The type system prevents cross-type comparison before the operator is evaluated.\" §45.5: \"`==` compares two values of the same type\" (RULED S469, \"Ratify: same type only (Rec)\"). §66.2.2: a `<name:struct>…</>` is \"a pure container with neither an own value nor a typed attribute\" — its value is its fields, never an enum value.",
+  "expect": {
+    "codes": [
+      "E-EQ-001"
+    ],
+    "severity": {
+      "E-EQ-001": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-eq-decl-instance-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:E-EQ-001",
+          "severity:code 'E-EQ-001' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

@@ -8,6 +8,7 @@
       return rows;
     }
   </db>
-  <users> = []
+  type User:struct = { id: int, name: string | not }
+  <users>: User[] = []
   <button id="load" onclick={ @users = getUsers() !{ .Transport(_) :> return }; }>load</button>
 </program>

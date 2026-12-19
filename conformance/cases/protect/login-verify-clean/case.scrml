@@ -12,6 +12,6 @@ import { verifyPassword } from 'scrml:auth';
       return { ok: true, user: { id: u.id, name: u.name } };
     }
   </db>
-  <result> = not
+  <result>: asIs = not
   <button id="load" onclick={ @result = login("Alice", "correct-pw") !{ .Transport(_) :> return }; }>login</button>
 </program>

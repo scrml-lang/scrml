@@ -1,5 +1,6 @@
 <program db="sqlite:./app.db">
-  <items> = []
+  type Todo:struct = { id: int, text: string }
+  <items>: Todo[] = []
   <draft> = ""
   <db src="sqlite:./app.db" tables="todos">
     function add() {

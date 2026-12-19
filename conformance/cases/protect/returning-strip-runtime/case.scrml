@@ -7,6 +7,7 @@
       return ?{`UPDATE users SET name = 'Alicia' WHERE id = ${id} RETURNING *`}.get();
     }
   </db>
-  <user> = not
+  type User:struct = { id: int, name: string | not }
+  <user>: User | not = not
   <button id="rename" onclick={ @user = renameUser(1) !{ .Transport(_) :> return }; }>rename</button>
 </program>
