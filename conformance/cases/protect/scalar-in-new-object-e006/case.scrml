@@ -3,13 +3,12 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        return { name: u.name, h: u.passwordHash };
-      }
+    function getUser(id) {
+      let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return { name: u.name, h: u.passwordHash };
     }
   </db>
-  <user> = not
+  type Shown:struct = { name: string, h: string }
+  <user>: Shown | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

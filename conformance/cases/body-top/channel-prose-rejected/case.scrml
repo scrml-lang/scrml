@@ -1,6 +1,6 @@
 <program>
 <channel name="c">
-  <msgs> = []
+  <msgs>: string[] = []
   hello channel prose;
 </>
 <p>x</p>

@@ -3,13 +3,12 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function getUsers() {
-        let rows = ?{`SELECT * FROM users`}.run();
-        return rows;
-      }
+    function getUsers() {
+      let rows = ?{`SELECT * FROM users`}.run();
+      return rows;
     }
   </db>
-  <users> = []
+  type User:struct = { id: int, name: string | not }
+  <users>: User[] = []
   <button id="load" onclick={ @users = getUsers() !{ .Transport(_) :> return }; }>load</button>
 </program>

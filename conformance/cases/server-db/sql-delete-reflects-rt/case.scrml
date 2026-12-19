@@ -1,6 +1,7 @@
 <program db="./app.db">
 ${
-    <remaining> = not
+    type Count:struct = { n: int }
+    <remaining>: Count | not = not
     function removeTask(id: number) {
         ?{`DELETE FROM tasks WHERE id = ${id}`}.run();
     }

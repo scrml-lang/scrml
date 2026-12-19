@@ -3,11 +3,9 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, pin INTEGER)`}
   </schema>
   <db src="app.db" protect="pin" tables="users">
-    ${
-      function getLen(id) {
-        const u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        return new Array(u.pin).length;
-      }
+    function getLen(id) {
+      const u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return new Array(u.pin).length;
     }
   </db>
   <n> = 0

@@ -3,12 +3,11 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function renameUser(id) {
-        return ?{`UPDATE users SET name = 'Alicia' WHERE id = ${id} RETURNING *`}.get();
-      }
+    function renameUser(id) {
+      return ?{`UPDATE users SET name = 'Alicia' WHERE id = ${id} RETURNING *`}.get();
     }
   </db>
-  <user> = not
+  type User:struct = { id: int, name: string | not }
+  <user>: User | not = not
   <button id="rename" onclick={ @user = renameUser(1) !{ .Transport(_) :> return }; }>rename</button>
 </program>

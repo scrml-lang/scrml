@@ -7,5 +7,16 @@
   "rationale": "The CPS-return sub-branch lowers the continuation `?{...}` via emitLogicNode with its own opts; it now threads the function-scoped `_sqlPrepareErrors` sink (drained deduped at the tail), so emit-logic case \"sql\" (method===prepare) surfaces E-SQL-006 here too.",
   "expect": {
     "codes": ["E-SQL-006"]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "missing:E-SQL-006"
+        ]
+      }
+    }
   }
 }

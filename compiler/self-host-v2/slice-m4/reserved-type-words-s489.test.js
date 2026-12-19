@@ -145,3 +145,120 @@ describe("not covered (unchanged): child fields (S480 rule), attributes, other b
     expect(r[0].message).toContain("structural-element");
   });
 });
+
+// s489-reserve-fu (#2342 review L1/L2): parse.scrml `reservedDeclName` (which does not fence the body of a
+// declaration analyze refuses whole) lacked the five words, so `<int a:int=1><zzz/></>` gave TWO reports (the
+// fenced child's E-PARSE-DECL-BODY / E-DECL-STATE-CHILD / E-COMPONENT-ENGINE-SCOPE, then the refusal) where
+// `<theme …>` gives one. Each case below is exactly one E-NAME-COLLIDES-RESERVED, at the opener.
+describe("a reserved-word declaration with a body is refused whole: one report, as `<theme …>`", () => {
+  const F = (b) => `${b}\n<program>\n<p>hi</p>\n</program>\n`;
+  const one = (src, word) => {
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([R]);
+    expect(r[0].span.start).toBe(src.indexOf("<" + word));
+  };
+  for (const w of WORDS) {
+    test(`\`<${w} a:int=1>\` holding \`<zzz/>\`, \`<Zzz/>\`, \`<engine/>\`, \`<slot/>\``, () => {
+      for (const c of ["<zzz/>", "<Zzz/>", "<engine/>", "<slot/>"]) one(F(`<${w} a:int=1>\n${c}\n</>`), w);
+    });
+  }
+  test("`<int a:int=1><slot/></>`, `<int:number><Zzz/></>`, `<string:struct><slot/></>` (L2)", () => {
+    one(F("<int a:int=1>\n<slot/>\n</>"), "int");
+    one(F("<int:number>\n<Zzz/>\n</>"), "int");
+    one(F("<string:struct>\n<slot/>\n</>"), "string");
+  });
+  test("a capitalised spelling is refused whole too (compared lowercase): `<Int a:int=1><zzz/></>`", () => {
+    one(F("<Int a:int=1>\n<zzz/>\n</>"), "Int");
+    one(F("<Struct a:int=1>\n<Zzz/>\n</>"), "Struct");
+  });
+  test("the control: `<theme a:int=1><zzz/></>` is one report", () => {
+    expect(errs(F("<theme a:int=1>\n<zzz/>\n</>")).map((d) => d.code)).toEqual([R]);
+  });
+});
+
+// The two lists are copies (parse does not import analyze): read both sources and require them equal, so a word
+// added to one cannot drift from the other again.
+describe("parse.scrml `reservedDeclName` == analyze.scrml `reservedElementName` (+ `reservedTypeWord`)", () => {
+  test("the same names, compared lowercase", () => {
+    const { readFileSync } = require("node:fs");
+    const { join } = require("node:path");
+    const dir = join(import.meta.dir, "..");
+    const parse = readFileSync(join(dir, "parse.scrml"), "utf8");
+    const analyze = readFileSync(join(dir, "analyze.scrml"), "utf8");
+    const pm = parse.match(/fn reservedDeclName\(name: string\) -> boolean \{\s*return \[([^\]]*)\]\.indexOf\(name\.toLowerCase\(\)\) >= 0;/);
+    expect(pm).not.toBeNull();
+    const fromParse = [...pm[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+    const em = analyze.match(/fn reservedElementName\(name: string\) -> boolean \{([\s\S]*?)\n    \}\n/);
+    expect(em).not.toBeNull();
+    expect(em[1]).toContain("_              :> reservedTypeWord(name)");
+    const arms = [...em[1].matchAll(/"([^"]+)"\s*:> true/g)].map((m) => m[1]);
+    const tm = analyze.match(/fn reservedTypeWord\(name: string\) -> boolean \{([\s\S]*?)\n    \}\n/);
+    expect(tm).not.toBeNull();
+    const words = [...tm[1].matchAll(/t == "([^"]+)"/g)].map((m) => m[1]);
+    expect(words.sort()).toEqual([...WORDS].sort());
+    const fromAnalyze = arms.concat(words).sort();
+    expect(fromParse).toEqual(fromAnalyze);
+    for (const n of fromParse) expect(n).toBe(n.toLowerCase());
+  });
+});
+
+// s489-reserve-fu — ruling:user-voice-scrml.md-S489-reserve-reexports (owner verbatim "refuse re-exports"): a
+// named re-export that exports one of the five names is E-NAME-COLLIDES-RESERVED at the RE-EXPORTER, by the
+// import rule (a type as written, a declaration compared lowercase). Red on #2342's head (accepted there).
+describe("a re-export binding a reserved type word is E-NAME-COLLIDES-RESERVED at the re-exporter", () => {
+  const MID = "mid.scrml";
+  const mid = (src) => ({ path: MID, src });
+  const app = { path: ENTRY, src: "<program>\n<p>hi</p>\n</program>\n" };
+  const libType = lib("${ export type Foo:enum = { A, B } }\n");
+  const libDecl = lib("export <card a:int=1/>\n");
+  const reAt = (files, src, at) => {
+    const r = errsOf(files);
+    expect(r.map((d) => d.code)).toEqual([R]);
+    expect(r[0].file).toBe(MID);
+    expect(r[0].span.start).toBe(src.indexOf(at));
+    return r[0];
+  };
+  for (const w of WORDS) {
+    test(`\`export { Foo as ${w} } from\` (a type), \`export { card as ${w} } from\` (a declaration)`, () => {
+      const a = `\${ export { Foo as ${w} } from './lib.scrml'; }\n`;
+      const d = reAt([libType, mid(a), app], a, `Foo as ${w}`);
+      expect(d.message).toContain(`export { Foo as ${w} } from "./lib.scrml"`);
+      expect(d.message).toContain("§4.15");
+      const b = `\${ export { card as ${w} } from './lib.scrml'; }\n`;
+      reAt([libDecl, mid(b), app], b, `card as ${w}`);
+    });
+  }
+  test("a declaration re-exported under a capitalised word (`as Struct`, `as String`) is refused (compared lowercase)", () => {
+    for (const n of ["Struct", "Int", "String"]) {
+      const b = `\${ export { card as ${n} } from './lib.scrml'; }\n`;
+      reAt([libDecl, mid(b), app], b, `card as ${n}`);
+    }
+  });
+  test("an unaliased re-export of a reserved name (`export { Int } from`) is refused at the re-exporter too", () => {
+    // lib's own `<Int …>` is refused where it is declared; the re-export is a second binding, refused in its file
+    const b = "${ export { Int } from './lib.scrml'; }\n";
+    const r = errsOf([lib("export <Int a:int=1/>\n"), mid(b), app]);
+    expect(r.map((d) => d.code + "@" + d.file).sort()).toEqual([R + "@lib.scrml", R + "@" + MID]);
+    expect(r.find((d) => d.file === MID).span.start).toBe(b.indexOf("Int }"));
+  });
+  test("a type re-exported under a capitalised word (`as Int`) is not (type names are case-sensitive)", () => {
+    expect(errsOf([libType, mid("${ export { Foo as Int } from './lib.scrml'; }\n"), app])).toEqual([]);
+  });
+  test("a function re-exported as `int` is not a type: not covered", () => {
+    expect(errsOf([lib("${ export function foo() { return 1; } }\n"), mid("${ export { foo as int } from './lib.scrml'; }\n"), app])).toEqual([]);
+  });
+  test("aliased at the importer (`import { int as Bar }`), only the re-exporter is refused", () => {
+    const a = "${ export { Foo as int } from './lib.scrml'; }\n";
+    const imp = { path: ENTRY, src: "<program>\n${ import { int as Bar } from './mid.scrml'; }\n<x:Bar=.A/>\n<p>hi</p>\n</program>\n" };
+    expect(errsOf([libType, mid(a), imp]).map((d) => d.code + "@" + d.file)).toEqual([R + "@" + MID]);
+  });
+  test("`export *` adds no rule: a reserved name reaches an importer only by binding it, refused there", () => {
+    const star = mid("${ export * from './lib.scrml'; }\n");
+    expect(errsOf([libType, star, app])).toEqual([]);
+    const imp = { path: ENTRY, src: "<program>\n${ import { Foo as bool } from './mid.scrml'; }\n<p>hi</p>\n</program>\n" };
+    expect(errsOf([libType, star, imp]).map((d) => d.code + "@" + d.file)).toEqual([R + "@" + ENTRY]);
+  });
+  test("a re-export under an ordinary name is unchanged", () => {
+    expect(errsOf([libType, mid("${ export { Foo as Kind } from './lib.scrml'; }\n"), app])).toEqual([]);
+  });
+});

@@ -2,10 +2,10 @@
 
   <page>
     <channel name="per-page-feed">
-      <messages> = []
+      <messages>: string[] = []
     </channel>
 
-    <p>${@messages}</p>
+    <p>${@messages.length}</p>
   </page>
 
 </program>

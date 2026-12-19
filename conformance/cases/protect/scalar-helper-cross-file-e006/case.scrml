@@ -1,16 +1,14 @@
+import { pick } from './helper.scrml';
 <program auth="none" db="app.db">
   <schema>
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      import { pick } from './helper.scrml';
-      function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        return pick(u);
-      }
+    function getUser(id) {
+      let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return pick(u);
     }
   </db>
-  <user> = not
+  <user>: string | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

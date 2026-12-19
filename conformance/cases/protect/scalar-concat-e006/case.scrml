@@ -3,13 +3,11 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        return "hash:" + u.passwordHash;
-      }
+    function getUser(id) {
+      let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return "hash:" + u.passwordHash;
     }
   </db>
-  <user> = not
+  <user>: string | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

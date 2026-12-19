@@ -1,16 +1,14 @@
+import { hmac } from "scrml:crypto";
 <program auth="none" db="app.db">
   <schema>
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT, pin INTEGER)`}
   </schema>
   <db src="app.db" protect="passwordHash, pin" tables="users">
-    ${
-      import { hmac } from "scrml:crypto";
-      function getUser(id) {
-        let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-        return hmac("public-key", String(u.pin));
-      }
+    function getUser(id) {
+      let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return hmac("public-key", String(u.pin));
     }
   </db>
-  <user> = not
+  <user>: string | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>
