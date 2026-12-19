@@ -1,6 +1,7 @@
 <program db="./app.db">
 ${
-    <admins> = []
+    type User:struct = { id: int, name: string }
+    <admins>: User[] = []
     function loadByRole(role: string) {
         return ?{`SELECT id, name FROM users WHERE role = ${role} ORDER BY id`}.all() !{ _ :> [] };
     }

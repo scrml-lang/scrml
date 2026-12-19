@@ -9,6 +9,6 @@ import { hash } from "scrml:crypto";
       return hash("argon2", u.passwordHash);
     }
   </db>
-  <h> = not
+  <h>: string | not = not
   <button id="load" onclick={ @h = rehash(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

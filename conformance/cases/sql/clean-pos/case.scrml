@@ -1,5 +1,6 @@
 ${
-    <items> = []
+    type Task:struct = { id: int, text: string }
+    <items>: Task[] = []
     function loadTasks() {
         return ?{`SELECT id, text FROM tasks`}.all() !{ _ :> [] };
     }

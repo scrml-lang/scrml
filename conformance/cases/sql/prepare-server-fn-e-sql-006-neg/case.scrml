@@ -1,5 +1,6 @@
 ${
-    <items> = []
+    type UserRow:struct = { username: string }
+    <items>: UserRow[] = []
     function loadUsers() {
         return ?{`SELECT username FROM users`}.prepare();
     }

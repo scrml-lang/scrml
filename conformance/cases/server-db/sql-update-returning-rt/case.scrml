@@ -1,6 +1,7 @@
 <program db="./app.db">
 ${
-    <updated> = []
+    type Item:struct = { id: int, qty: int }
+    <updated>: Item[] = []
     function bump(id: number, by: number) {
         return ?{`UPDATE items SET qty = qty + ${by} WHERE id = ${id} RETURNING id, qty`}.all();
     }

@@ -1,5 +1,5 @@
 ${
-    <items> = []
+    <items>: asIs = []
     server function loadPair(id) {
         ?{`BEGIN`};
         let a = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
