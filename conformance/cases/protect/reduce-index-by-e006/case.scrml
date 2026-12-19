@@ -3,11 +3,9 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    ${
-      function getUser(id) {
-        let rows = ?{`SELECT * FROM users`}.all() !{ _ :> [] };
-        return rows.reduce((acc, r) => { acc[r.passwordHash] = r.id; return acc; }, {});
-      }
+    function getUser(id) {
+      let rows = ?{`SELECT * FROM users`}.all() !{ _ :> [] };
+      return rows.reduce((acc, r) => { acc[r.passwordHash] = r.id; return acc; }, {});
     }
   </db>
   <user> = not

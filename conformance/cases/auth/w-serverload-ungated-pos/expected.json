@@ -8,5 +8,17 @@
   "expect": {
     "codes": ["W-SERVERLOAD-UNGATED"],
     "severity": { "W-SERVERLOAD-UNGATED": "warning" }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-CTX-003=1",
+          "missing:W-SERVERLOAD-UNGATED",
+          "severity:code 'W-SERVERLOAD-UNGATED' did not fire (expected severity warning)"
+        ]
+      }
+    }
   }
 }

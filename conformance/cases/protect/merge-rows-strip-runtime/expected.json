@@ -40,5 +40,19 @@
     "severity": {
       "I-PROTECT-STRIP-001": "info"
     }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "missing:I-PROTECT-STRIP-001",
+          "prefix:E-SCOPE-001 (matches forbidden E-*)",
+          "severity:code 'I-PROTECT-STRIP-001' did not fire (expected severity info)"
+        ],
+        "runtime": "sha256:58e92f75673e3ff6"
+      }
+    }
   }
 }

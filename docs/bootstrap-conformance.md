@@ -7,34 +7,34 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2078 of 2078 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2079 of 2079 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1002 | 48.2% |
+| PASS | 1003 | 48.2% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 35 | 1.7% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 610 | 29.4% |
-| UNSUPPORTED | 431 | 20.7% |
+| NOT-TWINNED | 607 | 29.2% |
+| UNSUPPORTED | 434 | 20.9% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1037; of those, 1002 hold (96.6%). Runtime half executed on the bootstrap for 347 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1038; of those, 1003 hold (96.6%). Runtime half executed on the bootstrap for 347 case(s).
 
-- **Vacuous** passes: 20 of 1002 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **982**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 9 of 35; the other 26 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 1003 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **983**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 8 of 35; the other 27 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 431.
+UNSUPPORTED by reason: bootstrap-unsupported 434.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **947** — PASS 599 · FAIL 28 · UNSUPPORTED 320. Twin holds 599 (non-vacuous 584). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **951** — PASS 600 · FAIL 29 · UNSUPPORTED 322. Twin holds 600 (non-vacuous 585). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 20 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (607 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 74 — rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -43,20 +43,21 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 - 51 — rhs-decl: compound cell with child declarations (Tier 2 — `…` rewrite owed)
 - 51 — rhs-decl: field of a compound cell (Tier 2 — `…` rewrite owed)
 - 49 — rhs-decl: `…` initializer needs a type (CTX — O35)
-- 36 — rhs-decl: empty `…` needs an element type (CTX — O35)
+- 41 — rhs-decl: empty `…` needs an element type (CTX — O35)
 - 35 — rhs-decl: a §66 declaration may not stand inside a `…` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `…` to unwrap it into — reported, untouched
 - 21 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (its statements cannot be placed) — not unwrapped
 - 20 — excluded by dialect.s66
 - 17 — spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - 12 — engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 12 — rhs-decl: `…` — an instance of the state type `…` (§52), not a `…` cell: no §66.21 rule rewrites it (left untouched)
-- 11 — rhs-decl: declaration in a `…` logic block inside a `…` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
 - 10 — engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
+- 10 — program-wrap: a `…` the front end does not recognize as the root (malformed source)
 - 8 — rhs-decl: anonymous record type annotation (no §66 spelling — a named `…` is owed)
 - 8 — rhs-decl: object literal needs a struct type (CTX)
 - 8 — theme-body: `…` body (§66.17 — blocked on O17)
 - 7 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: a call whose return type is not declared (O35(d) — needs a `…`)
 - 7 — engine-simple: engine in a nested position or a free-text markup body (§66.2.5 / nested engine)
+- 7 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a `…` / `…` cell (its value comes from outside this program's writes) — reported, untouched (write `…` or `…`)
 - 6 — engine-machine: a §51.9 derived machine (`…`): its §66 spelling is the typed locked `…` (§51.0.X; ruling:user-voice-scrml.md-S487-q1-named-machine-cases (b)), not this rule's state-children — the machine `…` and its bound cell are left untouched
 - 6 — engine-simple: nested engine (→ enum-valued child field, structural)
 - 6 — program-wrap: impl#1 reads the restructured file differently (+E-FOREIGN-LANG-IN-PROGRAM) — not restructured, no `…` unwrapped
@@ -65,12 +66,11 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 - 6 — rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `…` (no declared, client-side, non-failable `…`) (O35(d) — needs a `…`)
 - 6 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 9) — reported, untouched (write `…` or `…`)
 - 5 — engine-simple: engine without a bare-variant `…`
-- 5 — program-wrap: a `…` the front end does not recognize as the root (malformed source)
 - 5 — rhs-decl: bare variant .X declared by N enums (needs a type)
-- 5 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a `…` / `…` cell (its value comes from outside this program's writes) — reported, untouched (write `…` or `…`)
 - 5 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 6) — reported, untouched (write `…` or `…`)
 - 4 — program-move: `…` outside `…` (where it renders is not mechanical)
 - 4 — rhs-decl: `…` SQL initializer — its type is the query's row type, outside §66.3 rule 5's inferable set (and a `…` cell needs a written `…`, rule 9); the row type is not mechanical (left untouched)
+- 4 — rhs-decl: legacy declaration of `…` impl#1's front end did not surface as a declaration (left untouched)
 - 4 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 5) — reported, untouched (write `…` or `…`)
 - 4 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 3 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 2 is not provably free of writes and calls — moving it could change the value it reads
 - 4 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 4 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order); a moved initializer is not provably free of writes and calls, so no code may change sides of its seed — and the statement on line 3 would (moving it could change the value either one reads)
@@ -105,11 +105,11 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 - 2 — unwrap-logic: top-level `…` holding a legacy declaration not unwrapped: the declaration on line 13 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the statement on line 11 is not provably free of writes and calls — moving it could change the value it reads
 - 1 — const-cell: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 1 — const-cell: declaration in a `…` logic block inside a `…` body (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
-- 1 — const-cell: declaration in a `…` logic block inside a `…` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `…`)
 - 1 — const-cell: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — const-cell: initializer extent could not be verified against impl#1's AST
 - 1 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: `…` (its declaration is not rewritten) (O35(d) — needs a `…`)
 - 1 — const-cell: non-literal initializer outside §66.3 rule 5's inferable set: an initializer of kind 'object' (O35(d) — needs a `…`)
+- 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a write impl#1's tree cannot judge — reported, untouched (write `…` or `…`)
 - 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — text impl#1 keeps unparsed (`…`) (line 6) — reported, untouched (write `…` or `…`)
 - 1 — const-cell: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the file / project holds a §49 loop head (`…` / `…`) impl#1 does not read as a loop — reported, untouched (write `…` or `…`)
 - 1 — engine-simple: engine surface beyond the simple rule: effect, derived (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
@@ -127,7 +127,6 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 - 1 — rhs-decl: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 1 — rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — rhs-decl: initializer kind 'escape-hatch' (positional / escape-hatch form — §66.18)
-- 1 — rhs-decl: legacy declaration of `…` impl#1's front end did not surface as a declaration (left untouched)
 - 1 — rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the payload variant `…` (not called) (O35(d) — needs a `…`)
 - 1 — rhs-decl: opener attribute `…` has no mechanical §66 spelling
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a `…` / `…` cell (its value comes from outside this program's writes) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
@@ -143,6 +142,7 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a mention impl#1's tree does not account for (line 3) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a mention impl#1's tree does not account for (line 4) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a mention impl#1's tree does not account for (line 7) — reported, untouched (write `…` or `…`)
+- 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — a write impl#1's tree cannot judge (`…` is decided together with it) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` (line 10) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` (line 13) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — an argument of `…` (line 7) — reported, untouched (write `…` or `…`)
@@ -162,8 +162,6 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: `…` has a use whose type is not mechanical — the field `…` of an object literal (its struct type is not resolved here) (line 7) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: the inferred return of `…` has a use whose type is not mechanical — a mention impl#1's tree does not account for (line 3) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
 - 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: the inferred return of `…` has a use whose type is not mechanical — a mention impl#1's tree does not account for (line 4) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
-- 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: the inferred return of `…` has a use whose type is not mechanical — the receiver of `…` (line 14) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
-- 1 — rhs-decl: untyped `…`-valued cell (§66.3) that impl#1 runs as a JS number — `…` or `…` is decided from its uses (S486 ruling), and here `…` vs `…` is not mechanical: the inferred return of `…` has a use whose type is not mechanical — the receiver of `…` (line 15) (`…` is decided together with it) — reported, untouched (write `…` or `…`)
 - 1 — unwrap-logic: impl#1 reads the restructured file differently (+E-TYPE-046) — not restructured, no `…` unwrapped
 - 1 — unwrap-logic: impl#1 reads the restructured file differently (+W-INTERP-IN-RAW-CONTENT) — not restructured, no `…` unwrapped
 - 1 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (the declaration on line 5 would be seeded when the program is constructed — after every file-scope `…` / `…` initializer (the bootstrap evaluates them all at module initialization) and before the body's statements, interpolations and component instances (impl#1 runs all of it in source order), and the file-scope binding on line 23 is not provably free of writes and calls — moving it could change the value it reads) — not unwrapped
@@ -187,7 +185,7 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 14 | · | 7 | · | 14 | 14 | · | · |
 | codegen | 4 | 2 | · | · | · | 1 | 1 | · | · |
-| components | 91 | 24 | · | 2 | · | 65 | · | · | · |
+| components | 91 | 24 | · | 1 | · | 65 | 1 | · | · |
 | condition | 37 | 29 | · | · | · | 2 | 6 | · | · |
 | control-flow | 77 | 47 | · | 1 | · | 22 | 7 | · | · |
 | defer | 51 | 27 | · | 2 | · | 1 | 21 | · | · |
@@ -221,7 +219,7 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 | md | 18 | 1 | · | 4 | · | 3 | 10 | · | · |
 | meta | 68 | 63 | · | · | · | 5 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
-| module | 52 | 31 | · | 2 | · | 11 | 8 | · | · |
+| module | 53 | 32 | · | 2 | · | 11 | 8 | · | · |
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 16 | 16 | · | · | · | · | · | · | · |
@@ -230,7 +228,7 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
-| protect | 81 | · | · | 1 | · | 47 | 33 | · | · |
+| protect | 81 | · | · | 1 | · | 45 | 35 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
 | reactive | 140 | 97 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | 2 | · | 23 | 14 | · | · |
@@ -240,7 +238,7 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 | scope | 2 | 1 | · | · | · | · | 1 | · | · |
 | server-db | 93 | 16 | · | · | · | 17 | 60 | · | · |
 | server-fn | 29 | 15 | · | · | · | 7 | 7 | · | · |
-| sql | 22 | 8 | · | · | · | 10 | 4 | · | · |
+| sql | 22 | 8 | · | 1 | · | 9 | 4 | · | · |
 | ssr | 14 | · | · | · | · | 14 | · | · | · |
 | style | 29 | 4 | · | · | · | 24 | 1 | · | · |
 | table-for | 14 | · | · | · | · | 11 | 3 | · | · |
@@ -284,9 +282,6 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
 - `components/invalid-prop-decl-syntax-clean` (parse-reject)
   - E-STMT-MISSING-SEMICOLON: Expected `;` to end the statement — insert `;` after `label`. A `;` ends every statement that is not block-like, the last one before a `}` included (`{ @n = @n + 1; }`); a newline does not end a statement (dpa-073 F1 / F3).
   - E-PARSE-EXPR: expected an expression, found `:`
-- `components/invalid-prop-decl-syntax-reject` (parse-reject; not in the bootstrap: E-COMPONENT-019)
-  - missing E-COMPONENT-019
-  - E-STMT-MISSING-SEMICOLON: Expected `;` to end the statement — insert `;` after `label`. A `;` ends every statement that is not block-like, the last one before a `}` included (`{ @n = @n + 1; }`); a newline does not end a statement (dpa-073 F1 / F3).
 - `control-flow/loop-007-separate-while-after-decl-neg` (twin · parse-reject)
   - E-LOOP-WHILE-RETIRED: `while` is not a scrml loop — write `for (cond) { … }`: a `for` with a condition head runs while the condition is true (§49.1, §49.4.1)
 - `defer/outside-function-when-body-neg` (twin · twin-extra-error)
@@ -362,6 +357,9 @@ NOT-TWINNED by reason (610 cases; a case counts once per distinct reason):
   - E-PARSE-TYPE: expected a type, found `}`
 - `schema-for/happy-nullable-field` (twin · parse-reject)
   - E-PARSE-TYPE: expected a field name, found `?`
+- `sql/prepare-sse-generator-e-sql-006-neg` (twin · parse-reject)
+  - missing E-SQL-006
+  - E-PARSE-FN: expected a function name
 
 ### CRASH (0)
 
@@ -371,7 +369,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1002)
+### PASS / CODES-ONLY (1003)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -1132,6 +1130,7 @@ none
 - `module/file-scope-let-foreign-write-named-pos` — PASS · TWIN
 - `module/file-scope-let-foreign-write-neg` — PASS · TWIN (also emitted, unasserted: W-DISPLAY-UNTRACKED)
 - `module/name-collides-reserved-type-word-import-neg` — PASS · TWIN
+- `module/name-collides-reserved-type-word-reexport-neg` — PASS · TWIN
 - `own-value-type/base-type-neg` — PASS
 - `own-value-type/base-type-pos` — PASS
 - `own-value-type/boundary-export-neg` — PASS
@@ -1376,7 +1375,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (431)
+### UNSUPPORTED (434)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1452,6 +1451,7 @@ none
 - `channel/server-fn-uses-arg` — twin · bootstrap-unsupported: `broadcast()` is not in the bootstrap — the channel's server-side fan-out (§38.6, the §12.2 Trigger 7 server placement of `tally()`) is not built; the channel's cells still synchronize across its clie
 - `channel/watches-broadcast-member-call-ok` — bootstrap-unsupported: `.broadcast(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.revers
 - `codegen/reserved-prefix-double-underscore-neg` — twin · bootstrap-unsupported: `.then(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` 
+- `components/invalid-prop-decl-syntax-reject` — bootstrap-unsupported: `props={…}` on `<div>` — a `{…}` value on an attribute that is not an event handler is one expression (§5.2.4), which the bootstrap does not lower; it would be written as `props=""` and the value drop
 - `condition/given-rebind-no-presence-lint` — twin · bootstrap-unsupported: `given` over a value that is not an instance handle is not in bootstrap slice M2 (O56: writes through it would be errors)
 - `condition/unresolved-call-markup-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
 - `condition/unresolved-call-neg` — bootstrap-unsupported: the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type
@@ -1644,11 +1644,13 @@ none
 - `protect/handle-globalthis-response-json-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/handle-post-header-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/handle-self-response-e006` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet; it is refused here by name rather than misread — a host constructor call is not in the bootstrap
+- `protect/length-object-e006` — twin · bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet; it is refused here by name rather than misread — a host constructor call is not in the bootstrap
 - `protect/mediated-response-passthrough` — bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/nonprotected-field-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/null-body-response-clean` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet; it is refused here by name rather than misread — a host constructor call is not in the bootstrap
 - `protect/raw-egress-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/reveal-suppresses-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
+- `protect/reveal-then-arithmetic-clean` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/reveal-wrong-column-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/safe-projection-no-strip` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/strip-info-select-star` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
@@ -1810,7 +1812,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (610)
+### NOT-TWINNED (607)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -1831,7 +1833,7 @@ none
 - `auth/auth-003-pos` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - `auth/auth-004-neg` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - `auth/auth-004-pos` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
-- `auth/auth-005-db-context-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `auth/auth-005-db-context-neg` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@notes` has a use whose type is not mec
 - `auth/auth-005-neg` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@count` has a use whose type is not mec
 - `auth/auth-005-pos` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@count` has a use whose type is not mec
 - `auth/program-from-component-config-unread-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
@@ -1839,8 +1841,8 @@ none
 - `auth/program-top-level-session-attr-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `auth/program-worker-under-div-in-wrapped-app-not-e-program-002-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `auth/program-wrapped-in-markup-is-application-gated` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
-- `auth/w-serverload-ungated-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
-- `auth/w-serverload-ungated-pos` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `auth/w-serverload-ungated-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `orders` impl#1's front end did not surface as a declaration (left untouched)
+- `auth/w-serverload-ungated-pos` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `products` impl#1's front end did not surface as a declaration (left untouched)
 - `block-grammar/block-ctx-001-unterminated-raw-content-pos` — not mechanical: program-wrap: the restructured file does not parse to one top-level `<program>` (malformed source) — not restructured, no `${}` unwrapped
 - `body-top/channel-prose-rejected` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `body-top/does-nothing-rejected` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@c1` has a use whose type is not mechan
@@ -2249,7 +2251,6 @@ none
 - `protect/hmac-constant-key-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/hoisted-loop-protected-table-not-hoisted-rt` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/keyed-hash-clean` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
-- `protect/length-object-e006` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: the inferred return of `getLen()` has a 
 - `protect/login-verify-clean` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/lookup-field-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/lookup-keys-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
@@ -2263,7 +2264,6 @@ none
 - `protect/response-header-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/returning-strip-runtime` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/reveal-client-visible-runtime` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
-- `protect/reveal-then-arithmetic-clean` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: the inferred return of `getUser()` has a
 - `protect/run-terminator-strip-runtime` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `protect/scalar-concat-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
 - `protect/scalar-encoding-e006` — not mechanical: rhs-decl: `not` initializer needs a type (CTX — O35)
@@ -2307,9 +2307,9 @@ none
 - `reactive/reset-compound-field` — not mechanical: rhs-decl: compound cell with child declarations (Tier 2 — `<x:struct>` rewrite owed) · rhs-decl: field of a compound cell (Tier 2 — `<x:struct>` rewrite owed)
 - `reactive/s437-r5-template-cell-read-function-body` — not mechanical: rhs-decl: object literal needs a struct type (CTX)
 - `reactive/server-fn-authority-wholly-server-error` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@price` has a use whose type is not mec
-- `reactive/server-fn-cps-authority-marshal` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
-- `reactive/server-fn-cps-marshal-derived-warn` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`) · const-cell: declaration in a `${}` logic blo
-- `reactive/server-fn-cps-marshal-raw-silent` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `reactive/server-fn-cps-authority-marshal` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is
+- `reactive/server-fn-cps-marshal-derived-warn` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35) · rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is
+- `reactive/server-fn-cps-marshal-raw-silent` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `refinement/bind-refined-field-reject-rt` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6)
 - `refinement/bind-unrefined-field-accept-neg` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6)
 - `refinement/cell-write-origins-accept-neg` — not mechanical: render-by-tag: markup tag `<p>` shares a cell's name — render-by-tag (→ `<*p/>`, SAME-ARC) or a collision; in §66 it would be an instance of the declaration (CTX — §66.6.6) · rhs-decl: written sequence — its grants are the l
@@ -2362,13 +2362,12 @@ none
 - `sql/clean-pos` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `sql/commented-query-no-e-sql-003` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
 - `sql/param-query-no-e-sql-003` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
-- `sql/prepare-cps-return-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
-- `sql/prepare-pattern-c-cell-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `sql/prepare-cps-return-e-sql-006-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `sql/prepare-pattern-c-cell-e-sql-006-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `orders` impl#1's front end did not surface as a declaration (left untouched)
 - `sql/prepare-server-fn-e-sql-006-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
-- `sql/prepare-sse-generator-e-sql-006-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
-- `sql/prepare-ws-onserver-e-sql-006-neg` — not mechanical: rhs-decl: legacy declaration of `log` impl#1's front end did not surface as a declaration (left untouched)
-- `ssr/i-ssr-auth-scoped-prerender-omitted-pos` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`) · spaced-state-opener: legacy state-object ope
-- `ssr/i-ssr-auth-scoped-prerender-rowscoped-neg` — not mechanical: rhs-decl: declaration in a `${}` logic block inside a `< db>` state block (unwrap-logic splits only the program's own top-level blocks — a §66 opener may not stand inside `${}`)
+- `sql/prepare-ws-onserver-e-sql-006-neg` — not mechanical: rhs-decl: empty `[]` needs an element type (CTX — O35)
+- `ssr/i-ssr-auth-scoped-prerender-omitted-pos` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478
+- `ssr/i-ssr-auth-scoped-prerender-rowscoped-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `orders` impl#1's front end did not surface as a declaration (left untouched)
 - `ssr/i-ssr-each-client-rendered-author-template-pos` — not mechanical: rhs-decl: `<Account> @accounts` — an instance of the state type `Account` (§52), not a `<accounts> = v` cell: no §66.21 rule rewrites it (left untouched) · unwrap-logic: top-level `${}` holding a legacy declaration also hold
 - `ssr/i-ssr-each-client-rendered-if-enclosed-pos` — not mechanical: rhs-decl: `<Account> @accounts` — an instance of the state type `Account` (§52), not a `<accounts> = v` cell: no §66.21 rule rewrites it (left untouched) · unwrap-logic: top-level `${}` holding a legacy declaration also hold
 - `ssr/i-ssr-each-client-rendered-if-gate-bypass-neg` — not mechanical: rhs-decl: `<Account> @accounts` — an instance of the state type `Account` (§52), not a `<accounts> = v` cell: no §66.21 rule rewrites it (left untouched) · unwrap-logic: top-level `${}` holding a legacy declaration also hold

@@ -18,5 +18,19 @@
     },
     "input": [{ "click": "#rename" }, { "wait": "settle" }],
     "state": { "user": { "id": 1, "name": "Alicia" } }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-db-item-body-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=1",
+          "missing:I-PROTECT-STRIP-001",
+          "prefix:E-SCOPE-001 (matches forbidden E-*)",
+          "severity:code 'I-PROTECT-STRIP-001' did not fire (expected severity info)"
+        ],
+        "runtime": "sha256:657eafc673ae952b"
+      }
+    }
   }
 }

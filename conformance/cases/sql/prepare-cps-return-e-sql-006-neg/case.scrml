@@ -1,13 +1,13 @@
 <program db="sqlite:./app.db">
+<schema>
+  ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)`}
+</schema>
+<items> = []
+<flag> = false
 <db src="sqlite:./app.db" tables="users">
-  ${
-    ?{`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT)`}.run();
-    <items> = []
-    <flag> = false
-    function load() {
-        @flag = true;
-        @items = ?{`SELECT username FROM users`}.prepare();
-    }
+  function load() {
+      @flag = true;
+      @items = ?{`SELECT username FROM users`}.prepare();
   }
   <button id="load" onclick={ load() !{ .Transport(_) :> return }; }>Load</button>
   <ul><each in=@items key=@.id><li : @.username></each></ul>
