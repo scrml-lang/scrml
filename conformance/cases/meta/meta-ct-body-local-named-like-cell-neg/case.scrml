@@ -1,0 +1,6 @@
+// §22.3 (S489) — the owner-ruled example: a compile-time `^{}` body-local named like a cell is allowed.
+<program>
+    let <count:int=0/>
+    <div id="o">^{ const count = 3; emit("<p>" + count + "</p>"); }</div>
+    <p id="c">${@count}</p>
+</program>

@@ -1,0 +1,33 @@
+{
+  "id": "engine-program-cell-single-redundant-pos",
+  "description": "§66.13.3 (S489): `<sub:int=1 single/>` below the `<program>`-body `:struct` cell `<cfg>` is E-DECL-SINGLE-REDUNDANT — a program cell is one value, so `sub` already has one instance. Not E-COMPONENT-ENGINE-SCOPE. The bootstrap reports E-COMPONENT-ENGINE-SCOPE \"inside the multi-instance declaration `<cfg>`\" today (g-boot-program-cell-single-field-s489, a bootstrap FAIL until the switch); impl#1 does not compile §66 declarations (carried, g-impl1-single-redundant-s489).",
+  "language-version": "1.0",
+  "spec": "§66.13.3",
+  "provenance": "ruling:user-voice-scrml.md-S489-program-cell-single",
+  "rationale": "PA, as put: \"`<program> <cfg:struct> <sub:int=1 single/> </> … </program>` — Today: error 'single field inside the multi-instance declaration `<cfg>`'. Rec: `cfg` is one value, so `single` on `sub` is just redundant — E-DECL-SINGLE-REDUNDANT, same as inside a `single` declaration.\" Owner, verbatim: \"all per your rec\".",
+  "expect": {
+    "codes": [
+      "E-DECL-SINGLE-REDUNDANT"
+    ],
+    "notCodes": [
+      "E-COMPONENT-ENGINE-SCOPE"
+    ],
+    "severity": {
+      "E-DECL-SINGLE-REDUNDANT": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-single-redundant-s489",
+      "fails": {
+        "codes": [
+          "emitted:E-MARKUP-001=1",
+          "emitted:E-SCOPE-001=1",
+          "emitted:E-STATE-UNDECLARED=1",
+          "missing:E-DECL-SINGLE-REDUNDANT",
+          "severity:code 'E-DECL-SINGLE-REDUNDANT' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

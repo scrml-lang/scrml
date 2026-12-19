@@ -1,0 +1,18 @@
+{
+  "id": "parse-syntax-dynamic-key-map-neg",
+  "description": "§14.3 / §59 (Amendment S489-b): the scrml form of a run-time-keyed object is a `map` — `const o: [string: int] = [:]; const p = o.insert(k, 7); p.getOr(k, 0)` compiles with no E-DYNAMIC-KEY-NOT-IN-SCRML and renders 7. The bootstrap does not build maps yet (§59, O44 — E-BOOTSTRAP-UNSUPPORTED by name).",
+  "language-version": "1.0",
+  "spec": "§14.3, §59",
+  "provenance": "ruling:user-voice-scrml.md-S489-dynamic-keys-map",
+  "rationale": "Restatement the owner answered \"yes, and rewrite the rest as scrml examples\": \"`const o = {}; o[k] = 1` is the same JS mess — dynamic keys go in a `map`.\" §59.1: \"a map when the keys are runtime values\". §59.7: \"`.insert(k, v)` returns a new map with `k → v`\"; §59.6: \"`.getOr(k, default)` returns the value or the supplied default in one expression.\"",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-DYNAMIC-KEY-NOT-IN-SCRML",
+      "E-PARSE-OBJECT"
+    ],
+    "domAnchored": [
+      { "selector": "#o", "text": "7" }
+    ]
+  }
+}

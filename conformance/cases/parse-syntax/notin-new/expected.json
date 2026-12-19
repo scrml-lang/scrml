@@ -1,0 +1,31 @@
+{
+  "id": "parse-syntax-notin-new",
+  "description": "§7.2.1 (Amendment S489-b): a construction `new X(…)` (`new Date()`) is refused under E-NEW-NOT-IN-SCRML, once, at `new`. Values come from scrml's own forms (declarations, struct/enum values, `map`, tapes). Nominal / not yet emitted by either implementation: the bootstrap refuses it as E-BOOTSTRAP-UNSUPPORTED, INTERIM (g-boot-new-not-in-scrml-s489; the case grades UNSUPPORTED on the bootstrap until the switch lands); impl#1 compiles it (g-impl1-new-accepted-s489, carried).",
+  "language-version": "1.0",
+  "spec": "§7.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S489-new-out",
+  "rationale": "Owner, verbatim: \"I gotta say, I don't like any of these questions. new, promise, these are javascript messes\" and, to the restatement \"`new` is not scrml — any `new X(…)` is refused under its own code (`E-NEW-NOT-IN-SCRML`); values come from scrml's own forms (declarations, struct/enum values, `map`, tapes). Replaces today's INTERIM 'not yet supported' refusal.\", \"yes, and rewrite the rest as scrml examples\". §7.2.1 Amendment S489-b: \"A construction `new X(…)` … SHALL be a compile error, **`E-NEW-NOT-IN-SCRML`**, reported **once, at `new`**.\"",
+  "expect": {
+    "codes": [
+      "E-NEW-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-BOOTSTRAP-UNSUPPORTED",
+      "E-SCOPE-001"
+    ],
+    "codeCounts": {
+      "E-NEW-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-new-accepted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-NEW-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "missing:E-NEW-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}
