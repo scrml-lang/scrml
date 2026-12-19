@@ -1063,18 +1063,26 @@ function decodeEscapes(raw, lineEscapes = false) {
  * `textLocalBinders`) still run; this reading only ADDS possibly-hidden names.
  */
 function supersetTextBinders(raw) {
-  const names = supersetDecodedBinders(decodeEscapes(raw));
+  const texts = [decodeEscapes(raw)];
   // #2356 r1: impl#1's text of a misread run holds the source's line breaks as `\n` / `\r` escapes, and a line
   // break decides readings here (a `[` after one is a pattern, not an index — `.test(s)\n[a, v] = s`; a `//`
   // comment ends at one): the text is read a second time with them decoded as line breaks (a union — more names)
-  if (/\\[nr]/.test(String(raw ?? ""))) for (const n of supersetDecodedBinders(decodeEscapes(raw, true))) names.add(n);
+  if (/\\[nr]/.test(String(raw ?? ""))) texts.push(decodeEscapes(raw, true));
+  const names = new Set();
+  for (const text of texts) {
+    for (const n of supersetDecodedBinders(text)) names.add(n);
+    // s489-fix-s66-fu3 (#2356 r1 LOW-B): a `//` comment ends at ANY JS line terminator — read once more with a
+    // skipper that ends it at a lone `\r` / U+2028 / U+2029 too, as a UNION (a skip that ends earlier can land
+    // on a property key's `:` sooner and read LESS — `({ v // c\r: w } = s)` — so it never replaces the `\n` one)
+    if (NON_LF_BREAK.test(text)) for (const n of supersetDecodedBinders(text, true)) names.add(n);
+  }
   return names;
 }
 
 /** `supersetTextBinders` over one decoded TEXT. */
-function supersetDecodedBinders(text) {
+function supersetDecodedBinders(text, anyLineEnd = false) {
   const names = new Set();
-  const skip = spaceCommentSkipper(text);
+  const skip = spaceCommentSkipper(text, anyLineEnd);
   const isMember = memberReader(text);
   // #2356 r1 LOW-3: the target of a keyword-less destructuring / parenthesized assignment (`[a, v] = s`,
   // `({ a: v } = s)`, `(v) = 2`, `((v)) += 1`)
@@ -1109,6 +1117,8 @@ function forHead(text, i, skip) {
 
 /** A JS line terminator. */
 const LINE_END = /[\n\r\u2028\u2029]/u;
+/** A JS line terminator that is not a `\n` (a lone `\r` — a CRLF's `\r` too — U+2028, U+2029). */
+const NON_LF_BREAK = /[\r\u2028\u2029]/u;
 
 /**
  * Where a LINE COMMENT may stand in TEXT (#2356 r1 MED-1): `maybe[p]` is 1 when `text[p]` is on a line after a
@@ -1171,8 +1181,10 @@ function memberReader(text) {
  * that skip landed, so a later skip reaching it jumps there (`const/* const/* … *\/ /**\/ /**\/ …`: one
  * walk over the `/**\/` run, not one per name).
  */
-function spaceCommentSkipper(text) {
-  const CLOSE = { block: /\*\s*\//g, line: /\n/g };
+function spaceCommentSkipper(text, anyLineEnd = false) {
+  // `anyLineEnd` (s489-fix-s66-fu3): a `//` comment ends at any JS line terminator, not only `\n` — callers read
+  // with it only IN ADDITION to the `\n` reading (a union), never instead
+  const CLOSE = { block: /\*\s*\//g, line: anyLineEnd ? /[\n\r\u2028\u2029]/g : /\n/g };
   const memo = { block: { from: Infinity, at: -1, end: -1 }, line: { from: Infinity, at: -1, end: -1 } };
   // the end of the first closer at or after `p` (-1: none)
   const closer = (kind, p) => {
@@ -1311,7 +1323,8 @@ function assignTargetSpans(text, skip) {
   const indexes = (o, pairs) => {
     if (text[o] === "{") return false;
     let k = o - 1;
-    while (k >= 0 && /\s/u.test(text[k])) { if (text[k] === "\n") return false; k--; }
+    // any JS line terminator (s489-fix-s66-fu3, #2356 r1 LOW-B: `\r` alone, a CRLF, U+2028 / U+2029 — `g(s)\r[a, v] = s`)
+    while (k >= 0 && /\s/u.test(text[k])) { if (LINE_END.test(text[k])) return false; k--; }
     if (k < 0) return false;
     if (text[k] === "]") return true;
     if (text[k] === ")") {
@@ -1403,7 +1416,12 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  *    int`, `function f(v) -> T` — a return type, `function (v)`). A group's `(` is matched by one bracket pass; a
  *    `)` with no `(` reads every run before it (fail closed). Groups are merged into disjoint spans first,
  *    so nested groups (`((v) =>) =>`) cost linear time;
- *  - a run directly followed by an arm arrow when a run precedes it (`.Transport v :>`), or the arrow is `:>`.
+ *  - a run directly followed by an arm arrow when a run precedes it (`.Transport v :>`), or the arrow is `:>`;
+ *  - (s489-fix-s66-fu3, #2356 r0) a GUARDED arm: every run inside a `( … )` group, and a run, directly followed
+ *    (past whitespace / comments) by the word `if` whose guard reaches an arm arrow (`guardsReachingArrow`):
+ *    `.Some(v) if v > 0 :>`, `.Some(.Pair(a, v)) if a > 0 =>`, `(a, v) if a -> 1`, `.Transport v if v :>` —
+ *    whatever the arrow and whatever precedes the group (`… ) if` has no JS meaning). Before this the binder
+ *    of a guard written without parentheses was converted though it shadows the cell.
  * Never a run right after `@` (a cell: `given @x :>`) or a single `.` outside a comment (a variant / member: `.A :>`,
  * `o.v` — `memberReader`: whitespace skipped back; a dot in a comment or ending a `...` is none). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
  */
@@ -1435,16 +1453,30 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   const spans = [];
   let unmatchedTo = -1;
   const opens = [];
+  // s489-fix-s66-fu3 (#2356 r0): a group followed by an `if` GUARD (`.Some(v) if v > 0 :>`) — [open, close,
+  // the guard's start]; read below when the guard reaches an arm arrow (guardsReachingArrow)
+  const guarded = [];
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "(") { opens.push(i); continue; }
     if (text[i] !== ")") continue;
     const k = opens.length > 0 ? opens.pop() : -1;
     const j = skip(i + 1);
-    if (!armArrowAt(text, j)) continue;
+    if (!armArrowAt(text, j)) {
+      if (ifWordAt(text, j)) guarded.push([k, i, j + 2]);
+      continue;
+    }
     if (k < 0) { unmatchedTo = i; continue; }
     // `:>` / `->` have no JS meaning after a group (a JS arrow is `=>`): an arm's pattern (`(a, v) -> 1`, #2356
     // r1 NIT) unless a function's parameter list (a return type); `=>` reads only after a run (`.Some(v) =>`)
     if ((text.startsWith(":>", j) || text.startsWith("->", j) || runBefore(k - 1)) && !paramList(k)) spans.push([k, i]);
+  }
+  // a guarded group is an arm's pattern whatever the arrow (`(…) if` has no JS meaning; a function's parameter
+  // list is never followed by `if`): every run in it reads — nested patterns too (`.Some(.Pair(a, v)) if a :>`)
+  const reached = guardsReachingArrow(text, guarded.map((g) => g[2]));
+  for (const [k, i, g] of guarded) {
+    if (!reached.has(g)) continue;
+    if (k < 0) unmatchedTo = Math.max(unmatchedTo, i);
+    else spans.push([k, i]);
   }
   if (unmatchedTo >= 0) spans.push([0, unmatchedTo]);
   spans.sort((a, b) => a[0] - b[0]);
@@ -1456,6 +1488,7 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   }
   const isMember = memberReader(text);
   let g = 0;
+  const guardedRuns = []; // s489-fix-s66-fu3: [name, index, the guard's start] — a paren-free `.Transport v if v > 0 :>`
   for (const m of text.matchAll(ID_RUN)) {
     // a cell (`given @x :>`, pa-ruled:S489-fix-s66-at-exempt) or a variant / member (`.A :>`) is never a binder —
     // a dot in a comment or the last of a `...` is not one (`.Pair(a, // first.\nv) :>`, `.Pair(...v) :>`: #2356 r1 MED-1)
@@ -1464,8 +1497,49 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
     if (g < merged.length && m.index >= merged[g][0]) { out.push([m[0], m.index]); continue; }
     const j = skip(m.index + m[0].length);
     if (armArrowAt(text, j) && (text.startsWith(":>", j) || runBefore(m.index - 1))) out.push([m[0], m.index]);
+    else if (ifWordAt(text, j)) guardedRuns.push([m[0], m.index, j + 2]);
   }
+  const reachedRuns = guardsReachingArrow(text, guardedRuns.map((r) => r[2]));
+  for (const [name, at, gs] of guardedRuns) if (reachedRuns.has(gs)) out.push([name, at]);
   return out;
+}
+
+/** The word `if` at `j` of TEXT (not the start of a longer run: `iffy`). */
+const ifWordAt = (text, j) => text.startsWith("if", j) && !ID_CHAR_OR_LOW.test(text[j + 2] ?? "");
+
+/**
+ * Which of the guard STARTS (offsets in TEXT right after an arm guard's `if`) reach an ARM ARROW (`:>` / `=>` /
+ * `->`, `armArrowAt`) at their own bracket depth before a `;` or the closer of the bracket around them
+ * (s489-fix-s66-fu3, #2356 r0: `.Some(v) if v > 0 :>`, `.Some(v) if ok(v) && v > g(1) =>` — a guard's own
+ * groups / calls / lambdas nest deeper, so their arrows and `;`s do not count). A JS `if` statement after a
+ * call (`g(v)\nif (c) { … }`) reaches none unless an arrow follows at its depth before a `;` (an over-read
+ * refuses more). Fail closed over literals: read TWICE — over the raw text (a bracket or `;` in a literal or
+ * comment can stop it early) and over `blankCodeText`'s reading (literals / comments blanked; a misread can
+ * blank code) — a start reached in EITHER reading is reached; a capped or length-changing blanked reading reaches
+ * every start. Linear: one pass per reading, each start queued once and settled once.
+ */
+function guardsReachingArrow(text, starts) {
+  const reached = new Set();
+  if (starts.length === 0) return reached;
+  const sorted = [...new Set(starts)].sort((a, b) => a - b);
+  const pass = (t) => {
+    let q = 0;
+    const frames = [[]]; // per open bracket: the starts waiting at that depth
+    for (let i = 0; i < t.length; i++) {
+      while (q < sorted.length && sorted[q] <= i) frames[frames.length - 1].push(sorted[q++]);
+      const c = t[i];
+      if (c === "(" || c === "[" || c === "{") frames.push([]);
+      else if (c === ")" || c === "]" || c === "}") { if (frames.length > 1) frames.pop(); else frames[0] = []; }
+      else if (c === ";") frames[frames.length - 1] = [];
+      else if (armArrowAt(t, i)) { for (const s of frames[frames.length - 1]) reached.add(s); frames[frames.length - 1] = []; }
+    }
+  };
+  pass(text);
+  const info = { capped: false };
+  const blanked = blankCodeText(text, null, false, info);
+  if (info.capped || blanked.length !== text.length) { for (const s of sorted) reached.add(s); return reached; }
+  pass(blanked);
+  return reached;
 }
 
 /**
@@ -3276,6 +3350,21 @@ export function s66DeclUseEvents(item, src, nonIntCell) {
     deep(dn.invs, sinkUnclear("an invariant of a §66 declaration"));
   };
   decl(item.decl);
+  // s489-fix-s66-fu3 (#2356 item 7 — the narrow rule): a BARE name (`Name`) anywhere in the declaration
+  // (`let <k:int=(b)/>` beside the cell `<b>`) — the bootstrap's parse reads it as a name, and which binding it
+  // reads (the cell, a local of its name, nothing: E-SCOPE-001) is not resolved here. An unclear use of that
+  // name: the caller keeps the events whose name is a cell (`nodeOf`), so a cell of that name is refused, never
+  // decided around the read. Not a counted read (`reads` is the `@name` coverage check).
+  const bareName = (o) => {
+    if (!o || typeof o !== "object") return;
+    if (Array.isArray(o)) { for (const x of o) bareName(x); return; }
+    if (o.k && bootVariant(o.k) === "Name" && o.k.data && typeof o.k.data.name === "string") {
+      out.push({ name: o.k.data.name, sink: sinkUnclear(`a bare \`${o.k.data.name}\` read in a §66 declaration (a cell's name — which binding it reads is not resolved here)`), span, decl: null, pseudo: false });
+      return;
+    }
+    for (const key of Object.keys(o)) if (key !== "span") bareName(o[key]);
+  };
+  bareName(item.decl);
   return { events: out, reads };
 }
 
@@ -5917,16 +6006,39 @@ function fixS66Unguarded(source, opts = {}) {
   {
     const firstEsc = src.indexOf("\\");
     const dec = firstEsc < 0 ? [] : armBinderRuns(decodeEscapes(src)).map(([name]) => [name, firstEsc]);
-    for (const [name, at] of [...armBinderRuns(src), ...dec]) {
+    // s489-fix-s66-fu3: plus a reading whose `//` comments end at any JS line terminator (a union — see supersetTextBinders)
+    const anyEnd = NON_LF_BREAK.test(src) ? armBinderRuns(src, spaceCommentSkipper(src, true)) : [];
+    for (const [name, at] of [...armBinderRuns(src), ...dec, ...anyEnd]) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a match / error-arm binder", collides: false, undecided: false }, unit);
     }
     // #2356 r1 LOW-4: a `given` rebind head's binder (`given v = s :> { … }`) — §6.1.3 lists `given` binders with
     // arm binders; read the same way (raw text and escape-decoded text, every context, every mode)
     const decGiven = firstEsc < 0 ? [] : givenRebindRuns(decodeEscapes(src)).map(([name]) => [name, firstEsc]);
-    for (const [name, at] of [...givenRebindRuns(src), ...decGiven]) {
+    const anyEndGiven = NON_LF_BREAK.test(src) ? givenRebindRuns(src, spaceCommentSkipper(src, true)) : [];
+    for (const [name, at] of [...givenRebindRuns(src), ...decGiven, ...anyEndGiven]) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a `given` rebind binder", collides: false, undecided: false }, unit);
+    }
+    // s489-fix-s66-fu3 (#2356 r1 LOW-B): a `[` / `(` after a line break that is not a `\n` — a lone `\r`, U+2028,
+    // U+2029 (`g(s)\r[a, v] = s`). impl#1 reads past such a break, so its tree holds an INDEX / a call
+    // (`g(s)[a, v] = s`) and no text; a reader that ends a statement at every JS line terminator reads a
+    // destructuring target. Read from the file's TEXT in every context, every mode (fail closed): the runs of
+    // every keyword-less assignment target (`assignTargetSpans`) that exists only because of such a break —
+    // the spans of the text minus those of the same text with each such break read as a space.
+    if (/[\r\u2028\u2029]/u.test(src)) {
+      const plain = src.replace(/\r(?!\n)|[\u2028\u2029]/gu, " ");
+      const spansOf = (t) => assignTargetSpans(t, spaceCommentSkipper(t));
+      const base = spansOf(plain);
+      let b = 0;
+      for (const [o, c] of spansOf(src)) {
+        while (b < base.length && base[b][1] < o) b++;
+        if (b < base.length && base[b][0] <= o && base[b][1] >= c) continue; // the same target without the break
+        for (const name of new Set(patternTextBinders(src.slice(o, c + 1)))) {
+          if (!cellNames.has(name)) continue;
+          for (const unit of cellUnits(name)) addLocal(name, { off: o, what: "a keyword-less destructuring / parenthesized assignment target after a `\\r` / U+2028 / U+2029 line break (read as a pattern — fail closed)", collides: false, undecided: false }, unit);
+        }
+      }
     }
   }
   // #2325 r7 NIT: an identifier spelled with a `\u` escape (`let \u0076 = 2`) — impl#1 drops the `\` and reads

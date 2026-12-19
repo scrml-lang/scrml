@@ -493,6 +493,32 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
     // control: `-` carries the position's type
     expect(clean(P("let <f:int=(-@b)/>"))).toContain("<b:int=5/>");
   });
+
+  // s489-fix-s66-fu3 (#2356 item 7, #2346 r0 LOW-2 — the narrow rule): the bootstrap parses `(b)` clean in
+  // isolation (a `Name`), its analyzer would reject it (E-SCOPE-001 / E-NAME-COLLIDES-STATE); which binding a bare
+  // name equal to a cell's name reads is not resolved here, so that cell is refused (it was decided `:number`)
+  test("a bare name equal to a cell's name in a §66 declaration (`let <k:int=(b)/>`) refuses that cell — any position", () => {
+    const WHY = "a bare `b` read in a §66 declaration (a cell's name — which binding it reads is not resolved here) (line 3)";
+    for (const body of [
+      "let <k:int=(b)/>",
+      "let <k:int=(b + 1)/>",
+      "let <k:number=(b / 2)/>",
+      "let <k:int=(@b + b)/>",
+      "let <k:int=(f(b))/>",
+      "let <k:int=(o.x ? b : 1)/>",
+      "<card:struct>\n<a:int=(b)/>\n</card>",
+    ]) refusedFor(P(body), WHY);
+    // flag off: the HALF_MIGRATED refusal, as before
+    expect(reasons(off(P("let <k:int=(b)/>")))).toContain(HALF);
+  });
+
+  test("controls: a bare name that is no cell's name, a member named like the cell, `@b` itself — no bare-name refusal", () => {
+    // `(c)`: no cell `c` — `b` is decided from its own (neutral) uses
+    expect(clean(P("let <k:int=(c)/>"))).toContain("<b:number=5/>");
+    // `.b` after a name is a member, not a Name; `@b` reads the cell as before
+    expect(reasons(fix(P("let <k:int=(o.b)/>")))).not.toContain("a bare `b`");
+    expect(clean(P("let <k:int=(@b + 1)/>"))).toContain("<b:int=5/>");
+  });
 });
 
 describe("§B8 s66DeclReads over a malformed bootstrap result: refused with a reason, never a throw", () => {
