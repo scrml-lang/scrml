@@ -765,7 +765,34 @@ ${
             const inner: RExpr = parseUnary(adv(tp));
             return mkE(wordOpRefusal(inner.tp, op), start, AExprK.Recovered);
         }
+        // s489-parse-f — unary `+` (ECMAScript UnaryExpression `+ UnaryExpression`), at `-`'s
+        // level, and the word operators `delete` / `void` (`delete UnaryExpression`, `void
+        // UnaryExpression`): read with their one operand and refused ONCE, at the operator
+        // (unaryRefusal). Before: E-PARSE-EXPR at the `+` and a cascade after it; `delete` /
+        // `void` were read as undeclared names (E-SCOPE-001 + E-STMT-MISSING-SEMICOLON).
+        if (isP(tp, "+") || ((isWord(tp, "delete") || isWord(tp, "void")) && operandAhead(adv(tp)))) {
+            const op: PTok = cur(tp);
+            const inner: RExpr = parseUnary(adv(tp));
+            return mkE(unaryRefusal(inner.tp, op), start, AExprK.Recovered);
+        }
         return parsePostfix(tp);
+    }
+
+    // s489-parse-f — the refusal of a unary operator the bootstrap reads but does not build.
+    // §7.2: "All JavaScript that is valid in a Bun execution context is valid inside `${ }`,
+    // except the constructs §7.2.1 excludes" — §7.2.1's table names none of unary `+`, `delete`,
+    // `void`, and §14.8.9 reads `+u.pin` as live arithmetic. ast.scrml has no node for them
+    // (UnOp is `Not` / `Neg` / `IsGiven` / `IsNot`), so analyze cannot type them and print
+    // cannot emit them: the expression is a Recovered placeholder, never typed, never emitted as
+    // other JavaScript (INTERIM). `delete` / `void`: the owner's S440 JS-WAT ruling #4 (quoted in
+    // §7.2.1 Amendment S487) lists both among the forms scrml rejects "with `E-*-NOT-IN-SCRML`
+    // codes", but no code is minted and §7.2.1 has no row for either — the message says so, and
+    // the SPEC row is owed (g-boot-unary-plus-delete-void-new-s489).
+    fn unaryRefusal(tp: TP, op: PTok) -> TP {
+        if (tk(op, "+")) {
+            return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "unary `+` is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2; §14.8.9 reads `+x` as arithmetic), and the expression is read, but the bootstrap cannot type it (its value is a `number`) or emit it, so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        }
+        return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "the `" + op.v + "` operator is not in the bootstrap — the expression is read, but it is not built: §7.2.1 has no row for it, though the owner's S440 JS-WAT ruling #4 (§7.2.1 Amendment S487) names `" + op.v + "` among the JavaScript forms scrml rejects, with no code minted yet; it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
     }
 
     // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — the word operators `in` /
@@ -791,7 +818,132 @@ ${
 
     fn parsePostfix(tp: TP) -> RExpr {
         const start: int = cur(tp).start;
+        if (isWord(tp, "new") && operandAhead(adv(tp))) return parsePostfixFrom(refusedChain(parseNew(tp), start), start);
+        if (regexHere(tp)) return parsePostfixFrom(refusedChain(parsePrimary(tp), start), start);
         return parsePostfixFrom(parsePrimary(tp), start);
+    }
+
+    // s489-parse-f — a word operator (`delete`, `void`, `new`) is one only with an operand after it:
+    // not at the end, nor before a closer / separator / `=` / `=>` / `?` / `:` — there the word is
+    // something else the reader took for code (`props={ onGo?: () => void }`, a function TYPE's
+    // `void` result written where an expression is read) and stays a name, its own reports as before.
+    fn operandAhead(tp: TP) -> boolean {
+        const t: PTok = cur(tp);
+        if (atEnd(tp) || t.cls == TC.End) return false;
+        if (t.cls != TC.Punct) return true;
+        return !(tk(t, ")") || tk(t, "}") || tk(t, "]") || tk(t, ",") || tk(t, ";") || tk(t, ":") || tk(t, "=")
+                 || tk(t, "=>") || tk(t, "?") || tk(t, "."));
+    }
+
+    // s489-parse-f — the lexer's RegexLit token (class Other, raw text `/…/flags`; a lone `/` is
+    // the Slash punctuator, never Other)
+    fn isRegexLit(t: PTok) -> boolean {
+        return t.cls == TC.Other && t.text.length > 1 && t.text.substring(0, 1) == "/";
+    }
+
+    // A regex literal the parser reads as one (and refuses by name): not after the reader lost its
+    // place (readerLost — the `/…/` is text taken for code, a cascade), and not touching a `<` before
+    // it — `</p>` in text the statement reader took for code (a body-top prose line, `not (really⏎
+    // <p>hi</p>`) is a closing tag the lexer scanned as `<` + RegexLit, never a regex; both keep the
+    // generic E-PARSE-EXPR, which the body-top prose judgment (notCode) reads as "did not parse".
+    fn regexHere(tp: TP) -> boolean {
+        const t: PTok = cur(tp);
+        if (!isRegexLit(t)) return false;
+        if (tp.i > 0) {
+            const pv: PTok = peekAt(tp, -1);
+            if (pv.cls == TC.Punct && tk(pv, "<") && touching(pv, t)) return false;
+        }
+        return !readerLost(tp);
+    }
+
+    // s489-parse-f — the member / index / call hops read ON a value already refused by name (a
+    // `new` construction, a regex literal): `new Date().getTime()`, `/a/.test(s)`. They are read
+    // (so what follows parses as written) and folded into the one Recovered placeholder, so the
+    // refusal stands alone — a call on the placeholder would otherwise draw analyze's generic
+    // "only calls of a named function …" refusal as a second report of the same construct. The
+    // hops' own operands (arguments, index expressions) are parsed and report their own errors.
+    fn refusedChain(first: RExpr, start: int) -> RExpr {
+        let t: TP = first.tp;
+        let going = true;
+        for (; going; ) {
+            const c: PTok = cur(t);
+            const nx: PTok = peekAt(t, 1);
+            const prev: PTok = peekAt(t, -1);
+            if (c.cls == TC.Punct && (tk(c, ".") || tk(c, "?.")) && (nx.cls == TC.Ident || nx.cls == TC.Keyword)) {
+                t = adv(adv(t));
+            } else if (c.cls == TC.Variant && touching(prev, c)) {
+                t = adv(t);
+            } else if (c.cls == TC.Punct && tk(c, "?.") && nx.cls == TC.Punct && tk(nx, "(")) {
+                t = parseArgs(adv(adv(t)), false).tp;
+            } else if (c.cls == TC.Punct && tk(c, "?.") && nx.cls == TC.Punct && tk(nx, "[")) {
+                t = expectP(parseAssign(adv(adv(t))).tp, "]");
+            } else if (c.cls == TC.Punct && tk(c, "(") && c.line == endLine(prev)) {
+                t = parseArgs(adv(t), false).tp;
+            } else if (c.cls == TC.Punct && tk(c, "[") && touching(prev, c)) {
+                t = expectP(parseAssign(adv(t)).tp, "]");
+            } else {
+                going = false;
+            }
+        }
+        return mkE(t, start, AExprK.Recovered);
+    }
+
+    // s489-parse-f — `new` (ECMAScript MemberExpression `new MemberExpression Arguments`,
+    // NewExpression `new NewExpression`): the callee is a member chain (`new Intl.NumberFormat(…)`,
+    // `new new X()()`), its argument list optional (`new Map`); a call or member after it applies
+    // to the construction (`new Date().getTime()`, parsePostfix). Refused ONCE, at `new`, by name
+    // (E-BOOTSTRAP-UNSUPPORTED, INTERIM): Appendix D leaves the constructors OPEN (`Date`, `Map`,
+    // `RegExp`, `Promise`, … "not yet decided in or out") and the bootstrap has no node for a
+    // construction. The whole construction is a Recovered placeholder (its callee and arguments are
+    // not judged). Before: `new` was read as an undeclared name and the refusals table re-labelled
+    // the cascade (refusals.scrml row `new X(…)`) — file-wide, and only where the cascade landed.
+    fn parseNew(tp: TP) -> RExpr {
+        const op: PTok = cur(tp);
+        const start: int = op.start;
+        let t: TP = adv(tp);
+        if (isWord(t, "new")) {
+            t = parseNewInner(t);
+        } else {
+            t = newCallee(t);
+        }
+        if (isP(t, "(") && cur(t).line == endLine(peekAt(t, -1))) t = parseArgs(adv(t), false).tp;
+        const d: TP = diagAt(t, "E-BOOTSTRAP-UNSUPPORTED", "`new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: \"not yet decided in or out\"), so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        return mkE(d, start, AExprK.Recovered);
+    }
+
+    // `new new X()()` — the inner construction takes the first argument list; no refusal of its
+    // own (the outer `new` is the one report).
+    fn parseNewInner(tp: TP) -> TP {
+        let t: TP = adv(tp);
+        if (isWord(t, "new")) {
+            t = parseNewInner(t);
+        } else {
+            t = newCallee(t);
+        }
+        if (isP(t, "(") && cur(t).line == endLine(peekAt(t, -1))) t = parseArgs(adv(t), false).tp;
+        return t;
+    }
+
+    // The callee of a `new`: a primary, then `.name` / touching `[…]` hops — no call (the first
+    // `(` is the construction's argument list).
+    fn newCallee(tp: TP) -> TP {
+        let t: TP = parsePrimary(tp).tp;
+        let going = true;
+        for (; going; ) {
+            const c: PTok = cur(t);
+            const nx: PTok = peekAt(t, 1);
+            if (c.cls == TC.Punct && tk(c, ".") && (nx.cls == TC.Ident || nx.cls == TC.Keyword)) {
+                t = adv(adv(t));
+            } else if (c.cls == TC.Variant && touching(peekAt(t, -1), c)) {
+                // `.Name` touching the callee — the lexer's bare-variant token, a member here
+                t = adv(t);
+            } else if (c.cls == TC.Punct && tk(c, "[") && touching(peekAt(t, -1), c)) {
+                t = expectP(parseAssign(adv(t)).tp, "]");
+            } else {
+                going = false;
+            }
+        }
+        return t;
     }
 
     fn parsePostfixFrom(first: RExpr, start: int) -> RExpr {
@@ -818,8 +970,15 @@ ${
                 // bare-variant token (a `.` in value position); touching `<#id>` it is the member
                 r = mkE(adv(r.tp), start, AExprK.Member(r.e, t.v));
             } else if (t.cls == TC.Punct && tk(t, "(") && t.line == endLine(prev)) {
-                const args: RExprs = parseList(adv(r.tp), ")");
-                r = mkE(args.tp, start, AExprK.Call(r.e, args.es));
+                const args: RArgs = parseArgs(adv(r.tp), true);
+                if (args.spread) {
+                    // s489-parse-f: a spread argument was refused at its `...` (parseArgs) — the
+                    // call is a Recovered placeholder, so no arity / argument-type check judges a
+                    // call whose argument count is the spread's
+                    r = mkE(args.tp, start, AExprK.Recovered);
+                } else {
+                    r = mkE(args.tp, start, AExprK.Call(r.e, args.es));
+                }
             } else if (t.cls == TC.Punct && tk(t, "[") && touching(prev, t)) {
                 // `a[i]` — the `[` touches what it indexes (a spaced `[` starts a new expression)
                 const ix: RExpr = parseAssign(adv(r.tp));
@@ -945,8 +1104,12 @@ ${
             const ix: RExpr = parseAssign(adv(adv(t)));
             out = mkE(expectP(ix.tp, "]"), start, AExprK.Index(recv, ix.e));
         } else if (n.cls == TC.Punct && tk(n, "(")) {
-            const args: RExprs = parseList(adv(adv(t)), ")");
-            out = mkE(args.tp, start, AExprK.Call(recv, args.es));
+            const args: RArgs = parseArgs(adv(adv(t)), true);
+            if (args.spread) {
+                out = mkE(args.tp, start, AExprK.Recovered);
+            } else {
+                out = mkE(args.tp, start, AExprK.Call(recv, args.es));
+            }
         } else {
             const dt: TP = diagAt(t, "E-PARSE-EXPECTED", "expected a field name, `[` or `(` after `?.` (§42.3.6: `recv?.field`, `recv?.[key]`, `recv?.method(args)`)", n);
             return { r: mkE(adv(dt), start, AExprK.Recovered), recv: recv, ok: false };
@@ -3525,6 +3688,47 @@ ${
         return { es: out, tp: expectP(t, close) };
     }
 
+    // s489-parse-f (g-boot-call-spread-s477) — a call's arguments, up to (and consuming) `)`,
+    // where an argument may be a spread `...expr` (ECMAScript ArgumentList `... AssignmentExpression`;
+    // §7.2). The spread is READ (its operand parsed, so the call and what follows parse as written)
+    // and, when `refuse`, refused ONCE at its `...` (E-BOOTSTRAP-UNSUPPORTED, INTERIM): rest
+    // parameters are not built (§7.5 "A rest parameter is annotated like any other (`...xs:
+    // int[]`)"), and whether a spread may fill fixed positional parameters is the §7.3 S440 PA
+    // reading still flagged for veto. `spread` says one was written; the caller makes the call a
+    // Recovered placeholder. Before: E-PARSE-EXPR at each `.` and a cascade (E-TYPE-VARIANT,
+    // E-SCOPE-001 on the callee).
+    type RArgs:struct = { es: AExpr[], tp: TP, spread: boolean }
+
+    fn parseArgs(tp: TP, refuse: boolean) -> RArgs {
+        let t: TP = tp;
+        let out: AExpr[] = [];
+        let spread = false;
+        let going = !isP(t, ")") && !atEnd(t);
+        for (; going; ) {
+            if (isSpread(t)) {
+                const dots: PTok = cur(t);
+                if (refuse && !spread) {
+                    const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", "a spread argument `...` is not in the bootstrap yet — the call is read, but a spread argument fills a rest parameter (§7.5 `...xs: int[]`), which the bootstrap does not build, so it is refused here by name rather than misread; pass the tape itself to a tape parameter (INTERIM: g-boot-call-spread-s477)", t.file, mkSpan(dots.start, dots.start + 3));
+                    t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
+                }
+                spread = true;
+                const sv: RExpr = parseSpreadValue(t);
+                t = sv.tp;
+            } else {
+                const r: RExpr = parseAssign(t);
+                out = out.concat([r.e]);
+                t = r.tp;
+            }
+            if (isP(t, ",")) {
+                t = adv(t);
+                if (isP(t, ")")) going = false;
+            } else {
+                going = false;
+            }
+        }
+        return { es: out, tp: expectP(t, ")"), spread: spread };
+    }
+
     // s469 — W-STRING-INTERP-LITERAL (code name provisional; its §34 row, a
     // Warning, landed in s469-spec-followup, so severity.scrml reads it from
     // §34 like any other code). A quoted
@@ -3754,6 +3958,17 @@ ${
         // statement gets the diagnostics the integer's would — `@x = 10n` without its `;` is
         // E-STMT-MISSING-SEMICOLON as `@x = 10` is — plus the E-BIGINT-NOT-IN-SCRML. Before: inside
         // `${ }` the literal's refusal stood alone (§7.2.1 Amendment S488).
+        // s489-parse-f (g-boot-regex-literal-parse-reject-s489) — a regular-expression literal
+        // (the lexer's one RegexLit token, class Other, its raw text `/…/flags`): an expression
+        // start (§7.2.2 rule 5: "a regex literal" is among the tokens that "can start an
+        // expression"), whose TYPE is open — Appendix D lists `RegExp` as "⚑ OPEN (not yet decided
+        // in or out)". Refused ONCE, at the literal, by name (E-BOOTSTRAP-UNSUPPORTED, INTERIM),
+        // consuming exactly its token; a member / call after it reads on as usual. Not after the
+        // reader lost its place (readerLost): the `/…/` is then text taken for code, kept as before.
+        if (regexHere(tp)) {
+            const rb: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "a regular-expression literal `" + shownFound(t.text) + "` is not in the bootstrap — §7.2.2 reads it as an expression, but its type is open (Appendix D: `RegExp` is \"not yet decided in or out\"), so it is refused here by name rather than misread (INTERIM: g-boot-regex-literal-parse-reject-s489)", t);
+            return mkE(adv(rb), start, AExprK.Recovered);
+        }
         const numWhy: string = numLitWhy(t);
         if (numWhy != "") {
             if (readerLost(tp)) return mkE(adv(tp), start, AExprK.Recovered);
