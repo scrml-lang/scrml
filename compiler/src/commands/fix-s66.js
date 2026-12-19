@@ -782,7 +782,8 @@ const SCAN_DEPTH_CAP = 16;
 /**
  * `blankCodeText`'s scanner over the code from `start`; `inInterp`: the code of a template's `${…}`,
  * which stops at its closing `}` (returned as `end`, not consumed); `level`: the `${…}` nesting depth.
- * `info.capped` is set when the scan passed SCAN_DEPTH_CAP and kept the rest of the text as code.
+ * `info.capped` is set when the scan passed SCAN_DEPTH_CAP and kept the rest of the text as code; `info.runs`,
+ * when an array, collects `[start, end)` of every literal / comment the scan blanked (`blankerMisread`).
  */
 function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, info = null) {
   let out = "";
@@ -801,6 +802,7 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
       while (j < text.length && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" && text[j + 1] !== "\n" ? 2 : 1;
       if (text[j] === c) {
         out += c + blank(text.slice(i + 1, j + 1));
+        if (info?.runs) info.runs.push([i, j + 1]);
         i = j + 1;
         prev = "a";
         continue;
@@ -836,6 +838,7 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
       }
       j = Math.min(j + 1, text.length);
       out += blank(text.slice(chunk, j));
+      if (info?.runs) info.runs.push([i, j]);
       i = j;
       prev = "a";
       continue;
@@ -850,6 +853,7 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
       const bodyEnd = close === -1 ? text.length : close;
       const end = close === -1 || line ? bodyEnd : close + 2;
       out += "  " + blank(text.slice(i + 2, bodyEnd)) + " ".repeat(end - bodyEnd);
+      if (info?.runs) info.runs.push([i, end]);
       i = end;
       continue;
     }
@@ -866,6 +870,7 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
         j++;
         while (/[A-Za-z]/.test(text[j] ?? "")) j++;
         out += "/" + blank(text.slice(i + 1, j));
+        if (info?.runs) info.runs.push([i, j]);
         i = j;
         prev = "a";
         continue;
@@ -1467,12 +1472,23 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  * Never a run right after `@` (a cell: `given @x :>`) or a single `.` outside a comment (a variant / member: `.A :>`,
  * `o.v` — `memberReader`: whitespace skipped back; a dot in a comment or ending a `...` is none). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
  */
-function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
+function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false) {
   const out = [];
-  const runBefore = (k) => {
-    while (k >= 0 && /\s/u.test(text[k])) k--;
-    return k >= 0 && ID_CHAR_OR_LOW.test(text[k]);
+  let bl = null;
+  const blanked = () => (bl ??= blankedReading(text));
+  // a run ends right before `k` — past whitespace, or (s489-fix-s66-fu3-r2 LOW: `.Some/* c */(v) =>`, `.Some // c\n(v)
+  // =>`) past whitespace AND the text's raw comments (`rawCommentStarts`: a `/*` / `//` anywhere, literals ignored)
+  // — a union: more reads. (Not over `blankCodeText`'s reading: a misread there blanks code, and a walk over it
+  // reaches any run before — every lambda `(v) =>` would read as an arm.)
+  let cStarts = null;
+  const wsRun = (k, cs = null) => {
+    for (;;) {
+      while (k >= 0 && /\s/u.test(text[k])) k--;
+      if (k >= 0 && cs && cs[k] >= 0) { k = cs[k] - 1; continue; }
+      return k >= 0 && ID_CHAR_OR_LOW.test(text[k]);
+    }
   };
+  const runBefore = (k) => wsRun(k) || wsRun(k, (cStarts ??= rawCommentStarts(text)));
   // the run ending right before `k` (whitespace skipped) and where it starts, or null
   const prevRun = (k) => {
     while (k >= 0 && /\s/u.test(text[k])) k--;
@@ -1505,12 +1521,21 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   // text and over `blankCodeText`'s reading of it (literals / comments blanked) — and the group spans from the
   // EARLIER opener (as `assignTargetSpans` does); a closer with no opener in either reading is unmatched (fail
   // closed). The blanked reading is made once, only when a closer is followed by an arrow / `if` / `|`.
-  let bl = null;
-  const blanked = () => (bl ??= blankedReading(text));
   let blPairs = null;
   const blankPairs = () => (blPairs ??= blanked().ok ? parenPairs(blanked().t) : new Map());
-  let litMask = null;
-  const lineLit = () => (litMask ??= lineLiteralMask(text));
+  // s489-fix-s66-fu3-r2: in a MISREAD file (`blankerMisread` — the blanked reading is wrong somewhere in code) the
+  // blanked pairing proves nothing, and the raw one is fooled by a `(` / `)` in a literal (`.Pair(v, "((") :>`): a
+  // group whose raw opener has a literal / comment delimiter (`"` `'` `` ` `` `/`) before its closer spans from the
+  // BOTTOM of the raw opener stack too — the true opener is still on it (an extra `(` only pushes above it) or was
+  // popped by an extra `)` (then the raw opener is already below it). Fail closed: refuses more.
+  let delims = null;
+  const delimBetween = (a, b) => {
+    if (!delims) {
+      delims = new Uint32Array(text.length + 1);
+      for (let p = 0; p < text.length; p++) delims[p + 1] = delims[p] + ("\"'`/".includes(text[p]) ? 1 : 0);
+    }
+    return delims[b] - delims[a + 1] > 0;
+  };
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "(") { opens.push(i); continue; }
     if (text[i] !== ")") continue;
@@ -1521,13 +1546,7 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
     if (!arrow && guard < 0) continue;
     const kBl = blankPairs().get(i);
     const ks = kBl === undefined || kBl === kRaw ? [kRaw] : [kRaw, kBl];
-    // a closer the blanked reading blanked (or no usable blanked reading) that no LINE-LOCAL literal holds
-    // (`lineLiteralMask`), whose raw opener one DOES hold: the blanker misread code as a literal / comment (an
-    // unclosed `/*` in markup text, `<p>a /* b</p>`, blanks the rest of the file) and the raw pairing was fooled by
-    // the literal — the `(` still open around the raw opener is a candidate too (fail closed: `.Pair(v, "(") :>`
-    // spans from `.Pair(`). A closer really in a literal (impl#1's lowered `__scrml_match_…((s, s), "(a, v) => 1
-    // …")`) or a raw opener in code (`g((v) => 1)`) reads as before.
-    if ((!blanked().ok || blanked().t[i] !== ")") && kRaw >= 0 && !lineLit()[i] && lineLit()[kRaw] && opens.length > 0 && !ks.includes(opens[opens.length - 1])) ks.push(opens[opens.length - 1]);
+    if (misread && kRaw >= 0 && opens.length > 0 && delimBetween(kRaw, i)) ks.push(opens[0]);
     const k = ks.some((o) => o < 0) ? -1 : Math.min(...ks);
     if (guard >= 0) { guarded.push([k, i, guard]); continue; }
     if (k < 0) { unmatchedTo = i; continue; }
@@ -1539,7 +1558,7 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   }
   // a guarded group is an arm's pattern whatever the arrow (`(…) if` has no JS meaning; a function's parameter
   // list is never followed by `if`): every run in it reads — nested patterns too (`.Some(.Pair(a, v)) if a :>`)
-  const reached = guardsReachingArrow(text, guarded.map((g) => g[2]), blanked, lineLit);
+  const reached = guardsReachingArrow(text, guarded.map((g) => g[2]), blanked, misread);
   for (const [k, i, g] of guarded) {
     if (!reached.has(g)) continue;
     if (k < 0) unmatchedTo = Math.max(unmatchedTo, i);
@@ -1568,7 +1587,7 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
     // s489-fix-s66-fu3-r1 LOW-1: an or-pattern alternative (`.Transport v | .Other w :>`)
     else if (altBarAt(text, j)) guardedRuns.push([m[0], m.index, j + 1]);
   }
-  const reachedRuns = guardsReachingArrow(text, guardedRuns.map((r) => r[2]), blanked, lineLit);
+  const reachedRuns = guardsReachingArrow(text, guardedRuns.map((r) => r[2]), blanked, misread);
   for (const [name, at, gs] of guardedRuns) if (reachedRuns.has(gs)) out.push([name, at]);
   return out;
 }
@@ -1590,44 +1609,75 @@ function blankedReading(text) {
 }
 
 /**
- * A LINE-LOCAL literal reading of TEXT (s489-fix-s66-fu3-r1): `lit[i]` is 1 when `text[i]` is inside a string /
- * template closed on its own line (`"…"`, `'…'`, `` `…` ``, backslash escapes skipped), a `/* … *\/` closed on its
- * own line, or a `//` comment. An opener NOT closed on its line is an ordinary character — so the reading is
- * immune to what misleads `blankCodeText` over a whole file (an unclosed `/*` in markup text: `<p>a /* b</p>`).
- * Used only to tell a closer / guard start the blanked reading blanked because it IS in a literal (`"(a, v) =>
- * 1"` — base behaviour kept) from one it blanked by a misread (read fail-closed). Linear.
+ * Where each COMMENT of TEXT starts, indexed by its last character (s489-fix-s66-fu3-r2 LOW: `armBinderRuns`
+ * walks back over comments — `.Some/* c *\/(v) =>`): `starts[e]` is the `/*` / `//` offset of the comment whose
+ * last character is `text[e]`, else -1. One forward pass, literals ignored (a `/*` in a string reads as a comment's
+ * start — a walk through it can only land somewhere else, and the caller unions it with other readings). Linear.
  */
-function lineLiteralMask(text) {
-  const lit = new Uint8Array(text.length);
-  // an opener kind whose scan already failed on this line: every later one there is an ordinary character too
-  // (keeps a line of unclosed openers — `/* /* /* …` — linear; reading one as code only refuses more)
-  const failedTo = { '"': -1, "'": -1, "`": -1, "/*": -1 };
+function rawCommentStarts(text) {
+  const starts = new Int32Array(text.length).fill(-1);
   let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    let end = -1;
-    if (c === '"' || c === "'" || c === "`") {
-      if (i < failedTo[c]) { i++; continue; }
-      let j = i + 1;
-      while (j < text.length && text[j] !== c && !LINE_END.test(text[j])) j += text[j] === "\\" && !LINE_END.test(text[j + 1] ?? "") ? 2 : 1;
-      if (text[j] === c) end = j + 1;
-      else failedTo[c] = j;
-    } else if (c === "/" && text[i + 1] === "*") {
-      if (i < failedTo["/*"]) { i++; continue; }
-      let j = i + 2;
-      while (j < text.length && !(text[j] === "*" && text[j + 1] === "/") && !LINE_END.test(text[j])) j++;
-      if (text[j] === "*") end = j + 2;
-      else failedTo["/*"] = j;
-    } else if (c === "/" && text[i + 1] === "/") {
-      let j = i + 2;
-      while (j < text.length && !LINE_END.test(text[j])) j++;
-      end = j;
-    }
-    if (end < 0) { i++; continue; }
-    lit.fill(1, i, end);
+  while (i < text.length - 1) {
+    if (text[i] !== "/" || (text[i + 1] !== "*" && text[i + 1] !== "/")) { i++; continue; }
+    let end;
+    if (text[i + 1] === "*") { const c = text.indexOf("*/", i + 2); end = c < 0 ? text.length : c + 2; }
+    else { end = i + 2; while (end < text.length && !LINE_END.test(text[end])) end++; }
+    if (end > i) starts[end - 1] = i;
     i = end;
   }
-  return lit;
+  return starts;
+}
+
+/**
+ * Did `blankCodeText`'s reading of the whole file SRC MISREAD it (s489-fix-s66-fu3-r2 — the PA's direction for
+ * #2368 r1 MED-2 / MED-3, replacing the r1 line-local literal mask, which lost to a regex holding a quote, a
+ * literal holding two `(` and a multi-line template)? The whole-file reading reads markup as code too, so markup
+ * text can open a literal / comment that runs into code (`<p>a /* b</p>`, `<p>see src/*.js</p>`, a lone backtick,
+ * `</b>` read as a regex), and so can markup INSIDE code (`${ … lift <p>a /* b</p>; … }`). By impl#1's own tree
+ * (AST: every outermost `logic` node — a `${ … }` block, default logic — and every expression attribute value,
+ * `onclick=${ … }`, is a CODE REGION whose extent impl#1 knows) a literal / comment of the reading never crosses a
+ * code region's boundary: it is a misread when one STRADDLES the start or the end of a region (it opened outside
+ * and runs into one, or opened inside and runs out — past the region's own closing `}`). A capped / length-changing
+ * reading or an unusable region span is a misread too (fail closed). In a misread file every arm-binder candidate
+ * is read fail-closed (`armBinderRuns` / `guardsReachingArrow` `misread`): every guard / alternation reaches its
+ * arrow, and a group whose raw opener has a delimiter before its closer spans from the bottom of the raw opener
+ * stack. Refusing more there is the accepted cost. NOT seen (no literal crosses a boundary): a misread that opens
+ * and closes inside one region — markup text in code holding a quote on an arm's own line
+ * (`lift <p>don't</p>; return match s { .Pair(v, '(') :> … }`), as at r1. `why`, when given, gets `why.at` (the
+ * reason). Linear: one whole-file reading, one pass over its runs and the sorted region boundaries.
+ */
+export function blankerMisread(src, ast, why = null) {
+  const info = { capped: false, runs: [] };
+  const W = blankCodeText(src, null, false, info);
+  if (info.capped || W.length !== src.length) { if (why) why.at = ["capped"]; return true; }
+  const bounds = []; // every code region's start and end offset
+  let bad = false;
+  const okSpan = (sp) => sp && typeof sp.start === "number" && typeof sp.end === "number" && sp.start >= 0 && sp.start <= sp.end && sp.end <= src.length;
+  const region = (sp) => { if (!okSpan(sp)) bad = true; else bounds.push(sp.start, sp.end); };
+  const seen = new WeakSet();
+  const visit = (n) => {
+    if (bad || !n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const c of n) visit(c); return; }
+    // an outermost code region: what is inside it is code (its nested spans are not all file offsets)
+    if (n.kind === "logic" && !n._synthetic) { region(n.span); return; }
+    for (const [k, v] of Object.entries(n)) {
+      if (k === "span" || !v || typeof v !== "object") continue;
+      if (k === "value" && v.kind === "expr") { region(v.span); continue; }
+      visit(v);
+    }
+  };
+  visit(ast?.nodes ?? ast);
+  if (bad) { if (why) why.at = ["span"]; return true; }
+  bounds.sort((x, y) => x - y);
+  const runs = info.runs.sort((x, y) => x[0] - y[0]);
+  // runs are visited by start; `q` is the first boundary past the run's start (runs' starts only grow)
+  let q = 0;
+  for (const [s, e] of runs) {
+    while (q < bounds.length && bounds[q] <= s) q++;
+    if (q < bounds.length && bounds[q] < e) { if (why) why.at = ["cross", s, e, bounds[q]]; return true; }
+  }
+  return false;
 }
 
 /** Each `)` of TEXT → the index of the `(` it closes, or -1 (none open). One stack over `(` only, literals ignored. Linear. */
@@ -1650,13 +1700,12 @@ function parenPairs(text) {
  * refuses more). Fail closed over literals: read TWICE — over the raw text (a bracket or `;` in a literal or
  * comment can stop it early) and over `blankCodeText`'s reading (literals / comments blanked; a misread can
  * blank code) — a start reached in EITHER reading is reached; a capped or length-changing blanked reading reaches
- * every start. s489-fix-s66-fu3-r1 MED-2: a start whose own `if` / `|` the blanked reading blanked is reached
- * too, unless a LINE-LOCAL literal holds it (`lineLiteralMask`) — a code start read as a literal / comment means
- * the blanker misread (an unclosed `/*` in markup text, `<p>a /* b</p>`, blanks the rest of the file). `bl` /
- * `lineLit`: memoized `blankedReading` / `lineLiteralMask` getters of TEXT (the caller's).
- * Linear: one pass per reading, each start queued once and settled once.
+ * every start. s489-fix-s66-fu3-r2 (r1 MED-2): `misread` (`blankerMisread` — the blanked reading is wrong
+ * somewhere in the file's code: an unclosed `/*` in markup text, `<p>a /* b</p>`, blanks the rest of the file)
+ * reaches every start — fail closed for the whole file. `bl`: a memoized `blankedReading` getter of TEXT (the
+ * caller's). Linear: one pass per reading, each start queued once and settled once.
  */
-function guardsReachingArrow(text, starts, bl = null, lineLit = null) {
+function guardsReachingArrow(text, starts, bl = null, misread = false) {
   const reached = new Set();
   if (starts.length === 0) return reached;
   const sorted = [...new Set(starts)].sort((a, b) => a - b);
@@ -1672,16 +1721,11 @@ function guardsReachingArrow(text, starts, bl = null, lineLit = null) {
       else if (armArrowAt(t, i)) { for (const s of frames[frames.length - 1]) reached.add(s); frames[frames.length - 1] = []; }
     }
   };
+  if (misread) { for (const s of sorted) reached.add(s); return reached; }
   pass(text);
   const { t: blanked, ok } = bl ? bl() : blankedReading(text);
   if (!ok) { for (const s of sorted) reached.add(s); return reached; }
   pass(blanked);
-  let lit = null;
-  for (const s of sorted) {
-    if (blanked[s - 1] === text[s - 1]) continue;
-    lit ??= lineLit ? lineLit() : lineLiteralMask(text);
-    if (!lit[s - 1]) reached.add(s);
-  }
   return reached;
 }
 
@@ -6148,10 +6192,12 @@ function fixS66Unguarded(source, opts = {}) {
   // its escape-decoded text (`.Some(\u0076)` — reported at the file's first `\`).
   {
     const firstEsc = src.indexOf("\\");
-    const dec = firstEsc < 0 ? [] : armBinderRuns(decodeEscapes(src)).map(([name]) => [name, firstEsc]);
+    // s489-fix-s66-fu3-r2: a file the whole-file blanked reading MISREADS is read fail-closed (`blankerMisread`)
+    const misread = blankerMisread(src, ast);
+    const dec = firstEsc < 0 ? [] : armBinderRuns(decodeEscapes(src), undefined, misread).map(([name]) => [name, firstEsc]);
     // s489-fix-s66-fu3: plus a reading whose `//` comments end at any JS line terminator (a union — see supersetTextBinders)
-    const anyEnd = NON_LF_BREAK.test(src) ? armBinderRuns(src, spaceCommentSkipper(src, true)) : [];
-    for (const [name, at] of [...armBinderRuns(src), ...dec, ...anyEnd]) {
+    const anyEnd = NON_LF_BREAK.test(src) ? armBinderRuns(src, spaceCommentSkipper(src, true), misread) : [];
+    for (const [name, at] of [...armBinderRuns(src, undefined, misread), ...dec, ...anyEnd]) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a match / error-arm binder", collides: false, undecided: false }, unit);
     }

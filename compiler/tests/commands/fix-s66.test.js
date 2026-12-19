@@ -6375,12 +6375,12 @@ describe("§38q s489-fix-s66-fu3-r1 — misread targets after a non-`\\n` break,
       arrow_param_in_call: "g((v) => 1); return 1",
       product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
     })) for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) written(`${c}: ${label}`, CTX[c](s));
-    // a node-held body (the tree is the reader): `||` is no or-pattern bar, and a guard-like text in a string a
-    // line-local reading holds as a literal is not reached even when the whole-file blanked reading misread
-    for (const [label, s] of Object.entries({
-      or_or: "return match s { .A :> g(v) || s else :> 0 }",
-      guard_in_string: "const q = \"a(v) if x; y :> 1\"; return q",
-    })) for (const c of ["clean body", "markup block-comment opener"]) written(`${c}: ${label}`, CTX[c](s));
+    // a node-held body (the tree is the reader): `||` is no or-pattern bar; a guard-like text in a string is not
+    // reached — s489-fix-s66-fu3-r2: unless the whole-file blanked reading MISREAD the file (`blankerMisread`), where
+    // every guard reaches its arrow (fail closed for the whole file — the r1 line-local mask is gone)
+    for (const c of ["clean body", "markup block-comment opener"]) written(`${c}: or_or`, CTX[c]("return match s { .A :> g(v) || s else :> 0 }"));
+    written("clean body: guard_in_string", CTX["clean body"]("const q = \"a(v) if x; y :> 1\"; return q"));
+    refused("markup block-comment opener: guard_in_string (misread file: fail closed)", CTX["markup block-comment opener"]("const q = \"a(v) if x; y :> 1\"; return q"), ARM);
   }, 120000);
 
   test("(5) a capped blanked reading reaches every guard start (fail closed) — kills the 'capped reaches none' mutant", () => {
@@ -6389,4 +6389,120 @@ describe("§38q s489-fix-s66-fu3-r1 — misread targets after a non-`\\n` break,
     const deep = "`" + "${`".repeat(17) + "x" + "`}".repeat(17) + "`";
     refused("capped", CTX["clean body"](`const q = ${deep}; return match s { .Some(v) if v == ";" :> 1 else :> 0 }`), ARM);
   });
+});
+
+// §38r s489-fix-s66-fu3-r2 — PR #2368 review r1 fix round (2 MED + 3 LOW). The r1 line-local literal mask lost to
+// ordinary shapes (a regex holding a quote, a literal holding two `(`, a multi-line template); it is gone. Instead
+// the file-level arm reading asks whether `blankCodeText`'s whole-file reading MISREAD the file — a literal /
+// comment it read STRADDLES the boundary of a code region impl#1's tree names (an outermost `logic` node, an
+// expression attribute value): `<p>a /* b</p>`, `<p>see src/*.js</p>`, a markup backtick, `</b>` read as a regex,
+// markup in code (`lift <p>a /* b</p>; …`). In a misread file every arm-binder candidate is read fail-closed:
+// every guard / alternation reaches its arrow, and a group whose raw opener has a literal delimiter before its
+// closer spans from the bottom of the raw opener stack. Every refused case binds `v`, shadowing the cell `<v>`.
+describe("§38r s489-fix-s66-fu3-r2 — a misread whole-file reading reads every arm candidate fail-closed; comments before an arm's group", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const M = (s) => P(`<p>a /* b</p>\n\${ function h(s) { ${s} } }`);
+  const R = (s) => P(`<p>see src/*.js</p>\n<button onclick=\${ () => { ${s} } }>b</button>`);
+  const K = (s) => P(`<p>a \` tick</p>\n\${ function h(s) { ${s} } }`);
+  const N = (s) => P(`\${ function h(s) { ${s} } }`);
+  const T = (s) => P(`\${ ${s} }`);
+  const B = (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`);
+  const ARM = "a match / error-arm binder";
+  const refused = (label, src, why = ARM) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      if (why) expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+  const misreadOf = (src) => FIX_S66.blankerMisread(src, buildAST(splitBlocks("/x/app.scrml", src)).ast);
+
+  test("blankerMisread: a literal / comment straddling a code region's boundary — and none in a clean file", () => {
+    for (const [label, src, want] of [
+      ["clean", N("return match s { .Pair(v, \"(\") :> 1 else :> 0 }"), false],
+      ["clean handler", B("const q = '/*'; return q"), false],
+      ["comment in code", N("/* a\n b */ return 1"), false],
+      ["markup block comment", M("return 1"), true],
+      ["markup glob", R("return 1"), true],
+      ["markup backtick", K("return 1"), true],
+      ["closing tag read as a regex, into a region", P("<b>x</b><i>${ function h(s) { /\"/.test(s); return 1 } }</i>"), true],
+      ["markup in code, out of the region", P("${ function h(s) { lift <p>a /* b</p>; return 1 } }"), true],
+      ["markup in code, a later line", P("${ function h(s) { lift <p>a /* b</p>\n return 1 } }"), true],
+    ]) expect([label, misreadOf(src)]).toEqual([label, want]);
+  });
+
+  test("MED-A: a literal paren in an arm pattern in a misread file — two `(`, a quote in a regex, a regex `(`, a multi-line template", () => {
+    for (const [label, s] of Object.entries({
+      two_open: "return match s { .Pair(v, \"((\") :> 1 else :> 0 }",
+      regex_dq: "/\"/.test(s); return match s { .Pair(v, \"(\") :> 1 else :> 0 }",
+      regex_sq: "/'/.test(s); return match s { .Pair(v, '(') :> 1 else :> 0 }",
+      regex_paren: "return match s { .Pair(v, /(/) :> 1 else :> 0 }",
+      tpl_ml: "const t = `a\nb`; return match s { .Pair(v, `(`) :> 1 else :> 0 }",
+      guard_regex: "/\"/.test(s); return match s { .Pair(v, \"(\") if v > 0 :> 1 else :> 0 }",
+      fat_regex: "/\"/.test(s); return match s { .Pair(v, \"(\") => 1 else => 0 }",
+      escaped_quote: "return match s { .Pair(v, \"\\\"(\") :> 1 else :> 0 }",
+    })) for (const [c, wrap] of Object.entries({ N, M, R, K })) refused(`${c}: ${label}`, wrap(s));
+    // the reviewer's repro files, verbatim
+    refused("med3-two-open-paren-M", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { return match s { .Pair(v, \"((\") :> 1 else :> 0 } } }\n</program>\n");
+    refused("med3-two-open-paren-R", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>see src/*.js</p>\n<button onclick=${ () => { return match s { .Pair(v, \"((\") :> 1 else :> 0 } } }>b</button>\n</program>\n");
+    refused("med3-regex-dq-M", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { /\"/.test(s); return match s { .Pair(v, \"(\") :> 1 else :> 0 } } }\n</program>\n");
+    refused("med3-ml-template-M", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { const t = `a\nb`; return match s { .Pair(v, `(`) :> 1 else :> 0 } } }\n</program>\n");
+    // misreads the r1 mask never saw: a closing tag read as a regex into the region; markup in code
+    refused("closing-tag regex", P("<b>x</b><i>${ function h(s) { /\"/.test(s); return match s { .Pair(v, \"(\") :> 1 else :> 0 } } }</i>"));
+    refused("markup in code", P("${ function h(s) { lift <p>a /* b</p>; return match s { .Pair(v, \"(\") :> 1 else :> 0 } } }"));
+  }, 300000);
+
+  test("MED-B: a guard holding `;` / `)` after a quote-holding regex or a multi-line template in a misread file", () => {
+    for (const [label, s] of Object.entries({
+      regex_sq: "/'/.test(s); return match s { .Some(v) if v == ';' :> 1 else :> 0 }",
+      regex_dq: "/\"/.test(s); return match s { .Some(v) if v == \";\" :> 1 else :> 0 }",
+      regex_bt: "/`/.test(s); return match s { .Some(v) if v == `;` :> 1 else :> 0 }",
+      regex_sq_paren: "/'/.test(s); return match s { .Some(v) if v == ')' :> 1 else :> 0 }",
+      tpl_ml: "const t = `a\nb`; return match s { .Some(v) if v == `;` :> 1 else :> 0 }",
+      alt_regex: "/'/.test(s); return match s { .A(v) | .B(w) if w == ';' :> 1 else :> 0 }",
+      run_regex: "/'/.test(s); g(s) !{ .Transport v if v == ';' :> 1 }",
+    })) for (const [c, wrap] of Object.entries({ N, M, R })) refused(`${c}: ${label}`, wrap(s));
+    refused("med2-regex-sq-M", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { /'/.test(s); return match s { .Some(v) if v == ';' :> 1 else :> 0 } } }\n</program>\n");
+    refused("med2-regex-dq-R", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>see src/*.js</p>\n<button onclick=${ () => { /\"/.test(s); return match s { .Some(v) if v == \";\" :> 1 else :> 0 } } }>b</button>\n</program>\n");
+    refused("med2-ml-template-M", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { const t = `a\nb`; return match s { .Some(v) if v == `;` :> 1 else :> 0 } } }\n</program>\n");
+  }, 300000);
+
+  test("controls: no binder named like the cell, a lambda's parameters, operators — still written in clean AND misread files", () => {
+    for (const [label, s] of Object.entries({
+      other_binder: "return match s { .Pair(x, \"((\") :> 1 else :> 0 }",
+      arrow_param_in_call: "g((v) => 1); return 1",
+      product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
+      or_or: "return match s { .A :> g(v) || s else :> 0 }",
+    })) for (const [c, wrap] of Object.entries({ N, M, R })) written(`${c}: ${label}`, wrap(s));
+  }, 300000);
+
+  test("LOW: a comment between an arm's variant and its group / run (`.Some/* c */(v) =>`) — every context", () => {
+    for (const [label, s] of Object.entries({
+      fat_cmt_run: "return match s { .Some/* c */(v) => 1 else => 0 }",
+      fat_cmt_bare_run: "return match s { .Some /* c */ v => 1 else => 0 }",
+    })) for (const [c, wrap] of Object.entries({ N, T, B, M, R })) refused(`${c}: ${label}`, wrap(s));
+    refused("fat-comment-before-group-N", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { return match s { .Some/* c */(v) => 1 else => 0 } } }\n</program>\n");
+    // control: a lambda after a comment is no arm
+    for (const [c, wrap] of Object.entries({ N, T })) written(`${c}: lambda after a comment`, wrap("const f = /* c */ (v) => 1; return f(1)"));
+  }, 300000);
+
+  test("LOW: the M4 killer and the CRLF control of the lone-break reading", () => {
+    // M4: a lone `\r` INSIDE a target (`[b, g(s)\r[a, v] = s]`) keeps it from the base subtraction
+    for (const wrap of [N, T]) refused("m4 killer", wrap("x = \"q\" [b, g(s)\r[a, v] = s] = t; return 1"), "after a `\\r` / U+2028 / U+2029 line break");
+    // a CRLF break is not lone: the target reads as its `\n` twin does (written) — kills "CRLF `\r` counted lone"
+    for (const wrap of [N, T]) {
+      written("LF index", wrap("x = 1\n[a, v] = s; return 1"));
+      written("CRLF index", wrap("x = 1\r\n[a, v] = s; return 1"));
+    }
+  }, 120000);
 });
