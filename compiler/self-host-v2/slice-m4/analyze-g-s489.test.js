@@ -197,6 +197,23 @@ describe("r1: the E-TEXT-NON-PRIMITIVE wording for a declaration's instance name
     expect(txt(prog(SW + "<p>${@accent}</p>"))).toContain("this is an instance of `<swatch>`");
     expect(txt(SW + prog("<each in=[@accent] as a>\n<p>${a}</p>\n</each>"))).toContain("this is an instance of `<swatch>`");
   });
+  test("a template slot of a `x | not` keeps \"an instance of `<x>`\" and names `n`", () => {
+    const m = txt(X + prog("${ fn f(v: x | not) -> string { return `v=${v}`; } }\n<p>x</p>"));
+    expect(m).toContain("a template slot is text, and this is a `x | not` — an instance of `<x>` (a declaration's instance is the struct of its fields, §66.2.2), or `not`");
+    expect(m).toContain("Interpolate one of its fields (such as `n`)");
+  });
+  // the own value is no field to interpolate: an O19 declaration (refused where declared) read through a parameter
+  // typed as it names `step`, never `count` (mutant N7)
+  test("the hint skips the own-value field: `<count:int=0 step:int=1/>` names `step`; an own value alone names none", () => {
+    const r = errs("<count:int=0 step:int=1/>\n" + prog("${ fn f(v: count) -> string { return `v=${v}`; } }\n<p>x</p>"));
+    expect(r.map((d) => d.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS", TXT]);
+    expect(r[1].message).toContain("Interpolate one of its fields (such as `step`)");
+    // an own value and nothing else (`<cnt:int=0/>`, a parameter typed as it): no field to name — never `cnt`
+    for (const [d, n] of [["<cnt:int=0/>\n", "cnt"], ["type Phase:enum = { Idle, Done }\n<comp:Phase=.Idle>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n", "comp"]]) {
+      const m = txt(d + prog(`\${ fn f(v: ${n}) -> string { return \`v=\${v}\`; } }\n<p>x</p>`));
+      expect(m).toContain("Interpolate one of its fields, a `scrml:format` call");
+    }
+  });
   test("control — a `type P:struct` value keeps the struct wording in both sinks", () => {
     const T = "type P:struct = { name: string }\n";
     expect(txt(prog(T + "${ const p: P = { name: \"a\" }; const s: string = `v=${p}`; }\n<p>x</p>"))).toContain("this is a `P` value (a struct or an instance) — only a `string`");
