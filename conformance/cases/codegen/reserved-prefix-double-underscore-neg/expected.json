@@ -1,6 +1,6 @@
 {
   "id": "codegen-reserved-prefix-double-underscore-neg",
-  "description": "§47.1.1 (S457 \"a for __scrml_\") — `__scrml_` text in a comment, a string or markup text is not a name and does not fire, and neither do the parser's own placeholders: `is some` inside a block-bodied callback (#1333) compiles clean and runs, so @msg becomes \"some\" after one click. (-neg: the code does not fire.)",
+  "description": "§47.1.1 (S457 \"a for __scrml_\") — `__scrml_` text in a comment, a string or markup text is not a name and does not fire, and neither do the parser's own placeholders: `is some` inside a block-bodied callback (#1333) compiles clean and runs, so @msg becomes \"some\" after one click. (-neg: the code does not fire.) S489 (lane s489-conf-stale4): the block-bodied callback is now `xs.map((v) => { if (v is given) { return \"some\"; } return \"none\"; })` over `const xs: int[] = [5]`, and `@msg` takes the joined result — not `Promise.resolve(5).then(function (v) { … })`: `Promise` as a value is not scrml (§7.2.1 Amendment S489, E-PROMISE-NOT-IN-SCRML). The subject (an `is` predicate inside a block-bodied callback compiles clean and runs) and the runtime half are unchanged.",
   "language-version": "1.0",
   "source-test": "compiler/tests/unit/is-predicate-in-function-expression-1333.test.js",
   "spec": "§47.1.1",

@@ -1,6 +1,6 @@
 {
   "id": "protect-lookup-keys-e006",
-  "description": "§14.8.9 S441 round 4 (F1) — `Object.keys(L[c])` over a table whose entries are keyed by characters rebuilds the hash. E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 4 (F1) — `Object.keys(L[c])` over a table whose entries are keyed by characters rebuilds the hash. E-PROTECT-006. S489 (lane s489-conf-stale4): each one-key entry is built by an index write (`const e = {}; e[c] = 1; L[c] = e;`), not `{ [c]: 1 }` — a computed key in an object literal is E-PARSE-OBJECT (§66.18, §14.3: an object literal is a struct value built by field name). The subject (`Object.keys` over a character-keyed table) and the expected code are unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",
