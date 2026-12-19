@@ -3,5 +3,5 @@
 </program>
 
 <channel name="orphan-feed">
-  <messages> = []
+  <messages>: string[] = []
 </channel>

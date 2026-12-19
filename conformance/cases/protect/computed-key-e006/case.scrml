@@ -8,6 +8,6 @@
       return { [u.passwordHash]: 1 };
     }
   </db>
-  <user> = not
+  <user>: asIs = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

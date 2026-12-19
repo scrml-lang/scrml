@@ -5,7 +5,8 @@
             email: text unique
         }
     </schema>
-    <total> = not
+    type Count:struct = { n: int }
+    <total>: Count | not = not
     function tryAdd(email: string) {
         ?{`INSERT OR IGNORE INTO members (email) VALUES (${email})`}.run();
     }

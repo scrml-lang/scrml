@@ -418,6 +418,55 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
     expect(reasons(r)).not.toContain("a file impl#1 cannot read or resolve may use it");
   });
 
+  // s489-fix-s66-fu2 (#2346 r1 LOW-2): one file given twice — two keys naming it (`/x/o.scrml` + `o.scrml`, a
+  // `..` path), or a scanned file a project file shadows — with different texts: refused (the declaration's
+  // offsets came from one text and the caller's slices from the other; flag on wrote `<b:number=5/>`)
+  test("one file given two texts (aux / scan keys naming one absolute path) — refused; the same text twice reads once", () => {
+    const APP = wrapP("<b> = 5\n<p>${@b}</p>");
+    const A = "<program>\nlet <k:number=@b/>\n</program>\n";
+    const B = "<program>\nlet <k:int=@b   />\n</program>\n";
+    const WHY = "/x/o.scrml: two project entries name this file with different texts";
+    for (const [label, o] of Object.entries({
+      "aux rel + abs": { auxSources: { "/x/o.scrml": A, "o.scrml": B } },
+      "aux rel + abs, reversed": { auxSources: { "o.scrml": B, "/x/o.scrml": A } },
+      "aux + scan": { auxSources: { "/x/o.scrml": A }, scanSources: { "/x/o.scrml": B } },
+      "scan rel + abs": { scanSources: { "/x/o.scrml": A, "o.scrml": B } },
+      "a `..` path": { auxSources: { "/x/o.scrml": A, "/x/y/../o.scrml": B } },
+    })) {
+      const r = fix(APP, { filePath: "/x/app.scrml", ...o });
+      expect([label, r.output.includes("<b> = 5"), reasons(r)]).toEqual([label, true, expect.stringContaining(WHY)]);
+    }
+    // the same text under several keys: one file, read once — decided as from one key
+    const one = fix(APP, { filePath: "/x/app.scrml", auxSources: { "/x/o.scrml": A } });
+    const two = fix(APP, { filePath: "/x/app.scrml", auxSources: { "/x/o.scrml": A, "o.scrml": A }, scanSources: { "/x/y/../o.scrml": A } });
+    expect(one.output).toContain("<b:number=5/>");
+    expect(two.output).toBe(one.output);
+    expect(reasons(two)).toBe(reasons(one));
+  });
+
+  // s489-fix-s66-fu2 (#2346 r1): ~7,000–8,500-deep markup in a scanned file — impl#1's front end builds a tree, a
+  // walker over it then overflowed the stack and fixS66 THREW (RangeError). Every depth now refuses, both modes.
+  test("deep markup in a scanned file: never a throw — the cell is refused at every depth, flag off and on", () => {
+    const APP = P("let <k:int=@b/>");
+    const reasonsSeen = new Set();
+    for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000, 20000, 40000, 80000]) {
+      const DEEP = "let <q:int=1/>\n" + "<div>".repeat(n) + "</div>".repeat(n) + "\n";
+      for (const bootReads of [false, true]) {
+        let r;
+        expect(() => { r = fixS66(APP, { filePath: "/x/app.scrml", rules: NO_TERMINATORS, auxSources: {}, scanSources: { "/x/other.scrml": DEEP }, bootReads }); }).not.toThrow();
+        // refused, or — only with the flag, when the bootstrap reads the deep file clean — decided right: nothing
+        // there reads `@b`, and `let <k:int=@b/>` makes it `:int` (S489: a CI-dependent depth reached each branch)
+        const refused = r.output.includes("<b> = 5") && !/<b:(int|number)=5\/>/.test(r.output);
+        const decided = bootReads && r.output.includes("<b:int=5/>") && !r.output.includes("<b> = 5");
+        expect([n, bootReads, refused || decided]).toEqual([n, bootReads, true]);
+        for (const b of r.blockers) reasonsSeen.add(b.reason);
+      }
+    }
+    // the stack overflow's own refusal is among them locally (the depth that reaches it depends on the stack size;
+    // on CI runners not even 80,000 overflowed — S489 — so there the per-depth check above is the whole pin)
+    if (!process.env.CI) expect([...reasonsSeen].some((x) => x.startsWith("the file or a project file is nested too deep for the tool to read ("))).toBe(true);
+  }, 120000);
+
   test("a §66 declaration also declares the cell's name (a child field `b`)", () => {
     refusedFor(P("<card:struct>\n<b:int=0/>\n</card>\nlet <k:int=@b/>"), "a §66 declaration also declares `b` (which declaration `@b` names is not resolved here)");
   });
@@ -507,6 +556,24 @@ describe("§B8 s66DeclReads over a malformed bootstrap result: refused with a re
   test("an `E-` diagnostic with no parser error (`errs` empty) is still not clean — the code named; a `W-` one is clean", () => {
     refusesWith(via((r) => r.diags.push({ code: "E-SOME-CHECK" })), `the bootstrap does not parse the §66 declaration ${AT} clean (E-SOME-CHECK)`);
     expect(read(via((r) => r.diags.push({ code: "W-SOME-LINT" }))).ok).toBe(true);
+  });
+
+  // s489-fix-s66-fu2 (#2346 r1 LOW-1, mutant N11): the dry run walks the declaration with `nonIntCell` answering
+  // FALSE — the answer the caller's real walk gives an undecided cell — so a malformed value on the right of
+  // `@b + …` is reached (bootNonInt(l) false → bootNonInt(r) → throws → refused). A dry run answering `true`
+  // short-circuits at `@b`, s66DeclReads says ok, and the caller's walk then throws out of fixS66.
+  test("the dry run's `nonIntCell` answers false: a malformed value right of `@b + …` is reached and refused (N11)", () => {
+    const SRC2 = "<program>\n<b> = 5\nlet <c:int=(@b + 1)/>\n</program>\n";
+    const stubRight = (r) => { let e = declOf(r).own.data.e; while (e.k.variant === "Paren") e = e.k.data.e; e.k.data.r.k = { variant: "Num" }; };
+    let out;
+    expect(() => { out = FIX_S66.s66DeclReads([{ path: "/x/t.scrml", source: SRC2 }], via(stubRight)); }).not.toThrow();
+    expect(out.ok).toBe(false);
+    expect(out.why).toContain("the bootstrap's parse of the §66 declaration at offset 22 is malformed (reading it threw:");
+    // what the dry run guards: the caller's walk of the same shape (an undecided cell — false) throws; `true` does not reach it
+    const r = via(stubRight)("x", "<program>\nlet <c:int=(@b + 1)/>\n</program>\n", 0);
+    const walk = (v) => () => FIX_S66.s66DeclUseEvents({ start: 0, end: 99, decl: declOf(r), base: 0 }, "x".repeat(200), () => v);
+    expect(walk(false)).toThrow();
+    expect(walk(true)).not.toThrow();
   });
 
   test("not exactly one declaration spanning the text: two items, none, not a declaration, a span off the text", () => {

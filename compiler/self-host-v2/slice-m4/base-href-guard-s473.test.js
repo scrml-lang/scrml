@@ -108,7 +108,8 @@ describe("compile — the other spellings do not compile either (never written f
     for (const d of ds) expect(d.severity).toBe("Error");
   };
   test("a spread `{...@x}`", () => refusedAs(`<base {...@u}/>`, ["E-PARSE-TAG"]));
-  test("a braced `href={@u}`", () => refusedAs(`<base href={@u}/>`, ["E-STMT-MISSING-SEMICOLON", "E-BOOTSTRAP-UNSUPPORTED"]));
+  // s489-parse-e: a non-handler `{expr}` is one expression (§5.2.4) and owes no `;` — the bootstrap's own `{…}` refusal alone
+  test("a braced `href={@u}`", () => refusedAs(`<base href={@u}/>`, ["E-BOOTSTRAP-UNSUPPORTED"]));
   test("a quoted template `href=\"${@u}\"`", () => refusedAs(`<base href="\${@u}"/>`, ["E-BOOTSTRAP-UNSUPPORTED"]));
   test("`xlink:href=` / `xml:base=`", () => { refusedAs(`<base xlink:href=@u/>`, ["E-BOOTSTRAP-UNSUPPORTED"]); refusedAs(`<base xml:base=@u/>`, ["E-BOOTSTRAP-UNSUPPORTED"]); });
   test("an entity in the attribute name (`h&#114;ef=`)", () => refusedAs(`<base h&#114;ef=@u/>`, ["E-PARSE-TAG"]));

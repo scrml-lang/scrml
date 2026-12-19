@@ -12,6 +12,6 @@
       return [...h].map(c => L[c].v).join("");
     }
   </db>
-  <user> = not
+  <user>: string | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

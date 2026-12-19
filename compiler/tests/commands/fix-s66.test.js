@@ -5678,3 +5678,405 @@ describe("§38m #2325 r7 — `@v` after a binder keyword is a cell reference, no
     refused("v@", H("let a = 1; v@"));
   });
 });
+
+// s489-fix-s66-fu2 (#2325 r7 MED / LOW / NIT, and a `?`-propagation binder found on the way): binders no reading
+// saw. MED: a keyword-less `for (v of s)` and a bare `v = 2` / `v += 1` / `v++` in text impl#1 holds (a handler
+// arrow body, a run behind the misread prefix) — `for` opens the superset gate, and a bare name assigned or
+// updated (not after `.` / `@`) is read before it. LOW: a match / error arm's binder (`.Some(v) :>`, `!{
+// .Transport(v) :> … }`) in every context — read from the file's text (impl#1 drops a paren-free `.Transport v :>`
+// arm). NIT: an identifier spelled with a `\u` escape (impl#1 reads `let v` as `u0076`). Each refuses the
+// cell in every mode.
+describe("§38n s489-fix-s66-fu2 — keyword-less `for` / assignment, arm binders, escaped identifiers, `?` binders", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  // a clean function body (impl#1 parses it into nodes)
+  const N = (s) => P(`\${ function h(s) { ${s} } }`);
+  // the misread prefix (impl#1 reads the regex as a division, so the rest is one `bare-expr` text)
+  const F = (s) => P(`\${ function h(s) { if (s) { s.trim() } /\\/x\\(/.test(s) ; ${s} } }`);
+  // a handler arrow body (impl#1 holds it as text)
+  const B = (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`);
+  const HIDDEN = "a declaration of `v` may be hidden inside the text of the statement";
+  const ARM = "a match / error-arm binder";
+  const refused = (label, src, why) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+
+  test("MED: a keyword-less `for (v of s)` / `for (v in s)` in a handler body and behind the misread prefix — `for` opens the gate", () => {
+    for (const [ctx, W] of [["handler", B], ["misread prefix", F]]) {
+      refused(`${ctx}: for-of`, W("for (v of s) {} return 1"), HIDDEN);
+      refused(`${ctx}: for-of, a body`, W("for (v of s) { g(v) } return 1"), HIDDEN);
+      refused(`${ctx}: for-in`, W("for (v in s) {} return 1"), HIDDEN);
+    }
+  });
+
+  test("MED: a bare `v` assigned / updated (no keyword) — every assignment operator, `++` / `--` either side, a destructuring default, comments / line breaks before the operator, an escaped name", () => {
+    const shapes = {
+      assign: "v = 2; return v",
+      assign_then_kw: "v = 2; let a = 1; return a",
+      at_then_bare: "@v = 3; v = 2; return 1",
+      plus: "v += 1", minus: "v -= 1", times: "v *= 2", div: "v /= 2", mod: "v %= 2", pow: "v **= 2",
+      shl: "v <<= 1", shr: "v >>= 1", ushr: "v >>>= 1", and: "v &= 1", or: "v |= 1", xor: "v ^= 1",
+      land: "v &&= 1", lor: "v ||= 1", nullish: "v ??= 1",
+      post_inc: "v++", post_dec: "v --", pre_inc: "++v", pre_dec: "-- v",
+      obj_default: "({ v = 1 } = o)", arr_default: "[v = 1] = s",
+      block_comment: "v /* c */ = 2", line_comment: "v // c\n= 2", line_break: "v\n= 2",
+      // impl#1's re-joined text of a misread run spaces `/` (`v / = 2`, `v / * c * / = 2`): read either way
+      spaced_div: "v / = 2", spaced_comment: "v / * c * / = 2", spaced_inc: "v + +", spaced_pre_dec: "- - v",
+      spaced_pow: "v * * = 2", spaced_shr: "v > > = 1", spaced_ushr: "v > > > = 1", spaced_nullish: "v ? ? = 1", spaced_land: "v & & = 1",
+      escaped: "\\u0076 = 2", escaped_braced: "\\u{76} += 1",
+      no_space: "g();v=2",
+    };
+    for (const [label, s] of Object.entries(shapes)) {
+      refused(`handler: ${label}`, B(s), HIDDEN);
+      refused(`misread prefix: ${label}`, F(s), HIDDEN);
+    }
+  }, 30000);
+
+  test("MED controls: a member / cell write, a comparison, an arrow parameter — the cell is still rewritten (handler body)", () => {
+    for (const [label, s] of Object.entries({
+      member: "o.v = 2", member_spaced: "o . v = 2", member_line: "o\n.v = 2", cell: "@v = 2", cell_update: "@v++",
+      eq: "g(w == 2)", eqq: "g(w === 2)", le: "g(@v <= 2)", ge: "g(@v >= 2)", ne: "g(@v != 2)",
+      arrow_param: "g(w => w)", arrow_params: "g((a, w) => a)", other_name: "w = 2; w++",
+    })) written(label, B(s));
+    // the bare `v` controls (a read, a comparison, an arrow parameter): no assignment, no keyword
+    for (const [label, s] of Object.entries({ eq_v: "g(v == 2)", le_v: "g(v <= 2)", ne_v: "g(v !== 2)", arrow_v: "g(v => 1)", arrow_v_paren: "g((v) => 1)" })) written(label, B(s));
+    // template text `v=${…}` is not an assignment (JS has no `v = ${…}` outside a template); an HTML `for=` in a
+    // string does not open the gate (a `for` opens it only as a loop head: `for (` / `for await (`)
+    written("template v=${}", B("g(`v=${@v}`)"));
+    written("template v = ${}", B("g(`v = ${@v} w`)"));
+    written("html for=", B('meta.emit("<label for=\\"x\\">v</label>")'));
+    written("word for", B('g("made for v")'));
+  });
+
+  test("MED: `for` opens the gate only as a loop head — `for (`, `for await (`, a comment or line break between", () => {
+    for (const [label, s] of Object.entries({ paren: "for (v of s) {}", await: "for await (v of s) {}", comment: "for /* c */ (v of s) {}", line: "for\n(v of s) {}" })) {
+      refused(`handler: ${label}`, B(s), HIDDEN);
+    }
+  });
+
+  test("LOW: a match / error arm binder named like the cell — in a clean body, a handler and behind the misread prefix; `:>` / `=>` / `->`, paren-free, product, inline, escaped", () => {
+    const shapes = {
+      match_block: "match s { .Some(v) :> { return v } else :> { return 0 } }",
+      match_inline: "const r = match s { .Some(v) :> v + 1 else :> 0 }; return r",
+      err_arm: "g(s) !{ .Transport(v) :> { return v } }",
+      err_arm_inline: "const q = g(s) !{ .Transport(v) :> 2 }; return q",
+      err_paren_free: "const q = g(s) !{ .Transport v :> 2 }; return q",
+      legacy_fat: "match s { .Some(v) => v else => 0 }",
+      legacy_thin: "match s { .Some(v) -> v else -> 0 }",
+      product: "match (s, s) { (.Some(v), .None) :> { return 1 } else :> { return 0 } }",
+      two_binders: "match s { .Pair(a, v) :> a else :> 0 }",
+      comment_before_arrow: "match s { .Some(v) /* c */ :> v else :> 0 }",
+    };
+    for (const [label, s] of Object.entries(shapes)) {
+      refused(`clean body: ${label}`, N(s), ARM);
+      refused(`handler: ${label}`, B(s), "`v`");
+      refused(`misread prefix: ${label}`, F(s), "`v`");
+    }
+    refused("escaped binder", N("match s { .Some(\\u0076) :> 1 else :> 0 }"), "`v`");
+    // the arm binder is E-NAME-COLLIDES-STATE (SPEC §6.1.3 "loop / arm / `given` binders")
+    expect(reasons(run(N(shapes.match_block), false))).toContain("E-NAME-COLLIDES-STATE");
+  }, 30000);
+
+  test("LOW controls: an arm binding another name, a function's parameter list before `->` (a return type) — the cell is still rewritten", () => {
+    written("arm binds w", N("match s { .Some(w) :> { return w } else :> { return 0 } }"));
+    // a cell after `given` (`given @v :>`, a presence guard on the cell) and a variant named like the cell (`.v :>`):
+    // no binder read (the cell may still be refused for its `int` / `number` use — not by these readings)
+    for (const [label, src] of Object.entries({
+      "given @v :>": N("given @v :> { s.trim() }"), "variant .v :>": N("match s { .v :> 1 else :> 0 }"), "given @v, handler": B("given @v :> { f() }"),
+    })) {
+      for (const twin of [false, true]) {
+        const r = reasons(run(src, twin));
+        expect([label, twin, r.includes(ARM) || r.includes(HIDDEN)]).toEqual([label, twin, false]);
+      }
+    }
+    written("err arm binds w", N("g(s) !{ .Transport(w) :> { return 1 } }"));
+    written("fn param + return type", P("${ fn k(v: number) -> number { return 1 } }"));
+    written("function param + return type", P("${ function k(v: number) -> number { return 1 } }"));
+    written("generator function param", P("${ function* k(v: number) -> number { return 1 } }"));
+  });
+
+  test("NIT: an identifier spelled with a `\\u` escape — impl#1 reads `let \\u0076` as `u0076` — refuses the cell named by the decoded spelling", () => {
+    const ESC = "spells `v` with a `\\u` escape";
+    refused("let \\u0076", N("let \\u0076 = 2; return 1"), ESC);
+    refused("let \\u{76}", N("let \\u{76} = 2; return 1"), ESC);
+    refused("a use, no declaration", N("return \\u0076"), ESC);
+    refused("const at file scope", P("${ const \\u0076 = 2 }"), ESC);
+    // the line of the escaped identifier is named
+    expect(reasons(run(N("let \\u0076 = 2; return 1"), false))).toContain("the identifier at line 4 spells `v`");
+    // an escape that spells another name, or no identifier, refuses nothing here
+    written("\\u0077", N("let \\u0077 = 2; return 1"));
+    written("a string escape", N('return "\\u00e9"'));
+  });
+
+  test("a `const v = f()?` / `let v = f()?` (impl#1's `propagate-expr`) is a local named like the cell", () => {
+    const PROP = "a `const` / `let` bound by `?` propagation";
+    refused("const ?", N("const v = g(s)?; return 1"), PROP);
+    refused("let ?", N("let v = g(s)?; return 1"), PROP);
+    written("const w ?", N("const w = g(s)?; return 1"));
+    written("bare ?", N("g(s)?; return 1"));
+  });
+});
+
+// #2356 r1 (the S239 review of s489-fix-s66-fu2): two closures were bypassable, plus three gaps. MED-1: the member
+// test skipped back over whitespace only, so a `//` comment ending in `.` (`// reset.\nv = 2`) or a spread `...v`
+// made `v` look like a member — now a dot inside a possible comment is not one, and a member dot is a single `.`
+// after an identifier / `)` / `]` (`memberReader`); a comment between the dot and the name is not looked through
+// (`o./* c */v = 2` stays refused, as at base — looking through it would newly write a cell base refused). MED-2: a `?`-propagation binding
+// was read only as a string (`const { v } = g(s)?` read nothing). LOW-3: a keyword-less destructuring /
+// parenthesized assignment (`[a, v] = s`, `({ a: v } = s)`, `(v) = 2`). LOW-4: a `given v = s :>` rebind head.
+// NIT: a product arm with `->` (`(a, v) -> 1`); mutant pins (M8 mid-run escape, M13 single `+` / `-`, M14 a `)`
+// with no `(`, M18 an astral identifier). Each refuses the cell in every mode (flag off / twin).
+describe("§38o #2356 r1 — comment / spread dots, `?` destructuring, keyword-less patterns, `given` rebind, `->` products", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const N = (s) => P(`\${ function h(s) { ${s} } }`);
+  const F = (s) => P(`\${ function h(s) { if (s) { s.trim() } /\\/x\\(/.test(s) ; ${s} } }`);
+  const B = (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`);
+  const HIDDEN = "a declaration of `v` may be hidden inside the text of the statement";
+  const ARM = "a match / error-arm binder";
+  const GIVEN = "a `given` rebind binder";
+  const refused = (label, src, why) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+
+  test("MED-1: a dot ending a comment, or the last of a `...`, is no member dot — `v` is assigned as a bare name (handler, misread prefix)", () => {
+    const shapes = {
+      line_comment_period: "// reset the counter.\nv = 2; return v",
+      line_comment_period_inc: "// bump.\nv++",
+      line_comment_period_plus: "// bump.\nv += 1",
+      line_comment_period_crlf: "// bump.\r\nv = 2",
+      spaced_line_comment_period: "/ / bump.\nv = 2",
+      two_comment_lines: "// a.\n// b\nv = 2",
+      block_comment_period: "/* reset. */ v = 2",
+      block_comment_lines: "/* reset\n the counter. */\nv = 2",
+      // a URL in a string reads as a line comment; the block opener after it is still read (fail closed)
+      url_then_block: "g(\"http://x\"); /* a\n a. /* b */ v = 2",
+      spread_assign: "g(...v = [1]); return 1",
+      spread_update: "g(...v++)",
+      spread_spaced: "g(. . .v = [1])",
+      spread_comment: "g(.../* c */v = [1])",
+      // a comment between a member dot and the name is not looked through (fail closed, as at base)
+      member_comment: "o./* c */v = 2", member_line_comment: "o.\n// c\nv = 2",
+    };
+    for (const [label, s] of Object.entries(shapes)) {
+      refused(`handler: ${label}`, B(s), HIDDEN);
+      refused(`misread prefix: ${label}`, F(s), HIDDEN);
+    }
+    // every JS line terminator ends a line comment — `\r` alone, U+2028, U+2029 (in a handler's text: impl#1's own
+    // reading of a function body runs such a comment to the next `\n` and rejects the file)
+    for (const [label, s] of Object.entries({ cr: "// bump.\rv = 2", ls: "// bump.\u2028v = 2", ps: "// bump.\u2029v = 2" })) refused(`handler: ${label}`, B(s), HIDDEN);
+  }, 30000);
+
+  test("MED-1: in the arm reading too, a dot ending a line comment or a `...` is no variant dot — `.Pair(a, // first.\\nv) :>`, `.Pair(...v) :>`", () => {
+    for (const [label, s] of Object.entries({
+      comment_period: "match s { .Pair(a, // first.\nv) :> a else :> 0 }",
+      block_comment_period: "match s { .Pair(a, /* first. */ v) :> a else :> 0 }",
+      rest: "match s { .Pair(...v) :> 1 else :> 0 }",
+    })) {
+      refused(`clean body: ${label}`, N(s), ARM);
+      refused(`handler: ${label}`, B(s), "`v`");
+    }
+  }, 30000);
+
+  test("MED-1 controls: a member dot through whitespace or a line break, after `)` / `]` / a cell — still rewritten", () => {
+    for (const [label, s] of Object.entries({
+      member: "o.v = 2", member_spaced: "o . v = 2", member_line: "o\n.v = 2", member_line_after: "o.\nv = 2",
+      after_call: "f().v = 2", after_index: "a[0].v = 2", cell_member: "@w.v = 2",
+      comment_then_member: "// note.\no.v = 2", period_in_comment_then_member: "/* a. */ o.v++",
+      // a `//` earlier on the member's own line (a URL in a string) does not unmake the member: no line break crossed
+      url_same_line: "g(\"http://x\"); o.v = 2", url_same_line_spaced: "g(\"http://x\"); o . v = 2",
+    })) written(label, B(s));
+    // a variant named like the cell after a comment (`.v :>`): no binder (the arm reading's variant dot)
+    for (const twin of [false, true]) {
+      const r = reasons(run(N("match s { // x\n.v :> 1 else :> 0 }"), twin));
+      expect([twin, r.includes(ARM)]).toEqual([twin, false]);
+    }
+  });
+
+  test("MED-2: a `?`-propagation DESTRUCTURING binding (impl#1's `propagate-expr` with a pattern) is a local named like the cell", () => {
+    const PROP = "a `const` / `let` bound by `?` propagation";
+    for (const [label, s] of Object.entries({
+      obj: "const { v } = g(s)?; return 1", renamed: "const { x: v } = g(s)?; return 1", arr: "let [a, v] = g(s)?; return 1",
+      arr_rest: "const [...v] = g(s)?; return 1", obj_rest: "const { ...v } = g(s)?; return 1", nested_obj: "const { a: { v } } = g(s)?; return 1",
+      nested_arr: "const [[v]] = g(s)?; return 1", hole: "const [, v] = g(s)?; return 1", default: "const { v = 1 } = g(s)?; return 1",
+    })) refused(label, N(s), PROP);
+    // a field NAMED `v` bound to another name, another name, no binding: nothing of `v`
+    written("{ v: w }", N("const { v: w } = g(s)?; return 1"));
+    written("{ w }", N("const { w } = g(s)?; return 1"));
+    written("[a, w]", N("let [a, w] = g(s)?; return 1"));
+  });
+
+  test("MED-2: `knownDestructure` accepts only the pattern shapes impl#1 builds — any other shape is refused, never read as binding nothing", () => {
+    const { knownDestructure } = FIX_S66;
+    const name = (n) => ({ kind: "name", name: n });
+    const prop = (f, b) => ({ kind: "name", fieldName: f, bindName: b });
+    expect(knownDestructure({ kind: "destructure-object", properties: [prop("x", "v")] })).toBe(true);
+    expect(knownDestructure({ kind: "destructure-array", elements: [{ kind: "hole" }, name("v")], rest: "r" })).toBe(true);
+    expect(knownDestructure({ kind: "destructure-array", elements: [{ kind: "nested", pattern: { kind: "destructure-object", properties: [], rest: "v" } }] })).toBe(true);
+    for (const [label, pat] of Object.entries({
+      other_kind: { kind: "destructure-tuple", elements: [name("v")] },
+      no_kind: { elements: [name("v")] },
+      object_rest: { kind: "destructure-array", elements: [], rest: { kind: "name", name: "v" } },
+      unknown_element: { kind: "destructure-array", elements: [{ kind: "computed", raw: "v" }] },
+      unknown_property: { kind: "destructure-object", properties: [{ kind: "computed", key: "k", bindName: "v" }] },
+      name_not_string: { kind: "destructure-array", elements: [{ kind: "name", name: { v: 1 } }] },
+      bindName_missing: { kind: "destructure-object", properties: [{ kind: "name", fieldName: "v" }] },
+      nested_unknown: { kind: "destructure-object", properties: [{ kind: "nested", fieldName: "a", pattern: { kind: "x" } }] },
+      elements_not_array: { kind: "destructure-array", elements: "v" },
+      null_element: { kind: "destructure-array", elements: [null] },
+    })) expect([label, knownDestructure(pat)]).toEqual([label, false]);
+  });
+
+  test("LOW-3: a keyword-less destructuring / parenthesized assignment target binds or writes `v` (handler, misread prefix, clean body)", () => {
+    const shapes = {
+      arr: "[v] = s", arr_two: "[a, v] = s", arr_rest: "[...v] = s", arr_nested: "[[v]] = s", arr_hole: "[, v] = s",
+      obj: "({ v } = s)", obj_renamed: "({ a: v } = s)", obj_rest: "({ ...v } = s)", obj_nested: "({ a: { v } } = s)",
+      paren: "(v) = 2", paren_twice: "((v)) += 1", paren_post_inc: "(v)++", paren_pre_dec: "--(v)", paren_comment: "(v) /* c */ = 2",
+      after_if: "if (s) [v] = s", after_return: "return [v] = s", after_else: "if (s) {} else (v) = 2",
+      chained: "a = [v] = s", line_break_index: "g()\n[v] = s",
+      // a bracket in a literal pairs the closer with an opener INSIDE the pattern: the blanked reading spans the whole
+      stray_open: "[v, w = \"[\"] = s", stray_paren: "[v, w = \")\"] = s", stray_obj: "({ v, w = \"[\" } = s)",
+    };
+    // a closer pairing no opener (or one of another kind) before `=`: every run before it reads (fail closed)
+    refused("handler: unpaired closer", B("g(1); v ] = s"), HIDDEN);
+    // the misread prefix on its own line (the r1 sweep's `ifblk_nl`): impl#1 holds the rest of the body as a STRING
+    // whose re-joined text spells the line breaks `\n` — read with them as line breaks, the `[` after one opens a
+    // pattern, not an index of `.test(s)`
+    for (const re of ["\\/\\/'", "\\/\\('", "\\/\\/\""]) {
+      refused(`misread prefix, line breaks: /${re}/`, P(`\${ function h(s) { if (s) { s.trim() } /${re}/.test(s)\n [a, v] = s\n s.trim() } }`), HIDDEN);
+    }
+    for (const [label, s] of Object.entries(shapes)) {
+      refused(`handler: ${label}`, B(s), HIDDEN);
+      refused(`misread prefix: ${label}`, F(s), HIDDEN);
+      refused(`clean body: ${label}`, N(s), HIDDEN);
+    }
+  }, 60000);
+
+  test("LOW-3 controls: an index / call target, a property KEY named `v`, a comparison, an arrow's parameters — still rewritten", () => {
+    for (const [label, s] of Object.entries({
+      index: "a[v] = 1", index_after_call: "g()[v] = 1", index_after_index: "a[0][v] = 1", index_cell: "@w[v] = 1",
+      index_after_call_head: "g(s)[v] += 1", key: "({ v: w } = s)", key_spaced: "({ v : w } = s)",
+      compare: "g((v) == 2)", compare_le: "g([v] <= 2)", arrow: "g((v) => 1)", arrow_obj: "g(({ v }) => 1)", call: "g(v)",
+    })) written(label, B(s));
+    written("parsed: a key named `v`", N("const q = ({ v: w } = s); return q"));
+    written("parsed: a member", N("o.v = 1; return 1"));
+    // a CELL in a pattern (`({ x: @v } = s)` writes the cell — refused for its `int` / `number` use, never as a binder)
+    for (const [label, src] of Object.entries({ handler: B("({ x: @v } = s)"), parsed: N("const q = ({ x: @v } = s); return q") })) {
+      for (const twin of [false, true]) expect([label, twin, reasons(run(src, twin)).includes(HIDDEN)]).toEqual([label, twin, false]);
+    }
+  });
+
+  test("LOW-3: a bare-name assignment / update inside an expression impl#1 PARSES (its `assign` / `unary` node) — `return v = 2`, `const q = ({ a: v } = s)`", () => {
+    for (const [label, s] of Object.entries({
+      return_assign: "return v = 2", return_compound: "return v += 1", return_paren: "return (v) = 2", return_arr: "return [v] = s",
+      chained: "a = [v] = s", const_init: "const a = (v = 2); return a", const_obj: "const q = ({ a: v } = s); return q",
+      const_obj_rest: "const q = ({ ...v } = s); return q", return_post: "return v++", return_pre_paren: "return --(v)",
+    })) refused(`clean body: ${label}`, N(s), HIDDEN);
+  }, 30000);
+
+  test("LOW-4: a `given v = s :>` rebind head (SPEC §6.1.3: `given` binders) refuses the cell — every context, either separator", () => {
+    for (const [label, s] of Object.entries({
+      colon: "given v = s :> { return v }",
+      brace: "given v = s { return v }",
+      fat: "given v = s => { return v }",
+      comment: "given /* c */ v /* c */ = s :> { return v }",
+    })) {
+      refused(`clean body: ${label}`, N(s), GIVEN);
+      refused(`handler: ${label}`, B(s), "`v`");
+      refused(`misread prefix: ${label}`, F(s), "`v`");
+    }
+    refused("markup ${}", P(`<div>\${ given v = s :> { g(v) } }</div>`), GIVEN);
+    expect(reasons(run(N("given v = s :> { return v }"), false))).toContain("E-NAME-COLLIDES-STATE");
+    // another name, a cell rebound from (`given w = @v`), a comparison: no `given` binder of `v`
+    written("given w", N("given w = s :> { return w }"));
+    // (`given v == s` / `given v => …`: a comparison / the legacy presence separator — no `=` rebind)
+    for (const [label, s] of Object.entries({ "given w = @v": "given w = @v :> { return w }", "given w == v": "given w = s :> { return w == v }", "o.given v = s": "o.given v = s", "given v == s": "given v == s :> { g() }", "given v =>": "given v => { g() }" })) {
+      for (const twin of [false, true]) expect([label, twin, reasons(run(N(s), twin)).includes(GIVEN)]).toEqual([label, twin, false]);
+    }
+  }, 30000);
+
+  test("NIT: `->` after a group not preceded by an identifier is an arm (a product `(a, v) -> 1`), not a JS arrow; a function's return type stays a parameter list", () => {
+    refused("product thin", N("match (s, s) { (a, v) -> 1 else -> 0 }"), ARM);
+    refused("product thin, handler", B("match (s, s) { (a, v) -> 1 else -> 0 }"), "`v`");
+    written("fn return type", P("${ fn k(v: number) -> number { return 1 } }"));
+    written("arrow params", B("g((a, v) => a)"));
+  });
+
+  test("mutant pins (M8 / M13 / M14 / M18): a mid-run escape, a single `+` / `-`, a `)` with no `(`, an astral identifier", () => {
+    // M8: an escape in the MIDDLE of an identifier (`va` spells `va`) — not only one starting it
+    const VA = (b) => `<program>\n<va> = 1\n<p>\${@va}</p>\n\${ function h(s) { ${b} } }\n</program>\n`;
+    for (const twin of [false, true]) {
+      const r = run(VA("let v\\u0061 = 2; return 1"), twin);
+      expect([twin, /<va[:=]/.test(r.output), reasons(r)]).toEqual([twin, false, expect.stringContaining("spells `va` with a `\\u` escape")]);
+    }
+    // M13: one `+` / `-` before a name is no update (`a + v`, `-v`): a precision control
+    for (const [label, s] of Object.entries({ plus: "g(a + v)", minus: "g(a - v)", neg: "g(-v)", unary_plus: "return +v", plus_line: "g(a +\nv)" })) written(label, B(s));
+    // M14: a `)` with no `(` before an arm arrow reads EVERY run before it (fail closed) — here one in a comment
+    refused("unmatched `)`", N("g(s) // a stray v) :> note\n return 1"), ARM);
+    // M18: an astral identifier character ends the variant's name (`.A𝑥(v) =>`): its low surrogate is an identifier
+    // character, so the group follows a run (a variant), not an arrow function's parameter list
+    refused("astral variant", N("match s { .A\u{1D465}(v) => 1 else => 0 }"), ARM);
+  }, 30000);
+
+  // The r1 readings are linear: doubling each chain text (4000 → 8000 units) less than triples the time, best of 3.
+  // Whole fixS66 — so only shapes impl#1's own front end reads linearly: a `/* a. */` chain, a `[[[…v…]]]` nest and
+  // a long run of blanks after `given` are super-linear at base 0f9c5a531 too (measured, theRog, 2000 / 4000 / 8000:
+  // 107 / 278 / 930 ms, 167 / 570 / 2242, 16 / 36 / 113 — head the same within noise); the readings themselves were
+  // measured linear on those shapes directly (the review's lin.mjs harness, r1 report).
+  test("r1: doubling the new readings' chain texts (4000 → 8000) less than triples the time — best of 3", () => {
+    const src = (text) => B(`g(1); ${text}`);
+    const best = (s) => {
+      let b = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        run(s, true);
+        b = Math.min(b, performance.now() - t0);
+      }
+      return b;
+    };
+    const gens = {
+      comment_periods: (n) => "// a.\n".repeat(n) + "v = 2",
+      url_chain: (n) => "g(\"http://x\"); /* a\n a. ".repeat(n) + "*/ v = 2",
+      member_chain: (n) => "o.w = 1; ".repeat(n) + "v = 2",
+      spreads: (n) => "g(...w); ".repeat(n) + "v = 2",
+      patterns: (n) => "[a] = s; ".repeat(n) + "[v] = s",
+      paren_chain: (n) => "(".repeat(n) + "v" + ")".repeat(n) + " = 2",
+      index_chain: (n) => "a" + "[0]".repeat(n) + " = 1; [v] = s",
+      stray_quotes: (n) => "[v" + ", w = \"[\"".repeat(n) + "] = s",
+      givens: (n) => "given w = s :> {} ".repeat(n) + "given v = s :> {}",
+    };
+    for (const [label, g] of Object.entries(gens)) {
+      const small = run(src(g(3)), true);
+      expect([label, /<v[:=]/.test(small.output)]).toEqual([label, false]);
+      const t1 = best(src(g(4000)));
+      const t2 = best(src(g(8000)));
+      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+    }
+  }, 120000);
+});

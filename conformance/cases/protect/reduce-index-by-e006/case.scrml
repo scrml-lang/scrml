@@ -8,6 +8,6 @@
       return rows.reduce((acc, r) => { acc[r.passwordHash] = r.id; return acc; }, {});
     }
   </db>
-  <user> = not
+  <user>: asIs = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

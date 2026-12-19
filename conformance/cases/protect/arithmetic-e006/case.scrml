@@ -9,6 +9,7 @@
       return { a: u.pin * 1, b: +u.pin, c: u.pin - 0, lineCost: u.pin * qty };
     }
   </db>
-  <user> = not
+  type PinMath:struct = { a: number, b: number, c: number, lineCost: number }
+  <user>: PinMath | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>

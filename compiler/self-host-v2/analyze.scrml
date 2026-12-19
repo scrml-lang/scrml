@@ -5783,8 +5783,9 @@ ${
 
     // s489 lane s489-analyze-g — the `single` MODIFIER is the bare word only (§66.13.3: "`single` is a bare modifier
     // and takes no value"). A valued `single="false"` / `single=…` is refused where it is written (openerWordDiags,
-    // valuedSingleDiag) and does NOT make the declaration `single`, as parse.scrml reads it (E-COMPONENT-ENGINE-SCOPE:
-    // "`single=…` takes no value (§66.13.3), so `<cfg>` is not marked `single`"). Before, hasFlag counted it, so
+    // valuedSingleDiags) and does NOT make the declaration `single`, as parse.scrml reads it (E-COMPONENT-ENGINE-SCOPE:
+    // "`<cfg>` is a declaration not marked `single` (its `single=…` marks nothing: the modifier takes no value)",
+    // #2359). Before, hasFlag counted it, so
     // `<cfg:struct single="false"><sub:struct single>…</></>` was E-DECL-SINGLE-REDUNDANT beside parse's
     // E-COMPONENT-ENGINE-SCOPE — the two passes disagreed on the declaration's multiplicity.
     fn isSingle(mods: AAttr[]) -> boolean {

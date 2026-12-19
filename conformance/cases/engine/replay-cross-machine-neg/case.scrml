@@ -12,7 +12,8 @@ ${ type Mood:enum  = { Calm, Tense } }
   <Calm rule=.Tense/>
   <Tense rule=.Calm/>
 </>
-<slog> = []
+${ type LightEntry:struct = { from: Light, to: Light, at: number, rule: string, label: string | not } }
+<slog>: LightEntry[] = []
 ${ function r() { replay(@light, @slog); } }
 <p id="s">${@light} ${@mood} ${@slog.length}</p>
 <button id="b" onclick=r()>replay</button>

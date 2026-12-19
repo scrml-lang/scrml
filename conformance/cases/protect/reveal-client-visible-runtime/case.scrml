@@ -8,6 +8,7 @@
       return u.reveal("passwordHash");
     }
   </db>
-  <user> = not
+  type User:struct = { id: int, name: string | not, passwordHash: string | not }
+  <user>: User | not = not
   <button id="load" onclick={ @user = getUser(1) !{ .Transport(_) :> return }; }>load</button>
 </program>
