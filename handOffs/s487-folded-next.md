@@ -235,3 +235,67 @@ Audit key: [LANDED ref] done on main; [IN-FLIGHT #N] covered by an open PR (#229
   - LOW: match-arm / error-arm binders `.Some(v) :>`, `!{ .Transport(v) :> }` written in every context.
   - NIT: `let v = 2` (escaped `v`) in a clean function body written.
   - NOTE: `class=` in HTML text inside a meta/handler body opens the superset gate (over-refusal the ruling allows; meta-emit-legit-attrs-pos).
+
+### OPEN — from #2346 S239 (S489)
+- LOW-2: `--boot-reads` uses a §66 declaration the bootstrap parses clean in isolation but its analyzer rejects (`let <k:int=(b)/>` → writes `b:number`; bootstrap compile gives E-SCOPE-001). No wrong type, but a write on broken input. Fix: run the bootstrap analyzer on the isolated decl, refuse on any E-. Repro ~/.cache/scrml/review/s489-2346rev/cases3.mjs `paren-bare-cell`.
+- NIT-2: bundle-cache key joins path+"\0"+content+"\0" without length prefix (pre-existing, bundle-cache.js).
+
+### OPEN — from #2347 conf-stale (S489)
+- 67 more `<db>`-body `${…}` cases hidden in NOT-TWINNED (g-conformance-db-body-logic-block-stale-nottwinned-s489): same unwrap + impl#1 xfails.
+- Corpus-wide sweep: unannotated params (`getUser(id)`) → E-PARAM-TYPE-REQUIRED (§7.5, S469); 86 cases emit it on the bootstrap.
+- E-TYPE-STRUCT-CONTEXT is a bootstrap code with no §34 row.
+- No negative case pins E-SYNTAX-002 for `lift` in a bare `function` (impl#1 likely needs an xfail).
+- SPEC §17.6.10.1's suggested `if=` migration for markup-as-statement cannot hold the §14.12.6.2 `transition()` fix — SPEC text gap.
+
+### OPEN — from s489-reserve-fu S239 (CLEAN)
+- LOW F1: parse `declFence` skips the fence for any `reservedDeclName` name, but a child field named with one of the words (legal per §4.15 item 4) is not refused whole → worse messages (`<card:struct><string a:int=1><zzz/></></card>` gives E-DECL-STATE-CHILD instead of E-PARSE-DECL-BODY; `<p>` → +E-SCOPE-001 cascade). Pre-existing class (theme, db). Fix: skip the fence only for top-level/user-declaration openers. Repro ~/.cache/scrml/review/s489-reservefu-rev/probe3.js.
+- LOW F2: local export alias `export { Foo as int };` not covered by §4.15 site 3 (unreachable today: S478 INTERIM local export list). Owner Q asked S489 — does "refuse re-exports" cover local export aliases? PA rec yes.
+- NIT N1: list-equality test regexes brittle (fail-loud); misses `"a" | "b" :> true` arms. Constant re-export case unpinned (same gate as function).
+
+### OPEN — from #2350 conf-stale2 (S489)
+- Sweep: 48 NOT-TWINNED cases blocked by untyped `not` / `[]` initializers (need hand-written types) — biggest remaining twinning blocker.
+- `sql/prepare-ws-onserver-e-sql-006-neg` nests `<channel>` inside `<db>` (§38.1 refuses) — restructure the case.
+- 5 cases fail twin generation ("program-wrap"): twin generator reads through impl#1's front end, which misreads `<db>` bodies (g-impl1-db-item-body-s489).
+
+### OPEN — from #2351 parse-c (S489)
+- analyze.scrml `singleRedundantDiag` (~7511) comment still cites pa-ruled:S489-engine-owner-revert / "parser does not track the engine owner" — stale after #2351 (analyze lane).
+- OWNER (PA rec: close): g-boot-single-in-single-s489 remaining INTERIM — `single` field inside an `<engine>` element gets no E-DECL-SINGLE-REDUNDANT; the file is refused anyway (`<engine>` element refused by name; retired form §66.13.3). Rec: close as refusal of a retired form.
+- a12: `<engine>` element directly in a known multi-instance place (`<each>` row) gets only the structural-element refusal; §66.13.4 says SHALL be E-COMPONENT-ENGINE-SCOPE — add (refuses more).
+- Untracked multiplicity (fail-closed, neutral wording): logic/function-reached markup, nested `<program>`, `<db>`, `:`-shorthand, `<onTransition>`, `<effect>`, `<request>`, `<endpoint>`, meta fragments.
+- #2332 r2 NIT: `openerSingle` counts `single="false"` as single.
+- gap-lint: g-boot-engine-scope-child-field-body-s488 heading=open but marker=resolved (state.ts --check).
+
+### OPEN — from #2351 S239 (CLEAN)
+- LOW-1 parse: `kc.empty` picked by `openerNameAt(m) == "empty"` → a user decl `<empty:struct single>` in an `<each>` row gets outer (Single) context; message overclaims "one instance". Fix: only for element openers / direct `<each>` child. Repro ~/.cache/scrml/review/s489-2351rev/rp/emptyDeclInRow.scrml.
+- LOW-2 parse: `single` decl inside a `single` card's renders shown by `<*card/>` in an `<each>` → message claims "one instance"; §24.5 per-mount vs shared unruled → read such renders as Marked. Repro rp/starRefInEach.scrml.
+- LOW-3 analyze: `s.name == "engine"` case-sensitive at analyze.scrml ~7424/7430/7476/7492/7547/7948 (parser now lowercases). Sent to s489-analyze-f.
+- LOW-4 tests: pin match-in-each and empty-in-multi-row; `engineName` prefix match (`<engineX>`) unpinned (mutants N01/N08/N11).
+- NIT: `o.name == "each"` / `"match"` compared exactly while `engine` lowercased (cosmetic).
+- PA note: #2351 re-adopts the engine-owner reading pa-ruled:S489-engine-owner-revert reverted — its exit condition ("until the parser tracks multiplicity through markup") is met by #2351.
+
+### OPEN — from #2346 r1 S239 (CLEAN) — fix-s66 follow-up lane
+- LOW-1 tests: pin the dry-run callback `return false` (mutant N11: `true` short-circuits bootNonInt and the real walk can throw). Repro ~/.cache/scrml/review/s489-2346rev-r1/h/n11.mjs.
+- LOW-2 API-only: duplicate `auxSources`/`scanSources` keys for one file (`/x/o.scrml` + `o.scrml`, `..` paths) → s66DeclReads keeps last entry's offsets, caller slices first entry's text → flag-on writes where flag-off refuses. Dedupe `s66Entries` by absKey or refuse. Repro h/dup.mjs.
+- Pre-existing main bug: fixS66 throws RangeError (not a refusal) on 7,000–7,500-deep nested markup (walkers ~fix-s66.js:1712/3336/3478). Repro h/deep2.mjs. The §B7 unread-file test relies on 20,000-deep stack overflow (fragile).
+- NIT: mutants N3/N12 effectively equivalent — simplify or leave.
+
+### OPEN — from #2353 parse-d (S489) — analyze follow-ups
+- analyze `hasFlag(d.mods, "single")` counts a valued `single="false"` as single → `<cfg:struct single="false"><sub:struct single><engine/></></>` gets E-DECL-SINGLE-REDUNDANT (calls cfg single) beside parse's E-COMPONENT-ENGINE-SCOPE (cfg not single); analyze also skips its own valued-`single=` report there. Refused either way; messages disagree.
+- analyze reports `<Match>` / `<Empty>` as "a scrml structural element" case-insensitively; §4.15 classifies only lowercase openers (LOW-3 family).
+
+### OPEN — from #2355 analyze-f (S489)
+- g-boot-text-decl-instance-silent-s489: `markupTextKnown` has the same outdated skip → `${@x}` of a declaration instance compiles (a `type P:struct` value there is E-TEXT-NON-PRIMITIVE). Refuses more; measure corpus first.
+- `<Engine>` in a component body with attributes: lowercase handling there comes from #2351 (parser); analyze test covers it only via a valued declaration.
+- Item OBSOLETE list (after #2342 struct reservation): #2337 LOW-A, #2339 LOW-1/LOW-2/NIT-1/NIT-3 → close those folded-next entries. #2321 r1 LOW-1 and #2337 NIT-B/C already landed.
+
+- `single={true}` in a declaration opener also gives E-STMT-MISSING-SEMICOLON (attribute-value parse; seen declSingle_br__sDeclEng, ~/.cache/scrml/review/s489-2353rev/).
+
+### OPEN — from #2356 fix-s66-fu2 (S489)
+- Item 7 (stopped): `--boot-reads` uses a §66 decl the bootstrap analyzer would reject (`let <k:int=(b)/>`). Isolated-analyzer run lacks project context (E-STATE-UNDECLARED/E-SCOPE-001/E-TYPE-UNKNOWN everywhere). Lane rec: refuse a §66 declaration that reads a bare name equal to a cell name (narrow, sound). Full project-context analyzer = own lane. Draft ~/.cache/scrml/review/s489-fix-s66-fu2/fix-s66.item7-analyzer.js.
+- Allowed over-reads: prose `for (` / `name = …` / `name++` in strings/comments of unparsed bodies; `async (v) =>`; `for (i of items)` reading prop `items` (snippet-002-parametric).
+- `function f(` chains super-linear (2.92 doubling ratio, pre-existing).
+
+### OPEN — from #2353 r1 S239 (CLEAN)
+- LOW-1 parse: multPlace decides own-declaration by `m.owner == tag` (name, not identity) → same-named nested decl (`<card … SINGLE/>` renders holding `<card:struct single>`) gets the outer's place + note ("so `<card>` is not marked single"). Pre-existing; r1 louder. Fix: identity flag (`self`/span) set only by declBodyMult own-body returns; also drops the substring(tag.length+5) coupling. Repros ~/.cache/scrml/review/s489-2353rev-r1/repro-sameName-*.scrml.
+- NIT: pin `<cfg:struct single SINGLE>` gets no note (mutant S10 survives → self-contradicting message); note wording wordy (double "not marked", double §66.13.3); empty owner doubles as each-row sentinel (recovery-only).
+
