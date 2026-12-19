@@ -394,6 +394,12 @@ describe("r1 LOW-3 — `void {…}` after a conditional's or an object field's `
     expect(shown(comp("onGo?: void {}"))).toEqual(["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", UNS + "@props={ onGo?: void {} }", "E-COMPONENT-035@<Comp/>"]);
     expect(errs(fnBody("const h = (a: int): void { };")).map((d) => d.code)).not.toContain(VOID);
   });
+  test("the conditional scan (condOpenBefore) stops at another `:` and looks only at depth 0 (mutant-killing pins, r1)", () => {
+    // a return annotation in a conditional's else-branch: the `?` before the branch's `:` is not this colon's
+    expect(errs(fnBody("const v = n > 0 ? 1 : (a: int): void {};")).map((d) => d.code)).not.toContain(VOID);
+    // a `?` inside the group the `)` closes is that group's own conditional
+    expect(errs(fnBody("const v = g(n > 0 ? 1 : 2): void {};")).map((d) => d.code)).not.toContain(VOID);
+  });
 });
 
 describe("r1 LOW-4 — a scrml-typed method shorthand `m(x: int) -> int { … }`: one E-OBJECT-METHOD-NOT-IN-SCRML", () => {
