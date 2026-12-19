@@ -7421,13 +7421,13 @@ ${
         const noInit: boolean = single && hasOwnType(d) && !hasOwnValue(d.own);
         for (const c of d.body) {
             for (const s of stateChildOf(c).concat(idleOf(c))) {
-                if (noInit && engineTag(s.name)) {
+                if (noInit && engineIn(te, d, s.name)) {
                     if (enumStubNamed(te, ownTypeName(d))) {
                         st = addDiag(st, te.file, s.span, "E-DECL-STATE-CHILD", "`<" + s.name + ">` is not a variant of `" + ownTypeName(d) + "` (O52: a state-child names a variant of the enclosing field)");
                     } else {
                         st = addDiag(st, te.file, s.span, "E-DECL-STATE-CHILD", "state-children need an enum-valued field (§66.13.2)");
                     }
-                } else if (s.name != "slot" && (!engineTag(s.name) || single)) {
+                } else if (s.name != "slot" && (!engineIn(te, d, s.name) || single)) {
                     // an `<engine>` is engineChildDiags' below a multi-instance declaration; below a `single` one
                     // (s489, #2321 r1 review LOW-1) it is a child like any other here, refused by name, never dropped
                     kids = kids.concat([s]);
@@ -7473,7 +7473,7 @@ ${
         if (hasFlag(d.mods, "single")) return st;
         for (const c of d.body) {
             for (const s of stateChildOf(c)) {
-                if (engineTag(s.name)) st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + s.name + ">` in the body of `<" + d.name + ">` — an `<engine>` element is a `single` declaration (§66.13.3), and none appears anywhere within a multi-instance declaration's body: every `<" + d.name + ">` instance would share it (§34 E-COMPONENT-ENGINE-SCOPE; §66.13.4; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
+                if (engineIn(te, d, s.name)) st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + s.name + ">` in the body of `<" + d.name + ">` — an `<engine>` element is a `single` declaration (§66.13.3), and none appears anywhere within a multi-instance declaration's body: every `<" + d.name + ">` instance would share it (§34 E-COMPONENT-ENGINE-SCOPE; §66.13.4; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
             }
         }
         return st;
@@ -7489,7 +7489,7 @@ ${
         let st: AS = st0;
         for (const b of c.body) {
             for (const s of stateChildOf(b)) {
-                if (engineTag(s.name)) st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + s.name + ">` in the body of the field `" + c.name + "` of `<" + owner + ">` — an `<engine>` is a singleton, and inside a declaration that has many instances it would be one per instance (§34 E-COMPONENT-ENGINE-SCOPE, at any depth). Put the machine on the field itself: give `" + c.name + "` an enum type and state-children with `rule=` (`<" + c.name + ":Phase=.Idle> <Idle rule=.Busy/> … </>`, §66.13.2)");
+                if (engineIn(te, c, s.name)) st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + s.name + ">` in the body of the field `" + c.name + "` of `<" + owner + ">` — an `<engine>` is a singleton, and inside a declaration that has many instances it would be one per instance (§34 E-COMPONENT-ENGINE-SCOPE, at any depth). Put the machine on the field itself: give `" + c.name + "` an enum type and state-children with `rule=` (`<" + c.name + ":Phase=.Idle> <Idle rule=.Busy/> … </>`, §66.13.2)");
             }
         }
         for (const gc of childFields(c.body)) {
@@ -7539,26 +7539,81 @@ ${
 
     // s489 (#2321 r1 review LOW-1) — the body of `d` as its own value's graph reads it: without its `<engine>`
     // children where engineChildDiags reported them (a multi-instance declaration), whole below a `single` one.
-    fn bodyEngines(d: ADecl) -> ADeclChild[] {
+    fn bodyEngines(te: TypeEnv, d: ADecl) -> ADeclChild[] {
         if (hasFlag(d.mods, "single")) return d.body;
-        return withoutEngines(d.body);
+        return withoutEngines(te, d);
     }
 
     // s489 lane s489-analyze-f (#2351 S239 review LOW-3) — is a state-child tag an `<engine>` element? Compared
-    // lowercase (§24.4: `engine` / `Engine` are one reserved structural-element name), as parse.scrml `engineName`
-    // compares it since #2351 (lane s489-parse-c). It was case-sensitive here, so `<Engine/>` / `<ENGINE/>` in a
+    // lowercase (§24.4: `engine` / `Engine` are one reserved structural-element name — reserved as a component or
+    // declaration name, not as an enum variant), as parse.scrml `engineName` compares it since #2351 (lane
+    // s489-parse-c, merged into this branch). It was case-sensitive here, so `<Engine/>` / `<ENGINE/>` in a
     // multi-instance declaration's field body got E-DECL-STATE-CHILD ("not a variant") where `<engine/>` gets
     // E-COMPONENT-ENGINE-SCOPE.
+    // s489 lane s489-analyze-f-r1 (#2355 S239 review HIGH-1 / HIGH-2) — the spelling test alone; a state-child is the
+    // `<engine>` element only where engineIn also holds (its tag names no variant of the enclosing field's enum).
     fn engineTag(name: string) -> boolean {
         return name.toLowerCase() == "engine";
     }
 
-    // A declaration body without its `<engine>` children (engineChildDiags reported them).
-    fn withoutEngines(body: ADeclChild[]) -> ADeclChild[] {
+    // s489 lane s489-analyze-f-r1 (#2355 S239 review HIGH-1 / HIGH-2) — is the state-child tag `name` in the body of the
+    // field `d` the `<engine>` element? Only when it is spelled `engine` in some letter case (engineTag) AND it is not
+    // a variant of `d`'s enum (fieldEnumName). Enum variant names are not reserved — §24.4 / §4.15 reserve component,
+    // declaration and cell names ("SHALL NOT be valid component names"), never a variant — and §66.13.2 / O52 make a
+    // state-child "name a variant of the enclosing field": `type Part:enum = { Engine, Wheel }` with
+    // `let <part:Part=.Wheel> <Engine rule=.Wheel/> <Wheel rule=.Engine/> </>` is a transition graph, and `<Engine>`
+    // there is its `.Engine` state. Read case-blind alone (the r0 engineTag), it was refused in a multi-instance
+    // declaration (E-COMPONENT-ENGINE-SCOPE + E-ENGINE-STATE-CHILD-MISSING) and skipped as the seed of a no-initial
+    // `single` one — `<part:Part single> <Engine …/> <Wheel …/> </>` started at `.Wheel`, not `.Engine` (§66.2.2 O31): a
+    // silent miscompile. Every engineTag site reads it through here.
+    fn engineIn(te: TypeEnv, d: ADecl, name: string) -> boolean {
+        if (!engineTag(name)) return false;
+        const en: string = fieldEnumName(te, d);
+        if (en == "") return true;
+        return !enumStubHasVariant(te, en, name);
+    }
+
+    // The enum type the state-children of `d`'s body name variants of, by name (as enumStubNamed reads an own type):
+    // its own `:T` when that is an enum; else an initializer written `T.V` (`let <m=Mode.Light>`, the own type
+    // inferred) with `T` an enum; else "".
+    fn fieldEnumName(te: TypeEnv, d: ADecl) -> string {
+        const n: string = ownTypeName(d);
+        if (n != "") {
+            if (enumStubNamed(te, n)) return n;
+            return "";
+        }
+        return match d.own {
+            .Bare(e: x) :> qualifiedEnumOf(te, x),
+            .Paren(e: x) :> qualifiedEnumOf(te, x),
+            // no-default-arm: one question of an initializer — is it an expression that may be `T.V`
+            _ :> ""
+        };
+    }
+
+    // `T.V` with `T` an enum (a stub) → "T", else "".
+    fn qualifiedEnumOf(te: TypeEnv, x: AExpr) -> string {
+        const o: AExpr | not = match x.k {
+            .Member(obj: m, name: v) :> m,
+            // no-default-arm: one question of an expression — is it a member read `o.v`
+            _ :> not
+        };
+        if (o is not) return "";
+        const t: string = match o.k {
+            .Name(name: n) :> n,
+            // no-default-arm: one question of an expression — is it a bare name
+            _ :> ""
+        };
+        if (t != "" && enumStubNamed(te, t)) return t;
+        return "";
+    }
+
+    // The body of the field `d` without its `<engine>` children (engineIn; engineChildDiags / nestedEngineDiags
+    // reported them).
+    fn withoutEngines(te: TypeEnv, d: ADecl) -> ADeclChild[] {
         let out: ADeclChild[] = [];
-        for (const c of body) {
+        for (const c of d.body) {
             let eng = false;
-            for (const s of stateChildOf(c)) { if (engineTag(s.name)) eng = true; }
+            for (const s of stateChildOf(c)) { if (engineIn(te, d, s.name)) eng = true; }
             if (!eng) out = out.concat([c]);
         }
         return out;
@@ -7736,7 +7791,7 @@ ${
             let cbody: ADeclChild[] = c.body;
             if (multi) {
                 st = nestedEngineDiags(te, d.name, c, st);
-                cbody = withoutEngines(c.body);
+                cbody = withoutEngines(te, c);
             } else {
                 // s489 (ruling:user-voice-scrml.md-S489-single-in-single) — below a `single` declaration a `single`
                 // field at any depth is E-DECL-SINGLE-REDUNDANT (nestedSingleDiags; fieldOf's `one` keeps the
@@ -7768,7 +7823,7 @@ ${
         if (ownValued(te, d)) {
             st = engineChildDiags(te, d, st);
             st = singleSeedDiag(te, d, st);
-            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), bodyEngines(d), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, false, [], st);
+            const r3: RField = fieldOf(te, g, d.nid, d.span, d.name, d.isLet, d.exported, d.ty, singleSeed(te, d), bodyEngines(te, d), FieldRole.Child, [], 3, ix, tab, boundaryOf(d.exported, d.mods), false, false, [], st);
             out = out.concat([r3.f]);
             st = r3.st;
         } else {
@@ -7913,21 +7968,21 @@ ${
         if (hasOwnValue(d.own) || !hasOwnType(d)) return false;
         if (!enumStubNamed(te, ownTypeName(d))) return false;
         if (!hasFlag(d.mods, "single")) return false;
-        return firstStateChild(d.body) is given;
+        return firstStateChild(te, d) is given;
     }
 
     // The own value `d` is built with: its written one, or (noInitGraph) its first state-child's variant —
     // the expression `.First`, spanned at that state-child.
     fn singleSeed(te: TypeEnv, d: ADecl) -> AAttrValue {
         if (!noInitGraph(te, d)) return d.own;
-        const first: AStateChild | not = firstStateChild(d.body);
+        const first: AStateChild | not = firstStateChild(te, d);
         if (first is not) return d.own;
         return AAttrValue.Bare({ nid: first.nid, span: first.span, k: AExprK.Variant(first.name) });
     }
 
     fn singleSeedDiag(te: TypeEnv, d: ADecl, st: AS) -> AS {
         if (!noInitGraph(te, d)) return st;
-        const first: AStateChild | not = firstStateChild(d.body);
+        const first: AStateChild | not = firstStateChild(te, d);
         if (first is not) return st;
         // r1 (#2321 review NIT): a first state-child that names no variant (`<Bogus>` — E-DECL-STATE-CHILD, graphOf)
         // gives no initial state to suggest: the warning states the rule and suggests nothing
@@ -7955,11 +8010,12 @@ ${
         return false;
     }
 
-    // The first state-child of a declaration body (not a `<slot/>`, not an `<engine>`), or not.
-    fn firstStateChild(body: ADeclChild[]) -> AStateChild | not {
-        for (const c of body) {
+    // The first state-child of `d`'s body (not a `<slot/>`, not an `<engine>` — engineIn: a `<Engine>` naming a
+    // variant of `d`'s enum is a state-child like any other, #2355 r1 HIGH-2), or not.
+    fn firstStateChild(te: TypeEnv, d: ADecl) -> AStateChild | not {
+        for (const c of d.body) {
             for (const s of stateChildOf(c)) {
-                if (s.name != "slot" && !engineTag(s.name)) return s;
+                if (s.name != "slot" && !engineIn(te, d, s.name)) return s;
             }
         }
         return not;
