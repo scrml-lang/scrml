@@ -11569,7 +11569,7 @@ ${
             .Call(callee: c, args: args) :> resolveCallOrConstruct(env, e, c, args, expected, st),
             .Unary(op: o, e: x) :> resolveUnary(env, e, o, x, st),
             .Binary(op: o, l: l, r: r) :> resolveBinary(env, e, o, l, r, st),
-            .Ternary(test: t, yes: y, no: n) :> resolveTernary(env, e, t, y, n, expected, st),
+            .Ternary(test: t, yes: y, no: n, optChain: oc) :> resolveTernary(env, e, t, y, n, oc, expected, st),
             .Assign(target: t, value: av, kept: kp) :> assignAsValue(env, e, t, av, kp, st),   // s474: the §50 kept form
             .ArrayLit(elems: es) :> resolveArray(env, e, es, expected, st),
             .ObjectLit(props: ps) :> resolveObject(env, e, ps, expected, st),
@@ -11647,10 +11647,12 @@ ${
     //   "this"      — a `this` expression, anywhere (the table: "in any function … or at a body top"); no binding can
     //                 shadow it (a reserved word);
     //   "arguments" — inside a function body (the table: "`arguments` (the host's implicit arguments object) in any
-    //                 function body"), whatever binds the name there: the SPEC names no local or parameter called
-    //                 `arguments` and a strict-mode module refuses to bind one, so a read of one is refused too
-    //                 (PA reading: refuse where the SPEC is silent). Outside a function body the name is no host
-    //                 object (a module has none) and stays E-SCOPE-001 "not declared";
+    //                 function body"), when no user binding of the name is visible (builtinFree, as `Promise`).
+    //                 s489 r1 (#2374 review MED, PA decision — SPEC-literal): the row names the HOST's implicit
+    //                 object, so a local, parameter, destructured name, `for … of` binding, lambda parameter or
+    //                 file-scope const named `arguments` is a user binding and its read is not refused (no
+    //                 binding-site refusal either: that would need a ruling). Outside a function body the name is no
+    //                 host object (a module has none) and stays E-SCOPE-001 "not declared";
     //   "Promise"   — the HOST global (no user binding of the name — builtinFree; a user binding wins, §7.6).
     // "" otherwise. Each is reported ONCE, at the name, replacing E-SCOPE-001 (or the unsupported-call refusal of
     // `Promise.all(…)`); a member, index or method call on it is not judged further (resolveMember,
@@ -11661,7 +11663,7 @@ ${
     fn notInWord(env: Env, e: AExpr) -> string {
         const n: string = exprName(e);
         if (n == "this") return n;
-        if (n == "arguments" && env.fx.inFn) return n;
+        if (n == "arguments" && env.fx.inFn && builtinFree(env, n)) return n;
         if (n == "Promise" && builtinFree(env, n)) return n;
         return "";
     }
@@ -18843,6 +18845,45 @@ ${
         };
     }
 
+    // s489 r1 — the operand of `x is given` (the test parse.scrml closeOpt builds for an optional chain); `not` for
+    // any other expression.
+    fn isGivenOperand(e: AExpr) -> AExpr | not {
+        const k: AExprK = e.k;
+        return match k {
+            .Unary(op: o, e: x) :> givenOperandOf(o, x),
+            .Call(callee: c) :> not,
+            .Variant(name: n) :> not,
+            .Name(name: n) :> not,
+            .At(name: n) :> not,
+            .AtItem :> not,
+            .Num(raw: r) :> not,
+            .Str(v: s) :> not,
+            .Bool(v: b) :> not,
+            .NotLit :> not,
+            .Recovered :> not,
+            .Member(obj: o) :> not,
+            .Binary(op: o) :> not,
+            .Ternary(test: t) :> not,
+            .Assign(target: t) :> not,
+            .ArrayLit(elems: es) :> not,
+            .ObjectLit(props: ps) :> not,
+            .Spread(e: sx) :> not,
+            .Index(obj: ix) :> not,
+            .Lambda(params: lp) :> not,
+            .BlockLambda(params: lp) :> not,
+            .Sql(q: q) :> not,
+            .Handled(h: x) :> not,
+            .Template(quasis: qs) :> not,
+            .HashRef(id: hr0) :> not,
+            .Foreign(f: fb0) :> not
+        };
+    }
+
+    fn givenOperandOf(o: UnOp, x: AExpr) -> AExpr | not {
+        if (o == UnOp.IsGiven) return x;
+        return not;
+    }
+
     fn isVariantExpr(e: AExpr) -> boolean {
         const k: AExprK = e.k;
         return match k {
@@ -18976,7 +19017,18 @@ ${
         return PrimOp.Add;
     }
 
-    fn resolveTernary(env: Env, e: AExpr, test: AExpr, yes: AExpr, no: AExpr, expected: Type | not, st0: AS) -> RX {
+    fn resolveTernary(env: Env, e: AExpr, test: AExpr, yes: AExpr, no: AExpr, optChain: boolean, expected: Type | not, st0: AS) -> RX {
+        // s489 r1 (#2374 review LOW, R06/R07/A08) — an optional chain on a refused not-in-scrml word (`this?.x`,
+        // `this?.f(1)`, `arguments?.length`): parse.scrml closeOpt lowers it to `recv is given ? <chain> : not`, the
+        // test a CLONE of the receiver (cloneRecv: members and indexes only), so the word was read twice and
+        // reported twice. Only the chain is resolved — it holds the receiver itself, so the word reports once, at
+        // the name (notInObj), and every index or argument in it is still judged; the clone adds nothing.
+        if (optChain) {
+            const ot: AExpr | not = isGivenOperand(test);
+            if (ot is given) {
+                if (notInWord(env, chainRoot(ot)) != "") return plain(not, resolveExpr(env, no, not, resolveExpr(env, yes, not, st0).st).st);
+            }
+        }
         const rt: RX = plain(Type.Bool, resolveCond(env, test, st0));
         const ry: RX = resolveExpr(withPresent(env, presenceHandle(env, test)), yes, expected, rt.st);
         let want: Type | not = expected;
@@ -49699,7 +49751,7 @@ ${
     }
 
     // The operand's label: a named shared instance (`@accent`, `<accent:swatch …/>`) is labelled by the declaration
-    // it is an instance of (`<swatch>`, eqDecl); the field hint (eqDeclName) keeps the operand's own name.
+    // it is an instance of (`<swatch>`, eqDecl); the field hint (eqSideFix) keeps the operand's own name.
     fn eqLabel(env: TEnv, t: Type) -> string {
         const s: Sym | not = namedOf(t);
         if (s is given) {
@@ -49811,21 +49863,27 @@ ${
         return -1;
     }
 
-    fn eqDeclName(env: TEnv, x: Type, y: Type) -> string {
-        const d: string = eqDeclOf(env, x);
-        if (d != "") return d;
-        return eqDeclOf(env, y);
-    }
-
     // s489 lane s489-analyze-h (item 4) — the E-EQ-001 fix for a declaration's instance: compare a field the
     // declaration really has (declTextField — the hint the E-TEXT-NON-PRIMITIVE fix gives, instTextFix), else a
     // wording that names no field. It said "compare a field (`@x.f == …`)" — `f` a field no program declared.
+    // r1 (#2374 review NIT, H07): each operand that is a declaration's instance is tried, the left first — `@sw ==
+    // @ot` where only `<ot>` has such a field names `@ot.lbl` (it gave up at `sw`, naming none).
     fn eqFieldFix(env: TEnv, op: string, x: Type, y: Type) -> string {
-        let u: Type = y;
-        if (eqDeclOf(env, x) != "") u = x;
-        const fld: string = declTextField(env, u);
-        if (fld == "") return "compare one of its fields instead";
-        return "compare a field (`@" + eqDeclName(env, x, y) + "." + fld + " " + opText(op) + " …`)";
+        const fx: string = eqSideFix(env, op, x);
+        if (fx != "") return fx;
+        const fy: string = eqSideFix(env, op, y);
+        if (fy != "") return fy;
+        return "compare one of its fields instead";
+    }
+
+    // The fix naming operand `t`'s field: "" when `t` is no declaration's instance, or its declaration has no field
+    // with one honest text (declTextField).
+    fn eqSideFix(env: TEnv, op: string, t: Type) -> string {
+        const dn: string = eqDeclOf(env, t);
+        if (dn == "") return "";
+        const fld: string = declTextField(env, t);
+        if (fld == "") return "";
+        return "compare a field (`@" + dn + "." + fld + " " + opText(op) + " …`)";
     }
 
     // s475 (#1777 review r1 F2; r1 of #1782 F1) — an operand that is a choice or
@@ -50917,20 +50975,17 @@ ${
         if (fi is not) return rvt(VType.Unknown, ts);
         const n: int = fi.arity;
         // s489 lane s489-analyze-h (item 5, §7.3): a spread argument is not counted — no arity check, and no
-        // positional argument check (checkArgs) for a call holding one
+        // positional argument check (checkArgs) for a call holding one. r1 (#2374 review LOW-3): the call's type is
+        // still the callee's return — declared, or an unannotated callee's INFERRED one below (the spread branch
+        // returned before that lookup, so `g(...xs)` of an unannotated `g` was Unknown)
         const spr: boolean = hasSpreadArg(args);
-        if (spr) {
-            const sret: Type | not = fi.ret;
-            if (sret is given) return rvt(known(sret), ts);
-            return rvt(VType.Unknown, ts);
-        }
-        if (n >= 0 && n != args.length) {
+        if (!spr && n >= 0 && n != args.length) {
             ts = report(ts, env, e.span, "E-CALL-ARITY", arityMessage(fi.name, n, args.length));
         }
         // (s472: guard (ii) — "a callee whose name is declared in more than one
         // file is mis-linked" — is retired: the binder resolves a call to the
         // function its name denotes in the calling file, so `s` IS the callee)
-        if (n >= 0 && n == args.length) ts = checkArgs(env, fi, args, ts);
+        if (!spr && n >= 0 && n == args.length) ts = checkArgs(env, fi, args, ts);
         const ret: Type | not = fi.ret;
         if (ret is given) return rvt(known(ret), ts);
         // s473 (§48.8): an unannotated function's INFERRED return (inferReturn)

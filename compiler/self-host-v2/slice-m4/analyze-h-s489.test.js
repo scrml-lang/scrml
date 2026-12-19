@@ -179,6 +179,18 @@ describe("item 5: a call holding a spread argument gets no arity check; the spre
     expect(spreadDiags(body("const t = s.slice(1, 2, SP_xs);"))).toEqual([SPREAD]);
     expect(spreadDiags(body("const fv: (a: int) => int = g;\n  const v = fv(1, SP_xs);"))).toEqual([SPREAD]);
   });
+  test("r1 LOW-3 — a spread call keeps the callee's return type: declared (`g`), and an unannotated callee's inferred one", () => {
+    // the call's type is `int`: a `string` local initialized from it is a mismatch (Unknown would be silent)
+    const d = spreadDiags(body("const v: string = g(SP_xs);"));
+    expect(d[0]).toBe(SPREAD);
+    expect(d.length).toBe(2);
+    expect(d[1]).toMatch(/@g\(SP_xs\)$/);
+    const src = body("const v: string = gu(SP_xs);").replace("function f(", "function gu(a: int) { return a + 1; }\nfunction f(");
+    const du = spreadDiags(src);
+    expect(du[0]).toBe(SPREAD);
+    expect(du.length).toBe(2);
+    expect(du[1]).toMatch(/@gu\(SP_xs\)$/);
+  });
   test("control — with no spread, arity is still checked (the same seam, no marker)", () => {
     const src = body("const v = g(1, 2);\n  const w = g(SP_xs);");
     expect(spreadDiags(src)).toEqual([SPREAD, "E-CALL-ARITY@g(1, 2)"]);   // the resolver's reports, then the typer's
@@ -212,10 +224,9 @@ describe("item 6: `this`, `arguments`, `Promise` are refused once, at the name, 
     one(prog("<p class=${this}>x</p>"), THIS, "this");
     one(prog("<v:int=(this)/>\n<p>x</p>"), THIS, "this");
   });
-  test("`arguments` in a function body (a local or parameter of that name too — SPEC silent: refused)", () => {
+  test("`arguments` in a function body, no user binding of the name (the host's implicit object)", () => {
     expect(one(fn("const s = arguments;"), ARGS, "arguments")).toContain("name each parameter in the function's head");
-    for (const b of ["const s = arguments.length;", "const s = arguments[0];", "const s = arguments.f(1);", "function h() -> int { const s = arguments; return 1; }", "const arguments = 1; const s = arguments;"]) one(fn(b), ARGS, "arguments");
-    one(prog("${ function g(arguments: int) -> int { return arguments; } }\n<p>${g(1)}</p>"), ARGS, "arguments");
+    for (const b of ["const s = arguments.length;", "const s = arguments[0];", "const s = arguments.f(1);", "function h() -> int { const s = arguments; return 1; }"]) one(fn(b), ARGS, "arguments");
   });
   test("control — `arguments` outside a function body is no host object: still E-SCOPE-001", () => {
     one(prog("${ const s = arguments; }\n<p>x</p>"), "E-SCOPE-001", "arguments");
@@ -241,5 +252,60 @@ describe("item 6: `this`, `arguments`, `Promise` are refused once, at the name, 
   test("control — a `^{ }` body's free `Promise` / `arguments` stay E-META-001, not also these codes", () => {
     expect(codes(prog("^{ const P = Promise; }\n<p>x</p>"))).toEqual(["E-META-001"]);
     expect(codes(prog("^{ const s = arguments; }\n<p>x</p>"))).toEqual(["E-META-001"]);
+  });
+});
+
+// r1 — PR #2374 review fix round.
+describe("r1: #2374 review fixes", () => {
+  const fn = (b) => prog("${ function g(a: int) -> int { " + b + " return 1; } }\n<p>${g(1)}</p>");
+  const ARGS = "E-ARGUMENTS-NOT-IN-SCRML";
+  const THIS = "E-THIS-NOT-IN-SCRML";
+  const SCOPE = "E-SCOPE-001";
+  const where = (src) => errs(src).map((d) => d.code + "@" + at(src, d));
+
+  // MED (PA decision, SPEC-literal): the §7.2.1 row is "the host's implicit arguments object" — a user binding named
+  // `arguments` is not it, and its read is not refused (as `Promise`: builtinFree).
+  test("MED — a user binding named `arguments` is read freely: local, parameter, destructured, `for … of`, lambda parameter, file-scope const", () => {
+    expect(codes(fn("const arguments = 1; const s = arguments;"))).toEqual([]);
+    expect(codes(prog("${ function g(arguments: int) -> int { return arguments; } }\n<p>${g(1)}</p>"))).toEqual([]);
+    expect(codes(prog("type T:struct = { arguments: int }\n${ function g(t: T) -> int { const { arguments } = t; return arguments; } }\n<p>${g({ arguments: 1 })}</p>"))).toEqual([]);   // P17
+    expect(codes(fn("for (const arguments of [1, 2]) { const s = arguments; }"))).toEqual([]);                    // A03
+    expect(codes(fn("const f = (arguments: int) => arguments + 1;"))).toEqual([]);                                // A04
+    expect(codes(prog("${ const arguments: int = 1; }\n<p>${arguments}</p>"))).toEqual([]);                        // A10
+    expect(codes(prog("${ const arguments: int = 1; function g() -> int { return arguments; } }\n<p>${g()}</p>"))).toEqual([]);
+  });
+  test("MED control — the host form is still refused once: a function, a `fn` (A06), beside another function's parameter of that name", () => {
+    expect(where(fn("const s = arguments.length;"))).toEqual([ARGS + "@arguments"]);
+    expect(where(prog("${ fn g(a: int) -> int { return arguments.length; } }\n<p>${g(1)}</p>"))).toEqual([ARGS + "@arguments"]);
+    // a binding in ANOTHER function's scope does not reach this one
+    expect(where(prog("${ function h(arguments: int) -> int { return arguments; }\nfunction g(a: int) -> int { return arguments.length; } }\n<p>${g(1)}${h(1)}</p>"))).toEqual([ARGS + "@arguments"]);
+  });
+
+  test("LOW-1 — `arguments[zz]`: the word once, and the index is still judged (E-SCOPE-001 `zz`)", () => {
+    expect(where(fn("const s = arguments[zz];"))).toEqual([ARGS + "@arguments", SCOPE + "@zz"]);
+  });
+
+  test("LOW-2 — a user `function Promise(…)` and a file-scope `const Promise` win over the host global", () => {
+    expect(codes(prog("${ function Promise(x: int) -> int { return x; } }\n<p>${Promise(1)}</p>"))).toEqual([]);              // S2
+    expect(codes(prog("${ const Promise: int = 1; function g() -> int { return Promise; } }\n<p>${g()}</p>"))).toEqual([]);   // S5
+  });
+
+  test("LOW (optional chain) — `this?.x`, `this?.f(1)`, `arguments?.length` report once; what the chain holds is still judged", () => {
+    expect(where(fn("const s = this?.x;"))).toEqual([THIS + "@this"]);          // R06
+    expect(where(fn("const s = this?.f(1);"))).toEqual([THIS + "@this"]);       // R07
+    expect(where(fn("const s = arguments?.length;"))).toEqual([ARGS + "@arguments"]);   // A08
+    expect(where(fn("const s = this?.x?.y;"))).toEqual([THIS + "@this"]);
+    expect(where(fn("const s = this?.f(zz);"))).toEqual([THIS + "@this", SCOPE + "@zz"]);
+    expect(where(fn("const s = arguments[zz]?.x;"))).toEqual([ARGS + "@arguments", SCOPE + "@zz"]);
+  });
+
+  test("NIT — E-EQ-001 between two declarations' instances names the field of the side that has one (H07)", () => {
+    const m = errs(prog("<sw xs:int[]=[]/>\n<ot lbl:string=\"x\"/>\n<p>${@sw == @ot}</p>")).filter((d) => d.code === Q);
+    expect(m.length).toBe(1);
+    expect(m[0].message).toContain("compare a field (`@ot.lbl == …`)");
+    // both have one: the left is named
+    const b = errs(prog("<sw nm:string=\"a\"/>\n<ot lbl:string=\"x\"/>\n<p>${@sw == @ot}</p>")).filter((d) => d.code === Q);
+    expect(b.length).toBe(1);
+    expect(b[0].message).toContain("compare a field (`@sw.nm == …`)");
   });
 });
