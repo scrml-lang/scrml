@@ -11573,7 +11573,10 @@ ${
             .Assign(target: t, value: av, kept: kp) :> assignAsValue(env, e, t, av, kp, st),   // s474: the §50 kept form
             .ArrayLit(elems: es) :> resolveArray(env, e, es, expected, st),
             .ObjectLit(props: ps) :> resolveObject(env, e, ps, expected, st),
-            .Spread(e: x) :> diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", "a spread `...` outside a tape value (a call argument, `f(...xs)`) is not in the bootstrap — rest parameters are not parsed (gap g-boot-call-spread-s477); pass the tape itself, or spread it into a tape value (`[...xs, e]`)", st),
+            // s489 lane s489-analyze-h (item 5, g-boot-call-spread-s477): the spread's operand is resolved (a name in
+            // it is judged — E-SCOPE-001 on an undeclared one), then the spread is refused where it stands; it was
+            // refused with its operand unread
+            .Spread(e: x) :> diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", "a spread `...` outside a tape value (a call argument, `f(...xs)`) is not in the bootstrap — rest parameters are not parsed (gap g-boot-call-spread-s477); pass the tape itself, or spread it into a tape value (`[...xs, e]`)", resolveExpr(env, x, not, st).st),
             .Index(obj: o, idx: ix) :> resolveIndexRead(env, e, o, ix, st),   // s469 (§49.13)
             .Lambda(params: ps2) :> resolveValueLambda(env, e, expected, st),        // s478 (s478-boot-fn-type): an arrow as a function VALUE
             .BlockLambda(params: ps2) :> resolveValueLambda(env, e, expected, st),   // s478 (s478-boot-fn-type)
@@ -11633,7 +11636,70 @@ ${
     // s473 (§47.1.1): a REFERENCE to a reserved-prefix name is refused too
     // (S440 #9, S457 — reservedName); then resolved as any name is.
     fn resolveName(env: Env, e: AExpr, name: string, st: AS) -> RX {
+        const ni: string = notInWord(env, e);
+        if (ni != "") return notInRefusal(env, e, ni, st);
         return resolveNameOf(env, e, name, reservedName(st, env.file, e.span, name));
+    }
+
+    // s489 lane s489-analyze-h (item 6) — §7.2.1 Amendment S489 (S440 JS-WAT ruling #4, verbatim: "reject with
+    // `E-*-NOT-IN-SCRML` codes: `var`, `this`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, …"), the
+    // NAME-RESOLUTION half of g-boot-notin-codes-s489. The word `e` is, as a bare name read in scrml logic:
+    //   "this"      — a `this` expression, anywhere (the table: "in any function … or at a body top"); no binding can
+    //                 shadow it (a reserved word);
+    //   "arguments" — inside a function body (the table: "`arguments` (the host's implicit arguments object) in any
+    //                 function body"), whatever binds the name there: the SPEC names no local or parameter called
+    //                 `arguments` and a strict-mode module refuses to bind one, so a read of one is refused too
+    //                 (PA reading: refuse where the SPEC is silent). Outside a function body the name is no host
+    //                 object (a module has none) and stays E-SCOPE-001 "not declared";
+    //   "Promise"   — the HOST global (no user binding of the name — builtinFree; a user binding wins, §7.6).
+    // "" otherwise. Each is reported ONCE, at the name, replacing E-SCOPE-001 (or the unsupported-call refusal of
+    // `Promise.all(…)`); a member, index or method call on it is not judged further (resolveMember,
+    // resolveIndexRead, resolveCall). Not here (SPEC "does not fire"): a member name (`x.this`), an object key or a
+    // struct field (never a bare-name read), a string, `_{ }` foreign code (resolveForeign reads no name), and a
+    // `^{ }` body's free names (E-META-001, meta.scrml — which also still answers `this` there: owed, see the gap).
+    // `new Promise(…)` is the parser's (lane s489-parse-g), refused at `new` before a name is read.
+    fn notInWord(env: Env, e: AExpr) -> string {
+        const n: string = exprName(e);
+        if (n == "this") return n;
+        if (n == "arguments" && env.fx.inFn) return n;
+        if (n == "Promise" && builtinFree(env, n)) return n;
+        return "";
+    }
+
+    fn notInRefusal(env: Env, e: AExpr, w: string, st: AS) -> RX {
+        if (w == "this") return diagX(env, e, "E-THIS-NOT-IN-SCRML", "`this` is not scrml (§7.2.1 Amendment S489; S440 ruling #4) — a scrml function has no receiver: pass the value as a parameter, a free function over a struct value (§7.2.1, \"`class` is not scrml\")", st);
+        if (w == "arguments") return diagX(env, e, "E-ARGUMENTS-NOT-IN-SCRML", "`arguments` (the host's implicit arguments object) is not scrml (§7.2.1 Amendment S489; S440 ruling #4) — name each parameter in the function's head", st);
+        return diagX(env, e, "E-PROMISE-NOT-IN-SCRML", "the host global `Promise` is not scrml (§7.2.1 Amendment S489, §13.1: \"The developer SHALL NOT write `async`, `await`, `Promise`, `Promise.all`\") — there is nothing to write instead: the compiler manages asynchrony (§13.2); call the function and use its value (a waiting value is `waiting T`)", st);
+    }
+
+    // A member, index or method call whose object is a refused not-in-scrml word (notInWord): the word's one report,
+    // the rest not judged (the arguments of a call are resolved — a name in them is still judged).
+    // `obj` is resolved (its own steps judged: the word reports where it stands — `Promise.resolve(1).then(…)` reports
+    // `Promise` once, through the inner call); the step on it is not judged.
+    fn notInObj(env: Env, obj: AExpr, st: AS) -> AS | not {
+        if (notInWord(env, chainRoot(obj)) == "") return not;
+        return resolveExpr(env, obj, not, st).st;
+    }
+
+    // The root of a member / index / call chain (`a.b[0].c(1).d` → `a`); `e` itself when it is no such step.
+    fn chainRoot(e0: AExpr) -> AExpr {
+        let e: AExpr = e0;
+        let go: boolean = true;
+        for (; go; ) {
+            go = false;
+            const o: AExpr | not = chainObj(e);
+            if (o is given) {
+                e = o;
+                go = true;
+            } else {
+                const c: AExpr | not = calleeOfCall(e);
+                if (c is given) {
+                    e = c;
+                    go = true;
+                }
+            }
+        }
+        return e;
     }
 
     // A name that denotes function `f` (file-scope, imported, or nested — s477).
@@ -12570,6 +12636,9 @@ ${
         // s478 (s478-boot-fn-values) — a member of the listener's event (§5.2.1)
         const evl: LocalB | not = eventLocalOf(env, obj);
         if (evl is given) return resolveEventMember(env, e, obj, evl, name, st0);
+        // s489-analyze-h (item 6): `this.x`, `arguments.length`, `Promise.x` — one report, at the word
+        const nio: AS | not = notInObj(env, obj, st0);
+        if (nio is given) return plain(not, nio);
         // S478 open-Qs ruling item 9 (b) — `e.target.value` on an `<input>` (H.6)
         const etr: RX | not = resolveEventTargetRead(env, e, obj, name, st0);
         if (etr is given) return etr;
@@ -13028,6 +13097,9 @@ ${
             if (m is given) {
                 const hr: string | not = hashRefId(m.obj);
                 if (hr is given) return resolveRefetch(env, e, callee, hr, m.method, args, st0);
+                // s489-analyze-h (item 6): `Promise.all(…)`, `this.f(…)`, `arguments.at(0)` — one report, at the word
+                const nio: AS | not = notInObj(env, m.obj, st0);
+                if (nio is given) return plain(not, resolveExprs(env, args, not, nio));
                 // s478 — a method of an unbuilt built-in (`session.destroy()`, `document.querySelector(…)`)
                 const rb: string = builtinRootRefusal(env, m.obj, m.method);
                 if (rb != "") return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", rb, resolveExprs(env, args, not, st0));
@@ -13366,9 +13438,13 @@ ${
     fn resolveArgs(env: Env, args: AExpr[], ps: ParamWant[], st0: AS) -> AS {
         let st: AS = st0;
         let i = 0;
+        // s489 lane s489-analyze-h (item 5): from a spread argument on, a position names no parameter (§7.3: the
+        // spread is not counted), so no expected type is handed down
+        let spread: boolean = false;
         for (const a of args) {
+            if (spreadInner(a) is given) spread = true;
             let want: Type | not = not;
-            if (i < ps.length) want = ps[i].ty;
+            if (i < ps.length && !spread) want = ps[i].ty;
             st = resolveExpr(withFnVal(env, a.nid), a, want, st).st;
             i = i + 1;
         }
@@ -17759,6 +17835,11 @@ ${
         }
         const lo: int = methodMinArity(op);
         const hi: int = methodSigFor(op, ot).length;
+        // s489 lane s489-analyze-h (item 5, §7.3 S440 PA reading: "a spread argument at the call site is not counted
+        // (arity is unchecked for that call)") — a call holding a spread argument gets no arity check, and its
+        // arguments no positional parameter type (which parameter a spread's elements fill is unknown here); the
+        // spread itself is refused where it stands (resolveExpr `.Spread`), so this is the cascade it no longer makes.
+        if (hasSpreadArg(args)) return plain(methodResult(op, ot), addValue(resolveExprs(env, args, not, st), e.nid, ValueFact.VMethod(op)));
         if (args.length < lo || args.length > hi) {
             let want: string = hi + " argument(s)";
             if (lo != hi) want = lo + " or " + hi + " arguments";
@@ -19365,6 +19446,10 @@ ${
     }
 
     fn placeName(env: Env, t: AExpr, name: string, st: AS) -> RPlace {
+        // s489-analyze-h (item 6): `this.x = …`, `Promise.x = …` — the word's one report (notInWord), not
+        // E-SCOPE-001 "not a writable local"
+        const ni: string = notInWord(env, t);
+        if (ni != "") return noPlace(notInRefusal(env, t, ni, st).st);
         const l: LocalB | not = lookupLocal(env, name);
         if (l is given) return { place: not, local: l, st: st };
         const d: DeclSrc | not = ctxDecl(env);
@@ -22876,6 +22961,15 @@ ${
             .HashRef(id: hr0) :> [],
             .Foreign(f: fb0) :> []
         };
+    }
+
+    // s489 lane s489-analyze-h (item 5) — a call's argument list holds a spread argument (`f(1, ...xs)`): §7.3 (S440
+    // PA reading) "a spread argument at the call site is not counted (arity is unchecked for that call)".
+    fn hasSpreadArg(args: AExpr[]) -> boolean {
+        for (const a of args) {
+            if (spreadInner(a) is given) return true;
+        }
+        return false;
     }
 
     fn spreadInner(e: AExpr) -> AExpr | not {
@@ -31917,6 +32011,9 @@ ${
     // OPEN in §49.13 — refused. (An index WRITE is §66.12.6's — unchanged.)
     // =========================================================================
     fn resolveIndexRead(env: Env, e: AExpr, o: AExpr, ix: AExpr, st0: AS) -> RX {
+        // s489-analyze-h (item 6): `arguments[0]` — one report, at the word (the index still read)
+        const nio: AS | not = notInObj(env, o, st0);
+        if (nio is given) return plain(not, resolveExpr(env, ix, Type.Int, nio).st);
         const ro: RX = resolveExpr(env, o, not, st0);
         const st: AS = resolveExpr(env, ix, Type.Int, ro.st).st;
         const t: Type | not = ro.x.ty;
@@ -48707,6 +48804,7 @@ ${
         const f: ValueFact | not = valueFact(env.t.values, e.nid);
         const op: PrimOp | not = methodOfFact(f);
         if (op is not) return comparatorCheck(env, f, args, ts0);
+        if (hasSpreadArg(args)) return ts0;      // s489-analyze-h (item 5): no positional check past a spread (§7.3)
         let sig: Type[] = methodSig(op);
         // s475: a tape's `includes(x)` — the argument against the receiver's element type
         // s475 r1 (#1812 review F4): a receiver whose type the typer cannot name fails closed — the
@@ -49582,7 +49680,7 @@ ${
         const x: Type = unMaybe(x0);
         const y: Type = unMaybe(y0);
         if (eqSameType(env, x, y)) return ts;
-        if (eqDeclOf(env, x) != "" || eqDeclOf(env, y) != "") return report(ts, env, e.span, "E-EQ-001", op + " compares values of one type, and this is " + eqLabel(env, x) + " with " + eqLabel(env, y) + " — a declaration's instance is the struct of its fields (§66.2.2) and equals only another instance of the same declaration; compare a field (`@" + eqDeclName(env, x, y) + ".f " + opText(op) + " …`) (§45.3)");
+        if (eqDeclOf(env, x) != "" || eqDeclOf(env, y) != "") return report(ts, env, e.span, "E-EQ-001", op + " compares values of one type, and this is " + eqLabel(env, x) + " with " + eqLabel(env, y) + " — a declaration's instance is the struct of its fields (§66.2.2) and equals only another instance of the same declaration; " + eqFieldFix(env, op, x, y) + " (§45.3)");
         return report(ts, env, e.span, "E-EQ-001", op + " compares values of one type, and this is `" + typeName(x) + "` with `" + typeName(y) + "` — convert one first (`T.parse(s)`, or a template for text) (§45, §14.13.1)");
     }
 
@@ -49719,6 +49817,17 @@ ${
         return eqDeclOf(env, y);
     }
 
+    // s489 lane s489-analyze-h (item 4) — the E-EQ-001 fix for a declaration's instance: compare a field the
+    // declaration really has (declTextField — the hint the E-TEXT-NON-PRIMITIVE fix gives, instTextFix), else a
+    // wording that names no field. It said "compare a field (`@x.f == …`)" — `f` a field no program declared.
+    fn eqFieldFix(env: TEnv, op: string, x: Type, y: Type) -> string {
+        let u: Type = y;
+        if (eqDeclOf(env, x) != "") u = x;
+        const fld: string = declTextField(env, u);
+        if (fld == "") return "compare one of its fields instead";
+        return "compare a field (`@" + eqDeclName(env, x, y) + "." + fld + " " + opText(op) + " …`)";
+    }
+
     // s475 (#1777 review r1 F2; r1 of #1782 F1) — an operand that is a choice or
     // a `Partial`: each PROVEN member is the operand when its branch is taken.
     // §45.3 / S469 "same type only" is broken on a branch only where a proven
@@ -49799,6 +49908,17 @@ ${
             if (d.sym.id == s.id) return d.o19;
         }
         return false;
+    }
+
+    // s489 lane s489-analyze-h — `t` (or the `T` of a `T | not`) is an O19 declaration's type (declO19), the
+    // template-slot twin of markupTextKnown's skip.
+    fn o19Typed(env: TEnv, t: Type) -> boolean {
+        let u: Type = t;
+        const inner: Type | not = maybeInner(t);
+        if (inner is given) u = inner;
+        const ds: Sym | not = namedOf(u);
+        if (ds is not) return false;
+        return declO19(env, ds);
     }
 
     fn isDeclSym(env: TEnv, s: Sym) -> boolean {
@@ -50589,8 +50709,12 @@ ${
         return report(ts, env, s.span, "E-TEXT-NON-PRIMITIVE", "a template slot is text, and the compiler cannot resolve this value's type — only a known `string`, `int`, `number`, `bool` or unit enum value has one honest text (§14.13.2, fail closed). Annotate what it reads (a parameter, a local, a function's return type)");
     }
 
+    // s489 lane s489-analyze-h (#2364 r1 LOW-2) — an O19 declaration (own value beside fields, refused where it is
+    // declared, E-DECL-OWN-VALUE-BESIDE-FIELDS) is not refused again at a read in a template slot, as markup text
+    // already skipped it (markupTextKnown): `${@sw}` there was one report, `` `v=${@sw}` `` two.
     fn textKnown(env: TEnv, s: AExpr, t: Type, ts: TypeState) -> TypeState {
         const inner: Type | not = maybeInner(t);
+        if (o19Typed(env, t)) return ts;
         if (inner is given) {
             if (isTextPrimitive(env, inner)) return report(ts, env, s.span, "E-OPERAND-NOT-NARROWED", "a template slot holds a `" + typeName(t) + "` — it may be `not`, which has no text; narrow it first (`if (x is given) { … }`) (§14.13.2, S440 Gotcha Q3)");
             const iw: string = instTextWhat(env, t, inner, true);
@@ -50639,16 +50763,32 @@ ${
     // The fix for instTextWhat: name a field the declaration really has — its first field other than its own value —
     // or, when none is known (a cycle of named instances, a declaration with no such field), "one of its fields".
     // Before, it always said `@x.n`, a field and a name the program may not have.
+    // s489 lane s489-analyze-h (#2364 r1 LOW-1) — the field named is one whose value HAS one honest text
+    // (isTextPrimitive: a `string`, `int`, `number`, `bool` or unit enum field, declTextField); the first field was
+    // named whatever it was, so `<cfg> <sub:struct>…</> let <title:string …/> </>` said "such as `sub`" — a struct,
+    // the same refusal one level down. No such field: "one of its fields", naming none.
     fn instTextFix(env: TEnv, u: Type) -> string {
+        const fld: string = declTextField(env, u);
+        if (fld != "") return "Interpolate one of its fields (such as `" + fld + "`)";
+        return "Interpolate one of its fields";
+    }
+
+    // The first field (other than its own value) of the declaration whose instance `u` is, whose type has one honest
+    // text (isTextPrimitive) — read by the E-TEXT-NON-PRIMITIVE fix (instTextFix) and the E-EQ-001 fix (checkEqTypes,
+    // eqFieldFix); "" when `u` is no declaration's type, or the declaration has no such field (a cycle of named
+    // instances, a declaration whose fields are all structs, tapes, maybes, untrusted …).
+    fn declTextField(env: TEnv, u: Type) -> string {
         const ds: Sym | not = namedOf(u);
-        if (ds is not) return "Interpolate one of its fields";
+        if (ds is not) return "";
         const ix: int = declIxOf(env.t.decls, eqDecl(env, ds));
-        if (ix < 0) return "Interpolate one of its fields";
+        if (ix < 0) return "";
         const d: DeclInfo = env.t.decls[ix];
         for (const f of d.fields) {
-            if (!isOwnField(d, f)) return "Interpolate one of its fields (such as `" + f.sym.hint + "`)";
+            // `trusted`: a field whose type the program states or the compiler proves (an unbuilt `<sub:struct>` child,
+            // an unknown type name, … carries a placeholder `string`, never a type to name a field by)
+            if (!isOwnField(d, f) && f.trusted && isTextPrimitive(env, f.ty)) return f.sym.hint;
         }
-        return "Interpolate one of its fields";
+        return "";
     }
 
     fn maybeSpreadHint(t: Type) -> string {
@@ -50776,6 +50916,14 @@ ${
         const fi: FnInfo | not = fnInfoOf(env.t, s);
         if (fi is not) return rvt(VType.Unknown, ts);
         const n: int = fi.arity;
+        // s489 lane s489-analyze-h (item 5, §7.3): a spread argument is not counted — no arity check, and no
+        // positional argument check (checkArgs) for a call holding one
+        const spr: boolean = hasSpreadArg(args);
+        if (spr) {
+            const sret: Type | not = fi.ret;
+            if (sret is given) return rvt(known(sret), ts);
+            return rvt(VType.Unknown, ts);
+        }
         if (n >= 0 && n != args.length) {
             ts = report(ts, env, e.span, "E-CALL-ARITY", arityMessage(fi.name, n, args.length));
         }
@@ -51074,6 +51222,12 @@ ${
     fn typeCallV(env: TEnv, e: AExpr, name: string, ft: FnTypeParts, args: AExpr[], ts0: TypeState) -> RVT {
         let ts: TypeState = ts0;
         const n: int = ft.ps.length;
+        // s489 lane s489-analyze-h (item 5, §7.3): a spread argument is not counted — no arity or positional check
+        if (hasSpreadArg(args)) {
+            const sr: Type | not = ft.ret;
+            if (sr is given) return rvt(known(sr), ts);
+            return rvt(VType.Unknown, ts);
+        }
         if (n != args.length) ts = report(ts, env, e.span, "E-CALL-ARITY", "the function value `" + name + "` is `" + fnTypeName(ft.ps, ft.ret, ft.pure, ft.err) + "`, which takes " + n + " argument(s), and is called with " + args.length + " (§7.3, E-CALL-ARITY: a call is checked against the signature it calls)");
         if (n == args.length) {
             let i = 0;
