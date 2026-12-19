@@ -191,6 +191,11 @@ describe("item 5: a call holding a spread argument gets no arity check; the spre
     expect(du.length).toBe(2);
     expect(du[1]).toMatch(/@gu\(SP_xs\)$/);
   });
+  test("r1 — a spread call whose written count equals the arity gets no positional check either (`h2(...xs, 1)`)", () => {
+    // `1` stands where `b: string` would be if the spread filled one position — which parameter it fills is unknown
+    const src = body("const v = h2(SP_xs, 1);").replace("function f(", "function h2(a: int, b: string) -> int { return a; }\nfunction f(");
+    expect(spreadDiags(src)).toEqual([SPREAD]);
+  });
   test("control — with no spread, arity is still checked (the same seam, no marker)", () => {
     const src = body("const v = g(1, 2);\n  const w = g(SP_xs);");
     expect(spreadDiags(src)).toEqual([SPREAD, "E-CALL-ARITY@g(1, 2)"]);   // the resolver's reports, then the typer's
