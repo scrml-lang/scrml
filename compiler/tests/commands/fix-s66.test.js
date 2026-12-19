@@ -6460,6 +6460,13 @@ describe("§38r s489-fix-s66-fu3-r2 — a misread whole-file reading reads every
     // misreads the r1 mask never saw: a closing tag read as a regex into the region; markup in code
     refused("closing-tag regex", P("<b>x</b><i>${ function h(s) { /\"/.test(s); return match s { .Pair(v, \"(\") :> 1 else :> 0 } } }</i>"));
     refused("markup in code", P("${ function h(s) { lift <p>a /* b</p>; return match s { .Pair(v, \"(\") :> 1 else :> 0 } } }"));
+    // a STRING the reading opened in markup text (an apostrophe) running into a region
+    refused("markup apostrophe, sq literal paren", P("<p>don't</p><i>${ function h(s) { return match s { .Pair(v, '(') :> 1 else :> 0 } } }</i>"));
+    refused("markup apostrophe, two `(`", P("<p>it's</p><i>${ function h(s) { return match s { .Pair(v, \"((\") :> 1 else :> 0 } } } x'</i>"));
+    refused("markup apostrophe, guard `;`", P("<p>it's</p><i>${ function h(s) { return match s { .Some(v) if v == \";\" :> 1 else :> 0 } } } x'</i>"));
+    // a CAPPED whole-file reading (17 nested template interpolations, past SCAN_DEPTH_CAP) is a misread
+    const deep = "`" + "${`".repeat(17) + "x" + "`}".repeat(17) + "`";
+    refused("capped reading, two `(`", P(`\${ function h(s) { const q = ${deep}; return match s { .Pair(v, "((") :> 1 else :> 0 } } }`));
   }, 300000);
 
   test("MED-B: a guard holding `;` / `)` after a quote-holding regex or a multi-line template in a misread file", () => {
