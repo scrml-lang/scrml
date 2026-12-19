@@ -13,7 +13,7 @@
 //            string … do not fire"; "Code inside `_{ }` foreign code is opaque"; in a `^{ }` body `Promise` and
 //            `arguments` are E-META-001 "and these codes are not also reported".
 //
-// Every pin below is red on base (origin/main 1e8d39055) unless it says "control".
+// Every pin below is red on base (origin/main 1e8d39055) unless it says "control", or pins a mutant only (item 3).
 
 import { describe, test, expect, beforeAll } from "bun:test";
 import { loadM2, frontEnd } from "./harness.js";
@@ -56,7 +56,7 @@ describe("item 1: the E-TEXT-NON-PRIMITIVE hint names a field that has one hones
     const m = txt(prog("<sw tags:string[]=[] c:string | not=not/>\n<p>${@sw}</p>"));
     expect(m).toContain("Interpolate one of its fields, a `scrml:format` call");
   });
-  test("control — a unit enum field has one text and is named", () => {
+  test("a unit enum field has one text and is named (the first field, `xs`, a tape, is not)", () => {
     const m = txt("type Ph:enum = { A, B }\n" + prog("<sw xs:int[]=[] ph:Ph=Ph.A/>\n<p>${@sw}</p>"));
     expect(m).toContain("(such as `ph`)");
   });
@@ -169,6 +169,10 @@ describe("item 5: a call holding a spread argument gets no arity check; the spre
     expect(spreadDiags(body("const v = g(SP_xs, zz);"))).toEqual([SPREAD, "E-SCOPE-001@zz"]);
     expect(spreadDiags(body("const v = gg(SP_xs);"))).toEqual(["E-SCOPE-001@gg", SPREAD]);
     expect(spreadDiags(body("const v = g(SP_qq);"))).toEqual(["E-SCOPE-001@qq", U + "@SP_qq"]);
+  });
+  test("from the spread on, a position names no parameter: an object literal there has no struct type from it", () => {
+    const src = body("const v = kp(SP_xs, { n: 1 });").replace("function f(", "type P:struct = { n: int }\nfunction kp(n: int, p: P) -> int { return n; }\nfunction f(");
+    expect(spreadDiags(src)).toEqual([SPREAD, "E-TYPE-STRUCT-CONTEXT@{ n: 1 }"]);
   });
   test("a built-in method and a call through a function value: no E-CALL-ARITY", () => {
     expect(spreadDiags(body("const t = s.slice(SP_xs);"))).toEqual([SPREAD]);
