@@ -1,0 +1,8 @@
+<program>
+    type Rect:struct = { w: int, h: int, area: int }
+    function make() -> int {
+        const r: Rect = { w: 2, h: 3, get area() { return 6; } };
+        return r.w;
+    }
+    <p>${make()}</p>
+</program>

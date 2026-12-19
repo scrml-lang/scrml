@@ -1,0 +1,34 @@
+{
+  "id": "parse-syntax-notin-with",
+  "description": "§7.2.1 (Amendment S489): a `with (b) { … }` statement is refused under E-WITH-NOT-IN-SCRML, once, at `with`; its body is still read. The scrml form names the member on its value (`b.a`). Nominal / not yet emitted by either implementation: the bootstrap refuses it under another code (g-boot-notin-codes-s489, open, a bootstrap FAIL until the switch lands); impl#1 is carried (g-js-constructs-not-rejected-with-named-codes). The scrml form of the same program compiles clean on both (measured S489).",
+  "language-version": "1.0",
+  "spec": "§7.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S440-JS-WAT-decisions-4-12-#4",
+  "rationale": "S440 JS-WAT ruling #4 (verbatim): \"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt literals (until designed).\" Amendment S489 table: \"a `with (obj) statement` | `E-WITH-NOT-IN-SCRML` | `with`\".",
+  "expect": {
+    "codes": [
+      "E-WITH-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-SCOPE-001",
+      "E-STMT-MISSING-SEMICOLON",
+      "E-CODEGEN-INVALID-LOGIC"
+    ],
+    "codeCounts": {
+      "E-WITH-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-js-constructs-not-rejected-with-named-codes",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-WITH-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "emitted:E-CODEGEN-INVALID-LOGIC=1",
+          "forbidden:E-CODEGEN-INVALID-LOGIC",
+          "missing:E-WITH-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}

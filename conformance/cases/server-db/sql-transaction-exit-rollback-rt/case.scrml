@@ -5,7 +5,12 @@
             balance: integer
         }
     </schema>
-    type E:enum = { Bad }
+    type E:enum = {
+        Bad
+        QueryFailed(message: string)          // the SqlError variants (§19.8.1), so the queries propagate (§19.8.2)
+        ConstraintViolation(field: string)
+        ConnectionLost
+    }
     <outcome> = "none"
     type Balance:struct = { balance: int | not }
     <b1>: Balance | not = not
@@ -25,19 +30,23 @@
     }
     function onCommit() {
         transfer(4, false) !{
-            | .Bad :> @outcome = "bad"
+            | .Bad :> @outcome = "bad",
+            .Transport(_) :> @outcome = "transport",
+            _ :> @outcome = "sql"
         };
         @outcome = "committed";
     }
     function onReturnOut() {
         transfer(100, true) !{
-            | .Bad :> @outcome = "bad"
+            | .Bad :> @outcome = "bad",
+            .Transport(_) :> @outcome = "transport",
+            _ :> @outcome = "sql"
         };
         @outcome = "returned";
     }
     function onRead() {
-        @b1 = balanceOf(1);
-        @b2 = balanceOf(2);
+        @b1 = balanceOf(1) !{ .Transport(_) :> not };
+        @b2 = balanceOf(2) !{ .Transport(_) :> not };
     }
     <button id="commit" onclick=onCommit()>commit</button>
     <button id="bail" onclick=onReturnOut()>bail</button>

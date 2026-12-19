@@ -1,0 +1,9 @@
+<program>
+    type Box:struct = { a: int }
+    function clear() -> int {
+        let b: Box = { a: 1 };
+        delete b.a;
+        return b.a;
+    }
+    <p>${clear()}</p>
+</program>
