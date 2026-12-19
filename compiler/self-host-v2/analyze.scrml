@@ -172,6 +172,12 @@ ${
     // `<accent:swatch …/>`, `let <y:x/>` — an own type naming a declaration in scope), the declaration it is an
     // instance of; else not. The bootstrap refuses the form where it is written (namedInstanceDiags), but `@accent`
     // is still typed (as `accent`'s own Sym), so `==` reads its type through this (eqDecl).
+    // s489 lane s489-analyze-g (#2355 r2 LOW) — `instIx`: the index in Tables.decls of the declaration `instOf` names
+    // (-1: none, or `instOf` is no declaration there) — set once the table is final (withInstIx), so eqDecl steps
+    // along a chain of named instances in O(1) per step instead of scanning every declaration per step.
+    // `o19` (s489 lane s489-analyze-g): an own value beside typed attributes or child fields — O19, ruled S488, refused
+    // where it is declared (o19Diags, E-DECL-OWN-VALUE-BESIDE-FIELDS); a read of it (typed as the declaration) is not
+    // judged again as an instance (markupTextKnown: one report per fault).
     export type DeclInfo:struct = {
         nid: int,
         span: ASpan,
@@ -183,6 +189,8 @@ ${
         handles: Sym[],
         invs: InvInfo[],
         instOf: Sym | not,
+        instIx: int,
+        o19: boolean,
     }
 
     // s483 (Q21 lane 1) — one declaration invariant `invariant (e) [label]` (§66.13.5),
@@ -5773,6 +5781,19 @@ ${
         return false;
     }
 
+    // s489 lane s489-analyze-g — the `single` MODIFIER is the bare word only (§66.13.3: "`single` is a bare modifier
+    // and takes no value"). A valued `single="false"` / `single=…` is refused where it is written (openerWordDiags,
+    // valuedSingleDiag) and does NOT make the declaration `single`, as parse.scrml reads it (E-COMPONENT-ENGINE-SCOPE:
+    // "`single=…` takes no value (§66.13.3), so `<cfg>` is not marked `single`"). Before, hasFlag counted it, so
+    // `<cfg:struct single="false"><sub:struct single>…</></>` was E-DECL-SINGLE-REDUNDANT beside parse's
+    // E-COMPONENT-ENGINE-SCOPE — the two passes disagreed on the declaration's multiplicity.
+    fn isSingle(mods: AAttr[]) -> boolean {
+        for (const m of mods) {
+            if (m.name == "single" && isNoValue(m.value)) return true;
+        }
+        return false;
+    }
+
     type RFields:struct = { fs: FieldInfo[], st: AS }
     type RField:struct = { f: FieldInfo, st: AS }
 
@@ -7417,7 +7438,7 @@ ${
         if (ownValueBesideFields(d)) return engineChildDiags(te, d, st);   // refused whole (O19, E-DECL-OWN-VALUE-BESIDE-FIELDS — S488); an `<engine>` is its own fault
         st = engineChildDiags(te, d, st);
         let kids: AStateChild[] = [];
-        const single: boolean = hasFlag(d.mods, "single");
+        const single: boolean = isSingle(d.mods);
         // s489 lane s489-analyze-c (#2330 review LOW-2) — an `<engine>` in the body of a `single` declaration with an own
         // `:T` and no initial value (`<phase:Phase single> <engine/> </>`) is never legal (§66.4 rule 4: a declaration's
         // body holds child declarations and the transition-graph children of §66.13, never markup), so it is what it is
@@ -7475,7 +7496,7 @@ ${
     // parser fences it, parse.scrml strayStateChild.)
     fn engineChildDiags(te: TypeEnv, d: ADecl, st0: AS) -> AS {
         let st: AS = st0;
-        if (hasFlag(d.mods, "single")) return st;
+        if (isSingle(d.mods)) return st;
         for (const c of d.body) {
             for (const s of stateChildOf(c)) {
                 if (s.name == "engine") st = addDiag(st, te.file, s.span, "E-COMPONENT-ENGINE-SCOPE", "`<engine>` in the body of `<" + d.name + ">` — an `<engine>` element is a `single` declaration (§66.13.3), and none appears anywhere within a multi-instance declaration's body: every `<" + d.name + ">` instance would share it (§34 E-COMPONENT-ENGINE-SCOPE; §66.13.4; §66.4 rule 4: a declaration's body holds child declarations, never markup). A component's machine is a child field with a transition graph (`<phase:Phase=.Idle> <Idle rule=.Done/> … </>`, §66.13)");
@@ -7490,7 +7511,7 @@ ${
     // state-child naming no variant), and so is a `single` declaration below the first level (the first level's
     // is userFields'). The fields below the first level are refused whole (nestedDeclDiags), so nothing else
     // judges their bodies: one report per `<engine>`.
-    fn nestedEngineDiags(te: TypeEnv, owner: string, c: ADecl, st0: AS) -> AS {
+    fn nestedEngineDiags(te: TypeEnv, owner: string, ownerLine: int, c: ADecl, st0: AS) -> AS {
         let st: AS = st0;
         for (const b of c.body) {
             for (const s of stateChildOf(b)) {
@@ -7498,10 +7519,19 @@ ${
             }
         }
         for (const gc of childFields(c.body)) {
-            if (hasFlag(gc.mods, "single")) st = addDiag(st, te.file, gc.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + gc.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + owner + ">` (below its field `" + c.name + "`) — every `<" + owner + ">` instance would share one `" + gc.name + "` (§66.13.4; §34 E-COMPONENT-ENGINE-SCOPE, at any depth). Drop `single`");
-            st = nestedEngineDiags(te, owner, gc, st);
+            if (isSingle(gc.mods)) st = addDiag(st, te.file, gc.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + gc.name + " … single>` is a `single` declaration inside " + multiOwnerRef(owner, gc.name, ownerLine) + " (below its field `" + c.name + "`) — every `<" + owner + ">` instance would share one `" + gc.name + "` (§66.13.4; §34 E-COMPONENT-ENGINE-SCOPE, at any depth). Drop `single`");
+            st = nestedEngineDiags(te, owner, ownerLine, gc, st);
         }
         return st;
+    }
+
+    // s489 lane s489-analyze-g — the multi-instance declaration `owner` (whose opener is on line `ownerLine`) as a
+    // `single` field `child` below it is told about: when the two share a name (`<cfg:struct> <cfg:struct single>`)
+    // "inside the multi-instance declaration `<cfg>`" read as the field itself, so the outer one is named by its
+    // line, as parse.scrml names a same-named owner (#2359: "the `<cfg>` on line N"). Otherwise unchanged.
+    fn multiOwnerRef(owner: string, child: string, ownerLine: int) -> string {
+        if (child == owner && ownerLine > 0) return "the `<" + owner + ">` on line " + ownerLine + ", a multi-instance declaration";
+        return "the multi-instance declaration `<" + owner + ">`";
     }
 
     // s489 lane s489-analyze-c — §66.13.3 (Amendment S489; ruling:user-voice-scrml.md-S489-single-in-single, owner
@@ -7536,7 +7566,7 @@ ${
     fn nestedSingleDiags(te: TypeEnv, owner: string, chain: string, c: ADecl, st0: AS) -> AS {
         let st: AS = st0;
         for (const gc of childFields(c.body)) {
-            if (hasFlag(gc.mods, "single")) st = singleRedundantDiag(te, owner, chain, gc, st);
+            if (isSingle(gc.mods)) st = singleRedundantDiag(te, owner, chain, gc, st);
             st = nestedSingleDiags(te, owner, chain + "." + gc.name, gc, st);
         }
         return st;
@@ -7545,7 +7575,7 @@ ${
     // s489 (#2321 r1 review LOW-1) — the body of `d` as its own value's graph reads it: without its `<engine>`
     // children where engineChildDiags reported them (a multi-instance declaration), whole below a `single` one.
     fn bodyEngines(d: ADecl) -> ADeclChild[] {
-        if (hasFlag(d.mods, "single")) return d.body;
+        if (isSingle(d.mods)) return d.body;
         return withoutEngines(d.body);
     }
 
@@ -7708,7 +7738,7 @@ ${
     // fields in body order.
     // `hostNames` (s483-bare-sibling-derived): the file's `import:host` bindings — a bare name the
     // binder resolves to one of them before a field (resolveNameOf), so it is no sibling read.
-    fn userFields(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], hostNames: string[], st0: AS) -> RFields {
+    fn userFields(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], hostNames: string[], dLine: int, st0: AS) -> RFields {
         let st: AS = st0;
         let out: FieldInfo[] = [];
         const bare: SibReads[] = sibCellReads(te, g, d, ix, tab, hostNames, st);
@@ -7716,7 +7746,7 @@ ${
         // MULTI-instance declaration" (ruling:user-voice-scrml.md-S488-s487-qs-your-recs). A `single` declaration
         // has one instance, so below it an `<engine>` is no many-instance fault: in a child field's body it stays
         // what it was before Q8 — a state-child naming no variant (graphOf, E-DECL-STATE-CHILD; §66.4 rule 4)
-        const multi: boolean = !hasFlag(d.mods, "single");
+        const multi: boolean = !isSingle(d.mods);
         let bi: int = 0;
         for (const a of d.attrs) {
             const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, false, sibTokens(d.name, bare, bi), st);
@@ -7731,7 +7761,7 @@ ${
             // E-DECL-STATE-CHILD there). Below a `single` declaration (r1 LOW-2) the body is judged whole.
             let cbody: ADeclChild[] = c.body;
             if (multi) {
-                st = nestedEngineDiags(te, d.name, c, st);
+                st = nestedEngineDiags(te, d.name, dLine, c, st);
                 cbody = withoutEngines(c.body);
             } else {
                 // s489 (ruling:user-voice-scrml.md-S489-single-in-single) — below a `single` declaration a `single`
@@ -7739,14 +7769,14 @@ ${
                 // nested-field refusal off its span)
                 st = nestedSingleDiags(te, d.name, c.name, c, st);
             }
-            if (hasFlag(c.mods, "single") && !multi) {
+            if (isSingle(c.mods) && !multi) {
                 st = singleRedundantDiag(te, d.name, "", c, st);
-            } else if (hasFlag(c.mods, "single")) {
+            } else if (isSingle(c.mods)) {
                 // s442, §66.13.4: the Move-20 invariant — one declaration site
                 // inside N instances cannot be one instance. s489 (#2321 r1 review LOW-1): only inside a
                 // MULTI-instance declaration ("fires when a `single` declaration appears inside a multi-instance
                 // declaration") — below a `single` one, singleRedundantDiag (E-DECL-SINGLE-REDUNDANT, S489).
-                st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside the multi-instance declaration `<" + d.name + ">` — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
+                st = addDiag(st, te.file, c.span, "E-COMPONENT-ENGINE-SCOPE", "`<" + c.name + " … single>` is a `single` declaration inside " + multiOwnerRef(d.name, c.name, dLine) + " — every `<" + d.name + ">` instance would share one `" + c.name + "`. Drop `single`: an ordinary child field gives each `<" + d.name + ">` its own `" + c.name + "` (§66.13.4)");
             }
             const r2: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, cbody, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, !multi, sibTokens(d.name, bare, bi), st);
             out = out.concat([r2.f]);
@@ -7817,7 +7847,7 @@ ${
             i = i + 1;
         }
         for (const c of kids) {
-            const rc: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, hasFlag(d.mods, "single"), [], st);
+            const rc: RField = fieldOf(te, g, c.nid, c.span, c.name, c.isLet, c.exported, c.ty, c.own, c.body, FieldRole.Child, c.validators, 1, ix, tab, boundaryOf(c.exported, c.mods), false, isSingle(d.mods), [], st);
             if (fieldIsCell(rc.f)) cells = cells.concat([i]);
             i = i + 1;
         }
@@ -7908,7 +7938,7 @@ ${
     fn noInitGraph(te: TypeEnv, d: ADecl) -> boolean {
         if (hasOwnValue(d.own) || !hasOwnType(d)) return false;
         if (!enumStubNamed(te, ownTypeName(d))) return false;
-        if (!hasFlag(d.mods, "single")) return false;
+        if (!isSingle(d.mods)) return false;
         return firstStateChild(d.body) is given;
     }
 
@@ -9867,6 +9897,20 @@ ${
     }
 
 
+    // The 1-based line of `offset` in `file` (its line starts, FileAst.lines), or 0 when the file is not among `files`.
+    fn lineInFiles(files: FileAst[], file: string, offset: int) -> int {
+        for (const f of files) {
+            if (f.path == file) {
+                let n: int = 0;
+                for (const st of f.lines) {
+                    if (st <= offset) n = n + 1;
+                }
+                return n;
+            }
+        }
+        return 0;
+    }
+
     fn fileErrs(files: FileAst[], path: string) -> ASpan[] {
         for (const f of files) {
             if (f.path == path) return f.errs;
@@ -10075,7 +10119,7 @@ ${
         let what: string = "a program cell (`" + owner + "`)";
         if (where == 1) what = "a child field (`" + owner + "`)";
         for (const g of childFields(body)) {
-            if (one && hasFlag(g.mods, "single")) continue;
+            if (one && isSingle(g.mods)) continue;
             // r1 (#2321 review LOW-4) — one report per span: a nested field with an own value AND fields of its own is
             // E-DECL-OWN-VALUE-BESIDE-FIELDS at its opener (o19Diags reaches every depth — O19, ruling:user-voice-scrml.md-
             // S488-o19-own-value-beside-fields-error: "a compile error"), the specific ruled code; it is not also refused
@@ -10094,7 +10138,7 @@ ${
     // `reset-on=`, s449 — resetOnPass).
     fn openerWordDiags(te: TypeEnv, file: string, errs: ASpan[], d: ADecl, cell: boolean, st0: AS) -> AS {
         let st: AS = st0;
-        if (hasErrIn(errs, d.span)) return st;
+        if (hasErrIn(errs, d.span)) return valuedSingleDiags(file, errs, d, st);
         // ruling:user-voice-scrml.md-S480-endpoint-typed-attr: an `<endpoint>` opener made a
         // declaration by a typed attribute is E-NAME-COLLIDES-RESERVED (userDeclStub), whose
         // message names path/method/accepts/cors — its route words are not also each reported
@@ -10244,6 +10288,19 @@ ${
         return addDiag(st, file, a.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + a.name + "` on `<" + d.name + ">`, a declaration or a field of one, is not in the bootstrap — on a §66 declaration `persist=` governs the shared instance only (§6.14.1 rule 3), and its position there and per-instance keys are OPEN (O-061-9); the bootstrap persists a program cell, `let <x:T=v persist=\"local\" key=\"app.x\"/>`");
     }
 
+    // s489 lane s489-analyze-g — a declaration holding a parse error is recovery debris (Rule C, openerWordDiags),
+    // but a valued `single=` WORD with no error on its own span is what was written: it is still refused, at any
+    // depth, since it decides the declaration's multiplicity (isSingle) — parse.scrml's E-COMPONENT-ENGINE-SCOPE
+    // for an `<engine>` below `<cfg:struct single="false">` lands inside `<cfg>` and used to drop this report.
+    fn valuedSingleDiags(file: string, errs: ASpan[], d: ADecl, st0: AS) -> AS {
+        let st: AS = st0;
+        for (const a of d.mods) {
+            if (a.name == "single" && !isNoValue(a.value) && !hasErrIn(errs, a.span)) st = addDiag(st, file, a.span, "E-BOOTSTRAP-UNSUPPORTED", valuedWordMessage(a.name));
+        }
+        for (const c of childFields(d.body)) { st = valuedSingleDiags(file, errs, c, st); }
+        return st;
+    }
+
     fn valuedWordMessage(w: string) -> string {
         if (w == "single") return "`single=` — `single` is a bare modifier and takes no value (§66.13.3); the value would be ignored. Write `single`";
         return "`" + w + "=` — the validator `" + w + "` takes its argument as a call, `" + w + "(…)` (§55.1), or none (`req`); a `=` value is no validator spelling, and the bootstrap never ignores it (the bound would silently not be enforced)";
@@ -10282,6 +10339,12 @@ ${
     }
 
     // S488 O19 — an own value (or own `:T`) beside attributes or child fields (o19Diags refuses it).
+    // DeclInfo.o19 of the declaration `d` (not: the program).
+    fn isO19(d: ADecl | not) -> boolean {
+        if (d is not) return false;
+        return ownValueBesideFields(d);
+    }
+
     fn ownValueBesideFields(d: ADecl) -> boolean {
         return (hasOwnValue(d.own) || hasOwnType(d)) && (d.attrs.length > 0 || childFields(d.body).length > 0);
     }
@@ -10462,10 +10525,10 @@ ${
                 st = r.st;
                 single = true;
             } else if (d is given) {
-                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, hostNamesOf(files, ds.file), st);
+                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, hostNamesOf(files, ds.file), lineInFiles(files, ds.file, d.span.start), st);
                 fields = r2.fs;
                 st = r2.st;
-                single = hasFlag(d.mods, "single");
+                single = isSingle(d.mods);
             }
             fields = trustFields(fields, fileErrs(files, ds.file));
             const rh: RHandles = handlesIn(stubsInScope(rd.ds, lk, ds.file), rendersNodes(ds), { owner: ds.nid, conditional: false, file: ds.file }, st);
@@ -10478,7 +10541,7 @@ ${
             }
             let kind: DeclKind = DeclKind.User;
             if (ds.isProgram) kind = DeclKind.Program;
-            const info: DeclInfo = { nid: ds.nid, span: declSpan(ds), sym: ds.sym, kind: kind, single: single, file: ds.file, fields: fields, handles: own, invs: declInvInfos(ds.d, fields), instOf: instanceOf(stubsInScope(rd.ds, lk, ds.file), d) };
+            const info: DeclInfo = { nid: ds.nid, span: declSpan(ds), sym: ds.sym, kind: kind, single: single, file: ds.file, fields: fields, handles: own, invs: declInvInfos(ds.d, fields), instOf: instanceOf(stubsInScope(rd.ds, lk, ds.file), d), instIx: -1, o19: isO19(d) };
             decls = decls.concat([{ info: info, file: ds.file, isProgram: ds.isProgram, d: ds.d, p: ds.p }]);
         }
         const rc: RCycles = derivedCycles(decls, files, lk, handles, st);
@@ -10625,7 +10688,7 @@ ${
             }
             if (hit) {
                 const oi: DeclInfo = ds.info;
-                const ni: DeclInfo = { nid: oi.nid, span: oi.span, sym: oi.sym, kind: oi.kind, single: oi.single, file: oi.file, fields: nf, handles: oi.handles, invs: declInvInfos(ds.d, nf), instOf: oi.instOf };
+                const ni: DeclInfo = { nid: oi.nid, span: oi.span, sym: oi.sym, kind: oi.kind, single: oi.single, file: oi.file, fields: nf, handles: oi.handles, invs: declInvInfos(ds.d, nf), instOf: oi.instOf, instIx: oi.instIx, o19: oi.o19 };
                 out = out.concat([{ info: ni, file: ds.file, isProgram: ds.isProgram, d: ds.d, p: ds.p }]);
             } else {
                 out = out.concat([ds]);
@@ -38953,7 +39016,7 @@ ${
         if (ps is not) return [];
         let out: string[] = [];
         for (const d of fieldDecls(ps)) {
-            if (hasFlag(d.mods, "single")) out = out.concat([d.name]);
+            if (isSingle(d.mods)) out = out.concat([d.name]);
         }
         return out;
     }
@@ -49300,10 +49363,10 @@ ${
             .Ge :> checkNumPair(env, e, l, r, a, b, "`>=`", ts),
             .And :> checkBoolOperand(env, r, b, "`&&`", checkBoolOperand(env, l, a, "`&&`", ts)),
             .Or :> checkBoolOperand(env, r, b, "`||`", checkBoolOperand(env, l, a, "`||`", ts)),
-            .EqPrim :> checkEqTypes(env, e, a, b, ts),
-            .NeqPrim :> checkEqTypes(env, e, a, b, ts),
-            .EqStruct :> checkEqTypes(env, e, a, b, ts),
-            .NeqStruct :> checkEqTypes(env, e, a, b, ts),
+            .EqPrim :> checkEqTypes(env, e, "`==`", a, b, ts),
+            .NeqPrim :> checkEqTypes(env, e, "`!=`", a, b, ts),
+            .EqStruct :> checkEqTypes(env, e, "`==`", a, b, ts),
+            .NeqStruct :> checkEqTypes(env, e, "`!=`", a, b, ts),
             .IsSome :> ts,
             .IsNot :> ts,
             .Not :> ts,
@@ -49516,7 +49579,9 @@ ${
     // operand types are PROVABLE and of different kinds (`int` and `number` are
     // one kind for this; a primitive, a named type and a tape are three) —
     // provable-or-silent, as every operand check here.
-    fn checkEqTypes(env: TEnv, e: AExpr, a: VType, b: VType, ts: TypeState) -> TypeState {
+    // s489 lane s489-analyze-g — `op`: the operator as written (`==` or `!=`), which the E-EQ-001 text names (it said
+    // "`==` compares …" for `!=` too).
+    fn checkEqTypes(env: TEnv, e: AExpr, op: string, a: VType, b: VType, ts: TypeState) -> TypeState {
         const x0: Type | not = knownOf(a);
         const y0: Type | not = knownOf(b);
         // s473 (§21.3.3 rule 15): "It is not comparable: `==` or `!=` on a type that
@@ -49525,12 +49590,17 @@ ${
         if (x0 is given) hosty = containsHost(env.t.types, x0);
         if (y0 is given && !hosty) hosty = containsHost(env.t.types, y0);
         if (hosty) return report(ts, env, e.span, "E-EQ-003", "equality on a value of a declared `:host` handle type — a host handle is not comparable (§21.3.3 rule 15, §45.2: there is no identity comparison in scrml, §45.6); test it with `is given` / `is not`, or declare a binding that compares on the host side");
-        if (x0 is not || y0 is not) return eqMembers(env, e, a, b, ts);
+        if (x0 is not || y0 is not) return eqMembers(env, e, op, a, b, ts);
         const x: Type = unMaybe(x0);
         const y: Type = unMaybe(y0);
         if (eqSameType(env, x, y)) return ts;
-        if (eqDeclOf(env, x) != "" || eqDeclOf(env, y) != "") return report(ts, env, e.span, "E-EQ-001", "`==` compares values of one type, and this is " + eqLabel(env, x) + " with " + eqLabel(env, y) + " — a declaration's instance is the struct of its fields (§66.2.2) and equals only another instance of the same declaration; compare a field (`@" + eqDeclName(env, x, y) + ".f == …`) (§45.3)");
-        return report(ts, env, e.span, "E-EQ-001", "`==` compares values of one type, and this is `" + typeName(x) + "` with `" + typeName(y) + "` — convert one first (`T.parse(s)`, or a template for text) (§45, §14.13.1)");
+        if (eqDeclOf(env, x) != "" || eqDeclOf(env, y) != "") return report(ts, env, e.span, "E-EQ-001", op + " compares values of one type, and this is " + eqLabel(env, x) + " with " + eqLabel(env, y) + " — a declaration's instance is the struct of its fields (§66.2.2) and equals only another instance of the same declaration; compare a field (`@" + eqDeclName(env, x, y) + ".f " + opText(op) + " …`) (§45.3)");
+        return report(ts, env, e.span, "E-EQ-001", op + " compares values of one type, and this is `" + typeName(x) + "` with `" + typeName(y) + "` — convert one first (`T.parse(s)`, or a template for text) (§45, §14.13.1)");
+    }
+
+    // The operator `op` ("`==`" / "`!=`") without its backticks, for a code span that quotes more than it.
+    fn opText(op: string) -> string {
+        return op.substring(1, op.length - 1);
     }
 
     // s489 lane s489-analyze-f — the E-EQ-001 wording for an operand typed as a user declaration (its instance):
@@ -49562,41 +49632,97 @@ ${
     // still typed) is detected with the visited chain and answered by ONE member for every entry: the cycle's
     // lowest-id Sym. Before, the walk stopped after a step count, so `a` and `b` landed on different members by the
     // parity of that count and `@a == @b` got a bogus E-EQ-001 "an instance of `<b>` with an instance of `<a>`".
+    // s489 lane s489-analyze-g (#2355 r2 LOW) — O(D + chain), was O(chain × D + chain²): `s` is found once (one scan
+    // of the D declarations, as isDeclSym already makes), then each step is O(1) through DeclInfo.instIx (an
+    // instOf-by-id index built once, withInstIx), and the cycle is found by Brent's walk (no visited chain to
+    // search). Same answers: the chain's last declaration (or the non-declaration Sym its last `instOf` names), or
+    // for a chain that enters a cycle, the cycle's lowest-id member — a tail declared before its ring (`<d:a/>
+    // <a:b/> <b:a/>`) is not part of the ring, so `@d == @a` is one type.
     fn eqDecl(env: TEnv, s: Sym) -> Sym {
-        let chain: Sym[] = [s];
-        let ids: int[] = [s.id];
-        let cur: Sym = s;
-        // every step adds a distinct declaration to `chain`, so the walk ends within one step per declaration
-        for (const d of env.t.decls) {
-            const next: Sym | not = declInstOf(env, cur);
-            if (next is not) return cur;
-            const at: int = ids.indexOf(next.id);
-            if (at >= 0) return cycleRep(chain, at, next);
-            chain = chain.concat([next]);
-            ids = ids.concat([next.id]);
-            cur = next;
+        const ds: DeclInfo[] = env.t.decls;
+        const i0: int = declIxOf(ds, s);
+        if (i0 < 0) return s;
+        let hare: int = ds[i0].instIx;
+        if (hare < 0) return chainEnd(ds[i0]);
+        // Brent: `tort` waits at the last power-of-two position while `hare` runs on; they meet only in a cycle,
+        // and when they do `hare` stands on it
+        let tort: int = i0;
+        let power: int = 1;
+        let lam: int = 1;
+        for (; tort != hare; ) {
+            if (power == lam) {
+                tort = hare;
+                power = power * 2;
+                lam = 0;
+            }
+            const nx: int = ds[hare].instIx;
+            if (nx < 0) return chainEnd(ds[hare]);
+            hare = nx;
+            lam = lam + 1;
         }
-        return cur;
-    }
-
-    // The lowest-id Sym of `chain` from position `at` on (a cycle; `first` = the Sym at `at`) — one answer for the
-    // cycle whichever member the walk entered it by.
-    fn cycleRep(chain: Sym[], at: int, first: Sym) -> Sym {
-        let best: Sym = first;
-        let i: int = 0;
-        for (const c of chain) {
-            if (i >= at && c.id < best.id) best = c;
-            i = i + 1;
+        // once round the cycle from `hare`: its lowest-id member, one answer whichever member the walk entered it by
+        let best: Sym = ds[hare].sym;
+        let k: int = ds[hare].instIx;
+        for (; k != hare; ) {
+            if (ds[k].sym.id < best.id) best = ds[k].sym;
+            k = ds[k].instIx;
         }
         return best;
     }
 
-    // DeclInfo.instOf of the declaration Sym `s`, or not.
-    fn declInstOf(env: TEnv, s: Sym) -> Sym | not {
-        for (const d of env.t.decls) {
-            if (d.sym.id == s.id) return d.instOf;
+    // The last step of a chain at the declaration `d` (its instOf names no declaration): the Sym its `instOf` names,
+    // or `d` itself.
+    fn chainEnd(d: DeclInfo) -> Sym {
+        const n: Sym | not = d.instOf;
+        if (n is given) return n;
+        return d.sym;
+    }
+
+    // The index in `ds` of the (first) declaration whose Sym is `s`, or -1.
+    fn declIxOf(ds: DeclInfo[], s: Sym) -> int {
+        let i: int = 0;
+        for (const d of ds) {
+            if (d.sym.id == s.id) return i;
+            i = i + 1;
         }
-        return not;
+        return -1;
+    }
+
+    // s489 lane s489-analyze-g — `ds` with each declaration's DeclInfo.instIx set: the index of the (first)
+    // declaration whose Sym its `instOf` names, through one sorted `id ␁ position` index (O(D log D) once).
+    fn withInstIx(ds: DeclInfo[]) -> DeclInfo[] {
+        let keys: string[] = [];
+        let i: int = 0;
+        for (const d of ds) {
+            keys = keys.concat([padPos(d.sym.id) + sepChar() + padPos(i)]);
+            i = i + 1;
+        }
+        keys = keys.sort();
+        let out: DeclInfo[] = [];
+        for (const d of ds) {
+            let ix: int = -1;
+            const n: Sym | not = d.instOf;
+            if (n is given) ix = firstIxKeyed(keys, padPos(n.id));
+            out = out.concat([{ nid: d.nid, span: d.span, sym: d.sym, kind: d.kind, single: d.single, file: d.file, fields: d.fields, handles: d.handles, invs: d.invs, instOf: d.instOf, instIx: ix, o19: d.o19 }]);
+        }
+        return out;
+    }
+
+    // The position recorded in the first of the sorted `key ␁ position` entries keyed `key`, or -1.
+    fn firstIxKeyed(keys: string[], key: string) -> int {
+        const pre: string = key + sepChar();
+        let lo: int = 0;
+        let hi: int = keys.length;
+        for (; lo < hi; ) {
+            const mid: int = Math.floor((lo + hi) / 2);
+            if (keys[mid] < pre) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if (lo < keys.length && keys[lo].startsWith(pre)) return parseInt(keys[lo].substring(pre.length), 10);
+        return -1;
     }
 
     fn eqDeclName(env: TEnv, x: Type, y: Type) -> string {
@@ -49615,14 +49741,14 @@ ${
     // its own type, so they are not refused (the branches' correlation is not
     // tracked: not provable — silent). An unproven branch, and an operand with no
     // proven member, stay provable-or-silent.
-    fn eqMembers(env: TEnv, e: AExpr, a: VType, b: VType, ts: TypeState) -> TypeState {
+    fn eqMembers(env: TEnv, e: AExpr, op: string, a: VType, b: VType, ts: TypeState) -> TypeState {
         const xs: Type[] = memberTypes(a);
         const ys: Type[] = memberTypes(b);
         if (xs.length == 0 || ys.length == 0) return ts;
         const lone: Type | not = eqLoneMember(env, xs, ys);
-        if (lone is given) return eqMemberReport(env, e, lone, ys, ts);
+        if (lone is given) return eqMemberReport(env, e, op, lone, ys, ts);
         const lone2: Type | not = eqLoneMember(env, ys, xs);
-        if (lone2 is given) return eqMemberReport(env, e, lone2, xs, ts);
+        if (lone2 is given) return eqMemberReport(env, e, op, lone2, xs, ts);
         return ts;
     }
 
@@ -49638,10 +49764,10 @@ ${
         return not;
     }
 
-    fn eqMemberReport(env: TEnv, e: AExpr, x: Type, others: Type[], ts: TypeState) -> TypeState {
+    fn eqMemberReport(env: TEnv, e: AExpr, op: string, x: Type, others: Type[], ts: TypeState) -> TypeState {
         let names: string[] = [];
         for (const o of others) { names = names.concat(["`" + typeName(unMaybe(o)) + "`"]); }
-        return report(ts, env, e.span, "E-EQ-001", "`==` compares values of one type, and one side may be `" + typeName(x) + "` where the other is only ever " + names.join(" or ") + " — an operand is one of several branches (a choice, or a value proven only in part), and each branch is the operand when it is taken; convert one first (`T.parse(s)`, or a template for text) (§45, §14.13.1)");
+        return report(ts, env, e.span, "E-EQ-001", op + " compares values of one type, and one side may be `" + typeName(x) + "` where the other is only ever " + names.join(" or ") + " — an operand is one of several branches (a choice, or a value proven only in part), and each branch is the operand when it is taken; convert one first (`T.parse(s)`, or a template for text) (§45, §14.13.1)");
     }
 
     // RULED (user-voice S469, bryan: "Ratify: same type only (Rec)"): `==` / `!=`
@@ -49677,6 +49803,14 @@ ${
             return eqSameType(env, unMaybe(ex), unMaybe(ey));
         }
         return true;
+    }
+
+    // DeclInfo.o19 of the declaration Sym `s` (false: no declaration).
+    fn declO19(env: TEnv, s: Sym) -> boolean {
+        for (const d of env.t.decls) {
+            if (d.sym.id == s.id) return d.o19;
+        }
+        return false;
     }
 
     fn isDeclSym(env: TEnv, s: Sym) -> boolean {
@@ -52948,23 +53082,33 @@ ${
     }
 
     // (f): a `T | not` of a primitive renders nothing when `not` — silent.
-    // A DECLARATION's type (a read of a user declaration's instance or shared
-    // cell, §66.8) is not judged here, as `==` does not judge it (eqSameType):
-    // a shared cell's read can stand for its value (§66.19.4), and the
-    // declaration forms the bootstrap cannot render are refused by name
-    // where they are declared (O19).
+    // s489 lane s489-analyze-g (g-boot-text-decl-instance-silent-s489) — a DECLARATION's type is judged here as
+    // any other named type: it was skipped ("a shared cell's read can stand for its value (§66.19.4)", the reason
+    // `==` gave until s489-analyze-f), so `${@x}` of a `:struct` declaration's instance compiled silently while a
+    // `type P:struct` value there was E-TEXT-NON-PRIMITIVE. That reason no longer holds (eqSameType): a declaration's
+    // own value is read as its own-value field's type (resolveAtOf: `ownFieldOf`) — `${@brand}` of
+    // `<brand:string="#338967"/>` is a `string` (§66.19.4) — so a read typed as the declaration is its instance, the
+    // struct of its fields / attributes (§66.2.2), which §14.13.2 refuses in markup text ("Refused: a struct, …
+    // In markup text, a quoted attribute or a logic template this SHALL be compile error `E-TEXT-NON-PRIMITIVE`"),
+    // as a template slot already did (textKnown).
     fn markupTextKnown(env: TEnv, x: AExpr, t: Type, ts: TypeState) -> TypeState {
         const inner: Type | not = maybeInner(t);
         let u: Type = t;
         if (inner is given) u = inner;
         if (isTextPrimitive(env, u)) return ts;
+        let what: string = textWhat(env, u);
+        let fix: string = "Interpolate a field (`p.name`)";
         const ds: Sym | not = namedOf(u);
         if (ds is given) {
-            if (isDeclSym(env, ds)) return ts;
+            // O19 (refused where it is declared, E-DECL-OWN-VALUE-BESIDE-FIELDS): not again at the read
+            if (declO19(env, ds)) return ts;
+            if (isDeclSym(env, ds)) {
+                what = "an instance of `<" + eqDecl(env, ds).hint + ">` (a declaration's instance is the struct of its fields, §66.2.2)";
+                fix = "Interpolate one of its fields (`@x.n`)";
+            }
         }
-        let what: string = textWhat(env, u);
         if (inner is given) what = "a `" + typeName(t) + "`";
-        return report(ts, env, x.span, "E-TEXT-NON-PRIMITIVE", "markup text `${…}` is text, and this is " + what + " — only a `string`, `int`, `number`, `bool` or unit enum value has one honest text (§14.13.2). Interpolate a field (`p.name`), a `scrml:format` call, or show it with `log()`");
+        return report(ts, env, x.span, "E-TEXT-NON-PRIMITIVE", "markup text `${…}` is text, and this is " + what + " — only a `string`, `int`, `number`, `bool` or unit enum value has one honest text (§14.13.2). " + fix + ", a `scrml:format` call, or show it with `log()`");
     }
 
     fn markupTextOneOf(env: TEnv, x: AExpr, xs: Type[], ts: TypeState) -> TypeState {
@@ -68004,8 +68148,9 @@ ${
         st = programNoValue(ra.g, rt.st);
         // s469: the stylesheet (§9.1, §65) — placed by position, its `@name` references resolved
         const css: CssPassR = cssPass(ra.g, keyBase);
-        let decls: DeclInfo[] = [];
-        for (const d of ra.g.decls) { decls = decls.concat([d.info]); }
+        let decls0: DeclInfo[] = [];
+        for (const d of ra.g.decls) { decls0 = decls0.concat([d.info]); }
+        const decls: DeclInfo[] = withInstIx(decls0);
         let fns: FnInfo[] = [];
         for (const f of ra.g.fns) { fns = fns.concat([f.info]); }
         // The binder's tables, then the two passes that read them: the scope

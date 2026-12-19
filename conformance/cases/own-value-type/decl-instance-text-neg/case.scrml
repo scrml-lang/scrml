@@ -1,0 +1,8 @@
+// §14.13.2 — `@x` is the instance of the `:struct` declaration `<x>` (the struct of its fields, §66.2.2), which
+// has no one honest text: in markup text it is E-TEXT-NON-PRIMITIVE, as a `type P:struct` value is.
+<program>
+    <x:struct>
+        let <n:int=0/>
+    </>
+    <p>${@x}</p>
+</program>

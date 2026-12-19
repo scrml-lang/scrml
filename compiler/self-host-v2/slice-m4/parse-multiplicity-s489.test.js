@@ -50,9 +50,13 @@ const ENUM = `type Phase:enum = { Idle, Done }`;
 
 // the `<engine>` element's own scope report (s489-parse-d a12), at its opener
 const elemScope = (d) => /^`<[A-Za-z]+>` here is within /.test(d.message);
+// analyze's report of a bare-`single` FIELD inside a multi-instance owner (userFields / nestedEngineDiags), at the
+// field's opener — not the stray's. s489-analyze-g: a valued `single=…` owner is multi-instance to analyze too
+// (isSingle), so `<cfg:struct single=""><sub:struct single><engine/>…` carries it as the bare-multi owner does.
+const singleField = (d) => /^`<[A-Za-z]+ … single>` is a `single` declaration inside /.test(d.message);
 // the `<engine>` stray's report, at the inner `<engine/>` (one per file here)
 const stray = (r) => {
-  const ds = errs(r).filter((d) => (d.code === "E-DECL-STATE-CHILD" || d.code === "E-COMPONENT-ENGINE-SCOPE") && !elemScope(d));
+  const ds = errs(r).filter((d) => (d.code === "E-DECL-STATE-CHILD" || d.code === "E-COMPONENT-ENGINE-SCOPE") && !elemScope(d) && !singleField(d));
   expect(ds.length).toBe(1);
   expect(r.core).toBeFalsy();
   return ds[0];
