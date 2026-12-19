@@ -49555,19 +49555,40 @@ ${
     // s489 lane s489-analyze-f-r1 (#2355 S239 review MED-1) — the declaration whose instance a value typed by the
     // declaration Sym `s` is: `s` itself, or for a named shared instance (§66.8.2: "`<accent:swatch …/>` … is an
     // instance of `swatch`") the declaration it names (DeclInfo.instOf), followed while it is one again (`let <z:y/>`,
-    // `y` itself `<y:x/>`; at most one step per declaration, so a cycle ends). `@accent == @warn` (both `swatch`),
-    // `@accent == s` (`s: swatch` — a parameter, a tape element, a field, a return) and `@y == @x` (`let <y:x/>`)
-    // are one type; it was E-EQ-001 "an instance of `<accent>` with an instance of `<warn>`".
+    // `y` itself `<y:x/>`). `@accent == @warn` (both `swatch`), `@accent == s` (`s: swatch` — a parameter, a tape
+    // element, a field, a return) and `@y == @x` (`let <y:x/>`) are one type; it was E-EQ-001 "an instance of
+    // `<accent>` with an instance of `<warn>`".
+    // s489 lane s489-analyze-f-r2 (#2355 r1 NIT, C05b) — a CYCLE (`<a:b/> <b:a/>`, refused where it is written, but
+    // still typed) is detected with the visited chain and answered by ONE member for every entry: the cycle's
+    // lowest-id Sym. Before, the walk stopped after a step count, so `a` and `b` landed on different members by the
+    // parity of that count and `@a == @b` got a bogus E-EQ-001 "an instance of `<b>` with an instance of `<a>`".
     fn eqDecl(env: TEnv, s: Sym) -> Sym {
+        let chain: Sym[] = [s];
+        let ids: int[] = [s.id];
         let cur: Sym = s;
-        let i: int = 0;
-        for (; i < env.t.decls.length; ) {
+        // every step adds a distinct declaration to `chain`, so the walk ends within one step per declaration
+        for (const d of env.t.decls) {
             const next: Sym | not = declInstOf(env, cur);
             if (next is not) return cur;
+            const at: int = ids.indexOf(next.id);
+            if (at >= 0) return cycleRep(chain, at, next);
+            chain = chain.concat([next]);
+            ids = ids.concat([next.id]);
             cur = next;
-            i = i + 1;
         }
         return cur;
+    }
+
+    // The lowest-id Sym of `chain` from position `at` on (a cycle; `first` = the Sym at `at`) — one answer for the
+    // cycle whichever member the walk entered it by.
+    fn cycleRep(chain: Sym[], at: int, first: Sym) -> Sym {
+        let best: Sym = first;
+        let i: int = 0;
+        for (const c of chain) {
+            if (i >= at && c.id < best.id) best = c;
+            i = i + 1;
+        }
+        return best;
     }
 
     // DeclInfo.instOf of the declaration Sym `s`, or not.

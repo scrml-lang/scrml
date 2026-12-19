@@ -151,6 +151,38 @@ describe("a named shared instance compares as an instance of the declaration it 
     expect(r2.map((d) => d.code)).toEqual([U, Q]);
     expect(r2[1].message).toContain("this is an instance of `<swatch>` with an instance of `<x>`");
   });
+  // #2355 r1 LOW-1 (reviewer case C03, kills mutant M1 — a one-step walk): a named instance OF a named instance
+  // (`<warn:accent/>`, `accent` itself `<accent:swatch/>`) is an instance of `swatch` too.
+  test("a chain `<accent:swatch/>`, `<warn:accent/>`: `@accent == @warn` gives no E-EQ-001; against another declaration it is labelled `<swatch>`", () => {
+    const CH = SWATCH + `<accent:swatch label="A"/>\n<warn:accent/>\n`;
+    const r = errs(prog(CH, "@accent == @warn"));
+    expect(r.map((d) => d.code)).toEqual([U, U]);
+    const OT = `<other:struct>\nlet <label:string="O"/>\n</>\nrenders <span>\${label}</span>\n`;
+    const r2 = errs(prog(CH + OT + "<o:other/>\n", "@o == @warn"));
+    expect(r2.map((d) => d.code)).toEqual([U, U, U, Q]);
+    expect(r2[3].message).toContain("this is an instance of `<other>` with an instance of `<swatch>`");
+  });
+  // #2355 r1 NIT (reviewer case C05b) — a cycle of named instances (each refused where written) is answered by one
+  // member whichever way the walk enters it (eqDecl / cycleRep), so its members are one type to `==`.
+  test("a cycle `<a:b/>`, `<b:a/>`: `@a == @b` and `@a == @c` (`<c:b/>`) give no E-EQ-001", () => {
+    const CY = "<a:b/>\n<b:a/>\n";
+    expect(codes(prog(CY, "@a == @b"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(prog(CY, "@b == @a"))).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-BOOTSTRAP-UNSUPPORTED"]);
+    expect(codes(prog(CY + "<c:b/>\n", "@a == @c"))).toEqual(Array(3).fill("E-BOOTSTRAP-UNSUPPORTED"));
+  });
+  test("a cycle against another declaration: E-EQ-001, and the cycle is labelled by the same member from either entry", () => {
+    const CY = "<a:b/>\n<b:a/>\n";
+    const label = (expr) => {
+      const r = errs(prog(CY + X, expr));
+      expect(r.map((d) => d.code)).toEqual([U, U, Q]);
+      const m = r[2].message.match(/this is an instance of `<(\w+)>` with an instance of `<x>`/);
+      expect(m).not.toBeNull();
+      return m[1];
+    };
+    const la = label("@a == @x");
+    expect(["a", "b"]).toContain(la);
+    expect(label("@b == @x")).toBe(la);
+  });
 });
 
 describe("controls (unchanged): same declaration, own values, fields, enums", () => {
