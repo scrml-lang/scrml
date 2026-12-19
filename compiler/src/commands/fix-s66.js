@@ -1121,6 +1121,44 @@ const LINE_END = /[\n\r\u2028\u2029]/u;
 const NON_LF_BREAK = /[\r\u2028\u2029]/u;
 
 /**
+ * A reader of LONE line breaks around a span of TEXT (s489-fix-s66-fu3-r1 MED-1): `near(o, c, floor)` \u2014 a lone
+ * `\r` (not a CRLF's), U+2028 or U+2029 stands in `text[o, c]` or in the gap before `o`: whitespace and `/* \u2026 *\/`
+ * comments walked back from `o` (a block comment's body counts \u2014 JS reads a comment holding a line terminator as
+ * one), never below `floor` (the caller's previous span's end: spans are disjoint and sorted, so every walk covers
+ * text no other walk covered \u2014 linear). A `*\/` with no `/*` before it counts as a break (fail closed). One
+ * prefix count and one last-opener pass, so each query is O(gap).
+ */
+function loneBreakNear(text) {
+  const n = text.length;
+  const lone = new Uint32Array(n + 1); // lone[i]: the lone breaks in text[0, i)
+  const opener = new Int32Array(n); // opener[i]: the last `/*` starting at or before i, -1: none
+  let last = -1;
+  for (let i = 0; i < n; i++) {
+    const ch = text[i];
+    lone[i + 1] = lone[i] + ((ch === "\r" && text[i + 1] !== "\n") || ch === "\u2028" || ch === "\u2029" ? 1 : 0);
+    if (ch === "/" && text[i + 1] === "*") last = i;
+    opener[i] = last;
+  }
+  const any = (a, b) => lone[Math.min(b, n)] - lone[Math.max(a, 0)] > 0; // in text[a, b)
+  return (o, c, floor = 0) => {
+    if (any(o, c + 1)) return true;
+    let k = o - 1;
+    while (k >= floor) {
+      if (/\s/u.test(text[k])) { if (any(k, k + 1)) return true; k--; continue; }
+      if (text[k] === "/" && text[k - 1] === "*") {
+        const p = k - 2 >= 0 ? opener[k - 2] : -1;
+        if (p < 0) return true;
+        if (any(p, k + 1)) return true;
+        k = p - 1;
+        continue;
+      }
+      return false;
+    }
+    return false;
+  };
+}
+
+/**
  * Where a LINE COMMENT may stand in TEXT (#2356 r1 MED-1): `maybe[p]` is 1 when `text[p]` is on a line after a
  * `/` `/` (blanks between allowed: impl#1's re-joined text spaces them, as `spaceCommentSkipper` reads them) — to
  * the line's end (`\n`, `\r`, U+2028, U+2029). One forward pass, literals ignored: a `//` in a string or a block
@@ -1421,7 +1459,11 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  *    (past whitespace / comments) by the word `if` whose guard reaches an arm arrow (`guardsReachingArrow`):
  *    `.Some(v) if v > 0 :>`, `.Some(.Pair(a, v)) if a > 0 =>`, `(a, v) if a -> 1`, `.Transport v if v :>` —
  *    whatever the arrow and whatever precedes the group (`… ) if` has no JS meaning). Before this the binder
- *    of a guard written without parentheses was converted though it shadows the cell.
+ *    of a guard written without parentheses was converted though it shadows the cell;
+ *  - (s489-fix-s66-fu3-r1 LOW-1) an OR-PATTERN alternative: a group / run followed by a single `|` whose rest
+ *    reaches an arm arrow the same way (`.A(v) | .B(w) :>`, `.A(v) | .B(w) if w > 0 :>` — §18.2 refuses a
+ *    binding alternative, E-MATCH-ALT-BINDING; impl#1 compiles it). A group's `(` is paired over the text AND
+ *    over `blankCodeText`'s reading (MED-3: `.Pair(v, "(") :>`), from the earlier opener.
  * Never a run right after `@` (a cell: `given @x :>`) or a single `.` outside a comment (a variant / member: `.A :>`,
  * `o.v` — `memberReader`: whitespace skipped back; a dot in a comment or ending a `...` is none). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
  */
@@ -1454,25 +1496,50 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
   let unmatchedTo = -1;
   const opens = [];
   // s489-fix-s66-fu3 (#2356 r0): a group followed by an `if` GUARD (`.Some(v) if v > 0 :>`) — [open, close,
-  // the guard's start]; read below when the guard reaches an arm arrow (guardsReachingArrow)
+  // the guard's start]; read below when the guard reaches an arm arrow (guardsReachingArrow). s489-fix-s66-fu3-r1
+  // LOW-1: a group followed by an or-pattern's `|` (`.A(v) | .B(w) :>`, `.A(v) | .B(w) if w :>`) the same way —
+  // its "guard" is the rest of the alternation, which reaches the arm's arrow
   const guarded = [];
+  // s489-fix-s66-fu3-r1 MED-3: a `(` / `)` in a literal or a comment pairs a closer with an opener INSIDE the
+  // group (`.Pair(v, "(") :>` pairs `"(")`, `.Pair(v /* ( */, w) :>`): each closer is paired twice — over the
+  // text and over `blankCodeText`'s reading of it (literals / comments blanked) — and the group spans from the
+  // EARLIER opener (as `assignTargetSpans` does); a closer with no opener in either reading is unmatched (fail
+  // closed). The blanked reading is made once, only when a closer is followed by an arrow / `if` / `|`.
+  let bl = null;
+  const blanked = () => (bl ??= blankedReading(text));
+  let blPairs = null;
+  const blankPairs = () => (blPairs ??= blanked().ok ? parenPairs(blanked().t) : new Map());
+  let litMask = null;
+  const lineLit = () => (litMask ??= lineLiteralMask(text));
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "(") { opens.push(i); continue; }
     if (text[i] !== ")") continue;
-    const k = opens.length > 0 ? opens.pop() : -1;
+    const kRaw = opens.length > 0 ? opens.pop() : -1;
     const j = skip(i + 1);
-    if (!armArrowAt(text, j)) {
-      if (ifWordAt(text, j)) guarded.push([k, i, j + 2]);
-      continue;
-    }
+    const arrow = armArrowAt(text, j);
+    const guard = arrow ? -1 : ifWordAt(text, j) ? j + 2 : altBarAt(text, j) ? j + 1 : -1;
+    if (!arrow && guard < 0) continue;
+    const kBl = blankPairs().get(i);
+    const ks = kBl === undefined || kBl === kRaw ? [kRaw] : [kRaw, kBl];
+    // a closer the blanked reading blanked (or no usable blanked reading) that no LINE-LOCAL literal holds
+    // (`lineLiteralMask`), whose raw opener one DOES hold: the blanker misread code as a literal / comment (an
+    // unclosed `/*` in markup text, `<p>a /* b</p>`, blanks the rest of the file) and the raw pairing was fooled by
+    // the literal — the `(` still open around the raw opener is a candidate too (fail closed: `.Pair(v, "(") :>`
+    // spans from `.Pair(`). A closer really in a literal (impl#1's lowered `__scrml_match_…((s, s), "(a, v) => 1
+    // …")`) or a raw opener in code (`g((v) => 1)`) reads as before.
+    if ((!blanked().ok || blanked().t[i] !== ")") && kRaw >= 0 && !lineLit()[i] && lineLit()[kRaw] && opens.length > 0 && !ks.includes(opens[opens.length - 1])) ks.push(opens[opens.length - 1]);
+    const k = ks.some((o) => o < 0) ? -1 : Math.min(...ks);
+    if (guard >= 0) { guarded.push([k, i, guard]); continue; }
     if (k < 0) { unmatchedTo = i; continue; }
     // `:>` / `->` have no JS meaning after a group (a JS arrow is `=>`): an arm's pattern (`(a, v) -> 1`, #2356
-    // r1 NIT) unless a function's parameter list (a return type); `=>` reads only after a run (`.Some(v) =>`)
-    if ((text.startsWith(":>", j) || text.startsWith("->", j) || runBefore(k - 1)) && !paramList(k)) spans.push([k, i]);
+    // r1 NIT) unless a function's parameter list (a return type); `=>` reads only after a run (`.Some(v) =>`) —
+    // in either reading
+    const nonFat = text.startsWith(":>", j) || text.startsWith("->", j);
+    if (ks.some((o) => (nonFat || runBefore(o - 1)) && !paramList(o))) spans.push([k, i]);
   }
   // a guarded group is an arm's pattern whatever the arrow (`(…) if` has no JS meaning; a function's parameter
   // list is never followed by `if`): every run in it reads — nested patterns too (`.Some(.Pair(a, v)) if a :>`)
-  const reached = guardsReachingArrow(text, guarded.map((g) => g[2]));
+  const reached = guardsReachingArrow(text, guarded.map((g) => g[2]), blanked, lineLit);
   for (const [k, i, g] of guarded) {
     if (!reached.has(g)) continue;
     if (k < 0) unmatchedTo = Math.max(unmatchedTo, i);
@@ -1498,14 +1565,81 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text)) {
     const j = skip(m.index + m[0].length);
     if (armArrowAt(text, j) && (text.startsWith(":>", j) || runBefore(m.index - 1))) out.push([m[0], m.index]);
     else if (ifWordAt(text, j)) guardedRuns.push([m[0], m.index, j + 2]);
+    // s489-fix-s66-fu3-r1 LOW-1: an or-pattern alternative (`.Transport v | .Other w :>`)
+    else if (altBarAt(text, j)) guardedRuns.push([m[0], m.index, j + 1]);
   }
-  const reachedRuns = guardsReachingArrow(text, guardedRuns.map((r) => r[2]));
+  const reachedRuns = guardsReachingArrow(text, guardedRuns.map((r) => r[2]), blanked, lineLit);
   for (const [name, at, gs] of guardedRuns) if (reachedRuns.has(gs)) out.push([name, at]);
   return out;
 }
 
 /** The word `if` at `j` of TEXT (not the start of a longer run: `iffy`). */
 const ifWordAt = (text, j) => text.startsWith("if", j) && !ID_CHAR_OR_LOW.test(text[j + 2] ?? "");
+
+/** An or-pattern's `|` at `j` of TEXT (§18.2 `.B | .C :> r`) — a single `|`: not `||`, `|=` or `|>`. */
+const altBarAt = (text, j) => text[j] === "|" && text[j + 1] !== "|" && text[j + 1] !== "=" && text[j + 1] !== ">";
+
+/**
+ * `blankCodeText`'s reading of TEXT: `{ t, ok }` — `ok` false when the reading is capped or changed the length
+ * (its offsets then say nothing about TEXT's).
+ */
+function blankedReading(text) {
+  const info = { capped: false };
+  const t = blankCodeText(text, null, false, info);
+  return { t, ok: !info.capped && t.length === text.length };
+}
+
+/**
+ * A LINE-LOCAL literal reading of TEXT (s489-fix-s66-fu3-r1): `lit[i]` is 1 when `text[i]` is inside a string /
+ * template closed on its own line (`"…"`, `'…'`, `` `…` ``, backslash escapes skipped), a `/* … *\/` closed on its
+ * own line, or a `//` comment. An opener NOT closed on its line is an ordinary character — so the reading is
+ * immune to what misleads `blankCodeText` over a whole file (an unclosed `/*` in markup text: `<p>a /* b</p>`).
+ * Used only to tell a closer / guard start the blanked reading blanked because it IS in a literal (`"(a, v) =>
+ * 1"` — base behaviour kept) from one it blanked by a misread (read fail-closed). Linear.
+ */
+function lineLiteralMask(text) {
+  const lit = new Uint8Array(text.length);
+  // an opener kind whose scan already failed on this line: every later one there is an ordinary character too
+  // (keeps a line of unclosed openers — `/* /* /* …` — linear; reading one as code only refuses more)
+  const failedTo = { '"': -1, "'": -1, "`": -1, "/*": -1 };
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    let end = -1;
+    if (c === '"' || c === "'" || c === "`") {
+      if (i < failedTo[c]) { i++; continue; }
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && !LINE_END.test(text[j])) j += text[j] === "\\" && !LINE_END.test(text[j + 1] ?? "") ? 2 : 1;
+      if (text[j] === c) end = j + 1;
+      else failedTo[c] = j;
+    } else if (c === "/" && text[i + 1] === "*") {
+      if (i < failedTo["/*"]) { i++; continue; }
+      let j = i + 2;
+      while (j < text.length && !(text[j] === "*" && text[j + 1] === "/") && !LINE_END.test(text[j])) j++;
+      if (text[j] === "*") end = j + 2;
+      else failedTo["/*"] = j;
+    } else if (c === "/" && text[i + 1] === "/") {
+      let j = i + 2;
+      while (j < text.length && !LINE_END.test(text[j])) j++;
+      end = j;
+    }
+    if (end < 0) { i++; continue; }
+    lit.fill(1, i, end);
+    i = end;
+  }
+  return lit;
+}
+
+/** Each `)` of TEXT → the index of the `(` it closes, or -1 (none open). One stack over `(` only, literals ignored. Linear. */
+function parenPairs(text) {
+  const pairs = new Map();
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "(") stack.push(i);
+    else if (text[i] === ")") pairs.set(i, stack.length > 0 ? stack.pop() : -1);
+  }
+  return pairs;
+}
 
 /**
  * Which of the guard STARTS (offsets in TEXT right after an arm guard's `if`) reach an ARM ARROW (`:>` / `=>` /
@@ -1516,9 +1650,13 @@ const ifWordAt = (text, j) => text.startsWith("if", j) && !ID_CHAR_OR_LOW.test(t
  * refuses more). Fail closed over literals: read TWICE — over the raw text (a bracket or `;` in a literal or
  * comment can stop it early) and over `blankCodeText`'s reading (literals / comments blanked; a misread can
  * blank code) — a start reached in EITHER reading is reached; a capped or length-changing blanked reading reaches
- * every start. Linear: one pass per reading, each start queued once and settled once.
+ * every start. s489-fix-s66-fu3-r1 MED-2: a start whose own `if` / `|` the blanked reading blanked is reached
+ * too, unless a LINE-LOCAL literal holds it (`lineLiteralMask`) — a code start read as a literal / comment means
+ * the blanker misread (an unclosed `/*` in markup text, `<p>a /* b</p>`, blanks the rest of the file). `bl` /
+ * `lineLit`: memoized `blankedReading` / `lineLiteralMask` getters of TEXT (the caller's).
+ * Linear: one pass per reading, each start queued once and settled once.
  */
-function guardsReachingArrow(text, starts) {
+function guardsReachingArrow(text, starts, bl = null, lineLit = null) {
   const reached = new Set();
   if (starts.length === 0) return reached;
   const sorted = [...new Set(starts)].sort((a, b) => a - b);
@@ -1535,10 +1673,15 @@ function guardsReachingArrow(text, starts) {
     }
   };
   pass(text);
-  const info = { capped: false };
-  const blanked = blankCodeText(text, null, false, info);
-  if (info.capped || blanked.length !== text.length) { for (const s of sorted) reached.add(s); return reached; }
+  const { t: blanked, ok } = bl ? bl() : blankedReading(text);
+  if (!ok) { for (const s of sorted) reached.add(s); return reached; }
   pass(blanked);
+  let lit = null;
+  for (const s of sorted) {
+    if (blanked[s - 1] === text[s - 1]) continue;
+    lit ??= lineLit ? lineLit() : lineLiteralMask(text);
+    if (!lit[s - 1]) reached.add(s);
+  }
   return reached;
 }
 
@@ -6030,10 +6173,18 @@ function fixS66Unguarded(source, opts = {}) {
       const plain = src.replace(/\r(?!\n)|[\u2028\u2029]/gu, " ");
       const spansOf = (t) => assignTargetSpans(t, spaceCommentSkipper(t));
       const base = spansOf(plain);
+      const breakNear = loneBreakNear(src);
       let b = 0;
+      let floor = 0;
       for (const [o, c] of spansOf(src)) {
         while (b < base.length && base[b][1] < o) b++;
-        if (b < base.length && base[b][0] <= o && base[b][1] >= c) continue; // the same target without the break
+        // the same target without the break \u2014 subtracted only when no such break stands in the span or in the gap
+        // before it (whitespace / block comments, `loneBreakNear`): the plain reading's own span can be a misread
+        // (s489-fix-s66-fu3-r1 MED-1: `g(s) /* c */\r[a, v] = s`, `x = "q"\r[a, v] = s` \u2014 `indexes` looks back
+        // over whitespace only and lands on the `/` / `"`), and nothing else reads it
+        const near = breakNear(o, c, floor);
+        floor = c + 1;
+        if (b < base.length && base[b][0] <= o && base[b][1] >= c && !near) continue;
         for (const name of new Set(patternTextBinders(src.slice(o, c + 1)))) {
           if (!cellNames.has(name)) continue;
           for (const unit of cellUnits(name)) addLocal(name, { off: o, what: "a keyword-less destructuring / parenthesized assignment target after a `\\r` / U+2028 / U+2029 line break (read as a pattern — fail closed)", collides: false, undecided: false }, unit);

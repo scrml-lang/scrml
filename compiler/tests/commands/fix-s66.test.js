@@ -6238,3 +6238,149 @@ describe("§38p s489-fix-s66-fu3 — guarded arm binders, non-`\\n` line breaks 
     }
   }, 180000);
 });
+
+// §38q s489-fix-s66-fu3-r1 — PR #2368 review fix round (S239 FIX-ROUND, 3 MED + LOW-1 + NITs). Every case below
+// binds `v`, shadowing the cell `<v>`; at cfe6be0a2 each was converted (written) in the contexts named. (1) MED-1:
+// the non-`\n`-break target reading subtracted a target its own `\n` reading also found — but that reading is a
+// misread when a comment / literal stands before the `[` / `(` (`indexes` looks back over whitespace only), and
+// nothing else reads it: the subtraction now applies only when no lone `\r` / U+2028 / U+2029 stands in the
+// target or in the whitespace / block-comment gap before it. (2) MED-2: an unclosed `/*` in MARKUP text blanks the
+// rest of the file in `blankCodeText`'s reading, so a guard holding `";"` / `")"` / `"}"` reached no arrow in
+// either reading — a start the blanked reading blanked is now reached. (3) MED-3: the arm reading paired a group's
+// `)` over the raw text only (`.Pair(v, "(") :>` paired `"(")`) — now over the blanked reading too, from the
+// earlier opener, and over the `(` still open around it when the blanked reading blanked the closer. (4) LOW-1: an
+// or-pattern alternative (`.A(v) | .B(w) :>`) reads like a guarded group (§18.2: E-MATCH-ALT-BINDING; impl#1
+// compiles it). (5) the capped-reading fail-closed branch of the guard reading.
+describe("§38q s489-fix-s66-fu3-r1 — misread targets after a non-`\\n` break, markup comment openers, literal parens in arm patterns, or-patterns", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const CTX = {
+    "clean body": (s) => P(`\${ function h(s) { ${s} } }`),
+    "misread prefix": (s) => P(`\${ function h(s) { if (s) { s.trim() } /\\/x\\(/.test(s) ; ${s} } }`),
+    handler: (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`),
+    "top-level ${}": (s) => P(`\${ ${s} }`),
+    lambda: (s) => P(`\${ const f = (s) => { ${s} } }`),
+    "switch case": (s) => P(`\${ function h(s) { switch (s) { case 1: ${s} } } }`),
+    "markup backtick": (s) => P(`<p>a \` tick</p>\n\${ function h(s) { ${s} } }`),
+    "markup backtick handler": (s) => P(`<p>a \` tick</p>\n<button onclick=\${ () => { ${s} } }>b</button>`),
+    "nested function": (s) => P(`\${ function h(s) { g(s, function (s) { ${s} }) } }`),
+    "markup block-comment opener": (s) => P(`<p>a /* b</p>\n\${ function h(s) { ${s} } }`),
+    "markup glob handler": (s) => P(`<p>see src/*.js</p>\n<button onclick=\${ () => { ${s} } }>b</button>`),
+  };
+  const ARM = "a match / error-arm binder";
+  const refused = (label, src, why) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      if (why) expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+  const everywhere = (shapes) => {
+    for (const [label, s] of Object.entries(shapes)) for (const [c, wrap] of Object.entries(CTX)) refused(`${c}: ${label}`, wrap(s), "`v`");
+  };
+
+  test("(1) MED-1: a comment / literal before a non-`\\n` break before a destructuring / parenthesized target — every context, both modes", () => {
+    everywhere({
+      // the reviewer's b3-reverse cells (written at cfe6be0a2 in N and T) and their siblings
+      cr_after_bc: "g(s) /* c */\r[a, v] = s; return 1",
+      ls_after_bc: "g(s) /* c */ [a, v] = s; return 1",
+      ps_after_bc: "g(s) /* c */ [a, v] = s; return 1",
+      cr_after_bc_paren: "g(s) /* c */\r(v) = 2; return 1",
+      cr_after_str: "x = \"q\"\r[a, v] = s; return 1",
+      cr_after_sq: "x = 'q'\r[a, v] = s; return 1",
+      cr_after_tpl: "x = `q`\r[a, v] = s; return 1",
+      cr_after_regex: "x = /q/\r[a, v] = s; return 1",
+      ls_after_regex_paren: "x = /q/ (v) = 2; return 1",
+      // the break before a block comment, inside one, before a nested target
+      cr_before_bc: "g(s)\r/* c */[a, v] = s; return 1",
+      cr_in_bc: "g(s) /* c\r */[a, v] = s; return 1",
+      cr_after_bc_nested: "g(s) /* c */\r([v]) = s; return 1",
+    });
+  }, 300000);
+
+  test("(1) MED-1: the reviewer's repro files, verbatim — refused, the file-text reading names it", () => {
+    const after = "after a `\\r` / U+2028 / U+2029 line break";
+    refused("med1-cr-after-comment", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { g(s) /* c */\r[a, v] = s; return 1 } }\n</program>\n", after);
+    refused("med1-cr-after-string", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { x = \"q\"\r[a, v] = s; return 1 } }\n</program>\n", after);
+  });
+
+  test("(1) MED-1 controls: an index with no break, a CRLF break, a break far from the target — still written", () => {
+    written("index", CTX.handler("g(s)[a, v] = s; return 1"));
+    written("index, comment", CTX["clean body"]("g(s) /* c */ [a, v] = s; return 1"));
+    written("CRLF elsewhere", CTX["clean body"]("x = 1\r\ng(s)[a, v] = s; return 1"));
+    written("lone CR elsewhere", CTX["clean body"]("x = 1\rg(s)[a, w] = s; return 1"));
+  }, 60000);
+
+  test("(2) MED-2: an unclosed `/*` in markup text before a guarded arm whose guard holds `;` / `)` / `}` in a string — every context, both modes", () => {
+    everywhere({
+      semi: "return match s { .Some(v) if v == \";\" :> 1 else :> 0 }",
+      paren: "return match s { .Some(v) if v == \")\" :> 1 else :> 0 }",
+      close: "return match s { .Some(v) if v == \"}\" :> 1 else :> 0 }",
+      tpl_semi: "return match s { .Some(v) if `;` == v :> 1 else :> 0 }",
+    });
+    // the reviewer's repro files, verbatim
+    refused("med2-markup-blockcomment-guard-paren", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { return match s { .Some(v) if v == \")\" :> 1 else :> 0 } } }\n</program>\n", ARM);
+    refused("med2-markup-blockcomment-guard-semi", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { return match s { .Some(v) if v == \";\" :> 1 else :> 0 } } }\n</program>\n", ARM);
+  }, 300000);
+
+  test("(3) MED-3: a `(` in a string / comment inside an arm pattern — every arm arrow, guarded, every context, both modes", () => {
+    everywhere({
+      str_open_arm: "return match s { .Pair(v, \"(\") :> 1 else :> 0 }",
+      str_open_guard: "return match s { .Pair(v, \"(\") if v > 0 :> 1 else :> 0 }",
+      str_open_fat: "return match s { .Pair(v, \"(\") => 1 else => 0 }",
+      str_open_thin: "return match s { .Pair(v, \"(\") -> 1 else -> 0 }",
+      sq_open_arm: "return match s { .Pair(v, '(') :> 1 else :> 0 }",
+      tpl_open_arm: "return match s { .Pair(v, `(`) :> 1 else :> 0 }",
+      cmt_open_arm: "return match s { .Pair(v /* ( */, w) :> 1 else :> 0 }",
+      cmt_open_guard: "return match s { .Pair(v /* ( */, w) if v > 0 :> 1 else :> 0 }",
+      cmt_open_fat: "return match s { .Pair(v /* ( */, w) => 1 else => 0 }",
+    });
+    // the reviewer's repro file, verbatim (the clean body's tree holds no other reading: the arm reading names it)
+    refused("med3-paren-in-pattern-string", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { return match s { .Pair(v, \"(\") if v > 0 :> 1 else :> 0 } } }\n</program>\n", ARM);
+    refused("clean body: str_open_arm (reason)", CTX["clean body"]("return match s { .Pair(v, \"(\") :> 1 else :> 0 }"), ARM);
+  }, 300000);
+
+  test("(4) LOW-1: an or-pattern alternative's binder — guarded and unguarded, every context, both modes", () => {
+    everywhere({
+      alt_arm: "return match s { .A(v) | .B(w) :> 1 else :> 0 }",
+      alt_arm_second: "return match s { .A(w) | .B(v) :> 1 else :> 0 }",
+      alt_guard: "return match s { .A(v) | .B(w) if w > 0 :> 1 else :> 0 }",
+      alt_fat: "return match s { .A(v) | .B(w) => 1 else => 0 }",
+      alt_three: "return match s { .A(v) | .B | .C(w) :> 1 else :> 0 }",
+      alt_error_arm: "g(s) !{ .Bad(v) | .Worse(w) :> 1 }",
+      alt_paren_free: "g(s) !{ .Transport v | .Other w :> 1 }",
+    });
+    refused("clean body: alt_arm (reason)", CTX["clean body"]("return match s { .A(v) | .B(w) :> 1 else :> 0 }"), ARM);
+  }, 300000);
+
+  test("(2)–(4) controls: other binders, `||` / `|` operators, a literal paren with another binder, markup comment openers — still written", () => {
+    for (const [label, s] of Object.entries({
+      other_alt: "return match s { .A(x) | .B(y) :> 1 else :> 0 }",
+      str_paren_other: "return match s { .Pair(x, \"(\") :> 1 else :> 0 }",
+      logical_or: "return match s { .A(x) :> (x || 1) else :> 0 }",
+      bit_or: "const m = s | 1; const f = (x) => x; return f(m)",
+      pipe_in_str: "const q = \"a | b\"; return q",
+      guard_other: "return match s { .Some(x) if x == \";\" :> 1 else :> 0 }",
+      // an arrow function's parameter list (S488 Q3: legal) — in a call, and impl#1's lowered product arm
+      // (`__scrml_match_…((s, s), "(a, v) => 1 …")`: the closer IS in a literal)
+      arrow_param_in_call: "g((v) => 1); return 1",
+      product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
+    })) for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) written(`${c}: ${label}`, CTX[c](s));
+  }, 120000);
+
+  test("(5) a capped blanked reading reaches every guard start (fail closed) — kills the 'capped reaches none' mutant", () => {
+    // 17 nested template interpolations pass SCAN_DEPTH_CAP (16): the blanked reading is capped; the raw reading
+    // stops at the `;` in the guard's string
+    const deep = "`" + "${`".repeat(17) + "x" + "`}".repeat(17) + "`";
+    refused("capped", CTX["clean body"](`const q = ${deep}; return match s { .Some(v) if v == ";" :> 1 else :> 0 }`), ARM);
+  });
+});
