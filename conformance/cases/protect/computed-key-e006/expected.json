@@ -1,6 +1,6 @@
 {
   "id": "protect-computed-key-e006",
-  "description": "§14.8.9 S441 round 3 (N1) — the protected column used as an object KEY (`{ [u.passwordHash]: 1 }`) serializes verbatim as `{\"SECRET-HASH-123\":1}`. The key's provenance is carried into the container: E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 3 (N1) — the protected column used as an object KEY (`{ [u.passwordHash]: 1 }`) serializes verbatim as `{\"SECRET-HASH-123\":1}`. The key's provenance is carried into the container: E-PROTECT-006. S489 (lane s489-conf-stale4): the key is now written by an index write (`const o = {}; o[u.passwordHash] = 1;`), not a computed key in an object literal — a scrml object literal is a struct value built by field name (§66.18, §14.3), and a `[…]: value` entry is E-PARSE-OBJECT. §14.8.9 / the §34 E-PROTECT-006 row: \"A protected value used as an object KEY, or as a lookup key, is protected (keys are data).\" The subject (a protected value as a key, serialized verbatim) and the expected code are unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",
