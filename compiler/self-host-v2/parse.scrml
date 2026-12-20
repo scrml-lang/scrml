@@ -51,7 +51,7 @@ ${
              AAttrValue, AAttr, AElem, ANode, ANodeK, ADeclAttr, AStateChild, ARuleBind, AEdgeGuard, ADeclChild, ADecl, AInvariant, AValArg, AValidator,
              AProgram, AItem, AItemK, AConst, FileAst, ADbFn, AHostBind, APage, AEndpoint, AEpArm, AChannel, AOnchange, Diag, ASql, ASqlMode,
              AHow, AHandled, AArm, APat, ABind, AArmBody, AFail, AFor, AForHead, AIterSrc, AForBound, ALift, ACss, AForeign, mkSpan, newDiag, stdlibPathPrefix,
-             HView, HChain, HTargetParts, hostView, hostChainOf, hostRootGlobal, hostTargetParts, isHyphenWordExpr, metaCallee, metaOf, AMeta, patAlts } from "./ast.scrml";
+             HView, HChain, HTargetParts, hostView, hostChainOf, hostRootGlobal, hostTargetParts, isHyphenWordExpr, metaCallee, metaOf, AMeta, patAlts, newMarkName } from "./ast.scrml";
     import { CssErr, CssParsed, parseCssBlock } from "./css-syntax.scrml";
     import { SchemaErr, SchemaRead, SchemaTable, SchemaCol, readSchemaBody, schemaCloseAt } from "./schema.scrml";
     import { logicWriteSink, executableAttrName } from "./url.scrml";
@@ -988,6 +988,10 @@ ${
                 going = false;
             }
         }
+        // s489-parse-i: a `new` in a `^{ }` body keeps its reserved `^new(…)` call (newMark) — the hops on
+        // it are read and dropped, as on the placeholder (a construction among their operands — `new
+        // X().foo(new Date())` — keeps its own parser report: newMark, metaBodyErrors)
+        if (isNewMark(first.e)) return { e: first.e, tp: t };
         return mkE(t, start, AExprK.Recovered);
     }
 
@@ -1042,7 +1046,106 @@ ${
         // (namedOperatorStmt). A `<host>` binding's `= new window.X(…)` target never reaches here:
         // hostBindLine consumes that `new` itself (pa-ruled:S489-new-host-target).
         const d: TP = diagAt(t, "E-NEW-NOT-IN-SCRML", newRefusalMsg(tp), op);
+        if (newMarkAt(tp.toks, tp.i)) return newMark(tp, d, start);
         return mkE(d, start, AExprK.Recovered);
+    }
+
+    // s489-parse-i (g-boot-new-meta-free-callee-s489) — §7.2.1 Amendment S489-b "`^{ }` bodies": "A `new`
+    // whose callee is already `E-META-001` there — a free name (`new Date()`, §22.12) or a primitive (`new
+    // meta.emit(…)`) — is that code, not also this one. Any other `new` in a `^{ }` body is this code."
+    // Whether the callee is E-META-001 there is the meta checker's question (meta.scrml holds the body's
+    // scopes and what it captures), so inside a `^{ }` body a construction keeps its callee in the tree:
+    // the reserved call `^new(callee)` (ast.scrml newMarkName) in place of the Recovered placeholder. The
+    // callee is the expression the construction applies `new` to — a name (`new Date()`), a member chain
+    // (`new Intl.NumberFormat()`, `new meta.emit(…)`), an index (`new X[k]()`), a parenthesized
+    // expression (`new (g)()`); a type-argument list and a tagged template after it are not part of it
+    // (newMarkCallee).
+    // s489-parse-i r1 (#2393 review HIGH-1, fail-closed): the E-NEW-NOT-IN-SCRML report made above is
+    // NEVER taken out by the parser — not on token evidence, not on the tree. The mark may never reach the
+    // meta checker (a template slot read as a placeholder, a hop refusedChain reads and drops, a position
+    // the meta checker never walks), and then this report is the construction's only one. Only the meta
+    // checker, on VISITING the mark, may replace it: meta.scrml fNew reports E-META-001 at the callee
+    // where walking the callee is, and the driver then drops this report (withoutMetaJudgedNew: the
+    // E-META-001 stands at the callee right after this `new`); else fNew adds nothing and this report
+    // stands. A nested `new new X()()` (the callee is itself a construction) is a placeholder and
+    // E-NEW-NOT-IN-SCRML, once.
+    fn newMark(tp: TP, after: TP, start: int) -> RExpr {
+        const ce: RExpr = newMarkCallee({ toks: after.toks, i: tp.i + 1, nid: after.nid, diags: after.diags, file: after.file, ns: after.ns, inFn: after.inFn });
+        // (the callee was read once already, newCallee: a report made reading it again is not kept)
+        const back: TP = { toks: after.toks, i: after.i, nid: ce.tp.nid, diags: after.diags, file: after.file, ns: after.ns, inFn: after.inFn };
+        const f: RExpr = mkE(back, start, AExprK.Name(newMarkName()));
+        return mkE(f.tp, start, AExprK.Call(f.e, [ce.e]));
+    }
+
+    // The callee of a construction, as an expression (newMark): newCallee's primary and hops — `.name`, a
+    // touching `.Name` (the lexer's bare-variant token), a touching `[…]` — stopping at a type-argument
+    // list or a tagged template.
+    fn newMarkCallee(tp: TP) -> RExpr {
+        const s0: int = cur(tp).start;
+        let r: RExpr = parsePrimary(tp);
+        let going = true;
+        for (; going; ) {
+            const c: PTok = cur(r.tp);
+            const nx: PTok = peekAt(r.tp, 1);
+            if (c.cls == TC.Punct && tk(c, ".") && (nx.cls == TC.Ident || nx.cls == TC.Keyword)) {
+                r = mkE(adv(adv(r.tp)), s0, AExprK.Member(r.e, nx.v));
+            } else if (c.cls == TC.Variant && touching(peekAt(r.tp, -1), c)) {
+                r = mkE(adv(r.tp), s0, AExprK.Member(r.e, c.v));
+            } else if (c.cls == TC.Punct && tk(c, "[") && touching(peekAt(r.tp, -1), c)) {
+                const ix: RExpr = parseAssign(adv(r.tp));
+                r = mkE(expectP(ix.tp, "]"), s0, AExprK.Index(r.e, ix.e));
+            } else {
+                going = false;
+            }
+        }
+        return r;
+    }
+
+    // Is the `new` at token `j` a construction that keeps its callee (newMark): inside a `^{ }` body, and
+    // its callee not itself a `new`? The body: an enclosing `{` (brackets balanced on the way back) right
+    // after a `^` — parsePrimary's `^{` (a markup-position block's token run starts with a `^` token too,
+    // parseMetaNode). s489-parse-i r1: this decides the TREE's shape only, never a report — a mark built
+    // where no body is (or never judged) keeps its E-NEW, and that report's span untrusts the expression
+    // around it, so an imprecision here changes no diagnostic (the string test below is such a guard).
+    fn newMarkAt(toks: PTok[], j: int) -> boolean {
+        if (j + 1 >= toks.length) return false;
+        const c: PTok = toks[j + 1];
+        if ((c.cls == TC.Ident || c.cls == TC.Keyword) && c.v == "new") return false;
+        return inMetaBody(toks, j);
+    }
+
+    fn inMetaBody(toks: PTok[], j: int) -> boolean {
+        let depth: int = 0;
+        let k: int = j - 1;
+        for (; k >= 0; ) {
+            const x: PTok = toks[k];
+            if (x.cls == TC.Punct && (tk(x, ")") || tk(x, "]") || tk(x, "}"))) {
+                depth = depth + 1;
+            } else if (x.cls == TC.Punct && (tk(x, "(") || tk(x, "[") || tk(x, "{"))) {
+                // (`^` is no operator of scrml's: the lexer's Unknown token, whatever its class)
+                if (depth == 0 && tk(x, "{") && k > 0 && toks[k - 1].cls != TC.Str && tk(toks[k - 1], "^")) return true;
+                if (depth > 0) depth = depth - 1;
+            }
+            k = k - 1;
+        }
+        return false;
+    }
+
+    // Is `e` the reserved `^new(…)` call (newMark)?
+    fn isNewMark(e: AExpr) -> boolean {
+        return match e.k {
+            .Call(callee: c) :> isNewMarkName(c),
+            // no-default-arm: one question of an expression — is it parse's kept `new`
+            _ :> false
+        };
+    }
+
+    fn isNewMarkName(c: AExpr) -> boolean {
+        return match c.k {
+            .Name(name: n) :> n == newMarkName(),
+            // no-default-arm: one question of a callee — is it the reserved `^new`
+            _ :> false
+        };
     }
 
     // The E-NEW-NOT-IN-SCRML message: the scrml form for what the constructor made (§34 row: "a
@@ -1051,11 +1154,19 @@ ${
     // expression, a typed array — Appendix D) it names none"). Decided on a bare-name callee (`new
     // Map()`, not `new window.Map()` / `new new X()()`); any other callee gets the general forms.
     fn newRefusalMsg(tp: TP) -> string {
-        const head: string = "`new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor";
         const c: PTok = peekAt(tp, 1);
         const nx: PTok = peekAt(tp, 2);
-        const bare: boolean = c.cls == TC.Ident && !(nx.cls == TC.Punct && tk(nx, ".")) && !(nx.cls == TC.Variant && touching(c, nx));
-        const n: string = bare ? c.v : "";
+        // s489-parse-i (#2386 review LOW-1, mutant M9): no `.Name` bare-variant test here — after an identifier
+        // the lexer reads `.Foo` as `.` then a name (`new Map.Foo()`: Dot, Ident), never as a bare variant
+        // (that token follows a non-value token only — `new not.Foo()`), so a `.` is the one member hop
+        const bare: boolean = c.cls == TC.Ident && !(nx.cls == TC.Punct && tk(nx, "."));
+        return newMsgFor(bare ? c.v : "");
+    }
+
+    // The message for a construction whose callee is the bare name `n` ("" — any other callee: the
+    // general forms).
+    fn newMsgFor(n: string) -> string {
+        const head: string = "`new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor";
         if (n == "Map") return head + ": a dictionary is a `map` (§59) — `const m: [string: int] = [:]`";
         if (n == "Set") return head + ": a set is a `set[K]` (§59.12)";
         if (n == "Array") return head + ": a sequence is a tape (§66.12)";
@@ -1099,11 +1210,52 @@ ${
                 // callee (ECMAScript MemberExpression TemplateLiteral), read here so the one
                 // refusal at `new` covers it (not a second, tagged-template refusal)
                 t = parseTemplate(t).tp;
+            } else if (c.cls == TC.Punct && tk(c, "<") && c.line == endLine(peekAt(t, -1)) && newTypeArgs(t) is given) {
+                t = newTypeArgsAt(t);
             } else {
                 going = false;
             }
         }
         return t;
+    }
+
+    // s489-parse-i (#2386 review NIT-2) — `new Map<string, int>()`: a TypeScript type-argument list after
+    // the callee, on its line, read as types up to its `>` — part of the construction the one refusal at
+    // `new` covers. Before: `<` read as less-than and the types as names (E-STMT-MISSING-SEMICOLON,
+    // E-PARSE-EXPR, E-SCOPE-001 on `string` / `int`). Taken only when the list reads as types and closes
+    // (`not` otherwise — the `<` is then read as before); a `Promise<…>` inside it is still its own report
+    // (two constructs, two reports — as `Promise<Promise<int>>`), and any other report made reading it
+    // means it was no type list.
+    fn newTypeArgs(tp: TP) -> TP | not {
+        const d0: int = tp.diags.length;
+        let t: TP = adv(tp);
+        let going = !isP(t, ">");
+        for (; going; ) {
+            const ty: RType = parseTypeAt(t, false);
+            t = ty.tp;
+            // a TypeScript generic argument (`Map<string, Set<int>>`): its own list, read the same way
+            if (isP(t, "<") && cur(t).line == endLine(peekAt(t, -1))) {
+                const inner: TP | not = newTypeArgs(t);
+                if (inner is not) return not;
+                t = inner;
+            }
+            if (isP(t, ",")) {
+                t = adv(t);
+            } else {
+                going = false;
+            }
+        }
+        if (!isP(t, ">")) return not;
+        for (const d of t.diags.slice(d0, t.diags.length)) {
+            if (d.code != "E-PROMISE-NOT-IN-SCRML") return not;
+        }
+        return adv(t);
+    }
+
+    fn newTypeArgsAt(tp: TP) -> TP {
+        const r: TP | not = newTypeArgs(tp);
+        if (r is given) return r;
+        return tp;
     }
 
     fn parsePostfixFrom(first: RExpr, start: int) -> RExpr {
@@ -4229,7 +4381,13 @@ ${
         let faulted: boolean = false;
         for (const d of tp.diags.slice(d0, tp.diags.length)) {
             const isErr: boolean = d.severity == Severity.Error;
-            if (faulted && isErr) {
+            if (d.code == "E-NEW-NOT-IN-SCRML") {
+                // s489-parse-i r1 (#2393 review HIGH-1 / LOW-2): a construction's refusal is kept, always —
+                // the construction was read whole (callee, arguments, the chain after it), so it is no
+                // cascade of an earlier fault, and it arms none (`faulted` unchanged). Only the meta
+                // checker, on visiting the construction, may replace it (newMark, withoutMetaJudgedNew).
+                ds = ds.concat([d]);
+            } else if (faulted && isErr) {
                 // a cascade report of the first fault: dropped
             } else if (d.code == "E-PROMISE-NOT-IN-SCRML") {
                 // s489-parse-g — §7.2.1 Amendment S489: "A `^{ }` body's free names are governed by its
@@ -9253,6 +9411,7 @@ ${
         const start: int = cur(tp).start;
         const nameTok: PTok = cur(tp);
         if (lifeAhead(tp)) return parseLifeType(tp);
+        if (waitingPromiseAhead(tp)) return waitingPromise(tp, start);           // s489-parse-i: `waiting Promise<T>`
         if (fnTypeAhead(tp)) return parseFnType(tp, start, false, false);        // s478 (s478-boot-fn-type)
         // s478-ruled-fn-types — §7.5 "Function types (S478)": `fn (x: T) => R`, the pure function
         // type; and the two retired spellings, `(…) -> R` and `fn(…)` with no `=>`, which are
@@ -9312,7 +9471,104 @@ ${
             const rest: RType = parseTypeBody(adv(r.tp));
             r = maybeType(rest.tp, start, tp.i, rest.t);
         }
+        if (isP(r.tp, "|") && !isWord(adv(r.tp), "not")) r = promiseUnion(r, start);   // s489-parse-i
         return r;
+    }
+
+    // s489-parse-i (#2386 review LOW-2) — §7.2.1 Amendment S489-b: `Promise` named as "a union member" is
+    // E-PROMISE-NOT-IN-SCRML, once, at `Promise` (and §34's row: "a union member"). The bootstrap's type
+    // system has `T | not` only, so a general union `A | B` is otherwise a cascade where a type is read
+    // (a parameter, a local, a field, a return type: the reader stops at the `|`) or one
+    // E-BOOTSTRAP-UNSUPPORTED (a `type` alias, parseTypeDecl). Here, at a `|` after a type that is not
+    // `| not`: the rest of the union is read as types (each member through parseTypeBody — its `[]`, its
+    // own `| not`, the members after it). If a member names `Promise` (`Promise<…>` — refused where it
+    // was read, promiseType — or a bare `Promise`, refused here: barePromises), the union is ONE refused
+    // type: TName("Promise<>"), which analyze resolves silently (no second report, no union refusal).
+    // A union with no `Promise` member is left exactly as before (the read is thrown away). Decided in
+    // the parser for a bare `Promise` member too: a user `type Promise` in a union is refused either
+    // way (the bootstrap has no general union), under this code (g-boot-promise-type-s489).
+    fn promiseUnion(r0: RType, start: int) -> RType {
+        let t: TP = r0.tp;
+        let members: AType[] = [r0.t];
+        for (;;) {
+            if (!(isP(t, "|") && !isWord(adv(t), "not"))) { break; }
+            const m: RType = parseTypeBody(adv(t));
+            members = members.concat([m.t]);
+            t = m.tp;
+        }
+        let named: boolean = false;
+        for (const m of members) {
+            if (promiseNamed(m)) named = true;
+        }
+        if (!named) return r0;
+        for (const m of members) {
+            for (const b of barePromises(m)) { t = promiseDiagAt(t, b.span); }
+        }
+        return mkT(t, start, ATypeK.TName("Promise<>"));
+    }
+
+    fn promiseDiagAt(tp: TP, sp: ASpan) -> TP {
+        const d: Diag = newDiag("E-PROMISE-NOT-IN-SCRML", promiseTypeMsg(), tp.file, sp);
+        return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: tp.diags.concat([d]), file: tp.file, ns: tp.ns, inFn: tp.inFn };
+    }
+
+    // Does `t` name `Promise` anywhere — `Promise<…>` (already refused, TName "Promise<>") or a bare
+    // `Promise` (TName "Promise", not yet judged)?
+    fn promiseNamed(t: AType) -> boolean {
+        return promiseTypes(t, true).length > 0;
+    }
+
+    // The bare `Promise` names in `t` (each judged by analyze resolveTypeName where it stands alone;
+    // inside a refused union or after `waiting` the parser reports it).
+    fn barePromises(t: AType) -> AType[] {
+        return promiseTypes(t, false);
+    }
+
+    // The `Promise` type names in `t`, through every part of a type: a bare `Promise`, and when `all`,
+    // a `Promise<…>` too.
+    fn promiseTypes(t: AType, all: boolean) -> AType[] {
+        return match t.k {
+            .TName(name: n) :> promiseName(t, n, all),
+            .TSeq(elem: e) :> promiseTypes(e, all),
+            .TMaybe(inner: i) :> promiseTypes(i, all),
+            .TLife(pre: a, post: b) :> promiseTypes(a, all).concat(promiseTypes(b, all)),
+            .TRefine(base: b) :> promiseTypes(b, all),
+            .TFn(params: ps, ret: r) :> promiseTypesFn(ps, r, all)
+        };
+    }
+
+    fn promiseName(t: AType, n: string, all: boolean) -> AType[] {
+        if (n == "Promise" || (all && n == "Promise<>")) return [t];
+        return [];
+    }
+
+    fn promiseTypesFn(ps: AType[], r: AType | not, all: boolean) -> AType[] {
+        let out: AType[] = [];
+        for (const p of ps) { out = out.concat(promiseTypes(p, all)); }
+        if (r is given) out = out.concat(promiseTypes(r, all));
+        return out;
+    }
+
+    // s489-parse-i (#2386 review LOW-3) — `waiting Promise<T>`: the form E-PROMISE-NOT-IN-SCRML's message
+    // steers to (`waiting T`) written around the refused type. One report, at `Promise` — `waiting` is
+    // the right word, `Promise` the fault: the type after `waiting` is read (`Promise<…>` refused where it
+    // is read, a bare `Promise` refused here, its `[]` / `| not` / union read on), and the whole is
+    // TName("Promise<>"), resolved silently. Before: `waiting` was read as an unknown type name and the
+    // `Promise<int>` after it as more parameters (E-TYPE-UNKNOWN + E-PARAM-TYPE-REQUIRED +
+    // E-BOOTSTRAP-UNSUPPORTED + E-BOOTSTRAP-REDECLARE). Only `waiting` then `Promise` on its line: any
+    // other `waiting T` is read as before (a `<host>` binding's `-> waiting T` is read by hostBindLine).
+    fn waitingPromiseAhead(tp: TP) -> boolean {
+        const w: PTok = cur(tp);
+        if (!isWord(tp, "waiting")) return false;
+        const p: PTok = peekAt(tp, 1);
+        return p.cls == TC.Ident && p.v == "Promise" && p.line == endLine(w);
+    }
+
+    fn waitingPromise(tp: TP, start: int) -> RType {
+        const r: RType = parseTypeBody(adv(tp));
+        let t: TP = r.tp;
+        for (const b of barePromises(r.t)) { t = promiseDiagAt(t, b.span); }
+        return mkT(t, start, ATypeK.TName("Promise<>"));
     }
 
     // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out): "`Promise`
@@ -9339,7 +9595,9 @@ ${
         const nameTok: PTok = cur(tp);
         let t: TP = diagAt(tp, "E-PROMISE-NOT-IN-SCRML", promiseTypeMsg(), nameTok);
         t = adv(adv(t));
-        let going = true;
+        // s489-parse-i (#2386 review NIT-2): an empty argument list `Promise<>` is read whole (no second
+        // report at the `>` — the refusal is the one fault)
+        let going = !isP(t, ">");
         for (; going; ) {
             const ty: RType = parseTypeAt(t, false);
             t = ty.tp;
@@ -12774,6 +13032,45 @@ ${
             if (keep) out = out.concat([d]);
         }
         return out;
+    }
+
+    // s489-parse-i r1 (#2393 review HIGH-1) — §7.2.1 Amendment S489-b "`^{ }` bodies": "A `new` whose
+    // callee is already `E-META-001` there … is that code, not also this one." The parser reports every
+    // construction E-NEW-NOT-IN-SCRML at `new` and never takes the report out (newMark); the meta checker,
+    // on VISITING a construction's `^new(callee)` mark, reports E-META-001 AT THE CALLEE when walking it
+    // refuses (meta.scrml fNew). This drops the parser's report for exactly those: a `new` (in `parsed`)
+    // with, in `later`, an E-META-001 of the same file starting where the callee does — right after the
+    // `new`, only white space (or a `(` — `new (Date)()`) between. Only fNew reports E-META-001 there: no
+    // other meta report starts at a callee, and outside a judged body nothing does. A construction the
+    // meta checker never visits (no such report) keeps its E-NEW — fail closed. `paths` / `srcs`: the
+    // files' names and texts (the driver's), parallel.
+    export fn withoutMetaJudgedNew(parsed: Diag[], later: Diag[], paths: string[], srcs: string[]) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of parsed) {
+            let keep = true;
+            if (d.code == "E-NEW-NOT-IN-SCRML") {
+                const k: int = paths.indexOf(d.file);
+                if (k >= 0) {
+                    for (const a of later) {
+                        if (keep && a.code == "E-META-001" && a.file == d.file && a.span.start >= d.span.end && onlyGapBefore(srcs[k], d.span.end, a.span.start)) keep = false;
+                    }
+                }
+            }
+            if (keep) out = out.concat([d]);
+        }
+        return out;
+    }
+
+    // Is src[from, to) white space and `(` only (withoutMetaJudgedNew)?
+    fn onlyGapBefore(src: string, from: int, to: int) -> boolean {
+        if (to > src.length) return false;
+        let i: int = from;
+        for (; i < to; ) {
+            const c: string = src.substring(i, i + 1);
+            if (!isSpaceCh(c) && c != "(") return false;
+            i = i + 1;
+        }
+        return true;
     }
 
     fn voidType(t: AType) -> boolean {
@@ -16711,7 +17008,12 @@ ${
     // as a markup position (ast.scrml metaOf).
     fn parseMetaNode(mp: MP) -> RNodeOne {
         const start: int = mp.pos;
-        const re: RExpr = parseMetaExpr(regionTP(mAdv(mp, 1), LexStop.Balanced), start, true);
+        // s489-parse-i: the run starts at the body's `{`; the `^` before it is put back as the run's first
+        // token, so a reader inside the body sees the `^{` it stands in, as in a logic run (newMarkAt)
+        const rt: TP = regionTP(mAdv(mp, 1), LexStop.Balanced);
+        const caret: PTok = { cls: TC.Other, v: "^", text: "^", start: start, end: start + 1, line: rt.toks[0].line, bad: "" };
+        const ct: TP = { toks: [caret].concat(rt.toks), i: 1, nid: rt.nid, diags: rt.diags, file: rt.file, ns: rt.ns, inFn: rt.inFn };
+        const re: RExpr = parseMetaExpr(ct, start, true);
         // a body that already reported its fault: the region's trailing report is its cascade (D29)
         let after: TP = expectRegionEnd(re.tp);
         if (re.tp.diags.length > mp.diags.length) after = re.tp;
@@ -20823,7 +21125,101 @@ ${
         // untrusted every enclosing expression ("not judged across a parse error"), so the twin's
         // type diagnostics were lost, or replaced (`1 / 0n` in a `-> int` was E-TYPE-031)
         for (const d of r.mp.diags) { if (d.severity == Severity.Error && d.code != "E-STMT-NO-EFFECT" && d.code != "E-BIGINT-NOT-IN-SCRML") errs = errs.concat([d.span]); }
-        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: r.mp.diags, nextId: r.mp.nid };
+        return { ast: { path: path, items: r.items, errs: errs, lines: lineStarts(src), dbFns: r.mp.dbFns, hosts: r.mp.hosts, pages: r.mp.pages, eps: r.mp.eps, first: firstId, tables: r.mp.tables, chans: r.mp.chans, onchs: r.mp.onchs }, diags: newMsgsInFile(r.mp.diags, src), nextId: r.mp.nid };
+    }
+
+    // s489-parse-i (#2386 review NIT-1) — E-NEW-NOT-IN-SCRML's host-specific suggestion (`new Map` → "a
+    // dictionary is a `map`", `new Date` → "no form yet for what `Date` makes", newMsgFor) presumes the
+    // bare callee names the HOST's constructor. A user declaration of that name (`type Map:struct = …`)
+    // makes it the user's, and the suggestion then misleads. The parser has no scope, but it has the
+    // file's text: where the file DECLARES the callee's name (declaredInFile — after `type`, `function`,
+    // `fn`, `const`, `let`, an import list's name or `as` alias, a parameter `Map: T`), the message gives
+    // the general forms (true whatever the name is bound to). A name declared in another file reaches
+    // this one only through an import, which declares it here. Any other mention — a read (`Date.now()`),
+    // a comment — is the host's name and keeps the suggestion. Not told apart: a local of the name in
+    // another function than the `new`'s (the general forms there too — they hold either way). The code,
+    // its span and its one report are unchanged; only the message's suggestion.
+    fn newMsgsInFile(ds: Diag[], src: string) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of ds) {
+            const n: string = d.code == "E-NEW-NOT-IN-SCRML" ? identAfter(src, d.span.end) : "";
+            // (the message test is a guard, not a decision: parseNew's message is newMsgFor of the bare
+            // Ident after `new` — the name identAfter reads — or newMsgFor(""), which is rewritten to itself)
+            if (n != "" && d.message == newMsgFor(n) && d.message != newMsgFor("") && declaredInFile(src, n)) {
+                out = out.concat([newDiag(d.code, newMsgFor(""), d.file, d.span)]);
+            } else {
+                out = out.concat([d]);
+            }
+        }
+        return out;
+    }
+
+    // The identifier that starts after the white space at `at` ("" — none).
+    fn identAfter(src: string, at: int) -> string {
+        let i: int = at;
+        for (; i < src.length && isSpaceCh(src.substring(i, i + 1)); ) { i = i + 1; }
+        if (!isIdentStartCh(src.substring(i, i + 1))) return "";
+        let j: int = i;
+        for (; j < src.length && isIdentCh(src.substring(j, j + 1)); ) { j = j + 1; }
+        return src.substring(i, j);
+    }
+
+    // Is the word `n` declared in `src` — written where a declaration names it?
+    fn declaredInFile(src: string, n: string) -> boolean {
+        let i: int = src.indexOf(n);
+        for (; i >= 0; ) {
+            const before: string = i > 0 ? src.substring(i - 1, i) : "";
+            const after: string = src.substring(i + n.length, i + n.length + 1);
+            if (!isIdentCh(before) && !isIdentCh(after) && declaresAt(src, i, i + n.length)) return true;
+            i = src.indexOf(n, i + 1);
+        }
+        return false;
+    }
+
+    // Is the word at [at, end) a declared name: after a declaring word, in an import list, or a parameter?
+    fn declaresAt(src: string, at: int, end: int) -> boolean {
+        const w: string = wordBefore(src, at);
+        if (w == "type" || w == "function" || w == "fn" || w == "const" || w == "let" || w == "as") return true;
+        const p: string = charBefore(src, at);
+        if ((p == "(" || p == ",") && charAfter(src, end) == ":") return true;
+        return inImportList(src, at);
+    }
+
+    // The word that ends right before the white space before `at` ("" — none).
+    fn wordBefore(src: string, at: int) -> string {
+        let j: int = at;
+        for (; j > 0 && isSpaceCh(src.substring(j - 1, j)); ) { j = j - 1; }
+        let i: int = j;
+        for (; i > 0 && isIdentCh(src.substring(i - 1, i)); ) { i = i - 1; }
+        return src.substring(i, j);
+    }
+
+    // The first character before `at` that is not white space ("" — none).
+    fn charBefore(src: string, at: int) -> string {
+        let j: int = at;
+        for (; j > 0 && isSpaceCh(src.substring(j - 1, j)); ) { j = j - 1; }
+        if (j == 0) return "";
+        return src.substring(j - 1, j);
+    }
+
+    // The first character from `at` on that is not white space ("" — none).
+    fn charAfter(src: string, at: int) -> string {
+        let j: int = at;
+        for (; j < src.length && isSpaceCh(src.substring(j, j + 1)); ) { j = j + 1; }
+        return src.substring(j, j + 1);
+    }
+
+    // Does `at` stand in an `import { … }` list: back to a `{` over names, `,` and white space only,
+    // with the word `import` before it?
+    fn inImportList(src: string, at: int) -> boolean {
+        let j: int = at;
+        for (; j > 0 && importListCh(src.substring(j - 1, j)); ) { j = j - 1; }
+        if (j == 0 || src.substring(j - 1, j) != "{") return false;
+        return wordBefore(src, j - 1) == "import";
+    }
+
+    fn importListCh(c: string) -> boolean {
+        return isIdentCh(c) || isSpaceCh(c) || c == ",";
     }
 
     // s487-parse-fixes (#2259 review LOW-1) — the parser's reports leave it as written. A found

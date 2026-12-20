@@ -159,13 +159,12 @@ describe("the refusals-table `new X(…)` row is retired (the parser names the c
   });
 });
 
-describe("INTERIM — `^{ }` body (§7.2.1 Amendment S489-b: a `new` whose callee is E-META-001 there is that code only)", () => {
-  // The parser reads a construction into a placeholder that keeps no callee, so the meta checker cannot see
-  // that `Date` is a free name there; the construction is refused as E-NEW-NOT-IN-SCRML instead (one report,
-  // fails closed). Owed: g-boot-new-meta-free-callee-s489.
-  test("`^{ const d = new Date(); }` — one report (E-NEW, where the SPEC names E-META-001)", () => {
+describe("`^{ }` body (§7.2.1 Amendment S489-b: a `new` whose callee is E-META-001 there is that code only)", () => {
+  // s489-parse-i (g-boot-new-meta-free-callee-s489): the parser keeps the callee in the tree inside a `^{ }`
+  // body, and the meta checker judges it as the name read it is (slice-m4/parse-i-s489.test.js has the rest).
+  test("`^{ const d = new Date(); }` — E-META-001 at `Date`, not also E-NEW", () => {
     const src = P("<n:int=1/>\n^{\n    const d = new Date();\n    emit(\"<p>x</p>\");\n}\n<p>y</p>");
-    expect(shown(src)).toEqual([NEW + "@new"]);
+    expect(shown(src)).toEqual(["E-META-001@Date"]);
   });
   test("`new Promise` there stays E-META-001 (unchanged)", () => {
     const src = P("<n:int=1/>\n^{\n    const d = new Promise((r) => r(1));\n    emit(\"<p>x</p>\");\n}\n<p>y</p>");

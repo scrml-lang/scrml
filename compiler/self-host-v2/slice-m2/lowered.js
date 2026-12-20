@@ -83,8 +83,11 @@ export function frontEnd(mods, files, entry, opts = {}) {
   // absolute path), which a build with no `<program>` reads route files against (§40.8 "anywhere in
   // their path"); without one, keyBase (the root under the project root) is read, as before.
   const tp = mods.analyze.analyzeSources(asts, files.map((f) => ({ path: f.path, src: f.src })), entry, opts.keyBase ?? "", opts.routeBase ?? opts.keyBase ?? "", next);
+  // s489-parse-i r1 — a `new` in a `^{ }` body whose callee the meta checker refused (E-META-001 at the
+  // callee, meta.scrml fNew) is that code, not also E-NEW-NOT-IN-SCRML (parse.scrml withoutMetaJudgedNew)
+  const parseDiagsM = mods.parse.withoutMetaJudgedNew(linked.diags, tp.diags, files.map((f) => f.path), files.map((f) => f.src));
   // s469 — a statement a later phase refuses is not also E-STMT-NO-EFFECT (parse.scrml withoutRefusedNoEffect)
-  const parseDiags0 = mods.parse.withoutRefusedNoEffect(linked.diags, tp.diags);
+  const parseDiags0 = mods.parse.withoutRefusedNoEffect(parseDiagsM, tp.diags);
   // s473 D28 — the named-refusal table (refusals.scrml): in a file that already fails, a construct
   // the bootstrap does not build is reported by name and the generic cascade it caused is dropped.
   // Re-label only: it never adds an error to a file that had none (Core is lowered from `tp` as before).
