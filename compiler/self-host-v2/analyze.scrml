@@ -2329,7 +2329,11 @@ ${
         const v: AAttrValue = d.own;
         return match v {
             .Quoted(v: x) :> Type.Str,
-            .Dur(text: x) :> Type.Str,
+            // s489 lane s489-analyze-j (#2380 review LOW-1): unreachable — the parser reads a DURATION only as an
+            // attribute's value, never a declaration's own value (parse.scrml parseAttrValue, `!decl &&
+            // isDurationAttr`; `<t=500ms/>` is E-PARSE-EXPR). Were it reached, no type is claimed (a duration is no
+            // string): the declaration is `ownOpen`, refused by name where a type names it (fail closed).
+            .Dur(text: x) :> not,
             .NoValue :> not,
             .Braced(b: x) :> not,
             .Bare(e: e) :> literalType(e),
@@ -11134,7 +11138,7 @@ ${
     // initializers, markup, `if=` / `in=` values — not in the bootstrap (HostNo).
     type HostCtx:enum = { HostNo, HostOk, HostPure }
 
-    type LocalB:struct = { name: string, s: Sym, ty: Type | not, mutable: boolean, narrowed: InstRef | not, nDecl: Sym | not, fresh: boolean, via: string, foreign: boolean, objAt: int }   // s473 `fresh`: a `const` bound to an object / array literal — scrml data, never a host value (the plain-logic sink judgment); s476 `via`: why a loop binder has no type ("" = no reason recorded — srcWhy)
+    type LocalB:struct = { name: string, s: Sym, ty: Type | not, mutable: boolean, narrowed: InstRef | not, nDecl: Sym | not, fresh: boolean, via: string, foreign: boolean, obj: AExpr | not }   // s489 `obj`: the object literal an unannotated local holds (resolveLocal, dynamicKeyWrite); s473 `fresh`: a `const` bound to an object / array literal — scrml data, never a host value (the plain-logic sink judgment); s476 `via`: why a loop binder has no type ("" = no reason recorded — srcWhy)
     type RowB:struct = { bind: Sym, ty: Type | not, via: string }
     // `@name` narrowed by an enclosing `given c = @name :> { … }` (§66.7.5, O56
     // RULED S435: "A direct `@handle.field = …` inside the narrowed block is
@@ -11431,7 +11435,7 @@ ${
     }
 
     fn withRow(env: Env, row: RowB, name: string, hs: HandleInfo[]) -> Env {
-        const l: LocalB = { name: name, s: row.bind, ty: row.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: row.via, foreign: false, objAt: -1 };
+        const l: LocalB = { name: name, s: row.bind, ty: row.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: row.via, foreign: false, obj: not };
         return { g: env.g, file: env.file, ctx: env.ctx, locals: env.locals.concat([l]), rows: env.rows.concat([row]),
                  handles: env.handles.concat(hs), inRenders: env.inRenders, narrows: env.narrows, present: env.present, host: env.host, own: env.own, inEffect: env.inEffect, fx: env.fx, lift: env.lift, nest: env.nest };
     }
@@ -12192,7 +12196,7 @@ ${
                     }
                 }
                 st = addAnnot(st, rs.s, pty);
-                env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+                env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
             }
         }
         const blk: ABlock | not = lambdaBlock(lam);
@@ -18329,7 +18333,7 @@ ${
             st = rs.st;
             syms = syms.concat([rs.s]);
             if (ty is given) st = addAnnot(st, rs.s, ty);
-            env2 = withLocal(env2, { name: pn, s: rs.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+            env2 = withLocal(env2, { name: pn, s: rs.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
         }
         const blk: ABlock | not = lambdaBlock(lam);
         if (blk is given) return resolveBlockLambda(env, lam, blk, ty, want, st0);
@@ -18385,7 +18389,7 @@ ${
                 }
             }
             if (pty is given) st = addAnnot(st, rs.s, pty);
-            env2 = withLocal(env2, { name: p.name, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+            env2 = withLocal(env2, { name: p.name, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
         }
         st = addValue(st, lam.nid, ValueFact.VLambda(syms, not));
         return lamBlockValue(env, env2, lam, body, want, "a tape method's callback", st);
@@ -18461,7 +18465,10 @@ ${
             if (want.pure) return diagX(env, lam, "E-BOOTSTRAP-UNSUPPORTED", what + " as a value of the PURE function type `" + fnTypeName(want.ps, want.ret, want.pure, want.err) + "` is not in the bootstrap (INTERIM — the bootstrap checks §48's prohibitions on a `fn` declaration's body, not an arrow's, so it cannot prove this one keeps the `fn` contract). Declare a `fn` and name it here", st0);
         }
         let st: AS = st0;
-        let env2: Env = withLam(noNarrows(sealEvent(env)));     // s489 lane s489-analyze-i: a lambda body
+        // s489 lane s489-analyze-j (#2380 review LOW-2): no withLam here — `env2` reaches the body only through
+        // lamBlockValue (a block body) or `withFx(env2, lamFailCtx())` (an expression body), each of which sets the
+        // lambda's own failure context (lamFailCtx, `lam: true`); the parameters' types resolve without it.
+        let env2: Env = noNarrows(sealEvent(env));
         let syms: Sym[] = [];
         let pts: Type[] = [];
         let typed = true;
@@ -18503,7 +18510,7 @@ ${
             } else {
                 typed = false;
             }
-            env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+            env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
             i = i + 1;
         }
         let wantRet: Type | not = not;
@@ -20841,29 +20848,112 @@ ${
     // object by key — `const o = {}; o[k] = v;` … SHALL be a compile error, E-DYNAMIC-KEY-NOT-IN-SCRML, reported once,
     // at the write's `[`, where the key is not a literal and the receiver is an object value the program built (an
     // object literal, or a value of a struct type). The message SHALL name the `map` form."
-    // This one: the receiver a local bound, unannotated, to an object literal (LocalB.objAt). The literal has no
+    // This one: the receiver a local bound, unannotated, to an object literal (LocalB.obj). The literal has no
     // struct type to be built as — the same fault, seen first — so its E-TYPE-STRUCT-CONTEXT is dropped and the fault
     // is reported once (it was E-TYPE-STRUCT-CONTEXT at `{}` + E-WRITE-NOT-GRANTED at the write, or
     // E-LOGIC-EXECUTABLE-SINK there for a `let`). A receiver of a struct type is judged where its write is
     // (walkLocalPart, resolvePositionWrite — dynamicKeyMsg). Not here: a literal key (`o["a"] = v`, not decided by the
     // ruling), a write through more than the one index (`o[k].f = v`), a receiver that is not such a local (a tape;
     // a host value — §5.2's sink judgement stays the floor there).
+    // s489 lane s489-analyze-j (#2380 review LOW-3) — also: an alias of such a local (`const p = o; p[k] = v`), a field
+    // of its literal that is itself an object literal (`o.a[k] = v` — heldObjectLiteral), and a declaration's
+    // instance with no own value (`@cfg[k] = v` on a `<program>`-body `:struct` cell — instanceKeyWhy). One report
+    // each; the receiver literal's E-TYPE-STRUCT-CONTEXT is dropped as above. Not here: a compound write (`o[k] += 1`)
+    // and `o[k]++`, refused earlier by name (not in the bootstrap's slice), so never judged as a write.
     // =========================================================================
     fn dynamicKeyWrite(env: Env, e: AExpr, target: AExpr, value: AExpr, st: AS) -> AS | not {
         const it: IndexTarget | not = indexTarget(target);
         if (it is not) return not;
         const ix: AExpr = it.index;
         if (literalKey(ix)) return not;
-        const n: string = exprName(it.seq);
-        if (n == "") return not;
-        const l: LocalB | not = lookupLocal(env, n);
-        if (l is not) return not;
-        if (l.objAt < 0) return not;
-        let st2: AS = dropStructCtx(st, env.file, l.objAt);
-        st2 = resolveExpr(env, it.seq, not, st2).st;      // the local's appearance (a read of its name)
+        const at: string = placeKey(it.seq);
+        let why: string = "";
+        let st2: AS = st;
+        const lit: AExpr | not = heldObjectLiteral(env, it.seq);
+        if (lit is given) {
+            // the receiver's literal has no struct type to be built as — the same fault (above). A literal it is a
+            // field of keeps its own E-TYPE-STRUCT-CONTEXT (`o` in `o.a[k] = v` is still built with no type).
+            st2 = dropStructCtx(st2, env.file, lit.span.start);
+            why = "`" + at + "` holds an object literal";
+        } else {
+            why = instanceKeyWhy(env, it.seq);
+        }
+        if (why == "") return not;
+        const root: AExpr | not = partRootName(it.seq);
+        if (root is given) st2 = resolveExpr(env, root, not, st2).st;      // the local's appearance (a read of its name)
+        if (root is not) st2 = resolveExpr(env, it.seq, not, st2).st;      // the cell's appearance
         st2 = resolveExpr(env, ix, not, st2).st;
         st2 = dynamicKeyValue(env, value, st2);
-        return addDiag(st2, env.file, mkSpan(it.seq.span.end, target.span.end), "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(n + "[…] = …", "`" + n + "` holds an object literal"));
+        return addDiag(st2, env.file, mkSpan(it.seq.span.end, target.span.end), "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(at + "[…] = …", why));
+    }
+
+    // s489 lane s489-analyze-j (#2380 review LOW-3) — the object literal `recv` holds, where the program built it: a
+    // local bound, unannotated, to one (LocalB.obj — through an alias too, `const p = o`), or a field of such a literal
+    // reached by name (`o.a`, `o.a.b` — the field's value as the literal writes it, itself an object literal). Not: a
+    // step through an index or a call, a field the literal does not write, a literal with a spread (the spread may
+    // write the field).
+    fn heldObjectLiteral(env: Env, recv: AExpr) -> AExpr | not {
+        const v: SinkView = sinkView(recv);
+        if (v.kind == 1) {
+            const l: LocalB | not = lookupLocal(env, v.name);
+            if (l is not) return not;
+            return l.obj;
+        }
+        if (v.kind != 2) return not;
+        const o: AExpr | not = v.obj;
+        if (o is not) return not;
+        const outer: AExpr | not = heldObjectLiteral(env, o);
+        if (outer is not) return not;
+        let found: AExpr | not = not;
+        for (const p of sinkView(outer).props) {
+            if (p.spread) return not;
+            if (p.name == v.name) found = p.value;
+        }
+        if (found is not) return not;
+        if (sinkView(found).kind != 6) return not;
+        return found;
+    }
+
+    // s489 lane s489-analyze-j (#2380 review LOW-3) — `@x[k] = v` where `@x` is a declaration's instance whose value
+    // is its fields (no own value): a `<program>`-body `:struct` cell (one value, §66.13.3), a `single` declaration.
+    // That instance is a value of the declaration's struct type (§14.3: "a value of a struct type"), not a host value
+    // — the §5.2 computed-key sink judgement, which does not read it as scrml-typed, is not the code for it. So is an
+    // `as=` handle's instance (`@c[k]`) and a `given`-narrowed one (`@c[k]`, or the narrowing local `c[k]`). A cell or
+    // own value with a written type is judged where its write is (resolvePositionWrite). "" when not.
+    fn instanceKeyWhy(env: Env, recv: AExpr) -> string {
+        const v: SinkView = sinkView(recv);
+        if (v.kind == 1) {
+            const l: LocalB | not = lookupLocal(env, v.name);
+            if (l is not) return "";
+            const ld: Sym | not = l.nDecl;
+            if (l.narrowed is not || ld is not) return "";
+            return fieldsInstanceWhy(env, "`" + v.name + "`", ld);
+        }
+        if (v.kind != 10) return "";
+        const n: string = v.name;
+        if (ownFieldIndex(env, n) >= 0) return "";
+        const nb: NarrowB | not = lookupNarrow(env, n);
+        if (nb is given) return fieldsInstanceWhy(env, "`@" + n + "`", nb.iDecl);
+        // a conditional handle not narrowed here is `T | not` — its read is refused first (E-DECL-HANDLE-NOT-NARROWED);
+        // its write stays on the existing path (no second report at the receiver)
+        const h: HandleInfo | not = lookupHandle(env, n);
+        if (h is given && h.conditional) return "";
+        if (h is given) return fieldsInstanceWhy(env, "`@" + n + "`", h.target);
+        const pi: DeclInfo | not = programInfo(env);
+        if (pi is given && fieldIndex(pi, n) >= 0) return "";
+        const xd: DeclSrc | not = visibleDecl(env, n);
+        if (xd is not) return "";
+        if (xd.isProgram || ownFieldOf(xd.info) >= 0) return "";
+        return "`@" + n + "` is the instance of `<" + xd.info.sym.hint + ">`, a struct value";
+    }
+
+    // An instance (`shown`) of the declaration `d` whose value is its fields (no own value): why it is a struct value;
+    // "" for an own-valued declaration (its instance is that one value) or one not found.
+    fn fieldsInstanceWhy(env: Env, shown: string, d: Sym) -> string {
+        const ds: DeclSrc | not = findDeclSrc(env.g, d);
+        if (ds is not) return "";
+        if (ds.isProgram || ownFieldOf(ds.info) >= 0) return "";
+        return shown + " is an instance of `<" + ds.info.sym.hint + ">`, a struct value";
     }
 
     // Where a refused part write is reported: the target, or (E-DYNAMIC-KEY-NOT-IN-SCRML, §14.3 "at the write's `[`")
@@ -25191,7 +25281,7 @@ ${
     fn eventHandler(env: Env, b: ABlock, ev: string, ifv: string, st0: AS) -> AS {
         const rs: RSym = mint(reservedName(st0, env.file, b.span, ev), ev);
         const st: AS = addValue(rs.st, b.nid, ValueFact.VLambda([rs.s], not));
-        const env2: Env = withLocal(withLift(env, LiftCtx.NoLift), { name: ev, s: rs.s, ty: not, mutable: false, narrowed: not, nDecl: not, fresh: false, via: eventVia() + ifv, foreign: false, objAt: -1 });
+        const env2: Env = withLocal(withLift(env, LiftCtx.NoLift), { name: ev, s: rs.s, ty: not, mutable: false, narrowed: not, nDecl: not, fresh: false, via: eventVia() + ifv, foreign: false, obj: not });
         return loopChecks(env.file, b, resolveBlock(env2, b, st));
     }
 
@@ -25230,7 +25320,7 @@ ${
         let any: boolean = false;
         for (const l of env.locals) {
             if (isEventLocal(l) && !isSealedEvent(l)) {
-                ls = ls.concat([{ name: l.name, s: l.s, ty: l.ty, mutable: l.mutable, narrowed: l.narrowed, nDecl: l.nDecl, fresh: l.fresh, via: eventSealedVia() + l.via.substring(eventVia().length), foreign: l.foreign, objAt: l.objAt }]);
+                ls = ls.concat([{ name: l.name, s: l.s, ty: l.ty, mutable: l.mutable, narrowed: l.narrowed, nDecl: l.nDecl, fresh: l.fresh, via: eventSealedVia() + l.via.substring(eventVia().length), foreign: l.foreign, obj: l.obj }]);
                 any = true;
             } else {
                 ls = ls.concat([l]);
@@ -27891,7 +27981,7 @@ ${
         const rb: RSym = mint(reservedName(fnArmBinderCellClash(env, b, st0), env.file, b.span, b.name), b.name);   // s487-q11q12 (Q11): an arm binder named like a cell
         const st: AS = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 2);   // s480: W-UNUSED-BINDING (§7.3.5)
         if (b.name == "_") return { env: env, st: st };
-        return { env: withLocal(env, { name: b.name, s: rb.s, ty: Type.Named(err), mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 }), st: st };
+        return { env: withLocal(env, { name: b.name, s: rb.s, ty: Type.Named(err), mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not }), st: st };
     }
 
     // §18.2's message at a failable site (a `!{}` arm, a `match` on a failable result).
@@ -27969,7 +28059,7 @@ ${
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let ty: Type | not = not;
             if (i < fs.length) ty = fs[i].ty;
-            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
             i = i + 1;
         }
         return { env: env, st: st };
@@ -27998,7 +28088,7 @@ ${
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let t: Type | not = not;
             if (i == 0) t = ty;
-            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: t, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: t, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
             i = i + 1;
         }
         return { env: env, st: st };
@@ -30420,12 +30510,18 @@ ${
             const fty: Type | not = ri.x.ty;
             if (fty is given) st = addAnnot(st, rs.s, fty);
         }
-        // s489 lane s489-analyze-i — `objAt`: an unannotated local bound to an object literal (`const o = {}`) — the
-        // literal's start, where its E-TYPE-STRUCT-CONTEXT stands; a key-indexed write of the local is
-        // E-DYNAMIC-KEY-NOT-IN-SCRML instead (dynamicKeyWrite)
-        let objAt: int = -1;
-        if (annot is not && sinkView(init).kind == 6) objAt = init.span.start;
-        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: !mutable && sinkFreshInit(init), via: "", foreign: fi is given && annot is not, objAt: objAt };
+        // s489 lane s489-analyze-i — `obj`: an unannotated local bound to an object literal (`const o = {}`) — the
+        // literal, whose E-TYPE-STRUCT-CONTEXT stands at its start; a key-indexed write of the local is
+        // E-DYNAMIC-KEY-NOT-IN-SCRML instead (dynamicKeyWrite).
+        // s489 lane s489-analyze-j (#2380 review LOW-3) — an unannotated local bound to such a local (`const p = o`)
+        // holds the same literal: the same object, so `p[k] = v` is the same write.
+        let obj: AExpr | not = not;
+        if (annot is not && sinkView(init).kind == 6) obj = init;
+        if (annot is not && sinkView(init).kind == 1) {
+            const al: LocalB | not = lookupLocal(env, exprName(init));
+            if (al is given) obj = al.obj;
+        }
+        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: !mutable && sinkFreshInit(init), via: "", foreign: fi is given && annot is not, obj: obj };
         return { env: withLocal(env, l), st: st };
     }
 
@@ -30465,7 +30561,7 @@ ${
         const rs: RSym = mint(reservedName(st, env.file, s.span, name), name);
         st = addBind(rs.st, s.nid, BindFact.BGiven(rs.s, inst));
         const narrowed: InstRef = InstRef.Narrowed(rs.s);
-        const l: LocalB = { name: name, s: rs.s, ty: rs0.x.ty, mutable: false, narrowed: narrowed, nDecl: iDecl, fresh: false, via: "", foreign: false, objAt: -1 };
+        const l: LocalB = { name: name, s: rs.s, ty: rs0.x.ty, mutable: false, narrowed: narrowed, nDecl: iDecl, fresh: false, via: "", foreign: false, obj: not };
         let inner: Env = withLocal(env, l);
         // the subject handle itself is narrowed inside the block too (§66.7.5)
         const hn: string = atName(subject);
@@ -30557,7 +30653,7 @@ ${
         let lty: Type | not = lr.elem;
         if (lty is given) lty = Type.Seq(lty, fixedSeq());
         if (annot is given) lty = annot;
-        const l: LocalB = { name: b.name, s: rs.s, ty: lty, mutable: b.mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 };
+        const l: LocalB = { name: b.name, s: rs.s, ty: lty, mutable: b.mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not };
         return { env: withLocal(env, l), st: st };
     }
 
@@ -31154,7 +31250,7 @@ ${
             lty = annot;
             st = addAnnot(st, rs.s, annot);
         }
-        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 };
+        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not };
         return { env: withLocal(env, l), st: st };
     }
 
@@ -31249,7 +31345,7 @@ ${
         let via: string = "";
         const ix: AExpr | not = iterOfExpr(src);
         if (rx.x.ty is not && ix is given) via = srcWhy(env, ix, st);
-        const l: LocalB = { name: b.name, s: rb.s, ty: rx.x.ty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: via, foreign: false, objAt: -1 };
+        const l: LocalB = { name: b.name, s: rb.s, ty: rx.x.ty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: via, foreign: false, obj: not };
         const benv: Env = withLocal(env, l);
         // s474 — the header `key` (§17.4b): read in the body's scope (it reads
         // the binder), once per iteration — into a local minted HERE (lower
@@ -41824,7 +41920,7 @@ ${
                 const rs: RSym = mint(st, fd.sym.hint);
                 st = rs.st;
                 ps = ps.concat([rs.s]);
-                env = withLocal(env, { name: fd.sym.hint, s: rs.s, ty: fd.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+                env = withLocal(env, { name: fd.sym.hint, s: rs.s, ty: fd.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
             }
             // s483 (Q21 lane 2): the field locals the clause reads are its parameters (BInv)
             st = addBind(st, iv.nid, BindFact.BInv(ps));
@@ -43796,7 +43892,7 @@ ${
                     const b: ARuleBind = gb.b;
                     const rb: RSym = mint(reservedName(st, renv.file, b.span, b.name), b.name);
                     st = addBind(rb.st, b.nid, BindFact.BBind(rb.s));
-                    env = withLocal(env, { name: b.name, s: rb.s, ty: gb.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+                    env = withLocal(env, { name: b.name, s: rb.s, ty: gb.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
                 }
                 st = resolveNodes(env, [gs.node], st);
             }
@@ -43897,7 +43993,7 @@ ${
             // placeholder is not a type the sink judgment may trust (fail closed)
             let lty: Type | not = not;
             if (proven) lty = pty;
-            env = withLocal(env, { name: p.name, s: rs.s, ty: lty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
+            env = withLocal(env, { name: p.name, s: rs.s, ty: lty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not });
         }
         st = resolveBlock(env, fs.f.body, st);
         st = loopChecks(fs.info.file, fs.f.body, st);     // s469: §49.4 loop control (a function body is a boundary)
@@ -44037,7 +44133,7 @@ ${
         const kc: ConstInfo | not = constNamed(env.g, env.file, name);
         if (kc is not) return not;
         if (!kc.mutable || !kc.ok) return not;
-        return { name: name, s: kc.sym, ty: kc.ty, mutable: true, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 };
+        return { name: name, s: kc.sym, ty: kc.ty, mutable: true, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not };
     }
 
     // s479 — the judgements a write of a file-scope `let` takes where it stands (the
