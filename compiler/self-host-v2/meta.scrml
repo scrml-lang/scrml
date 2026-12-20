@@ -56,7 +56,7 @@ ${
              AAttrValue, AAttr, AElem, ANode, ANodeK, ADeclAttr, AStateChild, ADeclChild, ADecl, AValArg, AValidator,
              AProgram, AItem, AItemK, AConst, FileAst, Diag, ASql,
              AHow, AHandled, AArm, APat, ABind, AArmBody, AFail, AFor, AForHead, AIterSrc, ALift, AForeign, IfForm,
-             AMeta, metaOf, metaCallee, mkSpan, newDiag, patAlts } from "./ast.scrml";
+             AMeta, metaOf, metaCallee, mkSpan, newDiag, patAlts, newMarkName } from "./ast.scrml";
     import { Fragment, FragLim, parseFragment } from "./parse.scrml";
     import { emitNsHtml, emitFoldName, emitStandardElement, emitAttrNameVerdict, emitAttrValueVerdict,
              emitNamedValueVerdict, emitChildNs } from "./emit-gate.scrml";
@@ -2047,6 +2047,8 @@ ${
             // a nested block: walked as part of this one (it sees this body's locals)
             return fBlock(env, fxSet(x, "nested", e.span, ""), m.body, []);
         }
+        const nw: AExpr[] = newMarkArgs(e);
+        if (nw.length == 2) return fNew(env, x, e, nw[0], nw[1]);
         const k: AExprK = e.k;
         return match k {
             .Name(name: n) :> fName(env, x, n, e.span),
@@ -2145,6 +2147,42 @@ ${
         }
         if (env.cells.indexOf(n) >= 0) return fxBad(x, "`" + n + "` is a cell of the program, read here as a bare name — a `^{}` body reaches a cell as `@" + n + "` (or, in a runtime block, `meta.get(\"" + n + "\")`), never as a captured binding (§22.12). " + allowedSet(), span);
         return fxBad(x, "`" + n + "` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive. " + allowedSet() + hostHint(n), span);
+    }
+
+    // s489-parse-i (g-boot-new-meta-free-callee-s489) — a `new X(…)` construction in the body: parse.scrml
+    // keeps it as the reserved call `^new(callee, "message")` (ast.scrml newMarkName) and leaves its one
+    // report here. §7.2.1 Amendment S489-b "`^{ }` bodies": "A `new` whose callee is already `E-META-001`
+    // there — a free name (`new Date()`, §22.12) or a primitive (`new meta.emit(…)`) — is that code, not
+    // also this one. Any other `new` in a `^{ }` body is this code." So: a callee rooted at a meta primitive
+    // (`emit`, `reflect`, `meta`, `compiler` — not a local of that name) is E-META-001 at the callee; else
+    // the callee is walked as the read it is (fName / fMember / fIndex: a free name, a computed key is
+    // E-META-001 there, with its message); when that walk refuses nothing, E-NEW-NOT-IN-SCRML at `new` (the construction's first
+    // three characters), with the parser's message. The arguments are not judged (as outside a body: the
+    // construction is a placeholder there). Either report refuses the block (staticDiags).
+    fn fNew(env: MEnv, x: FX, e: AExpr, callee: AExpr, msg: AExpr) -> FX {
+        const root: string = rootName(callee);
+        if (root != "" && !inScope(x, root) && isPrimitive(root)) return fxBad(x, "the meta primitive `" + root + "` is constructed with `new` here — the primitives are reached only as direct callees (`emit(…)`, `reflect(T)`, `meta.get(…)`), never as a constructor. " + allowedSet(), callee.span);
+        const before: int = x.f.bad.length;
+        const y: FX = fExpr(env, x, callee);
+        if (y.f.bad.length > before) return y;
+        const s: string | not = strLit(msg);
+        let text: string = "`new` is not scrml (§7.2.1)";
+        if (s is given) text = s;
+        return fxCoded(y, "E-NEW-NOT-IN-SCRML", text, mkSpan(e.span.start, e.span.start + 3));
+    }
+
+    // The arguments of parse's reserved `^new(…)` call ([] — `e` is not one).
+    fn newMarkArgs(e: AExpr) -> AExpr[] {
+        return match e.k {
+            .Call(callee: c, args: xs) :> newMarkCallArgs(c, xs),
+            // no-default-arm: one question of an expression — is it parse's kept `new`
+            _ :> []
+        };
+    }
+
+    fn newMarkCallArgs(c: AExpr, xs: AExpr[]) -> AExpr[] {
+        if (primName(c) == newMarkName()) return xs;
+        return [];
     }
 
     fn hostHint(n: string) -> string {

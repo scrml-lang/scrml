@@ -940,6 +940,18 @@ ${
 
     export fn metaCallee() -> string { return "^"; }
 
+    // s489-parse-i — a `new X(…)` construction inside a `^{ }` body keeps its callee (§7.2.1 Amendment
+    // S489-b "`^{ }` bodies": "A `new` whose callee is already `E-META-001` there — a free name (`new
+    // Date()`, §22.12) or a primitive (`new meta.emit(…)`) — is that code, not also this one. Any other
+    // `new` in a `^{ }` body is this code"). Whether a name is free there is the meta checker's (it holds
+    // the body's scopes and the captured bindings), so the parser leaves the question in the tree: the
+    // reserved call `^new(callee, message)` — no identifier can spell `^new` — whose first argument is the
+    // callee expression (`Date`, `Intl.NumberFormat`, `X[k]`, `(g)`) and whose second is the
+    // E-NEW-NOT-IN-SCRML message as a string literal (parse.scrml parseNew / newMark / newMarkAt). It stands only inside a `^{ }` body, which
+    // meta.scrml replaces before any other pass reads the tree (meta.scrml fNew judges it: E-META-001 at
+    // the callee, else E-NEW-NOT-IN-SCRML at `new`; either way the block is refused).
+    export fn newMarkName() -> string { return "^new"; }
+
     export fn metaOf(e: AExpr) -> AMeta | not {
         return match e.k {
             .Call(callee: c, args: xs) :> metaOfCall(e, c, xs),
