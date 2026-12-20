@@ -33,21 +33,26 @@ const P = (body) => `<program>\n${body}\n</program>\n`;
 const L = (body) => P(`\${\n${body}\n}\n<p>x</p>`);
 
 // ---- (1) #2386 review LOW-1: the two surviving mutants ----
-describe("a `<` on the NEXT line is no `Promise` type argument (promiseTypeAhead's line test)", () => {
-  test("markup after a bare `Promise` alias is markup (`type Q = Promise⏎<p class=\"a\">x</p>`)", () => {
-    // read as a type argument, `<p` would take `class` for the list's end: a third report
-    expect(errs(P("    type Q = Promise\n    <p class=\"a\">x</p>")).map((d) => d.code)).toEqual(["E-STMT-MISSING-SEMICOLON", PROM]);
-  });
+describe("a `<` on the NEXT line is no `Promise` type argument (promiseTypeAhead's line test, mutant M11)", () => {
+  // The line test is the parser's newline discipline for a continuation (a `(` / `[` on the next line does
+  // not continue an expression either). It decides only where the next line's `<` is a `<` token: in a
+  // `${ }` body or a program body a markup line is its own token, so `type Q = Promise⏎<p>x</p>` reads the
+  // same either way (parse-new-promise-type-s489.test.js). Where it does decide — a type split across lines
+  // inside brackets — it leaves a cascade after the refusal (recorded residual):
   test("RESIDUAL (recorded, g-boot-promise-type-s489): `fn h(x: Promise⏎<int>)` — the `<int>` on the next line is not its argument", () => {
-    // The refusal is the first report, at `Promise`; the `<int>` is then read as more parameters (a cascade
-    // after it). In a parameter list a newline cannot end the type, but the type reader has no such context.
+    // The refusal is the first report, at `Promise`; the `<int>` is then read as more parameters.
     const es = shown(L("    function h(x: Promise\n<int>) -> int { return 1; }"));
     expect(es[0]).toBe(PROM + "@Promise");
     expect(es.length).toBeGreaterThan(1);
   });
+  test("on its line, the same list is the type argument: one report", () => {
+    expect(shown(L("    function h(x: Promise<int>) -> int { return 1; }"))).toEqual([PROM + "@Promise"]);
+  });
 });
 
-describe("the E-NEW message's callee test: a touching `.Name` is a member (newRefusalMsg)", () => {
+describe("the E-NEW message's callee test: a `.` hop is a member (newRefusalMsg)", () => {
+  // (#2386 mutant M9: the bare-variant conjunct was dead — after an identifier the lexer reads `.Foo` as
+  // `.` then a name, never as a bare variant — and is removed)
   test("`new Map.Foo()` is no bare `Map`: the general forms, not the `map` suggestion", () => {
     const es = errs(L("    function f() { const m = new Map.Foo(); return m; }"));
     expect(es.map((d) => d.code)).toEqual([NEW]);

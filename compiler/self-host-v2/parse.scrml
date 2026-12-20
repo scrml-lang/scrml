@@ -1170,8 +1170,10 @@ ${
     fn newRefusalMsg(tp: TP) -> string {
         const c: PTok = peekAt(tp, 1);
         const nx: PTok = peekAt(tp, 2);
-        // (a `.Name` touching the callee is the lexer's bare-variant token — a member: `new Map.Foo()`)
-        const bare: boolean = c.cls == TC.Ident && !(nx.cls == TC.Punct && tk(nx, ".")) && !(nx.cls == TC.Variant && touching(c, nx));
+        // s489-parse-i (#2386 review LOW-1, mutant M9): no `.Name` bare-variant test here — after an identifier
+        // the lexer reads `.Foo` as `.` then a name (`new Map.Foo()`: Dot, Ident), never as a bare variant
+        // (that token follows a non-value token only — `new not.Foo()`), so a `.` is the one member hop
+        const bare: boolean = c.cls == TC.Ident && !(nx.cls == TC.Punct && tk(nx, "."));
         return newMsgFor(bare ? c.v : "");
     }
 
