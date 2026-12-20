@@ -373,6 +373,7 @@ ${
             "E-NAME-COLLIDES-RESERVED" :> Severity.Error,
             "E-NAME-COLLIDES-RESERVED-PREFIX" :> Severity.Error,
             "E-NAME-COLLIDES-STATE" :> Severity.Error,
+            "E-NEW-NOT-IN-SCRML" :> Severity.Error,
             "E-OBJECT-SHORTHAND-CELL" :> Severity.Error,
             "E-ONTRANSITION-NO-TARGET" :> Severity.Error,
             "E-OUTLET-OUTSIDE-SHELL" :> Severity.Error,

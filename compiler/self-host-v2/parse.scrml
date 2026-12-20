@@ -1033,8 +1033,37 @@ ${
         // s489-parse-f a body-top `new X()` was a name cascade that refusals.scrml's `new X(…)`
         // row re-labelled FILE-WIDE; that row no longer fires (no E-SCOPE-001 lands inside a `new
         // X` now) and a prose line (`new features are coming`) is one E-UNQUOTED-DISPLAY-TEXT.
-        const d: TP = diagAt(t, "E-BOOTSTRAP-UNSUPPORTED", "`new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: \"not yet decided in or out\"), so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-new-out): `new` is
+        // not scrml. Every other construction is E-NEW-NOT-IN-SCRML, "reported once, at `new`"
+        // (a nested `new new X()()` once, at the first). PERMANENT — the SPEC's own refusal, no
+        // longer the INTERIM E-BOOTSTRAP-UNSUPPORTED "not in the bootstrap yet". The construction is
+        // still read whole (callee, arguments, the chain after it — refusedChain), so it arms no
+        // cascade guard (readWholeNotIn) and a statement of it takes its `;` judgment
+        // (namedOperatorStmt). A `<host>` binding's `= new window.X(…)` target never reaches here:
+        // hostBindLine consumes that `new` itself (pa-ruled:S489-new-host-target).
+        const d: TP = diagAt(t, "E-NEW-NOT-IN-SCRML", newRefusalMsg(tp), op);
         return mkE(d, start, AExprK.Recovered);
+    }
+
+    // The E-NEW-NOT-IN-SCRML message: the scrml form for what the constructor made (§34 row: "a
+    // `map` (§59) for `new Map`, a `set[K]` (§59.12) for `new Set`, a tape (§66.12) for `new Array`,
+    // a failure variant (§19) for `new Error`; where scrml has no form yet (a date, a regular
+    // expression, a typed array — Appendix D) it names none"). Decided on a bare-name callee (`new
+    // Map()`, not `new window.Map()` / `new new X()()`); any other callee gets the general forms.
+    fn newRefusalMsg(tp: TP) -> string {
+        const head: string = "`new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor";
+        const c: PTok = peekAt(tp, 1);
+        const nx: PTok = peekAt(tp, 2);
+        const bare: boolean = c.cls == TC.Ident && !(nx.cls == TC.Punct && tk(nx, ".")) && !(nx.cls == TC.Variant && touching(c, nx));
+        const n: string = bare ? c.v : "";
+        if (n == "Map") return head + ": a dictionary is a `map` (§59) — `const m: [string: int] = [:]`";
+        if (n == "Set") return head + ": a set is a `set[K]` (§59.12)";
+        if (n == "Array") return head + ": a sequence is a tape (§66.12)";
+        if (n == "Error") return head + ": a failure is a failure variant — declare the function `! E` and write `fail .V` (§19)";
+        const none: string[] = ["Date", "RegExp", "ArrayBuffer", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+                                "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"];
+        if (none.indexOf(n) >= 0) return head + ". scrml has no form yet for what `" + n + "` makes (Appendix D)";
+        return head + ": a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)";
     }
 
     // `new new X()()` — the inner construction takes the first argument list; no refusal of its
@@ -4729,7 +4758,7 @@ ${
     // A syntax error inside the construct is its own code, and it still arms the guard.
     fn readWholeNotIn(c: string) -> boolean {
         return ["E-VAR-NOT-IN-SCRML", "E-VOID-NOT-IN-SCRML", "E-DELETE-NOT-IN-SCRML", "E-WITH-NOT-IN-SCRML",
-                "E-OBJECT-METHOD-NOT-IN-SCRML", "E-PROMISE-NOT-IN-SCRML"].indexOf(c) >= 0;
+                "E-OBJECT-METHOD-NOT-IN-SCRML", "E-PROMISE-NOT-IN-SCRML", "E-NEW-NOT-IN-SCRML"].indexOf(c) >= 0;
     }
 
     fn softError(c: string) -> boolean {
@@ -5716,7 +5745,7 @@ ${
         if (x is not) return false;
         if (!recoveredExpr(x)) return false;
         for (const d of tp.diags) {
-            const op: boolean = d.code == "E-VOID-NOT-IN-SCRML" || d.code == "E-DELETE-NOT-IN-SCRML" || d.code == "E-PROMISE-NOT-IN-SCRML";
+            const op: boolean = d.code == "E-VOID-NOT-IN-SCRML" || d.code == "E-DELETE-NOT-IN-SCRML" || d.code == "E-PROMISE-NOT-IN-SCRML" || d.code == "E-NEW-NOT-IN-SCRML";
             if (op && d.span.start >= s.span.start && d.span.start < s.span.end) return true;
         }
         return false;
@@ -17651,6 +17680,7 @@ ${
         const c: string = d.code;
         if (c == "E-VOID-NOT-IN-SCRML" || c == "E-DELETE-NOT-IN-SCRML" || c == "E-VAR-NOT-IN-SCRML") return true;
         if (c == "E-WITH-NOT-IN-SCRML" || c == "E-OBJECT-METHOD-NOT-IN-SCRML" || c == "E-PROMISE-NOT-IN-SCRML") return true;
+        if (c == "E-NEW-NOT-IN-SCRML") return true;
         return c == "E-LOGIC-EXECUTABLE-SINK" && d.span.end - d.span.start == 8;
     }
 

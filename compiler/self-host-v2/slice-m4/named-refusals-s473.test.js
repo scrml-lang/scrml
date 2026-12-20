@@ -84,7 +84,8 @@ const CASES = [
   ["replay()", P(`    let <n:int=0/>\n    function rp() { replay(@n, @n, 0); }`), UNS],
   ["@currentUser", `<program db="./app.db">\n    <main><p>\${@currentUser.id}</p></main>\n</program>\n`, UNS],
   ["on mount { }", P(``, `    <main><p>x</p>\${ on mount { log("m"); } }</main>`), UNS],
-  ["new X(…)", P(`    function f() -> int { const a = new Float64Array(3); return 1; }`), UNS],
+  // s489-parse-h: the "new X(…)" row is retired — `new` is E-NEW-NOT-IN-SCRML at `new` (parse.scrml
+  // parseNew; slice-m4/parse-new-promise-type-s489.test.js)
 ];
 
 describe("D28 — each listed construct is refused by name, from the one table", () => {

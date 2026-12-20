@@ -30,7 +30,9 @@ const UNS = "E-BOOTSTRAP-UNSUPPORTED";
 // s489-parse-g: §7.2.1 Amendment S489 codes the parser now reports for `void` / `delete`
 const VOID = "E-VOID-NOT-IN-SCRML";
 const DEL = "E-DELETE-NOT-IN-SCRML";
-const codeOf = (tok) => (tok === "void" ? VOID : tok === "delete" ? DEL : UNS);
+// s489-parse-h: and `new` its §7.2.1 Amendment S489-b code (ruling:user-voice-scrml.md-S489-new-out)
+const NEW = "E-NEW-NOT-IN-SCRML";
+const codeOf = (tok) => (tok === "void" ? VOID : tok === "delete" ? DEL : tok === "new" ? NEW : UNS);
 const errs = (src) => frontEnd(mods, [{ path: "app.scrml", src }], "app.scrml").diags.filter((d) => d.severity === "Error");
 const shown = (src) => errs(src).map((d) => d.code + "@" + src.slice(d.span.start, d.span.end));
 
@@ -51,8 +53,8 @@ const CASES = [
   ["+n * 2", "+@k * 2", "+", "unary `+` is not in the bootstrap yet"],
   ["delete xs[0]", "delete @k", "delete", "the unary `delete` operator is not scrml (§7.2.1)"],
   ["void 0", "void @k", "void", "the unary `void` operator is not scrml (§7.2.1)"],
-  ["new Date()", "new Date()", "new", "`new X(…)` (App. D) is not in the bootstrap yet"],
-  ["new Intl.NumberFormat(\"en\").format(n)", "new Map", "new", "`new X(…)` (App. D) is not in the bootstrap yet"],
+  ["new Date()", "new Date()", "new", "`new` is not scrml (§7.2.1)"],
+  ["new Intl.NumberFormat(\"en\").format(n)", "new Map", "new", "`new` is not scrml (§7.2.1)"],
   ["/a+b/gi", "/a/", null, "a regular-expression literal"],
   ["/a/.test(s)", "/a/.test(\"s\")", null, "a regular-expression literal"],
   ["g(...xs)", "g(...@k)", "...", "a spread argument `...` is not in the bootstrap yet"],
@@ -116,7 +118,7 @@ describe("the program around the construct parses as written (precedence and ext
     expect(es[0].span.start).toBe(src.indexOf("..."));
   });
   test("`new new X()()` and a statement after it: one report", () => {
-    expect(shown(fnBody("const v = new new X()();\n  const w = 1;"))).toEqual([UNS + "@new"]);
+    expect(shown(fnBody("const v = new new X()();\n  const w = 1;"))).toEqual([NEW + "@new"]);
   });
   test("the conformance shapes: `b: +u.pin` beside other arithmetic, `delete c[k];` in a loop body", () => {
     expect(shown(fnBody("const o = [n * 1, +n, n - 0];"))).toEqual([UNS + "@+"]);
@@ -153,7 +155,7 @@ describe("unchanged neighbours", () => {
     for (const s of ["const f = () => void;", "const o = [void, delete, new];", "g(void);"]) {
       const es = errs(fnBody(s));
       expect(es.length).toBeGreaterThan(0);
-      expect(es.filter((d) => /operator is not in the bootstrap|`new X\(…\)` \(App\. D\) is not in the bootstrap yet —/.test(d.message))).toEqual([]);
+      expect(es.filter((d) => /operator is not in the bootstrap|`new X\(…\)` \(App\. D\) is not in the bootstrap yet —/.test(d.message) || d.code === NEW)).toEqual([]);
     }
     const comp = `<program>\nconst Opt = <div class="opt" props={ onGo?: () => void }>\n  <button onclick=\${onGo}>go</button>\n</div>\n<Opt/>\n</program>\n`;
     expect(errs(comp).filter((d) => d.message.includes("operator is not in the bootstrap"))).toEqual([]);
@@ -242,7 +244,7 @@ describe("r1 F3 — an opener value holding a refused construct is still judged 
   ];
   for (const [body, at, whole] of cases) {
     test(`\`${whole}\` bare: the construct refusal AND ${OPR}`, () => {
-      expect(shown(top(body))).toEqual([UNS + "@" + at, OPR + "@" + whole]);
+      expect(shown(top(body))).toEqual([codeOf(at) + "@" + at, OPR + "@" + whole]);
     });
   }
   test("parenthesized, only the construct refusal; a lone regex literal is a literal (no opener report)", () => {
@@ -281,17 +283,17 @@ describe("r1 F6 / reviewer mutants R2–R4 — single refusals and kept neighbou
     }
   });
   test("`new X`a`` — the tagged template is the callee's: one refusal", () => {
-    expect(shown(fnBody("const v = new X`a`;"))).toEqual([UNS + "@new"]);
+    expect(shown(fnBody("const v = new X`a`;"))).toEqual([NEW + "@new"]);
   });
   test("R2: `?.[…]` on a refused value folds (`/a/?.[0]`, `new X()?.[0]`)", () => {
     expect(shown(fnBody("const v = /a/?.[0];"))).toEqual([UNS + "@/a/"]);
-    expect(shown(fnBody("const v = new X()?.[0];"))).toEqual([UNS + "@new"]);
+    expect(shown(fnBody("const v = new X()?.[0];"))).toEqual([NEW + "@new"]);
   });
   test("R3: a spaced `n < /a/` is a regex (its refusal, no E-PARSE-EXPR); a touching `n </a/` is not", () => {
     expect(shown(fnBody("const v = n < /a/;"))).toEqual([UNS + "@/a/"]);
     expect(shown(fnBody("const v = n </a/;"))).toEqual(["E-PARSE-EXPR@/a/"]);
   });
   test("R4: `new Map⏎(1)` — the `(` on the next line is not its argument list (E-STMT-SPLIT-CONTINUATION kept)", () => {
-    expect(shown(fnBody("const v = new Map\n(1);"))).toEqual([UNS + "@new", "E-STMT-SPLIT-CONTINUATION@"]);
+    expect(shown(fnBody("const v = new Map\n(1);"))).toEqual([NEW + "@new", "E-STMT-SPLIT-CONTINUATION@"]);
   });
 });
