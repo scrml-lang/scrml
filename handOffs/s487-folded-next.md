@@ -299,3 +299,133 @@ Audit key: [LANDED ref] done on main; [IN-FLIGHT #N] covered by an open PR (#229
 - LOW-1 parse: multPlace decides own-declaration by `m.owner == tag` (name, not identity) → same-named nested decl (`<card … SINGLE/>` renders holding `<card:struct single>`) gets the outer's place + note ("so `<card>` is not marked single"). Pre-existing; r1 louder. Fix: identity flag (`self`/span) set only by declBodyMult own-body returns; also drops the substring(tag.length+5) coupling. Repros ~/.cache/scrml/review/s489-2353rev-r1/repro-sameName-*.scrml.
 - NIT: pin `<cfg:struct single SINGLE>` gets no note (mutant S10 survives → self-contradicting message); note wording wordy (double "not marked", double §66.13.3); empty owner doubles as each-row sentinel (recovery-only).
 
+
+### OPEN — #2359 r1 review out-of-scope NITs (S489)
+- parse.scrml: "within the `renders` of `<card>`" in a `<card>` message is same-name ambiguous — name the owner line like NIT-2 did.
+- analyze.scrml: "`<cfg … single>` is a `single` declaration inside the multi-instance declaration `<cfg>`" — same-name ambiguity; name the outer declaration's line.
+
+### OPEN — #2355 r2 review LOW/NIT (S489)
+- LOW: pin a tail declared before its ring (`<d:a/> <a:b/> <b:a/>`, `@d == @a` clean) — kills mutant X2 (ids init []). Repro ~/.cache/scrml/review/s489-2355rev-r2/casesT.mjs T1.
+- LOW: eqDecl cost chain×(declInstOf scan + indexOf); instOf-by-id map → O(chain). Only on named-instance chains (already E-BOOTSTRAP-UNSUPPORTED).
+- NIT: E-EQ-001 text says "`==` compares…" for `!=` too (pre-existing on main).
+- NIT: `swatch[] == other[]` gets the generic convert hint; eqDeclOf only reads top-level named types.
+
+### OPEN — #2359 r2 review NITs (S489)
+- Pin `<div effect onclick={ f() }>` keeps the handler's `;` report (effectSemis `eq < a.span.end` bound unpinned). Repro ~/.cache/scrml/review/s489-2359rev-r2/repro/nit-pin-gap-bool-effect-then-handler.scrml
+- Pin a repeated `effect=` (only first handled; refused anyway). repro/nit-pin-gap-two-effects.scrml
+
+### OPEN — from #2362 conf-stale3 (S489)
+- 2 protect cases (`computed-key-e006`, `lookup-keys-e006`) FAIL on the bootstrap's correct §66.18 E-PARSE-OBJECT for a computed key. PA rec: rewrite without the computed key IF E-PROTECT-006 is still demonstrable; else legacy-only grade.
+- `server-db/sql-transaction-exit-rollback-rt` stale vs S451 (E-ERROR-010/E-TYPE-080/E-ERROR-002) — migrate the case.
+- New bootstrap parse FAILs: unary `+` (protect/arithmetic-e006, untracked — file a gap), `delete` (descriptor-symbol-e006, marker-removal-alias-e006 — file a gap), regex literal (g-boot-regex-literal-parse-reject-s489), spread arg (g-boot-call-spread-s477).
+- Remaining twin blockers: written sequence §66.12 grants 91 (fix-s66 refuses every written sequence — the big one), untyped non-scalar array 74, `[]`+other 10, object literal 8, bare variant 5.
+
+### OPEN — #2356 r1 review (S489) — fix-s66 follow-up lane
+- **Pre-existing WRITE (priority):** a guarded arm binder `.Some(v) if v > 0 :>` is still converted though `v` shadows the cell (base too). Tool property "never converts a cell a local shadows" — fix first. r0 probe in ~/.cache/scrml/review/s489-2356rev/.
+- LOW-B: assignTargetSpans `indexes` fails closed only on `"\n"`; `g(s)\r[a, v] = s` written. Use LINE_END (kills X1). Same one-line fix for spaceCommentSkipper `\r`.
+- LOW-A: pin `given v = s :> { return 1 }` with escaped keyword (N21 not equivalent; correct PR claim). Repro ~/.cache/scrml/review/s489-2356rev-r1/repro/r.mjs.
+- Still written (not in grammar / deferred): `given v: int = s`, `given (v) = s`, multi-name `given a = s, v = s`; `lin [a, v] = g(s)?`.
+- armBinderRuns single-pass paren pairing (no write found).
+
+### OPEN — from #2366 parse-f (S489) — SPEC text lane
+- S440 JS-WAT #4 (quoted in §7.2.1 Amendment S487) rules `void`, `delete` (also `var`, `this`, `with`, `eval`/`new Function`, `Promise`/`new Promise`, `arguments`, getters/setters/method shorthand) "reject with `E-*-NOT-IN-SCRML`" — §7.2.1's table has no rows/codes for most of them. Mint the rows (E-VOID-NOT-IN-SCRML, E-DELETE-NOT-IN-SCRML, …); reconcile §14.8.9 (treats `delete` live) and the 2 protect conformance cases (descriptor-symbol-e006, marker-removal-alias-e006); then switch parse `unaryRefusal` to the codes (one line). Not an owner fork — the ruling exists.
+- refusals.scrml `new X(…)` row no longer fires after #2366 (parser names `new`) → retire it; reappearing E-SCOPE-001 on `Promise`/`globalThis` (stdlib/auth/index.scrml, samples/admin-panel.scrml).
+
+## from #2366 r1 review CLEAN (s489-2366rev-r1) — OPEN
+- LOW-1 F4 operand whitelist drops `{`: `void {k: 1}`, `delete {}`, `new {}` cascade (as 31882d49c) instead of one named refusal. Admit `{` as operand start in expression position. Repro ~/.cache/scrml/review/s489-2366rev-r1/repro/F4-void-object-literal-operand.scrml
+- LOW-2 F3: `<v:int=new Map()/>` now also gets E-DECL-OPENER-EXPR-UNPARENTHESIZED (31882d49c did not; doc says "again"); `<w:int=+1/>` gets "must be parenthesized" though `-1` bare is accepted and parenthesizing doesn't help. Fix wording/known-gaps note (d); consider treating `+literal` like `-literal`.
+- NIT-1 pin r1 rules: M1 `+@n; @n = 2`, M3 `if (…) { … } +@n`, M5 `<v:int=new X(1 +)/>`, M7 `` `a${void}b` ``, M9 `+"a"`, M10 `new X()` + template next line (t/extra.json).
+- NIT-2 code comment: body-top `new Map`/`new features…` re-labelled E-BOOTSTRAP-UNSUPPORTED → E-UNQUOTED-DISPLAY-TEXT.
+- F3 INTERIM follow-up (analyze lane): skip call arity for any call holding a `.Spread` arg (typeCall/typeCallV + method arity, §7.3); resolveExpr resolves the spread operand (~analyze.scrml:11505); then parse emits Call(callee,[.Spread(x)]) and one refusal retires. g-boot-call-spread-s477.
+
+## from #2369 s489-spec-notin (S489) — OPEN
+- Owner Q: is `new X(…)` scrml in general? (ruling #4 names only new Function / new Promise). PA rec: decide with Appendix D's ⚑ OPEN constructors.
+- Owner Q: `Promise` in a type annotation (`-> Promise<T>`) ⚑ OPEN. PA rec: type-name error pointing at `waiting T`.
+- Veto list: pa-ruled:S489-notin-eval — eval / globalThis.eval / new Function keep E-LOGIC-EXECUTABLE-SINK (no E-EVAL-NOT-IN-SCRML).
+- Bootstrap switch g-boot-notin-codes-s489 (parse `unaryRefusal` one line + this/arguments/var/with/Promise/object-method emitters) — after #2366 lands.
+- Retired-forms ledger rows owed (S482: every retiring PR adds compiler/retired-forms.json rows + migrates SPEC examples using this/Promise/delete — mostly §14.8.9 threat text).
+- Conformance: protect/arguments-e006 (subject is `arguments`) retire or impl#1-only pin; codegen/reserved-prefix-double-underscore-neg uses Promise.resolve incidentally (runtime half).
+
+## from #2364 r1 lane (S489) — OPEN
+- E-EQ-001 message suggests a made-up field ("compare a field (`@x.f == …`)") — reuse instTextFix-style real-field hint.
+- Own-value-only declaration as a parameter type (`<cnt:int=0/>`, `fn f(v: cnt)`): template slot refuses as instance of `<cnt>` while `@cnt` reads `int` — should such a param be typed as the own value? (open; pre-existing)
+
+## from #2371 conf-stale4 (S489) — OPEN
+- Owner Q (needs ruling): is a run-time-keyed dictionary (`const o = {}; o[k] = 1`) valid scrml? Bootstrap says E-TYPE-STRUCT-CONTEXT on untyped `{}` + E-WRITE-NOT-GRANTED (hidden by named refusals). Affects protect key/lookup family (computed-key, lookup-keys, lookup-field, reduce-index-by -e006). PA rec: no — use a `map` (§59); rewrite the family onto map once confirmed.
+- E-PARSE-OBJECT on a computed key is the bootstrap's PERMANENT reading of §66.18; no SPEC sentence names computed keys — add one (SPEC text) or relax.
+- g-boot-unary-plus-tilde-s489 text goes stale after #2366 (parse now reads `+` and refuses it by name, INTERIM); `~` still unread. Update the gap.
+- server-db/sql-transaction-in-function-rt likely stale vs S451 like exit-rollback (hidden as UNSUPPORTED).
+- transaction case keeps soft-deprecated leading `|` (retired-forms ratchet needs a baseline change).
+
+## from #2364 r1 review CLEAN (s489-2364rev-r1) — OPEN (analyze lane)
+- LOW-1 instTextFix hint can name a non-text field (`sub` struct, `tags:string[]`) — prefer first field with isTextPrimitive, else "one of its fields". Repros X01 X03 Z04.
+- LOW-2 O19 double report in template slots (E-DECL-OWN-VALUE-BESIDE-FIELDS + E-TEXT-NON-PRIMITIVE, Z01) — add declO19 skip to textKnown; change the r1 N7 pin.
+- LOW-3 mutant O2: markup text of `T | not` with T not a declaration unpinned (drops `| not` in message).
+- NIT O6 generic notText fix text unpinned; NIT conditional handle in text sink gets two errors (defensible).
+- With #2364 r1 lane notes: E-EQ-001 made-up field hint; own-value-only decl as param type.
+
+## RULED S489 — `new` / Promise types / dynamic keys out — OWED (next free slot)
+- SPEC lane: §7.2.1 + §34 row E-NEW-NOT-IN-SCRML (ruling:user-voice-scrml.md-S489-new-out); Promise type positions refused naming `waiting T` (-S489-promise-type-out); run-time-keyed object → map (-S489-dynamic-keys-map), incl. a SPEC sentence refusing computed keys `{ [k]: v }` (covers the §66.18 E-PARSE-OBJECT basis); Appendix D constructors entry updated; conformance negative cases.
+- Then parse: `new` → E-NEW-NOT-IN-SCRML (replace INTERIM E-BOOTSTRAP-UNSUPPORTED); conformance: rewrite protect key/lookup family (computed-key, lookup-keys, lookup-field, reduce-index-by -e006) onto `map`.
+
+## RULED S489 A–F — OWED
+- SPEC text lane (one PR, with the new/Promise/dynamic-keys rows above): A own-value param type; B §66 program cell single → redundant; C §18.2 nested `=>`; D §24.5 single mounts shared; E worker scope isolation (§ nested program); F §22.12 meta body-locals.
+- analyze: A (param typed by own-value decl), B (userFields multi for program :struct cell; close g-boot-program-cell-single-field-s489), D (parse LOW-2 renders-in-each message), parse: C (arm-marker scan).
+- impl#1 / fix-s66: E (worker locals no E-NAME-COLLIDES-STATE), F (^{} body-locals) — impl#1 TS policy: check carve-out before dispatch (fix-s66.js is a carve-out; impl#1 compiler src may need Nominal gap instead).
+
+## from #2374 r1 review CLEAN — OPEN
+- NIT E-EQ-001 hint ignores the other operand (`1 == @ot` suggests `@ot.lbl == …`, string vs int), prints RHS first, "its" ambiguous when neither side has a text field.
+- arguments outside a named function (arrows, handlers, value lambdas, top level) stays E-SCOPE-001 — SPEC says "any function body" (owed). `this` in `^{}` → E-THIS (meta.scrml, owed).
+- Generic E-TEXT notText fix "Interpolate a field (`p.name`)" names a made-up field.
+
+## from #2378 spec-rulings (S489) — OPEN
+- Owner Q: typed arrays / ArrayBuffer / DataView have no construction form once `new` is out (S440 R1 put them IN). PA rec: admit their statics (`from`/`of`) INTERIM; design a fixed-width numeric tape (g-typed-array-construction-form-s489).
+- Owner Q: a user type DECLARED `Promise` (`type Promise:struct = …`) — ruling speaks of the host's Promise. PA rec: refuse (reserved-name family, like int/string).
+- Impl owed (gaps): g-boot-new-not-in-scrml-s489 (parse: `new` → E-NEW), g-boot-promise-type-s489, g-boot-dynamic-key-s489, g-boot-own-value-param-type-s489, g-boot-single-mounts-shared-s489, g-boot-meta-local-cell-name-s489 (runtime ^{}), g-boot-program-cell-single-field-s489 (B), impl#1 / fix-s66 meta-local gaps.
+- Measured: impl#1 already conforms on A; F impl#1 refuses only beside a legacy-opener cell.
+
+## OPEN — impl#1 buildAST hang on `fn(` inside an unclosed match-arm pattern (S489, found by #2368 r3 review)
+`return match s { .Pair(")", fn("x", v) :> 1 else :> 0 }` (also `function(`, and `.Pair(")", w, fn(v, "a") :>`) hangs impl#1 `buildAST` ≥60 s; fix-s66 hangs on it at every base. A compiler hang on user input — needs its own lane (bounded parse / fail-closed timeout). Repro shapes: ~/.cache/scrml/review/s489-2368rev-r3/ (p1–p3, runmut.py notes).
+
+## OPEN — #2380 (analyze-i) review LOWs (S489, CLEAN; not blocking)
+- LOW-1 pin `.Dur` own value → Type.Str (`<t=…ms/>` + `fn f(v: t) -> string`); mutant R8 survives.
+- LOW-2 `withLam` at resolveLambda value-lambda path (~analyze.scrml:18456) unreached — drop or pin (mutant R11).
+- LOW-3 E-DYNAMIC-KEY-NOT-IN-SCRML misses alias `p = o; p[k]=1`, nested `o.a[k]=1`, `o[k] += 1`, `o[k]++`, `@cfg[k]=3` program cell (keep old codes; refused either way).
+- LOW-4 engine in a child field under a program cell → E-DECL-STATE-CHILD (derived from ruling B + S488 Q8) — record as pa-ruled derivation in user-voice.
+- LOW-5 OWNER Q: `arguments` directly in an inline-handler block is E-SCOPE-001 while an arrow in the same handler is E-ARGUMENTS-NOT-IN-SCRML. Rec: handler block → E-ARGUMENTS-NOT-IN-SCRML (handlers compile to host functions). One line.
+- NIT-1 known-gaps RESOLVED/NARROWED entries keep stale `locus=` text.
+
+## from #2382 conf-stale5 (S489) — OPEN
+- OWNER Q: how does a scrml program build an HTTP response now that `new Response(…)` is E-NEW-NOT-IN-SCRML (ruling S489-new-out)? 10 protect cases have `new Response` as subject (e-protect-005-neg/-pos, null-body-response-clean, response-header-e006, handle-{alias,destructure,computed-global,self}-response-e006, handle-globalthis-response-{clean,e006}). PA rec: capability first — a scrml response form (route/handle return value; INTERIM: `<host>` binding per pa-ruled:S489-new-host-target); then migrate cases or impl#1-only exclude.
+- protect/nested-container-write-e006: subject (shared-reference host Map) not expressible with §59 value maps → impl#1-only exclude (PA rec; conf lane).
+- Leading `|` arms in both sql-transaction cases: needs retired-forms baseline lowering (scripts/ lane).
+- g-impl1-protect-map-method-untyped-receiver-s489 (LOW, impl#1): `.insert` on an untyped receiver (reduce accumulator / helper param) drops key protection and emits raw `acc.insert(…)` (runtime map has no insert → throws). Surfaces once g-impl1-db-item-body-s489 closes (reduce-index-by-e006).
+- (same hang, new trigger from #2368 r4) a `\r` inside a `//` comment before `fn(` in an unclosed arm pattern (`.Pair(v, ")", X(")", // c\r fn(⏎ w) :>`) — impl#1 ends the comment at `\r`.
+
+## from #2385 analyze-j review CLEAN (S489) — OPEN
+- LOW-1 alias/literal tracking ignores reassignment (`let p = o; p = [1,2]; p[k] = 1` → "holds an object literal"; also a3 on base). Wrong code only (rebind refused). Clear `obj` on whole rebind or record.
+- LOW-2 add to g-boot-dynamic-key-s489 "Left": `const p = o.a; p[k] = 1` (sink code), body-top-run local aliased in handler (E-WRITE-NOT-GRANTED).
+- NIT-1 guards untested (R1 ownFieldIndex, R2 program fieldIndex, R4/R7 isProgram, R5 narrowed) — effectively equivalent.
+- NIT-2 ruling D test writes via `@card.open`; add a mount-local-field write variant if renders allow.
+- CLOSE stale: folded-next "#2299 review LOW-2" residue (a)(b) — already E-NAME-COLLIDES-STATE (S487 analyze-next5, Q11 pins).
+
+## from #2388 spec-retire (S489) — OPEN
+- Set detectors on retired-forms rows new-expr (187 hits/50 files), promise-value (4), this-expr (8, class debt), with-stmt (1) once hits migrate/mark — each row's note has the regex. Many `new` sites (Date, Intl, Response, RegExp) wait on design forms.
+- SPEC ⚑ §50.10.1 `new RegExp` (no regex form) and §40.3.5 `return new Response(…)` — owner Q "build an HTTP response" + regex form.
+- `bigint` (retired S487/S488) has no ledger row.
+- No unit tests for the new detectors.
+
+## from #2386 parse-h review CLEAN (S489) — OPEN (parse lane)
+- LOW-1 mutants survive: M11 (`lt.line == endLine(c)` in promiseTypeAhead — pin `fn h(x: Promise⏎<int>)`), M9 (variant-touch check in newRefusalMsg looks dead — remove or pin). Lane's 24/24 didn't reproduce.
+- LOW-2 Promise union member (`int | Promise<int>` field/local/param/type) gives no single E-PROMISE (fails closed) — record in g-boot-promise-type-s489 (marked RESOLVED without it).
+- LOW-3 `waiting Promise<int>` param → E-TYPE-UNKNOWN cascade, no E-PROMISE — residual.
+- LOW-4 amend g-conf-cases-new-s489: 11 protect cases also need typed params (S469) and hit <db tables=> unsupported — rewrite owed is bigger than `new`. Keep FAIL bucket.
+- NIT-1 E-NEW message suggests `map` even when user `type Map` shadows — use general forms.
+- NIT-2 `new Map<string,int>()` cascade after E-NEW; `Promise<>` extra parse errors.
+- g-boot-new-meta-free-callee-s489: `new` in ^{} → E-NEW where SPEC says E-META-001 (INTERIM).
+
+### OPEN — #2394 review LOWs (S489, s489-analyze-l; all message-level, program still refused)
+- L5/L6: pin `const O = globalThis.Object; O.assign(o, …)` and `Object.defineProperties(o, …)` (mutants R5, R9 survive).
+- L4: an alias of `Object` / `Object.assign` in an enclosing block or file scope (`${ const AS = Object.assign; }`) keeps the "holds an object literal" claim — objCutBlock counts only `o`'s declaring block; narrow the "reachable under any name" comment or count enclosing scopes; record in known-gaps g-boot-dynamic-key-s489.
+- L1/L2/L3: a field named `Object` (`o.Object`) or a parameter `Object` counted as a root (over-cut, loses the dynamic-key code); `Object?.keys` not counted as a read step.
+- N1/N2: spread / optional call of a writer, `delete o.a`, `Reflect.deleteProperty`, `Object.setPrototypeOf`, `__defineGetter__` keep the claim.

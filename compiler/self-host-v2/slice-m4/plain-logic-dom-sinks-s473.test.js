@@ -170,10 +170,12 @@ describe("by type, fail closed — computed keys and copied keys (#1663 F1)", ()
     ["`Object.assign` of a cell onto a cell (both scrml-typed)", "Object.assign(@w, @w);", "E-BOOTSTRAP-UNSUPPORTED"],
     ["`Object.assign` of a spread onto a cell — consistent with the line above", "Object.assign(@w, { ...@w });", "E-BOOTSTRAP-UNSUPPORTED"],
     ["`Object.assign` onto a fresh object", "const o: W = Object.assign({}, @w);\n        @w = o;", "E-BOOTSTRAP-UNSUPPORTED"],
-    ["a computed key on a struct cell", "@w[@s] = @s;", "E-ASSIGN-TARGET"],
+    // s489 lane s489-analyze-i (§14.3 Amendment S489-b): an index write keying a value the program built — a struct
+    // value, an object literal — is E-DYNAMIC-KEY-NOT-IN-SCRML (was E-ASSIGN-TARGET / E-TYPE-STRUCT-CONTEXT)
+    ["a computed key on a struct cell", "@w[@s] = @s;", "E-DYNAMIC-KEY-NOT-IN-SCRML"],
     // measured on the corpus (stdlib/data, stdlib/md): a `const` bound to a fresh literal is scrml data,
     // and a numeric key never names a member
-    ["a computed key on a `const` bound to an object literal", "const r = {};\n        r[@s] = @s;", "E-TYPE-STRUCT-CONTEXT"],
+    ["a computed key on a `const` bound to an object literal", "const r = {};\n        r[@s] = @s;", "E-DYNAMIC-KEY-NOT-IN-SCRML"],
     ["a numeric-literal key on an inferred local", "let ys = [1];\n        ys[0] = 2;", "E-WRITE-NOT-GRANTED"],
     ["an arithmetic key on an inferred local", "let ys = [1];\n        ys[ys.length - 1] = 2;", "E-WRITE-NOT-GRANTED"],
     ["a braced-arrow timer argument (the parser reports it)", "setTimeout(() => { tick(); }, 10);", "E-BOOTSTRAP-UNSUPPORTED"],

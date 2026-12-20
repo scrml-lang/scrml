@@ -11,7 +11,7 @@
 // ast.scrml `newDiag` is the one Diag constructor and reads `severityOf`. The
 // code's prefix is not the severity (§34 makes E-DG-002 a Warning, many W- Info).
 //
-// 486 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
+// 493 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
 // generator's PROVISIONAL table: none); 36 without one (FAIL-CLOSED Error):
 //   E-ASSIGN-CONST — no §34 row
 //   E-ASSIGN-TARGET — no §34 row
@@ -201,6 +201,7 @@ ${
             "E-DEFER-OUTSIDE-FUNCTION" :> Severity.Error,
             "E-DEFER-UNHANDLED-FAILABLE" :> Severity.Error,
             "E-DEFER-UNSUPPORTED-SITE" :> Severity.Error,
+            "E-DELETE-NOT-IN-SCRML" :> Severity.Error,
             "E-DERIVED-CIRCULAR-DEP" :> Severity.Error,
             "E-DERIVED-ENGINE-NO-RULES" :> Severity.Error,
             "E-DERIVED-READS-UNTRACKED" :> Severity.Error,
@@ -208,6 +209,7 @@ ${
             "E-DERIVED-WITH-VALIDATORS" :> Severity.Error,
             "E-DERIVED-WRITE" :> Severity.Error,
             "E-DYNAMIC-IMPORT-NOT-IN-SCRML" :> Severity.Error,
+            "E-DYNAMIC-KEY-NOT-IN-SCRML" :> Severity.Error,
             "E-EACH-NOT-SEQUENCE" :> Severity.Error,
             "E-EFFECT-NO-DEPS" :> Severity.Error,
             "E-EFFECT-WRITE-UNPROVEN" :> Severity.Error,
@@ -373,6 +375,8 @@ ${
             "E-NAME-COLLIDES-RESERVED" :> Severity.Error,
             "E-NAME-COLLIDES-RESERVED-PREFIX" :> Severity.Error,
             "E-NAME-COLLIDES-STATE" :> Severity.Error,
+            "E-NEW-NOT-IN-SCRML" :> Severity.Error,
+            "E-OBJECT-METHOD-NOT-IN-SCRML" :> Severity.Error,
             "E-OBJECT-SHORTHAND-CELL" :> Severity.Error,
             "E-ONTRANSITION-NO-TARGET" :> Severity.Error,
             "E-OUTLET-OUTSIDE-SHELL" :> Severity.Error,
@@ -545,7 +549,10 @@ ${
             "E-VALUE-SERVER-CALL" :> Severity.Error,
             "E-VALUE-WRITE-UNPROVEN" :> Severity.Error,
             "E-VALUE-WRITES-STATE" :> Severity.Error,
+            "E-VAR-NOT-IN-SCRML" :> Severity.Error,
             "E-VARIANT-AMBIGUOUS" :> Severity.Error,
+            "E-VOID-NOT-IN-SCRML" :> Severity.Error,
+            "E-WITH-NOT-IN-SCRML" :> Severity.Error,
             // no usable §34 row — fail closed (listed in the header)
             _ :> Severity.Error
         };

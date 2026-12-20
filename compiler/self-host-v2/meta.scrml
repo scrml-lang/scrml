@@ -2118,6 +2118,10 @@ ${
         const xw: FX = fxWork(x0, (x0.names + x0.reads.length + 2 * env.decls.length + env.types.length + env.cells.length) * (1 + n.length));
         if (inScope(xw, n)) return xw;
         const x: FX = fxRead(xw, n);
+        // s489 lane s489-analyze-i — §7.2.1 Amendment S489 ("`^{ }` bodies … `this`, `var`, `void`, `delete`, `with` and
+        // the object-literal members are not free names; in a `^{ }` body they get the codes above"): `this` is
+        // E-THIS-NOT-IN-SCRML, once, not E-META-001 (a reserved word — no binding of it is ever in scope)
+        if (n == "this") return fxCoded(x, "E-THIS-NOT-IN-SCRML", "`this` is not scrml (§7.2.1 Amendment S489; S440 ruling #4), in a `^{}` body as anywhere — a scrml function has no receiver: pass the value as a parameter, a free function over a struct value (§7.2.1, \"`class` is not scrml\")", span);
         if (n == "compiler") return fxSet(x, "compiler", span, "");
         if (n == "meta") return fxBad(fxSet(x, "runtime", span, ""), "the `meta` object is used as a value here — its members are reached as `meta.<member>` only. " + allowedSet(), span);
         if (n == "emit" || n == "reflect") return fxBad(x, "`" + n + "` is used as a value here — the meta primitives are reached only as direct callees (`" + n + "(…)`). " + allowedSet(), span);

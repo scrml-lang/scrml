@@ -2,6 +2,10 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S488–S489 — 2026-12-10 → 12-20 (bryan · theRog): owner rulings — `new`, `Promise` as a type and run-time-keyed objects are not scrml (SPEC §7.2.1 / §14.3 / §34, retired-forms ledger, bootstrap E-NEW / E-PROMISE / E-DYNAMIC-KEY-NOT-IN-SCRML); reserved type words `struct int number string bool` (incl. re-exports and export aliases); single-in-single → E-DECL-SINGLE-REDUNDANT; S488 rulings (health GET/HEAD, E-BIGINT-NOT-IN-SCRML, engine scope, O19); `scrml fix --s66 --boot-reads` opt-in bootstrap reading; 116 `<db>`-body conformance cases migrated + stale cases rewritten; ~45 PRs + bot regens; bootstrap conformance PASS 1032 · FAIL 44 · CRASH 0
+
+- In flight at wrap: #2393 (parse-i, FIX-ROUND r1), #2368 (fix-s66 fu3, FIX-ROUND r6 — impl#1 AST as the binder reading). See `hand-off.md` §1.
+
 ## S487 continuation — 2026-12-07 → 12-09 (bryan · theRog): §51.0.F.2 guarded `rule=` edges (SPEC + bootstrap + `scrml fix` mapping), contextual `match` (§18.2), §6.1.3 / §7.6 locals named like a cell (translator + bootstrap analyze), `break`/`continue` out of a `!{}` arm, runtime owed-seed settle, CI slices 3 legs; 22 PRs + bot regens; bootstrap conformance PASS 978
 
 - **Guarded edges:** #2275 #2283 SPEC §51.0.F.2 (`given (…)` per target, payload bindings, §66.21 arrow-body mapping) · #2281 bootstrap end to end · #2280 `scrml fix` maps §51.3 arrow bodies · #2289 #2292 a waiting guard is §13.7 E-VALUE-SERVER-CALL.

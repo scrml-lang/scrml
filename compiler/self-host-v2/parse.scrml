@@ -784,15 +784,21 @@ ${
     // `void`, and §14.8.9 reads `+u.pin` as live arithmetic. ast.scrml has no node for them
     // (UnOp is `Not` / `Neg` / `IsGiven` / `IsNot`), so analyze cannot type them and print
     // cannot emit them: the expression is a Recovered placeholder, never typed, never emitted as
-    // other JavaScript (INTERIM). `delete` / `void`: the owner's S440 JS-WAT ruling #4 (quoted in
-    // §7.2.1 Amendment S487) lists both among the forms scrml rejects "with `E-*-NOT-IN-SCRML`
-    // codes", but no code is minted and §7.2.1 has no row for either — the message says so, and
-    // the SPEC row is owed (g-boot-unary-plus-delete-void-new-s489).
+    // other JavaScript (INTERIM).
+    // s489-parse-g — `delete` / `void` are NOT scrml: §7.2.1 Amendment S489 (the owner's S440
+    // JS-WAT ruling #4) names each with its own code, reported "once, at the construct" — the
+    // `void` / `delete` word — with the operand still read (so an error in it is still reported
+    // where the parser reports it) and no parse cascade. `void` as a TYPE (`-> void`, `() =>
+    // void`, `<void>`) is not the operator: operandAhead keeps it a name. A PERMANENT refusal (the
+    // SPEC's), not INTERIM.
     fn unaryRefusal(tp: TP, op: PTok) -> TP {
         if (tk(op, "+")) {
             return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "unary `+` is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2; §14.8.9 reads `+x` as arithmetic), and the expression is read, but the bootstrap cannot type it (its value is a `number`) or emit it, so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
         }
-        return diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "the `" + op.v + "` operator is not in the bootstrap — the expression is read, but it is not built: §7.2.1 has no row for it, though the owner's S440 JS-WAT ruling #4 (§7.2.1 Amendment S487) names `" + op.v + "` among the JavaScript forms scrml rejects, with no code minted yet; it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        if (op.v == "void") {
+            return diagAt(tp, "E-VOID-NOT-IN-SCRML", "the unary `void` operator is not scrml (§7.2.1) — write `not` for an absent value (§42), or write the call as a statement (`f();`) to discard its result", op);
+        }
+        return diagAt(tp, "E-DELETE-NOT-IN-SCRML", "the unary `delete` operator is not scrml (§7.2.1) — a value is never changed by removing an entry from it: build a new value without the entry — a map's `.remove(k)` (§59), a tape's `.remove(i)` (§66.12.6), or an object-rest pattern (`const { k: _, ...rest } = o;`)", op);
     }
 
     // s487-parse-next (g-boot-expr-typeof-in-operators-s487) — the word operators `in` /
@@ -852,6 +858,12 @@ ${
     // touching it), `void[]` — and stays a name, its own reports as before. Nor a word on a LATER
     // line that opens a field (`name:` / `name?:`): `props={ onGo?: () => void⏎ onStop?: … }` is two
     // fields, the second not `void`'s operand.
+    // s489-parse-g (#2366 r1 review LOW-1): and a `{` on the word's line — an object literal
+    // operand (`void {k: 1}`, `delete {}`, `new {}`), ECMAScript's UnaryExpression / MemberExpression
+    // admit one — so the construct is one named refusal, not a name and a cascade. A type is read
+    // by the type reader, never here; where a type's `void` stands in text read as code it follows
+    // a function type's arrow or an annotation's `:` (`onGo?: () => void {}`, `-> void {`, `: void
+    // {`), and there a `{` is not taken as an operand: those keep their reports (the r1 F4 rule).
     fn operandAhead(tp: TP) -> boolean {
         const t: PTok = cur(tp);
         if (atEnd(tp) || t.cls == TC.End || t.cls == TC.TIEnd) return false;
@@ -860,7 +872,61 @@ ${
         if ((t.cls == TC.Ident || t.cls == TC.Keyword) && t.line > endLine(w) && fieldKeyAhead(adv(tp))) return false;
         if (t.cls != TC.Punct) return true;
         if (tk(t, "[")) return !touching(w, t);
+        if (tk(t, "{")) {
+            const b: PTok = peekAt(tp, -2);
+            const typeLead: boolean = tp.i >= 2 && b.cls == TC.Punct && (tk(b, "=>") || tk(b, "->") || (tk(b, ":") && annotColonAt(tp, tp.i - 2)));
+            return t.line == endLine(w) && !typeLead;
+        }
         return tk(t, "(") || tk(t, "!") || tk(t, "-") || tk(t, "+") || tk(t, "++") || tk(t, "--");
+    }
+
+    // s489-parse-g r1 (#2375 review LOW-3) — is the `:` at index `k` an ANNOTATION's colon (a type
+    // follows it), not a conditional's `:` or an object field's? A return annotation (`(a: int):
+    // void {` — a `)` before it, with no conditional's `?` open before that group) or an optional
+    // name's (`onGo?: void {` — a `?` touching it). So `n > 0 ? 1 : void {}`, `c ? g(1) : void {}`
+    // and `{ a: void {} }` read `void` as the operator (one E-VOID-NOT-IN-SCRML), while the type
+    // text keeps its reports.
+    fn annotColonAt(tp: TP, k: int) -> boolean {
+        if (k < 1) return false;
+        const c: PTok = tp.toks[k];
+        const p: PTok = tp.toks[k - 1];
+        if (p.cls != TC.Punct) return false;
+        if (tk(p, "?")) return touching(p, c);
+        return tk(p, ")") && !condOpenBefore(tp, k - 1);
+    }
+
+    // Walking back from the `)` at `at` (its group skipped whole): a conditional's `?` at depth 0
+    // before the expression's start (an unmatched opener, `;`, `,`, `=`, `=>`), not paired with a
+    // `:` met on the way. s489-parse-g r2 (#2375 r1 review NIT-1): a `:` met is another
+    // conditional's (its `?` is the next unpaired one back: `c ? c ? (1) : (2) : void {}` — the
+    // outer `?` is still open) or a field's / an annotation's (no `?` before the stop), so it is
+    // counted, not a stop: `n > 0 ? 1 : (a: int): void {}` pairs its `:` with that `?`.
+    fn condOpenBefore(tp: TP, at: int) -> boolean {
+        let depth: int = 0;
+        let colons: int = 0;
+        let j: int = at;
+        for (; j >= 0; ) {
+            const x: PTok = tp.toks[j];
+            if (x.cls == TC.Punct) {
+                if (tk(x, ")") || tk(x, "]") || tk(x, "}")) {
+                    depth = depth + 1;
+                } else if (tk(x, "(") || tk(x, "[") || tk(x, "{")) {
+                    if (depth == 0) return false;
+                    depth = depth - 1;
+                } else if (depth == 0) {
+                    if (tk(x, "?")) {
+                        if (colons == 0) return true;
+                        colons = colons - 1;
+                    } else if (tk(x, ":")) {
+                        colons = colons + 1;
+                    } else if (tk(x, ";") || tk(x, ",") || tk(x, "=") || tk(x, "=>")) {
+                        return false;
+                    }
+                }
+            }
+            j = j - 1;
+        }
+        return false;
     }
 
     // After a word: `:` or `?:` — the word is a field's name.
@@ -944,8 +1010,60 @@ ${
             t = newCallee(t);
         }
         if (isP(t, "(") && cur(t).line == endLine(peekAt(t, -1))) t = parseArgs(adv(t), false).tp;
-        const d: TP = diagAt(t, "E-BOOTSTRAP-UNSUPPORTED", "`new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: \"not yet decided in or out\"), so it is refused here by name rather than misread (INTERIM: g-boot-unary-plus-delete-void-new-s489)", op);
+        const c: PTok = peekAt(tp, 1);
+        // s489-parse-g — §7.2.1 Amendment S489 names two constructions: `new Promise(…)` (the host
+        // global `Promise` as a value) is E-PROMISE-NOT-IN-SCRML at the name `Promise`, and `new
+        // Function(…)` refers to `Function`, an executable sink (§5.2 rule 3, S473) — E-LOGIC-
+        // EXECUTABLE-SINK at the name. Each is ONE report: "not also a refusal of the `new`". The
+        // callee is the bare name (or a member chain on it, `new Promise.x()`: still the global
+        // as a value). Decided on the parsed callee's first token — the parser has no scope, so a
+        // local named `Promise` / `Function` (none is declared by scrml code the SPEC writes) is
+        // read as the global too: the construction is refused either way (fail closed), only the
+        // code differs (g-boot-notin-codes-s489).
+        if (c.cls == TC.Ident && c.v == "Promise") {
+            const dp: TP = diagAt(t, "E-PROMISE-NOT-IN-SCRML", "`Promise` is not scrml (§7.2.1, §13.1) — there is nothing to write instead: the compiler manages asynchrony (§13.2). Call the function and use its value; a value that is still on its way is `waiting T`", c);
+            return mkE(dp, start, AExprK.Recovered);
+        }
+        if (c.cls == TC.Ident && c.v == "Function") {
+            const df: TP = diagAt(t, "E-LOGIC-EXECUTABLE-SINK", "this `new Function(…)` builds a function from source text and runs it as JavaScript — `Function` is an executable sink (§5.2 rule 3, S473; §7.2.1): scrml never builds or runs code from a string. Write the function itself (`fn` / `function`) and call it", c);
+            return mkE(df, start, AExprK.Recovered);
+        }
+        // s489-parse-g (#2366 r1 review NIT-2) — a body-top `new …` line: this refusal is what the
+        // body-top prose judgment reads (constructRefusal); it never re-labels anything. Before
+        // s489-parse-f a body-top `new X()` was a name cascade that refusals.scrml's `new X(…)`
+        // row re-labelled FILE-WIDE; that row no longer fires (no E-SCOPE-001 lands inside a `new
+        // X` now) and a prose line (`new features are coming`) is one E-UNQUOTED-DISPLAY-TEXT.
+        // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-new-out): `new` is
+        // not scrml. Every other construction is E-NEW-NOT-IN-SCRML, "reported once, at `new`"
+        // (a nested `new new X()()` once, at the first). PERMANENT — the SPEC's own refusal, no
+        // longer the INTERIM E-BOOTSTRAP-UNSUPPORTED "not in the bootstrap yet". The construction is
+        // still read whole (callee, arguments, the chain after it — refusedChain), so it arms no
+        // cascade guard (readWholeNotIn) and a statement of it takes its `;` judgment
+        // (namedOperatorStmt). A `<host>` binding's `= new window.X(…)` target never reaches here:
+        // hostBindLine consumes that `new` itself (pa-ruled:S489-new-host-target).
+        const d: TP = diagAt(t, "E-NEW-NOT-IN-SCRML", newRefusalMsg(tp), op);
         return mkE(d, start, AExprK.Recovered);
+    }
+
+    // The E-NEW-NOT-IN-SCRML message: the scrml form for what the constructor made (§34 row: "a
+    // `map` (§59) for `new Map`, a `set[K]` (§59.12) for `new Set`, a tape (§66.12) for `new Array`,
+    // a failure variant (§19) for `new Error`; where scrml has no form yet (a date, a regular
+    // expression, a typed array — Appendix D) it names none"). Decided on a bare-name callee (`new
+    // Map()`, not `new window.Map()` / `new new X()()`); any other callee gets the general forms.
+    fn newRefusalMsg(tp: TP) -> string {
+        const head: string = "`new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor";
+        const c: PTok = peekAt(tp, 1);
+        const nx: PTok = peekAt(tp, 2);
+        const bare: boolean = c.cls == TC.Ident && !(nx.cls == TC.Punct && tk(nx, ".")) && !(nx.cls == TC.Variant && touching(c, nx));
+        const n: string = bare ? c.v : "";
+        if (n == "Map") return head + ": a dictionary is a `map` (§59) — `const m: [string: int] = [:]`";
+        if (n == "Set") return head + ": a set is a `set[K]` (§59.12)";
+        if (n == "Array") return head + ": a sequence is a tape (§66.12)";
+        if (n == "Error") return head + ": a failure is a failure variant — declare the function `! E` and write `fail .V` (§19)";
+        const none: string[] = ["Date", "RegExp", "ArrayBuffer", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+                                "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"];
+        if (none.indexOf(n) >= 0) return head + ". scrml has no form yet for what `" + n + "` makes (Appendix D)";
+        return head + ": a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)";
     }
 
     // `new new X()()` — the inner construction takes the first argument list; no refusal of its
@@ -1730,9 +1848,20 @@ ${
 
     // At the `{` of index `b`: does the block carry an arm marker at its own depth (§18.2:
     // "a `:>` / `=>` / `->` arm separator or a `case` arm keyword")?
+    // s489-parse-h — §18.2 (S489, ruling:user-voice-scrml.md-S489-match-lambda-arrow): "Within an arm, a
+    // `=>` inside an open `{ }`, `( )` or `[ ]` is never an arm arrow; only a `=>` at the arm's own bracket
+    // level starts an arm." A marker at the block's depth counts only where it can START an arm: what
+    // stands before it in its arm (from the `{`, or from the last `,` at the block's depth — the arm list
+    // is a comma list, S469) must be able to be an arm pattern (§18.2 `arm-pattern`: a variant, a
+    // literal, `else` / `_`, `_ name`, `is …`, alternatives). A pattern holds no `:` at that level (a
+    // payload binding's `field: name` is inside its `( )`; `::V` and `:>` are no lone `:`), no `=` and no
+    // `;`. So in `{ a: 1, h: (y: int) => y }` (an object literal: `h: (y: int)` is a key and a lambda's
+    // parameters) and `{ const h = (y: int) => y; }` (a statement block) the `=>` is a lambda's own, and
+    // the block carries no arm (lane reading of the ruling — owner veto).
     fn armMarkerIn(toks: PTok[], b: int) -> boolean {
         let j: int = b + 1;
         let depth: int = 0;
+        let head: boolean = true;
         for (; j + 1 < toks.length; ) {
             const t: PTok = toks[j];
             const g: PTok = toks[j + 1];
@@ -1746,15 +1875,37 @@ ${
                     depth = depth - 1;
                 }
                 if (depth == 0) {
-                    if (tk(t, ":") && tk(g, ">") && touching(t, g)) return true;
-                    if (tk(t, "=>")) return true;
-                    if (tk(t, "-") && tk(g, ">") && touching(t, g)) return true;
+                    if (tk(t, ":") && tk(g, ">") && touching(t, g)) {
+                        if (head) return true;
+                    } else if (tk(t, "=>") || (tk(t, "-") && tk(g, ">") && touching(t, g))) {
+                        if (head) return true;
+                    } else if (tk(t, ",")) {
+                        head = true;
+                    } else if (tk(t, "=") || tk(t, ";") || loneColonIdx(toks, j)) {
+                        head = false;
+                    }
                 }
             }
-            if (depth == 0 && t.cls == TC.Ident && t.v == "case") return true;
+            if (depth == 0 && head && t.cls == TC.Ident && t.v == "case") return true;
             j = j + 1;
         }
         return false;
+    }
+
+    // Is the `:` at index `j` a lone `:` — not one of the two of `::`? (A `:>` is an arm marker,
+    // taken before this is asked.)
+    fn loneColonIdx(toks: PTok[], j: int) -> boolean {
+        const t: PTok = toks[j];
+        if (!(t.cls == TC.Punct && tk(t, ":"))) return false;
+        if (j + 1 < toks.length) {
+            const g: PTok = toks[j + 1];
+            if (g.cls == TC.Punct && tk(g, ":") && touching(t, g)) return false;
+        }
+        if (j > 0) {
+            const f: PTok = toks[j - 1];
+            if (f.cls == TC.Punct && tk(f, ":") && touching(f, t)) return false;
+        }
+        return true;
     }
 
     // Is the token at the cursor the `match` keyword (matchKwIdx)?
@@ -4080,6 +4231,17 @@ ${
             const isErr: boolean = d.severity == Severity.Error;
             if (faulted && isErr) {
                 // a cascade report of the first fault: dropped
+            } else if (d.code == "E-PROMISE-NOT-IN-SCRML") {
+                // s489-parse-g — §7.2.1 Amendment S489: "A `^{ }` body's free names are governed by its
+                // §22.12 allow-list: `Promise` and `arguments` there are E-META-001, which already
+                // refuses them, and these codes are not also reported" (parseNew's `new Promise`)
+                faulted = true;
+                ds = ds.concat([newDiag("E-META-001", "`Promise` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span)]);
+            } else if (d.code == "E-LOGIC-EXECUTABLE-SINK" && notInCode(d)) {
+                // (and `new Function(…)`'s `Function`: a free name there, E-META-001 — as `eval` and a
+                // `Function` value are in a `^{ }` body)
+                faulted = true;
+                ds = ds.concat([newDiag("E-META-001", "`Function` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span)]);
             } else if (metaTokenCode(d.code)) {
                 faulted = true;
                 ds = ds.concat([newDiag("E-META-002", "invalid token in a `^{}` meta block (§22.11): " + d.message, d.file, d.span)]);
@@ -4612,9 +4774,24 @@ ${
     fn hardErrors(ds: Diag[]) -> int {
         let n: int = 0;
         for (const d of ds) {
-            if (d.severity == Severity.Error && !softError(d.code) && d.code != "E-BIGINT-NOT-IN-SCRML") n = n + 1;
+            // (s489-parse-g: nor E-VAR-NOT-IN-SCRML — the declaration is read whole, as `let`'s
+            // is (varAsLet), so it is no reader that lost its place: no cascade guard after it)
+            if (d.severity == Severity.Error && !softError(d.code) && d.code != "E-BIGINT-NOT-IN-SCRML" && !readWholeNotIn(d.code)) n = n + 1;
         }
         return n;
+    }
+
+    // s489-parse-g r2 (#2375 r1 review LOW-1, LOW-2) — the §7.2.1 Amendment S489 refusals the
+    // parser reports at a construct it then reads WHOLE: `var` (as `let`), `void` / `delete` (the
+    // operand read), `with` (its object and body read), an object-literal method (its head and
+    // body read), `new Promise(…)` (its arguments read). None leaves the reader lost, so none
+    // arms the cascade guard: the statement after it (`${ with (g) { } await g(1); }`) and the
+    // rest of its own statement (`void await x;`) are judged as written — and the refusals.scrml
+    // row the judgment's code is the symptom of (`await`, `switch`, `try`, …) names that construct.
+    // A syntax error inside the construct is its own code, and it still arms the guard.
+    fn readWholeNotIn(c: string) -> boolean {
+        return ["E-VAR-NOT-IN-SCRML", "E-VOID-NOT-IN-SCRML", "E-DELETE-NOT-IN-SCRML", "E-WITH-NOT-IN-SCRML",
+                "E-OBJECT-METHOD-NOT-IN-SCRML", "E-PROMISE-NOT-IN-SCRML", "E-NEW-NOT-IN-SCRML"].indexOf(c) >= 0;
     }
 
     fn softError(c: string) -> boolean {
@@ -4916,6 +5093,130 @@ ${
         return parseAssign(adv(t2));
     }
 
+    // s489-parse-g — in an object literal, a getter (`get a() { … }`), a setter (`set a(v) { … }`)
+    // or a method shorthand (`m() { … }`, `*g() { … }`, `[k]() { … }`, `"m"() { … }`, `async m() {
+    // … }`) is not scrml: §7.2.1 Amendment S489, E-OBJECT-METHOD-NOT-IN-SCRML, reported once, at
+    // "the member's `get` / `set` keyword, or its name for a method shorthand (`*` for a
+    // generator)" — not also E-VALUE-FUNCTION-STORED, and not a parse cascade. Not this code: a key
+    // named `get` / `set` with a value (`{ get: 1 }`), a shorthand `{ get }`, a field whose value
+    // is a function (`{ m: () => 1 }`). The member's head and body are READ (its parameters and its
+    // `{ … }` body — their own syntax errors are reported) and its value is a Recovered placeholder:
+    // never typed, never emitted. `async m() { … }` is two constructs (the Amendment): E-ASYNC-
+    // NOT-IN-SCRML at the `async` (§19.9.8) and this code at the method's name.
+    // The kind at `tp` (a member's first token): "get" / "set", "*", "async", "method",
+    // "computed", or "" (an ordinary entry).
+    fn objMethodKind(tp: TP) -> string {
+        const a: PTok = cur(tp);
+        const b: PTok = peekAt(tp, 1);
+        if (a.cls == TC.Ident && (a.v == "get" || a.v == "set") && objKeyTok(b) && methodTail(adv(adv(tp)))) return a.v;
+        if (a.cls == TC.Ident && (a.v == "get" || a.v == "set") && tk(b, "[") && methodTail(skipParens(adv(tp)))) return a.v;
+        if (a.cls == TC.Punct && tk(a, "*") && objKeyTok(b) && methodTail(adv(adv(tp)))) return "*";
+        if (a.cls == TC.Keyword && a.v == "async" && b.line == a.line) {
+            if (objKeyTok(b) && methodTail(adv(adv(tp)))) return "async";
+            if (tk(b, "*") && objKeyTok(peekAt(tp, 2)) && methodTail(advN(tp, 3))) return "async";
+            // s489-parse-g r2 (#2375 r1 review LOW-4): `async get a() {…}` / `async set a(v) {…}`
+            // (a SyntaxError in JavaScript, still two constructs here) and a computed name `async
+            // [s]() {…}` / `async *[s]() {…}` — the member read whole, its body a function's
+            if (tk(b, "[") && methodTail(skipParens(adv(tp)))) return "async";
+            if (tk(b, "*") && tk(peekAt(tp, 2), "[") && methodTail(skipParens(advN(tp, 2)))) return "async";
+            if (asyncAccessorAt(adv(tp))) return "async";
+        }
+        if (objKeyTok(a) && methodTail(adv(tp))) return "method";
+        if (a.cls == TC.Punct && tk(a, "[") && methodTail(skipParens(tp))) return "computed";
+        return "";
+    }
+
+    // At `get` / `set` after an `async`: an accessor's head — its key (a token or a `[…]`), then
+    // the method tail.
+    fn asyncAccessorAt(tp: TP) -> boolean {
+        const a: PTok = cur(tp);
+        if (a.cls != TC.Ident || (a.v != "get" && a.v != "set")) return false;
+        const b: PTok = peekAt(tp, 1);
+        if (objKeyTok(b)) return methodTail(advN(tp, 2));
+        return tk(b, "[") && methodTail(skipParens(adv(tp)));
+    }
+
+    // At a method's parameter list: `( … )` then its body's `{` — the JavaScript MethodDefinition
+    // shape. A key followed by a call (`{ f(1) }`) is not one: it keeps its reports as before.
+    // s489-parse-g r1 (#2375 review LOW-4): a scrml-typed head too — `m(x: int) -> int { … }`, the
+    // declaration's return annotation (§7) written on the member: the `->` and its type read
+    // (methodRet), then the `{`.
+    fn methodTail(tp: TP) -> boolean {
+        if (!isP(tp, "(")) return false;
+        const t: TP = skipParens(tp);
+        if (isP(t, "{")) return true;
+        return methodRetAhead(t) && isP(parseType(advN(t, 2)).tp, "{");
+    }
+
+    // A glued `->` (two tokens, `-` touching `>`, as parseFnDecl reads it).
+    fn methodRetAhead(tp: TP) -> boolean {
+        const a: PTok = cur(tp);
+        const b: PTok = peekAt(tp, 1);
+        return a.cls == TC.Punct && tk(a, "-") && tk(b, ">") && touching(a, b);
+    }
+
+    // A member key written as a token: a name (a reserved word too — `{ delete() { … } }`), a
+    // string, a number.
+    fn objKeyTok(t: PTok) -> boolean {
+        return t.cls == TC.Ident || t.cls == TC.Keyword || t.cls == TC.Str || t.cls == TC.Num;
+    }
+
+    type RObjMethod:struct = { e: AExpr, name: string, tp: TP }
+
+    // At a member objMethodKind names: the one report, then the member read past whole — its
+    // `get` / `set` / `async` / `*`, its key (a computed `[…]` key's expression read), its
+    // parameter list and its body. `name` is the field it would have named ("" for a computed or
+    // number key: the literal is then a placeholder, as a refused key makes it).
+    fn objMethod(tp: TP, pstart: int) -> RObjMethod {
+        let kind: string = objMethodKind(tp);
+        let t: TP = tp;
+        let at: PTok = cur(tp);
+        if (kind == "get" || kind == "set" || kind == "*") {
+            t = adv(t);
+        } else if (kind == "async") {
+            // two constructs (the Amendment): the `async` is its own refusal — refusals.scrml's
+            // `async` row names it only where a cascade code lands on its line, and the member is
+            // read here without one
+            t = diagAt(adv(t), "E-ASYNC-NOT-IN-SCRML", "`async` is not scrml (§19.9.8): a server call is written plainly and the compiler splits the body around it (§19.9.3)", cur(tp));
+            at = cur(t);
+            if (isP(t, "*")) {
+                t = adv(t);
+            } else if (asyncAccessorAt(t)) {
+                // r2 LOW-4: `async get a() {…}` — the code at the `get` / `set`, as without `async`
+                kind = cur(t).v;
+                t = adv(t);
+            }
+            if (kind == "async" && isP(t, "[")) kind = "computed";
+        }
+        const key: PTok = cur(t);
+        let name: string = "";
+        if (isP(t, "[")) {
+            t = expectP(parseAssign(adv(t)).tp, "]");
+        } else {
+            if (key.cls == TC.Ident || key.cls == TC.Keyword || key.cls == TC.Str) name = key.v;
+            t = adv(t);
+        }
+        let what: string = "a method shorthand `" + shownFound(key.text) + "(…) { … }`";
+        if (kind == "get") what = "a getter `get " + shownFound(key.text) + "() { … }`";
+        if (kind == "set") what = "a setter `set " + shownFound(key.text) + "(v) { … }`";
+        if (kind == "*") what = "a generator method `*" + shownFound(key.text) + "() { … }`";
+        if (kind == "computed") what = "a computed-name method shorthand `[…]() { … }`";
+        t = diagAt(t, "E-OBJECT-METHOD-NOT-IN-SCRML", what + " in an object literal is not scrml (§7.2.1) — an object literal is a struct value holding data: give the field its data (`name: value`), and write the behaviour as a free function over the struct (§7.2.1 \"`class` is not scrml\")", at);
+        if (isP(t, "(")) {
+            const rp: RParams = parseParamList(adv(t), false);
+            t = expectP(rp.tp, ")");
+        }
+        if (methodRetAhead(t)) t = parseType(advN(t, 2)).tp;   // r1 LOW-4: `-> T` read (its own errors reported)
+        if (isP(t, "{")) {
+            const b: RBlock = parseBlock(withInFn(t, 2));
+            t = withInFn(b.tp, tp.inFn);
+        } else {
+            t = expectP(t, "{");
+        }
+        const v: RExpr = mkE(t, pstart, AExprK.Recovered);
+        return { e: v.e, name: name, tp: v.tp };
+    }
+
     fn parseObject(tp: TP) -> RExpr {
         const start: int = cur(tp).start;
         let t: TP = adv(tp);
@@ -4931,6 +5232,17 @@ ${
                 const sv: RExpr = parseSpreadValue(t);
                 t = sv.tp;
                 props = props.concat([{ nid: t.nid, span: spanFrom(t, pstart), spread: true, name: "", value: sv.e }]);
+            } else if (objMethodKind(t) != "") {
+                // s489-parse-g — a getter / setter / method shorthand (§7.2.1 Amendment S489)
+                // (a second member of the same name — `get a() …, set a(v) …` — adds no second
+                // entry: each is its own refusal, and a duplicate-field report would be a cascade)
+                const om: RObjMethod = objMethod(t, pstart);
+                t = om.tp;
+                if (om.name == "") {
+                    keyRefused = true;
+                } else if (props.filter((q) => !q.spread && q.name == om.name).length == 0) {
+                    props = props.concat([{ nid: t.nid, span: spanFrom(t, pstart), spread: false, name: om.name, value: om.e }]);
+                }
             } else if (isShorthandName(nameTok) && (isP(adv(t), ",") || isP(adv(t), "}"))) {
                 // s475 — a shorthand property `{ u }` is the longhand `{ u: u }`
                 // (§18.5's "lone shorthand name"; §12.4: "a shorthand property `{ u }`
@@ -5455,10 +5767,27 @@ ${
         return 0;
     }
 
+    // s489-parse-g r2 (#2375 r1 review LOW-2) — an expression statement that is a `void` / `delete`
+    // / `new Promise(…)` refused by name (§7.2.1 Amendment S489): its placeholder is no misreading —
+    // the operator and its operand were read whole — so the statement takes its `;` as the same
+    // statement written in scrml would (`void await g(1);`: the `;` judgment after `await` is the
+    // symptom refusals.scrml's `await` row names it by). A placeholder from any other refusal still
+    // takes none (its error was reported).
+    fn namedOperatorStmt(tp: TP, s: AStmt) -> boolean {
+        const x: AExpr | not = stmtExpr(s);
+        if (x is not) return false;
+        if (!recoveredExpr(x)) return false;
+        for (const d of tp.diags) {
+            const op: boolean = d.code == "E-VOID-NOT-IN-SCRML" || d.code == "E-DELETE-NOT-IN-SCRML" || d.code == "E-PROMISE-NOT-IN-SCRML" || d.code == "E-NEW-NOT-IN-SCRML";
+            if (op && d.span.start >= s.span.start && d.span.start < s.span.end) return true;
+        }
+        return false;
+    }
+
     // After statement `s` (the enclosing block's error count was `d0`): its `;`.
     fn termAfter(tp: TP, s: AStmt, d0: int) -> TP {
         if (isP(tp, ";")) return adv(tp);
-        if (!needsSemi(s)) return tp;
+        if (!needsSemi(s) && !namedOperatorStmt(tp, s)) return tp;
         if (hardErrors(tp.diags) > d0) return tp;
         return missingSemi(tp);
     }
@@ -5628,6 +5957,8 @@ ${
         if (isLocusRow(t)) return misplacedRowStmt(tp, start);
         if (isLogicRowTok(t)) return logicBareStmt(tp, start, "markup standing as a statement in a `" + interpOpen() + " … }` logic block (bare markup, an implied-`lift` arm, §10) is not in the bootstrap — write the markup in the body, under `if=` (§17.1) or `<each>` (§17.7)");
         if (isWord(tp, "let") || isWord(tp, "const")) return parseLocal(tp);
+        if (varDeclAt(tp, tp.i)) return parseLocal(varAsLet(tp, tp.i));   // s489-parse-g (§7.2.1 S489)
+        if (withStmtAhead(tp)) return withStmt(tp);                        // s489-parse-g (§7.2.1 S489)
         if (linKeywordAt(tp, 0)) return parseLinLocal(tp);   // s471 (§35.2); s482: else `lin` is a name
         if (deferAhead(tp)) return parseDefer(tp);      // s451 (§19.16.1)
         if (failAhead(tp)) return parseFail(tp);        // s451 (Ue, §19.3.1)
@@ -5775,6 +6106,30 @@ ${
     // replaced by it. What follows the `else` (`if …`, a `{ … }` block, or one statement)
     // is read — so its own syntax errors are reported — and dropped (a Recovered node):
     // with the `else` refused, nothing downstream resolves or types it.
+    // s489-parse-g — a `with (obj) statement` is not scrml: §7.2.1 Amendment S489,
+    // E-WITH-NOT-IN-SCRML, reported once, at `with`. `with` is a strict-mode reserved word
+    // (strictReserved), never a name, so `with` then `(` at a statement's start is the
+    // statement; `xs.with(…)` (a member name) never starts one. The object expression and the body
+    // (a block or one statement) are READ — their own syntax errors are reported — and dropped (a
+    // Recovered node): what a name in the body means depends on the object's members, which only
+    // the refused construct would bring into scope, so nothing in it is resolved (no E-SCOPE-001
+    // cascade on `with (o) { a; }`).
+    fn withStmtAhead(tp: TP) -> boolean {
+        if (!isWord(tp, "with")) return false;
+        const p: PTok = peekAt(tp, 1);
+        // (r1 LOW-2: `(` on any line — `with` is reserved, never a name, so `with⏎(o) { … }` is the
+        // statement too)
+        return p.cls == TC.Punct && tk(p, "(");
+    }
+
+    fn withStmt(tp: TP) -> RStmt {
+        const w: PTok = cur(tp);
+        let t: TP = diagAt(adv(adv(tp)), "E-WITH-NOT-IN-SCRML", "a `with (…)` statement is not scrml (§7.2.1) — name the member on its value (`o.a`), or bind it first (`const { a } = o;`)", w);
+        t = expectP(parseAssign(t).tp, ")");
+        if (!atEnd(t) && !isP(t, "}") && !isP(t, ";")) t = parseBlockOrStmt(t).tp;
+        return recoveredStmt(t, w.start);
+    }
+
     fn orphanElse(tp: TP) -> RStmt {
         const t: PTok = cur(tp);
         const start: int = t.start;
@@ -6269,7 +6624,10 @@ ${
     // At `for` (`label` "" — none; `start` — where the statement, label included, starts).
     fn parseFor(tp: TP, label: string, start: int) -> RStmt {
         const kw: PTok = cur(tp);
-        const t: TP = adv(tp);
+        let t: TP = adv(tp);
+        // s489-parse-g — `for (var …` (§7.2.1 Amendment S489): refused at `var`, the head read as
+        // `for (let …` (counted, `of`, or — itself refused, E-CTRL-011, a second construct — `in`)
+        if (isP(t, "(") && varDeclAt(t, t.i + 1)) t = varAsLet(t, t.i + 1);
         if (isP(t, "{")) {
             const fb: RBlock = parseBlock(t);
             return forStmt(fb.tp, start, label, AForHead.HForever, fb.b);
@@ -6817,6 +7175,10 @@ ${
         // `type Name =` / `type Name:kind` / `type Name<…>`; `${ type }` / `${ type + 1 }`
         // read a binding named `type` (an `<each … as="type">` row binder) as before
         if (isWord(t, "type")) return typeDeclShapeAhead(adv(t));
+        // s489-parse-g r1 (MED-1): a `var` declaration opens the block as `let`'s does (it is read
+        // as `let`, parseLogicItems), and a `with (…)` statement is read whole where it stands
+        // (withStmt) — both reserved words, neither ever an interpolated expression's first token
+        if (varDeclAt(t, t.i) || withStmtAhead(t)) return true;
         return logicItemAhead(t) && !whenAhead(t);
     }
 
@@ -6834,10 +7196,13 @@ ${
         let hoisted: AItem[] = [];
         for (const it of inner.items) {
             const why: string = nestedItemRefusal(it);
-            if (why == "") {
+            if (refusedRunOnly(it)) {
+                // r1 (MED-1): a run of statements each already refused by name and read past (a
+                // Recovered placeholder — `${ with (o) { … } }`) — its one report stands alone
+            } else if (why == "") {
                 hoisted = hoisted.concat([it]);
             } else {
-                const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", why, t.file, it.span);
+                const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", why, t.file, nestedRefusalSpan(it));
                 t = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([d]), file: t.file, ns: t.ns, inFn: t.inFn };
             }
         }
@@ -6853,6 +7218,78 @@ ${
     }
 
     // "" — the item is hoisted (a file-scope declaration, §7.6 S439 #12); else why it is refused.
+    // s489-parse-g r1 (#2375 review MED-1) — a statement-run item whose every statement is the
+    // parser's Recovered placeholder: what it held was refused where it stood (a `with` statement,
+    // withStmt), so the nested block's statement refusal would be a second report of it.
+    fn refusedRunOnly(it: AItem) -> boolean {
+        const k: AItemK = it.k;
+        return match k {
+            .MarkupItem(n: x) :> recoveredRun(x),
+            // no-default-arm: one question of an item — is it a run of statements
+            _ :> false
+        };
+    }
+
+    fn recoveredRun(n: ANode) -> boolean {
+        const k: ANodeK = n.k;
+        return match k {
+            .Run(b: x) :> allRecoveredStmts(x.stmts),
+            // no-default-arm: one question of a node — is it a statement run
+            _ :> false
+        };
+    }
+
+    fn allRecoveredStmts(ss: AStmt[]) -> boolean {
+        if (ss.length == 0) return false;
+        for (const s of ss) {
+            const x: AExpr | not = stmtExpr(s);
+            if (x is not) return false;
+            if (!recoveredExpr(x)) return false;
+        }
+        return true;
+    }
+
+    // s489-parse-g r2 (#2375 r1 review LOW-1) — the nested block's statement refusal starts at the
+    // run's first statement that is NOT a Recovered placeholder: the leading ones (`${ with (g) { }
+    // await g(1); }`) were refused where they stood, and a refusals.scrml row names the statement
+    // after them (`await`, `switch`, `try`, …) by line — on a later line (`with (g) { }⏎await
+    // g(1);`) this refusal, started at the `with`, would stand beside the named one.
+    fn nestedRefusalSpan(it: AItem) -> ASpan {
+        const k: AItemK = it.k;
+        return match k {
+            .MarkupItem(n: x) :> runRefusalSpan(x, it.span),
+            // no-default-arm: only a statement run carries Recovered placeholders to skip
+            _ :> it.span
+        };
+    }
+
+    fn runRefusalSpan(n: ANode, sp: ASpan) -> ASpan {
+        const k: ANodeK = n.k;
+        return match k {
+            .Run(b: x) :> pastRecoveredSpan(x.stmts, sp),
+            // no-default-arm: one question of a node — is it a statement run
+            _ :> sp
+        };
+    }
+
+    fn pastRecoveredSpan(ss: AStmt[], sp: ASpan) -> ASpan {
+        for (const s of ss) {
+            const x: AExpr | not = stmtExpr(s);
+            if (x is not) return mkSpan(s.span.start, sp.end);
+            if (!recoveredExpr(x)) return mkSpan(s.span.start, sp.end);
+        }
+        return sp;
+    }
+
+    fn recoveredExpr(x: AExpr) -> boolean {
+        const k: AExprK = x.k;
+        return match k {
+            .Recovered :> true,
+            // no-default-arm: one question of an expression — is it the parser's recovery node
+            _ :> false
+        };
+    }
+
     fn nestedItemRefusal(it: AItem) -> string {
         const k: AItemK = it.k;
         return match k {
@@ -7662,6 +8099,37 @@ ${
         return recoveredStmt(t2, kw.start);
     }
 
+    // s489-parse-g — a `var` declaration is not scrml: §7.2.1 Amendment S489, E-VAR-NOT-IN-SCRML,
+    // "a statement, `export var`, and the head of `for (var …;…;…)` / `for (var … of …)` / `for
+    // (var … in …)`", reported once, at the `var` keyword, with no cascade. At `j` (an index into
+    // the tokens): a `var` keyword with a binding name or a destructuring pattern
+    // after it. A `var` with anything else after it (`var;`, `var = 1`, `var.x`) is no
+    // declaration, and keeps its reports as before.
+    fn varDeclAt(tp: TP, j: int) -> boolean {
+        if (j + 1 >= tp.toks.length) return false;
+        const v: PTok = tp.toks[j];
+        if (v.cls != TC.Keyword || v.v != "var") return false;
+        const n: PTok = tp.toks[j + 1];
+        // (r1 LOW-2: on any line — `var` is a reserved word, so a line break after it cannot make
+        // it a name, and `var⏎x = 1;` is the same declaration)
+        if (bindNameTok(n)) return true;
+        return n.cls == TC.Punct && (tk(n, "{") || tk(n, "["));
+    }
+
+    // The `var` at index `j` refused (E-VAR-NOT-IN-SCRML, at the keyword) and then READ as `let`
+    // — the block-scoped declaration the message names — so the rest of the declaration is read
+    // as written (its value, a pattern, a type) and the name is bound where it is used: one
+    // report, no cascade (§7.2.1: "the construct's refusal is not followed by a parse cascade").
+    // The token is replaced in a copy of the token list (spans kept), so every reader of `let`
+    // (a statement, a file-scope item, a `for` head) reads it unchanged.
+    fn varAsLet(tp: TP, j: int) -> TP {
+        const v: PTok = tp.toks[j];
+        const d: Diag = newDiag("E-VAR-NOT-IN-SCRML", "a `var` declaration is not scrml (§7.2.1) — write `let` (or `const`): block-scoped, no hoisting", tp.file, mkSpan(v.start, v.end));
+        const lt: PTok = { cls: TC.Keyword, v: "let", text: "let", start: v.start, end: v.end, line: v.line, bad: "" };
+        const ts: PTok[] = tp.toks.slice(0, j).concat([lt]).concat(tp.toks.slice(j + 1));
+        return { toks: ts, i: tp.i, nid: tp.nid, diags: tp.diags.concat([d]), file: tp.file, ns: tp.ns, inFn: tp.inFn };
+    }
+
     fn parseLocal(tp: TP) -> RStmt {
         const start: int = cur(tp).start;
         // s478-boot-destructuring — a pattern where ONE statement stands (not a
@@ -7750,6 +8218,9 @@ ${
     // A statement-list reader's one statement — or, for a destructuring
     // declaration, its statements — each with its terminator (parseTermStmt).
     fn parseTermStmts(tp: TP, d0: int) -> RStmts {
+        // s489-parse-g — a `var` declaration is read as `let`'s from here (varAsLet), so a `var`
+        // pattern takes the statement list's destructuring reading as a `let` pattern does
+        if (varDeclAt(tp, tp.i)) return parseTermStmts(varAsLet(tp, tp.i), d0);
         if (destructDeclAhead(tp)) {
             const r: RStmts = parseDestructDecl(tp);
             return { ss: r.ss, tp: termAfter(r.tp, r.ss[r.ss.length - 1], d0) };
@@ -8378,6 +8849,7 @@ ${
     // s451: a `defer` there is marked `bare` (§19.16.2 — no written block).
     fn parseBlockOrStmt(tp: TP) -> RBlock {
         if (isP(tp, "{")) return parseBlock(tp);
+        if (varDeclAt(tp, tp.i)) return parseBlockOrStmt(varAsLet(tp, tp.i));   // s489-parse-g, as parseTermStmts
         const start: int = cur(tp).start;
         if (destructDeclAhead(tp)) {
             const rd: RStmts = parseTermStmts(tp, hardErrors(tp.diags));
@@ -8794,7 +9266,11 @@ ${
         }
         // s475 r1: `m.T` — a namespace import's member type (no value shadows a type)
         const nh: NsHead = nsHeadAt(t, 0);
-        let r: RType = mkT(adv(t), start, ATypeK.TName(nameTok.v));
+        // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out):
+        // `Promise<…>` in a type position is E-PROMISE-NOT-IN-SCRML, once, at `Promise`.
+        // (then its `[]` / `| not` suffixes are read as on any type)
+        const prom: boolean = promiseTypeAhead(t);
+        let r: RType = prom ? promiseType(t, start) : mkT(adv(t), start, ATypeK.TName(nameTok.v));
         if (nh.n > 0) r = mkT(adv(adv(adv(t))), start, ATypeK.TName(nh.name));
         // s478 — a refinement `base(pred)` (§53.2.1), its `(` touching the base name
         if (nh.n == 0 && refinableBase(nameTok.v) && isP(r.tp, "(") && touching(nameTok, cur(r.tp))) {
@@ -8837,6 +9313,48 @@ ${
             r = maybeType(rest.tp, start, tp.i, rest.t);
         }
         return r;
+    }
+
+    // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out): "`Promise`
+    // named in any type position — a return type (`-> Promise<T>`), a parameter or local annotation (`x:
+    // Promise<T>`), a struct field's type, a type argument, a union member, the right side of a `type`
+    // declaration — with or without a type argument, SHALL be `E-PROMISE-NOT-IN-SCRML`, reported once, at the
+    // name `Promise`, and not also an unknown-type error (§14.1.2). The message SHALL name **`waiting T`**".
+    // Here, the form WITH a type argument: `Promise` then `<` on its line. No scrml type takes a `<…>` type
+    // argument, so this is the host's generic `Promise` whatever the file declares (a user `type Promise`
+    // has no type parameter to fill). The argument list is read as types (`Promise<int[] | not>`,
+    // `Promise<Promise<int>>` — the inner `Promise` is a type argument, refused in its own right), so
+    // nothing after it cascades; the node is TName("Promise<>"), a name no declaration can bind, which
+    // analyze resolves silently (unresolved — no second report). The bare `Promise` (no argument) may name a
+    // user type — the ⚑ OPEN owner question of the Amendment — so it is judged where types resolve
+    // (analyze.scrml resolveTypeName): a user type of that name wins, as before; otherwise this code.
+    fn promiseTypeAhead(tp: TP) -> boolean {
+        const c: PTok = cur(tp);
+        if (!(c.cls == TC.Ident && c.v == "Promise")) return false;
+        const lt: PTok = peekAt(tp, 1);
+        return lt.cls == TC.Punct && tk(lt, "<") && lt.line == endLine(c);
+    }
+
+    fn promiseType(tp: TP, start: int) -> RType {
+        const nameTok: PTok = cur(tp);
+        let t: TP = diagAt(tp, "E-PROMISE-NOT-IN-SCRML", promiseTypeMsg(), nameTok);
+        t = adv(adv(t));
+        let going = true;
+        for (; going; ) {
+            const ty: RType = parseTypeAt(t, false);
+            t = ty.tp;
+            if (isP(t, ",")) {
+                t = adv(t);
+            } else {
+                going = false;
+            }
+        }
+        t = expectP(t, ">");
+        return mkT(t, start, ATypeK.TName("Promise<>"));
+    }
+
+    fn promiseTypeMsg() -> string {
+        return "`Promise` is not scrml, as a type either (§7.2.1, §13.1) — a value that is not there yet is a waiting value, `waiting T` (§13.8), which the compiler manages (§13.2): write the type of the value itself (`-> T`, `x: T`); a `<host>` binding whose host result is a Promise is declared `-> waiting T` (§21.3.3 rule 17)";
     }
 
     // =========================================================================
@@ -10004,7 +10522,9 @@ ${
                 t = adv(t);
             } else if (nested && whenMessageAhead(t)) {
                 t = whenMessageTok(t);
-            } else if (close == "}" && !logicItemAhead(t)) {
+            } else if (close == "}" && !logicItemAhead(t) && !varDeclAt(t, t.i)) {
+                // (s489-parse-g: a `var` declaration here is an item, read as `let`'s is —
+                // parseLogicItem; not in logicItemAhead, whose body-top readers have no `var` item)
                 // s478 — statements at the top level of a `${ … }` logic block
                 // (§17.3, §40.8). (`close` is "" for a declaration's own region —
                 // logicRegionItem — which holds that one item and nothing else.)
@@ -10057,6 +10577,8 @@ ${
         // §7.6 also admits there: per-artifact state (S478 open-Qs ruling item 59 (c))
         if (isWord(t, "const")) return parseConstItem(t, start, exported);
         if (isWord(t, "let")) return parseLetItem(t, start, exported);
+        // s489-parse-g — `var` / `export var` (§7.2.1 Amendment S489): refused at `var`, read as `let`
+        if (varDeclAt(t, t.i)) return parseLetItem(varAsLet(t, t.i), start, exported);
         if (!exported && kwDeclAhead(t)) return parseKwConstItem(t, start);
         if (!exported && sharedModAhead(t)) return sharedModItem(t);
         // s449: a keyword `when` at logic-item level (a `<program>` body, a
@@ -10143,7 +10665,7 @@ ${
         let stmts: AStmt[] = [];
         let going = true;
         for (; going; ) {
-            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t) || (nested && whenMessageAhead(t))) {
+            if (atEnd(t) || (close != "" && isP(t, close)) || logicItemAhead(t) || (close == "}" && varDeclAt(t, t.i)) || (nested && whenMessageAhead(t))) {
                 going = false;
             } else if (isP(t, ";")) {
                 t = adv(t);
@@ -14055,6 +14577,14 @@ ${
     }
 
     // Spaces and tabs only (not a line break).
+    // s489-parse-g — at a body-top item's first word (`mp`): is its `k`-th token (0, or 1 after
+    // `export`) a `var` declaration — the one varDeclAt reads in tokens, so the region reader and
+    // parseLogicItem agree. Anything else (`var;`, `var = 1`, `var is a keyword`) is read as it
+    // was before.
+    fn varDeclText(mp: MP, k: int) -> boolean {
+        return varDeclAt(regionTP(mp, LexStop.Decl), k);
+    }
+
     fn skipInlineSpace(mp: MP) -> MP {
         let m: MP = mp;
         for (;;) { if (!(!mEof(m) && (chAt(m, 0) == " " || chAt(m, 0) == "\t"))) { break; } m = mAdv(m, 1); }
@@ -17177,8 +17707,12 @@ ${
         for (const d of mp.diags) {
             if (d.span.start >= e.span.start && d.span.start < e.span.end) {
                 if (d.code.startsWith("E-PARSE-")) return false;
-                if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && constructRefusalText(mp.src, d)) {
+                if (constructRefusalText(mp.src, d)) {
                     if (d.span.start == e.span.start && d.span.end == e.span.end) return false;
+                    // s489-parse-g (#2366 r1 review LOW-2): `+1` is judged as `-1` is — a signed
+                    // number literal, written bare (§66.2.4); `+` is still refused by name, but
+                    // "must be parenthesized" would name a fix that does not help
+                    if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.span.start == e.span.start && plusNumber(mp.src.substring(d.span.end, e.span.end))) return false;
                     named = true;
                 }
             }
@@ -17186,11 +17720,47 @@ ${
         return named;
     }
 
+    // The text after a unary `+` is one number literal — the operand `-` makes a signed literal of
+    // (isNegNum: `.Num`): decimal digits / `_` / `.`, an exponent with its sign, or a `0x` / `0b` /
+    // `0o` numeral. Spaces around it are allowed (`+ 1`).
+    fn plusNumber(s0: string) -> boolean {
+        const s: string = s0.trim();
+        if (s.length == 0) return false;
+        const c0: string = s.substring(0, 1);
+        if (!("0123456789.".indexOf(c0) >= 0)) return false;
+        const radix: boolean = s.length > 1 && c0 == "0" && "xXbBoO".indexOf(s.substring(1, 2)) >= 0;
+        let i: int = 0;
+        for (; i < s.length; ) {
+            const c: string = s.substring(i, i + 1);
+            const prev: string = i > 0 ? s.substring(i - 1, i) : "";
+            const sign: boolean = (c == "+" || c == "-") && !radix && (prev == "e" || prev == "E");
+            if (!(sign || "0123456789abcdefABCDEF_.xXoO".indexOf(c) >= 0)) return false;
+            i = i + 1;
+        }
+        return true;
+    }
+
     // constructRefusal (the body-top judgment) read on the source text: the refusal stands on a
-    // unary `+`, a `delete` / `void` / `new`, a regex literal, or a spread's `...`.
+    // unary `+`, a `new`, a regex literal, or a spread's `...` (s489-parse-g: or it is one of the
+    // §7.2.1 Amendment S489 codes the parser reports at a construct it read, notInCode).
     fn constructRefusalText(src: string, d: Diag) -> boolean {
+        if (notInCode(d)) return true;
+        if (d.code != "E-BOOTSTRAP-UNSUPPORTED") return false;
         const s: string = src.substring(d.span.start, d.span.end);
         return s == "+" || s == "delete" || s == "void" || s == "new" || s == "..." || (s.length > 1 && s.substring(0, 1) == "/");
+    }
+
+    // s489-parse-g — a §7.2.1 Amendment S489 refusal the parser makes of a construct it READ:
+    // E-VOID- / E-DELETE- / E-VAR- / E-WITH- / E-OBJECT-METHOD- / E-PROMISE-NOT-IN-SCRML, and
+    // E-LOGIC-EXECUTABLE-SINK at the `Function` of a `new Function` (parseNew: an eight-character
+    // span; the code's other parse-side report — a compound assignment to a sink — stands on its
+    // operator, `+=` / `??=` …, never eight characters long).
+    fn notInCode(d: Diag) -> boolean {
+        const c: string = d.code;
+        if (c == "E-VOID-NOT-IN-SCRML" || c == "E-DELETE-NOT-IN-SCRML" || c == "E-VAR-NOT-IN-SCRML") return true;
+        if (c == "E-WITH-NOT-IN-SCRML" || c == "E-OBJECT-METHOD-NOT-IN-SCRML" || c == "E-PROMISE-NOT-IN-SCRML") return true;
+        if (c == "E-NEW-NOT-IN-SCRML") return true;
+        return c == "E-LOGIC-EXECUTABLE-SINK" && d.span.end - d.span.start == 8;
     }
 
     fn isBareOpenerExpr(e: AExpr) -> boolean {
@@ -18095,6 +18665,7 @@ ${
             // s478: `export const NAME = …;` ends at its `;` (LexStop.Decl), not at a later `}`
             if (!fileTop && wl.w == "type") return typeRegionItem(mp, LexStop.Decl);
             if (!fileTop && (wl.w == "const" || wl.w == "let")) return logicRegionItem(mp, LexStop.Decl, false);
+            if (!fileTop && wl.w == "var" && varDeclText(mp, 1)) return logicRegionItem(mp, LexStop.Decl, false);   // s489-parse-g (varDeclText)
             if (wl.w == "type") return typeRegionItem(mp, LexStop.Statement);
             return logicRegionItem(mp, LexStop.Statement, false);
         }
@@ -18115,6 +18686,10 @@ ${
         // "`let`/`const` local declarations"): a file-scope constant (§7.6,
         // parseConstItem) / a file-scope `let` (s479, parseLetItem)
         if (!fileTop && (w.w == "const" || w.w == "let")) return logicRegionItem(mp, LexStop.Decl, false);
+        // s489-parse-g — and a `var` declaration (§7.2.1 Amendment S489): the same region, read as
+        // `let`'s (parseLogicItem refuses the `var`, E-VAR-NOT-IN-SCRML, and reads the rest) — so a
+        // later body-top declaration reads its name, as it reads a body-top `let`'s
+        if (!fileTop && w.w == "var" && varDeclText(mp, 0)) return logicRegionItem(mp, LexStop.Decl, false);
         // s478 r1 (MED-1) — a keywordless declaration analysis proved (PNs.kw) is that same item
         // (§50.8.5: it "declares `x` exactly as `const x = 1` does"; parseKwConstItem)
         if (!fileTop && w.w != "" && mp.ns.kw.indexOf(start) >= 0) return logicRegionItem(mp, LexStop.Decl, false);
@@ -18557,7 +19132,12 @@ ${
     // (unaryRefusal), `delete` / `void` (unaryRefusal), `new` / `new.target` (parseNew /
     // newTargetRefusal), a regex literal (parsePrimary), a spread argument's `...` (parseArgs).
     // Structural — the code and the token the report stands on, never the message text.
+    // s489-parse-g — and the §7.2.1 Amendment S489 refusals the parser makes of a construct it
+    // reads (notInCode): `void` / `delete` (unaryRefusal), `var` (varAsLet), `with` (withStmt), an
+    // object-literal getter / setter / method (objMethod), `new Promise` / `new Function` (parseNew)
+    // — the same judgment, the same shape rule (`delete the old rows first` stays prose).
     fn constructRefusal(before: TP, r: RStmt, d: Diag) -> boolean {
+        if (notInCode(d)) return true;
         if (d.code != "E-BOOTSTRAP-UNSUPPORTED") return false;
         let k: int = before.i;
         for (; k < r.tp.i; ) {
