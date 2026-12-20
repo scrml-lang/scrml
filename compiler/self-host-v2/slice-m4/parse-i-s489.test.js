@@ -205,7 +205,7 @@ describe("`new` in a `^{ }` body: E-META-001 where the callee is free or a primi
   const cases = [
     ["a free name `new Date()`", M("  const d = new Date();"), [META + "@Date"]],
     ["a free name `new Map()`", M("  const d = new Map();"), [META + "@Map"]],
-    ["a member chain on a free name `new Intl.NumberFormat(\"en\")`", M("  const d = new Intl.NumberFormat(\"en\");"), [META + "@Intl"]],
+    ["a member chain on a free name `new Intl.NumberFormat(\"en\")`", M("  const d = new Intl.NumberFormat(\"en\");"), [META + "@Intl.NumberFormat"]],
     ["a hop after it `new Date().getTime()`", M("  const d = new Date().getTime();"), [META + "@Date"]],
     ["type arguments `new Map<string, int>()`", M("  const d = new Map<string, int>();"), [META + "@Map"]],
     ["a primitive `new meta.emit(1)`", M("  const d = new meta.emit(1);"), [META + "@meta.emit"]],
@@ -214,7 +214,7 @@ describe("`new` in a `^{ }` body: E-META-001 where the callee is free or a primi
     ["a body-local callee `const X = 1; new X()`: E-NEW", M("  const X = 1;\n  const d = new X();"), [NEW + "@new"]],
     ["a parameter callee: E-NEW", M("  function g(X: int) { return new X(); }"), [NEW + "@new"]],
     ["a callee captured from the enclosing scope: E-NEW", P("${\n  const D = 1;\n}\n^{\n  const d = new D();\n}"), [NEW + "@new"]],
-    ["one of each: two reports", M("  const a = new Date();\n  const X = 1;\n  const b = new X();"), [META + "@Date", NEW + "@new"]],
+    ["one of each: two reports (the parser's report leads, as every parse report does)", M("  const a = new Date();\n  const X = 1;\n  const b = new X();"), [NEW + "@new", META + "@Date"]],
     ["`new Promise(…)` stays E-META-001 at `Promise` (unchanged)", M("  const d = new Promise(1);"), [META + "@Promise"]],
     ["a `^{ }` in a logic body", P("${\n  function f() -> int { ^{ const d = new Date(); } return 1; }\n}"), [META + "@Date"]],
     ["a `^{ }` at the top of a logic block", P("${\n  ^{ const d = new Date(); }\n}"), [META + "@Date"]],
@@ -230,18 +230,123 @@ describe("`new` in a `^{ }` body: E-META-001 where the callee is free or a primi
   });
   test("the callee is judged as the expression it is: an index, a parenthesized name", () => {
     expect(shown(M("  const X = [1];\n  const d = new X[0]();"))).toEqual([NEW + "@new"]);
-    expect(shown(M("  const d = new D[0]();"))).toEqual([META + "@D"]);
+    expect(shown(M("  const d = new D[0]();"))).toEqual([META + "@D[0]"]);
     expect(shown(M("  const d = new (Date)();"))).toEqual([META + "@Date"]);
     expect(shown(M("  const X = [1];\n  const k = 0;\n  const d = new X[k]();"))).toEqual([META + "@X[k]"]);
   });
   test("a nested `new new Date()()` — the callee is a construction: E-NEW once, at the first `new`", () => {
     expect(shown(M("  const d = new new Date()();"))).toEqual([NEW + "@new"]);
   });
-  test("a body with another parse error keeps the reader's first report (the meta checker does not judge it)", () => {
-    expect(shown(M("  const a = new Date();\n  const b = 1 +;"))).toEqual([NEW + "@new"]);
-    expect(shown(M("  const b = 1 +;\n  const a = new Date();"))).toEqual(["E-META-002@;"]);
+  test("a body with another parse error: the meta checker does not judge it, and the construction keeps its report (no cascade either way)", () => {
+    expect(shown(M("  const a = new Date();\n  const b = 1 +;"))).toEqual([NEW + "@new", "E-META-002@;"]);
+    expect(shown(M("  const b = 1 +;\n  const a = new Date();"))).toEqual(["E-META-002@;", NEW + "@new"]);
   });
   test("outside a `^{ }` body nothing changes: one E-NEW at `new`", () => {
     expect(shown(L("    function f() -> int { const d = new Date(); return 1; }"))).toEqual([NEW + "@new"]);
+  });
+});
+
+// ---- s489-parse-i r1 (#2393 review HIGH-1, LOW-1, LOW-2, mutants): the parser's E-NEW is never dropped ----
+// The parser reports every construction E-NEW-NOT-IN-SCRML at `new` and never takes that report out; only
+// the meta checker, VISITING the construction's `^new(callee)` mark, replaces it (E-META-001 at the callee —
+// the driver drops the parser's report for it, parse.scrml withoutMetaJudgedNew). A construction the meta
+// checker never visits keeps its E-NEW. Red on 190766a41: every HIGH-1 shape below compiled CLEAN (or with
+// E-INTERNAL-RECOVERED-UNREPORTED / E-META-EVAL-001 only) — the parser dropped the report on token evidence
+// (the `new` inside a `^{ }`), and the template around it became a placeholder the meta checker skips.
+describe("r1 — a `new` never loses every report", () => {
+  const M = (body) => P(`^{\n${body}\n}`);
+  const hasNewReport = (src) => {
+    const cs = errs(src).map((d) => d.code);
+    return cs.includes(NEW) || cs.includes(META);
+  };
+  const high1 = [
+    ["a template slot in a dead ternary branch", M("  const s = false ? `${new Date()}` : \"a\";\n  emit(\"<p>\" + s + \"</p>\");")],
+    ["a template slot in an uncalled lambda, the block emitting", M("  const f = () => `${new Date()}`;\n  emit(\"<p>x</p>\");")],
+    ["a template slot in an uncalled function, the block emitting", M("  function g() -> string { return `${new Date()}`; }\n  emit(\"<p>x</p>\");")],
+    ["a template slot in a markup-position block", P("<div>^{ const s = `${new Date()}`; }</div>")],
+    ["a template slot under `if (false)`", M("  if (false) { const s = `${new Date()}`; }")],
+    ["a template slot in a runtime block's branch", P("<n:int=1/>\n^{\n  if (meta.get(\"n\") > 5) { meta.emit(`${new Date()}`); }\n}")],
+    ["a template slot with a local callee", M("  const X = 1;\n  const d = `a ${new X()} b`;")],
+    ["a template slot in an emit argument", M("  emit(`<p>${new Date()}</p>`);")],
+  ];
+  for (const [what, src] of high1) {
+    test(`HIGH-1: ${what} — E-NEW at \`new\` (the template is a placeholder the meta checker skips)`, () => {
+      expect(shown(src)).toEqual([NEW + "@new"]);
+    });
+  }
+  const low1 = [
+    ["a `match` arm's markup", (b) => P(`<n:int=1/>\n<div>\${ match @n { 1 :> <p>^{ ${b} }</p>, _ :> <p>b</p> } }</div>`)],
+    ["a ternary's markup", (b) => P(`<n:int=1/>\n<div>\${ @n > 0 ? <p>^{ ${b} }</p> : <p>b</p> }</div>`)],
+    ["a returned markup value", (b) => P(`\${\n  function f() -> markup { return <p>^{ ${b} }</p>; }\n}\n<div>\${ f() }</div>`)],
+    ["a cell initializer", (b) => P(`<n:int=^{ ${b} }/>`)],
+    ["a `lift` in a function", (b) => P(`\${\n  function f() { lift <p>^{ ${b} }</p>; }\n}`)],
+    ["an `effect` body", (b) => P(`<n:int=1/>\n\${\n  effect (@n) { ^{ ${b} } }\n}`)],
+  ];
+  for (const [what, wrap] of low1) {
+    test(`LOW-1: ${what} (the meta checker never judges the block) — E-NEW stands, free or local callee`, () => {
+      expect(errs(wrap("const d = new Date();")).map((d) => d.code)).toContain(NEW);
+      expect(errs(wrap("const X = 1; const d = new X();")).map((d) => d.code)).toContain(NEW);
+    });
+  }
+  test("LOW-2: a construction among a dropped hop's operands keeps its report (`new X().foo(new Date())`)", () => {
+    expect(shown(M("  const X = 1;\n  const d = new X().foo(new Date());"))).toEqual([NEW + "@new", NEW + "@new"]);
+    expect(shown(M("  const d = new Date().foo(new Map());"))).toEqual([NEW + "@new", NEW + "@new"]);
+    expect(shown(L("    function f() -> int { const d = new Date().foo(new Map()); return 1; }"))).toEqual([NEW + "@new", NEW + "@new"]);
+  });
+  test("every shape above has a report for its `new`", () => {
+    for (const [, src] of high1) expect(hasNewReport(src)).toBe(true);
+  });
+  test("`^{ new new Date()() }` — one E-NEW (the inner construction is the outer's callee)", () => {
+    expect(shown(M("  new new Date()();"))).toEqual([NEW + "@new"]);
+  });
+  test("the E-NEW in a body is the parser's, with its message (a body-local `Date` / `Map`: the general forms, NIT-1)", () => {
+    const d = errs(M("  const Date = 1;\n  const d = new Date();"));
+    expect(d.map((x) => x.code)).toEqual([NEW]);
+    expect(d[0].message).toContain("a declaration and its instances (§66)");
+    expect(d[0].message).not.toContain("no form yet");
+    const m = errs(M("  const Map = 1;\n  const d = new Map();"));
+    expect(m[0].message).not.toContain("a dictionary is a `map`");
+    const h = errs(M("  const D = 1;\n  const d = new D();\n  const e = Date.now;"));
+    expect(h.map((x) => x.code)).toEqual([NEW, META]);
+  });
+  test("a member callee on a keyword root is the whole chain (`new not.Foo.constructor()`: E-META-001 at it)", () => {
+    expect(shown(M("  const d = new not.Foo.constructor();"))).toEqual([META + "@not.Foo.constructor"]);
+    expect(shown(M("  const d = new not.Foo();"))).toEqual([NEW + "@new"]);
+  });
+  test("NIT-1: a parameter named as the callee (`f(Map: int)`) makes the message the general forms", () => {
+    const d = errs(L("    function f(Map: int) -> int { const m = new Map(); return 1; }"));
+    expect(d.map((x) => x.code)).toEqual([NEW]);
+    expect(d[0].message).not.toContain("a dictionary is a `map`");
+    expect(d[0].message).toContain("a declaration and its instances (§66)");
+  });
+  test("NIT-1: a member callee on a declared name keeps the general forms (`type Map …; new Map.Foo()`)", () => {
+    const d = errs(L("    type Map:struct = { a: int }\n    function f() -> int { const m = new Map.Foo(); return 1; }"));
+    expect(d.filter((x) => x.code === NEW)[0].message).toContain("a declaration and its instances (§66)");
+  });
+  test("a parser warning in the body does not change the verdict (local callee: E-NEW; free: E-META-001)", () => {
+    const w = frontEnd(mods, [{ path: "app.scrml", src: M("  const X = 1;\n  const d = new X();\n  const s = \"a ${x} b\";") }], "app.scrml").diags;
+    expect(w.filter((d) => d.severity === "Error").map((d) => d.code)).toEqual([NEW]);
+    expect(w.map((d) => d.code)).toContain("W-STRING-INTERP-LITERAL");
+    expect(shown(M("  const d = new Date();\n  const s = \"a ${x} b\";"))).toEqual([META + "@Date"]);
+  });
+  test("each construction is its own report: `Date.now(); new Date()` and two `new Date()` — two E-META-001", () => {
+    expect(shown(M("  const a = Date.now();\n  const d = new Date();"))).toEqual([META + "@Date", META + "@Date"]);
+    expect(shown(M("  const a = new Date();\n  const b = new Date();"))).toEqual([META + "@Date", META + "@Date"]);
+  });
+  test("an E-META-001 elsewhere does not take a local construction's E-NEW (it stands at that callee only)", () => {
+    expect(shown(M("  const X = 1;\n  const b = new X();\n  const a = new Date();"))).toEqual([NEW + "@new", META + "@Date"]);
+    expect(shown(M("  const X = 1;\n  const b = new X();\n  const a = Date.now();"))).toEqual([NEW + "@new", META + "@Date"]);
+  });
+  test("the callee after a line break is still the callee; after a comment the two reports both stand (fail closed)", () => {
+    expect(shown(M("  const d = new\n    Date();"))).toEqual([META + "@Date"]);
+    expect(shown(M("  const d = new /* c */ Date();"))).toEqual([NEW + "@new", META + "@Date"]);
+  });
+  test("a `^{ }` block before a function is no body around the function's `new` (inMetaBody's depth)", () => {
+    expect(shown(L("    ^{ const a = 1; }\n    function f() -> int { const d = new Date(); return 1; }"))).toEqual([NEW + "@new", "E-BOOTSTRAP-UNSUPPORTED@^{ const a = 1; }"]);
+    expect(shown(P("^{ const a = 1; }\n${\n  function f() -> int { const d = new Date(); return 1; }\n}"))).toEqual([NEW + "@new"]);
+  });
+  test("a nested block's construction is judged with the outer body's scope", () => {
+    expect(shown(M("  const X = 1;\n  ^{ const d = new X(); }"))).toEqual([NEW + "@new"]);
+    expect(shown(M("  ^{ const d = new Date(); }"))).toEqual([META + "@Date"]);
   });
 });

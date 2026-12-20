@@ -945,11 +945,13 @@ ${
     // Date()`, §22.12) or a primitive (`new meta.emit(…)`) — is that code, not also this one. Any other
     // `new` in a `^{ }` body is this code"). Whether a name is free there is the meta checker's (it holds
     // the body's scopes and the captured bindings), so the parser leaves the question in the tree: the
-    // reserved call `^new(callee, message)` — no identifier can spell `^new` — whose first argument is the
-    // callee expression (`Date`, `Intl.NumberFormat`, `X[k]`, `(g)`) and whose second is the
-    // E-NEW-NOT-IN-SCRML message as a string literal (parse.scrml parseNew / newMark / newMarkAt). It stands only inside a `^{ }` body, which
-    // meta.scrml replaces before any other pass reads the tree (meta.scrml fNew judges it: E-META-001 at
-    // the callee, else E-NEW-NOT-IN-SCRML at `new`; either way the block is refused).
+    // reserved call `^new(callee)` — no identifier can spell `^new` — whose one argument is the callee
+    // expression (`Date`, `Intl.NumberFormat`, `X[k]`, `(g)`) (parse.scrml parseNew / newMark / newMarkAt).
+    // It stands only inside a `^{ }` body, which meta.scrml replaces before any other pass reads the tree.
+    // The parser has reported the construction E-NEW-NOT-IN-SCRML at `new` and never takes that out
+    // (s489-parse-i r1); meta.scrml fNew, visiting the mark, reports E-META-001 at the callee where walking
+    // it refuses (the driver then drops the parser's report, parse.scrml withoutMetaJudgedNew), else adds
+    // nothing; either way the block is refused.
     export fn newMarkName() -> string { return "^new"; }
 
     export fn metaOf(e: AExpr) -> AMeta | not {

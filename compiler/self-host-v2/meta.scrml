@@ -1050,12 +1050,15 @@ ${
     // =========================================================================
     // `attr`: the block is the value of this attribute ("" — it is not).
     fn metaBlock(c0: MC, m: AMeta, parent: string, bodyTop: boolean, attr: string) -> RNodes {
-        // 1. a parse error inside the block (E-META-002): its own report stands
-        if (errWithin(c0.errs, m.span)) return { nodes: [], c: c0 };
-        // 2. the static checks
+        // 1. a parse error inside the block (E-META-002): its own report stands. s489-parse-i r1: not the
+        // parser's E-NEW-NOT-IN-SCRML of a construction the walk below VISITS (fNew, `news`) — that
+        // construction is judged here (E-META-001 at its callee, or the parser's report stands); one the
+        // walk never reaches keeps the parser's report, and the block is not judged
         const fx: FX = factsOf(c0.env, m.body, []);
+        if (errWithinBut(c0.errs, m.span, fx.f.news)) return { nodes: [], c: c0 };
+        // 2. the static checks (a `new` in the body refuses the block — its report is fNew's or the parser's)
         const ds: Diag[] = staticDiags(c0, m, fx.f);
-        if (ds.length > 0) return { nodes: [], c: withDiags(c0, ds) };
+        if (ds.length > 0 || fx.f.news.length > 0) return { nodes: [], c: withDiags(c0, ds) };
         // 3. a RUNTIME block (§22.5): rewritten and kept for analysis (s482, runtimeBlock)
         if (!isCompileTime(fx.f)) return runtimeBlock(c0, m, attr, fx.f.reflects);
         // 4. evaluate — on the compile's step total (THE STEP TOTAL, S482 r5, review HIGH-2):
@@ -1503,6 +1506,16 @@ ${
         return false;
     }
 
+    // errWithin, but not a parse report on the `new` (three characters) of a construction at an offset
+    // in `news` (fNew visited it).
+    fn errWithinBut(errs: ASpan[], sp: ASpan, news: int[]) -> boolean {
+        for (const e of errs) {
+            const visited: boolean = news.indexOf(e.start) >= 0 && e.end == e.start + 3;
+            if (e.start >= sp.start && e.end <= sp.end && !visited) return true;
+        }
+        return false;
+    }
+
     // =========================================================================
     // THE STATIC CHECKS — one walk of the body (§22.12: "The allow-list SHALL be
     // applied to a `^{}` body WHEREVER it sits"; the reader is the bootstrap's
@@ -1520,7 +1533,7 @@ ${
     type MBad:struct = { msg: string, span: ASpan }
     // A static fault with its own code (S482 r3): E-TYPE-063, E-EQ-002, E-SCOPE-REDECLARE.
     type MCoded:struct = { code: string, msg: string, span: ASpan }
-    type MFacts:struct = { emits: boolean, reflects: MRef[], runtime: boolean, nested: boolean, sqls: ASpan[], compiler: boolean, lifts: ASpan[], bad: MBad[], ambig: MRef[], coded: MCoded[] }
+    type MFacts:struct = { emits: boolean, reflects: MRef[], runtime: boolean, nested: boolean, sqls: ASpan[], compiler: boolean, lifts: ASpan[], bad: MBad[], ambig: MRef[], coded: MCoded[], news: int[] }
     // `reads` / `nodes`: the free names the walk read and the expressions it
     // walked (the interpreter's CLOSURES pins use them, keepFn).
     // `work` (S482 r4): the names the walk compared, each weighed by the characters a
@@ -1533,7 +1546,7 @@ ${
     type FX:struct = { f: MFacts, scopes: string[][], reads: string[], nodes: int, work: number, names: int, tys: string[][], ret: string }
 
     fn noFacts() -> MFacts {
-        return { emits: false, reflects: [], runtime: false, nested: false, sqls: [], compiler: false, lifts: [], bad: [], ambig: [], coded: [] };
+        return { emits: false, reflects: [], runtime: false, nested: false, sqls: [], compiler: false, lifts: [], bad: [], ambig: [], coded: [], news: [] };
     }
 
     fn isCompileTime(f: MFacts) -> boolean {
@@ -1559,7 +1572,7 @@ ${
 
     fn fxBad(x: FX, msg: string, span: ASpan) -> FX {
         const f: MFacts = x.f;
-        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad.concat([{ msg: msg, span: span }]), ambig: f.ambig, coded: f.coded }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
+        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad.concat([{ msg: msg, span: span }]), ambig: f.ambig, coded: f.coded, news: f.news }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
     }
 
     fn fxSet(x: FX, what: string, span: ASpan, name: string) -> FX {
@@ -1578,18 +1591,18 @@ ${
         if (what == "sql") sqls = sqls.concat([span]);
         if (what == "compiler") compiler = true;
         if (what == "lift") lifts = lifts.concat([span]);
-        return { f: { emits: emits, reflects: reflects, runtime: runtime, nested: nested, sqls: sqls, compiler: compiler, lifts: lifts, bad: f.bad, ambig: f.ambig, coded: f.coded }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
+        return { f: { emits: emits, reflects: reflects, runtime: runtime, nested: nested, sqls: sqls, compiler: compiler, lifts: lifts, bad: f.bad, ambig: f.ambig, coded: f.coded, news: f.news }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
     }
 
     // A bare variant with no type context (S481 r1: §14.10 E-VARIANT-AMBIGUOUS).
     fn fxAmbig(x: FX, n: string, span: ASpan) -> FX {
         const f: MFacts = x.f;
-        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad, ambig: f.ambig.concat([{ name: n, span: span }]), coded: f.coded }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
+        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad, ambig: f.ambig.concat([{ name: n, span: span }]), coded: f.coded, news: f.news }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
     }
 
     fn fxCoded(x: FX, code: string, msg: string, span: ASpan) -> FX {
         const f: MFacts = x.f;
-        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad, ambig: f.ambig, coded: f.coded.concat([{ code: code, msg: msg, span: span }]) }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
+        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad, ambig: f.ambig, coded: f.coded.concat([{ code: code, msg: msg, span: span }]), news: f.news }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
     }
 
     fn fxPush(x: FX, names: string[]) -> FX { return fxPushT(x, names, blanks(names.length, "V")); }
@@ -2048,7 +2061,7 @@ ${
             return fBlock(env, fxSet(x, "nested", e.span, ""), m.body, []);
         }
         const nw: AExpr[] = newMarkArgs(e);
-        if (nw.length == 2) return fNew(env, x, e, nw[0], nw[1]);
+        if (nw.length == 1) return fNew(env, x, e, nw[0]);
         const k: AExprK = e.k;
         return match k {
             .Name(name: n) :> fName(env, x, n, e.span),
@@ -2150,28 +2163,44 @@ ${
     }
 
     // s489-parse-i (g-boot-new-meta-free-callee-s489) — a `new X(…)` construction in the body: parse.scrml
-    // keeps it as the reserved call `^new(callee, "message")` (ast.scrml newMarkName) and leaves its one
-    // report here. §7.2.1 Amendment S489-b "`^{ }` bodies": "A `new` whose callee is already `E-META-001`
-    // there — a free name (`new Date()`, §22.12) or a primitive (`new meta.emit(…)`) — is that code, not
-    // also this one. Any other `new` in a `^{ }` body is this code." So: a callee rooted at a meta primitive
-    // (`emit`, `reflect`, `meta`, `compiler` — not a local of that name) is E-META-001 at the callee; else
-    // the callee is walked as the read it is (fName / fMember / fIndex: a free name, a computed key is
-    // E-META-001 there, with its message); when that walk refuses nothing, E-NEW-NOT-IN-SCRML at `new` (the construction's first
-    // three characters), with the parser's message. The arguments are not judged (as outside a body: the
-    // construction is a placeholder there). Either report refuses the block (staticDiags).
-    fn fNew(env: MEnv, x: FX, e: AExpr, callee: AExpr, msg: AExpr) -> FX {
+    // keeps it as the reserved call `^new(callee)` (ast.scrml newMarkName) and has reported it
+    // E-NEW-NOT-IN-SCRML at `new` (that report is never taken out by the parser: r1, #2393 review HIGH-1).
+    // §7.2.1 Amendment S489-b "`^{ }` bodies": "A `new` whose callee is already `E-META-001` there — a
+    // free name (`new Date()`, §22.12) or a primitive (`new meta.emit(…)`) — is that code, not also this
+    // one. Any other `new` in a `^{ }` body is this code." So: a callee rooted at a meta primitive (`emit`,
+    // `reflect`, `meta`, `compiler` — not a local of that name) is E-META-001; else the callee is walked as
+    // the read it is (fName / fMember / fIndex: a free name, a computed key), and where that walk refuses,
+    // E-META-001 with its first refusal's message. That E-META-001 stands AT THE CALLEE (its whole span,
+    // which starts right after the `new`) and is this construction's own (coded: never merged with an
+    // equal message elsewhere in the body) — the driver drops the parser's E-NEW for exactly it
+    // (parse.scrml withoutMetaJudgedNew). Where the walk refuses nothing, nothing is added: the parser's
+    // E-NEW stands. Either way the construction's offset is recorded (`news`): metaBlock refuses the block
+    // and does not read the parser's report as a parse error it skips the block for. The arguments are not
+    // judged (as outside a body: the construction is a placeholder there).
+    fn fNew(env: MEnv, x0: FX, e: AExpr, callee: AExpr) -> FX {
+        const x: FX = fxNew(x0, e.span.start);
         const root: string = rootName(callee);
-        if (root != "" && !inScope(x, root) && isPrimitive(root)) return fxBad(x, "the meta primitive `" + root + "` is constructed with `new` here — the primitives are reached only as direct callees (`emit(…)`, `reflect(T)`, `meta.get(…)`), never as a constructor. " + allowedSet(), callee.span);
+        if (root != "" && !inScope(x, root) && isPrimitive(root)) return fxCoded(x, "E-META-001", "the meta primitive `" + root + "` is constructed with `new` here — the primitives are reached only as direct callees (`emit(…)`, `reflect(T)`, `meta.get(…)`), never as a constructor. " + allowedSet(), callee.span);
         const before: int = x.f.bad.length;
         const y: FX = fExpr(env, x, callee);
-        if (y.f.bad.length > before) return y;
-        const s: string | not = strLit(msg);
-        let text: string = "`new` is not scrml (§7.2.1)";
-        if (s is given) text = s;
-        return fxCoded(y, "E-NEW-NOT-IN-SCRML", text, mkSpan(e.span.start, e.span.start + 3));
+        if (y.f.bad.length == before) return y;
+        const first: MBad = y.f.bad[before];
+        return fxCoded(fxBadTo(y, before), "E-META-001", first.msg, callee.span);
     }
 
-    // The arguments of parse's reserved `^new(…)` call ([] — `e` is not one).
+    // `x` with the construction at offset `at` recorded (fNew).
+    fn fxNew(x: FX, at: int) -> FX {
+        const f: MFacts = x.f;
+        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad, ambig: f.ambig, coded: f.coded, news: f.news.concat([at]) }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
+    }
+
+    // `x` with its refusals after the first `n` taken back (fNew: they are reported as the construction's one).
+    fn fxBadTo(x: FX, n: int) -> FX {
+        const f: MFacts = x.f;
+        return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad.slice(0, n), ambig: f.ambig, coded: f.coded, news: f.news }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
+    }
+
+    // The argument of parse's reserved `^new(callee)` call ([] — `e` is not one).
     fn newMarkArgs(e: AExpr) -> AExpr[] {
         return match e.k {
             .Call(callee: c, args: xs) :> newMarkCallArgs(c, xs),

@@ -989,7 +989,8 @@ ${
             }
         }
         // s489-parse-i: a `new` in a `^{ }` body keeps its reserved `^new(…)` call (newMark) — the hops on
-        // it are read and dropped, as on the placeholder
+        // it are read and dropped, as on the placeholder (a construction among their operands — `new
+        // X().foo(new Date())` — keeps its own parser report: newMark, metaBodyErrors)
         if (isNewMark(first.e)) return { e: first.e, tp: t };
         return mkE(t, start, AExprK.Recovered);
     }
@@ -1054,24 +1055,26 @@ ${
     // meta.emit(…)`) — is that code, not also this one. Any other `new` in a `^{ }` body is this code."
     // Whether the callee is E-META-001 there is the meta checker's question (meta.scrml holds the body's
     // scopes and what it captures), so inside a `^{ }` body a construction keeps its callee in the tree:
-    // the reserved call `^new(callee, "message")` (ast.scrml newMarkName) in place of the Recovered
-    // placeholder. The callee is the expression the construction applies `new` to — a name (`new Date()`),
-    // a member chain (`new Intl.NumberFormat()`, `new meta.emit(…)`), an index (`new X[k]()`), a
-    // parenthesized expression (`new (g)()`); a type-argument list and a tagged template after it are not
-    // part of it (newMarkCallee). Its E-NEW-NOT-IN-SCRML report (made above, so a body the meta checker
-    // never judges still has it) is taken out by metaBodyErrors for exactly these constructions (the same
-    // test, newMarkAt), and meta.scrml fNew reports the one code: E-META-001 where walking the callee is
-    // (a free name, a primitive, a computed key — §22.12), else E-NEW-NOT-IN-SCRML at `new` with this
-    // message. A nested `new new X()()` (the callee is itself a construction) is a placeholder and
-    // E-NEW-NOT-IN-SCRML, once, as outside a body.
+    // the reserved call `^new(callee)` (ast.scrml newMarkName) in place of the Recovered placeholder. The
+    // callee is the expression the construction applies `new` to — a name (`new Date()`), a member chain
+    // (`new Intl.NumberFormat()`, `new meta.emit(…)`), an index (`new X[k]()`), a parenthesized
+    // expression (`new (g)()`); a type-argument list and a tagged template after it are not part of it
+    // (newMarkCallee).
+    // s489-parse-i r1 (#2393 review HIGH-1, fail-closed): the E-NEW-NOT-IN-SCRML report made above is
+    // NEVER taken out by the parser — not on token evidence, not on the tree. The mark may never reach the
+    // meta checker (a template slot read as a placeholder, a hop refusedChain reads and drops, a position
+    // the meta checker never walks), and then this report is the construction's only one. Only the meta
+    // checker, on VISITING the mark, may replace it: meta.scrml fNew reports E-META-001 at the callee
+    // where walking the callee is, and the driver then drops this report (withoutMetaJudgedNew: the
+    // E-META-001 stands at the callee right after this `new`); else fNew adds nothing and this report
+    // stands. A nested `new new X()()` (the callee is itself a construction) is a placeholder and
+    // E-NEW-NOT-IN-SCRML, once.
     fn newMark(tp: TP, after: TP, start: int) -> RExpr {
-        const msg: string = newRefusalMsg(tp);
         const ce: RExpr = newMarkCallee({ toks: after.toks, i: tp.i + 1, nid: after.nid, diags: after.diags, file: after.file, ns: after.ns, inFn: after.inFn });
         // (the callee was read once already, newCallee: a report made reading it again is not kept)
         const back: TP = { toks: after.toks, i: after.i, nid: ce.tp.nid, diags: after.diags, file: after.file, ns: after.ns, inFn: after.inFn };
-        const m: RExpr = mkE(back, start, AExprK.Str(msg));
-        const f: RExpr = mkE(m.tp, start, AExprK.Name(newMarkName()));
-        return mkE(f.tp, start, AExprK.Call(f.e, [ce.e, m.e]));
+        const f: RExpr = mkE(back, start, AExprK.Name(newMarkName()));
+        return mkE(f.tp, start, AExprK.Call(f.e, [ce.e]));
     }
 
     // The callee of a construction, as an expression (newMark): newCallee's primary and hops — `.name`, a
@@ -1107,25 +1110,6 @@ ${
         const c: PTok = toks[j + 1];
         if ((c.cls == TC.Ident || c.cls == TC.Keyword) && c.v == "new") return false;
         return inMetaBody(toks, j);
-    }
-
-    // Does the body's report list (from `d0`) hold an error other than a kept `new`'s (metaBodyErrors)?
-    fn otherBodyErrors(tp: TP, d0: int) -> boolean {
-        for (const d of tp.diags.slice(d0, tp.diags.length)) {
-            if (d.severity == Severity.Error && !(d.code == "E-NEW-NOT-IN-SCRML" && newMarkAtStart(tp.toks, d.span.start))) return true;
-        }
-        return false;
-    }
-
-    // newMarkAt for the `new` token that starts at offset `at` (metaBodyErrors: a report's span).
-    fn newMarkAtStart(toks: PTok[], at: int) -> boolean {
-        let j: int = 0;
-        for (; j < toks.length; ) {
-            const x: PTok = toks[j];
-            if (x.start == at && (x.cls == TC.Ident || x.cls == TC.Keyword) && x.v == "new") return newMarkAt(toks, j);
-            j = j + 1;
-        }
-        return false;
     }
 
     fn inMetaBody(toks: PTok[], j: int) -> boolean {
@@ -4393,18 +4377,16 @@ ${
     fn metaBodyErrors(tp: TP, d0: int) -> TP {
         let ds: Diag[] = tp.diags.slice(0, d0);
         let faulted: boolean = false;
-        // s489-parse-i: a `new` whose callee the tree keeps (`^new(…)`, newMark) is reported by the meta
-        // checker (meta.scrml fNew: E-META-001 at a free or primitive callee, else this code), so not here
-        // too — when the body has no other error. The meta checker does not judge a body with a parse
-        // error (metaBlock step 1), so then every report stays as the reader made it (the first fault
-        // named, the rest its cascade — a `new` before a bad token is still the one report).
-        const keepNew: boolean = otherBodyErrors(tp, d0);
         for (const d of tp.diags.slice(d0, tp.diags.length)) {
             const isErr: boolean = d.severity == Severity.Error;
-            if (faulted && isErr) {
+            if (d.code == "E-NEW-NOT-IN-SCRML") {
+                // s489-parse-i r1 (#2393 review HIGH-1 / LOW-2): a construction's refusal is kept, always —
+                // the construction was read whole (callee, arguments, the chain after it), so it is no
+                // cascade of an earlier fault, and it arms none (`faulted` unchanged). Only the meta
+                // checker, on visiting the construction, may replace it (newMark, withoutMetaJudgedNew).
+                ds = ds.concat([d]);
+            } else if (faulted && isErr) {
                 // a cascade report of the first fault: dropped
-            } else if (!keepNew && d.code == "E-NEW-NOT-IN-SCRML" && newMarkAtStart(tp.toks, d.span.start)) {
-                // (left to the meta checker; it faults nothing — the construction was read whole)
             } else if (d.code == "E-PROMISE-NOT-IN-SCRML") {
                 // s489-parse-g — §7.2.1 Amendment S489: "A `^{ }` body's free names are governed by its
                 // §22.12 allow-list: `Promise` and `arguments` there are E-META-001, which already
@@ -13048,6 +13030,45 @@ ${
             if (keep) out = out.concat([d]);
         }
         return out;
+    }
+
+    // s489-parse-i r1 (#2393 review HIGH-1) — §7.2.1 Amendment S489-b "`^{ }` bodies": "A `new` whose
+    // callee is already `E-META-001` there … is that code, not also this one." The parser reports every
+    // construction E-NEW-NOT-IN-SCRML at `new` and never takes the report out (newMark); the meta checker,
+    // on VISITING a construction's `^new(callee)` mark, reports E-META-001 AT THE CALLEE when walking it
+    // refuses (meta.scrml fNew). This drops the parser's report for exactly those: a `new` (in `parsed`)
+    // with, in `later`, an E-META-001 of the same file starting where the callee does — right after the
+    // `new`, only white space (or a `(` — `new (Date)()`) between. Only fNew reports E-META-001 there: no
+    // other meta report starts at a callee, and outside a judged body nothing does. A construction the
+    // meta checker never visits (no such report) keeps its E-NEW — fail closed. `paths` / `srcs`: the
+    // files' names and texts (the driver's), parallel.
+    export fn withoutMetaJudgedNew(parsed: Diag[], later: Diag[], paths: string[], srcs: string[]) -> Diag[] {
+        let out: Diag[] = [];
+        for (const d of parsed) {
+            let keep = true;
+            if (d.code == "E-NEW-NOT-IN-SCRML") {
+                const k: int = paths.indexOf(d.file);
+                if (k >= 0) {
+                    for (const a of later) {
+                        if (keep && a.code == "E-META-001" && a.file == d.file && a.span.start >= d.span.end && onlyGapBefore(srcs[k], d.span.end, a.span.start)) keep = false;
+                    }
+                }
+            }
+            if (keep) out = out.concat([d]);
+        }
+        return out;
+    }
+
+    // Is src[from, to) white space and `(` only (withoutMetaJudgedNew)?
+    fn onlyGapBefore(src: string, from: int, to: int) -> boolean {
+        if (to > src.length) return false;
+        let i: int = from;
+        for (; i < to; ) {
+            const c: string = src.substring(i, i + 1);
+            if (!isSpaceCh(c) && c != "(") return false;
+            i = i + 1;
+        }
+        return true;
     }
 
     fn voidType(t: AType) -> boolean {
