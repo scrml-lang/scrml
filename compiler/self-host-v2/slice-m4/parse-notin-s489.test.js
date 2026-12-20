@@ -517,6 +517,12 @@ describe("r2 LOW-4 — `async get` / `async set` / `async [k]()` in an object li
       expect(shown(fnBody(`g({ ${m} });`))).toEqual(want);
     });
   }
+  test("the message names the accessor, as without `async` (mutant-killing pin, r2)", () => {
+    const msg = (m) => errs(fnBody(`const v = { ${m} };`)).find((d) => d.code === OBJ).message;
+    expect(msg("async get a() { return 1; }")).toContain("a getter `get a() { … }`");
+    expect(msg("async set a(v) { }")).toContain("a setter `set a(v) { … }`");
+    expect(msg("async [s]() { return 1; }")).toContain("a computed-name method shorthand");
+  });
   test("a getter and a setter of one name: two members, two pairs, no duplicate key", () => {
     expect(shown(fnBody("const v = { async get a() { return 1; }, async set a(v) { } };"))).toEqual([OBJ + "@get", OBJ + "@set", ASYNC + "@async", ASYNC + "@async"]);
   });
