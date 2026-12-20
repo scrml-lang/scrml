@@ -11,19 +11,19 @@ Scope: **2102 of 2102 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1021 | 48.6% |
+| PASS | 1025 | 48.8% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 41 | 2.0% |
+| FAIL | 37 | 1.8% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 555 | 26.4% |
 | UNSUPPORTED | 485 | 23.1% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1062; of those, 1021 hold (96.1%). Runtime half executed on the bootstrap for 351 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1062; of those, 1025 hold (96.5%). Runtime half executed on the bootstrap for 352 case(s).
 
-- **Vacuous** passes: 20 of 1021 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1001**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 12 of 41; the other 29 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 1025 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1005**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 11 of 37; the other 26 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
 UNSUPPORTED by reason: bootstrap-unsupported 485.
@@ -193,7 +193,7 @@ NOT-TWINNED by reason (555 cases; a case counts once per distinct reason):
 | each | 26 | 1 | · | · | · | 24 | 1 | · | · |
 | element-refusal | 39 | 27 | · | · | · | 11 | 1 | · | · |
 | endpoint | 31 | 30 | · | · | · | · | 1 | · | · |
-| engine | 113 | 48 | · | 6 | · | 51 | 8 | · | · |
+| engine | 113 | 49 | · | 5 | · | 51 | 8 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 12 | 9 | · | · | · | 3 | · | · | · |
 | error | 80 | 55 | · | · | · | 6 | 19 | · | · |
@@ -217,14 +217,14 @@ NOT-TWINNED by reason (555 cases; a case counts once per distinct reason):
 | match-identifier | 1 | 1 | · | · | · | · | · | · | · |
 | match-leave | 46 | 29 | · | · | · | 8 | 9 | · | · |
 | md | 18 | 1 | · | 3 | · | 3 | 11 | · | · |
-| meta | 69 | 63 | · | 1 | · | 5 | · | · | · |
+| meta | 69 | 64 | · | · | · | 5 | · | · | · |
 | middleware | 6 | 3 | · | · | · | · | 3 | · | · |
 | module | 53 | 32 | · | 2 | · | 11 | 8 | · | · |
 | navigate | 3 | · | · | · | · | · | 3 | · | · |
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
-| own-value-type | 19 | 18 | · | 1 | · | · | · | · | · |
+| own-value-type | 19 | 19 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 23 | 11 | · | 4 | · | 4 | 4 | · | · |
+| parse-syntax | 23 | 12 | · | 3 | · | 4 | 4 | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
@@ -246,7 +246,7 @@ NOT-TWINNED by reason (555 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (41)
+### FAIL (37)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -292,10 +292,6 @@ NOT-TWINNED by reason (555 cases; a case counts once per distinct reason):
   - E-PARSE-FN: expected a function name
 - `engine/mount-not-engine-neg` (twin · parse-reject)
   - E-PARSE-EXPECTED: expected `}`, found nothing (the text ends here)
-- `engine/program-cell-single-redundant-pos` (codes)
-  - missing E-DECL-SINGLE-REDUNDANT
-  - forbidden E-COMPONENT-ENGINE-SCOPE fired
-  - severity: E-DECL-SINGLE-REDUNDANT did not fire (expected error)
 - `engine/transitions-unknown-variant-neg` (twin · parse-reject)
   - E-UNQUOTED-DISPLAY-TEXT: display text in a `<program>` body is declared — a markup element (`<p>}</p>`) or a quoted display-text literal (`"}"`): a bare run there is code, and this one is not valid code (§40.8, §4.18.7)
 - `engine/transitions-unknown-variant-pos` (twin · parse-reject; not in the bootstrap: E-ENGINE-004)
@@ -331,21 +327,11 @@ NOT-TWINNED by reason (555 cases; a case counts once per distinct reason):
   - E-PARSE-EXPECTED: expected `}`, found nothing (the text ends here)
   - E-PARSE-UNCLOSED: `<md>` is never closed
   - E-PARSE-UNCLOSED: `<div>` is never closed
-- `meta/meta-body-local-named-like-cell-neg` (codes)
-  - forbidden E-NAME-COLLIDES-STATE fired
 - `module/e-export-002-component-multiroot-reject` (twin · parse-reject; not in the bootstrap: E-EXPORT-002)
   - missing E-EXPORT-002
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
 - `module/e-export-002-component-single-root-clean` (twin · parse-reject)
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
-- `own-value-type/own-value-param-type-neg` (codes+runtime)
-  - forbidden E-OPERATOR-OPERAND-TYPE fired
-  - forbidden E-TYPE-031 fired
-  - runtime: no artifact — the compile reported an error (E-OPERATOR-OPERAND-TYPE, E-TYPE-031)
-- `parse-syntax/notin-dynamic-key-index` (codes; not in the bootstrap: E-DYNAMIC-KEY-NOT-IN-SCRML)
-  - missing E-DYNAMIC-KEY-NOT-IN-SCRML
-  - forbidden E-WRITE-NOT-GRANTED fired
-  - count: E-DYNAMIC-KEY-NOT-IN-SCRML fired 0 time(s), expected exactly 1
 - `parse-syntax/notin-object-method` (parse-reject; not in the bootstrap: E-OBJECT-METHOD-NOT-IN-SCRML)
   - missing E-OBJECT-METHOD-NOT-IN-SCRML
   - forbidden E-PARSE-EXPECTED fired
@@ -402,7 +388,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1021)
+### PASS / CODES-ONLY (1025)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -734,6 +720,7 @@ none
 - `engine/ontimeout-misplaced-pos` — PASS · TWIN
 - `engine/payload-reserved-collision-pos` — PASS · TWIN
 - `engine/phase-advance` — PASS · TWIN
+- `engine/program-cell-single-redundant-pos` — PASS
 - `engine/rule-invalid-variant-neg` — PASS · TWIN (also emitted, unasserted: E-DG-002)
 - `engine/rule-invalid-variant-pos` — PASS · TWIN
 - `engine/rule-violation-neg` — PASS · TWIN
@@ -1080,6 +1067,7 @@ none
 - `meta/meta-allow-list-clean-pos` — PASS
 - `meta/meta-allow-list-computed-key-neg` — PASS
 - `meta/meta-allow-list-constructor-neg` — PASS
+- `meta/meta-body-local-named-like-cell-neg` — PASS
 - `meta/meta-compiler-namespace-neg` — PASS
 - `meta/meta-ct-body-local-named-like-cell-neg` — PASS
 - `meta/meta-emit-bare-scope-attr-neg` — PASS
@@ -1187,6 +1175,7 @@ none
 - `own-value-type/not-inferable-unproven-call-neg` — PASS
 - `own-value-type/own-value-beside-attribute-pos` — PASS
 - `own-value-type/own-value-beside-child-field-pos` — PASS
+- `own-value-type/own-value-param-type-neg` — PASS
 - `own-value-type/owntype-noinit-graph-single-initial-pos` — PASS
 - `own-value-type/owntype-noinit-graph-single-pos` — PASS
 - `own-value-type/unproven-annotation-neg` — PASS
@@ -1201,6 +1190,7 @@ none
 - `parse-syntax/keyword-named-member-rt` — PASS · TWIN
 - `parse-syntax/notin-arguments` — PASS
 - `parse-syntax/notin-dynamic-key-computed` — PASS
+- `parse-syntax/notin-dynamic-key-index` — PASS
 - `parse-syntax/notin-new-word-neg` — PASS
 - `parse-syntax/notin-promise` — PASS
 - `parse-syntax/notin-this` — PASS
