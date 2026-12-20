@@ -61,6 +61,18 @@ describe("a `=>` that is a lambda's own does not make a brace an arm block (§18
     expect(es[0].message).toContain("carries no arm");
     expect(es.map((d) => d.code)).not.toContain("E-SCOPE-001");
   });
+  test("`match k { g(1); (y: int) => y }` — a `;` before the arrow: a statement block, the same", () => {
+    const es = errs(fnBody("const v = match k { g(1); (y: int) => y };"));
+    expect(es[0].code).toBe("E-PARSE-EXPECTED");
+    expect(es[0].message).toContain("carries no arm");
+  });
+  test("`match k { a: 1 :> 2 }` / `{ a: 1 -> 2 }` — a key before the marker: no arm (each marker is judged)", () => {
+    for (const b of ["{ a: 1 :> 2 }", "{ a: 1 -> 2 }"]) {
+      const es = errs(fnBody(`const v = match k ${b};`));
+      expect(es[0].code).toBe("E-PARSE-EXPECTED");
+      expect(es[0].message).toContain("carries no arm");
+    }
+  });
   test("`match k { const h = (y: int) => y; }` — the same", () => {
     const es = errs(fnBody("const v = match k { const h = (y: int) => y; };"));
     expect(es[0].code).toBe("E-PARSE-EXPECTED");
@@ -100,11 +112,15 @@ describe("real matches are unchanged — every arm head a pattern", () => {
     expect(codes(fnBody("const v = match k { .A => { a: 1 }, .B => { a: 2 } };"))).toEqual(["E-TYPE-STRUCT-CONTEXT", "E-TYPE-STRUCT-CONTEXT"]);
   });
   test("a later arm after a non-pattern segment still counts (`,` starts a new arm head)", () => {
-    // `{ a, .A :> 2 }`: the first segment has no marker; the second is an arm — the keyword `match`, whose
-    // arm reader then refuses the marker-less `a` (E-PARSE-ARM), never the no-arm refusal at `match`
-    const es = errs(fnBody("const v = match k { a, .A :> 2 };"));
-    expect(es.map((d) => d.code)).toContain("E-PARSE-ARM");
-    expect(es.filter((d) => d.message.includes("carries no arm"))).toEqual([]);
+    // `{ a: 1, .A :> 2 }`: the first segment is no arm head (a key); after the `,` the second is — the keyword
+    // `match`, whose arm reader then refuses the first segment (E-PARSE-ARM), never the no-arm refusal at `match`
+    // (its first segment refused by the arm reader: E-PARSE-ARM for `a`, a by-name refusal for `a: 1`)
+    for (const b of ["{ a, .A :> 2 }", "{ a: 1, .A :> 2 }"]) {
+      const es = errs(fnBody(`const v = match k ${b};`));
+      expect(es.length).toBeGreaterThan(0);
+      expect(es.filter((d) => d.message.includes("carries no arm"))).toEqual([]);
+    }
+    expect(codes(fnBody("const v = match k { a, .A :> 2 };"))).toContain("E-PARSE-ARM");
   });
   test("`case` after a key is not an arm keyword (`{ a: case }`): the no-arm refusal", () => {
     const es = errs(fnBody("const v = match k { a: case };"));

@@ -1892,13 +1892,14 @@ ${
         return false;
     }
 
-    // Is the `:` at index `j` a lone `:` — not one of the two of `::`, not the `:` of `:>`?
+    // Is the `:` at index `j` a lone `:` — not one of the two of `::`? (A `:>` is an arm marker,
+    // taken before this is asked.)
     fn loneColonIdx(toks: PTok[], j: int) -> boolean {
         const t: PTok = toks[j];
         if (!(t.cls == TC.Punct && tk(t, ":"))) return false;
         if (j + 1 < toks.length) {
             const g: PTok = toks[j + 1];
-            if (g.cls == TC.Punct && (tk(g, ":") || tk(g, ">")) && touching(t, g)) return false;
+            if (g.cls == TC.Punct && tk(g, ":") && touching(t, g)) return false;
         }
         if (j > 0) {
             const f: PTok = toks[j - 1];
@@ -9268,7 +9269,7 @@ ${
         // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out):
         // `Promise<…>` in a type position is E-PROMISE-NOT-IN-SCRML, once, at `Promise`.
         // (then its `[]` / `| not` suffixes are read as on any type)
-        const prom: boolean = nh.n == 0 && promiseTypeAhead(t);
+        const prom: boolean = promiseTypeAhead(t);
         let r: RType = prom ? promiseType(t, start) : mkT(adv(t), start, ATypeK.TName(nameTok.v));
         if (nh.n > 0) r = mkT(adv(adv(adv(t))), start, ATypeK.TName(nh.name));
         // s478 — a refinement `base(pred)` (§53.2.1), its `(` touching the base name

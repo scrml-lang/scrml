@@ -90,6 +90,8 @@ describe("the message names the scrml form (§34 E-NEW-NOT-IN-SCRML row)", () =>
     expect(msg("new window.Map()")).toContain("a declaration and its instances (§66)");
     expect(msg("new Map.x()")).toContain("a declaration and its instances (§66)");
     expect(msg("new Date.x()")).not.toContain("Appendix D");
+    // `.Entry` touching the name lexes as a bare variant — a member here, so the callee is no bare name
+    expect(msg("new Map.Entry()")).toContain("a declaration and its instances (§66)");
   });
 });
 
@@ -216,6 +218,9 @@ describe("`Promise` in a type position — E-PROMISE-NOT-IN-SCRML once, at `Prom
   test("never also an unknown-type error, a `<` cascade, or a scope error on the argument", () => {
     const codes = errs(T("", "(n: int) -> Promise<Nope>")).map((d) => d.code);
     expect(codes).toEqual([PROM]);
+  });
+  test("a `<` on the NEXT line is no type argument (`type Q = Promise⏎<p>x</p>`: the bare `Promise`, then markup)", () => {
+    expect(errs(P("    type Q = Promise\n    <p>x</p>")).map((d) => d.code)).toEqual(["E-STMT-MISSING-SEMICOLON", PROM]);
   });
   test("an unclosed type argument: the refusal, then the missing `>`", () => {
     expect(errs(T("", "(n: int) -> Promise<int")).map((d) => d.code)).toEqual([PROM, "E-PARSE-EXPECTED"]);
