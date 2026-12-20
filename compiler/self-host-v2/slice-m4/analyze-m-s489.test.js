@@ -102,6 +102,9 @@ describe("L4: an alias bound outside the scope of `o`", () => {
     kept("        const xs = [1, 2];\n        for (const x of xs) {\n            const y = x;\n        }");
     kept("        const f = (x) => x + 1;");
   });
+  test("control: a file-scope constant that is plain data (an object literal of literals) cuts nothing", () => {
+    isKept(prog("    ${ const cfg = { n: 1 }; }\n    function one(k: string) -> int {\n" + O + "        const m = cfg.n;" + W + "\n        return 1;\n    }\n    <p>${one(\"a\")}</p>"));
+  });
 });
 
 // ---- L1 / L2 / L3 -----------------------------------------------------------------------------------------------------
@@ -111,6 +114,9 @@ describe("L1/L2/L3: `Object` that is not the global cuts nothing", () => {
   });
   test("L1, fail closed: a step named `Object` on a binding not followed here (`x.Object.assign`) still cuts", () => {
     isCut(FN(O + "        const x = { Object: { assign: 1 } };\n        const z = x.Object.assign;" + W));
+  });
+  test("L1, fail closed: a nested binder named like the local (`(o) => o.Object`) is not the local", () => {
+    cut("        const h = (o) => o.Object;");
   });
   test("L2: a bare `Object` that a parameter of a known type shadows", () => {
     expect(pairs(FN(O + "        const z = Object;" + W, "function one(k: string, Object: int) -> int"))).toContain(DK + " @[k]");
