@@ -34,14 +34,14 @@
     }
     function onOk() {
         transfer(4) !{
-            | .InsufficientFunds(b) :> @outcome = "insufficient",
+            .InsufficientFunds(b) :> @outcome = "insufficient",
             .Transport(_) :> @outcome = "transport",
             _ :> @outcome = "sql"
         };
     }
     function onTooMuch() {
         transfer(100) !{
-            | .InsufficientFunds(b) :> @outcome = "insufficient",
+            .InsufficientFunds(b) :> @outcome = "insufficient",
             .Transport(_) :> @outcome = "transport",
             _ :> @outcome = "sql"
         };

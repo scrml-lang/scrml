@@ -1760,8 +1760,6 @@
       "stdlib/oauth/google.scrml": 2
     },
     "arm-pipe": {
-      "conformance/cases/server-db/sql-transaction-exit-rollback-rt/case.scrml": 2,
-      "conformance/cases/server-db/sql-transaction-in-function-rt/case.scrml": 2,
       "samples/api-dashboard.scrml": 5,
       "samples/blog-cms.scrml": 7,
       "samples/contact-directory.scrml": 9,
