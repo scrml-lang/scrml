@@ -1510,6 +1510,7 @@ ${
     // in `news` (fNew visited it).
     fn errWithinBut(errs: ASpan[], sp: ASpan, news: int[]) -> boolean {
         for (const e of errs) {
+            // (the length test is a guard: the parser's only error report starting at a `new` is its E-NEW)
             const visited: boolean = news.indexOf(e.start) >= 0 && e.end == e.start + 3;
             if (e.start >= sp.start && e.end <= sp.end && !visited) return true;
         }

@@ -1104,7 +1104,9 @@ ${
     // Is the `new` at token `j` a construction that keeps its callee (newMark): inside a `^{ }` body, and
     // its callee not itself a `new`? The body: an enclosing `{` (brackets balanced on the way back) right
     // after a `^` — parsePrimary's `^{` (a markup-position block's token run starts with a `^` token too,
-    // parseMetaNode).
+    // parseMetaNode). s489-parse-i r1: this decides the TREE's shape only, never a report — a mark built
+    // where no body is (or never judged) keeps its E-NEW, and that report's span untrusts the expression
+    // around it, so an imprecision here changes no diagnostic (the string test below is such a guard).
     fn newMarkAt(toks: PTok[], j: int) -> boolean {
         if (j + 1 >= toks.length) return false;
         const c: PTok = toks[j + 1];
@@ -21141,6 +21143,8 @@ ${
         let out: Diag[] = [];
         for (const d of ds) {
             const n: string = d.code == "E-NEW-NOT-IN-SCRML" ? identAfter(src, d.span.end) : "";
+            // (the message test is a guard, not a decision: parseNew's message is newMsgFor of the bare
+            // Ident after `new` — the name identAfter reads — or newMsgFor(""), which is rewritten to itself)
             if (n != "" && d.message == newMsgFor(n) && d.message != newMsgFor("") && declaredInFile(src, n)) {
                 out = out.concat([newDiag(d.code, newMsgFor(""), d.file, d.span)]);
             } else {

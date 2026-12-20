@@ -345,6 +345,31 @@ describe("r1 — a `new` never loses every report", () => {
     expect(shown(L("    ^{ const a = 1; }\n    function f() -> int { const d = new Date(); return 1; }"))).toEqual([NEW + "@new", "E-BOOTSTRAP-UNSUPPORTED@^{ const a = 1; }"]);
     expect(shown(P("^{ const a = 1; }\n${\n  function f() -> int { const d = new Date(); return 1; }\n}"))).toEqual([NEW + "@new"]);
   });
+  test("a member hop on a local is the local's member (`o.B`: E-NEW), and a free chain's message names its root", () => {
+    expect(shown(M("  const o = { B: 1 };\n  const d = new o.B();"))).toEqual([NEW + "@new"]);
+    expect(errs(M("  const d = new Intl.NumberFormat(\"en\");"))[0].message).toContain("`Intl` is not available");
+  });
+  test("a primitive constructed twice: two E-META-001 (each construction its own report, never merged)", () => {
+    expect(shown(M("  const a = new emit(1);\n  const b = new emit(2);"))).toEqual([META + "@emit", META + "@emit"]);
+  });
+  test("a one-argument call in a body is no construction (`emit(…)` evaluates, `reflect(T)` is judged as itself)", () => {
+    expect(errs(P("<div>^{ emit(\"<b>x</b>\"); }</div>"))).toEqual([]);
+    expect(shown(M("  const t = reflect(Nope);"))).toEqual(["E-META-003@Nope"]);
+  });
+  test("a local named as a primitive is the local (`const emit = 1; new emit()`, a parameter `meta`): E-NEW", () => {
+    expect(shown(M("  const emit = 1;\n  const d = new emit();"))).toEqual([NEW + "@new"]);
+    expect(shown(M("  function g(meta: int) -> int { const d = new meta(); return 1; }"))).toEqual([NEW + "@new"]);
+  });
+  test("a mark outside a body (a string `\"^\"` before a `{`) changes nothing: E-NEW stands", () => {
+    expect(shown(P("<n:int=1/>\n${\n  function f() -> int { const v = match \"^\" { _ :> new Date() }; return 1; }\n}"))).toEqual([NEW + "@new"]);
+  });
+  test("the driver pairs a report with a meta report of ITS file only", () => {
+    const a = "<program>\n^{\n  const X = 1;\n  const d = new X();\n}\n</program>\n";
+    const b = "<program>\n^{\n  const X = 1;\n  const d = new D();\n}\n</program>\n";
+    const ds = frontEnd(mods, [{ path: "a.scrml", src: a }, { path: "b.scrml", src: b }], "a.scrml").diags.filter((d) => d.severity === "Error");
+    // (b.scrml's second `<program>` is its own E-BOOTSTRAP-UNSUPPORTED — not this test's)
+    expect(ds.filter((d) => d.code === NEW || d.code === META).map((d) => d.file + ":" + d.code)).toEqual(["a.scrml:" + NEW, "b.scrml:" + META]);
+  });
   test("a nested block's construction is judged with the outer body's scope", () => {
     expect(shown(M("  const X = 1;\n  ^{ const d = new X(); }"))).toEqual([NEW + "@new"]);
     expect(shown(M("  ^{ const d = new Date(); }"))).toEqual([META + "@Date"]);
