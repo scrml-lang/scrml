@@ -1,6 +1,6 @@
 {
   "id": "protect-lookup-method-e006",
-  "description": "§14.8.9 S441 round 4 (F1) — the value selected by a protected key is an object carrying protected data; a method on it with a 'derived' NAME (`L[c].test()`) is not trusted. E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 4 (F1) — the value selected by a protected key is an object carrying protected data; a method on it with a 'derived' NAME (`L[c].test()`) is not trusted. E-PROTECT-006. S489-b (lane s489-conf-stale5): a `dialect.s66` exclude keeps this case off the §66 twin — an impl#1-only pin. The run-time-keyed object is not scrml (§14.3, E-DYNAMIC-KEY-NOT-IN-SCRML; ruling:user-voice-scrml.md-S489-dynamic-keys-map), and the `map` that replaces it cannot hold the method (§14.3 / §59.3, E-VALUE-FUNCTION-STORED), so no scrml spelling keeps the subject; §14.8.9 Amendment S489 keeps the rule binding where the construct still compiles. The case source is unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",

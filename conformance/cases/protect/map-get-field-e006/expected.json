@@ -1,6 +1,6 @@
 {
   "id": "protect-map-get-field-e006",
-  "description": "§14.8.9 S441 round 4 (F1) — `M.get(c).v` over a Map keyed by characters rebuilds the hash; the element selected by a protected key is protected all the way down. E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 4 (F1) — `M.get(c).v` over a Map keyed by characters rebuilds the hash; the element selected by a protected key is protected all the way down. E-PROTECT-006. S489-b (lane s489-conf-stale5): `new Map()` is not scrml (§7.2.1 Amendment S489-b, E-NEW-NOT-IN-SCRML — the message names a `map`, §59; ruling:user-voice-scrml.md-S489-new-out), so the table is now a `map` built by `M = M.insert(c, { v: c })` and read with the bracket-native `M[c]` (§59.6, `Entry | not`), narrowed by `is given` before the field read `e.v`. §14.8.9 \"Keys are data\" (S489-b note): \"a lookup keyed by one — `m[h]`, `m.getOr(h, d)`, `m.has(h)` — is protected all the way down\". protect/lookup-field-e006 pins the `.getOr` read; this case pins the bracket read. The expected code is unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",
