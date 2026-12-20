@@ -565,3 +565,49 @@ describe("r2 LOW-3 — the r1 reviewer's surviving mutants M9 / M10 / M11 / R11,
     expect(shown(fnBody("const v = n > 0 ? (n > 1 ? 1 : 2) : void {};"))).toEqual([VOID + "@void"]);
   });
 });
+
+describe("r3 LOW-1 — the r2 reviewer's surviving mutants O2 / O6 / O7 / O11 / O15, pinned (green on d5bd55324)", () => {
+  const SEMI = "E-STMT-MISSING-SEMICOLON";
+  const semis = (src) => errs(src).filter((d) => d.code === SEMI).length;
+  test("O2: an object-literal method refusal arms no cascade guard — a later `g(1) g(2);` keeps its missing-`;` report", () => {
+    const forms = [["m() { return 1; }", 1], ["get a() { return 1; }", 1], ["set a(v) { }", 1], ["*m() { }", 1], ["m() { }, k() { }", 2]];
+    for (const [m, objs] of forms) {
+      const src = fnBody(`const o2 = { ${m} }; g(1) g(2);`);
+      expect(errs(src).filter((d) => d.code === OBJ).length).toBe(objs);
+      expect(semis(src)).toBe(1);
+    }
+    expect(shown(fnBody("const o2 = { m() { return 1; } }; g(1) g(2);"))).toEqual([OBJ + "@m", SEMI + "@", "E-TYPE-STRUCT-CONTEXT@{ m() { return 1; } }"]);
+  });
+  test("O6: `delete o.a` with no `;`, then a statement — E-DELETE + E-STMT-MISSING-SEMICOLON", () => {
+    for (const next of ["g(1);", "let z = 1;", "if (n > 0) { g(1); }"]) {
+      const src = fnBody(`delete xs.a ${next}`);
+      expect(errs(src).filter((d) => d.code === DEL).length).toBe(1);
+      expect(semis(src)).toBe(1);
+    }
+    expect(shown(fnBody("delete xs.a g(1);"))).toEqual([DEL + "@delete", SEMI + "@"]);
+  });
+  test("O7: an earlier E-VOID / E-DELETE / E-PROMISE does not give a later Recovered statement (`class A { }`) an extra `;` report", () => {
+    const twin = semis(fnBody("g(1); class A { }"));
+    expect(twin).toBe(2);
+    expect(semis(fnBody("void g(1); class A { }"))).toBe(twin);
+    expect(semis(fnBody("delete xs.a; class A { }"))).toBe(twin);
+    expect(semis(fnBody("new Promise(g); class A { }"))).toBe(twin);
+  });
+  test("O11: after a FIRST `with` in a markup-nested `${ }`, E-BOOTSTRAP-UNSUPPORTED is anchored at the `if` / `for`, not the `with`", () => {
+    expect(shown(P(PRE + "<div>${ with (g) { g(1); } if (n > 0) { g(1); } }</div>"))).toEqual([WITH + "@with", UNS + "@if (n > 0) { g(1); }"]);
+    expect(shown(P("<xs:int[]=([1])/>\n" + PRE + "<div>${ with (g) { g(1); } for (const x of @xs) { g(x); } }</div>"))).toEqual([WITH + "@with", UNS + "@for (const x of @xs) { g(x); }"]);
+    expect(shown(P(PRE + "<div>\n${\nwith (g) { g(1); }\nif (n > 0) { g(1); }\n}\n</div>"))).toEqual([WITH + "@with", UNS + "@if (n > 0) { g(1); }"]);
+    expect(shown(P(PRE + "<div>${ with (g) g(1); if (n > 0) { g(1); } }</div>"))).toEqual([WITH + "@with", UNS + "@if (n > 0) { g(1); }"]);
+    expect(shown(P(PRE + "<div>${ with (g) { with (g) { } } if (n > 0) { g(1); } }</div>"))).toEqual([WITH + "@with", WITH + "@with", UNS + "@if (n > 0) { g(1); }"]);
+  });
+  test("O15: `n > 0 ? (a: int): void {} : 0` — its parse errors, one E-VOID, and no E-STMT-MISSING-SEMICOLON", () => {
+    const top = P("<n:int=1/>\n${\nfunction g(a: int) -> int { return a; }\nconst t = n > 0 ? (a: int): void {} : 0;\n}\n");
+    const inFn = fnBody("const t = n > 0 ? (a: int): void {} : 0;");
+    for (const src of [top, inFn]) {
+      expect(semis(src)).toBe(0);
+      expect(errs(src).filter((d) => d.code.indexOf("E-PARSE") === 0).map((d) => d.code + "@" + src.slice(d.span.start, d.span.end)))
+        .toEqual(["E-PARSE-EXPECTED@:", "E-PARSE-EXPR@)", "E-PARSE-EXPR@:", "E-PARSE-EXPR@:"]);
+      expect(errs(src).filter((d) => d.code === VOID).length).toBe(1);
+    }
+  });
+});
