@@ -1490,7 +1490,9 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  *    binding alternative, E-MATCH-ALT-BINDING; impl#1 compiles it). A group's `(` is paired over the text AND
  *    over `blankCodeText`'s reading (MED-3: `.Pair(v, "(") :>`), from the earlier opener.
  * Never a run right after `@` (a cell: `given @x :>`) or a single `.` outside a comment (a variant / member: `.A :>`,
- * `o.v` — `memberReader`: whitespace skipped back; a dot in a comment or ending a `...` is none). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
+ * `o.v` — `memberReader`: whitespace skipped back; a dot in a comment or ending a `...` is none). `misread`: false, or
+ * `{ regions }` (`blankerMisread`); `regions` (s489-fix-s66-fu3-r4): the file's code regions when it is no misread
+ * (`[start, end)` in TEXT's offsets; null: unknown — a fail-closed span then runs from the text's start). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
  */
 function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, regions = null) {
   const out = [];
@@ -1739,7 +1741,9 @@ function commentStartsOf(text, runs) {
  * — so the reading is immune to what misleads `blankCodeText` over a whole file (an unclosed `/*` in markup text:
  * `<p>a /* b</p>`). Used only to tell a closer / guard start the blanked reading blanked because it IS in a literal
  * (`"(a, v) => 1"` — base behaviour kept) from one it blanked by a misread (read fail-closed). Heuristic (a regex
- * holding a quote on the line flips it), which is why r3 UNIONS it with `blankerMisread`. Linear.
+ * holding a quote on the line flips it), which is why r3 UNIONS it with `blankerMisread` — and why r4 never lets it
+ * alone say a raw opener is OUT of a `//` comment (`armBinderRuns`' `slashSlashBefore`: the parameter-list exemption
+ * and the r1 closer rule ask every reading). Linear.
  */
 function lineLiteralMask(text) {
   const lit = new Uint8Array(text.length);
@@ -1811,7 +1815,11 @@ function rawCommentStarts(text) {
  * stack. Refusing more there is the accepted cost. NOT seen (no literal crosses a boundary): a misread that opens
  * and closes inside one region — markup text in code holding a quote on an arm's own line
  * (`lift <p>don't</p>; return match s { .Pair(v, '(') :> … }`) — which is why r3 keeps the r1 line-local mask
- * (`lineLiteralMask`) beside this detector as a UNION. `why`, when given, gets `why.at` (the reason) and, when
+ * (`lineLiteralMask`) beside this detector as a UNION. That union did NOT cover the whole class (r3 review HIGH-2):
+ * the r1 closer rule took the opener left on the raw stack, and an in-region misread whose literal `)` EMPTIED the
+ * stack (`lift <p>see src/*.js</p> … .Pair(v, ")", // a note (\n w) :> … /* c *\/`) left none — r4 spans that
+ * group from its code region's start (`armBinderRuns`' `regions`, passed for a file that is no misread too).
+ * `why`, when given, gets `why.at` (the reason) and, when
  * the spans were usable, `why.regions` (each region's `[start, end)`). Linear: one whole-file reading, one pass
  * over its runs and the sorted region boundaries.
  */

@@ -6677,3 +6677,111 @@ describe("§38s s489-fix-s66-fu3-r3 — the r1 and r2 misread readings as a unio
     })) for (const [c, wrap] of Object.entries({ N, M, R, D })) written(`${c}: ${label}`, wrap(s));
   }, 300000);
 });
+
+// §38t s489-fix-s66-fu3-r4 — PR #2368 review r3 fix round. (HIGH-1) the parameter-list exemption from a suspect
+// emptying asked ONE reading (the line-local mask) whether its `(` is in a `//` comment; a regex holding a quote
+// pairs the mask's quotes across the `//` (`if (/"/.test(s)) … .Pair(v, ")", // a " fn(\n w) :>`), so the binder
+// was converted. Now any reading that says "maybe in a comment" denies it (`slashSlashBefore`: a `//` anywhere
+// before the `(` on its `\n`-line — every reading's `//` comment starts so). (HIGH-2) a misread inside ONE code
+// region (`blankerMisread` silent: `lift <p>see src/*.js</p> … /* c */`, a markup backtick pair) whose literal `)`
+// EMPTIED the opener stack: the r1 closer rule needed an opener left on the stack — now it spans from the
+// region's start (none known: the text's start) when the region's part of the stack is empty or a `)` a
+// line-local literal holds popped an opener there first. Plus pins for the r3 review's surviving mutants
+// (R1 R2 R3 R6 R7 R10, `lowestFrom`). Every refused case binds `v`, shadowing the cell `<v>`.
+describe("§38t s489-fix-s66-fu3-r4 — every reading's `//` denies the parameter-list exemption; an in-region misread that empties the stack", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const M = (s) => P(`<p>a /* b</p>\n\${ function h(s) { ${s} } }`);
+  const D = (s) => P(`<p>see src/*.js</p>\nfunction h(s) { ${s} }`);
+  const Z = (s) => P(`\${ function h(s) { lift <p>see src/*.js</p>\n ${s}\n }\n /* c */ }`);
+  const Y = (s) => P(`\${ function h(s) { lift <p>a \` b</p>\n ${s}\n lift <p>c \` d</p> } }`);
+  // a markup apostrophe's string runs into the region and ends at a code apostrophe: a misread whose blanked
+  // reading leaves the arm's closer as code (it is not blanked)
+  const A = (s) => P(`<p>it's</p><i>\${ function h(s) { ${s} } }</i>`);
+  const ARM = "a match / error-arm binder";
+  const refused = (label, src, why = ARM) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      if (why) expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+
+  test("(1) HIGH-1: a `fn(` after a `//` the line-local mask misses (a regex's quote) is no parameter list — refused, both modes", () => {
+    refused("high1-paramlist-regex-quote (reviewer repro)", "<program>\n<v> = 1\n<p>${@v}</p>\n<p>a /* b</p>\n${ function h(s) { if (/\"/.test(s)) return match s { .Pair(v, \")\", // a \" fn(\n  w) :> 1 else :> 0 } } }\n</program>\n");
+    for (const [label, s] of Object.entries({
+      dq: "if (/\"/.test(s)) return match s { .Pair(v, \")\", // a \" fn(\n  w) :> 1 else :> 0 }",
+      // the `/'/` + `// it's fn(` variant
+      sq: "if (/'/.test(s)) return match s { .Pair(v, ')', // it's fn(\n  w) :> 1 else :> 0 }",
+      dq_fat: "if (/\"/.test(s)) return match s { .Pair(v, \")\", // a \" fn(\n  w) => 1 else => 0 }",
+      dq_function: "if (/\"/.test(s)) return match s { .Pair(v, \")\", // a \" function(\n  w) :> 1 else :> 0 }",
+    })) for (const [c, wrap] of Object.entries({ M, D, Z, Y })) refused(`${c}: ${label}`, wrap(s));
+    // ...where the closer is NOT blanked (only the exemption decides): the apostrophe pairs the mask's quotes
+    refused("A: apostrophe hides the `//` from the mask", A("return match s { .Pair(v, \")\", // it's fn(\n  w) :> 1 else :> 0 }"));
+    // ...and a `\r` that ends the mask's and the raw reading's `//` but not `blankCodeText`'s (a `\n`-line): the
+    // `fn(` may be in a comment, so a suspect emptying's forced span reads the `v` in the region's comment
+    refused("A: `\\r` inside a `//` before fn(", A("const q = 'x'; /* v */ g(\")\"); return (match s { .A :> 1 // c\r fn(\n  w) :> 2 else :> 0 })"));
+    written("A: `\\r` inside a `//` before fn( — control, no `v`", A("const q = 'x'; /* x */ g(\")\"); return (match s { .A :> 1 // c\r fn(\n  w) :> 2 else :> 0 })"));
+  }, 300000);
+
+  test("(2) HIGH-2: a misread inside one region whose literal `)` empties the opener stack — refused, both modes", () => {
+    refused("high2-inregion-misread-suspect (reviewer repro)", "<program>\n<v> = 1\n<p>${@v}</p>\n${ function h(s) { lift <p>see src/*.js</p>\n return match s { .Pair(v, \")\", // a note (\n  w) :> 1 else :> 0 }\n }\n /* c */ }\n</program>\n");
+    for (const [label, s] of Object.entries({
+      cmt: "return match s { .Pair(v, \")\", // a note (\n  w) :> 1 else :> 0 }",
+      cmt_fat: "return match s { .Pair(v, \")\", // a note (\n  w) => 1 else => 0 }",
+      // an opener pushed after the literal pop is on the stack (above the popped true opener)
+      close_open: "return match s { .Pair(v, \")(\", // (\n  w) :> 1 else :> 0 }",
+      outer_call: "return g(match s { .Pair(v, \")(\", // (\n  w) :> 1 else :> 0 })",
+      // the raw opener's `//` is hidden from the mask by a regex's quote
+      rx: "if (/\"/.test(s)) return match s { .Pair(v, \")\", // a \" (\n  w) :> 1 else :> 0 }",
+    })) for (const [c, wrap] of Object.entries({ Z, Y })) refused(`${c}: ${label}`, wrap(s));
+    // the stack emptied by a `)` the mask reads as CODE (no literal pop): the empty-stack limb alone; with `=>`
+    // after a `(` no run precedes, only the forced span reads it
+    refused("Z: emptied by a code `)`", Z("const r = /\"/; return match s { .Pair(v, \")\", // a \" (\n  w) :> 1 else :> 0 }"));
+    refused("Z: emptied by a code `)`, fat arrow", Z("const r = /\"/; return match s { .Pair(v, \")\", // a \" (\n  w) => 1 else => 0 }"));
+    // a raw opener from BEFORE the region (markup text `(see`) is on the stack: the region's part of it is empty
+    refused("Z: opener below the region, fat arrow", P(`<p>(see</p>\n\${ function h(s) { lift <p>see src/*.js</p>\n const r = /"/; return match s { .Pair(v, ")", // a " (\n  w) => 1 else => 0 }\n }\n /* c */ }`));
+    // control: the span runs from the REGION's start (the regions of a file that is no misread), not the file's —
+    // the cell's own declaration `<v> = 1` is not read
+    written("Z: region-bounded, other binder", Z("return match s { .Pair(x, \")\", // a note (\n  w) :> 1 else :> 0 }"));
+  }, 300000);
+
+  test("(3) r3 mutant pins: `lowestFrom` (U5/U10), the exemption's delimiter (R6), the guard rule's index (R7)", () => {
+    // U5/U10: the closer is not blanked and the raw opener is in the comment (no delimiter between it and the
+    // closer): only the region's stack bottom (`g(`, a delimiter after it) spans the true opener
+    refused("A: lowestFrom", A("return g(match s { .Pair(v, // it's (\n  w) :> 1 else :> 0 })"));
+    written("A: lowestFrom control, other binder", A("return g(match s { .Pair(x, // it's (\n  w) :> 1 else :> 0 })"));
+    // R6: `fn(` in a block comment the mask reads as code — the `*/` is a delimiter in the group: no exemption
+    refused("A: R6 block-comment fn(", A("return match s { .Pair(v, \")\", /* a ' fn( */ w) :> 1 else :> 0 }"));
+    // R7: a guard's own `if` blanked by the misread, a literal right after it (`lit[s - 1]` is the `f`, not the `"`)
+    refused("Z: R7 if\";\"", Z("return match s { .Some(v) if\";\" != s :> 1 else :> 0 }"));
+    refused("Y: R7 if\";\"", Y("return match s { .Some(v) if\";\" != s :> 1 else :> 0 }"));
+    // R10 (the mask's `//` reading): a `)` in a `//` comment popped the true opener, a `(` there stays on the stack
+    // above it — a literal pop (HIGH-2), so the group spans from the region's start
+    refused("Z: R10 `)` in a `//` comment", Z("return match s { .Pair(v, // ) ( (\n  w) :> 1 else :> 0 }"));
+  }, 300000);
+
+  test("(4) r3 mutant pins: region bounds — end exclusive (R2), touching regions merge (R3), escape offsets map to the decoding's start (R1)", () => {
+    // R2: a `)` right after a region's `}` is in no region — after a suspect emptying anywhere, its group spans
+    // from the file's start (fail closed, by design: the markup text reads as an arm)
+    refused("R2 closer after a region", P("<p>a /* b</p>\n<i>${ g(\")(\") }</i>\n<p>(${ s }) :> 1</p>"));
+    // R3: `${ … }${ … }` touch — merged, the first region's suspect emptying bounds the second (an over-refusal by
+    // design, as for the same region: the lambda's `v` is read)
+    refused("R3 touching regions", P("<p>a /* b</p>\n<i>${ g(\")(\") }${ function h(s) { g((v) => 1); return 1 } }</i>"));
+    // R1: `\${` — impl#1's region starts at the `$` INSIDE the `\$` escape; in the escape-decoded reading it maps to
+    // where the escape's decoding starts, so it touches the region that ended at the `\` (merged, as R3)
+    refused("R1 escape-split touching regions", P("<p>a /* b</p>\n<i>${ g(\")(\") }\\${ function h(s) { g((v) => 1); return 1 } }</i>"));
+    // controls: no suspect emptying — the lambda's parameter is no arm
+    written("R1 control", P("<p>a /* b</p>\n<i>${ g(1) }\\${ function h(s) { g((v) => 1); return 1 } }</i>"));
+    written("R3 control", P("<p>a /* b</p>\n<i>${ g(1) }${ function h(s) { g((v) => 1); return 1 } }</i>"));
+  }, 300000);
+});
