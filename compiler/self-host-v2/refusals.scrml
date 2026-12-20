@@ -188,7 +188,11 @@ ${
             rowOn("@currentUser", "§52.15.1", U, ["@", "currentUser"], ["E-STATE-UNDECLARED", "E-SCOPE-001"], true, "read the session in a server function and pass the value in"),
             rowG("on mount { }", "§6.7.1a", U, ["on", "mount", "{"], "", "write `<onMount>${ … }</>` (§6.7.1a, S449)"),
             rowG("const @x = … derived", "§6.6.1", U, ["const", "@"], "", "declare a derived cell `<x=(expr)/>` (§66.9)"),
-            rowOn("new X(…)", "App. D", U, ["new", "$w"], ["E-SCOPE-001"], true, "a host constructor call is not in the bootstrap"),
+            // s489-parse-h: the `new X(…)` row is retired — `new` is not scrml (§7.2.1 Amendment S489-b,
+            // ruling:user-voice-scrml.md-S489-new-out) and parse.scrml parseNew names it at `new` itself
+            // (E-NEW-NOT-IN-SCRML), so no E-SCOPE-001 lands inside a `new X` for this row to re-label;
+            // where it could still fire (a real E-SCOPE-001 on the `new`'s line) it would claim a
+            // bootstrap limit ("not in the bootstrap") for a construct the language refuses.
             rowOn("field type negation !T", "§14.3", U, [":", "!"], ["E-PARSE-TYPE"], false, ""),
             rowOn("field type conjunction (!A && !B)", "§14.3", U, [":", "(", "!"], ["E-PARSE-TYPE"], false, ""),
         ];
@@ -207,7 +211,7 @@ ${
     // (parse.scrml), never as a misreading's symptom: a firing on their line leaves them standing.
     fn parseNamedNotIn(c: string) -> boolean {
         return ["E-VOID-NOT-IN-SCRML", "E-DELETE-NOT-IN-SCRML", "E-VAR-NOT-IN-SCRML", "E-WITH-NOT-IN-SCRML",
-                "E-OBJECT-METHOD-NOT-IN-SCRML", "E-PROMISE-NOT-IN-SCRML"].indexOf(c) >= 0;
+                "E-OBJECT-METHOD-NOT-IN-SCRML", "E-PROMISE-NOT-IN-SCRML", "E-NEW-NOT-IN-SCRML"].indexOf(c) >= 0;
     }
 
     // The codes a row accepts as its symptom when it names none: the cascade

@@ -1,6 +1,6 @@
 {
   "id": "parse-syntax-notin-promise-type",
-  "description": "§7.2.1 (Amendment S489-b), §13.1: `Promise` in a type annotation (`const p: Promise<int> = n`) is refused under E-PROMISE-NOT-IN-SCRML, once, at `Promise`, the message naming `waiting T` — not an unknown-type error as well. The sibling `notin-promise-return-type` holds the ruled `-> Promise<T>` form. Nominal / not yet emitted by either implementation: the bootstrap reports E-TYPE-UNKNOWN plus a parse cascade (g-boot-promise-type-s489, a bootstrap FAIL until built); impl#1 reports E-TYPE-UNKNOWN-NAME (carried, g-promise-not-rejected-despite-13-1).",
+  "description": "§7.2.1 (Amendment S489-b), §13.1: `Promise` in a type annotation (`const p: Promise<int> = n`) is refused under E-PROMISE-NOT-IN-SCRML, once, at `Promise`, the message naming `waiting T` — not an unknown-type error as well. The sibling `notin-promise-return-type` holds the ruled `-> Promise<T>` form. Emitted by the bootstrap (compiler/self-host-v2/parse.scrml promiseType, lane s489-parse-h; g-boot-promise-type-s489 resolved — the case itself grades NOT-TWINNED there: a declaration inside a function body is not mechanically twinned); impl#1 reports E-TYPE-UNKNOWN-NAME (carried, g-promise-not-rejected-despite-13-1).",
   "language-version": "1.0",
   "spec": "§7.2.1, §13.1",
   "provenance": "ruling:user-voice-scrml.md-S489-promise-type-out",
