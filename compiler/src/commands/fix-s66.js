@@ -1552,11 +1552,10 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
   // s489-fix-s66-fu3-r1 MED-3 (restored at r3 — the r3 design is a UNION of the r1 and r2 detectors, which catch
   // different misreads): a line-local literal reading (`lineLiteralMask`)
   let litMask = null;
-  const litFailed = [];
-  const lineLit = () => (litMask ??= lineLiteralMask(text, litFailed));
-  // s489-fix-s66-fu3-r5: the multi-line literal / comment reading (`multiLineRunStarts`), made once
+  const lineLit = () => (litMask ??= lineLiteralMask(text));
+  // s489-fix-s66-fu3-r5: the multi-line literal / comment reading (`multiLineRunStarts`, per code region), made once
   let mlStarts = null;
-  const mlStart = () => (mlStarts ??= multiLineRunStarts(text, (lineLit(), litFailed)));
+  const mlStart = () => (mlStarts ??= multiLineRunStarts(text, misread ? misread.regions : regions));
   // s489-fix-s66-fu3-r2: in a MISREAD file (`blankerMisread` — the blanked reading is wrong somewhere in code) the
   // blanked pairing proves nothing, and the raw one is fooled by a `(` / `)` in a literal (`.Pair(v, "((") :>`): a
   // group whose raw opener has a literal / comment delimiter (`"` `'` `` ` `` `/`) before its closer spans from the
@@ -1679,10 +1678,13 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
     // union of readings calls code but a literal holds is outside the guarantee: the readings are the line-local
     // mask, every `//` / `/*` start (literals ignored), `blankCodeText`'s whole-file reading and the multi-line
     // runs — a misread must fool every one of them at once. Every older rule is kept below (a union: never a
-    // refusal removed).
+    // refusal removed). The raw opener also counts as maybe-literal after ANY `//` on its line, even one before
+    // the region (`slashSlashBefore`, as the r1 rule asks): so whenever the r1 rule below fires, this one has —
+    // with the region's start AND the stack top, forced — and the r1 rule's own choices can only repeat it (r4
+    // LOW-1: its `litPopAt >= ra` / `top < ra` limbs no longer decide anything).
     if (kRaw >= 0) {
       const ra = rAll(i);
-      if (kRaw < ra || litParenIn(kRaw, i)) {
+      if (kRaw < ra || slashSlashBefore(kRaw) || litParenIn(kRaw, i)) {
         ks.push(ra);
         if (opens.length > 0) ks.push(opens[opens.length - 1]);
         forced = true;
@@ -1808,11 +1810,8 @@ function commentStartsOf(text, runs) {
  * holding a quote on the line flips it), which is why r3 UNIONS it with `blankerMisread` — and why r4 never lets it
  * alone say a raw opener is OUT of a `//` comment (`armBinderRuns`' `slashSlashBefore`: the parameter-list exemption
  * and the r1 closer rule ask every reading). Linear.
- * `failed` (s489-fix-s66-fu3-r5), when given, gets every opener whose literal does NOT close on its line and may run
- * on past it: a backtick (a template may hold line breaks), or a `"` / `'` whose scan stopped at a `\` before the line
- * break (a line continuation) — `multiLineRunStarts`' multi-line reading.
  */
-function lineLiteralMask(text, failed = null) {
+function lineLiteralMask(text) {
   const lit = new Uint8Array(text.length);
   // an opener kind whose scan already failed on this line: every later one there is an ordinary character too
   // (keeps a line of unclosed openers — `/* /* /* …` — linear; reading one as code only refuses more)
@@ -1826,10 +1825,7 @@ function lineLiteralMask(text, failed = null) {
       let j = i + 1;
       while (j < text.length && text[j] !== c && !LINE_END.test(text[j])) j += text[j] === "\\" && !LINE_END.test(text[j + 1] ?? "") ? 2 : 1;
       if (text[j] === c) end = j + 1;
-      else {
-        failedTo[c] = j;
-        if (failed && (c === "`" || text[j - 1] === "\\")) failed.push(i);
-      }
+      else failedTo[c] = j;
     } else if (c === "/" && text[i + 1] === "*") {
       if (i < failedTo["/*"]) { i++; continue; }
       let j = i + 2;
@@ -1850,31 +1846,88 @@ function lineLiteralMask(text, failed = null) {
 
 /**
  * The MULTI-LINE literal / comment reading of TEXT (s489-fix-s66-fu3-r5, the PA's class-closing rule for #2368):
- * `starts[p]` is the start of the latest-starting run that may hold `text[p]`, else -1. The runs, literals ignored:
- *  - a BLOCK COMMENT: from any `/*` to the first `*\/` at least two characters after it (none: the text's end) —
- *    every `/*`, also one in a string or after a `//` (`rawCommentStarts` lets a `//` hide a `/*`): a superset of
- *    every block comment, multi-line ones too (`.Pair(v, /* )(⏎ *\/ w)`), whatever literal precedes it;
- *  - a TEMPLATE / continued string that does not close on its line (`lineLiteralMask`'s `failed`: a backtick, or a
- *    `"` / `'` whose line ends in `\`): from its opener to the next same character (none: the text's end) —
- *    ``.Pair(v, `)(⏎`, w)`` (the line-local mask reads the `(` as code; the template holds it).
- * A run that starts before the code region holding `p` says nothing there (impl#1's region holds whole literals):
- * the caller bounds it by the region's start. Linear: one pass for the comments; the template / string runs of one
- * kind are disjoint (each ends at or before the next opener of its kind), so each position is filled at most once
- * per kind.
+ * `starts[p]` is the start of the latest-starting literal / comment that may hold `text[p]`, else -1. A union of:
+ *  - every BLOCK COMMENT a raw reading can see: from any `/*` to the first `*\/` at least two characters after it
+ *    (none: the text's end) — also a `/*` in a string or after a `//` (`rawCommentStarts` lets a `//` hide a `/*`):
+ *    a superset of every block comment, multi-line ones too (`.Pair(v, /* )(⏎ *\/ w)`);
+ *  - a literal reading RESTARTED AT EVERY CODE REGION's start and end (REGIONS: `[start, end)` pairs; none known: one
+ *    reading of the whole text), so markup text before a region — `<p>a ` tick</p>`, `<p>see src/*.js</p>` —
+ *    misleads none of it: strings (closed on their line, a `\`-continued line break kept), `//` comments, block
+ *    comments, and TEMPLATES spanning lines with their `${…}` code read as code (``.Pair(v, `)(⏎`, w)`` — the
+ *    line-local mask reads that `(` as code). No regex is recognized (`blankCodeText`'s heuristic is the other
+ *    reading): a quote / backtick / comment opener in a regex opens a literal here, which only refuses more.
+ *    Past SCAN_DEPTH_CAP nested `${…}` the rest of the region may be literal (fail closed).
+ * A literal that starts before the code region holding `p` says nothing there (impl#1's region holds whole
+ * literals): the caller bounds it by the region's start. Linear: one pass for the comments, one scan per segment.
  */
-function multiLineRunStarts(text, failed) {
-  const starts = new Int32Array(text.length + 1).fill(-1);
+function multiLineRunStarts(text, regions) {
+  const n = text.length;
+  const starts = new Int32Array(n + 1).fill(-1);
   let open = -1;
-  for (let p = 0; p < text.length; p++) {
+  for (let p = 0; p < n; p++) {
     if (text[p] === "/" && text[p + 1] === "*") open = p;
     starts[p] = open;
     if (open >= 0 && p >= open + 2 && text[p] === "*" && text[p + 1] === "/") { starts[p + 1] = open; open = -1; p++; }
   }
-  for (const b of failed) {
-    const n = text.indexOf(text[b], b + 1);
-    const end = n < 0 ? text.length : n + 1;
-    for (let p = b; p < end; p++) if (starts[p] < b) starts[p] = b;
-  }
+  // the literal reading, per segment; a position takes the LATER start (`mark`)
+  const mark = (s, a, b) => { for (let p = a; p < b; p++) if (starts[p] < s) starts[p] = s; };
+  // code from `i` to `b`; in a `${…}` (`inInterp`) it stops at the interpolation's closing `}` (returned)
+  const code = (i, b, inInterp, level) => {
+    let depth = 0;
+    while (i < b) {
+      const c = text[i];
+      if (c === '"' || c === "'") {
+        let j = i + 1;
+        while (j < b && text[j] !== c && !LINE_END.test(text[j])) j += text[j] !== "\\" ? 1 : text[j + 1] === "\r" && text[j + 2] === "\n" ? 3 : 2;
+        if (j < b && text[j] === c) { mark(i, i, j + 1); i = j + 1; }
+        else i++; // not closed on its line: an ordinary character
+        continue;
+      }
+      if (c === "/" && text[i + 1] === "/") {
+        let j = i + 2;
+        while (j < b && !LINE_END.test(text[j])) j++;
+        mark(i, i, j);
+        i = j;
+        continue;
+      }
+      if (c === "/" && text[i + 1] === "*") {
+        const e = text.indexOf("*/", i + 2);
+        const end = e < 0 || e + 2 > b ? b : e + 2;
+        mark(i, i, end);
+        i = end;
+        continue;
+      }
+      if (c === "`") { i = template(i, b, level); continue; }
+      if (inInterp && c === "{") depth++;
+      else if (inInterp && c === "}") { if (depth === 0) return i; depth--; }
+      i++;
+    }
+    return b;
+  };
+  // a template from its backtick `s`: its text is literal, its `${…}` code is read as code
+  const template = (s, b, level) => {
+    let j = s + 1;
+    let chunk = s;
+    while (j < b && text[j] !== "`") {
+      if (text[j] === "\\") { j += 2; continue; }
+      if (text[j] === "$" && text[j + 1] === "{") {
+        mark(s, chunk, j + 2);
+        if (level >= SCAN_DEPTH_CAP) { mark(s, j, b); return b; }
+        j = code(j + 2, b, true, level + 1);
+        chunk = j;
+        if (j < b) j++;
+        continue;
+      }
+      j++;
+    }
+    const end = Math.min(j + 1, b);
+    mark(s, chunk, end);
+    return end;
+  };
+  const cuts = [0, n];
+  for (const [rs, re] of regions ?? []) if (rs >= 0 && re <= n && rs <= re) cuts.push(rs, re);
+  cuts.sort((x, y) => x - y);
+  for (let q = 0; q + 1 < cuts.length; q++) if (cuts[q] < cuts[q + 1]) code(cuts[q], cuts[q + 1], false, 0);
   return starts;
 }
 

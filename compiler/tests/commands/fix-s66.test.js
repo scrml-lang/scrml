@@ -6805,3 +6805,104 @@ describe("§38t s489-fix-s66-fu3-r4 — every reading's `//` denies the paramete
     written("R3 control", P("<p>a /* b</p>\n<i>${ g(1) }${ function h(s) { g((v) => 1); return 1 } }</i>"));
   }, 300000);
 });
+
+// §38u s489-fix-s66-fu3-r5 — PR #2368 review r4 fix round. Four rounds each closed one "a misread hides a binder"
+// instance and the next review found a sibling; r5 closes the CLASS (PA direction). A group followed by an arm
+// arrow / guard / or-bar whose closer, raw opener or any paren between them a reading calls maybe-literal — the
+// line-local mask, a `//` before it on its line, `blankCodeText`'s runs (region-bounded), the multi-line reading
+// (`multiLineRunStarts`: any unclosed `/*`, and a literal reading restarted at every code region, templates spanning
+// lines) — or whose raw opener is outside the closer's code region, spans from that region's start AND from the raw
+// stack's top, whatever its arrow. (HIGH-1) a multi-line template / block comment hid fake parens in every base;
+// (MED-1) a forced span shorter than c6e's (the stack top below the region); (LOW-1) a region DOES start at a paren
+// (`<p if=(…)>`) — the r1 rule's `top < ra` / `litPopAt >= ra` limbs are now dominated by the class rule. Every
+// refused case binds `v` (or reaches markup holding `v`), shadowing the cell `<v>`.
+describe("§38u s489-fix-s66-fu3-r5 — the class-closing rule: any reading's literal paren in a group spans it from its region's start", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  const N = (s) => P(`\${ function h(s) { ${s} } }`);
+  const Z = (s) => P(`\${ function h(s) { lift <p>see src/*.js</p>\n ${s}\n }\n /* c */ }`);
+  const Y = (s) => P(`\${ function h(s) { lift <p>a \` b</p>\n ${s}\n lift <p>c \` d</p> } }`);
+  const ARM = "a match / error-arm binder";
+  const refused = (label, src, why = ARM) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      if (why) expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining(why)]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+  const A = (pat) => `return match s { ${pat} :> 1 else :> 0 }`;
+
+  test("(1) HIGH-1: a multi-line template / block comment holding fake parens — refused in Z and Y, both modes (every base wrote these)", () => {
+    for (const [label, s] of Object.entries({
+      tpl_closeopen: A(".Pair(v, `)(\n`, w)"),
+      tpl_closeopen_lc: A(".Pair(v, `)(\n`, // (\n w)"),
+      tpl_close_only: A(".Pair(v, `)\n`, `(\n`, w)"),
+      blk_closeopen: A(".Pair(v, /* )(\n */ w)"),
+      blk_close_open2: A(".Pair(v, /* )\n */ /* (\n */ w)"),
+      blk_close_lc: A(".Pair(v, /* )\n */ // (\n w)"),
+      tpl_fat: "return match s { .Pair(v, `)(\n`, w) => 1 else => 0 }",
+      tpl_guard: "return match s { .Pair(v, `)(\n`, w) if w > 0 :> 1 else :> 0 }",
+      f_tpl: "return f(match s { .Pair(v, `)(\n`, w) :> 1 else :> 0 })",
+      // a `\`-continued string holding fake parens
+      cont_str: A(".Pair(v, \")(\\\n\", w)"),
+    })) for (const [c, wrap] of Object.entries({ Z, Y })) refused(`${c}: ${label}`, wrap(s));
+    // in a clean body too (the whole-file reading is right there; the class rule reads it)
+    refused("N: cont_str", N(A(".Pair(v, \")(\\\n\", w)")));
+    refused("N: tpl_closeopen", N(A(".Pair(v, `)(\n`, w)")));
+    // control: the same shapes binding `x` — the span runs from the REGION's start, not the file's
+    for (const [c, wrap] of Object.entries({ Z, Y })) written(`${c}: control x`, wrap(A(".Pair(x, `)(\n`, w)")));
+  }, 300000);
+
+  test("(2) MED-1: a forced span keeps the raw stack's top — never shorter than c6e's (the r4 review's newwrite-vs-c6e rows)", () => {
+    const arm = 'return match s { .Pair(a, ")", // (\n w) :> 1 else :> 0 }';
+    const Zp = (pre, a = arm) => P(`${pre}\n\${ function h(s) { lift <p>see src/*.js</p>\n ${a}\n }\n /* c */ }`);
+    const Zb = (pre, a = arm) => P(`${pre}\n<button onclick=\${ () => { lift <p>see src/*.js</p>\n ${a}\n /* c */ } }>b</button>`);
+    // the stack top is an opener BELOW the region (markup `(v`, an earlier region's unclosed `f(v`, an attribute's
+    // `"(v"`): the span reaches it, so the `v` there is read (c6e's behaviour; b7d93ce78 wrote these)
+    refused("markup paren", Zp("<p>(v</p>"));
+    refused("earlier region's paren", Zp("${ const q = f(v }"));
+    refused("attribute string paren, onclick region", Zb("<p title=\"(v\">t</p>"));
+    refused("markup paren, onclick region", Zb("<p>(v</p>"));
+    // controls: no `v` below; an opener IN the region (`f(`) is the top — the span stops there
+    written("markup paren without v", Zp("<p>(x</p>"));
+    written("in-region top", Zp("<p>(v</p>", 'return f(match s { .Pair(a, ")", // (\n w) :> 1 else :> 0 })'));
+  }, 300000);
+
+  test("(3) LOW-1: an attribute's code region starts AT its `(` — the stack top can be the region's start", () => {
+    const M = "<p>a /* b</p>\n";
+    // a template `)` pops `.Pair(` (no line-local literal pop), the `// (` above it closes at `w)`; the open
+    // attribute `(` is the stack top and the region's start
+    refused("attr, fat, misread file", P(M + "<p if=(match s { .Pair(v, `)\n`, // (\n w) => true else => false })>x</p>"));
+    refused("attr, colon, misread file", P(M + "<p if=(match s { .Pair(v, `)\n`, // (\n w) :> true else :> false })>x</p>"));
+    refused("attr, fat, clean file", P("<p if=(match s { .Pair(v, `)\n`, // (\n w) => true else => false })>x</p>"));
+    written("attr, control x", P(M + "<p if=(match s { .Pair(x, `)\n`, // (\n w) => true else => false })>x</p>"));
+  }, 300000);
+
+  test("(4) the raw opener outside the closer's region; controls — what the class rule does NOT read", () => {
+    refused("raw opener below the region", P("<p>(v</p>\n${ function h(s) { lift <p>see src/*.js</p>\n return match s { .Pair(a, \")\", // (\n w) :> 1 else :> 0 }\n }\n /* c */ }"));
+    // a `v` in a string before the arms: read only by a span from the region's start, which none of these takes —
+    // line-closed templates on separate lines, a multi-line template / block comment BEFORE the group, lambdas in
+    // a misread file (the whole-file reading's comment opened in markup, before the region), multi-line openers
+    // in markup text before the region
+    const pre = 'const q = "v"; ';
+    for (const [label, src] of Object.entries({
+      tpl_lines: N(pre + "return match s { .Some(x) :> `a`\n .Pair(x, w) :> `b` else :> 0 }"),
+      tpl_lines_fat: N(pre + "return match s { .Some(x) => `a`\n .Pair(x, w) => `b` else => 0 }"),
+      ml_tpl_before: N(pre + "const t = `a\nb`; return match s { .Pair(x, w) :> 1 else :> 0 }"),
+      blk_before: N(pre + "/* a\n b */ return match s { .Pair(x, w) :> 1 else :> 0 }"),
+      lambda_markup_blk: P("<p>a /* b</p>\n${ function h(s) { g((v) => 1); return 1 } }"),
+      lambda_markup_glob: P("<p>see src/*.js</p>\n<button onclick=${ () => { g((v) => 1) } }>b</button>"),
+      markup_tick: P("<p>a ` tick</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, w) :> 1 else :> 0 } } }"),
+      markup_glob: P("<p>see src/*.js</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, w) :> 1 else :> 0 } } }"),
+    })) written(label, src);
+  }, 300000);
+});
