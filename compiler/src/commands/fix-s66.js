@@ -1552,7 +1552,11 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
   // s489-fix-s66-fu3-r1 MED-3 (restored at r3 — the r3 design is a UNION of the r1 and r2 detectors, which catch
   // different misreads): a line-local literal reading (`lineLiteralMask`)
   let litMask = null;
-  const lineLit = () => (litMask ??= lineLiteralMask(text));
+  const litFailed = [];
+  const lineLit = () => (litMask ??= lineLiteralMask(text, litFailed));
+  // s489-fix-s66-fu3-r5: the multi-line literal / comment reading (`multiLineRunStarts`), made once
+  let mlStarts = null;
+  const mlStart = () => (mlStarts ??= multiLineRunStarts(text, (lineLit(), litFailed)));
   // s489-fix-s66-fu3-r2: in a MISREAD file (`blankerMisread` — the blanked reading is wrong somewhere in code) the
   // blanked pairing proves nothing, and the raw one is fooled by a `(` / `)` in a literal (`.Pair(v, "((") :>`): a
   // group whose raw opener has a literal / comment delimiter (`"` `'` `` ` `` `/`) before its closer spans from the
@@ -1570,20 +1574,23 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
   // only; literals and comments ignored)? The union of every reading's `//` comments, and more: a `//` comment
   // holding `p` — by `lineLiteralMask`, by `rawCommentStarts` (both end a comment at any JS line terminator) or by
   // `blankCodeText` (ends one at `\n`) — starts before `p` on the same `\n`-line. Linear: one pass, made once.
+  // s489-fix-s66-fu3-r5: `lcLine[p]` is the offset of the LAST such `//` (else -1) — the class-closing rule asks for
+  // one at or after the region's start
   let lcLine = null;
-  const slashSlashBefore = (p) => {
+  const lastSlashSlash = (p) => {
     if (!lcLine) {
-      lcLine = new Uint8Array(text.length + 1);
-      let seen = 0;
+      lcLine = new Int32Array(text.length + 1);
+      let seen = -1;
       for (let q = 0; q < text.length; q++) {
         lcLine[q] = seen;
-        if (text[q] === "\n") seen = 0;
-        else if (text[q] === "/" && text[q + 1] === "/") seen = 1;
+        if (text[q] === "\n") seen = -1;
+        else if (text[q] === "/" && text[q + 1] === "/") seen = q;
       }
       lcLine[text.length] = seen;
     }
-    return lcLine[p] === 1;
+    return lcLine[p];
   };
+  const slashSlashBefore = (p) => lastSlashSlash(p) >= 0;
   // s489-fix-s66-fu3-r3 (r2 MED-3: `.Pair(v, ")(") :>` in a misread file): a raw group that EMPTIED the opener
   // stack with a delimiter inside it may have been closed by a `)` in a literal / comment — the true opener of any
   // LATER closer may then be one that pop removed (it is no longer on the stack, and the stack's bottom is above
@@ -1604,6 +1611,40 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
     let lo = 0, hi = opens.length - 1, at = -1;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (opens[mid] >= rs) { at = mid; hi = mid - 1; } else lo = mid + 1; }
     return at >= 0 ? opens[at] : -1;
+  };
+  // s489-fix-s66-fu3-r5 (the class-closing rule): may the paren `text[p]` (`ch`) be in a literal / comment by ANY
+  // reading? The line-local mask (`lineLiteralMask`); a `//` before it on its `\n`-line from the region start `ra`
+  // on (every reading's `//` comment — `slashSlashBefore`'s superset); `blankCodeText`'s whole-file reading (blanked
+  // there, or no usable reading); the multi-line runs (`multiLineRunStarts`: any `/*` not yet closed — a superset of
+  // `rawCommentStarts`' block comments — and a template / continued string that does not close on its line) that
+  // start in the region. A literal of code impl#1 holds lies inside the region holding it, so a run from before
+  // `ra` is not one there (markup text before the region — `<p>see src/*.js</p>` — opens none in it).
+  // `blankCodeText`'s literal runs are region-bounded the same way (`blStart`: the latest-starting run holding a
+  // position — a whole-file misread that opened in markup, `<p>a /* b</p>`, blanks none of a later region's code by
+  // this reading; one opened inside the region — `lift <p>see src/*.js</p>` — does)
+  let blStarts = null;
+  const blStart = (p) => {
+    if (!blStarts) {
+      blStarts = new Int32Array(text.length + 1).fill(-1);
+      // runs by start, an inner run (a literal in a template's `${…}`) after its template: the latest start wins.
+      // Nesting is bounded by SCAN_DEPTH_CAP, so the fills stay linear
+      for (const [s, e] of [...blanked().runs].sort((x, y) => x[0] - y[0])) blStarts.fill(s, s, Math.min(e, text.length));
+    }
+    return blStarts[p];
+  };
+  const maybeLit = (p, ra, ch) => lineLit()[p] === 1 || lastSlashSlash(p) >= ra || !blanked().ok || (blanked().t[p] !== ch && (blStart(p) >= ra || blStart(p) < 0)) || mlStart()[p] >= ra;
+  // ...and is there such a paren from `a` to `b` (inclusive)? A prefix count over every paren, each asked with its
+  // own region's start (the paren of one region as the closer: the same start). Made once; linear.
+  let litParens = null;
+  const litParenIn = (a, b) => {
+    if (!litParens) {
+      litParens = new Uint32Array(text.length + 1);
+      for (let p = 0; p < text.length; p++) {
+        const c = text[p];
+        litParens[p + 1] = litParens[p] + ((c === "(" || c === ")") && maybeLit(p, rAll(p), c) ? 1 : 0);
+      }
+    }
+    return litParens[b + 1] - litParens[a] > 0;
   };
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "(") { opens.push(i); continue; }
@@ -1626,6 +1667,27 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
     // candidate too (fail closed: `.Pair(v, "(") :>` spans from `.Pair(`). A closer really in a literal (impl#1's
     // lowered `__scrml_match_…((s, s), "(a, v) => 1 …")`) or a raw opener in code (`g((v) => 1)`) reads as before.
     let forced = false;
+    // s489-fix-s66-fu3-r5 (the PA's class-closing rule: four rounds each closed one "a misread hides a binder"
+    // instance and the next review found a sibling): the raw pairing is trusted only when the group's closer, its
+    // raw opener AND every paren between them are proven CODE by EVERY reading (`maybeLit` / `litParenIn`), and the
+    // raw opener is in the closer's code region. Otherwise the true opener may be anywhere in that region — it
+    // holds whole groups and whole literals (impl#1 made it) — so the group spans from the region's start (`rAll`;
+    // none known / in none: the text's start), whatever its arrow, and from the raw stack's top too (MED-1: never
+    // shorter than the r1 rule's span). Soundness: the raw pairing restricted to code parens IS the true pairing.
+    // Inside `[kRaw, i]` the raw parens are balanced; when all of them are code, the code parens there are
+    // balanced too, so the nearest unmatched code `(` before the closer — its true opener — is `kRaw`. A paren the
+    // union of readings calls code but a literal holds is outside the guarantee: the readings are the line-local
+    // mask, every `//` / `/*` start (literals ignored), `blankCodeText`'s whole-file reading and the multi-line
+    // runs — a misread must fool every one of them at once. Every older rule is kept below (a union: never a
+    // refusal removed).
+    if (kRaw >= 0) {
+      const ra = rAll(i);
+      if (kRaw < ra || litParenIn(kRaw, i)) {
+        ks.push(ra);
+        if (opens.length > 0) ks.push(opens[opens.length - 1]);
+        forced = true;
+      }
+    }
     if ((!blanked().ok || blanked().t[i] !== ")") && kRaw >= 0 && !lineLit()[i] && (lineLit()[kRaw] || slashSlashBefore(kRaw))) {
       // s489-fix-s66-fu3-r4 (r3 HIGH-2: a misread inside ONE region — `lift <p>see src/*.js</p> … .Pair(v, ")", //
       // a note (\n w) :> … /* c */`, which `blankerMisread` does not see — whose `")"` popped the true opener and
@@ -1639,7 +1701,9 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
       // … .Pair(v, ")", // a " (\n w) :>`, as for the parameter-list exemption below)
       const ra = rAll(i);
       while (pq < pops.length && pops[pq] < i) { if (lineLit()[pops[pq]]) litPopAt = pops[pq]; pq++; }
-      if (opens.length === 0 || opens[opens.length - 1] < ra || litPopAt >= ra) { ks.push(ra); forced = true; }
+      // s489-fix-s66-fu3-r5 (r4 MED-1: a forced span shorter than c6e's — the stack top below the region start, a
+      // markup `(v` before it): the stack top stays a candidate when forced too
+      if (opens.length === 0 || opens[opens.length - 1] < ra || litPopAt >= ra) { ks.push(ra); if (opens.length) ks.push(opens[opens.length - 1]); forced = true; }
       else if (!ks.includes(opens[opens.length - 1])) ks.push(opens[opens.length - 1]);
     }
     // s489-fix-s66-fu3-r2 (kept as it was — the union keeps every r2 refusal): in a misread file a group with a
@@ -1744,8 +1808,11 @@ function commentStartsOf(text, runs) {
  * holding a quote on the line flips it), which is why r3 UNIONS it with `blankerMisread` — and why r4 never lets it
  * alone say a raw opener is OUT of a `//` comment (`armBinderRuns`' `slashSlashBefore`: the parameter-list exemption
  * and the r1 closer rule ask every reading). Linear.
+ * `failed` (s489-fix-s66-fu3-r5), when given, gets every opener whose literal does NOT close on its line and may run
+ * on past it: a backtick (a template may hold line breaks), or a `"` / `'` whose scan stopped at a `\` before the line
+ * break (a line continuation) — `multiLineRunStarts`' multi-line reading.
  */
-function lineLiteralMask(text) {
+function lineLiteralMask(text, failed = null) {
   const lit = new Uint8Array(text.length);
   // an opener kind whose scan already failed on this line: every later one there is an ordinary character too
   // (keeps a line of unclosed openers — `/* /* /* …` — linear; reading one as code only refuses more)
@@ -1759,7 +1826,10 @@ function lineLiteralMask(text) {
       let j = i + 1;
       while (j < text.length && text[j] !== c && !LINE_END.test(text[j])) j += text[j] === "\\" && !LINE_END.test(text[j + 1] ?? "") ? 2 : 1;
       if (text[j] === c) end = j + 1;
-      else failedTo[c] = j;
+      else {
+        failedTo[c] = j;
+        if (failed && (c === "`" || text[j - 1] === "\\")) failed.push(i);
+      }
     } else if (c === "/" && text[i + 1] === "*") {
       if (i < failedTo["/*"]) { i++; continue; }
       let j = i + 2;
@@ -1776,6 +1846,36 @@ function lineLiteralMask(text) {
     i = end;
   }
   return lit;
+}
+
+/**
+ * The MULTI-LINE literal / comment reading of TEXT (s489-fix-s66-fu3-r5, the PA's class-closing rule for #2368):
+ * `starts[p]` is the start of the latest-starting run that may hold `text[p]`, else -1. The runs, literals ignored:
+ *  - a BLOCK COMMENT: from any `/*` to the first `*\/` at least two characters after it (none: the text's end) —
+ *    every `/*`, also one in a string or after a `//` (`rawCommentStarts` lets a `//` hide a `/*`): a superset of
+ *    every block comment, multi-line ones too (`.Pair(v, /* )(⏎ *\/ w)`), whatever literal precedes it;
+ *  - a TEMPLATE / continued string that does not close on its line (`lineLiteralMask`'s `failed`: a backtick, or a
+ *    `"` / `'` whose line ends in `\`): from its opener to the next same character (none: the text's end) —
+ *    ``.Pair(v, `)(⏎`, w)`` (the line-local mask reads the `(` as code; the template holds it).
+ * A run that starts before the code region holding `p` says nothing there (impl#1's region holds whole literals):
+ * the caller bounds it by the region's start. Linear: one pass for the comments; the template / string runs of one
+ * kind are disjoint (each ends at or before the next opener of its kind), so each position is filled at most once
+ * per kind.
+ */
+function multiLineRunStarts(text, failed) {
+  const starts = new Int32Array(text.length + 1).fill(-1);
+  let open = -1;
+  for (let p = 0; p < text.length; p++) {
+    if (text[p] === "/" && text[p + 1] === "*") open = p;
+    starts[p] = open;
+    if (open >= 0 && p >= open + 2 && text[p] === "*" && text[p + 1] === "/") { starts[p + 1] = open; open = -1; p++; }
+  }
+  for (const b of failed) {
+    const n = text.indexOf(text[b], b + 1);
+    const end = n < 0 ? text.length : n + 1;
+    for (let p = b; p < end; p++) if (starts[p] < b) starts[p] = b;
+  }
+  return starts;
 }
 
 /**
