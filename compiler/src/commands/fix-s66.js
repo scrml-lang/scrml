@@ -135,6 +135,11 @@ import { fixLoops, LOOP_RULES } from "./fix-loops.js";
 import { writeScratchProject, errorSeverityCodes, scratchRefusalReason } from "./fix-verify-shared.js";
 import { bootParseFile, bootWhy } from "./fix-s66-boot.js";
 import { compileScrml } from "../api.js";
+// s489-fix-s66-fu3-r6: impl#1's own arm readers (`astArmBinders`) — the raw-arm lowering's split / parse, its arm
+// lexer, and the markup `<match>` arm parser
+import { parseMatchArm, splitMultiArmString } from "../codegen/emit-control-flow.ts";
+import { armTokens, armPiecesCover, splitArmSeparatorCommas } from "../arm-list-split.ts";
+import { parseMatchArms } from "../match-statechild-parser.ts";
 import { isHtmlElement } from "../html-elements.js";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1633,7 +1638,11 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
     }
     return blStarts[p];
   };
-  const maybeLit = (p, ra, ch) => lineLit()[p] === 1 || lastSlashSlash(p) >= ra || !blanked().ok || (blanked().t[p] !== ch && (blStart(p) >= ra || blStart(p) < 0)) || mlStart()[p] >= ra;
+  // s489-fix-s66-fu3-r6 (r5 HIGH-1): the regex-anywhere reading (`regexAnywhereStarts`), made once — a fifth reading
+  // in the union, bounded by the region like the others
+  let reStarts = null;
+  const reStart = () => (reStarts ??= regexAnywhereStarts(text));
+  const maybeLit = (p, ra, ch) => lineLit()[p] === 1 || lastSlashSlash(p) >= ra || !blanked().ok || (blanked().t[p] !== ch && (blStart(p) >= ra || blStart(p) < 0)) || mlStart()[p] >= ra || reStart()[p] >= ra;
   // ...is there a character that can START or END a literal / comment / markup strictly between `a` and `b`
   // (`"` `'` `` ` `` `/` — a regex, `//`, `/*`, `*\/`, a closing tag — `$` `{` `}` — a template's `${…}` — `<` `>` —
   // markup — or a line terminator — a `//` comment's end)? With none, `text[a]` and `text[b]` are both code or both
@@ -1962,6 +1971,105 @@ function multiLineRunStarts(text, regions) {
 }
 
 /**
+ * The REGEX-ANYWHERE reading of TEXT (s489-fix-s66-fu3-r6, r5 HIGH-1: `if (s) /"/.test(s); … .Pair(v, ")(", w)`
+ * — `blankCodeText` reads a `/` after a control statement's `)` as division, so the regex's `"` opened a string):
+ * `starts[p]` is the start of the latest-starting possible regex holding `text[p]`, else -1. ANY `/` that does not
+ * start a `//` / `/*` (and is not escaped, nor the second `/` of a `//`) may open a regex, to the next unescaped
+ * `/` on its line (a `\n` / `\r` / U+2028 / U+2029 ends the line; none there: no regex). A character class may hide
+ * a `/` (`/[/]/`, and a class holds `)` / `(` literally — `/[)]/`): when an unescaped `[` stands before that next
+ * `/`, the regex may run to the LAST unescaped `/` of the line (a superset of where a class-aware scan ends). No
+ * context is asked (division, a closing tag `</p>` — over-reads, which only mark more as maybe-literal). Linear:
+ * one pass per line for the next-`/` / last-`/` / `[` tables, one forward sweep for the marks.
+ */
+function regexAnywhereStarts(text) {
+  const n = text.length;
+  const starts = new Int32Array(n + 1).fill(-1);
+  const escaped = (p) => { let k = p - 1; while (k >= 0 && text[k] === "\\") k--; return (p - 1 - k) % 2 === 1; };
+  let a = 0;
+  while (a < n) {
+    let b = a;
+    while (b < n && !LINE_END.test(text[b])) b++;
+    // the line [a, b): unescaped `/` and `[` positions
+    const slashes = [];
+    const brackets = [];
+    for (let p = a; p < b; p++) {
+      if (text[p] !== "/" && text[p] !== "[") continue;
+      if (escaped(p)) continue;
+      (text[p] === "/" ? slashes : brackets).push(p);
+    }
+    if (slashes.length >= 2) {
+      const last = slashes[slashes.length - 1];
+      let bq = 0;
+      // the latest class-case opener (its regex may run to `last`), and the latest simple interval
+      let classFrom = -1;
+      let simpleFrom = -1, simpleTo = -1;
+      let si = 0;
+      for (let p = a; p <= last; p++) {
+        if (si < slashes.length && slashes[si] === p) {
+          const opener = text[p + 1] !== "/" && text[p + 1] !== "*" && !(p > a && text[p - 1] === "/" && slashes[si - 1] === p - 1);
+          if (opener && si + 1 < slashes.length) {
+            const q = slashes[si + 1];
+            while (bq < brackets.length && brackets[bq] < p) bq++;
+            if (bq < brackets.length && brackets[bq] < q) classFrom = p;
+            else { simpleFrom = p; simpleTo = q; }
+          }
+          si++;
+        }
+        const s = Math.max(classFrom, p <= simpleTo ? simpleFrom : -1);
+        if (s >= 0 && starts[p] < s) starts[p] = s;
+      }
+    }
+    a = b + 1;
+  }
+  // ...and the LITERALS of a line-local scan that reads every such `/` as a regex (to its class-aware closing `/` on
+  // the line; none: an ordinary character): strings / templates closed on their line, `/* … *\/` closed on it, `//`
+  // to the line's end. A quote inside a regex opens nothing there, so the literal after it is read as one
+  // (`if (s) /"/.test(s); … ")("` — the `)(` is a string's). A regex scan that fails makes every later `/` of its
+  // line ordinary (`lineLiteralMask`'s rule: linear); a quote kind whose scan failed likewise.
+  const failedTo = { '"': -1, "'": -1, "`": -1, "/*": -1, "/": -1 };
+  let i = 0;
+  while (i < n) {
+    const c = text[i];
+    let end = -1;
+    if (c === '"' || c === "'" || c === "`") {
+      if (i >= failedTo[c]) {
+        let j = i + 1;
+        while (j < n && text[j] !== c && !LINE_END.test(text[j])) j += text[j] === "\\" && !LINE_END.test(text[j + 1] ?? "") ? 2 : 1;
+        if (text[j] === c) end = j + 1;
+        else failedTo[c] = j;
+      }
+    } else if (c === "/" && text[i + 1] === "*") {
+      if (i >= failedTo["/*"]) {
+        let j = i + 2;
+        while (j < n && !(text[j] === "*" && text[j + 1] === "/") && !LINE_END.test(text[j])) j++;
+        if (text[j] === "*") end = j + 2;
+        else failedTo["/*"] = j;
+      }
+    } else if (c === "/" && text[i + 1] === "/") {
+      let j = i + 2;
+      while (j < n && !LINE_END.test(text[j])) j++;
+      end = j;
+    } else if (c === "/" && i >= failedTo["/"]) {
+      let j = i + 1;
+      let cls = false;
+      while (j < n && !LINE_END.test(text[j])) {
+        if (text[j] === "\\") { j += LINE_END.test(text[j + 1] ?? "") ? 1 : 2; continue; }
+        if (cls) { if (text[j] === "]") cls = false; }
+        else if (text[j] === "[") cls = true;
+        else if (text[j] === "/") break;
+        j++;
+      }
+      if (j < n && text[j] === "/") end = j + 1;
+      else failedTo["/"] = j;
+    }
+    if (end < 0) { i++; continue; }
+    for (let p = i; p < end; p++) if (starts[p] < i) starts[p] = i;
+    i = end;
+  }
+  return starts;
+}
+
+/**
  * Where each COMMENT of TEXT starts, indexed by its last character (s489-fix-s66-fu3-r2 LOW: `armBinderRuns`
  * walks back over comments — `.Some/* c *\/(v) =>`): `starts[e]` is the `/*` / `//` offset of the comment whose
  * last character is `text[e]`, else -1. One forward pass, literals ignored (a `/*` in a string reads as a comment's
@@ -2021,6 +2129,10 @@ export function blankerMisread(src, ast, why = null) {
     if (Array.isArray(n)) { for (const c of n) visit(c); return; }
     // an outermost code region: what is inside it is code (its nested spans are not all file offsets)
     if (n.kind === "logic" && !n._synthetic) { region(n.span); return; }
+    // s489-fix-s66-fu3-r6 (r5 HIGH-2): a `~{ … }` test group is CODE impl#1 holds as text and emits verbatim
+    // (emit-test.ts writes its `before` / body / assert statements into the test module) — a code region, though
+    // no `logic` node marks it (its arms are read from that text by `astArmBinders` too)
+    if (n.kind === "test") { region(n.span); return; }
     // s489-fix-s66-fu3-r3 (r2 HIGH-1): synthetic (§40.8 default) logic — top-level `function h(s) { … }` — is a code
     // region too (its span is the block's FILE offsets: ast-builder anchors it at the source block / shifts a
     // re-parsed one back); its inside is still visited, as at r2 (a region found there is kept — a union)
@@ -2044,6 +2156,220 @@ export function blankerMisread(src, ast, why = null) {
     if (q < bounds.length && bounds[q] < e) { if (why) why.at = ["cross", s, e, bounds[q]]; return true; }
   }
   return false;
+}
+
+/**
+ * Every identifier-shaped token of TEXT (an arm's pattern / binding text as impl#1 holds it) added to OUT
+ * (s489-fix-s66-fu3-r6): a `\u` escape decoded. Not a number, not a run right after `@` (a cell — pa-ruled
+ * S489-fix-s66-at-exempt), not a run after a single `.` (a variant / member — `.Pair`, `. Small`: impl#1's
+ * token-joined text puts a space after the dot; `...v` is a rest binder and reads) nor after `::` (a type —
+ * `::NotFound e`). Everything else reads: the text may be a MISPARSED pattern (`binding="v , )( , w"` — a string's
+ * quotes dropped), so a string's words, a literal's words, a guard's names all read as binders (fail closed).
+ */
+function armTextIds(text, out) {
+  if (typeof text !== "string") return out;
+  for (const m of text.matchAll(ESCAPED_ID_RUN)) {
+    const name = m[0].includes("\\") ? decodeEscapes(m[0]) : m[0];
+    if (!/^[\p{ID_Start}$_‌‍]/u.test(name)) continue;
+    let k = m.index - 1;
+    if (text[k] === "@") continue;
+    while (k >= 0 && /\s/u.test(text[k])) k--;
+    if (text[k] === "." && text[k - 1] !== ".") continue;
+    if (text[k] === ":" && text[k - 1] === ":") continue;
+    out.add(name);
+  }
+  return out;
+}
+
+/** Every string leaf of V (a string, or arrays / plain objects of them), in order. */
+function stringLeaves(v, out = [], depth = 0) {
+  if (typeof v === "string") out.push(v);
+  else if (v && typeof v === "object" && depth < 8) for (const [k, x] of Object.entries(v)) if (k !== "span") stringLeaves(x, out, depth + 1);
+  return out;
+}
+
+/** The keys of an impl#1 arm node that hold its PATTERN (binders, variant, literals, alternates) — never its body. */
+const ARM_PATTERN_KEYS = ["binding", "payloadBindings", "pattern", "test", "variant", "productPatterns", "literals", "alternates", "legacyPipe", "typeQualifier"];
+/** An arm arrow (`:>`, `=>`, `->`, the token-joined `- >`) in raw arm text, literals ignored. */
+const RAW_ARM_ARROW = /:>|=>|-\s*>/;
+/**
+ * The word `match`, a `!{` (an error handler), or impl#1's masked match (`__scrml_match_<key>__(s, "<arms>")` — the
+ * pre-pass that holds a match in a lambda / handler body as a call whose string argument is the arm text) — the
+ * start of arms impl#1 holds as TEXT.
+ */
+const HELD_ARMS_START = /(?<![\p{ID_Continue}$.])match(?![\p{ID_Continue}$])|!\s*\{/u;
+/** impl#1's masked match call and the string literals after it (its arm text, JSON-quoted). */
+const MASKED_MATCH = /__scrml_match_[\w$]*/u;
+const DQ_STRING = /"(?:[^"\\\n]|\\.)*"/gu;
+/** The keys of an impl#1 node holding SOURCE text or a name (not metadata such as `kind`, `op`, `litType`). */
+const SOURCE_TEXT_KEYS = new Set(["name", "raw", "expr", "bodyRaw", "text", "binding", "pattern", "test", "result", "handler", "header", "init"]);
+
+/**
+ * Every source-text / name string under node X (`SOURCE_TEXT_KEYS`, at any depth — an iterative walk), for a
+ * statement-form match's body element impl#1 did NOT read as an arm (`astArmBinders`).
+ */
+function sourceTextLeaves(x) {
+  const out = [];
+  const seen = new WeakSet();
+  const stack = [x];
+  while (stack.length) {
+    const n = stack.pop();
+    if (!n || typeof n !== "object" || seen.has(n)) continue;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const y of n) stack.push(y); continue; }
+    for (const [k, v] of Object.entries(n)) {
+      if (k === "span") continue;
+      if (typeof v === "string") { if (SOURCE_TEXT_KEYS.has(k)) out.push(v); }
+      else if (v && typeof v === "object") stack.push(v);
+    }
+  }
+  return out;
+}
+
+/**
+ * The PATTERN text of each arm of a raw arm string impl#1 holds (`rawArms` of an expression `match`), as impl#1's
+ * own lowering reads it: split by `splitMultiArmString`, each piece's `binding` by `parseMatchArm` — and, a union,
+ * each piece's text before its first arrow by impl#1's arm lexer (`armTokens`) and by a raw search, whichever cut
+ * is LATER (a string holding `:>` in the pattern moves the raw cut early, a lexer misread moves its cut late — the
+ * later one holds every binder). A piece no reader can cut, or a split that loses text (`armPiecesCover`), reads
+ * whole (fail closed).
+ */
+function rawArmPatternTexts(arm) {
+  const text = arm.trim().replace(/-\s*>/g, "->");
+  let pieces = [];
+  // a comma-separated arm list (impl#1's `splitArmSeparatorCommas`), then juxtaposed arms (`splitMultiArmString`)
+  let commaPieces;
+  try { commaPieces = splitArmSeparatorCommas(text); } catch { return [text]; }
+  for (const cp of commaPieces) {
+    let ps;
+    try { ps = splitMultiArmString(cp); } catch { return [text]; }
+    if (!Array.isArray(ps) || !armPiecesCover(cp, ps)) return [text];
+    pieces.push(...ps);
+  }
+  const out = [];
+  for (const piece of pieces) {
+    let parsed = null;
+    try { parsed = parseMatchArm(piece.replace(/^\|\s*(?=(?:_|else)\b)/, "")); } catch { parsed = null; }
+    if (parsed && typeof parsed.binding === "string") out.push(parsed.binding);
+    const raw = RAW_ARM_ARROW.exec(piece);
+    let lex = -1;
+    let toks = null;
+    try { toks = armTokens(piece); } catch { toks = null; }
+    if (toks) for (const t of toks) if (t.text === ":>" || t.text === "=>" || t.text === "->") { lex = t.start; break; }
+    if (!raw || lex < 0) { out.push(piece); continue; }
+    // a parenthesized head before `=>` (`(a, v) => 1`) is no product arm impl#1 reads (E-SYNTAX-043 — it reads an
+    // arrow function's parameter list, legal by S488 Q3): only `parseMatchArm`'s binding reads there
+    if (/^\s*\(/.test(piece) && piece.startsWith("=>", lex)) continue;
+    out.push(piece.slice(0, Math.max(raw.index, lex)));
+  }
+  return out;
+}
+
+/**
+ * impl#1's OWN reading of every arm binder of a file (s489-fix-s66-fu3-r6 — the PA's direction for #2368 r5: five
+ * rounds of TEXT readings each lost to one more misread, because they guess at what impl#1 parses). Walks AST (the
+ * tree impl#1 built for the file — `fixS66` already holds it, so no new parse) and returns `[name, at, what]` for
+ * every identifier token impl#1 holds in an arm's pattern / binding text:
+ *  - every node carrying an `armArrow` — a statement / value match's `match-arm-inline` and `match-arm-block`, an
+ *    error handler's arm (`!{ .E(v) :> … }`, a guarded expression's / `error-effect`'s `arms`), at any depth: nested
+ *    matches, attribute values, expression trees — read from its pattern keys (`ARM_PATTERN_KEYS`: `binding`,
+ *    `payloadBindings`, `pattern`, `test`, …); an error arm's synthesized `e` (`implicitBinding`) names nothing written;
+ *  - an expression `match`'s `rawArms` (impl#1 holds them as text and lowers them with `splitMultiArmString` /
+ *    `parseMatchArm`): each arm's pattern text (`rawArmPatternTexts`);
+ *  - a markup `<match>`'s arms (`armsRaw`, read by impl#1's `parseMatchArms`): each arm's `payloadBindingsRaw`
+ *    (`<Some(v)>`); a parse that throws reads the whole text;
+ *  - a `given` rebind head (`given v = s :>`, `given-guard` with `rebind`): its `variables`;
+ *  - arms impl#1 holds only as TEXT — never parsed into nodes: a `~{ … }` test group's bodies (`testGroup`: emitted
+ *    verbatim by emit-test.ts), an escape-hatch's raw text, a raw arm's own body (a nested match), a template's
+ *    `${…}` text, a component body held as text: every identifier from the first `match` / `!{` of the text on (the
+ *    arms are not separated from their bodies there; fail closed), plus the text arm reading (`armBinderRuns`) of a
+ *    test group's text, fail-closed (`misread`, no regions).
+ * The text is impl#1's: where it misparsed a pattern (`.Pair(v, ")(", w)` behind `if (s) /"/.test(s);` is held as
+ * `binding="v , )( , w"`), every identifier-shaped token in it reads (`armTextIds`). A refusal is driven by what
+ * impl#1 binds, not by a guess at it. Linear in the tree (each node once) and in the held text.
+ */
+export function astArmBinders(ast) {
+  const out = [];
+  const seen = new WeakSet();
+  const push = (names, at, what) => { for (const name of names) out.push([name, at, what]); };
+  const held = (text, at, what) => {
+    if (typeof text !== "string") return;
+    const m = HELD_ARMS_START.exec(text);
+    if (m) push(armTextIds(text.slice(m.index), new Set()), at, what);
+    // impl#1's masked match (`__scrml_match_<key>__(s, "<arm text>")` — a match in a lambda / handler body held as
+    // a call): its string arguments are the arm text impl#1 unmasks and lowers as `rawArms` — read the same way
+    // (`rawArmPatternTexts`); a string that does not decode reads whole (fail closed)
+    const mm = MASKED_MATCH.exec(text);
+    if (mm) {
+      for (const sm of text.slice(mm.index).matchAll(DQ_STRING)) {
+        let arms = null;
+        try { arms = JSON.parse(sm[0]); } catch { arms = null; }
+        if (typeof arms !== "string") { push(armTextIds(sm[0], new Set()), at, what); continue; }
+        const ids = new Set();
+        for (const p of rawArmPatternTexts(arms)) armTextIds(p, ids);
+        push(ids, at, "a match-arm binder (impl#1's masked match — its arm text, read as its lowering splits it)");
+        held(arms.replace(/^[\s\S]*?(?::>|=>|-\s*>)/, ""), at, what);
+      }
+    }
+  };
+  const visit = (x, at, inExpr) => {
+    if (!x || typeof x !== "object" || seen.has(x)) return;
+    seen.add(x);
+    if (Array.isArray(x)) { for (const y of x) visit(y, at, inExpr); return; }
+    const exprHere = inExpr || x.kind === "expr";
+    if (!exprHere && typeof x.kind === "string" && typeof x.span?.start === "number") at = x.span.start;
+    if (typeof x.armArrow === "string") {
+      const ids = new Set();
+      for (const k of ARM_PATTERN_KEYS) {
+        if (k === "binding" && x.implicitBinding === true) continue;
+        for (const s of stringLeaves(x[k])) armTextIds(s, ids);
+      }
+      push(ids, at, "a match / error-arm binder (impl#1's parse of the arm's pattern)");
+    }
+    // a statement-form match whose body holds an element impl#1 did NOT read as an arm (a misparsed arm list:
+    // `.Pair(v, ")(", w) if w > 0 :> 1` behind a regex holding a quote is held as a CALL `… (v, ")(", w)` and an
+    // `if` statement): every name / source text in that element reads (fail closed — which names it binds is
+    // exactly what impl#1 did not decide)
+    if ((x.kind === "match-expr" || x.kind === "match-stmt") && Array.isArray(x.body)) {
+      for (const el of x.body) {
+        if (!el || typeof el !== "object" || typeof el.armArrow === "string" || el.kind === "given-guard" || el.kind === "comment") continue;
+        const ids = new Set();
+        for (const s of sourceTextLeaves(el)) armTextIds(s, ids);
+        push(ids, at, "a name in a match body impl#1 did not read as an arm (a misparsed arm list — fail closed)");
+      }
+    }
+    if (x.kind === "given-guard" && x.rebind === true) push(armTextIds(stringLeaves(x.variables).join(" , "), new Set()), at, "a `given` rebind binder (impl#1's parse)");
+    if (x.kind === "match-expr" && Array.isArray(x.rawArms)) {
+      for (const arm of x.rawArms) {
+        if (typeof arm !== "string") continue;
+        const ids = new Set();
+        for (const p of rawArmPatternTexts(arm)) armTextIds(p, ids);
+        push(ids, at, "a match-arm binder (impl#1's raw arm text, read as its lowering splits it)");
+        held(arm.replace(/^[\s\S]*?(?::>|=>|-\s*>)/, ""), at, "a binder of a match / handler impl#1 holds as text");
+      }
+    }
+    if (x.kind === "match-block" && typeof x.armsRaw === "string") {
+      let arms = null;
+      try { arms = parseMatchArms(x.armsRaw).arms; } catch { arms = null; }
+      if (!Array.isArray(arms)) push(armTextIds(x.armsRaw, new Set()), at, "a markup match-arm binder (impl#1 could not read the arms — the whole text, fail closed)");
+      else for (const a of arms) push(armTextIds(a?.payloadBindingsRaw ?? "", new Set()), at, "a markup match-arm binder (impl#1's parse)");
+    }
+    if (x.kind === "test" && x.testGroup && typeof x.testGroup === "object") {
+      const text = stringLeaves({ ...x.testGroup, name: null }).join("\n");
+      held(text, at, "a binder of a match / handler in a `~{ … }` test body (impl#1 holds it as text)");
+      for (const [name] of armBinderRuns(text, undefined, { regions: null }, null)) out.push([name, at, "a match / error-arm binder in a `~{ … }` test body (impl#1's held text)"]);
+    }
+    if (x.kind === "escape-hatch") { held(x.raw, at, "a binder of a match / handler impl#1 holds as text"); held(x.bodyRaw, at, "a binder of a match / handler impl#1 holds as text"); }
+    if (x.kind === "lit" && x.litType === "template" && typeof x.raw === "string" && x.raw.includes("${")) held(x.raw, at, "a binder of a match / handler in a template's `${…}` (impl#1 holds it as text)");
+    const cbody = componentBodyOf(x);
+    if (cbody !== null) held(cbody, at, "a binder of a match / handler in a component body (impl#1 holds it as text)");
+    for (const [k, v] of Object.entries(x)) {
+      if (k === "span" || !v || typeof v !== "object") continue;
+      visit(v, at, exprHere || SKIP_KEYS.has(k));
+    }
+  };
+  visit(ast?.nodes ?? ast, 0, false);
+  return out;
 }
 
 /**
@@ -6609,6 +6935,14 @@ function fixS66Unguarded(source, opts = {}) {
     for (const [name, at] of [...armBinderRuns(src, undefined, misread, regions), ...dec, ...anyEnd]) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a match / error-arm binder", collides: false, undecided: false }, unit);
+    }
+    // s489-fix-s66-fu3-r6 (the PA's direction for #2368 r5): impl#1's OWN reading of every arm binder
+    // (`astArmBinders` — the tree it built for this file), unioned with the text readings above: an arm binder
+    // impl#1 holds named like a cell is refused exactly as a text-found one, whatever the text readings made of
+    // the literals around it (a regex after a control statement's `)`, a test body outside every region, …)
+    for (const [name, at, what] of astArmBinders(ast)) {
+      if (!cellNames.has(name)) continue;
+      for (const unit of cellUnits(name)) addLocal(name, { off: at, what, collides: false, undecided: false }, unit);
     }
     // #2356 r1 LOW-4: a `given` rebind head's binder (`given v = s :> { … }`) — §6.1.3 lists `given` binders with
     // arm binders; read the same way (raw text and escape-decoded text, every context, every mode)
