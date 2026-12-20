@@ -2,14 +2,19 @@
   <schema>
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
+  type Entry:struct = { v: string }
   <db src="app.db" protect="passwordHash" tables="users">
     function getUser(id) {
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       let h = u.passwordHash;
       const A = "0123456789abcdefABCDEF-_$./ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ";
-      const M = new Map();
-      for (const c of A) { M.set(c, { v: c }); }
-      return [...h].map(c => M.get(c).v).join("");
+      let M: [string: Entry] = [:];
+      for (const c of A) { M = M.insert(c, { v: c }); }
+      return [...h].map(c => {
+        const e = M[c];
+        if (e is given) { return e.v; }
+        return "";
+      }).join("");
     }
   </db>
   <user>: string | not = not

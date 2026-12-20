@@ -1,6 +1,6 @@
 {
   "id": "protect-length-object-e006",
-  "description": "§14.8.9 S441 round 5 (F1) — `.length` is a DERIVED count only on a value whose length is a count of independent identity (the column's own string, a string built from it, an array literal, a mapped / filtered array, a row array). `new Array(u.pin).length` IS the pin, so it is E-PROTECT-006 at egress.",
+  "description": "§14.8.9 S441 round 5 (F1) — `.length` is a DERIVED count only on a value whose length is a count of independent identity (the column's own string, a string built from it, an array literal, a mapped / filtered array, a row array). `new Array(u.pin).length` IS the pin, so it is E-PROTECT-006 at egress. S489-b (lane s489-conf-stale5): `new Array(…)` is not scrml (§7.2.1 Amendment S489-b, E-NEW-NOT-IN-SCRML; ruling:user-voice-scrml.md-S489-new-out); the receiver is now the object literal `({ length: u.pin })`, the other form the rationale measured. Its `.length` is a field read of the pin, not a count of independent identity, so the subject — `.length` derived only on a counted receiver (§14.8.9) — and the expected code are unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",
