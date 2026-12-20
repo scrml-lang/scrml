@@ -55,6 +55,11 @@ describe("item 1: a `single` field below a program `:struct` cell is E-DECL-SING
     const src = "<cfg:struct>\n    <sub:int=1 single/>\n</>\n" + prog("    <p>hi</p>");
     expect(codes(src)).toEqual(["E-COMPONENT-ENGINE-SCOPE"]);
   });
+  test("control: a program-body `:struct` declaration with a `renders` is a component (instanced by its uses) — unchanged", () => {
+    const src = prog("    let <cfg:struct>\n        <sub:int=1 single/>\n    </>\n    renders <p>c</p>\n    <p>x</p>");
+    expect(codes(src)).toContain("E-COMPONENT-ENGINE-SCOPE");
+    expect(codes(src)).not.toContain("E-DECL-SINGLE-REDUNDANT");
+  });
   test("control: the cell without `single` below it compiles", () => {
     expect(codes(CELL("        <sub:int=1/>"))).toEqual([]);
   });
@@ -110,6 +115,11 @@ describe("item 3: `o[k] = v` on an object the program built is E-DYNAMIC-KEY-NOT
   test("a `let` receiver (was E-LOGIC-EXECUTABLE-SINK) and one with fields", () => {
     expect(codes(FN("        let o = {};\n        o[k] = 1;"))).toEqual(["E-DYNAMIC-KEY-NOT-IN-SCRML"]);
     expect(codes(FN("        const o = { a: 1 };\n        o[k] = 1;"))).toEqual(["E-DYNAMIC-KEY-NOT-IN-SCRML"]);
+  });
+  test("an object literal stored by the write is not a second report (its slot has no type because of the fault)", () => {
+    expect(codes(FN("        const o = {};\n        o[k] = { a: 1 };"))).toEqual(["E-DYNAMIC-KEY-NOT-IN-SCRML"]);
+    const T = "type U:struct = { a: int, b: int }\n";
+    expect(codes(T + prog("    function one(u: U, k: string) -> int {\n        u[k] = { a: 1 };\n        return u.a;\n    }\n    <p>${one({ a: 1, b: 2 }, \"a\")}</p>"))).toEqual(["E-DYNAMIC-KEY-NOT-IN-SCRML"]);
   });
   test("two writes: two reports, and still no E-TYPE-STRUCT-CONTEXT", () => {
     expect(codes(FN("        const o = {};\n        o[k] = 1;\n        o[k + \"x\"] = 2;"))).toEqual(["E-DYNAMIC-KEY-NOT-IN-SCRML", "E-DYNAMIC-KEY-NOT-IN-SCRML"]);

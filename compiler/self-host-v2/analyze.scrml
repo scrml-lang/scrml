@@ -20854,7 +20854,7 @@ ${
         let st2: AS = dropStructCtx(st, env.file, l.objAt);
         st2 = resolveExpr(env, it.seq, not, st2).st;      // the local's appearance (a read of its name)
         st2 = resolveExpr(env, ix, not, st2).st;
-        st2 = resolveExpr(env, value, not, st2).st;
+        st2 = dynamicKeyValue(env, value, st2);
         return addDiag(st2, env.file, mkSpan(it.seq.span.end, target.span.end), "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(n + "[…] = …", "`" + n + "` holds an object literal"));
     }
 
@@ -20864,6 +20864,15 @@ ${
         const it: IndexTarget | not = indexTarget(target);
         if (code == "E-DYNAMIC-KEY-NOT-IN-SCRML" && it is given) return mkSpan(it.seq.span.end, target.span.end);
         return target.span;
+    }
+
+    // The value a refused dynamic-key write stores, resolved (its own faults judged) — but an object literal there has
+    // no struct type only because the slot it is written to has none (the write's own fault): its
+    // E-TYPE-STRUCT-CONTEXT is dropped, one report per fault (`L[c] = { test: … }`).
+    fn dynamicKeyValue(env: Env, value: AExpr, st: AS) -> AS {
+        const r: AS = resolveExpr(env, value, not, st).st;
+        if (sinkView(value).kind != 6) return r;
+        return dropStructCtx(r, env.file, value.span.start);
     }
 
     // A key the write names at compile time: a string or number literal.
@@ -24051,7 +24060,7 @@ ${
             if (maybeInner(pt) is given) return addDiag(resolveExpr(env, value, not, st).st, env.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + label + " = …` writes a position of `" + at + "`, which is `" + typeName(pt) + "` — it may be `not`, so it has no positions; narrow it first");
             // s489 lane s489-analyze-i — §14.3 (Amendment S489-b): a cell (or field) of a struct type keyed by a key
             // that is not a literal — E-DYNAMIC-KEY-NOT-IN-SCRML (dynamicKeyWrite), not "not a tape"
-            if (!literalKey(it.index) && namedOf(pt) is given && structFieldsOfType(env, pt) is given) return addDiag(resolveExpr(env, value, not, st).st, env.file, mkSpan(it.seq.span.end, e.span.end), "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(label + " = …", "`" + at + "` is a `" + typeName(pt) + "`, a struct value"));
+            if (!literalKey(it.index) && namedOf(pt) is given && structFieldsOfType(env, pt) is given) return addDiag(dynamicKeyValue(env, value, st), env.file, mkSpan(it.seq.span.end, e.span.end), "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(label + " = …", "`" + at + "` is a `" + typeName(pt) + "`, a struct value"));
             return addDiag(resolveExpr(env, value, not, st).st, env.file, e.span, "E-ASSIGN-TARGET", "`" + label + " = …` writes a tape position (§66.12.6 rule 3), and `" + at + "` is `" + typeName(pt) + "`, not a tape");
         }
         if (elem is not) return resolveExpr(env, value, not, st).st;
@@ -24328,7 +24337,8 @@ ${
         }
         if (lt is not) return partRefused(env, value, target.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + label + " = …` writes a part of `" + l.name + "`, whose type is not known here — annotate it (`let " + l.name + ": T = …`)", st);
         const pw: PartWalk = walkLocalPart(env, l, lt, ps, label + " = …", "writes", env.file + ":" + lineOf(env.g, env.file, e.span.start));
-        if (pw.code != "") return partRefused(env, value, dynamicKeySpan(pw.code, target), pw.code, pw.msg, st);
+        if (pw.code == "E-DYNAMIC-KEY-NOT-IN-SCRML") return addDiag(dynamicKeyValue(env, value, st), env.file, dynamicKeySpan(pw.code, target), pw.code, pw.msg);
+        if (pw.code != "") return partRefused(env, value, target.span, pw.code, pw.msg, st);
         const t: Type = pw.t;
         const steps: LStep[] = pw.steps;
         const lastField: FieldDef | not = pw.lastField;
