@@ -2666,6 +2666,9 @@ ${
     }
 
     fn resolveTypeName(te: TypeEnv, at: AType, n: string, st: AS) -> RType {
+        // s489-parse-h — `Promise<…>` was refused where it was read (parse.scrml promiseType,
+        // E-PROMISE-NOT-IN-SCRML): unresolved, no second report
+        if (n == "Promise<>") return { t: Type.Str, st: st, unresolved: true };
         // s469 — `integer` / `boolean` are `int` / `bool` in type position (§14.13.6; the §63 window,
         // W-TYPE-NAME-DEPRECATED, is not open yet — so no warning). Never namespaces (resolvePrimParse).
         if (n == "int" || n == "integer") return { t: Type.Int, st: st, unresolved: false };
@@ -2722,6 +2725,11 @@ ${
         const nm: NsMiss = nsMiss(te.link, te.file, n, "a type");
         if (nm.code == "-") return { t: Type.Str, st: st, unresolved: true };
         if (nm.code != "") return { t: Type.Str, st: addDiag(st, te.file, at.span, nm.code, nm.why), unresolved: true };
+        // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out): the bare
+        // `Promise` in a type position names the host's `Promise` when no user type of that name is in scope
+        // (a user `type Promise` resolved above, as before — the Amendment's ⚑ OPEN question): E-PROMISE-NOT-
+        // IN-SCRML naming `waiting T`, "and not also an unknown-type error"
+        if (n == "Promise") return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-PROMISE-NOT-IN-SCRML", "`Promise` is not scrml, as a type either (§7.2.1, §13.1) — a value that is not there yet is a waiting value, `waiting T` (§13.8), which the compiler manages (§13.2): write the type of the value itself (`-> T`, `x: T`); a `<host>` binding whose host result is a Promise is declared `-> waiting T` (§21.3.3 rule 17)"), unresolved: true };
         return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-TYPE-UNKNOWN", "unknown type `" + n + "`" + elsewhereNote(te.link, te.file, NameKind.KType, true, n)), unresolved: true };
     }
 

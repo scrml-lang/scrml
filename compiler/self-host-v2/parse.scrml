@@ -1848,9 +1848,20 @@ ${
 
     // At the `{` of index `b`: does the block carry an arm marker at its own depth (§18.2:
     // "a `:>` / `=>` / `->` arm separator or a `case` arm keyword")?
+    // s489-parse-h — §18.2 (S489, ruling:user-voice-scrml.md-S489-match-lambda-arrow): "Within an arm, a
+    // `=>` inside an open `{ }`, `( )` or `[ ]` is never an arm arrow; only a `=>` at the arm's own bracket
+    // level starts an arm." A marker at the block's depth counts only where it can START an arm: what
+    // stands before it in its arm (from the `{`, or from the last `,` at the block's depth — the arm list
+    // is a comma list, S469) must be able to be an arm pattern (§18.2 `arm-pattern`: a variant, a
+    // literal, `else` / `_`, `_ name`, `is …`, alternatives). A pattern holds no `:` at that level (a
+    // payload binding's `field: name` is inside its `( )`; `::V` and `:>` are no lone `:`), no `=` and no
+    // `;`. So in `{ a: 1, h: (y: int) => y }` (an object literal: `h: (y: int)` is a key and a lambda's
+    // parameters) and `{ const h = (y: int) => y; }` (a statement block) the `=>` is a lambda's own, and
+    // the block carries no arm (lane reading of the ruling — owner veto).
     fn armMarkerIn(toks: PTok[], b: int) -> boolean {
         let j: int = b + 1;
         let depth: int = 0;
+        let head: boolean = true;
         for (; j + 1 < toks.length; ) {
             const t: PTok = toks[j];
             const g: PTok = toks[j + 1];
@@ -1864,15 +1875,36 @@ ${
                     depth = depth - 1;
                 }
                 if (depth == 0) {
-                    if (tk(t, ":") && tk(g, ">") && touching(t, g)) return true;
-                    if (tk(t, "=>")) return true;
-                    if (tk(t, "-") && tk(g, ">") && touching(t, g)) return true;
+                    if (tk(t, ":") && tk(g, ">") && touching(t, g)) {
+                        if (head) return true;
+                    } else if (tk(t, "=>") || (tk(t, "-") && tk(g, ">") && touching(t, g))) {
+                        if (head) return true;
+                    } else if (tk(t, ",")) {
+                        head = true;
+                    } else if (tk(t, "=") || tk(t, ";") || loneColonIdx(toks, j)) {
+                        head = false;
+                    }
                 }
             }
-            if (depth == 0 && t.cls == TC.Ident && t.v == "case") return true;
+            if (depth == 0 && head && t.cls == TC.Ident && t.v == "case") return true;
             j = j + 1;
         }
         return false;
+    }
+
+    // Is the `:` at index `j` a lone `:` — not one of the two of `::`, not the `:` of `:>`?
+    fn loneColonIdx(toks: PTok[], j: int) -> boolean {
+        const t: PTok = toks[j];
+        if (!(t.cls == TC.Punct && tk(t, ":"))) return false;
+        if (j + 1 < toks.length) {
+            const g: PTok = toks[j + 1];
+            if (g.cls == TC.Punct && (tk(g, ":") || tk(g, ">")) && touching(t, g)) return false;
+        }
+        if (j > 0) {
+            const f: PTok = toks[j - 1];
+            if (f.cls == TC.Punct && tk(f, ":") && touching(f, t)) return false;
+        }
+        return true;
     }
 
     // Is the token at the cursor the `match` keyword (matchKwIdx)?
@@ -9233,7 +9265,11 @@ ${
         }
         // s475 r1: `m.T` — a namespace import's member type (no value shadows a type)
         const nh: NsHead = nsHeadAt(t, 0);
-        let r: RType = mkT(adv(t), start, ATypeK.TName(nameTok.v));
+        // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out):
+        // `Promise<…>` in a type position is E-PROMISE-NOT-IN-SCRML, once, at `Promise`.
+        // (then its `[]` / `| not` suffixes are read as on any type)
+        const prom: boolean = nh.n == 0 && promiseTypeAhead(t);
+        let r: RType = prom ? promiseType(t, start) : mkT(adv(t), start, ATypeK.TName(nameTok.v));
         if (nh.n > 0) r = mkT(adv(adv(adv(t))), start, ATypeK.TName(nh.name));
         // s478 — a refinement `base(pred)` (§53.2.1), its `(` touching the base name
         if (nh.n == 0 && refinableBase(nameTok.v) && isP(r.tp, "(") && touching(nameTok, cur(r.tp))) {
@@ -9276,6 +9312,48 @@ ${
             r = maybeType(rest.tp, start, tp.i, rest.t);
         }
         return r;
+    }
+
+    // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out): "`Promise`
+    // named in any type position — a return type (`-> Promise<T>`), a parameter or local annotation (`x:
+    // Promise<T>`), a struct field's type, a type argument, a union member, the right side of a `type`
+    // declaration — with or without a type argument, SHALL be `E-PROMISE-NOT-IN-SCRML`, reported once, at the
+    // name `Promise`, and not also an unknown-type error (§14.1.2). The message SHALL name **`waiting T`**".
+    // Here, the form WITH a type argument: `Promise` then `<` on its line. No scrml type takes a `<…>` type
+    // argument, so this is the host's generic `Promise` whatever the file declares (a user `type Promise`
+    // has no type parameter to fill). The argument list is read as types (`Promise<int[] | not>`,
+    // `Promise<Promise<int>>` — the inner `Promise` is a type argument, refused in its own right), so
+    // nothing after it cascades; the node is TName("Promise<>"), a name no declaration can bind, which
+    // analyze resolves silently (unresolved — no second report). The bare `Promise` (no argument) may name a
+    // user type — the ⚑ OPEN owner question of the Amendment — so it is judged where types resolve
+    // (analyze.scrml resolveTypeName): a user type of that name wins, as before; otherwise this code.
+    fn promiseTypeAhead(tp: TP) -> boolean {
+        const c: PTok = cur(tp);
+        if (!(c.cls == TC.Ident && c.v == "Promise")) return false;
+        const lt: PTok = peekAt(tp, 1);
+        return lt.cls == TC.Punct && tk(lt, "<") && lt.line == endLine(c);
+    }
+
+    fn promiseType(tp: TP, start: int) -> RType {
+        const nameTok: PTok = cur(tp);
+        let t: TP = diagAt(tp, "E-PROMISE-NOT-IN-SCRML", promiseTypeMsg(), nameTok);
+        t = adv(adv(t));
+        let going = true;
+        for (; going; ) {
+            const ty: RType = parseTypeAt(t, false);
+            t = ty.tp;
+            if (isP(t, ",")) {
+                t = adv(t);
+            } else {
+                going = false;
+            }
+        }
+        t = expectP(t, ">");
+        return mkT(t, start, ATypeK.TName("Promise<>"));
+    }
+
+    fn promiseTypeMsg() -> string {
+        return "`Promise` is not scrml, as a type either (§7.2.1, §13.1) — a value that is not there yet is a waiting value, `waiting T` (§13.8), which the compiler manages (§13.2): write the type of the value itself (`-> T`, `x: T`); a `<host>` binding whose host result is a Promise is declared `-> waiting T` (§21.3.3 rule 17)";
     }
 
     // =========================================================================

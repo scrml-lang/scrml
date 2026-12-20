@@ -260,9 +260,11 @@ describe("r1 F4 — `void` in a TYPE written where an expression is read is not 
   const pins = [
     ["`() => void | not`", comp("onGo?: () => void | not"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", UNS + "@props={ onGo?: () => void | not }", "E-COMPONENT-035@<Comp/>"]],
     ["`() => void⏎ onStop?: …`", comp("onGo?: () => void\n   onStop?: () => void"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", UNS + "@props={ onGo?: () => void\n   onStop?: () => void }", "E-COMPONENT-035@<Comp/>"]],
-    ["`-> Promise<void>`", "<program>\n${\nserver function f() -> Promise<void> { }\n}\n<p>x</p>\n</program>\n", ["E-PARSE-EXPECTED@<", "E-PARSE-EXPR@<", "E-PARSE-EXPECTED@", "E-TYPE-UNKNOWN@Promise", "E-SCOPE-001@void", "E-TYPE-STRUCT-CONTEXT@{ }"]],
+    // s489-parse-h: `Promise<…>` in a type position is one E-PROMISE-NOT-IN-SCRML (§7.2.1 Amendment S489-b,
+    // ruling:user-voice-scrml.md-S489-promise-type-out) — its `<void>` argument is read as a type, no cascade
+    ["`-> Promise<void>`", "<program>\n${\nserver function f() -> Promise<void> { }\n}\n<p>x</p>\n</program>\n", ["E-PROMISE-NOT-IN-SCRML@Promise"]],
     ["props `Promise<void>`", comp("onGo: Promise<void>"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@}", "E-PARSE-EXPECTED@", UNS + "@props={ onGo: Promise<void> }", "E-COMPONENT-035@<Comp/>"]],
-    ["type alias `Promise<void>`", "<program>\n${\ntype P = Promise<void>\n}\n<p>x</p>\n</program>\n", ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@<", "E-PARSE-EXPR@}", "E-PARSE-EXPECTED@", "E-TYPE-UNKNOWN@Promise", "E-SCOPE-001@void"]],
+    ["type alias `Promise<void>`", "<program>\n${\ntype P = Promise<void>\n}\n<p>x</p>\n</program>\n", ["E-PROMISE-NOT-IN-SCRML@Promise", "E-STMT-MISSING-SEMICOLON@"]],
     ["`g<void>(1)` keeps E-OPERATOR-OPERAND-TYPE", fnTop("const a = g<void>(1);"), ["E-SCOPE-001@g", "E-SCOPE-001@void", "E-OPERATOR-OPERAND-TYPE@g<void"]],
     ["`() => void & X`", comp("onGo?: () => void & X"), ["E-STMT-MISSING-SEMICOLON@", "E-PARSE-EXPR@:", "E-PARSE-EXPR@=>", "E-PARSE-EXPR@&", UNS + "@props={ onGo?: () => void & X }", "E-COMPONENT-035@<Comp/>"]],
     ["`void ? 1 : 2`", fnTop("const a = void ? 1 : 2;"), ["E-SCOPE-001@void"]],
