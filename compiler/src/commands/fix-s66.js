@@ -1617,8 +1617,8 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
   // reading? The line-local mask (`lineLiteralMask`); a `//` before it on its `\n`-line from the region start `ra`
   // on (every reading's `//` comment — `slashSlashBefore`'s superset); `blankCodeText`'s whole-file reading (blanked
   // there, or no usable reading); the multi-line runs (`multiLineRunStarts`: any `/*` not yet closed — a superset of
-  // `rawCommentStarts`' block comments — and a template / continued string that does not close on its line) that
-  // start in the region. A literal of code impl#1 holds lies inside the region holding it, so a run from before
+  // `rawCommentStarts`' block comments — and a literal reading restarted at every region, templates spanning lines)
+  // that start in the region. A literal of code impl#1 holds lies inside the region holding it, so a run from before
   // `ra` is not one there (markup text before the region — `<p>see src/*.js</p>` — opens none in it).
   // `blankCodeText`'s literal runs are region-bounded the same way (`blStart`: the latest-starting run holding a
   // position — a whole-file misread that opened in markup, `<p>a /* b</p>`, blanks none of a later region's code by
@@ -1643,7 +1643,7 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
   const litDelimBetween = (a, b) => {
     if (!ldelims) {
       ldelims = new Uint32Array(text.length + 1);
-      for (let p = 0; p < text.length; p++) ldelims[p + 1] = ldelims[p] + ("\"'`/${}<>\n\r  ".includes(text[p]) ? 1 : 0);
+      for (let p = 0; p < text.length; p++) ldelims[p + 1] = ldelims[p] + ("\"'`/${}<>\n\r\u2028\u2029".includes(text[p]) ? 1 : 0);
     }
     return ldelims[b] - ldelims[a + 1] > 0;
   };
@@ -1685,8 +1685,8 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
     // instance and the next review found a sibling): the raw pairing is trusted only when the group's closer, its
     // raw opener AND every paren between them are proven CODE by EVERY reading (`maybeLit` / `litParenIn`), and the
     // raw opener is in the closer's code region. Otherwise the true opener may be anywhere in that region — it
-    // holds whole groups and whole literals (impl#1 made it) — so the group spans from the region's start (`rAll`;
-    // none known / in none: the text's start), whatever its arrow, and from the raw stack's top too (MED-1: never
+    // holds whole groups and whole literals (impl#1 made it) — so the group spans from the region's start (`rIn`;
+    // none known: the text's start), whatever its arrow, and from the raw stack's top too (MED-1: never
     // shorter than the r1 rule's span). Soundness: the raw pairing restricted to code parens IS the true pairing.
     // Inside `[kRaw, i]` the raw parens are balanced; when all of them are code, the code parens there are
     // balanced too, so the nearest unmatched code `(` before the closer — its true opener — is `kRaw`. A paren the
@@ -1896,16 +1896,19 @@ function multiLineRunStarts(text, regions) {
   }
   // the literal reading, per segment; a position takes the LATER start (`mark`)
   const mark = (s, a, b) => { for (let p = a; p < b; p++) if (starts[p] < s) starts[p] = s; };
+  // a quote whose scan failed (not closed on its line): every later one of its kind before that line's end is an
+  // ordinary character too (`lineLiteralMask`'s rule — keeps a line of escaped quotes linear)
+  const failedTo = { '"': -1, "'": -1 };
   // code from `i` to `b`; in a `${…}` (`inInterp`) it stops at the interpolation's closing `}` (returned)
   const code = (i, b, inInterp, level) => {
     let depth = 0;
     while (i < b) {
       const c = text[i];
-      if (c === '"' || c === "'") {
+      if ((c === '"' || c === "'") && i >= failedTo[c]) {
         let j = i + 1;
         while (j < b && text[j] !== c && !LINE_END.test(text[j])) j += text[j] !== "\\" ? 1 : text[j + 1] === "\r" && text[j + 2] === "\n" ? 3 : 2;
         if (j < b && text[j] === c) { mark(i, i, j + 1); i = j + 1; }
-        else i++; // not closed on its line: an ordinary character
+        else { failedTo[c] = j; i++; } // not closed on its line: an ordinary character
         continue;
       }
       if (c === "/" && text[i + 1] === "/") {
@@ -1916,8 +1919,10 @@ function multiLineRunStarts(text, regions) {
         continue;
       }
       if (c === "/" && text[i + 1] === "*") {
-        const e = text.indexOf("*/", i + 2);
-        const end = e < 0 || e + 2 > b ? b : e + 2;
+        // to the first `*\/` before the segment's end (none: the end) — never searched past it, so linear
+        let j = i + 2;
+        while (j + 1 < b && !(text[j] === "*" && text[j + 1] === "/")) j++;
+        const end = j + 1 < b ? j + 2 : b;
         mark(i, i, end);
         i = end;
         continue;
