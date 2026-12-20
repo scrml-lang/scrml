@@ -20948,8 +20948,9 @@ ${
     // (LocalB.obj) does to it. A write anywhere in the scope that rebinds the local WHOLE (`p = [1, 2]`) — the
     // local may hold something else where it is written — clears `obj` (no literal is claimed for it). A write
     // of a FIELD whole (`o.a = …`, `o["a"] = …`, on any receiver: the root may be an alias, so the field is
-    // matched by name) cuts that field (LocalB.objCut: its literal is not followed — heldObj). A reflection write
-    // (`Object.assign`, `Object.defineProperty` / `defineProperties`, `Reflect.set` / `defineProperty`) or a
+    // matched by name) cuts that field (LocalB.objCut: its literal is not followed — heldObj). A reflection writer
+    // (`Object.assign`, `Object.defineProperty` / `defineProperties`, `Reflect.set` / `defineProperty`) named
+    // anywhere — called, through `.call` / `.apply`, passed, aliased; s489-analyze-l, objCutBlock — or a
     // foreign block (`_={ … }=`, whose code may write any member of what crosses) cuts every field ("*").
     // Flow-insensitive and by name: such a write before the judged write or after it, or of another binding of
     // the name, counts — it only ever withdraws the claim, and the write then takes the judgement it had without
@@ -21010,6 +21011,8 @@ ${
             const n: int = ch.length;
             if (reflectRoot(ch[n - 1])) roots = roots + 1;
             const ek: int = sinkView(e).kind;
+            // `n >= 2` keeps `ch[n - 2]` in range (relaxed to `n >= 1` it answers alike only because the compiled
+            // read of `ch[-1]` is no root name — #2391 r1 analyze-l mutant N11, equivalent; kept as the honest bound)
             if ((ek == 2 || ek == 3) && n >= 2 && reflectRoot(ch[n - 2])) reads = reads + 1;
         }
         if (roots > reads) return objCutAll(c);
@@ -21067,6 +21070,8 @@ ${
     // (`Object[k]`, which may be any of them).
     fn reflectWrite(ch: string[]) -> boolean {
         const n: int = ch.length;
+        // calleeChain gives at least one step; this keeps `ch[n - 2]` in range (relaxed to `n < 1` it answers alike only
+        // because the compiled read of `ch[-1]` is no root name — mutant N10, equivalent; kept as the honest bound)
         if (n < 2) return false;
         const r: string = ch[n - 2];
         const m: string = ch[n - 1];
