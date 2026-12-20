@@ -1,6 +1,6 @@
 {
   "id": "protect-nested-container-write-e006",
-  "description": "§14.8.9 S441 round 4 (F2) — a write through an object held inside another container (`const box = { m }; box.m.set(h, 1)`) lands in `m`. Putting an object into a container shares its taint cell: E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 4 (F2) — a write through an object held inside another container (`const box = { m }; box.m.set(h, 1)`) lands in `m`. Putting an object into a container shares its taint cell: E-PROTECT-006. S489 (lane s489-spec-retire): the subject is a shared-reference host `Map`, which scrml cannot express (`new Map()` is E-NEW-NOT-IN-SCRML, §7.2.1 Amendment S489-b; a §59 map is a value, so no write through a container reaches it); §14.8.9 Amendment S489 keeps this rule binding only on an implementation that still compiles `new` (impl#1), so a `dialect.s66` exclude keeps the case off the §66 twin — an impl#1-only pin, as protect/arguments-e006.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",
