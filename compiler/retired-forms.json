@@ -342,6 +342,194 @@
       "enforcedBy": "bootstrap+impl#1"
     },
     {
+      "id": "new-expr",
+      "tier": "HARD",
+      "old": "`new X(…)` — any `X` (`new Date()`, `new Map`, `new Intl.NumberFormat(…)`), other than `new Promise` (promise-value row) and `new Function` (E-LOGIC-EXECUTABLE-SINK, §5.2)",
+      "new": "scrml's own forms: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59) for `new Map`, a `set[K]` (§59.12) for `new Set`, a tape (§66.12) for `new Array`, `fail .E` (§19) for `new Error`; a host object through a `<host>` binding (§21.3.3). For a date, a regular expression or a typed array scrml has no form yet (§7.2.1 Amendment S489-b, Appendix D)",
+      "codes": [
+        "E-NEW-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489-b), Appendix D",
+      "ruling": "scrml-support/user-voice-scrml.md S489 \"⭐ RULED — `new`, `Promise` types, run-time-keyed objects are out\" (ruling:user-voice-scrml.md-S489-new-out: \"new, promise, these are javascript messes\" / \"yes, and rewrite the rest as scrml examples\"); a `<host>` binding's target is exempt, pa-ruled:S489-new-host-target",
+      "retired": "S489",
+      "detector": null,
+      "note": "INTERIM — detector withheld (lane s489-spec-retire): the retired-forms gate admits no pending debt for a new HARD row, and this form's hits at the row's landing are outside the lane's files, so the row lands with `detector: null` and its debt is listed here instead. The capable form: migrate (or mark, where a hit is a real exception) the hits below, then set the detector to the pattern below in the same change (null -> regex is allowed; regex -> null is not). Measured at the row's landing (base a9c8da1ed, SPEC examples migrated): 187 hits in 50 files outside a labelled negative — stdlib 23 files (`new Date` / `new Intl.*` / `new URL` / `new Response` / `new TextEncoder` …; stdlib/time 27, stdlib/oauth/index 23, stdlib/test 15, stdlib/compiler/meta-checker 13), samples 10, examples 6, conformance/cases/protect 10 (`new Response` / `new Map` in E-PROTECT-005/006 cases; protect/nested-container-write-e006 is an impl#1-only pin), and SPEC §40.3.5 (`new Response`, ⚑ owed: no scrml form makes a `Response`). Several (Date, Intl, RegExp, Response) have no scrml form yet, so their migration waits on a design. Pattern (keeps a `<host>` target `-> T = new window.X(…)` out, pa-ruled:S489-new-host-target): `(?<![.\\w$])(?<!->[^=;{}]*=\\s*)new\\s+(?!Promise\\b|Function\\b)(?:[A-Z_$][\\w$]*|[a-z][\\w$]*\\s*[.(])`. Compilers: the bootstrap refuses `new` as E-BOOTSTRAP-UNSUPPORTED, INTERIM (g-boot-new-not-in-scrml-s489); impl#1 compiles it (g-impl1-new-accepted-s489).",
+      "enforcedBy": "none"
+    },
+    {
+      "id": "promise-value",
+      "tier": "HARD",
+      "old": "the host global `Promise` as a value: `Promise.all(…)`, `Promise.resolve(…)`, `new Promise(…)`, `const P = Promise`",
+      "new": "nothing to write: call the function and use its value — the compiler manages asynchrony (§13.2); a value that is not there yet is `waiting T` (§13.8)",
+      "codes": [
+        "E-PROMISE-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489), §13.1, Appendix D",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": null,
+      "note": "INTERIM — detector withheld (lane s489-spec-retire): the retired-forms gate admits no pending debt for a new HARD row, and this form's hits at the row's landing are outside the lane's files, so the row lands with `detector: null` and its debt is listed here instead. The capable form: migrate (or mark, where a hit is a real exception) the hits below, then set the detector to the pattern below in the same change (null -> regex is allowed; regex -> null is not). Measured at the row's landing (base a9c8da1ed, SPEC examples migrated): 4 hits in 3 files outside a labelled negative — stdlib/http/index.scrml 2 and stdlib/time/index.scrml 1 (`new Promise(r => setTimeout(r, ms))`), docs/articles/llm-kickstarter-v2-2026-05-04.md 1 (a `❌` anti-example: a `retired-neg` marker, not a migration). Pattern: `(?<![.\\w$])(?:new\\s+Promise\\b|Promise\\s*\\.\\s*[A-Za-z_$])`. The type position is the promise-type row's. Compilers: the bootstrap emits E-PROMISE-NOT-IN-SCRML (parse.scrml / analyze.scrml); impl#1 compiles all three forms (g-promise-not-rejected-despite-13-1).",
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "promise-type",
+      "tier": "HARD",
+      "old": "`Promise` in a type position: `-> Promise<T>`, `x: Promise<T>`, a struct field's type, a type argument, a union member",
+      "new": "`waiting T` (§13.8); a `<host>` binding whose host result is a Promise is declared `-> waiting T` (§21.3.3 rule 17)",
+      "codes": [
+        "E-PROMISE-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489-b), §13.1, Appendix H (WebIDL `Promise<T>` is not an author type)",
+      "ruling": "scrml-support/user-voice-scrml.md S489 \"⭐ RULED — `new`, `Promise` types, run-time-keyed objects are out\" (ruling:user-voice-scrml.md-S489-promise-type-out)",
+      "retired": "S489",
+      "detector": {
+        "kind": "regex",
+        "pattern": "(?:->|:)\\s*(?:waiting\\s+)?Promise\\b|<\\s*Promise\\s*<|\\|\\s*Promise\\s*<",
+        "flags": ""
+      },
+      "note": "No compiler emits the row's code for the type position yet; both refuse it under other codes: the bootstrap as E-TYPE-UNKNOWN plus a parse cascade (g-boot-promise-type-s489), impl#1 as E-CTX-001 / E-CTX-003 or E-TYPE-UNKNOWN-NAME (g-promise-not-rejected-despite-13-1). A user type DECLARED with the name `Promise` is not decided by the ruling (§7.2.1 Amendment S489-b ⚑).",
+      "enforcedBy": "lint-only"
+    },
+    {
+      "id": "void-op",
+      "tier": "HARD",
+      "old": "the unary `void` operator (`void 0`, `void f()`)",
+      "new": "`not` for an absent value (§42); a call written as a statement (`f();`) to discard its result",
+      "codes": [
+        "E-VOID-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489)",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": {
+        "kind": "regex",
+        "pattern": "(?<![.\\w$])(?<!(?:->|=>|:|<|\\||,|\\(|\\bwaiting)\\s*)void\\b\\s*(?:0\\b|\\(|[A-Za-z_$@\"'`])",
+        "flags": ""
+      },
+      "note": "`void` as a TYPE (`-> void`, `-> waiting void`, `() => void`, `<void>`) is not the operator and is not a hit.",
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "delete-op",
+      "tier": "HARD",
+      "old": "the unary `delete` operator (`delete o.k`, `delete o[k]`, `delete @c.k`)",
+      "new": "build a new value without the entry: a map's `.remove(k)` (§59), a tape's `.remove(i)` (§66.12.6), or an object-rest pattern (`const { k: _, ...rest } = o;`)",
+      "codes": [
+        "E-DELETE-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489)",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": {
+        "kind": "regex",
+        "pattern": "(?<![.\\w$])delete\\s+[@A-Za-z_$(\\[]",
+        "flags": ""
+      },
+      "note": "A member named `delete` (`m.delete(k)`) is not a hit.",
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "var-decl",
+      "tier": "HARD",
+      "old": "a `var` declaration: a statement, `export var`, a `for (var …)` / `for (var … of …)` / `for (var … in …)` head",
+      "new": "`let` (or `const`) — block-scoped, no hoisting",
+      "codes": [
+        "E-VAR-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489)",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": {
+        "kind": "regex",
+        "pattern": "(?<![.\\w$-])var\\s+[A-Za-z_$\\[{]",
+        "flags": ""
+      },
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "with-stmt",
+      "tier": "HARD",
+      "old": "a `with (obj) statement`",
+      "new": "name the member on its value (`o.a`), or bind it first (`const { a } = o;`)",
+      "codes": [
+        "E-WITH-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489)",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": null,
+      "note": "INTERIM — detector withheld (lane s489-spec-retire): the retired-forms gate admits no pending debt for a new HARD row, and this form's hits at the row's landing are outside the lane's files, so the row lands with `detector: null` and its debt is listed here instead. The capable form: migrate (or mark, where a hit is a real exception) the hits below, then set the detector to the pattern below in the same change (null -> regex is allowed; regex -> null is not). Measured at the row's landing (base a9c8da1ed, SPEC examples migrated): 1 hit in 1 file outside a labelled negative — samples/compilation-tests/gauntlet-s19-phase1-decls/phase1-with-keyword-001.scrml (a probe of whether `with` parses: a `retired-ok` marker or a rewrite). Pattern (a tape's `.with(` is the tape-js-method row's): `(?<![.\\w$])(?<!(?:fn|function)\\s+)with\\s*\\(`.",
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "this-expr",
+      "tier": "HARD",
+      "old": "`this`, in any function or at a body top",
+      "new": "pass the value as a parameter: a free function over a struct value (§7.2.1 \"`class` is not scrml\")",
+      "codes": [
+        "E-THIS-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489)",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": null,
+      "note": "INTERIM — detector withheld (lane s489-spec-retire): the retired-forms gate admits no pending debt for a new HARD row, and this form's hits at the row's landing are outside the lane's files, so the row lands with `detector: null` and its debt is listed here instead. The capable form: migrate (or mark, where a hit is a real exception) the hits below, then set the detector to the pattern below in the same change (null -> regex is allowed; regex -> null is not). Measured at the row's landing (base a9c8da1ed, SPEC examples migrated): 8 hits in 2 files outside a labelled negative — stdlib/compiler/meta-checker.scrml 4 and stdlib/compiler/module-resolver.scrml 4 (`this.code = code` in the constructors of the `class` bodies already carried as class-decl pending debt; migrating the class removes them). Pattern (a member read / index on `this`, or a bare `this` after `=` `(` `,` `:` `?` — prose words in untagged fences stay out): `(?<![.\\w$])this\\s*(?:\\.\\s*[A-Za-z_$#]|\\[)|(?<=[=(,:?]\\s*)this\\s*[;),]`.",
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "arguments-obj",
+      "tier": "HARD",
+      "old": "`arguments` (the host's implicit arguments object) in any function body",
+      "new": "name each parameter in the function's head",
+      "codes": [
+        "E-ARGUMENTS-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489)",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": {
+        "kind": "regex",
+        "pattern": "(?<![.\\w$])arguments\\s*(?:\\[|\\.\\s*length\\b)|\\.\\.\\.\\s*arguments\\b|(?<==\\s*)arguments\\s*[;),]",
+        "flags": ""
+      },
+      "note": "Text reads `arguments[…]`, `arguments.length`, `...arguments` and a bare `= arguments`; the word in prose (an untagged fence's diagnostic text) is not a hit. protect/arguments-e006 is an impl#1-only pin (dialect.s66 exclude) and carries a `retired-ok` marker.",
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "object-method",
+      "tier": "HARD",
+      "old": "in an object literal: a getter (`get a() { … }`), a setter (`set a(v) { … }`), or a method shorthand (`m() { … }`, `*g() { … }`)",
+      "new": "a struct field holding data, and a free function over the struct (§7.2.1 \"`class` is not scrml\")",
+      "codes": [
+        "E-OBJECT-METHOD-NOT-IN-SCRML"
+      ],
+      "spec": "§7.2.1 (Amendment S489)",
+      "ruling": "scrml-support/user-voice-scrml.md S440 \"⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)\" item 4 (\"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, … `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals\"); code named by SPEC §7.2.1 Amendment S489 (lane s489-spec-notin)",
+      "retired": "S489",
+      "detector": {
+        "kind": "regex",
+        "pattern": "(?:(?<![~$^?!_=#])\\{|,)\\s*(?:(?:get|set)\\s+[A-Za-z_$][\\w$]*\\s*\\(|\\*?(?!(?:if|for|while|switch|catch|function|fn|return|match|with|else|class|export)\\b)[A-Za-z_$][\\w$]*\\s*\\([^()\"'`]*\\)\\s*\\{)",
+        "flags": ""
+      },
+      "note": "Not hits: a key named `get` / `set` with a value (`{ get: 1 }`); a field whose VALUE is a function (E-VALUE-FUNCTION-STORED, §14.3); a `~{ test(\"…\") { … } }` block (a string argument); a computed-name method `[k]() { … }` (not read from text).",
+      "enforcedBy": "bootstrap"
+    },
+    {
+      "id": "dynamic-key-write",
+      "tier": "HARD",
+      "old": "an index write that builds an object by key: `const o = {}; o[k] = v;`, `acc[r.id] = r` inside a `reduce`",
+      "new": "a `map` (§59): `let o: [string: int] = [:]; o = o.insert(k, 1);`",
+      "codes": [
+        "E-DYNAMIC-KEY-NOT-IN-SCRML"
+      ],
+      "spec": "§14.3 (\"A struct literal names its keys\", Amendment S489-b), §7.2.1",
+      "ruling": "scrml-support/user-voice-scrml.md S489 \"⭐ RULED — `new`, `Promise` types, run-time-keyed objects are out\" (ruling:user-voice-scrml.md-S489-dynamic-keys-map); the code, pa-ruled:S489-dynamic-key-code",
+      "retired": "S489",
+      "detector": null,
+      "note": "Not detectable from text: a position write on a tape (`xs[i] = v`) is valid scrml, so the receiver's type decides. The computed key in a literal (`{ [k]: v }`) keeps E-PARSE-OBJECT (pa-ruled:S489-dynamic-key-code) and has no row of its own here (E-PARSE-OBJECT is generic). Compilers: the bootstrap emits E-DYNAMIC-KEY-NOT-IN-SCRML for a local and a struct-typed local / parameter / cell field (g-boot-dynamic-key-s489, narrowed); impl#1 compiles it (g-impl1-dynamic-key-accepted-s489).",
+      "enforcedBy": "bootstrap"
+    },
+    {
       "id": "fn-type-arrow",
       "tier": "HARD",
       "old": "function type `(x: T) -> R` (parameters may nest), `fn(…)` in a type position with no `=>`",

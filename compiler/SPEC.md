@@ -4914,7 +4914,8 @@ the analysis). **Rule 3 — function values — is the one difference**, because
 
 - **3m. A function value handed to OUTSIDE code is not counted** — an event subscription
   (`el.addEventListener("keydown", fn)`), a widget callback (`map.on("moveend", fn)`), an observer
-  (`new ResizeObserver(fn)`), any other host / platform receiver. The outside world calls it later, as it would an
+  (a `<host>` binding over `ResizeObserver`, §21.3.3 / Appendix H H-018 — S489: `new ResizeObserver(fn)` written
+  in scrml is E-NEW-NOT-IN-SCRML, §7.2.1 Amendment S489-b), any other host / platform receiver. The outside world calls it later, as it would an
   `onclick=` handler, and a write it makes then is an ordinary local write (§6.7.7.3 rule 3), not a mount write.
 - **3m-sched. A function value handed to a SCHEDULER counts as if it were called during the mount (S449 1b)** —
   its write summary is added to the body's. The schedulers are: `setTimeout`, `setInterval`, `queueMicrotask`,
@@ -5149,16 +5150,26 @@ an `<onMount>`'s owner, initialized to `not`. It is not a cell.
 - ⚑ **Not specified here:** the static type of a host object. Typing host values is dpa-075 F3, which is not ruled. *(S473: ruled; drafted as §21.3.3 — a mount handle is typed `H | not` with `H` a user-declared `:host` handle type, rule 15; member access on a `ref=` DOM element is unchanged, rule 16. This ⚑ is replaced when §21.3.3 leaves DRAFT.)*
 
 ```scrml
-${ import { Chart } from './js/chart.esm.js'; }            // §21.3 relative .js import
+<host src="./js/chart-glue.js">                           // §21.3.3 typed host bindings over a glue file
+  type ChartHandle:host
+  mountChart(el: HTMLCanvasElement, data: number[]) -> ChartHandle
+  updateChart(h: ChartHandle, data: number[])
+  destroyChart(h: ChartHandle)
+</host>
 let <series:number[]=[]/>
-${ let chart = not; }                                     // the mount handle: not a cell
+${ let chart: ChartHandle | not = not; }                  // the mount handle: not a cell
 <onMount>${
-    chart = new Chart(@chartEl, { type: "line", data: { datasets: [{ data: @series }] } });
-    cleanup(() => { chart.destroy(); chart = not; });
+    chart = mountChart(@chartEl, @series);
+    cleanup(() => { if (chart is given) { destroyChart(chart); } chart = not; });
 }</>
-<effect deps=[@series]>${ if (chart is given) { chart.data.datasets[0].data = @series; chart.update(); } }</>
+<effect deps=[@series]>${ if (chart is given) { updateChart(chart, @series); } }</>
 <canvas ref=@chartEl></canvas>                            // childless: host-owned (b)
 ```
+
+*(S489, ruling:user-voice-scrml.md-S489-new-out: respelled from `${ import { Chart } from './js/chart.esm.js'; }` and
+`chart = new Chart(@chartEl, { … })` with `chart.destroy()` / `chart.update()` member calls — `new` is not scrml
+(E-NEW-NOT-IN-SCRML, §7.2.1 Amendment S489-b). The library's constructor and methods are called from a `<host>` glue
+file (§21.3.3), as §21.3.3's own `mountChart` example does; a `:host` handle has no members (rule 15).)*
 
 #### Normative statements
 
@@ -5308,9 +5319,14 @@ defines it. Scope resolution is determined at the call site, not the definition 
 
 ```scrml
 // In utils.scrml
+<host src="./socket-glue.js">   // §21.3.3: the glue file constructs and closes the socket
+  type Socket:host
+  openSocket(url: string) -> Socket
+  closeSocket(s: Socket)
+</host>
 export fn setupSocket {
-    const ws = new WebSocket(url);
-    cleanup(() => ws.close());  // registers on CALLER's scope
+    const ws = openSocket(url);
+    cleanup(() => closeSocket(ws));  // registers on CALLER's scope
     return ws;
 }
 
@@ -5321,7 +5337,10 @@ export fn setupSocket {
 ```
 
 *(Respelled S449 from `${ setupSocket() }` in the markup body — a render position, whose value would be rendered
-and which may not be a mount hook (§6.15); the setup belongs in an `<onMount>`.)*
+and which may not be a mount hook (§6.15); the setup belongs in an `<onMount>`. Respelled S489 from `const ws = new
+WebSocket(url);` / `ws.close()`: `new` is not scrml (E-NEW-NOT-IN-SCRML, §7.2.1 Amendment S489-b,
+ruling:user-voice-scrml.md-S489-new-out), and `WebSocket` is not on the Appendix H surface, so a `<host src=>` glue
+file constructs it (§21.3.3).)*
 
 #### Route Inference and Server Escalation
 
@@ -7260,9 +7279,14 @@ The `<canvas>` element is not conditionally rendered here, so its scope is perma
 
 ```scrml
 // In network.scrml
+<host src="./socket-glue.js">   // §21.3.3: the glue file constructs and closes the socket
+  type Socket:host
+  openSocket(url: string) -> Socket
+  closeSocket(s: Socket)
+</host>
 export fn openConnection(url: string) {
-    const ws = new WebSocket(url);
-    cleanup(() => ws.close());  // cleanup() inside this function => RI classifies as client-side
+    const ws = openSocket(url);
+    cleanup(() => closeSocket(ws));  // cleanup() inside this function => RI classifies as client-side
     return ws;
 }
 
@@ -7273,7 +7297,9 @@ export fn openConnection(url: string) {
 ```
 
 `openConnection` contains `cleanup()`. Route Inference classifies it as client-side. It
-is not server-escalated. When the `<div if=@connected>` scope destroys, `ws.close()` fires.
+is not server-escalated. When the `<div if=@connected>` scope destroys, `closeSocket(ws)` fires.
+*(Respelled S489 from `new WebSocket(url)` / `ws.close()`: `new` is not scrml — E-NEW-NOT-IN-SCRML, §7.2.1
+Amendment S489-b, ruling:user-voice-scrml.md-S489-new-out.)*
 
 #### Example 10 — Edge Case EC-2: Conditional cleanup accumulation
 
@@ -7484,12 +7510,14 @@ teardown function. Instead of `cleanup(() => close())`, the developer writes:
 
 ```
 <effect deps=[@connected]>${
-    const ws = new WebSocket(url)
-    return () => ws.close()   // teardown function returned from effect body
+    const ws = openSocket(url)
+    return () => closeSocket(ws)   // teardown function returned from effect body
 }</>
 ```
 
-*(Respelled S447 from the keyword form; the rejected alternative is unchanged.)*
+*(Respelled S447 from the keyword form; the rejected alternative is unchanged. Respelled S489 from `new
+WebSocket(url)` / `ws.close()` to the `<host>` bindings of Example 9 above — `new` is not scrml, E-NEW-NOT-IN-SCRML,
+§7.2.1 Amendment S489-b; the rejected alternative is unchanged.)*
 
 **Rejected because:**
 1. The return-value-as-teardown pattern conflates effect logic with teardown logic in
@@ -11588,8 +11616,11 @@ for (let x of xs) {
     let row = ?{`SELECT ... FROM t WHERE id = ${x.id}`}.get();
     ...
 }
+```
 
-// rewritten (conceptual; actual emit uses encoded names)
+```js
+// rewritten — the compiler's emitted JavaScript (conceptual; actual emit uses encoded names;
+// `?{…}` stands for the one batched query)
 let _keys = xs.map(x => x.id);
 let _rows = ?{`SELECT ... FROM t WHERE id IN (${_keys})`}.all();
 let _byKey = new Map(_rows.map(r => [r.id, r]));
@@ -11598,6 +11629,9 @@ for (let x of xs) {
     ...
 }
 ```
+
+*(S489: the rewritten half moved out of the `scrml` fence — it is the compiler's emit, not scrml source, and its
+`new Map(…)` is JavaScript; in scrml source `new` is E-NEW-NOT-IN-SCRML, §7.2.1 Amendment S489-b.)*
 
 - `.all()` in the loop becomes `Map<key, Row[]>` with per-key grouping; per-iteration lookup yields a possibly-empty array.
 - `.get()` in the loop becomes `Map<key, Row>`; missing keys yield `not`, preserving §8.7.
@@ -12032,7 +12066,7 @@ block body is `lift <li>${~}</>`). N_B.hasLift is `true` (same reason). The five
 met: E-LIFT-001 fires.
 
 Expected compiler output:
-```
+```text
 Error E-LIFT-001: Two independent operations in the same logic block both precede `lift`
 calls. If parallelized, the `lift` calls would execute in non-deterministic order, violating
 the accumulator ordering guarantee (§10.5.1).
@@ -13783,7 +13817,10 @@ value, built by field name (§66.18): each entry names its field with an identif
 an object by a run-time value are not scrml:
 
 - **A computed key in an object literal** — `{ [k]: v }`, `{ [a + b]: v }` — SHALL be a compile error,
-  **`E-PARSE-OBJECT`**, reported at the key's `[`. A key computed at run time names no field. (A computed-name
+  **`E-PARSE-OBJECT`**, reported at the key's `[`. A key computed at run time names no field. The code is the
+  bootstrap's reading of §66.18 (*"a struct is constructed by field name"*), and pa-ruled:S489-dynamic-key-code keeps
+  it: the newly minted `E-DYNAMIC-KEY-NOT-IN-SCRML` is the index write's code (next bullet), and the computed key
+  stays `E-PARSE-OBJECT`. (A computed-name
   METHOD, `{ [k]() { … } }`, is E-OBJECT-METHOD-NOT-IN-SCRML, §7.2.1 — one report.)
 - **An index write that builds an object by key** — `const o = {}; o[k] = v;`, `acc[r.id] = r` inside a
   `reduce` — SHALL be a compile error, **`E-DYNAMIC-KEY-NOT-IN-SCRML`**, reported once, at the write's `[`, where the
@@ -13817,7 +13854,9 @@ function idByName(rows: User[]) -> [string: int] {
 > key is the bootstrap's existing `E-PARSE-OBJECT` (§34, §14; it already refuses `{ [k]: v }`, `compiler/self-host-v2/
 > parse.scrml`); no SPEC code covered the index write — the bootstrap reports it under three codes with no §34 row or
 > a different subject (`E-TYPE-STRUCT-CONTEXT` at `{}`, then `E-WRITE-NOT-GRANTED` or `E-ASSIGN-TARGET` at the write,
-> or `E-LOGIC-EXECUTABLE-SINK` on an untyped receiver) — so `E-DYNAMIC-KEY-NOT-IN-SCRML` is minted. The literal-key
+> or `E-LOGIC-EXECUTABLE-SINK` on an untyped receiver) — so `E-DYNAMIC-KEY-NOT-IN-SCRML` is minted. *(Both code
+> choices are since recorded as pa-ruled:S489-dynamic-key-code, #2378: the index write is E-DYNAMIC-KEY-NOT-IN-SCRML;
+> the computed key keeps E-PARSE-OBJECT.)* The literal-key
 > write on a struct value (`o["a"] = v`) is not decided by the ruling (it is not keyed at run time; write `o.a = v`).
 > · **supersedes:** §7.2's "all JavaScript … is valid" for these two forms · **Direction of change:**
 > newly-rejecting on impl#1 (it compiles both); a code change on the bootstrap for the index write (refused today,
@@ -25852,7 +25891,7 @@ which scrml does not have. With `defer`:
 
 ```scrml
 export function runPA(input: string) {
-    const views = new Map();
+    let views: [string: ProtectView] = [:];
     const errors = [];
     let cache = openSchemaCache();
     defer closeAll(cache);                 // runs on EVERY exit below, after the return value is built
@@ -25861,12 +25900,16 @@ export function runPA(input: string) {
         const nodes = fileAST.ast ? fileAST.ast.nodes : [];
         const createTableMap = extractCreateTableStatements(nodes);
         for (const block of collectDbBlocks(nodes)) {
-            processDbBlock(block, fileAST.filePath, cache, views, errors, createTableMap);
+            views = processDbBlock(block, fileAST.filePath, cache, views, errors, createTableMap);
         }
     }
     return { protectAnalysis: { views: views }, errors: errors };
 }
 ```
+
+*(S489: respelled from `const views = new Map();`, filled by `processDbBlock` in place — `new` is not scrml
+(E-NEW-NOT-IN-SCRML, §7.2.1 Amendment S489-b, ruling:user-voice-scrml.md-S489-new-out). A `map` (§59) is a value, so
+`processDbBlock` returns the map with its additions and the loop rebinds `views`. Nothing about `defer` changes.)*
 
 `closeAll(cache)` runs once: after the returned object has been built, or — if `processDbBlock` raises a
 host error — before that error continues outward. Were `closeAll` failable, rule 3 requires
@@ -33490,7 +33533,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-PARSE-LET | §66.4 | `let` on something that is not a declaration. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-LOCAL | §7, §49.2 | No name after `let` / `const`, including in the `let` of a `for` head. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-NO-NULL | §42, §42.6 | `null` / `undefined` written in scrml: absence is `not` (§42). The parser-level spelling of the **E-SYNTAX-042** rule (one rule, one meaning; S473 D29). **Provenance:** ruling:user-voice-scrml.md S473 D29 "your recs on all" — *"add §34.2 rows for the parser spellings E-PARSE-NO-NULL / E-PARSE-STRICT-EQ"*. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
-| E-PARSE-OBJECT | §14, §14.3 | An object literal with no field name where one is expected. **(S489)** This includes a computed key, `{ [k]: v }` — an object literal is a struct value built by field name, and a key computed at run time names no field (§14.3 "A struct literal names its keys", Amendment S489-b; dynamic keys use a `map`, §59). Reported at the key's `[`. A computed-name method (`{ [k]() { … } }`) is E-OBJECT-METHOD-NOT-IN-SCRML instead. *(Provenance for the computed-key sentence: ruling:user-voice-scrml.md-S489-dynamic-keys-map; the code is a lane reading — the bootstrap's existing one. **Direction of change:** newly-rejecting on impl#1, which compiles `{ [k]: 1 }` (Nominal, carried, §34.0; `g-impl1-dynamic-key-accepted-s489`); none on the bootstrap.)* (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
+| E-PARSE-OBJECT | §14, §14.3 | An object literal with no field name where one is expected. **(S489)** This includes a computed key, `{ [k]: v }` — an object literal is a struct value built by field name, and a key computed at run time names no field (§14.3 "A struct literal names its keys", Amendment S489-b; dynamic keys use a `map`, §59). Reported at the key's `[`. A computed-name method (`{ [k]() { … } }`) is E-OBJECT-METHOD-NOT-IN-SCRML instead. *(Provenance for the computed-key sentence: ruling:user-voice-scrml.md-S489-dynamic-keys-map; the code is the bootstrap's existing one, its reading of §66.18 (a struct is constructed by field name), kept by pa-ruled:S489-dynamic-key-code — *"the index write building an object by key (`const o = {}; o[k] = v`) is the newly minted E-DYNAMIC-KEY-NOT-IN-SCRML; a computed key `{ [k]: v }` keeps E-PARSE-OBJECT"*. **Direction of change:** newly-rejecting on impl#1, which compiles `{ [k]: 1 }` (Nominal, carried, §34.0; `g-impl1-dynamic-key-accepted-s489`); none on the bootstrap.)* (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-OPENER-EQ-SPACED | §66.2.2 | A space between a name (or `name:Type`) and the `=` of its own value or default in an opener: `=` must follow immediately. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-PROGRAM | §40 | A `<program>` inside markup. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-RENDERS | §66.5.1 | `renders` not followed by one markup element. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
@@ -36495,6 +36538,12 @@ ${ function handle(request: Request, resolve: (req: Request) => Response) {
     return resolve(request);
 } }
 ```
+
+*(⚑ S489 — not yet in the current language: `new Response(…)` is E-NEW-NOT-IN-SCRML (§7.2.1 Amendment S489-b,
+ruling:user-voice-scrml.md-S489-new-out). No section names a scrml form that makes a `Response` (`Response` is not on
+the Appendix H surface, and §40.3.2 requires `handle()` to return one), so the early return cannot be respelled
+without a decision that no ruling makes; it is reported as owed (lane s489-spec-retire), not rewritten. The rule this
+section states — an early return without `resolve()` — is unaffected.)*
 
 **Normative statement:**
 
@@ -40255,7 +40304,7 @@ The following built-in calls are known to be non-deterministic and SHALL NOT app
 | Call | Reason |
 |------|--------|
 | `Date.now()` | Returns the current wall clock time — varies per call |
-| `new Date()` | Equivalent non-determinism |
+| `new Date()` | Equivalent non-determinism (S489: in scrml source any `new X(…)` is already E-NEW-NOT-IN-SCRML, §7.2.1 Amendment S489-b; the row stands for an implementation that still compiles it) |
 | `Math.random()` | Returns a pseudo-random number |
 | `crypto.randomUUID()` | Returns a non-repeatable UUID |
 | `crypto.getRandomValues()` | Non-deterministic random fill |
@@ -42473,6 +42522,12 @@ ${
 ```
 
 Expected: Compiles without error or warning. `m = re.exec(str)` is not the root expression of the `for` condition — `is given` is — so W-ASSIGN-001 is not triggered. `m` is declared with `let` before the loop. The double-parens form around the assignment `(m = re.exec(str))` is the expression form; the outer condition parens are the `for` head's required syntax. *(S482 #2101 r1: migrated from `while` / `.push` / an ungranted `let results = []` — the retired forms, §49.4.1, §66.12.6. Checked on the bootstrap: no language error; it refuses `new RegExp(…)`, `.exec(…)` and the index read on `exec`'s result as E-BOOTSTRAP-UNSUPPORTED — App. D host calls it does not build yet, `g-boot-assign-as-expression-unbuilt-s473` for the condition form.)*
+*(⚑ S489 — not yet in the current language: `new RegExp(pattern, "g")` is E-NEW-NOT-IN-SCRML (§7.2.1 Amendment
+S489-b, ruling:user-voice-scrml.md-S489-new-out), so "Compiles without error" no longer holds for the first line of
+the body. §7.2.1 Amendment S489-b names no scrml form for a regular expression (*"Where scrml has no form yet for what a
+constructor made (a date, a regular expression, a typed array), the message names none"*), so the example cannot be
+respelled without a decision that no ruling makes; it is reported as owed (lane s489-spec-retire), not rewritten. The
+rule it illustrates — the assignment inside `( … ) is given` — is unaffected.)*
 
 Compiled JavaScript output (abbreviated; `is given` lowers per §42.5 with single-evaluation temp form per §42.2.4):
 ```javascript
