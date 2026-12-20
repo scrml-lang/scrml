@@ -11,26 +11,26 @@ Scope: **2102 of 2102 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1031 | 49.0% |
+| PASS | 1032 | 49.1% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 34 | 1.6% |
+| FAIL | 44 | 2.1% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 557 | 26.5% |
-| UNSUPPORTED | 480 | 22.8% |
+| UNSUPPORTED | 469 | 22.3% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1065; of those, 1031 hold (96.8%). Runtime half executed on the bootstrap for 353 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1076; of those, 1032 hold (95.9%). Runtime half executed on the bootstrap for 353 case(s).
 
-- **Vacuous** passes: 20 of 1031 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1011**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 8 of 34; the other 26 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 1032 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1012**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 15 of 44; the other 29 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 480.
+UNSUPPORTED by reason: bootstrap-unsupported 469.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1003** — PASS 609 · FAIL 28 · UNSUPPORTED 366. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **1003** — PASS 609 · FAIL 29 · UNSUPPORTED 365. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -224,11 +224,11 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 19 | 19 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 23 | 17 | · | · | · | 4 | 2 | · | · |
+| parse-syntax | 23 | 18 | · | · | · | 4 | 1 | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
-| protect | 81 | · | · | 1 | · | 7 | 73 | · | · |
+| protect | 81 | · | · | 11 | · | 7 | 63 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
 | reactive | 140 | 97 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | 2 | · | 23 | 14 | · | · |
@@ -246,7 +246,7 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (34)
+### FAIL (44)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -332,6 +332,41 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
 - `module/e-export-002-component-single-root-clean` (twin · parse-reject)
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
+- `protect/e-protect-005-neg` (parse-reject)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/e-protect-005-pos` (parse-reject; not in the bootstrap: E-PROTECT-005)
+  - missing E-PROTECT-005
+  - severity: E-PROTECT-005 did not fire (expected error)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/handle-alias-response-e006` (parse-reject; not in the bootstrap: E-PROTECT-006)
+  - missing E-PROTECT-006
+  - severity: E-PROTECT-006 did not fire (expected error)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/handle-computed-global-response-e006` (parse-reject; not in the bootstrap: E-PROTECT-006)
+  - missing E-PROTECT-006
+  - severity: E-PROTECT-006 did not fire (expected error)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/handle-destructure-response-e006` (parse-reject; not in the bootstrap: E-PROTECT-006)
+  - missing E-PROTECT-006
+  - severity: E-PROTECT-006 did not fire (expected error)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/handle-globalthis-response-clean` (parse-reject)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/handle-globalthis-response-e006` (parse-reject; not in the bootstrap: E-PROTECT-006)
+  - missing E-PROTECT-006
+  - severity: E-PROTECT-006 did not fire (expected error)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/handle-self-response-e006` (parse-reject; not in the bootstrap: E-PROTECT-006)
+  - missing E-PROTECT-006
+  - severity: E-PROTECT-006 did not fire (expected error)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/null-body-response-clean` (parse-reject)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
+- `protect/response-header-e006` (twin · parse-reject; not in the bootstrap: E-PROTECT-006)
+  - missing E-PROTECT-006
+  - severity: E-PROTECT-006 did not fire (expected error)
+  - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
 - `protect/sse-yield-strip` (parse-reject; not in the bootstrap: I-PROTECT-STRIP-001)
   - missing I-PROTECT-STRIP-001
   - severity: I-PROTECT-STRIP-001 did not fire (expected info)
@@ -366,7 +401,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1031)
+### PASS / CODES-ONLY (1032)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -1170,6 +1205,7 @@ none
 - `parse-syntax/notin-delete` — PASS
 - `parse-syntax/notin-dynamic-key-computed` — PASS
 - `parse-syntax/notin-dynamic-key-index` — PASS
+- `parse-syntax/notin-new` — PASS
 - `parse-syntax/notin-new-word-neg` — PASS
 - `parse-syntax/notin-object-method` — PASS
 - `parse-syntax/notin-promise` — PASS
@@ -1400,7 +1436,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (480)
+### UNSUPPORTED (469)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1650,7 +1686,6 @@ none
 - `outlet/recognized-clean` — bootstrap-unsupported: `<outlet>` is a scrml structural element (§20.8), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `page/keep-alive-accepted` — twin · bootstrap-unsupported: `<page keep-alive>` is not in the bootstrap — it emits no `<outlet>` region and no route cache (§20.8.4), so the setting would be dropped
 - `parse-syntax/dynamic-key-map-neg` — bootstrap-unsupported: `map type [K: V]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
-- `parse-syntax/notin-new` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/alias-write-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/arithmetic-e006` — twin · bootstrap-unsupported: unary `+` is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2; §14.8.9 reads `+x` as arithmetic), and the expression is read, but the bootstrap cannot type it (its value is a `n
 - `protect/assign-refresh-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
@@ -1669,23 +1704,15 @@ none
 - `protect/e-pa-006-pos` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/e-protect-003-neg` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/e-protect-003-pos` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
-- `protect/e-protect-005-neg` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
-- `protect/e-protect-005-pos` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/endpoint-multikey-arm-response` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/expr-column-row-strip-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/from-upper-table-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/global-store-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
-- `protect/handle-alias-response-e006` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/handle-alias-response-json-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/handle-bound-json-exit-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
-- `protect/handle-computed-global-response-e006` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
-- `protect/handle-destructure-response-e006` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/handle-destructure-response-json-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
-- `protect/handle-globalthis-response-clean` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
-- `protect/handle-globalthis-response-e006` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/handle-globalthis-response-json-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/handle-post-header-e006` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
-- `protect/handle-self-response-e006` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/helper-mutates-param-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/hmac-constant-key-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/hoisted-loop-protected-table-not-hoisted-rt` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
@@ -1699,10 +1726,8 @@ none
 - `protect/mediated-response-passthrough` — bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/merge-rows-strip-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/nonprotected-field-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
-- `protect/null-body-response-clean` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/raw-egress-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/reduce-index-by-e006` — twin · bootstrap-unsupported: `map type [K: V]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
-- `protect/response-header-e006` — twin · bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/returning-strip-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/reveal-client-visible-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/reveal-suppresses-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
