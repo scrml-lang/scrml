@@ -9,6 +9,7 @@ The last-8 session-wrap anchors: SHA, push state, tag cut. Per-session narrative
 [`docs/changelog.md`](../changelog.md). Context: [`master-list.md`](../../master-list.md) §0.6.
 
 <!-- @generated:recent-sessions START (do not edit — `bun scripts/state.ts --write`) -->
+- `95ba38b6c` — wrap(s489): hand-off, changelog, review markers, delta-log [4365]–[4381], folded-next #2394 LOWs — **pushed**
 - `a3f7814ee` — wrap(s487): final addendum 2026-12-10 — nothing in flight; Q11–13 built; backlog snapshot in-repo — **pushed**
 - `08db0808d` — Merge pull request #2246 from scrml-lang/wrap/s486 — **pushed**
 - `7ee93046a` — Merge pull request #2215 from scrml-lang/wrap/s485 — **pushed**
@@ -16,5 +17,4 @@ The last-8 session-wrap anchors: SHA, push state, tag cut. Per-session narrative
 - `f9ece3ebe` — Merge pull request #2173 from scrml-lang/wrap/s483 — **pushed**
 - `9d9de3026` — Merge pull request #2118 from scrml-lang/wrap/s482 — **pushed**
 - `aaa95a6f0` — Merge pull request #2048 from scrml-lang/wrap/s481 — **pushed**
-- `cfebe70a0` — Merge pull request #2036 from scrml-lang/wrap/s480-addendum — **pushed**
 <!-- @generated:recent-sessions END -->
