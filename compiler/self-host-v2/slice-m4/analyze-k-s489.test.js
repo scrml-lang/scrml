@@ -158,3 +158,93 @@ describe("NIT-1: instanceKeyWhy's guards — a cell or own field named like a de
     expect(pairs(src)).toEqual(["E-ASSIGN-TARGET @@email[k] = 1"]);
   });
 });
+
+// ---- r1 (#2391 review): pins for the surviving reviewer mutants -------------------------------------------------------
+// Each test names the mutant it kills (the #2391 review's mutant table). S0 / S1 / S2: the three arm-block sites that
+// resolve a statement with its block in hand (resolveStmtIn — in plainRunBlock, armBlock, resolveArmStmts). Mutated back
+// to resolveStmt they lose the block's rebinding / field-write scan, and a local declared in the arm block is then
+// reported as "holds an object literal" for what the arm rebinds whole (or for a field it rebinds).
+const LOADF = `    type LoadError:enum = { NotFound(id: string), Timeout }\n    function load(id: string)! LoadError {\n        if (id == "x") fail LoadError.NotFound(id);\n        return 1;\n    }`;
+const FK = (pre, body) => prog(`${pre}\n    function f(k: int) -> int {\n${body}\n    }\n    <p>\${f(0)}</p>`);
+const ARM_REB = "                let o = { a: { b: 1 } };\n                o = [1, 2];\n                o[k] = 1;";
+const ARM_FLD = "                const o = { a: { b: 1 } };\n                o.a = [1, 2];\n                o.a[k] = 1;";
+// the rebinding withdraws the literal: no held-literal report; the write keeps its tape judgement; the literal reports again
+const armReb = (src) => {
+  const ps = pairs(src);
+  expect(ps).not.toContain(DK + " @[k]");
+  expect(ps).toContain("E-WRITE-NOT-GRANTED @o[k] = 1");
+  expect(ps).toContain(SC + " @{ a: { b: 1 } }");
+};
+// the field write cuts the field: no held-literal report; refused at the write; the field's literal reports again
+const armFld = (src) => {
+  const ps = pairs(src);
+  expect(ps).not.toContain(DK + " @[k]");
+  expect(ps).toContain("E-BOOTSTRAP-UNSUPPORTED @o.a[k]");
+  expect(ps).toContain(SC + " @{ b: 1 }");
+};
+describe("r1: an arm block's statements see the block's rebindings and field writes (S0 / S1 / S2)", () => {
+  test("S0 (plainRunBlock): a value-position `match` arm `{ …; lift 1; }` — probes s01 / s02", () => {
+    armReb(FK("", `        const r = match k {\n            0 :> {\n${ARM_REB}\n                lift 1;\n            },\n            _ :> 2,\n        };\n        return r;`));
+    armFld(FK("", `        const r = match k {\n            0 :> {\n${ARM_FLD}\n                lift 1;\n            },\n            _ :> 2,\n        };\n        return r;`));
+  });
+  test("S1 (armBlock): a `!{}` arm, and a failable `match`'s `.Ok` arm, whose value is used", () => {
+    armReb(FK(LOADF, `        const r = load("a") !{ _ :> {\n${ARM_REB}\n                lift 1;\n            } };\n        return r;`));
+    armFld(FK(LOADF, `        const r = load("a") !{ _ :> {\n${ARM_FLD}\n                lift 1;\n            } };\n        return r;`));
+    armReb(FK(LOADF, `        return match load("a") {\n            .Ok(v) :> {\n${ARM_REB}\n                lift v;\n            },\n            _ e :> 0\n        };`));
+    armFld(FK(LOADF, `        return match load("a") {\n            .Ok(v) :> {\n${ARM_FLD}\n                lift v;\n            },\n            _ e :> 0\n        };`));
+  });
+  test("S2 (resolveArmStmts): an arm resolved where its value is refused — a `match` inside a larger expression, a `defer` in a value arm", () => {
+    const inExpr = (inner) => FK("", `        return 1 + match k {\n            0 :> {\n${inner}\n                lift 1;\n            },\n            _ :> 2,\n        };`);
+    const deferArm = (inner) => FK("", `        const r = match k {\n            0 :> {\n                defer { k; }\n${inner}\n                lift 1;\n            },\n            _ :> 2,\n        };\n        return r;`);
+    const deferBang = (inner) => FK(LOADF, `        const r = load("a") !{ _ :> {\n                defer { k; }\n${inner}\n                lift 1;\n            } };\n        return r;`);
+    for (const mk of [inExpr, deferArm, deferBang]) {
+      armReb(mk(ARM_REB));
+      armFld(mk(ARM_FLD));
+    }
+  });
+});
+
+describe("r1: the reflection writes and a string key (V1 / V2 / V3)", () => {
+  const reflectCut = (call) => {
+    const src = FN(`        const o = { a: { b: 1 } };\n        ${call};\n        o.a[k] = 1;`);
+    const ps = pairs(src);
+    expect(ps).not.toContain(DK + " @[k]");
+    expect(ps).toContain("E-LOGIC-EXECUTABLE-SINK @o.a[k] = 1");
+    expect(ps).toContain(SC + " @{ b: 1 }");
+  };
+  test("V1: `Object.defineProperty(o, …)` cuts every field", () => {
+    reflectCut(`Object.defineProperty(o, "a", { value: [1] })`);
+  });
+  test("V2: `Reflect.set(o, …)` and `Reflect.defineProperty(o, …)` cut every field", () => {
+    reflectCut(`Reflect.set(o, "a", [1])`);
+    reflectCut(`Reflect.defineProperty(o, "a", { value: [1] })`);
+  });
+  test("control: a reflection READ (`Reflect.get`) cuts nothing — `o.a[k] = 1` is still the held literal's write", () => {
+    expect(pairs(FN(`        const o = { a: { b: 1 } };\n        const z = Reflect.get(o, "a");\n        o.a[k] = 1;`))).toContain(DK + " @[k]");
+  });
+  test("V3: a string-key write `o[\"a\"] = …` cuts only `a` — `o.c` is still followed (control), `o.a` is not", () => {
+    const keep = FN(`        const o = { a: { b: 1 }, c: { d: 1 } };\n        o["a"] = [1];\n        o.c[k] = 1;`);
+    expect(pairs(keep)).toContain(DK + " @[k]");
+    expect(pairs(keep)).not.toContain(SC + " @{ d: 1 }");
+    const cut = FN(`        const o = { a: { b: 1 }, c: { d: 1 } };\n        o["a"] = [1];\n        o.a[k] = 1;`);
+    expect(pairs(cut)).not.toContain(DK + " @[k]");
+    expect(pairs(cut)).toContain("E-LOGIC-EXECUTABLE-SINK @o.a[k] = 1");
+  });
+});
+
+describe("r1: a handler alias of a run's constant (V5 / V6)", () => {
+  test("V5 (probe q12): a handler `let o = [1, 2]` shadowing the run's `const o = {}` — the alias holds the handler's tape, not the constant", () => {
+    for (const decl of ["let o = [1, 2];", "const o = [1, 2];"]) {
+      const src = H("const o = {};", `${decl} const p = o; p[@v] = 1;`);
+      expect(pairs(src)).toEqual([SC + " @{}", "E-WRITE-NOT-GRANTED @p[@v] = 1"]);
+      for (const d of errs(src)) expect(d.message).not.toContain("holds an object literal");
+    }
+  });
+  test("V6: a constant imported from another file is not followed (`c.file != env.file`) — its writes there are out of view", () => {
+    const lib = "${\n    export const o = {};\n}\n";
+    const app = `<program>\n\${\n    import { o } from "./lib.scrml";\n}\n    let <v:int=1/>\n    <button onclick=\${ const p = o; p[@v] = 1; }>x</button>\n    <p>\${@v}</p>\n</program>\n`;
+    const r = frontEnd(mods, [{ path: "lib.scrml", src: lib }, { path: ENTRY, src: app }], ENTRY).diags.filter((d) => d.severity === "Error");
+    expect(r.map((d) => d.code)).toEqual([SC, "E-WRITE-NOT-GRANTED"]);
+    for (const d of r) expect(d.message).not.toContain("holds an object literal");
+  });
+});
