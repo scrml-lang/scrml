@@ -1,0 +1,13 @@
+<program>
+    function total(a: int, b: int) -> int {
+        const arguments = a + b;
+        return a + b;
+    }
+    function count(arguments: int) -> int {
+        return 1;
+    }
+    function arguments() -> int {
+        return 1;
+    }
+    <p>${total(1, 2)} ${count(3)}</p>
+</program>
