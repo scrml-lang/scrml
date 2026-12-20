@@ -1602,6 +1602,8 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
   // s489-fix-s66-fu3-r4 (r3 HIGH-2): the region start of any file (`regions`), for the r1 closer rule; every `)` that
   // popped an opener (ascending), a cursor into them, and the last of them a line-local literal holds
   const rAll = regionStartLookup(misread ? misread.regions : regions);
+  // s489-fix-s66-fu3-r5: the same, -1 for an offset in NO region of a file whose regions are known (none known: 0)
+  const rIn = regionStartLookup(misread ? misread.regions : regions, -1);
   const pops = [];
   let pq = 0;
   let litPopAt = -1;
@@ -1632,6 +1634,19 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
     return blStarts[p];
   };
   const maybeLit = (p, ra, ch) => lineLit()[p] === 1 || lastSlashSlash(p) >= ra || !blanked().ok || (blanked().t[p] !== ch && (blStart(p) >= ra || blStart(p) < 0)) || mlStart()[p] >= ra;
+  // ...is there a character that can START or END a literal / comment / markup strictly between `a` and `b`
+  // (`"` `'` `` ` `` `/` — a regex, `//`, `/*`, `*\/`, a closing tag — `$` `{` `}` — a template's `${…}` — `<` `>` —
+  // markup — or a line terminator — a `//` comment's end)? With none, `text[a]` and `text[b]` are both code or both
+  // in ONE literal: a literal holding one of them and not the other would have to start or end between them, at
+  // such a character. Made once (a prefix count); linear.
+  let ldelims = null;
+  const litDelimBetween = (a, b) => {
+    if (!ldelims) {
+      ldelims = new Uint32Array(text.length + 1);
+      for (let p = 0; p < text.length; p++) ldelims[p + 1] = ldelims[p] + ("\"'`/${}<>\n\r  ".includes(text[p]) ? 1 : 0);
+    }
+    return ldelims[b] - ldelims[a + 1] > 0;
+  };
   // ...and is there such a paren from `a` to `b` (inclusive)? A prefix count over every paren, each asked with its
   // own region's start (the paren of one region as the closer: the same start). Made once; linear.
   let litParens = null;
@@ -1682,9 +1697,19 @@ function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, 
     // the region (`slashSlashBefore`, as the r1 rule asks): so whenever the r1 rule below fires, this one has —
     // with the region's start AND the stack top, forced — and the r1 rule's own choices can only repeat it (r4
     // LOW-1: its `litPopAt >= ra` / `top < ra` limbs no longer decide anything).
-    if (kRaw >= 0) {
-      const ra = rAll(i);
-      if (kRaw < ra || slashSlashBefore(kRaw) || litParenIn(kRaw, i)) {
+    // The rule is the PA's "inside a code region": a closer in NO region of a file whose regions are known is in
+    // text impl#1 parses as no code — markup text, a comment between top-level declarations (`// name(ReqShape)
+    // -> M` before a `<program>` child, examples/32-external-api) — so no arm of it binds anything; it reads as
+    // before (the base reading, which reads such text anyway). Regions unknown: the whole text is one region.
+    // A group with no literal delimiter strictly inside it (`litDelimBetween`: `()`, `(n)`, `(a, b)`) is never
+    // misread: its raw opener and closer are both code — then so is every paren between them (a literal there would
+    // start after the code opener, at a delimiter), and the raw pairing IS the true one — or both in one literal (no
+    // group of code at all). The readings are asked only about a group that holds a delimiter (corpus: a lambda's
+    // `()` that `blankCodeText` blanked as a closing tag's "regex" in lifted markup — conformance
+    // component-scope-lift-nested-write — is no misread group).
+    const ra = kRaw >= 0 ? rIn(i) : -1;
+    if (ra >= 0) {
+      if (kRaw < ra || slashSlashBefore(kRaw) || (litDelimBetween(kRaw, i) && litParenIn(kRaw, i))) {
         ks.push(ra);
         if (opens.length > 0) ks.push(opens[opens.length - 1]);
         forced = true;
@@ -2018,11 +2043,11 @@ export function blankerMisread(src, ast, why = null) {
 
 /**
  * The start of the OUTERMOST code region holding offset I (s489-fix-s66-fu3-r3), over REGIONS (`[start, end)`
- * pairs, `blankerMisread`'s `why.regions`; null — unknown — or I in none: 0). A group of code impl#1 holds lies in
- * one region, so its opener is at or after this. Overlapping regions are merged (an earlier start only reads more).
- * Returns a lookup; building it sorts the regions, each lookup is a binary search.
+ * pairs, `blankerMisread`'s `why.regions`; null — unknown — : 0; I in none: NONE, default 0). A group of code impl#1
+ * holds lies in one region, so its opener is at or after this. Overlapping regions are merged (an earlier start only
+ * reads more). Returns a lookup; building it sorts the regions, each lookup is a binary search.
  */
-function regionStartLookup(regions) {
+function regionStartLookup(regions, none = 0) {
   if (!regions || regions.length === 0) return () => 0;
   const merged = [];
   for (const [s, e] of [...regions].sort((x, y) => x[0] - y[0])) {
@@ -2033,7 +2058,7 @@ function regionStartLookup(regions) {
   return (i) => {
     let lo = 0, hi = merged.length - 1, at = -1;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (merged[mid][0] <= i) { at = mid; lo = mid + 1; } else hi = mid - 1; }
-    return at >= 0 && i < merged[at][1] ? merged[at][0] : 0;
+    return at >= 0 && i < merged[at][1] ? merged[at][0] : none;
   };
 }
 

@@ -5557,16 +5557,6 @@ describe("§38l #2325 r7 — the superset reading is one token scan: every name 
         }
         continue;
       }
-      // s489-fix-s66-fu3-r5: `(a, v) =>` in a string — a closer a literal holds, followed by an arrow, is read
-      // fail-closed by the class-closing rule (any reading calling a closer literal spans its group from the
-      // region's start): refused as an arm binder, which folds the hidden-declaration blocker (one per cell)
-      if (label === "arrow_params") {
-        for (const twin of [false, true]) {
-          const r = run(H(d), twin);
-          expect([label, twin, /<v[:=]/.test(r.output), reasons(r)]).toEqual([label, twin, false, expect.stringContaining("(line 4: a match / error-arm binder)")]);
-        }
-        continue;
-      }
       refused(label, H(d));
     }
   }, 30000);
@@ -6384,13 +6374,7 @@ describe("§38q s489-fix-s66-fu3-r1 — misread targets after a non-`\\n` break,
       // (`__scrml_match_…((s, s), "(a, v) => 1 …")`: the closer IS in a literal)
       arrow_param_in_call: "g((v) => 1); return 1",
       product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
-    })) for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) {
-      // s489-fix-s66-fu3-r5: a HANDLER body is text impl#1 holds lowered — `__scrml_match_…((s, s), "(a, v) => 1 …")`:
-      // the product arm's closer is in a string, and the class-closing rule reads a group whose closer any reading
-      // calls literal fail-closed (from the region's start). Refused — the product arm DOES bind `v` (§6.1.3)
-      if (label === "product_fat" && (c === "handler" || c === "markup glob handler")) refused(`${c}: ${label}`, CTX[c](s), "`v`");
-      else written(`${c}: ${label}`, CTX[c](s));
-    }
+    })) for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) written(`${c}: ${label}`, CTX[c](s));
     // a node-held body (the tree is the reader): `||` is no or-pattern bar; a guard-like text in a string is not
     // reached — s489-fix-s66-fu3-r2: unless the whole-file blanked reading MISREAD the file (`blankerMisread`), where
     // every guard reaches its arrow (fail closed for the whole file — the r1 line-local mask is gone)
@@ -6506,11 +6490,7 @@ describe("§38r s489-fix-s66-fu3-r2 — a misread whole-file reading reads every
       arrow_param_in_call: "g((v) => 1); return 1",
       product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
       or_or: "return match s { .A :> g(v) || s else :> 0 }",
-    })) for (const [c, wrap] of Object.entries({ N, M, R })) {
-      // s489-fix-s66-fu3-r5: R is a handler — its lowered product arm's closer is in a string (§38q (2)–(4)): refused
-      if (label === "product_fat" && c === "R") refused(`${c}: ${label}`, wrap(s), "`v`");
-      else written(`${c}: ${label}`, wrap(s));
-    }
+    })) for (const [c, wrap] of Object.entries({ N, M, R })) written(`${c}: ${label}`, wrap(s));
   }, 300000);
 
   test("LOW: a comment between an arm's variant and its group / run (`.Some/* c */(v) =>`) — every context", () => {
@@ -6904,5 +6884,21 @@ describe("§38u s489-fix-s66-fu3-r5 — the class-closing rule: any reading's li
       markup_tick: P("<p>a ` tick</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, w) :> 1 else :> 0 } } }"),
       markup_glob: P("<p>see src/*.js</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, w) :> 1 else :> 0 } } }"),
     })) written(label, src);
+  }, 300000);
+
+  test("(5) the corpus narrowings: a closer in NO code region; a group with no literal delimiter inside", () => {
+    // a `//` comment between top-level declarations is in no code region (examples/14-mario-state-machine,
+    // examples/32-external-api): its `.Mushroom(n) =>` / `name(ReqShape) -> M` is no arm, so no span from the file's
+    // start reads the cell `<v>`'s own declaration line
+    written("comment between declarations, fat", "<program>\n<v> = 1\n<p>${@v}</p>\n// e.g. `match p { .Mushroom(n) => … }`\n${ function h(s) { return 1 } }\n</program>\n");
+    written("comment between declarations, thin", "<program>\n<v> = 1\n// each endpoint:\n//   name(ReqShape) -> M\n<p>${@v}</p>\n</program>\n");
+    // the conformance case component-scope-lift-nested-write: `blankCodeText` reads lifted markup's `</button>` as a
+    // regex that blanks a lambda's `()` — an empty group holds no delimiter, so it is no misread group
+    for (const twin of [false, true]) {
+      const r = run("<program>\n<v> = 7\n<o> = \"\"\nconst C = <div class=\"c\" props={ bind n: number }>\n    ${ lift <div class=\"in\">${ let n = 0 }<button class=\"w\" onclick=${() => n = 9}>w</button><button class=\"r\" onclick=${() => @o = String(n)}>r</button></div>; }\n</>\n<C bind:n=@v/>\n<p id=\"o\">${@v}/${@o}</p>\n</program>\n", twin);
+      expect([twin, reasons(r)]).toEqual([twin, expect.not.stringContaining(ARM)]);
+    }
+    // ...while a group WITH a delimiter inside, in the same misread, is read fail-closed
+    refused("lifted closing tag, delimiter in the group", P("${ function h(s) { lift <div><b>x</b></div>; return match s { .Pair(v, \"(\") :> 1 else :> 0 } } }"));
   }, 300000);
 });
