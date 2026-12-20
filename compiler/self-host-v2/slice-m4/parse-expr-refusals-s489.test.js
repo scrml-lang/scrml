@@ -27,6 +27,10 @@ let mods;
 beforeAll(() => { ({ mods } = loadM2()); }, { timeout: 120000 });
 
 const UNS = "E-BOOTSTRAP-UNSUPPORTED";
+// s489-parse-g: §7.2.1 Amendment S489 codes the parser now reports for `void` / `delete`
+const VOID = "E-VOID-NOT-IN-SCRML";
+const DEL = "E-DELETE-NOT-IN-SCRML";
+const codeOf = (tok) => (tok === "void" ? VOID : tok === "delete" ? DEL : UNS);
 const errs = (src) => frontEnd(mods, [{ path: "app.scrml", src }], "app.scrml").diags.filter((d) => d.severity === "Error");
 const shown = (src) => errs(src).map((d) => d.code + "@" + src.slice(d.span.start, d.span.end));
 
@@ -45,8 +49,8 @@ const POS = {
 const CASES = [
   ["+n", "+@k", "+", "unary `+` is not in the bootstrap yet"],
   ["+n * 2", "+@k * 2", "+", "unary `+` is not in the bootstrap yet"],
-  ["delete xs[0]", "delete @k", "delete", "the `delete` operator is not in the bootstrap"],
-  ["void 0", "void @k", "void", "the `void` operator is not in the bootstrap"],
+  ["delete xs[0]", "delete @k", "delete", "the unary `delete` operator is not scrml (§7.2.1)"],
+  ["void 0", "void @k", "void", "the unary `void` operator is not scrml (§7.2.1)"],
   ["new Date()", "new Date()", "new", "`new X(…)` (App. D) is not in the bootstrap yet"],
   ["new Intl.NumberFormat(\"en\").format(n)", "new Map", "new", "`new X(…)` (App. D) is not in the bootstrap yet"],
   ["/a+b/gi", "/a/", null, "a regular-expression literal"],
@@ -62,9 +66,10 @@ describe("each construct is read and refused ONCE, at the construct, by name (§
       test(`${pn}: \`${e}\``, () => {
         const src = mk(e);
         const es = errs(src);
-        expect(es.map((d) => d.code)).toEqual([UNS]);
+        // s489-parse-g: `delete` / `void` carry their §7.2.1 Amendment S489 codes (PERMANENT, not INTERIM)
+        expect(es.map((d) => d.code)).toEqual([codeOf(tokText)]);
         expect(es[0].message).toContain(frag);
-        expect(es[0].message).toContain("INTERIM");
+        if (codeOf(tokText) === UNS) expect(es[0].message).toContain("INTERIM");
         const at = src.slice(es[0].span.start, es[0].span.end);
         if (tokText === null) expect(at).toMatch(/^\/.+\/[a-z]*$/);
         else expect(at).toBe(tokText);
@@ -88,7 +93,7 @@ describe("the program around the construct parses as written (precedence and ext
   for (const [e, at, why] of outside) {
     test(`\`${e}\` — ${why}`, () => {
       const src = fnBody(`const v = ${e};`);
-      expect(shown(src).sort()).toEqual([UNS + "@" + at, "E-SCOPE-001@zz"].sort());
+      expect(shown(src).sort()).toEqual([codeOf(at) + "@" + at, "E-SCOPE-001@zz"].sort());
     });
   }
   // inside the refused operand nothing is judged (a Recovered placeholder): one report, not two
@@ -97,12 +102,12 @@ describe("the program around the construct parses as written (precedence and ext
   ];
   for (const e of inside) {
     test(`\`${e}\` — the operand is not judged`, () => {
-      expect(errs(fnBody(`const v = ${e};`)).map((d) => d.code)).toEqual([UNS]);
+      expect(errs(fnBody(`const v = ${e};`)).map((d) => d.code)).toEqual([codeOf(e.split(" ")[0])]);
     });
   }
   test("`+ +n`, `void void 0`: each operator is its own report", () => {
     expect(shown(fnBody("const v = + +n;"))).toEqual([UNS + "@+", UNS + "@+"]);
-    expect(shown(fnBody("const v = void void 0;"))).toEqual([UNS + "@void", UNS + "@void"]);
+    expect(shown(fnBody("const v = void void 0;"))).toEqual([VOID + "@void", VOID + "@void"]);
   });
   test("two spreads in one call: one report, at the first `...`", () => {
     const src = fnBody("const v = g(...xs, ...xs);");
@@ -115,7 +120,7 @@ describe("the program around the construct parses as written (precedence and ext
   });
   test("the conformance shapes: `b: +u.pin` beside other arithmetic, `delete c[k];` in a loop body", () => {
     expect(shown(fnBody("const o = [n * 1, +n, n - 0];"))).toEqual([UNS + "@+"]);
-    expect(shown(fnBody("for (const k of xs) {\n    delete xs[k];\n  }"))).toEqual([UNS + "@delete"]);
+    expect(shown(fnBody("for (const k of xs) {\n    delete xs[k];\n  }"))).toEqual([DEL + "@delete"]);
   });
 });
 
@@ -207,7 +212,7 @@ describe("r1 F1 — a construct refusal does not turn a body-top prose line into
   for (const [line, at] of code) {
     test(`code keeps its named refusal: \`${line}\``, () => {
       const s = shown(top(line));
-      expect(s).toContain(UNS + "@" + at);
+      expect(s).toContain(codeOf(at) + "@" + at);
       expect(s.filter((x) => x.startsWith(UDT))).toEqual([]);
     });
   }
