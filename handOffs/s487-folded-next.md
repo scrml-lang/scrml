@@ -423,3 +423,9 @@ Audit key: [LANDED ref] done on main; [IN-FLIGHT #N] covered by an open PR (#229
 - NIT-1 E-NEW message suggests `map` even when user `type Map` shadows — use general forms.
 - NIT-2 `new Map<string,int>()` cascade after E-NEW; `Promise<>` extra parse errors.
 - g-boot-new-meta-free-callee-s489: `new` in ^{} → E-NEW where SPEC says E-META-001 (INTERIM).
+
+### OPEN — #2394 review LOWs (S489, s489-analyze-l; all message-level, program still refused)
+- L5/L6: pin `const O = globalThis.Object; O.assign(o, …)` and `Object.defineProperties(o, …)` (mutants R5, R9 survive).
+- L4: an alias of `Object` / `Object.assign` in an enclosing block or file scope (`${ const AS = Object.assign; }`) keeps the "holds an object literal" claim — objCutBlock counts only `o`'s declaring block; narrow the "reachable under any name" comment or count enclosing scopes; record in known-gaps g-boot-dynamic-key-s489.
+- L1/L2/L3: a field named `Object` (`o.Object`) or a parameter `Object` counted as a root (over-cut, loses the dynamic-key code); `Object?.keys` not counted as a read step.
+- N1/N2: spread / optional call of a writer, `delete o.a`, `Reflect.deleteProperty`, `Object.setPrototypeOf`, `__defineGetter__` keep the claim.

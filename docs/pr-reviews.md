@@ -3250,3 +3250,7 @@ Each `probe=` names the reviewed head of every round and the report path. Where 
 <!-- @review pr=2385 verdict=CLEAN by=S489-bryan date=2026-12-19 probe=S239 adversarial 1dbc3cab5; conf 2,102 verdicts identical; 40 probes base/head 0 newly accepted; beyond-brief struct-cell receivers SPEC-consistent (§34 row, §66.8) keep; mutants 3/8 + J12/J16 equivalent -->
 <!-- @review pr=2388 verdict=CLEAN by=S489-bryan date=2026-12-20 probe=PA-diff (SPEC/ledger/conformance/known-gaps only) dce238b40; impl#1 per-case identical; bootstrap 1 flip UNSUPPORTED→NOT-TWINNED; retired-forms-lint --base-ref PASS; 4 HARD rows detector:null INTERIM (debt in stdlib/samples/examples) -->
 <!-- @review pr=2386 verdict=CLEAN by=S489-bryan date=2026-12-20 probe=S239 adversarial a8469b5ff; 122 probes 0 newly accepted/refused, clean-side AST+core byte-identical; conf PASS 1032 FAIL 45 CRASH 0 (notin-new →PASS, 11 protect UNSUPPORTED→FAIL keep); mutants 15/17 -->
+<!-- @review pr=2391 verdict=CLEAN by=S489-bryan date=2026-12-20 probe=r1-PA-diff-verified(tests+comment+known-gaps;S239-r0-FIX-ROUND-light) -->
+<!-- @review pr=2393 verdict=FIX-ROUND by=S489-bryan date=2026-12-20 probe=S239-r0(HIGH-1 template-slot new in ^{} accepted) -->
+<!-- @review pr=2368 verdict=FIX-ROUND by=S489-bryan date=2026-12-20 probe=S239-r5(HIGH regex-after-control; HIGH test-body outside regions) -->
+<!-- @review pr=2394 verdict=CLEAN by=S489-bryan date=2026-12-20 probe=S239-r0(corpus 5603 0 change; LOWs L1-L6 to folded-next) -->
