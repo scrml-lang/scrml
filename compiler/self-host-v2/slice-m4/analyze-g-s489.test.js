@@ -93,19 +93,21 @@ describe("a declaration's instance in markup text is E-TEXT-NON-PRIMITIVE (§14.
 describe("only a bare `single` is the modifier; a valued `single=` is refused and makes nothing single", () => {
   const VAL = "`single=` — `single` is a bare modifier and takes no value (§66.13.3)";
   test("`<cfg:struct single=\"false\"><sub:struct single><engine/></></>`: no E-DECL-SINGLE-REDUNDANT; the valued word is still refused", () => {
-    const src = prog("<cfg:struct single=\"false\">\n<sub:struct single>\n<engine/>\n</>\n</>\n<p>x</p>");
+    // s489 lane s489-analyze-i: at the top level — a `<program>`-body `:struct` cell is one value since S489
+    // (ruling:user-voice-scrml.md-S489-program-cell-single), so the multi-instance owner is written outside it
+    const src = "<cfg:struct single=\"false\">\n<sub:struct single>\n<engine/>\n</>\n</>\n" + prog("<p>x</p>");
     const r = errs(src);
     expect(r.map((d) => d.code)).not.toContain(R);
     const val = r.filter((d) => d.code === U && d.message.includes(VAL));
     expect(val.length).toBe(1);
-    expect(lineOf(src, val[0])).toBe(2);
+    expect(lineOf(src, val[0])).toBe(1);
     // `<sub … single>` inside the multi-instance `<cfg>`: analyze agrees with parse
     const sub = r.filter((d) => d.code === E && d.message.includes("`<sub … single>` is a `single` declaration inside the multi-instance declaration `<cfg>`"));
     expect(sub.length).toBe(1);
   });
   test("`single=\"false\"` / `single=false` on the outer declaration: the inner bare `single` is E-COMPONENT-ENGINE-SCOPE, not E-DECL-SINGLE-REDUNDANT", () => {
     for (const v of ["single=\"false\"", "single=false"]) {
-      const src = prog(`<cfg:struct ${v}>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n<p>x</p>`);
+      const src = `<cfg:struct ${v}>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n` + prog("<p>x</p>");
       expect(codes(src)).toEqual([U, E, U]);
       expect(errs(src)[0].message).toContain(VAL);
     }
@@ -117,7 +119,9 @@ describe("only a bare `single` is the modifier; a valued `single=` is refused an
   });
   test("controls — bare `single` in bare `single` is E-DECL-SINGLE-REDUNDANT; bare in multi is E-COMPONENT-ENGINE-SCOPE", () => {
     expect(codes(prog("<cfg:struct single>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n<p>x</p>"))).toEqual([R, U]);
-    expect(codes(prog("<cfg:struct>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n<p>x</p>"))).toEqual([E, U]);
+    expect(codes("<cfg:struct>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n" + prog("<p>x</p>"))).toEqual([E, U]);
+    // s489 lane s489-analyze-i — the same in a `<program>` body: a program cell is one value (S489), so redundant
+    expect(codes(prog("<cfg:struct>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n<p>x</p>"))).toEqual([R, U]);
   });
 });
 
@@ -126,19 +130,20 @@ describe("only a bare `single` is the modifier; a valued `single=` is refused an
 // owner (#2359: "the `<cfg>` on line N").
 describe("a same-named `single` field names its multi-instance owner by line", () => {
   test("depth 1", () => {
-    const src = prog("<cfg:struct>\n<cfg:struct single>\nlet <n:int=0/>\n</>\n</>\n<p>x</p>");
+    // s489 lane s489-analyze-i: the multi-instance owner at the top level (a program-body `:struct` cell is one value)
+    const src = "<cfg:struct>\n<cfg:struct single>\nlet <n:int=0/>\n</>\n</>\n" + prog("<p>x</p>");
     const r = errs(src).filter((d) => d.code === E);
     expect(r.length).toBe(1);
-    expect(r[0].message).toContain("`<cfg … single>` is a `single` declaration inside the `<cfg>` on line 2, a multi-instance declaration — every `<cfg>` instance would share one `cfg`");
+    expect(r[0].message).toContain("`<cfg … single>` is a `single` declaration inside the `<cfg>` on line 1, a multi-instance declaration — every `<cfg>` instance would share one `cfg`");
   });
   test("below a field (depth 2)", () => {
-    const src = prog("<x:struct>\nlet <k:int=0/>\n</>\n<cfg:struct>\n<a:struct>\n<cfg:struct single>\nlet <n:int=0/>\n</>\n</>\n</>\n<p>x</p>");
+    const src = "<x:struct>\nlet <k:int=0/>\n</>\n<cfg:struct>\n<a:struct>\n<cfg:struct single>\nlet <n:int=0/>\n</>\n</>\n</>\n" + prog("<p>x</p>");
     const r = errs(src).filter((d) => d.code === E);
     expect(r.length).toBe(1);
-    expect(r[0].message).toContain("`<cfg … single>` is a `single` declaration inside the `<cfg>` on line 5, a multi-instance declaration (below its field `a`)");
+    expect(r[0].message).toContain("`<cfg … single>` is a `single` declaration inside the `<cfg>` on line 4, a multi-instance declaration (below its field `a`)");
   });
   test("control — different names keep the wording without a line", () => {
-    const m = errs(prog("<cfg:struct>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n<p>x</p>")).filter((d) => d.code === E)[0].message;
+    const m = errs("<cfg:struct>\n<sub:struct single>\nlet <n:int=0/>\n</>\n</>\n" + prog("<p>x</p>")).filter((d) => d.code === E)[0].message;
     expect(m).toContain("inside the multi-instance declaration `<cfg>` — every `<cfg>` instance would share one `sub`");
     expect(m).not.toContain(" on line ");
   });
@@ -213,10 +218,12 @@ describe("r1: the E-TEXT-NON-PRIMITIVE wording for a declaration's instance name
     const q = errs("type Other:enum = { A, B }\n<count:int=0 step:int=1/>\n" + prog("${ fn f(v: count) -> bool { return v == .A; } }\n<p>x</p>"));
     expect(q.map((d) => d.code)).toEqual(["E-DECL-OWN-VALUE-BESIDE-FIELDS", "E-EQ-001"]);
     expect(q[1].message).toContain("compare a field (`@count.step == …`)");
-    // an own value and nothing else (`<cnt:int=0/>`, a parameter typed as it): no field to name — never `cnt`
+    // an own value and nothing else (`<cnt:int=0/>`, a parameter typed as it): s489 lane s489-analyze-i — §66.8.1
+    // (S489, ruling:user-voice-scrml.md-S489-own-value-param-type) "a parameter, or any value, typed by it has the own
+    // value's type": `v` is an `int` / a unit `Phase`, each with one honest text, so the slot is clean (it was
+    // E-TEXT-NON-PRIMITIVE "an instance of `<cnt>`" before the ruling)
     for (const [d, n] of [["<cnt:int=0/>\n", "cnt"], ["type Phase:enum = { Idle, Done }\n<comp:Phase=.Idle>\n<Idle rule=.Done/>\n<Done rule=.Idle/>\n</>\n", "comp"]]) {
-      const m = txt(d + prog(`\${ fn f(v: ${n}) -> string { return \`v=\${v}\`; } }\n<p>x</p>`));
-      expect(m).toContain("Interpolate one of its fields, a `scrml:format` call");
+      expect(codes(d + prog(`\${ fn f(v: ${n}) -> string { return \`v=\${v}\`; } }\n<p>x</p>`))).toEqual([]);
     }
   });
   test("control — a `type P:struct` value keeps the struct wording in both sinks", () => {
