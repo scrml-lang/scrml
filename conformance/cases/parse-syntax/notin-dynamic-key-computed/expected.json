@@ -1,0 +1,27 @@
+{
+  "id": "parse-syntax-notin-dynamic-key-computed",
+  "description": "§14.3 (Amendment S489-b): a computed key in an object literal (`{ [k]: 1 }`) is E-PARSE-OBJECT, once — an object literal is a struct value built by field name, and a key computed at run time names no field; dynamic keys use a `map` (§59). Built on the bootstrap; impl#1 compiles it (g-impl1-dynamic-key-accepted-s489, carried).",
+  "language-version": "1.0",
+  "spec": "§14.3",
+  "provenance": "ruling:user-voice-scrml.md-S489-dynamic-keys-map",
+  "rationale": "Owner, verbatim: \"I gotta say, I don't like any of these questions. new, promise, these are javascript messes\" / \"yes, and rewrite the rest as scrml examples\" (restatement: \"dynamic keys go in a `map`\"). §14.3: \"A computed key in an object literal — `{ [k]: v }`, `{ [a + b]: v }` — SHALL be a compile error, **`E-PARSE-OBJECT`**, reported at the key's `[`.\"",
+  "expect": {
+    "codes": [
+      "E-PARSE-OBJECT"
+    ],
+    "codeCounts": {
+      "E-PARSE-OBJECT": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-dynamic-key-accepted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PARSE-OBJECT' fired 0 time(s), expected exactly 1",
+          "missing:E-PARSE-OBJECT"
+        ]
+      }
+    }
+  }
+}

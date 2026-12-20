@@ -5,7 +5,8 @@
   <db src="app.db" protect="passwordHash" tables="users">
     function getUser(id) {
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
-      return { [u.passwordHash]: 1 };
+      const o: [string: int] = [:];
+      return o.insert(u.passwordHash, 1);
     }
   </db>
   <user>: asIs = not

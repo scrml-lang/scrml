@@ -6619,6 +6619,9 @@ describe("§38s s489-fix-s66-fu3-r3 — the r1 and r2 misread readings as a unio
     const MP = (s) => P(`<p>a /* b (see</p>\n\${ function h(s) { ${s} } }`);
     refused("markup paren: lc_close_open", MP("return match s {\n  .Pair(v, // )(\n    w) :> 1\n  else :> 0\n}"));
     refused("markup paren: close_open_fat", MP("return match s { .Pair(v, \")(\") => 1 else => 0 }"));
+    // ...where the misread (a markup apostrophe's string) leaves the arm's own closer unblanked — kills "only a
+    // whole-stack emptying is suspect"
+    refused("markup paren + apostrophe: close_open_fat", P("<p>(it's</p><i>${ function h(s) { return match s { .Pair(v, \")(\") => 1 else => 0 } } } x'</i>"));
   }, 300000);
 
   test("(4) MED-3 control: a suspect emptying in an EARLIER code region does not bound a later region's groups", () => {

@@ -1,0 +1,31 @@
+{
+  "id": "parse-syntax-notin-promise",
+  "description": "§7.2.1 (Amendment S489), §13.1: the host global `Promise` as a value (`Promise.resolve(1)`) is refused under E-PROMISE-NOT-IN-SCRML, once, at `Promise`. scrml has nothing to write instead: the compiler manages asynchrony (§13.2). Nominal / not yet emitted by either implementation: the bootstrap refuses it under another code (g-boot-notin-codes-s489, open, a bootstrap FAIL until the switch lands); impl#1 is carried (g-promise-not-rejected-despite-13-1). The scrml form of the same program compiles clean on both (measured S489).",
+  "language-version": "1.0",
+  "spec": "§7.2.1, §13.1",
+  "provenance": "ruling:user-voice-scrml.md-S440-JS-WAT-decisions-4-12-#4",
+  "rationale": "S440 JS-WAT ruling #4 (verbatim): \"reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`, `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` / `new Promise` / `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt literals (until designed).\" §13.1: \"The developer SHALL NOT write `async`, `await`, `Promise`, `Promise.all` …\". Amendment S489 table: \"the host global `Promise` as a value … | `E-PROMISE-NOT-IN-SCRML` | the name `Promise`\".",
+  "expect": {
+    "codes": [
+      "E-PROMISE-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-BOOTSTRAP-UNSUPPORTED",
+      "E-SCOPE-001"
+    ],
+    "codeCounts": {
+      "E-PROMISE-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-promise-not-rejected-despite-13-1",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PROMISE-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "missing:E-PROMISE-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}

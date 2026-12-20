@@ -1,6 +1,6 @@
 {
   "id": "protect-lookup-keys-e006",
-  "description": "§14.8.9 S441 round 4 (F1) — `Object.keys(L[c])` over a table whose entries are keyed by characters rebuilds the hash. E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 4 (F1) — `Object.keys(L[c])` over a table whose entries are keyed by characters rebuilds the hash. E-PROTECT-006. S489-b (lane s489-spec-rulings): the character-keyed table is now a `map` of one-key maps (`L = L.insert(c, none.insert(c, 1))`, read `L.getOr(c, none).keys()[0]`) — a run-time-keyed object is not scrml (ruling:user-voice-scrml.md-S489-dynamic-keys-map, §14.3), and `.keys()` on a lookup keyed by the secret is the map form of `Object.keys(L[c])` (§14.8.9 \"Keys are data\", S489-b note: a lookup keyed by a protected value is protected all the way down, its `.keys()` included). The expected code is unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",

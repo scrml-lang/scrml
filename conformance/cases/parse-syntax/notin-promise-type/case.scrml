@@ -1,0 +1,8 @@
+<program>
+    function one(n: int) -> int {
+        // retired-ok: rhs-decl — `Promise<int> = n` is a type annotation (the case's subject), not a `<x> = v` cell
+        const p: Promise<int> = n;
+        return n;
+    }
+    <p>${one(1)}</p>
+</program>

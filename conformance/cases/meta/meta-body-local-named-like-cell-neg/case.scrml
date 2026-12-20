@@ -1,0 +1,7 @@
+// §22.3 / §22.12 (S489) — a `^{}` body-local may reuse a cell's name: the body runs in the meta scope, where the
+// cell is read only as `@v`. (Before S489 — Amendment S488, Q7 — this was E-NAME-COLLIDES-STATE.)
+<program>
+    let <v:string="x"/>
+    <div id="o">^{ let v = "a"; meta.emit("<p>" + v + "</p>"); }</div>
+    <p>${@v}</p>
+</program>

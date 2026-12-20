@@ -1,6 +1,6 @@
 {
   "id": "protect-computed-key-e006",
-  "description": "§14.8.9 S441 round 3 (N1) — the protected column used as an object KEY (`{ [u.passwordHash]: 1 }`) serializes verbatim as `{\"SECRET-HASH-123\":1}`. The key's provenance is carried into the container: E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 3 (N1) — the protected column used as an object KEY (`{ [u.passwordHash]: 1 }`) serializes verbatim as `{\"SECRET-HASH-123\":1}`. The key's provenance is carried into the container: E-PROTECT-006. S489 (lane s489-conf-stale4) rewrote it as an index write; S489-b replaces that too: §14.8.9 / the §34 E-PROTECT-006 row: \"A protected value used as an object KEY, or as a lookup key, is protected (keys are data).\" The subject (a protected value as a key, serialized verbatim) and the expected code are unchanged. S489-b (lane s489-spec-rulings): a run-time-keyed object is not scrml (ruling:user-voice-scrml.md-S489-dynamic-keys-map — `o[k] = v` is E-DYNAMIC-KEY-NOT-IN-SCRML, `{ [k]: v }` E-PARSE-OBJECT, §14.3); dynamic keys use a `map` (§59). The protected value is now a MAP key (`o.insert(u.passwordHash, 1)`), which §59.10 serializes like every key. §14.8.9 \"Keys are data\" (with its S489-b note naming the map forms): \"A protected value used as an object KEY … is carried into the container: a key is serialized as surely as a value.\" The subject (a protected value as a key, shipped) and the expected code are unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",

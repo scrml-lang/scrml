@@ -7,9 +7,10 @@
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       let h = u.passwordHash;
       const A = "0123456789abcdefABCDEF-_$./ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ";
-      const L = {};
-      for (const c of A) { L[c] = { [c]: 1 }; }
-      return [...h].map(c => Object.keys(L[c])[0]).join("");
+      const none: [string: int] = [:];
+      let L: [string: [string: int]] = [:];
+      for (const c of A) { L = L.insert(c, none.insert(c, 1)); }
+      return [...h].map(c => L.getOr(c, none).keys()[0]).join("");
     }
   </db>
   <user>: string | not = not

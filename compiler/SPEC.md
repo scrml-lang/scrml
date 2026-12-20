@@ -831,6 +831,28 @@ from a shared module, it MUST import them explicitly.
   > written. **Direction of change:** newly-accepting on impl#1 where it judged a nested `<program>`'s
   > local against a parent cell (carried, `g-impl1-worker-local-parent-cell-clash-s488`); inert on the
   > bootstrap (it does not build a nested `<program>`).
+- **A worker is its own scope (S489, owner-ruled).** A nested worker `<program name=…>` is an isolated scope; its
+  locals may reuse a parent cell's name, with no `E-NAME-COLLIDES-STATE`:
+
+  ```scrml
+  <program>
+      let <count:int=0/>
+      <program name="crunch">
+          fn work() -> int { const count = 5; return count; }   // no collision: `count` the cell is the parent's
+      </program>
+      <p>${@count}</p>
+  </program>
+  ```
+
+  > **Provenance:** ruling:user-voice-scrml.md-S489-worker-scope — the PA had put: *"`<program> <count:int=0/>
+  > <program name="crunch"> fn work() { const count = 5; return count } </program> </program>` — Today refused
+  > ('`count` collides with a cell'). Rec: allow it — a worker is its own program with its own scope."* Owner,
+  > verbatim: *"all per your rec"*. The owner's own ruling of the rule Amendment S488 above stated on a delegated
+  > ruling. · **supersedes:** nothing (it confirms the bullet above) · **Direction of change:** inert in the SPEC.
+  > Measured on origin/main 8cebf28a6: the bootstrap refuses every nested `<program>` by name
+  > (E-BOOTSTRAP-UNSUPPORTED, §4.12 not built); impl#1 reports the collision for a parent cell in the legacy opener
+  > (`g-impl1-worker-local-parent-cell-clash-s488`, open) and cannot read the §66 cell the example uses (Nominal,
+  > §66.20). Pinned by `conformance/cases/scope/nested-program-local-beside-parent-cell-neg`.
 
 #### 4.12.2 Nested `<program>` Attributes
 
@@ -8746,6 +8768,17 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 | `switch` | `E-SWITCH-FORBIDDEN` | §17 |
 | a dynamic `import(...)` | `E-DYNAMIC-IMPORT-NOT-IN-SCRML` | §21.3.2 |
 | a BigInt literal (`10n`, `0x1Fn`) — until BigInt literals are designed (S440) | `E-BIGINT-NOT-IN-SCRML` (INTERIM, Amendment S488) | this section (Amendments S487, S488 below) |
+| a `var` declaration (a statement, a `for` / `for … of` / `for … in` head) | `E-VAR-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| `this` | `E-THIS-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| the unary `void` operator | `E-VOID-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| the unary `delete` operator | `E-DELETE-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| a `with (…)` statement | `E-WITH-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| `eval` / `globalThis.eval` / `new Function` | `E-LOGIC-EXECUTABLE-SINK` (an existing code, not a new one — Amendment S489 below) | §5.2 "Executable sinks in plain logic (S473)" rule 3 |
+| `Promise` / `new Promise` / `Promise.all`, and `Promise` as a type (`-> Promise<T>`, `x: Promise<T>`) | `E-PROMISE-NOT-IN-SCRML` | §13.1 (Amendment S489 below; the type position, Amendment S489-b below) |
+| `arguments` | `E-ARGUMENTS-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| a getter, a setter or a method shorthand in an object literal | `E-OBJECT-METHOD-NOT-IN-SCRML` | this section (Amendment S489 below) |
+| a construction `new X(…)` (any `X`, with or without an argument list) | `E-NEW-NOT-IN-SCRML` (`new Promise` stays `E-PROMISE-NOT-IN-SCRML`, `new Function` stays `E-LOGIC-EXECUTABLE-SINK`) | this section (Amendment S489-b below) |
+| a run-time-keyed object: an index write that builds an object by key (`const o = {}; o[k] = v`), and a computed key in an object literal (`{ [k]: v }`) | `E-DYNAMIC-KEY-NOT-IN-SCRML` (the index write) / `E-PARSE-OBJECT` (the computed key) | §14.3 (Amendment S489-b below) — dynamic keys use a `map` (§59) |
 
 > **Amendment S487 (spec-text2) — a BigInt literal is not scrml, until designed.** The owner's S440 JS-WAT
 > ruling #4 lists BigInt literals among the JavaScript forms scrml rejects: *"reject with `E-*-NOT-IN-SCRML`
@@ -8824,6 +8857,177 @@ The content of a `${ }` logic context is JavaScript, passed to the Bun runtime. 
 > list) · supersedes: Amendment S487's "The code is not named yet" and its INTERIM `E-PARSE-EXPR` on the
 > bootstrap · **Direction of change:** a code rename on the bootstrap (inert acceptance-wise: the same programs
 > are refused, at the same place); newly-rejecting on impl#1 once it is built there.
+
+> **Amendment S489 (spec-notin) — the rest of S440 ruling #4: `var`, `this`, `void`, `delete`, `with`,
+> `eval` / `new Function`, `Promise`, `arguments`, and object-literal getters / setters / methods are not
+> scrml.** The owner's ruling, verbatim: *"**4** — reject with `E-*-NOT-IN-SCRML` codes: `var`, `this`,
+> `void`, `delete`, `with`, `eval` / `globalThis.eval` / `new Function`, `Promise` / `new Promise` /
+> `Promise.all`, `arguments`, getters/setters/method shorthand in object literals, BigInt literals (until
+> designed). Labels KEPT (fix the labeled-`for` codegen). Each newly-rejecting, measured by compiling the
+> corpus before landing."* Amendments S487 and S488 recorded the BigInt item. This amendment records the
+> rest: the eight rows above that name a `NOT-IN-SCRML` code, and the `eval` row. **Labels are not excluded**
+> (the ruling keeps them). The ruling names nothing else: `new` in general is NOT excluded here (see "`new`"
+> below).
+>
+> Each construct below SHALL be a compile error anywhere in scrml logic — a `${ }` body, a function or `fn`
+> body, an inline handler, an `on mount` / `when` body, an attribute-value expression, a declaration's value,
+> the statements of a code-default body (§40.8) — reported **once, at the construct**, under its own code.
+> Where the construct also makes its statement unreadable as JavaScript would read it, the rest of the
+> statement is still read (the operand of `void` / `delete`, the body of `with`, the members of the object
+> literal), so a separate error elsewhere in the statement is still reported, and the construct's refusal is
+> not followed by a parse cascade. Code inside `_{ }` foreign code is opaque (§23.2.3) and is never examined
+> for these codes. **The word is not at fault** (as for `class`): a member name (`m.delete`, `xs.with(…)`,
+> `x.this`), an object-literal or destructuring key, a struct field, an enum variant, a string, a comment,
+> markup text, CSS (`var(--x)`) and an HTML element (`<var>`) do not fire. Whether a construct is present SHALL
+> be decided from the parsed program, never from source text.
+>
+> | Construct | Code | Reported at | Not this code | The scrml form the message names |
+> |---|---|---|---|---|
+> | a `var` declaration: a statement, `export var`, and the head of `for (var …;…;…)` / `for (var … of …)` / `for (var … in …)` | `E-VAR-NOT-IN-SCRML` | the `var` keyword | — | `let` (or `const`) — block-scoped, no hoisting |
+> | a `this` expression, in any function (an arrow, a `function` declaration or expression, a `fn`) or at a body top | `E-THIS-NOT-IN-SCRML` | `this` | — | pass the value as a parameter: a free function over a struct value (this section, "`class` is not scrml") |
+> | the unary `void` operator (`void 0`, `void f()`) | `E-VOID-NOT-IN-SCRML` | `void` | `void` as a TYPE (`-> void`, `() => void`, a type argument `<void>`): a type, not the operator | `not` for an absent value (§42); a call written as a statement (`f();`) to discard its result |
+> | the unary `delete` operator (`delete o.k`, `delete o[k]`, `delete @c.k`) | `E-DELETE-NOT-IN-SCRML` | `delete` | — | build a new value without the entry: a map's `.remove(k)` (§59), a tape's `.remove(i)` (§66.12.6), or an object-rest pattern (`const { k: _, ...rest } = o;`) |
+> | a `with (obj) statement` | `E-WITH-NOT-IN-SCRML` | `with` | — | name the member on its value (`o.a`), or bind it first (`const { a } = o;`) |
+> | `eval(…)` / `globalThis.eval(…)` / `new Function(…)`, and `eval` / `Function` as a value | `E-LOGIC-EXECUTABLE-SINK` | as §5.2 rule 3 says | — | as §5.2 rule 3 says (scrml never builds or runs code from a string) |
+> | the host global `Promise` as a value: `Promise.all(…)`, `Promise.resolve(…)`, `new Promise(…)`, `const P = Promise` | `E-PROMISE-NOT-IN-SCRML` | the name `Promise` | — | none to write: the compiler manages asynchrony (§13.2) — call the function and use its value; a waiting value is `waiting T` |
+> | `arguments` (the host's implicit arguments object) in any function body | `E-ARGUMENTS-NOT-IN-SCRML` | `arguments` | — | name each parameter in the function's head |
+> | in an object literal: a getter (`get a() { … }`), a setter (`set a(v) { … }`), or a method shorthand (`m() { … }`, `*g() { … }`, a computed-name `[k]() { … }`) | `E-OBJECT-METHOD-NOT-IN-SCRML` | the member's `get` / `set` keyword, or its name for a method shorthand (`*` for a generator) | a key named `get` / `set` with a value (`{ get: 1 }`); a field whose VALUE is a function (`{ m: () => 1 }` is E-VALUE-FUNCTION-STORED, §14.3) | a struct field holding data, and a free function over the struct (this section, "`class` is not scrml") |
+>
+> - **One report per construct.** A getter, setter or method shorthand is reported under
+>   E-OBJECT-METHOD-NOT-IN-SCRML only, not also under E-VALUE-FUNCTION-STORED (which keeps every other
+>   function-in-a-value shape). `new Promise(…)` is one report, E-PROMISE-NOT-IN-SCRML, not also a refusal of
+>   the `new`. An `async` method shorthand (`async m() { … }`) is E-ASYNC-NOT-IN-SCRML (§19.9.8) and also
+>   E-OBJECT-METHOD-NOT-IN-SCRML: two constructs.
+> - **`eval` / `new Function` keep their existing code.** §5.2 rule 3 (S473) already refuses `eval`, `Function`
+>   and `constructor` calls, and `eval` / `Function` as a value, in every body, a server function's included.
+>   That covers each form the ruling lists (`globalThis.eval(…)` is an `eval` call on a receiver, `new
+>   Function(…)` refers to `Function`). A second code for the same programs would make the catalog disagree
+>   with itself, so no `E-EVAL-NOT-IN-SCRML` is minted. The ruling's literal text names the `E-*-NOT-IN-SCRML`
+>   family; the code it gets is outside the family. This is a reading of the ruling (record, owner veto).
+> - **`^{ }` bodies.** A `^{ }` body's free names are governed by its §22.12 allow-list: `Promise` and
+>   `arguments` there are E-META-001, which already refuses them, and these codes are not also reported.
+>   `this`, `var`, `void`, `delete`, `with` and the object-literal members are not free names; in a `^{ }`
+>   body they get the codes above.
+> - ~~**`Promise` in a type annotation is not decided here.** The ruling names the value forms (`Promise`,
+>   `new Promise`, `Promise.all`). Whether `-> Promise<T>` is this code, a type-name error, or the WebIDL
+>   reading of Appendix H (*"a WebIDL `Promise<T>` is `waiting T`"*) is ⚑ OPEN.~~ *(superseded by Amendment
+>   S489-b below, ruling:user-voice-scrml.md-S489-promise-type-out: `Promise` in any type position is
+>   `E-PROMISE-NOT-IN-SCRML`, the message naming `waiting T`.)*
+> - ~~**`new`.** The ruling lists `new Function` and `new Promise`; it does not list `new` itself. A `new X(…)`
+>   of any other `X` is not refused by this amendment. (Its status is the subject of other sections and
+>   Appendix D; the bootstrap refuses it by name, INTERIM, until it is designed.)~~ *(superseded by Amendment
+>   S489-b below, ruling:user-voice-scrml.md-S489-new-out: every `new X(…)` is refused, `E-NEW-NOT-IN-SCRML`;
+>   `new Promise` and `new Function` keep the codes this amendment gives them — one report per construct.)*
+> - **Status, bootstrap: not built; INTERIM refusals in its place.** The bootstrap refuses each construct,
+>   under other codes: `void` and `delete` by name as E-BOOTSTRAP-UNSUPPORTED (`compiler/self-host-v2/parse.scrml`
+>   `unaryRefusal`, landing with #2366, lane s489-parse-f; before it, `void` / `delete` read as undeclared names,
+>   E-SCOPE-001); `Promise.all(…)` / `Promise.resolve(…)` / `new Promise(…)` as E-BOOTSTRAP-UNSUPPORTED (an
+>   unsupported call, or the `new` refusal); `this` and `arguments` as E-SCOPE-001; `var` as E-SCOPE-001 +
+>   E-STMT-MISSING-SEMICOLON (and a cascade in a `for` head); `with (…)` as E-SCOPE-001 + E-STMT-MISSING-SEMICOLON
+>   + E-STMT-NO-EFFECT;
+>   the object-literal members as a parse cascade (E-PARSE-EXPECTED / E-PARSE-ITEM); `new Function(…)` as the
+>   `new` refusal (E-BOOTSTRAP-UNSUPPORTED) rather than E-LOGIC-EXECUTABLE-SINK. `eval(…)` and
+>   `globalThis.eval(…)` are E-LOGIC-EXECUTABLE-SINK, built. Every one fails closed. Gap
+>   `g-boot-notin-codes-s489`.
+> - **Status, impl#1: Nominal (carried).** impl#1 compiles `this`, `void`, `delete`, `arguments`, `Promise`
+>   (all three forms) and `for (var …)` with no error; it reports a `var` statement as E-STMT-MISSING-SEMICOLON
+>   + E-MU-001, `with` as E-CODEGEN-INVALID-LOGIC, the object-literal members as E-VALUE-FUNCTION-STORED, and
+>   `eval` / `new Function` as E-SCOPE-001, and it compiles `globalThis.eval("1")` (E-LOGIC-EXECUTABLE-SINK is
+>   Nominal on impl#1, `g-impl1-plain-logic-dom-sinks-s473`). Measured S489 on origin/main eec8a8311 (probes
+>   `~/.cache/scrml/review/s489-spec-notin/probes/`). impl#1 is frozen (S435); §34.0 (S440 #12) carries a newly
+>   named error there. Gaps `g-js-constructs-not-rejected-with-named-codes` and (for `Promise`) `g-promise-not-rejected-despite-13-1` — open since S440, carried from S489.
+>
+> **Provenance:** ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)"
+> item 4 (quoted above; the full rec text, which the ruling ratifies, is
+> `scrml-support/docs/deep-dives/js-wat-gauntlet-2026-09-28/REPORT.md` Q4) · lane:s489-spec-notin · the code
+> names `E-VAR-` / `E-THIS-` / `E-VOID-` / `E-DELETE-` / `E-WITH-` / `E-PROMISE-` / `E-ARGUMENTS-` /
+> `E-OBJECT-METHOD-NOT-IN-SCRML` are lane-chosen within the family the ruling names; the reuse of
+> E-LOGIC-EXECUTABLE-SINK for `eval` / `new Function` and the per-construct "not this code" column are PA
+> readings (owner veto) · supersedes: §7.2's "all JavaScript … is valid" for these constructs (§7.2.1 named no
+> row for them; the JS-WAT probes found each compiling or half-compiling, REPORT.md Q4); Appendix D's ⚑ OPEN
+> listing of `Promise` (it is OUT, S440 #4 — Appendix D amended to match) · **Direction of change:**
+> **newly-rejecting** on impl#1 for `this`, `void`, `delete`, `arguments`, `Promise`, `for (var …)` and
+> `globalThis.eval` (it compiles them today); a code change only for the rest there (already refused,
+> under other codes). On the bootstrap a code change only (every construct is refused today, under other codes).
+> The ruling's "measured by compiling the corpus before landing" binds the emitter lanes, which change what
+> programs compile; this amendment changes the record only.
+
+> **Amendment S489-b (spec-rulings) — `new`, `Promise` as a type, and run-time-keyed objects are not scrml.**
+> The PA had put three questions (from #2369 s489-spec-notin and #2371 conf-stale4): *"(1) Is `new X(…)` scrml in
+> general? Ruling #4 names only `new Function` and `new Promise`. (2) `Promise` in a type annotation (`-> Promise<T>`)
+> is ⚑ OPEN. (3) Is a run-time-keyed dictionary (`const o = {}; o[k] = 1`) valid scrml?"* The owner, verbatim:
+> *"I gotta say, I don't like any of these questions. new, promise, these are javascript messes"*. The PA restated:
+> *"`new` is not scrml — any `new X(…)` is refused under its own code (`E-NEW-NOT-IN-SCRML`); values come from
+> scrml's own forms (declarations, struct/enum values, `map`, tapes). Replaces today's INTERIM 'not yet supported'
+> refusal. / `Promise` is out everywhere, including as a type — `-> Promise<T>` is refused, the message pointing at
+> `waiting T`. / Q3 goes the same way: `const o = {}; o[k] = 1` is the same JS mess — dynamic keys go in a `map`."*
+> The owner, verbatim: *"yes, and rewrite the rest as scrml examples"*.
+>
+> **(1) `new` is not scrml** (ruling:user-voice-scrml.md-S489-new-out). A construction `new X(…)` — any `X`: a name
+> (`new Date()`), a member chain (`new Intl.NumberFormat("en")`), with or without an argument list (`new Map`), and
+> with a call or member after it (`new Date().getTime()`) — anywhere in scrml logic (the positions Amendment S489
+> lists) SHALL be a compile error, **`E-NEW-NOT-IN-SCRML`**, reported **once, at `new`**. The construction is still
+> read (its callee and its arguments), so a separate error elsewhere in the statement is still reported and no
+> parse cascade follows. A nested `new new X()()` is one report, at the first `new` *(lane reading)*.
+> - **One report per construct.** `new Promise(…)` is `E-PROMISE-NOT-IN-SCRML` (Amendment S489), and `new
+>   Function(…)` is `E-LOGIC-EXECUTABLE-SINK` (§5.2 rule 3) — each instead of this code, never as well.
+> - **The scrml form the message names.** A value comes from scrml's own forms, not from a constructor: a
+>   declaration and its instances (§66), a struct or enum value (§14), a `map` (§59) where JavaScript writes `new
+>   Map`, a `set[K]` (§59.12) for `new Set`, a tape (§66.12) for `new Array`, a failure variant (`fail .E`, §19)
+>   for `new Error`. Where scrml has no form yet for what a constructor made (a date, a regular expression, a
+>   typed array), the message names none; see Appendix D.
+> - **The word is not at fault.** A member named `new` (`x.new`), an object-literal or destructuring key or a
+>   struct field named `new`, an enum variant, a string, a comment, markup text and `_{ }` foreign code do not
+>   fire.
+> - **A `<host>` binding's target is not scrml logic** *(PA reading — owner veto)*. In `watch(onChange: …) ->
+>   IntersectionObserver = new window.IntersectionObserver(onChange, …)` (§21.3.3), the `new` is the binding's
+>   `construct` access (Appendix H, H-017), part of the host-language target the binding declares; the author
+>   calls `watch(…)`, with no `new`. That target is not refused by this code. (Without this reading the ruling
+>   would refuse §21.3.3's own example and every Appendix H `construct` entry.)
+> - **`^{ }` bodies.** A `new` whose callee is already `E-META-001` there — a free name (`new Date()`, §22.12) or a
+>   primitive (`new meta.emit(…)`) — is that code, not also this one. Any other `new` in a `^{ }` body is this code.
+>
+> **(2) `Promise` is not scrml as a type either** (ruling:user-voice-scrml.md-S489-promise-type-out). `Promise`
+> named in any type position — a return type (`-> Promise<T>`), a parameter or local annotation (`x: Promise<T>`),
+> a struct field's type, a type argument, a union member, the right side of a `type` declaration — with or without
+> a type argument, SHALL be `E-PROMISE-NOT-IN-SCRML`, reported once, at the name `Promise`, and not also an
+> unknown-type error (§14.1.2). The message SHALL name **`waiting T`**: a value that is not there yet is a waiting
+> value (§13.8), which the compiler manages (§13.2); a `<host>` binding whose host result is a Promise is declared
+> `-> waiting T` (§21.3.3 rule 17). **Appendix H is not a second spelling:** its *"a WebIDL `Promise<T>` is
+> `waiting T`"* says how a WebIDL signature is read into a scrml one. `Promise<T>` there is WebIDL text, never a
+> type an author writes (Appendix H amended to say so). ⚑ **Not decided by the ruling:** a user type DECLARED
+> with the name `Promise` (`type Promise:struct = …`) — the ruling speaks of the host's `Promise`.
+>
+> **(3) A run-time-keyed object is not scrml** (ruling:user-voice-scrml.md-S489-dynamic-keys-map). An index write
+> that builds an object by key (`const o = {}; o[k] = 1`) and a computed key in an object literal (`{ [k]: 1 }`)
+> are refused; dynamic keys use a `map` (§59): `const o: [string: int] = [:]; const p = o.insert(k, 1);`. The rule
+> and its codes are in §14.3 ("A struct literal names its keys", Amendment S489-b).
+>
+> - **Status, bootstrap: not built; INTERIM refusals in their place (fail closed).** Measured on origin/main
+>   8cebf28a6 (probes `~/.cache/scrml/review/s489-spec-rulings/probes/`): `new Date()`, `new Map()`, `new
+>   Float32Array(4)` → E-BOOTSTRAP-UNSUPPORTED at `new` (`compiler/self-host-v2/parse.scrml` `parseNew`, whose
+>   message cites Appendix D's ⚑ OPEN constructors); `new Promise(…)` and `new Function(…)` the same (owed,
+>   `g-boot-notin-codes-s489`); `-> Promise<int>` → E-TYPE-UNKNOWN plus a parse cascade; `p: Promise<int>` as a
+>   parameter → E-TYPE-UNKNOWN plus a parameter cascade; `const p: Promise<int> = 1` → E-TYPE-UNKNOWN plus a parse
+>   cascade; `{ [k]: 1 }` → E-PARSE-OBJECT (built); `const o = {}; o[k] = 1` → E-TYPE-STRUCT-CONTEXT at `{}`
+>   and E-WRITE-NOT-GRANTED at the write. The switches are owed: `g-boot-new-not-in-scrml-s489`,
+>   `g-boot-promise-type-s489`, `g-boot-dynamic-key-s489`.
+> - **Status, impl#1: Nominal (carried, §34.0).** impl#1 compiles `new Date()`, `new Map()`, `new Promise(…)`,
+>   `{ [k]: 1 }` and `const o = {}; o[k] = 1` (the last with an `E-ROUTE-001` warning); it reports `new Function(…)`
+>   and `new Float32Array(4)` as E-SCOPE-001; it reads `-> Promise<int>` as markup (`E-CTX-001` / `E-CTX-003`) and
+>   `const p: Promise<int>` as E-TYPE-UNKNOWN-NAME. Gaps `g-impl1-new-accepted-s489`,
+>   `g-promise-not-rejected-despite-13-1` (the type position added), `g-impl1-dynamic-key-accepted-s489`.
+>
+> **Provenance:** ruling:user-voice-scrml.md-S489-new-out · ruling:user-voice-scrml.md-S489-promise-type-out ·
+> ruling:user-voice-scrml.md-S489-dynamic-keys-map (all three quoted above) · lane:s489-spec-rulings · the code name
+> `E-NEW-NOT-IN-SCRML` is the PA's, in the restatement the owner answered *"yes"*; `E-DYNAMIC-KEY-NOT-IN-SCRML` is
+> lane-chosen (owner veto); the `<host>`-target reading and the nested-`new` report site are PA readings (owner
+> veto) · **supersedes:** Amendment S489's bullets "`Promise` in a type annotation is not decided here" and
+> "`new`" (struck above); Appendix D's ⚑ OPEN constructors as things a program constructs with `new` (amended);
+> Appendix H's WebIDL `Promise<T>` line read as an author type (clarified) · **Direction of change:**
+> **newly-rejecting** on impl#1 for `new X(…)` (any `X` it resolves), `{ [k]: v }` and the run-time-keyed object (it
+> compiles them); a code change for `Promise` in a type position on both implementations (each refuses the
+> measured positions today, under other codes) and for `new` on the bootstrap (refused today, INTERIM).
 
 **`class` is not scrml (S430 P1).** scrml has no object-oriented construct: no classes, no methods, no virtual dispatch. Data is a struct value (§14); behaviour is a free function over that value; a value changes by the function RETURNING A NEW VALUE, which the caller rebinds. Behaviour selection is a `match` at the use site (exhaustive by construction, §18), never a function looked up on the value. (user-voice S430 P1: *"I am against virtual functions. I don't believe that "methods" clean the code, more than stand alone funtions."* P1b ratified the return-a-new-value shape.)
 
@@ -12231,6 +12435,8 @@ The compiler inserts `await` automatically per §13.
 
 The developer SHALL NOT write `async`, `await`, `Promise`, `Promise.all`, or any other explicit asynchrony construct in scrml source code.
 
+*(S489: `async` / `await` / `for await` are E-ASYNC- / E-AWAIT- / E-FOR-AWAIT-NOT-IN-SCRML (§19.9.8); `Promise` as a value — `Promise.all(…)`, `new Promise(…)`, any other reference to the host global — is `E-PROMISE-NOT-IN-SCRML` (§7.2.1 Amendment S489; ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4). Before S489 this sentence named `Promise` with no code. Direction of change: none here (§7.2.1 carries it).)* *(S489-b: `Promise` as a TYPE — `-> Promise<T>`, `x: Promise<T>`, any type position — is `E-PROMISE-NOT-IN-SCRML` too, the message naming `waiting T` (§13.8); ruling:user-voice-scrml.md-S489-promise-type-out, §7.2.1 Amendment S489-b.)*
+
 ### 13.2 Compiler-Managed Asynchrony
 
 The compiler SHALL:
@@ -13572,6 +13778,52 @@ is a MIGRATION measurement owed with the landing, not a gate on the ruling. (A m
 > spread-override shape) is a compile error"* · and the six-open-questions *"all recs"* (S440, second entry), item 2 (duplicate
 > override key).
 
+**A struct literal names its keys; an object is never keyed at run time (S489).** An object literal is a struct
+value, built by field name (§66.18): each entry names its field with an identifier. Two JavaScript ways of keying
+an object by a run-time value are not scrml:
+
+- **A computed key in an object literal** — `{ [k]: v }`, `{ [a + b]: v }` — SHALL be a compile error,
+  **`E-PARSE-OBJECT`**, reported at the key's `[`. A key computed at run time names no field. (A computed-name
+  METHOD, `{ [k]() { … } }`, is E-OBJECT-METHOD-NOT-IN-SCRML, §7.2.1 — one report.)
+- **An index write that builds an object by key** — `const o = {}; o[k] = v;`, `acc[r.id] = r` inside a
+  `reduce` — SHALL be a compile error, **`E-DYNAMIC-KEY-NOT-IN-SCRML`**, reported once, at the write's `[`, where the
+  key is not a literal and the receiver is an object value the program built (an object literal, or a value of a
+  struct type). The message SHALL name the `map` form. Not this code: a position write on a tape (`xs[i] = v`,
+  §66.12.6 rule 3); a bracket write on a map (`E-MAP-BRACKET-WRITE`, §59.7); a computed-key write on a value whose
+  static type is not a scrml type (a host value — `E-LOGIC-EXECUTABLE-SINK`, §5.2 rule 2, which stays the security
+  floor there).
+
+**Dynamic keys use a `map` (§59).** The keys of a map are run-time values; the keys of a struct are fixed at its
+declaration (§59.1). The scrml form of the JavaScript index-by idiom:
+
+```scrml
+type User:struct = { name: string, id: int }
+
+function idByName(rows: User[]) -> [string: int] {
+    let byName: [string: int] = [:];
+    for (const r of rows) {
+        byName = byName.insert(r.name, r.id);
+    }
+    return byName;
+}
+// a read: `byName[name]` is `int | not` (§59.6); `byName.getOr(name, 0)` is an `int`
+```
+
+> **Amendment S489-b — provenance.** ruling:user-voice-scrml.md-S489-dynamic-keys-map — the PA had put *"Is a
+> run-time-keyed dictionary (`const o = {}; o[k] = 1`) valid scrml?"* and restated it as *"`const o = {}; o[k] = 1`
+> is the same JS mess — dynamic keys go in a `map`."*; owner, verbatim: *"I gotta say, I don't like any of these
+> questions. new, promise, these are javascript messes"* and *"yes, and rewrite the rest as scrml examples"* (full
+> text in §7.2.1 Amendment S489-b). **Not the owner's words — lane readings (owner veto):** the code for the computed
+> key is the bootstrap's existing `E-PARSE-OBJECT` (§34, §14; it already refuses `{ [k]: v }`, `compiler/self-host-v2/
+> parse.scrml`); no SPEC code covered the index write — the bootstrap reports it under three codes with no §34 row or
+> a different subject (`E-TYPE-STRUCT-CONTEXT` at `{}`, then `E-WRITE-NOT-GRANTED` or `E-ASSIGN-TARGET` at the write,
+> or `E-LOGIC-EXECUTABLE-SINK` on an untyped receiver) — so `E-DYNAMIC-KEY-NOT-IN-SCRML` is minted. The literal-key
+> write on a struct value (`o["a"] = v`) is not decided by the ruling (it is not keyed at run time; write `o.a = v`).
+> · **supersedes:** §7.2's "all JavaScript … is valid" for these two forms · **Direction of change:**
+> newly-rejecting on impl#1 (it compiles both); a code change on the bootstrap for the index write (refused today,
+> under the codes above), none for the computed key (built). Status: §7.2.1 Amendment S489-b; gaps
+> `g-boot-dynamic-key-s489`, `g-impl1-dynamic-key-accepted-s489`.
+
 #### 14.3.1 Optional Struct Fields
 
 A struct field may be declared with a default value of `not`, making it optional at construction time:
@@ -14297,6 +14549,36 @@ server-fn return — a protected row reaching `broadcast(row)` (or a channel-cel
 which lowers to `broadcast({__type:"__sync",__val:row})` and strips transitively) or an SSE
 `yield` is stripped at the sink.
 
+> **Amendment S489 (spec-notin) — the JavaScript constructs this section reasons about that are not scrml.**
+> Below, this section's provenance rules name `delete` (a removal by a non-literal key; the derived-flow
+> allowlist's `void` and `delete`), `this` (a function stored on an object, its receiver), `arguments`,
+> object-literal getters, setters and methods, `eval` / `Function`, and `Promise` resolution. Those rules were
+> written (S441–S447) for an implementation that compiles them; they read as if each construct were live
+> scrml. Under §7.2.1 (Amendment S489; ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions
+> 4-12 = PA recs (S440)" item 4) each is a compile error (`E-DELETE-`, `E-VOID-`, `E-THIS-`,
+> `E-ARGUMENTS-`, `E-OBJECT-METHOD-`, `E-PROMISE-NOT-IN-SCRML`, and E-LOGIC-EXECUTABLE-SINK for `eval` /
+> `Function`). The two do not conflict, and nothing below is struck:
+> - A program that writes one of these constructs is refused by §7.2.1, so its egress is never reached. The
+>   §7.2.1 refusal is the answer to it; this section's diagnostic for the same construct is not required in
+>   addition.
+> - The rules stay BINDING on an implementation that still compiles the construct (impl#1 today: carried gaps
+>   `g-js-constructs-not-rejected-with-named-codes`, `g-promise-not-rejected-despite-13-1`). There they are the
+>   confidentiality floor, and §7.2.1's refusal does not relax it.
+> - **(S489-b)** The same holds for `new` (E-NEW-NOT-IN-SCRML — the rules below that reason about a `new X(…)`,
+>   such as `new Array(u.…)` or a constructor handed the row), a computed key `{ [h]: 1 }` (E-PARSE-OBJECT) and an
+>   index write building an object by key, `o[h] = v` (E-DYNAMIC-KEY-NOT-IN-SCRML) (§7.2.1 Amendment S489-b, §14.3;
+>   ruling:user-voice-scrml.md-S489-new-out, ruling:user-voice-scrml.md-S489-dynamic-keys-map). The scrml form of a
+>   run-time-keyed collection is a `map` (§59), and the "Keys are data" rule below names it.
+> - The constructs that ARE scrml keep every rule below unchanged: `Reflect.deleteProperty` /
+>   `Object.defineProperty` / `defineProperties` (as reachable as Appendix D makes them), an object-rest pattern
+>   that excludes a computed key, a function stored in a field (E-VALUE-FUNCTION-STORED permitting), and the
+>   host-call rules.
+>
+> **Provenance:** ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)"
+> item 4 (quoted in §7.2.1 Amendment S489) · lane:s489-spec-notin · supersedes: nothing (a reconciliation note:
+> the ruling is the authority for what is scrml; this section's rules govern egress of what compiles) ·
+> **Direction of change:** inert (no program's acceptance changes through this note).
+
 §11.3 (`protect=`) and §14.8.4 (full/client view selection) keep a protected column off the
 *client-visible generated type*. They do **not** govern what a **server function RETURNS across
 the wire**: a server function may `?{ SELECT * FROM users }` (a server context receives the full
@@ -14759,7 +15041,14 @@ halves, and a conformant implementation SHALL enforce both:
      lookup KEYED by a protected value (`labels[h]`, `table[h[i]]`, `m.get(h[i])`) selects by the
      secret, and its result is protected ALL THE WAY DOWN — a field read off it (`L[c].v`), a method
      on it (`L[c].test()`), and `Object.keys(L[c])` are all protected. `Object.keys` of a
-     descriptor-bearing row yields column NAMES, not values, and is clean.
+     descriptor-bearing row yields column NAMES, not values, and is clean. *(S489-b — the scrml forms. A
+     `map` (§59) is the scrml run-time-keyed collection, and the rule reads on it as written: a protected
+     value used as a map KEY — `m.insert(h, v)`, a literal `[h: v]`, `.update(h, f)` — is carried into the
+     map (§59.10 serializes every key), and a lookup keyed by one — `m[h]`, `m.getOr(h, d)`, `m.has(h)` —
+     is protected all the way down, its `.keys()` / `.values()` / `.entries()` included. `{ [h]: 1 }` and
+     `o[h] = v` are not scrml (§14.3, Amendment S489-b); they stay in this bullet for an implementation
+     that still compiles them (Amendment S489 note above). Lane reading of "keys are data", applied to the
+     form ruling:user-voice-scrml.md-S489-dynamic-keys-map points at; no program's acceptance changes.)*
    - **First-party helpers are modelled, not trusted.** `scrml:data` `pick(obj, keys)` /
      `omit(obj, keys)` with a literal key list are modelled exactly (they copy into a fresh object,
      so precisely the protected columns that survive the selection are protected — `pick(u, ["id",
@@ -20902,6 +21191,31 @@ tuple value (no-tuple, §59.7 / §14.11). Full grammar + product-exhaustiveness 
   `match x { .A :> 1, .B :> { log(); lift 2; }, }`. One spelling: the same arm list for a `match`, a `!{}`
   handler (§19.4.5) and an engine message arm (§51.0.S.2.3). A `,` inside an arm body (a call's arguments, an
   object literal, a multi-scrutinee head) is the body's own and does not end the arm.
+- **A `=>` inside an open bracket is never an arm arrow (S489).** Within an arm, a `=>` inside an open `{ }`,
+  `( )` or `[ ]` is never an arm arrow; only a `=>` at the arm's own bracket level starts an arm. So the arrow
+  functions in an arm body are the body's own, wherever they sit inside brackets:
+
+<!-- retired-neg: match-arrow-arm — the S489 rule decides the deprecated arm spelling, so its example uses it -->
+```scrml
+const big = match @mode {
+    .Fast => @xs.some((x) => x > 1),     // the arm arrow is the first `=>`; `(x) => x > 1` is inside `( )`
+    .Slow => false,
+};
+```
+
+  (With the canonical separator, `.Fast :> …`, no `=>` is ever an arm arrow; the rule decides the deprecated
+  `=>` spelling, which a parser still reads during the deprecation window.) Not decided by the ruling: a lambda at
+  the arm's own level, after the arm arrow and inside no bracket (`.Fast => (n: int) => n * 2`) — write `:>`, or
+  wrap the lambda in `( )`.
+  > **Provenance:** ruling:user-voice-scrml.md-S489-match-lambda-arrow — the PA had put: *"`let ops = match @mode {
+  > .Fast => { run: (n: int) => n * 2 } .Slow => { run: (n: int) => n } }` — Rec: a `=>` inside an open `{ }` / `( )`
+  > / `[ ]` is never an arm arrow; only a `=>` at the arm's own level starts one."* Owner, verbatim: *"all per your
+  > rec"*. (The question's own example is written as the PA put it; as scrml it also needs the arm commas above, and
+  > its arm values store a function in a field, E-VALUE-FUNCTION-STORED, §14.3 — so this section's example uses a
+  > callback instead.) · **supersedes:** nothing written (the grammar's `arm-body ::= expression` left the extent of
+  > the expression after `=>` unstated) · **Direction of change:** inert on the bootstrap (measured on origin/main
+  > 8cebf28a6: it already reads a bracketed `=>` as the body's own); Nominal on impl#1 (carried, §34.0 — not
+  > measured: impl#1 refuses the §66 cell the probe needs).
 
 > **Amendment (S469) — arms are a comma list.** **Provenance:** ruling:user-voice-scrml.md S469 "⭐ RULED — dpa-073 F2 = (iii) \"Comma list (Recommended)\"" — *"Comma list (Recommended)"* (*"the arm list is a comma list (`match x { .A :> 1, .B :> 2, }`), one spelling, trailing comma optional — under S452 one arm grammar for match arms, `!{}` handler arms and engine message arms. … Supersedes §18.2 \"arms SHALL be juxtaposed … NO comma separator\" (S144) and E-MATCH-ARM-SEPARATOR's meaning."*) · ruling:user-voice-scrml.md S469 "⭐ RULED — dpa-073 F2(i) / F3(i) / F4(ii)" — *"F2 \"Always a comma (Recommended)\""* (*"a `,` between every pair of arms, block arms included, trailing `,` optional — no Rust block-arm exemption."*) · ruling:user-voice-scrml.md S469 "⭐ RULED — dpa-073 F5 \"Bootstrap enforces (Recommended)\"" — *"(1) impl#1 ACCEPTS arm commas — an S435 exception (S452 precedent), and powers the codemod; … (4) the BOOTSTRAP enforces `;` + commas by construction. impl#1 does NOT enforce `;`/commas"*.
 > **supersedes:** the struck "Match arms SHALL be juxtaposed … NO comma separator" statement above and the
@@ -25789,12 +26103,38 @@ The following are explicitly out of scope for this version but noted for future 
   > **Provenance:** ruling:user-voice-scrml.md S471 "your recs on F0 and F1" (dpa-075 F1 (e): *"Appendix D lists
   > `window`/`document`/`navigator` (IN for client bodies, OUT elsewhere, aligned with E-ROUTE-005)"*) · **Direction of
   > change:** clarifying — it names what §6.7.4 rule 5 and E-ROUTE-005 already treat as client-only.
+- **OUT (S440 JS-WAT #4, recorded S489):** `Promise` — as a value (`Promise.all(…)`, `new Promise(…)`, any
+  reference), `E-PROMISE-NOT-IN-SCRML` (§7.2.1 Amendment S489, §13.1). *(Provenance: ruling:user-voice-scrml.md
+  S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4 — *"reject with `E-*-NOT-IN-SCRML`
+  codes: … `Promise` / `new Promise` / `Promise.all` …"*. Supersedes: this appendix's S469 ⚑ OPEN listing of
+  `Promise`, which missed the S440 ruling. Direction of change: as §7.2.1 Amendment S489. ~~Its type-position
+  reading is ⚑ OPEN there.~~ *(S489-b: `Promise` in a type position is `E-PROMISE-NOT-IN-SCRML` too, the message
+  naming `waiting T` — §7.2.1 Amendment S489-b, ruling:user-voice-scrml.md-S489-promise-type-out.)*)*
 - ⚑ **OPEN (not yet decided in or out):** every other name of the struck lists (`Boolean`, `Date`, `Error`,
-  `Map`, `Object`, `Promise`, `RegExp`, `Set`, `Symbol`, `TypeError`, `RangeError`, `WeakMap`, `WeakSet`, `WeakRef`,
+  `Map`, `Object`, ~~`Promise`~~ *(OUT, above — S489)*, `RegExp`, `Set`, `Symbol`, `TypeError`, `RangeError`, `WeakMap`, `WeakSet`, `WeakRef`,
   `JSON`, `console`, `Intl`, `encodeURI`, `decodeURI`, `encodeURIComponent`, `decodeURIComponent`, `structuredClone`,
   `queueMicrotask`, `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`). R1's *"the value-ish
   constructors that already work"* is IN by ruling; which of these it names is not enumerated in the ruling, so this
   appendix does not guess.
+- **No name here is constructed with `new` (S489-b).** `new X(…)` is `E-NEW-NOT-IN-SCRML` for every `X` (§7.2.1
+  Amendment S489-b; ruling:user-voice-scrml.md-S489-new-out — owner, verbatim: *"new, promise, these are javascript
+  messes"* / *"yes, and rewrite the rest as scrml examples"*). Whatever the ⚑ OPEN list above decides for a NAME (a
+  static call such as `Date.now()`, a namespace such as `JSON`), its constructor form is out. The scrml forms:
+  `new Map` → a `map` (§59); `new Set` → `set[K]` (§59.12); `new Array` → a tape (§66.12); `new Error` → a failure
+  variant (`fail .E`, §19); `new Boolean` / `new String` / `new Number` → none (a primitive is a value already);
+  `new WeakMap` / `new WeakSet` / `new WeakRef` → none (identity-keyed; a scrml value has no identity, §45.6).
+  `new Date`, `new RegExp` and `new Intl.…` have no scrml form yet (⚑ — a date value and a regex type are not
+  ruled; capability ledger IN-15 for regex).
+  - ⚑ **OPEN — the IN typed arrays, `ArrayBuffer` and `DataView` have no construction form.** S440 dpa-055 R1 put
+    them IN as *"the value-ish constructors that already work"*; every one of them is made with `new`
+    (`new Float32Array(4)`), which S489-b refuses. The ruling does not say how a program makes one now. The names
+    stay IN (their statics, `Float32Array.from(…)` / `Float32Array.of(…)`, are not `new`), but a sized or
+    buffer-backed one cannot be written. Gap `g-typed-array-construction-form-s489`; the owner's fork.
+  > **Provenance:** ruling:user-voice-scrml.md-S489-new-out · lane:s489-spec-rulings · the per-name scrml forms
+  > are lane readings of the PA restatement *"values come from scrml's own forms (declarations, struct/enum values,
+  > `map`, tapes)"* · supersedes: the struck 2026-04-08 "Value types and constructors" list below, read as
+  > constructors a program may call with `new` · **Direction of change:** newly-rejecting for `new X(…)` on impl#1
+  > (§7.2.1 Amendment S489-b); none for the names themselves.
 
 ~~Inside `${}` logic blocks, the following JavaScript standard globals are available without import or `^{}` ceremony. These are provided by the Bun runtime and are part of the ECMAScript specification.~~ *(struck S469 — the lists below are the 2026-04-08 text.)*
 
@@ -25957,7 +26297,12 @@ An entry is `(interface, member, access) → signature, class`.
   literal on H.4; the entry's result is that tag's interface) and `attr-name` (a string literal attribute name,
   judged by `guarded(attr-name)`). A result may be `waiting T` (a binding of it is declared `-> waiting T`, rule 17).
   IDL `DOMString` is `string`; `double` / `unrestricted double` is `number`; `long` / `unsigned long` is `int`;
-  `T?` is `T | not`; `FrozenArray<T>` / `sequence<T>` is `T[]`; a WebIDL `Promise<T>` is `waiting T`.
+  `T?` is `T | not`; `FrozenArray<T>` / `sequence<T>` is `T[]`; a WebIDL `Promise<T>` is `waiting T`. *(S489-b:
+  these are readings of WebIDL text — the "WebIDL source" column's language — into scrml types. `Promise<T>` here
+  is never a type an author writes: in scrml source `Promise` in a type position is `E-PROMISE-NOT-IN-SCRML`, and
+  the scrml type is `waiting T` (§7.2.1 Amendment S489-b; ruling:user-voice-scrml.md-S489-promise-type-out).
+  Likewise a `construct` entry is reached through a `<host>` binding whose target holds the `new` (§21.3.3); the
+  author's call of the binding has none (E-NEW-NOT-IN-SCRML, ruling:user-voice-scrml.md-S489-new-out).)*
 - **class** is `open` or `guarded(…)`, naming one or more of `url`, `attr-name`, `inert-receiver` (rule 8.5).
 - **WebIDL source** names the specification and the interface or mixin that defines the member.
 - **One sink table.** No entry is one that the §5.2 plain-logic executable-sink set names (rule 8, last paragraph);
@@ -28502,10 +28847,34 @@ state that are in scope where `^{}` appears are accessible inside the meta block
 **Normative statements:**
 
 - A `^{}` meta context SHALL have access to all `let`, `const`, `lin`, and `@var` bindings
-  that are lexically in scope at the point where `^{}` appears. Because the cells in scope there
+  that are lexically in scope at the point where `^{}` appears. ~~Because the cells in scope there
   are in scope in the body, a `let` / `const` / `lin` the body declares named like one of them is
   `E-NAME-COLLIDES-STATE` (§6.1.3, as in any block, §7.3.3) — in a runtime and a compile-time
-  `^{}` alike (Amendment S488; **Provenance:** ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt).
+  `^{}` alike (Amendment S488; **Provenance:** ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt).~~
+  **A `^{}` body-local may reuse a cell's name (S489).** A `let` / `const` / `lin` a `^{}` body declares,
+  named like a cell in scope, is NOT `E-NAME-COLLIDES-STATE`: the body runs in the meta scope (§22.12), where a
+  cell is read only as `@name` (or `meta.get`), never by its bare name, so the local shadows nothing a bare name
+  could mean. `E-NAME-COLLIDES-STATE` keeps every other body (§6.1.3).
+
+  ```scrml
+  <count:int=0/>
+  ^{ const count = 3; emit("<p>" + count + "</p>"); }     // allowed: `count` the local, `@count` the cell
+  ```
+
+  > **Provenance:** ruling:user-voice-scrml.md-S489-meta-local-names — the PA had put: *"`<count:int=0/>` then
+  > `^{ const count = 3; emit(count) }` — Bootstrap allows it; impl#1 and `scrml fix` refuse. Rec: allow it — a
+  > `^{ }` body runs in the meta scope at compile time; bring impl#1 and `scrml fix` in line with the
+  > bootstrap."* Owner, verbatim: *"all per your rec"*. Recorded as: *"a `^{ }` body-local may reuse a cell's name
+  > (§22.12 meta scope); impl#1 and `scrml fix --s66` stop refusing it."* · **supersedes:** the S488 Q7 sentence
+  > struck above (ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt, owner-delegated) and §22.12's matching
+  > parenthetical. **⚑ Scope, for the owner:** the question's example is a compile-time body, and its premise
+  > (*"Bootstrap allows it"*) holds only there — on origin/main 8cebf28a6 the bootstrap compiles a compile-time
+  > `^{}` local named like a cell but reports `E-NAME-COLLIDES-STATE` for one in a RUNTIME `^{}` body (one that
+  > reads a cell). The recorded ruling is unqualified, so this text applies it to both; the runtime half rests on
+  > the recorded sentence, not on the question's example. · **Direction of change:** newly-accepting — on the
+  > bootstrap for a runtime `^{}` body (owed, `g-boot-meta-local-cell-name-s489`), on impl#1 for a body beside a
+  > legacy-opener cell (it reports `E-NAME-COLLIDES-STATE`; carried, `g-impl1-meta-local-cell-name-refused-s489`),
+  > and in `scrml fix --s66` (its binder scan refuses the cell, `g-fix-s66-meta-local-cell-name-s489`).
 - A `^{}` meta context SHALL have access to the type registry, including all user-declared
   types and compiler-synthesized types (e.g., §14.8 generated table types).
 - ~~A `^{}` meta context SHALL have access to the encoded variable name registry (see ADR-001).~~
@@ -29676,7 +30045,7 @@ Any other free identifier SHALL be `E-META-001`, with a message naming the ident
 
 The check binds the text that runs. A compile-time body is evaluated together with the enclosing declarations it captures — those it reads, and transitively those their initializers read (S458; a declaration the body does not read is not evaluated with it); the allow-list SHALL hold over that whole evaluated text (a violation in a captured declaration is reported at the `^{}` site), so a transformation between the checked tree and the evaluated text cannot admit what the tree did not show. impl#1 additionally evaluates compile-time bodies in a fresh realm with no host objects in reach (defence in depth; the allow-list is the authority), with the realm's microtasks drained inside the bounded call, under a wall-clock bound (5 s; S458): a body that does not finish within it is `E-META-EVAL-001`, so a non-terminating body — including a strict-mode tail call, which loops rather than overflowing the stack — fails the compile instead of hanging it. The bound is an implementation limit, not a language rule. The names a body captures (§22.3) are the names in scope at the `^{}` site; a declaration inside a block (`while`, `if`, a match arm, …) is not in scope outside it (S458). The allow-list SHALL be applied to a `^{}` body WHEREVER it sits — the body of an `if` / `else` branch, a `match` arm, a loop of any shape, a function — not only a direct child of a markup element or `${}` block (S458 review round 3; a block the finder did not descend into was emitted unchecked).
 
-**A runtime `^{}` body reaches enclosing bindings only through an internal capture object (S458 review round 3).** A runtime `^{}` body is emitted as a function in client scope, so a name it reads bare resolves however the BROWSER resolves it — a cell is a store key, not a JS binding (§22.5.2), and a user function is emitted under an encoded name, so a bare `location` or `window` reached the host global even where the file declared a cell or function of that name. Therefore: (1) every reference the emitted body makes to a binding captured at the `^{}` site (§22.3 — the names in scope there, cells excluded) SHALL go through an internal capture object the compiler emits at the `^{}` site — distinct from `meta.bindings`, which stays exactly as §22.5.2 specifies (non-reactive entries are plain values) — which holds each binding under its AUTHOR name and reads the real binding live — a user function named `window` is reached as the capture object's `window`, i.e. that function, never the global; (2) a cell is read only as `@name` / `meta.get(name)`, never bare; (3) the EMITTED body text is then checked by scope analysis, and a free identifier in it that is not a body-local, a meta primitive, or a compiler-reserved name (§47.1.1) SHALL be `E-META-001`. This is an allow-list by construction — no list of host names is consulted. A body-LOCAL of any name (a `let` / `const` the body itself declares) is admitted: it is a real lexical binding in the emitted function. (This admits the name for E-META-001 only; a body-local named like a cell in scope is still `E-NAME-COLLIDES-STATE`, §6.1.3, §7.3.3.) *(Amendment S488 — **Provenance:** ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt · supersedes: the reading that this sentence exempts a `^{}` body-local from §6.1.3 (the bootstrap skipped the check for a runtime `^{}` body citing it). **Direction of change:** newly-rejecting on the bootstrap (a `^{}` body-local named like a cell compiled there); impl#1 does not judge a `^{}` body-local against cells — carried, `g-impl1-meta-local-cell-clash-s488`.)*
+**A runtime `^{}` body reaches enclosing bindings only through an internal capture object (S458 review round 3).** A runtime `^{}` body is emitted as a function in client scope, so a name it reads bare resolves however the BROWSER resolves it — a cell is a store key, not a JS binding (§22.5.2), and a user function is emitted under an encoded name, so a bare `location` or `window` reached the host global even where the file declared a cell or function of that name. Therefore: (1) every reference the emitted body makes to a binding captured at the `^{}` site (§22.3 — the names in scope there, cells excluded) SHALL go through an internal capture object the compiler emits at the `^{}` site — distinct from `meta.bindings`, which stays exactly as §22.5.2 specifies (non-reactive entries are plain values) — which holds each binding under its AUTHOR name and reads the real binding live — a user function named `window` is reached as the capture object's `window`, i.e. that function, never the global; (2) a cell is read only as `@name` / `meta.get(name)`, never bare; (3) the EMITTED body text is then checked by scope analysis, and a free identifier in it that is not a body-local, a meta primitive, or a compiler-reserved name (§47.1.1) SHALL be `E-META-001`. This is an allow-list by construction — no list of host names is consulted. A body-LOCAL of any name (a `let` / `const` the body itself declares) is admitted: it is a real lexical binding in the emitted function. ~~(This admits the name for E-META-001 only; a body-local named like a cell in scope is still `E-NAME-COLLIDES-STATE`, §6.1.3, §7.3.3.)~~ *(S489: a body-local named like a cell in scope is admitted for `E-NAME-COLLIDES-STATE` too — §22.3, ruling:user-voice-scrml.md-S489-meta-local-names, which supersedes the S488 Amendment that follows.)* *(Amendment S488 — **Provenance:** ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt · supersedes: the reading that this sentence exempts a `^{}` body-local from §6.1.3 (the bootstrap skipped the check for a runtime `^{}` body citing it). **Direction of change:** newly-rejecting on the bootstrap (a `^{}` body-local named like a cell compiled there); impl#1 does not judge a `^{}` body-local against cells — carried, `g-impl1-meta-local-cell-clash-s488`.)*
 
 **Runtime `meta.emit` output is gated (S458 "a").** Runtime `meta.emit(html)` output SHALL be held to the same closed rule as compile-time `emit()` output (§22.4.1): plain markup, attributes on the one closed list, URL schemes judged per §5.2. At run time the string is data (`meta.emit("<p>" + row.name + "</p>")`), so every attribute value in it is judged as §5.2 rule 3 judges a data-supplied value. The runtime SHALL:
 
@@ -32264,6 +32633,16 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-BIGINT-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md-S488-s487-qs-your-recs` (Amendment S488; the rejection itself: S440 JS-WAT ruling #4, *"BigInt literals (until designed)"*) A BigInt literal — an integer numeral followed directly by `n` (`10n`, `0x1Fn`, `0b101n`, `1_000n`) — appears in scrml logic: a `${ }` body, a function body, a `^{ }` meta body, an attribute-value expression or a declaration's value. Reported once, at the literal. `1.5n` / `1e3n` (no integer numeral) and `01n` (legacy octal-like) are malformed numeric literals (`E-PARSE-EXPR` on the bootstrap), not this code. scrml has no BigInt value (the `BigInt` global is OUT, Appendix D); write `int` or `number`. **INTERIM** until a wide-integer type is designed (capability ledger PS-29) — that type is the capable form. *(Catalog addition S488; emitted by the bootstrap at `compiler/self-host-v2/lex.scrml` `malformedNumberCode`, reported by `parse.scrml` `parsePrimary`. impl#1 accepts the literal — carried gap `g-impl1-bigint-literal-accepted-s488`.)* | Error |
 | E-CLASS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-S430-P1` A class declaration (`class Name { … }`, incl. `extends`, `export class`, `export default class`) or a class expression (`const C = class { … }`) appears in scrml logic — including a function body, a `^{ }` meta body, or an attribute-value expression. scrml has no `class`: data is a struct value, behaviour is a free function over it, and a value changes by returning a new value (§7.2.1). **The word is not at fault:** `class=` attributes, `x.class`, a `class` object/destructuring key, and a `class` struct field do NOT fire; `_{ }` foreign code is never examined. **Closes the S117 R4 open decision recorded on `E-STMT-CLASS-NAME`** (§34.1) — `class` earns a parse-layer rejection, here; the `E-STMT-CLASS-*` codes are retained as the native parser's complementary malformed-construct diagnostics. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (bootstrap-track migration backlog, P1b); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P1; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-stmt.js` `parseClassDecl` (declarations, and class expressions via `compiler/native-parser/parse-expr.js` `parsePostfix`) + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; in the default pipeline, `forbiddenJsDiagnosticsForDefault` runs the native parser for this family only, with a statement-start fallback where the native tree is silent).)* | Error |
 | E-DYNAMIC-IMPORT-NOT-IN-SCRML | §21.3.2 | `provenance: ruling:user-voice-S430-P4` A dynamic `import(specifier)` expression appears in scrml logic — including a `^{ }` meta body (§21.3.1 already closes the `^{ await import(...) }` path; this code is its diagnostic) and an attribute-value expression. Use a static `import { … } from "…"` (§21.3), or `import:host` (§21.3.1) for a host-language module. Before this code a bare `import("./x.js")` compiled to an un-awaited Promise with no diagnostic. The static `import` declaration, `import:host`, `x.import(…)`, `import.meta` and a QUOTED attribute value (`onclick="import('./x.js')"` — data, §5) do NOT fire; `_{ }` foreign code is never examined. At landing (S430) every site in the tracked corpus was in `compiler/self-host/` or `stdlib/compiler/` (the `^{ await import(...) }` bridge — `import:host` migration backlog); the live population is measured by compiling the corpus, not recorded here (a hard-coded count rots silently — `docs/FACTS.md`). *(Catalog addition S430 P4; decided on the NATIVE parser's tree in both pipelines: emitted at `compiler/native-parser/parse-expr.js` `parsePostfix` + `compiler/src/native-walker/forbidden-js-native.ts` (attribute expressions; the default pipeline's `forbiddenJsDiagnosticsForDefault`).)* | Error |
+| E-ARGUMENTS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"reject with `E-*-NOT-IN-SCRML` codes: … `arguments` …"*; §7.2.1 Amendment S489) `arguments` — the host's implicit arguments object — appears in a function body in scrml logic. Reported once, at `arguments`. Message names the scrml form: name each parameter in the function's head. Not fired: a member name (`x.arguments`), a key or struct field, `_{ }` foreign code; in a `^{ }` body the name is E-META-001 (§22.12) and not also this code. **Direction of change:** newly-rejecting on impl#1 (it compiles `arguments.length`); a code change on the bootstrap (E-SCOPE-001 today). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports E-SCOPE-001 (switch owed, `g-boot-notin-codes-s489`); **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-DELETE-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `delete` …"*; §7.2.1 Amendment S489) The unary `delete` operator (`delete o.k`, `delete o[k]`, `delete @c.k`) appears in scrml logic. Reported once, at `delete`; its operand is still read (an error in it is still reported). Message names the scrml form: build a new value without the entry — a map's `.remove(k)` (§59), a tape's `.remove(i)` (§66.12.6), an object-rest pattern (`const { k: _, ...rest } = o;`). Not fired: a member named `delete` (`m.delete(k)`), a key or struct field, `_{ }` foreign code. §14.8.9's provenance rules that name `delete` bind an implementation that compiles it (§14.8.9, Amendment S489 note). **Direction of change:** newly-rejecting on impl#1 (it compiles `delete o.a`); a code change on the bootstrap. *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap refuses `delete` by name as E-BOOTSTRAP-UNSUPPORTED, INTERIM, in the bootstrap parser's unary-operator refusal (landing with #2366, lane s489-parse-f; before it, E-SCOPE-001 + E-STMT-MISSING-SEMICOLON) — the switch to this code is owed, `g-boot-notin-codes-s489`; **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-DYNAMIC-KEY-NOT-IN-SCRML | §14.3, §7.2.1 | `provenance: ruling:user-voice-scrml.md-S489-dynamic-keys-map` (owner, verbatim: *"I gotta say, I don't like any of these questions. new, promise, these are javascript messes"* / *"yes, and rewrite the rest as scrml examples"*, the restatement being *"`const o = {}; o[k] = 1` is the same JS mess — dynamic keys go in a `map`."*; §14.3 Amendment S489-b) An index write that builds an object by key — `const o = {}; o[k] = v;`, `acc[r.id] = r` in a `reduce` — appears in scrml logic: the key is not a literal and the receiver is an object value the program built (an object literal, or a value of a struct type). Reported once, at the write's `[`. Message names the scrml form: a `map` (§59) — `m = m.insert(k, v)`, read `m[k]` (`V \| not`) or `m.getOr(k, d)`. Not fired: a tape position write (`xs[i] = v`, §66.12.6 rule 3); a bracket write on a map (E-MAP-BRACKET-WRITE, §59.7); a computed-key write on a value whose static type is not a scrml type (E-LOGIC-EXECUTABLE-SINK, §5.2 rule 2, the security floor there); a literal-key write on a struct value (`o["a"] = v`, not decided by the ruling); `_{ }` foreign code. The computed key in an object literal, `{ [k]: v }`, is E-PARSE-OBJECT (§14.3), not this code. **Direction of change:** newly-rejecting on impl#1 (it compiles the shape, with an E-ROUTE-001 warning); a code change on the bootstrap (E-TYPE-STRUCT-CONTEXT at `{}`, then E-WRITE-NOT-GRANTED / E-ASSIGN-TARGET at the write, or E-LOGIC-EXECUTABLE-SINK on an untyped receiver). *(Catalog addition S489, lane s489-spec-rulings; code name lane-chosen (owner veto) — no existing §34 code covered the index write. **Nominal / not yet emitted** by either implementation: `g-boot-dynamic-key-s489`; **Nominal on impl#1** (carried, §34.0; `g-impl1-dynamic-key-accepted-s489`).)* | Error |
+| E-NEW-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md-S489-new-out` (owner, verbatim: *"I gotta say, I don't like any of these questions. new, promise, these are javascript messes"* / *"yes, and rewrite the rest as scrml examples"*, the restatement being *"`new` is not scrml — any `new X(…)` is refused under its own code (`E-NEW-NOT-IN-SCRML`); values come from scrml's own forms (declarations, struct/enum values, `map`, tapes)."*; §7.2.1 Amendment S489-b) A construction `new X(…)` appears in scrml logic — any `X` (a name, a member chain), with or without an argument list (`new Map`), with or without a call or member after it (`new Date().getTime()`). Reported once, at `new` (a nested `new new X()()` once, at the first `new`); the callee and arguments are still read. Message names the scrml form: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59) for `new Map`, a `set[K]` (§59.12) for `new Set`, a tape (§66.12) for `new Array`, a failure variant (§19) for `new Error`; where scrml has no form yet (a date, a regular expression, a typed array — Appendix D) it names none. **One report per construct:** `new Promise(…)` is E-PROMISE-NOT-IN-SCRML and `new Function(…)` is E-LOGIC-EXECUTABLE-SINK (§5.2 rule 3), each instead of this code. Not fired: a member named `new` (`x.new`), a key or struct field named `new`, a string, a comment, markup text, `_{ }` foreign code, the target of a `<host>` binding (§21.3.3 — its `construct` access, Appendix H; PA reading); in a `^{ }` body a `new` whose callee is already E-META-001 (a free name, a primitive — §22.12) is that code only. **Direction of change:** newly-rejecting on impl#1 (it compiles `new Date()`, `new Map()`); a code change on the bootstrap (E-BOOTSTRAP-UNSUPPORTED, INTERIM, `compiler/self-host-v2/parse.scrml` `parseNew`). *(Catalog addition S489, lane s489-spec-rulings; the name is the one the owner's *"yes"* answered. **Nominal / not yet emitted** by either implementation: `g-boot-new-not-in-scrml-s489`; **Nominal on impl#1** (carried, §34.0; `g-impl1-new-accepted-s489`).)* | Error |
+| E-OBJECT-METHOD-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… getters/setters/method shorthand in object literals …"*; §7.2.1 Amendment S489) An object literal in scrml logic holds a getter (`get a() { … }`), a setter (`set a(v) { … }`) or a method shorthand (`m() { … }`, `*g() { … }`, a computed-name `[k]() { … }`). Reported once per member, at its `get` / `set` keyword, or at its name for a method shorthand (`*` for a generator); the other members are still read. E-VALUE-FUNCTION-STORED is not also reported for that member. Message names the scrml form: a struct field holding data, and a free function over the struct (§7.2.1, "`class` is not scrml"). Not fired: a key named `get` / `set` with a value (`{ get: 1 }`); a field whose value is a function expression (`{ m: () => 1 }` — E-VALUE-FUNCTION-STORED); a class body (E-CLASS-NOT-IN-SCRML); `_{ }` foreign code. An `async` method shorthand is also E-ASYNC-NOT-IN-SCRML. **Direction of change:** a code change on both implementations (each refuses these today, under other codes). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports a parse cascade (E-PARSE-EXPECTED / E-PARSE-ITEM; `g-boot-notin-codes-s489`); impl#1 reports E-VALUE-FUNCTION-STORED (**Nominal on impl#1**, carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-PROMISE-NOT-IN-SCRML | §7.2.1, §13.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `Promise` / `new Promise` / `Promise.all` …"*; §7.2.1 Amendment S489; §13.1 *"The developer SHALL NOT write `async`, `await`, `Promise`, `Promise.all`"*) The host global `Promise` appears as a value in scrml logic: `Promise.all(…)`, `Promise.resolve(…)`, `new Promise(…)` (one report, not also a refusal of the `new`), `const P = Promise`. Reported once, at the name `Promise`. Message names the scrml form: none to write — the compiler manages asynchrony (§13.2); call the function and use its value (a waiting value is `waiting T`). Not fired: a member named `Promise`, a key or struct field, `_{ }` foreign code; in a `^{ }` body the name is E-META-001 (§22.12) and not also this code. ~~`Promise` in a type annotation is not decided by this row (⚑ OPEN, §7.2.1 Amendment S489).~~ **(Amendment S489-b)** `Promise` in any TYPE position — a return type (`-> Promise<T>`), a parameter or local annotation (`x: Promise<T>`), a struct field's type, a type argument, a union member, a `type` declaration's right side — is this code too, reported once at `Promise`, not also an unknown-type error (§14.1.2); the message names `waiting T` (§13.8; a `<host>` binding declares `-> waiting T`, §21.3.3 rule 17). Appendix H's *"a WebIDL `Promise<T>` is `waiting T`"* reads WebIDL text, not an author type. *(Provenance: ruling:user-voice-scrml.md-S489-promise-type-out — owner, verbatim: *"I gotta say, I don't like any of these questions. new, promise, these are javascript messes"* / *"yes, and rewrite the rest as scrml examples"*, the restatement being *"`Promise` is out everywhere, including as a type — `-> Promise<T>` is refused, the message pointing at `waiting T`."* Direction of change: a code change on both implementations for the measured positions (the bootstrap: E-TYPE-UNKNOWN plus a cascade; impl#1: E-TYPE-UNKNOWN-NAME, or a markup-mismatch cascade for `-> Promise<int>`). Owed: `g-boot-promise-type-s489`; impl#1 carried under `g-promise-not-rejected-despite-13-1`.)* **Direction of change:** newly-rejecting on impl#1 (it compiles all three forms); a code change on the bootstrap. *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports E-BOOTSTRAP-UNSUPPORTED (an unsupported call, or the `new` refusal; `g-boot-notin-codes-s489`); **Nominal on impl#1** (carried, §34.0; `g-promise-not-rejected-despite-13-1`).)* | Error |
+| E-THIS-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `this` …"*; §7.2.1 Amendment S489) A `this` expression appears in scrml logic — in any function (an arrow, a `function` declaration or expression, a `fn`), at a body top, or in a `^{ }` body. Reported once, at `this`. Message names the scrml form: pass the value as a parameter (a free function over a struct value, §7.2.1 "`class` is not scrml"). Not fired: a member named `this` (`x.this`), a key or struct field, `_{ }` foreign code. §14.8.9's provenance rules that name `this` bind an implementation that compiles it (§14.8.9, Amendment S489 note). **Direction of change:** newly-rejecting on impl#1 (it compiles `this`); a code change on the bootstrap (E-SCOPE-001 today). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap reports E-SCOPE-001 (`g-boot-notin-codes-s489`); **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-VAR-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `var` …"*; §7.2.1 Amendment S489) A `var` declaration appears in scrml logic: a statement, `export var`, or the head of `for (var …;…;…)` / `for (var … of …)` / `for (var … in …)`. Reported once, at `var`; the declaration is still read. Message names the scrml form: `let` (or `const`) — block-scoped, no hoisting. Not fired: a member, key or struct field named `var`, CSS `var(--x)`, the HTML element `<var>`, `_{ }` foreign code. **Direction of change:** newly-rejecting on impl#1 for a `for (var …)` head (it compiles one); a code change for a `var` statement (impl#1: E-STMT-MISSING-SEMICOLON + E-MU-001) and on the bootstrap (E-SCOPE-001 + E-STMT-MISSING-SEMICOLON). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation (`g-boot-notin-codes-s489`; **Nominal on impl#1**, carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-VOID-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `void` …"*; §7.2.1 Amendment S489) The unary `void` operator (`void 0`, `void f()`) appears in scrml logic. Reported once, at `void`; its operand is still read. Message names the scrml form: `not` for an absent value (§42), or the call written as a statement (`f();`) to discard its result. Not fired: `void` as a TYPE (`-> void`, `() => void`, a type argument `<void>`), a member, key or struct field named `void`, `_{ }` foreign code. **Direction of change:** newly-rejecting on impl#1 (it compiles `void 0`); a code change on the bootstrap. *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation: the bootstrap refuses `void` by name as E-BOOTSTRAP-UNSUPPORTED, INTERIM, in the bootstrap parser's unary-operator refusal (landing with #2366, lane s489-parse-f; before it, E-SCOPE-001 + E-STMT-MISSING-SEMICOLON) — the switch to this code is owed, `g-boot-notin-codes-s489`; **Nominal on impl#1** (carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
+| E-WITH-NOT-IN-SCRML | §7.2.1 | `provenance: ruling:user-voice-scrml.md S440 "⭐⭐ RULED — JS-WAT gauntlet decisions 4-12 = PA recs (S440)" item 4` (*"… `with` …"*; §7.2.1 Amendment S489) A `with (obj) statement` appears in scrml logic. Reported once, at `with`; its object and body are still read. Message names the scrml form: name the member on its value (`o.a`), or bind it first (`const { a } = o;`). Not fired: a member named `with` (a tape's or the host's `.with(i, v)`), a key or struct field, `_{ }` foreign code. **Direction of change:** a code change on both implementations (impl#1: E-CODEGEN-INVALID-LOGIC; the bootstrap: E-SCOPE-001 + E-STMT-MISSING-SEMICOLON + E-STMT-NO-EFFECT). *(Catalog addition S489, lane s489-spec-notin; code name lane-chosen. **Nominal / not yet emitted** by either implementation (`g-boot-notin-codes-s489`; **Nominal on impl#1**, carried, §34.0; `g-js-constructs-not-rejected-with-named-codes`).)* | Error |
 | ~~E-FN-006~~ | §48.4, §54.6.1 | **Retired 2026-04-20 (S32).** Relocated to E-STATE-COMPLETE (§54.6.1) — fires at every state literal's closing tag. | — |
 | E-STATE-COMPLETE | §54.6.1 | State literal reaches closing tag with declared field unassigned on some evaluation path | Error |
 | E-STATE-FIELD-MISSING | §54.6.2 | Read of a field declared on a different substate than the binding is narrowed to | Error |
@@ -32402,7 +32781,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-STYLE-INTERP-IN-URL-CONTEXT | §65.4.2 | A `${…}` in a quoted `style="…"` value (any attribute-name case) whose LITERAL context — the quoted text from its start to the `${`, each earlier `${…}` one opaque value, CSS strings and comments tracked as the CSS tokenizer tracks them — is: (1) inside the parentheses, at any depth, of a function named (ASCII case-insensitive; the identifier directly before `(`, whitespace between included) `url`, `image`, `image-set`, `-webkit-image-set`, `cross-fade`, `element` or `src`, or any vendor-prefixed spelling of one; (2) inside a CSS string (an unclosed `"` / `'`); (3) inside a comment (an unclosed `/*`); or (4) unprovable — a `\` in the literal before the `${`, or the `${…}` is part of a function's name (`${@f}(…)`, `u${@x}l(…)`). `cssValueOf` judges a value without its context: `url(${@v})` with `@v = "//evil.example/x.png"` passes it and fetches (S239 review of #1635, F1). Reported once per `${…}`, at its span. **Named; spec-ahead — Nominal / not yet emitted** — neither implementation lowers a quoted `style` template guarded (the bootstrap refuses the form, E-BOOTSTRAP-UNSUPPORTED; impl#1 lowers it unguarded, g-impl1-style-attr-bound-value-unguarded-s472); it lands with the first lowering. (Added S473 — `s473-boot-svg-css-url-guard`; PA ruling S473 extending ruling:user-voice-scrml.md S472 "five PA recs" item 4; code name PA-chosen.) | Error |
 | E-STYLE-VALUE-NOT-STYLE | §65.4.2 | `style=<expr>` where `<expr>` is neither a quoted string literal nor a `style`-typed value/list (§65.4.2): "Dynamic raw CSS is **only** the quoted-literal form — you cannot apply an arbitrary runtime string as a style-value (that would reopen the injection surface)." Fires on every expression form of `style=` whose value is not a style-value — `style=(expr)`, `style=@cell`, `style=name`, a call, an `<each>` row field, a declaration field (reported once, at the definition) — any attribute-name case. Emitted today by the bootstrap (`compiler/self-host-v2/analyze.scrml`, the attribute walk; the bootstrap has no `style` type, so every expression value of `style=` is refused; its runtime `rt.attr` also never writes `style` from data). impl#1 does not emit it yet (Wave 2, §65.15). (Catalog addition S472 — `s472-boot-style-attr-guard`; the code was named only in the §65.10 table, whose rows "land WITH the impl per Rule 4".) | Error |
 | E-THEME-TOKEN-UNKNOWN | §65.3.2, §65.6, §65.10 | (CSS Wave-1 EMISSION — wired by the `<theme>` token lowering, `css-wave1-emission-2026-07-16`; the `@`-sigil use-site check ratified 2026-07-16.) Two decidable fires. **(a) USE SITE:** a `@`-sigil token reference in a `#{}` value (`color: @brand`) whose name resolves to **neither** an in-scope `<theme>` token **NOR** a declared reactive/derived cell. The `@` sigil makes this decidable + false-positive-free: a BARE identifier (`color: red`, `font-weight: bold`) is a literal CSS value and NEVER fires — a token can never shadow a CSS keyword. A `@name` matching a declared theme token lowers to `var(--name)`; a `@name` matching a declared cell keeps the §25 reactive-CSS-var bridge `var(--scrml-name)`; a `@name` matching neither is the unknown. **(b) VARIANT RE-BIND:** a `<theme>` variant (`.Dark { … }`) or `@media` auto-bind that re-binds a token name **absent from the GLOBAL base token set** (the union across every `<theme>` block, so a base+variant split across two `<theme for=@cell>` blocks is not falsely rejected) — per §65.6 a variant re-binds a SUBSET of the base; a variant-only token has no default-state value. Emitted by `lowerCssValueRefs` / `emitThemeCss` in `compiler/src/codegen/emit-theme-reset.ts` (run inside `generateCss`); the `E-` prefix partitions it into `result.errors`. Resolution: declare / spell-fix the token, drop the `@` for a literal value, or remove the variant re-bind. Partitions into `result.errors`. | Error |
-| E-NAME-COLLIDES-STATE | §6.1, §6.1.3, §7.6 | Local identifier declaration uses the same name as a registered state cell in scope, inside a body (a function body, a nested block of a body-top run, a handler, a lambda or `^{}` body). Local names cannot shadow state names. Example: `<count> = 0; ... let count = 5`. (At FILE scope a `let` / `const` / `lin` beside a cell of its name is `E-SCOPE-010`, §7.6 — Amendment S488, Q4.) A name a body introduces is judged — a `let` / `const` / `lin`, a nested `function` / `fn` declared inside a function body (Amendment S488, Q3), an explicit `<each as=v>` row name (§17.7.3, Amendment S488), a Tier-0 `${ for (const v of …) }` loop binder and its body's locals in markup (§7.3.3 "in any block"; PA-ruled S487 #2299, built on the bootstrap S488); a name a caller supplies (a parameter, a lambda parameter, a component prop) is legal (§6.1.3). Provenance (S488): ruling:user-voice-scrml.md-S488-s487-qs-your-recs. Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`localCellClash`, `resolveLocalFn`, `runCellClash`, `binderCellClash`, `eachAsCellClash`); emitted by impl#1 at `compiler/src/symbol-table.ts` (`reportLocalNameCollidesState`) for a `let` / `const` / `lin` local and its destructured names, and for each name a DESTRUCTURED `for (… of …)` loop binder yields (the `for-stmt` walk; a single-identifier loop binder is not judged there) — the S488 additions (a nested function, `<each as>`, a Tier-0 loop binder, a `^{}` body-local) are carried on impl#1 (`g-impl1-nested-fn-cell-clash-s488`, `g-impl1-each-as-cell-clash-s488`, `g-impl1-tier0-loop-cell-clash-s488`, `g-impl1-meta-local-cell-clash-s488`). | Error |
+| E-NAME-COLLIDES-STATE | §6.1, §6.1.3, §7.6 | Local identifier declaration uses the same name as a registered state cell in scope, inside a body (a function body, a nested block of a body-top run, a handler, a lambda ~~or `^{}`~~ body). Local names cannot shadow state names. **Not a `^{}` body (S489):** a `^{}` body-local may reuse a cell's name — the body runs in the meta scope, where a cell is read only as `@name` (§22.3, §22.12; ruling:user-voice-scrml.md-S489-meta-local-names, owner verbatim *"all per your rec"*, superseding ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt; owed on the bootstrap for a runtime `^{}` body, `g-boot-meta-local-cell-name-s489`; impl#1 and `scrml fix --s66` still refuse it, `g-impl1-meta-local-cell-name-refused-s489`, `g-fix-s66-meta-local-cell-name-s489`). **Not a nested `<program>`'s local beside a parent cell** (§4.12.1; ruling:user-voice-scrml.md-S489-worker-scope). Example: `<count> = 0; ... let count = 5`. (At FILE scope a `let` / `const` / `lin` beside a cell of its name is `E-SCOPE-010`, §7.6 — Amendment S488, Q4.) A name a body introduces is judged — a `let` / `const` / `lin`, a nested `function` / `fn` declared inside a function body (Amendment S488, Q3), an explicit `<each as=v>` row name (§17.7.3, Amendment S488), a Tier-0 `${ for (const v of …) }` loop binder and its body's locals in markup (§7.3.3 "in any block"; PA-ruled S487 #2299, built on the bootstrap S488); a name a caller supplies (a parameter, a lambda parameter, a component prop) is legal (§6.1.3). Provenance (S488): ruling:user-voice-scrml.md-S488-s487-qs-your-recs. Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`localCellClash`, `resolveLocalFn`, `runCellClash`, `binderCellClash`, `eachAsCellClash`); emitted by impl#1 at `compiler/src/symbol-table.ts` (`reportLocalNameCollidesState`) for a `let` / `const` / `lin` local and its destructured names, and for each name a DESTRUCTURED `for (… of …)` loop binder yields (the `for-stmt` walk; a single-identifier loop binder is not judged there) — the S488 additions (a nested function, `<each as>`, a Tier-0 loop binder, ~~a `^{}` body-local~~) are carried on impl#1 (`g-impl1-nested-fn-cell-clash-s488`, `g-impl1-each-as-cell-clash-s488`, `g-impl1-tier0-loop-cell-clash-s488`, ~~`g-impl1-meta-local-cell-clash-s488`~~ — superseded S489, the `^{}` body-local is admitted). | Error |
 | E-OBJECT-SHORTHAND-CELL | §6.1.2 | **(S469; provisional name — owner's call.)** An object-literal SHORTHAND property whose name is a cell read in the `@` access form — `{ @count }`, including the ambient `{ @session }` / `{ @currentUser }`. `@x` is a read (§6.1.2), not a name a key can be taken from; the construct is given no meaning. Also: a cell read as a DESTRUCTURING TARGET (`const { @count } = o`, `{ k: @count }`, `[ @count ]`, a destructuring parameter / loop variable — before S469 dropped silently, `const {  } = o;`), refused at the AST builder (`parseDestructurePattern`) with the fix `const { count } = o` then `@count = count`. Positions read by the front end include a template literal's `${…}`, a `?{}` slot and a parameter default kept as text. Fix: write the key explicitly, `{ count: @count }` — which is then checked like any cell read (E-REACTIVE-003, E-ARG-SERVER-IDENTITY, E-SESSION-AMBIENT-SERVER). Before S469 it failed at code generation (E-CODEGEN-INVALID-LOGIC); lowering the shorthand through the identifier path would have accepted `{ "@owner": _scrml_body["owner"] }` and bypassed those checks (S469 delta re-review of #1451, G1–G4). Emitted at `compiler/src/gauntlet-phase1-checks.js` (`checkObjectShorthandCell`, Stage 3.005), with a codegen backstop in `compiler/src/codegen/emit-expr.ts` `emitProp`; message in `compiler/src/object-shorthand-cell.ts`. Provenance: spec:§6.1.2 · review:S469-1451-delta. | Error |
 | E-STATE-UNDECLARED | §6.1.1, §6.1.2, §6.1.3 | S123 V-kill — bare `@name = expr` write inside a `fn`/`function`/user-written `${...}` body without a structural `<name>` declaration in scope. The canonical form `@name = expr` is a WRITE to a pre-declared cell, not a declaration; the auto-synth path (silent phantom-cell creation from bare writes) was retired at S123 per the auto-state-cell-synthesis deep-dive (`scrml-support/docs/deep-dives/auto-state-cell-synthesis-investigation-2026-05-23.md`). Exempts default-logic body-top auto-lift at `<program>`/`<page>`/`<channel>` (§40.8) and meta `^{...}` bodies (BUG-META-6 dependency) — both deferred to follow-up units. Fix: add `<name> = <init>` declaration before the write, or remove the `@` prefix if a local identifier was intended. **Read-side fire WIRED S192 at TS (post-CE relocation).** A bare `@name` read that resolves to NEITHER a reactive cell, NOR an `<each>`/`<tableFor>` loop local, NOR an import binding is also `E-STATE-UNDECLARED` — the silent-bug class that produced the 7 flagship `@currentCustomerEvents`/`@currentDriverEvents` typos at S192. The fire lives at the type-system stage (`compiler/src/type-system.ts`, the logic-expr ident walker), which runs POST-CE and rebuilds a complete `@name` resolution table over the expanded AST. This is the relocation the SYM-stage prototype's failure pointed to: SYM is the WRONG LAYER (it over-fires on `@`-names materialised POST-SYM — `<each>`/`<tableFor>` `@row` loop locals absent from the SYM AST; engine boot-`effect=` cells; cross-FILE channel cells inlined by CE §38.12). TS resolves ALL of these directly: the cross-file channel cell flows through CE inlining into TS's scopeChain (the SYM-stage Class-B channel-body scan is RETIRED — TS reaches the inlined channel decl directly); the engine `<machine name=UI>` lowercased read `${@ui}` resolves via the §51.0.C-canonicalised machineRegistry pre-bind; and the engine boot-`effect=` implicit cell (`@tasks = …` written in the raw-text opener effect, §51.0.H Form 3) resolves via a dedicated openerEffect-write pre-bind. A component-def `${@Name}` read (PascalCase `const Name = <markup>`, instantiated via `<Name/>`) CORRECTLY fires — symmetric with the existing bare-path `E-SCOPE-001`. The §51.0.C engine var-name canonicalisation LANDED S192 (register/read/codegen agree on the one canonical var name); S192 stage-1 closed the same-file registration gaps (legacy `const @name`→`const <name>` + deprecation-lint; `ref=@name` bindings registered; state-block bare-writes migrated). | Error |
 | E-WRITE-NOT-IN-LOGIC-CONTEXT | §40.8, §6.1.1, §6.2 | ⛑ **RETIRED S441 — no longer fires.** A `<program>` / `<page>` / `<channel>` body is code (§40.8 S441 bullet), so a bare `@name = expr` at its body-top is an ordinary write in a logic context, treated exactly as the same write inside an explicit `${ … }` at that position; this code's only locus is gone, and the (now deleted) unit-cc-exemption-list.json + `default-logic-exemption.ts` were removed with it. The `<db>` / `<state>` state-block case keeps `W-STATE-BLOCK-BARE-WRITE-DECL` (unchanged). Provenance: ruling:user-voice-scrml.md S441 "declared-prose implementation: \"yes to all four\"" (item 4). The text below is the S123 history. S123 Unit CC — companion to V-kill (catalog row above). Bare `@name = expr` write at the IMMEDIATE body-top of `<program>` / `<page>` / `<channel>` (the §40.8 default-logic-mode surface). Default-logic mode auto-lifts DECLARATIONS only (structural `<name> = expr`, structural derived `const <name> = expr`, `function`/`fn`, `type`, `let`/`const` locals, `import`); the bare V5-strict WRITE form `@name = expr` is NOT a declaration — writes ARE logic; logic goes in `${...}`. Per the S122 user-voice Option-2 ratification, this shape is normatively rejected. Fix: either (a) wrap in explicit logic block `${ @name = ... }`, or (b) convert to a structural declaration `<name> = ...`. **Discrimination:** Unit CC fires at the IMMEDIATE body-top only; bare writes nested inside a function body (`function f() { @x = 5 }`) or inside an explicit user-written `${...}` block at body-top are governed by V-kill (E-STATE-UNDECLARED above). `<db>` / `<state>` STATE-block bodies are NOT default-logic-mode loci and are NOT affected by THIS (hard) code — a bare `@x = init` directly in a state-block body surfaces the INFO-level `W-STATE-BLOCK-BARE-WRITE-DECL` (catalog row below) instead. **Per-file exemption:** the (now deleted) unit-cc-exemption-list.json provides path-based suppression for the pre-S123 corpus; each adopter source file removes its own entry as migration completes (sunset is per-file, manual — file deletion does not auto-sunset because the files are adopter source, not scheduled deletion targets like V-kill's `compiler/native-parser/*.scrml` exemption). Companion to `E-STATE-UNDECLARED`; emitted at `compiler/src/symbol-table.ts` PASS 3 (`walkResolveAtNames`) state-decl arm on `_isUnitCCWrite`-tagged nodes. | Error |
@@ -32430,7 +32809,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-DECL-RENDER-CYCLE-USE | §66.6.2, §66.20 | §66 dialect: a plain use of a declaration inside its own `renders` — directly, or through other declarations' renders — that is unconditional on every path (no `if=` / `else-if=` / `else` on it or around it and in no `<each>` row — or every branch around it mounts it: each branch of an `if=` chain ending in `else`, each arm of a `<match>` covering every variant, each state arm of a field with an arm per variant; S483 r1): each mount mounts another, without end. Reported at the use, naming each use on the cycle with its `file:line:col` and every hop that makes it mount on every path and the guarded form (`<tree depth=(depth - 1) if=(depth > 0)/>`). Guarded recursion is legal. **Provenance:** ruling:user-voice-scrml.md-S483-component-self-mount-error. Code name: PA reading (lane s483-self-render). **Nominal on impl#1** (impl#1 does not implement §66); emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`selfMountPass` / `selfMountDiag`). | Error |
 | E-DECL-SLOT-OUTSIDE-RENDERS | §66.15.2 | §66 dialect: a `<slot/>` outside a declaration's `renders` — it names no use, so it would render nothing. (Rules 1–2 of §66.15.2 reuse E-COMPONENT-021 / E-COMPONENT-020.) **Provenance:** ruling:user-voice-scrml.md S473 D11 "your recs on all". Code name: PA reading, confirmed S475 (ruling:user-voice-scrml.md S475 "⭐ RULED — S475 owner questions, PA recs adopted wholesale" item 15, *"The older S473 veto-window readings are confirmed."*). Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`resolveSlot`) (`g-boot-slot-count-unchecked-s473`, resolved by s473-boot-ruled-refusals); Nominal on impl#1, which does not implement §66. | Error |
 | E-DECL-OWN-VALUE-BESIDE-FIELDS | §66.3, §66.20 | §66 dialect: a declaration carries an own value or an own `:T` beside attributes or child fields (`<count:int=0 step:int=1/>`, `<card:int=0> let <ok:bool=false/> </>`, `<card:int> let <ok:bool=false/> </>`), at any depth. A declaration with fields has no scalar own value; the message names the child-field spelling (`<card> <phase:Phase=.Idle>…</> </>`, read `@card.phase`). State-children are not fields (§66.13.2). PERMANENT (capable alternative: the child field). **Provenance:** ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error (O19). Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`o19Diags`); Nominal on impl#1 (§34.0). Direction of change: newly-rejecting for the child-field shape (the attribute shape was refused INTERIM). | Error |
-| E-DECL-SINGLE-REDUNDANT | §66.13.3, §66.20 | §66 dialect: a `single` modifier on a field of a `single` declaration — a child field, or a field below one at any depth (`<cfg title:string="t" single> <sub:Phase=.Idle single>…</> </>`). A `single` declaration has one instance, so every field of it already has exactly one instance: the message names the redundancy and the fix (drop `single`; read the field through its declaration, `@cfg.sub`). The owner is a `single`-modified declaration or an `<engine>` element, which is one (§66.13.3). With a multi-instance declaration anywhere above the field, `E-COMPONENT-ENGINE-SCOPE` applies instead (§66.13.4). **Provenance:** ruling:user-voice-scrml.md-S489-single-in-single — owner, verbatim: *"single-in-single per your rec"*; the rec as put: *"make it an error that says it's redundant, since every child field of a `single` declaration already has exactly one instance."* **Not the owner's words — PA readings (r1, #2337 review NIT-1):** the depth extension (*"and every field below one, at any depth"*) is a PA reading (pa-ruled:S489-single-redundant-any-depth): the rec's own reason — one instance — holds at every depth; the `<engine>`-element owner is a PA derivation from §34 E-COMPONENT-ENGINE-SCOPE (Amendment S488), which says an `<engine>` element *"is one"*. Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`singleRedundantDiag`, `nestedSingleDiags`) for a `single`-modified owner; the `<engine>`-element owner is INTERIM there (the bootstrap refuses the `<engine>` element itself by name, `E-BOOTSTRAP-UNSUPPORTED`, and does not judge the declarations in its body, so a `single` field there gets no `E-DECL-SINGLE-REDUNDANT` — the file stays refused; its parser does read an `<engine>` element standing in one instance as a `single` owner since s489-parse-c, which threads multiplicity through markup — the cause of pa-ruled:S489-engine-owner-revert; gap `g-boot-single-in-single-s489`); Nominal on impl#1 (§34.0; `g-impl1-single-redundant-s489`). Direction of change: none in what compiles — the bootstrap refused the shape already (`E-BOOTSTRAP-UNSUPPORTED`, INTERIM). | Error |
+| E-DECL-SINGLE-REDUNDANT | §66.13.3, §66.20 | §66 dialect: a `single` modifier on a field of a `single` declaration — a child field, or a field below one at any depth (`<cfg title:string="t" single> <sub:Phase=.Idle single>…</> </>`). A `single` declaration has one instance, so every field of it already has exactly one instance: the message names the redundancy and the fix (drop `single`; read the field through its declaration, `@cfg.sub`). The owner is a `single`-modified declaration or an `<engine>` element, which is one (§66.13.3), **or (S489) a `:struct` cell in a `<program>` body, which is one value** (`<program> let <cfg:struct> <sub:int=1 single/> </> … </program>` — §66.13.3; ruling:user-voice-scrml.md-S489-program-cell-single, owner verbatim *"all per your rec"* on the rec *"`cfg` is one value, so `single` on `sub` is just redundant — E-DECL-SINGLE-REDUNDANT, same as inside a `single` declaration"*; a code change on the bootstrap, which reports E-COMPONENT-ENGINE-SCOPE there today — owed, `g-boot-program-cell-single-field-s489`). With a multi-instance declaration anywhere above the field, `E-COMPONENT-ENGINE-SCOPE` applies instead (§66.13.4). **Provenance:** ruling:user-voice-scrml.md-S489-single-in-single — owner, verbatim: *"single-in-single per your rec"*; the rec as put: *"make it an error that says it's redundant, since every child field of a `single` declaration already has exactly one instance."* **Not the owner's words — PA readings (r1, #2337 review NIT-1):** the depth extension (*"and every field below one, at any depth"*) is a PA reading (pa-ruled:S489-single-redundant-any-depth): the rec's own reason — one instance — holds at every depth; the `<engine>`-element owner is a PA derivation from §34 E-COMPONENT-ENGINE-SCOPE (Amendment S488), which says an `<engine>` element *"is one"*. Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`singleRedundantDiag`, `nestedSingleDiags`) for a `single`-modified owner; the `<engine>`-element owner is INTERIM there (the bootstrap refuses the `<engine>` element itself by name, `E-BOOTSTRAP-UNSUPPORTED`, and does not judge the declarations in its body, so a `single` field there gets no `E-DECL-SINGLE-REDUNDANT` — the file stays refused; its parser does read an `<engine>` element standing in one instance as a `single` owner since s489-parse-c, which threads multiplicity through markup — the cause of pa-ruled:S489-engine-owner-revert; gap `g-boot-single-in-single-s489`); Nominal on impl#1 (§34.0; `g-impl1-single-redundant-s489`). Direction of change: none in what compiles — the bootstrap refused the shape already (`E-BOOTSTRAP-UNSUPPORTED`, INTERIM). | Error |
 | E-DECL-INVARIANT-IN-OPENER | §66.13.5, §66.2.5, §66.20 | §66 dialect: an `invariant (expr)` clause written inside a declaration's opener (`<r:struct invariant (a <= b)>`). The message says the clause follows the closer (`/>` or `</>`), with the declaration's field names bare — the S447 rule that a word introducing what follows stands outside the opener (the `E-DECL-RENDERS-IN-OPENER` parallel). **Provenance:** ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 1 (*"`invariant (expr)` after the closer"*). Emitted by the bootstrap at `compiler/self-host-v2/parse.scrml` (`invariantInOpener`, `parseOpenerB`); Nominal on impl#1 (§34.0). Direction of change: newly-rejecting. | Error |
 | E-DECL-INVARIANT-IMPURE | §66.13.5, §66.20 | §66 dialect: a declaration invariant reads something other than the value's own fields, literals, enum variants, the deterministic built-in methods a pure `fn` body may use (`.trim()`, `.length`, a `x => expr` sequence callback) and calls of a pure `fn` that computes only from its arguments — an outer binding (a file-scope `let`; a file-scope constant whose initializer is not a compile-time constant (a literal, an enum variant, another such constant, or arithmetic folded over them — ruling:user-voice-scrml.md-S483-invariant-const-fold) — §66.13.5 rule 7a, ruling:user-voice-scrml.md-S483-invariant-const-read; a check whose reach would put in the client artifact what §7.6 (b) keeps out of it — a constant only server code reads, a function only server code reaches, a field whose value reaches server-only code (r2 of #2128: judged by the printer's §7.6 (b) classification run without and with the checks; the field case prov=pa-ruled:S483-invariant-attr-server-only); a computed field whose initializer reads what rule 7 refuses, §66.13.5 rule 7b; a host binding; a function named as a value), a call of a `function`, a host call, a write, a function value held as a value, a query or a handled failable call; or calls a `fn` that, directly or through the `fn`s it calls, reads an outer binding (the message names the call chain). An `@` read, direct or reached through a `fn`, is `E-CONTRACT-003` instead. The message names the fix: a `fn` that takes the fields as parameters. **Provenance:** ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 1 (*"Reads only the value's own fields, literals and pure `fn` calls; an `@cell` read is E-CONTRACT-003."*); the call-chain rule and direct-equals-`fn` purity are PA readings (r1 of #2120, prov=pa-ruled:S483-fn-chain-purity, prov=pa-ruled:S483-direct-equals-fn-purity; open to owner veto). Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`invPurity`, `invReachPass`) and `compiler/self-host-v2/print.scrml` (`invLeakRefusal`); Nominal on impl#1 (§34.0). Direction of change: newly-rejecting. | Error |
 | E-DECL-INVARIANT-CAPTURES-CALL | §66.13.5, §66.20 | §66 dialect: `invariant (…)` written right after a declaration's closer or a `:struct` type body is read as an invariant clause (§66.13.5 rule 2), and a binding named `invariant` that can be called (a function, a constant or a file-scope `let` holding a function, a host binding — s483-invariant-2, prov=pa-ruled:S483-capture-callable-only: `const invariant = 3` cannot be a call, so it does not capture) is in scope there — so the line may be meant as a call. The clause is refused, not judged further (fail closed); a captured call is never silently dropped. The message: this is read as an invariant clause; to call the function, rename it or move the call; to state an invariant, rename the binding. **Provenance:** ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 1 (the clause grammar, candidate A — whose "Against" names the capture); that the capture is never silent is a PA reading (r1 of #2120, prov=pa-ruled:S483-capture-never-silent; open to owner veto). Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`invCaptureWhy`, `resolveDeclInvs`, `resolveTypeInvs`); Nominal on impl#1 (§34.0). Direction of change: newly-rejecting. | Error |
@@ -32493,7 +32872,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-DERIVED-ENGINE-NO-WRITE | §51.0.J | Direct write to the auto-declared variable of a derived engine. Derived-engine variables are read-only. | Error |
 | E-DERIVED-ENGINE-INITIAL-ABSENT | §51.0.J | (S90 rename — M-7C-D-12 Track 4 / OQ-6) `derived=expr` returns scrml-absence (`not`) when the source is in its initial state. The derived engine has no initial variant to enter. Add a default arm or use a wildcard arm in the derivation. **Pre-S90 name:** `E-DERIVED-ENGINE-INITIAL-UNDEFINED` (renamed for §42.8 "No scrml program SHALL directly emit JavaScript `undefined`" alignment; the runtime condition is scrml-absence, not JS-`undefined`). | Error |
 | E-DERIVED-ENGINE-CIRCULAR | §51.0.J | Chained derivation (engine A → engine B → engine A) forms a cycle. Detected at compile time by the dependency-graph machinery (§31). Break the cycle. | Error |
-| E-COMPONENT-ENGINE-SCOPE | §51.0.K | A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body, including its child fields' bodies at any depth (§66.13.4), or an `<each>` row template (S439 #10, S440 #11). *(Amendment S488 — this first sentence; **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q8, owner-delegated, on the owner veto list) · supersedes: "A component declaration body contains an `<engine>` element." · **Direction of change:** inert in the SPEC (§66.13.4 already states the invariant for any `single` declaration inside a multi-instance declaration); on the bootstrap an `<engine>` in a component's child field's body was `E-DECL-STATE-CHILD` — it is this code at any depth of a multi-instance declaration since #2321 (S488), emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`nestedEngineDiags`, `engineChildDiags`), gap `g-boot-engine-scope-child-field-body-s488` resolved; below a `single` declaration, which has one instance, an `<engine>` in a child field's body stays a state-child naming no variant, `E-DECL-STATE-CHILD`.)* Engines are singletons; instantiating a component multiple times would produce multiple "singletons", violating the invariant. Use plain reactive cells inside components, or define the engine outside the component. ALSO (S439 ruling #10): an `<engine>` inside an `<each>` row template (a row is a multi-instance context); the message names the per-row form — an ordinary declaration, keyed per row (§66.7.3). Emitted by impl#1 for the `<each>`-row case since S469 (component-body case emitted at `compiler/src/symbol-table.ts:9182`; `<each>`-row case emitted at `compiler/src/symbol-table.ts:9307`). | Error |
+| E-COMPONENT-ENGINE-SCOPE | §51.0.K | A `single` declaration — or an `<engine>` element, which is one (§66.13.3) — appears anywhere within (at any depth of) a multi-instance declaration's body, including its child fields' bodies at any depth (§66.13.4), or an `<each>` row template (S439 #10, S440 #11). *(Amendment S488 — this first sentence; **Provenance:** ruling:user-voice-scrml.md-S488-s487-qs-your-recs (Q8, owner-delegated, on the owner veto list) · supersedes: "A component declaration body contains an `<engine>` element." · **Direction of change:** inert in the SPEC (§66.13.4 already states the invariant for any `single` declaration inside a multi-instance declaration); on the bootstrap an `<engine>` in a component's child field's body was `E-DECL-STATE-CHILD` — it is this code at any depth of a multi-instance declaration since #2321 (S488), emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`nestedEngineDiags`, `engineChildDiags`), gap `g-boot-engine-scope-child-field-body-s488` resolved; below a `single` declaration, which has one instance, an `<engine>` in a child field's body stays a state-child naming no variant, `E-DECL-STATE-CHILD`.)* **Not a multi-instance declaration (S489):** a `:struct` cell in a `<program>` body is one value; a `single` field below it is `E-DECL-SINGLE-REDUNDANT`, not this code (§66.13.3; ruling:user-voice-scrml.md-S489-program-cell-single). Engines are singletons; instantiating a component multiple times would produce multiple "singletons", violating the invariant. Use plain reactive cells inside components, or define the engine outside the component. ALSO (S439 ruling #10): an `<engine>` inside an `<each>` row template (a row is a multi-instance context); the message names the per-row form — an ordinary declaration, keyed per row (§66.7.3). Emitted by impl#1 for the `<each>`-row case since S469 (component-body case emitted at `compiler/src/symbol-table.ts:9182`; `<each>`-row case emitted at `compiler/src/symbol-table.ts:9307`). | Error |
 | E-ENGINE-MOUNT-NOT-ENGINE | §51.0.D, §21.8 | A self-closing tag `<EngineName/>` mounts an imported binding whose source export is NOT an engine (e.g., a component, channel, type, function, or arbitrary const). Cross-file engine mount via `<EngineName/>` requires the imported name to be the variable of an exported `<engine>` declaration. Either import an engine binding from the source file, or use the appropriate mount form for the imported kind (e.g., component instantiation for components, expression read for const values). (Catalog addition S68 — A1b B14.) | Error |
 | E-ENGINE-STATE-CHILD-MISSING | §51.0.B, §51.0.F | A variant of the engine's `for=Type` has no matching state-child tag in the engine body. Per §51.0.F, every variant must have a corresponding state-child (`<Variant>...</>`) — exhaustiveness over the variant set is what gives `<engine>` its compile-time guarantees. Add the missing `<Variant>` state-child(ren). (Catalog addition S68 — A1b B15.) | Error |
 | E-ENGINE-STATE-CHILD-INVALID-VARIANT | §51.0.B | A state-child tag in the engine body does not match any variant of the engine's `for=Type`. State-child tags are PascalCase variant names; `<UnknownTag>` inside an `<engine for=MarioState>` is rejected because `UnknownTag` is not a `MarioState` variant. Either rename the tag to a valid variant or add the variant to the type. (Catalog addition S68 — A1b B15.) | Error |
@@ -33111,7 +33490,7 @@ are REFUSED by impl#1, `E-IMPL1-RULED-FORM-UNSUPPORTED` (its row lands with that
 | E-PARSE-LET | §66.4 | `let` on something that is not a declaration. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-LOCAL | §7, §49.2 | No name after `let` / `const`, including in the `let` of a `for` head. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-NO-NULL | §42, §42.6 | `null` / `undefined` written in scrml: absence is `not` (§42). The parser-level spelling of the **E-SYNTAX-042** rule (one rule, one meaning; S473 D29). **Provenance:** ruling:user-voice-scrml.md S473 D29 "your recs on all" — *"add §34.2 rows for the parser spellings E-PARSE-NO-NULL / E-PARSE-STRICT-EQ"*. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
-| E-PARSE-OBJECT | §14 | An object literal with no field name where one is expected. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
+| E-PARSE-OBJECT | §14, §14.3 | An object literal with no field name where one is expected. **(S489)** This includes a computed key, `{ [k]: v }` — an object literal is a struct value built by field name, and a key computed at run time names no field (§14.3 "A struct literal names its keys", Amendment S489-b; dynamic keys use a `map`, §59). Reported at the key's `[`. A computed-name method (`{ [k]() { … } }`) is E-OBJECT-METHOD-NOT-IN-SCRML instead. *(Provenance for the computed-key sentence: ruling:user-voice-scrml.md-S489-dynamic-keys-map; the code is a lane reading — the bootstrap's existing one. **Direction of change:** newly-rejecting on impl#1, which compiles `{ [k]: 1 }` (Nominal, carried, §34.0; `g-impl1-dynamic-key-accepted-s489`); none on the bootstrap.)* (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-OPENER-EQ-SPACED | §66.2.2 | A space between a name (or `name:Type`) and the `=` of its own value or default in an opener: `=` must follow immediately. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-PROGRAM | §40 | A `<program>` inside markup. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
 | E-PARSE-RENDERS | §66.5.1 | `renders` not followed by one markup element. (Emitted at `compiler/self-host-v2/parse.scrml`.) | Error |
@@ -55174,6 +55553,27 @@ Every declaration registers a **type of its own name** — the struct shape of i
 The type is usable wherever a type is: function signatures, struct fields, other declarations' attributes, and
 sequence element types (`dropdown[]`).
 
+**A declaration with an own value and no fields is its own value's type (S489).** When a declaration has an own
+value (§66.3) and no fields — no attribute, no child field — a parameter, or any value, typed by it has the own
+value's type. It has nothing but its value:
+
+```scrml
+<cnt:int=0/>
+
+fn twice(v: cnt) -> int { return v * 2; }      // `v` is an `int` — `v * 2` is int arithmetic
+// twice(3) and twice(@cnt) both type-check: each argument is an `int`
+```
+
+> **Provenance:** ruling:user-voice-scrml.md-S489-own-value-param-type — the PA had put: *"`<cnt:int=0/>` then
+> `fn twice(v: cnt) { return v * 2 }` — Is `v` an `int` (as `@cnt` reads) or 'an instance of `<cnt>`' (today's
+> bootstrap: `v * 2` refused)? Rec: an `int` — a declaration with no fields has nothing but its value."* Owner,
+> verbatim: *"all per your rec"*. · **supersedes:** nothing written — the paragraph above did not say what the type
+> of a field-less declaration is · **Direction of change:** newly-accepting on the bootstrap (measured on
+> origin/main 8cebf28a6: `v * 2` is E-OPERATOR-OPERAND-TYPE "this operand is `cnt`", and `twice(1)` is E-TYPE-031
+> "expects `cnt`, and this value is `int`"; owed, `g-boot-own-value-param-type-s489`); inert on impl#1, which
+> already compiles the example and renders `twice(3)` as 6 (conformance `own-value-type/own-value-param-type-neg`).
+> Not decided by the ruling: a declaration with an own value AND fields (its type stays the struct shape above).
+
 #### 66.8.2 Named shared instances
 
 `<name:Decl …/>` declares a **NAMED shared instance** of declaration `Decl`. Its attributes are that instance's
@@ -56506,6 +56906,33 @@ A declaration marked **`single`** is a singleton: singleton-ness is an opt-in MO
 reached as `<*x/>` in markup and `@x` in logic. **A plain use `<x/>` of a `single` declaration is an ERROR,
 `E-DECL-SINGLE-INSTANTIATED` (§66.20); `<*x/>` is the only way to render it** (O55, ruled S442 — below).
 
+**A `single` declaration shown more than once is one shared instance (S489).** `<*x/>` never makes an instance
+(§66.6.2), so a `single` declaration rendered several times — `<*card/>` inside an `<each>`, or `<*card/>` at
+several places — is the SAME instance at every mount: every mount shows the same state, and a write through one
+is seen at all of them. One per row is a different declaration: drop `single`, and each plain use `<card/>` is
+a new instance (§66.6.1), keyed per row in an `<each>` (§66.7.3).
+
+```scrml
+<card:struct single>
+    let <open:bool=false/>
+</>
+
+<each in=@rows>
+    <*card/>          // every row shows THE card — open one, and every row shows it open
+</each>
+```
+
+> **Provenance:** ruling:user-voice-scrml.md-S489-single-mounts-shared — the PA had put: *"`<card:struct single>
+> <open:bool=false/> </>` then `<each in=@rows> <*card/> </each>` — Does every row show the same card, or does each
+> row get its own? Rec: the same card — `single` means one instance; showing it more than once doesn't make copies.
+> Want one per row → drop `single`."* Owner, verbatim: *"all per your rec"*. The ruling's record names §24.5; the
+> rule is placed here, with `single` (§24.5 is "Markup the HTML parser restructures"). · **supersedes:** nothing
+> written · **Direction of change:** inert in the SPEC (§66.6.2 already makes `<*x/>` the existing instance; this
+> states the consequence). Not this rule: a `single` declaration DECLARED inside an `<each>` row, which is
+> `E-COMPONENT-ENGINE-SCOPE` (§66.13.4). Status: the bootstrap refuses the example today for another reason — a
+> `<*x/>` of a declaration with no `renders` is ⚑ O51 (`E-BOOTSTRAP-UNSUPPORTED`, §66.6.8); with `renders` its
+> mounts are owed a check against this rule (`g-boot-single-mounts-shared-s489`). Nominal on impl#1 (no §66).
+
 > **Amendment S442 — O55 ruled: a plain use of a `single` declaration is an error.**
 > **Provenance:** ruling:user-voice-scrml.md S442 — *"1 your rec, 2 deliberate, 3 your rec"*, item 1 ratifying the
 > PA's text: *"a plain `<phase/>` of a `single` declaration is either an error (`E-DECL-SINGLE-INSTANTIATED`) or it
@@ -56565,6 +56992,31 @@ the field (`<card> <sub:struct single> <inner … single> … </> </>`), the fie
 > it reads an `<engine>` element standing in one instance as a `single` owner (an `<engine>` in the body of a
 > declaration it holds is `E-DECL-STATE-CHILD`, not `E-COMPONENT-ENGINE-SCOPE`); pa-ruled:S489-engine-owner-revert
 > reverted an earlier reading made before that tracking existed.
+
+**A `<program>`-body `:struct` cell is one value (S489).** A `:struct` declaration written in a `<program>` body
+(a program cell, not a top-level declaration) is one value, as a `single` declaration is: a `single` field
+anywhere below it is `E-DECL-SINGLE-REDUNDANT`, not `E-COMPONENT-ENGINE-SCOPE`.
+
+```scrml
+<program>
+    let <cfg:struct>
+        <sub:int=1 single/>     // E-DECL-SINGLE-REDUNDANT — `cfg` is one value, so `sub` has one instance already
+    </>
+    <p>${@cfg.sub}</p>
+</program>
+```
+
+> **Provenance:** ruling:user-voice-scrml.md-S489-program-cell-single — the PA had put: *"`<program> <cfg:struct>
+> <sub:int=1 single/> </> … </program>` — Today: error 'single field inside the multi-instance declaration `<cfg>`'.
+> Rec: `cfg` is one value, so `single` on `sub` is just redundant — E-DECL-SINGLE-REDUNDANT, same as inside a
+> `single` declaration."* Owner, verbatim: *"all per your rec"*. Closes `g-boot-program-cell-single-field-s489`
+> (the code question), whose §66.6.4 counter-reading (a non-`single` `:struct` declaration may have N instances) the
+> ruling rejects for a program cell. *"anywhere below it"* is the ruling's own word (any depth, as for a `single`
+> owner, pa-ruled:S489-single-redundant-any-depth). · **supersedes:** nothing written (§66.13.4's "multi-instance
+> declaration" did not say whether a program cell is one) · **Direction of change:** a code change on the
+> bootstrap (measured on origin/main 8cebf28a6: `E-COMPONENT-ENGINE-SCOPE` "inside the multi-instance declaration
+> `<cfg>`"; owed, `g-boot-program-cell-single-field-s489`); no program newly accepted or rejected. Nominal on impl#1
+> (no §66; `g-impl1-single-redundant-s489`).
 
 #### 66.13.4 Move 20 is reversed; its invariant survives
 
@@ -57737,7 +58189,7 @@ emitter). Every code below is Nominal on impl#1.
 | **`E-HANDLE-REDECLARE`** | Error | (i) Two `as=` handles of the same name in one scope; (ii) an `as=` handle named like a cell — including a row-scoped handle in an `<each>` row named like a program-level cell (§66.7.4); (iii) the same `as=` name on mutually exclusive `if=` instances — an error for now, logged as a candidate widening (§66.7.2); *(S471)* (iv) a row-scoped `ref=@name` in an `<each>` row template naming a cell declared outside the row (§6.7.1b (a); ruling:user-voice-scrml.md S471 "your recs on F0 and F1", dpa-075 F1 (a)). **Provenance:** ruling:user-voice-scrml.md S440 (#4 = (c); #2 and #5 = PA recs — item #5). **Named; impl pending — Nominal / spec-ahead — not yet emitted for the §66 form** (impl#1 does not implement §66; the bootstrap does). |
 | **`E-DECL-SINGLE-INSTANTIATED`** | Error | A plain use `<x …/>` of a `single` declaration (§66.13.3); `<*x/>` is the only way to render it. O55 RULED S442 (formerly conditional on O55). **Provenance:** ruling:user-voice-scrml.md S442 — *"1 your rec, 2 deliberate, 3 your rec"* (item 1). **Nominal on impl#1 — not yet emitted for the §66 form by impl#1** (impl#1 does not implement §66); **emitted by the bootstrap** (`compiler/self-host-v2/`) *(record-lag corrected S473 D31)*. |
 | **`E-DECL-OWN-VALUE-BESIDE-FIELDS`** | Error | A declaration carries an own value or an own `:T` AND attributes or child fields (§66.3, O19 RULED S488) — `<count:int=0 step:int=1/>`, `<card:int=0> let <ok:bool=false/> </>`, `<card:int> let <ok:bool=false/> </>` — at any depth. A declaration with fields has no scalar own value; the message names the child-field spelling (`<card> <phase:Phase=.Idle>…</> </>`, read `@card.phase`). State-children are not fields (§66.13.2). PERMANENT. **Provenance:** ruling:user-voice-scrml.md-S488-o19-own-value-beside-fields-error. Emitted by the bootstrap at `compiler/self-host-v2/analyze.scrml` (`o19Diags`); Nominal on impl#1 (no §66). |
-| **`E-DECL-SINGLE-REDUNDANT`** | Error | A `single` modifier on a field of a `single` declaration — a child field, or a field below one at any depth (§66.13.3, Amendment S489). Every field of a `single` declaration already has exactly one instance; the message names the redundancy and the fix (drop `single`; read the field through its declaration, `@cfg.sub`). With a multi-instance declaration anywhere above the field, `E-COMPONENT-ENGINE-SCOPE` (§66.13.4) applies instead. **Provenance:** ruling:user-voice-scrml.md-S489-single-in-single — owner, verbatim: *"single-in-single per your rec"*; the rec as put: *"make it an error that says it's redundant, since every child field of a `single` declaration already has exactly one instance."* **Not the owner's words — PA readings (r1, #2337 review NIT-1):** the depth extension (*"and every field below one, at any depth"*) is a PA reading (pa-ruled:S489-single-redundant-any-depth): the rec's own reason — one instance — holds at every depth; the `<engine>`-element owner is a PA derivation from §34 E-COMPONENT-ENGINE-SCOPE (Amendment S488), which says an `<engine>` element *"is one"*. **Nominal on impl#1** (no §66); **emitted by the bootstrap** (`compiler/self-host-v2/analyze.scrml` `singleRedundantDiag`) for a `single`-modified owner — the `<engine>`-element owner is ⚑ INTERIM there (the `<engine>` element is refused by name and its body is not judged; `g-boot-single-in-single-s489`). |
+| **`E-DECL-SINGLE-REDUNDANT`** | Error | A `single` modifier on a field of a `single` declaration — a child field, or a field below one at any depth (§66.13.3, Amendment S489) — or below a `:struct` cell in a `<program>` body, which is one value (§66.13.3; ruling:user-voice-scrml.md-S489-program-cell-single; owed on the bootstrap, `g-boot-program-cell-single-field-s489`). Every field of a `single` declaration already has exactly one instance; the message names the redundancy and the fix (drop `single`; read the field through its declaration, `@cfg.sub`). With a multi-instance declaration anywhere above the field, `E-COMPONENT-ENGINE-SCOPE` (§66.13.4) applies instead. **Provenance:** ruling:user-voice-scrml.md-S489-single-in-single — owner, verbatim: *"single-in-single per your rec"*; the rec as put: *"make it an error that says it's redundant, since every child field of a `single` declaration already has exactly one instance."* **Not the owner's words — PA readings (r1, #2337 review NIT-1):** the depth extension (*"and every field below one, at any depth"*) is a PA reading (pa-ruled:S489-single-redundant-any-depth): the rec's own reason — one instance — holds at every depth; the `<engine>`-element owner is a PA derivation from §34 E-COMPONENT-ENGINE-SCOPE (Amendment S488), which says an `<engine>` element *"is one"*. **Nominal on impl#1** (no §66); **emitted by the bootstrap** (`compiler/self-host-v2/analyze.scrml` `singleRedundantDiag`) for a `single`-modified owner — the `<engine>`-element owner is ⚑ INTERIM there (the `<engine>` element is refused by name and its body is not judged; `g-boot-single-in-single-s489`). |
 | **`E-WRITE-NOT-GRANTED`** | Error | A write whose compile-time-classified old→new transition is not granted by the target's type: a write to a locked (constant) declaration, to a fixed field, a `replace` (incl. `reset(@x)` and unclassifiable reassignment) without a `replace` grant, an un-granted sequence edit (including an in-place tape method — `.append`, `.pop`, `.prepend`, `.shift`, `.insert`, `.remove`, an index or `length =` write — on a tape in ANY position: a local, a parameter, a return value, a struct field, a tuple position, or a host / `asIs` value given no granting tape type; §66.12.6, S469), or a write off a lifecycle path — including a transition off a lifecycle path or sequence edit grant on a SUB-FIELD, written via the spread-override shape `@x = { ...@x, f: v }` (§66.11.3, S437; a genuine replace is authoritative, O58 = (b)). *(S475, §66.11.6 "What a presence lifecycle `(not to T)` grants a write":)* `@m = not` on a `let` lifecycle cell; a `T → T′` write on a locked `(not to T)` cell that is not a pending cell; a value that admits `not` written into a `(not to T)` cell other than as a pending cell's own handled load (INTERIM) — RULED S475, bryan: "your recs on all of them", items 2, 3, 8; the compiler-written load writes of a pending cell are never this code (§13.9.1 rule 5). The message names the missing grant (for a locked scalar: `let`). A write off a `rule=` graph keeps its existing code, `E-ENGINE-INVALID-TRANSITION` (§66.11, §66.13.2). **Nominal on impl#1 — not yet emitted for the §66 form by impl#1** (impl#1 does not implement §66); **emitted by the bootstrap** (`compiler/self-host-v2/`) *(record-lag corrected S473 D31)*. |
 | **`E-WRITE-INVARIANT`** | Error | A write that provably violates a sequence or declaration invariant — a length bound or a per-position type (§66.11.2), or an `insert` at a negative literal position (S477, §66.12.8 rule 7; the unprovable case traps at run time — `E-WRITE-INVARIANT-RT` / `E-INDEX-OUT-OF-RANGE-RT`, O36 RULED S477, §66.11.7), or a declaration invariant (`invariant (expr)`, §66.13.5) that a literal value provably makes `false` — the declaration's defaults, a use site's literal attributes, an object literal written as a value of the type, a lone literal write that decides an invariant it touches (s483-invariant-2), the compile-time constants the invariant reads folded with the literals (S483, ruling:user-voice-scrml.md-S483-struct-invariant-syntax item 2 — *"Provable violation E-WRITE-INVARIANT"*). The message names which kind of invariant (and for a declaration invariant its `[label]` or expression and the field values). **Nominal on impl#1 — not yet emitted for the §66 form by impl#1** (impl#1 does not implement §66); **emitted by the bootstrap** (`compiler/self-host-v2/`) *(record-lag corrected S473 D31)*. |
 | **`E-WRITE-INVARIANT-RT`** | Runtime (trap, §19.17) | A write the compiler could not prove inside a sequence or declaration invariant breaks it when it runs: a value or an edit that would leave a tape's length outside its type's bound (§66.12.2), a `length =` write that lengthens (§66.12.6 rule 3), a write whose candidate value makes a declaration invariant `false` (§66.13.5, S483; built in the bootstrap, s483-invariant-2 — `runtime.js` `invariantGuard` / `invariantValue`). Raised before the write; nothing is written. A position outside the tape keeps `E-INDEX-OUT-OF-RANGE-RT`. O36 RULED S477 (§66.11.7); this code and its split from `E-INDEX-OUT-OF-RANGE-RT` ratified (ruling:user-voice-scrml.md S477 "E-WRITE-INVARIANT-RT ratified"). **Emitted by the bootstrap's runtime** (`compiler/self-host-v2/slice-m1/runtime/runtime.js` `lengthCheck`, `lengthGuard`); Nominal on impl#1. |

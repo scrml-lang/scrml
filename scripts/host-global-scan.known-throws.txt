@@ -50,6 +50,7 @@
 [esm] conformance/cases/engine/guarded-edge-refuse-rt/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
 [esm] conformance/cases/engine/guarded-edge-static-write-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
 [esm] conformance/cases/engine/guarded-edge-unparenthesized-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (spec-ahead §51.0.F.2 case — impl#1 does not build guarded edges, g-impl1-guarded-edge-unimplemented-s487; S487 #2275)
+[esm] conformance/cases/engine/program-cell-single-redundant-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:struct>` program cell — it refuses the program (E-MARKUP-001) and the esm parse of the unparsed chunk throws; an expect-reject case: E-DECL-SINGLE-REDUNDANT, XFAIL on impl#1, g-impl1-single-redundant-s489; S489 s489-spec-rulings)
 [esm] conformance/cases/error/await-not-in-scrml/case.scrml  # emit-client-esm: Cannot use keyword 'await' outside an async function
 [esm] conformance/cases/error/e-tx-client-placed-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/error/w-tx-exit-rolls-back-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
@@ -127,7 +128,8 @@
 [esm] conformance/cases/match-leave/top-level-if-return-neg/case.scrml  # emit-client-esm: 'return' outside of function
 [esm] conformance/cases/match-leave/top-level-match-arm-return-neg/case.scrml  # emit-client-esm: 'return' outside of function
 [esm] conformance/cases/match-leave/top-level-raw-and-handler-arm-return-neg/case.scrml  # emit-client-esm: 'return' outside of function
-[esm] conformance/cases/meta/meta-body-local-named-like-cell-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 does not parse the §66 `let <x:T=v/>` cell form — it refuses the program (E-MARKUP-001) and the esm parse of the unparsed chunk throws; an expect-reject case: E-NAME-COLLIDES-STATE, XFAIL on impl#1, g-impl1-meta-local-cell-clash-s488; S488 #2321)
+[esm] conformance/cases/meta/meta-body-local-named-like-cell-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved (impl#1 compiles the §66 `let <v:T=…/>` cell beside the `^{}` body without a diagnostic, and the esm parse of the emitted chunk throws on the `let` it leaves; was `-pos` before S489 ruling:user-voice-scrml.md-S489-meta-local-names reversed the case; S489 s489-spec-rulings)
+[esm] conformance/cases/meta/meta-ct-body-local-named-like-cell-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved (as meta-body-local-named-like-cell-neg — a §66 `let <count:int=0/>` cell; S489 s489-spec-rulings)
 [esm] conformance/cases/module/e-import-003-import-inside-fn-reject/case.scrml  # emit-client-esm: 'import' and 'export' may only appear at the top level
 [esm] conformance/cases/module/e-scope-010-filescope-duplicate-reject/case.scrml  # emit-client-esm: Identifier 'dup' has already been declared
 [esm] conformance/cases/own-value-type/base-type-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved — §66 opener; §66 is Nominal on impl#1 (s462-own-value-inference)
@@ -137,6 +139,9 @@
 [esm] conformance/cases/own-value-type/boundary-persist-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved — §66 opener; §66 is Nominal on impl#1 (s462-own-value-inference)
 [esm] conformance/cases/own-value-type/infer-nonliteral-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved — §66 opener; §66 is Nominal on impl#1 (s462-own-value-inference)
 [esm] conformance/cases/own-value-type/not-inferable-logical-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved — §66 opener; §66 is Nominal on impl#1 (s462-own-value-inference)
+[esm] conformance/cases/parse-syntax/notin-object-method/case.scrml  # emit-client-esm: Unexpected token (an expect-reject case: E-OBJECT-METHOD-NOT-IN-SCRML, §7.2.1 Amendment S489; impl#1 Nominal, emits the getter verbatim)
+[esm] conformance/cases/parse-syntax/notin-promise-type/case.scrml  # emit-client-esm: Unexpected token (an expect-reject case: E-PROMISE-NOT-IN-SCRML in a type position, §7.2.1 Amendment S489-b; impl#1 reports E-TYPE-UNKNOWN-NAME and its esm emit keeps the `: Promise<int>` annotation; g-promise-not-rejected-despite-13-1)
+[esm] conformance/cases/parse-syntax/notin-with/case.scrml  # emit-client-esm: 'with' in strict mode (an expect-reject case: E-WITH-NOT-IN-SCRML, §7.2.1 Amendment S489; impl#1 Nominal)
 [esm] conformance/cases/persist/counter-persist-local-pos/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/persist/prepaint-without-persist-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved
 [esm] conformance/cases/persist/storage-unknown-neg/case.scrml  # emit-client-esm: The keyword 'let' is reserved

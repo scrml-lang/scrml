@@ -11,7 +11,7 @@
 // ast.scrml `newDiag` is the one Diag constructor and reads `severityOf`. The
 // code's prefix is not the severity (§34 makes E-DG-002 a Warning, many W- Info).
 //
-// 483 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
+// 486 codes with a §34 severity; 0 PROVISIONAL (no row yet, severity from the
 // generator's PROVISIONAL table: none); 36 without one (FAIL-CLOSED Error):
 //   E-ASSIGN-CONST — no §34 row
 //   E-ASSIGN-TARGET — no §34 row
@@ -110,6 +110,7 @@ ${
             "E-APPLY-NON-INLINABLE-UTILITY" :> Severity.Error,
             "E-APPLY-UNKNOWN-UTILITY" :> Severity.Error,
             "E-APPLY-VARIANT-UNSUPPORTED" :> Severity.Error,
+            "E-ARGUMENTS-NOT-IN-SCRML" :> Severity.Error,
             "E-ARM-TAIL-VALUE" :> Severity.Error,
             "E-ASSIGN-004" :> Severity.Error,
             "E-ASSIGN-POSITION" :> Severity.Error,
@@ -425,6 +426,7 @@ ${
             "E-PROGRAM-NESTED-ATTR" :> Severity.Error,
             "E-PROGRAM-NESTED-AUTH" :> Severity.Error,
             "E-PROGRAM-NESTED-SESSION" :> Severity.Error,
+            "E-PROMISE-NOT-IN-SCRML" :> Severity.Error,
             "E-RANGE-BOUND-NOT-INT" :> Severity.Error,
             "E-RANGE-OUTSIDE-LOOP-HEAD" :> Severity.Error,
             "E-REACTIVE-003" :> Severity.Error,
@@ -501,6 +503,7 @@ ${
             "E-TENANT-UNDECLARED" :> Severity.Error,
             "E-TEXT-NON-PRIMITIVE" :> Severity.Error,
             "E-THEME-TOKEN-UNKNOWN" :> Severity.Error,
+            "E-THIS-NOT-IN-SCRML" :> Severity.Error,
             "E-THROW-NOT-IN-SCRML" :> Severity.Error,
             "E-TOOL-001" :> Severity.Error,
             "E-TOOL-002" :> Severity.Error,

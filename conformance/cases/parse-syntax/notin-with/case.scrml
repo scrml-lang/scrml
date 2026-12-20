@@ -1,0 +1,12 @@
+<program>
+    type Box:struct = { a: int }
+    function bump() -> int {
+        const b: Box = { a: 1 };
+        let n = 0;
+        with (b) {
+            n = n + 1;
+        }
+        return n;
+    }
+    <p>${bump()}</p>
+</program>

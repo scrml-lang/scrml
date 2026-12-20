@@ -1,0 +1,18 @@
+{
+  "id": "own-value-type-own-value-param-type-neg",
+  "description": "§66.8.1 (S489): a parameter typed by a declaration with an own value and no fields (`<cnt:int=0/>`, `v: cnt`) has the own value's type, `int` — `v * 2` and `twice(3)` type-check, and the page shows 6. Not built on the bootstrap (it reports E-OPERATOR-OPERAND-TYPE \"this operand is `cnt`\" and E-TYPE-031 \"expects `cnt`\" — g-boot-own-value-param-type-s489, a bootstrap FAIL until built); impl#1 does not compile §66 declarations (carried).",
+  "language-version": "1.0",
+  "spec": "§66.8.1",
+  "provenance": "ruling:user-voice-scrml.md-S489-own-value-param-type",
+  "rationale": "PA, as put: \"`<cnt:int=0/>` then `fn twice(v: cnt) { return v * 2 }` — Is `v` an `int` (as `@cnt` reads) or 'an instance of `<cnt>`' (today's bootstrap: `v * 2` refused)? Rec: an `int` — a declaration with no fields has nothing but its value.\" Owner, verbatim: \"all per your rec\". §66.8.1: \"When a declaration has an own value (§66.3) and no fields — no attribute, no child field — a parameter, or any value, typed by it has the own value's type.\"",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-OPERATOR-OPERAND-TYPE",
+      "E-TYPE-031"
+    ],
+    "domAnchored": [
+      { "selector": "#o", "text": "6" }
+    ]
+  }
+}

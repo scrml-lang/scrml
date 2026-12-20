@@ -1,0 +1,10 @@
+<program>
+    function total() -> int {
+        let s = 0;
+        for (var i = 0; i < 3; i = i + 1) {
+            s = s + i;
+        }
+        return s;
+    }
+    <p>${total()}</p>
+</program>

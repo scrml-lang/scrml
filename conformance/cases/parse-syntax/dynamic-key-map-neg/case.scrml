@@ -1,0 +1,10 @@
+// §14.3 / §59 (Amendment S489-b) — the scrml form of a run-time-keyed object: a `map`, written by `.insert`,
+// read by `.getOr`.
+<program>
+    function one(k: string) -> int {
+        const o: [string: int] = [:];
+        const p = o.insert(k, 7);
+        return p.getOr(k, 0);
+    }
+    <p id="o">${one("a")}</p>
+</program>

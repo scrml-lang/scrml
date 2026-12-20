@@ -1,0 +1,7 @@
+// §66.8.1 (S489) — a declaration with an own value and no fields is its own value's type: `v: cnt` is an `int`,
+// so `v * 2` is int arithmetic and `twice(3)` type-checks.
+<cnt:int=0/>
+<program>
+    fn twice(v: cnt) -> int { return v * 2; }
+    <p id="o">${twice(3)}</p>
+</program>

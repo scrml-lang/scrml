@@ -1,6 +1,6 @@
 {
   "id": "protect-arguments-e006",
-  "description": "§14.8.9 S443 round 6 (L2) — a helper that returns `arguments[0]` returns its argument; passing it the protected column and returning the result is E-PROTECT-006.",
+  "description": "§14.8.9 S443 round 6 (L2) — a helper that returns `arguments[0]` returns its argument; passing it the protected column and returning the result is E-PROTECT-006. S489 (lane s489-conf-stale4): `arguments` is not scrml (§7.2.1 Amendment S489, E-ARGUMENTS-NOT-IN-SCRML); §14.8.9 Amendment S489 keeps this rule binding only on an implementation that still compiles `arguments` (impl#1), so a `dialect.s66` exclude keeps the case off the §66 twin — an impl#1-only pin.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",

@@ -7,7 +7,8 @@
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get();
       let c = { ...u };
       for (const k of Object.getOwnPropertySymbols(c)) {
-        delete c[k];
+        const { [k]: gone, ...rest } = c;
+        c = rest;
       }
       return c;
     }

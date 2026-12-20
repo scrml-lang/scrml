@@ -1,6 +1,6 @@
 {
   "id": "protect-reduce-index-by-e006",
-  "description": "§14.8.9 S441 round 3 (N1) — the ordinary index-by idiom `rows.reduce((acc, r) => { acc[r.passwordHash] = r.id; return acc }, {})` puts every protected value into the result as a KEY. `o[k] = v` carries the key's provenance into `o`: E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 3 (N1) — the ordinary index-by idiom `rows.reduce((acc, r) => { acc[r.passwordHash] = r.id; return acc }, {})` puts every protected value into the result as a KEY. `o[k] = v` carries the key's provenance into `o`: E-PROTECT-006. S489-b (lane s489-spec-rulings): the index-by idiom is now written on a `map` — `rows.reduce((acc, r) => acc.insert(r.passwordHash, r.id), empty)` — since `acc[r.passwordHash] = r.id` builds an object by key, which is not scrml (ruling:user-voice-scrml.md-S489-dynamic-keys-map, §14.3). Every protected value is still put into the result as a KEY (§14.8.9 \"Keys are data\", S489-b note). The expected code is unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",

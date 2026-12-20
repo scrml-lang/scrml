@@ -1,0 +1,15 @@
+{
+  "id": "parse-syntax-notin-new-word-neg",
+  "description": "§7.2.1 (Amendment S489-b): the word `new` is not at fault — a struct field named `new`, a member read `b.new`, an object-literal key `new`, and the text `new Date()` in a string and in markup do not fire E-NEW-NOT-IN-SCRML; the program compiles.",
+  "language-version": "1.0",
+  "spec": "§7.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S489-new-out",
+  "rationale": "§7.2.1 Amendment S489-b: \"**The word is not at fault.** A member named `new` (`x.new`), an object-literal or destructuring key or a struct field named `new`, an enum variant, a string, a comment, markup text and `_{ }` foreign code do not fire.\"",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-NEW-NOT-IN-SCRML",
+      "E-BOOTSTRAP-UNSUPPORTED"
+    ]
+  }
+}

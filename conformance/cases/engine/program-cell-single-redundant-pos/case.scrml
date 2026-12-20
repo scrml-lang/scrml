@@ -1,0 +1,8 @@
+// §66.13.3 (S489) — a `:struct` cell in a `<program>` body is one value, so a `single` field below it is
+// E-DECL-SINGLE-REDUNDANT, not E-COMPONENT-ENGINE-SCOPE (that fires only inside a multi-instance declaration).
+<program>
+    let <cfg:struct>
+        <sub:int=1 single/>
+    </>
+    <p>${@cfg.sub}</p>
+</program>

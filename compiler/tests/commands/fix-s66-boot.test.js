@@ -448,19 +448,40 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
   // walker over it then overflowed the stack and fixS66 THREW (RangeError). Every depth now refuses, both modes.
   test("deep markup in a scanned file: never a throw — the cell is refused at every depth, flag off and on", () => {
     const APP = P("let <k:int=@b/>");
-    const reasonsSeen = new Set();
-    for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000]) {
+    for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000, 20000, 40000, 80000]) {
       const DEEP = "let <q:int=1/>\n" + "<div>".repeat(n) + "</div>".repeat(n) + "\n";
       for (const bootReads of [false, true]) {
         let r;
         expect(() => { r = fixS66(APP, { filePath: "/x/app.scrml", rules: NO_TERMINATORS, auxSources: {}, scanSources: { "/x/other.scrml": DEEP }, bootReads }); }).not.toThrow();
-        expect([n, bootReads, r.output.includes("<b> = 5"), /<b:(int|number)=5\/>/.test(r.output)]).toEqual([n, bootReads, true, false]);
-        for (const b of r.blockers) reasonsSeen.add(b.reason);
+        // refused, or — only with the flag, when the bootstrap reads the deep file clean — decided right: nothing
+        // there reads `@b`, and `let <k:int=@b/>` makes it `:int` (S489: a CI-dependent depth reached each branch)
+        const refused = r.output.includes("<b> = 5") && !/<b:(int|number)=5\/>/.test(r.output);
+        const decided = bootReads && r.output.includes("<b:int=5/>") && !r.output.includes("<b> = 5");
+        expect([n, bootReads, refused || decided]).toEqual([n, bootReads, true]);
       }
     }
-    // the stack overflow's own refusal is among them (the depth that reaches it depends on the stack size)
-    expect([...reasonsSeen].some((x) => x.startsWith("the file or a project file is nested too deep for the tool to read ("))).toBe(true);
+    // s489-fix-s66-fu3-r3: no assertion on WHICH refusal reason a depth gives — whether impl#1's walk overflows
+    // depends on the process's stack / JIT state (the S489 overflow-reason assertion failed alone under -t at
+    // c7b928421 too). The pin that matters — a real read hidden in the deep file still refuses — is the next test.
   }, 120000);
+
+  // s489-fix-s66-fu3-r3 (#2368 r2 item 7): the deep scanned file holds a REAL read of the cell —
+  // `let <q:number=(@b / 2)/>` (`@b` read as a number; `let <k:int=@b/>` reads it as an int) — at its top and in the
+  // innermost element: refused at every depth, flag off and on, whichever reader (impl#1's tree, its overflow
+  // guard, the bootstrap) answers
+  test("deep markup in a scanned file that READS the cell: refused at every depth, flag off and on", () => {
+    const APP = P("let <k:int=@b/>");
+    for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000, 20000, 40000, 80000]) {
+      for (const [where, DEEP] of [
+        ["top", "let <q:number=(@b / 2)/>\n" + "<div>".repeat(n) + "</div>".repeat(n) + "\n"],
+        ["inside", "<div>".repeat(n) + "let <q:number=(@b / 2)/>" + "</div>".repeat(n) + "\n"],
+      ]) for (const bootReads of [false, true]) {
+        let r;
+        expect(() => { r = fixS66(APP, { filePath: "/x/app.scrml", rules: NO_TERMINATORS, auxSources: {}, scanSources: { "/x/other.scrml": DEEP }, bootReads }); }).not.toThrow();
+        expect([n, where, bootReads, r.output.includes("<b> = 5"), /<b:(int|number)=5\/>/.test(r.output)]).toEqual([n, where, bootReads, true, false]);
+      }
+    }
+  }, 240000);
 
   test("a §66 declaration also declares the cell's name (a child field `b`)", () => {
     refusedFor(P("<card:struct>\n<b:int=0/>\n</card>\nlet <k:int=@b/>"), "a §66 declaration also declares `b` (which declaration `@b` names is not resolved here)");

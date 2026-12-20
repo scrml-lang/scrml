@@ -6,8 +6,8 @@
     function getUser(id) {
       let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get();
       const S = Symbol;
-      let c = { ...u };
-      delete c[S.for("scrml.protect.col:passwordhash")];
+      let copy = { ...u };
+      const { [S.for("scrml.protect.col:passwordhash")]: gone, ...c } = copy;
       return c;
     }
   </db>
