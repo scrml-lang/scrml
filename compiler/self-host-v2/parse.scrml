@@ -1024,12 +1024,18 @@ ${
         // local named `Promise` / `Function` (none is declared by scrml code the SPEC writes) is
         // read as the global too: the construction is refused either way (fail closed), only the
         // code differs (g-boot-notin-codes-s489).
+        // s490-parse-j (#2393 r1 review LOW-3): inside a `^{ }` body the construction is kept as a mark
+        // too (newMark), its report unchanged — the meta checker, visiting it, adds none (meta.scrml fNew)
+        // and does not read that report as a parse error that stops it judging the body's other
+        // constructions (errWithinBut).
         if (c.cls == TC.Ident && c.v == "Promise") {
-            const dp: TP = diagAt(t, "E-PROMISE-NOT-IN-SCRML", "`Promise` is not scrml (§7.2.1, §13.1) — there is nothing to write instead: the compiler manages asynchrony (§13.2). Call the function and use its value; a value that is still on its way is `waiting T`", c);
+            const dp: TP = diagAt(t, "E-PROMISE-NOT-IN-SCRML", newPromiseMsg(), c);
+            if (newMarkAt(tp.toks, tp.i)) return newMark(tp, dp, start, true);
             return mkE(dp, start, AExprK.Recovered);
         }
         if (c.cls == TC.Ident && c.v == "Function") {
-            const df: TP = diagAt(t, "E-LOGIC-EXECUTABLE-SINK", "this `new Function(…)` builds a function from source text and runs it as JavaScript — `Function` is an executable sink (§5.2 rule 3, S473; §7.2.1): scrml never builds or runs code from a string. Write the function itself (`fn` / `function`) and call it", c);
+            const df: TP = diagAt(t, "E-LOGIC-EXECUTABLE-SINK", newFunctionMsg(), c);
+            if (newMarkAt(tp.toks, tp.i)) return newMark(tp, df, start, true);
             return mkE(df, start, AExprK.Recovered);
         }
         // s489-parse-g (#2366 r1 review NIT-2) — a body-top `new …` line: this refusal is what the
@@ -1046,8 +1052,19 @@ ${
         // (namedOperatorStmt). A `<host>` binding's `= new window.X(…)` target never reaches here:
         // hostBindLine consumes that `new` itself (pa-ruled:S489-new-host-target).
         const d: TP = diagAt(t, "E-NEW-NOT-IN-SCRML", newRefusalMsg(tp), op);
-        if (newMarkAt(tp.toks, tp.i)) return newMark(tp, d, start);
+        if (newMarkAt(tp.toks, tp.i)) return newMark(tp, d, start, false);
         return mkE(d, start, AExprK.Recovered);
+    }
+
+    // The E-LOGIC-EXECUTABLE-SINK message of a construction `new Function(…)` (parseNew; tmplErrorCount).
+    fn newFunctionMsg() -> string {
+        return "this `new Function(…)` builds a function from source text and runs it as JavaScript — `Function` is an executable sink (§5.2 rule 3, S473; §7.2.1): scrml never builds or runs code from a string. Write the function itself (`fn` / `function`) and call it";
+    }
+
+    // The E-PROMISE-NOT-IN-SCRML message of a construction `new Promise(…)` (parseNew; metaBodyErrors tells
+    // it from the type-position one, promiseTypeMsg).
+    fn newPromiseMsg() -> string {
+        return "`Promise` is not scrml (§7.2.1, §13.1) — there is nothing to write instead: the compiler manages asynchrony (§13.2). Call the function and use its value; a value that is still on its way is `waiting T`";
     }
 
     // s489-parse-i (g-boot-new-meta-free-callee-s489) — §7.2.1 Amendment S489-b "`^{ }` bodies": "A `new`
@@ -1069,12 +1086,18 @@ ${
     // E-META-001 stands at the callee right after this `new`); else fNew adds nothing and this report
     // stands. A nested `new new X()()` (the callee is itself a construction) is a placeholder and
     // E-NEW-NOT-IN-SCRML, once.
-    fn newMark(tp: TP, after: TP, start: int) -> RExpr {
+    // s490-parse-j (#2393 r1 review LOW-3): `named` — the construction is `new Promise(…)` / `new
+    // Function(…)`, which the parser reported by name at the callee's first token (not E-NEW): the mark
+    // carries a second argument, `true`, so the meta checker knows that report is the construction's one
+    // (meta.scrml fNew). The callee alone cannot tell it: `new (Promise)()` has the same callee, and E-NEW.
+    fn newMark(tp: TP, after: TP, start: int, named: boolean) -> RExpr {
         const ce: RExpr = newMarkCallee({ toks: after.toks, i: tp.i + 1, nid: after.nid, diags: after.diags, file: after.file, ns: after.ns, inFn: after.inFn });
         // (the callee was read once already, newCallee: a report made reading it again is not kept)
         const back: TP = { toks: after.toks, i: after.i, nid: ce.tp.nid, diags: after.diags, file: after.file, ns: after.ns, inFn: after.inFn };
         const f: RExpr = mkE(back, start, AExprK.Name(newMarkName()));
-        return mkE(f.tp, start, AExprK.Call(f.e, [ce.e]));
+        if (!named) return mkE(f.tp, start, AExprK.Call(f.e, [ce.e]));
+        const flag: RExpr = mkE(f.tp, start, AExprK.Bool(true));
+        return mkE(flag.tp, start, AExprK.Call(f.e, [ce.e, flag.e]));
     }
 
     // The callee of a construction, as an expression (newMark): newCallee's primary and hops — `.name`, a
@@ -4393,12 +4416,15 @@ ${
                 // s489-parse-g — §7.2.1 Amendment S489: "A `^{ }` body's free names are governed by its
                 // §22.12 allow-list: `Promise` and `arguments` there are E-META-001, which already
                 // refuses them, and these codes are not also reported" (parseNew's `new Promise`)
-                faulted = true;
+                // s490-parse-j (#2393 r1 review LOW-3): a CONSTRUCTION's report arms no cascade guard — the
+                // construction was read whole, as an E-NEW one is (above); its report no longer stops the
+                // meta checker judging the body (meta.scrml errWithinBut), so a real fault after it must
+                // still be reported, and keep the body unjudged. (A type-position `Promise` still arms it.)
+                if (d.message != newPromiseMsg()) faulted = true;
                 ds = ds.concat([newDiag("E-META-001", "`Promise` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span)]);
             } else if (d.code == "E-LOGIC-EXECUTABLE-SINK" && notInCode(d)) {
                 // (and `new Function(…)`'s `Function`: a free name there, E-META-001 — as `eval` and a
-                // `Function` value are in a `^{ }` body)
-                faulted = true;
+                // `Function` value are in a `^{ }` body; a construction: it arms no cascade guard, s490-parse-j)
                 ds = ds.concat([newDiag("E-META-001", "`Function` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span)]);
             } else if (metaTokenCode(d.code)) {
                 faulted = true;
@@ -4848,7 +4874,8 @@ ${
     fn parseTemplate(tp: TP) -> RExpr {
         const first: PTok = cur(tp);
         const start: int = first.start;
-        const d0: int = errorCount(tp.diags);
+        const inBody: boolean = inMetaBody(tp.toks, tp.i);
+        const d0: int = tmplErrorCount(tp.diags, inBody);
         let t: TP = tmplText(tp, first);
         let quasis: string[] = [first.v];
         let slots: AExpr[] = [];
@@ -4906,8 +4933,29 @@ ${
         // INTERP-LITERAL, W-IS-SOME-DEPRECATED, …) is a lint, and the program
         // still means what it says (review H1: counting warnings made the whole
         // template a Recovered node, lowered to `null`, its slots untyped)
-        if (errorCount(t.diags) > d0) return mkE(t, start, AExprK.Recovered);
+        if (tmplErrorCount(t.diags, inBody) > d0) return mkE(t, start, AExprK.Recovered);
         return mkE(t, start, AExprK.Template(quasis, slots));
+    }
+
+    // The errors that refuse a template (parseTemplate). s490-parse-j (#2393 r1 review LOW-4): inside a
+    // `^{ }` body, not a construction's report (constructionReport) — the construction was read whole and
+    // its slot holds its mark (newMark), so the template is kept and the meta checker visits the
+    // construction there as anywhere in the body (`` `${new Date()}` `` is E-META-001 at `Date`, §7.2.1
+    // S489-b), and the body's other constructions are judged too. The report itself stands until that
+    // visit replaces it (withoutMetaJudgedNew); a block the meta checker never judges keeps it. Outside a
+    // body the construction is a placeholder and refuses the template, as before.
+    fn tmplErrorCount(ds: Diag[], inBody: boolean) -> int {
+        let n: int = 0;
+        for (const d of ds) { if (d.severity == Severity.Error && d.code != "E-BIGINT-NOT-IN-SCRML" && !(inBody && constructionReport(d))) n = n + 1; }
+        return n;
+    }
+
+    // parseNew's report of a construction: E-NEW-NOT-IN-SCRML, or a `new Promise(…)` / `new Function(…)`
+    // named (told by its message from a type-position `Promise` and from another executable sink).
+    fn constructionReport(d: Diag) -> boolean {
+        if (d.code == "E-NEW-NOT-IN-SCRML") return true;
+        if (d.code == "E-PROMISE-NOT-IN-SCRML") return d.message == newPromiseMsg();
+        return d.code == "E-LOGIC-EXECUTABLE-SINK" && d.message == newFunctionMsg();
     }
 
     // s488-rulings-a-fu r1 (#2323 review sweep, case lg_tmpl): not E-BIGINT-NOT-IN-SCRML — the
@@ -13040,8 +13088,12 @@ ${
     // on VISITING a construction's `^new(callee)` mark, reports E-META-001 AT THE CALLEE when walking it
     // refuses (meta.scrml fNew). This drops the parser's report for exactly those: a `new` (in `parsed`)
     // with, in `later`, an E-META-001 of the same file starting where the callee does — right after the
-    // `new`, only white space (or a `(` — `new (Date)()`) between. Only fNew reports E-META-001 there: no
-    // other meta report starts at a callee, and outside a judged body nothing does. A construction the
+    // `new`, only white space (or a `(` — `new (Date)()`; a template callee's opening backtick, last —
+    // onlyGapBefore) between. Only fNew reports E-META-001 there: no
+    // other meta report starts at a callee, and outside a judged body nothing does. The report must start
+    // AT OR AFTER this `new`'s end (s490-parse-j, #2393 r1 review LOW-1: an inner construction that is its
+    // outer one's callee's first token — `new (new X || Date)()` — shares its start with the outer's
+    // E-META-001, and keeps its own E-NEW). A construction the
     // meta checker never visits (no such report) keeps its E-NEW — fail closed. `paths` / `srcs`: the
     // files' names and texts (the driver's), parallel.
     export fn withoutMetaJudgedNew(parsed: Diag[], later: Diag[], paths: string[], srcs: string[]) -> Diag[] {
@@ -13061,11 +13113,17 @@ ${
         return out;
     }
 
-    // Is src[from, to) white space and `(` only (withoutMetaJudgedNew)?
+    // Is src[from, to) white space and `(` only (withoutMetaJudgedNew)? s490-parse-j (#2393 r1 review
+    // LOW-2): its LAST character may be a backtick — a template callee (`` new `${Date}`() ``): the
+    // lexer consumes a template's opening backtick with no token, so the template's span (and fNew's
+    // E-META-001 at it) starts one past the backtick. Only there: a backtick before white space or a
+    // `(` opens text, not a callee.
     fn onlyGapBefore(src: string, from: int, to: int) -> boolean {
         if (to > src.length) return false;
         let i: int = from;
-        for (; i < to; ) {
+        let end: int = to;
+        if (end > from && src.substring(end - 1, end) == "`") end = end - 1;
+        for (; i < end; ) {
             const c: string = src.substring(i, i + 1);
             if (!isSpaceCh(c) && c != "(") return false;
             i = i + 1;

@@ -269,9 +269,13 @@ describe("r1 — a `new` never loses every report", () => {
     ["a template slot with a local callee", M("  const X = 1;\n  const d = `a ${new X()} b`;")],
     ["a template slot in an emit argument", M("  emit(`<p>${new Date()}</p>`);")],
   ];
+  // s490-parse-j (#2393 r1 review LOW-4): in a `^{ }` body a construction's E-NEW no longer makes its
+  // template a placeholder (parse.scrml tmplErrorCount) — the slot holds the mark and the meta checker
+  // visits it: a free callee is E-META-001 at it (§7.2.1 S489-b), a local one keeps E-NEW. One report each.
   for (const [what, src] of high1) {
-    test(`HIGH-1: ${what} — E-NEW at \`new\` (the template is a placeholder the meta checker skips)`, () => {
-      expect(shown(src)).toEqual([NEW + "@new"]);
+    const local = what.includes("local callee");
+    test(`HIGH-1: ${what} — one report: ${local ? "E-NEW at `new`" : "E-META-001 at `Date`"} (the meta checker visits the template's slot)`, () => {
+      expect(shown(src)).toEqual([local ? NEW + "@new" : META + "@Date"]);
     });
   }
   const low1 = [

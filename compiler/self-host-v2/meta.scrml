@@ -1506,14 +1506,19 @@ ${
         return false;
     }
 
-    // errWithin, but not a parse report on the `new` (three characters) of a construction at an offset
-    // in `news` (fNew visited it).
-    fn errWithinBut(errs: ASpan[], sp: ASpan, news: int[]) -> boolean {
+    // errWithin, but not the parser's report of a construction fNew visited: a span in `news` — the
+    // E-NEW-NOT-IN-SCRML at its `new`, or (s490-parse-j, #2393 r1 review LOW-3) the E-META-001 the parser
+    // re-codes at the `Promise` / `Function` of a `new Promise(…)` / `new Function(…)` (parse.scrml
+    // metaBodyErrors). The span is matched whole: a report that merely starts there is another fault.
+    fn errWithinBut(errs: ASpan[], sp: ASpan, news: ASpan[]) -> boolean {
         for (const e of errs) {
-            // (the length test is a guard: the parser's only error report starting at a `new` is its E-NEW)
-            const visited: boolean = news.indexOf(e.start) >= 0 && e.end == e.start + 3;
-            if (e.start >= sp.start && e.end <= sp.end && !visited) return true;
+            if (e.start >= sp.start && e.end <= sp.end && !spanIn(news, e)) return true;
         }
+        return false;
+    }
+
+    fn spanIn(xs: ASpan[], e: ASpan) -> boolean {
+        for (const x of xs) { if (x.start == e.start && x.end == e.end) return true; }
         return false;
     }
 
@@ -1534,7 +1539,7 @@ ${
     type MBad:struct = { msg: string, span: ASpan }
     // A static fault with its own code (S482 r3): E-TYPE-063, E-EQ-002, E-SCOPE-REDECLARE.
     type MCoded:struct = { code: string, msg: string, span: ASpan }
-    type MFacts:struct = { emits: boolean, reflects: MRef[], runtime: boolean, nested: boolean, sqls: ASpan[], compiler: boolean, lifts: ASpan[], bad: MBad[], ambig: MRef[], coded: MCoded[], news: int[] }
+    type MFacts:struct = { emits: boolean, reflects: MRef[], runtime: boolean, nested: boolean, sqls: ASpan[], compiler: boolean, lifts: ASpan[], bad: MBad[], ambig: MRef[], coded: MCoded[], news: ASpan[] }
     // `reads` / `nodes`: the free names the walk read and the expressions it
     // walked (the interpreter's CLOSURES pins use them, keepFn).
     // `work` (S482 r4): the names the walk compared, each weighed by the characters a
@@ -2062,7 +2067,8 @@ ${
             return fBlock(env, fxSet(x, "nested", e.span, ""), m.body, []);
         }
         const nw: AExpr[] = newMarkArgs(e);
-        if (nw.length == 1) return fNew(env, x, e, nw[0]);
+        if (nw.length == 1) return fNew(env, x, e, nw[0], false);
+        if (nw.length == 2) return fNew(env, x, e, nw[0], true);
         const k: AExprK = e.k;
         return match k {
             .Name(name: n) :> fName(env, x, n, e.span),
@@ -2175,12 +2181,20 @@ ${
     // which starts right after the `new`) and is this construction's own (coded: never merged with an
     // equal message elsewhere in the body) — the driver drops the parser's E-NEW for exactly it
     // (parse.scrml withoutMetaJudgedNew). Where the walk refuses nothing, nothing is added: the parser's
-    // E-NEW stands. Either way the construction's offset is recorded (`news`): metaBlock refuses the block
+    // E-NEW stands. Either way the construction is recorded (`news`: its E-NEW's span, the `new`): metaBlock refuses the block
     // and does not read the parser's report as a parse error it skips the block for. The arguments are not
     // judged (as outside a body: the construction is a placeholder there).
-    fn fNew(env: MEnv, x0: FX, e: AExpr, callee: AExpr) -> FX {
-        const x: FX = fxNew(x0, e.span.start);
+    // s490-parse-j (#2393 r1 review LOW-3) — `named`: `new Promise(…)` / `new Function(…)`, the mark's
+    // second argument (parse.scrml newMark). The parser named it by its callee's first token
+    // (E-PROMISE-NOT-IN-SCRML / E-LOGIC-EXECUTABLE-SINK at `Promise` / `Function`, re-coded E-META-001 in a
+    // body, s489-parse-g), so the construction's ONE report is that one — fNew adds none, whether or not a
+    // local has the name — and records it (`news`: that name's span, at the callee's start: a name, a
+    // member chain or an index on it, never parenthesized) so that report does not stop metaBlock judging
+    // the block's other constructions. (`new (Promise)()` is no named one: E-NEW, judged as below.)
+    fn fNew(env: MEnv, x0: FX, e: AExpr, callee: AExpr, named: boolean) -> FX {
         const root: string = rootName(callee);
+        if (named) return fxNew(x0, mkSpan(callee.span.start, callee.span.start + root.length));
+        const x: FX = fxNew(x0, mkSpan(e.span.start, e.span.start + 3));
         if (root != "" && !inScope(x, root) && isPrimitive(root)) return fxCoded(x, "E-META-001", "the meta primitive `" + root + "` is constructed with `new` here — the primitives are reached only as direct callees (`emit(…)`, `reflect(T)`, `meta.get(…)`), never as a constructor. " + allowedSet(), callee.span);
         const before: int = x.f.bad.length;
         const y: FX = fExpr(env, x, callee);
@@ -2189,8 +2203,8 @@ ${
         return fxCoded(fxBadTo(y, before), "E-META-001", first.msg, callee.span);
     }
 
-    // `x` with the construction at offset `at` recorded (fNew).
-    fn fxNew(x: FX, at: int) -> FX {
+    // `x` with a visited construction recorded by the span of the parser's report of it, `at` (fNew).
+    fn fxNew(x: FX, at: ASpan) -> FX {
         const f: MFacts = x.f;
         return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad, ambig: f.ambig, coded: f.coded, news: f.news.concat([at]) }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
     }
@@ -2258,8 +2272,10 @@ ${
         return fExpr(env, x, o);
     }
 
+    // s490-parse-j (#2393 r1 review LOW-4): a non-literal key is refused, and walked too — it is a read
+    // like any other (a free name, a construction in it: `new X[new Date()]()` is two E-META-001).
     fn fIndex(env: MEnv, x: FX, e: AExpr, o: AExpr, i: AExpr) -> FX {
-        if (!isLiteralKey(i)) return fxBad(fRoot(env, x, o), "a computed member key that is not a literal (`x[k]`) is refused inside `^{}` meta blocks — `k` could hold `constructor`; write the member by name, or use `.at(i)` on a list. " + allowedSet(), e.span);
+        if (!isLiteralKey(i)) return fxBad(fExpr(env, fRoot(env, x, o), i), "a computed member key that is not a literal (`x[k]`) is refused inside `^{}` meta blocks — `k` could hold `constructor`; write the member by name, or use `.at(i)` on a list. " + allowedSet(), e.span);
         const lit: string = literalKey(i);
         if (refusedMembers().indexOf(lit) >= 0) return fxBad(fRoot(env, x, o), refusedMemberMsg(lit), e.span);
         const p: string = primName(o);
