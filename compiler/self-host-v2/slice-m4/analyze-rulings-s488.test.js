@@ -81,16 +81,17 @@ describe("Tier-0 `${ for … }` in markup — its binder and its body's locals (
   });
 });
 
-describe("Q7 — a `^{}` body-local named like a cell is E-NAME-COLLIDES-STATE (not exempt)", () => {
+// Q7 is superseded (s489 lane s489-analyze-i): ruling:user-voice-scrml.md-S489-meta-local-names — "a `^{ }` body-local
+// may reuse a cell's name (§22.12 meta scope)"; a runtime body too (pa-ruled:S489-meta-locals-runtime). The pins are
+// inverted, not dropped: the shapes S488 Q7 refused now compile. (analyze-i-s489.test.js pins the rest.)
+describe("Q7 superseded by S489 — a `^{}` body-local named like a cell is NOT E-NAME-COLLIDES-STATE", () => {
   test("a runtime `^{}`: at its top level and nested", () => {
     for (const body of [`let v = "a"; meta.emit("<p>" + v + "</p>");`, `if (true) { let v = "a"; meta.emit("<p>" + v + "</p>"); }`]) {
-      const r = errs(`<program>\n<v:string="x"/>\n<div id="o">^{ ${body} }</div>\n<p>\${@v}</p>\n</program>\n`);
-      expect(r.map((d) => d.code)).toEqual([C]);
-      expect(r[0].message).toContain("the local `v` takes the name of the cell `@v`");
+      expect(codes(`<program>\n<v:string="x"/>\n<div id="o">^{ ${body} }</div>\n<p>\${@v}</p>\n</program>\n`)).toEqual([]);
     }
   });
   test("a compile-time `^{}`", () => {
-    expect(codes(`<program>\n<v:string="x"/>\n^{ const v = 1; }\n<p>\${@v}</p>\n</program>\n`)).toEqual([C]);
+    expect(codes(`<program>\n<v:string="x"/>\n^{ const v = 1; }\n<p>\${@v}</p>\n</program>\n`)).toEqual([]);
   });
   test("another name compiles", () => {
     expect(codes(`<program>\n<v:string="x"/>\n<div id="o">^{ let w = "a"; meta.emit("<p>" + w + "</p>"); }</div>\n<p>\${@v}</p>\n</program>\n`)).toEqual([]);

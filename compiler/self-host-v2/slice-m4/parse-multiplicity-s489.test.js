@@ -381,8 +381,12 @@ describe("s489-parse-d-r1 LOW-A: a valued or wrong-case `single` — the multipl
     // FIELD `<sub>` inside it also gets analyze's own report at the field's opener (userFields / nestedEngineDiags),
     // as under a bare multi-instance owner. Scoped to this test: that report is set aside here, and pinned present.
     const r = front(prog(`<cfg:struct single="">\n  <sub:struct single>\n    <engine/>\n  </>\n</>`));
+    // s489 lane s489-analyze-i: `<cfg>` is a `<program>`-body `:struct` cell, one value to analyze since S489
+    // (ruling:user-voice-scrml.md-S489-program-cell-single), so analyze's report at `<sub>` is E-DECL-SINGLE-REDUNDANT
+    // (it was E-COMPONENT-ENGINE-SCOPE); the parser's own multiplicity reading below is unchanged (parse.scrml).
     const singleField = (x) => /^`<[A-Za-z]+ … single>` is a `single` declaration inside /.test(x.message);
-    expect(errs(r).filter((x) => x.code === "E-COMPONENT-ENGINE-SCOPE" && singleField(x)).length).toBe(1);
+    expect(errs(r).filter((x) => x.code === "E-COMPONENT-ENGINE-SCOPE" && singleField(x)).length).toBe(0);
+    expect(errs(r).filter((x) => x.code === "E-DECL-SINGLE-REDUNDANT").length).toBe(1);
     const ds = errs(r).filter((x) => (x.code === "E-DECL-STATE-CHILD" || x.code === "E-COMPONENT-ENGINE-SCOPE") && !elemScope(x) && !singleField(x));
     expect(ds.length).toBe(1);
     expect(r.core).toBeFalsy();
