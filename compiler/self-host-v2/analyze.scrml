@@ -21027,6 +21027,12 @@ ${
                     // no-default-arm: one question of the key — is it a number literal
                     _ :> ""
                 };
+                // s489-analyze-k r1 (#2391 review): unreachable as a cut that matters — no followed field is
+                // named by a number. A number key in an object literal is E-PARSE-OBJECT (parse.scrml: "a number
+                // … is not a field name"), and heldObj follows dotted member steps only (`o.a`; `o.0` is no
+                // member step), so a field "0" is never followed and cutting it changes no answer (a quoted
+                // `{ "0": … }` is likewise reached by no dotted step). Kept as a fail-safe: if either rule is
+                // relaxed, a number-keyed write must still withdraw that field's literal, never leave it claimed.
                 if (raw != "") return objCutField(c, raw);       // `o[0] = v` writes the field `0`
             }
         }
