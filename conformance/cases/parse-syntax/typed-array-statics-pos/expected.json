@@ -1,0 +1,26 @@
+{
+  "id": "parse-syntax-typed-array-statics-pos",
+  "description": "Appendix D (RULED S490): a typed array is made with its statics — `Float32Array.from(…)`, `Uint8Array.of(…)` — the INTERIM form while `new` is out (§7.2.1 Amendment S489-b). Compiles: neither E-NEW-NOT-IN-SCRML (no `new`) nor E-SCOPE-001 (the typed-array names are IN, Appendix D). Neither implementation has it yet: impl#1 reports the names as E-SCOPE-001 (g-impl1-typed-array-statics-s490, carried); the bootstrap refuses `.from(…)` / `.of(…)` as E-BOOTSTRAP-UNSUPPORTED (g-boot-typed-array-statics-s490).",
+  "language-version": "1.0",
+  "spec": "Appendix D",
+  "provenance": "ruling:user-voice-scrml.md-S490-typed-array-construction",
+  "rationale": "PA rec (S490 Q3): \"Typed arrays / `ArrayBuffer` / `DataView` with `new` out — Rec: INTERIM the `from` / `of` statics; PERMANENT a fixed-width numeric tape (an element kind such as f32 / u8 that lowers to a typed array).\" Owner verbatim: \"all per your rec\". RULED: \"typed arrays are made with `T.from(…)` / `T.of(…)` — INTERIM\". A SPEC text that names a working path owes a case that pins it.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-NEW-NOT-IN-SCRML",
+      "E-SCOPE-001"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-typed-array-statics-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-SCOPE-001=2",
+          "forbidden:E-SCOPE-001"
+        ]
+      }
+    }
+  }
+}

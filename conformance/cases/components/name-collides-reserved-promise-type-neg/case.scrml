@@ -1,0 +1,4 @@
+type Promise:struct = { a: int }
+<program>
+    <p>hi</p>
+</program>
