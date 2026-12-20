@@ -20965,10 +20965,14 @@ ${
     // After `s` (a statement of `b`) is resolved: `env` (the env it left) with the local it declared — when it
     // holds an object literal — as its scope leaves it. `n0`: the number of locals before it.
     fn scopeHeldObj(env: Env, n0: int, b: ABlock) -> Env {
+        // s489-analyze-l (#2391 r1 mutant V11, `!=` → `<`: equivalent): a LocalB holding `obj` is minted only by
+        // resolveLocal, which adds exactly one local (withLocal); sealEvent and this function keep the count. So a
+        // statement that adds two or more never has one holding `obj` at `n0`, and the guard answers alike either way.
         if (env.locals.length != n0 + 1) return env;
         const l: LocalB = env.locals[n0];
         if (l.obj is not) return env;
         const c: ObjCut = objCutBlock(b, l.name, { whole: false, fields: [] });
+        // a shortcut only (#2391 r1 mutant V9: equivalent) — with no cut the env rebuilt below is this one, field for field
         if (!c.whole && c.fields.length == 0) return env;
         let o: AExpr | not = l.obj;
         if (c.whole) o = not;
@@ -20989,25 +20993,37 @@ ${
         return { env: scopeHeldObj(r.env, env.locals.length, b), st: r.st };
     }
 
+    // s489 lane s489-analyze-l (#2391 r1 mutant V12) — a reflection writer is a cut wherever it is NAMED, not only
+    // where it is the callee: `Object.assign.call(o, o, { a: [1] })`, `Reflect.set.apply(…)`,
+    // `Reflect.apply(Object.assign, …)`, `Object.assign.bind(…)(…)`, `const f = Object.assign; f(o, …)` and
+    // `globalThis.Object.assign(o, …)` all write `o.a` (objCutExpr reads every member node). So is `Object` /
+    // `Reflect` itself used as a value (`const O = Object; O.assign(o, …)` — `roots` > `reads`: a use that is not
+    // the root of a member step) — the writer is then reachable under any name.
     fn objCutBlock(b: ABlock, name: string, c0: ObjCut) -> ObjCut {
         let c: ObjCut = c0;
+        let roots: int = 0;      // nodes naming `Object` / `Reflect` (`Object`, `globalThis.Object`)
+        let reads: int = 0;      // member steps taken from one (`Object.keys`, `Reflect.get`)
         for (const e of allExprsIn(b)) {
             c = objCutExpr(e, name, c);
             if (c.whole) return c;
+            const ch: string[] = calleeChain(e);
+            const n: int = ch.length;
+            if (reflectRoot(ch[n - 1])) roots = roots + 1;
+            const ek: int = sinkView(e).kind;
+            if ((ek == 2 || ek == 3) && n >= 2 && reflectRoot(ch[n - 2])) reads = reads + 1;
         }
+        if (roots > reads) return objCutAll(c);
         return c;
     }
+
+    fn reflectRoot(s: string) -> boolean { return s == "Object" || s == "Reflect"; }
 
     // One expression node (allExprsIn reaches every one).
     fn objCutExpr(e: AExpr, name: string, c: ObjCut) -> ObjCut {
         const k: AExprK = e.k;
         if (foreignOf(e) is given) return objCutAll(c);
-        const callee: AExpr | not = match k {
-            .Call(callee: x) :> x,
-            // no-default-arm: one question of the expression — is it a call
-            _ :> not
-        };
-        if (callee is given && reflectWrite(calleeChain(callee))) return objCutAll(c);
+        const ev: int = sinkView(e).kind;
+        if ((ev == 2 || ev == 3) && reflectWrite(calleeChain(e))) return objCutAll(c);
         const t: AExpr | not = match k {
             .Assign(target: t0) :> t0,
             // no-default-arm: one question of the expression — is it an assignment
@@ -21046,11 +21062,17 @@ ${
 
     fn objCutAll(c: ObjCut) -> ObjCut { return objCutField(c, "*"); }
 
-    // A member written through the reflection API (sinkCallWhy's list).
+    // A member chain ENDING in a writer of the reflection API (sinkCallWhy's list) — `Object.assign`, also reached
+    // through a root (`globalThis.Object.assign`) — or in a member of `Object` / `Reflect` keyed at run time
+    // (`Object[k]`, which may be any of them).
     fn reflectWrite(ch: string[]) -> boolean {
-        if (ch.length != 2) return false;
-        if (ch[0] == "Object") return ch[1] == "assign" || ch[1] == "defineProperty" || ch[1] == "defineProperties";
-        if (ch[0] == "Reflect") return ch[1] == "set" || ch[1] == "defineProperty";
+        const n: int = ch.length;
+        if (n < 2) return false;
+        const r: string = ch[n - 2];
+        const m: string = ch[n - 1];
+        if (reflectRoot(r) && m == "[computed]") return true;
+        if (r == "Object") return m == "assign" || m == "defineProperty" || m == "defineProperties";
+        if (r == "Reflect") return m == "set" || m == "defineProperty";
         return false;
     }
 
