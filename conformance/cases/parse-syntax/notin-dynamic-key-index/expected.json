@@ -1,0 +1,32 @@
+{
+  "id": "parse-syntax-notin-dynamic-key-index",
+  "description": "§14.3 / §7.2.1 (Amendment S489-b): a run-time-keyed object — `const o = {}; o[k] = 1;`, an index write building an object by key — is refused under E-DYNAMIC-KEY-NOT-IN-SCRML, once, at the write. Dynamic keys use a `map` (§59). Nominal / not yet emitted by either implementation: the bootstrap reports E-TYPE-STRUCT-CONTEXT at `{}` and E-WRITE-NOT-GRANTED at the write (g-boot-dynamic-key-s489, a bootstrap FAIL until built); impl#1 compiles it (g-impl1-dynamic-key-accepted-s489, carried).",
+  "language-version": "1.0",
+  "spec": "§14.3, §7.2.1",
+  "provenance": "ruling:user-voice-scrml.md-S489-dynamic-keys-map",
+  "rationale": "Owner, verbatim: \"I gotta say, I don't like any of these questions. new, promise, these are javascript messes\" and, to the restatement \"Q3 goes the same way: `const o = {}; o[k] = 1` is the same JS mess — dynamic keys go in a `map`.\", \"yes, and rewrite the rest as scrml examples\". §14.3: \"An index write that builds an object by key — `const o = {}; o[k] = v;` … SHALL be a compile error, **`E-DYNAMIC-KEY-NOT-IN-SCRML`**, reported once, at the write's `[`\".",
+  "expect": {
+    "codes": [
+      "E-DYNAMIC-KEY-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-WRITE-NOT-GRANTED",
+      "E-ASSIGN-TARGET"
+    ],
+    "codeCounts": {
+      "E-DYNAMIC-KEY-NOT-IN-SCRML": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-dynamic-key-accepted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-DYNAMIC-KEY-NOT-IN-SCRML' fired 0 time(s), expected exactly 1",
+          "emitted:E-ROUTE-001=1",
+          "missing:E-DYNAMIC-KEY-NOT-IN-SCRML"
+        ]
+      }
+    }
+  }
+}

@@ -5,7 +5,8 @@
   <db src="app.db" protect="passwordHash" tables="users">
     function getUser(id) {
       let rows = ?{`SELECT * FROM users`}.all() !{ _ :> [] };
-      return rows.reduce((acc, r) => { acc[r.passwordHash] = r.id; return acc; }, {});
+      const empty: [string: int] = [:];
+      return rows.reduce((acc, r) => acc.insert(r.passwordHash, r.id), empty);
     }
   </db>
   <user>: asIs = not

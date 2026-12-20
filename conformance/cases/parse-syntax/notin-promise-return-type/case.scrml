@@ -1,0 +1,6 @@
+<program>
+    function one(n: int) -> Promise<int> {
+        return n;
+    }
+    <p>${one(1)}</p>
+</program>

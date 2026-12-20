@@ -1,0 +1,7 @@
+<program>
+    function one() -> int {
+        const d = new Date();
+        return 1;
+    }
+    <p>${one()}</p>
+</program>

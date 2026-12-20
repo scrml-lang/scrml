@@ -1,6 +1,6 @@
 {
   "id": "protect-lookup-field-e006",
-  "description": "§14.8.9 S441 round 4 (F1) — a lookup keyed by a protected value selects BY the secret, and that selection is protected all the way down: `[...h].map(c => L[c].v).join(\"\")` rebuilds the hash from a character table. E-PROTECT-006.",
+  "description": "§14.8.9 S441 round 4 (F1) — a lookup keyed by a protected value selects BY the secret, and that selection is protected all the way down: `[...h].map(c => L[c].v).join(\"\")` rebuilds the hash from a character table. E-PROTECT-006. S489-b (lane s489-spec-rulings): the table is now a `map` (`L = L.insert(c, { v: c })`, read `L.getOr(c, { v: \"\" }).v`) — the index write `L[c] = { v: c }` built an object by key, which is not scrml (ruling:user-voice-scrml.md-S489-dynamic-keys-map, §14.3). §14.8.9 \"Keys are data\" (S489-b note): `m.getOr(h, d)` keyed by a protected value is protected all the way down, a field read off it included. The expected code is unchanged.",
   "language-version": "1.0",
   "spec": "§14.8.9",
   "source-test": "compiler/tests/unit/protect-flow.test.js",
