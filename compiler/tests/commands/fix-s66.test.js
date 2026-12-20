@@ -6883,6 +6883,12 @@ describe("§38u s489-fix-s66-fu3-r5 — the class-closing rule: any reading's li
       lambda_markup_glob: P("<p>see src/*.js</p>\n<button onclick=${ () => { g((v) => 1) } }>b</button>"),
       markup_tick: P("<p>a ` tick</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, w) :> 1 else :> 0 } } }"),
       markup_glob: P("<p>see src/*.js</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, w) :> 1 else :> 0 } } }"),
+      // ...and with a literal delimiter INSIDE the group (the readings are asked): a `/*` opened in markup before
+      // the region (the raw `/*` reading and `blankCodeText`'s comment run start before it — bounded away), and a
+      // multi-line template before the group (the per-region reading closes it on its second line)
+      delim_markup_glob: P("<p>see src/*.js</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, \"a\") :> 1 else :> 0 } } }"),
+      delim_markup_blk: P("<p>a /* b</p>\n${ function h(s) { " + pre + "return match s { .Pair(x, \"a\") :> 1 else :> 0 } } }"),
+      delim_ml_tpl_before: N(pre + "const t = `a\nb`; return match s { .Pair(x, \"a\") :> 1 else :> 0 }"),
     })) written(label, src);
   }, 300000);
 
@@ -6900,5 +6906,17 @@ describe("§38u s489-fix-s66-fu3-r5 — the class-closing rule: any reading's li
     }
     // ...while a group WITH a delimiter inside, in the same misread, is read fail-closed
     refused("lifted closing tag, delimiter in the group", P("${ function h(s) { lift <div><b>x</b></div>; return match s { .Pair(v, \"(\") :> 1 else :> 0 } } }"));
+  }, 300000);
+
+  test("(6) the r1 review's MED-3 literal-paren shapes inside an in-region misread (Z, Y) — every base wrote these; refused", () => {
+    for (const [label, s] of Object.entries({
+      regex_dq: "/\"/.test(s); return match s { .Pair(v, \"(\") :> 1 else :> 0 }",
+      regex_sq: "/'/.test(s); return match s { .Pair(v, '(') :> 1 else :> 0 }",
+      regex_paren: "return match s { .Pair(v, /(/) :> 1 else :> 0 }",
+      tpl_ml: "const t = `a\nb`; return match s { .Pair(v, `(`) :> 1 else :> 0 }",
+      guard_regex: "/\"/.test(s); return match s { .Pair(v, \"(\") if v > 0 :> 1 else :> 0 }",
+      fat_regex: "/\"/.test(s); return match s { .Pair(v, \"(\") => 1 else => 0 }",
+      two_open: "return match s { .Pair(v, \"((\") :> 1 else :> 0 }",
+    })) for (const [c, wrap] of Object.entries({ Z, Y })) refused(`${c}: ${label}`, wrap(s));
   }, 300000);
 });
