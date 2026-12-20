@@ -35,6 +35,7 @@ const shown = (src) => errs(src).map((d) => d.code + "@" + src.slice(d.span.star
 const VAR = "E-VAR-NOT-IN-SCRML", VOID = "E-VOID-NOT-IN-SCRML", DEL = "E-DELETE-NOT-IN-SCRML", WITH = "E-WITH-NOT-IN-SCRML";
 const OBJ = "E-OBJECT-METHOD-NOT-IN-SCRML", PROM = "E-PROMISE-NOT-IN-SCRML", SINK = "E-LOGIC-EXECUTABLE-SINK";
 const UNS = "E-BOOTSTRAP-UNSUPPORTED", UDT = "E-UNQUOTED-DISPLAY-TEXT";
+const NEW = "E-NEW-NOT-IN-SCRML"; // s489-parse-h (§7.2.1 Amendment S489-b)
 
 const P = (body) => `<program>\n${body}\n</program>\n`;
 // a function body (its parameters declared): `n: int`, `xs: int[]`
@@ -144,7 +145,7 @@ describe("`void` / `delete` — their codes in every expression position (the wo
 });
 
 describe("#2366 r1 LOW-1 — an object-literal operand (`{`) is admitted: one named refusal, not a cascade", () => {
-  for (const [e, code, at] of [["void {a: 1}", VOID, "void"], ["void {}", VOID, "void"], ["delete {}", DEL, "delete"], ["delete {k: 1}", DEL, "delete"], ["new {}", UNS, "new"]]) {
+  for (const [e, code, at] of [["void {a: 1}", VOID, "void"], ["void {}", VOID, "void"], ["delete {}", DEL, "delete"], ["delete {k: 1}", DEL, "delete"], ["new {}", NEW, "new"]]) {
     test(`\`${e}\` as a statement and as a value`, () => {
       expect(shown(fnBody(`${e};`))).toEqual([code + "@" + at]);
       const v = shown(fnBody(`const v = ${e};`));
@@ -182,8 +183,9 @@ describe("`new Promise(…)` / `new Function(…)` — one report, at the name, 
     expect(shown(fnBody("const v = new Promise;"))).toEqual([PROM + "@Promise"]);
     expect(shown(fnBody("const v = new Promise.x();"))).toEqual([PROM + "@Promise"]);
   });
-  test("any other construction keeps the `new` refusal (INTERIM, App. D)", () => {
-    expect(shown(fnBody("const v = new Map();"))).toEqual([UNS + "@new"]);
+  // s489-parse-h: no longer INTERIM — `new` is not scrml (§7.2.1 Amendment S489-b)
+  test("any other construction is E-NEW-NOT-IN-SCRML, at `new`", () => {
+    expect(shown(fnBody("const v = new Map();"))).toEqual([NEW + "@new"]);
   });
   test("in a `^{}` body: `Promise` / `Function` are E-META-001 (the §22.12 allow-list), not these codes", () => {
     const meta = (e) => P(`^{\n  const v = ${e};\n  emit("<p>x</p>");\n}\n<p>x</p>`);
@@ -285,7 +287,7 @@ describe("#2366 r1 LOW-2 — `<w:int=+1/>` is judged as `<w:int=-1/>` is (no 'mu
   test("not a number: `+@n`, `+(@n)` keep the opener report; `<v:int=new X()/>` gets it too (not 'again': base 31882d49c read `new` as a name)", () => {
     expect(shown(P("<n:int=1/>\n<v:int=+@n/>\n<p>x</p>"))).toEqual([UNS + "@+", OPR + "@+@n"]);
     expect(shown(P("<n:int=1/>\n<v:int=+(@n)/>\n<p>x</p>"))).toEqual([UNS + "@+", OPR + "@+(@n)"]);
-    expect(shown(P("<v:int=new Map()/>\n<p>x</p>"))).toEqual([UNS + "@new", OPR + "@new Map()"]);
+    expect(shown(P("<v:int=new Map()/>\n<p>x</p>"))).toEqual([NEW + "@new", OPR + "@new Map()"]);
   });
 });
 
@@ -298,7 +300,7 @@ describe("#2366 r1 NIT-1 — reviewer shapes M1 M3 M5 M7 M9 M10 pinned (head of 
     expect(shown(bt("if (@n == 1) { @n = 2 } +@n"))).toEqual(["E-STMT-MISSING-SEMICOLON@", UNS + "@+", "E-WRITE-NOT-GRANTED@@n = 2"]);
   });
   test("M5 `<v:int=new X(1 +)/>` — the parse error and the `new` refusal, no opener report", () => {
-    expect(shown(P("<v:int=new X(1 +)/>\n<p>x</p>"))).toEqual(["E-PARSE-EXPR@)", "E-PARSE-EXPECTED@", UNS + "@new"]);
+    expect(shown(P("<v:int=new X(1 +)/>\n<p>x</p>"))).toEqual(["E-PARSE-EXPR@)", "E-PARSE-EXPECTED@", NEW + "@new"]);
   });
   test("M7 `` `a${void}b` `` — a `void` with no operand is a name (E-SCOPE-001)", () => {
     expect(shown(fnBody("const t = `a${void}b`;"))).toEqual(["E-SCOPE-001@void"]);
@@ -308,7 +310,7 @@ describe("#2366 r1 NIT-1 — reviewer shapes M1 M3 M5 M7 M9 M10 pinned (head of 
     expect(shown(P("<n:int=1/>\n+\"a\";\n<p>x</p>"))).toEqual([UDT + "@+\"a\";"]);
   });
   test("M10 `new X()` then a template on the next line — E-STMT-SPLIT-CONTINUATION kept", () => {
-    expect(shown(fnBody("const v = new X()\n`a`;"))).toEqual([UNS + "@new", "E-STMT-SPLIT-CONTINUATION@"]);
+    expect(shown(fnBody("const v = new X()\n`a`;"))).toEqual([NEW + "@new", "E-STMT-SPLIT-CONTINUATION@"]);
   });
 });
 

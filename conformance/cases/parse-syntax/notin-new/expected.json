@@ -1,6 +1,6 @@
 {
   "id": "parse-syntax-notin-new",
-  "description": "§7.2.1 (Amendment S489-b): a construction `new X(…)` (`new Date()`) is refused under E-NEW-NOT-IN-SCRML, once, at `new`. Values come from scrml's own forms (declarations, struct/enum values, `map`, tapes). Nominal / not yet emitted by either implementation: the bootstrap refuses it as E-BOOTSTRAP-UNSUPPORTED, INTERIM (g-boot-new-not-in-scrml-s489; the case grades UNSUPPORTED on the bootstrap until the switch lands); impl#1 compiles it (g-impl1-new-accepted-s489, carried).",
+  "description": "§7.2.1 (Amendment S489-b): a construction `new X(…)` (`new Date()`) is refused under E-NEW-NOT-IN-SCRML, once, at `new`. Values come from scrml's own forms (declarations, struct/enum values, `map`, tapes). Emitted by the bootstrap (compiler/self-host-v2/parse.scrml parseNew, lane s489-parse-h; g-boot-new-not-in-scrml-s489 resolved); impl#1 compiles it (g-impl1-new-accepted-s489, carried).",
   "language-version": "1.0",
   "spec": "§7.2.1",
   "provenance": "ruling:user-voice-scrml.md-S489-new-out",

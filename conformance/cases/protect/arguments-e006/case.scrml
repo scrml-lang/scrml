@@ -4,6 +4,7 @@
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
     function first() {
+      // retired-ok: arguments-obj — impl#1-only pin (dialect.s66 exclude): §14.8.9 Amendment S489 keeps E-PROTECT-006 binding where `arguments` still compiles
       return arguments[0];
     }
     function getUser(id) {

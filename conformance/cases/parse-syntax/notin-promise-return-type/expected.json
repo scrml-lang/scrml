@@ -1,6 +1,6 @@
 {
   "id": "parse-syntax-notin-promise-return-type",
-  "description": "§7.2.1 (Amendment S489-b), §13.1: `Promise` in a type position (`-> Promise<int>`) is refused under E-PROMISE-NOT-IN-SCRML, once, at `Promise`, the message naming `waiting T` — not an unknown-type error as well. Nominal / not yet emitted by either implementation: the bootstrap reports E-TYPE-UNKNOWN plus a parse cascade (g-boot-promise-type-s489). On the bootstrap the case grades NOT-TWINNED: the §66 twin generator reads the file through impl#1, which takes `<int>` for markup and does not find the `<program>` root; the sibling `notin-promise-type` (a local annotation) is graded. impl#1 reads `<int>` as markup (carried, g-promise-not-rejected-despite-13-1).",
+  "description": "§7.2.1 (Amendment S489-b), §13.1: `Promise` in a type position (`-> Promise<int>`) is refused under E-PROMISE-NOT-IN-SCRML, once, at `Promise`, the message naming `waiting T` — not an unknown-type error as well. Emitted by the bootstrap (compiler/self-host-v2/parse.scrml promiseType, lane s489-parse-h; g-boot-promise-type-s489 resolved). On the bootstrap the case grades NOT-TWINNED: the §66 twin generator reads the file through impl#1, which takes `<int>` for markup and does not find the `<program>` root; the sibling `notin-promise-type` (a local annotation) is graded. impl#1 reads `<int>` as markup (carried, g-promise-not-rejected-despite-13-1).",
   "language-version": "1.0",
   "spec": "§7.2.1, §13.1",
   "provenance": "ruling:user-voice-scrml.md-S489-promise-type-out",
