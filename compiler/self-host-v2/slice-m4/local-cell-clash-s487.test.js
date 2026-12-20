@@ -102,10 +102,10 @@ describe("s487-analyze-next4 — unchanged", () => {
     expect(codes(P(`function f() { if (true) { const v = 1; } }`, `\n<button onclick=\${f()}>b</button>`))).toEqual([C]);
     expect(codes(P(`function f() { for (const v of [1]) { } }`, `\n<button onclick=\${f()}>b</button>`))).toEqual([C]);
   });
-  // S488 Q7 (ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt) — flipped: §22.12's "A body-LOCAL of any
-  // name … is admitted" governs E-META-001 only; a `^{}` body-local named like a cell is E-NAME-COLLIDES-STATE
-  test("a runtime `^{}` block's local IS judged (S488 Q7: not exempt)", () => {
-    expect(codes(`<program>\nlet <v:string="x"/>\n<div id="o">^{ if (true) { let v = "a"; meta.emit("<p>" + v + "</p>"); } }</div>\n<p>\${@v}</p>\n</program>\n`)).toEqual([C]);
+  // S488 Q7 flipped this; s489 lane s489-analyze-i flips it back — ruling:user-voice-scrml.md-S489-meta-local-names
+  // ("a `^{ }` body-local may reuse a cell's name"; a runtime body too, pa-ruled:S489-meta-locals-runtime)
+  test("a runtime `^{}` block's local is NOT judged (S489 supersedes S488 Q7)", () => {
+    expect(codes(`<program>\nlet <v:string="x"/>\n<div id="o">^{ if (true) { let v = "a"; meta.emit("<p>" + v + "</p>"); } }</div>\n<p>\${@v}</p>\n</program>\n`)).toEqual([]);
   });
   test("a parameter named like a cell stays legal (S488 Q3: a name the caller supplies)", () => {
     expect(codes(P(`function f(v: int) -> int { return v; }`, `\n<p>\${f(1)}</p>`))).toEqual([]);

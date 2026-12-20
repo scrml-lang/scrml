@@ -2278,10 +2278,63 @@ ${
     // s472: `link` — the file scopes (above); `declFiles` — each declaration
     // name's defining file (parallel to `declNames` / `declSyms`). `file` — the
     // file the type expression is written in: a name resolves in ITS scope.
-    type TypeEnv:struct = { stubs: TypeStub[], declNames: string[], declSyms: Sym[], declFiles: string[], link: Linkage, file: string }
+    // `ownSyms` / `ownTys` (s489 lane s489-analyze-i; §66.8.1 Amendment S489, ruling:user-voice-scrml.md-S489-own-value-param-type):
+    // each declaration with an own value and no fields (ownValued) and its own value's type, parallel — a type position
+    // naming one resolves to that type (resolveTypeName). Filled by ownValueTypes once the declarations are known.
+    type TypeEnv:struct = { stubs: TypeStub[], declNames: string[], declSyms: Sym[], declFiles: string[], link: Linkage, file: string, ownSyms: Sym[], ownTys: Type[], ownOpen: Sym[] }
 
     fn teAt(te: TypeEnv, file: string) -> TypeEnv {
-        return { stubs: te.stubs, declNames: te.declNames, declSyms: te.declSyms, declFiles: te.declFiles, link: te.link, file: file };
+        return { stubs: te.stubs, declNames: te.declNames, declSyms: te.declSyms, declFiles: te.declFiles, link: te.link, file: file, ownSyms: te.ownSyms, ownTys: te.ownTys, ownOpen: te.ownOpen };
+    }
+
+    // s489 lane s489-analyze-i — §66.8.1 (Amendment S489): "When a declaration has an own value (§66.3) and no fields —
+    // no attribute, no child field — a parameter, or any value, typed by it has the own value's type." The declarations
+    // `ds` that have one (ownValued — the bootstrap's own-valued declaration, whose instance is that one value) and the
+    // type each is: its written own type (`<cnt:int=0/>` → `int`), else its initializer's literal type (`<cnt=0/>` →
+    // `int`). An own type that names a declaration is excluded by ownValued (no chain to follow). An unwritten own type
+    // whose initializer is not a literal (`<cnt=(1 + 2)/>`) is `ownOpen`: the bootstrap infers no such type this early
+    // (function signatures resolve before the cells' types are inferred), so a type position naming it is refused by
+    // name (INTERIM, g-boot-own-value-param-type-s489) — never read as the declaration's instance type, which the
+    // ruling retired. An own type that does not resolve leaves the declaration out (it is reported where it is
+    // declared; the resolution's diagnostics are dropped here).
+    fn ownValueTypes(te: TypeEnv, ds: DeclStub[], st: AS) -> TypeEnv {
+        let syms: Sym[] = [];
+        let tys: Type[] = [];
+        let open: Sym[] = [];
+        for (const s of ds) {
+            const d: ADecl | not = s.d;
+            if (!s.isProgram && d is given) {
+                if (ownValued(teAt(te, s.file), d)) {
+                    const t: Type | not = ownValueType(teAt(te, s.file), d, st);
+                    if (t is given) {
+                        syms = syms.concat([s.sym]);
+                        tys = tys.concat([t]);
+                    } else if (d.ty is not) {
+                        open = open.concat([s.sym]);
+                    }
+                }
+            }
+        }
+        return { stubs: te.stubs, declNames: te.declNames, declSyms: te.declSyms, declFiles: te.declFiles, link: te.link, file: te.file, ownSyms: syms, ownTys: tys, ownOpen: open };
+    }
+
+    fn ownValueType(te: TypeEnv, d: ADecl, st: AS) -> Type | not {
+        const at: AType | not = d.ty;
+        if (at is given) {
+            if (ownTypeName(d) == "struct") return not;
+            const r: RType = resolveType(te, at, st);
+            if (r.unresolved) return not;
+            return r.t;
+        }
+        const v: AAttrValue = d.own;
+        return match v {
+            .Quoted(v: x) :> Type.Str,
+            .Dur(text: x) :> Type.Str,
+            .NoValue :> not,
+            .Braced(b: x) :> not,
+            .Bare(e: e) :> literalType(e),
+            .Paren(e: e) :> literalType(e)
+        };
     }
     // `unresolved`: the TYPE itself did not resolve — a name in it is unknown
     // (E-TYPE-UNKNOWN; `t` then holds a placeholder). A diagnostic about the
@@ -2634,7 +2687,19 @@ ${
             return { t: Type.Named(s.sym), st: st, unresolved: false };
         }
         const ds: Sym | not = declTypeNamed(te, n);
-        if (ds is given) return { t: Type.Named(ds), st: st, unresolved: false };
+        if (ds is given) {
+            // s489 lane s489-analyze-i — §66.8.1 (Amendment S489): a declaration with an own value and no fields is
+            // its own value's type (ownValueTypes)
+            let i = 0;
+            for (const os of te.ownSyms) {
+                if (os.id == ds.id) return { t: te.ownTys[i], st: st, unresolved: false };
+                i = i + 1;
+            }
+            for (const oo of te.ownOpen) {
+                if (oo.id == ds.id) return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-BOOTSTRAP-UNSUPPORTED", "the type `" + n + "` here — `<" + n + ">` has an own value and no fields, so a value typed by it has its own value's type (§66.8.1, S489), but its own type is not written and its initializer is not a literal, and the bootstrap does not infer that type for a type position (INTERIM, g-boot-own-value-param-type-s489). Write the own type on the declaration (`<" + n + ":int=…/>`), or write that type here"), unresolved: true };
+            }
+            return { t: Type.Named(ds), st: st, unresolved: false };
+        }
         // s469 (review L3): `asIs` is a built-in type (§14.1.2) the bootstrap does not have — refused by name, not "unknown"
         if (n == "asIs") return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-BOOTSTRAP-UNSUPPORTED", "the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type"), unresolved: true };
         // s473 (B9) — `timestamp` is a "registered string-shaped primitive"
@@ -3253,6 +3318,25 @@ ${
     // too (it was the same kind before the respelling).
     fn isNestedUserDecl(d: ADecl) -> boolean {
         return d.attrs.length > 0 || d.renders is given || ownTypeName(d) == "struct";
+    }
+
+    // s489 lane s489-analyze-i (ruling:user-voice-scrml.md-S489-program-cell-single; §66.13.3 "A `<program>`-body
+    // `:struct` cell is one value") — the nids of the `:struct` cells written in a `<program>` body (stubbed as user
+    // declarations by withNestedStubs). One with a `renders` is a component, instantiated by its uses, and is not
+    // counted (the ruling names a cell).
+    fn programCellNids(ds: DeclStub[]) -> int[] {
+        let out: int[] = [];
+        for (const s of ds) {
+            const p: AProgram | not = s.p;
+            if (s.isProgram && p is given) {
+                for (const it of p.items) {
+                    for (const x of declsOfItem(it)) {
+                        if (ownTypeName(x) == "struct" && x.renders is not) out = out.concat([x.nid]);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     fn withNestedStubs(r: RDeclStubs, p: AProgram, file: string) -> RDeclStubs {
@@ -7550,25 +7634,30 @@ ${
     // `<engine>` / state-child there is E-DECL-STATE-CHILD, not E-COMPONENT-ENGINE-SCOPE. Still INTERIM: the
     // `<engine>` element itself is refused by name (E-BOOTSTRAP-UNSUPPORTED) and its body is not judged here, so a
     // `single` field of an `<engine>` element gets no E-DECL-SINGLE-REDUNDANT (the file is refused either way).
-    fn singleRedundantDiag(te: TypeEnv, owner: string, chain: string, c: ADecl, st: AS) -> AS {
+    // s489 lane s489-analyze-i (ruling:user-voice-scrml.md-S489-program-cell-single; §66.13.3 "A `<program>`-body
+    // `:struct` cell is one value") — `prog`: `owner` is a `:struct` cell in a `<program>` body (programCellNids),
+    // one value as a `single` declaration is; the message names it as that.
+    fn singleRedundantDiag(te: TypeEnv, owner: string, chain: string, prog: boolean, c: ADecl, st: AS) -> AS {
         let below: string = "";
         let path: string = owner + ".";
         if (chain != "") {
             below = " (below its field `" + chain + "`)";
             path = path + chain + ".";
         }
-        return addDiag(st, te.file, c.span, "E-DECL-SINGLE-REDUNDANT", "`<" + c.name + " … single>` — `single` is redundant here: `" + c.name + "` is a field of the `single` declaration `<" + owner + ">`" + below + ", which has one instance, so every field of it already has exactly one instance (§66.13.3). Drop `single`; read the field through its declaration, `@" + path + c.name + "`");
+        let what: string = "the `single` declaration `<" + owner + ">`" + below + ", which has one instance";
+        if (prog) what = "the program cell `<" + owner + ">`" + below + " — a `:struct` cell in a `<program>` body is one value";
+        return addDiag(st, te.file, c.span, "E-DECL-SINGLE-REDUNDANT", "`<" + c.name + " … single>` — `single` is redundant here: `" + c.name + "` is a field of " + what + ", so every field of it already has exactly one instance (§66.13.3). Drop `single`; read the field through its declaration, `@" + path + c.name + "`");
     }
 
     // The fields below the child field `c` (at `chain`, its path from `owner`) of the `single` declaration `owner`:
     // a `single` one at any depth is E-DECL-SINGLE-REDUNDANT (singleRedundantDiag). The walk enters every field —
     // those the bootstrap refuses whole as nested below a child field too (nestedDeclDiags), as nestedEngineDiags does
     // below a multi-instance declaration.
-    fn nestedSingleDiags(te: TypeEnv, owner: string, chain: string, c: ADecl, st0: AS) -> AS {
+    fn nestedSingleDiags(te: TypeEnv, owner: string, chain: string, prog: boolean, c: ADecl, st0: AS) -> AS {
         let st: AS = st0;
         for (const gc of childFields(c.body)) {
-            if (isSingle(gc.mods)) st = singleRedundantDiag(te, owner, chain, gc, st);
-            st = nestedSingleDiags(te, owner, chain + "." + gc.name, gc, st);
+            if (isSingle(gc.mods)) st = singleRedundantDiag(te, owner, chain, prog, gc, st);
+            st = nestedSingleDiags(te, owner, chain + "." + gc.name, prog, gc, st);
         }
         return st;
     }
@@ -7739,7 +7828,10 @@ ${
     // fields in body order.
     // `hostNames` (s483-bare-sibling-derived): the file's `import:host` bindings — a bare name the
     // binder resolves to one of them before a field (resolveNameOf), so it is no sibling read.
-    fn userFields(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], hostNames: string[], dLine: int, st0: AS) -> RFields {
+    // `prog` (s489 lane s489-analyze-i, ruling:user-voice-scrml.md-S489-program-cell-single): `d` is a `:struct` cell
+    // in a `<program>` body (programCellNids) — one value (§66.13.3), so it is judged as a `single` declaration is:
+    // a `single` field below it is E-DECL-SINGLE-REDUNDANT, not E-COMPONENT-ENGINE-SCOPE.
+    fn userFields(te: TypeEnv, g: TypeInfo[], d: ADecl, ix: InferCx, tab: OwnT[], hostNames: string[], dLine: int, prog: boolean, st0: AS) -> RFields {
         let st: AS = st0;
         let out: FieldInfo[] = [];
         const bare: SibReads[] = sibCellReads(te, g, d, ix, tab, hostNames, st);
@@ -7747,7 +7839,7 @@ ${
         // MULTI-instance declaration" (ruling:user-voice-scrml.md-S488-s487-qs-your-recs). A `single` declaration
         // has one instance, so below it an `<engine>` is no many-instance fault: in a child field's body it stays
         // what it was before Q8 — a state-child naming no variant (graphOf, E-DECL-STATE-CHILD; §66.4 rule 4)
-        const multi: boolean = !isSingle(d.mods);
+        const multi: boolean = !isSingle(d.mods) && !prog;
         let bi: int = 0;
         for (const a of d.attrs) {
             const r: RField = fieldOf(te, g, a.nid, a.span, a.name, a.isLet, a.exported, a.ty, a.dflt, [], FieldRole.Attribute, [], 0, ix, tab, "", false, false, sibTokens(d.name, bare, bi), st);
@@ -7768,10 +7860,10 @@ ${
                 // s489 (ruling:user-voice-scrml.md-S489-single-in-single) — below a `single` declaration a `single`
                 // field at any depth is E-DECL-SINGLE-REDUNDANT (nestedSingleDiags; fieldOf's `one` keeps the
                 // nested-field refusal off its span)
-                st = nestedSingleDiags(te, d.name, c.name, c, st);
+                st = nestedSingleDiags(te, d.name, c.name, prog, c, st);
             }
             if (isSingle(c.mods) && !multi) {
-                st = singleRedundantDiag(te, d.name, "", c, st);
+                st = singleRedundantDiag(te, d.name, "", prog, c, st);
             } else if (isSingle(c.mods)) {
                 // s442, §66.13.4: the Move-20 invariant — one declaration site
                 // inside N instances cannot be one instance. s489 (#2321 r1 review LOW-1): only inside a
@@ -10469,7 +10561,8 @@ ${
             const libWhy: string = libraryEntryWhy(files, entry);
             if (libWhy != "") st = addDiag(st, entry, mkSpan(0, 0), "E-PROGRAM-MISSING", "the entry file has no `<program>`, and it is not a library: " + libWhy + " — a page or app entry holds one `<program>` (§4.12); wrap the program in `<program>…</program>`. A library entry holds only imports, types, constants, exported functions and declarations other than a non-exported cell (§21.5)");
         }
-        const te0: TypeEnv = { stubs: rs.stubs, declNames: declNames, declSyms: declSyms, declFiles: declFiles, link: lk, file: entry };
+        const te00: TypeEnv = { stubs: rs.stubs, declNames: declNames, declSyms: declSyms, declFiles: declFiles, link: lk, file: entry, ownSyms: [], ownTys: [], ownOpen: [] };
+        const te0: TypeEnv = ownValueTypes(te00, rd.ds, st);
         st = namedInstanceDiags(te0, rd.ds, declNames, files, st);
         const rt: RTypeInfos = typeInfos(rs.stubs, te0, st);
         st = rt.st;
@@ -10497,6 +10590,7 @@ ${
                                hscope: programNid(rd.ds), prog: programNid(rd.ds), progFile: entry };
         const ownTab: OwnT[] = ownTable(icx);
         // fields + handles per declaration
+        const progCells: int[] = programCellNids(rd.ds);
         let decls: DeclSrc[] = [];
         let handles: HandleInfo[] = [];
         for (const ds of rd.ds) {
@@ -10512,7 +10606,7 @@ ${
                 st = r.st;
                 single = true;
             } else if (d is given) {
-                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, hostNamesOf(files, ds.file), fileLineOf(files, ds.file, d.span.start), st);
+                const r2: RFields = userFields(te, rt.ts, d, dcx, ownTab, hostNamesOf(files, ds.file), fileLineOf(files, ds.file, d.span.start), progCells.indexOf(d.nid) >= 0, st);
                 fields = r2.fs;
                 st = r2.st;
                 single = isSingle(d.mods);
@@ -11032,7 +11126,7 @@ ${
     // initializers, markup, `if=` / `in=` values — not in the bootstrap (HostNo).
     type HostCtx:enum = { HostNo, HostOk, HostPure }
 
-    type LocalB:struct = { name: string, s: Sym, ty: Type | not, mutable: boolean, narrowed: InstRef | not, nDecl: Sym | not, fresh: boolean, via: string, foreign: boolean }   // s473 `fresh`: a `const` bound to an object / array literal — scrml data, never a host value (the plain-logic sink judgment); s476 `via`: why a loop binder has no type ("" = no reason recorded — srcWhy)
+    type LocalB:struct = { name: string, s: Sym, ty: Type | not, mutable: boolean, narrowed: InstRef | not, nDecl: Sym | not, fresh: boolean, via: string, foreign: boolean, objAt: int }   // s473 `fresh`: a `const` bound to an object / array literal — scrml data, never a host value (the plain-logic sink judgment); s476 `via`: why a loop binder has no type ("" = no reason recorded — srcWhy)
     type RowB:struct = { bind: Sym, ty: Type | not, via: string }
     // `@name` narrowed by an enclosing `given c = @name :> { … }` (§66.7.5, O56
     // RULED S435: "A direct `@handle.field = …` inside the narrowed block is
@@ -11210,9 +11304,20 @@ ${
     // position (withPre / withEvalPre), never read off `wholeWhat`'s wording — a counted head's
     // `step` / `init`, a value arm and a request body are assignments too, and their lowerings
     // emit no removalPre (resolveRemovalValue refuses there).
-    type FailCtx:struct = { inFn: boolean, fnName: string, failable: boolean, err: Sym | not, defer: boolean, subject: int, whole: int, fnRef: int, wholeWhat: string, fnSym: int, serverOwn: boolean, stmtCall: int, derr: Sym | not, pre: int, fnVal: int }
+    type FailCtx:struct = { inFn: boolean, fnName: string, failable: boolean, err: Sym | not, defer: boolean, subject: int, whole: int, fnRef: int, wholeWhat: string, fnSym: int, serverOwn: boolean, stmtCall: int, derr: Sym | not, pre: int, fnVal: int, lam: boolean }
 
-    fn noFailCtx() -> FailCtx { return { inFn: false, fnName: "", failable: false, err: not, defer: false, subject: -1, whole: -1, fnRef: -1, wholeWhat: "", fnSym: -1, serverOwn: false, stmtCall: -1, derr: not, pre: -1, fnVal: -1 }; }
+    fn noFailCtx() -> FailCtx { return { inFn: false, fnName: "", failable: false, err: not, defer: false, subject: -1, whole: -1, fnRef: -1, wholeWhat: "", fnSym: -1, serverOwn: false, stmtCall: -1, derr: not, pre: -1, fnVal: -1, lam: false }; }
+    // s489 lane s489-analyze-i — a lambda body's: no error-model context (as noFailCtx — a closure body is no `!`
+    // function), but a function body, where `arguments` is the host's object (notInWord, §7.2.1 Amendment S489).
+    fn lamFailCtx() -> FailCtx { return { inFn: false, fnName: "", failable: false, err: not, defer: false, subject: -1, whole: -1, fnRef: -1, wholeWhat: "", fnSym: -1, serverOwn: false, stmtCall: -1, derr: not, pre: -1, fnVal: -1, lam: true }; }
+
+    // s489 lane s489-analyze-i — inside a lambda's body (an arrow, a block lambda, a function expression): a function
+    // body, so `arguments` there is the host's implicit object (§7.2.1 Amendment S489; notInWord), also outside a
+    // named function (a handler's, a markup value's lambda).
+    fn withLam(env: Env) -> Env {
+        const f: FailCtx = env.fx;
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal, lam: true });
+    }
 
     fn withFx(env: Env, fx: FailCtx) -> Env {
         return { g: env.g, file: env.file, ctx: env.ctx, locals: env.locals, rows: env.rows,
@@ -11221,7 +11326,7 @@ ${
 
     fn withSubject(env: Env, nid: int) -> Env {
         const f: FailCtx = env.fx;
-        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: nid, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal });
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: nid, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal, lam: f.lam });
     }
 
     fn withWhole(env: Env, nid: int) -> Env {
@@ -11232,13 +11337,13 @@ ${
     // (named in E-ERROR-012's message).
     fn withWholeAt(env: Env, nid: int, what: string) -> Env {
         const f: FailCtx = env.fx;
-        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: nid, fnRef: f.fnRef, wholeWhat: what, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal });
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: nid, fnRef: f.fnRef, wholeWhat: what, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal, lam: f.lam });
     }
 
     // s477 FIX ROUND 1: `nid`'s lowering reads a removal's value before its statement (FailCtx.pre).
     fn withPre(env: Env, nid: int) -> Env {
         const f: FailCtx = env.fx;
-        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: nid, fnVal: f.fnVal });
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: nid, fnVal: f.fnVal, lam: f.lam });
     }
 
     // s477 FIX ROUND 1: `e` is an expression STATEMENT whose lowering is lower.scrml's
@@ -11285,7 +11390,7 @@ ${
 
     fn withFnRef(env: Env, nid: int) -> Env {
         const f: FailCtx = env.fx;
-        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: nid, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal });
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: nid, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal, lam: f.lam });
     }
 
     // s478 (s478-boot-fn-type) — `nid` stands where a function VALUE may: §14.3 (S469 R2′) "A
@@ -11296,7 +11401,7 @@ ${
     // is refused by name (fnValuePosition).
     fn withFnVal(env: Env, nid: int) -> Env {
         const f: FailCtx = env.fx;
-        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: nid });
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: nid, lam: f.lam });
     }
 
     // s469 (#1471 round-2 MED-2): `nid` is a call evaluated as a STATEMENT (its result is
@@ -11304,12 +11409,12 @@ ${
     // E-ERROR-012) — resolveCall does not report it as a value use.
     fn withStmtCall(env: Env, nid: int) -> Env {
         const f: FailCtx = env.fx;
-        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: nid, derr: f.derr, pre: f.pre, fnVal: f.fnVal });
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: f.defer, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: nid, derr: f.derr, pre: f.pre, fnVal: f.fnVal, lam: f.lam });
     }
 
     fn withDeferFx(env: Env) -> Env {
         const f: FailCtx = env.fx;
-        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: true, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal });
+        return withFx(env, { inFn: f.inFn, fnName: f.fnName, failable: f.failable, err: f.err, defer: true, subject: f.subject, whole: f.whole, fnRef: f.fnRef, wholeWhat: f.wholeWhat, fnSym: f.fnSym, serverOwn: f.serverOwn, stmtCall: f.stmtCall, derr: f.derr, pre: f.pre, fnVal: f.fnVal, lam: f.lam });
     }
 
     fn withLocal(env: Env, l: LocalB) -> Env {
@@ -11318,7 +11423,7 @@ ${
     }
 
     fn withRow(env: Env, row: RowB, name: string, hs: HandleInfo[]) -> Env {
-        const l: LocalB = { name: name, s: row.bind, ty: row.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: row.via, foreign: false };
+        const l: LocalB = { name: name, s: row.bind, ty: row.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: row.via, foreign: false, objAt: -1 };
         return { g: env.g, file: env.file, ctx: env.ctx, locals: env.locals.concat([l]), rows: env.rows.concat([row]),
                  handles: env.handles.concat(hs), inRenders: env.inRenders, narrows: env.narrows, present: env.present, host: env.host, own: env.own, inEffect: env.inEffect, fx: env.fx, lift: env.lift, nest: env.nest };
     }
@@ -11663,7 +11768,7 @@ ${
     fn notInWord(env: Env, e: AExpr) -> string {
         const n: string = exprName(e);
         if (n == "this") return n;
-        if (n == "arguments" && env.fx.inFn && builtinFree(env, n)) return n;
+        if (n == "arguments" && (env.fx.inFn || env.fx.lam) && builtinFree(env, n)) return n;
         if (n == "Promise" && builtinFree(env, n)) return n;
         return "";
     }
@@ -12079,7 +12184,7 @@ ${
                     }
                 }
                 st = addAnnot(st, rs.s, pty);
-                env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "" });
+                env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
             }
         }
         const blk: ABlock | not = lambdaBlock(lam);
@@ -18209,14 +18314,14 @@ ${
     // scope. Answers the body's type.
     fn resolveLambda(env: Env, lam: AExpr, ps: string[], ty: Type | not, want: Type | not, st0: AS) -> RX {
         let st: AS = st0;
-        let env2: Env = sealEvent(env);     // s478 (s478-boot-fn-values)
+        let env2: Env = withLam(sealEvent(env));     // s478 (s478-boot-fn-values); s489 lane s489-analyze-i: a lambda body
         let syms: Sym[] = [];
         for (const pn of ps) {
             const rs: RSym = mint(reservedName(st, env.file, lam.span, pn), pn);
             st = rs.st;
             syms = syms.concat([rs.s]);
             if (ty is given) st = addAnnot(st, rs.s, ty);
-            env2 = withLocal(env2, { name: pn, s: rs.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+            env2 = withLocal(env2, { name: pn, s: rs.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
         }
         const blk: ABlock | not = lambdaBlock(lam);
         if (blk is given) return resolveBlockLambda(env, lam, blk, ty, want, st0);
@@ -18247,7 +18352,7 @@ ${
     //     closure the bootstrap builds; everything else refused by name.
     fn resolveBlockLambda(env: Env, lam: AExpr, body: ABlock, ty: Type | not, want: Type | not, st0: AS) -> RX {
         let st: AS = st0;
-        let env2: Env = sealEvent(env);     // s478 (s478-boot-fn-values)
+        let env2: Env = withLam(sealEvent(env));     // s478 (s478-boot-fn-values); s489 lane s489-analyze-i: a lambda body
         let syms: Sym[] = [];
         const fte: TypeEnv = teAt(env.g.te, env.file);
         const via: boolean = lambdaViaFunction(lam);
@@ -18272,7 +18377,7 @@ ${
                 }
             }
             if (pty is given) st = addAnnot(st, rs.s, pty);
-            env2 = withLocal(env2, { name: p.name, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "" });
+            env2 = withLocal(env2, { name: p.name, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
         }
         st = addValue(st, lam.nid, ValueFact.VLambda(syms, not));
         return lamBlockValue(env, env2, lam, body, want, "a tape method's callback", st);
@@ -18287,7 +18392,7 @@ ${
         // so the pure `fn` it stands in is carried for the E-FN-004 report
         let lamPure: string = env2.nest.pureFn;
         if (lamPure == "" && env2.host == HostCtx.HostPure) lamPure = env2.fx.fnName;
-        const lenv: Env = withFx(withNest(env2, { fns: env2.nest.fns, top: [], caps: env2.nest.caps, pureCaps: env2.nest.pureCaps, pureFn: lamPure, lam: lam.nid, lamWant: want }), noFailCtx());
+        const lenv: Env = withFx(withNest(env2, { fns: env2.nest.fns, top: [], caps: env2.nest.caps, pureCaps: env2.nest.pureCaps, pureFn: lamPure, lam: lam.nid, lamWant: want }), lamFailCtx());     // s489 lane s489-analyze-i: lamFailCtx
         const n0: int = st.rets.length;
         st = resolveBlock(lenv, body, st);
         // the lambda's value type: its returns' joined type (`not` when they share none or one is unknown)
@@ -18348,7 +18453,7 @@ ${
             if (want.pure) return diagX(env, lam, "E-BOOTSTRAP-UNSUPPORTED", what + " as a value of the PURE function type `" + fnTypeName(want.ps, want.ret, want.pure, want.err) + "` is not in the bootstrap (INTERIM — the bootstrap checks §48's prohibitions on a `fn` declaration's body, not an arrow's, so it cannot prove this one keeps the `fn` contract). Declare a `fn` and name it here", st0);
         }
         let st: AS = st0;
-        let env2: Env = noNarrows(sealEvent(env));
+        let env2: Env = withLam(noNarrows(sealEvent(env)));     // s489 lane s489-analyze-i: a lambda body
         let syms: Sym[] = [];
         let pts: Type[] = [];
         let typed = true;
@@ -18390,7 +18495,7 @@ ${
             } else {
                 typed = false;
             }
-            env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+            env2 = withLocal(env2, { name: pn, s: rs.s, ty: pty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
             i = i + 1;
         }
         let wantRet: Type | not = not;
@@ -18409,7 +18514,7 @@ ${
             const b: AExpr | not = lambdaBody(lam);
             if (b is given) {
                 st = lamExprCheck(env, b, [], st);
-                const rb: RX = resolveExpr(withFx(env2, noFailCtx()), b, wantRet, st);
+                const rb: RX = resolveExpr(withFx(env2, lamFailCtx()), b, wantRet, st);     // s489 lane s489-analyze-i: lamFailCtx
                 st = rb.st;
                 rty = rb.x.ty;
                 if (rty is not) rty = callRetOf(env, rb.st, b);      // a call of a function that declares `-> T`
@@ -20721,6 +20826,67 @@ ${
         return "this " + why + ". `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`, `createContextualFragment`, `parseFromString`, `srcdoc`, `on…` members and attributes, `document.write` / `writeln`, `execCommand(\"insertHTML\")`, `eval` / `Function` and a string `setTimeout` / `setInterval` are executable sinks, and an unjudged navigation is one too: the browser parses or runs what reaches them without scrml checking it, and data is never written into one (§5.2, S473). Render the content as markup, write plain text with `textContent`, and attach behaviour with an event attribute (`onclick=fn()`).";
     }
 
+    // =========================================================================
+    // s489 lane s489-analyze-i — §14.3 (Amendment S489-b; ruling:user-voice-scrml.md-S489-dynamic-keys-map, owner
+    // verbatim "yes, and rewrite the rest as scrml examples" to the restatement "`const o = {}; o[k] = 1` is the same
+    // JS mess — dynamic keys go in a `map`"; code pa-ruled:S489-dynamic-key-code): "An index write that builds an
+    // object by key — `const o = {}; o[k] = v;` … SHALL be a compile error, E-DYNAMIC-KEY-NOT-IN-SCRML, reported once,
+    // at the write's `[`, where the key is not a literal and the receiver is an object value the program built (an
+    // object literal, or a value of a struct type). The message SHALL name the `map` form."
+    // This one: the receiver a local bound, unannotated, to an object literal (LocalB.objAt). The literal has no
+    // struct type to be built as — the same fault, seen first — so its E-TYPE-STRUCT-CONTEXT is dropped and the fault
+    // is reported once (it was E-TYPE-STRUCT-CONTEXT at `{}` + E-WRITE-NOT-GRANTED at the write, or
+    // E-LOGIC-EXECUTABLE-SINK there for a `let`). A receiver of a struct type is judged where its write is
+    // (walkLocalPart, resolvePositionWrite — dynamicKeyMsg). Not here: a literal key (`o["a"] = v`, not decided by the
+    // ruling), a write through more than the one index (`o[k].f = v`), a receiver that is not such a local (a tape;
+    // a host value — §5.2's sink judgement stays the floor there).
+    // =========================================================================
+    fn dynamicKeyWrite(env: Env, e: AExpr, target: AExpr, value: AExpr, st: AS) -> AS | not {
+        const it: IndexTarget | not = indexTarget(target);
+        if (it is not) return not;
+        const ix: AExpr = it.index;
+        if (literalKey(ix)) return not;
+        const n: string = exprName(it.seq);
+        if (n == "") return not;
+        const l: LocalB | not = lookupLocal(env, n);
+        if (l is not) return not;
+        if (l.objAt < 0) return not;
+        let st2: AS = dropStructCtx(st, env.file, l.objAt);
+        st2 = resolveExpr(env, it.seq, not, st2).st;      // the local's appearance (a read of its name)
+        st2 = resolveExpr(env, ix, not, st2).st;
+        st2 = resolveExpr(env, value, not, st2).st;
+        return addDiag(st2, env.file, mkSpan(it.seq.span.end, target.span.end), "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(n + "[…] = …", "`" + n + "` holds an object literal"));
+    }
+
+    // Where a refused part write is reported: the target, or (E-DYNAMIC-KEY-NOT-IN-SCRML, §14.3 "at the write's `[`")
+    // its last index, from the `[`.
+    fn dynamicKeySpan(code: string, target: AExpr) -> ASpan {
+        const it: IndexTarget | not = indexTarget(target);
+        if (code == "E-DYNAMIC-KEY-NOT-IN-SCRML" && it is given) return mkSpan(it.seq.span.end, target.span.end);
+        return target.span;
+    }
+
+    // A key the write names at compile time: a string or number literal.
+    fn literalKey(ix: AExpr) -> boolean {
+        if (sinkView(ix).kind == 4) return true;
+        const lt: Type | not = literalType(ix);
+        return lt is given;
+    }
+
+    // `st` without the E-TYPE-STRUCT-CONTEXT of the object literal at `at` in `file`.
+    fn dropStructCtx(st: AS, file: string, at: int) -> AS {
+        let ds: Diag[] = [];
+        for (const d of st.diags) {
+            if (!(d.code == "E-TYPE-STRUCT-CONTEXT" && d.file == file && d.span.start == at)) ds = ds.concat([d]);
+        }
+        return { facts: st.facts, diags: ds, nextSym: st.nextSym, annots: st.annots, bad: st.bad, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: st.reqs, rets: st.rets, locs: st.locs };
+    }
+
+    // The E-DYNAMIC-KEY-NOT-IN-SCRML message (§14.3: "The message SHALL name the `map` form").
+    fn dynamicKeyMsg(written: string, why: string) -> string {
+        return "`" + written + "` writes an object by a key computed at run time — " + why + ", and a struct's fields are fixed at its declaration: an object is never keyed at run time (§14.3, §7.2.1 Amendment S489-b). Dynamic keys use a `map` (§59): `let m: [string: V] = [:]`, write `m = m.insert(k, v)`, read `m[k]` (`V | not`) or `m.getOr(k, d)`. A field the program names is written by name (`o.f = v`)";
+    }
+
     // `target = value` (statement position).
     // s474 (#1700 review F4) — the §5.2 executable-sink judgement of an
     // assignment, ONE function for the statement form and the kept
@@ -20734,6 +20900,10 @@ ${
     }
 
     fn resolveAssign(env: Env, e: AExpr, target: AExpr, value: AExpr, st0: AS) -> AS {
+        // s489 lane s489-analyze-i — an index write building an object by key (§14.3 Amendment S489-b):
+        // E-DYNAMIC-KEY-NOT-IN-SCRML, once, before any other judgement of the write (dynamicKeyWrite)
+        const dk: AS | not = dynamicKeyWrite(env, e, target, value, st0);
+        if (dk is given) return dk;
         // s473 — §5.2 "Executable sinks in plain logic (S473)": judged first
         // (client logic only — a server function has no DOM, §5.2)
         const sinkW: string = assignSinkWhy(env, target, value);
@@ -23879,6 +24049,9 @@ ${
         if (pt is given) elem = seqElem(pt);
         if (pt is given && elem is not) {
             if (maybeInner(pt) is given) return addDiag(resolveExpr(env, value, not, st).st, env.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + label + " = …` writes a position of `" + at + "`, which is `" + typeName(pt) + "` — it may be `not`, so it has no positions; narrow it first");
+            // s489 lane s489-analyze-i — §14.3 (Amendment S489-b): a cell (or field) of a struct type keyed by a key
+            // that is not a literal — E-DYNAMIC-KEY-NOT-IN-SCRML (dynamicKeyWrite), not "not a tape"
+            if (!literalKey(it.index) && namedOf(pt) is given && structFieldsOfType(env, pt) is given) return addDiag(resolveExpr(env, value, not, st).st, env.file, mkSpan(it.seq.span.end, e.span.end), "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(label + " = …", "`" + at + "` is a `" + typeName(pt) + "`, a struct value"));
             return addDiag(resolveExpr(env, value, not, st).st, env.file, e.span, "E-ASSIGN-TARGET", "`" + label + " = …` writes a tape position (§66.12.6 rule 3), and `" + at + "` is `" + typeName(pt) + "`, not a tape");
         }
         if (elem is not) return resolveExpr(env, value, not, st).st;
@@ -24079,11 +24252,16 @@ ${
         let at: string = l.name;
         let part: string = "a part write";
         if (verb != "writes") part = "a part edit";
+        let si: int = 0;
         for (const s of ps) {
+            si = si + 1;
             if (maybeInner(t) is given) return partWalkRefused(lt, "E-BOOTSTRAP-UNSUPPORTED", "`" + written + "` " + verb + " through `" + at + "`, which is `" + typeName(t) + "` — it may be `not`, and " + part + " through a `T | not` value is not in the bootstrap yet; bind the present value first");
             const ix: AExpr | not = s.index;
             if (ix is given) {
                 const el: Type | not = seqElem(t);
+                // s489 lane s489-analyze-i — §14.3 (Amendment S489-b): the write's last step keys a value of a struct
+                // type by a key that is not a literal — E-DYNAMIC-KEY-NOT-IN-SCRML (dynamicKeyWrite), not "not a tape"
+                if (el is not && verb == "writes" && si == ps.length && !literalKey(ix) && namedOf(t) is given && structFieldsOfType(env, t) is given) return partWalkRefused(lt, "E-DYNAMIC-KEY-NOT-IN-SCRML", dynamicKeyMsg(written, "`" + at + "` is a `" + typeName(t) + "`, a struct value"));
                 if (el is not) return partWalkRefused(lt, "E-ASSIGN-TARGET", "`" + written + "` " + verb + " a tape position (§66.12.6 rule 3), and `" + at + "` is `" + typeName(t) + "`, not a tape");
                 steps = steps.concat([LStep.LIndex(ix, loc)]);
                 lastTape = t;
@@ -24150,7 +24328,7 @@ ${
         }
         if (lt is not) return partRefused(env, value, target.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + label + " = …` writes a part of `" + l.name + "`, whose type is not known here — annotate it (`let " + l.name + ": T = …`)", st);
         const pw: PartWalk = walkLocalPart(env, l, lt, ps, label + " = …", "writes", env.file + ":" + lineOf(env.g, env.file, e.span.start));
-        if (pw.code != "") return partRefused(env, value, target.span, pw.code, pw.msg, st);
+        if (pw.code != "") return partRefused(env, value, dynamicKeySpan(pw.code, target), pw.code, pw.msg, st);
         const t: Type = pw.t;
         const steps: LStep[] = pw.steps;
         const lastField: FieldDef | not = pw.lastField;
@@ -24995,7 +25173,7 @@ ${
     fn eventHandler(env: Env, b: ABlock, ev: string, ifv: string, st0: AS) -> AS {
         const rs: RSym = mint(reservedName(st0, env.file, b.span, ev), ev);
         const st: AS = addValue(rs.st, b.nid, ValueFact.VLambda([rs.s], not));
-        const env2: Env = withLocal(withLift(env, LiftCtx.NoLift), { name: ev, s: rs.s, ty: not, mutable: false, narrowed: not, nDecl: not, fresh: false, via: eventVia() + ifv, foreign: false });
+        const env2: Env = withLocal(withLift(env, LiftCtx.NoLift), { name: ev, s: rs.s, ty: not, mutable: false, narrowed: not, nDecl: not, fresh: false, via: eventVia() + ifv, foreign: false, objAt: -1 });
         return loopChecks(env.file, b, resolveBlock(env2, b, st));
     }
 
@@ -25034,7 +25212,7 @@ ${
         let any: boolean = false;
         for (const l of env.locals) {
             if (isEventLocal(l) && !isSealedEvent(l)) {
-                ls = ls.concat([{ name: l.name, s: l.s, ty: l.ty, mutable: l.mutable, narrowed: l.narrowed, nDecl: l.nDecl, fresh: l.fresh, via: eventSealedVia() + l.via.substring(eventVia().length), foreign: l.foreign }]);
+                ls = ls.concat([{ name: l.name, s: l.s, ty: l.ty, mutable: l.mutable, narrowed: l.narrowed, nDecl: l.nDecl, fresh: l.fresh, via: eventSealedVia() + l.via.substring(eventVia().length), foreign: l.foreign, objAt: l.objAt }]);
                 any = true;
             } else {
                 ls = ls.concat([l]);
@@ -27695,7 +27873,7 @@ ${
         const rb: RSym = mint(reservedName(fnArmBinderCellClash(env, b, st0), env.file, b.span, b.name), b.name);   // s487-q11q12 (Q11): an arm binder named like a cell
         const st: AS = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 2);   // s480: W-UNUSED-BINDING (§7.3.5)
         if (b.name == "_") return { env: env, st: st };
-        return { env: withLocal(env, { name: b.name, s: rb.s, ty: Type.Named(err), mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false }), st: st };
+        return { env: withLocal(env, { name: b.name, s: rb.s, ty: Type.Named(err), mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 }), st: st };
     }
 
     // §18.2's message at a failable site (a `!{}` arm, a `match` on a failable result).
@@ -27773,7 +27951,7 @@ ${
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let ty: Type | not = not;
             if (i < fs.length) ty = fs[i].ty;
-            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
             i = i + 1;
         }
         return { env: env, st: st };
@@ -27802,7 +27980,7 @@ ${
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let t: Type | not = not;
             if (i == 0) t = ty;
-            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: t, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+            if (b.name != "_") env = withLocal(env, { name: b.name, s: rb.s, ty: t, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
             i = i + 1;
         }
         return { env: env, st: st };
@@ -28657,7 +28835,9 @@ ${
         if (!inProgramCtx(env) || env.own != "") {
             return addDiag(st0, env.file, b.span, "E-BOOTSTRAP-UNSUPPORTED", "a runtime `^{}` block (§22.5) outside the `<program>` markup (a declaration's renders) is not in the bootstrap — every instance would share one `meta.emit` place, and §22.10 makes the block's scope id unique in the document (INTERIM, g-boot-meta-runtime-residue-s482). Move the block into the `<program>` markup");
         }
-        return runCellClashes(env, b, addPending(resolveRunEnv(env, b, st0).st, PendRule.MetaBlock(b, env.file)));   // s482 (s482-effect-host); S488 Q7
+        // s489 lane s489-analyze-i (ruling:user-voice-scrml.md-S489-meta-local-names, pa-ruled:S489-meta-locals-runtime):
+        // a `^{ }` body-local may reuse a cell's name — the body is not walked for E-NAME-COLLIDES-STATE (runCellClashes)
+        return addPending(resolveRunEnv(env, b, st0).st, PendRule.MetaBlock(b, env.file));   // s482 (s482-effect-host)
     }
 
     fn resolveRun(env: Env, b: ABlock, st0: AS) -> AS {
@@ -28695,11 +28875,11 @@ ${
     // (localCellClash — resolveLocal, resolveForLocal, resolveIter: "a for-of binder is a function-body
     // const/let"); a run or a handler is not a function body (isFnCtx), so its locals were never asked.
     // A run's TOP-LEVEL locals are file-scope bindings (owner ruling S478) — fileNameClashes reports them
-    // beside a cell (E-SCOPE-010, §7.6; S488 Q4), so `top` is false for a run and they are not re-reported here. S488 Q7
-    // (ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt): a runtime `^{}` block IS walked — its body
-    // (meta.scrml wraps it in one bare `{ … }`, so every local of it is nested, never file-scope) is a block
-    // like any other (§7.3.3 "in any block"; §22.3 puts the cells in scope there). §22.12's "A body-LOCAL of
-    // any name … is admitted" governs E-META-001's free-identifier check only.
+    // beside a cell (E-SCOPE-010, §7.6; S488 Q4), so `top` is false for a run and they are not re-reported here.
+    // A runtime `^{}` block is NOT walked (s489 lane s489-analyze-i): ruling:user-voice-scrml.md-S489-meta-local-names
+    // ("a `^{ }` body-local may reuse a cell's name (§22.12 meta scope)"; pa-ruled:S489-meta-locals-runtime extends
+    // it to a runtime body) supersedes S488 Q7 (ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt), which had
+    // walked it as a block like any other. In the body the cell is read only as `@v`; a bare `v` is the local.
     // A parameter (a lambda's included) is never a local here (S488 Q3, ruled: a name the caller supplies is legal).
     // s487-analyze-next5 (#2299 review LOW-2) — WHICH cells are in scope: in the program's markup (a run, an
     // inline handler) the program's cells; in a user declaration's `renders` (a component), the
@@ -28940,7 +29120,7 @@ ${
     fn runCellClash(env: Env, cs: CellScope, span: ASpan, name: string, what: string, st: AS) -> AS {
         if (cs.names.indexOf(name) < 0) return st;
         if (progCellOutOfUnit(env, cs, span, name)) return st;     // r1 LOW-3: Q6
-        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in a `^{}` body, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
+        return addDiag(st, env.file, span, "E-NAME-COLLIDES-STATE", what + " `" + name + "` takes the name of " + clashCellLabel(cs, name) + " — a local outside a function body (in a nested block of a body-top run, in an inline handler, in a lambda's body there), or a loop binder there, cannot take the name of a cell in scope (§6.1.3: \"Local names cannot shadow state names\"; §7.3.3: shadowing in a nested block never extends to a cell's name, \"in any block\"). Rename the local");
     }
 
     // An arm binder named like a cell in scope (E-NAME-COLLIDES-STATE, Q11 — see above). A `_` discard
@@ -30222,7 +30402,12 @@ ${
             const fty: Type | not = ri.x.ty;
             if (fty is given) st = addAnnot(st, rs.s, fty);
         }
-        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: !mutable && sinkFreshInit(init), via: "", foreign: fi is given && annot is not };
+        // s489 lane s489-analyze-i — `objAt`: an unannotated local bound to an object literal (`const o = {}`) — the
+        // literal's start, where its E-TYPE-STRUCT-CONTEXT stands; a key-indexed write of the local is
+        // E-DYNAMIC-KEY-NOT-IN-SCRML instead (dynamicKeyWrite)
+        let objAt: int = -1;
+        if (annot is not && sinkView(init).kind == 6) objAt = init.span.start;
+        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: !mutable && sinkFreshInit(init), via: "", foreign: fi is given && annot is not, objAt: objAt };
         return { env: withLocal(env, l), st: st };
     }
 
@@ -30262,7 +30447,7 @@ ${
         const rs: RSym = mint(reservedName(st, env.file, s.span, name), name);
         st = addBind(rs.st, s.nid, BindFact.BGiven(rs.s, inst));
         const narrowed: InstRef = InstRef.Narrowed(rs.s);
-        const l: LocalB = { name: name, s: rs.s, ty: rs0.x.ty, mutable: false, narrowed: narrowed, nDecl: iDecl, fresh: false, via: "", foreign: false };
+        const l: LocalB = { name: name, s: rs.s, ty: rs0.x.ty, mutable: false, narrowed: narrowed, nDecl: iDecl, fresh: false, via: "", foreign: false, objAt: -1 };
         let inner: Env = withLocal(env, l);
         // the subject handle itself is narrowed inside the block too (§66.7.5)
         const hn: string = atName(subject);
@@ -30354,7 +30539,7 @@ ${
         let lty: Type | not = lr.elem;
         if (lty is given) lty = Type.Seq(lty, fixedSeq());
         if (annot is given) lty = annot;
-        const l: LocalB = { name: b.name, s: rs.s, ty: lty, mutable: b.mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false };
+        const l: LocalB = { name: b.name, s: rs.s, ty: lty, mutable: b.mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 };
         return { env: withLocal(env, l), st: st };
     }
 
@@ -30951,7 +31136,7 @@ ${
             lty = annot;
             st = addAnnot(st, rs.s, annot);
         }
-        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false };
+        const l: LocalB = { name: name, s: rs.s, ty: lty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 };
         return { env: withLocal(env, l), st: st };
     }
 
@@ -31046,7 +31231,7 @@ ${
         let via: string = "";
         const ix: AExpr | not = iterOfExpr(src);
         if (rx.x.ty is not && ix is given) via = srcWhy(env, ix, st);
-        const l: LocalB = { name: b.name, s: rb.s, ty: rx.x.ty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: via, foreign: false };
+        const l: LocalB = { name: b.name, s: rb.s, ty: rx.x.ty, mutable: mutable, narrowed: not, nDecl: not, fresh: false, via: via, foreign: false, objAt: -1 };
         const benv: Env = withLocal(env, l);
         // s474 — the header `key` (§17.4b): read in the body's scope (it reads
         // the binder), once per iteration — into a local minted HERE (lower
@@ -32604,7 +32789,11 @@ ${
                 const r: RB = resolveRunEnv(nenv, rb, st);
                 st = r.st;
                 if (runMetaOf(n) != "") st = addPending(st, PendRule.MetaBlock(rb, env.file));   // s482 (s482-effect-host)
-                st = runCellClashes(nenv, rb, st);                                                // s487-analyze-next4; S488 Q7: a runtime `^{}` body too
+                // s487-analyze-next4. s489 lane s489-analyze-i (ruling:user-voice-scrml.md-S489-meta-local-names, owner
+                // verbatim "all per your rec" on "allow it — a `^{ }` body runs in the meta scope"; pa-ruled:
+                // S489-meta-locals-runtime — a runtime body too): a `^{}` body's locals may reuse a cell's name, so
+                // only a plain run is walked (supersedes S488 Q7, ruling:user-voice-scrml.md-S488-q7-meta-locals-not-exempt)
+                if (runMetaOf(n) == "") st = runCellClashes(nenv, rb, st);
                 let added: LocalB[] = [];
                 let i = 0;
                 for (const l of r.env.locals) {
@@ -41617,7 +41806,7 @@ ${
                 const rs: RSym = mint(st, fd.sym.hint);
                 st = rs.st;
                 ps = ps.concat([rs.s]);
-                env = withLocal(env, { name: fd.sym.hint, s: rs.s, ty: fd.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+                env = withLocal(env, { name: fd.sym.hint, s: rs.s, ty: fd.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
             }
             // s483 (Q21 lane 2): the field locals the clause reads are its parameters (BInv)
             st = addBind(st, iv.nid, BindFact.BInv(ps));
@@ -43589,7 +43778,7 @@ ${
                     const b: ARuleBind = gb.b;
                     const rb: RSym = mint(reservedName(st, renv.file, b.span, b.name), b.name);
                     st = addBind(rb.st, b.nid, BindFact.BBind(rb.s));
-                    env = withLocal(env, { name: b.name, s: rb.s, ty: gb.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+                    env = withLocal(env, { name: b.name, s: rb.s, ty: gb.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
                 }
                 st = resolveNodes(env, [gs.node], st);
             }
@@ -43639,7 +43828,7 @@ ${
             let host: HostCtx = HostCtx.HostOk;
             if (fs.info.pure) host = HostCtx.HostPure;
             const fx: FailCtx = { inFn: true, fnName: fs.info.name, failable: fs.info.failable, err: fs.info.err, defer: false, subject: -1, whole: -1, fnRef: -1, wholeWhat: "",
-                                  fnSym: fs.info.sym.id, serverOwn: fs.info.serverOwn, stmtCall: -1, derr: fs.info.derr, pre: -1, fnVal: -1 };
+                                  fnSym: fs.info.sym.id, serverOwn: fs.info.serverOwn, stmtCall: -1, derr: fs.info.derr, pre: -1, fnVal: -1, lam: false };
             const env: Env = { g: g, file: fs.info.file, ctx: CtxK.InFn, locals: [], rows: [], handles: hs, inRenders: false, narrows: [], present: [], host: host, own: "", inEffect: false, fx: fx, lift: LiftCtx.NoLift, nest: noNest() };
             st = resolveFnBody(env, fs, st);
         }
@@ -43690,7 +43879,7 @@ ${
             // placeholder is not a type the sink judgment may trust (fail closed)
             let lty: Type | not = not;
             if (proven) lty = pty;
-            env = withLocal(env, { name: p.name, s: rs.s, ty: lty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false });
+            env = withLocal(env, { name: p.name, s: rs.s, ty: lty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 });
         }
         st = resolveBlock(env, fs.f.body, st);
         st = loopChecks(fs.info.file, fs.f.body, st);     // s469: §49.4 loop control (a function body is a boundary)
@@ -43797,7 +43986,7 @@ ${
         let host: HostCtx = HostCtx.HostOk;
         if (f.pure || env.host == HostCtx.HostPure) host = HostCtx.HostPure;     // §48.3: "anywhere inside a `fn` body, including inside nested closures"
         const fx: FailCtx = { inFn: true, fnName: f.name, failable: fs.info.failable, err: fs.info.err, defer: false, subject: -1, whole: -1, fnRef: -1, wholeWhat: "",
-                              fnSym: fs.info.sym.id, serverOwn: env.fx.serverOwn || fs.info.serverOwn, stmtCall: -1, derr: fs.info.derr, pre: -1, fnVal: -1 };
+                              fnSym: fs.info.sym.id, serverOwn: env.fx.serverOwn || fs.info.serverOwn, stmtCall: -1, derr: fs.info.derr, pre: -1, fnVal: -1, lam: false };
         let caps: int[] = env.nest.caps;
         for (const l of env.locals) { caps = caps.concat([l.s.id]); }
         let pureCaps: int[] = env.nest.pureCaps;
@@ -43830,7 +44019,7 @@ ${
         const kc: ConstInfo | not = constNamed(env.g, env.file, name);
         if (kc is not) return not;
         if (!kc.mutable || !kc.ok) return not;
-        return { name: name, s: kc.sym, ty: kc.ty, mutable: true, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false };
+        return { name: name, s: kc.sym, ty: kc.ty, mutable: true, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, objAt: -1 };
     }
 
     // s479 — the judgements a write of a file-scope `let` takes where it stands (the
