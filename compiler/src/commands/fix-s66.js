@@ -751,7 +751,7 @@ const sepThenDecl = (s) => {
  * template literals and regex literals blanked to spaces (offsets kept; a literal keeps its opening
  * character). One pass, so a quote inside a regex (`/"/`) or a comment opener inside a single-quoted
  * string (`'//'`) is not misread (#2300 LOW-1).
- *  - a `/` opens a regex after an operator / `(` `,` `=` `:` `[` `!` `&` `|` `?` `{` `;` (not `++` /
+ *  - a `/` opens a regex after an operator / `(` `,` `=` `:` `[` `!` `&` `|` `?` `{` `}` `;` (not `++` /
  *    `--`), a keyword such as `return` — not a member or a cell NAMED like one (`o.new`, `o . in`:
  *    impl#1's raw text spaces its tokens, `o?.in`, `@in`) —, or at the start. It runs to its unescaped
  *    closing `/` outside a `[…]` class on the SAME line; none → the `/` is a division. `semiDivides`:
@@ -862,7 +862,11 @@ function scanCodeText(text, start, inInterp, regions, semiDivides, level = 0, in
       i = end;
       continue;
     }
-    if (c === "/" && (prev === "" || REGEX_AFTER_WORD.has(prev) || ("(,=:[!&|?{;+-*%<>~^".includes(prev) && !((prev === "+" || prev === "-") && /(\+\+|--)\s*$/.test(text.slice(0, i)))))) {
+    // s489-fix-s66-fu3-r6 (r5 HIGH-1 item 2): after a `}` too — a block's end (`if (s) { … } /"/.test(s)`) starts a
+    // statement, so a `/` there opens a regex (an object literal's `}` then `/` — a division — is the rare side,
+    // and an over-read only blanks more; measured: 0 corpus output changes over examples / samples /
+    // conformance, flag off and on)
+    if (c === "/" && (prev === "" || REGEX_AFTER_WORD.has(prev) || ("(,=:[!&|?{};+-*%<>~^".includes(prev) && !((prev === "+" || prev === "-") && /(\+\+|--)\s*$/.test(text.slice(0, i)))))) {
       let j = i + 1;
       let inClass = false;
       for (; j < text.length && text[j] !== "\n"; j++) {
@@ -1498,8 +1502,9 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  * `o.v` — `memberReader`: whitespace skipped back; a dot in a comment or ending a `...` is none). `misread`: false, or
  * `{ regions }` (`blankerMisread`); `regions` (s489-fix-s66-fu3-r4): the file's code regions when it is no misread
  * (`[start, end)` in TEXT's offsets; null: unknown — a fail-closed span then runs from the text's start). Returns `[name, index]` pairs (`index`: the run's offset in `text`).
+ * Exported for the §38v pin of the text readings alone (the regex-anywhere reading's own effect, without the AST).
  */
-function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, regions = null) {
+export function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = false, regions = null) {
   const out = [];
   let bl = null;
   const blanked = () => (bl ??= blankedReading(text));

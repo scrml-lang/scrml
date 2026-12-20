@@ -6920,3 +6920,145 @@ describe("§38u s489-fix-s66-fu3-r5 — the class-closing rule: any reading's li
     })) for (const [c, wrap] of Object.entries({ Z, Y })) refused(`${c}: ${label}`, wrap(s));
   }, 300000);
 });
+
+describe("§38v s489-fix-s66-fu3-r6 — impl#1's own reading of every arm binder (astArmBinders); test groups are code regions; the regex-anywhere reading", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  // the r5 review's five contexts (its repro files are these, byte for byte)
+  const CTX = {
+    N: (s) => P(`\${ function h(s) { ${s} } }`),
+    B: (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`),
+    T: (s) => P(`\${ ${s} }`),
+    L: (s) => P(`\${ const f = (s) => { ${s} } }`),
+    S: (s) => P(`\${ function h(s) { switch (s) { case 1: ${s} } } }`),
+  };
+  // `~{ … }` test groups: a misread body (markup `src/*.js` opens a comment the reading closes at `/* c */`), a
+  // `before` body, a clean body
+  const TZ = (s) => P(`~{ test "t" { function h(s) { lift <p>see src/*.js</p>\n ${s}\n }\n /* c */ } }`);
+  const TB = (s) => P(`~{ before { function h(s) { lift <p>see src/*.js</p>\n ${s}\n }\n /* c */ } test "t" { assert 1 == 1 } }`);
+  const TP = (s) => P(`~{ test "t" { function h(s) { ${s} } } }`);
+  const refused = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining("cell `v`")]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+  /** Each shape built with binder `v` (refused) and with `x` (the control: written), in every context given. */
+  const both = (shapes, ctxs) => {
+    for (const [label, mk] of Object.entries(shapes)) for (const [c, wrap] of Object.entries(ctxs)) {
+      refused(`${c}: ${label}`, wrap(mk("v")));
+      written(`${c}: ${label} (control x)`, wrap(mk("x")));
+    }
+  };
+  const RE = (ctl, q, pat, tail = ":> 1 else :> 0") => `${ctl} (s) /${q}/.test(s); return match s { ${pat} ${tail} }`;
+
+  test("(1) r5 HIGH-1: a regex after a control statement's `)` holding a quote — every h1 repro, contexts N B T L S (every base wrote these)", () => {
+    both({
+      if_re_dq: (b) => RE("if", '"', `.Pair(${b}, ")(", w)`),
+      if_re_sq: (b) => RE("if", "'", `.Pair(${b}, ')(', w)`),
+      while_re_dq: (b) => RE("while", '"', `.Pair(${b}, ")(", w)`),
+      if_re_dq_guard: (b) => RE("if", '"', `.Pair(${b}, ")(", w)`, "if w > 0 :> 1 else :> 0"),
+      if_re_dq_fat: (b) => RE("if", '"', `.Pair(${b}, ")(", w)`, "=> 1 else => 0"),
+    }, CTX);
+  }, 300000);
+
+  test("(2) r5 HIGH-2: arms in a `~{ test }` / `before` body — n-TZ / nb-TB / nb-TT refused; the plain_x controls written", () => {
+    both({
+      tpl_closeopen: (b) => `return match s { .Pair(${b}, \`)(\n\`, w) :> 1 else :> 0 }`,
+      plain: (b) => `return match s { .Pair(${b}, w) :> 1 else :> 0 }`,
+    }, { TZ, TB, TP });
+  }, 300000);
+
+  test("(3) the r5 review's single-reading pins — p-ml-cont-crlf, p-linelit-tick — in N B T L S", () => {
+    both({
+      ml_cont_crlf: (b) => `return match s { .Pair(${b}, ")(\\\r\n", w) :> 1 else :> 0 }`,
+      linelit_tick: (b) => `if (s) /\`/.test(s);\n return match s { .Pair(${b}, "\`)(", w) :> 1 else :> 0 }`,
+    }, CTX);
+  }, 300000);
+
+  test("(4) AST-ONLY: binders no text reading sees, refused only by impl#1's own parse (every base wrote these)", () => {
+    // a markup `<match>` arm's payload binder — a compiling program (impl#1's `parseMatchArms`)
+    const MK = (b) => `<program>\ntype Shape:enum = { Circle(r: int), Empty }\n<v> = 1\n<shape>: Shape = .Empty\n<p>\${@v}</p>\n<match for=Shape on=@shape>\n  <Circle(${b})><p>circle \${${b}}</p></>\n  <Empty><p>empty</p></>\n</match>\n</program>\n`;
+    refused("markup <match> <Circle(v)>", MK("v"));
+    written("markup <match> <Circle(r)> (control)", MK("r"));
+    const D = (pat) => `return match s { ${pat} - > 1 else - > 0 }`;
+    both({
+      // the token-joined `- >` arrow (impl#1 reads it; the text readings do not) — an arm node (N), a raw arm (T), a
+      // masked match (B, L)
+      dashgt: (b) => D(`.Pair(${b}, w)`),
+      // `v => 1`: a match body element impl#1 did not read as an arm (held as an expression) — every name in it reads
+      bare_fat: (b) => `return match s { ${b} => 1 else => 0 }`,
+      // a rest binder (`...v` — a single `.` is a variant, `...` is not)
+      spread_dash: (b) => D(`.Pair(...${b})`),
+    }, CTX);
+    // a product arm's binder lives in `productPatterns`, not `binding`
+    both({ prod_dash: (b) => `return match (s, s) { (.Some(${b}), _) - > 1 else - > 0 }` }, { N: CTX.N, S: CTX.S });
+    // an error handler's arm in a test body (held text from its `!{`), and an arm-node kind in a test body
+    both({
+      handler_dash: (b) => `const r = f(s) !{ .E(${b}) - > 0 }; return r`,
+      spread_dash: (b) => D(`.Pair(...${b})`),
+    }, { TP });
+  }, 300000);
+
+  test("(5) astArmBinders reads impl#1's misparse: the HIGH-1 pattern is held as one binding, every identifier in it reads", () => {
+    const src = CTX.T(RE("if", '"', '.Pair(v, ")(", w)'));
+    const names = FIX_S66.astArmBinders(buildAST(splitBlocks("/x/app.scrml", src)).ast).map(([n]) => n);
+    expect(names).toEqual(expect.arrayContaining(["v", "w"]));
+    // a cell reference (`@v`) and a variant (`.Pair`) are never binders
+    const src2 = CTX.T("return match s { .Pair(a, b) :> @v else :> 0 }");
+    const names2 = FIX_S66.astArmBinders(buildAST(splitBlocks("/x/app.scrml", src2)).ast).map(([n]) => n);
+    expect(names2).toEqual(expect.arrayContaining(["a", "b"]));
+    expect(names2).not.toContain("v");
+    expect(names2).not.toContain("Pair");
+  });
+
+  test("(6) a `~{ … }` test group is a code region: a literal straddling its boundary is a misread", () => {
+    const misreadOf = (src) => FIX_S66.blankerMisread(src, buildAST(splitBlocks("/x/app.scrml", src)).ast);
+    // markup `src/*.js` opens a comment the reading closes inside the test body
+    expect(misreadOf(P("<p>see src/*.js</p>\n~{ test \"t\" { /* c */ assert 1 == 1 } }"))).toBe(true);
+    // control: a comment opened and closed in the test body
+    expect(misreadOf(P("~{ test \"t\" { /* c */ assert 1 == 1 } }"))).toBe(false);
+  });
+
+  test("(7) fail closed on what impl#1 cannot read: a front end that overflows writes nothing", () => {
+    // impl#1's buildAST overflows the stack on 20,000-deep markup: no AST, no rewrite site (a rewrite needs an
+    // AST-located declaration, so a parse failure / timeout can never write — that mutant is equivalent by
+    // construction); the file is refused with the reason
+    const src = P("<div>".repeat(20000) + "</div>".repeat(20000));
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([twin, r.output === src, r.changed]).toEqual([twin, true, false]);
+      expect([twin, r.blockers.some((b) => b.rule === "parse")]).toEqual([twin, true]);
+    }
+  }, 300000);
+
+  test("(8) the TEXT readings alone read the HIGH-1 binder — through the regex-anywhere reading (a `/` after a control `)` may open a regex)", () => {
+    const names = (t) => FIX_S66.armBinderRuns(t).map(([n]) => n);
+    for (const [label, mk] of Object.entries({
+      if_re_dq: (b) => RE("if", '"', `.Pair(${b}, ")(", w)`),
+      while_re_sq: (b) => RE("while", "'", `.Pair(${b}, ')(', w)`),
+      if_re_dq_fat: (b) => RE("if", '"', `.Pair(${b}, ")(", w)`, "=> 1 else => 0"),
+    })) {
+      expect([label, names(mk("v"))]).toEqual([label, expect.arrayContaining(["v"])]);
+      expect([label, names(mk("x"))]).toEqual([label, expect.not.arrayContaining(["v"])]);
+    }
+  });
+
+  test("(9) a regex after a block's `}` holding a quote (`blankCodeText` reads `}` then `/` as a regex) — refused in N B T L S", () => {
+    both({
+      br_dq: (b) => `if (s) { s.trim() } /"/.test(s); return match s { .Pair(${b}, ")(", w) :> 1 else :> 0 }`,
+      br_sq: (b) => `if (s) { s.trim() } /'/.test(s); return match s { .Pair(${b}, ')(', w) :> 1 else :> 0 }`,
+      br_cls: (b) => `if (s) { g() } /[/]"/.test(s); return match s { .Pair(${b}, ")(", w) :> 1 else :> 0 }`,
+    }, CTX);
+  }, 300000);
+});
