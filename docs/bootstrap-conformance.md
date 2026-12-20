@@ -15,8 +15,8 @@ Scope: **2102 of 2102 cases attempted** — every attempted case reached the pur
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 34 | 1.6% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 556 | 26.5% |
-| UNSUPPORTED | 481 | 22.9% |
+| NOT-TWINNED | 557 | 26.5% |
+| UNSUPPORTED | 480 | 22.8% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
@@ -26,15 +26,15 @@ Scope: **2102 of 2102 cases attempted** — every attempted case reached the pur
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 8 of 34; the other 26 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 481.
+UNSUPPORTED by reason: bootstrap-unsupported 480.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1004** — PASS 609 · FAIL 28 · UNSUPPORTED 367. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
-- `dialect.s66` overrides: 8 replace a twin's expectations · 22 exclude a case.
+Legacy-dialect cases graded on their generated §66 twin: **1003** — PASS 609 · FAIL 28 · UNSUPPORTED 366. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
+- `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (556 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 91 — rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
@@ -43,7 +43,7 @@ NOT-TWINNED by reason (556 cases; a case counts once per distinct reason):
 - 51 — rhs-decl: compound cell with child declarations (Tier 2 — `…` rewrite owed)
 - 51 — rhs-decl: field of a compound cell (Tier 2 — `…` rewrite owed)
 - 35 — rhs-decl: a §66 declaration may not stand inside a `…` logic block (S480), and this block stays — its unwrap was refused or withdrawn, or the file gets no `…` to unwrap it into — reported, untouched
-- 22 — excluded by dialect.s66
+- 23 — excluded by dialect.s66
 - 21 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (its statements cannot be placed) — not unwrapped
 - 17 — spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - 12 — engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
@@ -228,7 +228,7 @@ NOT-TWINNED by reason (556 cases; a case counts once per distinct reason):
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
-| protect | 81 | · | · | 1 | · | 6 | 74 | · | · |
+| protect | 81 | · | · | 1 | · | 7 | 73 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
 | reactive | 140 | 97 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | 2 | · | 23 | 14 | · | · |
@@ -1343,8 +1343,8 @@ none
 - `server-db/sql-multi-table-sequence-rt-twin` — PASS
 - `server-db/sql-order-limit-rt-twin` — PASS
 - `server-db/sql-select-hydrate-rt-twin` — PASS
-- `server-db/sql-transaction-exit-rollback-rt` — PASS · TWIN (also emitted, unasserted: W-ARM-PIPE-LEGACY, W-TX-EXIT-ROLLS-BACK)
-- `server-db/sql-transaction-in-function-rt` — PASS · TWIN (also emitted, unasserted: W-ARM-PIPE-LEGACY, W-UNUSED-BINDING)
+- `server-db/sql-transaction-exit-rollback-rt` — PASS · TWIN (also emitted, unasserted: W-TX-EXIT-ROLLS-BACK)
+- `server-db/sql-transaction-in-function-rt` — PASS · TWIN (also emitted, unasserted: W-UNUSED-BINDING)
 - `server-db/sql-update-returning-rt-twin` — PASS
 - `server-db/sql-where-filter-rt-twin` — PASS
 - `server-fn/branch-declared-server-fn-routes-to-server` — PASS · TWIN (also emitted, unasserted: W-DEPRECATED-SERVER-MODIFIER)
@@ -1400,7 +1400,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (481)
+### UNSUPPORTED (480)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1698,7 +1698,6 @@ none
 - `protect/marker-removal-alias-e006` — twin · bootstrap-unsupported: a computed, string or number key in a destructuring pattern is not in the bootstrap yet — a struct field is a name: write `{ field: x }`
 - `protect/mediated-response-passthrough` — bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/merge-rows-strip-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
-- `protect/nested-container-write-e006` — twin · bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/nonprotected-field-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/null-body-response-clean` — bootstrap-unsupported: `new X(…)` (App. D) is not in the bootstrap yet — the construction is read, but a host constructor call is not built (Appendix D leaves the constructors open: "not yet decided in or out"), so it is re
 - `protect/raw-egress-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
@@ -1884,7 +1883,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (556)
+### NOT-TWINNED (557)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -2303,6 +2302,7 @@ none
 - `protect/element-alias-write-e006` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `protect/lookup-method-e006` — excluded (dialect.s66): impl#1-only guard (s489-conf-stale5): this case's subject is a METHOD stored in the value a protected key selects (`L[c] = { test: () => c }`, then `L[c].test()`), and that program is not scrml twice over. (1) The ta
 - `protect/mounthydrate-redacts` — not mechanical: rhs-decl: non-literal initializer outside §66.3 rule 5's inferable set: the call `loadUsers(…)` (no declared, client-side, non-failable `-> T`) (O35(d) — needs a `:T`) · rhs-decl: non-literal initializer outside §66.3 rule 5
+- `protect/nested-container-write-e006` — excluded (dialect.s66): impl#1-only guard (s489-spec-retire): this case's subject is a SHARED-REFERENCE host `Map` (`const m = new Map(); const box = { m }; box.m.set(h, 1)` — the write through `box` lands in `m` because both hold one objec
 - `protect/run-terminator-strip-runtime` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `raw-content/component-prop-displays-as-text` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · unwrap-logic: impl#1 reads the restructured file differently (+W-INTERP-IN-RAW-CONTENT) — not restructured, no `${}` unwrapped
 - `reactive/array-reassign-reactive` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
