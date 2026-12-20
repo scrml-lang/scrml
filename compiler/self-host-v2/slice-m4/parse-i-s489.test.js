@@ -142,6 +142,19 @@ describe("E-NEW's host-specific suggestion only when the callee's name is not th
     const es = errs(L("    function Date() -> int { return 1; }\n    function f() { const m = new Date(); return m; }"));
     expect(es[0].message).not.toContain("no form yet");
   });
+  test("an imported `Map` (declared in another file, named by the import here): the general forms", () => {
+    const files = [
+      { path: "app.scrml", src: "<program>\n${\n    import { Map } from \"./t.scrml\";\n    function f() { const m = new Map(); return m; }\n}\n<p>x</p>\n</program>\n" },
+      { path: "t.scrml", src: "${\n    export type Map:struct = { a: int }\n}\n" },
+    ];
+    const es = frontEnd(mods, files, "app.scrml").diags.filter((d) => d.severity === "Error");
+    expect(es.map((d) => d.code)).toEqual([NEW]);
+    expect(es[0].message).not.toContain("dictionary");
+  });
+  test("a host read of the name elsewhere (`Date.now()`, a comment) is no declaration: the suggestion stays", () => {
+    const es = errs(L("    // a Date, as JS writes it\n    function g() -> number { return Date.now(); }\n    function f() { const m = new Date(); return m; }"));
+    expect(es.find((d) => d.code === NEW).message).toContain("no form yet for what `Date` makes");
+  });
   test("two `new Map()` and nothing else naming `Map`: both keep the `map` suggestion", () => {
     const es = errs(L("    function f() { const m = new Map(); const n = new Map(); return m; }"));
     expect(es.map((d) => d.code)).toEqual([NEW, NEW]);

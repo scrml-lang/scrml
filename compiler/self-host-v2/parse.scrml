@@ -21107,17 +21107,18 @@ ${
     // dictionary is a `map`", `new Date` → "no form yet for what `Date` makes", newMsgFor) presumes the
     // bare callee names the HOST's constructor. A user declaration of that name (`type Map:struct = …`)
     // makes it the user's, and the suggestion then misleads. The parser has no scope, but it has the
-    // file's text: where the callee's name is written anywhere in the file other than right after a
-    // `new` — a declaration of it (a `type`, a function, a local, a parameter, an import), or any other
-    // mention (a read, a comment: not told apart, the cheap side of the line) — the message gives the
-    // general forms (true whatever the name is bound to). A name declared in another file reaches this
-    // one only through an import, which names it here. The code, its span and its one report are
-    // unchanged; only the message's suggestion.
+    // file's text: where the file DECLARES the callee's name (declaredInFile — after `type`, `function`,
+    // `fn`, `const`, `let`, an import list's name or `as` alias, a parameter `Map: T`), the message gives
+    // the general forms (true whatever the name is bound to). A name declared in another file reaches
+    // this one only through an import, which declares it here. Any other mention — a read (`Date.now()`),
+    // a comment — is the host's name and keeps the suggestion. Not told apart: a local of the name in
+    // another function than the `new`'s (the general forms there too — they hold either way). The code,
+    // its span and its one report are unchanged; only the message's suggestion.
     fn newMsgsInFile(ds: Diag[], src: string) -> Diag[] {
         let out: Diag[] = [];
         for (const d of ds) {
             const n: string = d.code == "E-NEW-NOT-IN-SCRML" ? identAfter(src, d.span.end) : "";
-            if (n != "" && d.message == newMsgFor(n) && d.message != newMsgFor("") && namedBesidesNew(src, n)) {
+            if (n != "" && d.message == newMsgFor(n) && d.message != newMsgFor("") && declaredInFile(src, n)) {
                 out = out.concat([newDiag(d.code, newMsgFor(""), d.file, d.span)]);
             } else {
                 out = out.concat([d]);
@@ -21136,24 +21137,62 @@ ${
         return src.substring(i, j);
     }
 
-    // Is the word `n` written in `src` anywhere other than as the callee right after a `new`?
-    fn namedBesidesNew(src: string, n: string) -> boolean {
+    // Is the word `n` declared in `src` — written where a declaration names it?
+    fn declaredInFile(src: string, n: string) -> boolean {
         let i: int = src.indexOf(n);
         for (; i >= 0; ) {
             const before: string = i > 0 ? src.substring(i - 1, i) : "";
             const after: string = src.substring(i + n.length, i + n.length + 1);
-            if (!isIdentCh(before) && !isIdentCh(after) && !afterNewWord(src, i)) return true;
+            if (!isIdentCh(before) && !isIdentCh(after) && declaresAt(src, i, i + n.length)) return true;
             i = src.indexOf(n, i + 1);
         }
         return false;
     }
 
-    // Does the text before offset `at` end with the word `new` and white space?
-    fn afterNewWord(src: string, at: int) -> boolean {
+    // Is the word at [at, end) a declared name: after a declaring word, in an import list, or a parameter?
+    fn declaresAt(src: string, at: int, end: int) -> boolean {
+        const w: string = wordBefore(src, at);
+        if (w == "type" || w == "function" || w == "fn" || w == "const" || w == "let" || w == "as") return true;
+        const p: string = charBefore(src, at);
+        if ((p == "(" || p == ",") && charAfter(src, end) == ":") return true;
+        return inImportList(src, at);
+    }
+
+    // The word that ends right before the white space before `at` ("" — none).
+    fn wordBefore(src: string, at: int) -> string {
         let j: int = at;
         for (; j > 0 && isSpaceCh(src.substring(j - 1, j)); ) { j = j - 1; }
-        if (j == at || j < 3 || src.substring(j - 3, j) != "new") return false;
-        return j == 3 || !isIdentCh(src.substring(j - 4, j - 3));
+        let i: int = j;
+        for (; i > 0 && isIdentCh(src.substring(i - 1, i)); ) { i = i - 1; }
+        return src.substring(i, j);
+    }
+
+    // The first character before `at` that is not white space ("" — none).
+    fn charBefore(src: string, at: int) -> string {
+        let j: int = at;
+        for (; j > 0 && isSpaceCh(src.substring(j - 1, j)); ) { j = j - 1; }
+        if (j == 0) return "";
+        return src.substring(j - 1, j);
+    }
+
+    // The first character from `at` on that is not white space ("" — none).
+    fn charAfter(src: string, at: int) -> string {
+        let j: int = at;
+        for (; j < src.length && isSpaceCh(src.substring(j, j + 1)); ) { j = j + 1; }
+        return src.substring(j, j + 1);
+    }
+
+    // Does `at` stand in an `import { … }` list: back to a `{` over names, `,` and white space only,
+    // with the word `import` before it?
+    fn inImportList(src: string, at: int) -> boolean {
+        let j: int = at;
+        for (; j > 0 && importListCh(src.substring(j - 1, j)); ) { j = j - 1; }
+        if (j == 0 || src.substring(j - 1, j) != "{") return false;
+        return wordBefore(src, j - 1) == "import";
+    }
+
+    fn importListCh(c: string) -> boolean {
+        return isIdentCh(c) || isSpaceCh(c) || c == ",";
     }
 
     // s487-parse-fixes (#2259 review LOW-1) — the parser's reports leave it as written. A found
