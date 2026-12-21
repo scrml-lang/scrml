@@ -448,7 +448,6 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
   // walker over it then overflowed the stack and fixS66 THREW (RangeError). Every depth now refuses, both modes.
   test("deep markup in a scanned file: never a throw — the cell is refused at every depth, flag off and on", () => {
     const APP = P("let <k:int=@b/>");
-    const reasonsSeen = new Set();
     for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000, 20000, 40000, 80000]) {
       const DEEP = "let <q:int=1/>\n" + "<div>".repeat(n) + "</div>".repeat(n) + "\n";
       for (const bootReads of [false, true]) {
@@ -459,13 +458,30 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
         const refused = r.output.includes("<b> = 5") && !/<b:(int|number)=5\/>/.test(r.output);
         const decided = bootReads && r.output.includes("<b:int=5/>") && !r.output.includes("<b> = 5");
         expect([n, bootReads, refused || decided]).toEqual([n, bootReads, true]);
-        for (const b of r.blockers) reasonsSeen.add(b.reason);
       }
     }
-    // the stack overflow's own refusal is among them locally (the depth that reaches it depends on the stack size;
-    // on CI runners not even 80,000 overflowed — S489 — so there the per-depth check above is the whole pin)
-    if (!process.env.CI) expect([...reasonsSeen].some((x) => x.startsWith("the file or a project file is nested too deep for the tool to read ("))).toBe(true);
+    // s489-fix-s66-fu3-r3: no assertion on WHICH refusal reason a depth gives — whether impl#1's walk overflows
+    // depends on the process's stack / JIT state (the S489 overflow-reason assertion failed alone under -t at
+    // c7b928421 too). The pin that matters — a real read hidden in the deep file still refuses — is the next test.
   }, 120000);
+
+  // s489-fix-s66-fu3-r3 (#2368 r2 item 7): the deep scanned file holds a REAL read of the cell —
+  // `let <q:number=(@b / 2)/>` (`@b` read as a number; `let <k:int=@b/>` reads it as an int) — at its top and in the
+  // innermost element: refused at every depth, flag off and on, whichever reader (impl#1's tree, its overflow
+  // guard, the bootstrap) answers
+  test("deep markup in a scanned file that READS the cell: refused at every depth, flag off and on", () => {
+    const APP = P("let <k:int=@b/>");
+    for (const n of [5000, 6500, 7000, 7500, 8000, 8500, 9000, 10000, 12000, 20000, 40000, 80000]) {
+      for (const [where, DEEP] of [
+        ["top", "let <q:number=(@b / 2)/>\n" + "<div>".repeat(n) + "</div>".repeat(n) + "\n"],
+        ["inside", "<div>".repeat(n) + "let <q:number=(@b / 2)/>" + "</div>".repeat(n) + "\n"],
+      ]) for (const bootReads of [false, true]) {
+        let r;
+        expect(() => { r = fixS66(APP, { filePath: "/x/app.scrml", rules: NO_TERMINATORS, auxSources: {}, scanSources: { "/x/other.scrml": DEEP }, bootReads }); }).not.toThrow();
+        expect([n, where, bootReads, r.output.includes("<b> = 5"), /<b:(int|number)=5\/>/.test(r.output)]).toEqual([n, where, bootReads, true, false]);
+      }
+    }
+  }, 240000);
 
   test("a §66 declaration also declares the cell's name (a child field `b`)", () => {
     refusedFor(P("<card:struct>\n<b:int=0/>\n</card>\nlet <k:int=@b/>"), "a §66 declaration also declares `b` (which declaration `@b` names is not resolved here)");
@@ -497,6 +513,32 @@ describe("§B7 flag on — every fail-closed guard, by its own reason", () => {
     }
     // control: `-` carries the position's type
     expect(clean(P("let <f:int=(-@b)/>"))).toContain("<b:int=5/>");
+  });
+
+  // s489-fix-s66-fu3 (#2356 item 7, #2346 r0 LOW-2 — the narrow rule): the bootstrap parses `(b)` clean in
+  // isolation (a `Name`), its analyzer would reject it (E-SCOPE-001 / E-NAME-COLLIDES-STATE); which binding a bare
+  // name equal to a cell's name reads is not resolved here, so that cell is refused (it was decided `:number`)
+  test("a bare name equal to a cell's name in a §66 declaration (`let <k:int=(b)/>`) refuses that cell — any position", () => {
+    const WHY = "a bare `b` read in a §66 declaration (a cell's name — which binding it reads is not resolved here) (line 3)";
+    for (const body of [
+      "let <k:int=(b)/>",
+      "let <k:int=(b + 1)/>",
+      "let <k:number=(b / 2)/>",
+      "let <k:int=(@b + b)/>",
+      "let <k:int=(f(b))/>",
+      "let <k:int=(o.x ? b : 1)/>",
+      "<card:struct>\n<a:int=(b)/>\n</card>",
+    ]) refusedFor(P(body), WHY);
+    // flag off: the HALF_MIGRATED refusal, as before
+    expect(reasons(off(P("let <k:int=(b)/>")))).toContain(HALF);
+  });
+
+  test("controls: a bare name that is no cell's name, a member named like the cell, `@b` itself — no bare-name refusal", () => {
+    // `(c)`: no cell `c` — `b` is decided from its own (neutral) uses
+    expect(clean(P("let <k:int=(c)/>"))).toContain("<b:number=5/>");
+    // `.b` after a name is a member, not a Name; `@b` reads the cell as before
+    expect(reasons(fix(P("let <k:int=(o.b)/>")))).not.toContain("a bare `b`");
+    expect(clean(P("let <k:int=(@b + 1)/>"))).toContain("<b:int=5/>");
   });
 });
 
