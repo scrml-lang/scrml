@@ -53,6 +53,10 @@
  *                is a FAIL even when the case ALSO carries a refusal (s489: the parse-reject check
  *                runs first; the parser's own E-BOOTSTRAP-UNSUPPORTED is not a reject). A
  *                parse-phase Warning / Info lint is an ACCEPTED form, not a reject.
+ *                s490-boot-measure: the report breaks UNSUPPORTED down BY FEATURE (each refusal message →
+ *                a key, UNSUPPORTED_FEATURE_RULES), with each feature's sole-blocker count (cases it is the
+ *                only refused feature of) and the unexpected Error codes emitted beside a refusal — the
+ *                blockers a refusal does not name. NOT-TWINNED reasons carry the same sole count.
  *   CRASH        the bootstrap THREW (front end, printer, or the runtime half) — not a verdict.
  *   INVALID      the case's own `expect` block is malformed (S365 container policy) — the
  *                contract cannot be evaluated by ANY implementation.
@@ -1141,6 +1145,12 @@ export interface Report {
   twins: boolean;
   /** NOT-TWINNED: cases per distinct blocker reason (a case counts once per reason). */
   notTwinnedReasons: Record<string, number>;
+  /** NOT-TWINNED: per reason, the cases whose ONLY blocker it is (s490-boot-measure). */
+  notTwinnedSole: Record<string, number>;
+  /** UNSUPPORTED by feature (s490-boot-measure; see UNSUPPORTED_FEATURE_RULES). */
+  unsupportedFeatures: Record<string, FeatureTally>;
+  /** UNSUPPORTED: the unexpected Error codes emitted beside a refusal, per code (cases). */
+  unsupportedCoErrors: Record<string, number>;
 }
 
 const zero = (): Record<Bucket, number> => Object.fromEntries(BUCKETS.map((b) => [b, 0])) as Record<Bucket, number>;
@@ -1164,8 +1174,7 @@ export async function runBootstrapConformance(
   let runtimeExecuted = 0;
   for (const v of verdicts) {
     if (v.bucket === "NOT-TWINNED") {
-      const keys = v.override === "exclude" ? ["excluded by dialect.s66"] : [...new Set(v.failures.map(normalizeBlocker))];
-      for (const k of keys) notTwinnedReasons[k] = (notTwinnedReasons[k] ?? 0) + 1;
+      for (const k of notTwinnedKeys(v)) notTwinnedReasons[k] = (notTwinnedReasons[k] ?? 0) + 1;
     }
     counts[v.bucket]++;
     if (!byArea.has(v.area)) byArea.set(v.area, zero());
@@ -1174,6 +1183,7 @@ export async function runBootstrapConformance(
     if (v.bucket === "UNSUPPORTED") unsupportedReasons[v.reason] = (unsupportedReasons[v.reason] ?? 0) + 1;
     if (v.runtimeExecuted) runtimeExecuted++;
   }
+  const ub = unsupportedBreakdown(verdicts);
   return {
     total: totalInCorpus,
     attempted: cases.length,
@@ -1187,12 +1197,207 @@ export async function runBootstrapConformance(
     ms: performance.now() - t0,
     twins: opts.twins !== false,
     notTwinnedReasons,
+    notTwinnedSole: notTwinnedSole(verdicts),
+    unsupportedFeatures: ub.features,
+    unsupportedCoErrors: ub.coErrors,
   };
 }
 
-/** A blocker line without its file:line and its quoted specifics — the reason FAMILY. */
+// ---------------------------------------------------------------------------
+// s490-boot-measure — WHERE the bootstrap is stuck: UNSUPPORTED by feature, sole blockers
+// ---------------------------------------------------------------------------
+
+/**
+ * Every E-BOOTSTRAP-UNSUPPORTED message (front-end refusal or printer refusal) as a stable FEATURE key:
+ * the construct the bootstrap would have to build, with names / positions / values stripped. Ordered:
+ * the first matching row wins, so a specific row precedes a general one. A message no row matches is
+ * keyed `other: <its text with every backticked span as \`…\`>` — visible, never dropped; add a row
+ * when one shows up in the report. A function of the message text alone (deterministic).
+ */
+export const UNSUPPORTED_FEATURE_RULES: ReadonlyArray<[RegExp, string | ((m: RegExpExecArray) => string)]> = [
+  // §57 wire codec of a client → server call
+  [/^a client call of `[^`]*`: the client decodes the server's answer strictly/, "wire:server-fn-return-untyped"],
+  [/^a client call of `[^`]*`, whose parameters are not all typed/, "wire:server-fn-param-untyped"],
+  [/^a client call of the server function `[^`]*` \(§19\.9\.10\) stands in a `defer` body/, "defer:server-call"],
+  [/^a call of `[^`]*`, which waits for the server .* stands in a lambda/, "await:combinator"],
+  [/both uses a `\?\{\}` query and writes|^this body-top statement runs a `\?\{\}` query/, "fn:client-server-split"],
+  // §14.8 <db> / <schema>
+  [/^`<db tables=…>`/, "db:tables"],
+  [/^`<db protect=…>`/, "db:protect"],
+  [/tenant-scoped table|body names `tenant_id`|`\.acrossTenants\(\)`/, "db:tenant-scope"],
+  [/^a `<db>` without `src=`/, "db:no-src"],
+  [/makes it a module-with-db-context/, "db:module-db-context"],
+  [/^a `\$\{ … \}` body in `<schema>`/, "schema:interp-body"],
+  [/^the (?:SQL )?statement `[^`]*` in `<schema>` is not a `CREATE TABLE`/, "schema:non-create-table"],
+  [/^raw SQL DDL in `<schema>`/, "schema:ddl-comment"],
+  [/^this `<schema>` body holds `CREATE … TABLE` text outside/, "schema:dead-ddl-text"],
+  [/^Manual transaction control/, "sql:manual-transaction"],
+  // §40 / §52 auth, session, program attributes
+  [/^`<(program|page) auth="[^"]*">` is not in the bootstrap/, (m) => `auth:${m[1]}-auth`],
+  [/^`auth=` on `<channel>`/, "channel:auth"],
+  [/^`<page keep-alive>`/, "page:keep-alive"],
+  [/^`<program ([A-Za-z][\w-]*)/, (m) => `program-attr:${m[1].toLowerCase()}`],
+  [/^`session\.[\w$]+` — the §20\.5 session context/, "session:context"],
+  // §38 channels
+  [/^`onclient:[\w-]+=[^`]*` passes the WebSocket event object/, "channel:event-arg"],
+  [/the `onclient:[\w-]+` handler, is not a function declared in this file/, "channel:imported-handler"],
+  [/^`onserver:[\w-]+=`/, "channel:server-handler"],
+  [/^`broadcast\(\)`/, "channel:broadcast"],
+  // calls, methods, function values
+  [/^`\.[\w$]+\(…\)` is not in the bootstrap — only calls of a named function|^only calls of a named function/, "call:method"],
+  [/^`\.[\w$]+\(…\)` on a value whose type the compiler cannot resolve|^the predicate of `\.[\w$]+\(…\)` returns a value whose type/, "type:method-receiver-untyped"],
+  [/^the argument of `\.[\w$]+\(…\)` must be an arrow function/, "callback:shape"],
+  [/^only a declared scrml function is callable/, "call:function-value"],
+  [/^a spread argument/, "call:spread-arg"],
+  [/^an arrow function stands where the bootstrap does not build a function value|\(a function named without a call\) stands where/, "fn-value:position"],
+  [/names a function without calling it — a NESTED function/, "fn-value:nested"],
+  [/names a function without calling it — the bootstrap types a function VALUE|^the bootstrap cannot prove the type of the value an arrow function returns/, "fn-value:untyped-signature"],
+  [/^this callback's body can reach its end without a `return`/, "callback:missing-return"],
+  [/in the body of a block-bodied callback/, "callback:body-shape"],
+  [/^`([\w$]+)\(…\)` is a language built-in/, (m) => `builtin:${m[1]}`],
+  [/^a parameter the bootstrap cannot read/, "param:default-or-rest"],
+  [/^a nested `function [\w$]+` inside a block/, "nested-fn:in-block"],
+  [/^a nested `function [\w$]+` outside a function body/, "nested-fn:outside-fn"],
+  [/^a failable nested function/, "nested-fn:failable"],
+  [/^the nested function `[^`]*` waits/, "nested-fn:waiting"],
+  // the type system
+  [/^member access `[^`]*` on a value that is not a struct or an instance/, "type:member-access-untyped"],
+  [/^the built-in type `asIs`/, "type:asIs"],
+  [/^the union type/, "type:union"],
+  [/^the type of this `for \(x of …\)` iterable is not known/, "type:for-iterable-untyped"],
+  [/^an index read `[^`]*` is in the bootstrap on a value of tape type/, "type:index-untyped"],
+  [/^a field of an index read/, "expr:index-field"],
+  [/writes a part of `[^`]*`, whose type is not known/, "write:part-untyped"],
+  [/writes through `[^`]*`, which is `[^`]*` — it may be `not`/, "write:part-through-optional"],
+  [/^the type of the file-scope/, "file-scope:untyped"],
+  [/^the initializer of the file-scope (?:constant|`let`) `[^`]*` holds a function value/, "file-scope:fn-value-init"],
+  [/^the initializer of the file-scope (?:constant|`let`) `[^`]*` holds a cell read/, "file-scope:cell-read-init"],
+  // §53 refinements
+  [/^`[^`]*` on the field `[^`]*` \(of type|^the validator `[^`]*` on the field/, "refinement:field-validator"],
+  [/^the refinement `[^`]*` uses the call form/, "refinement:call-form"],
+  [/^the refinement `[^`]*` on `[^`]*` — whether the literal/, "refinement:url-predicate"],
+  [/^the refinement /, "refinement:runtime-check"],
+  // §12.2 / §41 stdlib
+  [/is a server-only stdlib module/, "stdlib:server-only-module"],
+  [/^`[^`]*` cannot be imported from `[^`]*` on the bootstrap: its source `([^`]*)`/, (m) => `stdlib:uncompiled:${m[1]}`],
+  [/^`pinned` on an import/, "import:pinned"],
+  // markup
+  [/^`<([\w-]+)>` is a scrml structural element/, (m) => `element:${m[1]}`],
+  [/^markup as an attribute value/, "markup:attr-value"],
+  [/^statements in a `\$\{ … \}` logic block inside markup/, "markup:logic-statements"],
+  [/at a file's top level, outside any `<program>`/, "markup:outside-program"],
+  [/holds a `\$\{…\}` interpolation/, "attr:interp-template"],
+  [/— a `\{…\}` value on an attribute that is not an event handler/, "attr:brace-value"],
+  [/is a case variant of the scrml attribute/, "attr:case-variant"],
+  [/the listener's event `[^`]*` is typed/, "event:value-use"],
+  [/^untyped access through the browser root/, "dom:browser-root"],
+  [/^a nested `<program>`/, "program:nested"],
+  [/^a `<program>` outside the entry file/, "program:non-entry"],
+  [/^`api=` on a `<request>`/, "request:api-attr"],
+  [/^a `<request>` assigns a cell of this program/, "request:foreign-cell"],
+  [/^`cors=` on `<endpoint>`/, "endpoint:cors"],
+  [/^this `<endpoint>` arm's value has no proven type/, "endpoint:arm-type"],
+  // engines, declarations, lifecycles (§51, §66, §14.12)
+  [/on the state-child `<[^`]*>` is not in the bootstrap/, "engine:state-child-attr"],
+  [/^engine message arms/, "engine:message-arms"],
+  [/^`<\*[\w$]+\/>` — rendering a field/, "engine:field-render"],
+  [/in a declaration opener is not in the bootstrap/, "decl:opener-word"],
+  [/is declared in `<program>` with no value, and no use site/, "decl:no-value"],
+  [/is derived \(a locked declaration/, "decl:derived-lifecycle"],
+  [/^the lifecycle `[^`]*` is not in the bootstrap yet/, "lifecycle:variant-progression"],
+  [/^a component written as a constant/, "component:const-form"],
+  // statements / expressions
+  [/^`[^`]*` \(§59\) is not in the bootstrap yet/, "map"],
+  [/^`for … else/, "loop:for-else"],
+  [/^a counted head's `step` rebinds/, "loop:step-write"],
+  [/^`lift` appends to a loop BOUND AS A VALUE/, "loop:lift-target"],
+  [/^a branch of an `if` used as a value/, "if-value:branch-shape"],
+  [/^a handled failable|^a `\?\{\}` query that a `!` function propagates implicitly/, "failable:in-expression"],
+  [/^a `\{ … \}` arm with statements, or a leaving arm/, "match:value-arm-shape"],
+  [/^a `given n :>` arm is in the bootstrap as/, "match:given-arm-position"],
+  [/^`given` over a value that is not an instance handle/, "given:non-instance"],
+  [/^a tape destructuring pattern/, "pattern:tape"],
+  [/^a computed, string or number key in a destructuring/, "pattern:computed-key"],
+  [/^a rest element `[^`]*` in a destructuring/, "pattern:rest"],
+  [/^a type annotation on a destructuring pattern/, "pattern:annotation"],
+  [/^a regular-expression literal/, "lit:regex"],
+  [/^`(?:\+\+|--)` is not in bootstrap slice M2/, "op:inc-dec"],
+  [/^unary `\+`/, "op:unary-plus"],
+  [/reads the clock/, "clock:in-init"],
+  [/^a foreign code block in a web application's server function/, "foreign:server-fn"],
+  // the named-refusal table (refusals.scrml): "`<name>` (§N) is not in the bootstrap yet; it is refused here by name"
+  [/^`([^`]+)` \(§[\w.]+\) is not in the bootstrap yet; it is refused here by name/, (m) => `named:${m[1].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`],
+];
+
+/** One E-BOOTSTRAP-UNSUPPORTED message → its feature key (see UNSUPPORTED_FEATURE_RULES). */
+export function unsupportedFeature(message: string): string {
+  const msg = message.replace(/^E-BOOTSTRAP-[A-Z-]+:\s*/, "").trim();
+  for (const [re, key] of UNSUPPORTED_FEATURE_RULES) {
+    const m = re.exec(msg);
+    if (m) return typeof key === "string" ? key : key(m);
+  }
+  return `other: ${msg.replace(/`[^`]*`/g, "`…`").split(" — ")[0].slice(0, 100)}`;
+}
+
+/** An UNSUPPORTED verdict's distinct feature keys (sorted). */
+export function unsupportedFeatures(v: CaseVerdict): string[] {
+  return [...new Set(v.failures.map(unsupportedFeature))].sort(codeUnitCmp);
+}
+
+/** The unexpected Error-severity codes an UNSUPPORTED case ALSO emitted (beside its refusals; sorted). */
+export function coBlockingErrors(v: CaseVerdict): string[] {
+  return v.unexpectedErrors.filter((c) => c !== "E-BOOTSTRAP-UNSUPPORTED").sort(codeUnitCmp);
+}
+
+export interface FeatureTally {
+  /** UNSUPPORTED cases refused (at least once) for the feature. */
+  cases: number;
+  /** ...whose ONLY refused feature it is (building it alone removes every refusal the case shows). */
+  sole: number;
+  /** ...sole AND no other unexpected Error code beside the refusal (no other KNOWN blocker). */
+  clean: number;
+}
+
+/** UNSUPPORTED by feature + the co-blocking errors beside a refusal (s490-boot-measure). */
+export function unsupportedBreakdown(verdicts: CaseVerdict[]): { features: Record<string, FeatureTally>; coErrors: Record<string, number> } {
+  const features: Record<string, FeatureTally> = {};
+  const coErrors: Record<string, number> = {};
+  for (const v of verdicts) {
+    if (v.bucket !== "UNSUPPORTED") continue;
+    const fs = unsupportedFeatures(v);
+    const co = coBlockingErrors(v);
+    for (const f of fs) {
+      const t = (features[f] ??= { cases: 0, sole: 0, clean: 0 });
+      t.cases++;
+      if (fs.length === 1) {
+        t.sole++;
+        if (co.length === 0) t.clean++;
+      }
+    }
+    for (const c of co) coErrors[c] = (coErrors[c] ?? 0) + 1;
+  }
+  return { features, coErrors };
+}
+
+/** A NOT-TWINNED verdict's distinct blocker reasons (the notTwinnedReasons keys). */
+export function notTwinnedKeys(v: CaseVerdict): string[] {
+  return v.override === "exclude" ? ["excluded by dialect.s66"] : [...new Set(v.failures.map(normalizeBlocker))];
+}
+
+/** A NOT-TWINNED blocker reason's sole-blocker count: cases that would twin if only that rule existed. */
+export function notTwinnedSole(verdicts: CaseVerdict[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const v of verdicts) {
+    if (v.bucket !== "NOT-TWINNED") continue;
+    const ks = notTwinnedKeys(v);
+    if (ks.length === 1) out[ks[0]] = (out[ks[0]] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** A blocker line without its file:line, its quoted specifics and (s490) its `line N` positions — the reason FAMILY. */
 export function normalizeBlocker(b: string): string {
-  return b.replace(/^[^ ]+ /, "").replace(/`[^`]*`/g, "`…`").replace(/\.[A-Z][\w]*/g, ".X").replace(/\d+ enums/, "N enums");
+  return b.replace(/^[^ ]+ /, "").replace(/`[^`]*`/g, "`…`").replace(/\.[A-Z][\w]*/g, ".X").replace(/\d+ enums/, "N enums").replace(/\bline \d+/g, "line N");
 }
 
 const pct = (n: number, d: number) => (d === 0 ? "—" : `${((100 * n) / d).toFixed(1)}%`);
@@ -1222,6 +1427,19 @@ export function renderReport(r: Report): string {
   L.push(`LEGACY by marker (a case may carry several): ${Object.entries(r.legacyMarkerCounts).sort().map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}.`);
   L.push(`UNSUPPORTED by reason: ${Object.entries(r.unsupportedReasons).sort().map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}.`);
   L.push("");
+  // s490-boot-measure — where the bootstrap is stuck: each refusal message keyed by the feature it names.
+  const uf = Object.entries(r.unsupportedFeatures).sort((a, b) => b[1].sole - a[1].sole || b[1].cases - a[1].cases || codeUnitCmp(a[0], b[0]));
+  L.push(`UNSUPPORTED by feature (${r.counts.UNSUPPORTED} cases; a case counts once per distinct feature it is refused for — `
+    + `**sole** = the case's only refused feature, **clean** = sole and no other unexpected Error code beside the refusal; `
+    + `ordered by sole, then cases):`);
+  L.push("");
+  if (uf.length === 0) L.push("none");
+  for (const [k, t] of uf) L.push(`- ${t.cases} · sole ${t.sole} · clean ${t.clean} — ${k}`);
+  L.push("");
+  const co = Object.entries(r.unsupportedCoErrors).sort((a, b) => b[1] - a[1] || codeUnitCmp(a[0], b[0]));
+  L.push(`UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: `
+    + `${co.map(([k, n]) => `${k} ${n}`).join(" · ") || "none"}.`);
+  L.push("");
   if (r.twins) {
     const tw = r.verdicts.filter((v) => v.twin);
     const twBy = (b: Bucket) => tw.filter((v) => v.bucket === b).length;
@@ -1239,11 +1457,12 @@ export function renderReport(r: Report): string {
     L.push(`- Superseded-code mappings applied: ${mapped.length} case(s)${mapped.length ? ` (${[...new Set(mapped.flatMap((v) => v.mapped))].sort().join(", ")})` : ""}. `
       + `Rows: ${SUPERSEDED_CODE_MAP.map((m) => `${m.from}→${m.to ?? "∅"} [${m.status}]`).join(" · ")}.`);
     L.push("");
-    L.push(`NOT-TWINNED by reason (${r.counts["NOT-TWINNED"]} cases; a case counts once per distinct reason):`);
+    L.push(`NOT-TWINNED by reason (${r.counts["NOT-TWINNED"]} cases; a case counts once per distinct reason; `
+      + `**sole** = cases whose only blocker it is — they would twin if only that rule existed):`);
     L.push("");
     const nt = Object.entries(r.notTwinnedReasons).sort((a, b) => b[1] - a[1] || codeUnitCmp(a[0], b[0]));
     if (nt.length === 0) L.push("none");
-    for (const [k, n] of nt) L.push(`- ${n} — ${k}`);
+    for (const [k, n] of nt) L.push(`- ${n} · sole ${r.notTwinnedSole[k] ?? 0} — ${k}`);
     L.push("");
   }
   L.push("### Per area (case directory)");

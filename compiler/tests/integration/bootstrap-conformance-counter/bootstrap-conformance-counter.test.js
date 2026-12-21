@@ -17,11 +17,14 @@ import {
   legacyMarkers,
   loadBootstrapModules,
   mapSupersededCodes,
+  notTwinnedSole,
   readDialectOverride,
   renderReport,
   runBootstrapConformance,
   SUPERSEDED_CODE_MAP,
   twinOf,
+  unsupportedBreakdown,
+  unsupportedFeature,
 } from "../../../../scripts/bootstrap-conformance.ts";
 import { loadCases } from "../../../../conformance/run.ts";
 
@@ -373,6 +376,46 @@ describe("helpers", () => {
     expect(tw.candidate).toBe(true);
     expect(tw.twinned).toBe(false);
     expect(tw.blockers.some((b) => b.startsWith("case.scrml:2 spaced-state-opener:"))).toBe(true);
+  });
+  // s490-boot-measure — UNSUPPORTED by feature + sole blockers (where the bootstrap is stuck)
+  test("unsupportedFeature: a refusal message → a stable feature key (names stripped)", () => {
+    expect(unsupportedFeature("`<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored")).toBe("db:protect");
+    expect(unsupportedFeature("`<program auth=\"required\">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated")).toBe("auth:program-auth");
+    expect(unsupportedFeature("`<program sessionExpiry=…>` is not in the bootstrap — it reads no `<program>` attribute, and never ignores one it does not implement")).toBe("program-attr:sessionexpiry");
+    expect(unsupportedFeature("member access `.id` on a value that is not a struct or an instance is not in bootstrap slice M2")).toBe("type:member-access-untyped");
+    expect(unsupportedFeature("member access `.passwordHash` on a value that is not a struct or an instance is not in bootstrap slice M2")).toBe("type:member-access-untyped");
+    expect(unsupportedFeature("`<md>` is a scrml structural element (§67 markdown), not an HTML element (§4.15, §24.4) — it is not in the bootstrap")).toBe("element:md");
+    expect(unsupportedFeature("`multi-scrutinee match` (§18.19) is not in the bootstrap yet; it is refused here by name rather than misread")).toBe("named:multi-scrutinee-match");
+    expect(unsupportedFeature("`on mount { }` (§6.7.1a) is not in the bootstrap yet; it is refused here by name rather than misread")).toBe("named:on-mount");
+    expect(unsupportedFeature("`map literal [:]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread")).toBe("map");
+    expect(unsupportedFeature("`formFor` cannot be imported from `scrml:data` on the bootstrap: its source `scrml:data/form-for.scrml` does not compile on the bootstrap yet")).toBe("stdlib:uncompiled:scrml:data/form-for.scrml");
+    expect(unsupportedFeature("E-BOOTSTRAP-UNSUPPORTED: `<md>` is a scrml structural element (§67 markdown), not an HTML element")).toBe("element:md");
+    // an unknown message is kept, visibly, under its backtick-stripped text — never dropped
+    expect(unsupportedFeature("`zork(…)` frobs the `x` — not built")).toBe("other: `…` frobs the `…`");
+  });
+  test("unsupportedBreakdown / notTwinnedSole: sole = the case's only blocker; clean = sole with no other unexpected error", () => {
+    const u = (failures, unexpectedErrors = ["E-BOOTSTRAP-UNSUPPORTED"]) => ({ bucket: "UNSUPPORTED", failures, unexpectedErrors });
+    const md = "`<md>` is a scrml structural element (§67 markdown), not an HTML element (§4.15, §24.4) — it is not in the bootstrap";
+    const prot = "`<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap";
+    const { features, coErrors } = unsupportedBreakdown([
+      u([md]),
+      u([md, md]),
+      u([md], ["E-BOOTSTRAP-UNSUPPORTED", "E-PARAM-TYPE-REQUIRED"]),
+      u([md, prot]),
+      { bucket: "PASS", failures: [md], unexpectedErrors: [] },
+    ]);
+    expect(features["element:md"]).toEqual({ cases: 4, sole: 3, clean: 2 });
+    expect(features["db:protect"]).toEqual({ cases: 1, sole: 0, clean: 0 });
+    expect(coErrors).toEqual({ "E-PARAM-TYPE-REQUIRED": 1 });
+    const nt = (failures, override = null) => ({ bucket: "NOT-TWINNED", failures, override });
+    expect(notTwinnedSole([
+      nt(["case.scrml:3 component-const: component `A` (structural rewrite)"]),
+      nt(["case.scrml:3 component-const: component `A` (structural rewrite)", "case.scrml:9 component-const: component `B` (structural rewrite)"]),
+      nt(["case.scrml:3 component-const: component `A` (structural rewrite)", "case.scrml:5 rhs-decl: other"]),
+      nt([], "exclude"),
+      // a position inside the reason text (`line N`) is not a distinct reason
+      nt(["case.scrml:7 unwrap-logic: the declaration on line 7 would be seeded", "case.scrml:9 unwrap-logic: the declaration on line 9 would be seeded"]),
+    ])).toEqual({ "component-const: component `…` (structural rewrite)": 2, "excluded by dialect.s66": 1, "unwrap-logic: the declaration on line N would be seeded": 1 });
   });
   test("codeLiterals reads quoted code literals only", () => {
     expect([...codeLiterals(['diag("E-FOO-1", x) // E-NOT-THIS', "'W-BAR'", '"I-BAZ-QUX"'])].sort()).toEqual(["E-FOO-1", "I-BAZ-QUX"]);
