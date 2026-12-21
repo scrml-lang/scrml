@@ -208,6 +208,13 @@ describe("s490-analyze-m-r1 LOW-1: a step from a root is a read only for a membe
   test("a `prototype.toString` step is a read only on a root's `prototype` (`o.prototype.toString` balances no bare `Object`)", () => {
     cut("        const O = Object;\n        const t = o.prototype.toString;");
   });
+  test("only the listed `Object.prototype` methods are reads (`Object.prototype.valueOf` returns its receiver)", () => {
+    cut("        const v = Object.prototype.valueOf;");
+  });
+  test("the legacy accessor lookups hand out the accessor itself (`o.__lookupSetter__(\"__proto__\")` is the prototype setter)", () => {
+    cut("        const s = o.__lookupSetter__(\"__proto__\");\n        s.call(o, { a: [1] });");
+    cut("        const g = o.__lookupGetter__(\"a\");");
+  });
 });
 
 describe("s490-analyze-m-r1 LOW-2: a step named `Object` on a local whose literal's field of that name was written", () => {

@@ -21167,6 +21167,8 @@ ${
 
     // A step that leaves what inertHostName vouches for: a computed key (any member, `constructor` included), the
     // `constructor` (`Object` / `Function`) or the `prototype` (`Array.prototype.push` writes its receiver).
+    // (`constructor` answers alike dropped — own mutant A9, equivalent: a step so named is a root already, isRootNode,
+    // and its root goes unmatched; it is listed so this function says the whole rule.)
     fn inertEscape(m: string) -> boolean { return m == "[computed]" || m == "constructor" || m == "prototype"; }
 
     // A local whose value is no function and no host value: a known scrml type (a function type is not one —
@@ -21387,8 +21389,10 @@ ${
         const m: string = ch[n - 1];
         // s489-analyze-m (#2394 review N2): a legacy accessor definer on ANY receiver (`o.__defineGetter__("a", …)`
         // replaces `o.a`), and `Array.prototype.…` (its methods, through `.call` / `.apply`, write `length` and
-        // index fields of any object) — fail closed, every field
-        if (m == "__defineGetter__" || m == "__defineSetter__") return true;
+        // index fields of any object) — fail closed, every field.
+        // s490-analyze-m-r1: and the legacy accessor LOOKUPS, which hand out the accessor itself —
+        // `o.__lookupSetter__("__proto__")` is the prototype setter (`setPrototypeOf`, a writer above)
+        if (m == "__defineGetter__" || m == "__defineSetter__" || m == "__lookupGetter__" || m == "__lookupSetter__") return true;
         if (ch[0] == "Array" && ch[1] == "prototype") return true;
         if (reflectRoot(r) && m == "[computed]") return true;
         // `constructor` — a literal's `o.constructor` is `Object` (s489-analyze-m); `deleteProperty` removes the
