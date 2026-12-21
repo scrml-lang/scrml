@@ -7,30 +7,30 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2102 of 2102 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2107 of 2107 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1032 | 49.1% |
+| PASS | 1032 | 49.0% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 44 | 2.1% |
+| FAIL | 48 | 2.3% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 557 | 26.5% |
-| UNSUPPORTED | 469 | 22.3% |
+| NOT-TWINNED | 557 | 26.4% |
+| UNSUPPORTED | 470 | 22.3% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1076; of those, 1032 hold (95.9%). Runtime half executed on the bootstrap for 353 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1080; of those, 1032 hold (95.6%). Runtime half executed on the bootstrap for 353 case(s).
 
 - **Vacuous** passes: 20 of 1032 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1012**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 15 of 44; the other 29 are implemented checks that answered wrong.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 15 of 48; the other 33 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 469.
+UNSUPPORTED by reason: bootstrap-unsupported 470.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1003** — PASS 609 · FAIL 29 · UNSUPPORTED 365. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **1004** — PASS 609 · FAIL 30 · UNSUPPORTED 365. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -185,7 +185,7 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 19 | · | 7 | · | 8 | 15 | · | · |
 | codegen | 4 | 3 | · | · | · | 1 | · | · | · |
-| components | 91 | 24 | · | 1 | · | 65 | 1 | · | · |
+| components | 93 | 24 | · | 3 | · | 65 | 1 | · | · |
 | condition | 37 | 29 | · | · | · | 2 | 6 | · | · |
 | control-flow | 78 | 48 | · | 1 | · | 22 | 7 | · | · |
 | defer | 51 | 27 | · | 2 | · | 1 | 21 | · | · |
@@ -224,7 +224,7 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 19 | 19 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 23 | 18 | · | · | · | 4 | 1 | · | · |
+| parse-syntax | 26 | 18 | · | 2 | · | 4 | 2 | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
@@ -246,7 +246,7 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (44)
+### FAIL (48)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -282,6 +282,14 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 - `components/invalid-prop-decl-syntax-clean` (parse-reject)
   - E-STMT-MISSING-SEMICOLON: Expected `;` to end the statement — insert `;` after `label`. A `;` ends every statement that is not block-like, the last one before a `}` included (`{ @n = @n + 1; }`); a newline does not end a statement (dpa-073 F1 / F3).
   - E-PARSE-EXPR: expected an expression, found `:`
+- `components/name-collides-reserved-promise-decl-neg` (codes)
+  - missing E-NAME-COLLIDES-RESERVED
+  - severity: E-NAME-COLLIDES-RESERVED did not fire (expected error)
+  - count: E-NAME-COLLIDES-RESERVED fired 0 time(s), expected exactly 1
+- `components/name-collides-reserved-promise-type-neg` (twin · codes)
+  - missing E-NAME-COLLIDES-RESERVED
+  - severity: E-NAME-COLLIDES-RESERVED did not fire (expected error)
+  - count: E-NAME-COLLIDES-RESERVED fired 0 time(s), expected exactly 1
 - `control-flow/loop-007-separate-while-after-decl-neg` (twin · parse-reject)
   - E-LOOP-WHILE-RETIRED: `while` is not a scrml loop — write `for (cond) { … }`: a `for` with a condition head runs while the condition is true (§49.1, §49.4.1)
 - `defer/outside-function-when-body-neg` (twin · twin-extra-error)
@@ -332,6 +340,15 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
 - `module/e-export-002-component-single-root-clean` (twin · parse-reject)
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
+- `parse-syntax/notin-arguments-binding` (codes)
+  - missing E-ARGUMENTS-NOT-IN-SCRML
+  - severity: E-ARGUMENTS-NOT-IN-SCRML did not fire (expected error)
+  - count: E-ARGUMENTS-NOT-IN-SCRML fired 0 time(s), expected exactly 3
+- `parse-syntax/notin-arguments-handler` (codes)
+  - missing E-ARGUMENTS-NOT-IN-SCRML
+  - forbidden E-SCOPE-001 fired
+  - severity: E-ARGUMENTS-NOT-IN-SCRML did not fire (expected error)
+  - count: E-ARGUMENTS-NOT-IN-SCRML fired 0 time(s), expected exactly 1
 - `protect/e-protect-005-neg` (parse-reject)
   - E-NEW-NOT-IN-SCRML: `new` is not scrml (§7.2.1) — a value comes from scrml's own forms, never from a constructor: a declaration and its instances (§66), a struct or enum value (§14), a `map` (§59), a tape (§66.12)
 - `protect/e-protect-005-pos` (parse-reject; not in the bootstrap: E-PROTECT-005)
@@ -1436,7 +1453,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (469)
+### UNSUPPORTED (470)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1686,6 +1703,7 @@ none
 - `outlet/recognized-clean` — bootstrap-unsupported: `<outlet>` is a scrml structural element (§20.8), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `page/keep-alive-accepted` — twin · bootstrap-unsupported: `<page keep-alive>` is not in the bootstrap — it emits no `<outlet>` region and no route cache (§20.8.4), so the setting would be dropped
 - `parse-syntax/dynamic-key-map-neg` — bootstrap-unsupported: `map type [K: V]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
+- `parse-syntax/typed-array-statics-pos` — bootstrap-unsupported: `.from(…)` is not in the bootstrap — only calls of a named function, `Date.now()`, `.filter(x => …)` / `.map(x => …)` / `.some(x => …)` / `.every(x => …)` / `.includes(x)` / `.sort(…)` / `.reverse()` 
 - `protect/alias-write-e006` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/arithmetic-e006` — twin · bootstrap-unsupported: unary `+` is not in the bootstrap yet — it is valid JavaScript in a logic body (§7.2; §14.8.9 reads `+x` as arithmetic), and the expression is read, but the bootstrap cannot type it (its value is a `n
 - `protect/assign-refresh-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
