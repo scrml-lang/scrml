@@ -332,3 +332,29 @@ describe("s490-analyze-n LOW-2: a computed step downstream of an inert or a read
     kept("        const z = JSON + 1;\n        const JSON = 2;");
   });
 });
+
+// ---- s490-analyze-n r1: the #2413 review's LOW-1 (its O3) --------------------------------------------------------------
+// inertHere skipped a name any NESTED binder of the scope took, so a lambda's / nested function's parameter, a `for`
+// binder or an inner block's `const` named `Math` hid the scope's top-level `const M = Math; M[k]` (or `[Math][0][k]`)
+// and the claim was kept (review probes ~/.cache/scrml/review/s490-2413rev/p/r05–r09; mutant O3 — the fix — survived).
+// A nested binder now hides nothing (fail closed, as isRootNode / shadowSafe): every read of the name not bound at
+// the scope's top is the namespace.
+describe("s490-analyze-n r1 LOW-1: a nested binder named like an inert namespace hides no top-level read of it", () => {
+  const SIG = "function one(k: string, c: boolean) -> int";
+  test("a lambda's parameter (r05), an inner block's `const` (r06), a nested function's parameter (r07)", () => {
+    cut("        const M = Math;\n        const C = M[k];\n        const xs = [1, 2].map((Math: int) => Math + 1);", SIG);
+    cut("        const M = Math;\n        const C = M[k];\n        if (c) {\n            const Math = 2;\n        }", SIG);
+    cut("        const M = Math;\n        const C = M[k];\n        function g(Math: int) -> int { return Math; }", SIG);
+  });
+  test("a `for` binder (r08), and a tape wrapper beside a nested function's parameter (r09)", () => {
+    cut("        const M = Math;\n        const C = M[k];\n        for (const Math of [1, 2]) { }", SIG);
+    cut("        const C = [Math][0][k];\n        function g(Math: int) -> int { return Math; }", SIG);
+  });
+  // #2413 review NITs: mutants O10 (builtinFree dropped) and O9 (an optional chain's test counted twice) survived.
+  test("control (review mutant O10): a binding OUTSIDE the scope named `Math` (the function's typed parameter) is that binding", () => {
+    kept("        const z = Math + 1;", "function one(k: string, Math: int) -> int");
+  });
+  test("review mutant O9: an optional chain's test takes ONE read (`Math?.max(1, 2)` beside a bare `const M = Math`)", () => {
+    cut("        const m = Math?.max(1, 2);\n        const M = Math;");
+  });
+});

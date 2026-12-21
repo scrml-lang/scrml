@@ -21219,9 +21219,16 @@ ${
     // (objCutBlock `inertUses`). Anywhere else the namespace is a value under another name or wrapper —
     // `const M = Math; M[k]`, `[Math][0][k]`, `(c ? Math : JSON)[k]`, `{ m: Math }.m[k]`, an argument — whose
     // later steps this walk does not follow, and every field is cut (`inerts` > `inertUses`), fail closed.
+    // s490-analyze-n r1 (#2413 review LOW-1, its O3): a NESTED binder named like the namespace (a lambda's or a nested
+    // function's parameter `Math`, a `for` binder, an inner block's `const Math`) does not make the scope's reads
+    // of the name its own — which binding a read names is not followed here, as isRootNode / shadowSafe do not
+    // (`(Math: int) => Math + 1` beside `const M = Math; M[k]` hid the top-level read and kept the claim). Every
+    // read of the name not bound at the scope's top is the namespace: fail closed (the parameter's own reads are
+    // then counted too, and cut unless a step, call or test takes them — over-cuts only, every such program is
+    // refused at the read or the write).
     fn inertHere(env: Env, r: string, top: string[], inner: string[]) -> boolean {
         if (!inertHostName(r)) return false;
-        if (top.indexOf(r) >= 0 || inner.indexOf(r) >= 0) return false;
+        if (top.indexOf(r) >= 0) return false;
         return builtinFree(env, r);
     }
 
