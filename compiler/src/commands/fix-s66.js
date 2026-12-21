@@ -2418,6 +2418,37 @@ export function astArmBinders(ast) {
   return out;
 }
 
+/** The impl#1 node kinds holding a match's / an error handler's arms (`errorMatchNames`). */
+const ARMS_NODE_KINDS = new Set(["match-expr", "match-stmt", "match-block", "guarded-expr", "error-effect"]);
+/**
+ * Every identifier-shaped name (`armTextIds`) in the SOURCE text of every match / error-handler node of AST
+ * (`ARMS_NODE_KINDS`, at any depth — an iterative walk, each node once) — `[name, at]`, `at` the node's start
+ * (s490-fix-s66-fu4, #2368 r6 Candidate B: read only for a file impl#1 reports a front-end error for). A node
+ * with no usable span reads nothing here (its arms are read by `astArmBinders`). Linear in the tree plus the
+ * text of the outermost such nodes: a node inside one already read is not read again.
+ */
+function errorMatchNames(ast, src) {
+  const out = [];
+  const seen = new WeakSet();
+  const stack = [[ast?.nodes ?? ast, -1]];
+  while (stack.length) {
+    const [x, readTo] = stack.pop();
+    if (!x || typeof x !== "object" || seen.has(x)) continue;
+    seen.add(x);
+    if (Array.isArray(x)) { for (const y of x) stack.push([y, readTo]); continue; }
+    let to = readTo;
+    const s = x.span?.start;
+    const e = x.span?.end;
+    if (ARMS_NODE_KINDS.has(x.kind) && typeof s === "number" && typeof e === "number" && s >= 0 && s < e && e <= src.length && e > readTo) {
+      const from = Math.max(s, readTo);
+      for (const name of armTextIds(src.slice(from, e), new Set())) out.push([name, s]);
+      to = e;
+    }
+    for (const [k, v] of Object.entries(x)) if (k !== "span" && v && typeof v === "object") stack.push([v, to]);
+  }
+  return out;
+}
+
 /**
  * The start of the OUTERMOST code region holding offset I (s489-fix-s66-fu3-r3), over REGIONS (`[start, end)`
  * pairs, `blankerMisread`'s `why.regions`; null — unknown — : 0; I in none: NONE, default 0). A group of code impl#1
@@ -7004,6 +7035,19 @@ function fixS66Unguarded(source, opts = {}) {
     for (const [name, at, what] of astArmBinders(ast)) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what, collides: false, undecided: false }, unit);
+    }
+    // s490-fix-s66-fu4 (#2368 r6 Candidate B — the fail-closed backstop): a file impl#1's front end reports an
+    // error for is a file whose arms impl#1 may have DROPPED or misread (`match s { (v, _) => 1 }` — E-SYNTAX-043,
+    // the arm gone from its tree; `1 | .A(v) - > 1` — E-PARSE-001), and no reading above can say what such an arm
+    // binds. impl#1's errors carry no span to place them, so every name in the source text of every match /
+    // error-handler node it built (`errorMatchNames`) reads — over the API only (the CLI refuses a file that does
+    // not compile; the twin generator does not)
+    const fe = frontEndMemo(filePath, rd);
+    if (!fe || fe.errorCodes.length > 0) {
+      for (const [name, at] of errorMatchNames(ast, src)) {
+        if (!cellNames.has(name)) continue;
+        for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a name in a match / error handler of a file impl#1 reports a front-end error for (an arm it dropped or misread binds what no reading decides — fail closed)", collides: false, undecided: false }, unit);
+      }
     }
     // #2356 r1 LOW-4: a `given` rebind head's binder (`given v = s :> { … }`) — §6.1.3 lists `given` binders with
     // arm binders; read the same way (raw text and escape-decoded text, every context, every mode)
