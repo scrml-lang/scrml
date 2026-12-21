@@ -328,4 +328,7 @@ describe("s490-analyze-n LOW-2: a computed step downstream of an inert or a read
     kept("        console.log(k);");
     kept("        const t: int[] = [1, 2];\n        const C = t[k];");
   });
+  test("control (own mutant N9): a binding of the scope named like an inert namespace is that binding, not the namespace", () => {
+    kept("        const z = JSON + 1;\n        const JSON = 2;");
+  });
 });

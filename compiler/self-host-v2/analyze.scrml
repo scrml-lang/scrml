@@ -21057,7 +21057,9 @@ ${
             if ((v.kind == 2 || v.kind == 3) && inertHostName(chainBase(e)) && inertEscape(lastStep(e))) c = objCutAll(c);
             if ((v.kind == 2 || v.kind == 3) && ro is given && rootEscape(lastStep(e)) && chainHasRoot(env, ro, top, inner)) c = objCutAll(c);
             if (v.kind == 1 && inertHere(env, v.name, top, inner)) inerts = inerts + 1;
-            // (a string key is a named step: `Math["max"]` is `Math.max`; a computed key is an escape — calleeChain)
+            // (a string key is a named step: `Math["max"]` is `Math.max`; a computed key is an escape — calleeChain.
+            // The escape test answers alike dropped — own mutant N10, equivalent: an escape step on a chain based on
+            // the bare name cuts every field already, the inertEscape line above; it is kept so the count says the rule.)
             if ((v.kind == 2 || v.kind == 3 || v.kind == 9) && ro is given && sinkView(ro).kind == 1 && inertHere(env, sinkView(ro).name, top, inner)
                 && (v.kind == 9 || !inertEscape(lastStep(e)))) inertUses = inertUses + 1;
             const ot: AExpr | not = optChainTested(e);
