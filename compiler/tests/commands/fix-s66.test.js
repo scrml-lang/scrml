@@ -7065,8 +7065,10 @@ describe("§38v s489-fix-s66-fu3-r6 — impl#1's own reading of every arm binder
   }, 300000);
 });
 
-// §38w s490-fix-s66-fu4 — the #2368 r6 review's two MED class gaps (API-only: the twin generator
-// `scripts/bootstrap-conformance.ts` and a direct `fixS66` call; the CLI refuses a file that does not compile).
+// §38w s490-fix-s66-fu4 — the #2368 r6 review's two MED class gaps. The backstop (B) is API-only: the twin generator
+// `scripts/bootstrap-conformance.ts` and a direct `fixS66` call (the CLI refuses a file that does not compile). The
+// Z / Y contexts are NOT all API-only: a `lift` swallowing the rest of a top-level `${ for … }` compiles on impl#1
+// (#2411 r1 LOW-3; the shapes no reading sees there are g-fix-s66-lift-trailing-code-unread-s490, deferred).
 // THE CLASS RULE: an arm binder named like a cell is refused wherever impl#1 accepts an arm arrow — `:>`, `=>`,
 // `->` AND the token-split `- >` / `-\n>` / `- /* c */ >` its `matchArrowGlyphAt` reads as `->` — and in every arm
 // head of a raw arm list whatever its arrow (a §18.19 `product-pattern` `(.Some(v), _) => v` binds `v`); and where
