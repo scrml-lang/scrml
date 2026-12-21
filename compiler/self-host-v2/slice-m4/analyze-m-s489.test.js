@@ -205,6 +205,9 @@ describe("s490-analyze-m-r1 LOW-1: a step from a root is a read only for a membe
     kept("        const t = Object.prototype.hasOwnProperty.call(o, \"a\");");
     kept("        const t = Object.prototype.toString.call(o);");
   });
+  test("a `prototype.toString` step is a read only on a root's `prototype` (`o.prototype.toString` balances no bare `Object`)", () => {
+    cut("        const O = Object;\n        const t = o.prototype.toString;");
+  });
 });
 
 describe("s490-analyze-m-r1 LOW-2: a step named `Object` on a local whose literal's field of that name was written", () => {
