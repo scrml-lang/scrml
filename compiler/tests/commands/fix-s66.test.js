@@ -7246,8 +7246,7 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       }
       return b;
     };
-    // the join alone, on its worst gaps (an unclosed comment after every `-`, a comment in every gap); a run of `-`
-    // inside one comment gap (`-/* - - … */>`) is one `indexOf` per `-` — microseconds, too fast to time
+    // the join alone, on its worst gaps (an unclosed comment after every `-`, a comment in every gap)
     for (const [label, g] of Object.entries({
       unclosed_block: (n) => "- /*".repeat(n) + ">",
       unclosed_line: (n) => "- //".repeat(n) + ">",
@@ -7258,6 +7257,21 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       const t2 = best(() => J(g(800000)));
       expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
     }
+    // #2411 r1 MED-1: many `-` inside ONE comment, each followed by `/*` / `//` (every gap walk jumps to the shared
+    // `*\/` / line end), then a long run of whitespace / comments after it. The walk past a shared close is
+    // memoized, so it is walked once, not once per `-` (unmemoized: 4x per doubling — 200 / 815 / 3260 ms at
+    // 5k / 10k / 20k on theRog; memoized: about 1 ms). A sample is 20 joins (one is too fast to time); ratios only
+    for (const [label, g] of Object.entries({
+      dash_block_then_ws: (n) => ">" + "-/*".repeat(n) + "*/" + " ".repeat(n) + "x",
+      dash_line_then_ws: (n) => ">" + "-//".repeat(n) + "\n" + " ".repeat(n) + "x",
+      dash_block_then_ws_nl: (n) => ">" + "- /*".repeat(n) + " */" + "\n ".repeat(n) + "x",
+    })) {
+      expect([label, J(g(4)).length]).toEqual([label, g(4).length]);
+      const reps = (n) => { const t = g(n); return () => { for (let k = 0; k < 20; k++) J(t); }; };
+      const t1 = best(reps(10000));
+      const t2 = best(reps(20000));
+      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+    }
     // whole fixS66 (2000 → 4000): split-arrow arms (the joined reading), matches in an error file (the backstop).
     // Not timed: `- /* c */ >` arms and deeply nested matches are super-linear in the base too, the same with and
     // without this lane's readings (measured, theRog, best of 3 — comment arms 500 / 1000 / 2000: base 105 / 186 /
@@ -7266,6 +7280,8 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
     for (const [label, g, n] of [
       ["split_arms", (k) => CTX.N("return match s { " + ".A(w) - > 1 ".repeat(k) + ".Some(v) - > 1 else - > 0 }"), 2000],
       ["error_matches", (k) => CTX.S("g(match s { .A :> 1 else :> 0 }); ".repeat(k) + "return match s { (v, _) => 1 else => 0 }"), 1000],
+      // #2411 r1 MED-1, the whole file: `-/*` many times inside one block comment, then a long whitespace run
+      ["dashes_in_comment", (k) => CTX.N(`/* ${"-/*".repeat(k)} */${" ".repeat(k)}return match s { (v, _) - > 1 else - > 0 }`), 20000],
     ]) {
       const small = run(g(3), true);
       expect([label, /<v[:=]/.test(small.output)]).toEqual([label, false]);
@@ -7273,5 +7289,19 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       const t2 = best(() => run(g(2 * n), true));
       expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
     }
+  }, 300000);
+
+  test("(10) #2411 r1 LOW-2: a CRLF split arrow, the joined reading in a file with an escape, a handler / long match in an error file", () => {
+    // `\r` is whitespace to impl#1's tokenizer: `-\r\n>` is `->` (an LF file with that gap, and a whole CRLF file)
+    const crlf = (s) => CTX.Z(s).replace(/\r?\n/g, "\r\n");
+    both({ crlf_gap: (b) => `return match s { .A(${b}) -\r\n> 1 else -\r\n> 0 }` }, { Z: CTX.Z, Zcrlf: crlf });
+    // an escape anywhere in the file (here in a string literal) does not switch the joined reading off
+    both({ esc_elsewhere: (b) => `const q = "\\u0041"; return match s { .A(${b}) - > 1 else - > 0 }` }, pick("Z"));
+    // the backstop reads an error handler (`!{ … }`: `guarded-expr` / `error-effect`) and the WHOLE text of a long
+    // match (the `v` sits far past the match's start)
+    both({
+      handler_use: (b) => `const r = f(s) !{ .E :> g(${b}) }; return r`,
+      long_match: (b) => `return match s { .A :> g(${Array.from({ length: 40 }, (_, k) => k).join(", ")}, ${b}) else :> 0 }`,
+    }, pick("S"));
   }, 300000);
 });

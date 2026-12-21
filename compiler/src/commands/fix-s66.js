@@ -1482,8 +1482,8 @@ const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
  * between them — whitespace, a line break, a comment (`- >`, `-\n>`, `- /* c *\/ >`, `- // c\n>`). Each such
  * `-` … `>` becomes `->` followed by the same gap: offsets and line count unchanged, so the text readings
  * (`armBinderRuns`) see the arrow impl#1 sees. A `-` in a literal / comment joins too (an over-read refuses more).
- * Linear: a gap is walked once per `-`, and an unclosed `/*` / `//` gap ends the walk (the next `*\/` / line break
- * is found once and reused for every later gap before it).
+ * Linear: an unclosed `/*` / `//` gap ends the walk, the next `*\/` / line break is found once and reused for every
+ * later gap before it, and the walk past a comment close / line end is memoized (each text unit is walked once).
  */
 export function joinSplitArrows(text) {
   if (!/-/.test(text) || !/>/.test(text)) return text;
@@ -1491,16 +1491,32 @@ export function joinSplitArrows(text) {
   const nextClose = (p) => { if (closeAt !== -1 && closeAt < p) closeAt = text.indexOf("*/", p); return closeAt; };
   let nlAt = -2;
   const nextNl = (p) => { if (nlAt !== -1 && nlAt < p) nlAt = text.indexOf("\n", p); return nlAt; };
+  // The gap walk past a comment close / line end is the same for every `-` reaching it (many `-/*` inside one
+  // block comment share its `*\/`; many `-//` share one line end): memoized per resume offset, so the whitespace
+  // and comments after a shared close are walked once (#2411 r1 MED-1 — re-walking them made the join quadratic).
+  const gapEnd = new Map();
+  const walkGap = (start) => {
+    const resumes = [];
+    let j = start;
+    for (;;) {
+      while (j < text.length && /\s/u.test(text[j])) j++;
+      let r = -2;
+      if (text.startsWith("/*", j)) { const c = nextClose(j + 2); r = c < 0 ? -1 : c + 2; }
+      else if (text.startsWith("//", j)) r = nextNl(j + 2);
+      if (r === -2) break;
+      if (r === -1) { j = -1; break; }
+      const known = gapEnd.get(r);
+      if (known !== undefined) { j = known; break; }
+      resumes.push(r);
+      j = r;
+    }
+    for (const r of resumes) gapEnd.set(r, j);
+    return j;
+  };
   const out = [];
   let last = 0;
   for (let i = text.indexOf("-"); i >= 0 && i < text.length; i = text.indexOf("-", i + 1)) {
-    let j = i + 1;
-    for (;;) {
-      while (j < text.length && /\s/u.test(text[j])) j++;
-      if (text.startsWith("/*", j)) { const c = nextClose(j + 2); if (c < 0) { j = -1; break; } j = c + 2; continue; }
-      if (text.startsWith("//", j)) { const n = nextNl(j + 2); if (n < 0) { j = -1; break; } j = n; continue; }
-      break;
-    }
+    const j = walkGap(i + 1);
     if (j > i + 1 && text[j] === ">") {
       out.push(text.slice(last, i), "->", text.slice(i + 1, j));
       last = j + 1;
