@@ -21438,11 +21438,13 @@ const big = match @mode {
   **E-RESERVED-IDENTIFIER** (§34); the contextual demotion does not weaken that reservation.
 
   > **RULED (Amendment S488) — a unary operator after `match` opens a match-expression.** A unary operator (`-`,
-  > `+`, `!`, `~`) after `match`, followed — without crossing a statement boundary — by a brace block that carries an
+  > `+`, `!`) after `match`, followed — without crossing a statement boundary — by a brace block that carries an
   > arm marker, OPENS a match-expression (the subject is the unary expression): `match -x { .A :> 1, _ :> 0 }` and
   > `match !b { true :> "on", false :> "off" }` are matches over `-x` and `!b`. The "followed by an operator"
-  > identifier tell above is narrowed to operators that cannot begin an expression; `-`, `+`, `!` and `~` are not
-  > such a tell. So `match - x { … }` with an arm-bearing brace block is a match, never a subtraction on a local named
+  > identifier tell above is narrowed to operators that cannot begin an expression; `-`, `+` and `!` are not
+  > such a tell *(S490: `~` struck from both lists — scrml's only `~` is the §32 pipeline accumulator, so there is
+  > no unary `~`; ruling:user-voice-scrml.md-S490-strike-tilde-18)*. So `match - x { … }` with an arm-bearing
+  > brace block is a match, never a subtraction on a local named
   > `match`; with no arm-bearing block before the statement boundary (`const y = match - x;`) `match` is the
   > identifier. (Supersedes the S487 ⚑ OPEN box, whose PA rec this is — the reading both implementations already
   > had: impl#1's `MATCH_IDENTIFIER_TELL_TOKENS` in `compiler/src/tokenizer.ts` excludes `-` `+` `!` `~`, and the
