@@ -7,30 +7,30 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2110 of 2110 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2130 of 2130 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1034 | 49.0% |
+| PASS | 1035 | 48.6% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 48 | 2.3% |
+| FAIL | 49 | 2.3% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 559 | 26.5% |
-| UNSUPPORTED | 469 | 22.2% |
+| NOT-TWINNED | 559 | 26.2% |
+| UNSUPPORTED | 487 | 22.9% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1082; of those, 1034 hold (95.6%). Runtime half executed on the bootstrap for 355 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1084; of those, 1035 hold (95.5%). Runtime half executed on the bootstrap for 355 case(s).
 
-- **Vacuous** passes: 20 of 1034 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1014**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 15 of 48; the other 33 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 1035 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1015**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 16 of 49; the other 33 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 469.
+UNSUPPORTED by reason: bootstrap-unsupported 487.
 
-UNSUPPORTED by feature (469 cases; a case counts once per distinct feature it is refused for — **sole** = the case's only refused feature, **clean** = sole and no other unexpected Error code beside the refusal; ordered by sole, then cases):
+UNSUPPORTED by feature (487 cases; a case counts once per distinct feature it is refused for — **sole** = the case's only refused feature, **clean** = sole and no other unexpected Error code beside the refusal; ordered by sole, then cases):
 
-- 85 · sole 14 · clean 2 — type:member-access-untyped
+- 87 · sole 14 · clean 2 — type:member-access-untyped
 - 52 · sole 10 · clean 10 — call:method
 - 11 · sole 9 · clean 9 — element:md
 - 11 · sole 8 · clean 8 — refinement:runtime-check
@@ -41,10 +41,10 @@ UNSUPPORTED by feature (469 cases; a case counts once per distinct feature it is
 - 8 · sole 6 · clean 0 — channel:event-arg
 - 6 · sole 6 · clean 2 — engine:state-child-attr
 - 6 · sole 6 · clean 4 — named:multi-scrutinee-match
-- 75 · sole 5 · clean 3 — wire:server-fn-return-unproven
+- 78 · sole 5 · clean 3 — wire:server-fn-return-unproven
 - 24 · sole 5 · clean 5 — db:tenant-scope
+- 23 · sole 4 · clean 0 — call:function-value
 - 21 · sole 4 · clean 4 — stdlib:server-only-module
-- 20 · sole 4 · clean 0 — call:function-value
 - 19 · sole 4 · clean 1 — fn:client-server-split
 - 11 · sole 4 · clean 0 — type:index-untyped
 - 5 · sole 4 · clean 4 — dom:browser-root
@@ -71,7 +71,7 @@ UNSUPPORTED by feature (469 cases; a case counts once per distinct feature it is
 - 2 · sole 2 · clean 2 — program-attr:transactions
 - 2 · sole 2 · clean 2 — refinement:call-form
 - 2 · sole 2 · clean 0 — request:foreign-cell
-- 66 · sole 1 · clean 0 — db:protect
+- 72 · sole 1 · clean 0 — db:protect
 - 29 · sole 1 · clean 1 — refinement:field-validator
 - 27 · sole 1 · clean 1 — type:method-receiver-untyped
 - 13 · sole 1 · clean 1 — wire:server-fn-no-return
@@ -106,14 +106,16 @@ UNSUPPORTED by feature (469 cases; a case counts once per distinct feature it is
 - 1 · sole 1 · clean 1 — program-attr:ratelimit
 - 1 · sole 1 · clean 1 — refinement:url-predicate
 - 1 · sole 1 · clean 1 — stdlib:uncompiled:scrml:data/validate.scrml
-- 69 · sole 0 · clean 0 — db:tables
-- 47 · sole 0 · clean 0 — wire:server-fn-param-untyped
+- 79 · sole 0 · clean 0 — db:tables
+- 50 · sole 0 · clean 0 — wire:server-fn-param-untyped
+- 18 · sole 0 · clean 0 — other: `…`
 - 16 · sole 0 · clean 0 — element:formFor
 - 16 · sole 0 · clean 0 — stdlib:uncompiled:scrml:data/form-for.scrml
 - 14 · sole 0 · clean 0 — stdlib:uncompiled:scrml:data/schema-for.scrml
 - 14 · sole 0 · clean 0 — type:for-iterable-untyped
 - 12 · sole 0 · clean 0 — markup:attr-value
 - 11 · sole 0 · clean 0 — schema:interp-body
+- 10 · sole 0 · clean 0 — endpoint:arm-type
 - 9 · sole 0 · clean 0 — fn-value:untyped-signature
 - 9 · sole 0 · clean 0 — schema:non-create-table
 - 8 · sole 0 · clean 0 — map
@@ -150,7 +152,6 @@ UNSUPPORTED by feature (469 cases; a case counts once per distinct feature it is
 - 1 · sole 0 · clean 0 — channel:auth
 - 1 · sole 0 · clean 0 — db:no-src
 - 1 · sole 0 · clean 0 — element:onMount
-- 1 · sole 0 · clean 0 — endpoint:arm-type
 - 1 · sole 0 · clean 0 — engine:field-render
 - 1 · sole 0 · clean 0 — engine:message-arms
 - 1 · sole 0 · clean 0 — named:anonymous-fn-expression
@@ -165,11 +166,11 @@ UNSUPPORTED by feature (469 cases; a case counts once per distinct feature it is
 - 1 · sole 0 · clean 0 — type:union
 - 1 · sole 0 · clean 0 — write:part-through-optional
 
-UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-PARAM-TYPE-REQUIRED 104 · E-TYPE-STRUCT-CONTEXT 44 · E-SCOPE-001 17 · E-ERROR-002 15 · E-ROUTE-001 9 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-VALUE-WRITE-UNPROVEN 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-ERROR-013 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-SCHEMA-001 1 · E-TYPE-043 1.
+UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-PARAM-TYPE-REQUIRED 114 · E-TYPE-STRUCT-CONTEXT 54 · E-SCOPE-001 17 · E-ERROR-002 16 · E-ROUTE-001 12 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-VALUE-WRITE-UNPROVEN 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-ERROR-013 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-SCHEMA-001 1 · E-TYPE-043 1 · E-TYPE-UNKNOWN 1.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1003** — PASS 609 · FAIL 30 · UNSUPPORTED 364. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **1022** — PASS 609 · FAIL 31 · UNSUPPORTED 382. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -330,14 +331,15 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 19 | 19 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 27 | 19 | · | 2 | · | 4 | 2 | · | · |
+| parse-syntax | 28 | 20 | · | 2 | · | 4 | 2 | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
-| protect | 81 | · | · | 11 | · | 7 | 63 | · | · |
+| protect | 88 | · | · | 11 | · | 7 | 70 | · | · |
 | raw-content | 9 | 8 | · | · | · | 1 | · | · | · |
 | reactive | 140 | 97 | · | 1 | · | 31 | 11 | · | · |
 | refinement | 57 | 18 | · | 2 | · | 23 | 14 | · | · |
+| reply | 12 | · | · | 1 | · | · | 11 | · | · |
 | route-region | 1 | · | · | · | · | · | 1 | · | · |
 | schema | 13 | 8 | · | · | · | · | 5 | · | · |
 | schema-for | 15 | · | · | 2 | · | · | 13 | · | · |
@@ -352,7 +354,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (48)
+### FAIL (49)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -505,6 +507,11 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
   - E-PARSE-EXPECTED: expected `{`, found `)`
   - E-PARSE-EXPR: expected an expression, found `)`
   - E-PARSE-EXPECTED: expected `}`, found nothing (the text ends here)
+- `reply/generator-placement` (twin · parse-reject; not in the bootstrap: E-REPLY-PLACEMENT)
+  - missing E-REPLY-PLACEMENT
+  - severity: E-REPLY-PLACEMENT did not fire (expected error)
+  - count: E-REPLY-PLACEMENT fired 0 time(s), expected exactly 1
+  - E-PARSE-FN: expected a function name
 - `schema-for/error-no-sql-mapping` (twin · parse-reject; not in the bootstrap: E-SCHEMAFOR-NO-SQL-MAPPING)
   - missing E-SCHEMAFOR-NO-SQL-MAPPING
   - E-PARSE-TYPE: expected a field name, found `|`
@@ -524,7 +531,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1034)
+### PASS / CODES-ONLY (1035)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -1326,6 +1333,7 @@ none
 - `parse-syntax/from-server-names-rt` — PASS · TWIN
 - `parse-syntax/keyword-named-member-rt` — PASS · TWIN
 - `parse-syntax/logic-string-identity-escape-rt` — PASS
+- `parse-syntax/logic-vs-quoted-unknown-escape` — PASS
 - `parse-syntax/notin-arguments` — PASS
 - `parse-syntax/notin-delete` — PASS
 - `parse-syntax/notin-dynamic-key-computed` — PASS
@@ -1561,7 +1569,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (469)
+### UNSUPPORTED (487)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1853,6 +1861,13 @@ none
 - `protect/nonprotected-field-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/raw-egress-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
 - `protect/reduce-index-by-e006` — twin · bootstrap-unsupported: `map type [K: V]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
+- `protect/reply-endpoint-arm-clean` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `protect/reply-handle-clean` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `protect/reply-handle-row-strip` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `protect/reply-header-e006` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `protect/reply-redirect-clean` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `protect/reply-row-body-noprotect` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `protect/reply-row-body-strip` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
 - `protect/returning-strip-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/reveal-client-visible-runtime` — twin · bootstrap-unsupported: `<program auth="none">` is not in the bootstrap — it emits no server and no login gate (§52.13, §40.2), so the program is refused rather than compiled ungated
 - `protect/reveal-suppresses-e004` — bootstrap-unsupported: `<db protect=…>` keeps the named columns off the client (§14.8.9), which is not in the bootstrap — a confidentiality control is refused, never ignored
@@ -1899,6 +1914,17 @@ none
 - `refinement/union-nonprimitive-member-reject-rt` — twin · bootstrap-unsupported: a parameter the bootstrap cannot read (a default value `b: int = 1` or a rest parameter `...xs: T[]` is not in the bootstrap) — write a plain `name: Type` parameter
 - `refinement/union-shaped-member-accept-neg` — twin · bootstrap-unsupported: the union type `number(>0) | date` is not in the bootstrap — its type system has `T | not` only (§66.2.4 admits any union here, S451)
 - `refinement/url-executable-scheme-literal-pos` — twin · bootstrap-unsupported: the refinement `string(url)` on `@link` — whether the literal `"javascript:alert(1)"` satisfies it is not decided by the bootstrap (the normative `url` predicate is the WHATWG URL parser with the §5.2
+- `reply/endpoint-arms-clean` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/header-crlf` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/header-owned-content-type` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/header-owned-session-cookie` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/no-body-status-with-body` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/not-data-container` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/redirect-status-invalid` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/status-internal-route-404` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/status-internal-route-redirect` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/status-out-of-range` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
+- `reply/stub-2xx-clean` — twin · bootstrap-unsupported: `scrml:reply` — the bootstrap cannot import this stdlib module: the build supplied no source for it that the bootstrap compiles, so none of its names are imported (§41.5)
 - `route-region/cn10-keepalive-reentry` — twin · bootstrap-unsupported: `<page keep-alive>` is not in the bootstrap — it emits no `<outlet>` region and no route cache (§20.8.4), so the setting would be dropped
 - `schema-for/error-invalid-call-context` — twin · bootstrap-unsupported: `req` on the field `email` (of type `string`, which can hold `""` or `not`) is a refinement checked wherever a value of the type is built (§53.6.1: E-CONTRACT-001 at compile time, E-CONTRACT-001-RT at
 - `schema-for/error-nested-struct-no-fk` — twin · bootstrap-unsupported: a `${ … }` body in `<schema>` (§41.15 `schemaFor`) is not in the bootstrap
