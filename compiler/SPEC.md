@@ -27170,7 +27170,7 @@ writes the store TTL and the cookie `Max-Age` only when a request writes the ses
 has no `sessionMaxLifetime=`; the bootstrap has no session surface yet (`session.set` and `sessionExpiry=` are
 `E-BOOTSTRAP-UNSUPPORTED`). The workaround on impl#1 is a touch on activity: a server function that performs a
 preference write, called from the page at most every few minutes while the user is active, re-stamps the TTL on its
-write — `server function touch() { session.set("active", true); }` — giving a sliding window without a cap
+write — `function touch() { session.set("active", true); }` — giving a sliding window without a cap
 (gap `g-session-absolute-ttl-no-sliding-s490`).
 
 > **Provenance:** ruling:user-voice-scrml.md-S490-session-sliding — the PA's B1–B3, *"B1 Sessions: sliding —

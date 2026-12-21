@@ -1,0 +1,31 @@
+{
+  "id": "reply-header-owned-content-type",
+  "description": "§41.23 A6 — a literal `Content-Type` header in `respond(…)`'s headers is E-REPLY-HEADER-OWNED: the compiler serializes the body and owns its media type (and with it the A5 rule that there is no author text body).",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A6: \"compiler refuses the headers it owns (Content-Type, Content-Length, Transfer-Encoding, Connection, its CSRF + session cookies)\" — \"A literal one is `E-REPLY-HEADER-OWNED`\". PERMANENT.",
+  "expect": {
+    "codes": [
+      "E-REPLY-HEADER-OWNED"
+    ],
+    "codeCounts": {
+      "E-REPLY-HEADER-OWNED": 1
+    },
+    "severity": {
+      "E-REPLY-HEADER-OWNED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-HEADER-OWNED' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-HEADER-OWNED",
+          "severity:code 'E-REPLY-HEADER-OWNED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

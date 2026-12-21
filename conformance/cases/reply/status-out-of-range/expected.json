@@ -1,0 +1,31 @@
+{
+  "id": "reply-status-out-of-range",
+  "description": "§41.23 — a literal `respond` status outside 200–599 (`600`) is E-REPLY-STATUS-INVALID at compile time (the platform throws a RangeError for it at run time).",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 \"Status\" (S490, ruling:user-voice-scrml.md-S490-reply-form, adopting the design pass's §3 shape table — lane reading, owner veto): \"A literal `status` of `respond` SHALL be in 200–599 … Each is `E-REPLY-STATUS-INVALID`\". Design pass probe r1 (Bun 1.4.3): status 600 is a RangeError.",
+  "expect": {
+    "codes": [
+      "E-REPLY-STATUS-INVALID"
+    ],
+    "codeCounts": {
+      "E-REPLY-STATUS-INVALID": 1
+    },
+    "severity": {
+      "E-REPLY-STATUS-INVALID": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-STATUS-INVALID' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-STATUS-INVALID",
+          "severity:code 'E-REPLY-STATUS-INVALID' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

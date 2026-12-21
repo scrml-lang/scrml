@@ -1,0 +1,23 @@
+import { respond } from 'scrml:reply';
+<program db="app.db">
+  <schema>
+    ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
+  </schema>
+  <db src="app.db" protect="passwordHash" tables="users">
+    function loadUser(id) {
+      let u = ?{`SELECT id, name FROM users WHERE id = ${id}`}.get();
+      return u;
+    }
+  </db>
+
+type Op:enum = {
+  Fetch(id: int)
+  Deny
+}
+
+<endpoint path="/gate" method="POST" accepts=Op>
+  <Fetch(id) : loadUser(id)>
+  <Deny : respond(403, [], { jsonrpc: "2.0", error: "no" })>
+</endpoint>
+
+</program>

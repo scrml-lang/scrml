@@ -1,0 +1,12 @@
+import { respond } from 'scrml:reply';
+<program>
+
+type Op:enum = {
+  Login
+}
+
+<endpoint path="/login" method="POST" accepts=Op>
+  <Login : respond(200, [{ name: "set-cookie", value: "__Host-scrml_sid=attacker; Path=/; Secure" }], { ok: true })>
+</endpoint>
+
+</program>

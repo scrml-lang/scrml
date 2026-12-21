@@ -1,0 +1,31 @@
+{
+  "id": "reply-redirect-status-invalid",
+  "description": "§41.23 A2 — `redirect` takes 301, 302, 303, 307 or 308; a literal `200` is E-REPLY-STATUS-INVALID.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form): the `redirect` row — \"`status` is one of 301, 302, 303, 307, 308\"; \"a literal `redirect` status SHALL be 301, 302, 303, 307 or 308 … Each is `E-REPLY-STATUS-INVALID`\". Design pass probe r1: `Response.redirect(\"/x\", 200)` is a RangeError on the platform.",
+  "expect": {
+    "codes": [
+      "E-REPLY-STATUS-INVALID"
+    ],
+    "codeCounts": {
+      "E-REPLY-STATUS-INVALID": 1
+    },
+    "severity": {
+      "E-REPLY-STATUS-INVALID": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-STATUS-INVALID' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-STATUS-INVALID",
+          "severity:code 'E-REPLY-STATUS-INVALID' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

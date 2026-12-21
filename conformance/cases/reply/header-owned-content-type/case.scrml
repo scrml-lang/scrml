@@ -1,0 +1,12 @@
+import { respond } from 'scrml:reply';
+<program>
+
+type Op:enum = {
+  Page
+}
+
+<endpoint path="/page" method="POST" accepts=Op>
+  <Page : respond(200, [{ name: "Content-Type", value: "text/html" }], "<p>hi</p>")>
+</endpoint>
+
+</program>

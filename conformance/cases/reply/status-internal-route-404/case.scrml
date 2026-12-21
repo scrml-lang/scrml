@@ -1,0 +1,14 @@
+import { respond } from 'scrml:reply';
+<program db="app.db">
+  <schema>
+    ?{`CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT)`}
+  </schema>
+  <db src="app.db" tables="drafts">
+    function loadDraft(id) {
+      let d = ?{`SELECT id, title FROM drafts WHERE id = ${id}`}.get() !{ _ :> not };
+      if (d is not) { return respond(404, []); }
+      return respond(200, [], d);
+    }
+  </db>
+  <button id="load" onclick={ loadDraft(1) !{ .Transport(_) :> return }; }>load</button>
+</program>

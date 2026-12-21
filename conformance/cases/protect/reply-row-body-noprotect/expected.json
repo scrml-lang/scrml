@@ -1,0 +1,29 @@
+{
+  "id": "protect-reply-row-body-noprotect",
+  "description": "§41.23 — the scrml-source twin of `e-protect-005-neg`: the same `respond(200, headers, u)` as `reply-row-body-strip`, with `protect=` removed from the `<db>` block. Compiles clean: no protect diagnostic and no strip (there is no protected column), no reply diagnostic.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§14.8.9 applies only where a `protect=` column exists. Paired with `reply-row-body-strip`, this proves the strip there is keyed on `protect=` and that a 2xx reply from a stub-called server function is admitted (§41.23 A4, ruling:user-voice-scrml.md-S490-reply-form). `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-PROTECT-005",
+      "E-PROTECT-004",
+      "I-PROTECT-STRIP-001"
+    ],
+    "notCodePrefixes": [
+      "E-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-IMPORT-006=1",
+          "prefix:E-IMPORT-006 (matches forbidden E-*)"
+        ]
+      }
+    }
+  }
+}

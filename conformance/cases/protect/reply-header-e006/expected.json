@@ -1,0 +1,31 @@
+{
+  "id": "protect-reply-header-e006",
+  "description": "§41.23 / §14.8.9 — the scrml-source twin of `response-header-e006`. A null-body `redirect` (no E-PROTECT-005) whose target — the `Location` header — is built from the protected column. A `scrml:reply` header value and `redirect` target are egress sinks: E-PROTECT-006.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form; ruling:user-voice-scrml.md-S490-response-stdlib-binding: \"the §14.8.9 compile-time gate recognises it as an author-built response\"): \"the `status`, every header name and value, and `redirect`'s target are egress sinks — a protected value in one is `E-PROTECT-006` (`redirect(\\\"/x?h=\\\" + u.passwordHash)` included)\". §14.8.9 Sinks: \"a `Location` or `Set-Cookie` header built from the column is egress even on a null-body response\". The twin sits in `handle()` (any status, A4); the original's stub-called server function would add E-REPLY-STATUS-INTERNAL-ROUTE.",
+  "expect": {
+    "codes": [
+      "E-PROTECT-006"
+    ],
+    "notCodes": [
+      "E-PROTECT-005",
+      "W-PROTECT-005"
+    ],
+    "severity": {
+      "E-PROTECT-006": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-IMPORT-006=1",
+          "missing:E-PROTECT-006",
+          "severity:code 'E-PROTECT-006' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}
