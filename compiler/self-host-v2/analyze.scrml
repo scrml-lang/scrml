@@ -21023,6 +21023,11 @@ ${
     //     cuts when a step of it is computed or named `constructor` / `prototype` (#2399 review LOW-3:
     //     `Math[k]` may be `Math["constructor"]`, i.e. `Object`; `Array[k].push.call(o, …)` is
     //     `Array.prototype.push`; `JSON.parse(s)[k]`, a plain object's `constructor`).
+    //     s490-analyze-n (#2399 r1 review LOW-2, NIT-2): `__proto__` is such a step too; a bare read of such a name
+    //     that no named step, call or presence test takes (`const M = Math`, `[Math]`, `c ? Math : JSON`,
+    //     `{ m: Math }`) cuts (inertHere — the namespace is then a value under another name); and a computed or
+    //     `__proto__` step anywhere downstream of a root cuts (rootEscape: `Object.keys[k]`, `Object.keys(o)[k]`,
+    //     `Reflect.has[k]`, `Object.prototype.toString[k]`, `Object.keys.__proto__[k]`).
     //   - a writer bound to a name OUTSIDE the scope (an enclosing block's local or parameter, a file-scope
     //     constant or `let`, a body-top run's binding, an outer binding declared later, a host global — L4)
     //     reaches `o` only through a name read inside the scope: every bare name read here that is not bound at
@@ -21039,6 +21044,8 @@ ${
         let reads: int = 0;      // member steps taken from one (`Object.keys`, `Reflect.get`)
         let globs: int = 0;      // reads of the global object (`globalThis`, `window`, … — isGlobalObj)
         let toRoot: int = 0;     // its steps to `Object` / `Reflect` (`globalThis.Object`, `window["Reflect"]`)
+        let inerts: int = 0;     // bare reads of an inert host name (`Math`, `JSON`, `parseInt` — inertHere)
+        let inertUses: int = 0;  // those taken by a named step, a call or an optional chain's test (`Math.max`, `parseInt(s)`)
         for (const e of allExprsIn(b)) {
             c = objCutExpr(e, name, c);
             if (c.whole) return c;
@@ -21048,8 +21055,14 @@ ${
             if ((v.kind == 2 || v.kind == 3) && ro is given && isRootNode(env, ro, top, inner) && rootReadStep(lastStep(e))) reads = reads + 1;
             if ((v.kind == 2 || v.kind == 3) && ro is given && protoRead(env, ro, lastStep(e), top, inner)) reads = reads + 1;
             if ((v.kind == 2 || v.kind == 3) && inertHostName(chainBase(e)) && inertEscape(lastStep(e))) c = objCutAll(c);
+            if ((v.kind == 2 || v.kind == 3) && ro is given && rootEscape(lastStep(e)) && chainHasRoot(env, ro, top, inner)) c = objCutAll(c);
+            if (v.kind == 1 && inertHere(env, v.name, top, inner)) inerts = inerts + 1;
+            // (a string key is a named step: `Math["max"]` is `Math.max`; a computed key is an escape — calleeChain)
+            if ((v.kind == 2 || v.kind == 3 || v.kind == 9) && ro is given && sinkView(ro).kind == 1 && inertHere(env, sinkView(ro).name, top, inner)
+                && (v.kind == 9 || !inertEscape(lastStep(e)))) inertUses = inertUses + 1;
             const ot: AExpr | not = optChainTested(e);
             if (ot is given && isRootNode(env, ot, top, inner)) reads = reads + 1;
+            if (ot is given && sinkView(ot).kind == 1 && inertHere(env, sinkView(ot).name, top, inner)) inertUses = inertUses + 1;
             if (v.kind == 1 && isGlobalObj(env, v.name, top, inner)) globs = globs + 1;
             if (v.kind == 1 && !isGlobalObj(env, v.name, top, inner) && nameCarries(env, v.name, top, inner)) c = objCutAll(c);
             if ((v.kind == 2 || v.kind == 3) && ro is given && sinkView(ro).kind == 1 && isGlobalObj(env, sinkView(ro).name, top, inner)) {
@@ -21059,6 +21072,7 @@ ${
         }
         if (roots > reads) return objCutAll(c);
         if (globs > toRoot) return objCutAll(c);
+        if (inerts > inertUses) return objCutAll(c);
         return c;
     }
 
@@ -21129,8 +21143,12 @@ ${
     // s490-analyze-m-r1 (#2399 review LOW-1) — a member of `Object` / `Reflect` that writes no field of any argument
     // and returns no object a writer is reached through: string keys (`keys`, `getOwnPropertyNames`, `ownKeys`), a
     // boolean (`is`, `hasOwn`, `has`, `isFrozen`, `isSealed`, `isExtensible`), or the argument's own enumerable
-    // values (`values`, `entries` — no member of `Object`, `Reflect` or any host namespace is enumerable, so these
-    // reach only what the argument, itself judged in this walk, already holds). Not here, each returning a root or a
+    // values (`values`, `entries`). s490-analyze-n (#2399 r1 review NIT-1): no member of `Object` or `Reflect` is
+    // enumerable, but a host namespace's may be — `console`'s methods are enumerable own properties (Bun, Node,
+    // browsers), so `Object.values(console)` hands out host functions. What they hand out is reached only through a
+    // step this walk judges: a computed step downstream of the root cuts (rootEscape), a step named `constructor` is a
+    // root itself, and a bare host name passed as the argument is a value an inert namespace's reads do not take
+    // (inertHere). Not here, each returning a root or a
     // writer: `valueOf` / `freeze` / `seal` / `preventExtensions` (the argument or `Object` itself), `create` /
     // `getPrototypeOf` / `fromEntries` (an object whose `constructor` / prototype chain reaches `Object` / `Function`),
     // `getOwnPropertyDescriptor(s)` / `Reflect.get` (a member's value: `Object.assign`), `apply` / `construct` /
@@ -21165,11 +21183,45 @@ ${
         return chainBase(o);
     }
 
-    // A step that leaves what inertHostName vouches for: a computed key (any member, `constructor` included), the
+    // A step that leaves what inertHostName vouches for: rootEscape's (a computed key — any member, `constructor`
+    // included — or `__proto__`, the namespace's own prototype: `Math.__proto__` is `Object.prototype`), the
     // `constructor` (`Object` / `Function`) or the `prototype` (`Array.prototype.push` writes its receiver).
     // (`constructor` answers alike dropped — own mutant A9, equivalent: a step so named is a root already, isRootNode,
     // and its root goes unmatched; it is listed so this function says the whole rule.)
-    fn inertEscape(m: string) -> boolean { return m == "[computed]" || m == "constructor" || m == "prototype"; }
+    fn inertEscape(m: string) -> boolean { return rootEscape(m) || m == "constructor" || m == "prototype"; }
+
+    // s490-analyze-n (#2399 r1 review LOW-2) — a step that leaves what a READ of a root vouches for: a computed key
+    // (`Object.keys[k]` may be `Object.keys["constructor"]`, i.e. `Function`, whose product called on `o` writes any
+    // field of it; `Object.keys(o)[k]`, `Reflect.has[k]`, `Object.prototype.toString[k]`) or `__proto__`
+    // (`Object.keys.__proto__` is `Function.prototype`). Downstream of a root, anywhere on the chain (chainHasRoot),
+    // such a step cuts every field. `prototype` / `constructor` are not listed: a step so named directly on a root
+    // goes unmatched already (no read — `Object.prototype` balances only through protoRead's methods), and a step
+    // named `constructor` anywhere is itself a root (isRootNode).
+    fn rootEscape(m: string) -> boolean { return m == "[computed]" || m == "__proto__"; }
+
+    // Does the chain `x` (through member steps, index steps and calls, as chainBase walks it) take a root — a node
+    // naming `Object` / `Reflect` as the global, or a step named `constructor` (isRootNode) — at any depth?
+    fn chainHasRoot(env: Env, x: AExpr, top: string[], inner: string[]) -> boolean {
+        if (isRootNode(env, x, top, inner)) return true;
+        const v: SinkView = sinkView(x);
+        if (v.kind != 2 && v.kind != 3 && v.kind != 9) return false;
+        const o: AExpr | not = v.obj;
+        if (o is not) return false;
+        return chainHasRoot(env, o, top, inner);
+    }
+
+    // s490-analyze-n (#2399 r1 review LOW-2) — a bare read of `r` names an inert host namespace (inertHostName) as
+    // the host's: no binding of the scope or visible from outside it takes the name (builtinFree, as nameCarries
+    // reaches inertHostName). Such a read is the namespace INERT only where a named step that is no escape
+    // (`Math.max`, not `Math.constructor`), a call (`parseInt(s)`) or an optional chain's presence test takes it
+    // (objCutBlock `inertUses`). Anywhere else the namespace is a value under another name or wrapper —
+    // `const M = Math; M[k]`, `[Math][0][k]`, `(c ? Math : JSON)[k]`, `{ m: Math }.m[k]`, an argument — whose
+    // later steps this walk does not follow, and every field is cut (`inerts` > `inertUses`), fail closed.
+    fn inertHere(env: Env, r: string, top: string[], inner: string[]) -> boolean {
+        if (!inertHostName(r)) return false;
+        if (top.indexOf(r) >= 0 || inner.indexOf(r) >= 0) return false;
+        return builtinFree(env, r);
+    }
 
     // A local whose value is no function and no host value: a known scrml type (a function type is not one —
     // sinkKnown), or an object literal whose fields carry no writer.
@@ -21229,7 +21281,8 @@ ${
     // the scrml built-ins. Only by such a step: a computed step (`Math[k]` may be `Math["constructor"]`, i.e.
     // `Object`), `constructor` or `prototype` (`Array.prototype.push.call(o, …)` writes `o`), anywhere on a chain
     // based on one of these names, cuts every field (objCutBlock, inertEscape — s490-analyze-m-r1, #2399 review
-    // LOW-3); a bare read of the name cuts nothing (nameCarries).
+    // LOW-3); a bare read of the name carries no writer by itself (nameCarries), but one no named step, call or
+    // presence test takes is the namespace as a value, and cuts (inertHere — s490-analyze-n, #2399 r1 review LOW-2).
     fn inertHostName(r: string) -> boolean {
         return r == "Math" || r == "JSON" || r == "Number" || r == "String" || r == "Boolean" || r == "Date"
             || r == "Array" || r == "console" || r == "BigInt" || r == "Intl" || r == "Symbol" || r == "isNaN"

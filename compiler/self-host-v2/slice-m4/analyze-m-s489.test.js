@@ -187,9 +187,12 @@ describe("s490-analyze-m-r1 LOW-1: a step from a root is a read only for a membe
   });
   test("members returning their argument, a member's value or a new prototype chain: `freeze`, descriptors, `Reflect.get`, `create`, `getPrototypeOf`", () => {
     cut("        Object.freeze(o);");
-    cut("        const d = Object.getOwnPropertyDescriptor(Object, \"assign\");");
+    // s490-analyze-n (#2399 r1 review LOW-1, mutants R12 / R13): an argument that is itself a root (`Object`) cuts
+    // whatever the member, so it pins nothing; the argument here is `o`, which cuts nothing by itself (the
+    // review's `Math.__proto__` cuts by itself since NIT-2 — `__proto__` is an inert namespace's escape)
+    cut("        const d = Object.getOwnPropertyDescriptor(o, \"a\");");
     cut("        const f = Reflect.get(Object, \"assign\");");
-    cut("        const p = Object.create(Object);");
+    cut("        const p = Object.create(o);");
     cut("        const p = Object.getPrototypeOf(o);");
     cut("        const P = Object.prototype;");
   });
@@ -265,5 +268,64 @@ describe("s490-analyze-m-r1: pins for the #2399 review's surviving mutants", () 
   test("O1: a binding named like the global object (`top`, `parent`) is that binding, not the global — nothing cut", () => {
     kept("        const top = 2;\n        const z = top + 1;");
     isKept(FN(O + "        const z = parent + 1;" + W, "function one(k: string, parent: int) -> int"));
+  });
+});
+
+// ---- s490-analyze-n: the #2399 r1 review's LOW-1 pins (mutants R3 R8 R10 R12 R13 R14), LOW-2, NIT-2 ----------------------
+// LOW-1 — verdict-changing mutants no test killed: heldPlain testing the field `Object` whatever the step (R8),
+//         `getOwnPropertyDescriptor` / `create` allowed as reads (R12 / R13 — pinned above, with an argument that
+//         cuts nothing by itself), protoRead counting twice (R14), protoRead's receiver test dropped (R3), a protoRead
+//         method unlisted (R10). Review probes ~/.cache/scrml/review/s490-2399rev-r1/p3, p4.
+// LOW-2 — an inert host namespace reached by another name or wrapper (`const M = Math; M[k]`), and a computed step
+//         downstream of a root's READ (`Object.keys[k]` — `Function`), kept the claim (review probes p2/s01–s07, s10,
+//         s13). Now a bare inert host name no named step, call or presence test takes cuts (inertHere), and a
+//         computed or `__proto__` step anywhere on a chain through a root cuts (rootEscape, chainHasRoot).
+// NIT-2 — `__proto__` leaves an inert namespace (`Math.__proto__` is `Object.prototype`).
+describe("s490-analyze-n LOW-1: pins for the #2399 r1 review's surviving mutants", () => {
+  test("R8: a step named `Reflect` on a local whose literal's `Reflect` field was written (`p.Reflect = getR()`)", () => {
+    isCut(prog("    function getR() { return Reflect; }\n    function one(k: string) -> int {\n        const p = { Reflect: 1 };\n        p.Reflect = getR();\n" + O + "        const R2 = p.Reflect;\n        R2.set(o, \"a\", [1]);" + W + "\n        return 1;\n    }\n    <p>${one(\"a\")}</p>"));
+  });
+  test("R14: one `Object.prototype.toString` read balances ONE root (`const O = Object` beside it still cuts)", () => {
+    cut("        const t = Object.prototype.toString;\n        const O = Object;\n        O.assign(o, { a: [1] });");
+  });
+  test("R3: protoRead's step is read only from a `prototype` (`Object.valueOf.toString` balances nothing)", () => {
+    cut("        const t = Object.valueOf.toString;");
+  });
+  test("R10: control — `Object.prototype.isPrototypeOf.call(o, o)` is a read, it cuts nothing", () => {
+    kept("        const t = Object.prototype.isPrototypeOf.call(o, o);");
+  });
+});
+
+describe("s490-analyze-n LOW-2: a computed step downstream of an inert or a read value cuts", () => {
+  test("downstream of a root's read: `Object.keys[k]` (s01), `Object.prototype.toString[k]` (s02), `Reflect.has[k]` (s03)", () => {
+    cut("        const C = Object.keys[k];");
+    cut("        const C = Object.prototype.toString[k];");
+    cut("        const C = Reflect.has[k];");
+  });
+  test("through a call and `__proto__`: `Object.keys(o)[k]` (s10), `Object.keys.__proto__[k]` (s13), `globalThis.Object.keys[k]`", () => {
+    cut("        const C = Object.keys(o)[k];");
+    cut("        const C = Object.keys.__proto__[k];");
+    cut("        const C = globalThis.Object.keys[k];");
+  });
+  test("an inert namespace under another name or wrapper: alias (s04), tape (s05), ternary (s06), literal field (s07)", () => {
+    cut("        const M = Math;\n        const C = M[k];");
+    cut("        const C = [Math][0][k];");
+    cut("        const C = (k == \"x\" ? Math : JSON)[k];");
+    cut("        const p = { m: Math };\n        const C = p.m[k];");
+  });
+  test("an inert namespace passed as a value (`String(Math)`, `Object.values(console)` — `console`'s methods are enumerable)", () => {
+    cut("        const s = String(Math);");
+    cut("        const vs = Object.values(console);");
+  });
+  test("NIT-2: `Math.__proto__` (`Object.prototype`) leaves the namespace", () => {
+    cut("        const P = Math.__proto__;");
+  });
+  test("control: a named step, a string key, a call, an optional chain's test take the namespace; a typed tape's index", () => {
+    kept("        const m = Math.max(1, 2);");
+    kept("        const m = Math[\"max\"](1, 2);");
+    kept("        const m = Math?.max(1, 2);");
+    kept("        const m = parseInt(k);");
+    kept("        console.log(k);");
+    kept("        const t: int[] = [1, 2];\n        const C = t[k];");
   });
 });
