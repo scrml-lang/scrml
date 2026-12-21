@@ -107,3 +107,15 @@ describe("NIT-1 — a named mark is told by its flag's VALUE (meta.scrml isNamed
     expect(shown(M("  const f = new Function(\"x\");\n  const d = new Date();"))).toEqual([META + "@Function", META + "@Date"]);
   });
 });
+
+// ---- s490-analyze-n: the #2406 review's NIT-1 — the word before the reported token must be `new` ----
+// namedConstructionReport takes a report as a construction's only when the token before it is the word `new`.
+// A type-position `Promise` after an identifier (`waiting Promise<int>`) is no construction: it arms the guard,
+// and a later fault is its cascade (review reproducers ~/.cache/scrml/review/s490-2406rev/extra2.json
+// `y-waiting-promise-fault`, extra3.json `w-waiting-promise-null`; mutant R4 — any word before it — survived).
+describe("s490-analyze-n — a type-position `Promise` after an identifier is no construction", () => {
+  test("`p: waiting Promise<int>` then `1 +;` / `null`: one report, E-META-001 at `Promise`", () => {
+    expect(shown(M("  function g(p: waiting Promise<int>) -> int { return 1; }\n  const a = 1 +;"))).toEqual([META + "@Promise"]);
+    expect(shown(M("  function g(p: waiting Promise<int>) -> int { return 1; }\n  const a = null;"))).toEqual([META + "@Promise"]);
+  });
+});

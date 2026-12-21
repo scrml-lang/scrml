@@ -4432,11 +4432,13 @@ ${
                 // a type-position `Promise` (no construction): E-META-001 too, and it arms the guard
                 faulted = true;
                 ds = ds.concat([metaFreeNameRecode(d)]);
-            } else if (d.code == "E-LOGIC-EXECUTABLE-SINK" && notInCode(d)) {
-                // (an eight-character sink report that is no construction's — parseNew makes none other;
-                // kept as it was: E-META-001, arming nothing)
-                ds = ds.concat([metaFreeNameRecode(d)]);
             } else if (metaTokenCode(d.code)) {
+                // (s490-analyze-n, #2406 review Note 2: an `E-LOGIC-EXECUTABLE-SINK && notInCode` branch stood
+                // before this one, re-coding an eight-character sink report E-META-001 and arming nothing. It was
+                // dead: the parser's only eight-character sink report is parseNew's, at the `Function` right
+                // after `new`, which namedConstructionReport takes above; the code's other parse-side report
+                // stands on a compound assignment's operator (notInCode). Removed — a sink report reaching here
+                // now takes the last branch: kept as it is, and it arms the guard, fail closed.)
                 faulted = true;
                 ds = ds.concat([newDiag("E-META-002", "invalid token in a `^{}` meta block (§22.11): " + d.message, d.file, d.span)]);
             } else {
@@ -4464,7 +4466,10 @@ ${
     // it is the word `new`. A type-position `Promise` (`p: Promise<int>`) never follows `new`; a sink's other
     // parse-side report stands on an operator. Not by message: a re-coded report's message is the free
     // name's, the same for a type-position `Promise` (metaFreeNameRecode). A report no token of this run
-    // spans is no construction here (it arms the guard, as before: fail closed).
+    // spans, or whose token does not follow the word `new`, is no construction here: metaBodyErrors's later
+    // branches take it, and each arms the guard (E-PROMISE-NOT-IN-SCRML at a type-position `Promise`, re-coded
+    // E-META-001; any other code kept as it is) — fail closed. (s490-analyze-n, #2406 review Note 2: this said
+    // "as before", but before s490-parse-k a sink report was re-coded and armed nothing.)
     fn namedConstructionReport(toks: PTok[], d: Diag) -> boolean {
         const c: string = d.code;
         if (c != "E-PROMISE-NOT-IN-SCRML" && c != "E-LOGIC-EXECUTABLE-SINK" && c != "E-META-001") return false;
