@@ -1216,7 +1216,9 @@ export async function runBootstrapConformance(
  */
 export const UNSUPPORTED_FEATURE_RULES: ReadonlyArray<[RegExp, string | ((m: RegExpExecArray) => string)]> = [
   // §57 wire codec of a client → server call
-  [/^a client call of `[^`]*`: the client decodes the server's answer strictly/, "wire:server-fn-return-untyped"],
+  // (two causes: a function with no `return` at all, and one whose returned value's type is not proven)
+  [/^a client call of `[^`]*`: the client decodes the server's answer strictly.*its returns do not prove one \(it has no `return`\)/, "wire:server-fn-no-return"],
+  [/^a client call of `[^`]*`: the client decodes the server's answer strictly/, "wire:server-fn-return-unproven"],
   [/^a client call of `[^`]*`, whose parameters are not all typed/, "wire:server-fn-param-untyped"],
   [/^a client call of the server function `[^`]*` \(§19\.9\.10\) stands in a `defer` body/, "defer:server-call"],
   [/^a call of `[^`]*`, which waits for the server .* stands in a lambda/, "await:combinator"],
