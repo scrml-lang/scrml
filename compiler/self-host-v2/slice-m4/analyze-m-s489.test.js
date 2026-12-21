@@ -358,3 +358,50 @@ describe("s490-analyze-n r1 LOW-1: a nested binder named like an inert namespace
     cut("        const m = Math?.max(1, 2);\n        const M = Math;");
   });
 });
+
+// ---- s490-analyze-n r1: the #2413 review's LOW-2 + LOW-3 — one class rule ---------------------------------------------
+// LOW-2 — a root's READ step reached a value position through a wrapper the chain walk does not follow:
+//         `(c ? Object.keys : Object.values)[k]`, `[Object.keys][0][k]`, `{ f: Object.keys }.f[k]` (r10–r14) — the
+//         function's `constructor` is `Function`. A step from a root is now a READ only where it is CALLED (directly,
+//         or by its own `.call` / `.apply`); uncalled, the root goes unmatched and cuts (calledRead).
+// LOW-3 — `valueOf` took an inert namespace as a use, but returns the namespace itself: `const M = Math.valueOf();
+//         M[k]`, `Math["valueOf"]()`, `Math?.valueOf()`, `String.valueOf()` (r01–r03, r17). It is no use now (inertUse).
+// Review probes ~/.cache/scrml/review/s490-2413rev/p. Over-cuts (fail closed, message-level): an uncalled read
+// (`const f = Object.keys`), `.bind`.
+describe("s490-analyze-n r1 LOW-2 + LOW-3: a root's read counts only where called; `valueOf` is no use of an inert namespace", () => {
+  const SIG = "function one(k: string, c: boolean) -> int";
+  test("LOW-2: a read step in a ternary (r10, r13), a tape (r11), a literal (r12); `prototype.toString` in a ternary (r14)", () => {
+    cut("        const C = (c ? Object.keys : Object.values)[k];", SIG);
+    cut("        const C = (c ? Object.keys : Object.keys)[k];", SIG);
+    cut("        const C = [Object.keys][0][k];", SIG);
+    cut("        const C = { f: Object.keys }.f[k];", SIG);
+    cut("        const C = (c ? Object.prototype.toString : Object.keys)[k];", SIG);
+  });
+  test("LOW-3: `valueOf` on an inert namespace (r01, r02), by a string key (r03), in an optional chain (r17)", () => {
+    cut("        const M = Math.valueOf();\n        const C = M[k];");
+    cut("        const S = String.valueOf();\n        const C = S[k];");
+    cut("        const M = Math[\"valueOf\"]();\n        const C = M[k];");
+    cut("        const M = Math?.valueOf();\n        const C = M[k];");
+  });
+  test("an uncalled read balances nothing: `Object.prototype.toString` held, beside a bare `Object` (R14, called once)", () => {
+    cut("        const t = Object.prototype.toString.call(o);\n        const O = Object;");
+    cut("        const f = Object.keys;");
+    cut("        const f = Object.keys.bind(o);");
+  });
+  test("a read step is from a ROOT: `k.is(\"a\")` beside a bare `Object` balances nothing", () => {
+    cut("        const t = k.is(\"a\");\n        const O = Object;");
+  });
+  test("control: a read called directly, by a string key, through `.call` / `.apply`, in an optional chain", () => {
+    kept("        const ks = Object.keys(o);");
+    kept("        const ks = Object[\"keys\"](o);");
+    kept("        const ks = Object.keys.call(o, o);");
+    kept("        const t = Object.prototype.hasOwnProperty.apply(o, [\"a\"]);");
+    kept("        const t = Object.prototype.toString(o);");
+    kept("        const ks = Object?.keys(o);");
+  });
+  test("control: an inert namespace's named steps, called or not (`Math.max(1, 2)`, `Math.PI`, `JSON.stringify(o)`)", () => {
+    kept("        const n = Math.max(1, 2);");
+    kept("        const p = Math.PI;");
+    kept("        const s = JSON.stringify(o);");
+  });
+});

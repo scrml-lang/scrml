@@ -21013,6 +21013,10 @@ ${
     //     field — L1). A step named `constructor` (`o.constructor` — `Object`, for a literal) is a root too.
     //     A READ is a member step taken FROM a root (`Object.keys`), or the presence test an optional chain makes
     //     of one (`Object?.keys(o)` reads `Object` twice: the test and the step — L3).
+    //     s490-analyze-n r1 (#2413 review LOW-2 / LOW-3): a step is a READ only where it is CALLED (calledRead) —
+    //     `Object.keys(o)`, `Object.prototype.toString.call(o)`. Uncalled, it is a function value: `(c ? Object.keys :
+    //     Object.values)[k]`, `[Object.keys][0][k]`, `{ f: Object.keys }.f[k]` reach its `constructor` (`Function`)
+    //     through a wrapper whose steps chainHasRoot does not follow, so the root goes unmatched and cuts.
     //     s490-analyze-m-r1 (#2399 review LOW-1): a step from a root is a READ only when its member writes nothing
     //     and returns no root (rootReadStep's list); any other step — `valueOf` (returns `Object` itself), `freeze`
     //     (returns its argument), `prototype` (its `constructor` is `Object`), `getOwnPropertyDescriptor` (its
@@ -21024,7 +21028,8 @@ ${
     //     `Math[k]` may be `Math["constructor"]`, i.e. `Object`; `Array[k].push.call(o, …)` is
     //     `Array.prototype.push`; `JSON.parse(s)[k]`, a plain object's `constructor`).
     //     s490-analyze-n (#2399 r1 review LOW-2, NIT-2): `__proto__` is such a step too; a bare read of such a name
-    //     that no named step, call or presence test takes (`const M = Math`, `[Math]`, `c ? Math : JSON`,
+    //     that no named step (other than `valueOf` — r1, #2413 review LOW-3: `Math.valueOf()` is `Math`), call or
+    //     presence test takes (`const M = Math`, `[Math]`, `c ? Math : JSON`,
     //     `{ m: Math }`) cuts (inertHere — the namespace is then a value under another name); and a computed or
     //     `__proto__` step anywhere downstream of a root cuts (rootEscape: `Object.keys[k]`, `Object.keys(o)[k]`,
     //     `Reflect.has[k]`, `Object.prototype.toString[k]`, `Object.keys.__proto__[k]`).
@@ -21052,16 +21057,17 @@ ${
             if (isRootNode(env, e, top, inner)) roots = roots + 1;
             const v: SinkView = sinkView(e);
             const ro: AExpr | not = v.obj;
-            if ((v.kind == 2 || v.kind == 3) && ro is given && isRootNode(env, ro, top, inner) && rootReadStep(lastStep(e))) reads = reads + 1;
-            if ((v.kind == 2 || v.kind == 3) && ro is given && protoRead(env, ro, lastStep(e), top, inner)) reads = reads + 1;
+            if (v.kind == 9 && ro is given && calledRead(env, ro, top, inner)) reads = reads + 1;
             if ((v.kind == 2 || v.kind == 3) && inertHostName(chainBase(e)) && inertEscape(lastStep(e))) c = objCutAll(c);
             if ((v.kind == 2 || v.kind == 3) && ro is given && rootEscape(lastStep(e)) && chainHasRoot(env, ro, top, inner)) c = objCutAll(c);
             if (v.kind == 1 && inertHere(env, v.name, top, inner)) inerts = inerts + 1;
             // (a string key is a named step: `Math["max"]` is `Math.max`; a computed key is an escape — calleeChain.
-            // The escape test answers alike dropped — own mutant N10, equivalent: an escape step on a chain based on
-            // the bare name cuts every field already, the inertEscape line above; it is kept so the count says the rule.)
+            // Of inertUse's test, the escape half answers alike dropped — own mutant N10, equivalent: an escape step on a
+            // chain based on the bare name cuts every field already, the inertEscape line above; it is kept so the
+            // count says the rule; so does testing rootEscape in its place — review mutant O6, equivalent, the same line.
+            // The `valueOf` half is not: `Math.valueOf()` is `Math` again, under another name.)
             if ((v.kind == 2 || v.kind == 3 || v.kind == 9) && ro is given && sinkView(ro).kind == 1 && inertHere(env, sinkView(ro).name, top, inner)
-                && (v.kind == 9 || !inertEscape(lastStep(e)))) inertUses = inertUses + 1;
+                && (v.kind == 9 || inertUse(lastStep(e)))) inertUses = inertUses + 1;
             const ot: AExpr | not = optChainTested(e);
             if (ot is given && isRootNode(env, ot, top, inner)) reads = reads + 1;
             if (ot is given && sinkView(ot).kind == 1 && inertHere(env, sinkView(ot).name, top, inner)) inertUses = inertUses + 1;
@@ -21173,6 +21179,39 @@ ${
         if (rr is not) return false;
         return isRootNode(env, rr, top, inner);
     }
+
+    // s490-analyze-n r1 (#2413 review LOW-2 / LOW-3) — `f`, a call's callee, is a root's READ step CALLED: a step
+    // from a root that rootReadStep lists (`Object.keys(o)`, `Object["keys"](o)`, `globalThis.Object.keys(o)`) or
+    // protoRead's (`Object.prototype.toString(…)`), called directly or by its own `.call` / `.apply`
+    // (`Object.prototype.hasOwnProperty.call(o, "a")`) — each gives a string, a boolean or the argument's own keys /
+    // values. Any other occurrence of such a step — a value in a ternary, a tape, a literal, an argument, `.bind` —
+    // is the function itself, whose `constructor` is `Function`, and balances nothing (objCutBlock `roots` >
+    // `reads`, fail closed: over-cuts only, e.g. `Object.keys.bind(o)(o)`).
+    fn calledRead(env: Env, f: AExpr, top: string[], inner: string[]) -> boolean {
+        if (rootRead(env, f, top, inner)) return true;
+        const fv: SinkView = sinkView(f);
+        if (fv.kind != 2 && fv.kind != 3) return false;
+        const m: string = lastStep(f);
+        if (m != "call" && m != "apply") return false;
+        const fo: AExpr | not = fv.obj;
+        if (fo is not) return false;
+        return rootRead(env, fo, top, inner);
+    }
+
+    // A step from a root that rootReadStep lists, or protoRead's step from `X.prototype` (calledRead).
+    fn rootRead(env: Env, f: AExpr, top: string[], inner: string[]) -> boolean {
+        const fv: SinkView = sinkView(f);
+        if (fv.kind != 2 && fv.kind != 3) return false;
+        const fo: AExpr | not = fv.obj;
+        if (fo is not) return false;
+        if (isRootNode(env, fo, top, inner) && rootReadStep(lastStep(f))) return true;
+        return protoRead(env, fo, lastStep(f), top, inner);
+    }
+
+    // s490-analyze-n r1 (#2413 review LOW-3) — a named step that takes an inert host namespace as inert (objCutBlock
+    // `inertUses`): no escape (inertEscape), and not `valueOf`, which returns the namespace itself (`Math.valueOf()`,
+    // `Math["valueOf"]()`, `Math?.valueOf()` — `Math` again, under another name: `const M = Math.valueOf(); M[k]`).
+    fn inertUse(m: string) -> boolean { return !inertEscape(m) && m != "valueOf"; }
 
     // The bare name a member chain is based on, through member steps, index steps and calls (`JSON.parse(s)[k]` →
     // `JSON`); "" when the base is no bare name.
