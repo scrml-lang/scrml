@@ -4436,9 +4436,11 @@ ${
                 // (s490-analyze-n, #2406 review Note 2: an `E-LOGIC-EXECUTABLE-SINK && notInCode` branch stood
                 // before this one, re-coding an eight-character sink report E-META-001 and arming nothing. It was
                 // dead: the parser's only eight-character sink report is parseNew's, at the `Function` right
-                // after `new`, which namedConstructionReport takes above; the code's other parse-side report
-                // stands on a compound assignment's operator (notInCode). Removed — a sink report reaching here
-                // now takes the last branch: kept as it is, and it arms the guard, fail closed.)
+                // after `new`, which namedConstructionReport takes above — in the body's own run by its span,
+                // in a markup slot's or attribute's run by its message (r1, #2413 review MED-1: before r1 that
+                // case reached the removed branch); the code's other parse-side report stands on a compound
+                // assignment's operator (notInCode). Removed — a sink report reaching here now takes the last
+                // branch: kept as it is, and it arms the guard, fail closed.)
                 faulted = true;
                 ds = ds.concat([newDiag("E-META-002", "invalid token in a `^{}` meta block (§22.11): " + d.message, d.file, d.span)]);
             } else {
@@ -4466,7 +4468,9 @@ ${
     // it is the word `new`. A type-position `Promise` (`p: Promise<int>`) never follows `new`; a sink's other
     // parse-side report stands on an operator. Not by message: a re-coded report's message is the free
     // name's, the same for a type-position `Promise` (metaFreeNameRecode). A report no token of this run
-    // spans, or whose token does not follow the word `new`, is no construction here: metaBodyErrors's later
+    // spans is told by parseNew's message instead (see below: a markup slot's construction). A report whose
+    // token does not follow the word `new`, or that no token spans and that carries no construction message,
+    // is no construction here: metaBodyErrors's later
     // branches take it, and each arms the guard (E-PROMISE-NOT-IN-SCRML at a type-position `Promise`, re-coded
     // E-META-001; any other code kept as it is) — fail closed. (s490-analyze-n, #2406 review Note 2: this said
     // "as before", but before s490-parse-k a sink report was re-coded and armed nothing.)
@@ -4485,7 +4489,13 @@ ${
             }
             k = k + 1;
         }
-        return false;
+        // s490-analyze-n r1 (#2413 review MED-1): no token of this run spans the report — the construction
+        // stands in a markup slot or attribute (`<div>${new Function("x")}</div>`), which is lexed in a run of
+        // its own. Told then by parseNew's own message (constructionReport): newPromiseMsg / newFunctionMsg are
+        // made nowhere else (a type-position `Promise` is promiseTypeMsg), so the report is re-coded E-META-001
+        // and arms nothing, as the same construction written directly in the body. A nested body's re-coded
+        // E-META-001 carries the free name's message, which a type-position `Promise` shares: not taken.
+        return c != "E-META-001" && constructionReport(d);
     }
 
     // s475 (slice S3b) — `<#id>`, a reference by id (SPEC §6.7.7 Properties:
