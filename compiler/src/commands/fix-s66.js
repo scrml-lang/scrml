@@ -2288,8 +2288,7 @@ function rawArmPatternTexts(arm) {
     pieces.push(...ps);
   }
   const out = [];
-  for (let pi = 0; pi < pieces.length; pi++) {
-    const piece = pieces[pi];
+  for (const piece of pieces) {
     let parsed = null;
     try { parsed = parseMatchArm(piece.replace(/^\|\s*(?=(?:_|else)\b)/, "")); } catch { parsed = null; }
     if (parsed && typeof parsed.binding === "string") out.push(parsed.binding);
@@ -2299,13 +2298,14 @@ function rawArmPatternTexts(arm) {
     try { toks = armTokens(piece); } catch { toks = null; }
     if (toks) for (const t of toks) if (t.text === ":>" || t.text === "=>" || t.text === "->") { lex = t.start; break; }
     if (!raw || lex < 0) { out.push(piece); continue; }
-    // s490-fix-s66-fu4 (#2368 r6 Candidate D): a parenthesized head before `=>` is an ARM's head — a §18.19
-    // `product-pattern` (`match (s, t) { (.Some(v), _) => v }` binds `v`: its grammar admits `:>` / `=>` / `->`
-    // alike), or a malformed arm whose binders are undecided (`match s { (v, _) => 1 }` — fail closed) — EXCEPT
-    // where impl#1's split cut an arm's BODY off its arrow: a lambda there (`.A => (v) => v + 1` splits as
-    // `.A =>` + `(v) => v + 1`) is that arm's body, and its `(v)` an arrow function's parameter list — legal (S488
-    // Q3), not read. That is exactly a piece whose PREVIOUS piece ends at its arrow (an empty body).
-    if (/^\s*\(/.test(piece) && piece.startsWith("=>", lex) && pi > 0 && /(?::>|=>|->)\s*$/.test(pieces[pi - 1])) continue;
+    // s490-fix-s66-fu4 (#2368 r6 Candidate D): a parenthesized head before `=>` reads like any other — it is an
+    // ARM's head: a §18.19 `product-pattern` (`match (s, t) { (.Some(v), _) => v }` binds `v`; its grammar admits
+    // `:>` / `=>` / `->` alike), or a malformed one whose binders nothing decides (`match s { (v, _) => 1 }` —
+    // fail closed). (It was skipped as "an arrow function's parameter list, S488 Q3". No lambda reaches here: a
+    // raw arm text is an arm list, and the one lambda impl#1's split cuts off an arm body as a piece of its own —
+    // a single-name `(v) => …`, `.A => (v) => v + 1` splitting as `.A =>` + `(v) => v + 1` — is LOWERED by impl#1
+    // as a wildcard arm binding `v` (`parseMatchArm`), read above already. A lambda outside a match is never an
+    // arm text, so S488 Q3's parameters stay writable.)
     out.push(piece.slice(0, Math.max(raw.index, lex)));
   }
   return out;
