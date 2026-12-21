@@ -153,7 +153,8 @@ describe("a callee with two refusals: one E-META-001, with the first refusal's m
   });
 });
 
-// ---- NIT: the E-COMPONENT-035 residual (recorded in g-boot-new-meta-free-callee-s489) ----
+// ---- NIT: the E-COMPONENT-035 residual (recorded in g-boot-new-meta-free-callee-s489; its own OPEN gap since
+// s490-parse-k: g-boot-new-component-child-035-s490) ----
 describe("RESIDUAL (recorded): a component's `^{ }` child holding a construction is not also E-COMPONENT-035", () => {
   const C = (b) => P(`\${\n  const Foo = <div>x</div>;\n}\n<Foo>^{ ${b} }</Foo>`);
   test("`<Foo>^{ const d = new Date(); }</Foo>` — E-META-001 at `Date`, no E-COMPONENT-035", () => {

@@ -7,34 +7,34 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2107 of 2107 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2110 of 2110 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1032 | 49.0% |
+| PASS | 1034 | 49.0% |
 | CODES-ONLY | 0 | 0.0% |
 | FAIL | 48 | 2.3% |
 | LEGACY | 0 | 0.0% |
-| NOT-TWINNED | 557 | 26.4% |
-| UNSUPPORTED | 470 | 22.3% |
+| NOT-TWINNED | 559 | 26.5% |
+| UNSUPPORTED | 469 | 22.2% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1080; of those, 1032 hold (95.6%). Runtime half executed on the bootstrap for 353 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1082; of those, 1034 hold (95.6%). Runtime half executed on the bootstrap for 355 case(s).
 
-- **Vacuous** passes: 20 of 1032 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1012**.
+- **Vacuous** passes: 20 of 1034 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1014**.
 - FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 15 of 48; the other 33 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
-UNSUPPORTED by reason: bootstrap-unsupported 470.
+UNSUPPORTED by reason: bootstrap-unsupported 469.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1004** — PASS 609 · FAIL 30 · UNSUPPORTED 365. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **1003** — PASS 609 · FAIL 30 · UNSUPPORTED 364. Twin holds 609 (non-vacuous 594). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
-NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
+NOT-TWINNED by reason (559 cases; a case counts once per distinct reason):
 
 - 107 — component-const: component `…` (structural rewrite — §66.15; hand-migrate)
 - 91 — rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
@@ -47,8 +47,8 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 - 21 — unwrap-logic: top-level `…` holding a legacy declaration also holds a `…` statement, which impl#1 reads differently outside `…` (S441), and the block cannot be split around the declarations (its statements cannot be placed) — not unwrapped
 - 17 — spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
 - 12 — engine-simple: engine surface beyond the simple rule: accepts (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
+- 12 — program-wrap: a `…` the front end does not recognize as the root (malformed source)
 - 12 — rhs-decl: `…` — an instance of the state type `…` (§52), not a `…` cell: no §66.21 rule rewrites it (left untouched)
-- 11 — program-wrap: a `…` the front end does not recognize as the root (malformed source)
 - 10 — engine-simple: engine surface beyond the simple rule: derived (O5-ruled surface, RULED S435 — no `…` rule yet, §66.21)
 - 10 — rhs-decl: empty `…` needs an element type (CTX — O35)
 - 8 — rhs-decl: anonymous record type annotation (no §66 spelling — a named `…` is owed)
@@ -123,6 +123,7 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 - 1 — program-wrap: the restructured file does not parse to one top-level `…` (malformed source) — not restructured, no `…` unwrapped
 - 1 — rhs-decl: cell `…` (line 2): a declaration of `…` may be hidden inside the text of the statement at line 7 — impl#1 holds it as text, and read as code it may declare `…` (in a block / function body: a local named like the cell, SPEC §6.1.3 E-NAME-COLLIDES-STATE); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare `…`; if it does not declare `…` (it is in a string or comment), convert this cell by hand; every declaration left untouched
 - 1 — rhs-decl: cell `…` (line 2): a declaration of `…` may be hidden inside the text of the statements at lines 3, 6 — impl#1 holds each as text, and read as code it may declare `…` (in a block / function body: a local named like the cell, SPEC §6.1.3 E-NAME-COLLIDES-STATE); the tool cannot tell which reading impl#1 uses, so it is refused rather than rewritten by guess — rename it if it does declare `…`; if it does not declare `…` (it is in a string or comment), convert this cell by hand; every declaration left untouched
+- 1 — rhs-decl: cell `…` (line 5) beside a local of its name in a block / function body (line 5: a match / error-arm binder) — a local named like a cell in scope is a compile error (SPEC §6.1.3: E-NAME-COLLIDES-STATE; S473 D14); rename the local — every declaration left untouched
 - 1 — rhs-decl: declaration at the root of a file with no `…` (its §66 opener would be free-text there)
 - 1 — rhs-decl: declaration in a free-text markup body (not a program / page / channel / db / theme item body — §66.2.5)
 - 1 — rhs-decl: declaration inside a function / engine body
@@ -179,8 +180,8 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 | api | 10 | · | · | · | · | · | 10 | · | · |
 | apply | 7 | 6 | · | · | · | · | 1 | · | · |
 | attr-executable-sink | 28 | 12 | · | · | · | 11 | 5 | · | · |
-| auth | 65 | 12 | · | 1 | · | 16 | 36 | · | · |
-| block-grammar | 15 | 12 | · | 2 | · | 1 | · | · | · |
+| auth | 65 | 12 | · | 1 | · | 17 | 35 | · | · |
+| block-grammar | 17 | 13 | · | 2 | · | 2 | · | · | · |
 | body-top | 51 | 43 | · | 1 | · | 3 | 4 | · | · |
 | capability | 12 | 7 | · | · | · | · | 5 | · | · |
 | channel | 49 | 19 | · | 7 | · | 8 | 15 | · | · |
@@ -224,7 +225,7 @@ NOT-TWINNED by reason (557 cases; a case counts once per distinct reason):
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 19 | 19 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 26 | 18 | · | 2 | · | 4 | 2 | · | · |
+| parse-syntax | 27 | 19 | · | 2 | · | 4 | 2 | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
@@ -418,7 +419,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1032)
+### PASS / CODES-ONLY (1034)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -455,6 +456,7 @@ none
 - `block-grammar/block-047-closed-brace-neg` — PASS · TWIN · VACUOUS
 - `block-grammar/block-050-value-slash-brace-neg` — PASS
 - `block-grammar/block-ctx-001-closed-raw-content-neg` — PASS · TWIN
+- `block-grammar/brace-in-string-close-rt` — PASS
 - `block-grammar/s469-statement-needs-semicolon-neg` — PASS · TWIN
 - `block-grammar/script-001-bound-src-pos` — PASS
 - `block-grammar/script-001-case-insensitive-pos` — PASS
@@ -1218,6 +1220,7 @@ none
 - `parse-syntax/e-syntax-042-null-value-position-pos` — PASS · TWIN
 - `parse-syntax/from-server-names-rt` — PASS · TWIN
 - `parse-syntax/keyword-named-member-rt` — PASS · TWIN
+- `parse-syntax/logic-string-identity-escape-rt` — PASS
 - `parse-syntax/notin-arguments` — PASS
 - `parse-syntax/notin-delete` — PASS
 - `parse-syntax/notin-dynamic-key-computed` — PASS
@@ -1453,7 +1456,7 @@ none
 - `type-state-codes/e-type-any-forbidden-pos` — PASS · TWIN
 - `type-state-codes/e-type-lifecycle-on-engine-cell-neg` — PASS · TWIN · VACUOUS
 
-### UNSUPPORTED (470)
+### UNSUPPORTED (469)
 
 - `api/api-base-missing-neg` — bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
 - `api/api-clean-pos` — twin · bootstrap-unsupported: `<api>` is a scrml structural element (§60), not an HTML element (§4.15, §24.4) — it is not in the bootstrap
@@ -1477,7 +1480,6 @@ none
 - `auth/async-fn-escapes-destructured-scheduler-obj-neg` — twin · bootstrap-unsupported: `scrml:auth` is a server-only stdlib module (§12.2 Trigger 3: its implementation reaches a host API no browser has, or it handles a credential). Calling one of its bindings SHALL place the calling fun
 - `auth/async-fn-escapes-forof-scheduler-neg` — twin · bootstrap-unsupported: `scrml:auth` is a server-only stdlib module (§12.2 Trigger 3: its implementation reaches a host API no browser has, or it handles a credential). Calling one of its bindings SHALL place the calling fun
 - `auth/async-fn-escapes-local-scheduler-neg` — twin · bootstrap-unsupported: `scrml:auth` is a server-only stdlib module (§12.2 Trigger 3: its implementation reaches a host API no browser has, or it handles a credential). Calling one of its bindings SHALL place the calling fun
-- `auth/async-fn-escapes-scheduler-x02-strip-server-neg` — twin · bootstrap-unsupported: `scrml:auth` is a server-only stdlib module (§12.2 Trigger 3: its implementation reaches a host API no browser has, or it handles a credential). Calling one of its bindings SHALL place the calling fun
 - `auth/async-fn-escapes-scheduler-x04-blk-server-neg` — twin · bootstrap-unsupported: `scrml:auth` is a server-only stdlib module (§12.2 Trigger 3: its implementation reaches a host API no browser has, or it handles a credential). Calling one of its bindings SHALL place the calling fun
 - `auth/auth-001-neg` — twin · bootstrap-unsupported: a client call of `logEdit`: the client decodes the server's answer strictly against the function's success type (§57.4, S451 R10), and `logEdit` declares none and its returns do not prove one (it has 
 - `auth/auth-001-pos` — twin · bootstrap-unsupported: this body-top statement runs a `?{}` query — client code that does server work is split around it (§19.9.5), and the body split arrives with unit U1d. Until then: put the query in a function
@@ -1926,7 +1928,7 @@ none
 - `type-state-codes/e-value-function-stored-neg` — twin · bootstrap-unsupported: `map literal [k: v]` (§59) is not in the bootstrap yet; it is refused here by name rather than misread — maps (§59, O44) are not in the bootstrap
 - `type-state-codes/e-value-function-stored-pos` — twin · bootstrap-unsupported: `twice` (a function named without a call) stands where the bootstrap does not build a function value — a function value may be bound (`const f = …` / `let f = …`, or `f = …` to such a local), passed a
 
-### NOT-TWINNED (557)
+### NOT-TWINNED (559)
 
 - `attr-executable-sink/component-prop-substituted-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate)
 - `attr-executable-sink/event-attr-interp-neg` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
@@ -1939,6 +1941,7 @@ none
 - `attr-executable-sink/undeclared-attr-on-attr-lift-listener-pos` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `attr-executable-sink/undeclared-attr-srcdoc-each-lift-neg` — not mechanical: component-const: component `const X = <root …>` (structural rewrite — §66.15; hand-migrate) · rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
 - `attr-executable-sink/url-data-scheme-runtime-guard` — not mechanical: rhs-decl: array of non-scalar / mixed elements needs a type (CTX — O35)
+- `auth/async-fn-escapes-scheduler-x02-strip-server-neg` — not mechanical: rhs-decl: cell `verdict` (line 5) beside a local of its name in a block / function body (line 5: a match / error-arm binder) — a local named like a cell in scope is a compile error (SPEC §6.1.3: E-NAME-COLLIDES-STATE; S473 D
 - `auth/auth-002-neg` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@doubleCount` has a use whose type is n
 - `auth/auth-002-pos` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@doubleCount` has a use whose type is n
 - `auth/auth-003-neg` — not mechanical: spaced-state-opener: legacy state-object opener — no §66 fix rule rewrites it (§4.2/§4.3; INTERIM, g-boot-spaced-state-opener-s478)
@@ -1956,6 +1959,7 @@ none
 - `auth/w-serverload-ungated-neg` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `orders` impl#1's front end did not surface as a declaration (left untouched)
 - `auth/w-serverload-ungated-pos` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source) · rhs-decl: legacy declaration of `products` impl#1's front end did not surface as a declaration (left untouched)
 - `block-grammar/block-ctx-001-unterminated-raw-content-pos` — not mechanical: program-wrap: the restructured file does not parse to one top-level `<program>` (malformed source) — not restructured, no `${}` unwrapped
+- `block-grammar/brace-in-string-open-rt` — not mechanical: program-wrap: a `<program>` the front end does not recognize as the root (malformed source)
 - `body-top/channel-prose-rejected` — not mechanical: rhs-decl: written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)
 - `body-top/does-nothing-rejected` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@c1` has a use whose type is not mechan
 - `body-top/no-effect-statement-rejected` — not mechanical: rhs-decl: untyped `int`-valued cell (§66.3) that impl#1 runs as a JS number — `:int` or `:number` is decided from its uses (S486 ruling), and here `int` vs `number` is not mechanical: `@count` has a use whose type is not mec

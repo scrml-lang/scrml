@@ -1,0 +1,10 @@
+// #2334 — a `}` inside a string literal in a bare top-level function body is string content.
+<program>
+
+  function f() { return "a } b"; }
+  function g() { return 'c } d'; }
+
+<p id="f">${f()}</p>
+<p id="g">${g()}</p>
+
+</program>

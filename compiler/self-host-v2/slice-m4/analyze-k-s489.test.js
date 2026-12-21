@@ -219,8 +219,10 @@ describe("r1: the reflection writes and a string key (V1 / V2 / V3)", () => {
     reflectCut(`Reflect.set(o, "a", [1])`);
     reflectCut(`Reflect.defineProperty(o, "a", { value: [1] })`);
   });
-  test("control: a reflection READ (`Reflect.get`) cuts nothing — `o.a[k] = 1` is still the held literal's write", () => {
-    expect(pairs(FN(`        const o = { a: { b: 1 } };\n        const z = Reflect.get(o, "a");\n        o.a[k] = 1;`))).toContain(DK + " @[k]");
+  test("control: a reflection READ (`Reflect.ownKeys`) cuts nothing — `o.a[k] = 1` is still the held literal's write", () => {
+    // s490-analyze-m-r1 (#2399 review LOW-1): was `Reflect.get(o, "a")`, which now cuts — `Reflect.get(x, key)` is a
+    // keyed read (`Reflect.get(o, "constructor")` is `Object`), so its step is no read (analyze.scrml rootReadStep)
+    expect(pairs(FN(`        const o = { a: { b: 1 } };\n        const z = Reflect.ownKeys(o);\n        o.a[k] = 1;`))).toContain(DK + " @[k]");
   });
   test("V3: a string-key write `o[\"a\"] = …` cuts only `a` — `o.c` is still followed (control), `o.a` is not", () => {
     const keep = FN(`        const o = { a: { b: 1 }, c: { d: 1 } };\n        o["a"] = [1];\n        o.c[k] = 1;`);
