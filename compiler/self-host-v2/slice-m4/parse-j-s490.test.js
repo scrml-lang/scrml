@@ -135,6 +135,12 @@ describe("LOW-4 — every construction in a body is judged: in a computed key, i
   test("outside a `^{ }` body a slot's construction is unchanged: E-NEW", () => {
     expect(shown(L("  function f() -> string { const a = `${new Date()}`; return a; }"))).toEqual([NEW + "@new"]);
   });
+  test("outside a body the template stays a placeholder: no type judgment of it (`const n: int = `${new Date()}``)", () => {
+    // (were the template kept there, its `string` type would be judged against `int`: E-TYPE-031 — a
+    // second report of a value the construction never made)
+    expect(shown(L("  function f() -> int { const n: int = `${new Date()}`; return n; }"))).toEqual([NEW + "@new"]);
+    expect(shown(P("<s:int=`${new Date()}`/>")).filter((c) => c.startsWith("E-TYPE"))).toEqual([]);
+  });
 });
 
 // ---- the two #2393 r1 survivors O1 (above) and O10: the construction's message is its FIRST refusal's ----
