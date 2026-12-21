@@ -1,0 +1,12 @@
+import { redirect } from 'scrml:reply';
+<program>
+
+type Op:enum = {
+  Go
+}
+
+<endpoint path="/go" method="POST" accepts=Op>
+  <Go : redirect("/elsewhere", 200)>
+</endpoint>
+
+</program>

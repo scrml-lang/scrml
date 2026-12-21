@@ -1,0 +1,7 @@
+// S490 C1 — `\q` is `q` in a logic string (§7.2) but E-PARSE-001 in a quoted attribute value (§5.2).
+<program>
+
+<p id="logic" title=("a\qb")>logic</p>
+<p id="quoted" title="a\qb">quoted</p>
+
+</program>

@@ -1,0 +1,34 @@
+{
+  "id": "reply-header-crlf",
+  "description": "§41.23 A6 — a CR / LF in a literal header value (a header-injection attempt, `\"a\\r\\nSet-Cookie: x=1\"`) is E-REPLY-HEADER-CRLF at compile time.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A6: \"CR/LF a compile error in a literal, a runtime refusal otherwise\" — \"A CR or LF in a literal header name or value … is `E-REPLY-HEADER-CRLF`\". The value is a logic string, so `\\r\\n` are JavaScript escapes (§7.2, S490 C1) and the literal holds a real CR LF. The injected `Set-Cookie` text is a value, not a header, so it is not E-REPLY-HEADER-OWNED.",
+  "expect": {
+    "codes": [
+      "E-REPLY-HEADER-CRLF"
+    ],
+    "codeCounts": {
+      "E-REPLY-HEADER-CRLF": 1
+    },
+    "notCodes": [
+      "E-REPLY-HEADER-OWNED"
+    ],
+    "severity": {
+      "E-REPLY-HEADER-CRLF": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-HEADER-CRLF' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-HEADER-CRLF",
+          "severity:code 'E-REPLY-HEADER-CRLF' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

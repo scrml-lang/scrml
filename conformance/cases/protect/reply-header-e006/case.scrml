@@ -1,0 +1,14 @@
+import { redirect } from 'scrml:reply';
+<program db="app.db">
+  <schema>
+    ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
+  </schema>
+  <db src="app.db" protect="passwordHash" tables="users">
+    function handle(request, resolve) {
+      const u = ?{`SELECT * FROM users WHERE id = 1`}.get() !{ _ :> not };
+      if (u is not) { return resolve(request); }
+      return redirect("/x?h=" + u.passwordHash, 302);
+    }
+  </db>
+  <p>hi</p>
+</program>

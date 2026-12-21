@@ -1,0 +1,13 @@
+import { redirect } from 'scrml:reply';
+<program db="app.db">
+  <schema>
+    ?{`CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT)`}
+  </schema>
+  <db src="app.db" tables="drafts">
+    function discard(id) {
+      ?{`DELETE FROM drafts WHERE id = ${id}`}.run() !{ _ :> not };
+      return redirect("/home");
+    }
+  </db>
+  <button id="discard" onclick={ discard(1) !{ .Transport(_) :> return }; }>discard</button>
+</program>

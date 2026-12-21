@@ -1,0 +1,13 @@
+import { respond } from 'scrml:reply';
+<program db="app.db">
+  <schema>
+    ?{`CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT)`}
+  </schema>
+  <db src="app.db" tables="drafts">
+    function saveDraft(title) {
+      let row = ?{`INSERT INTO drafts (title) VALUES (${title}) RETURNING id, title`}.get() !{ _ :> not };
+      return respond(201, [{ name: "Cache-Control", value: "no-store" }], row);
+    }
+  </db>
+  <button id="save" onclick={ saveDraft("hello") !{ .Transport(_) :> return }; }>save</button>
+</program>

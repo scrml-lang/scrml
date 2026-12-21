@@ -1,0 +1,34 @@
+{
+  "id": "protect-reply-row-body-strip",
+  "description": "§41.23 / §14.8.9 — the scrml-source twin of `e-protect-005-pos`. A server function in a `protect=` file answers with `respond(200, headers, u)` (`scrml:reply`) instead of hand-building `new Response(JSON.stringify(u))`. The body is a value the COMPILER serializes, so E-PROTECT-005 does not fire, and the row is stripped at the egress sink like any returned row (I-PROTECT-STRIP-001).",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form, A5): \"A `respond`, `redirect` or `noContent` call does not trigger `E-PROTECT-005`: its body is compiler-serialized\"; \"the `body` is the compiler-emitted client-egress serializer — a row is stripped by origin (`I-PROTECT-STRIP-001`)\". The original case pins what an author-serialized body costs (E-PROTECT-005, the S405 contract); this twin pins the form that keeps status and headers in the author's hands without giving up the redaction. A 2xx status on a stub-called server function is admitted (A4), so no E-REPLY-STATUS-INTERNAL-ROUTE.",
+  "expect": {
+    "codes": [
+      "I-PROTECT-STRIP-001"
+    ],
+    "notCodes": [
+      "E-PROTECT-005",
+      "E-PROTECT-006",
+      "E-PROTECT-004",
+      "E-REPLY-STATUS-INTERNAL-ROUTE",
+      "E-REPLY-PLACEMENT"
+    ],
+    "severity": {
+      "I-PROTECT-STRIP-001": "info"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-IMPORT-006=1",
+          "missing:I-PROTECT-STRIP-001",
+          "severity:code 'I-PROTECT-STRIP-001' did not fire (expected severity info)"
+        ]
+      }
+    }
+  }
+}

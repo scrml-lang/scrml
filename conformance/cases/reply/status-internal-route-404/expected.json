@@ -1,0 +1,32 @@
+{
+  "id": "reply-status-internal-route-404",
+  "description": "§41.23 A4 — a stub-called server function answers `respond(404, [])` on one path and `respond(200, [], d)` on the other: E-REPLY-STATUS-INTERNAL-ROUTE exactly once, at the 404; the 2xx reply is admitted. The message names `fail` with an `httpStatus` variant (§19.9.2).",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A4: on the client-stub path a reply has \"a 2xx status only. INTERIM.\"; \"a `respond` whose literal status is outside 200–299 … returned on that path is `E-REPLY-STATUS-INTERNAL-ROUTE`, whose message names the capable forms: `fail` with an `httpStatus` variant for an error status (§19.9.2)\". The count pins that the 200 path is not reported.",
+  "expect": {
+    "codes": [
+      "E-REPLY-STATUS-INTERNAL-ROUTE"
+    ],
+    "codeCounts": {
+      "E-REPLY-STATUS-INTERNAL-ROUTE": 1
+    },
+    "severity": {
+      "E-REPLY-STATUS-INTERNAL-ROUTE": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-STATUS-INTERNAL-ROUTE' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "emitted:E-SCOPE-001=1",
+          "missing:E-REPLY-STATUS-INTERNAL-ROUTE",
+          "severity:code 'E-REPLY-STATUS-INTERNAL-ROUTE' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

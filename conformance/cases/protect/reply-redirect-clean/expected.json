@@ -1,0 +1,30 @@
+{
+  "id": "protect-reply-redirect-clean",
+  "description": "§41.23 / §14.8.9 — the scrml-source twin of `null-body-response-clean` and `w-protect-005-null-body-static`. A `protect=` app redirects with `redirect(\"/home\", 302)` (`scrml:reply`) from `handle()`: no protect diagnostic at all — not E-PROTECT-005 (no body, and the compiler builds it) and not W-PROTECT-005 (there is no host `Response` whose null body the runtime must recognise).",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§14.8.9: \"a `protect=` app keeps full control of STATUS and HEADERS, and gives up authoring the BODY\" — §41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) is the form for that control. `redirect` has a null body the compiler builds and knows, so the W-PROTECT-005 null-body seam does not arise in scrml source (it stays an impl#1-only row, Amendment S489). The twin sits in `handle()` (§41.23 A4: a `handle()` return takes any status), not in a stub-called server function as the originals do: there a redirect is E-REPLY-STATUS-INTERNAL-ROUTE (A4, INTERIM). `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-PROTECT-005",
+      "W-PROTECT-005",
+      "E-PROTECT-004",
+      "E-PROTECT-006"
+    ],
+    "notCodePrefixes": [
+      "E-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-IMPORT-006=1",
+          "prefix:E-IMPORT-006 (matches forbidden E-*)"
+        ]
+      }
+    }
+  }
+}

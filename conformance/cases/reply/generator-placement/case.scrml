@@ -1,0 +1,13 @@
+import { respond } from 'scrml:reply';
+<program db="app.db">
+  <schema>
+    ?{`CREATE TABLE events (id INTEGER PRIMARY KEY, kind TEXT)`}
+  </schema>
+  <db src="app.db" tables="events">
+    function* streamEvents() route="/events/stream" {
+      let rows = ?{`SELECT id, kind FROM events`}.all();
+      yield respond(200, [], rows);
+    }
+  </db>
+  <div><p>hi</p></div>
+</program>
