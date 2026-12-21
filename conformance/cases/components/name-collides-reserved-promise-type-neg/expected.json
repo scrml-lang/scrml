@@ -1,0 +1,34 @@
+{
+  "id": "components-name-collides-reserved-promise-type-neg",
+  "description": "§4.15 (S490) — a `type` declaration named `Promise` is E-NAME-COLLIDES-RESERVED, once, at the declaration — the S489 reserved-type-word rule applied to `Promise` (site 2, compared as written). Not E-PROMISE-NOT-IN-SCRML: the declaration's name is the reserved-name code only.",
+  "language-version": "1.0",
+  "spec": "§4.15, §34",
+  "provenance": "ruling:user-voice-scrml.md-S490-promise-name-reserved",
+  "rationale": "PA rec (S490 Q4): \"A user type named `Promise` — Rec: refuse it (same rule as the S489 reserved type names).\" Owner verbatim: \"all per your rec\". §4.15 S490 bullet: \"a `type` declaration named `Promise`, of any kind and in any scope, compared as written\" is `E-NAME-COLLIDES-RESERVED`.",
+  "expect": {
+    "codes": [
+      "E-NAME-COLLIDES-RESERVED"
+    ],
+    "notCodes": [
+      "E-PROMISE-NOT-IN-SCRML"
+    ],
+    "codeCounts": {
+      "E-NAME-COLLIDES-RESERVED": 1
+    },
+    "severity": {
+      "E-NAME-COLLIDES-RESERVED": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reserved-type-words-unemitted-s489",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-NAME-COLLIDES-RESERVED' fired 0 time(s), expected exactly 1",
+          "missing:E-NAME-COLLIDES-RESERVED",
+          "severity:code 'E-NAME-COLLIDES-RESERVED' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

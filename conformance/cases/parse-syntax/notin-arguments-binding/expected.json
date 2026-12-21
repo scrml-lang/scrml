@@ -1,0 +1,37 @@
+{
+  "id": "parse-syntax-notin-arguments-binding",
+  "description": "§7.2.1 (Amendment S490): `arguments` as a binding name is refused under E-ARGUMENTS-NOT-IN-SCRML, once per binding, at the bound name — a `const` in a function body, a parameter, and a `function` name: three reports. Not E-SCOPE-001 and not an emitted-JS validation error. Nominal / not yet emitted by either implementation: the bootstrap compiles all three (renaming the binding `arguments_1`; switch owed, g-boot-notin-codes-s489 extended S490); impl#1 is carried (g-js-constructs-not-rejected-with-named-codes).",
+  "language-version": "1.0",
+  "spec": "§7.2.1, §34",
+  "provenance": "ruling:user-voice-scrml.md-S490-arguments-binding-banned",
+  "rationale": "PA rec (S490 Q1): \"ban it. Strict-mode ES modules make it a SyntaxError in the emitted JS anyway; a shadowable name would make the same token refused-or-legal by scope.\" Owner verbatim: \"all per your rec\". Amendment S490 (1): \"A binding whose name is `arguments` SHALL be `E-ARGUMENTS-NOT-IN-SCRML`, reported once, at the bound name, wherever scrml binds a name\".",
+  "expect": {
+    "codes": [
+      "E-ARGUMENTS-NOT-IN-SCRML"
+    ],
+    "notCodes": [
+      "E-SCOPE-001",
+      "E-CODEGEN-INVALID-LOGIC"
+    ],
+    "codeCounts": {
+      "E-ARGUMENTS-NOT-IN-SCRML": 3
+    },
+    "severity": {
+      "E-ARGUMENTS-NOT-IN-SCRML": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-js-constructs-not-rejected-with-named-codes",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-ARGUMENTS-NOT-IN-SCRML' fired 0 time(s), expected exactly 3",
+          "emitted:E-CODEGEN-INVALID-LOGIC=1",
+          "forbidden:E-CODEGEN-INVALID-LOGIC",
+          "missing:E-ARGUMENTS-NOT-IN-SCRML",
+          "severity:code 'E-ARGUMENTS-NOT-IN-SCRML' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

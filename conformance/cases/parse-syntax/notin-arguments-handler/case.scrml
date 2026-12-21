@@ -1,0 +1,3 @@
+<program>
+    <button id="go" onclick={ const all = arguments; }>go</button>
+</program>
