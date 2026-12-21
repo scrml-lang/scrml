@@ -4410,22 +4410,32 @@ ${
                 // cascade of an earlier fault, and it arms none (`faulted` unchanged). Only the meta
                 // checker, on visiting the construction, may replace it (newMark, withoutMetaJudgedNew).
                 ds = ds.concat([d]);
-            } else if (faulted && isErr) {
-                // a cascade report of the first fault: dropped
-            } else if (d.code == "E-PROMISE-NOT-IN-SCRML") {
+            } else if (namedConstructionReport(tp.toks, d)) {
                 // s489-parse-g — §7.2.1 Amendment S489: "A `^{ }` body's free names are governed by its
                 // §22.12 allow-list: `Promise` and `arguments` there are E-META-001, which already
-                // refuses them, and these codes are not also reported" (parseNew's `new Promise`)
+                // refuses them, and these codes are not also reported" (parseNew's `new Promise`; and `new
+                // Function(…)`'s `Function`: a free name there, E-META-001 — as `eval` and a `Function`
+                // value are in a `^{ }` body).
                 // s490-parse-j (#2393 r1 review LOW-3): a CONSTRUCTION's report arms no cascade guard — the
                 // construction was read whole, as an E-NEW one is (above); its report no longer stops the
                 // meta checker judging the body (meta.scrml errWithinBut), so a real fault after it must
-                // still be reported, and keep the body unjudged. (A type-position `Promise` still arms it.)
-                if (d.message != newPromiseMsg()) faulted = true;
-                ds = ds.concat([newDiag("E-META-001", "`Promise` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span)]);
+                // still be reported, and keep the body unjudged.
+                // s490-parse-k (#2401 review LOW-1): told by its span, not its message — so a nested `^{ }`
+                // body's construction, which that body's own pass has already re-coded E-META-001, is
+                // still one here (before: the outer pass read that E-META-001 as a fault, armed the guard
+                // and dropped a later real fault, while the outer body was judged). (#2401 review item 4)
+                // and it is kept after an earlier fault, as an E-NEW one is: it is no cascade of it.
+                ds = ds.concat([metaFreeNameRecode(d)]);
+            } else if (faulted && isErr) {
+                // a cascade report of the first fault: dropped
+            } else if (d.code == "E-PROMISE-NOT-IN-SCRML") {
+                // a type-position `Promise` (no construction): E-META-001 too, and it arms the guard
+                faulted = true;
+                ds = ds.concat([metaFreeNameRecode(d)]);
             } else if (d.code == "E-LOGIC-EXECUTABLE-SINK" && notInCode(d)) {
-                // (and `new Function(…)`'s `Function`: a free name there, E-META-001 — as `eval` and a
-                // `Function` value are in a `^{ }` body; a construction: it arms no cascade guard, s490-parse-j)
-                ds = ds.concat([newDiag("E-META-001", "`Function` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span)]);
+                // (an eight-character sink report that is no construction's — parseNew makes none other;
+                // kept as it was: E-META-001, arming nothing)
+                ds = ds.concat([metaFreeNameRecode(d)]);
             } else if (metaTokenCode(d.code)) {
                 faulted = true;
                 ds = ds.concat([newDiag("E-META-002", "invalid token in a `^{}` meta block (§22.11): " + d.message, d.file, d.span)]);
@@ -4435,6 +4445,42 @@ ${
             }
         }
         return { toks: tp.toks, i: tp.i, nid: tp.nid, diags: ds, file: tp.file, ns: tp.ns, inFn: tp.inFn };
+    }
+
+    // A `^{ }` body's report of the host global `Promise` / `Function` as E-META-001 (§22.12; metaBodyErrors):
+    // E-PROMISE-NOT-IN-SCRML at `Promise` and E-LOGIC-EXECUTABLE-SINK at `Function` re-coded, an E-META-001
+    // (a nested body's pass re-coded it already) as it is.
+    fn metaFreeNameRecode(d: Diag) -> Diag {
+        if (d.code == "E-PROMISE-NOT-IN-SCRML") return newDiag("E-META-001", "`Promise` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span);
+        if (d.code == "E-LOGIC-EXECUTABLE-SINK") return newDiag("E-META-001", "`Function` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (§22.12, closed allow-list)", d.file, d.span);
+        return d;
+    }
+
+    // s490-parse-k (#2401 review LOW-1) — is `d` parseNew's report of a `new Promise(…)` / `new Function(…)`
+    // construction, as parseNew made it (E-PROMISE-NOT-IN-SCRML at `Promise`, E-LOGIC-EXECUTABLE-SINK at
+    // `Function`) or as a nested `^{ }` body's pass re-coded it (E-META-001 at either)? Told by the report's
+    // own span, in this token run: parseNew reports at the token right after `new` (its `peekAt(tp, 1)`), so
+    // the report covers exactly that one token, the token is the name its code is about, and the token before
+    // it is the word `new`. A type-position `Promise` (`p: Promise<int>`) never follows `new`; a sink's other
+    // parse-side report stands on an operator. Not by message: a re-coded report's message is the free
+    // name's, the same for a type-position `Promise` (metaFreeNameRecode). A report no token of this run
+    // spans is no construction here (it arms the guard, as before: fail closed).
+    fn namedConstructionReport(toks: PTok[], d: Diag) -> boolean {
+        const c: string = d.code;
+        if (c != "E-PROMISE-NOT-IN-SCRML" && c != "E-LOGIC-EXECUTABLE-SINK" && c != "E-META-001") return false;
+        let k: int = 1;
+        for (; k < toks.length; ) {
+            const t: PTok = toks[k];
+            if (t.start == d.span.start && t.end == d.span.end) {
+                const w: PTok = toks[k - 1];
+                if (!((w.cls == TC.Ident || w.cls == TC.Keyword) && w.v == "new") || t.cls != TC.Ident) return false;
+                if (c == "E-PROMISE-NOT-IN-SCRML") return t.v == "Promise";
+                if (c == "E-LOGIC-EXECUTABLE-SINK") return t.v == "Function";
+                return t.v == "Promise" || t.v == "Function";
+            }
+            k = k + 1;
+        }
+        return false;
     }
 
     // s475 (slice S3b) — `<#id>`, a reference by id (SPEC §6.7.7 Properties:

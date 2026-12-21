@@ -2068,7 +2068,9 @@ ${
         }
         const nw: AExpr[] = newMarkArgs(e);
         if (nw.length == 1) return fNew(env, x, e, nw[0], false);
-        if (nw.length == 2) return fNew(env, x, e, nw[0], true);
+        // s490-parse-k (#2401 review NIT-1): the mark's second argument is read, not merely counted —
+        // `named` is its value (parse.scrml newMark writes `true`; any other is no named construction)
+        if (nw.length == 2) return fNew(env, x, e, nw[0], isNamedFlag(nw[1]));
         const k: AExprK = e.k;
         return match k {
             .Name(name: n) :> fName(env, x, n, e.span),
@@ -2213,6 +2215,15 @@ ${
     fn fxBadTo(x: FX, n: int) -> FX {
         const f: MFacts = x.f;
         return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad.slice(0, n), ambig: f.ambig, coded: f.coded, news: f.news }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
+    }
+
+    // Is `e` the literal `true` (the `named` flag of parse's `^new(callee, true)` mark, fExpr)?
+    fn isNamedFlag(e: AExpr) -> boolean {
+        return match e.k {
+            .Bool(v: b) :> b,
+            // no-default-arm: one question of an expression — is it the literal `true`
+            _ :> false
+        };
     }
 
     // The argument of parse's reserved `^new(callee)` call ([] — `e` is not one).
