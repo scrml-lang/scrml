@@ -21013,6 +21013,16 @@ ${
     //     field — L1). A step named `constructor` (`o.constructor` — `Object`, for a literal) is a root too.
     //     A READ is a member step taken FROM a root (`Object.keys`), or the presence test an optional chain makes
     //     of one (`Object?.keys(o)` reads `Object` twice: the test and the step — L3).
+    //     s490-analyze-m-r1 (#2399 review LOW-1): a step from a root is a READ only when its member writes nothing
+    //     and returns no root (rootReadStep's list); any other step — `valueOf` (returns `Object` itself), `freeze`
+    //     (returns its argument), `prototype` (its `constructor` is `Object`), `getOwnPropertyDescriptor` (its
+    //     `.value` is the writer), a computed step, … — leaves the root unmatched, so it cuts. One more READ:
+    //     `Object.prototype.toString` / `.hasOwnProperty` / … (protoRead — the step from `prototype` gives a
+    //     method that returns a string or a boolean).
+    //   - a chain based on a host namespace that writes no argument (`Math`, `JSON`, `Array`, … — inertHostName)
+    //     cuts when a step of it is computed or named `constructor` / `prototype` (#2399 review LOW-3:
+    //     `Math[k]` may be `Math["constructor"]`, i.e. `Object`; `Array[k].push.call(o, …)` is
+    //     `Array.prototype.push`; `JSON.parse(s)[k]`, a plain object's `constructor`).
     //   - a writer bound to a name OUTSIDE the scope (an enclosing block's local or parameter, a file-scope
     //     constant or `let`, a body-top run's binding, an outer binding declared later, a host global — L4)
     //     reaches `o` only through a name read inside the scope: every bare name read here that is not bound at
@@ -21035,7 +21045,9 @@ ${
             if (isRootNode(env, e, top, inner)) roots = roots + 1;
             const v: SinkView = sinkView(e);
             const ro: AExpr | not = v.obj;
-            if ((v.kind == 2 || v.kind == 3) && ro is given && isRootNode(env, ro, top, inner)) reads = reads + 1;
+            if ((v.kind == 2 || v.kind == 3) && ro is given && isRootNode(env, ro, top, inner) && rootReadStep(lastStep(e))) reads = reads + 1;
+            if ((v.kind == 2 || v.kind == 3) && ro is given && protoRead(env, ro, lastStep(e), top, inner)) reads = reads + 1;
+            if ((v.kind == 2 || v.kind == 3) && inertHostName(chainBase(e)) && inertEscape(lastStep(e))) c = objCutAll(c);
             const ot: AExpr | not = optChainTested(e);
             if (ot is given && isRootNode(env, ot, top, inner)) reads = reads + 1;
             if (v.kind == 1 && isGlobalObj(env, v.name, top, inner)) globs = globs + 1;
@@ -21076,7 +21088,7 @@ ${
         if (v.kind == 1) return m != "constructor" && !shadowSafe(env, m, top, inner);
         if (m == "constructor") return true;
         const o: AExpr | not = v.obj;
-        if (o is given && sinkView(o).kind == 1 && heldPlain(env, sinkView(o).name, inner)) return false;
+        if (o is given && sinkView(o).kind == 1 && heldPlain(env, sinkView(o).name, m, inner)) return false;
         return true;
     }
 
@@ -21093,15 +21105,69 @@ ${
         return false;
     }
 
-    // `r` (the receiver of a step named `Object`) is a local, visible here and not rebound by a nested binder, that
-    // holds an object literal whose fields carry no writer: its own scope cut no field wholesale ("*").
-    fn heldPlain(env: Env, r: string, inner: string[]) -> boolean {
+    // `r` (the receiver of a step named `m`, `Object` / `Reflect`) is a local, visible here and not rebound by a nested
+    // binder, that holds an object literal whose fields carry no writer: its own scope cut no field wholesale ("*"),
+    // nor the field `m` itself (s490-analyze-m-r1, #2399 review LOW-2: `p.Object = getO()` replaces the literal's
+    // `Object` field with whatever the call returns).
+    // (Dropping the "*" test answers alike — review mutant O16, equivalent: the receiver `r` is itself a bare name
+    // read in the scope, which nameCarries judges by localSafe, the same "*" test, and cuts.)
+    fn heldPlain(env: Env, r: string, m: string, inner: string[]) -> boolean {
         if (inner.indexOf(r) >= 0) return false;
         const l: LocalB | not = lookupLocal(env, r);
         if (l is not) return false;
         if (l.obj is not) return false;
+        if (l.objCut.indexOf(m) >= 0) return false;
         return l.objCut.indexOf("*") < 0;
     }
+
+    // The last step of a member chain: its name, a string key's text, or "[computed]" (calleeChain).
+    fn lastStep(e: AExpr) -> string {
+        const ch: string[] = calleeChain(e);
+        return ch[ch.length - 1];
+    }
+
+    // s490-analyze-m-r1 (#2399 review LOW-1) — a member of `Object` / `Reflect` that writes no field of any argument
+    // and returns no object a writer is reached through: string keys (`keys`, `getOwnPropertyNames`, `ownKeys`), a
+    // boolean (`is`, `hasOwn`, `has`, `isFrozen`, `isSealed`, `isExtensible`), or the argument's own enumerable
+    // values (`values`, `entries` — no member of `Object`, `Reflect` or any host namespace is enumerable, so these
+    // reach only what the argument, itself judged in this walk, already holds). Not here, each returning a root or a
+    // writer: `valueOf` / `freeze` / `seal` / `preventExtensions` (the argument or `Object` itself), `create` /
+    // `getPrototypeOf` / `fromEntries` (an object whose `constructor` / prototype chain reaches `Object` / `Function`),
+    // `getOwnPropertyDescriptor(s)` / `Reflect.get` (a member's value: `Object.assign`), `apply` / `construct` /
+    // `bind` / `call` (whatever the callee returns), `prototype`, `constructor`.
+    fn rootReadStep(m: string) -> boolean {
+        return m == "keys" || m == "values" || m == "entries" || m == "getOwnPropertyNames"
+            || m == "getOwnPropertySymbols" || m == "ownKeys" || m == "is" || m == "hasOwn" || m == "has"
+            || m == "isFrozen" || m == "isSealed" || m == "isExtensible";
+    }
+
+    // `X.prototype.m` with `X` a root and `m` a method of `Object.prototype` returning a string or a boolean
+    // (`Object.prototype.toString.call(o)`, `Object.prototype.hasOwnProperty.call(o, "a")`): the `prototype` step is
+    // read, not used as a value. `ro` is the receiver of the step `m`.
+    fn protoRead(env: Env, ro: AExpr, m: string, top: string[], inner: string[]) -> boolean {
+        if (!(m == "toString" || m == "toLocaleString" || m == "hasOwnProperty" || m == "isPrototypeOf"
+            || m == "propertyIsEnumerable")) return false;
+        const rv: SinkView = sinkView(ro);
+        if (rv.kind != 2 || rv.name != "prototype") return false;
+        const rr: AExpr | not = rv.obj;
+        if (rr is not) return false;
+        return isRootNode(env, rr, top, inner);
+    }
+
+    // The bare name a member chain is based on, through member steps, index steps and calls (`JSON.parse(s)[k]` →
+    // `JSON`); "" when the base is no bare name.
+    fn chainBase(e: AExpr) -> string {
+        const v: SinkView = sinkView(e);
+        if (v.kind == 1) return v.name;
+        if (v.kind != 2 && v.kind != 3 && v.kind != 9) return "";
+        const o: AExpr | not = v.obj;
+        if (o is not) return "";
+        return chainBase(o);
+    }
+
+    // A step that leaves what inertHostName vouches for: a computed key (any member, `constructor` included), the
+    // `constructor` (`Object` / `Function`) or the `prototype` (`Array.prototype.push` writes its receiver).
+    fn inertEscape(m: string) -> boolean { return m == "[computed]" || m == "constructor" || m == "prototype"; }
 
     // A local whose value is no function and no host value: a known scrml type (a function type is not one —
     // sinkKnown), or an object literal whose fields carry no writer.
@@ -21157,8 +21223,11 @@ ${
             || r == "opener" || r == "document";
     }
 
-    // Host namespaces and functions none of whose members writes a field of an argument (`Array.prototype.…` is
-    // judged by objCutExpr), and the scrml built-ins.
+    // Host namespaces and functions none of whose members reached by a NAMED step writes a field of an argument, and
+    // the scrml built-ins. Only by such a step: a computed step (`Math[k]` may be `Math["constructor"]`, i.e.
+    // `Object`), `constructor` or `prototype` (`Array.prototype.push.call(o, …)` writes `o`), anywhere on a chain
+    // based on one of these names, cuts every field (objCutBlock, inertEscape — s490-analyze-m-r1, #2399 review
+    // LOW-3); a bare read of the name cuts nothing (nameCarries).
     fn inertHostName(r: string) -> boolean {
         return r == "Math" || r == "JSON" || r == "Number" || r == "String" || r == "Boolean" || r == "Date"
             || r == "Array" || r == "console" || r == "BigInt" || r == "Intl" || r == "Symbol" || r == "isNaN"
@@ -21198,6 +21267,8 @@ ${
         for (const s of b.stmts) {
             const n: string = stmtLocalName(s);
             if (n != "") out = out.concat([n]);
+            // (dropping this answers alike — review mutant O10, equivalent: a nested function's name read in the scope
+            // is no builtinFree name, so nameCarries says no either way)
             const lf: AFn | not = localFnOf(s);
             if (lf is given) out = out.concat([lf.name]);
         }

@@ -111,6 +111,9 @@ describe("V12: a reflection writer named anywhere in scope withdraws `holds an o
     kept("        const ks = Object.keys(o);");
     kept("        const ks = Object[\"keys\"](o);");
     kept("        const ks = globalThis.Object.keys(o);");
-    kept("        const z = Reflect.get(o, \"a\");");
+    kept("        const z = Reflect.has(o, \"a\");");
+    // s490-analyze-m-r1 (#2399 review LOW-1): `Reflect.get(o, "a")` now cuts — a keyed read (`Reflect.get(o,
+    // "constructor")` is `Object`), not on analyze.scrml rootReadStep's list
+    cut("        const z = Reflect.get(o, \"a\");");
   });
 });
