@@ -6370,11 +6370,12 @@ describe("§38q s489-fix-s66-fu3-r1 — misread targets after a non-`\\n` break,
       bit_or: "const m = s | 1; const f = (x) => x; return f(m)",
       pipe_in_str: "const q = \"a | b\"; return q",
       guard_other: "return match s { .Some(x) if x == \";\" :> 1 else :> 0 }",
-      // an arrow function's parameter list (S488 Q3: legal) — in a call, and impl#1's lowered product arm
-      // (`__scrml_match_…((s, s), "(a, v) => 1 …")`: the closer IS in a literal)
+      // an arrow function's parameter list (S488 Q3: legal) — in a call
       arrow_param_in_call: "g((v) => 1); return 1",
-      product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
     })) for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) written(`${c}: ${label}`, CTX[c](s));
+    // s490-fix-s66-fu4 (#2368 r6 Candidate D / B): a product arm `(a, v) =>` is NOT a lambda's parameter list — a
+    // §18.19 `product-pattern` admits `:>` / `=>` / `->` alike, so it binds `v` (this was a written control here)
+    for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) refused(`${c}: product_fat`, CTX[c]("match (s, s) { (a, v) => 1 else => 0 }"), "`v`");
     // a node-held body (the tree is the reader): `||` is no or-pattern bar; a guard-like text in a string is not
     // reached — s489-fix-s66-fu3-r2: unless the whole-file blanked reading MISREAD the file (`blankerMisread`), where
     // every guard reaches its arrow (fail closed for the whole file — the r1 line-local mask is gone)
@@ -6488,9 +6489,10 @@ describe("§38r s489-fix-s66-fu3-r2 — a misread whole-file reading reads every
     for (const [label, s] of Object.entries({
       other_binder: "return match s { .Pair(x, \"((\") :> 1 else :> 0 }",
       arrow_param_in_call: "g((v) => 1); return 1",
-      product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
       or_or: "return match s { .A :> g(v) || s else :> 0 }",
     })) for (const [c, wrap] of Object.entries({ N, M, R })) written(`${c}: ${label}`, wrap(s));
+    // s490-fix-s66-fu4 (#2368 r6 Candidate D / B): a §18.19 product arm `(a, v) =>` binds `v` (was a written control)
+    for (const [c, wrap] of Object.entries({ N, M, R })) refused(`${c}: product_fat`, wrap("match (s, s) { (a, v) => 1 else => 0 }"), "`v`");
   }, 300000);
 
   test("LOW: a comment between an arm's variant and its group / run (`.Some/* c */(v) =>`) — every context", () => {
@@ -7244,15 +7246,16 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       }
       return b;
     };
-    // the join alone, on its worst gaps (an unclosed comment after every `-`, a run of `-` inside one comment gap)
+    // the join alone, on its worst gaps (an unclosed comment after every `-`, a comment in every gap); a run of `-`
+    // inside one comment gap (`-/* - - … */>`) is one `indexOf` per `-` — microseconds, too fast to time
     for (const [label, g] of Object.entries({
       unclosed_block: (n) => "- /*".repeat(n) + ">",
       unclosed_line: (n) => "- //".repeat(n) + ">",
-      dashes_in_gap: (n) => "-/*" + " - ".repeat(n) + "*/>",
       comment_gaps: (n) => "- /* c */ > ".repeat(n),
     })) {
-      const t1 = best(() => J(g(100000)));
-      const t2 = best(() => J(g(200000)));
+      expect([label, J(g(3)).length]).toEqual([label, g(3).length]);
+      const t1 = best(() => J(g(400000)));
+      const t2 = best(() => J(g(800000)));
       expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
     }
     // whole fixS66 (2000 → 4000): split-arrow arms (the joined reading), matches in an error file (the backstop).
