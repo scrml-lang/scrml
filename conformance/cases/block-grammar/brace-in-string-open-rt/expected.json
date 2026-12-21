@@ -1,0 +1,42 @@
+{
+  "id": "block-grammar-brace-in-string-open-rt",
+  "description": "Issue #2334: a `{` inside a string literal (double- or single-quoted) in the body of a bare top-level `function` in a `<program>` body is string content, not a brace. The program compiles and f() / g() return `a { b` / `c { d`.",
+  "language-version": "1.0",
+  "spec": "§40.8, §7.2",
+  "provenance": "issue:#2334;lane:s490-issue-triage",
+  "rationale": "§40.8: a bare top-level declaration in a `<program>` body (`function f() { ... }`) auto-lifts to the logic context. §7.2: the content of a logic context is JavaScript, and in JavaScript a brace inside a string literal is part of the string. So `return \"a { b\";` is one statement returning the five-character string `a { b`, and the function's own `}` closes it. impl#1's block splitter counts the quoted `{` as an open brace and reports E-CTX-003 (Unclosed 'program').",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-CTX-001",
+      "E-CTX-003"
+    ],
+    "notCodePrefixes": [
+      "E-"
+    ],
+    "input": [],
+    "domAnchored": [
+      {
+        "selector": "#f",
+        "text": "a { b"
+      },
+      {
+        "selector": "#g",
+        "text": "c { d"
+      }
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-brace-in-string-bare-fn-body-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-CTX-003=1",
+          "forbidden:E-CTX-003",
+          "prefix:E-CTX-003 (matches forbidden E-*)"
+        ],
+        "runtime": "sha256:92939ed826c88fba"
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+// #2335 — a backslash before a character that needs no escaping is dropped (JavaScript identity escape).
+<program>
+
+  function e1() { return "<\/script>"; }
+  function e2() { return 'a\/b'; }
+  function e3() { return "a\qb"; }
+  function e4() { return "\x41\\\"z"; }
+
+<p id="e1">${e1()}</p>
+<p id="e2">${e2()}</p>
+<p id="e3">${e3()}</p>
+<p id="e4">${e4()}</p>
+
+</program>
