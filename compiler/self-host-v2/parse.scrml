@@ -3353,7 +3353,11 @@ ${
             if (!(!isP(t, "}") && !atEnd(t))) { break; }
             const before: int = t.i;
             let done = false;
-            if (isWord(t, "lift") && !isRowTok(peekAt(t, 1))) {
+            // s490-parse-hygiene — not a lifted ELEMENT (one markup-value token, lex.scrml liftValueAhead):
+            // read here it would be the arm's markup VALUE, which the bootstrap does not build from a
+            // `lift` — it goes to parseStmt, where parseLift refuses it by name (as it did when the
+            // element was lexed as code)
+            if (isWord(t, "lift") && !isRowTok(peekAt(t, 1)) && peekAt(t, 1).cls != TC.Markup) {
                 const kw: PTok = cur(t);
                 // s469 r2 — `lift⏎expr`, like `return⏎expr`: refused fail closed
                 // until the newline-terminated corpus is migrated (the same PA
@@ -4587,8 +4591,11 @@ ${
         // its own. Told then by parseNew's own message (constructionReport): newPromiseMsg / newFunctionMsg are
         // made nowhere else (a type-position `Promise` is promiseTypeMsg), so the report is re-coded E-META-001
         // and arms nothing, as the same construction written directly in the body. A nested body's re-coded
-        // E-META-001 carries the free name's message, which a type-position `Promise` shares: not taken.
-        return c != "E-META-001" && constructionReport(d);
+        // E-META-001 carries the free name's message, which a type-position `Promise` shares: not taken —
+        // constructionReport is false for every E-META-001 (it takes only E-NEW-NOT-IN-SCRML and the two
+        // construction messages under their own codes), so no separate test of the code is needed here
+        // (s490-parse-hygiene: #2413 r1 NIT-1 dropped the redundant `c != "E-META-001" &&`, equivalent).
+        return constructionReport(d);
     }
 
     // s475 (slice S3b) — `<#id>`, a reference by id (SPEC §6.7.7 Properties:
@@ -6363,6 +6370,8 @@ ${
                 srv = true;
                 lt = adv(lt);
             }
+            // s490-parse-hygiene — a nested generator: refused whole, as an item one is (genFnAhead)
+            if (genFnAhead(lt)) return recoveredStmt(refuseWhole(lt, start, "{", genFnMsg()), start);
             const rf: RFnDecl = parseFnDecl(lt, start, false, isWord(lt, "fn"), srv);
             return mkS(rf.tp, start, AStmtK.LocalFn(rf.f));
         }
@@ -7130,10 +7139,19 @@ ${
             return mkS(adv(adv(t)), kw.start, AStmtK.Lift(ALift.LiftNode(stand)));
         }
         if (isLogicRowTok(nx)) return logicRowStmt(adv(t), kw.start, "lifting MARKUP is in the bootstrap only in a Tier-0 `" + interpOpen() + " for (…) { … lift <li>…</li>; … } }` in markup (§17.4) — a `lift` of markup in a `" + interpOpen() + " … }` logic block (§10, §17.4) is not");
+        // s490-parse-hygiene — the lifted element is ONE markup-value token (lex.scrml liftValueAhead: its
+        // extent is its own tags): refused once over the whole element and consumed with it, so its text
+        // is never read as code and nothing after it is a cascade of it
+        if (nx.cls == TC.Markup) {
+            const dk: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", liftMarkupMsg(), t.file, mkSpan(nx.start, nx.end));
+            const tk2: TP = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([dk]), file: t.file, ns: t.ns, inFn: t.inFn };
+            const rk: RExpr = mkE(adv(adv(tk2)), kw.start, AExprK.Recovered);
+            return mkS(rk.tp, kw.start, AStmtK.Lift(ALift.LiftExpr(rk.e)));
+        }
         if (tk(nx, "<") && nx.cls == TC.Punct) {
             const tn: PTok = peekAt(tp, 2);
             if ((tn.cls == TC.Ident || tn.cls == TC.Keyword) && tn.start == nx.end) {
-                const dm: TP = diagAt(t, "E-BOOTSTRAP-UNSUPPORTED", "lifting MARKUP is in the bootstrap only in a Tier-0 `" + interpOpen() + " for (…) { … lift <li>…</li>; … } }` in markup (§17.4) — here the nearest bound loop builds a tape of values; markup is not a value in the bootstrap's logic", nx);
+                const dm: TP = diagAt(t, "E-BOOTSTRAP-UNSUPPORTED", liftMarkupMsg(), nx);
                 const sk: TP = skipLiftOperand(adv(dm));
                 const rr: RExpr = mkE(sk, kw.start, AExprK.Recovered);
                 return mkS(rr.tp, kw.start, AStmtK.Lift(ALift.LiftExpr(rr.e)));
@@ -7141,6 +7159,10 @@ ${
         }
         const v: RExpr = parseAssign(adv(t));
         return mkS(v.tp, kw.start, AStmtK.Lift(ALift.LiftExpr(v.e)));
+    }
+
+    fn liftMarkupMsg() -> string {
+        return "lifting MARKUP is in the bootstrap only in a Tier-0 `" + interpOpen() + " for (…) { … lift <li>…</li>; … } }` in markup (§17.4) — here the nearest bound loop builds a tape of values; markup is not a value in the bootstrap's logic";
     }
 
     // (an arm block's speculative read of its last `lift` reports the split first)
@@ -11177,8 +11199,11 @@ ${
         if (derived || (tk(peekAt(tp, 2), "=") && (tk(peekAt(tp, 3), "<") || (peekAt(tp, 3).cls == TC.Markup && angleReadName(peekAt(tp, 3).text) == "")))) {
             let what: string = "a component written as a constant (`const Name = <…>`, §21.2 Form 2) — §66.15 writes a component as a declaration";
             if (derived) what = "a derived cell written `const <name> = …` (§6.6) — §66 writes it `<name:T = expr/>` in the `<program>`";
-            const dc: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", what + "; neither form is in the bootstrap at logic-block level", kw);
-            return { items: [], tp: skipToLineEnd(dc) };
+            // s490-parse-hygiene — refused once over the whole statement and consumed through its end
+            // (refuseWhole, statement form: its `;`, its line's end, or the enclosing block's `}` —
+            // not consumed: `${ export const C = <div>…</div> }` was an end-of-file cascade when the
+            // `}` went with the line). The markup value is one token (the lexer's element extent).
+            return { items: [], tp: refuseWhole(tp, kw.start, "", what + "; neither form is in the bootstrap at logic-block level") };
         }
         const d0: int = hardErrors(tp.diags);
         if (destructDeclAhead(tp)) return refusedDestructItem(tp, d0, "a file-scope destructuring `const` (`const { a } = …;` at the top level of a logic block)");
@@ -11208,8 +11233,8 @@ ${
     fn parseKwConstItem(tp: TP, start: int) -> RItems {
         const kw: PTok = cur(tp);
         if (tk(peekAt(tp, 2), "<")) {
-            const dc: TP = diagAt(tp, "E-BOOTSTRAP-UNSUPPORTED", "a component written as a constant (`" + kw.text + " = <…>`, the keywordless form of `const " + kw.text + " = <…>`, §21.2 Form 2) — §66.15 writes a component as a declaration; the form is not in the bootstrap at logic-block level", kw);
-            return { items: [], tp: skipToLineEnd(dc) };
+            // s490-parse-hygiene — consumed whole, as parseConstItem's (refuseWhole, statement form)
+            return { items: [], tp: refuseWhole(tp, kw.start, "", "a component written as a constant (`" + kw.text + " = <…>`, the keywordless form of `const " + kw.text + " = <…>`, §21.2 Form 2) — §66.15 writes a component as a declaration; the form is not in the bootstrap at logic-block level") };
         }
         const d0: int = hardErrors(tp.diags);
         const r: RStmt = parseStmt(tp);
@@ -12098,15 +12123,32 @@ ${
             t = adv(t);
             let ty: AType | not = not;
             if (isP(t, ":")) {
+                const tyAt: int = cur(adv(t)).start;
                 const r: RType = parseTypeAt(adv(t), own);
                 ty = r.t;
                 t = r.tp;
+                // s490-parse-hygiene — an enum-subset refinement on the parameter's type (§53.15.1,
+                // `r: Role oneOf([.Admin, .Editor])`) is not read by the bootstrap: it is refused ONCE
+                // over the whole refined type and consumed through its `( … )` (refuseWhole), and the
+                // parameter keeps its base type — its `oneOf`, `[`, the variants and `]` are no longer
+                // misread as untyped parameters, nor the list's `)` as a missing `{`.
+                if (enumSubsetAhead(t)) t = refuseWhole(t, tyAt, "(", enumSubsetParamMsg(r.t, cur(t).v, p.v));
             }
             params = params.concat([{ nid: t.nid, span: spanFrom(t, lt.start), name: p.v, ty: ty, lin: isLin }]);
             t = bumpId(t);
             if (isP(t, ",")) t = adv(t);
         }
         return { ps: params, tp: t };
+    }
+
+    // After a parameter's type: `oneOf(` / `notIn(` — the §53.15.1 enum-subset predicate word and its
+    // argument list (`Type oneOf([.V1, …])`).
+    fn enumSubsetAhead(tp: TP) -> boolean {
+        return (isWord(tp, "oneOf") || isWord(tp, "notIn")) && isP(adv(tp), "(");
+    }
+
+    fn enumSubsetParamMsg(base: AType, word: string, param: string) -> string {
+        return "the refinement `" + typeNameText(base) + " " + word + "(…)` on the parameter `" + param + "` is an enum-subset refinement (§53.15.1), which the bootstrap does not read on a parameter yet — a call's argument is checked against it at run time (§53.9.1) and the bootstrap does not build that check for it (INTERIM); the parameter keeps its base type `" + typeNameText(base) + "`";
     }
 
     // s477 — the E-PARSE-FN text for a `:`-spelled return / error type.
@@ -12119,8 +12161,24 @@ ${
     // s451 (U1a): `server` = written with the deprecated modifier; (Ue) a `!`
     // after the parameter list is a failable function, its error type `err`.
     fn parseFn(tp: TP, start: int, exported: boolean, pure: boolean, server: boolean) -> RItems {
+        if (genFnAhead(tp)) return { items: [], tp: refuseWhole(tp, start, "{", genFnMsg()) };
         const r: RFnDecl = parseFnDecl(tp, start, exported, pure, server);
         return mkItem(r.tp, start, AItemK.FnItem(r.f));
+    }
+
+    // s490-parse-hygiene (g-boot-generator-function-head-s489) — at `function` / `fn`: a `*` after it
+    // is a GENERATOR (`function* name(…) { … }`; a `server function*` is an SSE generator, §37). The
+    // bootstrap builds no generator, so the whole declaration — head and body, through the body's `}`
+    // — is refused ONCE by name and not read (refuseWhole): the `*` is no longer E-PARSE-FN "expected a
+    // function name", the name is no longer read as an untyped parameter, and each `yield` in the body
+    // is no longer a refusal of its own.
+    fn genFnAhead(tp: TP) -> boolean {
+        const s: PTok = peekAt(tp, 1);
+        return (isWord(tp, "function") || isWord(tp, "fn")) && s.cls == TC.Punct && tk(s, "*");
+    }
+
+    fn genFnMsg() -> string {
+        return "`function* (a generator function)` (§37) is not in the bootstrap yet; it is refused here by name rather than misread — generators (`function*`, `yield`) are not in the bootstrap, so the whole declaration is refused and its body is not read";
     }
 
     // s477 — the declaration itself, shared by a function ITEM (parseFn) and a
@@ -12521,6 +12579,10 @@ ${
             const rm: RValue | not = markupAttrValue(mp, name);
             if (rm is given) return rm;
         }
+        if (c == "{" && !handler && name == "props") {
+            const rp: RValue | not = refusedPropsBlock(mp);
+            if (rp is given) return rp;
+        }
         if (c == "{") {
             const tp2: TP = withInFn(regionTP(mp, LexStop.Balanced), 2);
             const n0: int = tp2.diags.length;
@@ -12581,6 +12643,38 @@ ${
         if (wordOperatorAt(r3.tp)) return trailingWordOperator(mp, r3.tp, handler, name);
         const t4: TP = expectRegionEnd(r3.tp);
         return { v: AAttrValue.Bare(r3.e), mp: backToMarkup(mp, t4) };
+    }
+
+    // s490-parse-hygiene (g-boot-parse-error-inside-refused-span-s489) — a `props={ … }` value that is
+    // not ONE expression is §15.10's typed props block: `props-attr ::= 'props' '=' '{' prop-decl (','
+    // prop-decl)* '}'`, `prop-decl ::= identifier ':' type-expr | …` — a type RECORD, superseded by
+    // §66.15's declaration with typed attributes, and not in the bootstrap. It was read as a statement
+    // block (E-STMT-MISSING-SEMICOLON after `label`, E-PARSE-EXPR at `:`, …) beside analyze's refusal of
+    // the value. Now it is refused ONCE by name over the whole value, consumed through its `}` by the
+    // lexer's balanced region, and its record is not read. A value that parses whole as one expression
+    // (`props={x}`) keeps its reading (analyze judges it), and so does one whose `{` never closes (its
+    // own E-PARSE-* — no close to end a refusal at).
+    fn refusedPropsBlock(mp: MP) -> RValue | not {
+        const tp: TP = withInFn(regionTP(mp, LexStop.Balanced), 2);
+        const n: int = tp.toks.length;
+        if (n < 3 || !tk(tp.toks[n - 2], "}")) return not;
+        const n0: int = hardErrors(tp.diags);
+        const one: ROneExpr | not = oneExprOf(tp);
+        if (one is given && hardErrors(one.tp.diags) == n0) return not;
+        const m: MP = withDiagsOf(backToMarkup(mp, endOfRegion(tp)), mp.diags);
+        const md: MP = mDiag(m, "E-BOOTSTRAP-UNSUPPORTED", "`props={…}` (§15.10) is not in the bootstrap yet; it is refused here by name rather than misread — a component's typed props block is superseded by a declaration's typed attributes (§66.15); its record is not read", attrNameStart(mp.src, mp.pos, "props"), m.pos);
+        return { v: AAttrValue.Bare(recoveredAt(md, mp.pos)), mp: md };
+    }
+
+    // The offset of the attribute `name` whose value starts at `at` (`name=` / `name = `), else `at`.
+    fn attrNameStart(src: string, at: int, name: string) -> int {
+        let k: int = at;
+        for (; k > 0 && isSpaceCh(src.substring(k - 1, k)); ) { k = k - 1; }
+        if (k == 0 || src.substring(k - 1, k) != "=") return at;
+        k = k - 1;
+        for (; k > 0 && isSpaceCh(src.substring(k - 1, k)); ) { k = k - 1; }
+        if (k < name.length || src.substring(k - name.length, k) != name) return at;
+        return k - name.length;
     }
 
     // s482-closer-cleanup — a `{ … }` value whose element ends at a trailing `/` before the value's
@@ -15408,6 +15502,8 @@ ${
         // s487 — an `<onTransition>`'s body is its logic block (§51.0.H)
         if (!o.star && o.name == "onTransition") return finishOnTransition(o, mp);
         if (isRawContentOpener(o)) return finishRaw(o, mp);
+        // s490-parse-hygiene — an `<md>` body is §67.2's text run to its `</md>` (finishMd)
+        if (isMdOpener(o)) return finishMd(o, mp);
         // s472 (S472 ruling Q3): a `<db>` body is a code-default ITEM body
         if (isDbOpener(o)) return finishDb(o, mp);
         // s489-parse-c — the children's multiplicity (Mult): an `<engine>` element (compared
@@ -15622,6 +15718,48 @@ ${
             m = mAt(m, close + 3 + lower.length);
         }
         return elemFrom(o, rk.nodes, m);
+    }
+
+    // ---- s490-parse-hygiene: the `<md>` body (SPEC §67.2) -------------------------
+    // "After the `<md>` opener's `>`, the block splitter SHALL scan the body as one text run with
+    // exactly two exits: `${` (a text-only interpolation, §67.4) and the closing tag `</md>`. No other
+    // sequence is active: `<tag>`, `</tag>`, `</>`, `<!--`, `//`, `#{`, `?{`, `!{`, `^{`, `~{` and `_{`
+    // are markdown text." "A `${` is taken, not parsed" — a slot is parsed only after the md reader
+    // places it (phase 2). "The closing tag is `</md>` (ASCII case-insensitive, as §4.17)"; "End of
+    // file before `</md>` is `E-CTX-001` against the opener, recovered as §4.17 does" (the body runs
+    // to the end of the file).
+    // The bootstrap has no `<md>` (g-bootstrap-md-static-owed-s462): analyze refuses the element by
+    // name (structuralOwner "§67 markdown"). Its body used to be read as markup and logic, so a
+    // backtick, a `${`, a `:` or a `}` in markdown prose cascaded (E-PARSE-TEMPLATE, E-PARSE-EXPECTED,
+    // E-PARSE-TRAILING, the `<md>`, `<div>` and `<program>` "never closed") beside that refusal. Now
+    // the body is read as ONE raw text run up to its `</md>` and nothing in it is parsed (no slot is
+    // taken either: that is the phase-2 reader's, which the refused element never reaches), so the
+    // refusal is the element's one report. Only the lowercase-first name is the element (`<Md>` is a
+    // component name, §15.6 — the rule isRawContentOpener applies to `<Pre>`).
+    fn isMdOpener(o: Opener) -> boolean {
+        if (o.star || o.name.length == 0) return false;
+        const first: string = o.name.substring(0, 1);
+        if (first >= "A" && first <= "Z") return false;
+        return o.name.toLowerCase() == "md";
+    }
+
+    fn finishMd(o: Opener, mp: MP) -> RElem {
+        const start: int = mp.pos;
+        const close: int = rawCloseAt(mp.src, start, "md");
+        let end: int = close;
+        if (close < 0) end = mp.src.length;
+        let m: MP = mAt(mp, end);
+        let kids: ANode[] = [];
+        if (end > start) {
+            kids = [{ nid: m.nid, span: mkSpan(start, end), k: ANodeK.Text(mp.src.substring(start, end)) }];
+            m = mBump(m);
+        }
+        if (close < 0) {
+            m = mDiag(m, "E-CTX-001", "`<" + o.name + ">` is never closed — an `<md>` body is a text run to its `</md>` (§67.2: \"End of file before `</md>` is `E-CTX-001` against the opener\")", o.start, o.start + 1 + o.name.length);
+        } else {
+            m = mAt(m, close + 5);
+        }
+        return elemFrom(o, kids, m);
     }
 
     // ---- the fail-closed `<script` / `<style` scan of a raw body --------------

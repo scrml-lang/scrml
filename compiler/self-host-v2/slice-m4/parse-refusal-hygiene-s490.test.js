@@ -1,0 +1,201 @@
+// parse-refusal-hygiene-s490.test.js — lane s490-parse-hygiene: a construct the bootstrap refuses by name is
+// CONSUMED WHOLE, so no later report is a cascade of the refusal (g-boot-refusal-leaves-cascade-s489,
+// g-boot-parse-error-inside-refused-span-s489, g-boot-generator-function-head-s489), and an `<md>` body is read
+// as raw text (§67.2).
+//
+// Governing text. §62.2 D30 (S473): "an unexpected parse-phase error is not UNSUPPORTED" — a cascade a refusal
+// leaves behind grades the case FAIL. Every named refusal promises the construct is "refused here by name rather
+// than misread". §67.2: "After the `<md>` opener's `>`, the block splitter SHALL scan the body as one text run
+// with exactly two exits: `${` … and the closing tag `</md>`. No other sequence is active"; "The closing tag is
+// `</md>` (ASCII case-insensitive, as §4.17)"; "End of file before `</md>` is `E-CTX-001` against the opener".
+// §37: a `server function*` is an SSE generator — scrml the bootstrap does not build (nor any `function*`).
+// §14.4.0: an enum's `transitions { … }` block. §53.15.1: an enum-subset refinement `Role oneOf([…])`. §15.10:
+// `props-attr ::= 'props' '=' '{' prop-decl (',' prop-decl)* '}'` — a type record, never an expression.
+// §21.2 Form 2: a component written as a constant `const Name = <…>`.
+//
+// THE GUARD (the lane's): a refusal never hides a real independent error OUTSIDE the refused span — the skip
+// ends exactly at the construct's close; anything after it is still parsed and reported. If the close cannot
+// be found, the construct is refused to the end of its enclosing block and the refusal stands (fail closed).
+// Every GUARD test puts a real error right after the construct and asserts it is still reported — on base
+// (origin/main 861d30b0a) several of those were HIDDEN: the named-refusal table (refusals.scrml) fired on the
+// misread construct's cascade and dropped every cascade-code error in the file with it.
+//
+// Red on base: every describe below (base reports the cascades this lane removes; see each).
+
+import { describe, test, expect, beforeAll } from "bun:test";
+import { loadM2, frontEnd } from "./harness.js";
+
+let mods;
+beforeAll(() => { ({ mods } = loadM2()); }, { timeout: 120000 });
+
+const UNS = "E-BOOTSTRAP-UNSUPPORTED";
+const errs = (src) => frontEnd(mods, [{ path: "app.scrml", src }], "app.scrml").diags.filter((d) => d.severity === "Error");
+const shown = (src) => errs(src).map((d) => d.code + "@" + src.slice(d.span.start, d.span.end));
+const P = (body) => `<program>\n${body}\n</program>\n`;
+const L = (body) => P(`\${\n${body}\n}\n<p>x</p>`);
+const ROLE = "type Role:enum = { Admin, Editor, Viewer }\n";
+const NOT_FOUND = "its close was not found";
+
+// ---- item 1: one mechanism (parse.scrml refusedEnd / refuseWhole) ----------------------------------
+// Red on base: the refusal named a HEAD (`transitions {`, `const`, the `<` of a lifted element, a parameter
+// token) and the rest of the construct was misread — a stray `}`, an EOF cascade, an unclosed element.
+describe("item 1 — an enum's `transitions { … }` block (§14.4.0) is refused once, over the whole block", () => {
+  const BLOCK = "transitions { .Idle => .Done }";
+  test("refused once over the block; the enum's own `}` closes the enum", () => {
+    expect(shown(P(`type Ph:enum = { Idle Done ${BLOCK} }\n<p>x</p>`))).toEqual([UNS + "@" + BLOCK]);
+  });
+  test("a variant after the block is read (no report); a malformed one keeps its report", () => {
+    expect(shown(P(`type Ph:enum = { Idle ${BLOCK} Done }\n<p>x</p>`))).toEqual([UNS + "@" + BLOCK]);
+    expect(shown(P(`type Ph:enum = { Idle ${BLOCK} done }\n<p>x</p>`))).toEqual([UNS + "@" + BLOCK, "E-ENUM-VARIANT-CASE@done"]);
+  });
+  test("braces nested in the block are the block's", () => {
+    const b = "transitions { .Idle => .Done { a } }";
+    expect(shown(P(`type Ph:enum = { Idle Done ${b} }\n<p>x</p>`))).toEqual([UNS + "@" + b]);
+  });
+  test("GUARD: a real error after the enum is still reported (on base the table's re-label dropped it)", () => {
+    expect(shown(P(`type Ph:enum = { Idle Done ${BLOCK} }\n<p>\${undeclaredA}</p>`))).toEqual([UNS + "@" + BLOCK, "E-SCOPE-001@undeclaredA"]);
+  });
+  test("FAIL CLOSED: a block whose close is not found is refused to the end of the enclosing block, and the file fails", () => {
+    const es = errs(P("type Ph:enum = { Idle Done transitions { .Idle => .Done \n<p>x</p>"));
+    expect(es.length).toBeGreaterThan(1);
+    expect(es.some((d) => d.code === UNS && d.message.includes(NOT_FOUND))).toBe(true);
+  });
+  test("`transitions` as a struct FIELD name is untouched", () => {
+    expect(shown(P("type S:struct = { transitions: int }\n<p>x</p>"))).toEqual([]);
+  });
+});
+
+describe("item 2 — a generator `function*` (§37) is refused once, the whole declaration consumed", () => {
+  const GEN = "`function* (a generator function)` (§37) is not in the bootstrap yet";
+  const one = (src, text) => {
+    const es = errs(src);
+    expect(es.map((d) => d.code + "@" + src.slice(d.span.start, d.span.end))).toEqual([UNS + "@" + text]);
+    expect(es[0].message).toContain(GEN);
+  };
+  test("no E-PARSE-FN at the `*`, no untyped-parameter report on the name, no per-`yield` refusal", () => {
+    one(L("function* gen() { yield 1; }"), "function* gen() { yield 1; }");
+    one(L("function *gen() { yield 1; }"), "function *gen() { yield 1; }");
+    one(L("fn* gen() { yield 1; }"), "fn* gen() { yield 1; }");
+    one(L("export function* gen() { yield 1; }"), "export function* gen() { yield 1; }");
+    one(L("server function* gen() { yield 1; }"), "server function* gen() { yield 1; }");
+    one(L("function* gen(n: int) -> int { if (true) { yield n; } }"), "function* gen(n: int) -> int { if (true) { yield n; } }");
+  });
+  test("a body's own parse error is inside the refused span (the body is not read)", () => {
+    one(L("function* gen() { const y = ; }"), "function* gen() { const y = ; }");
+  });
+  test("GUARD: what follows the body is read — the next item, the same line, a nested generator's next statement", () => {
+    expect(shown(L("function* gen() { yield 1; }\nfunction ok() -> int { return undeclaredC; }"))).toEqual([UNS + "@function* gen() { yield 1; }", "E-SCOPE-001@undeclaredC"]);
+    expect(shown(L("function* gen() { yield 1; } function ok() -> int { return undeclaredD; }"))).toEqual([UNS + "@function* gen() { yield 1; }", "E-SCOPE-001@undeclaredD"]);
+    expect(shown(L("function outer() {\n  function* inner() { yield 1; }\n  const x: int = \"s\";\n}"))).toEqual([UNS + "@function* inner() { yield 1; }", "E-TYPE-031@\"s\""]);
+  });
+  test("FAIL CLOSED: a head with no body (`function* gen();`) is refused up to its `;`, and the next item is read", () => {
+    expect(shown(L("function* gen();\nfunction ok() -> int { return undeclaredE; }"))).toEqual([UNS + "@function* gen()", "E-SCOPE-001@undeclaredE"]);
+    expect(errs(L("function* gen();")).some((d) => d.message.includes(NOT_FOUND))).toBe(true);
+  });
+});
+
+describe("item 1 — an enum-subset refinement on a parameter (§53.15.1) is refused once over the refined type", () => {
+  const fnOf = (params, rest = "{ }") => P(`${ROLE}\${\nfunction promote(${params}) ${rest}\n}\n<p>x</p>`);
+  test("one report over `Role oneOf([…])`; the list's `)` closes the parameter list", () => {
+    expect(shown(fnOf("r: Role oneOf([.Admin, .Editor])"))).toEqual([UNS + "@Role oneOf([.Admin, .Editor])"]);
+    expect(shown(fnOf("r: Role notIn([.Admin])"))).toEqual([UNS + "@Role notIn([.Admin])"]);
+  });
+  test("GUARD: the next parameter is read — a typed one cleanly, an untyped one keeps E-PARAM-TYPE-REQUIRED; the body is read", () => {
+    expect(shown(fnOf("r: Role oneOf([.Admin]), n: int", "-> int { return n; }"))).toEqual([UNS + "@Role oneOf([.Admin])"]);
+    expect(shown(fnOf("r: Role notIn([.Admin]), m"))).toEqual([UNS + "@Role notIn([.Admin])", "E-PARAM-TYPE-REQUIRED@m"]);
+    expect(shown(fnOf("r: Role oneOf([.Admin])", "-> int { return undeclaredF; }"))).toEqual([UNS + "@Role oneOf([.Admin])", "E-SCOPE-001@undeclaredF"]);
+  });
+  test("a parameter NAMED `oneOf`, and `oneOf` with no `(`, keep their readings", () => {
+    expect(shown(P("${\nfunction f(a: int, oneOf: int) -> int { return a + oneOf; }\n}\n<p>x</p>"))).toEqual([]);
+    expect(shown(fnOf("r: Role oneOf"))).toEqual(["E-PARAM-TYPE-REQUIRED@oneOf"]);
+  });
+});
+
+describe("item 1 — a component written as a constant (§21.2 Form 2) is refused once, through its statement end", () => {
+  const CC = "a component written as a constant";
+  test("the one-line `${ export const C = <div props={…}>…</div> }`: no end-of-file cascade (the `}` is the block's)", () => {
+    const src = "${ export const Helper = <div props={ label: string }>${label}</div> }\n";
+    const es = errs(src).filter((d) => d.code !== "E-PROGRAM-MISSING");
+    expect(es.map((d) => d.code)).toEqual([UNS]);
+    expect(es[0].message).toContain(CC);
+    expect(src.slice(es[0].span.start, es[0].span.end)).toBe("const Helper = <div props={ label: string }>${label}</div>");
+  });
+  test("GUARD: a statement after the `;` on the same line, after a multi-line value, and on the next line is read", () => {
+    expect(shown(P("${\n    const Card = <div>x</div>; const bad: int = \"s\";\n}\n<p>x</p>"))).toEqual([UNS + "@const Card = <div>x</div>;", "E-TYPE-031@\"s\""]);
+    expect(shown(P("${\n    const Card = <div class=\"c\">\n      <span>x</span>\n    </div>\n    const bad2: int = \"s\";\n}\n<p>x</p>"))).toEqual([UNS + "@const Card = <div class=\"c\">\n      <span>x</span>\n    </div>", "E-TYPE-031@\"s\""]);
+    expect(shown(P("${\n    const Card = <div>x</div>\n    function g() -> int { return undeclaredG; }\n}\n<p>x</p>"))).toEqual([UNS + "@const Card = <div>x</div>", "E-SCOPE-001@undeclaredG"]);
+    expect(shown(P("${\n    const <dd> = 1 + 2; const bad4: int = \"s\";\n}\n<p>x</p>"))).toEqual([UNS + "@const <dd> = 1 + 2;", "E-TYPE-031@\"s\""]);
+  });
+});
+
+describe("item 1 — a lifted ELEMENT (`lift <p>…</p>`) is one markup token, refused once over the element", () => {
+  const VIEW = "type V:enum = { A, B }\nlet <v:V=.A/>\n";
+  test("the example-21 shape: one refusal per lifted element, no arm-separator / unclosed cascade", () => {
+    const src = P(`${VIEW}<div>\n\${ match @v {\n .A :> { lift <p>a</p>; },\n .B :> { lift <p>b</p>; }\n} }\n</div>`);
+    expect(shown(src)).toEqual([UNS + "@<p>a</p>", UNS + "@<p>b</p>"]);
+  });
+  test("GUARD: an error after the match is still reported", () => {
+    const src = P(`${VIEW}<div>\${ match @v { .A :> { lift <p>a</p>; }, .B :> { lift <p>b</p>; } } } \${undeclaredI}</div>`);
+    expect(shown(src)).toEqual([UNS + "@<p>a</p>", UNS + "@<p>b</p>", "E-SCOPE-001@undeclaredI"]);
+  });
+  test("a lifted element is never the arm's markup VALUE (not newly accepted); a markup arm keeps its own code", () => {
+    const src = P(`${VIEW}<div>\${ match @v { .A :> { lift <p>a</p> }, .B :> <p>b</p> } }</div>`);
+    expect(shown(src)).toEqual([UNS + "@<p>a</p>", "E-MATCH-ARM-MARKUP-IN-VALUE@<p>b</p>"]);
+  });
+  test("an element that does not close by its own name, and a legacy cell read, keep the code reading (still refused)", () => {
+    expect(errs(P("<div>\n${ lift <p>a; }\n</div>")).length).toBeGreaterThan(0);
+    expect(errs(P("let <n:int=1/>\n<div>${ lift <n>; }</div>")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("item 1 — a `props={ … }` block (§15.10) is refused once over the attribute, its record unread", () => {
+  test("one report; no E-STMT-MISSING-SEMICOLON / E-PARSE-EXPR inside it", () => {
+    expect(shown(P("<div props={ label: string }>static</div>"))).toEqual([UNS + "@props={ label: string }"]);
+    expect(shown(P("<div props={ a: string, b?: int }>s</div>"))).toEqual([UNS + "@props={ a: string, b?: int }"]);
+  });
+  test("GUARD: the element's body is read", () => {
+    expect(shown(P("<div props={ label: string }>${undeclaredJ}</div>"))).toEqual([UNS + "@props={ label: string }", "E-SCOPE-001@undeclaredJ"]);
+  });
+  test("a `props={…}` that is ONE expression keeps its reading (analyze's `{…}`-value refusal); another attribute is untouched", () => {
+    const es = errs(P("let <x:int=1/>\n<div props={@x}>s</div>"));
+    expect(es.map((d) => d.code)).toEqual([UNS]);
+    expect(es[0].message).toContain("a `{…}` value on an attribute that is not an event handler");
+    expect(errs(P("<div title={ label: string }>s</div>")).map((d) => d.code)).toContain("E-PARSE-EXPR");
+  });
+});
+
+// ---- item 3: the `<md>` body is raw text (§67.2) ------------------------------------------------------
+describe("item 3 — an `<md>` body is one raw text run to its `</md>`; the element is refused once", () => {
+  const MD = "`<md>` is a scrml structural element (§67 markdown)";
+  const oneMd = (src) => {
+    const es = errs(src);
+    expect(es.map((d) => d.code)).toEqual([UNS]);
+    expect(es[0].message).toContain(MD);
+  };
+  test("a backtick, a `${`, a `:`, a `}`, a tag and a closer in the body are markdown text", () => {
+    oneMd(P("<div>\n    <md>\n        ## Title\n\n        Some `code` and ${x} and </div> text: here }\n    </md>\n</div>"));
+    oneMd(P("<div>\n    <md>\n        Run `echo ${` to see it.\n    </md>\n</div>"));
+    oneMd(P("<div>\n    <md>\n        A `${\"}` shows a quote.\n\n        A later } closes nothing.\n    </md>\n</div>"));
+    oneMd(P("<div id=\"w\">\n    <md>\n        Set it with `${DIR}`:\n\n        ```sh\n        export TMP=${HOME:-/tmp}\n        ```\n    </md>\n</div>"));
+  });
+  test("the closer is ASCII case-insensitive (`</MD>`); an `<md>` with attributes, self-closing, at the program top", () => {
+    oneMd(P("<div>\n    <md>\n        hi\n    </MD>\n</div>"));
+    oneMd(P("<div><md class=\"prose\">**b**</md></div>"));
+    oneMd(P("<div><md/></div>"));
+    oneMd(P("<md>\n# T\n</md>"));
+  });
+  test("GUARD: what follows `</md>` is read", () => {
+    const src = P("<div>\n    <md>\n        A `${` here\n    </md>\n    <p>${undeclaredK}</p>\n</div>");
+    expect(shown(src)).toEqual([UNS + "@<md>\n        A `${` here\n    </md>", "E-SCOPE-001@undeclaredK"]);
+  });
+  test("FAIL CLOSED: an `<md>` never closed is E-CTX-001 against the opener (§67.2), its body to the end of the file", () => {
+    const es = errs(P("<div>\n    <md>\n        hi ${\n</div>"));
+    expect(es.map((d) => d.code)).toContain("E-CTX-001");
+    expect(es.map((d) => d.code)).toContain(UNS);
+  });
+  test("`<Md>`'s body is not read raw (an uppercase-first name is a component name, as `<Pre>` is not raw content)", () => {
+    // its body is markup: an unclosed `<p>` in it is a parse error (in an `<md>` body it is text)
+    expect(errs(P("<Md><p>x</Md>")).some((d) => d.code.startsWith("E-PARSE-"))).toBe(true);
+    expect(errs(P("<md><p>x</md>")).some((d) => d.code.startsWith("E-PARSE-"))).toBe(false);
+  });
+});

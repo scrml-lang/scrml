@@ -2465,7 +2465,7 @@ ${
         for (; !done && !isEof(st.cur); ) {
             if (stopBefore(st, stop)) {
                 done = true;
-            } else if (markupValueAhead(st)) {
+            } else if (markupValueAhead(st) || liftValueAhead(st)) {
                 st = scanMarkupValueStep(st);
                 if (stopAfter(st, stop)) done = true;
             } else {
@@ -2474,6 +2474,23 @@ ${
             }
         }
         return { tokens: allTokens(st).concat([makeEof(st.cur)]), end: st.cur.pos };
+    }
+
+    // s490-parse-hygiene (g-boot-refusal-leaves-cascade-s489) — `lift <element>` in a plain code run (a
+    // `${ … }` in markup, a function body — not the Tier-0 reader's paused run, lexTier0X, which reads
+    // the element as markup): the element is ONE markup-value token whose extent is its own tags, so the
+    // parser refuses it whole (parse.scrml parseLift: lifting markup is not in the bootstrap there) and
+    // its text is never lexed as code — `</p>; },` read as a regular expression swallowed the next arm
+    // and the closers after it. Only an ELEMENT that CLOSES by its own name — the attribute-value walker's
+    // test (markupAttrValueExtentAt: a closer naming another element, or a `}` no `{` of the body opened
+    // where an expression would continue, is "never closed"): a never-closed one keeps the code reading
+    // (its extent would run past the block it stands in — to a foreign closer, or the end of the input).
+    // A legacy cell read `lift <n>` keeps its reading too (angleCellReadEnd).
+    fn liftValueAhead(st: LexState) -> boolean {
+        if (!liftMarkupAhead(st)) return false;
+        const c: Cursor = skipTriviaAhead(st.cur);
+        if (angleCellReadEnd(c.source, c.pos) > 0) return false;
+        return markupAttrValueExtentAt(c.source, c.pos) < c.source.length;
     }
 
     // =========================================================================
