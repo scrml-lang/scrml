@@ -7363,6 +7363,8 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       ['const q = "a-//"; .E v - // c\n> 0', [12, 23]],
       ["-/*-/*-/* */ >", [0, 3, 6]],
       ["/* -/* */ >\n.A(v) -\n> 1", [3, 18]],
+      // an overlapping pair whose gap opens with a line break: the break moves one place, it is never overwritten
+      ["// a -\n/* -/* */ >", [5, 10]],
     ]) {
       const got = FIX_S66.joinSplitArrows(text);
       const breaks = (t) => t.match(/[\n\r\u2028\u2029]/gu)?.length ?? 0;
@@ -7385,7 +7387,17 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
     const z = CTX.Z("return match s { .A(v) - # > 1 else :> 0 }");
     expect(FIX_S66.impl1SplitArrows("/x/app.scrml", z)).toEqual([]);
     expect(FIX_S66.splitArrowPairs(z)).toEqual([z.indexOf("- # >"), z.indexOf("- # >") + 4]);
-  });
+    // an error handler's arms are an error-effect stream (`tokenizeError`) — read too
+    const h = P("${ const r = f(s) !{ .E v - # > 0 } }");
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", h)).toEqual([h.indexOf("- # >"), h.indexOf("- # >") + 4]);
+    // a stream impl#1 re-tokenized from LENGTH-CHANGING rewritten text (`<#feed>` → `_scrml_input_feed_`) carries
+    // offsets of its own: its pair is not placed in the source (never joined at a wrong offset) — the text reading
+    // reads that arrow, and the binder is refused
+    const w = CTX.N("const q = <#feed>; return match s { .A(v) - # > 1 else :> 0 }");
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", w)).toEqual([]);
+    expect(FIX_S66.splitArrowPairs(w)).toEqual([w.indexOf("- # >"), w.indexOf("- # >") + 4]);
+    refused("N: <#feed> then a `- # >` arm", w);
+  }, 300000);
 
   test("(15) r2: the r0 / r1 text reading is kept — not strictly subsumed where the in-place join rewrites a comment", () => {
     // found by the r2 binder-level fuzz: `a-//…\n## >` and `)- >` overlap (the second `-` is in the first's line
@@ -7397,5 +7409,16 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
     expect(at(FIX_S66.joinSplitArrows(t))).toEqual([]);
     expect(at(FIX_S66.joinSplitArrowsGreedy(t))).toEqual([t.indexOf("v")]);
     both({ greedy_only: (b) => `return match s { a-//.A(${b}).A(w)- >1\n## > 2 }` }, pick("NZY"));
+  }, 300000);
+
+  test("(16) r2: a split arrow joined INSIDE a comment leaves it ending in whitespace — the run before a binder is found past it", () => {
+    // `w // - >` joins to `w // ->  `: the comment walks of `armBinderRuns`' run-before test skipped the trailing space
+    // and landed on the `>` (no run), so the paren-free `w … v - > 2` binder after it read in no joined text
+    const at = (text) => FIX_S66.armBinderRuns(text).filter(([n]) => n === "v").map(([, i]) => i);
+    for (const t of [".A :> 1 w // -> \n v -> 2", ".A :> 1 w // ->  \n v -> 2", ".A :> 1 w /* -> */ \n v -> 2"]) expect([t, at(t)]).toEqual([t, [t.lastIndexOf("v")]]);
+    both({
+      cmt_split_ws: (b) => `return match s { .A :> w // - >\n ${b} - > 2 else :> 0 }`,
+      cmt_split_hash: (b) => `return match s { .A :> 1 w // - # >\n ${b} - # > 2 else :> 0 }`,
+    }, pick("NTY"));
   }, 300000);
 });

@@ -1697,7 +1697,18 @@ export function armBinderRuns(text, skip = spaceCommentSkipper(text), misread = 
       return k >= 0 && ID_CHAR_OR_LOW.test(text[k]);
     }
   };
-  const runBefore = (k) => wsRun(k) || wsRun(k, (cStarts ??= rawCommentStarts(text))) || wsRun(k, (cStartsBl ??= commentStartsOf(text, blanked().runs)));
+  // s490-fix-s66-fu4-r2: the same two comment walks, a comment ENDING in whitespace jumped too (`w // c \n v ->`:
+  // the walks above skip the comment's trailing space and land inside it — on `c`, a run by accident, or on a `>`,
+  // none: `w // -> \n v ->`, the shape a split arrow joined INSIDE a comment leaves, `// - >` → `// ->  `); a union
+  const wsRunEnd = (k, cs) => {
+    for (;;) {
+      while (k >= 0 && cs[k] < 0 && /\s/u.test(text[k])) k--;
+      if (k >= 0 && cs[k] >= 0) { k = cs[k] - 1; continue; }
+      return k >= 0 && ID_CHAR_OR_LOW.test(text[k]);
+    }
+  };
+  const runBefore = (k) => wsRun(k) || wsRun(k, (cStarts ??= rawCommentStarts(text))) || wsRun(k, (cStartsBl ??= commentStartsOf(text, blanked().runs)))
+    || wsRunEnd(k, cStarts) || wsRunEnd(k, cStartsBl);
   // the run ending right before `k` (whitespace skipped) and where it starts, or null
   const prevRun = (k) => {
     while (k >= 0 && /\s/u.test(text[k])) k--;
