@@ -140,6 +140,10 @@ describe("§7.2.1 Amendment S490 (1) — a binding named `arguments` is E-ARGUME
     const ra = errsOf([lib("${ export function foo() -> int { return 1; } }\n"), { path: ENTRY, src: a }]);
     expect(ra.map((d) => d.code)).toEqual([A]);
     expect(ra[0].file).toBe(ENTRY);
+    // unaliased: the exporter's `function arguments` is refused in lib.scrml, and the import binds it again here
+    const b = "<program>\n${ import { arguments } from './lib.scrml'; }\n<p>hi</p>\n</program>\n";
+    const rb = errsOf([lib("${ export function arguments() -> int { return 1; } }\n"), { path: ENTRY, src: b }]);
+    expect(rb.filter((d) => d.code === A).map((d) => d.file).sort()).toEqual([ENTRY, "lib.scrml"]);
   });
   test("a declaration or cell named `arguments`", () => {
     one(P("<arguments a:int=1/>"));
@@ -195,5 +199,63 @@ describe("§7.2.1 Amendment S490 (5) — `arguments` in a handler is E-ARGUMENTS
   });
   test("control — a body-top statement is no handler: E-SCOPE-001", () => {
     expect(codes(P("let <v:int=1/>\nconst a = arguments;"))).toEqual([SCOPE]);
+  });
+});
+
+// ---- 2: `log(…)` (§20.6) ---------------------------------------------------------------------------------------------
+// §20.6.1: "accepts zero or more argument expressions of any type", "valid inside any function body, event-handler,
+// lifecycle arm, or logic context (`${...}`), on either side", "no return value usable in an expression". §20.6.5: a
+// production build strips it to zero bytes — no `_scrml_log` reference and no argument-evaluation residue (lower:
+// `isLogCall`). The bootstrap prints a development build the same (INTERIM, g-boot-log-dev-view-s490).
+describe("§20.6 — `log(…)` is built: a statement anywhere logic runs, any argument types", () => {
+  test("a function body (zero, one, several arguments of any type), a handler block, a `${ }` handler, an arrow", () => {
+    const src = P("let <v:int=1/>\n${ function go(n: string) { log(n); log(); log(n, 1, @v, [1, 2], true); } }\n<button onclick=go(\"x\")>go</button>\n<button onclick={ log(\"click\", @v); @v = 2; }>b</button>\n<button onclick=${ log(\"e\") }>c</button>\n<button onclick=${() => log(\"arrow\")}>d</button>\n<p>${@v}</p>");
+    expect(errs(src)).toEqual([]);
+  });
+  // (a lifecycle `<onTransition>` body is graded by conformance engine/ontransition-no-target-neg, through its §66 twin)
+  test("a `fn` body (§48.3.4 bars `print`, not `log`)", () => {
+    expect(codes(P("${ fn sq(x: int) -> int { log(x); return x * x; } }\n<p>${sq(2)}</p>"))).toEqual([]);
+  });
+  test("an argument is still judged: an undeclared name in it is E-SCOPE-001", () => {
+    expect(codes(P("${ function go() { log(zz); } }\n<button onclick=go()>go</button>"))).toEqual([SCOPE]);
+  });
+  test("used as a value it is refused as a `void` call is (E-TYPE-001, §18.3)", () => {
+    const r = errs(P("${ function go(n: string) -> int { const x = log(n); return 1; } }\n<p>${go(\"a\")}</p>"));
+    expect(r.map((d) => d.code)).toEqual(["E-TYPE-001"]);
+    expect(r[0].message).toContain("§20.6.1");
+  });
+  test("a `!{}` arm: statement position falls through freely; value position is E-ERROR-012 (§19.4.3 names `log(m)`)", () => {
+    const pre = "${\n    type LoadError:enum = {\n        NotFound(id: string)\n        Timeout\n    }\n    function f(id: string)! LoadError {\n        if (id == \"x\") fail LoadError.NotFound(id);\n        if (id == \"y\") fail LoadError.Timeout;\n        return id;\n    }\n";
+    expect(codes(P(pre + "    function go() {\n        f(\"x\") !{\n            .NotFound(m) :> log(m),\n            .Timeout :> log(\"t\")\n        };\n    }\n}\n<button onclick=go()>go</button>"))).toEqual([]);
+    expect(codes(P(pre + "    function go() {\n        let r = f(\"x\") !{\n            .NotFound(m) :> log(m),\n            .Timeout :> \"t\"\n        };\n    }\n}\n<button onclick=go()>go</button>"))).toEqual(["E-ERROR-012"]);
+  });
+  test("a user `function log` wins (§20.6.7): the call is the user's, W-LOG-SHADOWED (Info) once, at the declaration", () => {
+    const src = P("${ function log(s: string) { }\nfunction go(n: string) { log(n); } }\n<button onclick=go(\"x\")>go</button>");
+    const ds = frontEnd(mods, [{ path: ENTRY, src }], ENTRY).diags;
+    expect(ds.filter((d) => d.severity === "Error")).toEqual([]);
+    expect(ds.filter((d) => d.code === "W-LOG-SHADOWED").length).toBe(1);
+  });
+  test("§20.6.5 — the emitted JavaScript holds no trace of the call and no argument evaluation (a server call, a cell read)", () => {
+    const src = P("let <v:int=1/>\n${ server function save(n: int) -> int { return n; }\nfunction go(n: string) { log(\"LOGMARK-1\", n, @v, save(1) !{ _ :> 0 }); log(n); } }\n<button onclick=go(\"x\")>go</button>\n<button onclick={ log(\"LOGMARK-2\", @v); @v = 2; }>b</button>\n<p>${@v}</p>");
+    const r = frontEnd(mods, [{ path: ENTRY, src }], ENTRY);
+    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
+    const out = mods.print.printProgram(r.core, "program.client.js", "scrml-runtime.js");
+    expect(out.refused ?? []).toEqual([]);
+    const js = out.js;
+    expect(js).toContain("function go(n) {\n}");   // the server call in the argument made `go` wait for nothing
+    expect(js).not.toContain("log");
+    expect(js).not.toContain("LOGMARK");
+  });
+  // INTERIM with the strip (g-boot-log-dev-view-s490): an argument runs in no build, so it is in no write summary — a
+  // render expression reaching a `log` whose argument would write a cell is not E-VALUE-WRITES-STATE
+  test("a `log` argument is in no write summary: `${ show() }` with `show` logging `bump()` (which writes) is clean", () => {
+    const src = P("let <v:int=1/>\n${ function bump() -> int { @v = 2; return 1; }\nfunction show() -> int { log(bump()); return 3; } }\n<p>${show()}</p>");
+    expect(codes(src)).toEqual([]);
+    expect(codes(src.replace("log(bump());", "const k = bump();"))).toContain("E-VALUE-WRITES-STATE");
+  });
+  test("the bare name (a function value of the built-in) is still refused by name", () => {
+    const r = errs(P("${ function go() { const f = log; } }\n<button onclick=go()>go</button>"));
+    expect(r.map((d) => d.code)).toContain("E-BOOTSTRAP-UNSUPPORTED");
+    expect(r.find((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").message).toContain("`log` named without a call");
   });
 });

@@ -334,6 +334,7 @@ ${
         VAt,                                              // s469: `xs.at(i)` (§49.13) — a call node: `T | not`, never a trap
         VTemplate(text: boolean[]),                       // s469: a logic template (§14.13.3) — per slot, true when it is not a `string` and lower renders its text (Core Text)
         VPrint(text: boolean[], newline: boolean),        // s478: a `print(…)` / `println(…)` built-in call (§20.7) — per argument, true when it is not a `string` (Core Text); `newline` for println
+        VLog,                                             // s490: a `log(…)` built-in call (§20.6) — lower emits nothing for it (§20.6.5, a production build; the development view is owed, g-boot-log-dev-view-s490)
         // s478 (s478-ruled-stdlib-data): a call of the §41.13 `parseVariant(json, EnumType)` intrinsic — the
         // enum it decodes into (`not`: the type argument was refused, and the call is typed no further)
         VParseVariant(en: Sym | not),
@@ -12320,7 +12321,8 @@ ${
     // program is not wrong, the bootstrap is incomplete. "" — not such a name.
     fn builtinUnbuilt(name: string) -> string {
         return match name {
-            "log" :> "`log(…)` is a language built-in (§20.6: \"`log(...args)` SHALL be a compiler-managed built-in\") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-ins slice",
+            // s490: a CALL of `log` is built (resolveLog); only the bare name, a function VALUE, reaches here
+            "log" :> "`log` named without a call — the §20.6 built-in is called as a statement (`log(…)`); the bootstrap has no function values of a built-in, so the name itself is not a value here",
             // s478-boot-print-builtins: a CALL of `print` / `println` is built (resolvePrint); only the bare name, a
             // function VALUE, reaches here — the bootstrap has no function values (§14.3 S469 R2′ note)
             "print" :> "`print` named without a call — the §20.7 built-in is called as a statement (`print(…)`); the bootstrap has no function values, so the name itself is not a value here",
@@ -12477,6 +12479,24 @@ ${
     // **`W-PRINT-SHADOWED`** at the shadowing use".
     fn printShadowed(env: Env, e: AExpr, n: string, st: AS) -> AS {
         return addDiag(st, env.file, e.span, "W-PRINT-SHADOWED", "`" + n + "(…)` here calls the binding `" + n + "` declared in scope, not the §20.7 clean-stdout built-in — a user-declared `" + n + "` wins (§20.7.5). Rename the binding to use the built-in");
+    }
+
+    // s490 — `log(…)` (§20.6), the location-transparent development logger. §20.6.1: it "accepts zero or more argument
+    // expressions of any type", "is valid inside any function body, event-handler, lifecycle arm, or logic context
+    // (`${...}`), on either side", and "has no return value usable in an expression (it is a statement-position
+    // diagnostic; its emitted call evaluates to `not`)". So: each argument is resolved as any expression is (any type —
+    // not a text sink: §20.6.4 renders a value faithfully, not as its text); the call places nothing (unlike `print`,
+    // §20.7.3 — §20.6.2 tags the side the call site already has); used as a value it is refused as a `void` call is
+    // (E-TYPE-001, §18.3); as an arm's value it falls through (armValueExpr — §19.4.3 names "a call whose result is not a
+    // value of the position's type … (`log(m)`)"). The fact (VLog) makes lower emit nothing for the call: §20.6.5 "In a
+    // production build, `log()` is stripped to 0 bytes … no `_scrml_log` reference and no argument-evaluation residue".
+    // INTERIM: a development build (`scrml-boot dev`, `compile --dev`) is printed the same — the §20.6.2 origin tag and
+    // the §20.6.3 unified view are not built (g-boot-log-dev-view-s490; the capable form: lower keeps the call as a Core
+    // node the printer drops in production and prints, tagged, in development).
+    fn resolveLog(env: Env, e: AExpr, args: AExpr[], st0: AS) -> RX {
+        const st: AS = addValue(resolveExprs(env, args, not, st0), e.nid, ValueFact.VLog);
+        if (env.fx.stmtCall != e.nid && env.fx.subject != e.nid) return plain(not, addDiag(st, env.file, e.span, "E-TYPE-001", "`log(…)` has no value (§20.6.1: \"It has no return value usable in an expression\") — it cannot be used as a value (§18.3); call it as a statement"));
+        return plain(not, st);
     }
 
     fn runLocalFnReadWhy(name: string) -> string {
@@ -13257,6 +13277,10 @@ ${
         // the name wins (§20.7.5, builtinFree) — then the call is the user's, and W-PRINT-SHADOWED
         if ((n == "print" || n == "println") && builtinFree(env, n)) return resolvePrint(env, e, n == "println", args, st0);
         if ((n == "print" || n == "println") && env.g.printCalls.indexOf(e.nid) >= 0) return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", printScanWhy(n, "a user binding of the name (§20.7.5)", "the built-in"), resolveExprs(env, args, not, st0));
+        // s490 (§20.6) — the location-transparent `log(…)` built-in, unless a user binding of the name wins (§20.6.7,
+        // builtinFree) — then the call is the user's. Its W-LOG-SHADOWED is parse.scrml `shadowLint`'s, once at the
+        // shadowing `function` / `fn` declaration (impl#1's checkLogShadowing), not repeated at each call.
+        if (n == "log" && builtinFree(env, n)) return resolveLog(env, e, args, st0);
         const st1: AS = (n == "print" || n == "println") ? printShadowed(env, e, n, st0) : st0;
         if (n == "") {
             const m: MethodCall | not = memberCall(callee);
@@ -28817,7 +28841,17 @@ ${
     fn armValueExpr(env: Env, a: AArm, x: AExpr, cx: ArmCx, st0: AS) -> AS {
         if (isWriteExpr(x)) return fallsThrough(env, a, cx, resolveStmtExpr(env, x, st0));
         const st: AS = resolveExpr(withStmtCall(withWholeAt(env, x.nid, "the value of an enclosing arm"), x.nid), x, cx.want, st0).st;
+        // s490 — a `log(…)` built-in call yields no value (§20.6.1); §19.4.3 names it: an arm ending in "a call whose
+        // result is not a value of the position's type … (`log(m)`) … falls through" — E-ERROR-012 here
+        if (isLogBuiltinCall(env, x)) return fallsThrough(env, a, cx, st);
         return pendNoValue(env, a, cx, x, st);
+    }
+
+    // s490 — `x` is a call of the §20.6 `log` built-in (no user binding of the name wins here, §20.6.7)
+    fn isLogBuiltinCall(env: Env, x: AExpr) -> boolean {
+        const c: AExpr | not = calleeOf(x.k);
+        if (c is not) return false;
+        return exprName(c) == "log" && builtinFree(env, "log");
     }
 
     // A call of a declared scrml function as the arm's value: whether it yields
@@ -33127,6 +33161,7 @@ ${
             .VAt :> "",
             .VTemplate(text: tx) :> "",
             .VPrint(text: tx2, newline: nl2) :> "",
+            .VLog :> "",
             .VParseVariant(en: pv2) :> "",
             .VToEnum(enumSym: s) :> "",
             .VMethod(op: zm) :> "",
@@ -33147,6 +33182,7 @@ ${
             .VAt :> true,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VIndex(loc: x) :> false,
             .VToEnum(enumSym: s) :> false,
@@ -49100,6 +49136,7 @@ ${
             .VAt :> not,
             .VTemplate(text: tx) :> not,
             .VPrint(text: tx2, newline: nl2) :> not,
+            .VLog :> not,
             .VParseVariant(en: pv2) :> not,
             .VToEnum(enumSym: s) :> not,
             .VMethod(op: o) :> not,
@@ -49123,6 +49160,7 @@ ${
             .VAt :> VType.Unknown,
             .VTemplate(text: tx) :> known(Type.Str),
             .VPrint(text: tx2, newline: nl2) :> VType.Unknown,
+            .VLog :> VType.Unknown,
             .VParseVariant(en: pv2) :> parseVariantVT(pv2),
             .VToEnum(enumSym: s) :> VType.Unknown,
             .VMethod(op: o) :> VType.Unknown,
@@ -49144,6 +49182,7 @@ ${
             .VAt :> not,
             .VTemplate(text: tx) :> not,
             .VPrint(text: tx2, newline: nl2) :> not,
+            .VLog :> not,
             .VParseVariant(en: pv2) :> not,
             .VToEnum(enumSym: s) :> not,
             .VMethod(op: o) :> not,
@@ -49770,6 +49809,7 @@ ${
             .VAt :> [],
             .VTemplate(text: tx) :> [],
             .VPrint(text: tx2, newline: nl2) :> [],
+            .VLog :> [],
             .VParseVariant(en: pv2) :> [],
             .VToEnum(enumSym: s) :> [],
             .VMethod(op: o) :> [],
@@ -49801,6 +49841,7 @@ ${
             .VAt :> atCallType(ts, callee),
             .VTemplate(text: tx) :> VType.Unknown,
             .VPrint(text: tx2, newline: nl2) :> VType.Unknown,
+            .VLog :> VType.Unknown,
             .VParseVariant(en: pv2) :> VType.Unknown,
             .VToEnum(enumSym: s) :> known(Type.Maybe(Type.Named(s))),
             .VMethod(op: o) :> methodType(ts, o, callee),
@@ -49992,6 +50033,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VLit(lit: l) :> false,
             .VVariant(enumSym: s) :> false,
@@ -50013,6 +50055,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VLit(lit: l) :> false,
             .VVariant(enumSym: s) :> false,
@@ -50034,6 +50077,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VLit(lit: l) :> false,
             .VVariant(enumSym: s) :> false,
@@ -50054,6 +50098,7 @@ ${
             .VAt :> not,
             .VTemplate(text: tx) :> not,
             .VPrint(text: tx2, newline: nl2) :> not,
+            .VLog :> not,
             .VParseVariant(en: pv2) :> not,
             .VLit(lit: l) :> not,
             .VVariant(enumSym: s) :> not,
@@ -50090,6 +50135,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             not :> false
         };
@@ -50111,6 +50157,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             not :> false
         };
@@ -51664,9 +51711,19 @@ ${
     // cannot resolve" (fail closed, INTERIM S474), and "A `print` / `println` argument keeps its own code,
     // `E-PRINT-NON-PRIMITIVE`" — so an unresolved argument (a foreign block's `asIs` value) is that code
     // too. A `T | not` is refused as `not` is (it may be `not`). The judgment is textSlot's, one rule.
+    // s490 — the `log(…)` built-in's call (resolveLog)
+    fn isLogFact(f: ValueFact | not) -> boolean {
+        return match f {
+            .VLog :> true,
+            // no-default-arm: one question of the fact — is it the `log` built-in's call
+            _ :> false
+        };
+    }
+
     fn isPrintFact(f: ValueFact | not) -> boolean {
         return match f {
             .VPrint(text: tx, newline: nl) :> true,
+            .VLog :> false,
             // no-default-arm: one question of the fact — is it a print built-in call
             _ :> false
         };
@@ -52805,6 +52862,7 @@ ${
             .VAt :> [],
             .VTemplate(text: tx) :> [],
             .VPrint(text: tx2, newline: nl2) :> [],
+            .VLog :> [],
             .VParseVariant(en: pv2) :> [],
             .VToEnum(enumSym: s) :> [],
             .VMethod(op: o) :> [],
@@ -52826,6 +52884,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VToEnum(enumSym: s) :> false,
             .VMethod(op: o) :> false,
@@ -55378,6 +55437,12 @@ ${
     fn scanExpr(cx: WCx, e: AExpr, acc0: BodyScan) -> BodyScan {
         const acc1: BodyScan = stmtWrite(cx, e, acc0);
         const c: AExpr | not = calleeOf(e.k);
+        // s490 — a `log(…)` built-in call runs nothing: lower strips it with its arguments (§20.6.5, "no
+        // argument-evaluation residue"), so a call, write or function value in an argument is in no summary — else
+        // a function whose only server call stands in a `log` argument would be `waits` with no Suspend to lower
+        // (checkCore C-S8). INTERIM with the strip itself: a development build that prints the call
+        // (g-boot-log-dev-view-s490) scans its arguments again.
+        if (c is given && isLogFact(valueFact(cx.t.values, e.nid))) return acc1;
         if (c is given) return scanExprs(cx, exprKids(e).slice(1), scanCall(cx, e, c, acc1));
         let acc: BodyScan = formulaRef(cx, e, constructionRef(cx, e, fnValueRef(cx, e, acc1)));
         for (const x of exprKids(e)) { acc = scanExpr(cx, x, acc); }
@@ -55579,6 +55644,7 @@ ${
             .VAt :> true,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VToEnum(enumSym: s) :> true,
             .VMethod(op: o) :> true,
@@ -64775,6 +64841,7 @@ ${
             .VAt :> [],
             .VTemplate(text: tx) :> [],
             .VPrint(text: tx2) :> [],
+            .VLog :> [],
             .VParseVariant(en: pv2) :> [],
             .VToEnum(enumSym: x) :> [],
             .VMethod(op: x) :> [],
@@ -65113,6 +65180,9 @@ ${
     // every EARLIER sibling a temporary (unless it is a literal), so it is
     // evaluated before the suspension (left-to-right order kept).
     fn planExpr(cx: PCx, e: AExpr, pos: Pos, ps0: PS) -> PX {
+        // s490 — a `log(…)` built-in call and its arguments run in no build the bootstrap prints (lower strips them,
+        // §20.6.5; scanExpr): no suspension point in them is planned, so its function does not wait for them
+        if (isLogFact(valueFact(cx.t.values, e.nid))) return { found: false, ps: ps0 };
         let ps: PS = ps0;
         const sp: SuspendK | not = suspendKindAt(cx, e);
         if (sp is given) {
