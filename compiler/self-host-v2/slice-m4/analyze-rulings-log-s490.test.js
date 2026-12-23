@@ -235,23 +235,17 @@ describe("§20.6 — `log(…)` is built: a statement anywhere logic runs, any a
     expect(ds.filter((d) => d.severity === "Error")).toEqual([]);
     expect(ds.filter((d) => d.code === "W-LOG-SHADOWED").length).toBe(1);
   });
-  test("§20.6.5 — the emitted JavaScript holds no trace of the call and no argument evaluation (a server call, a cell read)", () => {
-    const src = P("let <v:int=1/>\n${ server function save(n: int) -> int { return n; }\nfunction go(n: string) { log(\"LOGMARK-1\", n, @v, save(1) !{ _ :> 0 }); log(n); } }\n<button onclick=go(\"x\")>go</button>\n<button onclick={ log(\"LOGMARK-2\", @v); @v = 2; }>b</button>\n<p>${@v}</p>");
+  test("§20.6.5 — the emitted JavaScript holds no trace of the call and no argument evaluation (a call, a cell read)", () => {
+    const src = P("let <v:int=1/>\n${ function twice(n: int) -> int { return n * 2; }\nfunction go(n: string) { log(\"LOGMARK-1\", n, @v, twice(3)); log(n); } }\n<button onclick=go(\"x\")>go</button>\n<button onclick={ log(\"LOGMARK-2\", @v); @v = 2; }>b</button>\n<p>${@v}</p>");
     const r = frontEnd(mods, [{ path: ENTRY, src }], ENTRY);
     expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
     const out = mods.print.printProgram(r.core, "program.client.js", "scrml-runtime.js");
     expect(out.refused ?? []).toEqual([]);
     const js = out.js;
-    expect(js).toContain("function go(n) {\n}");   // the server call in the argument made `go` wait for nothing
+    expect(js).toMatch(/function go\(n(_\d+)?\) \{\n\}/);
+    expect(js).not.toContain("twice(");
     expect(js).not.toContain("log");
     expect(js).not.toContain("LOGMARK");
-  });
-  // INTERIM with the strip (g-boot-log-dev-view-s490): an argument runs in no build, so it is in no write summary — a
-  // render expression reaching a `log` whose argument would write a cell is not E-VALUE-WRITES-STATE
-  test("a `log` argument is in no write summary: `${ show() }` with `show` logging `bump()` (which writes) is clean", () => {
-    const src = P("let <v:int=1/>\n${ function bump() -> int { @v = 2; return 1; }\nfunction show() -> int { log(bump()); return 3; } }\n<p>${show()}</p>");
-    expect(codes(src)).toEqual([]);
-    expect(codes(src.replace("log(bump());", "const k = bump();"))).toContain("E-VALUE-WRITES-STATE");
   });
   test("a user `log` that returns a value is an ordinary call: a value, an arm's value, kept in the JavaScript", () => {
     const pre = "${\n    type LoadError:enum = {\n        NotFound(id: string)\n        Timeout\n    }\n    function f(id: string)! LoadError {\n        if (id == \"x\") fail LoadError.NotFound(id);\n        return id;\n    }\n    function log(s: string) -> string { return s; }\n";
@@ -265,5 +259,164 @@ describe("§20.6 — `log(…)` is built: a statement anywhere logic runs, any a
     const r = errs(P("${ function go() { const f = log; } }\n<button onclick=go()>go</button>"));
     expect(r.map((d) => d.code)).toContain("E-BOOTSTRAP-UNSUPPORTED");
     expect(r.find((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED").message).toContain("`log` named without a call");
+  });
+});
+
+// ---- r1 (#2422 review, S239 r0 verdict FIX-ROUND) --------------------------------------------------------------------
+const sorted = (xs) => [...xs].sort();
+
+// HIGH-1: `log(…)` cannot fail and has no value — in every position it is judged as a call of a user `void` function is
+// (§20.6.1, §18.3, §19.4.3 ruling 3). Each template is compiled twice: with `log` and with a declared `void` function `vd`.
+describe("r1 HIGH-1 — `log(…)` as a handler subject, and in every other position, is judged as a `void` call is", () => {
+  const VD = "function vd(n: int) { }\n";
+  const LE = "type LE:enum = { NotFound(id: string) }\n";
+  const T = {
+    "a statement `!{}` subject": "${ function go() { X(1) !{ _ :> { } }; } }\n<button onclick=go()>go</button>",
+    "a `let` initializer's subject": "${ function go() { let r = X(1) !{ _ :> 0 }; } }\n<button onclick=go()>go</button>",
+    "a subject whose arm value is read": "let <c:int=0/>\n${ function go() { let r = X(1) !{ _ :> 5 }; @c = r; } }\n<button onclick=go()>go</button>\n<p>${@c}</p>",
+    "a subject assigned to a cell": "let <c:string=\"a\"/>\n${ function go() { @c = X(1) !{ _ :> \"x\" }; } }\n<button onclick=go()>go</button>\n<p>${@c}</p>",
+    "a returned subject": "${ function go() -> int { return X(1) !{ _ :> 2 }; } }\n<p>${go()}</p>",
+    "a subject in a handler block": "<button onclick={ X(1) !{ _ :> { } }; }>go</button>",
+    "a subject inside another handler's arm": LE + "${ function g()! LE { return \"a\"; }\nfunction go() { g() !{ _ :> { X(1) !{ _ :> { } }; } }; } }\n<button onclick=go()>go</button>",
+    "a `match` subject (value)": "${ function go() -> int { return match X(1) { _ :> 1 }; } }\n<p>${go()}</p>",
+    "a `match` subject (statement)": "${ function go() { match X(1) { _ :> { } } } }\n<button onclick=go()>go</button>",
+    "a `given` subject": "${ function go() { given x = X(1) :> { } } }\n<button onclick=go()>go</button>",
+    "`?` (value)": LE + "let <c:int=0/>\n${ function g()! LE { let r = X(1)?; @c = r; return \"a\"; } }\n<button onclick={ g() !{ _ :> { } }; }>go</button>\n<p>${@c}</p>",
+    "`?` (statement)": LE + "${ function g()! LE { X(1)?; return \"a\"; } }\n<button onclick={ g() !{ _ :> { } }; }>go</button>",
+    "a chained member": "${ function go() { X(1).x; } }\n<button onclick=go()>go</button>",
+    "a chained member as a subject": "${ function go() { X(1).x !{ _ :> { } }; } }\n<button onclick=go()>go</button>",
+    "an argument of another call": "${ function k(a: int) -> int { return a; }\nfunction go() { const q = k(X(1)); } }\n<button onclick=go()>go</button>",
+    "a `const` initializer": "${ function go() { const q = X(1); } }\n<button onclick=go()>go</button>",
+    "a return value": "${ function go() -> int { return X(1); } }\n<p>${go()}</p>",
+    "a ternary branch": "${ function go(b: bool) { const q = b ? X(1) : 2; } }\n<button onclick=go(true)>go</button>",
+    "an operand": "${ function go() { const q = !X(1); } }\n<button onclick=go()>go</button>",
+    "a markup interpolation": "<p>${X(1)}</p>",
+  };
+  const withVd = (body) => {
+    const b = body.replace(/X\(/g, "vd(");
+    if (b.includes("${ function")) return b.replace("${ function", "${ " + VD + "function");
+    return "${ " + VD + "}\n" + b;
+  };
+  for (const [name, body] of Object.entries(T)) {
+    test(name, () => {
+      const lg = codes(P(body.replace(/X\(/g, "log(")));
+      expect(sorted(lg)).toEqual(sorted(codes(P(withVd(body)))));
+      expect(lg.length).toBeGreaterThan(0);
+    });
+  }
+  test("a handler on `log(…)` is E-ERROR-013 alone, at the handled form, naming the built-in", () => {
+    for (const body of [T["a statement `!{}` subject"], T["a `let` initializer's subject"], T["a subject whose arm value is read"], T["a returned subject"], T["a subject in a handler block"]]) {
+      const src = P(body.replace(/X\(/g, "log("));
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual(["E-ERROR-013"]);
+      expect(at(src, r[0]).startsWith("log(1) !{")).toBe(true);
+      expect(r[0].message).toContain("§20.6");
+    }
+  });
+});
+
+// MED-1: validity does not depend on the build mode — a development build evaluates `log`'s arguments (§20.6.2–§20.6.4).
+// INTERIM (pa-ruled:S490-log-arg-server-call-refused; g-boot-log-dev-view-s490): a wait in an argument is refused.
+describe("r1 MED-1 — a `log` argument is judged in every build; a wait in one is refused (INTERIM)", () => {
+  const WHY = "a server call inside log() arguments";
+  test("a render position reaching `log(bump())` (which writes a cell) is E-VALUE-WRITES-STATE, as `const k = bump()` is", () => {
+    const src = P("let <v:int=1/>\n${ function bump() -> int { @v = 2; return 1; }\nfunction show() -> int { log(bump()); return 3; } }\n<p>${show()}</p>");
+    expect(codes(src)).toEqual(["E-VALUE-WRITES-STATE"]);
+    expect(codes(src.replace("log(bump());", "const k = bump();"))).toEqual(["E-VALUE-WRITES-STATE"]);
+  });
+  test("a write in a `fn` body's `log` argument is judged as the same call outside `log` is (§48)", () => {
+    const src = P("let <v:int=1/>\n${ function bump() -> int { @v = 2; return 1; }\nfn sq(x: int) -> int { log(bump()); return x * x; } }\n<p>${sq(2)}</p>");
+    expect(codes(src).length).toBeGreaterThan(0);
+    expect(sorted(codes(src))).toEqual(sorted(codes(src.replace("log(bump());", "const k = bump();"))));
+  });
+  test("a render position reaching a server call in a `log` argument: E-VALUE-SERVER-CALL, and the argument refused", () => {
+    const src = P("let <v:int=1/>\n${ server function save(n: int) -> int { return n; }\nfunction show() -> int { log(save(1) !{ _ :> 0 }); return 3; } }\n<p>${show()}</p>");
+    const r = errs(src);
+    expect(sorted(r.map((d) => d.code))).toEqual(["E-BOOTSTRAP-UNSUPPORTED", "E-VALUE-SERVER-CALL"]);
+    const u = r.find((d) => d.code === "E-BOOTSTRAP-UNSUPPORTED");
+    expect(u.message).toContain(WHY);
+    expect(at(src, u)).toBe("save(1) !{ _ :> 0 }");
+  });
+  test("a server call in a `log` argument of a handler block, a function, and a call of a function that waits — each refused once", () => {
+    const pre = "let <v:int=1/>\n${ server function save(n: int) -> int { return n; }\n";
+    for (const src of [
+      P(pre + "}\n<button onclick={ log(save(1) !{ _ :> 0 }); }>x</button>\n<p>${@v}</p>"),
+      P(pre + "function go() { log(\"a\", save(1) !{ _ :> 0 }); @v = 2; } }\n<button onclick=go()>x</button>\n<p>${@v}</p>"),
+      P(pre + "function w() -> int { const k = save(1) !{ _ :> 0 }; return k; }\nfunction go() { log(w()); } }\n<button onclick=go()>x</button>\n<p>${@v}</p>"),
+    ]) {
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
+      expect(r[0].message).toContain(WHY);
+    }
+  });
+  test("control — the same call as a statement before the `log` is built (the fix the message names)", () => {
+    const src = P("let <v:int=1/>\n${ server function save(n: int) -> int { return n; }\nfunction go() { const k = save(1) !{ _ :> 0 }; log(k); @v = k; } }\n<button onclick=go()>x</button>\n<p>${@v}</p>");
+    expect(codes(src)).toEqual([]);
+  });
+});
+
+// LOW-1: a `^{}` body's `arguments` — the binding refused where meta judges the body, the use judged without it.
+describe("r1 LOW-1 — `arguments` in a `^{}` body", () => {
+  test("a use with a meta-local binding is E-META-001 as with none, and the binding is still refused once", () => {
+    const src = "<program>\n^{ const arguments = 1; const y = arguments; }\n<p>hi</p>\n</program>\n";
+    const r = errs(src);
+    expect(sorted(r.map((d) => d.code))).toEqual([A, "E-META-001"]);
+    expect(r.find((d) => d.code === "E-META-001").span.start).toBe(src.lastIndexOf("arguments"));
+    expect(codes("<program>\n^{ const x = arguments; }\n<p>hi</p>\n</program>\n")).toEqual(["E-META-001"]);
+  });
+  test("a captured file-scope binding does not put the word in scope either", () => {
+    expect(sorted(codes("<program>\n${ const arguments = 1; }\n^{ const y = arguments; }\n<p>hi</p>\n</program>\n"))).toEqual([A, "E-META-001"]);
+  });
+  test("each meta binding site — a `const`, a lambda parameter, a loop binder, a function name and parameter, a typed parameter — once", () => {
+    expect(codes("<program>\n^{ const arguments = 1; }\n<p>hi</p>\n</program>\n")).toEqual([A]);
+    expect(codes("<program>\n<div>^{ const arguments = 1; }</div>\n<p>hi</p>\n</program>\n")).toEqual([A]);
+    const src = "<program>\n^{ const xs = [1, 2].map((arguments) => 1); for (const arguments of [1]) { } function arguments() { return 1; } const q = [1].map((arguments: int) => { return 2; }); }\n<p>hi</p>\n</program>\n";
+    expect(codes(src)).toEqual([A, A, A, A]);
+    expect(codes("<program>\n^{ function g(arguments) { return 1; } }\n<p>hi</p>\n</program>\n")).toEqual([A]);
+  });
+});
+
+// LOW-2: the listener's event parameter (eventHandler) and the write arm of placeName.
+describe("r1 LOW-2 — the listener event parameter; a write of the unbound word", () => {
+  test("`onclick=${(arguments) => { … }}` / `=> expr`: the listener's event parameter, once", () => {
+    for (const h of ["${(arguments) => { @v = 1; }}", "${(arguments) => @v = 1}"]) {
+      expect(codes(P("let <v:int=0/>\n<button onclick=" + h + ">go</button>\n<p>${@v}</p>"))).toEqual([A]);
+    }
+  });
+  test("a write of `arguments` outside a function body: E-SCOPE-001 naming Amendment S490", () => {
+    const src = P("let <v:int=0/>\n${ let arguments = 1; arguments = 2; }\n<p>${@v}</p>");
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([A, SCOPE]);
+    expect(r[1].message).toContain("Amendment S490");
+    expect(r[1].span.start).toBe(src.lastIndexOf("arguments = 2"));
+  });
+});
+
+// NIT-2 (pa-ruled:S490-arguments-reexport): a named re-export under the name.
+describe("r1 NIT-2 — `export { f as arguments } from …` is E-ARGUMENTS-NOT-IN-SCRML", () => {
+  test("aliased: one report, at the re-exported name, in the re-exporting file", () => {
+    const app = "export { f as arguments } from \"./lib.scrml\";\n<program>\n<p>hi</p>\n</program>\n";
+    const r = errsOf([lib("export function f() -> int { return 1; }\n"), { path: ENTRY, src: app }]);
+    expect(r.map((d) => d.code)).toEqual([A]);
+    expect(r[0].file).toBe(ENTRY);
+    expect(r[0].message).toContain("Amendment S490");
+  });
+  test("control — another alias is not refused", () => {
+    const app = "export { f as g } from \"./lib.scrml\";\n<program>\n<p>hi</p>\n</program>\n";
+    expect(errsOf([lib("export function f() -> int { return 1; }\n"), { path: ENTRY, src: app }])).toEqual([]);
+  });
+});
+
+// NIT-1: a binding's report at the bound name where the site has its span.
+describe("r1 NIT-1 — reports at the bound name", () => {
+  test("an `<each as=arguments>` handle, and a typed lambda parameter", () => {
+    const e = P("let <xs:int[]=[1]/>\n<each in=@xs as=arguments><p>x</p></each>");
+    const re = errs(e).filter((d) => d.code === A);
+    expect(re.length).toBe(1);
+    expect(at(e, re[0])).toBe("arguments");
+    const l = P("${ function g(a: int) -> int { const f: (x: int) => int = (arguments: int) => 1; return 1; } }\n<p>${g(1)}</p>");
+    const rl = errs(l);
+    expect(rl.map((d) => d.code)).toEqual([A]);
+    expect(at(l, rl[0]).startsWith("arguments")).toBe(true);
   });
 });

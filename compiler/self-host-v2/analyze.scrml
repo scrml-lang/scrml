@@ -1161,6 +1161,15 @@ ${
     // row binder written `as name` (§17.7.3) — arm 4. Recorded at the `as` attribute (nid / its
     // value's span). The implicit binder of an `<each>` with no `as` is not the author's and is
     // never recorded; a read through `@.` reads the same Sym (resolveAtItem), so it counts.
+    // s490 r1 (#2422 review NIT-1) — where an `<each>`'s binding is reported: the `as=` value (the bound name, as
+    // addEachLoc's span), else the attribute, else (the minted `item`, no `as=`) the element
+    fn eachNameSpan(a: AAttr | not, at: ASpan) -> ASpan {
+        if (a is not) return at;
+        const ve: AExpr | not = valueExpr(a.value);
+        if (ve is given) return ve.span;
+        return a.span;
+    }
+
     fn addEachLoc(st: AS, file: string, a: AAttr, s: Sym, name: string) -> AS {
         let sp: ASpan = a.span;
         const ve: AExpr | not = valueExpr(a.value);
@@ -18437,7 +18446,7 @@ ${
         const fte: TypeEnv = teAt(env.g.te, env.file);
         const via: boolean = lambdaViaFunction(lam);
         for (const p of lambdaAParams(lam)) {
-            const rs: RSym = mint(bindingName(st, env.file, lam.span, p.name), p.name);
+            const rs: RSym = mint(bindingName(st, env.file, p.span, p.name), p.name);   // s490 r1 (NIT-1): at the parameter
             st = rs.st;
             syms = syms.concat([rs.s]);
             let pty: Type | not = ty;
@@ -18569,7 +18578,7 @@ ${
             } else if (pty is not) {
                 st = addDiag(st, env.file, pspan, "E-PARAM-TYPE-REQUIRED", "the parameter `" + pn + "` of " + what + " has no type — a lambda's parameters are inferred only where its position fixes their types (a tape method's callback, an event handler, an argument to a parameter whose type spells the function signature); everywhere else every parameter carries `: T` (§7.5, S469): write `(" + pn + ": Type) => …`");
             }
-            const rs: RSym = mint(bindingName(st, env.file, lam.span, pn), pn);
+            const rs: RSym = mint(bindingName(st, env.file, pspan, pn), pn);   // s490 r1 (NIT-1): at the parameter where it has a span
             st = rs.st;
             syms = syms.concat([rs.s]);
             if (pty is given) {
@@ -28375,6 +28384,11 @@ ${
             if (f.serverOwn) return addDiag(st, env.file, e.span, "E-ERROR-013", "'!{}' handler on '" + f.name + "(…)', which cannot fail here: '" + f.name + "' is a server function, but this call is made on the SERVER (server→server, §19.9.10 \"Not affected\") — the callee runs in place, nothing crosses the wire, and '" + f.name + "' is not declared '!', so none of the handler's arms can run. Remove the handler");
             return addDiag(st, env.file, e.span, "E-ERROR-013", deadHandlerMsg(f.name));
         }
+        // s490 r1 (#2422 review HIGH-1) — a call of the §20.6 `log` built-in binds no name fact (resolveLog), so it
+        // would pass the unresolved-name exit below unreported and lower to `not`: it cannot fail (§20.6.1, a
+        // statement with no value), so a handler on it is E-ERROR-013 exactly as on a user `void` function's call
+        // (its value position is exempt from E-TYPE-001 as a subject, resolveLog, as a user call's is)
+        if (isLogBuiltinCall(env, subj)) return addDiag(st, env.file, e.span, "E-ERROR-013", "'!{}' handler on 'log(…)', which cannot fail: `log(…)` is the §20.6 built-in, a statement with no value that never fails (§20.6.1), so none of the handler's arms can run (§19.4.3 ruling 3). Remove the '!{ … }' handler");
         const n: string = exprName(c);
         if (n != "" && nf is not) return st;               // the name did not resolve: reported where it stands
         let label: string = n;
@@ -41231,7 +41245,7 @@ ${
         if (asName == "") asName = "item";
         let elemTy: Type | not = not;
         if (srcTy is given) elemTy = seqElem(unMaybe(srcTy));    // `S | not` iterates `S` (§17.7.2)
-        const rs: RSym = mint(bindingName(st, env.file, e.span, asName), asName);
+        const rs: RSym = mint(bindingName(st, env.file, eachNameSpan(asA, e.span), asName), asName);   // s490 r1 (NIT-1): at the `as=` name
         st = rs.st;
         const aa: AAttr | not = asA;
         if (aa is given && bareName(aa.value) != "") st = addEachLoc(st, env.file, aa, rs.s, asName);   // s480-unused-sweep: W-UNUSED-BINDING (§7.3.5)
@@ -55433,12 +55447,12 @@ ${
     fn scanExpr(cx: WCx, e: AExpr, acc0: BodyScan) -> BodyScan {
         const acc1: BodyScan = stmtWrite(cx, e, acc0);
         const c: AExpr | not = calleeOf(e.k);
-        // s490 — a `log(…)` built-in call runs nothing: lower strips it with its arguments (§20.6.5, "no
-        // argument-evaluation residue"), so a call, write or function value in an argument is in no summary — else
-        // a function whose only server call stands in a `log` argument would be `waits` with no Suspend to lower
-        // (checkCore C-S8). INTERIM with the strip itself: a development build that prints the call
-        // (g-boot-log-dev-view-s490) scans its arguments again.
-        if (c is given && isLogFact(valueFact(cx.t.values, e.nid))) return acc1;
+        // s490 r1 (#2422 review MED-1) — a `log(…)` built-in call's arguments ARE scanned (scanCall adds nothing for
+        // the built-in itself: it has no name fact). Validity does not depend on the build mode: a development build
+        // evaluates the arguments (§20.6.2–§20.6.4), so a write, a call or a function value in one is in the
+        // summary in every build, and a render position reaching `log(bump())` is E-VALUE-WRITES-STATE though a
+        // production build strips the call (§20.6.5). Only suspension planning skips them (planExpr: a wait in a
+        // `log` argument is refused, INTERIM).
         if (c is given) return scanExprs(cx, exprKids(e).slice(1), scanCall(cx, e, c, acc1));
         let acc: BodyScan = formulaRef(cx, e, constructionRef(cx, e, fnValueRef(cx, e, acc1)));
         for (const x of exprKids(e)) { acc = scanExpr(cx, x, acc); }
@@ -65177,8 +65191,16 @@ ${
     // evaluated before the suspension (left-to-right order kept).
     fn planExpr(cx: PCx, e: AExpr, pos: Pos, ps0: PS) -> PX {
         // s490 — a `log(…)` built-in call and its arguments run in no build the bootstrap prints (lower strips them,
-        // §20.6.5; scanExpr): no suspension point in them is planned, so its function does not wait for them
-        if (isLogFact(valueFact(cx.t.values, e.nid))) return { found: false, ps: ps0 };
+        // §20.6.5): no suspension point in them is planned, so its function does not wait for them. s490 r1 (#2422
+        // review MED-1; pa-ruled:S490-log-arg-server-call-refused) — INTERIM, fail closed: a development build
+        // evaluates the arguments (§20.6.2), where a server call or a wait would suspend, and the bootstrap prints
+        // none (g-boot-log-dev-view-s490), so a suspension point in an argument is refused E-BOOTSTRAP-UNSUPPORTED
+        // (the refused position's report, planExpr) and the plan keeps nothing of the walk. Loosened when the
+        // development view lands.
+        if (isLogFact(valueFact(cx.t.values, e.nid))) {
+            const lr: PX = planKids(cx, suspendArgs(e), { refused: logArgRefusedWhy() }, ps0);
+            return { found: false, ps: { st: lr.ps.st, plan: ps0.plan } };
+        }
         let ps: PS = ps0;
         const sp: SuspendK | not = suspendKindAt(cx, e);
         if (sp is given) {
@@ -65567,6 +65589,11 @@ ${
             .HashRef(id: hr0) :> [],
             .Foreign(f: fb0) :> fb0.crossings          // s477: its crossings, read before it waits
         };
+    }
+
+    // s490 r1 — the refused position of a `log(…)` argument (planExpr; pa-ruled:S490-log-arg-server-call-refused)
+    fn logArgRefusedWhy() -> string {
+        return "an argument of `log(…)` — a server call inside log() arguments is not in the bootstrap (INTERIM, g-boot-log-dev-view-s490): a development build evaluates the arguments (§20.6.2), where the call would wait for the server, and the bootstrap prints no development `log`. Make the call in a statement before the `log(…)` and log its result";
     }
 
     fn suspendWhat(k: SuspendK) -> string {
@@ -70440,6 +70467,7 @@ ${
                 for (const n of r.names) {
                     const miss: NsMiss = exportMiss(g.te.link.exps, r.from, target, n.orig);
                     if (miss.code != "") st = addDiag(st, f.path, n.span, miss.code, miss.why + " — a named re-export binds a name its source exports (§21.4)");
+                    else if (n.name == "arguments") st = addDiag(st, f.path, n.span, "E-ARGUMENTS-NOT-IN-SCRML", argumentsReexportWhy(n, r.from));
                     else st = reservedReexport(st, f.path, g.te.link.exps, target, r.from, n);
                 }
             }
@@ -70455,6 +70483,14 @@ ${
     // type of that name for every importer. A function or constant so re-exported is no type: not covered. An
     // `export *` adds no rule: it surfaces only names its source exports, and a reserved one is already refused
     // where the source declares it (or names it in a re-export); an `import { int }` of it is refused at the importer.
+    // s490 r1 (pa-ruled:S490-arguments-reexport, under ruling:user-voice-scrml.md-S490-arguments-binding-banned):
+    // "`export { f as arguments } from …` is refused E-ARGUMENTS-NOT-IN-SCRML, matching S490-promise-reserved-imports
+    // for re-exports" — a named re-export publishes the name as a binding of every importer (§7.2.1 Amendment S490
+    // (1)); whatever the source exports under it, at the re-exported name, once
+    fn argumentsReexportWhy(n: AImportName, from: string) -> string {
+        return "`export { " + n.orig + importAsShown(n) + " } from \"" + from + "\"` exports the name `arguments` — `arguments` is not a binding name in scrml (§7.2.1 Amendment S490): it names the host's implicit arguments object, and every file that imports it would bind it. Re-export it under another name";
+    }
+
     fn reservedReexport(st0: AS, file: string, exps: ExpTable[], target: string, from: string, n: AImportName) -> AS {
         for (const e of tableEntries(exps, target, n.orig, n.name)) {
             if ((e.kind == NameKind.KType && reservedTypeName(n.name)) || (e.kind == NameKind.KDecl && reservedTypeWord(n.name))) {
