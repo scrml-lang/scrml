@@ -253,6 +253,14 @@ describe("§20.6 — `log(…)` is built: a statement anywhere logic runs, any a
     expect(codes(src)).toEqual([]);
     expect(codes(src.replace("log(bump());", "const k = bump();"))).toContain("E-VALUE-WRITES-STATE");
   });
+  test("a user `log` that returns a value is an ordinary call: a value, an arm's value, kept in the JavaScript", () => {
+    const pre = "${\n    type LoadError:enum = {\n        NotFound(id: string)\n        Timeout\n    }\n    function f(id: string)! LoadError {\n        if (id == \"x\") fail LoadError.NotFound(id);\n        return id;\n    }\n    function log(s: string) -> string { return s; }\n";
+    const src = P(pre + "    function go() {\n        const k = log(\"a\");\n        let r = f(\"x\") !{\n            .NotFound(m) :> log(m),\n            .Timeout :> \"t\"\n        };\n    }\n}\n<button onclick=go()>go</button>");
+    const r = frontEnd(mods, [{ path: ENTRY, src }], ENTRY);
+    expect(r.diags.filter((d) => d.severity === "Error")).toEqual([]);
+    const js = mods.print.printProgram(r.core, "program.client.js", "scrml-runtime.js").js;
+    expect(js).toContain("log(\"a\")");
+  });
   test("the bare name (a function value of the built-in) is still refused by name", () => {
     const r = errs(P("${ function go() { const f = log; } }\n<button onclick=go()>go</button>"));
     expect(r.map((d) => d.code)).toContain("E-BOOTSTRAP-UNSUPPORTED");

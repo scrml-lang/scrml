@@ -13268,10 +13268,6 @@ ${
         if (mop != "") return resolveMetaCall(env, e, mop, args, st0);
         const n: string = exprName(callee);
         if (n == "reset") return diagX(env, e, "E-RESET-POSITION", "`reset(@x)` is a statement (a write), not a value", st0);
-        // s490 — `arguments(…)`: the use is judged as if no binding of the word existed (§7.2.1 Amendment S490 (1)) —
-        // the host's object in a function body or handler block, else not declared (resolveName) — never a call of a
-        // (refused) user function of that name
-        if (n == "arguments") return plain(not, resolveExprs(env, args, not, resolveName(env, callee, n, st0).st));
         if (n == "cleanup" && builtinFree(env, n)) return resolveCleanup(env, e, args, st0);   // s478 (§6.7.3)
         // s478-boot-print-builtins (§20.7) — the clean-stdout built-ins, unless a user binding of
         // the name wins (§20.7.5, builtinFree) — then the call is the user's, and W-PRINT-SHADOWED
