@@ -3844,10 +3844,13 @@ ${
     //   - an attribute's `{ … }` value: the lexer's balanced region (refusedPropsBlock).
     // THE GUARD: the skip ends EXACTLY at the construct's close. What follows is parsed and
     // reported as ever, so a real error outside the refused span is never hidden (that would
-    // be newly accepted once the construct is built). If the close cannot be found — a
-    // closer of another kind, or the end of the tokens — the construct is refused to the
-    // end of its ENCLOSING block: that closer is not consumed (the enclosing reader closes
-    // on it) and the refusal stands, so the file still fails (fail closed).
+    // be newly accepted once the construct is built). A closer closes the innermost open
+    // group of its own kind (a group left open inside it, or a stray `)` / `]`, is the
+    // construct's own malformed text — inside the refused span). If the close cannot be
+    // found — the enclosing block's `}`, a `;` before a group form's group, or the end of the
+    // tokens — the construct is refused to the end of its ENCLOSING block: that closer is not
+    // consumed (the enclosing reader closes on it) and the refusal stands, its message saying
+    // so, and the file still fails (fail closed).
     // The forms that use it: an enum's `transitions { … }` block (parseVariants), a generator
     // function `function* name(…) { … }` (parseFn, parseStmt — genFnAhead), an enum-subset
     // refinement on a parameter `r: Role oneOf([…])` (parseParamList), a component written
@@ -3876,13 +3879,26 @@ ${
             if (x.cls == TC.Punct && (tk(x, "{") || tk(x, "(") || tk(x, "["))) {
                 open = open.concat([x.text]);
             } else if (x.cls == TC.Punct && (tk(x, "}") || tk(x, ")") || tk(x, "]"))) {
-                // the enclosing block's closer: a statement ends before it; a group form was never closed
-                if (open.length == 0) return { end: j, closed: want == "" };
-                const top: string = open[open.length - 1];
-                // a closer of another kind: the construct is malformed — refused up to it (fail closed)
-                if (top != openerOf(x.text)) return { end: j, closed: false };
-                open = open.slice(0, open.length - 1);
-                if (open.length == 0 && want != "" && top == want) return { end: j + 1, closed: true };
+                const kind: string = openerOf(x.text);
+                const at: int = open.lastIndexOf(kind);
+                if (at < 0) {
+                    // no group of its kind is open: at depth 0, or a `}`, it is the ENCLOSING block's
+                    // closer — a statement form ends before it; a group form, or a statement form
+                    // with a group still open, was never closed (fail closed, the closer not taken).
+                    // A stray `)` / `]` inside an open group is the construct's own malformed text.
+                    if (open.length == 0 || tk(x, "}")) return { end: j, closed: want == "" && open.length == 0 };
+                } else if (at != open.length - 1 && !tk(x, "}")) {
+                    // a `)` / `]` while a group of ANOTHER kind is open inside its own
+                    // (`oneOf([.A) {`): it may be the enclosing list's — refused up to it, not taken
+                    // (fail closed)
+                    return { end: j, closed: false };
+                } else {
+                    // it closes the innermost open group of its kind; a `{ … }` closes over any
+                    // group opened inside it and left open (`{ yield (1; }`: the construct's own
+                    // malformed text, inside the refused span)
+                    open = open.slice(0, at);
+                    if (open.length == 0 && want != "" && kind == want) return { end: j + 1, closed: true };
+                }
             } else if (open.length == 0 && x.cls == TC.Punct && tk(x, ";")) {
                 // a depth-0 `;` ends a statement form (taken with it); a group form that meets one
                 // first was never opened — refused up to it, the `;` left to its reader (fail closed)
@@ -12653,11 +12669,16 @@ ${
     // the value. Now it is refused ONCE by name over the whole value, consumed through its `}` by the
     // lexer's balanced region, and its record is not read. A value that parses whole as one expression
     // (`props={x}`) keeps its reading (analyze judges it), and so does one whose `{` never closes (its
-    // own E-PARSE-* — no close to end a refusal at).
+    // own E-PARSE-* — no close to end a refusal at). A refusal here sits inside the element's span, so
+    // analyze excuses that element's unknown-tag report (unknownExcused: one report per fault) — as
+    // the parse cascade it replaces did.
     fn refusedPropsBlock(mp: MP) -> RValue | not {
         const tp: TP = withInFn(regionTP(mp, LexStop.Balanced), 2);
         const n: int = tp.toks.length;
-        if (n < 3 || !tk(tp.toks[n - 2], "}")) return not;
+        // (an empty `props={}` holds no record to misread: it keeps its reading, analyze's `{…}`-value
+        // refusal — or, on an undeclared component, E-COMPONENT-035, which a parser refusal inside
+        // the element's span would excuse, analyze.scrml unknownExcused)
+        if (n < 4 || !tk(tp.toks[n - 2], "}")) return not;
         const n0: int = hardErrors(tp.diags);
         const one: ROneExpr | not = oneExprOf(tp);
         if (one is given && hardErrors(one.tp.diags) == n0) return not;

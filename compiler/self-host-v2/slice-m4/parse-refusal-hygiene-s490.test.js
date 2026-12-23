@@ -60,6 +60,10 @@ describe("item 1 — an enum's `transitions { … }` block (§14.4.0) is refused
     expect(es.length).toBeGreaterThan(1);
     expect(es.some((d) => d.code === UNS && d.message.includes(NOT_FOUND))).toBe(true);
   });
+  test("a stray `)` inside the block is the block's own malformed text: the block's `}` still closes it", () => {
+    const b = "transitions { .Idle => .Done ) }";
+    expect(shown(P(`type Ph:enum = { Idle Done ${b} }\n<p>\${undeclaredS}</p>`))).toEqual([UNS + "@" + b, "E-SCOPE-001@undeclaredS"]);
+  });
   test("`transitions` as a struct FIELD name is untouched", () => {
     expect(shown(P("type S:struct = { transitions: int }\n<p>x</p>"))).toEqual([]);
   });
@@ -88,6 +92,14 @@ describe("item 2 — a generator `function*` (§37) is refused once, the whole d
     expect(shown(L("function* gen() { yield 1; } function ok() -> int { return undeclaredD; }"))).toEqual([UNS + "@function* gen() { yield 1; }", "E-SCOPE-001@undeclaredD"]);
     expect(shown(L("function outer() {\n  function* inner() { yield 1; }\n  const x: int = \"s\";\n}"))).toEqual([UNS + "@function* inner() { yield 1; }", "E-TYPE-031@\"s\""]);
   });
+  test("a body's malformed brackets are inside the span: its `}` closes over an open `(`, a stray `)` is read past", () => {
+    const a = shown(L("function* gen() { yield (1; }\nfunction g() -> int { return undeclaredO; }"));
+    expect(a).toContain(UNS + "@function* gen() { yield (1; }");
+    expect(a).toContain("E-SCOPE-001@undeclaredO");
+    const b = shown(L("function* gen() { yield 1); }\nfunction g() -> int { return undeclaredR; }"));
+    expect(b).toContain(UNS + "@function* gen() { yield 1); }");
+    expect(b).toContain("E-SCOPE-001@undeclaredR");
+  });
   test("FAIL CLOSED: a head with no body (`function* gen();`) is refused up to its `;`, and the next item is read", () => {
     expect(shown(L("function* gen();\nfunction ok() -> int { return undeclaredE; }"))).toEqual([UNS + "@function* gen()", "E-SCOPE-001@undeclaredE"]);
     expect(errs(L("function* gen();")).some((d) => d.message.includes(NOT_FOUND))).toBe(true);
@@ -104,6 +116,12 @@ describe("item 1 — an enum-subset refinement on a parameter (§53.15.1) is ref
     expect(shown(fnOf("r: Role oneOf([.Admin]), n: int", "-> int { return n; }"))).toEqual([UNS + "@Role oneOf([.Admin])"]);
     expect(shown(fnOf("r: Role notIn([.Admin]), m"))).toEqual([UNS + "@Role notIn([.Admin])", "E-PARAM-TYPE-REQUIRED@m"]);
     expect(shown(fnOf("r: Role oneOf([.Admin])", "-> int { return undeclaredF; }"))).toEqual([UNS + "@Role oneOf([.Admin])", "E-SCOPE-001@undeclaredF"]);
+  });
+  test("FAIL CLOSED: a `)` while the `[` is still open may be the parameter list's — refused up to it, not taken", () => {
+    const es = errs(fnOf("r: Role oneOf([.Admin"));
+    const src = fnOf("r: Role oneOf([.Admin");
+    expect(es[0].code + "@" + src.slice(es[0].span.start, es[0].span.end)).toBe(UNS + "@Role oneOf([.Admin");
+    expect(es[0].message).toContain(NOT_FOUND);
   });
   test("a parameter NAMED `oneOf`, and `oneOf` with no `(`, keep their readings", () => {
     expect(shown(P("${\nfunction f(a: int, oneOf: int) -> int { return a + oneOf; }\n}\n<p>x</p>"))).toEqual([]);
@@ -143,7 +161,9 @@ describe("item 1 — a lifted ELEMENT (`lift <p>…</p>`) is one markup token, r
     expect(shown(src)).toEqual([UNS + "@<p>a</p>", "E-MATCH-ARM-MARKUP-IN-VALUE@<p>b</p>"]);
   });
   test("an element that does not close by its own name, and a legacy cell read, keep the code reading (still refused)", () => {
-    expect(errs(P("<div>\n${ lift <p>a; }\n</div>")).length).toBeGreaterThan(0);
+    // GUARD: read as one token, the never-closed `<p>` ran to the `</div>` and swallowed the slot's
+    // `}` — the error after the `</div>` was lost
+    expect(shown(P("<div>\n${ lift <p>a; }\n</div>\n<p>${undeclaredM}</p>"))).toContain("E-SCOPE-001@undeclaredM");
     expect(errs(P("let <n:int=1/>\n<div>${ lift <n>; }</div>")).length).toBeGreaterThan(0);
   });
 });
@@ -161,6 +181,9 @@ describe("item 1 — a `props={ … }` block (§15.10) is refused once over the 
     expect(es.map((d) => d.code)).toEqual([UNS]);
     expect(es[0].message).toContain("a `{…}` value on an attribute that is not an event handler");
     expect(errs(P("<div title={ label: string }>s</div>")).map((d) => d.code)).toContain("E-PARSE-EXPR");
+  });
+  test("an EMPTY `props={}` holds no record to misread: it keeps its reading — an undeclared component keeps E-COMPONENT-035", () => {
+    expect(shown(P("<Card props={}>\n<div>x</div>\n</Card>"))).toEqual(["E-COMPONENT-035@<Card props={}>\n<div>x</div>\n</Card>"]);
   });
 });
 
