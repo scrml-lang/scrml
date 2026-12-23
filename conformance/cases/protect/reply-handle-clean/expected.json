@@ -1,0 +1,29 @@
+{
+  "id": "protect-reply-handle-clean",
+  "description": "§41.23 / §14.8.9 / §40.3 — the scrml-source twin of `handle-globalthis-response-clean`. `handle()` answers 404 (no body) or 200 with only the non-protected fields of a protected row, through `respond` (`scrml:reply`): compiles clean, no E-PROTECT-006, no strip.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form): a `handle()` return takes any status (A4); a body built from non-protected fields carries no protected origin, so the §14.8.9 sinks find nothing (the original's negative-control role: the protect analysis must not reject a `handle()` that sends only non-protected data). `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-PROTECT-006",
+      "E-PROTECT-005",
+      "I-PROTECT-STRIP-001"
+    ],
+    "notCodePrefixes": [
+      "E-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-IMPORT-006=1",
+          "prefix:E-IMPORT-006 (matches forbidden E-*)"
+        ]
+      }
+    }
+  }
+}

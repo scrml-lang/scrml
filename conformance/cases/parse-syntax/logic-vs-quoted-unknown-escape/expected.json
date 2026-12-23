@@ -1,0 +1,30 @@
+{
+  "id": "parse-syntax-logic-vs-quoted-unknown-escape",
+  "description": "§7.2 / §5.2 (S490 C1) — the same characters `a\\qb` in two positions: as a parenthesized attribute value they are a logic string, whose escapes are JavaScript's, so `\\q` is `q` and nothing is reported; as a quoted attribute value they read the §4.18.3 catalog, where `\\q` is a malformed escape, E-PARSE-001. Exactly one E-PARSE-001.",
+  "language-version": "1.0",
+  "spec": "§7.2",
+  "rationale": "§7.2 (S490, ruling:user-voice-scrml.md-S490-logic-string-escapes-js — \"§7.2 logic-string escapes are JavaScript's\"): \"A backslash before any other character is that character alone … There is no malformed-escape error for such a sequence in a logic string\", and \"a quoted attribute value … read[s] only the §4.18.3 catalog … a `\\` before any other character there is `E-PARSE-001`\". §5.2 (S482, ruling:user-voice-scrml.md-S482-quoted-value-escapes-catalog): \"A string with other escapes is written as an expression, `title=(\\\"a\\\\nb\\\")`, where it has the ordinary logic-string escapes\". The count pins that the logic position is NOT reported. The runtime value of the logic position is pinned by `parse-syntax/logic-string-identity-escape-rt`.",
+  "expect": {
+    "codes": [
+      "E-PARSE-001"
+    ],
+    "codeCounts": {
+      "E-PARSE-001": 1
+    },
+    "severity": {
+      "E-PARSE-001": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-quoted-value-escapes-content-s482",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PARSE-001' fired 0 time(s), expected exactly 1",
+          "missing:E-PARSE-001",
+          "severity:code 'E-PARSE-001' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

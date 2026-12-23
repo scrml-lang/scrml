@@ -1,0 +1,22 @@
+import { respond, redirect, noContent, Reply } from 'scrml:reply';
+<program>
+
+type Op:enum = {
+  Fetch(id: int)
+  Deny
+  Moved
+  Ping
+}
+
+function deny() -> Reply {
+  return respond(403, [{ name: "Cache-Control", value: "no-store" }], { error: "no" });
+}
+
+<endpoint path="/gate" method="POST" accepts=Op>
+  <Fetch(id) : { id: id }>
+  <Deny : deny()>
+  <Moved : redirect("/gate2")>
+  <Ping : noContent([{ name: "Set-Cookie", value: "theme=dark; Path=/" }])>
+</endpoint>
+
+</program>

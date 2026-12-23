@@ -1,0 +1,31 @@
+{
+  "id": "reply-generator-placement",
+  "description": "§41.23 A4 — a reply yielded in a `server function*` is E-REPLY-PLACEMENT: a stream has one status, sent before its first frame, and a `yield` is frame data.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A4: \"not in `server function*` (INTERIM)\" — \"A reply returned or yielded there is `E-REPLY-PLACEMENT`\".",
+  "expect": {
+    "codes": [
+      "E-REPLY-PLACEMENT"
+    ],
+    "codeCounts": {
+      "E-REPLY-PLACEMENT": 1
+    },
+    "severity": {
+      "E-REPLY-PLACEMENT": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-PLACEMENT' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-PLACEMENT",
+          "severity:code 'E-REPLY-PLACEMENT' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

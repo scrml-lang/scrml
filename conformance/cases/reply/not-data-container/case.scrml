@@ -1,0 +1,17 @@
+import { respond } from 'scrml:reply';
+<program>
+
+type Op:enum = {
+  Ping
+}
+
+function pong() {
+  let r = respond(200, [], 1);
+  return [r];
+}
+
+<endpoint path="/ping" method="POST" accepts=Op>
+  <Ping : pong()>
+</endpoint>
+
+</program>

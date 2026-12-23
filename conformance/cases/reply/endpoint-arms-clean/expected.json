@@ -1,0 +1,30 @@
+{
+  "id": "reply-endpoint-arms-clean",
+  "description": "§41.23 / §61.5 — every `scrml:reply` call in `<endpoint>` arms: a helper `deny() -> Reply` returning `respond(403, …)`, a default-303 `redirect`, and `noContent` with an author `Set-Cookie` (a cookie the compiler does not mint). Compiles clean.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form): A2 the surface (`respond`, `redirect` default 303, `noContent`, `Reply` as a return type); A4 an arm takes any status, and \"A function whose result is a reply … hands it to its caller by `return`; the reply is judged where that chain ends\"; A6 only the compiler's own cookies are refused. §61.5 (S490): an arm's value MAY be a reply. `notCodePrefixes: [\"E-\"]` makes the clean claim non-vacuous.",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-REPLY-PLACEMENT",
+      "E-REPLY-NOT-DATA",
+      "E-REPLY-HEADER-OWNED",
+      "E-REPLY-STATUS-INVALID"
+    ],
+    "notCodePrefixes": [
+      "E-"
+    ]
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-IMPORT-006=1",
+          "prefix:E-IMPORT-006 (matches forbidden E-*)"
+        ]
+      }
+    }
+  }
+}

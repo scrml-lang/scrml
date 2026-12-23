@@ -1,0 +1,31 @@
+{
+  "id": "reply-not-data-container",
+  "description": "§41.23 A3 — a reply held in a local is fine; putting it in a tape (`return [r]`) is E-REPLY-NOT-DATA. A reply flows only by `return` to an accepted exit.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 (S490, ruling:user-voice-scrml.md-S490-reply-form) A3: \"A returned value, not markup; INTERIM: not storable in a cell / container / argument\" — \"A reply MAY be held in a local (`let` / `const`) and returned … It SHALL NOT be … put in a struct, tape, map or enum payload … — each is `E-REPLY-NOT-DATA`\". The `let r = …` binding is legal; the tape literal is the one report.",
+  "expect": {
+    "codes": [
+      "E-REPLY-NOT-DATA"
+    ],
+    "codeCounts": {
+      "E-REPLY-NOT-DATA": 1
+    },
+    "severity": {
+      "E-REPLY-NOT-DATA": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-NOT-DATA' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-NOT-DATA",
+          "severity:code 'E-REPLY-NOT-DATA' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

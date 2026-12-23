@@ -1,0 +1,31 @@
+{
+  "id": "reply-no-body-status-with-body",
+  "description": "§41.23 — `respond(204, [], body)`: a 204 carries no body, so a body with a literal 204 / 205 / 304 is E-REPLY-STATUS-INVALID. `noContent(headers)` is the form for a 204.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "rationale": "§41.23 \"Status\" (S490, ruling:user-voice-scrml.md-S490-reply-form, adopting the design pass's §3 table — lane reading, owner veto): \"a `respond` with a body and a literal status of 204, 205 or 304 is refused (those statuses carry no body)\". Design pass probe r1: Bun accepts `new Response(\"x\", { status: 204 })` while WHATWG refuses it, so the compiler owns the check.",
+  "expect": {
+    "codes": [
+      "E-REPLY-STATUS-INVALID"
+    ],
+    "codeCounts": {
+      "E-REPLY-STATUS-INVALID": 1
+    },
+    "severity": {
+      "E-REPLY-STATUS-INVALID": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-reply-refusal-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-REPLY-STATUS-INVALID' fired 0 time(s), expected exactly 1",
+          "emitted:E-IMPORT-006=1",
+          "missing:E-REPLY-STATUS-INVALID",
+          "severity:code 'E-REPLY-STATUS-INVALID' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

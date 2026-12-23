@@ -107,3 +107,64 @@ describe("NIT-1 — a named mark is told by its flag's VALUE (meta.scrml isNamed
     expect(shown(M("  const f = new Function(\"x\");\n  const d = new Date();"))).toEqual([META + "@Function", META + "@Date"]);
   });
 });
+
+// ---- s490-analyze-n: the #2406 review's NIT-1 — the word before the reported token must be `new` ----
+// namedConstructionReport takes a report as a construction's only when the token before it is the word `new`.
+// A type-position `Promise` after an identifier (`waiting Promise<int>`) is no construction: it arms the guard,
+// and a later fault is its cascade (review reproducers ~/.cache/scrml/review/s490-2406rev/extra2.json
+// `y-waiting-promise-fault`, extra3.json `w-waiting-promise-null`; mutant R4 — any word before it — survived).
+describe("s490-analyze-n — a type-position `Promise` after an identifier is no construction", () => {
+  test("`p: waiting Promise<int>` then `1 +;` / `null`: one report, E-META-001 at `Promise`", () => {
+    expect(shown(M("  function g(p: waiting Promise<int>) -> int { return 1; }\n  const a = 1 +;"))).toEqual([META + "@Promise"]);
+    expect(shown(M("  function g(p: waiting Promise<int>) -> int { return 1; }\n  const a = null;"))).toEqual([META + "@Promise"]);
+  });
+});
+
+// ---- s490-analyze-n r1: the #2413 review's MED-1 — a construction in a markup slot / attribute of a `^{ }` body ----
+// A markup slot or attribute is lexed in a token run of its own, so namedConstructionReport found no token of the
+// body's run spanning the report. With the `E-LOGIC-EXECUTABLE-SINK && notInCode` branch removed, that report
+// reached the last branch: kept as E-LOGIC-EXECUTABLE-SINK, it armed the guard and dropped the markup's own later
+// report (review probes ~/.cache/scrml/review/s490-2413rev/pp.json q01–q06, q14; pp2/pp2.json q18, q20; mutants
+// PO1 / PO2, which restore the branch, survived). namedConstructionReport now falls back to parseNew's own message
+// (newFunctionMsg / newPromiseMsg, made nowhere else): re-coded E-META-001, arming nothing — as on main, and as the
+// same construction written directly in the body. `new Promise` in a markup slot (q19) armed the guard on main too;
+// the same fallback takes it.
+describe("s490-analyze-n r1 — a `new Function` / `new Promise` in a markup slot or attribute of a `^{ }` body arms nothing", () => {
+  const BU = "E-BOOTSTRAP-UNSUPPORTED";
+  test("a markup slot (q01), the markup's own report kept", () => {
+    expect(shown(M("  const m = <div>${new Function(\"x\")}</div>;"))).toEqual([META + "@Function", BU + "@<div>${new Function(\"x\")}</div>"]);
+  });
+  test("an attribute (q05) and a nested element's slot (q14)", () => {
+    expect(shown(M("  const m = <div title=${new Function(\"x\")}></div>;"))).toEqual([META + "@Function", BU + "@<div title=${new Function(\"x\")}></div>"]);
+    expect(shown(M("  const m = <div><span>${new Function(\"x\")}</span></div>;\n  const a = 1 +;"))).toEqual([META + "@Function", BU + "@<div><span>${new Function(\"x\")}</span></div>"]);
+  });
+  // (q18 / q20: the body holding the markup is not judged by the meta checker — `new Date()` keeps E-NEW, `eval`
+  // gets no report of its own — on main as here; the program is refused either way. What moved is the markup's
+  // report, which the armed guard dropped.)
+  test("then `new Date()` (q18) / `eval` (q20): the markup's report is not dropped as a cascade", () => {
+    expect(shown(M("  const m = <div>${new Function(\"x\")}</div>;\n  const d = new Date();"))).toEqual([META + "@Function", BU + "@<div>${new Function(\"x\")}</div>", NEW + "@new"]);
+    expect(shown(M("  const m = <div>${new Function(\"x\")}</div>;\n  const z = eval(\"1\");"))).toEqual([META + "@Function", BU + "@<div>${new Function(\"x\")}</div>"]);
+  });
+  test("`new Promise` in a markup slot (q19): E-META-001, arming nothing", () => {
+    expect(shown(M("  const m = <div>${new Promise(f)}</div>;"))).toEqual([META + "@Promise", BU + "@<div>${new Promise(f)}</div>"]);
+  });
+  // The fallback is parseNew's MESSAGE, not the code alone (own mutants F3 / F4): a report in a markup run that is no
+  // construction's still arms the guard, and the markup's later report is its cascade — as on main.
+  test("control: a type-position `Promise` in a markup slot / attribute arms the guard (E-META-001 only)", () => {
+    expect(shown(M("  const m = <div>${(p: Promise<int>) => 1}</div>;"))).toEqual([META + "@Promise"]);
+    expect(shown(M("  const m = <div title=${(p: Promise<int>) => 1}></div>;"))).toEqual([META + "@Promise"]);
+  });
+  test("control: a compound sink assignment in a markup slot arms the guard", () => {
+    expect(shown(M("  const m = <div>${el.innerHTML += x}</div>;"))).toEqual(["E-LOGIC-EXECUTABLE-SINK@+"]);
+  });
+  // A nested body's construction in a markup slot: that body's pass re-codes it E-META-001, whose message is the
+  // free name's — the same as a type-position `Promise`'s — so it is not taken, and it arms the guard (fail closed;
+  // main alike). Message-level only: the program is refused at the construction.
+  test("control: a nested `^{ }` body's construction in a markup slot arms the guard (fail closed)", () => {
+    expect(shown(M("  const m = <div>${ ^{ new Function(\"x\") } }</div>;"))).toEqual([META + "@Function"]);
+  });
+  test("control: a markup slot with no construction (q21), and a construction in the body before markup (q23)", () => {
+    expect(shown(M("  const m = <div>${1}</div>;"))).toEqual([BU + "@<div>${1}</div>"]);
+    expect(shown(M("  const f = new Function(\"x\");\n  const m = <div>${1}</div>;"))).toEqual([META + "@Function", BU + "@<div>${1}</div>"]);
+  });
+});

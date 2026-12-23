@@ -1,0 +1,13 @@
+import { respond } from 'scrml:reply';
+<program db="app.db">
+  <schema>
+    ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
+  </schema>
+  <db src="app.db" tables="users">
+    function getUser(id) {
+      let u = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
+      return respond(200, [{ name: "Cache-Control", value: "no-store" }], u);
+    }
+  </db>
+  <div><p>hi</p></div>
+</program>

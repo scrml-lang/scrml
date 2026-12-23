@@ -1,0 +1,12 @@
+import { respond } from 'scrml:reply';
+<program>
+
+type Op:enum = {
+  Ping
+}
+
+<endpoint path="/ping" method="POST" accepts=Op>
+  <Ping : respond(200, [{ name: "X-Trace", value: "a\r\nSet-Cookie: x=1" }], { ok: true })>
+</endpoint>
+
+</program>
