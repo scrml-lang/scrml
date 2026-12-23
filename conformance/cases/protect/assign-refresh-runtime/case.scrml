@@ -3,7 +3,7 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT, pin INTEGER)`}
   </schema>
   <db src="app.db" protect="passwordHash, pin" tables="users">
-    function getUser(id) {
+    function getUser(id: int) {
       let a = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       let b = ?{`SELECT * FROM users WHERE id = ${id}`}.get() !{ _ :> not };
       Object.assign(a, b);

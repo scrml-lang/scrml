@@ -4,7 +4,7 @@ import { verifyPassword } from 'scrml:auth';
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    function login(name, pw) {
+    function login(name: string, pw: string) {
       let u = ?{`SELECT id, name, passwordHash FROM users WHERE name = ${name}`}.get() !{ _ :> not };
       if (u is not) return { ok: false };
       const ok = verifyPassword(pw, u.passwordHash);

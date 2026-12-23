@@ -9,6 +9,7 @@
             body: text not null
         }
     </schema>
+    type Item:struct = { id: int, on: bool, off: bool }
     <inIf> = "init"
     <inElse> = "init"
     <nestedIf> = "init"
@@ -19,7 +20,7 @@
     // still rewritten to one pre-fetch + a per-iteration Map lookup; the read keeps
     // its meaning — the row on success, the arm's value when the pre-fetch fails
     // to run (`gone` is declared but never created).
-    function readInIf(items) {
+    function readInIf(items: Item[]) {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -31,7 +32,7 @@
         }
         return out.join(",");
     }
-    function readInElse(items) {
+    function readInElse(items: Item[]) {
         let out = [];
         for (const it of items) {
             if (it.off) {
@@ -43,7 +44,7 @@
         }
         return out.join(",");
     }
-    function readNestedIf(items) {
+    function readNestedIf(items: Item[]) {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -55,7 +56,7 @@
         }
         return out.join(",");
     }
-    function readAllInIf(items) {
+    function readAllInIf(items: Item[]) {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -65,7 +66,7 @@
         }
         return out.join(",");
     }
-    function inIfGone(items) {
+    function inIfGone(items: Item[]) {
         let out = [];
         for (const it of items) {
             if (it.on) {
@@ -77,7 +78,7 @@
         }
         return out.join(",");
     }
-    function allInIfGone(items) {
+    function allInIfGone(items: Item[]) {
         let out = [];
         for (const it of items) {
             if (it.on) {
