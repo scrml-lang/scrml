@@ -3,7 +3,7 @@
     ?{`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, passwordHash TEXT)`}
   </schema>
   <db src="app.db" protect="passwordHash" tables="users">
-    function getUser(id) {
+    function getUser(id: int) {
       let rows = ?{`SELECT * FROM users`}.all() !{ _ :> [] };
       const empty: [string: int] = [:];
       return rows.reduce((acc, r) => acc.insert(r.passwordHash, r.id), empty);
