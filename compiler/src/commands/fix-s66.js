@@ -2825,6 +2825,14 @@ function frontEndMemo(filePath, source) {
   FRONT_END_MEMO.set(key, r);
   return r;
 }
+/**
+ * The token-split arrows impl#1's own tokenizer read in a file (`frontEndMemo`'s `splitArrows`: flat `[i, j]`,
+ * ascending), or null when its front end cannot read the file. Exported for the §38w pins.
+ */
+export function impl1SplitArrows(filePath, source) {
+  return frontEndMemo(filePath, source)?.splitArrows ?? null;
+}
+
 /** The AST impl#1 builds for a project file, or null when it cannot read it. */
 function parseAstMemo(filePath, source) {
   return frontEndMemo(filePath, source)?.ast ?? null;

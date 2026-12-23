@@ -25,6 +25,7 @@ import { join, dirname } from "node:path";
 import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents, useBindings } from "../../src/commands/fix-s66.js";
 import * as FIX_S66 from "../../src/commands/fix-s66.js";
 import { parseExprToNode } from "../../src/expression-parser.ts";
+import { tokenizeLogic } from "../../src/tokenizer.ts";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -7073,7 +7074,11 @@ describe("§38v s489-fix-s66-fu3-r6 — impl#1's own reading of every arm binder
 // `->` AND the token-split `- >` / `-\n>` / `- /* c */ >` its `matchArrowGlyphAt` reads as `->` — and in every arm
 // head of a raw arm list whatever its arrow (a §18.19 `product-pattern` `(.Some(v), _) => v` binds `v`); and where
 // impl#1's front end reports an error (an arm it dropped or misread), every name in its matches reads. (A) the text
-// readings run a second time over the source with each token-split arrow joined (`joinSplitArrows`); (D)
+// readings run again over the source with each token-split arrow joined — r2 (#2411 r1 review, the PA's "close the
+// class"): the split arrows are impl#1's OWN — the `-` token / `>` token pairs of the streams its AST builder made
+// (`impl1SplitArrows`, joined by `joinSplitArrowsAt`) — and, for text impl#1 holds unread, every `-` whose gap of
+// characters impl#1's tokenizer reads as no token (the class derived from `tokenizeLogic`, per code unit) and
+// comments reaches a `>` (`joinSplitArrows`; non-consuming: a pair never hides another pair's `-`); (D)
 // `rawArmPatternTexts` no longer skips a `(…) =>` head; (B) the fail-closed backstop (`errorMatchNames`). Pins
 // also kill the r6 review's survivors O7 (template `${}`), O8 (component body), O10 (an arm's own `binding`) and
 // O11 (`raw` in SOURCE_TEXT_KEYS).
@@ -7306,4 +7311,79 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       long_match: (b) => `return match s { .A :> g(${Array.from({ length: 40 }, (_, k) => k).join(", ")}, ${b}) else :> 0 }`,
     }, pick("S"));
   }, 300000);
+
+  // s490-fix-s66-fu4-r2 — the PA's direction for #2411 r1: close the class "a text reading disagrees with impl#1's
+  // tokenizer". The split arrows are read from impl#1's OWN token streams (`impl1SplitArrows`: a `-` token then a `>`
+  // token in a stream its AST builder made) and, for text impl#1 holds unread (Z / Y), by a text reading whose gap
+  // class IS the tokenizer's (every character it reads as no token, derived per code unit) and which is
+  // non-consuming (no pair hides another pair's `-`).
+  test("(11) r2 MED-1: a `-/*` / `-//` in a comment or a string no longer consumes a real split arrow (Z / Y / N)", () => {
+    both({
+      base_cb: (b) => `return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      linecmt_cb: (b) => `// note a-/* b\n return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      str_cb: (b) => `const q = "a-/*"; return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      blk_cb: (b) => `/* a -/* b */ return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      base_cl: (b) => `const r = f(s) !{ .E ${b} - // c\n> 0 }; return r`,
+      str_cl: (b) => `const q = "a-//"; const r = f(s) !{ .E ${b} - // c\n> 0 }; return r`,
+    }, pick("ZYN"));
+  }, 300000);
+
+  test("(12) r2 MED-2 / LOW-3: a gap of characters impl#1's tokenizer drops (`#` `€` `\\` `\\v` U+0085 U+00A0 U+2028 …)", () => {
+    both({
+      hash: (b) => `return match s { 1 | .A(${b}) - # > 1 else :> 0 }`,
+      hash_tight: (b) => `return match s { 1 | .A(${b}) -#> 1 else :> 0 }`,
+      euro: (b) => `return match s { 1 | .A(${b}) -€> 1 else :> 0 }`,
+      bslash: (b) => `return match s { 1 | .A(${b}) - \\ > 1 else :> 0 }`,
+      pfree_hash: (b) => `const r = f(s) !{ .E ${b} - # > 0 }; return r`,
+      q4_vt: (b) => `return match s { 1 | .A(${b}) - \u000b > 1 else :> 0 }`,
+      q4_ff: (b) => `return match s { 1 | .A(${b}) -\u000c> 1 else :> 0 }`,
+      q4_nel: (b) => `return match s { 1 | .A(${b}) -\u0085> 1 else :> 0 }`,
+      q4_nbsp: (b) => `return match s { 1 | .A(${b}) -\u00a0> 1 else :> 0 }`,
+      q4_ls: (b) => `return match s { 1 | .A(${b}) -\u2028> 1 else :> 0 }`,
+      q4_bom: (b) => `return match s { 1 | .A(${b}) - \ufeff > 1 else :> 0 }`,
+    }, pick("ZYN"));
+  }, 300000);
+
+  test("(13) r2: the text reading's gap class is impl#1's tokenizer's, code unit by code unit; pairs never consume", () => {
+    const pairs = FIX_S66.splitArrowPairs;
+    // every code unit: `-c>` is a split arrow to the text reading exactly when impl#1 tokenizes it as `-` `>`
+    const disagree = [];
+    for (let c = 0; c < 0x10000; c++) {
+      const t = `-${String.fromCharCode(c)}>`;
+      const toks = tokenizeLogic(t, 0, 1, 1, []).map((k) => `${k.kind}:${k.text}`).join(" ");
+      const impl1 = toks === "PUNCT:- PUNCT:> EOF:";
+      if (impl1 !== pairs(t).length > 0) disagree.push(c.toString(16));
+    }
+    expect(disagree).toEqual([]);
+    // non-consuming: a pair whose gap holds another pair's `-` (through a comment) is joined in place, so every
+    // pair reads `->` at its own offset; offsets and line count kept
+    for (const [text, at] of [
+      ["// note a-/* b\n .A(v) - /* c */ > 1", [9, 22]],
+      ['const q = "a-/*"; .A(v) - /* c */ > 1', [12, 24]],
+      ['const q = "a-//"; .E v - // c\n> 0', [12, 23]],
+      ["-/*-/*-/* */ >", [0, 3, 6]],
+      ["/* -/* */ >\n.A(v) -\n> 1", [3, 18]],
+    ]) {
+      const got = FIX_S66.joinSplitArrows(text);
+      const breaks = (t) => t.match(/[\n\r\u2028\u2029]/gu)?.length ?? 0;
+      expect([text, got.length, breaks(got)]).toEqual([text, text.length, breaks(text)]);
+      expect([text, pairs(text).filter((_, k) => k % 2 === 0)]).toEqual([text, at]);
+      for (const i of at) expect([text, i, got.slice(i, i + 2)]).toEqual([text, i, "->"]);
+    }
+    // a pair that meets no other keeps the r0 / r1 form: `->` then the same gap
+    expect(FIX_S66.joinSplitArrows(".A -#€ > 1")).toBe(".A ->#€  1");
+    expect(FIX_S66.joinSplitArrows("/* -/* */ >\n.A(v) -\n> 1")).toBe("/* ->/* */ \n.A(v) ->\n 1");
+  });
+
+  test("(14) r2: impl#1's own reading — the split arrows its tokenizer produced, at their source offsets", () => {
+    const src = CTX.N("return match s { 1 | .A(v) - # > 1 else - /* c */ > 0 }; const q = \"- >\"");
+    const want = [];
+    for (const m of src.matchAll(/- # >|- \/\* c \*\/ >/g)) want.push(m.index, m.index + m[0].length - 1);
+    expect(want.length).toBe(4);
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", src)).toEqual(want);
+    // the code a `lift` swallowed (Z) is in no token stream of impl#1's: only the text reading reads it there
+    const z = CTX.Z("return match s { .A(v) - # > 1 else :> 0 }");
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", z)).toEqual([]);
+    expect(FIX_S66.splitArrowPairs(z)).toEqual([z.indexOf("- # >"), z.indexOf("- # >") + 4]);
+  });
 });
