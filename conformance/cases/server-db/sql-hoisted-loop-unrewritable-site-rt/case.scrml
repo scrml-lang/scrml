@@ -5,11 +5,12 @@
             body: text not null
         }
     </schema>
+    type Item:struct = { id: int, on: bool }
     <found> = "init"
     // §8.10: a loop whose single keyed read the hoist cannot rewrite into a Map
     // lookup — here `return ?{…}.get()` inside an `if` — is NOT hoisted: it keeps
     // its per-iteration query. It is never emitted as a `null` read.
-    function firstOn(items) {
+    function firstOn(items: Item[]) {
         for (const it of items) {
             if (it.on) {
                 return ?{`SELECT id, body FROM notes WHERE id = ${it.id}`}.get() !{ _ :> not };

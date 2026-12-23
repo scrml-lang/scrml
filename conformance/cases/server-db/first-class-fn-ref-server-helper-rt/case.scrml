@@ -1,7 +1,8 @@
 <program db="./app.db">
 ${
     <total> = 0
-    function sumAmounts(rows) {
+    type Sale:struct = { id: int, amount: int }
+    function sumAmounts(rows: Sale[]) {
         let s = 0;
         for (row of rows) { s = s + row.amount; }
         return s;
