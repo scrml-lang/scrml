@@ -1597,6 +1597,59 @@ export function joinSplitArrows(text) {
 }
 
 /**
+ * The r0 / r1 text reading, KEPT in the union (s490-fix-s66-fu4-r2 — measured not strictly subsumed): left to right,
+ * a `-` whose gap of `\s` / comments reaches a `>` is joined as `->` + the same gap and the walk resumes past the
+ * `>` (CONSUMING — #2411 r1 MED-1; `joinSplitArrows` is the non-consuming reading beside it). Its pairs are a subset
+ * of `splitArrowPairs`' (`\s` is a subset of impl#1's gap class), but its text is not: where r2's text reading joins
+ * overlapping pairs in place (a comment opener overwritten), this one moves a whole gap and leaves the comments
+ * intact, and the readings over the two texts differ around such an overlap (fuzz, 200k arm-ish strings: 1 of
+ * 55397 joined rows read a name only over this text). Linear (#2411 r1 MED-1: the walk past a comment close / line
+ * end memoized).
+ */
+export function joinSplitArrowsGreedy(text) {
+  if (!/-/.test(text) || !/>/.test(text)) return text;
+  let closeAt = -2;
+  const nextClose = (p) => { if (closeAt !== -1 && closeAt < p) closeAt = text.indexOf("*/", p); return closeAt; };
+  let nlAt = -2;
+  const nextNl = (p) => { if (nlAt !== -1 && nlAt < p) nlAt = text.indexOf("\n", p); return nlAt; };
+  // The gap walk past a comment close / line end is the same for every `-` reaching it (many `-/*` inside one
+  // block comment share its `*\/`; many `-//` share one line end): memoized per resume offset, so the whitespace
+  // and comments after a shared close are walked once (#2411 r1 MED-1 — re-walking them made the join quadratic).
+  const gapEnd = new Map();
+  const walkGap = (start) => {
+    const resumes = [];
+    let j = start;
+    for (;;) {
+      while (j < text.length && /\s/u.test(text[j])) j++;
+      let r = -2;
+      if (text.startsWith("/*", j)) { const c = nextClose(j + 2); r = c < 0 ? -1 : c + 2; }
+      else if (text.startsWith("//", j)) r = nextNl(j + 2);
+      if (r === -2) break;
+      if (r === -1) { j = -1; break; }
+      const known = gapEnd.get(r);
+      if (known !== undefined) { j = known; break; }
+      resumes.push(r);
+      j = r;
+    }
+    for (const r of resumes) gapEnd.set(r, j);
+    return j;
+  };
+  const out = [];
+  let last = 0;
+  for (let i = text.indexOf("-"); i >= 0 && i < text.length; i = text.indexOf("-", i + 1)) {
+    const j = walkGap(i + 1);
+    if (j > i + 1 && text[j] === ">") {
+      out.push(text.slice(last, i), "->", text.slice(i + 1, j));
+      last = j + 1;
+      i = j;
+    }
+  }
+  if (last === 0) return text;
+  out.push(text.slice(last));
+  return out.join("");
+}
+
+/**
  * The names a match / error arm may bind in TEXT impl#1 holds (#2325 r7 LOW — `.Some(v) :>`, `!{ .Transport(v)
  * :> … }`, the paren-free `.Transport v :>`): an arm binder named like a cell in scope is E-NAME-COLLIDES-STATE
  * (SPEC §6.1.3: "loop / arm / `given` binders"). Superset, literals ignored:
@@ -7169,9 +7222,12 @@ function fixS66Unguarded(source, opts = {}) {
     //    and comments reaches a `>` (`joinSplitArrows` — non-consuming, the gap class derived from the tokenizer).
     // The text reading is a positional superset of the token reading; the token reading keeps the clean `->` + gap
     // form for a real arrow whose gap the text reading shares with an over-read `-` (rewritten in place there).
+    //  - and the r0 / r1 text reading (`joinSplitArrowsGreedy`), kept: not strictly subsumed — its text keeps the
+    //    comments an overlap's in-place join rewrites, and the readings over it can read more there (measured)
     const srcJ = joinSplitArrows(src);
     const srcT = joinSplitArrowsAt(src, frontEndMemo(filePath, rd)?.splitArrows ?? []);
-    for (const text of srcT === srcJ ? [srcJ] : [srcJ, srcT]) if (text !== src) for (const [name, at] of textArmReadings(text)) {
+    const srcG = joinSplitArrowsGreedy(src);
+    for (const text of new Set([srcJ, srcT, srcG])) if (text !== src) for (const [name, at] of textArmReadings(text)) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a match / error-arm binder (a token-split `- >` arrow, read joined as impl#1 reads it)", collides: false, undecided: false }, unit);
     }

@@ -7386,4 +7386,16 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
     expect(FIX_S66.impl1SplitArrows("/x/app.scrml", z)).toEqual([]);
     expect(FIX_S66.splitArrowPairs(z)).toEqual([z.indexOf("- # >"), z.indexOf("- # >") + 4]);
   });
+
+  test("(15) r2: the r0 / r1 text reading is kept — not strictly subsumed where the in-place join rewrites a comment", () => {
+    // found by the r2 binder-level fuzz: `a-//…\n## >` and `)- >` overlap (the second `-` is in the first's line
+    // comment), so r2's text reading joins both in place (`a->/…`) and its readings pair `.A(v)`'s parens over the
+    // broken comment; r1's reading keeps `//` a comment, the `)` has no opener there and the run before reads (fail
+    // closed). Only that reading reads `v`
+    const t = "a-//.A(v).A(w)- >1\n## > 2";
+    const at = (text) => FIX_S66.armBinderRuns(text).filter(([n]) => n === "v").map(([, i]) => i);
+    expect(at(FIX_S66.joinSplitArrows(t))).toEqual([]);
+    expect(at(FIX_S66.joinSplitArrowsGreedy(t))).toEqual([t.indexOf("v")]);
+    both({ greedy_only: (b) => `return match s { a-//.A(${b}).A(w)- >1\n## > 2 }` }, pick("NZY"));
+  }, 300000);
 });
