@@ -3824,6 +3824,99 @@ ${
     }
 
     // =========================================================================
+    // s490-parse-hygiene — A REFUSED CONSTRUCT IS CONSUMED WHOLE
+    // (g-boot-refusal-leaves-cascade-s489, g-boot-parse-error-inside-refused-span-s489).
+    //
+    // A construct the parser refuses by name (E-BOOTSTRAP-UNSUPPORTED: "refused here by name
+    // rather than misread") is read past BY ITS OWN STRUCTURE and reported ONCE over its whole
+    // span, so nothing after it is a misreading of it — no stray `}`, no unclosed element, no
+    // end-of-file cascade (§62.2 D30 grades such a cascade a FAIL, not UNSUPPORTED). Its
+    // extent is read by the structure the construct is written in:
+    //   - CODE: its brackets — refusedEnd below (`{` / `(` / `[` matched by kind; a template's
+    //     pieces and a string's text never count, `tk`);
+    //   - MARKUP: its tags — the lexer's element extent (lex.scrml markupValueExtentAt), which
+    //     makes a markup operand ONE token (a `lift <p>…</p>` operand, a `const C = <…>`
+    //     value), and the raw-content close of an `<md>` body (finishMd);
+    //   - an attribute's `{ … }` value: the lexer's balanced region (refusedPropsBlock).
+    // THE GUARD: the skip ends EXACTLY at the construct's close. What follows is parsed and
+    // reported as ever, so a real error outside the refused span is never hidden (that would
+    // be newly accepted once the construct is built). If the close cannot be found — a
+    // closer of another kind, or the end of the tokens — the construct is refused to the
+    // end of its ENCLOSING block: that closer is not consumed (the enclosing reader closes
+    // on it) and the refusal stands, so the file still fails (fail closed).
+    // The forms that use it: an enum's `transitions { … }` block (parseVariants), a generator
+    // function `function* name(…) { … }` (parseFn, parseStmt — genFnAhead), an enum-subset
+    // refinement on a parameter `r: Role oneOf([…])` (parseParamList), a component written
+    // as a constant `const Name = <…>` (parseConstItem, parseKwConstItem), a `lift <markup>`
+    // operand (parseLift), a `props={ … }` block (parseAttrValue).
+    // =========================================================================
+
+    // The token just past a refused construct that starts at toks[from], and whether its
+    // close was found. `want`: the construct ends after its first depth-0 GROUP opened by
+    // `want` — "{" (a block form: `transitions { … }`, a function's body) or "(" (a
+    // call-form suffix: `oneOf([…])`), a depth-0 `;` before it meaning the group was never
+    // opened (not found); or, `want` "", at its STATEMENT end: past a depth-0
+    // `;`, or before the first depth-0 token on a later line (the old line-end recovery,
+    // skipToLineEnd), the enclosing block's closer or the end of the tokens — each of which
+    // ends a statement, so the close counts as found.
+    type RefusedEnd:struct = { end: int, closed: boolean }
+
+    fn refusedEnd(tp: TP, from: int, want: string) -> RefusedEnd {
+        let open: string[] = [];
+        let j: int = from;
+        let lastLine: int = -1;
+        for (; j < tp.toks.length; ) {
+            const x: PTok = tp.toks[j];
+            if (x.cls == TC.End) return { end: j, closed: want == "" };
+            if (want == "" && open.length == 0 && lastLine >= 0 && x.line > lastLine) return { end: j, closed: true };
+            if (x.cls == TC.Punct && (tk(x, "{") || tk(x, "(") || tk(x, "["))) {
+                open = open.concat([x.text]);
+            } else if (x.cls == TC.Punct && (tk(x, "}") || tk(x, ")") || tk(x, "]"))) {
+                // the enclosing block's closer: a statement ends before it; a group form was never closed
+                if (open.length == 0) return { end: j, closed: want == "" };
+                const top: string = open[open.length - 1];
+                // a closer of another kind: the construct is malformed — refused up to it (fail closed)
+                if (top != openerOf(x.text)) return { end: j, closed: false };
+                open = open.slice(0, open.length - 1);
+                if (open.length == 0 && want != "" && top == want) return { end: j + 1, closed: true };
+            } else if (open.length == 0 && x.cls == TC.Punct && tk(x, ";")) {
+                // a depth-0 `;` ends a statement form (taken with it); a group form that meets one
+                // first was never opened — refused up to it, the `;` left to its reader (fail closed)
+                if (want == "") return { end: j + 1, closed: true };
+                return { end: j, closed: false };
+            }
+            if (open.length == 0) lastLine = tokEndLine(x);
+            j = j + 1;
+        }
+        return { end: tp.toks.length - 1, closed: false };
+    }
+
+    // The line a token ENDS on (a markup-value token spans lines: `const C = <div>⏎…⏎</div>;`).
+    fn tokEndLine(x: PTok) -> int {
+        return x.line + x.text.split("\n").length - 1;
+    }
+
+    // THE ONE REFUSAL: the construct from the current token (its head written from offset
+    // `start`) through refusedEnd — one E-BOOTSTRAP-UNSUPPORTED over the whole span — and the
+    // reader continues just past it. `msg` names the construct; when its close is not found
+    // the message says the refusal runs to the end of the enclosing block.
+    fn refuseWhole(tp: TP, start: int, want: string, msg: string) -> TP {
+        const r: RefusedEnd = refusedEnd(tp, tp.i, want);
+        let endOff: int = cur(tp).end;
+        if (r.end > tp.i) {
+            const last: PTok = tp.toks[r.end - 1];
+            endOff = last.cls == TC.End ? last.start : last.end;
+        }
+        if (endOff < start) endOff = start;
+        let m: string = msg;
+        if (!r.closed) m = msg + " (its close was not found: it is refused to the end of the enclosing block)";
+        const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", m, tp.file, mkSpan(start, endOff));
+        let i: int = r.end;
+        if (i < tp.i) i = tp.i;
+        return { toks: tp.toks, i: i, nid: tp.nid, diags: tp.diags.concat([d]), file: tp.file, ns: tp.ns, inFn: tp.inFn };
+    }
+
+    // =========================================================================
     // s451 (U1a) — a SQL context `?{ `…` }` (SPEC §8.1, §8.3, §44.8).
     //
     // §8.1: "sql-context ::= '?{' sql-template '}' · sql-template ::= '`'
@@ -11891,7 +11984,13 @@ ${
         for (;;) {
             if (!(!isP(t, "}") && !atEnd(t))) { break; }
             const n: PTok = cur(t);
-            if (n.cls == TC.Ident || n.cls == TC.Keyword) {
+            if (transitionsBlockAhead(t)) {
+                // s490-parse-hygiene — an enum's `transitions { … }` block (§14.4.0) is not built:
+                // refused once over the whole block and consumed by its braces (refuseWhole), so
+                // the enum's own `}` closes the enum (it was a stray `}` after it). The message is
+                // the named-refusal table's row for it (refusals.scrml "enum transitions block").
+                t = refuseWhole(t, n.start, "{", "`enum transitions block` (§14.4.0) is not in the bootstrap yet; it is refused here by name rather than misread — the engine form `<x:T=.V single>` with state-children carries the transition graph in the bootstrap (§66.13)");
+            } else if (n.cls == TC.Ident || n.cls == TC.Keyword) {
                 t = adv(t);
                 let fields: ATypeField[] = [];
                 if (isP(t, "(")) {
@@ -11924,6 +12023,12 @@ ${
             }
         }
         return { vs: vs, tp: expectP(t, "}") };
+    }
+
+    // At an enum body position: the word `transitions` and a `{` — the §14.4.0 block (a variant
+    // is capitalised, §14.4, so the lowercase word heading a `{` is never one).
+    fn transitionsBlockAhead(tp: TP) -> boolean {
+        return isWord(tp, "transitions") && isP(adv(tp), "{");
     }
 
     // `[let] name: Type` separated by commas, up to (not consuming) `close`.
