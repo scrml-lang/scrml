@@ -116,6 +116,7 @@
  */
 
 import { splitBlocks } from "../block-splitter.js";
+import { tokenizeLogic, tokenizeError } from "../tokenizer.ts";
 import { buildAST } from "../ast-builder.js";
 import { parseExprToNode, deepEqualExprNode, captureTrailingContentWarnings, hasLostTrailingContent, parseStatements, esTreeToExprNode, guardCallArmsRaw } from "../expression-parser.ts";
 import { exprGuardArmBodies } from "../guard-arm-bodies.ts";
@@ -1477,32 +1478,68 @@ const armArrowAt = (text, j) => text.startsWith(":>", j) || text.startsWith("=>"
 const ID_CHAR_OR_LOW = /[\p{ID_Continue}$‌‍\uDC00-\uDFFF]/u;
 
 /**
- * TEXT with every TOKEN-SPLIT `->` joined (s490-fix-s66-fu4, #2368 r6 Candidate A): impl#1's arm-arrow reader
- * (`matchArrowGlyphAt`, ast-builder.js) takes a `-` token then a `>` token as `->`, whatever its tokenizer drops
- * between them — whitespace, a line break, a comment (`- >`, `-\n>`, `- /* c *\/ >`, `- // c\n>`). Each such
- * `-` … `>` becomes `->` followed by the same gap: offsets and line count unchanged, so the text readings
- * (`armBinderRuns`) see the arrow impl#1 sees. A `-` in a literal / comment joins too (an over-read refuses more).
- * Linear: an unclosed `/*` / `//` gap ends the walk, the next `*\/` / line break is found once and reused for every
- * later gap before it, and the walk past a comment close / line end is memoized (each text unit is walked once).
+ * Is the code unit CODE a GAP to impl#1's logic tokenizer (`tokenizeLogic`, tokenizer.ts) — a character it reads as
+ * NO token: whitespace it skips (`[ \t\r\n\f]`) or a character it drops ("Anything else: skip" — `#`, `\`, every
+ * other control character and every non-ASCII code unit: `\v`, U+0085, U+00A0, `€`, U+2028, …)? Derived from the
+ * tokenizer itself (s490-fix-s66-fu4-r2, #2411 r1 MED-2 / LOW-3 — the class, not a hand list): the one-unit text is
+ * tokenized and is a gap when the stream holds only its EOF. Context-free: the tokenizer's dispatch looks at the
+ * character (and, for `/` `.` `@` `!`, the next one) and drops what no branch takes, whatever precedes or follows it.
+ * Cached per code unit.
  */
-export function joinSplitArrows(text) {
-  if (!/-/.test(text) || !/>/.test(text)) return text;
-  let closeAt = -2;
-  const nextClose = (p) => { if (closeAt !== -1 && closeAt < p) closeAt = text.indexOf("*/", p); return closeAt; };
-  let nlAt = -2;
-  const nextNl = (p) => { if (nlAt !== -1 && nlAt < p) nlAt = text.indexOf("\n", p); return nlAt; };
-  // The gap walk past a comment close / line end is the same for every `-` reaching it (many `-/*` inside one
-  // block comment share its `*\/`; many `-//` share one line end): memoized per resume offset, so the whitespace
-  // and comments after a shared close are walked once (#2411 r1 MED-1 — re-walking them made the join quadratic).
-  const gapEnd = new Map();
+const TOKEN_GAP = new Uint8Array(0x10000); // 0: not yet asked; 1: a gap; 2: a token's character
+function tokenGapUnit(code) {
+  let g = TOKEN_GAP[code];
+  if (g === 0) {
+    g = tokenizeLogic(String.fromCharCode(code), 0, 1, 1, []).length === 1 ? 1 : 2;
+    TOKEN_GAP[code] = g;
+  }
+  return g === 1;
+}
+
+/**
+ * Every TOKEN-SPLIT arrow of TEXT read as text (s490-fix-s66-fu4-r2 — the #2411 r1 review's class): a `-` whose gap
+ * — what impl#1's tokenizer reads as no token: gap characters (`tokenGapUnit`), `/* … *\/` (to the first `*\/`; unclosed:
+ * no arrow) and `// …` (to the next `\n`, the only line end impl#1's `readLineComment` knows) — reaches a `>`, as
+ * `[i, j]` pairs (`text[i]` the `-`, `text[j]` the `>`, `j > i + 1`), flat and ascending by `i`. EVERY `-` is
+ * asked, wherever it stands — in a literal, in a comment — since the text is read with no tokenizer alignment (a
+ * raw region impl#1 holds unread); NON-CONSUMING (#2411 r1 MED-1): a pair never skips the `-`s inside its gap (a
+ * `-/*` in a comment once consumed the real arrow its `/*` ran to). Linear: a gap-character run after a `-` ends at
+ * the next `-` (no gap character), the first `*\/` / `\n` at or after each offset is one backward pass, and the walk
+ * from a comment's close / line end is memoized (every `-` reaching it shares it).
+ */
+export function splitArrowPairs(text) {
+  const pairs = [];
+  if (text.indexOf("-") < 0 || text.indexOf(">") < 0) return pairs;
+  const n = text.length;
+  let closeFrom = null;
+  let nlFrom = null;
+  // the first `*/` / `\n` at or after `p` (-1: none) — a backward pass each, made on first need
+  const nextClose = (p) => {
+    if (!closeFrom) {
+      closeFrom = new Int32Array(n + 2).fill(-1);
+      for (let q = n - 2; q >= 0; q--) closeFrom[q] = text.charCodeAt(q) === 42 && text.charCodeAt(q + 1) === 47 ? q : closeFrom[q + 1];
+    }
+    return p <= n ? closeFrom[p] : -1;
+  };
+  const nextNl = (p) => {
+    if (!nlFrom) {
+      nlFrom = new Int32Array(n + 2).fill(-1);
+      for (let q = n - 1; q >= 0; q--) nlFrom[q] = text.charCodeAt(q) === 10 ? q : nlFrom[q + 1];
+    }
+    return p <= n ? nlFrom[p] : -1;
+  };
+  const gapEnd = new Map(); // a comment's resume offset → where the gap walk from it ends
   const walkGap = (start) => {
     const resumes = [];
     let j = start;
     for (;;) {
-      while (j < text.length && /\s/u.test(text[j])) j++;
+      while (j < n && tokenGapUnit(text.charCodeAt(j))) j++;
       let r = -2;
-      if (text.startsWith("/*", j)) { const c = nextClose(j + 2); r = c < 0 ? -1 : c + 2; }
-      else if (text.startsWith("//", j)) r = nextNl(j + 2);
+      if (text.charCodeAt(j) === 47) {
+        const c1 = text.charCodeAt(j + 1);
+        if (c1 === 42) { const c = nextClose(j + 2); r = c < 0 ? -1 : c + 2; }
+        else if (c1 === 47) r = nextNl(j + 2);
+      }
       if (r === -2) break;
       if (r === -1) { j = -1; break; }
       const known = gapEnd.get(r);
@@ -1513,19 +1550,50 @@ export function joinSplitArrows(text) {
     for (const r of resumes) gapEnd.set(r, j);
     return j;
   };
-  const out = [];
-  let last = 0;
-  for (let i = text.indexOf("-"); i >= 0 && i < text.length; i = text.indexOf("-", i + 1)) {
+  for (let i = text.indexOf("-"); i >= 0; i = text.indexOf("-", i + 1)) {
     const j = walkGap(i + 1);
-    if (j > i + 1 && text[j] === ">") {
-      out.push(text.slice(last, i), "->", text.slice(i + 1, j));
-      last = j + 1;
-      i = j;
-    }
+    if (j > i + 1 && text.charCodeAt(j) === 62) pairs.push(i, j);
   }
-  if (last === 0) return text;
-  out.push(text.slice(last));
-  return out.join("");
+  return pairs;
+}
+
+/**
+ * TEXT with each split arrow of PAIRS (flat `[i, j]`, ascending by `i`) joined in place — `->` at offset `i`;
+ * every offset of the text kept (s490-fix-s66-fu4-r2). A pair whose interval meets no other pair's is joined as
+ * at r0 / r1: `->` followed by the same gap (`- /* c *\/ >` → `-> /* c *\/ `; line count kept). A pair that meets
+ * another (only through a comment in a gap holding another pair's `-`) is joined WITHOUT moving anything past its
+ * first gap character: its leading line breaks move one place right and the first other gap character — a space,
+ * a dropped character, a comment's `/`, or the `>` itself — is overwritten by the `>` (line count kept; a comment
+ * opened there reads as text — an over-read). So no join ever moves or hides another pair's `-`: each pair is
+ * joined independently (#2411 r1 MED-1 — the r1 join skipped every `-` inside a join's gap). Linear: the moved
+ * ranges of distinct pairs are disjoint.
+ */
+export function joinSplitArrowsAt(text, pairs) {
+  if (pairs.length === 0) return text;
+  const a = text.split("");
+  const m = pairs.length;
+  let maxJ = -1;
+  for (let k = 0; k < m; k += 2) {
+    const i = pairs[k];
+    const j = pairs[k + 1];
+    const meets = maxJ > i || (k + 2 < m && pairs[k + 2] < j);
+    if (j > maxJ) maxJ = j;
+    let e = j;
+    if (meets) { e = i + 1; while (e < j && LINE_END.test(text[e])) e++; }
+    for (let p = e; p > i + 1; p--) a[p] = text[p - 1];
+    a[i + 1] = ">";
+  }
+  return a.join("");
+}
+
+/**
+ * TEXT with every token-split arrow joined, read as text (`splitArrowPairs` — every `-`, no tokenizer alignment):
+ * the fallback reading for text impl#1 holds unread (s490-fix-s66-fu4, #2368 r6 Candidate A; r2: impl#1's gap
+ * class, non-consuming). The tokenizer-derived reading (`frontEndMemo`'s `splitArrows`) is joined by
+ * `joinSplitArrowsAt` beside it.
+ */
+export function joinSplitArrows(text) {
+  return joinSplitArrowsAt(text, splitArrowPairs(text));
 }
 
 /**
@@ -2690,22 +2758,68 @@ export function hasProgramRoot(filePath, source) {
   return (Array.isArray(ast.nodes) ? ast.nodes : []).some((n) => n && n.kind === "markup" && n.tag === "program");
 }
 
+/**
+ * The token-split arrows in one of impl#1's token streams (s490-fix-s66-fu4-r2): a PUNCT `-` token whose next
+ * token — past COMMENT tokens (a superset of `matchArrowGlyphAt`'s adjacent pair: a comment token between reads too)
+ * — is a PUNCT `>`, two tokens apart in the source (`- >`, `-\n>`, `- /* c *\/ >`, `-#>`): their `[start, start]`
+ * offsets pushed onto OUT (flat). A `->` written adjacent is no split arrow (every reading sees it).
+ */
+function streamSplitArrows(toks, out) {
+  if (!Array.isArray(toks)) return toks;
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (!t || t.kind !== "PUNCT" || t.text !== "-") continue;
+    let m = k + 1;
+    while (m < toks.length && toks[m] && toks[m].kind === "COMMENT") m++;
+    const u = toks[m];
+    if (u && u.kind === "PUNCT" && u.text === ">" && typeof t.span?.start === "number" && typeof u.span?.start === "number" && u.span.start > t.span.start + 1) out.push(t.span.start, u.span.start);
+  }
+  return toks;
+}
+
+/**
+ * The split arrows impl#1's OWN tokenizer read in SOURCE (s490-fix-s66-fu4-r2): every `[i, j]` recorded from the
+ * token streams its AST builder made (`streamSplitArrows`), kept when SOURCE holds the `-` at `i` and the `>` at
+ * `j` (a stream re-tokenized from rewritten text may carry offsets of its own), one per `-`, flat and ascending.
+ */
+function placedSplitArrows(raw, source) {
+  const byI = new Map();
+  for (let k = 0; k < raw.length; k += 2) {
+    const i = raw[k];
+    const j = raw[k + 1];
+    if (i < 0 || j >= source.length || source[i] !== "-" || source[j] !== ">" || byI.has(i)) continue;
+    byI.set(i, j);
+  }
+  const out = [];
+  for (const i of [...byI.keys()].sort((x, y) => x - y)) out.push(i, byI.get(i));
+  return out;
+}
+
 function frontEndMemo(filePath, source) {
   const key = `${filePath}\u0000${source}`;
   if (FRONT_END_MEMO.has(key)) return FRONT_END_MEMO.get(key);
   let r = null;
+  // s490-fix-s66-fu4-r2: the token-split arrows of every logic / error-handler token stream impl#1's AST builder
+  // makes (its tokenizers wrapped through `buildAST`'s overrides — the same streams `matchArrowGlyphAt` reads)
+  let sink = [];
+  const rec = {
+    tokenizeLogic: (...args) => streamSplitArrows(tokenizeLogic(...args), sink ?? []),
+    tokenizeError: (...args) => streamSplitArrows(tokenizeError(...args), sink ?? []),
+  };
   try {
     r = captureTrailingContentWarnings(() => {
       const bs = splitBlocks(filePath, source);
-      const built = buildAST(bs);
+      const built = buildAST(bs, rec);
       if (!built || !built.ast) return null;
       const errorCodes = [...(bs.errors ?? []), ...(built.errors ?? [])]
         .filter((e) => e && typeof e.code === "string" && e.code.startsWith("E-") && e.severity !== "warning" && e.severity !== "info")
         .map((e) => e.code);
-      return { ast: built.ast, errorCodes };
+      return { ast: built.ast, errorCodes, splitArrows: placedSplitArrows(sink, source) };
     }).result;
   } catch {
     r = null;
+  } finally {
+    sink = null;
   }
   if (FRONT_END_MEMO.size > 4000) FRONT_END_MEMO.clear();
   FRONT_END_MEMO.set(key, r);
@@ -7039,8 +7153,17 @@ function fixS66Unguarded(source, opts = {}) {
     // readings scan characters, so without this a split arrow is no arrow to them — and the arm impl#1 DROPS or
     // misparses around it (`1 | .A(v) - > 1`, `!{ .E v - > 0 }`, `(v, _) - > { … }` in a statement match) is read
     // by nothing at all
+    // s490-fix-s66-fu4-r2 (the PA's direction for #2411 r1 — close the class): two joined readings, a union.
+    //  - impl#1's OWN reading: the split arrows its tokenizer produced (`frontEndMemo`'s `splitArrows` — a `-` token
+    //    then a `>` token in a stream its AST builder made), joined at exactly those offsets (`joinSplitArrowsAt`);
+    //  - the text reading, for text impl#1 holds unread (code after a `lift` that swallowed it, a template body,
+    //    a masked match's string — no tokenizer alignment there): EVERY `-` whose gap of impl#1's gap characters
+    //    and comments reaches a `>` (`joinSplitArrows` — non-consuming, the gap class derived from the tokenizer).
+    // The text reading is a positional superset of the token reading; the token reading keeps the clean `->` + gap
+    // form for a real arrow whose gap the text reading shares with an over-read `-` (rewritten in place there).
     const srcJ = joinSplitArrows(src);
-    if (srcJ !== src) for (const [name, at] of textArmReadings(srcJ)) {
+    const srcT = joinSplitArrowsAt(src, frontEndMemo(filePath, rd)?.splitArrows ?? []);
+    for (const text of srcT === srcJ ? [srcJ] : [srcJ, srcT]) if (text !== src) for (const [name, at] of textArmReadings(text)) {
       if (!cellNames.has(name)) continue;
       for (const unit of cellUnits(name)) addLocal(name, { off: at, what: "a match / error-arm binder (a token-split `- >` arrow, read joined as impl#1 reads it)", collides: false, undecided: false }, unit);
     }
