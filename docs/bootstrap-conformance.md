@@ -7,23 +7,23 @@ PURE bootstrap (`compiler/self-host-v2/` front end + printer + runtime, no impl#
 Bucket definitions: the header of `scripts/bootstrap-conformance.ts`. A TRACKING number, not a gate.
 It is a run, not a static count, so it is NOT a `docs/FACTS.md` row (FACTS excludes run-derived figures).
 
-Scope: **2130 of 2130 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
+Scope: **2132 of 2132 cases attempted** — every attempted case reached the pure bootstrap (no impl#1 stage).
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1037 | 48.7% |
+| PASS | 1037 | 48.6% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 44 | 2.1% |
+| FAIL | 46 | 2.2% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 559 | 26.2% |
 | UNSUPPORTED | 490 | 23.0% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1081; of those, 1037 hold (95.9%). Runtime half executed on the bootstrap for 357 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1083; of those, 1037 hold (95.8%). Runtime half executed on the bootstrap for 357 case(s).
 
 - **Vacuous** passes: 20 of 1037 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1017**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 16 of 44; the other 28 are implemented checks that answered wrong.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 16 of 46; the other 30 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
 UNSUPPORTED by reason: bootstrap-unsupported 490.
@@ -332,7 +332,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | outlet | 7 | · | · | · | · | 1 | 6 | · | · |
 | own-value-type | 19 | 19 | · | · | · | · | · | · | · |
 | page | 3 | 2 | · | · | · | · | 1 | · | · |
-| parse-syntax | 28 | 20 | · | 2 | · | 4 | 2 | · | · |
+| parse-syntax | 30 | 20 | · | 4 | · | 4 | 2 | · | · |
 | parse-variant | 13 | 13 | · | · | · | · | · | · | · |
 | persist | 5 | 5 | · | · | · | · | · | · | · |
 | print | 1 | 1 | · | · | · | · | · | · | · |
@@ -355,7 +355,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (44)
+### FAIL (46)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -439,6 +439,14 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
 - `module/e-export-002-component-single-root-clean` (twin · parse-reject)
   - E-PARSE-EXPORT: `export` applies to a declaration, not to markup
+- `parse-syntax/logic-string-legacy-octal-escape-neg` (codes)
+  - missing E-PARSE-001
+  - severity: E-PARSE-001 did not fire (expected error)
+  - count: E-PARSE-001 fired 0 time(s), expected exactly 5
+- `parse-syntax/logic-string-malformed-escape-neg` (codes)
+  - missing E-PARSE-001
+  - severity: E-PARSE-001 did not fire (expected error)
+  - count: E-PARSE-001 fired 0 time(s), expected exactly 4
 - `parse-syntax/notin-arguments-binding` (codes)
   - missing E-ARGUMENTS-NOT-IN-SCRML
   - severity: E-ARGUMENTS-NOT-IN-SCRML did not fire (expected error)
