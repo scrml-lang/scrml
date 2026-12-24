@@ -171,11 +171,16 @@ describe("§3 a regex after a binary `+`", () => {
     expect(good.js).toContain("/a,b/");
   });
 
-  test("an arm ENDING in the bare regex at a line break compiles, regex as written", () => {
-    const r = compileAt(fnPage(`      "a" :> "x" + /a,b/
+  // The lexer keeps the old division reading wherever the regex reading is not certain
+  // (g-impl1-regex-after-binary-operator-lexed-as-division-s469): the arm stays refused, never padded.
+  test("where the reading is in doubt, the arm is refused, naming the parenthesized spelling", () => {
+    const lineEnd = compileAt(fnPage(`      "a" :> "x" + /a,b/
       else :> "y"`), "plus-line-end");
-    expect(r.codes).toEqual([]);
-    expect(r.js).toContain(`"x" + /a,b/;`);
+    const tagText = compileAt(fnPage(`      "a" :> "x" + /a,b/.source,
+      else :> "<b>y</b>",`), "plus-tag-text");
+    expect(lineEnd.codes).toContain("E-PARSE-001");
+    expect(lineEnd.messages.join("\n")).toContain("(/a,b/)");
+    expect(tagText.codes).toContain("E-PARSE-001");
   });
 });
 

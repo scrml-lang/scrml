@@ -6,3 +6,6 @@
 - corpus (block split + AST, 5633 files): 1 hit, `< / >` re-joined closers in examples/12 -> guarded; 0 hits after
 - fuzz: 800 expressions (seed 31) 800/800 correct vs 404 on base; no-`;` variant 200: 0 worse
 - CI integration (1/3) on da472fb1d: 17 fix-s66 tests failed (regex after a block `}` is misread as division; its `\/` was then taken as an operator + regex) -> an escaped `\/` never opens a regex; tests unchanged
+- r1 (brief BRIEF-r1.md, on 4477e739f): both HIGHs reproduced. Rule replaced: one forward `doubt` flag; a `/` after an operator is a regex only while nothing is in doubt; `\/` guard, `>` backward walk and `literalEndsUnterminatedLine` removed
+- r1 probe found the block splitter lexes single lines that may be prose (`docs + /"/ - }b"` in a lift became E-CTX-001) -> one-line contents with a brace keep the old reading when a string/comment edge would move
+- r1: `->` arm ending in a bare regex at a line break is refused again (E-PARSE-001 naming `(/a,b/)`), as on base
