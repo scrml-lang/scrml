@@ -7265,13 +7265,40 @@ direction: in Step 5, report each arm variant not in `allVariants` (code to be r
 diagnostic was added by the S452 dispatch that filed this). A TYPE-QUALIFIED foreign arm (`S.Empty :>`, `F.Bad(m) :>`) is no
 longer in this gap: S452 r3 made it E-TYPE-ARM-QUALIFIER-MISMATCH (same branch).
 
-### g-each-block-arrow-handler-never-runs — `onclick=${() => { @y = 5 }}` inside `<each>` never runs — `NEW S446; HIGH; open`
+### g-each-block-arrow-handler-never-runs — `onclick=${() => { @y = 5 }}` inside `<each>` never runs — `NEW S446; HIGH; RESOLVED S491 (s491-each-block-arrow)`
 
-<!-- @gap id=g-each-block-arrow-handler-never-runs sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(buildEachExprHandlerBody — arrow handler path) prov=empirical:S446-happy-dom-runtime-probe-on-31c42fbf -->
+<!-- @gap id=g-each-block-arrow-handler-never-runs sev=HIGH status=resolved resolved-by=s491-each-block-arrow locus=compiler/src/codegen/emit-each.ts(buildEachExprHandlerBody — arrow handler path) prov=empirical:S446-happy-dom-runtime-probe-on-31c42fbf -->
 
 A block-bodied arrow handler in an `<each>` row is a dead handler: clicking leaves `@y` at 0, at exit 0 with
 no diagnostic. This also happens for `<each>` inside a match arm.
 The expression arrow `() => @y = 5` works, and the block arrow works at top level, in `for … lift` and in match arms.
+
+> **RESOLVED S491 (s491-each-block-arrow).** The parser keeps a block-bodied function as an `escape-hatch` node, not a
+> `lambda`, and `finishEachExprHandler` (emit-each.ts) called only a `lambda`; the function was emitted as an expression
+> statement. It is now called with the event, and coloured (§13.2) on its own as at top level. Covers block arrows (event,
+> destructured, defaulted parameter; parenthesised; nested arrow) and `function` expressions, in a row, a nested row, a row
+> in a match arm and `<empty>`. Executed: `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
+
+### g-function-expression-handler-dead-at-top-level-s491 — at top level, `onclick=${function go(e) { … }}` compiles at exit 0 and never runs; the anonymous `${function (e) { … }}` is E-CODEGEN-INVALID-LOGIC — `NEW S491; MED; open`
+
+<!-- @gap id=g-function-expression-handler-dead-at-top-level-s491 sev=MED status=open locus=compiler/src/codegen/emit-event-wiring.ts(isArrowFunction — the callable test reads only a leading arrow; PA-located, not traced) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+An arrow behind a leading comment (`${/* c */ () => { … }}`) is dead there too. Both forms run in a `for … lift` row, and in an
+`<each>` row since S491. §5.2.1 says the `${…}` expression is used directly as the handler.
+
+### g-engine-write-in-function-handler-bypasses-rule-s491 — an engine write inside a handler function skips the `rule=` check: an illegal transition is applied at exit 0 — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-engine-write-in-function-handler-bypasses-rule-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler passes no engine context)+compiler/src/codegen/emit-expr.ts(emitEscapeHatch lowers a block body as text) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+With `<Idle rule=.Active>`, writing `Phase.Done` from `.Idle`: (1) `onclick=${() => @phase = .Done}` in an `<each>` or `for … lift`
+row sets `Done`, where the same handler at top level throws E-ENGINE-INVALID-TRANSITION; (2) `onclick=${() => { @phase = Phase.Done }}`
+sets `Done` at top level and in rows. Sibling of `g-engine-write-in-error-arm-bypasses-engine-setter`.
+
+### g-event-control-after-await-missed-in-each-row-expression-arrow-s491 — in an `<each>` row, `onclick=${(e) => add(save(), e.preventDefault())}` compiles clean; the same handler at top level is E-EVENT-CONTROL-AFTER-AWAIT — `NEW S491; LOW; open`
+
+<!-- @gap id=g-event-control-after-await-missed-in-each-row-expression-arrow-s491 sev=LOW status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler — an expression arrow is coloured as a call inside the row listener, so its event parameter is not the handler's) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+The block-bodied form is refused in both places since S491.
 
 ### g-fn-shorthand-handler-scope-error — `onclick=${fn() { … }}` is E-SCOPE-001 (`fn` undeclared), or `ReferenceError: fn is not defined` in `for … lift` — `NEW S446; MED; open`
 
