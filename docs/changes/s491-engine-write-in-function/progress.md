@@ -48,3 +48,7 @@ Base: origin/main 00cb4f27a.
   ids are normalised. No tracked file uses an affected shape, so this shows no collateral change, not coverage.
 - `tsc` with the types gate's flags: same diagnostics as the base (225 lines).
 - Trial merge with #2427 and #2426: no conflicts.
+- 509 targeted test files (engine, lift, handler, arrow, timer, match, loop, component, codegen, s46x): every file with a
+  failure also fails on the unmodified base with the same tests, each file run alone. The full suite was not run locally.
+- Local only: `s462-handler-runtime-helpers-shipped` followed by `s462-narrowing-ends-on-write` in one bun process
+  stalls on the unmodified base too; each passes its own run (bar one failure the base shares).
