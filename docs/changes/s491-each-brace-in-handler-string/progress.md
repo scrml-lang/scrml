@@ -9,3 +9,12 @@
 - seeded fuzz of row / arm / component / snippet bodies: every newly refused program had lost an element or text on main; no output change among accepted ones; one silent sibling class left (filed)
 - match-arm-comment-angle-bracket-opacity.test.js pinned a silent loss as "clean" (a `/* <form> */` in arm markup dropped the whole arm); it now pins the report
 - CI: whole-error-binder-escapes-s470.test.js pinned a second silent loss (`${"!{"}` in an each-bearing arm: main emits the arm empty); it now pins the report, with the escaped twin clean
+
+## r1 (fix round after review of c8249b08f)
+- worked detached in agent-a2a5cbe72b0fc5fd6; every finding reproduced against 34201ed8d first
+- findings 1 and 2: `bareArmBodyRoute` (arm-body-reader.ts) is now the one rule for which parse an arm is lowered from; emit-match.ts, `readBareArmBody` and the ast-builder all ask it. No consumer decision changed
+- finding 3: the brace-count precheck is gone. "Tail reached" alone was not sound without it: a closed element with no text at the tail (`<p>a { b</p> } <b></b>`, `/* <form> */<p>x</p>`) was refused, so a closed element now counts with its whole extent
+- found by my own fuzz and closed: an unclosed `${` / `#{` outside every element (`<A>${"a { b"}keep</>` emitted an empty arm, the native parser reports nothing); a component or interpolation left raw on the native route; a false refusal of plain HTML read as text after a lone `{` (an arm's text goes to innerHTML, so it still shows)
+- finding 4: neutral advice. `${"{"}` for text is refused in `fallback=`, `renders`, `:let` and snippet bodies, so the message names `${"\x7b"}`, which compiles in all nine body kinds
+- finding 5: ledger corrected and two gaps filed. finding 6: PR body
+- still silent in an arm, all pre-existing and filed: a lone brace in a string in an attribute value; a `{` in text with a later partner; `a < b`; control-flow text in `<pre>`
