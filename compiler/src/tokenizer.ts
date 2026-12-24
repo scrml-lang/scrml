@@ -1014,6 +1014,106 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     return false; // unbalanced → the conservative answer is division
   }
 
+  /** Single-char binary operators whose character also occurs in markup (`</p>`, `<br/>`, prose). */
+  const MARKUP_SHARED_OPS = new Set(['+', '-', '*', '%', '/', '<', '>']);
+
+  /**
+   * g-impl1-regex-after-binary-operator-lexed-as-division-s469 — the `/` at `pos` follows the
+   * operator character token `tokens[opIdx]`. A binary operator needs a right operand, so the `/`
+   * opens a regex and never divides: `"x" + /a,b/.source` used to lex as division and come back out
+   * as `/ a , b /`, a different regex, with no diagnostic.
+   *
+   * Markup inside a logic body reaches this lexer as raw characters, so the character must really be
+   * an operator, and the `/` must really open a literal:
+   *   - `<` touching the `/` is a closer (`</p>`), never a comparison;
+   *   - `>` is an operator only as the tail of the `->` arm arrow, or as a comparison: it has a left
+   *     operand and does not close a tag opened earlier in the same statement;
+   *   - the literal must close on its line, must not close on the `/` of a markup closer
+   *     (`- / </span>`), and must not run over an embedded `${…}` child block;
+   *   - the literal must not be the last thing on a line whose statement has no `;`
+   *     (`literalEndsUnterminatedLine`).
+   */
+  function regexAfterBinaryOperator(opIdx: number): boolean {
+    const op = tokens[opIdx];
+    const touches = op.span.end - baseOffset === pos;
+    if (op.text === '<' && touches) return false;
+    if (op.text === '/' && opIdx > 0 && tokens[opIdx - 1].text === '<'
+      && tokens[opIdx - 1].span.end === op.span.start) return false; // `</` then `/`
+    const end = regexLiteralEnd();
+    if (end < 0 || literalEndsUnterminatedLine(end)) return false;
+    return op.text !== '>' || isGreaterThanOperator(opIdx);
+  }
+
+  /** Is the `>` at `gtIdx` the tail of a `->` arrow or a comparison, rather than the end of a tag? */
+  function isGreaterThanOperator(gtIdx: number): boolean {
+    const prev = tokens[gtIdx - 1];
+    if (!prev) return false; // no left operand
+    if (prev.kind === 'PUNCT' && prev.text === '-' && prev.span.end === tokens[gtIdx].span.start) return true;
+    let depth = 0;
+    for (let j = gtIdx - 1; j >= 0; j--) {
+      const t = tokens[j];
+      if (t.kind !== 'PUNCT') continue;
+      if (t.text === ')' || t.text === ']' || t.text === '}') { depth++; continue; }
+      if (t.text === '(' || t.text === '[' || t.text === '{') {
+        if (depth === 0) return true; // start of the enclosing group: no tag was opened in it
+        depth--;
+        continue;
+      }
+      if (depth > 0) continue;
+      if (t.text === ';') return true;
+      // `<name`, `</name`, `<@…`, `<>` — a tag opener, unlike a spaced `a < b`.
+      if (t.text === '<' && tokens[j + 1].span.start === t.span.end) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The end of the regex literal (flags included) the `/` at `pos` would open, or -1 when it does
+   * not close here. Same reading as `readRegex` (escapes, character classes), consuming nothing.
+   */
+  function regexLiteralEnd(): number {
+    let inClass = false;
+    for (let j = pos + 1; j < content.length && content[j] !== '\n'; j++) {
+      if (childByStart.has(j)) return -1;
+      const c0 = content[j];
+      if (c0 === '\\') { j++; continue; }
+      if (c0 === '[') { inClass = true; continue; }
+      if (c0 === ']') { inClass = false; continue; }
+      if (c0 !== '/' || inClass) continue;
+      if (content[j - 1] === '<' && /^\/(?:[A-Za-z][\w.:-]*\s*)?>/.test(content.slice(j, j + 80))) return -1;
+      j++;
+      while (j < content.length && /[gimsuyd]/.test(content[j])) j++;
+      return j;
+    }
+    return -1;
+  }
+
+  /**
+   * Is the literal ending at `end` the last code on its line, at statement level, with another
+   * statement or arm on a later line? The statement collector (ast-builder) does not end a statement
+   * after a REGEX token at a line break, so it deletes the next statement
+   * (g-regex-literal-initializer-without-semicolon-swallows-the-next-statement). Until that is
+   * fixed, `const t = "x" + /a b/` with no `;` keeps its old division reading: the regex comes out
+   * padded, as before, but no statement is lost. Remove this check with that gap.
+   */
+  function literalEndsUnterminatedLine(end: number): boolean {
+    const gap = /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/.exec(content.slice(end))![0];
+    if (!gap.includes('\n')) return false;
+    const next = content[end + gap.length];
+    if (next === undefined || '.,;?:)]}'.includes(next)) return false; // nothing to lose
+    let depth = 0;
+    for (let j = tokens.length - 1; j >= 0; j--) {
+      const t = tokens[j];
+      if (t.kind !== 'PUNCT') continue;
+      if (t.text === ')' || t.text === ']' || t.text === '}') depth++;
+      else if (t.text === '(' || t.text === '[' || t.text === '{') {
+        if (depth === 0) return t.text === '{'; // inside `(…)` / `[…]` a line break ends nothing
+        depth--;
+      }
+    }
+    return true;
+  }
+
   function isRegexContext() {
     // Walk backward, skipping comments, to find the preceding token.
     // Regex context: token is an operator/punctuation that cannot end a value
@@ -1023,13 +1123,12 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     //   or closing ) / ]).
     //
     // Explicit regex-context PUNCT tokens (cannot end a value expression):
-    //   ( [ { , ; ! ~ & | ^ ? : = + - * % < > =>  and compound operators
+    //   ( [ { , ; ! ~ & | ^ ? : =   and every OPERATOR token except `++` / `--`
     // Explicit division-context PUNCT/KEYWORD tokens (end a value expression):
     //   ) ]   and value keywords: true false null undefined this
-    //
-    // NOTE: This list intentionally excludes arithmetic operators (+, -, *, %)
-    // from the regex-context set to avoid false positives like x * /foo/.test().
-    // Instead we use a conservative whitelist for regex context.
+    // Single-char binary operators (+ - * % / < >): a `/` after one cannot be
+    //   division, but the same characters also occur in markup, so those go
+    //   through `regexAfterBinaryOperator`.
     const REGEX_PUNCT = new Set(['(', '[', '{', ',', ';', '!', '~', '&', '|', '^', '?', ':', '=']);
     const REGEX_KEYWORDS = new Set([
       'return', 'typeof', 'void', 'delete', 'in', 'instanceof',
@@ -1072,10 +1171,16 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       if (t.kind === 'PUNCT' && t.text === ']') return false;
       // Regex context: explicit operator/punctuation whitelist
       if (t.kind === 'PUNCT' && REGEX_PUNCT.has(t.text)) return true;
+      // A `++` / `--` before a `/` is a POSTFIX update (`i++ / 2`): it ends a value, so
+      // the `/` divides (a prefix `++/re/` is an early error, so nothing is lost). Across a
+      // line break the `/` starts a new statement, a regex (SPEC §7.2.2 rules 3a and 5).
+      if (t.kind === 'OPERATOR' && (t.text === '++' || t.text === '--')) {
+        return content.slice(t.span.end - baseOffset, pos).includes('\n');
+      }
       if (t.kind === 'OPERATOR') return true;  // => == != += etc.
+      if (t.kind === 'PUNCT' && MARKUP_SHARED_OPS.has(t.text)) return regexAfterBinaryOperator(i);
       if (t.kind === 'KEYWORD' && REGEX_KEYWORDS.has(t.text)) return true;
-      // Anything else (e.g. TILDE, BLOCK_REF, other PUNCT like < > + - * % ^ ~ /)
-      // → treat as division context to avoid false positives on closing tags
+      // Anything else (e.g. TILDE, BLOCK_REF, `}`, `.`) → division context
       return false;
     }
     return true; // start of stream → regex
