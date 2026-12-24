@@ -115,7 +115,7 @@ import { isUniversalCorePredicate } from "./validator-catalog.js";
 import { splitBlocks as _splitBlocksForP2Form1 } from "./block-splitter.js";
 import { scanForTopLevelSemicolon, isEventHandlerAttrName, bareHandlerStatementsText, attrShapedTokenInStatements } from "./multi-statement-scan.ts";
 import { unquotedRejectDiagnostic, isUnquotedValueStart, readUnquotedAttrValue } from "./unquoted-attr-value.ts";
-import { getElementShape, isCustomElementName, isStandardHtmlRenderElement } from "./html-elements.js";
+import { getElementShape, isCustomElementName, isStandardHtmlRenderElement, isStandardMarkupElementName } from "./html-elements.js";
 import { parseAfterDuration } from "./codegen/parse-after-duration.ts";
 import { autoDeriveEngineVarName } from "./engine-varname.ts";
 import { classifyFileShape, isRecognizedNonEntryShape } from "./library-shape.js";
@@ -21962,13 +21962,15 @@ export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName, textIsHtml = f
 }
 
 /**
- * Does the text show the same content in a browser as in scrml: only HTML / custom-element tags with
+ * Does the text show the same content in a browser as in scrml: only HTML / SVG / custom-element tags with
  * inert static attributes, and no `${…}`? (`</>` is skipped: a browser drops it and shows the text.)
  */
 function _isPlainHtml(text) {
   if (text.includes("${")) return false;
-  const rest = text.replace(/<\/?([a-z][a-z0-9-]*)((?:\s+[A-Za-z][A-Za-z0-9-]*(?:=(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/g, (tag, name, attrs, selfClose) => {
-    if (!(isStandardHtmlRenderElement(name) || isCustomElementName(name)) || (selfClose && !HTML_VOID_ELEMENTS.has(name))) return tag;
+  const rest = text.replace(/<\/?([a-z][A-Za-z0-9-]*)((?:\s+(?:xmlns:|xlink:|xml:)?[A-Za-z][A-Za-z0-9-]*(?:=(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/g, (tag, name, attrs, selfClose) => {
+    if (!isStandardMarkupElementName(name) || /^(?:script|style|base|link|meta)$/.test(name)) return tag;
+    // A browser honours `/>` on a void element and in SVG / MathML; elsewhere it leaves the element open.
+    if (selfClose && !HTML_VOID_ELEMENTS.has(name) && (isStandardHtmlRenderElement(name) || isCustomElementName(name))) return tag;
     const names = attrs.replace(/"[^"]*"|'[^']*'/g, "");
     return /\s(?:on[a-z]+|if|show|else|else-if|key|ref|slot)(?=[\s=]|$)/i.test(names) ? tag : "";
   });
@@ -22043,10 +22045,11 @@ function _unreadNativeArmErrors(arm, filePath, bs) {
 }
 
 // Gives both forms and blames neither: from the text alone `"a { b"` can be a string or quoted prose,
-// and the string escape shown in prose is a literal `\x7b` on the page.
+// and a bare `\x7b` in prose is shown as those four characters. The text form keeps the escape because
+// `${"{"}` is itself refused in a `fallback=` / `:let` / `renders` / snippet body.
 const LONE_BRACE_HINT =
   " A `{` or `}` without its partner can cause this, also one inside a string. " +
-  "Write such a brace in a string as `\\x7b` or `\\x7d`, and in text as `${\"{\"}` or `${\"}\"}`.";
+  "Write such a brace in a string as `\\x7b` or `\\x7d`, and in text as `${\"\\x7b\"}` or `${\"\\x7d\"}`.";
 
 /** Wording only (never a parse decision): does the text hold a brace without its partner, in a string or overall? */
 function _hasLoneBrace(text) {

@@ -125,6 +125,11 @@ describe("other bodies that are split on their own", () => {
       expect(r.codes).toEqual([]);
       expect(r.js).toContain("keep");
     });
+    test(`${k}: the text form the brace advice names compiles`, () => {
+      const r = compile(shapes[k]('<div>${"\\x7b"}<b>keep</b></div>'));
+      expect(r.codes).toEqual([]);
+      expect(r.js).toContain("keep");
+    });
   }
 });
 
@@ -172,5 +177,75 @@ describe("nothing lost ⇒ still accepted", () => {
 
   test("a refused <script> in a row is reported once, with its own code", () => {
     expect(compile(page(list("<script>x</script>"))).codes).toEqual(["E-SCRIPT-001"]);
+  });
+});
+
+// PR #2432 r1 — an arm is judged by the parse codegen lowers (`bareArmBodyRoute`): the ast-builder's
+// own, a splitter re-parse, or the native parser. They lose different things.
+describe("a <match> arm: refused only when the parse codegen lowers has lost content", () => {
+  const armPage = (body) => page(`function f(a) { @s = a }\nconst Card = <u>c</u>\n<match for=K on=@k><A>${body}</><B><i>z</i></></match>`);
+
+  // Correct programs. `out` is what the arm must still emit.
+  for (const [name, body, out] of [
+    ["a component only in a comment, a string interpolation", '<!-- <X/> --><p>${"a { b"}keep</p>', "a { bkeep"],
+    ["a custom element that starts with md-", "<md-icon>x</md-icon><p>a { keep</p>", "a { keep"],
+    ["a component-like quoted attribute", '<p title="<Name >">a { keep</p>', "a { keep"],
+    ["a lone { and then a balanced pair, an empty element last", "<p>keep { b</p> } <b></b>", "keep { b"],
+    ["a tag in a /* */ comment", "/* <form> */<p>keep</p>", "keep"],
+    ["plain HTML after a lone {, next to a component", '<Card/> a { <b class="x">keep</b><br/>', '<b class=\\"x\\">keep</b>'],
+    ["plain HTML after a lone {, <each> in a comment", "<!-- <each> -->a { <b>keep</b>", "<b>keep</b>"],
+    ["an <svg> after a lone {", '<p>a { b</p><svg viewBox="0 0 1 1"><path d="keep"/></svg>', '<path d=\\"keep\\"/>'],
+    ["an inferred closer after a lone {", "<p>a { keep</>", "a { keep"],
+    ["the text form the message names", '<p>#${"\\x7b"} keep</p><i>keep2</i>', "#{ keep</p><i>keep2"],
+    ["the text form, next to a component", '<Card/><p>#${"\\x7b"} keep</p><i>keep2</i>', "keep</p><i>keep2"],
+  ]) {
+    test(`accepted: ${name}`, () => {
+      const r = compile(armPage(body));
+      expect(r.codes).toEqual([]);
+      expect(r.js).toContain(out);
+    });
+  }
+
+  // Each of these compiled at exit 0 with the text, an element or an interpolation missing.
+  for (const [name, body, what] of [
+    ["a component in a comment, a lone { in text", "<i>one</i><!-- was <Card/> --><p>two { b</p>", "'p'"],
+    ["a component in a comment, a handler", '<i>one</i><!-- was <Card/> --><button onclick=${() => f("{")}>keep</button>', "'button'"],
+    ["an <md> in a comment", "<i>one</i><!-- <md> --><p>two { b</p>", "'p'"],
+    ["an <each> in a comment", "<i>one</i><!-- <each> --><p>two { b</p>", "'p'"],
+    ["an unrelated } later in the arm", '<p>${"a { b"}keep</p><button onclick=f("}")>x</button>', "'p'"],
+    ["an interpolation outside every element", '${"a { b"}keep', "'${'"],
+    ["an unclosed #{ outside every element", "keep #{ keep2", "'#{'"],
+    ["an unclosed #{ in an element", "<p>keep #{ x</p>", "'p'"],
+    ["an interpolation after a lone {", "<p>a { b ${@s}</p>", "'{'"],
+    ["a handler after a lone {", "<p>a { b</p><button onclick=f(1)>x</button>", "'{'"],
+    ["a component next to a lone {", "<p><Card/> a { b</p>", "'p'"],
+  ]) {
+    test(`refused: ${name}`, () => {
+      const r = compile(armPage(body));
+      expect(r.codes[0]).toBe("E-CTX-003");
+      expect(r.errors[0].message).toContain(`Unclosed ${what}`);
+      expect(r.errors[0].message).toContain("`<A>` arm body");
+      expect(at(r.errors[0]).split(":")[0]).toBe("8");
+    });
+  }
+
+  test("refused: a lowercase <formfor>, which codegen reads as <formFor>", () => {
+    const form = (tail) => `<program>\n\${ import { formFor } from 'scrml:data' }\ntype R:struct = { name: string }\ntype K:enum = { A, B }\n<k>:K = .A\nfunction save(r) { @k = .B }\n<match for=K on=@k><A><formfor for=R onsubmit=save(@r)/>${tail}</><B><i>z</i></></match>\n</program>\n`;
+    expect(compile(form("<p>two { b</p>")).errors.some((e) => e.code === "E-CTX-003" && e.message.includes("`<A>` arm body"))).toBe(true);
+    expect(compile(form("<p>two</p>")).errors.some((e) => e.code === "E-CTX-003")).toBe(false);
+  });
+
+  test("the message gives the string form and the text form, and blames neither", () => {
+    for (const body of ["<p>keep #{ x</p>", '<Card/><p>he said "a { b"</p><i title=${@s}>x</i>', '<p>${"a { b"}keep</p>']) {
+      const m = compile(armPage(body)).errors[0].message;
+      expect(m).toContain('in a string as `\\x7b` or `\\x7d`, and in text as `${"\\x7b"}` or `${"\\x7d"}`');
+      expect(m).not.toContain("A string in this body");
+    }
+  });
+
+  test("no brace in the body, no brace advice", () => {
+    const r = compile(page("<div><each in=@rows as r><p>keep</each></div>"));
+    expect(r.codes.length).toBeGreaterThan(0);
+    expect(r.errors[0].message).not.toContain("\\x7b");
   });
 });
