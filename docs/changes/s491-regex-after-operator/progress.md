@@ -16,3 +16,4 @@
 - r2: regexes holding a quote, comment opener or unpaired brace are never corrected, in any content. This closes the `<md>` slot finding, and a fuzz find: `n - /"/.flags.length + (n >>> 1) - /"/.flags.length` was right by a cancelled pair of misreadings and broke
 - r2: two gaps filed (division after a postfix update, after a keyword-named member)
 - r2 fuzz: BASE passes a statement through verbatim when its re-spelled regex does not parse, right by luck (`n / /a\/b/` next to `n >>> 1`); correcting the regex exposed the other defect. Replaced the quote/brace check: a regex is corrected only when the old lexer reads it as exactly that regex, space-padded (`oldReadingOnlyPads`)
+- r2 proof on b044fa0bd: 33,611 fuzz programs (own + the reviewer's generators, half against main's compiler), none right on BASE and wrong here; corpus streams 0 differences; bootstrap output byte-identical; 902 targeted tests + 72 fix-terminators pass
