@@ -36,7 +36,7 @@ function compileFull(source, opts = {}) {
 }
 
 describe("#2335 identity escape in a logic string, by position", () => {
-  test("the value is JavaScript's in every logic position", async () => {
+  test("the value is JavaScript's in a cell, object, arm, default, ternary, literal, attribute and lift", async () => {
     const r = await run(
       `<program>
   type Err:enum = { Bad, Worse }
@@ -140,5 +140,112 @@ describe("#2335 decoded text cannot close an inline <script>", () => {
     // The first `</script>` really is the end of the block: the text before it is whole JSON.
     expect(JSON.parse(seed[1]).notes[0].v).toBe(VALUE);
     expect(r.body.querySelector("li").textContent).toBe(VALUE);
+  });
+});
+
+// Fix round r1: a literal decoded at one site and kept raw at another is two different
+// values, so each test writes the SAME literal at two sites and compares them.
+const fnProgram = (decls, body) =>
+  `<program>\n ${decls}\n function v() { ${body} }\n<p id="o">\${v()}</p>\n</program>\n`;
+const formProgram = (validator, value) =>
+  `<program>\n <f>\n  <a ${validator}> = ${value}\n </f>\n<p id="o">\${@f.a.isValid}</p>\n</program>\n`;
+const shown = async (source, input = []) => (await run(source, input)).body.querySelector("#o")?.textContent;
+
+describe("#2335 r1: the same literal is the same value at two sites", () => {
+  const LITERALS = [
+    `"ab"`, String.raw`"a\/b"`, String.raw`'a\/b'`, String.raw`"a\qb"`, String.raw`"a\nb"`,
+    String.raw`"a\"b"`, String.raw`"\x41b"`, String.raw`"a\\b"`,
+  ];
+  const SITES = {
+    "index write / index read": (l) => fnProgram("<m> = {}", `@m[${l}] = 1\n return @m[${l}] == 1`),
+    "index write / key in a variable": (l) => fnProgram("<m> = {}", `let k = ${l}\n @m[${l}] = 1\n return @m[k] == 1`),
+    "key in a variable / index read": (l) => fnProgram("<m> = {}", `let k = ${l}\n @m[k] = 1\n return @m[${l}] == 1`),
+    "object-literal key / index write": (l) =>
+      fnProgram(`<m> = { ${l}: 1 }`, `@m[${l}] = 2\n return Object.keys(@m).length == 1`),
+    "nested path": (l) => fnProgram("<m> = { x: {} }", `@m.x[${l}] = 1\n return @m.x[${l}] == 1`),
+    "path through the key": (l) =>
+      fnProgram("<m> = {}", `@m[${l}] = { y: 1 }\n @m[${l}].y = 2\n return @m[${l}].y == 2`),
+    "compound write": (l) => fnProgram("<m> = {}", `@m[${l}] = 1\n @m[${l}] += 1\n return @m[${l}] == 2`),
+    "increment": (l) => fnProgram("<m> = {}", `@m[${l}] = 1\n @m[${l}]++\n return @m[${l}] == 2`),
+    "delete": (l) => fnProgram("<m> = {}", `@m[${l}] = 1\n delete @m[${l}]\n return @m[${l}] is not`),
+    "array mutation under the key": (l) =>
+      fnProgram("<m> = {}", `@m[${l}] = [1]\n @m[${l}].push(2)\n return @m[${l}].length == 2`),
+    "default= / logic": (l) => fnProgram(`<c default=${l}> = "x"`, `reset(@c)\n return @c == ${l}`),
+    "match arm / scrutinee": (l) => fnProgram("", `let s = ${l}\n return match s { ${l} :> true, _ :> false }`),
+    "literal type / value": (l) => fnProgram(`<c>: ${l} | "c" = ${l}`, `return @c == ${l}`),
+    "refinement oneOf / value": (l) => fnProgram(`<c>: string.oneOf([${l}, "c"]) = ${l}`, `return @c == ${l}`),
+    "eq() / value": (l) => formProgram(`eq(${l})`, l),
+    "oneOf() / value": (l) => formProgram(`oneOf([${l}, "c"])`, l),
+  };
+  for (const [name, program] of Object.entries(SITES)) {
+    test(name, async () => {
+      const got = {};
+      for (const l of LITERALS) got[l] = await shown(program(l));
+      expect(got).toEqual(Object.fromEntries(LITERALS.map((l) => [l, "true"])));
+    }, 30000);
+  }
+
+  test("an inline message override is decoded", () => {
+    const { clientJs } = compileFull(formProgram(String.raw`req("no\/pe")`, `""`));
+    expect(clientJs).toContain('"no/pe"');
+  });
+});
+
+// §55.1 takes a regex literal; a STRING argument keeps its backslashes, because the forms
+// below work only that way (g-impl1-pattern-string-argument-keeps-raw-escapes-s491).
+describe('#2335 r1: pattern("…") keeps its raw regex text', () => {
+  test("the rendered input's pattern attribute; the message beside it is decoded", () => {
+    const { html, clientJs, errors } = compileFull(String.raw`<program>
+<b pattern("^\d+\/$", "no\/pe")> = <input type="text"/>
+<div><b/></div>
+</program>
+`);
+    expect(errors).toEqual([]);
+    expect(html).toContain(String.raw`pattern="^\d+\/$"`);
+    expect(clientJs).toContain('"no/pe"');
+  });
+
+  test('the "/re/" form validates', async () => {
+    expect(await shown(formProgram(String.raw`pattern("/^\d+$/")`, `"123"`))).toBe("true");
+    expect(await shown(formProgram(String.raw`pattern("/^\d+$/")`, `"ddd"`))).toBe("false");
+  });
+});
+
+describe("#2335 r1: a string in a !{} arm", () => {
+  // Characters a later stage could read as arm structure, spelled raw and escaped.
+  const VALUES = [
+    [`"a;b"`, "a;b"], [String.raw`"a\x3bb"`, "a;b"], [String.raw`"a\u003bb"`, "a;b"],
+    [String.raw`"a\x7bb"`, "a{b"], [String.raw`"a\x7db"`, "a}b"], [String.raw`"a)b(\x5b"`, "a)b(["],
+    [`"a|b"`, "a|b"], [`"a :> b"`, "a :> b"], [String.raw`"a\nb"`, "a\nb"],
+    [String.raw`"a\"b;"`, 'a"b;'], [String.raw`"return\/; x"`, "return/; x"], [String.raw`"a \x2f\x2f b"`, "a // b"],
+    ["`a;b`", "a;b"],
+  ];
+  const ARMS = {
+    "| .V": (s) => `let r = f(1) !{\n | .Bad :> ${s}\n | .Oth :> "w" }\n return r`,
+    "pipe-less .V": (s) => `let r = f(1) !{ .Bad :> ${s}, .Oth :> "w" }\n return r`,
+    "::V": (s) => `let r = f(1) !{ ::Bad :> ${s}\n ::Oth :> "w" }\n return r`,
+    "short form": (s) => `let r = f(1) !{ Bad => ${s}\n Oth => "w" }\n return r`,
+    "wildcard": (s) => `let r = f(1) !{ _ :> ${s} }\n return r`,
+    "leave": (s) => `f(1) !{ _ :> return ${s} }\n return "no"`,
+    "block": (s) => `let q = ""\n f(1) !{ _ :> { q = ${s}; return q } }\n return "no"`,
+    "nested handler": (s) => `let r = f(1) !{ _ :> { let k = f(1) !{ _ :> ${s} }\n k } }\n return r`,
+  };
+  const F = ` type E:enum = { Bad, Oth }\n function f(x)! E { if (x == 1) { fail E.Bad }\n return "ok" }\n`;
+  for (const [name, arm] of Object.entries(ARMS)) {
+    test(`${name}: the value is the literal's`, async () => {
+      for (const [src, value] of VALUES) {
+        const got = await shown(
+          `<program>\n${F} function v() { ${arm(src)} }\n<p id="o">\${JSON.stringify(v())}</p>\n</program>\n`,
+        );
+        expect([src, got]).toEqual([src, JSON.stringify(value)]);
+      }
+    }, 30000);
+  }
+
+  test("a cell write followed by a leave, in a block arm", async () => {
+    const source = `<program>\n${F} <m> = "init"\n` +
+      ` function v() { f(1) !{ _ :> { @m = "a;b\\x7b"; return } }\n @m = "no" }\n` +
+      `<button id="b" onclick=v()>g</button><p id="o">\${@m}</p>\n</program>\n`;
+    expect(await shown(source, [{ click: "#b" }, { wait: "settle" }])).toBe("a;b{");
   });
 });

@@ -112,7 +112,7 @@ describe("ast-builder string escape re-emit (Bug 1)", () => {
   // E-PARSE-001, which impl#1 does not report yet
   // (g-impl1-logic-string-malformed-escape-unreported-s490). Until then: unchanged.
   test("a malformed or strict-rejected escape keeps its backslash", () => {
-    for (const esc of ["\\x4g", "\\u12z", "\\u{}", "\\1", "\\7", "\\8", "\\9"]) {
+    for (const esc of ["\\x4g", "\\u12z", "\\u{}", "\\u{110000}", "\\1", "\\7", "\\8", "\\9"]) {
       expect(JSON.parse(constInit(`\${ const s = "a${esc}b" }`))).toBe(`a${esc}b`);
     }
   });
