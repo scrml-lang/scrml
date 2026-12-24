@@ -1039,7 +1039,8 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    *     markup text);
    *   - a `/` read as division where no value provably precedes it on the same line: after a block
    *     `}` or at a line start it may open a regex (g-regex-statement-after-block-closer-lexed-as-division);
-   *   - a `/` after an operator that `regexOperandHere` does not accept.
+   *   - a `/` after an operator that `regexOperandHere` does not accept;
+   *   - a `/` after `++` / `--` (see `isRegexContext`).
    */
   let doubt: boolean | null = null; // null: no `/` seen yet, content not scanned
   function inDoubt(): boolean {
@@ -1053,7 +1054,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    * brace, a reading that moves the edges of a string or comment is not proven.
    */
   const STRING_EDGE = /["'`]|\/[/*]/;
-  const mayBeProseLine = !content.includes('\n') && /[{}]/.test(content) && STRING_EDGE.test(content);
+  const mayBeProseLine = !content.includes('\n') && /[{}]/.test(content);
   function movesStringEdge(from: number, to: number): boolean {
     return mayBeProseLine && STRING_EDGE.test(content.slice(from, to));
   }
@@ -1111,7 +1112,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     //   or closing ) / ]).
     //
     // Explicit regex-context PUNCT tokens (cannot end a value expression):
-    //   ( [ { , ; ! ~ & | ^ ? : =   and every OPERATOR token except `++` / `--`
+    //   ( [ { , ; ! ~ & | ^ ? : =   and every OPERATOR token
     // Explicit division-context PUNCT/KEYWORD tokens (end a value expression):
     //   ) ]   and value keywords: true false null undefined this
     // Single-char binary operators (+ - * % / < >): a `/` after one cannot be
@@ -1159,14 +1160,10 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       if (t.kind === 'PUNCT' && t.text === ']') return divides(t);
       // Regex context: explicit operator/punctuation whitelist
       if (t.kind === 'PUNCT' && REGEX_PUNCT.has(t.text)) return true;
-      // A `++` / `--` on the same line is a POSTFIX update (`i++ / 2`): it ends a value, so the
-      // `/` divides (a prefix `++/re/` is an early error). In doubt, or across a line break (where
-      // SPEC §7.2.2 rule 4 divides too), the old reading, a regex, stands.
-      if (t.kind === 'OPERATOR' && (t.text === '++' || t.text === '--')) {
-        divides(t);
-        if (mayBeProseLine) doubt = true;
-        return inDoubt();
-      }
+      // KNOWN WRONG: `i++ / 2` divides, but is read as the start of a regex. Correcting it alone
+      // re-spells code this misreading passes through verbatim (a regex statement after a block `}`
+      // later on), so it waits for g-regex-statement-after-block-closer-lexed-as-division.
+      if (t.kind === 'OPERATOR' && (t.text === '++' || t.text === '--')) doubt = true;
       if (t.kind === 'OPERATOR') return true;  // => == != += etc.
       if (t.kind === 'PUNCT' && MARKUP_SHARED_OPS.has(t.text)) {
         if (!inDoubt() && !regexOperandHere(t)) doubt = true;

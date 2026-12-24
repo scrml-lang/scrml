@@ -9,3 +9,4 @@
 - r1 (brief BRIEF-r1.md, on 4477e739f): both HIGHs reproduced. Rule replaced: one forward `doubt` flag; a `/` after an operator is a regex only while nothing is in doubt; `\/` guard, `>` backward walk and `literalEndsUnterminatedLine` removed
 - r1 probe found the block splitter lexes single lines that may be prose (`docs + /"/ - }b"` in a lift became E-CTX-001) -> one-line contents with a brace keep the old reading when a string/comment edge would move
 - r1: `->` arm ending in a bare regex at a line break is refused again (E-PARSE-001 naming `(/a,b/)`), as on base
+- r1 fuzz found the `i++ / 2` fix re-spells a regex after a block that the old misreading passed through -> `++`/`--` part reverted (fails the required property), pinned by a test
