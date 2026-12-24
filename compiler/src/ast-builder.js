@@ -20793,9 +20793,11 @@ function parseTestBody(tokens, filePath, span, errors) {
  * Mirrors the established isTemplate re-emit sites (e.g. :5616 / :10824).
  */
 function reemitHandlerStringToken(tok) {
+  // A plain string's escapes are JavaScript's here as in any logic (SPEC §7.2):
+  // `.text` is the raw inner text, so re-escaping it doubled every backslash.
   return tok.isTemplate
     ? "`" + tok.text + "`"
-    : '"' + tok.text.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+    : reemitJsStringLiteral(tok.text);
 }
 
 /**
