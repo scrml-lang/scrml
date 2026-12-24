@@ -386,8 +386,13 @@ describe("fix round 4 F1 — a `!{}` in a markup `<match>` arm holding an `<each
   test("ALLOWED: a valid whole-error use in the row", () => {
     expect(rawCodes(RAWPAGE(ROW(`_ e :> e is .Denied ? "rejected" : "LOGGED IN"`)))).toEqual([]);
   });
-  test("ALLOWED: a `!{` only inside a string in the arm", () => {
-    expect(rawCodes(RAWPAGE(`<match for=Ph on=@ph>\n  <A><p>\${"!{"}</p><ul><each in=[1] as x><li>x</li></each></ul></>\n  <B>b</>\n</match>`))).toEqual([]);
+  // S491 — the splitter reads the `{` of a sigil in a string as a block, so this arm was emitted
+  // EMPTY at exit 0. That is now reported (E-CTX-003); the audit itself still raises nothing.
+  test("a `!{` only inside a string in the arm: no audit error; the unread arm is reported", () => {
+    expect(rawCodes(RAWPAGE(`<match for=Ph on=@ph>\n  <A><p>\${"!{"}</p><ul><each in=[1] as x><li>x</li></each></ul></>\n  <B>b</>\n</match>`))).toEqual(["E-CTX-003", "E-CTX-003"]);
+  });
+  test("ALLOWED: the same string with the brace escaped", () => {
+    expect(rawCodes(RAWPAGE(`<match for=Ph on=@ph>\n  <A><p>\${"!\\x7b"}</p><ul><each in=[1] as x><li>x</li></each></ul></>\n  <B>b</>\n</match>`))).toEqual([]);
   });
 });
 

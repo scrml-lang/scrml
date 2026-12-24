@@ -8,3 +8,4 @@
 - corpus differential, old main 4fc1e213f vs this change, 5,236 tracked .scrml outside self-host-v2 (one file, nested-comments.scrml, hangs on both): no new error, no lost error, no output change. Two files differ in the build id only, and that id also differs between two runs of main
 - seeded fuzz of row / arm / component / snippet bodies: every newly refused program had lost an element or text on main; no output change among accepted ones; one silent sibling class left (filed)
 - match-arm-comment-angle-bracket-opacity.test.js pinned a silent loss as "clean" (a `/* <form> */` in arm markup dropped the whole arm); it now pins the report
+- CI: whole-error-binder-escapes-s470.test.js pinned a second silent loss (`${"!{"}` in an each-bearing arm: main emits the arm empty); it now pins the report, with the escaped twin clean
