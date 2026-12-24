@@ -1,15 +1,15 @@
 /**
  * g-impl1-regex-after-binary-operator-lexed-as-division-s469 — a `/` after a binary operator opens a
  * regex literal; it used to lex as division, and `"x" + /a,b/.source` compiled to
- * `"x" + / a , b /.source` (a different regex) with no diagnostic. The reverse: `i++ / 2` is
- * division, and used to lex as the start of a regex.
+ * `"x" + / a , b /.source` (a different regex) with no diagnostic.
  *
- * The rule: both corrections apply to a content only when every `/` in it is proven (no tag-like text,
+ * The rule: the correction applies to a content only when every `/` in it is proven (no tag-like text,
  * no `/` that may open a misread regex); otherwise the whole content keeps the old reading.
  *
  * §1 token streams   §2 division stays division   §3 markup characters are not operators
  * §4 a regex that ends an unterminated line        §5 values of the emitted code
  * §6 a regex already misread as division opens nothing   §7 markup text compiles as before
+ * §8 a content with any other unproven `/` keeps the old reading
  */
 
 import { describe, test, expect } from "bun:test";
@@ -46,18 +46,14 @@ describe("§1 a `/` after a binary operator opens a regex", () => {
     expect(regexes(`n - /* c / d */ /a, b/.source`)).toEqual(["/a, b/"]);
     expect(regexes(`n +\n  /a, b/.source`)).toEqual(["/a, b/"]);
   });
-  test("the deprecated `->` arm arrow", () => expect(regexes(`"a" -> /a, "b/.source`)).toEqual([`/a, "b/`]));
+  test("the deprecated `->` arm arrow", () => expect(regexes(`"a" -> /a, b/.source`)).toEqual(["/a, b/"]));
 });
 
 describe("§2 division stays division", () => {
   for (const src of [
-    "i++ / 2 / 3", "i-- / 2 / 3", "i++/2 + j--/4", "a / b / c", "(a + b) / c / d", "x[0] / c / d", "3 / c / d",
+    "a / b / c", "(a + b) / c / d", "x[0] / c / d", "3 / c / d",
     "a > b / c / d", "a - b / c / d", "a * /* x */ b / c / d", "a < b / c && d > e / f",
   ]) test(src, () => expect(regexes(src)).toEqual([]));
-  // KNOWN WRONG, before and after: SPEC §7.2.2 rule 4 (a newline is whitespace) makes this a division too.
-  test("a `/` on the line after `i++` is still read as a regex", () => {
-    expect(regexes("i++\n/ 2 / 3")).toEqual(["/ 2 /"]);
-  });
   test("no closing `/` on the line: not a regex", () => expect(regexes("a - / b\n c / d")).toEqual([]));
 });
 
@@ -107,16 +103,6 @@ describe("§5 the emitted code computes the written regex", () => {
     n / /a.b/.source.length, n < /a.b/.source.length, n > /a.b/.source.length, -/a.b/.source.length];
 }`;
     expect(run(src, "f(4)")).toEqual(["xa,b", 1, 12, 1, 4 / 3, false, true, -3]);
-  });
-  test("postfix update then division: twice on a line, and as the end of a call argument", () => {
-    const src = `export function f(k) {
-  let i = 6; let j = 8; const log = [];
-  const r = i++ / 2 + /it's/.source.length + j-- / k;
-  log.push(k > i++ / 2);
-  log.push("kept");
-  return [r, i, j, log];
-}`;
-    expect(run(src, "f(4)")).toEqual([9, 8, 7, [true, "kept"]]);
   });
   // The old `if (i++ / 2 > 1) {` misreading passes the block through verbatim; it must keep doing so while
   // a regex statement after a `}` is re-spelled (g-regex-statement-after-block-closer-lexed-as-division).
@@ -182,4 +168,42 @@ describe("§7 markup text in logic compiles as before", () => {
   test("a prose line whose quotes hold a brace (the block splitter lexes single lines)", () => {
     expect(client('${ for (let x of @xs) { lift <li>\ndocs + /"/ - }b"\n</li>; } }').codes).toEqual([]);
   });
+});
+
+describe("§8 a content with any other unproven `/` keeps the old reading", () => {
+  const body = (stmt) => `export function f(n, o) {\n  const log = [];\n  let i = 9;\n  ${stmt}\n  log.push("kept");\n  return log;\n}`;
+  const o = "{ in: 2, catch: (x) => x }";
+  // Each of these was right before: two misreadings cancel out. Correcting one of them deleted statements.
+  for (const [stmt, want] of [
+    ["log.push(i++ / 2 + o.in / 4);", 5],
+    ["log.push(i++ / 2 + o.catch(3) / 4);", 5.25],
+    [String.raw`log.push(i++ / "a\/b".length / 2);`, 1.5],
+    ["log.push(i++ / (n >>> 1) / 2);", 2.25],
+    // the code between the two quotes is passed through; as code, `>>>` would be split
+    [`log.push(n - /"/.flags.length + (n >>> 1) - /"/.flags.length);`, 6],
+  ]) test(stmt, () => expect(run(body(stmt), `f(4, ${o})`)).toEqual([want, "kept"]));
+
+  const plain = `const v = "x" + /a, b/.source;`;
+  test("the control is read as a regex", () => expect(regexes(body(plain))).toEqual(["/a, b/"]));
+  for (const other of [
+    "log.push(i++ / 2);", "log.push(i-- / 2);", "log.push(o.in / 2);", "log.push(o?.in / 2);", "log.push(o /* c */ . /* d */ in / 2);",
+    "log.push(o.catch(3) / 2);", "log.push(of / 2);", "log.push(!/a b);",
+    `log.push("x" + /"/.source);`, `log.push("x" + /'/.source);`, `log.push("x" + /[/*]/.source);`, "log.push(\"x\" + /{/.source);",
+  ]) test(`not next to ${other}`, () => expect(regexes(body(`${plain}\n  ${other}`))).not.toContain("/a, b/"));
+  test("a paired brace is fine", () => expect(regexes(body("log.push(n - /a{2} b/.source.length);"))).toEqual(["/a{2} b/"]));
+
+  // An `<md>` slot the block splitter refused must not open: it lost its content with no diagnostic.
+  for (const slot of [`\${ "q" + /{/.source } t`, `\${ "q" + /'/.source +\n "<b>" } tail`]) {
+    test(`<md>${slot}`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "regex-after-op-s491-"));
+      try {
+        const file = join(dir, "app.scrml");
+        writeFileSync(file, `<program>\n<md>\n${slot}\n</md>\n</program>\n`);
+        const r = compileScrml({ inputFiles: [file], outputDir: join(dir, "dist"), write: false, log: () => {} });
+        expect(r.errors.map((e) => e.code)).toContain("E-MD-INTERP-UNCLOSED");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });

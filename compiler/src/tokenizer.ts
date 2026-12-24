@@ -1009,7 +1009,9 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       for (let k = j - 1; k >= 0; k--) {
         const p = tokens[k];
         if (p.kind === 'COMMENT') continue;
-        return p.kind === 'KEYWORD' && REGEX_AFTER_CLOSE_PAREN_KEYWORDS.has(p.text);
+        if (p.kind !== 'KEYWORD' || !REGEX_AFTER_CLOSE_PAREN_KEYWORDS.has(p.text)) return false;
+        if (isMemberName(k)) doubt = true; // `o.catch(3) / 4` divides; the old reading, a regex, stands
+        return true;
       }
       return false; // `(` at start of stream → a grouping, not a head
     }
@@ -1033,17 +1035,22 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    * not proven?
    *
    * A binary operator needs a right operand, so a `/` after one opens a regex: `"x" + /a,b/.source`
-   * used to lex as division and come out as `/ a , b /`, a different regex, with no diagnostic. And
-   * `i++ / 2` divides; it used to open a regex. But the same characters occur in markup text and
-   * inside a regex this lexer misreads as division, and neither can be told from code locally. Old
-   * misreadings can also cancel out (two quotes in two misread regexes pair up as one string), so
-   * correcting only one of them can break a program that worked.
+   * used to lex as division and come out as `/ a , b /`, a different regex, with no diagnostic. But
+   * the same characters occur in markup text and inside a regex this lexer misreads as division, and
+   * neither can be told from code locally. Old misreadings can also cancel out (two quotes in two
+   * misread regexes pair up as one string), so correcting only one of them can break a program that
+   * worked.
    *
-   * So the two corrections apply to a content only if EVERY `/` in it is proven. Otherwise the content
+   * So the correction applies to a content only if EVERY `/` in it is proven. Otherwise the content
    * is lexed again with the old reading throughout (at most two passes). In doubt:
    *   - tag-like text anywhere (the content may even start inside markup text);
    *   - a `/` read as division where no value provably precedes it on the same line: after a block
    *     `}` or at a line start it may open a regex (g-regex-statement-after-block-closer-lexed-as-division);
+   *   - a `/` read as a regex where it may divide: after `++` / `--` (`i++ / 2`,
+   *     g-impl1-division-after-postfix-update-lexed-as-regex-s491), after a keyword used as a name
+   *     (`o.in / 2`, `o.catch(3) / 4`, a variable `of`;
+   *     g-impl1-division-after-keyword-named-member-lexed-as-regex-s491), at the start of the content;
+   *   - a regex that does not close on its line;
    *   - a `/` after an operator that `regexOperandHere` does not accept.
    */
   let doubt: boolean | null = oldSlashReading || null; // null: no `/` seen yet, content not scanned
@@ -1053,15 +1060,22 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     return doubt;
   }
 
+  /** Is token `idx` a property name (`o.in`, `o?.in`)? `?.` lexes as `?` `.`. */
+  function isMemberName(idx: number): boolean {
+    let k = idx - 1;
+    while (k >= 0 && tokens[k].kind === 'COMMENT') k--;
+    return k >= 0 && tokens[k].kind === 'PUNCT' && tokens[k].text === '.';
+  }
+
   /**
-   * The block splitter lexes single source lines to learn whether a brace is inside a string, and
-   * such a line may be prose or comment text (`docs + /"/ - }b"`). So in a one-line content that has a
-   * brace, a reading that moves the edges of a string or comment is not proven.
+   * Does the regex text in [from, to) hold a quote, a comment opener or an unpaired brace? Read as
+   * division, such a regex opens a string or comment that can pass the code after it through verbatim,
+   * right by luck. And the block splitter lexes slices of source (a line, an `<md>` slot up to a line
+   * end) to find where a block ends, and it reads on past the slice.
    */
-  const STRING_EDGE = /["'`]|\/[/*]/;
-  const mayBeProseLine = !content.includes('\n') && /[{}]/.test(content);
-  function movesStringEdge(from: number, to: number): boolean {
-    return mayBeProseLine && STRING_EDGE.test(content.slice(from, to));
+  function movesAnEdge(from: number, to: number): boolean {
+    // one character more: the closing `/` can start a `//`
+    return /["'`]|\/[/*]/.test(content.slice(from, to + 2)) || /[{}]/.test(content.slice(from, to).replace(/\{[^{}]*\}/g, ''));
   }
 
   /** The end of the whitespace and comments that start at `from`. */
@@ -1083,6 +1097,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    *   - It closes on its line and holds no embedded `${…}` child.
    *   - Its body neither starts nor ends with whitespace: `/ a , b /` is what a regex misread
    *     earlier looks like once its tokens are re-joined and lexed again.
+   *   - Its body holds no quote, comment opener or unpaired brace (`movesAnEdge`).
    *   - What follows can follow an operand (`- /api/users` is a path). At a line end that excludes a
    *     new statement: the statement collector does not end a statement after a REGEX token at a line
    *     break and would delete the next one
@@ -1099,7 +1114,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       else if (content[j] === ']') inClass = false;
       else if (content[j] === '/' && !inClass) break;
     }
-    if (/\s/.test(content[j - 1]) || movesStringEdge(pos + 1, j + 2)) return false;
+    if (/\s/.test(content[j - 1]) || movesAnEdge(pos + 1, j)) return false;
     j++;
     while (j < content.length && /[gimsuyd]/.test(content[j])) j++;
     const next = gapEnd(j);
@@ -1117,7 +1132,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     //   or closing ) / ]).
     //
     // Explicit regex-context PUNCT tokens (cannot end a value expression):
-    //   ( [ { , ; ! ~ & | ^ ? : =   and every OPERATOR token except `++` / `--`
+    //   ( [ { , ; ! ~ & | ^ ? : =   and every OPERATOR token
     // Explicit division-context PUNCT/KEYWORD tokens (end a value expression):
     //   ) ]   and value keywords: true false null undefined this
     // Single-char binary operators (+ - * % / < >): a `/` after one cannot be
@@ -1165,16 +1180,8 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       if (t.kind === 'PUNCT' && t.text === ']') return divides(t);
       // Regex context: explicit operator/punctuation whitelist
       if (t.kind === 'PUNCT' && REGEX_PUNCT.has(t.text)) return true;
-      // A `++` / `--` on the same line is a POSTFIX update (`i++ / 2`): it ends a value, so the
-      // `/` divides (a prefix `++/re/` is an early error). In doubt, or across a line break (where
-      // SPEC §7.2.2 rule 4 divides too), the old reading, a regex, stands.
-      if (t.kind === 'OPERATOR' && (t.text === '++' || t.text === '--')) {
-        divides(t);
-        if (mayBeProseLine) doubt = true;
-        if (inDoubt()) return true;
-        corrected = true;
-        return false;
-      }
+      // After `++` / `--` a `/` divides (`i++ / 2`); the old reading, a regex, is kept, unproven.
+      if (t.kind === 'OPERATOR' && (t.text === '++' || t.text === '--')) doubt = true;
       if (t.kind === 'OPERATOR') return true;  // => == != += etc.
       if (t.kind === 'PUNCT' && MARKUP_SHARED_OPS.has(t.text)) {
         if (!inDoubt() && !regexOperandHere(t)) doubt = true;
@@ -1182,11 +1189,15 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
         corrected = true;
         return true;
       }
-      if (t.kind === 'KEYWORD' && REGEX_KEYWORDS.has(t.text)) return true;
+      if (t.kind === 'KEYWORD' && REGEX_KEYWORDS.has(t.text)) {
+        if (t.text === 'of' || isMemberName(i)) doubt = true;
+        return true;
+      }
       // Anything else (e.g. TILDE, BLOCK_REF, `}`, `.`) → division context, unproven
       doubt = true;
       return false;
     }
+    doubt = true; // the content may start in the middle of an expression
     return true; // start of stream → regex
   }
 
@@ -1199,6 +1210,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     const start = absOff();
     const l = line, c = col;
     let raw = '/';
+    let closed = false;
     advance(); // consume opening /
 
     let inClass = false;
@@ -1213,12 +1225,14 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       if (c0 === '[') { inClass = true;  raw += c0; advance(); continue; }
       if (c0 === ']') { inClass = false; raw += c0; advance(); continue; }
       if (c0 === '/' && !inClass) {
-        raw += c0; advance(); break; // closing slash
+        raw += c0; advance(); closed = true; break; // closing slash
       }
       if (c0 === '\n') break; // unescaped newline — malformed, stop
       raw += c0;
       advance();
     }
+
+    if (!closed) doubt = true;
 
     // Consume flags: g i m s u y d (ECMAScript regex flags)
     while (pos < content.length && /[gimsuyd]/.test(content[pos])) {

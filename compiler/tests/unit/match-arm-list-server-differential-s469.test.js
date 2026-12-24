@@ -37,6 +37,9 @@ const LITS = ["1", "2", "3", "4", "5", "-3", "-7", "42", `"a"`, `"b"`, `"a|b"`, 
 const BODIES = [`"s"`, `"a :> b"`, `"x, y"`, `"p | q"`, `"c\\"q"`, `/a,b/.source`, `/"/.source`, `/'/.source`, `/a|1/.source`, `/\\//.source`,
   "`t, ${@k}`", "`x :> ${f(1, 2)}`", `f(1, 2)`, `f("a,b", /c,d/)`, `true ? "a" : "b"`, `String(3 | 4)`, `String(1 || 2)`, `"a" + "b"`,
   `String((/a,b/).test("a"))`, `f(2, 3) + "|"`, `"'"`, `'"'`, `"1 :> 2"`, `"," + ","`, `String(-1 | 2)`, `f("x", "1 | 2 :> 3")`];
+// With the deprecated `->` arrow a body never starts with a regex that holds a quote or `//`: there the
+// lexer keeps its old division reading (g-impl1-regex-after-binary-operator-lexed-as-division-s469).
+const ARROW_DASH_BODIES = BODIES.filter((b) => !/^\/(?:["']|\\\/)/.test(b));
 const VHEADS = [[".Tri"], [".Dot"], [".Circle(r)"], [".Square(s)"], [".Tri", ".Dot"], [".Circle", ".Square"], [".Square", ".Tri"]];
 const TAG = (h) => '"' + h.replace(/^\./, "").replace(/\(.*$/, "") + '"';
 
@@ -109,6 +112,7 @@ for (let it = 0; it < LISTS; it++) {
   }
   const elseKw = pick(["else", "_"]);
   const arrow = rnd() < 0.15 ? "->" : ":>";
+  const bodyOf = (b) => (arrow === "->" && !ARROW_DASH_BODIES.includes(b) ? pick(ARROW_DASH_BODIES) : b);
   // S469 r5 — sometimes one arm is written with the `!{}` handler's legacy leading `|`
   // (`| 1 :> …`, `| .Tri :> …`): §18.2's `match` has none, so that list must be refused in EVERY
   // spelling and position (g-impl1-legacy-pipe-literal-match-arms-s469 — it used to run the wrong arm).
@@ -116,7 +120,7 @@ for (let it = 0; it < LISTS; it++) {
   // whose prefix the raw splitter used to drop, letting the wrong password in).
   const pr = rnd();
   const pipeArm = arms.length > 0 && pr < 0.15 ? (arms.length >= 3 && pr < 0.08 ? 0 : Math.floor(rnd() * arms.length)) : -1;
-  const lines = [...arms.map((a, i) => `${i === pipeArm ? "| " : ""}${a.heads.join(" | ")} ${arrow} ${a.body}`), `${elseKw} ${arrow} ${pick(BODIES)}`];
+  const lines = [...arms.map((a, i) => `${i === pipeArm ? "| " : ""}${a.heads.join(" | ")} ${arrow} ${bodyOf(a.body)}`), `${elseKw} ${arrow} ${bodyOf(pick(BODIES))}`];
   const expected = arms.flatMap((a) => a.heads.map((h) => (fam === "lit" ? norm(h) : TAG(h)))).join(" ");
   const trailing = rnd() < 0.5;
   const mixMask = lines.map(() => rnd() < 0.5);

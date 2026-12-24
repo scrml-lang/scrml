@@ -12,3 +12,6 @@
 - r1 fuzz found the `i++ / 2` fix re-spells a regex after a block that the old misreading passed through -> `++`/`--` part reverted (fails the required property), pinned by a test
 - r1 fuzz: with `i++ / 2` later in the content a corrected regex could change how much that misreading deletes -> such contents keep the old reading throughout
 - r1 fuzz (fixed generator): two old misreadings can cancel out, so a doubtful `/` LATER in the content matters too -> final rule: the corrections apply only when every `/` in the content is proven, else the content is lexed again with the old reading. This also makes the `i++ / 2` part safe; restored
+- r2 (brief BRIEF-r2.md, on e888743c7): all findings reproduced. The `++`/`--` correction is removed; a `/` after `++`/`--`, after a keyword-named member (or a call of one), at the start of the content, or an unclosed regex now counts as doubt
+- r2: regexes holding a quote, comment opener or unpaired brace are never corrected, in any content. This closes the `<md>` slot finding, and a fuzz find: `n - /"/.flags.length + (n >>> 1) - /"/.flags.length` was right by a cancelled pair of misreadings and broke
+- r2: two gaps filed (division after a postfix update, after a keyword-named member)
