@@ -79,9 +79,42 @@ describe("ast-builder string escape re-emit (Bug 1)", () => {
     expect(JSON.parse(init)).toBe("it's fine");
   });
 
-  test("unknown escape passes through as literal backslash+char", () => {
-    const init = constInit(`\${ const s = "a\\zb" }`);
-    expect(JSON.parse(init)).toBe("a\\zb");
+  // SPEC §7.2 (S490, issue #2335): logic-string escapes are JavaScript's.
+  test("identity escape: a backslash before any other character is that character alone", () => {
+    for (let code = 0x20; code < 0x7f; code++) {
+      const c = String.fromCharCode(code);
+      if (/[0-9bfnrtvxu]/.test(c)) continue; // escape introducers
+      const src = `"a\\${c}z"`;
+      expect(JSON.parse(constInit(`\${ const s = ${src} }`))).toBe(`a${c}z`);
+    }
+    expect(JSON.parse(constInit(`\${ const s = "a\\😀z" }`))).toBe("a😀z");
+  });
+
+  test("identity escape: <\\/script> is </script>, in either quote", () => {
+    expect(JSON.parse(constInit(`\${ const s = "<\\/script>" }`))).toBe("</script>");
+    expect(JSON.parse(constInit(`\${ const s = 'a\\/b' }`))).toBe("a/b");
+  });
+
+  test("an escaped backslash before a character is not an identity escape", () => {
+    expect(JSON.parse(constInit(`\${ const s = "a\\\\/b" }`))).toBe("a\\/b");
+    expect(JSON.parse(constInit(`\${ const s = "a\\\\\\/b" }`))).toBe("a\\/b");
+  });
+
+  test("line continuation: a backslash before a line terminator adds nothing", () => {
+    for (const lt of ["\n", "\r\n", "\r", "\u2028", "\u2029"]) {
+      expect(JSON.parse(constInit(`\${ const s = "a\\${lt}b" }`))).toBe("ab");
+    }
+    // Only ONE line terminator sequence belongs to the escape.
+    expect(JSON.parse(constInit(`\${ const s = "a\\\n\nb" }`))).toBe("a\nb");
+  });
+
+  // Not identity escapes: strict-mode JavaScript rejects them and §7.2 makes them
+  // E-PARSE-001, which impl#1 does not report yet
+  // (g-impl1-logic-string-malformed-escape-unreported-s490). Until then: unchanged.
+  test("a malformed or strict-rejected escape keeps its backslash", () => {
+    for (const esc of ["\\x4g", "\\u12z", "\\u{}", "\\1", "\\7", "\\8", "\\9"]) {
+      expect(JSON.parse(constInit(`\${ const s = "a${esc}b" }`))).toBe(`a${esc}b`);
+    }
   });
 
   test("string in function-call arg position also correct", () => {
