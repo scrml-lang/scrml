@@ -607,10 +607,12 @@ export function emitTransitionGuard(
   const lines: string[] = [];
 
   lines.push(`// §51 transition guard: ${encodedVarName} (${engineName})`);
-  // The value is an ARGUMENT, not a line of the wrapper: an `await` in it (a server call) belongs to
-  // the enclosing function, and `__prev` is the state the write lands on (§51.5).
-  lines.push(`(function(__next) {`);
+  // A value that calls anything is an ARGUMENT, not a line of the wrapper: an `await` in it (a server
+  // call) belongs to the enclosing function, and `__prev` is the state the write lands on (§51.5).
+  const asArgument = newValueExpr.includes("(") || bindsToHostFunction(newValueExpr);
+  lines.push(asArgument ? `(function(__next) {` : `(function() {`);
   lines.push(`  var __prev = _scrml_reactive_get("${encodedVarName}");`);
+  if (!asArgument) lines.push(`  var __next = ${newValueExpr};`);
   // Variant extraction: payload variants emit as `{variant, data}` objects;
   // unit variants emit as bare strings (see emitEnumVariantObjects in
   // emit-client.ts). Both shapes reach this guard at runtime, and both must
@@ -789,7 +791,7 @@ export function emitTransitionGuard(
     }
   }
 
-  lines.push(`})(${newValueExpr});`);
+  lines.push(asArgument ? `})(${newValueExpr});` : `})();`);
 
   return lines;
 }

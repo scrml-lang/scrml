@@ -107,7 +107,7 @@ no sequence and few value positions.
 | 4 unknown variant under `rule=*` | real | commits | TypeError, as BASE; also inside a literal `? :` |
 | 5 open list | real | — | each shape run on this head, ledger extended |
 
-- Item 1: `emitTransitionGuard` takes the value as the wrapper's argument (`(function(__next) {…})(value)`). `__prev` is therefore read after the
+- Item 1: `emitTransitionGuard` takes a value that calls anything (or holds `await` / `this`) as the wrapper's argument (`(function(__next) {…})(value)`). `__prev` is therefore read after the
   value is evaluated. A value that itself moves the cell is now judged from the state the write lands on, not from a stale one: `@st = bump()`,
   where `bump` goes Idle → Busy and returns Done, threw on BASE and now commits. The same write outside a loop, refused on BASE, compiles too.
 - Item 2: `emitAssign` and the hook wrapper of `.advance` (state and message plane) pass the value in only when it holds
