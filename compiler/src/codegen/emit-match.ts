@@ -65,7 +65,7 @@ import { ifChainChildNodes } from "../ast-if-chain.js";
 import { desugarImpliedLiftMarkupArms } from "../implied-lift-desugar.ts";
 import { collectDerivedVarNames } from "./reactive-deps.ts";
 import { sourceHasMdElement } from "../md-lower.ts";
-import { readShorthandBody, readBareArmBody, matchArmKey, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
+import { readShorthandBody, readBareArmBody, bareArmBodyRoute, matchArmKey, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
 import { CGError } from "./errors.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { ENGINE_IN_ROW_CODE, ENGINE_IN_ROW_REFUSED, ENGINE_HOST_SPAN, engineInEachRowMessage, stampEngineHostSpan } from "../engine-in-each-row.ts";
@@ -873,17 +873,17 @@ function buildMatchArms(
     // each id-restamping is not lost; such a combination is not in the v1
     // adopter surface and degrades to the prior (each-correct) behavior.
     let consumedExpandedArmBody = false;
+    // `bareArmBodyRoute` is that gate; the ast-builder asks the same one before it reports content
+    // lost in an arm (S491).
     if (
       entry.bodyForm === "bare-body" &&
       entry.bodyRaw &&
-      Array.isArray((matchBlock as any).armBodyChildren) &&
-      !/<\s*each\b/.test(entry.bodyRaw) &&
-      (/<\s*(?:formFor|tableFor)\b/i.test(entry.bodyRaw) || /<\s*[A-Z][A-Za-z0-9_]*[\s/>]/.test(entry.bodyRaw))
+      Array.isArray((matchBlock as any).armBodyChildren)
     ) {
       const wrapper = ((matchBlock as any).armBodyChildren as any[]).find(
         (w) => w && w.kind === "markup" && w.tag === entry.variantName,
       );
-      if (wrapper && Array.isArray(wrapper.children) && wrapper.children.length > 0) {
+      if (bareArmBodyRoute(entry.bodyRaw, wrapper?.children) === "expanded") {
         // Raw `<formFor>` / un-expanded component would still be present if
         // expansion did NOT run (e.g. CE short-circuited) — only consume the
         // wrapper when expansion actually landed (no residual user-component
