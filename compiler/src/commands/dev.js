@@ -23,7 +23,7 @@
  * the reload stream is stable across child respawns.
  */
 
-import { statSync, readdirSync, watch, writeFileSync, rmSync, readFileSync, realpathSync } from "fs";
+import { statSync, existsSync, readdirSync, watch, writeFileSync, rmSync, readFileSync, realpathSync } from "fs";
 import { tmpdir } from "os";
 import { resolve, dirname, join, basename, relative } from "path";
 import { compileScrml, scanDirectory, findOutputFiles, toPosixSpecifier } from "../api.js";
@@ -720,7 +720,9 @@ const RELATIVE_SPECIFIER_RE = /(["'])(\.\.?\/[^"'\r\n]+)\1/g;
  * keep an old mtime.)
  *
  * The walk follows every quoted relative path, which is a superset of the real
- * imports: an extra entry costs one stat and is not watched. A file the compile
+ * imports: an extra entry costs one stat and is not watched. An import that
+ * resolves to nothing yet is recorded as absent under every name the resolver
+ * tries, so creating it under any of them is a change. A file the compile
  * reports that is NOT here gets `UNPROVEN_SNAPSHOT`, i.e. one extra compile,
  * never a missed edit.
  *
@@ -730,6 +732,7 @@ const RELATIVE_SPECIFIER_RE = /(["'])(\.\.?\/[^"'\r\n]+)\1/g;
 export function snapshotCompileInputs(inputFiles) {
   const baseline = new Map();
   const queue = [...(inputFiles || [])];
+  const requested = new Set(); // directory + specifier, each resolved once
   for (let i = 0; i < queue.length; i++) {
     let file = queue[i];
     if (!/\.(?:scrml|js|mjs)$/.test(file)) continue;
@@ -744,7 +747,15 @@ export function snapshotCompileInputs(inputFiles) {
     let source;
     try { source = readFileSync(file, "utf8"); } catch { continue; }
     for (const m of source.matchAll(RELATIVE_SPECIFIER_RE)) {
-      queue.push(resolveModulePathNative(m[2], file));
+      const request = dirname(file) + "\0" + m[2];
+      if (requested.has(request)) continue;
+      requested.add(request);
+      const target = resolveModulePathNative(m[2], file);
+      queue.push(target);
+      // Nothing exists: add the extension-less fallbacks resolveModulePathNative tried.
+      if (!/\.(?:scrml|js)$/.test(target) && !existsSync(target)) {
+        queue.push(target + ".scrml", join(target, "index.scrml"));
+      }
     }
   }
   return baseline;

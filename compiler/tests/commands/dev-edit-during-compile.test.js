@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { snapshotCompileInputs } from "../../src/commands/dev.js";
 import { toPosixSpecifier } from "../../src/api.js";
+import { resolveModulePathNative } from "../../src/module-resolver.js";
 
 const CLI = resolve(import.meta.dir, "../../bin/scrml.js");
 const PRELOAD = resolve(import.meta.dir, "../helpers/dev-edit-at-log-preload.js");
@@ -33,8 +34,8 @@ const helperPage = (marker) =>
 const helper = (marker) => `import { k } from "./deep.js"\nexport function dbl(x){ return x*k } // ${marker}\n`;
 const deep = (marker) => `export const k = 2 // ${marker}\n`;
 const part = (marker) => `\${\n  export function label() { return "${marker}" }\n}\n`;
-const partPage = (marker) =>
-  `<program>\n\${\n  import { label } from "./part.scrml"\n}\n<n> = 1\n<button onclick=\${@n = @n + 1}>${marker} \${label()} \${@n}</button>\n</program>\n`;
+const partPage = (marker, spec = "./part.scrml") =>
+  `<program>\n\${\n  import { label } from "${spec}"\n}\n<n> = 1\n<button onclick=\${@n = @n + 1}>${marker} \${label()} \${@n}</button>\n</program>\n`;
 
 let live = null;
 afterEach(async () => {
@@ -113,6 +114,32 @@ describe("scrml dev — an edit saved during the startup compile is compiled (#2
     expect(await d.until(() => d.out("part.client.js").includes("V2")), d.log).toBe(true);
   }, 40_000);
 
+  test("the same, imported without an extension", async () => {
+    const root = project({ "page.scrml": partPage("P", "./part") });
+    const d = startDev(root, [{ when: "[dev] Compilation errors", write: { "part.scrml": part("V2") } }]);
+    expect(await d.until(() => d.out("part.client.js").includes("V2")), d.log).toBe(true);
+    expect(await settled(d), d.log).toBe(1);
+  }, 40_000);
+
+  test("an extension-less import that stays missing does not cause a recompile", async () => {
+    const root = project({ "page.scrml": partPage("P", "./part") });
+    const d = startDev(root);
+    expect(await settled(d), d.log).toBe(0);
+  }, 40_000);
+
+  // The compiler decodes the escape, the pre-compile walk does not: deep.js has no
+  // proven baseline, so the catch-up compile must run, exactly once.
+  test("a helper the pre-compile walk cannot see costs one extra compile", async () => {
+    const root = project({
+      "page.scrml": helperPage("P"),
+      "lib/util.js": helper("V1").replace("./deep.js", "./de\\u0065p.js"),
+      "lib/deep.js": deep("V1"),
+    });
+    const d = startDev(root, [{ when: COMPILED, write: { "lib/deep.js": deep("V2") } }]);
+    expect(await d.until(() => d.out("_scrml_local/lib/deep.js").includes("V2")), d.log).toBe(true);
+    expect(await settled(d), d.log).toBe(1);
+  }, 40_000);
+
   test("entry file, edited during the startup compile and again during the catch-up compile", async () => {
     const root = project({ "page.scrml": page("V1") });
     const d = startDev(root, [
@@ -130,6 +157,16 @@ describe("scrml dev — an edit to a file a RECOMPILE newly gathers is compiled 
     const d = startDev(root, [{ when: COMPILED, nth: 2, write: { "part.scrml": part("V2") } }]);
     expect(await settled(d), d.log).toBe(0);
     writeFileSync(join(root, "page.scrml"), partPage("P"));
+    expect(await d.until(() => d.out("part.client.js").includes("V2")), d.log).toBe(true);
+    await Bun.sleep(SETTLE_MS);
+    expect(d.recompiles(), d.log).toBe(2);
+  }, 40_000);
+
+  test("new extension-less import, missing during that recompile and created before it registers", async () => {
+    const root = project({ "page.scrml": page("V1") });
+    const d = startDev(root, [{ when: "[dev] Compilation errors", write: { "part.scrml": part("V2") } }]);
+    expect(await settled(d), d.log).toBe(0);
+    writeFileSync(join(root, "page.scrml"), partPage("P", "./part"));
     expect(await d.until(() => d.out("part.client.js").includes("V2")), d.log).toBe(true);
     await Bun.sleep(SETTLE_MS);
     expect(d.recompiles(), d.log).toBe(2);
@@ -161,6 +198,20 @@ describe("scrml dev — nothing changed, nothing recompiled", () => {
 });
 
 describe("snapshotCompileInputs", () => {
+  test("records a missing extension-less import as absent under every name the resolver tries", () => {
+    const root = project({ "page.scrml": 'import { a } from "./part"\n' });
+    try {
+      const entry = join(root, "page.scrml");
+      const stem = toPosixSpecifier(join(root, "part"));
+      expect([...snapshotCompileInputs([entry])].slice(1)).toEqual([[`${stem}.scrml`, null], [`${stem}/index.scrml`, null]]);
+      // The resolver picks up the first of them once it exists.
+      writeFileSync(join(root, "part.scrml"), "");
+      expect(toPosixSpecifier(resolveModulePathNative("./part", entry))).toBe(`${stem}.scrml`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("covers extension-less and transitive imports, ignores non-sources, records a missing one as null", () => {
     const root = project({
       "page.scrml": 'import { a } from "./part"\nimport { b } from \'./gone.scrml\'\nimport { c } from "./lib/util.js"\n"./notes.txt"\n',
