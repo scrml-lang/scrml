@@ -91,3 +91,30 @@ No longer open: a component callback prop, `(@phase) = …`, a callback in `on m
   `.advance` and `.history` writes that are now lowered correctly. Under `rule=*` with no hooks, the fuzz run results are identical.
 - 207 engine files: output identical to the base. Types gate diagnostics match the baseline (import order matters to it).
 - 286 related test files: 17 failures, the same 17 on the base compiler source.
+
+---
+## Fix round r2 (reviewed head 7112c69c0; BASE = 34201ed8d)
+
+Corrections to r1 above: "no new refusals" and "undoing the swap gives the base's code" did not hold for a value with a server call (items 1, 2);
+the kept TypeError covered only `Phase.Nope` in a block body (item 4); the open list missed the shapes in item 5. The r1 fuzz had no server call,
+no sequence and few value positions.
+
+| item | verdict | before (7112c69c0) | after |
+|---|---|---|---|
+| 1 machine cell, server call in a loop | real | E-CODEGEN-INVALID-LOGIC | compiles, judged |
+| 2 engine write as a value / `.advance` with hooks, server call | real | E-CODEGEN-INVALID-LOGIC | compiles, judged, hook once |
+| 3 `.advance((k = 1, X))` | real | unbalanced JS | judged |
+| 4 unknown variant under `rule=*` | real | commits | TypeError, as BASE; also inside a literal `? :` |
+| 5 open list | real | — | each shape run on this head, ledger extended |
+
+- Item 1: `emitTransitionGuard` takes the value as the wrapper's argument (`(function(__next) {…})(value)`). `__prev` is therefore read after the
+  value is evaluated. A value that itself moves the cell is now judged from the state the write lands on, not from a stale one: `@st = bump()`,
+  where `bump` goes Idle → Busy and returns Done, threw on BASE and now commits. The same write outside a loop, refused on BASE, compiles too.
+- Item 2: `emitAssign` and the hook wrapper of `.advance` (state and message plane) pass the value in only when it holds
+  `await` / `yield` / `this` / `arguments` (`bindsToHostFunction`), so every other value keeps the emitted code it had.
+- Item 3: the edit ends just after the call's own `(`; `.history` is dropped by its own `.`, so `(App.Play).history` stays balanced.
+- Item 4: one check in `emitCall` and one in `checked-cell-text.ts`. In a NAMED function `.advance(Phase.Nope)` under `rule=*` committed
+  `undefined` on BASE; it throws now too. Not seen: a target that reaches the unknown variant through a variable or `||` (ledger).
+
+Seen, unchanged from BASE, not fixed: the text lowering reads `(@n = 1, X)` in a block arrow as `set("n", 1, X)`; a user function
+named `id` breaks delegated click handlers (already in the ledger).
