@@ -43,6 +43,7 @@ import type { ExprNode } from "../types/ast.ts";
 import { parsedParamDefault, analyzedParamDefault, paramDefaultParseProblem, paramDefaultSpan } from "../at-refs.ts";
 import { isAsyncCalleeName, type AsyncNameFacts } from "./async-combinators.ts";
 import { mentionedNames } from "../failable-value-calls.ts";
+import { codeOnlyView, NON_CODE } from "./code-segments.ts";
 
 // ---------------------------------------------------------------------------
 // Deep reactive wrapping helper (Reactivity Phase 1)
@@ -5259,12 +5260,36 @@ function _emitLogicNode(node: any, opts: EmitLogicOpts): string {
       // R24-BUG-2 (S136 / known-gaps Bug 29) — split a joined arm body on
       // top-level `;` (depth-0). Mirrors rewriteBlockBody's separator pass so
       // we can inspect the LAST top-level statement.
+      //
+      // #2335 r1 — a `;` or a bracket inside a string or template is its content: the
+      // arm value `"a;b"` was split into `"a` and `b"` (E-CODEGEN-INVALID-LOGIC).
+      //
+      // #2335 r2 — but only when every literal in the text is one `rewriteBlockBody`,
+      // which ran before, also reads as a literal. That pass knows quotes, not regexes
+      // (nor a template nested in a template), so it turns `/^\d+;$/` into `/^\d+; $/`;
+      // splitting there again is what makes the arm a refusal. With such a literal in
+      // the body, the whole body is split on the raw text, as before #2335.
       const splitTopLevelStmts = (joined: string): string[] => {
+        let view = codeOnlyView(joined);
+        let quote = "";
+        for (let i = 0; i < joined.length; i++) {
+          const ch = joined[i];
+          if (quote) {
+            if (ch === "\\") i++;
+            else if (ch === quote) quote = "";
+          } else if (ch === '"' || ch === "'" || ch === "`") {
+            quote = ch;
+          } else if (view[i] === NON_CODE) {
+            view = joined;
+            break;
+          }
+        }
         const parts: string[] = [];
         let current = "";
         let depth = 0;
         for (let i = 0; i < joined.length; i++) {
           const ch = joined[i];
+          if (view[i] === NON_CODE) { current += ch; continue; }
           if (ch === "{" || ch === "(" || ch === "[") {
             depth++;
             current += ch;
