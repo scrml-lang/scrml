@@ -26,3 +26,14 @@
 | test-block bodies (`tokenToSourceText`) | backslashes doubled | already `g-test-body-string-token-double-escape-s458` | left |
 | payload binders, `!{}` arm patterns, messages | names only, no expression | n/a | left |
 | `collectExpr`, `collectBracedBody`, `collectLiftExpr`, `collectIfCondition`, `fail` arguments, parameter defaults, array-mutation arguments, `!{}` handlers, type annotations | re-quoted already | n/a | unchanged |
+
+## Evidence log
+
+- `action-body-await-s470`: a C-style head over a template in a `when` body was refused as unreadable. It is
+  readable now; executed, wrong password `OUT`, right password `IN`. Moved to ACCEPTED and pinned by execution.
+- New tests: 76 pass. On the base source, 9 pass and 57 fail outside the C-style `for` block, which loops forever there.
+- Fuzz against plain JavaScript, seeds 2, 3, 4, 5, 7: 1,322 of 1,323 right; the other is JavaScript's loose
+  `"" != 0`, where scrml is strict. Base, seed 2: 75 of 289 right.
+- Output comparison: 184 tracked `.scrml` files, no difference but tree paths and the build ids made from them.
+- 337 test files run locally; the files with a failure fail the same tests on the base source.
+- Not fixed, by choice: `@set(…)`, a type field's text, a computed duration (see the table).
