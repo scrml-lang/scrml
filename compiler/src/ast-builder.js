@@ -21870,6 +21870,43 @@ export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName) {
   return out;
 }
 
+/**
+ * S491 — the native-parser twin of `unreadBodyErrors`, for a `<match>` arm codegen lowers from the
+ * native parser (arm-body-reader.ts). It counts a brace inside a string of a `${…}`, so
+ * `<b>${"a { b"}</b>` never closes and the rest of the arm is dropped; its error was dropped too.
+ * Asked only when the arm's braces do not balance (otherwise its brace scan cannot run away), and
+ * reported only when the arm's tail is in no leaf of the tree: an unclosed `{` in prose also leaves
+ * the tag open there, but keeps the text.
+ */
+function _unreadNativeArmErrors(arm, filePath) {
+  const raw = arm.bodyRaw;
+  if (raw.split("{").length === raw.split("}").length) return [];
+  let read;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    read = require("../native-parser/parse-file.js").nativeParseFile("<match-arm>", raw);
+  } catch {
+    return [];
+  }
+  const open = (read?.errors ?? []).find((e) => e && e.code === "E-CTX-001" && /^Unterminated tag /.test(String(e.message)) && e.span);
+  if (!open) return [];
+  let reach = 0;
+  const visit = (n) => {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n.children) && n.children.length > 0) n.children.forEach(visit);
+    else if (n.kind !== "markup" && n.span) reach = Math.max(reach, n.span.end ?? 0);
+  };
+  (read.ast?.nodes ?? []).forEach(visit);
+  if (reach >= raw.trimEnd().length) return [];
+  const message = `E-CTX-003: Unclosed '${raw.slice(open.span.start, open.span.end).replace(/^<|>$/g, "")}' — opened but never closed ` +
+    `before the end of the \`<${arm.variantName}>\` arm body. A \`{\` or \`}\` in this arm has no partner: every brace of a ` +
+    "`${…}` is counted here, also one inside a string. Write it as an escape: `\\x7b` for `{`, `\\x7d` for `}`.";
+  const err = new TABError("E-CTX-003", message, { file: filePath, ...open.span });
+  err.baseMessage = message;
+  err.bodyUnread = true;
+  return [err];
+}
+
 const UNBALANCED_BRACE_HINT =
   " A string in this body holds a `{` or `}` without its partner. In an attribute's `${…}` / `{…}` " +
   "value every brace is counted, also one inside a string, so the value ends in the wrong place. " +
@@ -23551,10 +23588,17 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
                 typeof arm.bodyContentStart === "number" && _armsRawFileStart >= 0
                   ? _armsRawFileStart + arm.bodyContentStart
                   : 0;
-              _forwardSubparseErrors(
-                unreadBodyErrors(reBs, arm.bodyRaw, filePath, `\`<${arm.variantName}>\` arm body`),
-                errors, _armDelta, block,
-              );
+              // S491 — only where codegen lowers THIS parse: an arm with a component / formFor /
+              // tableFor (emit-match.ts `consumedExpandedArmBody`) or an `<md>`. Any other arm is
+              // read by the native parser, which keeps `<p>a { b</p>` that this splitter cannot close.
+              if (/<\s*(?:(?:formFor|tableFor|md)\b|[A-Z][A-Za-z0-9_]*[\s/>])/.test(arm.bodyRaw.replace(/<!--[\s\S]*?-->/g, ""))) {
+                _forwardSubparseErrors(
+                  unreadBodyErrors(reBs, arm.bodyRaw, filePath, `\`<${arm.variantName}>\` arm body`),
+                  errors, _armDelta, block,
+                );
+              } else {
+                _forwardSubparseErrors(_unreadNativeArmErrors(arm, filePath), errors, _armDelta, block);
+              }
               if (reTab && Array.isArray(reTab.errors)) {
                 _forwardSubparseErrors(reTab.errors, errors, _armDelta, block);
               }
