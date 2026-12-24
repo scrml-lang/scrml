@@ -38,7 +38,7 @@ function run(fns, expr) {
 
 describe("§1 a `/` after a binary operator opens a regex", () => {
   for (const op of ["+", "-", "*", "%", "/", "<", ">", "**", "<=", ">=", "<<", ">>", "==", "!=", "===", "&", "|", "^", "&&", "||", "??"]) {
-    test(`n ${op} /a, b/g.lastIndex`, () => expect(regexes(`n ${op} /a, b/g.lastIndex`)).toEqual(["/a, b/g"]));
+    test(`n ${op} /a, b/.source`, () => expect(regexes(`n ${op} /a, b/.source`)).toEqual(["/a, b/"]));
   }
   test("touching, unary, after a comment, on the next line", () => {
     expect(regexes(`"x" +/a, b/.source`)).toEqual(["/a, b/"]);
@@ -183,12 +183,21 @@ describe("§8 a content with any other unproven `/` keeps the old reading", () =
     [`log.push(n - /"/.flags.length + (n >>> 1) - /"/.flags.length);`, 6],
   ]) test(stmt, () => expect(run(body(stmt), `f(4, ${o})`)).toEqual([want, "kept"]));
 
+  // The old text of each of these regexes does not parse, and the statement is passed through verbatim.
+  for (const re of [String.raw`/a\/b/`, "/a b/i", String.raw`/\[a/`]) {
+    test(`${re}: the statement is still passed through`, () => {
+      const stmt = `if (/@s/.flags.length + n / ${re}.source.length) log.push(n >>> 1);`;
+      expect(run(body(stmt), "f(4)")).toEqual([2, "kept"]);
+    });
+  }
+
   const plain = `const v = "x" + /a, b/.source;`;
   test("the control is read as a regex", () => expect(regexes(body(plain))).toEqual(["/a, b/"]));
   for (const other of [
     "log.push(i++ / 2);", "log.push(i-- / 2);", "log.push(o.in / 2);", "log.push(o?.in / 2);", "log.push(o /* c */ . /* d */ in / 2);",
     "log.push(o.catch(3) / 2);", "log.push(of / 2);", "log.push(!/a b);",
     `log.push("x" + /"/.source);`, `log.push("x" + /'/.source);`, `log.push("x" + /[/*]/.source);`, "log.push(\"x\" + /{/.source);",
+    "log.push(\"x\" + /a/g.source);", String.raw`log.push("x" + /\(/.source);`, "log.push(\"x\" + /a=/.source);", "log.push(\"x\" + /not in/.source);",
   ]) test(`not next to ${other}`, () => expect(regexes(body(`${plain}\n  ${other}`))).not.toContain("/a, b/"));
   test("a paired brace is fine", () => expect(regexes(body("log.push(n - /a{2} b/.source.length);"))).toEqual(["/a{2} b/"]));
 

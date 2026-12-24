@@ -15,3 +15,4 @@
 - r2 (brief BRIEF-r2.md, on e888743c7): all findings reproduced. The `++`/`--` correction is removed; a `/` after `++`/`--`, after a keyword-named member (or a call of one), at the start of the content, or an unclosed regex now counts as doubt
 - r2: regexes holding a quote, comment opener or unpaired brace are never corrected, in any content. This closes the `<md>` slot finding, and a fuzz find: `n - /"/.flags.length + (n >>> 1) - /"/.flags.length` was right by a cancelled pair of misreadings and broke
 - r2: two gaps filed (division after a postfix update, after a keyword-named member)
+- r2 fuzz: BASE passes a statement through verbatim when its re-spelled regex does not parse, right by luck (`n / /a\/b/` next to `n >>> 1`); correcting the regex exposed the other defect. Replaced the quote/brace check: a regex is corrected only when the old lexer reads it as exactly that regex, space-padded (`oldReadingOnlyPads`)

@@ -1068,14 +1068,27 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
   }
 
   /**
-   * Does the regex text in [from, to) hold a quote, a comment opener or an unpaired brace? Read as
-   * division, such a regex opens a string or comment that can pass the code after it through verbatim,
-   * right by luck. And the block splitter lexes slices of source (a line, an `<md>` slot up to a line
-   * end) to find where a block ends, and it reads on past the slice.
+   * Is the old reading of the regex literal in [from, to) just that regex, space-padded? Only then is the
+   * old output certain to be wrong. Otherwise (a quote, a `/` or an unpaired bracket in the body, a flag,
+   * a body that ends in an operator) the old text may not parse, and the compiler then passes the whole
+   * statement through verbatim, right by luck. The block splitter, which lexes slices of source to find
+   * where a block ends and reads on past the slice, also depends on the old reading of quotes and braces.
    */
-  function movesAnEdge(from: number, to: number): boolean {
-    // one character more: the closing `/` can start a `//`
-    return /["'`]|\/[/*]/.test(content.slice(from, to + 2)) || /[{}]/.test(content.slice(from, to).replace(/\{[^{}]*\}/g, ''));
+  function oldReadingOnlyPads(from: number, to: number): boolean {
+    if (/[\w$\/*=]/.test(content.charAt(to))) return false;
+    // `0` puts the opening `/` in division context
+    const toks = tokenizeLogic('0' + content.slice(from, to), 0, 1, 1, [], true).slice(1, -1);
+    const last = toks.pop();
+    if (!last || last.kind !== 'PUNCT' || last.text !== '/' || last.span.end !== to - from + 1) return false;
+    const open: string[] = [];
+    for (const [i, t] of toks.entries()) {
+      if (t.kind === 'STRING' || t.kind === 'COMMENT' || t.kind === 'BLOCK_REF' || (i > 0 && t.text.includes('/'))) return false;
+      if (t.kind !== 'PUNCT') continue;
+      const pair = '([{)]}'.indexOf(t.text);
+      if (pair >= 3 && open.pop() !== '([{'[pair - 3]) return false;
+      if (pair >= 0 && pair < 3) open.push(t.text);
+    }
+    return open.length === 0;
   }
 
   /** The end of the whitespace and comments that start at `from`. */
@@ -1097,7 +1110,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    *   - It closes on its line and holds no embedded `${…}` child.
    *   - Its body neither starts nor ends with whitespace: `/ a , b /` is what a regex misread
    *     earlier looks like once its tokens are re-joined and lexed again.
-   *   - Its body holds no quote, comment opener or unpaired brace (`movesAnEdge`).
+   *   - The old reading only pads it (`oldReadingOnlyPads`).
    *   - What follows can follow an operand (`- /api/users` is a path). At a line end that excludes a
    *     new statement: the statement collector does not end a statement after a REGEX token at a line
    *     break and would delete the next one
@@ -1114,9 +1127,9 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       else if (content[j] === ']') inClass = false;
       else if (content[j] === '/' && !inClass) break;
     }
-    if (/\s/.test(content[j - 1]) || movesAnEdge(pos + 1, j)) return false;
+    if (/\s/.test(content[j - 1])) return false;
     j++;
-    while (j < content.length && /[gimsuyd]/.test(content[j])) j++;
+    if (!oldReadingOnlyPads(pos, j)) return false;
     const next = gapEnd(j);
     const after = content.slice(j, next).includes('\n') ? AFTER_REGEX_NEXT_LINE : AFTER_REGEX;
     after.lastIndex = next;
