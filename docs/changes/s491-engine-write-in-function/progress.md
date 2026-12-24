@@ -84,3 +84,10 @@ looped; `if` / loops in `on mount`; a derived engine's cell from a function valu
 write in a file that IMPORTS the engine (own HIGH entry: reproduced on base with two files).
 
 No longer open: a component callback prop, `(@phase) = …`, a callback in `on mount` or `when`, and a callback in the UPDATE of a C-style header.
+
+### r1 verification
+- PR test: 67 pass here; on the base 4 pass / 62 fail (before the last test was added).
+- 600 seeded random bodies and the reviewer's 1,142 cases: no new refusals; undoing the swap gives the base's code, except
+  `.advance` and `.history` writes that are now lowered correctly. Under `rule=*` with no hooks, the fuzz run results are identical.
+- 207 engine files: output identical to the base. Types gate diagnostics match the baseline (import order matters to it).
+- 286 related test files: 17 failures, the same 17 on the base compiler source.
