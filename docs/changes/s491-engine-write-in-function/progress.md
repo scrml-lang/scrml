@@ -52,3 +52,35 @@ Base: origin/main 00cb4f27a.
   failure also fails on the unmodified base with the same tests, each file run alone. The full suite was not run locally.
 - Local only: `s462-handler-runtime-helpers-shipped` followed by `s462-narrowing-ends-on-write` in one bun process
   stalls on the unmodified base too; each passes its own run (bar one failure the base shares).
+
+---
+## Fix round r1 (reviewed head 750c6b32e; origin/main 5805fcd5a merged in)
+
+The sections above describe r0 where they differ from this one. The ledger text is now in `docs/known-gaps.md`.
+
+**Design change.** r0 re-lowered the WHOLE function value through the statement tree as soon as it wrote an engine cell, which
+changed or refused its other statements. r1 keeps the text lowering and swaps only the write: `codegen/checked-cell-text.ts` parses
+the emitted text (acorn), finds `_scrml_reactive_set("<engine>", …)` / `_scrml_reactive_get("<engine>").advance(…)`, and wraps each in the
+guard a named function emits. The value stays an argument outside the wrapper, so `await` / `this` in it keep their meaning. A leading
+write gets a `;`, because the wrapper starts with `(`. Text that does not parse is left as it was.
+
+| finding | verdict | before (750c6b32e) | after |
+|---|---|---|---|
+| H1 `@f.a = 5` beside a write | real | `@f.a` stays 1 | 5 |
+| M1 IIFE | real | refused | runs, returns 4 |
+| M2 `const é` | real | null | 3 |
+| M3 `.Nope` in a block arrow | real | compiles | refused, as on base; so is `.Busy` (filed) |
+| M4 incomplete open list | real | — | each shape run on this head; list in the ledger |
+| M5 refused statements | real | refused | as base |
+
+r0 also moved a run-once `for … lift` block into an effect when a handler in it had a hooked engine: the emitter looks for the text
+`_scrml_reactive_get(`. Found by the differential; `quietGuardReads` keeps the guard's own read out of that test.
+
+`.advance(Phase.Nope)` in a function value keeps its base TypeError: under `rule=*` the checked call would commit it.
+
+### Remaining, run on this head
+`<each>` rows; a callback in an interpolated attribute or `if=(…)`; a callback in a C-style `for` condition; `when` bodies, plain or
+looped; `if` / loops in `on mount`; a derived engine's cell from a function value; a machine-bound cell in an event-handler arrow; every
+write in a file that IMPORTS the engine (own HIGH entry: reproduced on base with two files).
+
+No longer open: a component callback prop, `(@phase) = …`, a callback in `on mount` or `when`, and a callback in the UPDATE of a C-style header.

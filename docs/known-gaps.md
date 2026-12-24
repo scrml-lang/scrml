@@ -7308,13 +7308,50 @@ default that calls something or is parenthesised) or a comment before or inside 
 S491 (the arrow was dead). `try` and `throw` in a block arrow are accepted in every position:
 [[g-js-exclusions-unchecked-in-block-arrow-value-bodies-s465]].
 
-### g-engine-write-in-function-handler-bypasses-rule-s491 — an engine write inside a handler function skips the `rule=` check: an illegal transition is applied at exit 0 — `NEW S491; HIGH; open`
+### g-engine-write-in-function-handler-bypasses-rule-s491 — an engine write inside a handler function skips the `rule=` check: an illegal transition is applied at exit 0 — `NEW S491; HIGH; NARROWED S491`
 
-<!-- @gap id=g-engine-write-in-function-handler-bypasses-rule-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler passes no engine context)+compiler/src/codegen/emit-expr.ts(emitEscapeHatch lowers a block body as text) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+<!-- @gap id=g-engine-write-in-function-handler-bypasses-rule-s491 sev=HIGH status=narrowed narrowed-by=s491-engine-write-in-function locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler passes no engine context)+compiler/src/codegen/emit-event-wiring.ts(no machineBindings in handler contexts)+the emitters listed under Remaining prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
 
 With `<Idle rule=.Active>`, writing `Phase.Done` from `.Idle`: (1) `onclick=${() => @phase = .Done}` in an `<each>` or `for … lift`
 row sets `Done`, where the same handler at top level throws E-ENGINE-INVALID-TRANSITION; (2) `onclick=${() => { @phase = Phase.Done }}`
 sets `Done` at top level and in rows. Sibling of `g-engine-write-in-error-arm-bypasses-engine-setter`.
+
+> **NARROWED S491 (`s491-engine-write-in-function`, PR #2430).** The checked write (`rule=`, `<onTransition>`, timers, idle
+> watchdog, history) now applies to `@phase = …` and `@phase.advance(Phase.X)` in a block-bodied function value in a handler, a
+> callback in a named function, a `for … lift` row, a component handler or callback prop, and a `<timer>` / `<poll>` /
+> `<timeout>` body; and to a write in a `for` / `while` / `do` body or a match-expression arm in a function. A function value
+> keeps its own lowering: `codegen/checked-cell-text.ts` parses the emitted text and swaps only the write. Executed:
+> `compiler/tests/browser/engine-write-in-function-value-s491.browser.test.js`.
+
+**Remaining** (each run on the narrowing branch; the illegal write is still applied at exit 0):
+- `<each>` row handlers, `() => @phase = …` and `() => { @phase = … }` (emit-each.ts passes no engine context);
+- a callback in an interpolated attribute (`title=${@xs.map(x => { @phase = Phase.Done; … })}`) or in `if=(…)`;
+- a callback in the CONDITION of a C-style `for` header;
+- a write directly in a `when … changes` body, or in a loop there; a write in an `if` or a loop in `on mount`;
+- a write to a DERIVED engine's cell from a function value (a named function gets E-DERIVED-ENGINE-NO-WRITE);
+- a machine-bound cell (`@st: Flow`) written in an event-handler arrow, block or expression.
+
+Separate entries: [[g-engine-write-in-importing-file-bypasses-rule-s491]], [[g-engine-bare-variant-write-in-block-arrow-s491]],
+`g-engine-write-in-error-arm-bypasses-engine-setter`.
+
+### g-engine-write-in-importing-file-bypasses-rule-s491 — a file that imports an `<engine>` writes its cell with no `rule=` check, a named function included: an illegal transition is applied at exit 0 — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-engine-write-in-importing-file-bypasses-rule-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-engine.ts(buildEngineBindingsMap collects this file's engine declarations only) prov=empirical:S491-happy-dom-runtime-probe-on-5805fcd5a -->
+
+`eng.scrml`: `export <engine for=Phase initial=.Idle>` with `<Idle rule=.Busy>`, `<Busy rule=.Done>`, `<Done>`. `app.scrml`:
+`import { Phase, phase } from './eng.scrml'`, a `<phase/>` mount, and `function go() { @phase = Phase.Done }` on a button. It compiles
+with no diagnostic, and the click moves the shared cell Idle → Done: `go` emits `_scrml_cs_reactive_set("phase", Phase.Done)`.
+In the declaring file the same write throws E-ENGINE-INVALID-TRANSITION. §51.0.F: "assignment to the engine's auto-declared variable is
+intercepted and validated against the FROM-state's `rule=`"; §51.0.D: an imported engine is the same singleton.
+
+### g-engine-bare-variant-write-in-block-arrow-s491 — `onclick=${() => { @phase = .Busy }}` is refused with a generic E-CODEGEN-INVALID-LOGIC; `() => @phase = .Busy` and a named function accept it — `NEW S491; MED; open`
+
+<!-- @gap id=g-engine-bare-variant-write-in-block-arrow-s491 sev=MED status=open locus=compiler/src/codegen/emit-expr.ts(emitEscapeHatch — a block body is text, so §14.10 never types the variant)+compiler/src/codegen/emit-lift.js(handler text is not typed either) prov=empirical:S491-happy-dom-runtime-probe-on-5805fcd5a -->
+
+Also `@phase.advance(.Busy)`. Write `Phase.Busy` meanwhile. Accepting the form needs the variant typed first: with `rule=*` nothing at
+run time catches `.Nope`. That half already bites where the text does compile: `onclick=${() => @phase = .Nope}` in a
+`for … lift` row, and `onclick=${() => { @phase = .Nope }}` in a component, compile and commit `"Nope"` under `rule=*`, where a named
+function gets E-TYPE-063.
 
 ### g-event-control-after-await-missed-in-each-row-expression-arrow-s491 — in an `<each>` row, `onclick=${(e) => add(save(), e.preventDefault())}` compiles clean; the same handler at top level is E-EVENT-CONTROL-AFTER-AWAIT — `NEW S491; LOW; open`
 
