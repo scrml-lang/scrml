@@ -1031,12 +1031,15 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    *     the token-joined spelling this lexer re-reads (examples/12-snippets-slots.scrml);
    *   - `>` is an operator only as the tail of the `->` arm arrow, or as a comparison: it has a left
    *     operand and does not close a tag opened earlier in the same statement;
+   *   - an escaped `\/` is inside a regex already misread as division (after a block `}`,
+   *     g-regex-statement-after-block-closer-lexed-as-division), never an opener;
    *   - the literal must close on its line, must not close on the `/` of a markup closer
    *     (`- / </span>`), and must not run over an embedded `${…}` child block;
    *   - the literal must not be the last thing on a line whose statement has no `;`
    *     (`literalEndsUnterminatedLine`).
    */
   function regexAfterBinaryOperator(opIdx: number): boolean {
+    if (content[pos - 1] === '\\') return false;
     const op = tokens[opIdx];
     const touches = op.span.end - baseOffset === pos;
     if (op.text === '<' && (touches || MARKUP_CLOSER_TAIL.test(content.slice(pos, pos + 80)))) return false;

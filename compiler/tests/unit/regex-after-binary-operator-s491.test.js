@@ -53,6 +53,9 @@ describe("§2 division stays division", () => {
   test("after `i++` and a line break the `/` starts a statement (SPEC §7.2.2 rule 3a)", () => {
     expect(regexes("i++\n/a b/.test(s)")).toEqual(["/a b/"]);
   });
+  test("an escaped `\\/` inside a regex misread after a block `}` opens nothing", () => {
+    expect(regexes(String.raw`if (s) { f() } /\/x\(/.test(s) ; const v = 2`)).not.toContain(String.raw`/x\(/`);
+  });
   test("no closing `/` on the line: not a regex", () => expect(regexes("a - / b\n c / d")).toEqual([]));
 });
 
