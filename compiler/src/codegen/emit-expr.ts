@@ -5639,10 +5639,20 @@ function emitEscapeHatch(node: EscapeHatchExpr, ctx: EmitExprContext): string {
   // s491 (§51.0.F, §51.0.G) — a block-bodied function value that writes an engine cell. The text
   // lowering below knows nothing about engines: it emitted a plain cell write, so the engine's
   // `rule=` was never checked and no `<onTransition>` ran. Lower it from the tree, as a named
-  // function's body is. Null only for a value the tree path cannot read.
+  // function's body is.
   if (isArrowOrFn && fnValueWritesCheckedCell(node.raw, ctx)) {
     const fn = emitServerFnValue(node, ctx);
     if (fn !== null) return fn;
+    // Unreadable: refuse, never the text lowering — it would skip the check without a word.
+    const err = new CGError(
+      "E-CODEGEN-INVALID-LOGIC",
+      "E-CODEGEN-INVALID-LOGIC: this function value writes an `<engine>` cell, but its body cannot be read here, so " +
+        "the engine's `rule=` (§51.0.F) could not be checked. Declare it with `function name(…) { … }` and use the name.",
+      (node as { span?: object }).span ?? {},
+    );
+    (err as CGError & { cascadeOnly?: boolean }).cascadeOnly = true;
+    recordRefusedLowering(err, node as object);
+    return "null /* E-CODEGEN-INVALID-LOGIC */";
   }
   // …and an expression the builder kept as text whole (`if (@xs.every(y => { @phase = .X … }))`).
   if (!isArrowOrFn) {

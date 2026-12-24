@@ -1960,7 +1960,7 @@ export function fnValueWritesCheckedCell(raw: string, ctx: EmitExprContext): boo
   if (!raw.includes("@")) return false;
   const machines = (ctx.logicOpts as EmitLogicOpts | undefined)?.machineBindings;
   const gap = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
-  const re = new RegExp(String.raw`@([A-Za-z_$][\w$]*)${gap}(?:=(?![=>])|\??\.${gap}advance\b)`, "g");
+  const re = new RegExp(String.raw`@([A-Za-z_$][\w$]*)${gap}(?:=(?![=>])|\.${gap}advance\b)`, "g");
   for (const m of raw.matchAll(re)) {
     if (ctx.engineBindings?.has(m[1]) || ctx.engineVarNames?.has(m[1]) || machines?.has(m[1])) return true;
   }
