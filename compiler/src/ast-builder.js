@@ -318,6 +318,40 @@ function logicTokenText(t) {
 }
 
 /**
+ * S491 — the text of an EXPRESSION rebuilt from its tokens (one space between two, a
+ * newline where the source had one). Joining bare `.text` is wrong for two token kinds:
+ * a STRING's text has no delimiters, so the literal "user" became the NAME `user` and
+ * a template's `${k}` became text (SPEC §7.2); and a `//` COMMENT would comment out
+ * the rest of a joined line.
+ */
+function joinLogicTokens(toks, textOf = logicTokenText) {
+  let out = "";
+  let line = null;
+  for (const t of toks) {
+    if (t.kind === "COMMENT") continue;
+    const at = t.span?.line ?? line ?? 0;
+    if (line !== null) out += at > line ? "\n" : " ";
+    out += textOf(t);
+    line = at;
+  }
+  return out.trim();
+}
+
+/**
+ * S491 — a token's text inside a C-style `for` header. The header is carried as ONE text
+ * that every reader splits at `;` and whose `+ +` / `- -` they close up, so those
+ * characters of a LITERAL are written as escapes (the same value): `x != "a;b"` is one clause.
+ */
+function cForHeaderTokenText(t) {
+  const text = logicTokenText(t);
+  if (t.kind !== "STRING" && t.kind !== "REGEX") return text;
+  // `+` / `-` are operators in a template's `${…}` (and `+` a quantifier in a regex).
+  const signs = t.kind === "STRING" && !(t.isTemplate && text.includes("${")) && /\+\s*\+|-\s*-/.test(text);
+  return text.replace(/\\?([\s\S])/g, (whole, c) =>
+    c === ";" || (signs && (c === "+" || c === "-")) ? "\\x" + c.charCodeAt(0).toString(16) : whole);
+}
+
+/**
  * Phase 3.5: detect expressions that should NOT be parsed to ExprNode.
  * Returns true for:
  * - HTML tag fragments (tokenizer-spaced: `< / span >`, `< button onclick = ...`)
@@ -7292,10 +7326,12 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           innerParts.push(consume());
         }
         const innerToks = innerParts;
-        const innerText = innerToks.map((t) => t.text).join(" ").trim();
+        const innerText = joinLogicTokens(innerToks);
         // Literal-index optimization: a SINGLE bare NUMBER or STRING token rides
         // the existing string-segment representation (no computed segment).
-        if (innerToks.length === 1 && (innerToks[0].kind === "NUMBER" || innerToks[0].kind === "STRING")) {
+        // A template with a `${…}` is not a literal: its value is computed (S491).
+        if (innerToks.length === 1 && (innerToks[0].kind === "NUMBER" ||
+            (innerToks[0].kind === "STRING" && !(innerToks[0].isTemplate && innerToks[0].text.includes("${"))))) {
           const litTok = innerToks[0];
           // A STRING token's `.text` is the raw inner text: the segment is the literal's
           // VALUE, or `@m["a\/b"] = 1` writes a key `@m["a\/b"]` never reads (#2335 r1).
@@ -13285,11 +13321,11 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         let parenDepth = 1;
         while (parenDepth > 0 && peek().kind !== "EOF") {
           const t = consume();
-          if (t.text === "(") parenDepth++;
-          if (t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
-          argParts.push(t.text);
+          if (t.kind === "PUNCT" && t.text === "(") parenDepth++;
+          if (t.kind === "PUNCT" && t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
+          argParts.push(t);
         }
-        const argsStr = argParts.join(" ").trim();
+        const argsStr = joinLogicTokens(argParts);
         return {
           id: ++counter.next,
           kind: "reactive-explicit-set",
@@ -13410,15 +13446,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (isCStyleFor) {
           // C-style for: collect raw tokens from `(` to `)` (inclusive)
           // emitForStmt expects iterable in the form "( init; cond; update )"
-          const rawParts = ["("];
+          const rawParts = [];
           let d = 1;
           while (d > 0 && peek().kind !== "EOF") {
             const t = consume();
-            rawParts.push(t.text);
+            rawParts.push(t);
             if (t.kind === "PUNCT" && (t.text === "(" || t.text === "[" || t.text === "{")) d++;
             if (t.kind === "PUNCT" && (t.text === ")" || t.text === "]" || t.text === "}")) d--;
           }
-          iterable = rawParts.join(" ");
+          iterable = "( " + joinLogicTokens(rawParts, cForHeaderTokenText);
           variable = null;
         } else {
           // for-of / for-in: for (const|let|var x of|in iterable)
@@ -15832,9 +15868,9 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
         if (t.kind === 'PUNCT' && (t.text === '(' || t.text === '[' || t.text === '{')) d++;
         else if (t.kind === 'PUNCT' && (t.text === ')' || t.text === ']' || t.text === '}')) d--;
-        buf.push(consume().text);
+        buf.push(consume());
       }
-      return buf.join(' ').trim();
+      return joinLogicTokens(buf);
     }
 
     /** S469 — a cell read (`@x`) where the pattern needs a NAME: refuse it (it used
@@ -16035,15 +16071,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
       }
       if (isCStyleFor) {
-        const rawParts = ['('];
+        const rawParts = [];
         let d = 1;
         while (d > 0 && peek().kind !== 'EOF') {
           const t = consume();
-          rawParts.push(t.text);
+          rawParts.push(t);
           if (t.kind === 'PUNCT' && (t.text === '(' || t.text === '[' || t.text === '{')) d++;
           if (t.kind === 'PUNCT' && (t.text === ')' || t.text === ']' || t.text === '}')) d--;
         }
-        iterable = rawParts.join(' ');
+        iterable = "( " + joinLogicTokens(rawParts, cForHeaderTokenText);
         variable = null;
       } else {
         // for-of / for-in: for (const|let|var x of|in iterable)
@@ -17824,11 +17860,11 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         let parenDepth = 1;
         while (parenDepth > 0 && peek().kind !== "EOF") {
           const t = consume();
-          if (t.text === "(") parenDepth++;
-          if (t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
-          argParts.push(t.text);
+          if (t.kind === "PUNCT" && t.text === "(") parenDepth++;
+          if (t.kind === "PUNCT" && t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
+          argParts.push(t);
         }
-        const _resArgs = argParts.join(" ").trim();
+        const _resArgs = joinLogicTokens(argParts);
         nodes.push({
           id: ++counter.next,
           kind: "reactive-explicit-set",
@@ -18903,15 +18939,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (isCStyleFor) {
           // C-style for: collect raw tokens from `(` to `)` (inclusive)
           // emitForStmt expects iterable in the form "( init; cond; update )"
-          const rawParts = ["("];
+          const rawParts = [];
           let d = 1;
           while (d > 0 && peek().kind !== "EOF") {
             const t = consume();
-            rawParts.push(t.text);
+            rawParts.push(t);
             if (t.kind === "PUNCT" && (t.text === "(" || t.text === "[" || t.text === "{")) d++;
             if (t.kind === "PUNCT" && (t.text === ")" || t.text === "]" || t.text === "}")) d--;
           }
-          iterable = rawParts.join(" ");
+          iterable = "( " + joinLogicTokens(rawParts, cForHeaderTokenText);
           variable = null;
         } else {
           // for-of / for-in: for (const|let|var x of|in iterable)
