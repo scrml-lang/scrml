@@ -36523,8 +36523,18 @@ The `scrml compile --watch` sibling of `g-dev-startup-edit-missed-s490`; it pred
 
 Fix direction: as in `scrml dev`, snapshot the inputs before the compile (`snapshotCompileInputs`, `compiler/src/commands/dev.js`) and compare once after the watchers are registered.
 
-<!-- @gap id=g-impl1-brace-in-string-bare-fn-body-s490 sev=MED status=carried locus=compiler/src/block-splitter.js(markup/state-level `{` / `}` branches — `orphanBraceDepth++` / `orphanBraceDepth--` count a brace inside a string literal in an orphan-brace body; the `"`-literal skip before them runs only when `orphanBraceDepth === 0`) prov=issue:#2334;lane:s490-issue-triage;spec:§40.8;spec:§7.2;conformance:block-grammar/brace-in-string-open-rt;conformance:block-grammar/brace-in-string-close-rt -->
-### g-impl1-brace-in-string-bare-fn-body-s490 — impl#1: a `{` or `}` inside a string literal in the body of a bare top-level `function` in a `<program>` body unbalances the block splitter: `return "a { b";` → E-CTX-003 (Unclosed 'program'), `return "a } b";` → E-CTX-001 (Unexpected '}') — `NEW S490 (issue #2334); MED; carried`
+<!-- @gap id=g-impl1-brace-in-string-bare-fn-body-s490 sev=MED status=narrowed narrowed-by=s491-brace-in-string locus=compiler/src/block-splitter.js(markup/state-level `{` / `}` branches — `orphanBraceDepth++` / `orphanBraceDepth--` count a brace inside a string literal in an orphan-brace body; the `"`-literal skip before them runs only when `orphanBraceDepth === 0`) prov=issue:#2334;lane:s490-issue-triage;spec:§40.8;spec:§7.2;conformance:block-grammar/brace-in-string-open-rt;conformance:block-grammar/brace-in-string-close-rt -->
+### g-impl1-brace-in-string-bare-fn-body-s490 — impl#1: a `{` or `}` inside a string literal in the body of a bare top-level `function` in a `<program>` body unbalances the block splitter: `return "a { b";` → E-CTX-003 (Unclosed 'program'), `return "a } b";` → E-CTX-001 (Unexpected '}') — `NEW S490 (issue #2334); MED; ~~carried~~ NARROWED S491`
+
+**NARROWED S491 (peter, PR #2425).** A plain `"…"` / `'…'` in a bare declaration's body in a `<program>` / `<page>` / `<channel>` may now hold any brace. `splitBlocks` (`block-splitter.js`) reads the file by the plain count as before; only when that reports E-CTX-001 / E-CTX-003 does it read it once more, taking each lifted body by its lexed extent (`liftedBodyEnd`). The second reading is used only if it has no error and is certain of every lifted body in the file; otherwise the first one's errors are returned unchanged. A file the plain count accepts is therefore split exactly as before. Merge-blockers: `compiler/tests/unit/brace-in-string-lifted-body.test.js`, and the two conformance cases with their xfail removed.
+
+Still refused with the plain count's E-CTX-001 / E-CTX-003 (all loud; workaround: write the brace as `\x7b` / `\x7d`, or, for a quoted string, put the function in `${ … }`):
+- an unpaired brace in a template literal, a regex or a comment of a lifted body;
+- an unpaired brace in a string outside a body: `const K = "a { b"`, `const K = ["{", "}"]`, `<c> = "{"`, a parameter default `function f(x = "{")`;
+- a bare `function` in a `<db>` body (impl#1 does not lift it);
+- a file that also has, anywhere in a lifted body: foreign code `_={ }=` (file-wide); markup with an apostrophe (`<p>don't</p>`) or with a brace, tag or template in a string after it; a regex holding a quote inside a template or right after a `)`; a template with an escaped backslash; an HTML comment outside a string. The last three would otherwise ship the entries below, or a tree cut by the comment.
+
+Not changed, and not an E-CTX error: at file root (a module file) `export function f() { return "a { b" }` leaves the count open to the end of the file, so an element after it is read as text (E-MARKUP-STATEMENT-NOT-RENDERED). In a lifted body whose braces do pair, `"a <!-- x --> b"` is still cut at the comment (E-PARSE-001).
 
 Reproduced on impl#1 (origin/main a34e3d730) with the issue's program: `"a { b"` → `E-CTX-003`, `"a } b"` → `E-CTX-001`, `'a { b'` → `E-CTX-003`; nothing is written. The same function inside an explicit `${ … }` compiles (`repro/e`), so the defect is the default-logic auto-lift path only. **The bootstrap compiles all three and emits `return "a { b";` / `return "a } b";`** (`repro/{a,b,d}/boot/program.client.js`).
 
@@ -36532,7 +36542,28 @@ SPEC: §40.8 — a bare top-level `function f() { … }` in a `<program>` body a
 
 Fix direction: inside an orphan-brace body that is a lift-destined declaration body, skip `"…"`, `'…'` and `` `…` `` literals (escape-aware, template `${…}` nested) and `//` / `/* */` comments when counting braces. ⚠ Not in every orphan-brace body: the same counter also covers a bare `{` in free markup text (`g-bare-brace-in-markup-text-swallows-child-elements-and-interpolations-as-literal-text`), where an apostrophe in prose (`don't`) is not a string opener — so the string skip must be gated on the run being a declaration body (the BARE_DECL_RE head), not on the counter alone. Related in spirit, different code: `g-esql003-brace-scan-string-unaware`. Workaround for authors: put the function in `${ … }`.
 
-Pinned by `conformance/cases/block-grammar/brace-in-string-{open,close}-rt` (xfail `impl1-ts`; the close case's impl#1 failure is codes-only, `E-CTX-001` ×2). Who pays: an author embedding JS/HTML source as strings (the reporter's offline HTML template) — a loud compile refusal, not wrong output.
+Pinned by `conformance/cases/block-grammar/brace-in-string-{open,close}-rt` (xfail `impl1-ts` until S491; the close case's impl#1 failure was codes-only, `E-CTX-001` ×2). Who pays: an author embedding JS/HTML source as strings (the reporter's offline HTML template) — a loud compile refusal, not wrong output.
+
+<!-- @gap id=g-impl1-regex-quote-in-template-interp-drops-following-code-s491 sev=HIGH status=open locus=searched:compiler/src/ast-builder.js+compiler/src/tokenizer.ts(the reading of a template literal's `${…}` that holds a regex with a quote; not traced) prov=review:#2425;lane:s491-brace-in-string;spec:§7.2 -->
+### g-impl1-regex-quote-in-template-interp-drops-following-code-s491 — impl#1: a regex holding a quote inside a template interpolation silently drops the statements after it — `NEW S491 (review of PR #2425); HIGH; open`
+
+```scrml
+<program>
+function f(a) {
+  let v = `x ${a.replace(/"/g, "")} y`
+  let w = 2
+  return a
+}
+<div>${f("q")}</div>
+</program>
+```
+
+Exit 0, no error; the emitted body of `f` is only `let v = …`: `let w` and `return a` are gone, so `f` returns undefined. Reproduced on bcb63dc95. `/[{}]/g` in the same place is fine; a regex with one unpaired brace is refused by the block splitter (E-CTX-003 / E-CTX-001) and would drop code the same way if it were not. SPEC §7.2: the content is JavaScript. Workaround: do the `replace` in its own statement. PR #2425 keeps its second reading away from this shape, so it does not newly reach it. Related, loud: a regex holding a quote right after a control head's `)` (`if (a) /["x]/.test(a)`) followed by an array of calls and strings can fail with E-CODEGEN-INVALID-LOGIC.
+
+<!-- @gap id=g-impl1-template-escaped-backslash-dropped-s491 sev=HIGH status=open locus=searched:compiler/src(template literal re-emission; not traced) prov=lane:s491-brace-in-string;spec:§7.2 -->
+### g-impl1-template-escaped-backslash-dropped-s491 — impl#1: an escaped backslash in a template literal loses one backslash, so the value changes silently — `NEW S491 (found by the PR #2425 compile-and-run fuzz); HIGH; open`
+
+`function f(a) { return `a\\zb` }` in a `<program>` body is emitted as `` return `a\zb`; ``: the value is `azb`, not `a\zb` (and `\\n` becomes a newline). Exit 0, no diagnostic. Reproduced on bcb63dc95; the same text in a `"…"` string is right. Distinct from `g-impl1-logic-string-identity-escape-keeps-backslash-s490` (quoted strings, a backslash kept). SPEC §7.2. Workaround: a `"…"` string.
 
 <!-- @gap id=g-impl1-logic-string-identity-escape-keeps-backslash-s490 sev=MED status=carried locus=compiler/src/ast-builder.js(reemitJsStringLiteral — the `default:` arm keeps `"\\" + n` for an escape it does not list, then JSON.stringify doubles the backslash) prov=issue:#2335;lane:s490-issue-triage;lane:s490-spec-reply;ruling:user-voice-scrml.md-S490-logic-string-escapes-js;spec:§7.2;spec:§4.18.3;conformance:parse-syntax/logic-string-identity-escape-rt -->
 ### g-impl1-logic-string-identity-escape-keeps-backslash-s490 — impl#1: an identity escape in a logic string keeps its backslash — `"<\/script>"` is emitted as `"<\\/script>"`, so the value is `<\/script>`; `'a\/b'` → `a\/b`, `"a\qb"` → `a\qb` — `NEW S490 (issue #2335); MED; carried`

@@ -398,8 +398,11 @@ function scanMdSlots(source, start, end) {
  * it). A frame stack tracks code (brace depth) and template-literal text;
  * `//` and block comments are skipped, and a regex literal is skipped whole
  * (`mdRegexLiteralEnd`), so a quote or brace inside one is pattern text.
+ *
+ * `probe` (the lifted-body reader, `liftedBodyEnd`) sees each literal, comment
+ * and markup opener as it is lexed and ends the scan with -1 by answering false.
  */
-function mdSlotExtent(source, at, end) {
+function mdSlotExtent(source, at, end, probe = null) {
   const stack = [{ tpl: false, depth: 1, codeStart: at + 2 }];
   let i = at + 2;
   while (i < end) {
@@ -407,9 +410,19 @@ function mdSlotExtent(source, at, end) {
     const top = stack[stack.length - 1];
     if (top.tpl) {
       if (c === "\\") { i += 2; continue; }
-      if (c === "`") { stack.pop(); i++; continue; }
+      if (c === "`") {
+        stack.pop();
+        i++;
+        if (probe && !probe("template", top.start, i, stack.length > 1)) return -1;
+        continue;
+      }
       if (c === "$" && source[i + 1] === "{") { stack.push({ tpl: false, depth: 1, codeStart: i + 2 }); i += 2; continue; }
       i++;
+      continue;
+    }
+    const from = i;
+    if (probe && c === "<" && /[A-Za-z_/!]/.test(source[i + 1] || "")) {
+      if (!probe("markup", from, i += 2, false)) return -1;
       continue;
     }
     if (c === '"' || c === "'") {
@@ -425,21 +438,29 @@ function mdSlotExtent(source, at, end) {
       // the text between would vanish into an expression (review MED-B, s462-md-phase2).
       if (i >= end || source[i] !== c) return -1;
       i++;
+      if (probe && !probe("string", from, i, stack.length > 1)) return -1;
       continue;
     }
-    if (c === "`") { stack.push({ tpl: true, depth: 0 }); i++; continue; }
+    if (c === "`") { stack.push({ tpl: true, depth: 0, start: i }); i++; continue; }
     if (c === "/" && source[i + 1] === "/") {
       while (i < end && source[i] !== "\n") i++;
+      if (probe && !probe("comment", from, i, stack.length > 1)) return -1;
       continue;
     }
     if (c === "/" && source[i + 1] === "*") {
       const stop = source.indexOf("*/", i + 2);
       i = stop < 0 || stop + 2 > end ? end : stop + 2;
+      if (probe && !probe("comment", from, i, stack.length > 1)) return -1;
       continue;
     }
     if (c === "/") {
+      if (probe && !probe("slash", top.codeStart, i, stack.length > 1)) return -1;
       const reEnd = mdRegexLiteralEnd(source, top.codeStart, i, end);
-      if (reEnd > 0) { i = reEnd; continue; }
+      if (reEnd > 0) {
+        i = reEnd;
+        if (probe && !probe("regex", from, i, stack.length > 1)) return -1;
+        continue;
+      }
     }
     if (c === "{") { top.depth++; i++; continue; }
     if (c === "}") {
@@ -656,6 +677,114 @@ function skipBlockComment(source, startPos) {
     i++;
   }
   return len;
+}
+
+// ---------------------------------------------------------------------------
+// #2334 — the SECOND reading of a file whose braces do not balance
+//
+// `splitOnce` counts the braces of a bare declaration's body (`function f() {
+// … }` in a `<program>` body, SPEC §40.8) one character at a time, so a `{` in
+// a string there unbalances the file. That body is JavaScript (§7.2) and the
+// brace is text. `splitBlocks` therefore reads a file that failed on a brace
+// once more, taking each lifted body whole by its LEXED extent. The second
+// reading answers only when it is certain of every such body in the file
+// (`liftedBodyEnd`, `liftedOpenerIsCode`); otherwise the first one's errors
+// stand. A file the first reading accepts is never read twice.
+// ---------------------------------------------------------------------------
+
+/**
+ * The head of a file-root text run the AST builder lifts to a logic context.
+ * Mirrors `BARE_DECL_RE` (ast-builder.js); sticky, so it is tested in place.
+ */
+const LIFTED_DECL_HEAD_RE = /\s*(?:export\s+)?(?:server\s+(?:fn|function)[*\s]|type\s+\w|fn[*\s]\w?|function[*\s]\w?|let\s+[A-Za-z_]|const\s+[A-Za-z_]|import\s+[{a-zA-Z_*"'])/y;
+
+/** Characters the regex-or-division question may re-read: per second reading, and per `/`. */
+const slashBudget = () => ({ left: 1_000_000, perSlash: 60_000 });
+
+/** Charge one `mdRegexLiteralEnd` call, which reads `[codeStart, end of line)`. */
+function paySlash(source, codeStart, slash, budget) {
+  const lineEnd = source.indexOf("\n", slash);
+  const read = (lineEnd < 0 ? source.length : lineEnd) - codeStart;
+  budget.left -= read;
+  return budget.left > 0 && read <= budget.perSlash;
+}
+
+/** Do the braces of `text` pair up, never closing one it did not open? */
+function bracesPair(text) {
+  let depth = 0;
+  for (const c of text) {
+    if (c === "{") depth++;
+    else if (c === "}" && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/**
+ * The offset just past the `}` closing the lifted body whose `{` is at `open`,
+ * or -1 when that is not certain. Only a plain `"…"` / `'…'` may hold a brace
+ * without its pair: the stages after this one still count the braces of a
+ * template, a regex or a comment. They also misread a quote in a regex that sits in
+ * a template or after a `)`, and drop an escaped backslash in a template, so a
+ * body with either is refused rather than accepted with a wrong value. Past the
+ * first markup opener a quote may be prose (`<p>don't</p>`), so there a literal
+ * is taken only when reading it as prose would come to the same thing.
+ */
+function liftedBodyEnd(source, open, budget) {
+  let markup = false;
+  return mdSlotExtent(source, open - 1, source.length, (kind, start, end, nested) => {
+    if (kind === "slash") return paySlash(source, start, end, budget);
+    const text = source.slice(start, end);
+    if (kind === "markup") { markup = true; return text !== "<!"; }
+    if (markup) {
+      if (kind === "template") return false;
+      if (kind === "string") return !/[{}<>]/.test(text) && !/\w/.test(source[start - 1]);
+      return !/[{}"'`]/.test(text);
+    }
+    if (kind === "string" && !nested) return true;
+    if (kind === "regex" && /["'`]/.test(text) && (nested || /\)\s*$/.test(source.slice(Math.max(0, start - 80), start)))) return false;
+    if (kind === "template" && text.includes("\\\\")) return false;
+    return bracesPair(text);
+  });
+}
+
+/**
+ * Is the `{` at `at` code, given the text `[from, at)` since the last certain
+ * point of its lifted run? `at` when it is; the end of the comment or one-line
+ * string it sits in when that literal's own braces pair (they leave the count
+ * where it was); -1 otherwise.
+ */
+function liftedOpenerIsCode(source, from, at) {
+  const rest = source.slice(from, at)
+    .replace(/\/\*[^]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, "");
+  const m = /\/\*|["'`]/.exec(rest);
+  // A `/` earlier on the line may open a regex; which, is not asked here.
+  const before = m === null ? rest : rest.slice(0, m.index);
+  if (before.lastIndexOf("/") > before.lastIndexOf("\n")) return -1;
+  if (m === null) return at;
+  let end = at;
+  if (m[0] === "/*") end = source.indexOf("*/", at) + 2;
+  else {
+    if (m[0] === "`" || rest.includes("\n", m.index)) return -1;
+    while (end < source.length && source[end] !== m[0] && source[end] !== "\n") end += source[end] === "\\" ? 2 : 1;
+    if (source[end++] !== m[0]) return -1;
+  }
+  return end > at && bracesPair(source.slice(at, end)) ? end : -1;
+}
+
+/**
+ * Does an explicit `${ … }` below `blocks` end somewhere other than where its
+ * own lexing ends it? Those contexts keep the plain count, whose errors can
+ * cancel out (a `{` in one regex, a `}` in the next). Accepting such a file
+ * would ship the wrong tree. Prose quotes can leave the lexing without an
+ * answer; the count then stands, as it does in any other file.
+ */
+function miscountsLogic(source, blocks, budget) {
+  const inBudget = (kind, start, end) => kind !== "slash" || paySlash(source, start, end, budget);
+  return blocks.some((b) => {
+    if (b.type !== "logic") return (b.type === "markup" || b.type === "state") && miscountsLogic(source, b.children, budget);
+    const end = mdSlotExtent(source, b.span.start, source.length, inBudget);
+    return end < 0 ? !/<[A-Za-z_/]/.test(b.raw) : end !== b.span.end;
+  });
 }
 
 /**
@@ -1093,6 +1222,22 @@ function findStructuralBodyEnd(source, startPos, outerTagName) {
  * @returns {{ filePath: string, blocks: Block[], errors: BSError[] }}
  */
 export function splitBlocks(filePath, source) {
+  const first = splitOnce(filePath, source, null);
+  if (!first.errors.some((e) => e.code === "E-CTX-001" || e.code === "E-CTX-003")) return first;
+  // §23.2 foreign code is not JavaScript; no extent in the file is certain then.
+  if (/(?:^|[^A-Za-z0-9_$])_=*\{/.test(source)) return first;
+  const budget = slashBudget();
+  const second = splitOnce(filePath, source, budget);
+  if (second === null || second.errors.length > 0 || miscountsLogic(source, second.blocks, budget)) return first;
+  return second;
+}
+
+/**
+ * One reading of the file. `lexBodies` is null for the plain count; otherwise
+ * (#2334) it is the slash budget of a second reading, which returns null as
+ * soon as it is not certain.
+ */
+function splitOnce(filePath, source, lexBodies) {
   const len = source.length;
 
   // --- Scanner state ---
@@ -1126,6 +1271,8 @@ export function splitBlocks(filePath, source) {
   // preceded by a context sigil ($, ?, #, !, ^, ~). This handles type declarations
   // like `type X:enum = { A, B, C }` where `{...}` is structural text, not a context.
   let orphanBraceDepth = 0;
+  // #2334, second reading only: the text before this offset has been judged.
+  let liftedCertainTo = 0;
 
   // S441 (SPEC §40.8 S441 bullet, §4.18.3) — a `<program>` / `<page>` /
   // `<channel>` body is code-default, so a `"` that STARTS A STATEMENT there
@@ -1276,6 +1423,28 @@ export function splitBlocks(filePath, source) {
   function topIsProgramFamilyBody() {
     const tf = topFrame();
     return !!tf && tf.type === "markup" && (tf.name === "program" || tf.name === "page" || tf.name === "channel");
+  }
+
+  /**
+   * #2334 — will the AST builder lift the open text run to logic
+   * (liftBareDeclarations)? Every bare run in a `<program>` / `<page>` /
+   * `<channel>` body is (SPEC §40.8, S441); at file root, one that opens with a
+   * declaration. Anywhere else it is prose, where `don't {` holds no string.
+   */
+  function openRunIsLifted() {
+    if (stack.length > 0) {
+      return topIsProgramFamilyBody() &&
+        stack.every((f) => f.type === "markup" && (f.name === "program" || f.name === "page" || f.name === "channel"));
+    }
+    LIFTED_DECL_HEAD_RE.lastIndex = textStart;
+    return textStart !== -1 && LIFTED_DECL_HEAD_RE.test(source);
+  }
+
+  /** #2334 — liftedOpenerIsCode for the opener at `pos` of the open lifted run. */
+  function openerIsCodeHere() {
+    if (textStart === -1) return pos;
+    const from = Math.max(textStart, liftedCertainTo, _lastCommentEnd, bodyTopLiteralEnd, bodyTopTemplateEnd);
+    return liftedOpenerIsCode(source, from, pos);
   }
 
   function beginText() {
@@ -3434,6 +3603,8 @@ export function splitBlocks(filePath, source) {
     // Bug 3-adj had the analogous failure for `renders <p>${email}</>` in
     // a type-decl enum body. Both cases hit `orphanBraceDepth > 0` here.
     if (orphanBraceDepth === 0) {
+      // #2334 — a `${` in a comment or a string of a lifted run is not an opener.
+      if (lexBodies !== null && ch(1) === "{" && "$#!^~".includes(c) && openRunIsLifted() && openerIsCodeHere() !== pos) return null;
       if (c === "$" && ch(1) === "{") {
         flushText();
         advance(2);
@@ -3537,6 +3708,17 @@ export function splitBlocks(filePath, source) {
         step(); // consume '{'
         pushBraceContext("logic", curPos, curLine, curCol);
         continue;
+      }
+      if (lexBodies !== null && orphanBraceDepth === 0 && pos >= liftedCertainTo && openRunIsLifted()) {
+        const code = openerIsCodeHere();
+        const end = code === pos ? liftedBodyEnd(source, pos, lexBodies) : code;
+        if (end < 0) return null;
+        liftedCertainTo = end;
+        if (code === pos) {
+          beginText();
+          advance(end - pos);
+          continue;
+        }
       }
       orphanBraceDepth++;
       beginText();
@@ -4404,6 +4586,8 @@ export function splitBlocks(filePath, source) {
 
   // --- End of file ---
   flushText();
+  // At file root an open orphan brace is no error, but it hid what followed it.
+  if (lexBodies !== null && orphanBraceDepth > 0) return null;
 
   // Unclosed contexts: E-CTX-003 — emit one error per unclosed frame so the user
   // sees all unclosed tags at once, not just the innermost one.

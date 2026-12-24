@@ -25,17 +25,5 @@
         "text": "c } d"
       }
     ]
-  },
-  "xfail": {
-    "impl1-ts": {
-      "gap": "g-impl1-brace-in-string-bare-fn-body-s490",
-      "fails": {
-        "codes": [
-          "emitted:E-CTX-001=2",
-          "forbidden:E-CTX-001",
-          "prefix:E-CTX-001 (matches forbidden E-*)"
-        ]
-      }
-    }
   }
 }
