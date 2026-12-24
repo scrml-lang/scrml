@@ -7329,9 +7329,12 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         const innerText = joinLogicTokens(innerToks);
         // Literal-index optimization: a SINGLE bare NUMBER or STRING token rides
         // the existing string-segment representation (no computed segment).
-        // A template with a `${…}` is not a literal: its value is computed (S491).
-        if (innerToks.length === 1 && (innerToks[0].kind === "NUMBER" ||
-            (innerToks[0].kind === "STRING" && !(innerToks[0].isTemplate && innerToks[0].text.includes("${"))))) {
+        // S491 — but only when the token's text IS the key: a template with a `${…}` is
+        // computed, and `0x10` / `1_000` / `1.0` are the keys 16 / 1000 / 1, not their spelling.
+        const isLiteralKey = innerToks.length === 1 && (innerToks[0].kind === "NUMBER"
+          ? String(Number(innerToks[0].text)) === innerToks[0].text
+          : innerToks[0].kind === "STRING" && !(innerToks[0].isTemplate && innerToks[0].text.includes("${")));
+        if (isLiteralKey) {
           const litTok = innerToks[0];
           // A STRING token's `.text` is the raw inner text: the segment is the literal's
           // VALUE, or `@m["a\/b"] = 1` writes a key `@m["a\/b"]` never reads (#2335 r1).
@@ -12267,7 +12270,9 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         // (g-impl1-pattern-string-argument-keeps-raw-escapes-s491).
         const isPatternRegexArg = validatorName === "pattern" && patternRegexArgTokens.has(at);
         curArgTexts.push(at.kind !== "STRING" ? at.text
-          : isPatternRegexArg ? JSON.stringify(at.text) : reemitJsStringLiteral(at.text));
+          : isPatternRegexArg ? JSON.stringify(at.text)
+          // A template with a `${…}` is computed, not a literal (S491).
+          : at.isTemplate && at.text.includes("${") ? logicTokenText(at) : reemitJsStringLiteral(at.text));
         lastTok = at;
         argIdx++;
       }
@@ -12492,8 +12497,8 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
             expectingExpr = false;
           }
           // STRING tokens have their quotes stripped by the tokenizer; restore
-          // them (escapes interpreted) so the raw text is parseable as JS.
-          valTexts.push(vt.kind === "STRING" ? reemitJsStringLiteral(vt.text) : vt.text);
+          // them (escapes interpreted; a template its back-ticks) so the raw text is parseable as JS.
+          valTexts.push(logicTokenText(vt));
           valLastTok = vt;
           valIdx++;
         }
@@ -13321,11 +13326,11 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         let parenDepth = 1;
         while (parenDepth > 0 && peek().kind !== "EOF") {
           const t = consume();
-          if (t.kind === "PUNCT" && t.text === "(") parenDepth++;
-          if (t.kind === "PUNCT" && t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
-          argParts.push(t);
+          if (t.text === "(") parenDepth++;
+          if (t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
+          argParts.push(t.text);
         }
-        const argsStr = joinLogicTokens(argParts);
+        const argsStr = argParts.join(" ").trim();
         return {
           id: ++counter.next,
           kind: "reactive-explicit-set",
@@ -17860,11 +17865,11 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         let parenDepth = 1;
         while (parenDepth > 0 && peek().kind !== "EOF") {
           const t = consume();
-          if (t.kind === "PUNCT" && t.text === "(") parenDepth++;
-          if (t.kind === "PUNCT" && t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
-          argParts.push(t);
+          if (t.text === "(") parenDepth++;
+          if (t.text === ")") { parenDepth--; if (parenDepth === 0) break; }
+          argParts.push(t.text);
         }
-        const _resArgs = joinLogicTokens(argParts);
+        const _resArgs = argParts.join(" ").trim();
         nodes.push({
           id: ++counter.next,
           kind: "reactive-explicit-set",
@@ -19592,7 +19597,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           }
           if (t.text === "," && depth === 1) { consume(); break; }
           lastTok = consume();
-          fileParts.push(lastTok.text);
+          fileParts.push(lastTok);
         }
         // Collect second arg (url)
         const urlParts = [];
@@ -19626,7 +19631,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
         // Consume optional trailing semicolon
         if (peek().kind === "PUNCT" && peek().text === ";") consume();
-        const _uploadFile = fileParts.join(" ").trim();
+        const _uploadFile = joinLogicTokens(fileParts);
         const _uploadUrl = urlParts.join(" ").trim();
         nodes.push({
           id: ++counter.next,
