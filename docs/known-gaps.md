@@ -7265,13 +7265,62 @@ direction: in Step 5, report each arm variant not in `allVariants` (code to be r
 diagnostic was added by the S452 dispatch that filed this). A TYPE-QUALIFIED foreign arm (`S.Empty :>`, `F.Bad(m) :>`) is no
 longer in this gap: S452 r3 made it E-TYPE-ARM-QUALIFIER-MISMATCH (same branch).
 
-### g-each-block-arrow-handler-never-runs — `onclick=${() => { @y = 5 }}` inside `<each>` never runs — `NEW S446; HIGH; open`
+### g-each-block-arrow-handler-never-runs — `onclick=${() => { @y = 5 }}` inside `<each>` never runs — `NEW S446; HIGH; RESOLVED S491 (s491-each-block-arrow)`
 
-<!-- @gap id=g-each-block-arrow-handler-never-runs sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(buildEachExprHandlerBody — arrow handler path) prov=empirical:S446-happy-dom-runtime-probe-on-31c42fbf -->
+<!-- @gap id=g-each-block-arrow-handler-never-runs sev=HIGH status=resolved resolved-by=s491-each-block-arrow locus=compiler/src/codegen/emit-each.ts(buildEachExprHandlerBody — arrow handler path) prov=empirical:S446-happy-dom-runtime-probe-on-31c42fbf -->
 
 A block-bodied arrow handler in an `<each>` row is a dead handler: clicking leaves `@y` at 0, at exit 0 with
 no diagnostic. This also happens for `<each>` inside a match arm.
 The expression arrow `() => @y = 5` works, and the block arrow works at top level, in `for … lift` and in match arms.
+
+> **RESOLVED S491 (s491-each-block-arrow).** The parser keeps a block-bodied arrow as an `escape-hatch` node, not a
+> `lambda`, and `finishEachExprHandler` (emit-each.ts) called only a `lambda`; the arrow was emitted as an expression
+> statement. It is now called with the event, and coloured (§13.2) on its own as at top level. Covers block arrows (event,
+> destructured, defaulted parameter; parenthesised; nested arrow) in a row, a nested row, a row in a match arm and
+> `<empty>`. `function` expressions are not covered: [[g-function-expression-handler-dead-at-top-level-s491]]. Executed: `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
+
+### g-row-read-in-template-slot-stale-s491 — a row handler that reads the row only inside a template slot (``onclick=${ @s = `x${r.name}` }``) uses the create-time item after a same-key replace — `NEW S491; MED; RESOLVED S491 (s491-each-block-arrow)`
+
+<!-- @gap id=g-row-read-in-template-slot-stale-s491 sev=MED status=resolved resolved-by=s491-each-block-arrow locus=compiler/src/codegen/emit-each.ts(blankStringAndRegexLiterals) prov=review:PR-2427-r1;empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+The scan that decides whether the live-item lookup is needed blanked a template's `${…}` slots together with its text. Plain
+statements, calls and expression arrows had it in `<each>` and `for … lift` rows, as did the text of a nested row that reads the
+outer row inside a template.
+
+> **RESOLVED S491 (s491-each-block-arrow).** Slots are scanned as code; text without a back-tick scans as before. Executed:
+> `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
+
+### g-function-expression-handler-dead-at-top-level-s491 — a function handler the emitter does not recognise compiles at exit 0 and never runs: at top level `(e, k = f1(1)) => { … }`, `(e, k = f1(1)) => @n = k`, `() /* c */ => { … }`, `/* c */ () => { … }`; at top level and in `<each>` rows `function go(e) { … }` — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-function-expression-handler-dead-at-top-level-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-event-wiring.ts(isArrowFunction — text test `\([^)]*\)\s*=>` on the raw handler)+compiler/src/codegen/emit-each.ts(finishEachExprHandler — a FunctionExpression hatch) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+At top level only an arrow whose raw text matches `\([^)]*\)\s*=>` is used as the handler, so a `)` inside the parameter list (a
+default that calls something or is parenthesised) or a comment before or inside the arrow's head defeats it. All these arrows run in
+`<each>` (since S491) and `for … lift` rows. The named `function go(e) { … }` runs only in a `for … lift` row. The anonymous
+`function (e) { … }` and `function* () { … }` are E-CODEGEN-INVALID-LOGIC at top level and in `<each>` rows. §5.2.1 says the
+`${…}` expression is used directly as the handler. HIGH, as the row form of the same silent dead handler was.
+
+### g-switch-in-each-row-handler-not-refused-s491 — `switch` in an `<each>` row handler compiles and runs; at top level and in a `for … lift` row it is E-SWITCH-FORBIDDEN — `NEW S491; MED; open`
+
+<!-- @gap id=g-switch-in-each-row-handler-not-refused-s491 sev=MED status=open locus=searched:compiler/src/codegen/emit-each.ts,compiler/src/ast-builder.js — not traced prov=review:PR-2427-r1;empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+`onclick=${ switch (@n) { default: @n = 3 } }` already ran in a row on the base; `onclick=${() => { switch (@n) { … } }}` runs since
+S491 (the arrow was dead). `try` and `throw` in a block arrow are accepted in every position:
+[[g-js-exclusions-unchecked-in-block-arrow-value-bodies-s465]].
+
+### g-engine-write-in-function-handler-bypasses-rule-s491 — an engine write inside a handler function skips the `rule=` check: an illegal transition is applied at exit 0 — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-engine-write-in-function-handler-bypasses-rule-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler passes no engine context)+compiler/src/codegen/emit-expr.ts(emitEscapeHatch lowers a block body as text) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+With `<Idle rule=.Active>`, writing `Phase.Done` from `.Idle`: (1) `onclick=${() => @phase = .Done}` in an `<each>` or `for … lift`
+row sets `Done`, where the same handler at top level throws E-ENGINE-INVALID-TRANSITION; (2) `onclick=${() => { @phase = Phase.Done }}`
+sets `Done` at top level and in rows. Sibling of `g-engine-write-in-error-arm-bypasses-engine-setter`.
+
+### g-event-control-after-await-missed-in-each-row-expression-arrow-s491 — in an `<each>` row, `onclick=${(e) => add(save(), e.preventDefault())}` compiles clean; the same handler at top level is E-EVENT-CONTROL-AFTER-AWAIT — `NEW S491; LOW; open`
+
+<!-- @gap id=g-event-control-after-await-missed-in-each-row-expression-arrow-s491 sev=LOW status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler — an expression arrow is coloured as a call inside the row listener, so its event parameter is not the handler's) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+The block-bodied form is refused in both places since S491.
 
 ### g-fn-shorthand-handler-scope-error — `onclick=${fn() { … }}` is E-SCOPE-001 (`fn` undeclared), or `ReferenceError: fn is not defined` in `for … lift` — `NEW S446; MED; open`
 
@@ -23212,6 +23261,9 @@ mechanism rather than creating it.
 ### g-each-sigil-rewrite-is-literal-unaware — `@.` is rewritten inside string and template literals in an `<each>` row (`"s@.t"` renders `sg.t`), inconsistently with lifted-markup literal text — `NEW S427-peter; LOW; open`
 <!-- @gap id=g-each-sigil-rewrite-is-literal-unaware sev=LOW status=open locus=compiler/src/codegen/emit-each.ts(rewriteContextualSigil / rewriteEachSigilInStmtTree — raw/expr string fields) prov=review:S427-adversarial-pass-e1-e2-e16-base-and-head -->
 
+Also in row handlers (S491, executed): `onclick=${ @s = "@.name" }` in `<each … as r>` stores the string `r.name`, as do the
+expression arrow, the block arrow and a back-tick string.
+
 Pre-existing in plain row interpolations and row text; #1022's statement-tree rewrite inherits it. Rule 7. Also
 recorded by the same pass (pre-existing, MED-class, twin-identical on base): per-item effects of REMOVED rows stay
 subscribed to the container (resolve calls per replace 1 → 201 → 401 over 400 add/remove cycles); inside an `if=`
@@ -31240,9 +31292,9 @@ Reviewer-executed (S459 D1 round-6 review), same on base and head.
 <!-- @gap id=g-component-body-given-match-unusable-s459 sev=MED status=open locus=compiler/src/component-expander.ts(parseComponentDef re-parse — PA-located-verify) prov=review:s459-d1-r6 -->
 **S460 also (review:S460-d1r7, re-run on main `3d0e54e21`): the diagnostic changed and now misnames the cause.** Inside a component, `onclick=${() => { given onGo :> { onGo() } }}` on an optional function prop `onGo?: () => void` now fails **E-SCOPE-001** (×2): "the body of `<C>` uses its prop `onGo` inside an expression the compiler could not parse … check its quotes and operators". The expression has no quoting or operator error. It is the `given` form, which SPEC §42.2.3 defines as valid. The message sends the author looking for a typo that is not there. Emitted from `compiler/src/component-expander.ts` (message text located, not traced). Reproducers: `/home/bryan-maclee/.cache/scrml-agent-tmp/s460-rev-d1r7/q/g_given.scrml` and `g_match.scrml`. Note that `g_match.scrml` writes its arms with the legacy `=>` and commas (`match onGo { not => h(), _ => onGo() }`). The canonical `:>` form (`/home/bryan-maclee/.cache/scrml-agent-tmp/s460-gaps-b/d1/cm.scrml`) fails E-CODEGEN-INVALID-LOGIC instead. **The component is not the whole story.** A `given` or `match` in a block-bodied handler arrow also fails OUTSIDE any component, on a `<cb>: (() => void) | not` cell. The `given` case fails E-CODEGEN-INVALID-LOGIC "could not lower" (`/home/bryan-maclee/.cache/scrml-agent-tmp/s460-gaps-b/d1/ctl_g.scrml`). The `match … { not :> …  given f :> … }` case fails E-CODEGEN-INVALID-LOGIC "an un-lowered compiler placeholder reached the output" (`d1/om.scrml`). So fixing the component re-parse alone will turn E-SCOPE-001 into that codegen error. Both fail closed. This may be the same defect as [[g-top-level-given-emits-bare-name-s459]] / [[g-fail-in-arrow-or-statement-match-arm-not-lowered]]; not traced. The S460 brief rated the misnamed diagnostic LOW; the entry's MED is unchanged.
 
-### g-each-block-arrow-handler-never-invoked-s459 — `onclick=${() => { … }}` inside `<each>` emits an arrow that is never invoked (silent; also outside components) — `NEW S459; MED; open (pre-existing)`
+### g-each-block-arrow-handler-never-invoked-s459 — `onclick=${() => { … }}` inside `<each>` emits an arrow that is never invoked (silent; also outside components) — `NEW S459; MED; RESOLVED S491 (s491-each-block-arrow; duplicate of g-each-block-arrow-handler-never-runs)`
 Reviewer-executed (S459 D1 review, `q/eachblk.scrml`).
-<!-- @gap id=g-each-block-arrow-handler-never-invoked-s459 sev=MED status=open locus=compiler/src/codegen/emit-each.ts(PA-located-verify) prov=review:s459-d1-r4 -->
+<!-- @gap id=g-each-block-arrow-handler-never-invoked-s459 sev=MED status=resolved resolved-by=s491-each-block-arrow locus=compiler/src/codegen/emit-each.ts(PA-located-verify) prov=review:s459-d1-r4 -->
 
 ### g-each-in-lifted-component-renders-nothing-s459 — an `<each>` inside a lifted component renders nothing on main — `NEW S459; MED; open (pre-existing)`
 Reviewer-executed (S459 D1 reviews, probe `lf`); example 23's AssignmentPicker / StatusPicker hit it (E-DG-002 on @currentDriverId etc. is the honest symptom after D1).
@@ -34838,7 +34890,7 @@ S478 open-Qs ruling item 16 added `match … { … }` to the §34 E-CONTROL-FLOW
 <!-- @gap id=g-impl1-event-control-suspending-loop-s478 sev=LOW status=carried locus=compiler/src/codegen/js-async-analysis.ts(analyze — the "after the first await" bound is source order) prov=lane:s478-ruled-markup-events;ruling:user-voice-scrml.md-S478-open-Qs-item-11;spec:§13.2("A suspending loop is \"after\" for its whole body (amended S478)") -->
 ### g-impl1-event-control-suspending-loop-s478 — impl#1 judges E-EVENT-CONTROL-AFTER-AWAIT in source order only, so a control call before the `await` inside a loop body that suspends compiles; §13.2 (amended S478) makes the whole loop "after" — `NEW S478 (s478-ruled-markup-events); LOW; carried (impl#1-owed, S471 policy)`
 
-S478 open-Qs ruling item 11. The bootstrap builds it (`analyze.scrml` `eventAfterAwait` / `forSpansIn`). impl#1 is frozen (S471 policy): `for (…) { if (i == 2) { event.preventDefault(); } save(i); }` compiles there and the call does nothing. Pinned by xfail on `server-db/event-control-in-suspending-loop-neg`.
+S478 open-Qs ruling item 11. The bootstrap builds it (`analyze.scrml` `eventAfterAwait` / `forSpansIn`). impl#1 is frozen (S471 policy): `for (…) { if (i == 2) { event.preventDefault(); } save(i); }` compiles there and the call does nothing. Pinned by xfail on `server-db/event-control-in-suspending-loop-neg`. Re-run S491: the same block arrow with `e.preventDefault()` compiles at top level, in `for … lift` rows and, since `<each>` rows run block arrows (s491-each-block-arrow), there too.
 
 <!-- @gap id=g-boot-match-for-inference-residue-s478 sev=LOW status=open locus=compiler/self-host-v2/analyze.scrml(matchEnumFromOn) prov=lane:s478-ruled-markup-events;ruling:user-voice-scrml.md-S479-3A-4;lane:s479-ruled-codes;ruling:user-voice-scrml.md-S478-open-Qs-item-12;spec:§18.0.1("`for=` MAY be omitted when `on=` is provably of one enum type") -->
 ### g-boot-match-for-inference-residue-s478 — the BOOTSTRAP proves a `<match>`'s enum from `on=` only for `on=@cell` (a program cell of an enum type); any other `on=` with no `for=` is E-MATCH-FOR-REQUIRED (S479) where the typer could prove it — `NEW S478 (s478-ruled-markup-events); LOW; open (INTERIM; owner question RULED S479)`
@@ -36542,8 +36594,14 @@ Fix direction: inside an orphan-brace body that is a lift-destined declaration b
 
 Pinned by `conformance/cases/block-grammar/brace-in-string-{open,close}-rt` (xfail `impl1-ts`; the close case's impl#1 failure is codes-only, `E-CTX-001` ×2). Who pays: an author embedding JS/HTML source as strings (the reporter's offline HTML template) — a loud compile refusal, not wrong output.
 
-<!-- @gap id=g-impl1-logic-string-identity-escape-keeps-backslash-s490 sev=MED status=carried locus=compiler/src/ast-builder.js(reemitJsStringLiteral — the `default:` arm keeps `"\\" + n` for an escape it does not list, then JSON.stringify doubles the backslash) prov=issue:#2335;lane:s490-issue-triage;lane:s490-spec-reply;ruling:user-voice-scrml.md-S490-logic-string-escapes-js;spec:§7.2;spec:§4.18.3;conformance:parse-syntax/logic-string-identity-escape-rt -->
-### g-impl1-logic-string-identity-escape-keeps-backslash-s490 — impl#1: an identity escape in a logic string keeps its backslash — `"<\/script>"` is emitted as `"<\\/script>"`, so the value is `<\/script>`; `'a\/b'` → `a\/b`, `"a\qb"` → `a\qb` — `NEW S490 (issue #2335); MED; carried`
+<!-- @gap id=g-impl1-logic-string-identity-escape-keeps-backslash-s490 sev=MED status=narrowed narrowed-by=s491-identity-escape locus=compiler/src/ast-builder.js(reemitJsStringLiteral — the `default:` arm keeps `"\\" + n` for an escape it does not list, then JSON.stringify doubles the backslash) prov=issue:#2335;lane:s490-issue-triage;lane:s490-spec-reply;ruling:user-voice-scrml.md-S490-logic-string-escapes-js;spec:§7.2;spec:§4.18.3;conformance:parse-syntax/logic-string-identity-escape-rt;test:compiler/tests/integration/s491-logic-string-identity-escape.test.js -->
+### g-impl1-logic-string-identity-escape-keeps-backslash-s490 — impl#1: an identity escape in a logic string keeps its backslash — `"<\/script>"` is emitted as `"<\\/script>"`, so the value is `<\/script>`; `'a\/b'` → `a\/b`, `"a\qb"` → `a\qb` — `NEW S490 (issue #2335); MED; ~~carried~~ NARROWED S491 (lane s491-identity-escape)`
+
+**NARROWED S491 (lane s491-identity-escape).** In ordinary logic the literal is now JavaScript's. `decodeJsStringInner` (the reader behind `reemitJsStringLiteral`) appends a character with no escape meaning alone, and a `\` + line terminator (LF, CRLF, CR, U+2028, U+2029) appends nothing. Fix round r1 brought the sites that kept the raw text onto the same reader, because one decoded and one raw site made the same literal two values: the LITERAL key of an index write (`@m["a\/b"] = 1`, compound and nested forms; a computed key is worse off — `g-impl1-index-write-computed-key-loses-quotes-s491`), validator arguments (`eq`, `oneOf`, …), `default=`, a recovered `req:"…"` message, and `!{}` arm strings (which doubled EVERY backslash). Fix round r2 removed two regressions of r1: a type's `pattern("…")` was decoded, and a `!{}` arm whose regex holds a `;` compiled to a broken regex instead of being refused.
+
+**Remaining, each a literal that does not follow §7.2:** (1) a `~{}` test body — `g-test-body-string-token-double-escape-s458`; (2) the string argument of `pattern("…")`, kept raw on purpose — `g-impl1-pattern-string-argument-keeps-raw-escapes-s491`; (3) quoted text in markup nested in an expression, which is markup and should NOT be decoded — `g-impl1-nested-markup-quoted-text-read-as-logic-string-s491`; (4) malformed `\x` / `\u` and `\1`–`\9` — `g-impl1-logic-string-malformed-escape-unreported-s490`; (5) a string inside a COMPUTED index-write key, which loses its quotes altogether — `g-impl1-index-write-computed-key-loses-quotes-s491`.
+
+Evidence: the conformance case below passes on impl#1 with its xfail removed; `compiler/tests/unit/ast-builder-string-escape.test.js`; `compiler/tests/integration/s491-logic-string-identity-escape.test.js` (the same literal at two sites, 16 site pairs; `!{}` arm shapes; `pattern`; decoded `</script>` never raw inside an inline `<script>`). The text below is the pre-fix record.
 
 Reproduced on impl#1 (origin/main a34e3d730, `repro/c`): the client JS holds `return "<\\/script>";`, `return "a\\/b";`, `return "a\\qb";`; the conformance case measures the rendered values `<\/script>`, `a\/b`, `a\qb`. The defined escapes are right (`"\x41\\\"z"` → `A\"z`, the case's control). **The bootstrap emits `return "</script>";`, `return "a/b";`, `return "aqb";`** (`repro/c/boot/program.client.js`).
 
@@ -36602,8 +36660,10 @@ ruling:user-voice-scrml.md-S490-session-expiry-client-both rules the channel (th
 (d) **A document request.** §52.13 redirects an anonymous navigation under `auth="required"` to `loginRedirect=`; nothing tells the login page the session expired (a query parameter would be the conventional form).
 Who pays while open: an adopter whose page shows signed in after expiry until its next gated call (b), or who wants to tell the user "your session expired" rather than "please sign in" (a, d).
 
-<!-- @gap id=g-impl1-logic-string-malformed-escape-unreported-s490 sev=MED status=carried locus=compiler/src/ast-builder.js(reemitJsStringLiteral — no strict-mode escape check; `\u{…}` above 10FFFF throws RangeError out of the compiler) prov=lane:s490-reply-followup;ruling:user-voice-scrml.md-S490-logic-escape-malformed-code;spec:§7.2;spec:§34;conformance:parse-syntax/logic-string-malformed-escape-neg;conformance:parse-syntax/logic-string-legacy-octal-escape-neg;empirical:~/.cache/scrml/review/s490-reply-followup/probes -->
-### g-impl1-logic-string-malformed-escape-unreported-s490 — impl#1 does not report a malformed or strict-rejected escape in a logic string (`E-PARSE-001`, §7.2 S490): `"a\x4gb"`, `"a\u{}b"`, `"a\1b"`, `"a\8b"` compile clean with the backslash kept; `"a\u{110000}b"` crashes the compiler — `NEW S490 (lane s490-reply-followup); MED; carried`
+<!-- @gap id=g-impl1-logic-string-malformed-escape-unreported-s490 sev=MED status=carried locus=compiler/src/ast-builder.js(reemitJsStringLiteral — no strict-mode escape check) prov=lane:s490-reply-followup;ruling:user-voice-scrml.md-S490-logic-escape-malformed-code;spec:§7.2;spec:§34;conformance:parse-syntax/logic-string-malformed-escape-neg;conformance:parse-syntax/logic-string-legacy-octal-escape-neg;empirical:~/.cache/scrml/review/s490-reply-followup/probes -->
+### g-impl1-logic-string-malformed-escape-unreported-s490 — impl#1 does not report a malformed or strict-rejected escape in a logic string (`E-PARSE-001`, §7.2 S490): `"a\x4gb"`, `"a\u{}b"`, `"a\1b"`, `"a\8b"`, `"a\u{110000}b"` compile clean with the backslash kept — `NEW S490 (lane s490-reply-followup); MED; carried`
+
+**S491 (lane s491-identity-escape r1): the crash is gone.** `\u{…}` above `10FFFF` now keeps its backslash like the other malformed forms (`a\u{110000}b`), so a conformance case may hold it. Still open: none of these is reported. In a `!{}` arm the value changed with the arm reader: `"\01"` was the text `\01`, now it is U+0000 + `1` as in any logic string. The crash text below is the pre-S491 record.
 
 Ruled S490: ruling:user-voice-scrml.md-S490-logic-escape-malformed-code (owner verbatim *"your recs. go"*). SPEC §7.2 "A sequence JavaScript's strict mode rejects is a malformed escape, `E-PARSE-001` (S490)"; §34 E-PARSE-001 row (the S490 limb, marked not yet emitted). Measured on impl#1 (origin/main 60a4af32c, `bun compiler/src/cli.js compile`, probes `xbad ubad ubrace oct d8 d9 zero0`): every probe compiles with no diagnostic and the emitted string keeps the backslash (`return "a\\x4gb";`, `return "a\\1b";`, `return "a\\8b";` …), so the value is the raw text — the identity-escape divergence `g-impl1-logic-string-identity-escape-keeps-backslash-s490` applied to these sequences; `"a\01b"` is emitted `"a\u00001b"`. **A `\u{…}` above `10FFFF` crashes impl#1:** `reemitJsStringLiteral` (`ast-builder.js`, the `case "u"` brace arm) calls `String.fromCodePoint(parseInt(hex, 16))` unguarded and the `RangeError` escapes the compiler (measured via `bun conformance/run.ts --xfail-signature` on a draft case holding `"a\u{110000}b"` — the runner itself dies). That is why the conformance case does not carry the `10FFFF` bound: a compile-phase throw takes down `conformance/run.ts`, which has no xfail form for it. Fix direction (impl#1 is frozen — a PA / owner call whether to carry or fix): in `reemitJsStringLiteral`, report `E-PARSE-001` for `\x` without two hex digits, a malformed `\u` / `\u{}` or one above `10FFFF`, `\1`–`\7`, `\0` + digit, `\8`, `\9`, and never call `fromCodePoint` on an out-of-range value. Pinned (xfail `impl1-ts`): `conformance/cases/parse-syntax/logic-string-malformed-escape-neg`, `…/logic-string-legacy-octal-escape-neg`. Who pays: an author who writes `"\1"` meaning a digit, or a `\x` typo — a silent wrong value at exit 0 (and a compiler crash for an out-of-range `\u{…}`).
 
@@ -36616,3 +36676,28 @@ Ruled S490: ruling:user-voice-scrml.md-S490-logic-escape-malformed-code. SPEC §
 ### g-impl1-handle-post-headers-overwrite-owned-s490 — a `handle()` post-middleware `response.headers.set("Set-Cookie", …)` silently deletes the compiler's session and CSRF cookies (a login through it never sticks; the sliding re-stamp is lost), and `set("Content-Type", …)` re-types a JSON body — no diagnostic, no guard — `NEW S490 (lane s490-reply-followup); MED; open (design: docs/changes/s490-reply-followup/proposal.md OQ-A)`
 
 Measured on impl#1 (origin/main 60a4af32c, probe `b1`): a `handle(request, resolve)` doing `response.headers.set("Set-Cookie", "theme=dark")` and `response.headers.set("Content-Type", "text/html")`, beside a `login()` that calls `session.set`, compiles with no diagnostic. The emitted server appends the session cookie inside the route handler (`_resp.headers.append('Set-Cookie', _ck)`, `app.server.js:152`) and runs the `handle()` body afterwards (`:201`–`:216`). Host semantics (Bun 1.4.3, `headers-probe.log`): `headers.set("Set-Cookie", x)` replaces every `Set-Cookie` line — after it only `x` remains — so the compiler's `__Host-scrml_sid` and `scrml_csrf` cookies are gone from every response passing through, the login's included; `append("Set-Cookie", "__Host-scrml_sid=…")` adds a second session-cookie line the app chose; a CR / LF value throws `TypeError` (refused, as an uncaught throw rather than §41.23's logged 500). §41.23 refuses exactly these headers in a reply (`E-REPLY-HEADER-OWNED`) and names this surface as not decided (*"Not decided here"*); the design pass recommends a scrml form (`addHeaders`, append-only) as PERMANENT and the host spelling refused once it exists. The bootstrap builds no `handle()` (`g-boot-handle-reserved-name-unchecked-s473`), so this is impl#1's alone today. Fix direction (impl#1 is frozen — an owner carve-out call): wrap the resolved `Response`'s `Headers` in a guard that refuses a wholesale `set` / `delete` of `Set-Cookie`, a compiler cookie name, `Content-Type` / `Content-Length` / `Transfer-Encoding` / `Connection`, as a logged 500. Workaround: set a cookie from a server function (`session.set` for session data), not in `handle()`; never `set` `Set-Cookie` there (`append` keeps the compiler's lines). Who pays: an adopter whose logins silently fail after adding a cookie in `handle()`; their users, if a re-typed JSON response renders an attacker-supplied string as HTML.
+
+<!-- @gap id=g-impl1-pattern-string-argument-keeps-raw-escapes-s491 sev=LOW status=open locus=compiler/src/ast-builder.js(patternRegexArgTokens — read by collectValidatorCallArgs and typeTokenText) prov=review:#2426(r1);spec:§55.1;spec:§7.2;test:compiler/tests/integration/s491-logic-string-identity-escape.test.js -->
+### g-impl1-pattern-string-argument-keeps-raw-escapes-s491 — impl#1: the string argument of `pattern("^\d+$")` keeps its backslashes, unlike every other logic string — `NEW S491 (review of #2426); LOW; open`
+
+§55.1 gives `pattern(regex)` a regex literal; impl#1 also takes a string. It works two ways, both only because the text is raw: the rendered input gets `pattern="^\d+$"`, and `pattern("/^\d+$/")` validates at run time. (`pattern("^\d+$")` without the slashes never validates at run time: `firePattern` reads only the `/re/flags` form, so the field is always invalid — true before S491 too.) By §7.2 `"\d"` is `d`, so decoding would silently change a working validator; #2426 keeps the argument exactly as it was — in a cell's validator list and, since its r2, in a type (`type Si:struct = { a: string pattern("/^\d+$/") }`, whose `formFor` input validates the same way; r1 decoded it there and accepted `ddd`). In the validator list every backslash stays; in a type a defined escape (`\\`, `\n`, `\x41`) is interpreted and only the others stay, as before S491. A refinement (`string(pattern("…"))`) refuses a string. A user's own function named `pattern`, called in logic, takes an ordinary string. **The two forms exclude each other:** `pattern("/^\d+$/")` puts the slashes into the rendered attribute (`pattern="/^\d+$/"`), so the browser's own check rejects every valid value, while the slash-less form never validates at run time. Corpus: 0 `.scrml` files pass a string; 3 compiler tests do, none with a backslash. Direction: refuse a string argument (§55.1, as the bootstrap's `E-PARSE-ATTR` row reads), which removes the exception. Who pays: an author who copies the string between `pattern(…)` and logic and gets two values.
+
+<!-- @gap id=g-impl1-index-write-computed-key-loses-quotes-s491 sev=HIGH status=open locus=compiler/src/ast-builder.js(collectAtPathSegments — `innerText` joins `t.text`, and a STRING token's text has no quotes) prov=review:#2426(r2);spec:§7.2 -->
+### g-impl1-index-write-computed-key-loses-quotes-s491 — impl#1: a string inside a COMPUTED index-write key loses its quotes, so the write goes to another key, silently: `@m["i" + i] = 5` writes key `2` — `NEW S491 (review of #2426); HIGH; open`
+
+Measured on impl#1 by running the emitted code, the same on bcb63dc95 (before #2426) and after it, each compiling with no error (`i` is 1, `k` is 7, `<on>` is true):
+
+| write | effect |
+|---|---|
+| `@m["i" + i] = 5` | emits `[i + i]`; writes key `2` |
+| `` @m[`p${k}`] = 5 `` | writes the literal key `p${k}` |
+| `@m["b" + k] = 5` | throws `b is not defined` |
+| `@m[String("x")] = 5` | throws `x is not defined` |
+| `@m[@on ? "on" : "off"] = 5` | throws `on is not defined`; with a name `on` in scope it writes that name's value |
+
+A key that is ONE string or number literal is right, and so is every index READ (`@m["i" + i]` reads key `i1`), so a program writes one key and reads another. Cause: in `collectAtPathSegments` the computed branch builds `innerText` from the tokens' `.text`; the literal branch above it re-quotes. Fix direction: re-quote as `collectExpr` does (a template keeps its back-ticks), in the segment's source text and in `reconstruct`. Workaround: compute the key first (`let key = "i" + i`, then `@m[key] = 5`). Who pays: an author keying a map by a composed string — a wrong key at exit 0.
+
+<!-- @gap id=g-impl1-nested-markup-quoted-text-read-as-logic-string-s491 sev=LOW status=open locus=compiler/src/ast-builder.js(collectExpr re-quotes a STRING token of nested markup with reemitJsStringLiteral; exprSource / sourceFormOfPart already hold the source form) prov=review:#2426(r1);spec:§7.2;spec:§4.18.3 -->
+### g-impl1-nested-markup-quoted-text-read-as-logic-string-s491 — impl#1: a quoted attribute or quoted text in markup nested in an expression goes through the logic-string reader — `${ @c ? <u><input pattern="^\d+$"/></u> : … }` renders `pattern="^d+$"` — `NEW S491 (review of #2426); LOW; open`
+
+Measured on impl#1: before S491 the attribute was `^\\d+$` (backslash doubled), since S491 it is `^d+$`; the source says `^\d+$`. A quoted `"a\d"` in a nested `<pre>` is the same (`a\\d`, now `ad`). Markup is not logic, so its quoted text has no escapes. Wrong both ways, silently. The same input written directly in markup is right. Workaround: write the element outside the expression (`<u if=@c>`). Who pays: an author with a regex attribute inside a conditional markup value.
