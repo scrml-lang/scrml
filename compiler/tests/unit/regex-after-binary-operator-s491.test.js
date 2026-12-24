@@ -59,6 +59,8 @@ describe("§2 division stays division", () => {
     expect(regexes("i++ / 2 / 3")).toEqual(["/ 2 /"]);
     expect(regexes("i++\n/ 2 / 3")).toEqual(["/ 2 /"]);
     expect(regexes('const r = i++ / 2; const v = "x" + /a b/.source')).toEqual(["/ 2; const v = \"x\" + /"]);
+    expect(regexes('const v = "x" + /a b/.source; const r = i++ / 2;')).toEqual(["/ 2;"]);
+    expect(regexes('i++ // c\nconst v = "x" + /a b/.source')).toEqual(["/a b/"]);
   });
   test("no closing `/` on the line: not a regex", () => expect(regexes("a - / b\n c / d")).toEqual([]));
 });

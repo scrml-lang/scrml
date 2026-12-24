@@ -1018,6 +1018,8 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
   const MARKUP_SHARED_OPS = new Set(['+', '-', '*', '%', '/', '<', '>']);
   /** Text that may be a tag (`<name`, `</`, `/>`), also in the token-joined spelling (`< / p >`). */
   const TAG_LIKE = /<[A-Za-z_$@#!?>:\/]|<\s+\/[\w.:\-\s]*>|\/\s*>/;
+  /** `i++ / 2`: that `/` is misread as the start of a regex (see `isRegexContext`). */
+  const POSTFIX_THEN_SLASH = /(?:\+\+|--)\s*\/(?![/*])/;
   /** Words this lexer reads as identifiers that a statement can follow with an expression. */
   const PREFIX_WORDS = new Set(['assert', 'defer']);
   /** Whitespace and comments. */
@@ -1040,11 +1042,12 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    *   - a `/` read as division where no value provably precedes it on the same line: after a block
    *     `}` or at a line start it may open a regex (g-regex-statement-after-block-closer-lexed-as-division);
    *   - a `/` after an operator that `regexOperandHere` does not accept;
-   *   - a `/` after `++` / `--` (see `isRegexContext`).
+   *   - a `/` after `++` / `--`, anywhere in this content: that misreading can delete the statements
+   *     after it, and how much it deletes depends on the tokens before it.
    */
   let doubt: boolean | null = null; // null: no `/` seen yet, content not scanned
   function inDoubt(): boolean {
-    if (doubt === null) doubt = TAG_LIKE.test(content);
+    if (doubt === null) doubt = TAG_LIKE.test(content) || POSTFIX_THEN_SLASH.test(content);
     return doubt;
   }
 
