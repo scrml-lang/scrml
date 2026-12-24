@@ -21827,6 +21827,62 @@ function isForwardedMdLint(code) {
 }
 
 /**
+ * S491 — the BLOCK SPLITTER's own errors for a body that is cut out and split again (an `<each>`
+ * body, a `<match>` arm, a component / snippet / fallback template). An element still open at the
+ * end of the body is missing from the split result, so the builder never sees it and nothing
+ * downstream can report it: dropping the error removed the whole list from the output at exit 0.
+ * SPEC §3.2: "An unclosed context at end of file SHALL be a compile error (E-CTX-003)."
+ *
+ * Returns [] unless content was LOST: an unclosed element (E-CTX-003), a `:`-shorthand body dropped
+ * by a `/>` (E-CLOSER-001), or tags / `${…}` read as text after an unclosed `{` (`bs.openBrace`).
+ * Any other splitter error (a stray `}`, a mismatched closer) recovers with every element kept.
+ * E-SCRIPT-001 / E-STYLE-001 are left out: the refused element keeps a node in the split result and
+ * `refuseScriptStyleElements` reports that node.
+ *
+ * The TABErrors carry body-local spans and are marked `bodyUnread`, so `_forwardSubparseErrors`
+ * takes them out of every enclosing sub-build (an each in an each / engine body / arm).
+ */
+export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName) {
+  const out = [];
+  const splitErrors = (bs && Array.isArray(bs.errors) ? bs.errors : [])
+    .filter((e) => e && e.code !== "E-SCRIPT-001" && e.code !== "E-STYLE-001");
+  const brace = bs && bs.openBrace;
+  if (brace && /<\/?[A-Za-z]|\$\{/.test(String(bodyRaw ?? "").slice(brace.start).replace(/<!--[\s\S]*?-->/g, ""))) {
+    splitErrors.push({
+      code: "E-CTX-003",
+      message: "E-CTX-003: Unclosed '{' — opened but never closed before end of file, so the tags and `${…}` " +
+        "after it were read as plain text. To show a brace as text, write it as a string: `${\"{\"}`.",
+      bsSpan: brace,
+    });
+  }
+  if (!splitErrors.some((e) => e.code === "E-CTX-003" || e.code === "E-CLOSER-001")) return out;
+  for (const e of splitErrors) {
+    const sp = e.bsSpan ?? { start: 0, end: 1, line: 1, col: 1 };
+    let message = String(e.message ?? "")
+      .replace(/ \(line \d+, col \d+\)$/, "")
+      .replace("before end of file", `before the end of the ${bodyName}`);
+    if (out.length === 0 && _hasUnbalancedBraceInString(bodyRaw)) message += UNBALANCED_BRACE_HINT;
+    const err = new TABError(e.code, message, { file: filePath, start: sp.start, end: sp.end, line: sp.line, col: sp.col });
+    err.baseMessage = message;
+    err.bodyUnread = true;
+    out.push(err);
+  }
+  return out;
+}
+
+const UNBALANCED_BRACE_HINT =
+  " A string in this body holds a `{` or `}` without its partner. In an attribute's `${…}` / `{…}` " +
+  "value every brace is counted, also one inside a string, so the value ends in the wrong place. " +
+  "Write the brace as an escape: `\\x7b` for `{`, `\\x7d` for `}`.";
+
+/** Wording only (never a parse decision): is there a braced attribute value, and a string with unequal `{` / `}` counts? */
+function _hasUnbalancedBraceInString(text) {
+  if (!/=\s*\$?\{/.test(String(text ?? ""))) return false;
+  const strings = String(text ?? "").match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`/g) ?? [];
+  return strings.some((q) => q.split("{").length !== q.split("}").length);
+}
+
+/**
  * Forward the SUBPARSE_FORWARDED_CODES errors out of a discarded sub-build
  * buffer into the file-level `errors`. `deltaOffset` rebases body-local spans
  * (the `<each>` re-split) to file coordinates exactly as `_rebaseSubparseSpans`
@@ -21837,7 +21893,7 @@ function _forwardSubparseErrors(subErrors, errors, deltaOffset, block) {
     // S469 round 3 — a structural-opener refusal (a gate / chain attribute the opener cannot
     // honour, a reader refusal, a case-variant gate name) raised inside an `<each>` / engine /
     // `<match>` sub-build is forwarded too: dropping it would let the gate vanish at exit 0.
-    if (!err || !(SUBPARSE_FORWARDED_CODES.has(err.code) || isForwardedMdLint(err.code) || err.fromHandlerStatementList === true || err.structuralChainRefusal === true)) continue;
+    if (!err || !(SUBPARSE_FORWARDED_CODES.has(err.code) || isForwardedMdLint(err.code) || err.fromHandlerStatementList === true || err.structuralChainRefusal === true || err.bodyUnread === true)) continue;
     if (!deltaOffset || !err.tabSpan) {
       errors.push(err);
       continue;
@@ -21856,6 +21912,7 @@ function _forwardSubparseErrors(subErrors, errors, deltaOffset, block) {
     if (err.severity) rebased.severity = err.severity;
     if (err.fromHandlerStatementList === true) rebased.fromHandlerStatementList = true;
     if (err.structuralChainRefusal === true) rebased.structuralChainRefusal = true;
+    if (err.bodyUnread === true) rebased.bodyUnread = true;
     errors.push(rebased);
   }
 }
@@ -23447,9 +23504,14 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
                 // attached, so no S153 phantom each-block), and only the
                 // SUBPARSE_FORWARDED_CODES errors are forwarded.
                 try {
+                  const _diagBs = _splitBlocksForP2Form1(filePath || "<match-arm>", arm.bodyRaw);
+                  _forwardSubparseErrors(
+                    unreadBodyErrors(_diagBs, arm.bodyRaw, filePath, `\`<${arm.variantName}>\` arm body`),
+                    errors, _bodyFileStart, block,
+                  );
                   const _diagTab = withIsSomeBase(
                     typeof _bodyFileStart === "number" && _bodyFileStart >= 0 ? _bodyFileStart : null,
-                    () => buildAST(_splitBlocksForP2Form1(filePath || "<match-arm>", arm.bodyRaw)),
+                    () => buildAST(_diagBs),
                   );
                   if (_diagTab && Array.isArray(_diagTab.errors)) {
                     _forwardSubparseErrors(_diagTab.errors, errors, _bodyFileStart, block);
@@ -23485,11 +23547,15 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
               // S437 — this re-parse's errors are otherwise dropped; forward
               // the codes no downstream validator re-derives, rebased to file
               // coordinates the same way armNodes are just below.
+              const _armDelta =
+                typeof arm.bodyContentStart === "number" && _armsRawFileStart >= 0
+                  ? _armsRawFileStart + arm.bodyContentStart
+                  : 0;
+              _forwardSubparseErrors(
+                unreadBodyErrors(reBs, arm.bodyRaw, filePath, `\`<${arm.variantName}>\` arm body`),
+                errors, _armDelta, block,
+              );
               if (reTab && Array.isArray(reTab.errors)) {
-                const _armDelta =
-                  typeof arm.bodyContentStart === "number" && _armsRawFileStart >= 0
-                    ? _armsRawFileStart + arm.bodyContentStart
-                    : 0;
                 _forwardSubparseErrors(reTab.errors, errors, _armDelta, block);
               }
             } catch (_e) { armNodes = []; }
@@ -24555,10 +24621,9 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
         // Unlike match-statechild-parser (which tokenizes armsRaw with a
         // custom arm-shape grammar), <each>'s body is plain markup with a
         // designated `<empty>` sub-element — re-`splitBlocks` is the
-        // cleanest path. Errors from the recursive parse are discarded
-        // (the `:`-shorthand body on per-item openers may surface
-        // E-CTX-003-shape diagnostics that PASS / codegen resolve
-        // correctly).
+        // cleanest path. The BUILDER's errors from the recursive parse are
+        // discarded except the forwarded ones; the SPLITTER's are reported
+        // (S491 — a body it cannot read has lost its elements).
         const bodyChildren = [];
         // First, pull the raw body text from block.children (BS raw-body
         // capture concatenates the body into a single text child).
@@ -24578,21 +24643,21 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
           }
         }
         if (_bodyRawForReparse) {
-          // Use the BS factory to re-split the body text. Sub-block-splitter
-          // errors are discarded; the body's structural meaning (<empty> +
+          // Use the BS factory to re-split the body text. Its errors are reported
+          // (S491, unreadBodyErrors); the body's structural meaning (<empty> +
           // per-item template) survives because the BS scanner handles
           // arbitrary markup, and the `:`-shorthand pattern on per-item
           // openers is captured as a markup child whose `raw` text the
           // downstream resolver inspects.
           const _subBs = _splitBlocksForP2Form1(filePath, _bodyRawForReparse);
-          const _subErrors = [];
+          const _subErrors = unreadBodyErrors(_subBs, _bodyRawForReparse, filePath, "`<each>` body");
           withIsSomeBase(_bodyRawFileStart >= 0 ? _bodyRawFileStart : null, () => {
             for (const subBlock of _subBs.blocks) {
               const subNode = buildBlock(subBlock, filePath, "markup", counter, _subErrors);
               if (subNode) bodyChildren.push(subNode);
             }
           });
-          // _subErrors intentionally discarded — see comment block above —
+          // Other _subErrors intentionally discarded — see comment block above —
           // EXCEPT the codes no downstream validator re-derives (S437),
           // rebased to file coordinates like the nodes below.
           _forwardSubparseErrors(_subErrors, errors, _bodyRawFileStart >= 0 ? _bodyRawFileStart : 0, block);

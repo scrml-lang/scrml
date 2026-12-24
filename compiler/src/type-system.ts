@@ -29248,6 +29248,7 @@ function _ffGetAttrRawValue(
 
 /** Lazy-loaded BS + TAB handles (avoid a static codegen <-> type-system cycle). */
 let _letReparseHandles: {
+  unreadBodyErrors: (bs: unknown, bodyRaw: string, filePath: string, bodyName: string) => Array<{ code: string; baseMessage: string }>;
   splitBlocks: (filePath: string, source: string) => unknown;
   buildAST: (bs: unknown) => { ast?: { nodes?: unknown[] }; errors?: unknown[] };
 } | null = null;
@@ -29381,8 +29382,11 @@ function _loadLetReparseHandles(): NonNullable<typeof _letReparseHandles> {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const bsMod = require("./block-splitter.js") as { splitBlocks: (f: string, src: string) => unknown };
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const tabMod = require("./ast-builder.js") as { buildAST: (bs: unknown) => { ast?: { nodes?: unknown[] }; errors?: unknown[] } };
-  _letReparseHandles = { splitBlocks: bsMod.splitBlocks, buildAST: tabMod.buildAST };
+  const tabMod = require("./ast-builder.js") as {
+    buildAST: (bs: unknown) => { ast?: { nodes?: unknown[] }; errors?: unknown[] };
+    unreadBodyErrors: (bs: unknown, bodyRaw: string, filePath: string, bodyName: string) => Array<{ code: string; baseMessage: string }>;
+  };
+  _letReparseHandles = { splitBlocks: bsMod.splitBlocks, buildAST: tabMod.buildAST, unreadBodyErrors: tabMod.unreadBodyErrors };
   return _letReparseHandles;
 }
 
@@ -29402,6 +29406,9 @@ function _parseColumnLetArrow(
   // §4.17 (S462) — called once per `<script>` / `<style>` element the arrow body
   // holds (markup in an ATTRIBUTE value; decided on the re-parsed nodes).
   onRefusedElement?: (code: string) => void,
+  // S491 — called with the splitter's report when the body holds an element it cannot close
+  // (the author's cell markup would otherwise be replaced by the default render at exit 0).
+  onUnreadBody?: (code: string, message: string) => void,
 ): { rowBindingName: string; slotBody: unknown[] } | null {
   if (!rawLet || typeof rawLet !== "string") return null;
   // Match (<param>) => <body> OR bare <param> => <body>. The body is the
@@ -29421,8 +29428,10 @@ function _parseColumnLetArrow(
   // (caller default-renders) rather than re-parse a non-markup fragment.
   if (!body.startsWith("<")) return null;
   try {
-    const { splitBlocks, buildAST } = _loadLetReparseHandles();
+    const { splitBlocks, buildAST, unreadBodyErrors } = _loadLetReparseHandles();
     const bs = splitBlocks(filePath + "#col-let", body);
+    const unread = unreadBodyErrors(bs, body, filePath, "`:let` slot body")[0];
+    if (unread) onUnreadBody?.(unread.code, unread.baseMessage);
     const tab = buildAST(bs);
     if (onRefusedElement) {
       // The block splitter refuses at its own opener (its marker is not reported
@@ -31038,6 +31047,8 @@ function _processTableForNode(
           `${code}: ` + refusedElementMessage(code, code === "E-STYLE-001" ? "style" : "script", "in a `<column :let={…}>` slot body"),
           (colNode.span as Span | undefined) ?? span,
         ));
+      }, (code, message) => {
+        errors.push(new TSError(code, message, (colNode.span as Span | undefined) ?? span));
       });
       if (parsedLet) {
         rowBindingName = parsedLet.rowBindingName;
