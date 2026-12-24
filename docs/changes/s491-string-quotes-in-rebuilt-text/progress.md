@@ -37,3 +37,4 @@
 - Output comparison: 184 tracked `.scrml` files, no difference but tree paths and the build ids made from them.
 - 337 test files run locally; the files with a failure fail the same tests on the base source.
 - Not fixed, by choice: `@set(…)`, a type field's text, a computed duration (see the table).
+- CI (PR #2433, first run): `security-failable-pack` pinned "22 H1 default literal key" (`{ a = x["variant"] }`) as PASS-DENY / PASS-500 because of this defect. It is PASS on all four sides now: wrong password rejected, right one logs in. Re-pinned.
