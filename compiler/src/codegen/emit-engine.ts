@@ -3101,6 +3101,8 @@ export interface EngineBindingInfo {
   /** A5-7 Wave 2.3 — Compile-time-baked per-engine history-map const
    *  identifier (per §51.0.N). Always populated when `hasHistory === true`. */
   historyMapName?: string;
+  /** The variants of the `for=` enum. */
+  variants?: string[];
 }
 
 /**
@@ -3126,6 +3128,7 @@ export function buildEngineBindingsMap(fileAST: unknown): Map<string, EngineBind
     out.set(meta.varName, {
       varName: meta.varName,
       forType: meta.forType,
+      variants: meta.variants,
       tableName: engineTransitionTableName(meta.varName),
       // B17.4: bind whether this engine has hooks for the write-guard emitter.
       // Lazy-evaluated via engineHasHooks (defined later in this file; the

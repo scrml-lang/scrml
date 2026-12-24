@@ -88,7 +88,13 @@ export function checkEngineWritesInText(js: string, ctx: EmitExprContext): strin
     const name = String(get.arguments[0].value);
     // A message-arm engine decides the plane from a bare variant (§51.0.G.1), which this text does not have.
     if (!has(ctx.engineVarNames, name) || has(ctx.enginesWithMessageArms, name) || call.arguments.length !== 1) return;
+    // Nothing upstream types this text, so a variant the enum lacks keeps the loud TypeError it had; the
+    // checked call would commit it under `rule=*`.
+    const engine = engines?.get(name);
     const inner = historyInner(call.arguments[0]);
+    const target = inner ?? call.arguments[0];
+    if (engine?.variants && target.type === "MemberExpression" && !target.computed && target.object.type === "Identifier" &&
+      target.object.name === engine.forType && !engine.variants.includes(target.property.name)) return;
     const lowered = emitEngineAdvanceCall(
       name, VALUE, has(ctx.enginesWithHooks, name), has(ctx.enginesWithOnTimeout, name), has(ctx.enginesWithIdleWatchdog, name),
       has(ctx.enginesWithInternalRules, name), has(ctx.enginesWithHistory, name), inner !== null,

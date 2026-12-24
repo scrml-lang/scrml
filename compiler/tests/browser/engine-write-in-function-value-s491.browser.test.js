@@ -49,7 +49,7 @@ function mount(source) {
     document.dispatchEvent(new Event("DOMContentLoaded", { bubbles: true }));
   });
   const read = (k) => state[Object.keys(state).find((x) => x === k || x.endsWith(`$${k}`))];
-  return { errors, read };
+  return { errors, read, client };
 }
 
 /** Collect every error a run reports, however it surfaces. */
@@ -100,15 +100,15 @@ const SHAPES = [
   ["REFERENCE: named function", inFn(W)],
   // function values
   ["block arrow", pair(arrow(W))],
-  ["block arrow, bare variant", pair(arrow((v) => `@phase = .${v}`))],
   ["block arrow, two statements", pair(arrow((v) => `@c = false; ${W(v)}`))],
   ["block arrow, a variable", pair(arrow((v) => `const t = Phase.${v}; @phase = t`))],
   ["block arrow, a conditional value", pair(arrow((v) => `@phase = @c ? Phase.${v} : Phase.Idle`))],
-  ["block arrow, .advance", pair(arrow((v) => `@phase.advance(.${v})`))],
+  ["block arrow, .advance", pair(arrow((v) => `@phase.advance(Phase.${v})`))],
   ["block arrow, if / else", pair(arrow((v) => `if (!@c) { @log = "z" } else { ${W(v)} }`))],
   ["block arrow, for-of", pair(arrow((v) => `for (const x of @xs) { ${W(v)} }`))],
   ["block arrow, while", pair(arrow((v) => `let k = 0; while (k < 1) { k = k + 1; ${W(v)} }`))],
-  ["block arrow, match on a number", pair(arrow((v) => `match @xs.length { 1 :> { ${W(v)} } _ :> { @log = "z" } }`))],
+  ["block arrow, the previous statement has no semicolon", pair(arrow((v) => `const f = Phase\n ${W(v)}\n`))],
+  ["block arrow, parenthesised target", pair(arrow((v) => `(@phase) = Phase.${v}`))],
   ["block arrow, comment and line break", pair(arrow((v) => `\n // note\n @phase\n   = Phase.${v}\n`))],
   ["array callback in a handler", pair((v) => `\${@xs.forEach(x => { ${W(v)} })}`)],
   ["timer callback", pair(arrow((v) => `window.setTimeout(() => { ${W(v)} }, 0)`))],
@@ -129,7 +129,7 @@ const SHAPES = [
   // lifted markup
   ["lift row, block arrow", row(arrow(W))],
   ["lift row, expression arrow", row((v) => `\${() => ${W(v)}}`)],
-  ["lift row, .advance", row(arrow((v) => `@phase.advance(.${v})`))],
+  ["lift row, .advance", row(arrow((v) => `@phase.advance(Phase.${v})`))],
   ["lift row, array callback", row((v) => `\${@xs.forEach(y => { ${W(v)} })}`)],
   ["lift in an if", program(`\${ if (@c) { lift <div>${btn("i", arrow(W)("Done"))}${btn("l", arrow(W)("Busy"))}</div> } }`)],
 ];
@@ -191,9 +191,67 @@ describe("the function value's other statements keep their meaning", () => {
     });
   }
 
-  test("a body scrml refuses is refused as in a named function (§7.2.1)", () => {
-    const body = "try { @phase = Phase.Busy } catch (e) { @log = \"z\" }";
-    expect(mount(one(`\${() => { ${body} }}`)).errors).toContain("E-TRY-NOT-IN-SCRML");
-    expect(mount(program(btn("i", "go()"), `function go(){ ${body} }`)).errors).toContain("E-TRY-NOT-IN-SCRML");
+  // Everything in the body that is not an engine write keeps the lowering it has without one.
+  const F = "<f>\n<a> = 1\n</>\n<n> = 0";
+  const KEPT = [
+    ["a compound field", "@f.a = 5; @phase = Phase.Busy; @n = @f.a", 5],
+    ["an IIFE's value", "const r = (() => { @phase = Phase.Busy; return 4 })(); @n = r", 4],
+    ["a non-ASCII name", "const é = 3; @phase = Phase.Busy; @n = é", 3],
+    ["debugger", "debugger; @phase = Phase.Busy; @n = 2", 2],
+    ["a declaration list", "let a = 1, b = 2; @phase = Phase.Busy; @n = a + b", 3],
+    ["var", "var a = 6; @phase = Phase.Busy; @n = a", 6],
+    ["try / catch", 'try { @phase = Phase.Busy; throw new Error("x") } catch (e) { @n = 7 }', 7],
+    ["for in", "for (const k in { a: 1, b: 2 }) { @n = @n + 1 }; @phase = Phase.Busy", 2],
+    ["comments and quotes", "/* } ' */ @phase = Phase.Busy // \" {\n @n = 9\n", 9],
+    ["the write's value", "const r = (@phase = Phase.Busy); @n = r.length", 4],
+    ["an unbraced if", "if (@c) @phase = Phase.Busy; else @phase = Phase.Done; @n = 2", 2],
+  ];
+  for (const [label, body, want] of KEPT) {
+    for (const [where, src] of [
+      ["handler", one(`\${() => { ${body} }}`, F)],
+      ["callback in a named function", program(btn("i", "go()"), `${F}\nfunction go(){ @xs.forEach(x => { ${body} }) }`)],
+    ]) {
+      test(`${label} — ${where}`, async () => {
+        const m = mount(src);
+        expect(m.errors).toEqual([]);
+        expect(await click("#i")).toBe("");
+        expect([m.read("phase"), m.read("log"), m.read("n")]).toEqual(["Busy", "B", want]);
+      });
+    }
+  }
+
+  test("a bare variant in a block arrow stays refused: nothing types it, so `.Nope` could not be", () => {
+    for (const w of ["@phase = .Busy", "@phase = .Nope", "@phase.advance(.Busy)", "@phase.advance(.Nope)"]) {
+      expect(mount(one(`\${() => { ${w} }}`)).errors).not.toEqual([]);
+    }
   });
+
+  test("a handler in a run-once lifted block does not make the block re-render", () => {
+    const { client } = mount(row(arrow(W)));
+    expect(client).not.toContain("_scrml_lift_tgt");
+  });
+});
+
+describe("§51.5 — a machine-bound cell written in a callback or a loop", () => {
+  const M = (b) => `<program>
+type S:enum = { Draft, Sent, Done }
+<engine name=Flow for=S>
+.Draft => .Sent
+.Sent => .Done
+</engine>
+\${ @st: Flow = S.Draft
+function go(){ ${b} } }
+<button id="i" onclick=go()>x</button>
+</program>`;
+  for (const [label, w] of [["callback", (v) => `[1].forEach(x => { @st = S.${v} })`], ["loop", (v) => `for (const x of [1]) { @st = S.${v} }`]]) {
+    test(label, async () => {
+      const bad = mount(M(w("Done")));
+      expect(bad.errors).toEqual([]);
+      expect(await click("#i")).toContain("E-ENGINE-001-RT");
+      expect(bad.read("st")).toBe("Draft");
+      const good = mount(M(w("Sent")));
+      expect(await click("#i")).toBe("");
+      expect(good.read("st")).toBe("Sent");
+    });
+  }
 });
