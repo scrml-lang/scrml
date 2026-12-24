@@ -11,3 +11,4 @@
 - r1: `->` arm ending in a bare regex at a line break is refused again (E-PARSE-001 naming `(/a,b/)`), as on base
 - r1 fuzz found the `i++ / 2` fix re-spells a regex after a block that the old misreading passed through -> `++`/`--` part reverted (fails the required property), pinned by a test
 - r1 fuzz: with `i++ / 2` later in the content a corrected regex could change how much that misreading deletes -> such contents keep the old reading throughout
+- r1 fuzz (fixed generator): two old misreadings can cancel out, so a doubtful `/` LATER in the content matters too -> final rule: the corrections apply only when every `/` in the content is proven, else the content is lexed again with the old reading. This also makes the `i++ / 2` part safe; restored

@@ -1,10 +1,11 @@
 /**
  * g-impl1-regex-after-binary-operator-lexed-as-division-s469 — a `/` after a binary operator opens a
  * regex literal; it used to lex as division, and `"x" + /a,b/.source` compiled to
- * `"x" + / a , b /.source` (a different regex) with no diagnostic.
+ * `"x" + / a , b /.source` (a different regex) with no diagnostic. The reverse: `i++ / 2` is
+ * division, and used to lex as the start of a regex.
  *
- * The rule: such a `/` is a regex only while nothing before it (and no tag-like text anywhere in the
- * content) puts the reading in doubt; otherwise the old reading stands.
+ * The rule: both corrections apply to a content only when every `/` in it is proven (no tag-like text,
+ * no `/` that may open a misread regex); otherwise the whole content keeps the old reading.
  *
  * §1 token streams   §2 division stays division   §3 markup characters are not operators
  * §4 a regex that ends an unterminated line        §5 values of the emitted code
@@ -50,17 +51,12 @@ describe("§1 a `/` after a binary operator opens a regex", () => {
 
 describe("§2 division stays division", () => {
   for (const src of [
-    "a / b / c", "(a + b) / c / d", "x[0] / c / d", "3 / c / d",
+    "i++ / 2 / 3", "i-- / 2 / 3", "i++/2 + j--/4", "a / b / c", "(a + b) / c / d", "x[0] / c / d", "3 / c / d",
     "a > b / c / d", "a - b / c / d", "a * /* x */ b / c / d", "a < b / c && d > e / f",
   ]) test(src, () => expect(regexes(src)).toEqual([]));
-  // KNOWN WRONG, before and after: `i++ / 2` divides, on one line and (SPEC §7.2.2 rule 4, a newline
-  // is whitespace) across a line break; both are read as a regex start, and nothing later is changed.
-  test("a `/` after `i++` is read as it was before", () => {
-    expect(regexes("i++ / 2 / 3")).toEqual(["/ 2 /"]);
+  // KNOWN WRONG, before and after: SPEC §7.2.2 rule 4 (a newline is whitespace) makes this a division too.
+  test("a `/` on the line after `i++` is still read as a regex", () => {
     expect(regexes("i++\n/ 2 / 3")).toEqual(["/ 2 /"]);
-    expect(regexes('const r = i++ / 2; const v = "x" + /a b/.source')).toEqual(["/ 2; const v = \"x\" + /"]);
-    expect(regexes('const v = "x" + /a b/.source; const r = i++ / 2;')).toEqual(["/ 2;"]);
-    expect(regexes('i++ // c\nconst v = "x" + /a b/.source')).toEqual(["/a b/"]);
   });
   test("no closing `/` on the line: not a regex", () => expect(regexes("a - / b\n c / d")).toEqual([]));
 });
@@ -112,7 +108,17 @@ describe("§5 the emitted code computes the written regex", () => {
 }`;
     expect(run(src, "f(4)")).toEqual(["xa,b", 1, 12, 1, 4 / 3, false, true, -3]);
   });
-  // The `if (i++ / 2 > 1) {` misreading passes the block through verbatim; it must keep doing so while
+  test("postfix update then division: twice on a line, and as the end of a call argument", () => {
+    const src = `export function f(k) {
+  let i = 6; let j = 8; const log = [];
+  const r = i++ / 2 + /it's/.source.length + j-- / k;
+  log.push(k > i++ / 2);
+  log.push("kept");
+  return [r, i, j, log];
+}`;
+    expect(run(src, "f(4)")).toEqual([9, 8, 7, [true, "kept"]]);
+  });
+  // The old `if (i++ / 2 > 1) {` misreading passes the block through verbatim; it must keep doing so while
   // a regex statement after a `}` is re-spelled (g-regex-statement-after-block-closer-lexed-as-division).
   test("a regex after a block, inside a head that divides after `i++`, is not re-spelled", () => {
     const src = `export function f(a, b) {
@@ -142,7 +148,14 @@ describe("§6 a regex already misread as division opens nothing later", () => {
   }
   test("nor does a statement-level regex at a line start, or after `assert`", () => {
     expect(regexes(`f()\n/a+/.test(s) &&/=x/.test(s); const v = "x" + /b/.source`)).toEqual(["/=x/"]);
+    expect(regexes(`const v = "x" + /b/.source; f()\n/a+/.test(s) &&/=x/.test(s)`)).toEqual(["/=x/"]);
     expect(regexes(`assert /a+/.test(s)&&/=x/.test(s); const v = "x" + /b/.source`)).toEqual(["/=x/"]);
+  });
+  // The old lexer reads the two quotes as one string and emits the code between them verbatim, which is
+  // right. Correcting only the first regex would leave the second quote unpaired.
+  test("two misreadings that cancel out are both left alone", () => {
+    const src = fn(`  if (a) { log.push(8 / /"/.source.length || 0); }\n  for (let x of [1]) { log.push(x); }\n  /"/.test(a) && log.push("}");`);
+    expect(run(src, 'f("a")')).toEqual([8, 1, "end"]);
   });
 });
 

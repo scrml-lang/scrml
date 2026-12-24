@@ -718,8 +718,10 @@ export function tokenizeAttributes(raw: string, baseOffset: number, baseLine: nu
  * that already appears verbatim in `content` and must not be skipped.
  *
  * `children` — child blocks in source order (from BS output)
+ *
+ * `oldSlashReading` — internal: the second pass of the `doubt` rule below.
  */
-export function tokenizeLogic(content: string, baseOffset: number, baseLine: number, baseCol: number, children: Block[]): Token[] {
+export function tokenizeLogic(content: string, baseOffset: number, baseLine: number, baseCol: number, children: Block[], oldSlashReading = false): Token[] {
   const tokens: Token[] = [];
 
   let pos = 0;
@@ -1018,8 +1020,6 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
   const MARKUP_SHARED_OPS = new Set(['+', '-', '*', '%', '/', '<', '>']);
   /** Text that may be a tag (`<name`, `</`, `/>`), also in the token-joined spelling (`< / p >`). */
   const TAG_LIKE = /<[A-Za-z_$@#!?>:\/]|<\s+\/[\w.:\-\s]*>|\/\s*>/;
-  /** `i++ / 2`: that `/` is misread as the start of a regex (see `isRegexContext`). */
-  const POSTFIX_THEN_SLASH = /(?:\+\+|--)\s*\/(?![/*])/;
   /** Words this lexer reads as identifiers that a statement can follow with an expression. */
   const PREFIX_WORDS = new Set(['assert', 'defer']);
   /** Whitespace and comments. */
@@ -1029,25 +1029,27 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
   const AFTER_REGEX_NEXT_LINE = /(?:[,;)\]}*%]|:(?![:>])|\+(?!\+)|&&|\|\||\?(?!\{)|$)/y;
 
   /**
-   * g-impl1-regex-after-binary-operator-lexed-as-division-s469 — is every reading so far proven?
+   * g-impl1-regex-after-binary-operator-lexed-as-division-s469 — is any `/` reading in this content
+   * not proven?
    *
    * A binary operator needs a right operand, so a `/` after one opens a regex: `"x" + /a,b/.source`
-   * used to lex as division and come out as `/ a , b /`, a different regex, with no diagnostic. But
-   * the same characters occur in markup text and inside a regex this lexer has already misread as
-   * division, and neither can be told from code locally. So a `/` after an operator is a regex only
-   * while nothing is in doubt, and doubt is never cleared (no `;` or line break is a safe place to
-   * clear it: a misread regex can hold one). From the first doubt on, the old reading stands:
-   *   - tag-like text ANYWHERE in this content (after the `/` counts: the content may start inside
-   *     markup text);
+   * used to lex as division and come out as `/ a , b /`, a different regex, with no diagnostic. And
+   * `i++ / 2` divides; it used to open a regex. But the same characters occur in markup text and
+   * inside a regex this lexer misreads as division, and neither can be told from code locally. Old
+   * misreadings can also cancel out (two quotes in two misread regexes pair up as one string), so
+   * correcting only one of them can break a program that worked.
+   *
+   * So the two corrections apply to a content only if EVERY `/` in it is proven. Otherwise the content
+   * is lexed again with the old reading throughout (at most two passes). In doubt:
+   *   - tag-like text anywhere (the content may even start inside markup text);
    *   - a `/` read as division where no value provably precedes it on the same line: after a block
    *     `}` or at a line start it may open a regex (g-regex-statement-after-block-closer-lexed-as-division);
-   *   - a `/` after an operator that `regexOperandHere` does not accept;
-   *   - a `/` after `++` / `--`, anywhere in this content: that misreading can delete the statements
-   *     after it, and how much it deletes depends on the tokens before it.
+   *   - a `/` after an operator that `regexOperandHere` does not accept.
    */
-  let doubt: boolean | null = null; // null: no `/` seen yet, content not scanned
+  let doubt: boolean | null = oldSlashReading || null; // null: no `/` seen yet, content not scanned
+  let corrected = false; // some `/` was not given the old reading
   function inDoubt(): boolean {
-    if (doubt === null) doubt = TAG_LIKE.test(content) || POSTFIX_THEN_SLASH.test(content);
+    if (doubt === null) doubt = TAG_LIKE.test(content);
     return doubt;
   }
 
@@ -1115,12 +1117,12 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     //   or closing ) / ]).
     //
     // Explicit regex-context PUNCT tokens (cannot end a value expression):
-    //   ( [ { , ; ! ~ & | ^ ? : =   and every OPERATOR token
+    //   ( [ { , ; ! ~ & | ^ ? : =   and every OPERATOR token except `++` / `--`
     // Explicit division-context PUNCT/KEYWORD tokens (end a value expression):
     //   ) ]   and value keywords: true false null undefined this
     // Single-char binary operators (+ - * % / < >): a `/` after one cannot be
     //   division, but the same characters also occur in markup, so it opens
-    //   a regex only while nothing is in doubt (`inDoubt`).
+    //   a regex only when nothing is in doubt (`inDoubt`).
     const REGEX_PUNCT = new Set(['(', '[', '{', ',', ';', '!', '~', '&', '|', '^', '?', ':', '=']);
     const REGEX_KEYWORDS = new Set([
       'return', 'typeof', 'void', 'delete', 'in', 'instanceof',
@@ -1163,14 +1165,22 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       if (t.kind === 'PUNCT' && t.text === ']') return divides(t);
       // Regex context: explicit operator/punctuation whitelist
       if (t.kind === 'PUNCT' && REGEX_PUNCT.has(t.text)) return true;
-      // KNOWN WRONG: `i++ / 2` divides, but is read as the start of a regex. Correcting it alone
-      // re-spells code this misreading passes through verbatim (a regex statement after a block `}`
-      // later on), so it waits for g-regex-statement-after-block-closer-lexed-as-division.
-      if (t.kind === 'OPERATOR' && (t.text === '++' || t.text === '--')) doubt = true;
+      // A `++` / `--` on the same line is a POSTFIX update (`i++ / 2`): it ends a value, so the
+      // `/` divides (a prefix `++/re/` is an early error). In doubt, or across a line break (where
+      // SPEC §7.2.2 rule 4 divides too), the old reading, a regex, stands.
+      if (t.kind === 'OPERATOR' && (t.text === '++' || t.text === '--')) {
+        divides(t);
+        if (mayBeProseLine) doubt = true;
+        if (inDoubt()) return true;
+        corrected = true;
+        return false;
+      }
       if (t.kind === 'OPERATOR') return true;  // => == != += etc.
       if (t.kind === 'PUNCT' && MARKUP_SHARED_OPS.has(t.text)) {
         if (!inDoubt() && !regexOperandHere(t)) doubt = true;
-        return !inDoubt();
+        if (inDoubt()) return false;
+        corrected = true;
+        return true;
       }
       if (t.kind === 'KEYWORD' && REGEX_KEYWORDS.has(t.text)) return true;
       // Anything else (e.g. TILDE, BLOCK_REF, `}`, `.`) → division context, unproven
@@ -1523,6 +1533,8 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     // Anything else: skip (not a recognized token)
     advance();
   }
+
+  if (doubt && corrected) return tokenizeLogic(content, baseOffset, baseLine, baseCol, children, true);
 
   tokens.push(makeToken("EOF", "", absOff(), absOff(), line, col));
   // §18.2 — demote `match` KEYWORD → IDENT wherever it is not a real
