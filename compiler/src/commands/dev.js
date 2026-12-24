@@ -23,10 +23,11 @@
  * the reload stream is stable across child respawns.
  */
 
-import { statSync, readdirSync, watch, writeFileSync, rmSync, readFileSync } from "fs";
+import { statSync, readdirSync, watch, writeFileSync, rmSync, readFileSync, realpathSync } from "fs";
 import { tmpdir } from "os";
 import { resolve, dirname, join, basename, relative } from "path";
 import { compileScrml, scanDirectory, findOutputFiles, toPosixSpecifier } from "../api.js";
+import { resolveModulePathNative } from "../module-resolver.js";
 import { moduleFormatNotices } from "./module-format-notice.js";
 import { stripRedundantCode } from "./diagnostic-format.js";
 import { selectRequestOnion, formatOnionConflict } from "./select-request-onion.js";
@@ -657,6 +658,99 @@ export function compileThrowDiagnostic(err) {
 }
 
 /**
+ * Stat snapshot of one source. `null` means absent/unreadable — a real
+ * state (the deleted half of delete→restore), not an error.
+ *
+ * `ctimeMs` is in the tuple deliberately (S346 review F1). {mtimeMs,size,ino}
+ * alone is EVASIBLE: an in-place same-length write followed by
+ * `utimesSync(f, atime, mtime)` restores mtime EXACTLY (measured:
+ * 1786895065901.5632 both sides, same size, same inode) and the edit is then
+ * served STALE at 200 — the silent class #518 closed, reintroduced. POSIX
+ * exposes no API to set ctime, and any content or metadata write moves it
+ * (the same probe: ctime 1786895065901.5632 -> 1786895065942.566), so adding
+ * it closes the evasion by construction rather than by enumerating writers.
+ *
+ * @param {string} file absolute path
+ * @returns {{ mtimeMs: number, ctimeMs: number, size: number, ino: number } | null}
+ */
+function snapshotOf(file) {
+  try {
+    const st = statSync(file);
+    return { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: Number(st.ino) || 0 };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Do two stat snapshots describe different file states? Present<->absent counts
+ * (delete AND restore both recompile); so does a new inode with identical
+ * mtime/size (atomic save).
+ *
+ * @param {ReturnType<typeof snapshotOf>} prev
+ * @param {ReturnType<typeof snapshotOf>} cur
+ * @returns {boolean}
+ */
+function snapshotsDiffer(prev, cur) {
+  if (prev === null || cur === null) return prev !== cur;
+  return prev.mtimeMs !== cur.mtimeMs || prev.ctimeMs !== cur.ctimeMs
+    || prev.size !== cur.size || prev.ino !== cur.ino;
+}
+
+/**
+ * The baseline of a watched file whose state before the compile is not known.
+ * NaN equals nothing, so the next sweep reports the file changed (once: the
+ * sweep then records the real snapshot).
+ */
+const UNPROVEN_SNAPSHOT = Object.freeze({ mtimeMs: NaN, ctimeMs: NaN, size: NaN, ino: NaN });
+
+/** A quoted relative path: every import form of a `.scrml` or `.js` source has one. */
+const RELATIVE_SPECIFIER_RE = /(["'])(\.\.?\/[^"'\r\n]+)\1/g;
+
+/**
+ * Snapshot the files a compile is ABOUT to read (issue #2333).
+ *
+ * The compile is what discovers imports and copied client helpers, so their
+ * watch baselines used to be taken after it. An edit saved in between was then
+ * part of the baseline but not of the bundle, and no later sweep saw a change.
+ * This walks the same files first, taking each snapshot BEFORE reading the file:
+ * any later edit differs from the baseline, whatever the clock or the file's
+ * mtime says. (Comparing a file's timestamps with the compile's start time would
+ * depend on timestamp granularity, on the file server's clock, and on tools that
+ * keep an old mtime.)
+ *
+ * The walk follows every quoted relative path, which is a superset of the real
+ * imports: an extra entry costs one stat and is not watched. A file the compile
+ * reports that is NOT here gets `UNPROVEN_SNAPSHOT`, i.e. one extra compile,
+ * never a missed edit.
+ *
+ * @param {string[]} inputFiles
+ * @returns {Map<string, ReturnType<typeof snapshotOf>>} keyed like the watch set
+ */
+export function snapshotCompileInputs(inputFiles) {
+  const baseline = new Map();
+  const queue = [...(inputFiles || [])];
+  for (let i = 0; i < queue.length; i++) {
+    let file = queue[i];
+    if (!/\.(?:scrml|js|mjs)$/.test(file)) continue;
+    if (!file.endsWith(".scrml")) {
+      // The compile reports a copied helper by its real path (api.js
+      // createClientHelperRelocator); use the same key.
+      try { file = realpathSync.native(file); } catch { /* absent: keep the name */ }
+    }
+    const key = toPosixSpecifier(file);
+    if (baseline.has(key)) continue;
+    baseline.set(key, snapshotOf(file));
+    let source;
+    try { source = readFileSync(file, "utf8"); } catch { continue; }
+    for (const m of source.matchAll(RELATIVE_SPECIFIER_RE)) {
+      queue.push(resolveModulePathNative(m[2], file));
+    }
+  }
+  return baseline;
+}
+
+/**
  * Run a single compilation pass.
  *
  * Contract (S346, g-dev-compile-throw-fail-open): `runOnce` NEVER throws. A
@@ -671,6 +765,7 @@ export function compileThrowDiagnostic(err) {
  * longer compiled — fail-OPEN, the exact class #518 closed, one path over.
  *
  * @param {object} opts
+ * @param {object} [gatheredOut]  receives `files`, `helpers` and the pre-compile `baseline`
  * @returns {{ success: boolean, outputDir: string }}
  */
 function runOnce(opts, gatheredOut) {
@@ -682,6 +777,9 @@ function runOnce(opts, gatheredOut) {
   for (const line of moduleFormatNotices(moduleFormat, embedRuntime)) {
     console.error(line);
   }
+
+  // Must precede the compile's first read — see snapshotCompileInputs.
+  if (gatheredOut) gatheredOut.baseline = snapshotCompileInputs(inputFiles);
 
   let result;
   try {
@@ -1963,7 +2061,7 @@ export async function runDev(args) {
   // Initial compile
   console.log(`scrml dev — compiling ${opts.inputFiles.length} file(s)...`);
   const gatheredOut = { files: [] };
-  const { outputDir } = runOnce(opts, gatheredOut);
+  const { success: initialSuccess, outputDir } = runOnce(opts, gatheredOut);
 
   // Resolve the serve directory the same way the server does.
   const serveDir = outputDir || join(dirname(opts.inputFiles[0]), "dist");
@@ -2158,46 +2256,15 @@ export async function runDev(args) {
   let oldestPendingEventAt = 0;
 
   /**
-   * Stat snapshot of one source. `null` means absent/unreadable — a real
-   * state (the deleted half of delete→restore), not an error.
-   *
-   * `ctimeMs` is in the tuple deliberately (S346 review F1). {mtimeMs,size,ino}
-   * alone is EVASIBLE: an in-place same-length write followed by
-   * `utimesSync(f, atime, mtime)` restores mtime EXACTLY (measured:
-   * 1786895065901.5632 both sides, same size, same inode) and the edit is then
-   * served STALE at 200 — the silent class #518 closed, reintroduced. POSIX
-   * exposes no API to set ctime, and any content or metadata write moves it
-   * (the same probe: ctime 1786895065901.5632 -> 1786895065942.566), so adding
-   * it closes the evasion by construction rather than by enumerating writers.
-   *
-   * @param {string} file absolute path
-   * @returns {{ mtimeMs: number, ctimeMs: number, size: number, ino: number } | null}
-   */
-  function snapshotOf(file) {
-    try {
-      const st = statSync(file);
-      return { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: Number(st.ino) || 0 };
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Did `file` change since its recorded snapshot? Present↔absent counts as a
-   * change (delete AND restore both recompile); so does a new inode with
-   * identical mtime/size (atomic save). Updates the snapshot when changed so
-   * one edit is one recompile, not an event-storm of them.
+   * Did `file` change since its recorded snapshot? Updates the snapshot when
+   * changed so one edit is one recompile, not an event-storm of them.
    *
    * @param {string} file absolute path
    * @returns {boolean}
    */
   function snapshotChanged(file) {
-    const prev = fileSnapshots.get(file);
     const cur = snapshotOf(file);
-    const changed = (prev === null || prev === undefined) !== (cur === null)
-      || (prev != null && cur !== null
-          && (prev.mtimeMs !== cur.mtimeMs || prev.ctimeMs !== cur.ctimeMs
-              || prev.size !== cur.size || prev.ino !== cur.ino));
+    const changed = snapshotsDiffer(fileSnapshots.get(file) ?? null, cur);
     if (changed) fileSnapshots.set(file, cur);
     return changed;
   }
@@ -2235,16 +2302,48 @@ export async function runDev(args) {
   }
 
   /**
-   * Register one source file for change detection: record its stat snapshot
-   * and make sure its containing directory is watched. Idempotent.
+   * Register one source file for change detection: record its PRE-COMPILE
+   * snapshot and make sure its containing directory is watched. Idempotent.
    *
-   * @param {string} file absolute `.scrml` path (POSIX-canonical)
+   * @param {string} file absolute path (POSIX-canonical)
+   * @param {Map<string, object | null>} baseline  from snapshotCompileInputs
+   * @returns {boolean} whether the file was newly registered
    */
-  function watchFile(file) {
-    if (watchedFiles.has(file)) return;
+  function watchFile(file, baseline) {
+    if (watchedFiles.has(file)) return false;
     watchedFiles.add(file);
-    fileSnapshots.set(file, snapshotOf(file));
+    fileSnapshots.set(file, baseline.has(file) ? baseline.get(file) : UNPROVEN_SNAPSHOT);
     watchDir(dirname(file));
+    return true;
+  }
+
+  /**
+   * Extend the watch set with what one compile pass read. The caller must sweep
+   * after a `true` return: an edit saved between the compile's read of a new file
+   * and its registration here produced no event, only a snapshot difference.
+   *
+   * @param {{ files: string[], helpers?: string[], baseline: Map<string, object | null> }} gathered
+   * @param {boolean} success  whether that pass compiled
+   * @returns {boolean} whether any file was newly registered
+   */
+  function watchGathered(gathered, success) {
+    let added = false;
+    for (const f of deriveWatchFiles(opts, gathered.files)) {
+      if (watchFile(f, gathered.baseline)) added = true;
+    }
+    // S440 item 16 — copied client helpers ride the same stat sweep.
+    for (const h of gathered.helpers || []) {
+      if (watchFile(toPosixSpecifier(h), gathered.baseline)) added = true;
+    }
+    if (!success) {
+      // A failed pass may not report a file that was missing while it ran (e.g. the
+      // delete half of a save). If such a file has changed since, watch it too.
+      for (const [f, before] of gathered.baseline) {
+        if (watchedFiles.has(f) || !snapshotsDiffer(before, snapshotOf(f))) continue;
+        if (watchFile(f, gathered.baseline)) added = true;
+      }
+    }
+    return added;
   }
 
   function scheduleRecompile(_eventType, _filename) {
@@ -2309,10 +2408,8 @@ export async function runDev(args) {
     // BUG-1 fix: a recompile may have pulled in NEW imports. Because we now
     // watch individual files (not dirs), we can start watches on the newly
     // gathered sources immediately — no restart needed.
-    for (const f of deriveWatchFiles(opts, recomputeGathered.files)) {
-      watchFile(f);
-    }
-    for (const h of recomputeGathered.helpers || []) watchFile(toPosixSpecifier(h));
+    // Their sweep goes through the debounce so it cannot recurse into this one.
+    if (watchGathered(recomputeGathered, success)) scheduleRecompile();
     if (success) {
       // #724: respawn the app child so the recompiled server bundle (and its whole
       // cross-file server graph) is re-evaluated in a fresh process. The parent's
@@ -2349,13 +2446,13 @@ export async function runDev(args) {
     }
   }
 
-  // Register each gathered source file (entry + transitive imports): one
-  // stat snapshot per file + one non-recursive watch per distinct directory.
-  for (const file of deriveWatchFiles(opts, gatheredOut.files)) {
-    watchFile(file);
-  }
-  // S440 item 16 — copied client helpers ride the same stat sweep.
-  for (const h of gatheredOut.helpers || []) watchFile(toPosixSpecifier(h));
+  // Register each gathered source file (entry + transitive imports + copied
+  // helpers): one snapshot per file + one non-recursive watch per distinct
+  // directory. Then sweep once, with the watchers live: this picks up an edit
+  // saved during the startup compile or the app child's start (issue #2333), and
+  // is silent when nothing changed.
+  watchGathered(gatheredOut, initialSuccess);
+  sweepAndRecompile();
 
   // Keep process alive (server already does this, but be explicit)
   await new Promise(() => {});
