@@ -124,6 +124,36 @@ describe("a C-style `for` header keeps its strings", () => {
   }
 });
 
+describe("a server call in a template of a C-style `for` head, in a `when` body, is awaited", () => {
+  // Refused before S491 (E-IMPL1-ACTION-NOT-AWAITED): the head's parts were unreadable.
+  for (const [pw, out] of [["wrong", "OUT"], ["secret", "IN"]]) {
+    test(`${pw} password`, async () => {
+      const src = `<program db="sqlite:./app.db">
+<schema>
+  ?{\`CREATE TABLE n (id INTEGER PRIMARY KEY, v TEXT)\`}
+</schema>
+<db src="app.db" tables="n"></db>
+\${
+  server function isOk(p) {
+    let rows = ?{\`SELECT * FROM n\`}.all().length
+    return p == "secret"
+  }
+  function login() { @pw = "${pw}" }
+}
+<pw> = ""
+<msg> = "OUT"
+<button onclick=login()>go</button>
+\${ when @pw changes { for (let i = 0; \`\${isOk(@pw)}\` == "true" && i < 1; i++) { @msg = "IN" } } }
+<p id="o">\${@msg}</p>
+</program>
+`;
+      expect(errorsOf(src)).toEqual([]);
+      const r = await runServer(src, { serverDb: { n: [{ id: 1, v: "a" }] }, input: [{ click: "button" }, { wait: "settle" }] });
+      expect(r.body.querySelector("#o").textContent).toBe(out);
+    });
+  }
+});
+
 describe("a computed index-write key is the key the same expression reads", () => {
   // [expression, the key it names]
   const KEYS = [
