@@ -3,7 +3,7 @@ import { rewriteReactiveRefs, rewriteExprArrowBody } from "./rewrite.js";
 import { guardedAttrWrite, wrapUrlGuard, type AttrWriteGuard } from "./url-attr-guard.ts";
 import { rewriteBlockBody, emitMatchExpr, emitIfValueExpr, hasFailableMatchStamp, type EngineRewriteCtx } from "./emit-control-flow.ts";
 import { emitHandlerStatementList } from "./emit-logic.ts";
-import { emitExprField, reparseRequestRefEscapeHatch, withBoundaryCatchSite, boundaryChecksEmittedCount } from "./emit-expr.ts";
+import { emitExprField, lowerCheckedCellText, reparseRequestRefEscapeHatch, withBoundaryCatchSite, boundaryChecksEmittedCount } from "./emit-expr.ts";
 import { parseExprToNode } from "../expression-parser.ts";
 import {
   maybeLowerCancelTimerCallRef,
@@ -881,7 +881,10 @@ export function emitEventWiring(ctx: CompileContext, fnNameMap: Map<string, stri
             ...engineExprCtxExtras,
           });
         } else {
-          handlerExpr = rewriteExprArrowBody(binding.handlerExpr, undefined);
+          // s491 — a handler written inside a component reaches here as text; one that writes an
+          // engine cell still needs the engine's `rule=` check (§51.0.F).
+          handlerExpr = lowerCheckedCellText(binding.handlerExpr, { mode: "client", ...engineExprCtxExtras })
+            ?? rewriteExprArrowBody(binding.handlerExpr, undefined);
         }
       } else {
         // Case C: Plain expression or statement body. Rewrite and wrap.
@@ -1102,7 +1105,7 @@ export function emitEventWiring(ctx: CompileContext, fnNameMap: Map<string, stri
       // Args from the parser are raw expression strings (e.g. '"apple"', 'userId', '9.99').
       // Object args with .kind need special handling.
       const argsStr = (handlerArgs ?? []).map((a: unknown, idx: number) => {
-        if (typeof a === "string") return emitExprField(_argNodes?.[idx], a, { mode: "client" });
+        if (typeof a === "string") return emitExprField(_argNodes?.[idx], a, { mode: "client", ...engineExprCtxExtras });
         const node = a as Record<string, unknown>;
         if (node && node.kind === "string-literal") return JSON.stringify(node.value);
         if (node && node.kind === "number-literal") return String(node.value);

@@ -12,11 +12,11 @@ import { REFUSED_SERVER_TEXT } from "./server-text-guard.ts";
 import { bareBlockText, bareBlockSequenceTexts, PROBE_BODY_OFFSET } from "../validators/defer-structure.ts";
 import { armBlockStatementsDetailed } from "../arm-body-statements.ts";
 import { isWholeBraceBlock } from "../brace-pair.ts";
-import { emitIfStmt, emitForStmt, emitWhileStmt, emitDoWhileStmt, emitBreakStmt, emitContinueStmt, emitTryStmt, emitDeferScope, emitDeferRegistration, emitMatchExpr, emitMatchStmt, emitMultiScrutineeMatchInline, emitSwitchStmt, rewriteBlockBody, splitMultiArmString, parseMatchArm, matchArmInlineToMatchArm, emitVariantBindingPrelude, matchSubjectCtx, hasPayloadBindingOrTaggedVariant, getMatchSubjectVariantFields, pushWholeErrorBinder, popWholeErrorBinder, isMatchSubjectFailable, getErrorVariantFieldSchema, getEnumVariantFieldSchema, CPS_AMBIENT_ERROR_VARIANTS, planPayloadBinders, parseBindingList, emitTypedArmResultCtor, matchArmBlockToMatchArm, collectIfChainCond, isFailableOkMatch, isSqlFailableMatch, matchScrutineeHandlesSql, enterSqlErrorSchema, exitSqlErrorSchema, emitMatchTagDiscriminator, getVariantFieldSchema, armCondition, givenGuardToMatchArm, stampPropagateOperand, leaveStmtFromArmText, nestedMatchFromArmText, propagateOperandOfArmText, structureServerArm, emitArmValue, emitObjectLiteralArm, hostAsyncFacts, type MatchArm, type SubjectVariantFields } from "./emit-control-flow.ts";
+import { emitIfStmt, emitForStmt, emitWhileStmt, emitDoWhileStmt, emitBreakStmt, emitContinueStmt, emitTryStmt, emitDeferScope, emitDeferRegistration, emitMatchExpr, emitMatchStmt, emitMultiScrutineeMatchInline, emitSwitchStmt, rewriteBlockBody, splitMultiArmString, parseMatchArm, matchArmInlineToMatchArm, emitVariantBindingPrelude, matchSubjectCtx, hasPayloadBindingOrTaggedVariant, getMatchSubjectVariantFields, pushWholeErrorBinder, popWholeErrorBinder, isMatchSubjectFailable, getErrorVariantFieldSchema, getEnumVariantFieldSchema, CPS_AMBIENT_ERROR_VARIANTS, planPayloadBinders, parseBindingList, emitTypedArmResultCtor, matchArmBlockToMatchArm, collectIfChainCond, isFailableOkMatch, isSqlFailableMatch, matchScrutineeHandlesSql, enterSqlErrorSchema, exitSqlErrorSchema, emitMatchTagDiscriminator, getVariantFieldSchema, armCondition, givenGuardToMatchArm, stampPropagateOperand, leaveStmtFromArmText, nestedMatchFromArmText, propagateOperandOfArmText, structureServerArm, emitArmValue, emitObjectLiteralArm, hostAsyncFacts, hostEngineFacts, type MatchArm, type SubjectVariantFields } from "./emit-control-flow.ts";
 import { isDestructurePattern, nameOrPatternText, topLevelVariantKeyOf, variantDestructureSource } from "./emit-destructure-pattern.ts";
 import type { DefaultLowerer } from "./emit-destructure-pattern.ts";
 import { markDeclaredImmutable, markDeclaredMutable, tildeDeclIsRebind, clearLiftScope } from "./declared-name-marks.ts";
-import { emitLiftExpr, emitCreateElementFromMarkup, emitMarkupValueExpr, forHeadKeyword, loopBodyDeclaredNames } from "./emit-lift.js";
+import { emitLiftExpr, emitCreateElementFromMarkup, emitMarkupValueExpr, forHeadKeyword, loopBodyDeclaredNames, buildLiftEngineCtxFromExtras } from "./emit-lift.js";
 import { extractReactiveDeps, extractReactiveDepsFromExprNode, extractReactiveDepsTransitive, isMapTypeAnnotation, type FunctionBodyRegistry } from "./reactive-deps.ts";
 import { emitStringFromTree, parseExprToNode, blankLiteralTextInSource } from "../expression-parser.ts";
 import { templateInterpolationPayloads } from "../interpolation-extent.ts";
@@ -1925,7 +1925,46 @@ function _logicOptsFromExprCtx(ctx: EmitExprContext): EmitLogicOpts {
     clientAsyncFnNames: ctx.clientAsyncFnNames ?? undefined,
     clientAsyncBody: ctx.clientAsyncBody ?? undefined,
     syncPeerCalls: ctx.syncPeerCalls ?? undefined,
+    // s491 (§51.0.F / §51.0.G) — the cell facts travel too. An event-handler context is built
+    // from these fields alone (no `logicOpts`), and a function value lowered from it wrote an
+    // engine cell without the engine's `rule=` check. Client only: a server context keeps
+    // exactly the options it had.
+    ...(ctx.mode === "server" ? {} : {
+      derivedNames: ctx.derivedNames ?? undefined,
+      synthCellKeys: ctx.synthCellKeys ?? undefined,
+      mapVarNames: ctx.mapVarNames ?? undefined,
+      setVarNames: ctx.setVarNames ?? undefined,
+      orderedMapVarNames: ctx.orderedMapVarNames ?? undefined,
+      requestIds: ctx.requestIds ?? undefined,
+      engineBindings: ctx.engineBindings ?? undefined,
+      engineVarNames: ctx.engineVarNames ?? undefined,
+      enginesWithHooks: ctx.enginesWithHooks ?? undefined,
+      enginesWithOnTimeout: ctx.enginesWithOnTimeout ?? undefined,
+      enginesWithIdleWatchdog: ctx.enginesWithIdleWatchdog ?? undefined,
+      enginesWithInternalRules: ctx.enginesWithInternalRules ?? undefined,
+      enginesWithHistory: ctx.enginesWithHistory ?? undefined,
+      enginesWithMessageArms: ctx.enginesWithMessageArms ?? undefined,
+      engineMessageVariants: ctx.engineMessageVariants ?? undefined,
+    }),
   } as EmitLogicOpts;
+}
+
+/**
+ * s491 (§51.0.F "Direct write enforcement", §51.0.G) — does this function VALUE's text write a
+ * cell whose transitions are checked: `@e = …` / `@e.advance(…)` for an engine cell, or a write
+ * to a legacy machine-bound cell? A routing test only: it picks which lowering runs, never what
+ * is emitted, so a match inside a string or comment is harmless (the tree lowering is the one a
+ * named function's body gets).
+ */
+export function fnValueWritesCheckedCell(raw: string, ctx: EmitExprContext): boolean {
+  if (!raw.includes("@")) return false;
+  const machines = (ctx.logicOpts as EmitLogicOpts | undefined)?.machineBindings;
+  const gap = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
+  const re = new RegExp(String.raw`@([A-Za-z_$][\w$]*)${gap}(?:=(?![=>])|\??\.${gap}advance\b)`, "g");
+  for (const m of raw.matchAll(re)) {
+    if (ctx.engineBindings?.has(m[1]) || ctx.engineVarNames?.has(m[1]) || machines?.has(m[1])) return true;
+  }
+  return false;
 }
 
 /**
@@ -2011,8 +2050,17 @@ export function emitServerFnValue(hatchNode: unknown, ctx: EmitExprContext, opts
     return REFUSED_SERVER_TEXT;
   }
   const base = _logicOptsFromExprCtx(ctx);
-  const declared = new Set<string>([...((base.declaredNames as Set<string> | undefined) ?? []), ...emittedParams.names]);
+  const declared = new Set<string>([
+    ...((base.declaredNames as Set<string> | undefined) ?? []),
+    // s491 — an enclosing expression arrow's parameters are only in the expression context.
+    ...(ctx.mode === "server" ? [] : ctx.declaredNames ?? []),
+    ...emittedParams.names,
+  ]);
   if (fnName) declared.add(fnName.trim());
+  // s491 — a client value's keywordless `n = n + 1` whose `n` no known scope declares: a file-level
+  // `let` is not in `declaredNames`, and reading it as a new local emitted `const n = n + 1` (a
+  // ReferenceError). Keep it an assignment, as the text lowering this replaces wrote it.
+  if (ctx.mode !== "server" && !opts.async) for (const n of assignedNamesIn(r.stmts)) declared.add(n);
   const lines = emitLogicBody(r.stmts, {
     ...base,
     boundary: ctx.mode === "server" ? "server" : "client", // S466 r7 — the client copy of an async binding (MED-C) too
@@ -2031,6 +2079,22 @@ export function emitServerFnValue(hatchNode: unknown, ctx: EmitExprContext, opts
   const inner = lines.map((l: string) => "  " + l).join("\n");
   const asyncKw = opts.async ? "async " : "";
   return fnM ? `${asyncKw}${head} {\n${inner}\n}` : `${asyncKw}${head} => {\n${inner}\n}`;
+}
+
+/** s491 — every name a keywordless `name = expr` statement in `stmts` assigns (any depth). */
+function assignedNamesIn(stmts: unknown): Set<string> {
+  const out = new Set<string>();
+  const seen = new Set<unknown>();
+  const walk = (n: unknown): void => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const c of n) walk(c); return; }
+    const d = n as { kind?: unknown; name?: unknown; _bareAssign?: unknown };
+    if ((d.kind === "tilde-decl" || d._bareAssign) && typeof d.name === "string") out.add(d.name);
+    for (const key of Object.keys(n)) if (key !== "span") walk((n as Record<string, unknown>)[key]);
+  };
+  walk(stmts);
+  return out;
 }
 
 /** S465 r6 — the first `match` in `stmts` whose arms name enum variants (`.X`, `T::X`, `T.X(`), or null. */
@@ -4464,6 +4528,8 @@ function _emitLogicNode(node: any, opts: EmitLogicOpts): string {
         ...(opts.enginesWithIdleWatchdog ? { enginesWithIdleWatchdog: opts.enginesWithIdleWatchdog } : {}),
         ...(opts.enginesWithInternalRules ? { enginesWithInternalRules: opts.enginesWithInternalRules } : {}),
         ...(opts.enginesWithHistory ? { enginesWithHistory: opts.enginesWithHistory } : {}),
+        // s491 — a legacy machine-bound write inside the loop keeps its transition guard, as in an `if`.
+        ...(opts.machineBindings ? { machineBindings: opts.machineBindings } : {}),
         ...(opts.enginesWithMessageArms ? { enginesWithMessageArms: opts.enginesWithMessageArms } : {}),
         ...(opts.engineMessageVariants ? { engineMessageVariants: opts.engineMessageVariants } : {}),
         ...(opts.requestIds ? { requestIds: opts.requestIds } : {}),
@@ -4478,12 +4544,12 @@ function _emitLogicNode(node: any, opts: EmitLogicOpts): string {
       // R25-Bug-42 (S138): thread `boundary` so SQL-bearing yield/return
       // statements inside the loop body emit via the server case "sql" path
       // when the enclosing fn is server-bound.
-      return emitWhileStmt(node, { declaredNames: opts.declaredNames, insideFunctionBody: opts.insideFunctionBody, returnExitsWrapper: opts.returnExitsWrapper, boundary: opts.boundary, channelOwnedCells: opts.channelOwnedCells, serverCellWrites: opts.serverCellWrites, serverFnNames: opts.serverFnNames, /* s441 F4 — the host-async flag travels WITH serverFnNames (the S239-F4 if-hop fix, missed on the while/do-while hops) */ ...hostAsyncFacts(opts), serverFnPeerAliasNames: opts.serverFnPeerAliasNames, serverFnPeerDispatchObjs: opts.serverFnPeerDispatchObjs, syncPeerCalls: opts.syncPeerCalls, ...(opts.asyncRouteMap ? { asyncRouteMap: opts.asyncRouteMap, asyncCalleeMap: opts.asyncCalleeMap, asyncExportRegistry: opts.asyncExportRegistry, asyncFilePath: opts.asyncFilePath } : {}), ...(opts.requestIds ? { requestIds: opts.requestIds } : {}), ...(opts.mapVarNames ? { mapVarNames: opts.mapVarNames } : {}), ...(opts.setVarNames ? { setVarNames: opts.setVarNames } : {}), ...(opts.orderedMapVarNames ? { orderedMapVarNames: opts.orderedMapVarNames } : {}), ...(opts.localMapVarNames ? { localMapVarNames: opts.localMapVarNames } : {}), ...(opts.localSetVarNames ? { localSetVarNames: opts.localSetVarNames } : {}), ...(opts.localOrderedMapVarNames ? { localOrderedMapVarNames: opts.localOrderedMapVarNames } : {}) });
+      return emitWhileStmt(node, { declaredNames: opts.declaredNames, insideFunctionBody: opts.insideFunctionBody, returnExitsWrapper: opts.returnExitsWrapper, boundary: opts.boundary, channelOwnedCells: opts.channelOwnedCells, serverCellWrites: opts.serverCellWrites, serverFnNames: opts.serverFnNames, /* s441 F4 — the host-async flag travels WITH serverFnNames (the S239-F4 if-hop fix, missed on the while/do-while hops) */ ...hostAsyncFacts(opts), ...hostEngineFacts(opts), serverFnPeerAliasNames: opts.serverFnPeerAliasNames, serverFnPeerDispatchObjs: opts.serverFnPeerDispatchObjs, syncPeerCalls: opts.syncPeerCalls, ...(opts.asyncRouteMap ? { asyncRouteMap: opts.asyncRouteMap, asyncCalleeMap: opts.asyncCalleeMap, asyncExportRegistry: opts.asyncExportRegistry, asyncFilePath: opts.asyncFilePath } : {}), ...(opts.requestIds ? { requestIds: opts.requestIds } : {}), ...(opts.mapVarNames ? { mapVarNames: opts.mapVarNames } : {}), ...(opts.setVarNames ? { setVarNames: opts.setVarNames } : {}), ...(opts.orderedMapVarNames ? { orderedMapVarNames: opts.orderedMapVarNames } : {}), ...(opts.localMapVarNames ? { localMapVarNames: opts.localMapVarNames } : {}), ...(opts.localSetVarNames ? { localSetVarNames: opts.localSetVarNames } : {}), ...(opts.localOrderedMapVarNames ? { localOrderedMapVarNames: opts.localOrderedMapVarNames } : {}) });
 
     case "do-while-stmt":
       // R25-Bug-42 (S138): thread `boundary` so SQL-bearing yield/return
       // statements inside the loop body emit via the server case "sql" path.
-      return emitDoWhileStmt(node, { declaredNames: opts.declaredNames, insideFunctionBody: opts.insideFunctionBody, returnExitsWrapper: opts.returnExitsWrapper, boundary: opts.boundary, channelOwnedCells: opts.channelOwnedCells, serverCellWrites: opts.serverCellWrites, serverFnNames: opts.serverFnNames, /* s441 F4 — the host-async flag travels WITH serverFnNames (the S239-F4 if-hop fix, missed on the while/do-while hops) */ ...hostAsyncFacts(opts), serverFnPeerAliasNames: opts.serverFnPeerAliasNames, serverFnPeerDispatchObjs: opts.serverFnPeerDispatchObjs, syncPeerCalls: opts.syncPeerCalls, ...(opts.asyncRouteMap ? { asyncRouteMap: opts.asyncRouteMap, asyncCalleeMap: opts.asyncCalleeMap, asyncExportRegistry: opts.asyncExportRegistry, asyncFilePath: opts.asyncFilePath } : {}), ...(opts.requestIds ? { requestIds: opts.requestIds } : {}), ...(opts.mapVarNames ? { mapVarNames: opts.mapVarNames } : {}), ...(opts.setVarNames ? { setVarNames: opts.setVarNames } : {}), ...(opts.orderedMapVarNames ? { orderedMapVarNames: opts.orderedMapVarNames } : {}), ...(opts.localMapVarNames ? { localMapVarNames: opts.localMapVarNames } : {}), ...(opts.localSetVarNames ? { localSetVarNames: opts.localSetVarNames } : {}), ...(opts.localOrderedMapVarNames ? { localOrderedMapVarNames: opts.localOrderedMapVarNames } : {}) });
+      return emitDoWhileStmt(node, { declaredNames: opts.declaredNames, insideFunctionBody: opts.insideFunctionBody, returnExitsWrapper: opts.returnExitsWrapper, boundary: opts.boundary, channelOwnedCells: opts.channelOwnedCells, serverCellWrites: opts.serverCellWrites, serverFnNames: opts.serverFnNames, /* s441 F4 — the host-async flag travels WITH serverFnNames (the S239-F4 if-hop fix, missed on the while/do-while hops) */ ...hostAsyncFacts(opts), ...hostEngineFacts(opts), serverFnPeerAliasNames: opts.serverFnPeerAliasNames, serverFnPeerDispatchObjs: opts.serverFnPeerDispatchObjs, syncPeerCalls: opts.syncPeerCalls, ...(opts.asyncRouteMap ? { asyncRouteMap: opts.asyncRouteMap, asyncCalleeMap: opts.asyncCalleeMap, asyncExportRegistry: opts.asyncExportRegistry, asyncFilePath: opts.asyncFilePath } : {}), ...(opts.requestIds ? { requestIds: opts.requestIds } : {}), ...(opts.mapVarNames ? { mapVarNames: opts.mapVarNames } : {}), ...(opts.setVarNames ? { setVarNames: opts.setVarNames } : {}), ...(opts.orderedMapVarNames ? { orderedMapVarNames: opts.orderedMapVarNames } : {}), ...(opts.localMapVarNames ? { localMapVarNames: opts.localMapVarNames } : {}), ...(opts.localSetVarNames ? { localSetVarNames: opts.localSetVarNames } : {}), ...(opts.localOrderedMapVarNames ? { localOrderedMapVarNames: opts.localOrderedMapVarNames } : {}) });
 
     case "break-stmt":
       return emitBreakStmt(node);
@@ -4605,7 +4671,7 @@ function _emitLogicNode(node: any, opts: EmitLogicOpts): string {
       }
       // s427-lift-body-lowering — a logic block inside the lifted markup resolves
       // keywordless assignments against THIS scope's declared names.
-      return emitLiftExpr(node, opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {});
+      return emitLiftExpr(node, { engineCtx: buildLiftEngineCtxFromExtras(opts), ...(opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {}) });
     }
 
     case "foreign": {

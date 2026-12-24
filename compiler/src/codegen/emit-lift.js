@@ -2,7 +2,7 @@
 import { colorActiveHandler, activeHandlerStatementListColor } from "./js-async-analysis.ts";
 import { guardDetachedListener } from "./detached-listener.ts";
 import { PHP_RENDER } from "../placeholder-nonce.ts";
-import { emitExprField, reparseRequestRefEscapeHatch } from "./emit-expr.ts";
+import { emitExprField, lowerCheckedCellText, reparseRequestRefEscapeHatch } from "./emit-expr.ts";
 import { rewriteExprArrowBody } from "./rewrite.js";
 import { emitStringFromTree } from "../expression-parser.ts";
 import { emitLogicNode, _iterDestructureBindNames, emitHandlerStatementList } from "./emit-logic.js";
@@ -542,6 +542,14 @@ function liftExprCtx(extra) {
   const base = { mode: "client" };
   if (requestIds) base.requestIds = requestIds;
   return extra ? { ...base, ...extra } : base;
+}
+
+/**
+ * s491 (§51.0.F, §51.0.G) — the context for an event handler in lifted markup: the engine facts
+ * let a function value in it write an engine cell through the engine's `rule=` check.
+ */
+function liftHandlerCtx(engineCtx) {
+  return liftExprCtx(engineCtx?.engineExprCtxExtras ?? undefined);
 }
 
 /**
@@ -1804,11 +1812,11 @@ function emitSetAttrs(elVar, attrs, engineCtx = null, tag = "", mount = null) {
         ? (() => {
             const parts = [];
             parseLiftContentParts(handlerSource, parts);
-            return parts.map(p => p.type === "expr" ? emitExprField(null, p.value, liftExprCtx()) : p.value).join("");
+            return parts.map(p => p.type === "expr" ? emitExprField(null, p.value, liftHandlerCtx(engineCtx)) : p.value).join("");
           })()
         : isSynthCallableHandlerSource
-          ? rewriteExprArrowBody(handlerSource)
-          : emitExprField(null, handlerSource, liftExprCtx());
+          ? lowerCheckedCellText(handlerSource, liftHandlerCtx(engineCtx)) ?? rewriteExprArrowBody(handlerSource)
+          : emitExprField(null, handlerSource, liftHandlerCtx(engineCtx));
       // S96 Bug 11+12 fix — when handlerExpr is already a callable (arrow
       // function `(x) => ...` / `x => ...` / function expression
       // `function(...) {...}`), emit it DIRECTLY as the handler. The
@@ -2169,8 +2177,8 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
       // that per Rule 4 + user decision. See companion fix at line ~480 (the
       // legacy-attrs path) for the same restoration.
       const rewrittenArgs = val.argExprNodes
-        ? val.argExprNodes.map(n => emitExprField(n, "", liftExprCtx())).join(", ")
-        : (val.args || []).map(a => emitExprField(null, a.trim(), liftExprCtx())).join(", ");
+        ? val.argExprNodes.map(n => emitExprField(n, "", liftHandlerCtx(engineCtx))).join(", ")
+        : (val.args || []).map(a => emitExprField(null, a.trim(), liftHandlerCtx(engineCtx))).join(", ");
       const rewrittenName = emitExprField(null, val.name, liftExprCtx());
       if (liftEventName(name) !== null) {
         const eventName = liftEventName(name);
@@ -2279,7 +2287,7 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
           (/^\s*function\s*\(/.test(raw) ||
             /^\s*(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/.test(raw));
         const rewritten = isSynthCallableSource
-          ? rewriteExprArrowBody(raw)
+          ? lowerCheckedCellText(raw, liftHandlerCtx(engineCtx)) ?? rewriteExprArrowBody(raw)
           // g-request-ref-in-lift-event-handler-attr-misroute — a `<#id>`-leading
           // handler (`onclick=${<#profile>.reload()}`) arrives as an escape-hatch
           // node (ast-builder skips the `<`-leading expr); handing it straight to
@@ -2289,7 +2297,7 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
           // the same way the non-event value/if/class attr siblings do (L1713 /
           // L1448 / L1530), gated to registered requests so a non-request handler
           // stays byte-identical. `liftExprCtx()` already threads the request-id set.
-          : emitExprField(reparseLiftAttrRequestRef(val.exprNode, raw), raw, liftExprCtx());
+          : emitExprField(reparseLiftAttrRequestRef(val.exprNode, raw), raw, liftHandlerCtx(engineCtx));
         // S96 Bug 11+12 fix — if the expression IS a callable (arrow
         // function or function expression), use it directly per SPEC §5.2.2:
         //   `onclick=${(e) => fn(e, arg)}` — `${}` expression used as-is.
@@ -2509,17 +2517,17 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
               }
             } else if (logicChild.kind === "lift-expr") {
               // Nested ${ lift <inner/> } inside markup — route to current element
-              const code = emitLiftExpr(logicChild, { containerVar: elVar, declaredNames: _blockNames });
+              const code = emitLiftExpr(logicChild, { containerVar: elVar, engineCtx, declaredNames: _blockNames });
               if (code) lines.push(code);
             } else if (logicChild.kind === "for-stmt") {
               // ${ for (r of @rows) { lift <li>...</li> } } — route inner lifts to elVar
-              const code = emitForStmtWithContainer(logicChild, elVar, { declaredNames: _blockNames });
+              const code = emitForStmtWithContainer(logicChild, elVar, { engineCtx, declaredNames: _blockNames });
               if (code) lines.push(code);
             } else if (logicChild.kind === "if-stmt") {
               // ${ if (cond) { lift <inner/> } } — recurse with elVar as container.
               // Walk consequent/alternate, routing lift-expr/for-stmt to elVar;
               // emit a JS if/else around the result.
-              const code = emitIfStmtWithContainer(logicChild, elVar, { declaredNames: _blockNames });
+              const code = emitIfStmtWithContainer(logicChild, elVar, { engineCtx, declaredNames: _blockNames });
               if (code) lines.push(code);
             } else {
               // Bare statement (e.g. `const x = f()` inside ${...}) — pass through
@@ -3932,13 +3940,13 @@ function _emitConsolidatedLift(body, opts = {}) {
         for (const logicChild of child.body) {
           if (!logicChild) continue;
           if (logicChild.kind === "lift-expr") {
-            const code = emitLiftExpr(logicChild, { containerVar: parent, scopeVar });
+            const code = emitLiftExpr(logicChild, { containerVar: parent, engineCtx, scopeVar });
             if (code) lines.push(code);
           } else if (logicChild.kind === "for-stmt" && parent) {
             // FIX (b2-nested-lift): route inner for-loop's lift-exprs to the current
             // parent element instead of emitting _scrml_lift() globally. Without this,
             // lift <span> inside for (item of group.items) targets document.body, not <li>.
-            const code = emitForStmtWithContainer(logicChild, parent, { declaredNames: preOpts.declaredNames });
+            const code = emitForStmtWithContainer(logicChild, parent, { engineCtx, declaredNames: preOpts.declaredNames });
             if (code) lines.push(code);
           } else {
             // Other nodes (if-stmt, while-stmt, function-decl) — emit via emitLogicNode
