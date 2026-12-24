@@ -1419,7 +1419,8 @@ function reparseSynthesizedFile(
         ...(tabOut.errors ?? []),
       ].map((e: TABErrorInfo) => ({
         code: e.code,
-        message: e.message,
+        // An unread body's ` (line L, col C)` counts from the body, not the file.
+        message: (e as any).bodyUnread === true ? (e as any).baseMessage : e.message,
         span: e.tabSpan,
         severity: e.severity,
         ...((e as any).structuralChainRefusal === true ? { structuralChainRefusal: true } : {}),
