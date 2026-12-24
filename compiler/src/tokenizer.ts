@@ -1016,6 +1016,8 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
 
   /** Single-char binary operators whose character also occurs in markup (`</p>`, `<br/>`, prose). */
   const MARKUP_SHARED_OPS = new Set(['+', '-', '*', '%', '/', '<', '>']);
+  /** The tail of a markup closer from its `/`: `/p>`, `/>`, and their spaced re-joined spelling. */
+  const MARKUP_CLOSER_TAIL = /^\/\s*(?:[A-Za-z][\w.:-]*\s*)?>/;
 
   /**
    * g-impl1-regex-after-binary-operator-lexed-as-division-s469 — the `/` at `pos` follows the
@@ -1025,7 +1027,8 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    *
    * Markup inside a logic body reaches this lexer as raw characters, so the character must really be
    * an operator, and the `/` must really open a literal:
-   *   - `<` touching the `/` is a closer (`</p>`), never a comparison;
+   *   - `<` touching the `/` is a closer (`</p>`), never a comparison; so is `< / p >` / `< / >`,
+   *     the token-joined spelling this lexer re-reads (examples/12-snippets-slots.scrml);
    *   - `>` is an operator only as the tail of the `->` arm arrow, or as a comparison: it has a left
    *     operand and does not close a tag opened earlier in the same statement;
    *   - the literal must close on its line, must not close on the `/` of a markup closer
@@ -1036,7 +1039,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
   function regexAfterBinaryOperator(opIdx: number): boolean {
     const op = tokens[opIdx];
     const touches = op.span.end - baseOffset === pos;
-    if (op.text === '<' && touches) return false;
+    if (op.text === '<' && (touches || MARKUP_CLOSER_TAIL.test(content.slice(pos, pos + 80)))) return false;
     if (op.text === '/' && opIdx > 0 && tokens[opIdx - 1].text === '<'
       && tokens[opIdx - 1].span.end === op.span.start) return false; // `</` then `/`
     const end = regexLiteralEnd();
@@ -1080,7 +1083,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
       if (c0 === '[') { inClass = true; continue; }
       if (c0 === ']') { inClass = false; continue; }
       if (c0 !== '/' || inClass) continue;
-      if (content[j - 1] === '<' && /^\/(?:[A-Za-z][\w.:-]*\s*)?>/.test(content.slice(j, j + 80))) return -1;
+      if (/<\s*$/.test(content.slice(Math.max(pos, j - 8), j)) && MARKUP_CLOSER_TAIL.test(content.slice(j, j + 80))) return -1;
       j++;
       while (j < content.length && /[gimsuyd]/.test(content[j])) j++;
       return j;
@@ -1090,11 +1093,12 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
 
   /**
    * Is the literal ending at `end` the last code on its line, at statement level, with another
-   * statement or arm on a later line? The statement collector (ast-builder) does not end a statement
+   * statement on a later line? The statement collector (ast-builder) does not end a statement
    * after a REGEX token at a line break, so it deletes the next statement
    * (g-regex-literal-initializer-without-semicolon-swallows-the-next-statement). Until that is
    * fixed, `const t = "x" + /a b/` with no `;` keeps its old division reading: the regex comes out
    * padded, as before, but no statement is lost. Remove this check with that gap.
+   * A `match` arm body (`:> "x" + /a b/`) is not a statement: the arm readers end it correctly.
    */
   function literalEndsUnterminatedLine(end: number): boolean {
     const gap = /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/.exec(content.slice(end))![0];
@@ -1102,8 +1106,15 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     const next = content[end + gap.length];
     if (next === undefined || '.,;?:)]}'.includes(next)) return false; // nothing to lose
     let depth = 0;
+    let armPossible = true; // no statement start seen yet between here and an arm arrow
     for (let j = tokens.length - 1; j >= 0; j--) {
       const t = tokens[j];
+      if (depth === 0 && armPossible) {
+        if (t.kind === 'OPERATOR' && t.text === ':>') return false;
+        if (t.kind === 'PUNCT' && t.text === '>' && j > 0 && tokens[j - 1].text === '-'
+          && tokens[j - 1].span.end === t.span.start) return false; // `->`
+        if (t.text === ';' || t.text === '=' || t.text === '}') armPossible = false;
+      }
       if (t.kind !== 'PUNCT') continue;
       if (t.text === ')' || t.text === ']' || t.text === '}') depth++;
       else if (t.text === '(' || t.text === '[' || t.text === '{') {

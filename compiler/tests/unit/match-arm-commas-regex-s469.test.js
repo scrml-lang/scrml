@@ -159,16 +159,23 @@ describe("§2 the lexer's reading, unit level", () => {
   });
 });
 
-describe("§3 a regex after a binary `+` (the lexer reads that `/` as division) is refused, with the way out", () => {
-  test("E-PARSE-001 names the parenthesized spelling; the parenthesized spelling compiles", () => {
+describe("§3 a regex after a binary `+`", () => {
+  test("with the `,` of a comma list, bare and parenthesized both compile, regex as written", () => {
     const t = (re) => fnPage(`      "a" :> "x" + ${re}.source,
       else :> "y",`);
-    const bad = compileAt(t("/a,b/"), "plus-bad");
-    expect(bad.codes).toContain("E-PARSE-001");
-    expect(bad.messages.join("\n")).toContain("(/a,b/)");
+    const bare = compileAt(t("/a,b/"), "plus-bare");
+    expect(bare.codes).toEqual([]);
+    expect(bare.js).toContain("/a,b/");
     const good = compileAt(t("(/a,b/)"), "plus-good");
     expect(good.codes).toEqual([]);
     expect(good.js).toContain("/a,b/");
+  });
+
+  test("an arm ENDING in the bare regex at a line break compiles, regex as written", () => {
+    const r = compileAt(fnPage(`      "a" :> "x" + /a,b/
+      else :> "y"`), "plus-line-end");
+    expect(r.codes).toEqual([]);
+    expect(r.js).toContain(`"x" + /a,b/;`);
   });
 });
 
@@ -186,8 +193,6 @@ describe("§4 the deprecated `->` arrow in a comma list (S469 r4, final review F
     expect(commas.out).toBe(lines.out);
     expect(mixed.out).toBe(lines.out);
     expect(lines.js).toContain(`=== "b"`);
-    // (a regex right after a source `->` is lexed as division at the SOURCE — `-` `>` are two
-    // PUNCT tokens there — the g-impl1-regex-after-binary-operator-lexed-as-division-s469 class)
   });
 
   test("splitArmSeparatorCommas reads the joined `- >`", () => {
