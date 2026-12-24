@@ -19,8 +19,7 @@ const errorsOf = (src) => {
 };
 
 /** Run `body` as a client function's body (`user` / `k` / `i` are in scope); its text. */
-async function client(body) {
-  const src = `<program>
+const clientSource = (body) => `<program>
   <m> = {}
   <on> = true
   function f() {
@@ -32,13 +31,15 @@ async function client(body) {
 <p id="o">\${f()}</p>
 </program>
 `;
+
+async function client(body) {
+  const src = clientSource(body);
   expect(errorsOf(src)).toEqual([]);
   return (await run(src, [])).body.querySelector("#o").textContent;
 }
 
 /** The same body in a server function. */
-async function server(body) {
-  const src = `<program db="sqlite:./app.db">
+const serverSource = (body) => `<program db="sqlite:./app.db">
 <schema>
   ?{\`CREATE TABLE n (id INTEGER PRIMARY KEY, v TEXT)\`}
 </schema>
@@ -56,6 +57,9 @@ async function server(body) {
 <main><p id="o">\${@r}</p></main>
 </program>
 `;
+
+async function server(body) {
+  const src = serverSource(body);
   expect(errorsOf(src)).toEqual([]);
   const r = await runServer(src, { serverDb: { n: [{ id: 1, v: "row" }] } });
   return r.body.querySelector("#o").textContent;
@@ -71,6 +75,9 @@ const DEFAULTS = [
   ["a nested pattern's own default", `const { a: { b } = { b: "user" } } = {}\nreturn b`, "user"],
   ["nested array", `const [[a = "user"] = []] = []\nreturn a`, "user"],
   ["template", "const { a = `p${k}` } = {}\nreturn a", "p7"],
+  ["a template's escapes", String.raw`const { a = \`\${k}C:\\x\`q\` } = {}` + "\nreturn a", "${k}C:\\x`q"],
+  ["a template's escapes beside a live slot", String.raw`const { a = \`\${k}\\${k}\` } = {}` + "\nreturn a", "${k}\\7"],
+  ["a tagged template keeps its raw text", String.raw`const { a = String.raw\`\d\` } = {}` + "\nreturn a", "\\d"],
   ["ternary", `const { a = k > 1 ? "yes" : "no" } = {}\nreturn a`, "yes"],
   ["call", `const { a = String("x y") } = {}\nreturn a`, "x y"],
   ["object and array values", `const { a = { z: "user", y: ["q"] } } = {}\nreturn a.z + a.y[0]`, "userq"],
@@ -90,9 +97,11 @@ const DEFAULTS = [
 const C_FOR = [
   ["strings", `let o = ""\nfor (let j = "a"; j != "aaa"; j = j + "a") { o = o + j }\nreturn o`, "aaa"],
   ["a `;` in a string", `let o = ""\nfor (let j = "a;b"; o != "a;ba;b"; o = o + j) { }\nreturn o`, "a;ba;b"],
-  ["an escaped `;` in a regex", String.raw`let o = ""` + "\n" + String.raw`for (let j = 0; !/;\;/.test(o); j++) { o = o + ";;" }` + `\nreturn o`, ";;"],
+  ["a `;` in a regex, third clause", `let o = ""\nfor (let j = 0; j < 1; j++, o = "a;b".replace(/;/, "Q")) { }\nreturn o`, "aQb"],
+  ["`- -` in a regex, second clause", `let o = ""\nfor (let j = 0; j < 1 && /a- -b/.test("a- -b"); j++) { o = "in" }\nreturn o`, "in"],
   ["`+ +` in a string", `let o = ""\nfor (let j = 0; j < 1; j = j + 1, o = o + "+ + - -") { }\nreturn o`, "+ + - -"],
-  ["a template", "let o = \"\"\nfor (let j = `p${k};`; o.length < 4; o = o + j) { }\nreturn o", "p7;p7;"],
+  ["a template", "let o = \"\"\nfor (let j = `p${k}`; o.length < 3; o = o + j) { }\nreturn o", "p7p7"],
+  ["`;` and signs in a template with no slot", String.raw`let o = ""` + "\n" + String.raw`for (let j = \`\${k};+ +\`; o == ""; o = j) { }` + "\nreturn o", "${k};+ +"],
 ];
 
 describe("a destructuring default keeps its string (client)", () => {
@@ -122,6 +131,33 @@ describe("a C-style `for` header keeps its strings", () => {
     test(`${name} (client)`, async () => expect(await client(body)).toBe(value));
     test(`${name} (server)`, async () => expect(await server(body)).toBe(value));
   }
+});
+
+describe("a literal a C-style `for` header cannot carry is refused, client and server", () => {
+  const head = (init, cond, update) => `let o = ""\nfor (${init}; ${cond}; ${update}) { }\nreturn o`;
+  const REFUSED = {
+    "a `;` in a template with a slot, first clause": head("let j = `p${k};`", 'o == ""', "o = j"),
+    "a `;` in a template with a slot, second clause": head("let j = 0", "j < 1 && `${k};` != o", "j++"),
+    "`+ +` in a template's text": head("let j = 0", "j < 1", "j++, o = `+ +${k}`"),
+    "`+ +` in a template's slot": head("let j = 0", "j < 1", "j++, o = `${k + +1}`"),
+    "`- -` in a slot, first clause": head("let j = `${k - -1}`", 'o == ""', "o = j"),
+    "`- -` in a regex": head("let j = 0", "j < 1", 'j++, o = "a- -b".replace(/a- -b/, "Q")'),
+    "`- -]` in a regex": head("let j = 0", "j < 1", 'j++, o = "a b".replace(/[- -]/, "Q")'),
+    "a `;` in a regex, second clause": head("let j = 0", 'j < 1 && /;/.test(";")', "j++"),
+    "a `;` in a tagged template": head("let j = String.raw`a;b`", 'o == ""', "o = j"),
+    "`+ +` in a tagged template": head("let j = 0", "j < 1", "j++, o = String.raw`a+ +b`"),
+  };
+  for (const [name, body] of Object.entries(REFUSED)) {
+    test(name, () => {
+      expect(errorsOf(clientSource(body))).toContain("E-CODEGEN-INVALID-LOGIC");
+      expect(errorsOf(serverSource(body))).toContain("E-CODEGEN-INVALID-LOGIC");
+    });
+  }
+  test("a nested template holding an escaped `${` (any rebuilt expression)", () => {
+    const body = "const { a = `${`\\${k}`}` } = {}\nreturn a";
+    expect(errorsOf(clientSource(body))).toContain("E-CODEGEN-INVALID-LOGIC");
+    expect(errorsOf(serverSource(body))).toContain("E-CODEGEN-INVALID-LOGIC");
+  });
 });
 
 describe("a server call in a template of a C-style `for` head, in a `when` body, is awaited", () => {
@@ -192,6 +228,10 @@ describe("a computed index-write key is the key the same expression reads", () =
       ]);
     });
   }
+  test("an escaped `\${` in a lone template key is text", async () => {
+    expect(await client("@m = {}\n@m[`\\${n}`] = 1\nreturn JSON.stringify(@m)")).toBe('{"${n}":1}');
+    expect(await client("@m = {}\n@m[`\\\\${k}`] = 1\nreturn Object.keys(@m)[0]")).toBe("\\7");
+  });
   test("the key expression runs once", async () => {
     expect(await client(`let n = 0
     function key() { n = n + 1
@@ -201,24 +241,37 @@ describe("a computed index-write key is the key the same expression reads", () =
   });
 });
 
-describe("a template with an interpolation is computed, not literal text", () => {
-  test("in `default=` (reset) and a validator argument", async () => {
+describe("a template in `default=` and in a validator argument is as before S491", () => {
+  test("a `default=` template's escapes are its value", async () => {
+    for (const [lit, value] of [["C:\\\\temp", "C:\\temp"], ["\\\\d+", "\\d+"], ["a\\`b", "a`b"]]) {
+      const src = `<program>
+  <q default=\`${lit}\`> = "a"
+  function r() { reset(@q) }
+<button onclick=r()>x</button>
+<p id="q">\${@q}</p>
+</program>
+`;
+      expect(errorsOf(src)).toEqual([]);
+      expect((await run(src, [{ click: "button" }])).body.querySelector("#q").textContent).toBe(value);
+    }
+  });
+  // It is read as text and never validates: closed. Evaluated without its cells being
+  // tracked, the field would stay valid after the cell changed (SPEC §31.4).
+  test("a validator argument over a cell does not stay valid when the cell changes", async () => {
     const r = await run(
       `<program>
-  <n> = 7
-  <q default=\`z\${@n}\`> = "a"
+  <pw> = "x"
   <f>
-    <a eq(\`z\${@n}\`)> = ""
+    <a req eq(\`\${@pw}\`)> = ""
   </f>
-  function r() { reset(@q)
-    @f.a = "z7" }
-<button onclick=r()>x</button>
-<p id="q">\${@q}</p><p id="v">\${@f.isValid ? "valid" : "invalid"}</p>
+  function same() { @f.a = "x" }
+  function change() { @pw = "y" }
+<button id="s" onclick=same()>s</button><button id="c" onclick=change()>c</button>
+<p id="v">\${@f.isValid ? "valid" : "invalid"}</p>
 </program>
 `,
-      [{ click: "button" }],
+      [{ click: "#s" }, { click: "#c" }],
     );
-    expect(r.body.querySelector("#q").textContent).toBe("z7");
-    expect(r.body.querySelector("#v").textContent).toBe("valid");
+    expect(r.body.querySelector("#v").textContent).toBe("invalid");
   });
 });
