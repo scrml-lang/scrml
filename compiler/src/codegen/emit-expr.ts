@@ -41,7 +41,6 @@ import type {
 } from "../types/ast.ts";
 import { parseExpressionAt as acornParseExpressionAt } from "acorn";
 import { rewriteExpr, rewriteServerExpr, rewriteExprArrowBody, rewriteServerExprArrowBody, rewriteExprWithDerived, setRewriteCurrentUserAmbientActive, asVariantPlaceText } from "./rewrite.js";
-import { checkEngineWritesInText } from "./checked-cell-text.ts";
 import { emitParseVariantCall, isParseVariantCall } from "./emit-parse-variant.ts";
 import { isRefineCall } from "../refinement-obligations.ts";
 import { emitRefineExpr, emitRefineUpdate, emitRefineMerge } from "./emit-predicates.ts";
@@ -137,6 +136,7 @@ import type { AsyncNameFacts } from "./async-combinators.ts";
 import { localCalleeOf, localFnRefOf, localSyncShadowOf, anchorDiagnosticSpan } from "./local-async-fns.ts";
 import type { AsyncRoot } from "./local-async-fns.ts";
 import { serverNavigateCall, navigateFixedOrigin } from "./server-navigate.ts";
+import { checkEngineWritesInText } from "./checked-cell-text.ts";
 
 // ---------------------------------------------------------------------------
 // §20.6 (F4=A) — production strip toggle for the log() builtin.

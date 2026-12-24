@@ -3,7 +3,6 @@ import { rewriteReactiveRefs, rewriteExprArrowBody } from "./rewrite.js";
 import { guardedAttrWrite, wrapUrlGuard, type AttrWriteGuard } from "./url-attr-guard.ts";
 import { rewriteBlockBody, emitMatchExpr, emitIfValueExpr, hasFailableMatchStamp, type EngineRewriteCtx } from "./emit-control-flow.ts";
 import { emitHandlerStatementList } from "./emit-logic.ts";
-import { checkEngineWritesInText } from "./checked-cell-text.ts";
 import { emitExprField, reparseRequestRefEscapeHatch, withBoundaryCatchSite, boundaryChecksEmittedCount } from "./emit-expr.ts";
 import { parseExprToNode } from "../expression-parser.ts";
 import {
@@ -32,6 +31,7 @@ import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { lowerDisplayToggleCondition, lowerMountToggleCondition, type IfGateConditionFields, type IfGateLoweringEnv } from "./if-gate-condition.ts";
 import { CGError } from "./errors.ts";
 import { buildOwnsExpr } from "./build-identity.ts";
+import { checkEngineWritesInText } from "./checked-cell-text.ts";
 
 /** An event binding recorded by HTML gen and consumed by client JS gen. */
 interface EventBinding {
