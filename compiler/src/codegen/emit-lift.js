@@ -2,7 +2,8 @@
 import { colorActiveHandler, activeHandlerStatementListColor } from "./js-async-analysis.ts";
 import { guardDetachedListener } from "./detached-listener.ts";
 import { PHP_RENDER } from "../placeholder-nonce.ts";
-import { emitExprField, lowerCheckedCellText, reparseRequestRefEscapeHatch } from "./emit-expr.ts";
+import { checkEngineWritesInText, quietGuardReads } from "./checked-cell-text.ts";
+import { emitExprField, reparseRequestRefEscapeHatch } from "./emit-expr.ts";
 import { rewriteExprArrowBody } from "./rewrite.js";
 import { emitStringFromTree } from "../expression-parser.ts";
 import { emitLogicNode, _iterDestructureBindNames, emitHandlerStatementList } from "./emit-logic.js";
@@ -550,6 +551,11 @@ function liftExprCtx(extra) {
  */
 function liftHandlerCtx(engineCtx) {
   return liftExprCtx(engineCtx?.engineExprCtxExtras ?? undefined);
+}
+
+/** One expression of an event handler in lifted markup. */
+function emitLiftHandlerField(exprNode, text, engineCtx) {
+  return quietGuardReads(emitExprField(exprNode, text, liftHandlerCtx(engineCtx)));
 }
 
 /**
@@ -1812,11 +1818,11 @@ function emitSetAttrs(elVar, attrs, engineCtx = null, tag = "", mount = null) {
         ? (() => {
             const parts = [];
             parseLiftContentParts(handlerSource, parts);
-            return parts.map(p => p.type === "expr" ? emitExprField(null, p.value, liftHandlerCtx(engineCtx)) : p.value).join("");
+            return parts.map(p => p.type === "expr" ? emitLiftHandlerField(null, p.value, engineCtx) : p.value).join("");
           })()
         : isSynthCallableHandlerSource
-          ? lowerCheckedCellText(handlerSource, liftHandlerCtx(engineCtx)) ?? rewriteExprArrowBody(handlerSource)
-          : emitExprField(null, handlerSource, liftHandlerCtx(engineCtx));
+          ? checkEngineWritesInText(rewriteExprArrowBody(handlerSource), liftHandlerCtx(engineCtx))
+          : emitLiftHandlerField(null, handlerSource, engineCtx);
       // S96 Bug 11+12 fix — when handlerExpr is already a callable (arrow
       // function `(x) => ...` / `x => ...` / function expression
       // `function(...) {...}`), emit it DIRECTLY as the handler. The
@@ -2177,8 +2183,8 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
       // that per Rule 4 + user decision. See companion fix at line ~480 (the
       // legacy-attrs path) for the same restoration.
       const rewrittenArgs = val.argExprNodes
-        ? val.argExprNodes.map(n => emitExprField(n, "", liftHandlerCtx(engineCtx))).join(", ")
-        : (val.args || []).map(a => emitExprField(null, a.trim(), liftHandlerCtx(engineCtx))).join(", ");
+        ? val.argExprNodes.map(n => emitLiftHandlerField(n, "", engineCtx)).join(", ")
+        : (val.args || []).map(a => emitLiftHandlerField(null, a.trim(), engineCtx)).join(", ");
       const rewrittenName = emitExprField(null, val.name, liftExprCtx());
       if (liftEventName(name) !== null) {
         const eventName = liftEventName(name);
@@ -2287,7 +2293,7 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
           (/^\s*function\s*\(/.test(raw) ||
             /^\s*(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/.test(raw));
         const rewritten = isSynthCallableSource
-          ? lowerCheckedCellText(raw, liftHandlerCtx(engineCtx)) ?? rewriteExprArrowBody(raw)
+          ? checkEngineWritesInText(rewriteExprArrowBody(raw), liftHandlerCtx(engineCtx))
           // g-request-ref-in-lift-event-handler-attr-misroute — a `<#id>`-leading
           // handler (`onclick=${<#profile>.reload()}`) arrives as an escape-hatch
           // node (ast-builder skips the `<`-leading expr); handing it straight to
@@ -2297,7 +2303,7 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
           // the same way the non-event value/if/class attr siblings do (L1713 /
           // L1448 / L1530), gated to registered requests so a non-request handler
           // stays byte-identical. `liftExprCtx()` already threads the request-id set.
-          : emitExprField(reparseLiftAttrRequestRef(val.exprNode, raw), raw, liftHandlerCtx(engineCtx));
+          : emitLiftHandlerField(reparseLiftAttrRequestRef(val.exprNode, raw), raw, engineCtx);
         // S96 Bug 11+12 fix — if the expression IS a callable (arrow
         // function or function expression), use it directly per SPEC §5.2.2:
         //   `onclick=${(e) => fn(e, arg)}` — `${}` expression used as-is.

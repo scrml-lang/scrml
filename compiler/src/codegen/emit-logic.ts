@@ -1925,46 +1925,9 @@ function _logicOptsFromExprCtx(ctx: EmitExprContext): EmitLogicOpts {
     clientAsyncFnNames: ctx.clientAsyncFnNames ?? undefined,
     clientAsyncBody: ctx.clientAsyncBody ?? undefined,
     syncPeerCalls: ctx.syncPeerCalls ?? undefined,
-    // s491 (§51.0.F / §51.0.G) — the cell facts travel too. An event-handler context is built
-    // from these fields alone (no `logicOpts`), and a function value lowered from it wrote an
-    // engine cell without the engine's `rule=` check. Client only: a server context keeps
-    // exactly the options it had.
-    ...(ctx.mode === "server" ? {} : {
-      derivedNames: ctx.derivedNames ?? undefined,
-      synthCellKeys: ctx.synthCellKeys ?? undefined,
-      mapVarNames: ctx.mapVarNames ?? undefined,
-      setVarNames: ctx.setVarNames ?? undefined,
-      orderedMapVarNames: ctx.orderedMapVarNames ?? undefined,
-      requestIds: ctx.requestIds ?? undefined,
-      engineBindings: ctx.engineBindings ?? undefined,
-      engineVarNames: ctx.engineVarNames ?? undefined,
-      enginesWithHooks: ctx.enginesWithHooks ?? undefined,
-      enginesWithOnTimeout: ctx.enginesWithOnTimeout ?? undefined,
-      enginesWithIdleWatchdog: ctx.enginesWithIdleWatchdog ?? undefined,
-      enginesWithInternalRules: ctx.enginesWithInternalRules ?? undefined,
-      enginesWithHistory: ctx.enginesWithHistory ?? undefined,
-      enginesWithMessageArms: ctx.enginesWithMessageArms ?? undefined,
-      engineMessageVariants: ctx.engineMessageVariants ?? undefined,
-    }),
+    // s491 (§51.0.F / §51.0.G) — the engine facts travel too: a handler context has no `logicOpts`.
+    ...(ctx.mode === "server" ? {} : hostEngineFacts(ctx)),
   } as EmitLogicOpts;
-}
-
-/**
- * s491 (§51.0.F "Direct write enforcement", §51.0.G) — does this function VALUE's text write a
- * cell whose transitions are checked: `@e = …` / `@e.advance(…)` for an engine cell, or a write
- * to a legacy machine-bound cell? A routing test only: it picks which lowering runs, never what
- * is emitted, so a match inside a string or comment is harmless (the tree lowering is the one a
- * named function's body gets).
- */
-export function fnValueWritesCheckedCell(raw: string, ctx: EmitExprContext): boolean {
-  if (!raw.includes("@")) return false;
-  const machines = (ctx.logicOpts as EmitLogicOpts | undefined)?.machineBindings;
-  const gap = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
-  const re = new RegExp(String.raw`@([A-Za-z_$][\w$]*)${gap}(?:=(?![=>])|\.${gap}advance\b)`, "g");
-  for (const m of raw.matchAll(re)) {
-    if (ctx.engineBindings?.has(m[1]) || ctx.engineVarNames?.has(m[1]) || machines?.has(m[1])) return true;
-  }
-  return false;
 }
 
 /**
@@ -2050,17 +2013,8 @@ export function emitServerFnValue(hatchNode: unknown, ctx: EmitExprContext, opts
     return REFUSED_SERVER_TEXT;
   }
   const base = _logicOptsFromExprCtx(ctx);
-  const declared = new Set<string>([
-    ...((base.declaredNames as Set<string> | undefined) ?? []),
-    // s491 — an enclosing expression arrow's parameters are only in the expression context.
-    ...(ctx.mode === "server" ? [] : ctx.declaredNames ?? []),
-    ...emittedParams.names,
-  ]);
+  const declared = new Set<string>([...((base.declaredNames as Set<string> | undefined) ?? []), ...emittedParams.names]);
   if (fnName) declared.add(fnName.trim());
-  // s491 — a client value's keywordless `n = n + 1` whose `n` no known scope declares: a file-level
-  // `let` is not in `declaredNames`, and reading it as a new local emitted `const n = n + 1` (a
-  // ReferenceError). Keep it an assignment, as the text lowering this replaces wrote it.
-  if (ctx.mode !== "server" && !opts.async) for (const n of assignedNamesIn(r.stmts)) declared.add(n);
   const lines = emitLogicBody(r.stmts, {
     ...base,
     boundary: ctx.mode === "server" ? "server" : "client", // S466 r7 — the client copy of an async binding (MED-C) too
@@ -2079,22 +2033,6 @@ export function emitServerFnValue(hatchNode: unknown, ctx: EmitExprContext, opts
   const inner = lines.map((l: string) => "  " + l).join("\n");
   const asyncKw = opts.async ? "async " : "";
   return fnM ? `${asyncKw}${head} {\n${inner}\n}` : `${asyncKw}${head} => {\n${inner}\n}`;
-}
-
-/** s491 — every name a keywordless `name = expr` statement in `stmts` assigns (any depth). */
-function assignedNamesIn(stmts: unknown): Set<string> {
-  const out = new Set<string>();
-  const seen = new Set<unknown>();
-  const walk = (n: unknown): void => {
-    if (!n || typeof n !== "object" || seen.has(n)) return;
-    seen.add(n);
-    if (Array.isArray(n)) { for (const c of n) walk(c); return; }
-    const d = n as { kind?: unknown; name?: unknown; _bareAssign?: unknown };
-    if ((d.kind === "tilde-decl" || d._bareAssign) && typeof d.name === "string") out.add(d.name);
-    for (const key of Object.keys(n)) if (key !== "span") walk((n as Record<string, unknown>)[key]);
-  };
-  walk(stmts);
-  return out;
 }
 
 /** S465 r6 — the first `match` in `stmts` whose arms name enum variants (`.X`, `T::X`, `T.X(`), or null. */

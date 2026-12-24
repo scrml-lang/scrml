@@ -3,7 +3,8 @@ import { rewriteReactiveRefs, rewriteExprArrowBody } from "./rewrite.js";
 import { guardedAttrWrite, wrapUrlGuard, type AttrWriteGuard } from "./url-attr-guard.ts";
 import { rewriteBlockBody, emitMatchExpr, emitIfValueExpr, hasFailableMatchStamp, type EngineRewriteCtx } from "./emit-control-flow.ts";
 import { emitHandlerStatementList } from "./emit-logic.ts";
-import { emitExprField, lowerCheckedCellText, reparseRequestRefEscapeHatch, withBoundaryCatchSite, boundaryChecksEmittedCount } from "./emit-expr.ts";
+import { checkEngineWritesInText } from "./checked-cell-text.ts";
+import { emitExprField, reparseRequestRefEscapeHatch, withBoundaryCatchSite, boundaryChecksEmittedCount } from "./emit-expr.ts";
 import { parseExprToNode } from "../expression-parser.ts";
 import {
   maybeLowerCancelTimerCallRef,
@@ -883,8 +884,7 @@ export function emitEventWiring(ctx: CompileContext, fnNameMap: Map<string, stri
         } else {
           // s491 — a handler written inside a component reaches here as text; one that writes an
           // engine cell still needs the engine's `rule=` check (§51.0.F).
-          handlerExpr = lowerCheckedCellText(binding.handlerExpr, { mode: "client", ...engineExprCtxExtras })
-            ?? rewriteExprArrowBody(binding.handlerExpr, undefined);
+          handlerExpr = checkEngineWritesInText(rewriteExprArrowBody(binding.handlerExpr, undefined), { mode: "client", ...engineExprCtxExtras });
         }
       } else {
         // Case C: Plain expression or statement body. Rewrite and wrap.

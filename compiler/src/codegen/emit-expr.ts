@@ -41,6 +41,7 @@ import type {
 } from "../types/ast.ts";
 import { parseExpressionAt as acornParseExpressionAt } from "acorn";
 import { rewriteExpr, rewriteServerExpr, rewriteExprArrowBody, rewriteServerExprArrowBody, rewriteExprWithDerived, setRewriteCurrentUserAmbientActive, asVariantPlaceText } from "./rewrite.js";
+import { checkEngineWritesInText } from "./checked-cell-text.ts";
 import { emitParseVariantCall, isParseVariantCall } from "./emit-parse-variant.ts";
 import { isRefineCall } from "../refinement-obligations.ts";
 import { emitRefineExpr, emitRefineUpdate, emitRefineMerge } from "./emit-predicates.ts";
@@ -117,7 +118,7 @@ import { lowerPresenceCheck, lowerAbsenceCheck, lowerVariantCheck, lowerVariantT
 import { parseExprToNode, splitTopLevelCommas, guardCallArmsRaw, droppedStatementTextOf, hasLostTrailingContent, rawArmHasStrayComma } from "../expression-parser.ts";
 import { armHasDivisionSlash, rawArmHasLeadingPipeArm, armPiecesCover } from "../arm-list-split.ts";
 import { sqlQueryExprShape, type SqlQueryExprShape } from "./sql-attempt.ts";
-import { emitSqlQueryShape, emitNestedGuardExpr, emitServerFnValueFromText, emitServerFnValue, fnValueWritesCheckedCell } from "./emit-logic.js";
+import { emitSqlQueryShape, emitNestedGuardExpr, emitServerFnValueFromText, emitServerFnValue } from "./emit-logic.js";
 import { resolveLogLoc, resolveSpanLineCol } from "./log-loc.ts";
 // Issue #26 (P0 auth-bypass) — stdlib async classifier for the SERVER-mode
 // expression-level auto-await in emitCall. module-resolver.js imports only node
@@ -1273,20 +1274,6 @@ function readableExprTree(text: string): ExprNode | null {
   return parsed;
 }
 
-/**
- * s491 — an expression held as TEXT (no parsed node: a handler inside an expanded component, a
- * match arm's result) that writes an engine cell, lowered from its tree so §51.0.F / §51.0.G
- * apply. Null when it writes none, or when the text is not one whole expression.
- */
-export function lowerCheckedCellText(text: string, ctx: EmitExprContext): string | null {
-  if (ctx.mode === "server" || typeof text !== "string" || !fnValueWritesCheckedCell(text, ctx)) return null;
-  let node: ExprNode | null = null;
-  try { node = parseExprToNode(text.trim(), "<checked-cell-text>", 0) as ExprNode | null; } catch { return null; }
-  if (!node || hasLostTrailingContent(node)) return null;
-  if (node.kind === "escape-hatch" && !/^(Arrow)?Function(Expression)?$|^ArrowFunctionExpression$/.test(String((node as EscapeHatchExpr).nativeKind ?? ""))) return null;
-  return emitExpr(node, ctx);
-}
-
 export function emitExprField(exprNode: ExprNode | null | undefined, fallbackStr: string, ctx: EmitExprContext): string {
   if (exprNode) return emitExpr(exprNode, ctx);
   // S462 (§19.9.9.7) — in a CPS "cells" server batch a raw-text expression that
@@ -1300,8 +1287,6 @@ export function emitExprField(exprNode: ExprNode | null | undefined, fallbackStr
     if (tree) return emitExpr(tree, ctx);
   }
   if (ctx.mode === "server") return serverTextLowering(fallbackStr, ctx, "server code", { defaultDb: true });
-  const checked = lowerCheckedCellText(fallbackStr, ctx);
-  if (checked !== null) return checked;
   // g-synth-read-in-statement-bodied-on-mount-not-collapsed (S299, #262 residual)
   // — collapse §55 synth-surface reads in the RAW-STRING statement fallback to the
   // SAME dotted synth cell the AST path (emitMember) emits, BEFORE the generic
@@ -1316,7 +1301,7 @@ export function emitExprField(exprNode: ExprNode | null | undefined, fallbackStr
     ctx.synthCellKeys && ctx.synthCellKeys.size > 0
       ? collapseSynthSurfaceRefsInRaw(fallbackStr, ctx.synthCellKeys)
       : fallbackStr;
-  return rewriteExprWithDerived(collapsed, ctx.derivedNames ?? null);
+  return checkEngineWritesInText(rewriteExprWithDerived(collapsed, ctx.derivedNames ?? null), ctx);
 }
 
 /**
@@ -5636,29 +5621,6 @@ function emitEscapeHatch(node: EscapeHatchExpr, ctx: EmitExprContext): string {
       span: (node as { span?: object }).span ?? null,
     });
   }
-  // s491 (§51.0.F, §51.0.G) — a block-bodied function value that writes an engine cell. The text
-  // lowering below knows nothing about engines: it emitted a plain cell write, so the engine's
-  // `rule=` was never checked and no `<onTransition>` ran. Lower it from the tree, as a named
-  // function's body is.
-  if (isArrowOrFn && fnValueWritesCheckedCell(node.raw, ctx)) {
-    const fn = emitServerFnValue(node, ctx);
-    if (fn !== null) return fn;
-    // Unreadable: refuse, never the text lowering — it would skip the check without a word.
-    const err = new CGError(
-      "E-CODEGEN-INVALID-LOGIC",
-      "E-CODEGEN-INVALID-LOGIC: this function value writes an `<engine>` cell, but its body cannot be read here, so " +
-        "the engine's `rule=` (§51.0.F) could not be checked. Declare it with `function name(…) { … }` and use the name.",
-      (node as { span?: object }).span ?? {},
-    );
-    (err as CGError & { cascadeOnly?: boolean }).cascadeOnly = true;
-    recordRefusedLowering(err, node as object);
-    return "null /* E-CODEGEN-INVALID-LOGIC */";
-  }
-  // …and an expression the builder kept as text whole (`if (@xs.every(y => { @phase = .X … }))`).
-  if (!isArrowOrFn) {
-    const checked = lowerCheckedCellText(node.raw, ctx);
-    if (checked !== null) return checked;
-  }
   // g-synth-read-in-statement-bodied-on-mount-not-collapsed (S299, #262 residual)
   // — the ACTUAL locus. A STATEMENT-bodied `on mount { if (@f.isValid) {…} }`
   // desugars (ast-builder.js §6.7.1a) to a bare-expr whose exprNode is a
@@ -5676,7 +5638,10 @@ function emitEscapeHatch(node: EscapeHatchExpr, ctx: EmitExprContext): string {
     ctx.synthCellKeys && ctx.synthCellKeys.size > 0
       ? collapseSynthSurfaceRefsInRaw(node.raw, ctx.synthCellKeys)
       : node.raw;
-  return isArrowOrFn
-    ? rewriteExprArrowBody(raw, ctx.errors)
-    : rewriteExpr(raw, ctx.errors);
+  // s491 (§51.0.F) — the text lowering knows no engines; its engine-cell writes are found in its
+  // output and made the checked write. Every other character stays as it was.
+  return checkEngineWritesInText(
+    isArrowOrFn ? rewriteExprArrowBody(raw, ctx.errors) : rewriteExpr(raw, ctx.errors),
+    ctx,
+  );
 }
