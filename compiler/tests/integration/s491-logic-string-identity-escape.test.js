@@ -211,6 +211,103 @@ describe('#2335 r1: pattern("…") keeps its raw regex text', () => {
   });
 });
 
+// The same rule wherever a declaration's text is collected (r2): each program is run with a
+// value the regex accepts and one that only the decoded text `^d+$` would accept.
+describe('#2335 r2: pattern("/re/") in a declaration keeps its raw regex text', () => {
+  const PATTERN = String.raw`pattern("/^\d+$/")`;
+  const IMPORT = "import { formFor } from 'scrml:data'";
+  const formFor = (decls, value) => `<program>
+${decls}
+\${ function go() { @si.a = "${value}" } }
+<formFor for=Si/>
+<button id="b" onclick=go()>x</button><p id="o">\${@si.isValid}</p>
+</program>
+`;
+  const DECLS = {
+    "struct field": `\${ ${IMPORT}\n type Si:struct = { a: string ${PATTERN} } }`,
+    "struct field, single quotes, after other validators":
+      `\${ ${IMPORT}\n type Si:struct = { a: string req length(>=2) pattern('/^\\d+$/', "digits") } }`,
+    "struct field, spaced call, multi-line body":
+      `\${ ${IMPORT}\n type Si:struct = {\n  a: string pattern ( "/^\\d+$/" )\n } }`,
+    "type:struct form": `\${ ${IMPORT}\n type:struct Si { a: string ${PATTERN} } }`,
+    "exported type": `\${ ${IMPORT}\n export type Si:struct = { a: string ${PATTERN} } }`,
+    "type outside ${ }": `type Si:struct = { a: string ${PATTERN} }\n\${ ${IMPORT} }`,
+    "type after raw-text markup": `\${ const X = <pre>a b</pre>\n ${IMPORT}\n type Si:struct = { a: string ${PATTERN} } }`,
+  };
+  for (const [name, decls] of Object.entries(DECLS)) {
+    test(name, async () => {
+      const steps = [{ click: "#b" }, { wait: "settle" }];
+      expect(await shown(formFor(decls, "123"), steps)).toBe("true");
+      expect(await shown(formFor(decls, "ddd"), steps)).toBe("false");
+    }, 30000);
+  }
+
+  // A refinement takes only a regex literal, so these are refused; the text is still the author's.
+  const ANNOTATIONS = {
+    "cell": `<a>: string(${PATTERN}) = "1"`,
+    "parameter": `\${ function f(a: string(${PATTERN})) { return a } }`,
+    "return type": `\${ function f() -> string(${PATTERN}) { return "1" } }`,
+    "server function parameter": `\${ server function f(a: string(${PATTERN})) { return a } }`,
+    "channel cell": `<channel name="c" topic="t">\n<m>: string(${PATTERN}) = "1"\n</channel>`,
+  };
+  for (const [name, decl] of Object.entries(ANNOTATIONS)) {
+    test(`refinement, ${name}`, () => {
+      const { errors } = compileFull(`<program>\n${decl}\n</program>\n`);
+      const refusal = errors.find((e) => e.code === "E-CONTRACT-002");
+      expect(refusal?.message).toContain(String.raw`^\\d+$`);
+    });
+  }
+
+  test("a user's own function named pattern takes an ordinary logic string", async () => {
+    const OWN = "${ function pattern(x) { return x }\n function g(a = pattern(\"a\\db\")) { return a } }";
+    const BODIES = [
+      `return pattern("a\\db") == "adb"`,
+      `return g() == "adb"`,
+      `@xs.push(pattern("a\\db"))\n return @xs[0] == "adb"`,
+    ];
+    for (const body of BODIES) {
+      expect([body, await shown(fnProgram(`${OWN}\n <xs> = []`, body))]).toEqual([body, "true"]);
+    }
+  });
+
+  test("other validators in a struct field are decoded", async () => {
+    const decls = `\${ ${IMPORT}\n type Si:struct = { a: string eq("a\\/b") } }`;
+    expect(await shown(formFor(decls, "a/b"), [{ click: "#b" }, { wait: "settle" }])).toBe("true");
+  });
+});
+
+// The block-body pass before the splitter breaks a regex at its `;` (`/^\d+; $/`). Such an arm
+// is refused, as before #2335; accepting it would run the broken regex.
+describe("#2335 r2: a !{} arm whose regex holds a `;` is refused, not miscompiled", () => {
+  const arm = (text) => `<program>
+ type E:enum = { Bad }
+ function f()! E { if (true) { fail E.Bad }
+ return true }
+ function v(q) {
+  let n = 1
+  ${text}
+  return "no"
+ }
+<p id="o">\${v("12;")}</p>
+</program>
+`;
+  const REFUSED = {
+    "block, let": String.raw`f() !{ .Bad :> { let w = /^\d+;$/.test(q); return w } }`,
+    "block, return": String.raw`f() !{ .Bad :> { return /^\d+;$/.test(q) } }`,
+    "beside a string holding a bracket": String.raw`f() !{ .Bad :> { let s = "("; let w = /^\d+;$/.test(q); return w } }`,
+    "beside a string holding a `;`": String.raw`f() !{ .Bad :> { let s = "a;b"; let w = /^\d+;$/.test(q); return w } }`,
+  };
+  for (const [name, text] of Object.entries(REFUSED)) {
+    test(name, () => {
+      expect(compileFull(arm(text)).errors.map((e) => e.code)).toContain("E-CODEGEN-INVALID-LOGIC");
+    });
+  }
+
+  test("a regex without a `;` runs", async () => {
+    expect(await shown(arm(String.raw`f() !{ .Bad :> { let w = /^\d+\D$/.test(q); return w } }`))).toBe("true");
+  });
+});
+
 describe("#2335 r1: a string in a !{} arm", () => {
   // Characters a later stage could read as arm structure, spelled raw and escaped.
   const VALUES = [
