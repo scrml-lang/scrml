@@ -148,6 +148,16 @@ describe("§51.0.F — an engine write in a function value is judged by `rule=` 
     });
   }
 
+  test("a component's callback prop, called by the component", async () => {
+    const use = (id, v) => `<div id="${id}"><Btn go=\${() => { @phase = Phase.${v} }}/></div>`;
+    const m = mount(program(use("a", "Done") + use("b", "Busy"), "const Btn = <span props={ go: any }><button onclick=\${go()}>x</button></span>"));
+    expect(m.errors).toEqual([]);
+    expect(await click("#a button")).toContain("E-ENGINE-INVALID-TRANSITION");
+    expect(m.read("phase")).toBe("Idle");
+    expect(await click("#b button")).toBe("");
+    expect([m.read("phase"), m.read("log")]).toEqual(["Busy", "B"]);
+  });
+
   test("a <timer> tick's callback", async () => {
     const m = mount(program("", `<timer interval=5 running=@c>\${ @xs.forEach(x => { @c = false; @phase = Phase.Done }) }</timer>`));
     expect(m.errors).toEqual([]);
