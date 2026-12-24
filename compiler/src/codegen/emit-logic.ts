@@ -43,6 +43,7 @@ import type { ExprNode } from "../types/ast.ts";
 import { parsedParamDefault, analyzedParamDefault, paramDefaultParseProblem, paramDefaultSpan } from "../at-refs.ts";
 import { isAsyncCalleeName, type AsyncNameFacts } from "./async-combinators.ts";
 import { mentionedNames } from "../failable-value-calls.ts";
+import { codeOnlyView, NON_CODE } from "./code-segments.ts";
 
 // ---------------------------------------------------------------------------
 // Deep reactive wrapping helper (Reactivity Phase 1)
@@ -5255,12 +5256,19 @@ function _emitLogicNode(node: any, opts: EmitLogicOpts): string {
       // R24-BUG-2 (S136 / known-gaps Bug 29) — split a joined arm body on
       // top-level `;` (depth-0). Mirrors rewriteBlockBody's separator pass so
       // we can inspect the LAST top-level statement.
+      //
+      // #2335 r1 — separators and brackets are read from the CODE-ONLY view (same
+      // length; string / template / regex / comment text blanked), so a `;` or an
+      // unbalanced bracket inside a string is that string's content. The arm value
+      // `"a;b"` was split into `"a` and `b"` (E-CODEGEN-INVALID-LOGIC).
       const splitTopLevelStmts = (joined: string): string[] => {
+        const view = codeOnlyView(joined);
         const parts: string[] = [];
         let current = "";
         let depth = 0;
         for (let i = 0; i < joined.length; i++) {
           const ch = joined[i];
+          if (view[i] === NON_CODE) { current += ch; continue; }
           if (ch === "{" || ch === "(" || ch === "[") {
             depth++;
             current += ch;

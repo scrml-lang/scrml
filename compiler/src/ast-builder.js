@@ -198,6 +198,15 @@ function _alignToSourceText(synth, from, to, real, realFrom) {
 }
 
 function reemitJsStringLiteral(rawInner) {
+  return JSON.stringify(decodeJsStringInner(rawInner));
+}
+
+/**
+ * The VALUE of a string token: its raw inner text with the escapes interpreted (the
+ * rules above). A site that stores a literal as a value (an index-write key) must use
+ * this, so the same literal is the same value wherever it is written (#2335 r1).
+ */
+function decodeJsStringInner(rawInner) {
   let out = "";
   for (let i = 0; i < rawInner.length; i++) {
     const c = rawInner[i];
@@ -225,7 +234,8 @@ function reemitJsStringLiteral(rawInner) {
         if (rawInner[i + 2] === "{") {
           const close = rawInner.indexOf("}", i + 3);
           const hex = close > 0 ? rawInner.slice(i + 3, close) : "";
-          if (/^[0-9a-fA-F]+$/.test(hex)) { out += String.fromCodePoint(parseInt(hex, 16)); i = close; }
+          // A value past U+10FFFF is malformed (E-PARSE-001 by §7.2), like the cases below.
+          if (/^[0-9a-fA-F]+$/.test(hex) && parseInt(hex, 16) <= 0x10FFFF) { out += String.fromCodePoint(parseInt(hex, 16)); i = close; }
           else { out += "\\" + n; i++; }
         } else {
           const hex = rawInner.slice(i + 2, i + 6);
@@ -248,7 +258,7 @@ function reemitJsStringLiteral(rawInner) {
       default:   out += n; i++; break;
     }
   }
-  return JSON.stringify(out);
+  return out;
 }
 
 /**
@@ -7243,11 +7253,13 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         // the existing string-segment representation (no computed segment).
         if (innerToks.length === 1 && (innerToks[0].kind === "NUMBER" || innerToks[0].kind === "STRING")) {
           const litTok = innerToks[0];
-          segments.push(litTok.text);
+          // A STRING token's `.text` is the raw inner text: the segment is the literal's
+          // VALUE, or `@m["a\/b"] = 1` writes a key `@m["a\/b"]` never reads (#2335 r1).
+          segments.push(litTok.kind === "STRING" ? decodeJsStringInner(litTok.text) : litTok.text);
           // Faithful reconstruction: STRING tokens lose their quotes during
           // tokenization, so re-quote for the READ-fallback source text.
           reconstruct += litTok.kind === "STRING"
-            ? "[" + JSON.stringify(litTok.text) + "]"
+            ? "[" + reemitJsStringLiteral(litTok.text) + "]"
             : "[" + litTok.text + "]";
         } else {
           // Non-literal index -> computed segment carrying the index ExprNode.
@@ -12083,9 +12095,9 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
       // as the paren form `req("…")` would have produced. `length(...)` etc. keep
       // their leading relational/required arg; the message becomes the trailing
       // slot (decorateValidatorsWithExprNodes treats the trailing string slot as
-      // the Level-1 override). JSON.stringify restores the quotes stripped by the
+      // the Level-1 override). The re-emit restores the quotes stripped by the
       // tokenizer so the raw arg is a parseable JS string literal.
-      const recoveredArg = JSON.stringify(msgTok.text);
+      const recoveredArg = reemitJsStringLiteral(msgTok.text);
       if (Array.isArray(last.args)) {
         last.args.push(recoveredArg);
       } else {
@@ -12106,7 +12118,8 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
     // A validator call's arguments, from the `(` at scan index `openIdx` (S462: shared by
     // the one-word call form `length(>=2)` and the two-word `is given("msg")`). Returns
     // { args, lastTok, nextIdx } or null (unbalanced / malformed — the caller declines).
-    function collectValidatorCallArgs(openIdx) {
+    // `validatorName` is read for one rule only: the string regex of `pattern("…")`.
+    function collectValidatorCallArgs(openIdx, validatorName) {
       let parenDepth = 1;
       let bracketDepth = 0;
       let braceDepth = 0;
@@ -12158,12 +12171,20 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           continue;
         }
         // STRING tokens have their surrounding quotes stripped by the
-        // tokenizer; restore them via JSON.stringify so the joined raw
+        // tokenizer; restore them (escapes interpreted, as in any logic
+        // string — `eq("a\/b")` must equal `"a\/b"`) so the joined raw
         // text is parseable as a JS string literal in B9. Mirrors the
         // default-expr collector treatment above (line ~3533). Without
         // this, `pattern("[a-z]+")` would store `[a-z]+` and B9's
         // expression-parser would fail to recognise it as a string lit.
-        curArgTexts.push(at.kind === "STRING" ? JSON.stringify(at.text) : at.text);
+        // EXCEPT the regex argument of `pattern("^\d+$")`: it keeps its
+        // backslashes. SPEC §55.1 takes a regex literal there; the string
+        // form works only because its text is kept raw, and interpreting it
+        // would turn `\d` into `d` in a working validator
+        // (g-impl1-pattern-string-argument-keeps-raw-escapes-s491).
+        const isPatternRegexArg = validatorName === "pattern" && allArgs.length === 0;
+        curArgTexts.push(at.kind !== "STRING" ? at.text
+          : isPatternRegexArg ? JSON.stringify(at.text) : reemitJsStringLiteral(at.text));
         lastTok = at;
         argIdx++;
       }
@@ -12388,8 +12409,8 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
             expectingExpr = false;
           }
           // STRING tokens have their quotes stripped by the tokenizer; restore
-          // them via JSON.stringify so the raw text is parseable as JS.
-          valTexts.push(vt.kind === "STRING" ? JSON.stringify(vt.text) : vt.text);
+          // them (escapes interpreted) so the raw text is parseable as JS.
+          valTexts.push(vt.kind === "STRING" ? reemitJsStringLiteral(vt.text) : vt.text);
           valLastTok = vt;
           valIdx++;
         }
@@ -12482,7 +12503,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
             else if (vt.kind === "OPERATOR") expectingExpr = true;
             else if (vt.kind === "IDENT" || vt.kind === "KEYWORD" || vt.kind === "NUMBER" ||
                      vt.kind === "STRING" || vt.kind === "AT_IDENT") expectingExpr = false;
-            valTexts.push(vt.kind === "STRING" ? JSON.stringify(vt.text) : vt.text);
+            valTexts.push(vt.kind === "STRING" ? reemitJsStringLiteral(vt.text) : vt.text);
             valLastTok = vt;
             valIdx++;
           }
@@ -12590,7 +12611,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           // OPERATOR token, not a paren-shaped construct, so it doesn't
           // confuse this splitter; it travels in the first arg as the only
           // arg, intact, for B9's relational-predicate sub-grammar parser.
-          const _call = collectValidatorCallArgs(scanIdx + 1);
+          const _call = collectValidatorCallArgs(scanIdx + 1, validatorName);
           if (_call === null) return null;
           const { args, lastTok, nextIdx: argIdx } = _call;
           validators.push({
