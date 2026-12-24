@@ -38,7 +38,7 @@
 
 import { commentText } from "./comment-text.ts";
 import type { CompileContext } from "./context.ts";
-import { colorActiveHandler, activeHandlerStatementListColor } from "./js-async-analysis.ts";
+import { colorActiveHandler, recordListenerSource, activeHandlerStatementListColor } from "./js-async-analysis.ts";
 import { guardDetachedListener } from "./detached-listener.ts";
 import type { EncodingContext } from "./context.ts";
 import type { EngineRewriteCtx } from "./emit-control-flow.ts";
@@ -2463,7 +2463,9 @@ function eventNameForAttr(aName: string): string | null {
  * both sites. Function-name mangling (`mark` -> `_scrml_mark_N`) is applied by
  * the global post-fn-name-mangle pass (emit-client.ts), so call refs emit raw.
  */
-function buildEachExprHandlerBody(preLowered: string, iterVarName: string): string {
+function buildEachExprHandlerBody(
+  preLowered: string, iterVarName: string, colorFn: ((fnText: string) => string) | null = null,
+): string {
   const raw = preLowered.trim();
 
   // fn-shorthand `fn(params) { body }` — parseExprToNode drops the block body
@@ -2524,7 +2526,7 @@ function buildEachExprHandlerBody(preLowered: string, iterVarName: string): stri
     return `${rewriteIterValueExpr(preLowered, iterVarName)};`;
   }
 
-  return finishEachExprHandler(node, raw, preLowered, iterVarName);
+  return finishEachExprHandler(node, raw, preLowered, iterVarName, colorFn);
 }
 
 /**
@@ -2532,13 +2534,31 @@ function buildEachExprHandlerBody(preLowered: string, iterVarName: string): stri
  * TS stamp the text re-parse would lose, `hasFailableMatchStamp`): a clone of the node with
  * the row's `@.` / `as`-name idents rewritten structurally (`rewriteEachScopeInExprNode`).
  */
-function buildEachExprHandlerBodyFromNode(exprNode: unknown, raw: string, preLowered: string, iterVarName: string): string {
+function buildEachExprHandlerBodyFromNode(
+  exprNode: unknown, raw: string, preLowered: string, iterVarName: string,
+  colorFn: ((fnText: string) => string) | null = null,
+): string {
   const clone = structuredClone(exprNode) as any;
   rewriteEachScopeInExprNode(clone, iterVarName);
-  return finishEachExprHandler(clone, raw.trim(), preLowered, iterVarName);
+  return finishEachExprHandler(clone, raw.trim(), preLowered, iterVarName, colorFn);
 }
 
-function finishEachExprHandler(node: any, raw: string, preLowered: string, iterVarName: string): string {
+/** An arrow / function expression with a `{ … }` body: an escape hatch carrying acorn's node type. */
+function isBlockBodiedFunctionNode(node: any): boolean {
+  return node.kind === "escape-hatch" &&
+    (node.nativeKind === "ArrowFunctionExpression" || node.nativeKind === "FunctionExpression");
+}
+
+/**
+ * `colorFn` applies the §13.2 handler colouring to a block-bodied function value ITSELF,
+ * as the top-level registry and `for … lift` rows do. Coloured only as a call nested in the
+ * row listener, its own event parameter is not the handler's, and the
+ * E-EVENT-CONTROL-AFTER-AWAIT check never sees `e.preventDefault()` after an await.
+ */
+function finishEachExprHandler(
+  node: any, raw: string, preLowered: string, iterVarName: string,
+  colorFn: ((fnText: string) => string) | null,
+): string {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { emitExprField } = require("./emit-expr.ts") as {
     emitExprField: (n: any, fb: string, c: Record<string, unknown>) => string;
@@ -2553,6 +2573,13 @@ function finishEachExprHandler(node: any, raw: string, preLowered: string, iterV
   if (node.kind === "lambda") {
     // The arrow IS the handler — invoke it with the DOM event.
     return `(${lowered})(_scrml_event);`;
+  }
+  if (isBlockBodiedFunctionNode(node)) {
+    // g-each-block-arrow-handler-never-runs — so is a BLOCK-bodied function
+    // (`() => { … }`, `function (e) { … }`), which the expression parser keeps as an
+    // escape hatch, not a `lambda`. It was emitted as a bare expression statement:
+    // created on every event and never called.
+    return `(${colorFn ? colorFn(lowered) : lowered})(_scrml_event);`;
   }
   if (node.kind === "ident") {
     // Bare handler reference (`${@h}` cell handler / `${localHandler}`).
@@ -2724,6 +2751,10 @@ function renderTemplateAttrToJs(
   const ev = eventNameForAttr(aName);
   if (ev !== null && valKind !== "string-literal" && valKind !== "absent" && val != null) {
     let handlerBody: string;
+    const handlerSpan = (attr as { span?: unknown }).span ?? (elNode as { span?: unknown } | null)?.span;
+    const boundaryId = `on${ev} <each> row`;
+    // Set when the handler is a block-bodied function value, coloured on its own (finishEachExprHandler).
+    let functionValueColored = false;
     if (valKind === "call-ref") {
       const fnName = String(val.name ?? "");
       // Bug 62 (S156) — engine `.advance(.X)` (e.g. `onclick=@phase.advance(.Active)`)
@@ -2790,9 +2821,13 @@ function renderTemplateAttrToJs(
         // its own node (row idents rewritten structurally, as the statement-list path above
         // does): re-parsing the text loses the stamp and compared the error object as a plain
         // value — `<each …><button onclick=${ @msg = match check("wrong") {…} }>` logged in.
+        const colorFn = (fnText: string): string => {
+          functionValueColored = true;
+          return colorActiveHandler(fnText, handlerSpan, { boundaryId });
+        };
         handlerBody = val.exprNode && typeof val.exprNode === "object" && hasFailableMatchStamp(val.exprNode)
-          ? buildEachExprHandlerBodyFromNode(val.exprNode, String(val.raw ?? ""), preLowered, iterVarName)
-          : buildEachExprHandlerBody(preLowered, iterVarName);
+          ? buildEachExprHandlerBodyFromNode(val.exprNode, String(val.raw ?? ""), preLowered, iterVarName, colorFn)
+          : buildEachExprHandlerBody(preLowered, iterVarName, colorFn);
       }
     } else if (valKind === "variable-ref") {
       // `onclick=@handler` — reference a reactive/handler cell. Rewrite then
@@ -2840,14 +2875,20 @@ function renderTemplateAttrToJs(
     // `{}` (unchanged) below two statements; SSE generator writes keep the skip.
     // S453 (bryan S449 A3) — `boundaryId` so a logged rejection names the row
     // listener (see js-async-analysis `wrapHandlerRejectionLog`).
-    const handlerFn = colorActiveHandler(
-      `function(_scrml_event) { ${preventLine}${wrappedHandlerBody} }`,
-      (attr as { span?: unknown }).span ?? (elNode as { span?: unknown } | null)?.span,
-      {
+    const listenerText = `function(_scrml_event) { ${preventLine}${wrappedHandlerBody} }`;
+    let handlerFn: string;
+    if (functionValueColored) {
+      // The function value already awaits its calls and logs its own rejection; the listener
+      // around it only re-resolves the row and calls it. It is still recorded, so the
+      // E-EVENT-UNBOUND check can report at the attribute.
+      recordListenerSource(listenerText, handlerSpan, `on${ev}`);
+      handlerFn = listenerText;
+    } else {
+      handlerFn = colorActiveHandler(listenerText, handlerSpan, {
         ...(valKind === "expr" ? activeHandlerStatementListColor(val.handlerBlock?.stmts) : {}),
-        boundaryId: `on${ev} <each> row`,
-      },
-    );
+        boundaryId,
+      });
+    }
     lines.push(`${indent}${elVar}.addEventListener(${JSON.stringify(ev)}, ${guardDetachedListener(handlerFn)});`);
     return;
   }
