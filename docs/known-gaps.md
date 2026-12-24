@@ -7267,13 +7267,62 @@ direction: in Step 5, report each arm variant not in `allVariants` (code to be r
 diagnostic was added by the S452 dispatch that filed this). A TYPE-QUALIFIED foreign arm (`S.Empty :>`, `F.Bad(m) :>`) is no
 longer in this gap: S452 r3 made it E-TYPE-ARM-QUALIFIER-MISMATCH (same branch).
 
-### g-each-block-arrow-handler-never-runs — `onclick=${() => { @y = 5 }}` inside `<each>` never runs — `NEW S446; HIGH; open`
+### g-each-block-arrow-handler-never-runs — `onclick=${() => { @y = 5 }}` inside `<each>` never runs — `NEW S446; HIGH; RESOLVED S491 (s491-each-block-arrow)`
 
-<!-- @gap id=g-each-block-arrow-handler-never-runs sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(buildEachExprHandlerBody — arrow handler path) prov=empirical:S446-happy-dom-runtime-probe-on-31c42fbf -->
+<!-- @gap id=g-each-block-arrow-handler-never-runs sev=HIGH status=resolved resolved-by=s491-each-block-arrow locus=compiler/src/codegen/emit-each.ts(buildEachExprHandlerBody — arrow handler path) prov=empirical:S446-happy-dom-runtime-probe-on-31c42fbf -->
 
 A block-bodied arrow handler in an `<each>` row is a dead handler: clicking leaves `@y` at 0, at exit 0 with
 no diagnostic. This also happens for `<each>` inside a match arm.
 The expression arrow `() => @y = 5` works, and the block arrow works at top level, in `for … lift` and in match arms.
+
+> **RESOLVED S491 (s491-each-block-arrow).** The parser keeps a block-bodied arrow as an `escape-hatch` node, not a
+> `lambda`, and `finishEachExprHandler` (emit-each.ts) called only a `lambda`; the arrow was emitted as an expression
+> statement. It is now called with the event, and coloured (§13.2) on its own as at top level. Covers block arrows (event,
+> destructured, defaulted parameter; parenthesised; nested arrow) in a row, a nested row, a row in a match arm and
+> `<empty>`. `function` expressions are not covered: [[g-function-expression-handler-dead-at-top-level-s491]]. Executed: `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
+
+### g-row-read-in-template-slot-stale-s491 — a row handler that reads the row only inside a template slot (``onclick=${ @s = `x${r.name}` }``) uses the create-time item after a same-key replace — `NEW S491; MED; RESOLVED S491 (s491-each-block-arrow)`
+
+<!-- @gap id=g-row-read-in-template-slot-stale-s491 sev=MED status=resolved resolved-by=s491-each-block-arrow locus=compiler/src/codegen/emit-each.ts(blankStringAndRegexLiterals) prov=review:PR-2427-r1;empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+The scan that decides whether the live-item lookup is needed blanked a template's `${…}` slots together with its text. Plain
+statements, calls and expression arrows had it in `<each>` and `for … lift` rows, as did the text of a nested row that reads the
+outer row inside a template.
+
+> **RESOLVED S491 (s491-each-block-arrow).** Slots are scanned as code; text without a back-tick scans as before. Executed:
+> `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
+
+### g-function-expression-handler-dead-at-top-level-s491 — a function handler the emitter does not recognise compiles at exit 0 and never runs: at top level `(e, k = f1(1)) => { … }`, `(e, k = f1(1)) => @n = k`, `() /* c */ => { … }`, `/* c */ () => { … }`; at top level and in `<each>` rows `function go(e) { … }` — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-function-expression-handler-dead-at-top-level-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-event-wiring.ts(isArrowFunction — text test `\([^)]*\)\s*=>` on the raw handler)+compiler/src/codegen/emit-each.ts(finishEachExprHandler — a FunctionExpression hatch) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+At top level only an arrow whose raw text matches `\([^)]*\)\s*=>` is used as the handler, so a `)` inside the parameter list (a
+default that calls something or is parenthesised) or a comment before or inside the arrow's head defeats it. All these arrows run in
+`<each>` (since S491) and `for … lift` rows. The named `function go(e) { … }` runs only in a `for … lift` row. The anonymous
+`function (e) { … }` and `function* () { … }` are E-CODEGEN-INVALID-LOGIC at top level and in `<each>` rows. §5.2.1 says the
+`${…}` expression is used directly as the handler. HIGH, as the row form of the same silent dead handler was.
+
+### g-switch-in-each-row-handler-not-refused-s491 — `switch` in an `<each>` row handler compiles and runs; at top level and in a `for … lift` row it is E-SWITCH-FORBIDDEN — `NEW S491; MED; open`
+
+<!-- @gap id=g-switch-in-each-row-handler-not-refused-s491 sev=MED status=open locus=searched:compiler/src/codegen/emit-each.ts,compiler/src/ast-builder.js — not traced prov=review:PR-2427-r1;empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+`onclick=${ switch (@n) { default: @n = 3 } }` already ran in a row on the base; `onclick=${() => { switch (@n) { … } }}` runs since
+S491 (the arrow was dead). `try` and `throw` in a block arrow are accepted in every position:
+[[g-js-exclusions-unchecked-in-block-arrow-value-bodies-s465]].
+
+### g-engine-write-in-function-handler-bypasses-rule-s491 — an engine write inside a handler function skips the `rule=` check: an illegal transition is applied at exit 0 — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-engine-write-in-function-handler-bypasses-rule-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler passes no engine context)+compiler/src/codegen/emit-expr.ts(emitEscapeHatch lowers a block body as text) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+With `<Idle rule=.Active>`, writing `Phase.Done` from `.Idle`: (1) `onclick=${() => @phase = .Done}` in an `<each>` or `for … lift`
+row sets `Done`, where the same handler at top level throws E-ENGINE-INVALID-TRANSITION; (2) `onclick=${() => { @phase = Phase.Done }}`
+sets `Done` at top level and in rows. Sibling of `g-engine-write-in-error-arm-bypasses-engine-setter`.
+
+### g-event-control-after-await-missed-in-each-row-expression-arrow-s491 — in an `<each>` row, `onclick=${(e) => add(save(), e.preventDefault())}` compiles clean; the same handler at top level is E-EVENT-CONTROL-AFTER-AWAIT — `NEW S491; LOW; open`
+
+<!-- @gap id=g-event-control-after-await-missed-in-each-row-expression-arrow-s491 sev=LOW status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler — an expression arrow is coloured as a call inside the row listener, so its event parameter is not the handler's) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+
+The block-bodied form is refused in both places since S491.
 
 ### g-fn-shorthand-handler-scope-error — `onclick=${fn() { … }}` is E-SCOPE-001 (`fn` undeclared), or `ReferenceError: fn is not defined` in `for … lift` — `NEW S446; MED; open`
 
@@ -23214,6 +23263,9 @@ mechanism rather than creating it.
 ### g-each-sigil-rewrite-is-literal-unaware — `@.` is rewritten inside string and template literals in an `<each>` row (`"s@.t"` renders `sg.t`), inconsistently with lifted-markup literal text — `NEW S427-peter; LOW; open`
 <!-- @gap id=g-each-sigil-rewrite-is-literal-unaware sev=LOW status=open locus=compiler/src/codegen/emit-each.ts(rewriteContextualSigil / rewriteEachSigilInStmtTree — raw/expr string fields) prov=review:S427-adversarial-pass-e1-e2-e16-base-and-head -->
 
+Also in row handlers (S491, executed): `onclick=${ @s = "@.name" }` in `<each … as r>` stores the string `r.name`, as do the
+expression arrow, the block arrow and a back-tick string.
+
 Pre-existing in plain row interpolations and row text; #1022's statement-tree rewrite inherits it. Rule 7. Also
 recorded by the same pass (pre-existing, MED-class, twin-identical on base): per-item effects of REMOVED rows stay
 subscribed to the container (resolve calls per replace 1 → 201 → 401 over 400 add/remove cycles); inside an `if=`
@@ -29776,11 +29828,13 @@ When a row is replaced by a row with the same `id` and a new `n`, the rendered `
 
 Measured on `main` after #1212. A postfix update followed by a line that starts with `instanceof` or `in` is now split into two statements, and the second one is invalid, so the compile fails with E-CODEGEN-INVALID-LOGIC. The shape is contrived, it fails closed, and it matches main's existing IDENT ⏎ `instanceof` split. It is filed so the behavior is recorded, not because it needs urgent work.
 
-### g-dev-missing-helper-dep-not-watched — under `scrml dev`, creating a client helper dependency that was previously missing does not trigger a recompile — `NEW S446-peter; LOW; open (present only once #1211 lands)`
+### g-dev-missing-helper-dep-not-watched — under `scrml dev`, creating a previously missing import (a client helper dependency, or a `.scrml` import) while the watchers are live does not trigger a recompile — `NEW S446-peter; LOW; open; extended S491 to .scrml imports`
 
-<!-- @gap id=g-dev-missing-helper-dep-not-watched sev=LOW status=open locus=compiler/src/commands/dev.js(watch set — only paths that resolved are watched) prov=review:S446-cj-rv2 -->
+<!-- @gap id=g-dev-missing-helper-dep-not-watched sev=LOW status=open locus=compiler/src/commands/dev.js(watch set — only paths that resolved are watched) prov=review:S446-cj-rv2;review:PR#2424 -->
 
-**Introduced surface: PR #1211 (draft, held for bryan).** It is not on `main` until #1211 lands. If a page imports a client helper file that does not exist yet, the compile fails. Creating the file afterwards does not recompile, because the missing path was never added to the watch set. Workaround: touch the importer. Fix: watch the unresolved paths, or their parent directories.
+**Introduced surface: PR #1211 (merged 2026-10-03, so this is live on `main`).** If a page imports a client helper file that does not exist yet, the compile fails. Creating the file afterwards does not recompile, because the missing path was never added to the watch set. Workaround: touch the importer. Fix: watch the unresolved paths, or their parent directories.
+
+**Extended S491 (review of PR #2424), measured on impl#1:** a missing `.scrml` import behaves the same. `page.scrml` imports `./part.scrml`, which does not exist; `scrml dev page.scrml` reports the failed compile and starts watching; creating `part.scrml` then gives 0 recompiles, and `GET /` stays 500 until a watched file is saved. The missing-helper case was re-run beside it with the same result. PR #2424 covers only a file created BEFORE the watchers start: `watchGathered` compares the pre-compile baseline (`snapshotCompileInputs`, which already holds the missing names) once, after a failed compile. Keeping those absent names in the watch set while the compile is failing would close both halves.
 
 ### g-attr-multi-statement-value-silently-misread — a `;`-separated statement list in a NON-handler attribute value (`title=(f(); "t")`, `title=${f(); "u"}`) compiled at exit 0 with a wrong reading — `NEW S450; HIGH; RESOLVED S450 (s450-attr-multi-statement)`
 
@@ -31232,9 +31286,9 @@ Reviewer-executed (S459 D1 round-6 review), same on base and head.
 <!-- @gap id=g-component-body-given-match-unusable-s459 sev=MED status=open locus=compiler/src/component-expander.ts(parseComponentDef re-parse — PA-located-verify) prov=review:s459-d1-r6 -->
 **S460 also (review:S460-d1r7, re-run on main `3d0e54e21`): the diagnostic changed and now misnames the cause.** Inside a component, `onclick=${() => { given onGo :> { onGo() } }}` on an optional function prop `onGo?: () => void` now fails **E-SCOPE-001** (×2): "the body of `<C>` uses its prop `onGo` inside an expression the compiler could not parse … check its quotes and operators". The expression has no quoting or operator error. It is the `given` form, which SPEC §42.2.3 defines as valid. The message sends the author looking for a typo that is not there. Emitted from `compiler/src/component-expander.ts` (message text located, not traced). Reproducers: `/home/bryan-maclee/.cache/scrml-agent-tmp/s460-rev-d1r7/q/g_given.scrml` and `g_match.scrml`. Note that `g_match.scrml` writes its arms with the legacy `=>` and commas (`match onGo { not => h(), _ => onGo() }`). The canonical `:>` form (`/home/bryan-maclee/.cache/scrml-agent-tmp/s460-gaps-b/d1/cm.scrml`) fails E-CODEGEN-INVALID-LOGIC instead. **The component is not the whole story.** A `given` or `match` in a block-bodied handler arrow also fails OUTSIDE any component, on a `<cb>: (() => void) | not` cell. The `given` case fails E-CODEGEN-INVALID-LOGIC "could not lower" (`/home/bryan-maclee/.cache/scrml-agent-tmp/s460-gaps-b/d1/ctl_g.scrml`). The `match … { not :> …  given f :> … }` case fails E-CODEGEN-INVALID-LOGIC "an un-lowered compiler placeholder reached the output" (`d1/om.scrml`). So fixing the component re-parse alone will turn E-SCOPE-001 into that codegen error. Both fail closed. This may be the same defect as [[g-top-level-given-emits-bare-name-s459]] / [[g-fail-in-arrow-or-statement-match-arm-not-lowered]]; not traced. The S460 brief rated the misnamed diagnostic LOW; the entry's MED is unchanged.
 
-### g-each-block-arrow-handler-never-invoked-s459 — `onclick=${() => { … }}` inside `<each>` emits an arrow that is never invoked (silent; also outside components) — `NEW S459; MED; open (pre-existing)`
+### g-each-block-arrow-handler-never-invoked-s459 — `onclick=${() => { … }}` inside `<each>` emits an arrow that is never invoked (silent; also outside components) — `NEW S459; MED; RESOLVED S491 (s491-each-block-arrow; duplicate of g-each-block-arrow-handler-never-runs)`
 Reviewer-executed (S459 D1 review, `q/eachblk.scrml`).
-<!-- @gap id=g-each-block-arrow-handler-never-invoked-s459 sev=MED status=open locus=compiler/src/codegen/emit-each.ts(PA-located-verify) prov=review:s459-d1-r4 -->
+<!-- @gap id=g-each-block-arrow-handler-never-invoked-s459 sev=MED status=resolved resolved-by=s491-each-block-arrow locus=compiler/src/codegen/emit-each.ts(PA-located-verify) prov=review:s459-d1-r4 -->
 
 ### g-each-in-lifted-component-renders-nothing-s459 — an `<each>` inside a lifted component renders nothing on main — `NEW S459; MED; open (pre-existing)`
 Reviewer-executed (S459 D1 reviews, probe `lf`); example 23's AssignmentPicker / StatusPicker hit it (E-DG-002 on @currentDriverId etc. is the honest symptom after D1).
@@ -34830,7 +34884,7 @@ S478 open-Qs ruling item 16 added `match … { … }` to the §34 E-CONTROL-FLOW
 <!-- @gap id=g-impl1-event-control-suspending-loop-s478 sev=LOW status=carried locus=compiler/src/codegen/js-async-analysis.ts(analyze — the "after the first await" bound is source order) prov=lane:s478-ruled-markup-events;ruling:user-voice-scrml.md-S478-open-Qs-item-11;spec:§13.2("A suspending loop is \"after\" for its whole body (amended S478)") -->
 ### g-impl1-event-control-suspending-loop-s478 — impl#1 judges E-EVENT-CONTROL-AFTER-AWAIT in source order only, so a control call before the `await` inside a loop body that suspends compiles; §13.2 (amended S478) makes the whole loop "after" — `NEW S478 (s478-ruled-markup-events); LOW; carried (impl#1-owed, S471 policy)`
 
-S478 open-Qs ruling item 11. The bootstrap builds it (`analyze.scrml` `eventAfterAwait` / `forSpansIn`). impl#1 is frozen (S471 policy): `for (…) { if (i == 2) { event.preventDefault(); } save(i); }` compiles there and the call does nothing. Pinned by xfail on `server-db/event-control-in-suspending-loop-neg`.
+S478 open-Qs ruling item 11. The bootstrap builds it (`analyze.scrml` `eventAfterAwait` / `forSpansIn`). impl#1 is frozen (S471 policy): `for (…) { if (i == 2) { event.preventDefault(); } save(i); }` compiles there and the call does nothing. Pinned by xfail on `server-db/event-control-in-suspending-loop-neg`. Re-run S491: the same block arrow with `e.preventDefault()` compiles at top level, in `for … lift` rows and, since `<each>` rows run block arrows (s491-each-block-arrow), there too.
 
 <!-- @gap id=g-boot-match-for-inference-residue-s478 sev=LOW status=open locus=compiler/self-host-v2/analyze.scrml(matchEnumFromOn) prov=lane:s478-ruled-markup-events;ruling:user-voice-scrml.md-S479-3A-4;lane:s479-ruled-codes;ruling:user-voice-scrml.md-S478-open-Qs-item-12;spec:§18.0.1("`for=` MAY be omitted when `on=` is provably of one enum type") -->
 ### g-boot-match-for-inference-residue-s478 — the BOOTSTRAP proves a `<match>`'s enum from `on=` only for `on=@cell` (a program cell of an enum type); any other `on=` with no `for=` is E-MATCH-FOR-REQUIRED (S479) where the typer could prove it — `NEW S478 (s478-ruled-markup-events); LOW; open (INTERIM; owner question RULED S479)`
@@ -36503,8 +36557,10 @@ ruling:user-voice-scrml.md-S490-promise-name-reserved (PA rec *"refuse it (same 
 
 ## §S490-issue-triage — the four open adopter issues #2333–#2336 (2026-12-21; lane s490-issue-triage. Reproduced on origin/main a34e3d730 on impl#1 and on the bootstrap (`scripts/scrml-boot.ts`); probes `~/.cache/scrml/review/s490-issue-triage/repro/`, scripts `…/scripts/`. FILED, not fixed: impl#1 is frozen except ruled carve-outs; the reporter is on impl#1.)
 
-<!-- @gap id=g-dev-startup-edit-missed-s490 sev=MED status=open locus=compiler/src/commands/dev.js(the initial `runOnce(opts, gatheredOut)` reads the sources; `watchFile` records the baseline `fileSnapshots.set(file, snapshotOf(file))` only after it and after the awaited `spawnAppChild`)+scripts/scrml-boot.ts(dev — `await build("start")` compiles, then `rewatch(r.files)` starts the directory watchers) prov=issue:#2333;lane:s490-issue-triage;empirical:~/.cache/scrml/review/s490-issue-triage/scripts/dev-startup-race.ts(3/3) -->
-### g-dev-startup-edit-missed-s490 — `scrml dev` never picks up an edit saved during its STARTUP compile: the baseline snapshot is taken after the compile read the file, so the edit is in the baseline but not in the bundle, and no later sweep sees a change — `NEW S490 (issue #2333); MED; open`
+<!-- @gap id=g-dev-startup-edit-missed-s490 sev=MED status=narrowed narrowed-by=s491-dev-startup-edit locus=scripts/scrml-boot.ts(dev — `await build("start")` compiles, then `rewatch(r.files)` starts the directory watchers; the impl#1 half, compiler/src/commands/dev.js, is fixed) prov=issue:#2333;lane:s490-issue-triage;empirical:~/.cache/scrml/review/s490-issue-triage/scripts/dev-startup-race.ts(3/3) -->
+### g-dev-startup-edit-missed-s490 — `scrml dev` never picks up an edit saved during its STARTUP compile: the baseline snapshot is taken after the compile read the file, so the edit is in the baseline but not in the bundle, and no later sweep sees a change — `NEW S490 (issue #2333); MED; NARROWED S491 (impl#1 fixed; the bootstrap's scripts/scrml-boot.ts half is open)`
+
+> **NARROWED S491 (change `s491-dev-startup-edit`): the impl#1 half is fixed.** `compiler/src/commands/dev.js` `runOnce` now snapshots the entry files, their transitive relative imports and the `.js` helpers BEFORE the compile reads them (`snapshotCompileInputs`); `watchGathered` registers those snapshots as the baselines, and one stat sweep runs once the watchers are live, after the startup compile and after any recompile that gathers new files. An import that resolves to nothing while the compile runs is recorded as absent under every name the resolver tries (`./part` → `part.scrml`, `part/index.scrml`), so creating it before the watchers start is picked up too. A file the compile reports without a pre-compile snapshot costs one extra compile, never a missed edit. Pinned by `compiler/tests/commands/dev-edit-during-compile.test.js` (that file imports the new `snapshotCompileInputs` export, so as it stands it does not load on the unfixed code; with the export stubbed in, every case that saves an edit fails there). **Still open:** the bootstrap half below (`scripts/scrml-boot.ts` `dev`).
 
 **Reproduced on impl#1 by a scripted edit, 3 of 3 runs** (`scripts/dev-startup-race.ts`: start `scrml dev app.scrml`, rewrite `probe-7731` → `probe-9902` as soon as the initial compile's diagnostics print, i.e. inside the awaited app-child spawn and before the watch set is registered; wait for `Watching for changes...`, then 4 s idle). Every run: the source holds `probe-9902`, `dist/app.client.js` holds `probe-7731`, `[dev] Change detected` never prints. Control in the same runs: a later write of the file IS detected and the bundle then holds `probe-9902`. Logs `repro/dev-run{1,2,3}.log`.
 
@@ -36513,6 +36569,13 @@ Cause (`compiler/src/commands/dev.js`): the initial compile `runOnce(opts, gathe
 **Bootstrap: the same defect, by code reading** (not executed — the window is inside `compileFile` and prints nothing to key an edit on). `scripts/scrml-boot.ts` `dev`: `await build("start")` runs `compileFile` and only then `rewatch(r.files)`, which starts the directory watchers; the watcher is event-only (no snapshot), so a save during the first build produces no event and is never seen.
 
 Fix direction (both implementations): note the time before the compile reads its inputs, and after registering the watch set, treat any watched file whose `mtimeMs`/`ctimeMs` is not older than that time as changed (run one sweep/rebuild); or snapshot the known inputs before the compile and register the watchers first. The same check is owed for the files a recompile newly gathers. Who pays: a developer using `scrml dev` (worst with a wrapper that restarts it, as the reporter's does for #724) — the app silently runs a stale bundle until the file is saved again; nothing says so.
+
+<!-- @gap id=g-compile-watch-startup-edit-missed-s491 sev=MED status=open locus=compiler/src/commands/compile.js(runCompile — `runOnce(opts, selfHostModules)` compiles, then "Watching for changes" prints, and only then `watch(dir, { recursive: true }, scheduleRecompile)` starts; event-only, no snapshot) prov=review:PR#2424;issue:#2333 -->
+### g-compile-watch-startup-edit-missed-s491 — `scrml compile --watch` never picks up an edit saved during its STARTUP compile: the directory watchers start after the compile and no snapshot is compared — `NEW S491 (review of PR #2424); MED; open`
+
+The `scrml compile --watch` sibling of `g-dev-startup-edit-missed-s490`; it predates PR #2424, which does not touch it. Measured on impl#1 with the edit made at an exact console line (`compiler/tests/helpers/dev-edit-at-log-preload.js` preloaded into `scrml compile page.scrml --watch -o out`): rewriting `page.scrml` from `V1` to `V2` when the startup compile prints its W-PROGRAM-SPA-INFERRED diagnostic, or when "Watching for changes" prints, gives 0 recompiles in the next 4 s and `out/page.html` still holds `V1`. Control in the same runs: a later save IS detected (1 recompile, `V3`).
+
+Fix direction: as in `scrml dev`, snapshot the inputs before the compile (`snapshotCompileInputs`, `compiler/src/commands/dev.js`) and compare once after the watchers are registered.
 
 <!-- @gap id=g-impl1-brace-in-string-bare-fn-body-s490 sev=MED status=carried locus=compiler/src/block-splitter.js(markup/state-level `{` / `}` branches — `orphanBraceDepth++` / `orphanBraceDepth--` count a brace inside a string literal in an orphan-brace body; the `"`-literal skip before them runs only when `orphanBraceDepth === 0`) prov=issue:#2334;lane:s490-issue-triage;spec:§40.8;spec:§7.2;conformance:block-grammar/brace-in-string-open-rt;conformance:block-grammar/brace-in-string-close-rt -->
 ### g-impl1-brace-in-string-bare-fn-body-s490 — impl#1: a `{` or `}` inside a string literal in the body of a bare top-level `function` in a `<program>` body unbalances the block splitter: `return "a { b";` → E-CTX-003 (Unclosed 'program'), `return "a } b";` → E-CTX-001 (Unexpected '}') — `NEW S490 (issue #2334); MED; carried`
