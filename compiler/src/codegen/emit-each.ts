@@ -2543,14 +2543,17 @@ function buildEachExprHandlerBodyFromNode(
   return finishEachExprHandler(clone, raw.trim(), preLowered, iterVarName, colorFn);
 }
 
-/** An arrow / function expression with a `{ … }` body: an escape hatch carrying acorn's node type. */
-function isBlockBodiedFunctionNode(node: any): boolean {
-  return node.kind === "escape-hatch" &&
-    (node.nativeKind === "ArrowFunctionExpression" || node.nativeKind === "FunctionExpression");
+/**
+ * An ARROW with a `{ … }` body: an escape hatch carrying acorn's node type. Not a
+ * `function` expression: called here a generator would do nothing and `this` would be
+ * undefined, both silently (g-function-expression-handler-dead-at-top-level-s491).
+ */
+function isBlockBodiedArrowNode(node: any): boolean {
+  return node.kind === "escape-hatch" && node.nativeKind === "ArrowFunctionExpression";
 }
 
 /**
- * `colorFn` applies the §13.2 handler colouring to a block-bodied function value ITSELF,
+ * `colorFn` applies the §13.2 handler colouring to a block-bodied arrow ITSELF,
  * as the top-level registry and `for … lift` rows do. Coloured only as a call nested in the
  * row listener, its own event parameter is not the handler's, and the
  * E-EVENT-CONTROL-AFTER-AWAIT check never sees `e.preventDefault()` after an await.
@@ -2574,11 +2577,10 @@ function finishEachExprHandler(
     // The arrow IS the handler — invoke it with the DOM event.
     return `(${lowered})(_scrml_event);`;
   }
-  if (isBlockBodiedFunctionNode(node)) {
-    // g-each-block-arrow-handler-never-runs — so is a BLOCK-bodied function
-    // (`() => { … }`, `function (e) { … }`), which the expression parser keeps as an
-    // escape hatch, not a `lambda`. It was emitted as a bare expression statement:
-    // created on every event and never called.
+  if (isBlockBodiedArrowNode(node)) {
+    // g-each-block-arrow-handler-never-runs — so is a BLOCK-bodied arrow (`() => { … }`),
+    // which the expression parser keeps as an escape hatch, not a `lambda`. It was emitted
+    // as a bare expression statement: created on every event and never called.
     return `(${colorFn ? colorFn(lowered) : lowered})(_scrml_event);`;
   }
   if (node.kind === "ident") {
@@ -2753,7 +2755,7 @@ function renderTemplateAttrToJs(
     let handlerBody: string;
     const handlerSpan = (attr as { span?: unknown }).span ?? (elNode as { span?: unknown } | null)?.span;
     const boundaryId = `on${ev} <each> row`;
-    // Set when the handler is a block-bodied function value, coloured on its own (finishEachExprHandler).
+    // Set when the handler is a block-bodied arrow, coloured on its own (finishEachExprHandler).
     let functionValueColored = false;
     if (valKind === "call-ref") {
       const fnName = String(val.name ?? "");
@@ -3799,51 +3801,87 @@ function maybeWrapEachPerItemEffect(bodyLines: string[], iterVarName: string, in
  * subsequent identifier token-scan does not match an iter-var name that only
  * appears inside a literal (e.g. `log("it works")` must not match iterVar
  * `it`). Quotes/backticks/slashes are preserved as structure; only the bytes
- * between delimiters are replaced with spaces (length-preserving). This is a
+ * between delimiters are replaced with spaces (length-preserving). A template's
+ * `${ … }` slots are CODE and are kept (nested literals in them blanked in turn):
+ * blanked, a handler reading the row only in a slot missed its live-item lookup and
+ * read the create-time item (g-row-read-in-template-slot-stale-s491). This is a
  * lightweight lexer adequate for the handler-body strings codegen produces;
  * it is intentionally conservative (an unterminated literal blanks to EOL/EOF,
  * which is safe — over-blanking can only DROP a match, never invent one).
  */
 export function blankStringAndRegexLiterals(code: string): string {
   const out = code.split("");
-  let i = 0;
   const n = code.length;
-  // `prevSignificant` decides whether a `/` opens a regex (after `(`, `,`, `=`,
-  // `return`, operators) or is division (after an ident / `)` / `]`). For the
-  // scan's purpose a false "regex" only blanks more, so we keep it simple.
-  let prevSignificant = "";
-  while (i < n) {
-    const ch = code[i];
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      i++;
-      while (i < n) {
-        if (code[i] === "\\") { out[i] = " "; out[i + 1] = " "; i += 2; continue; }
-        if (code[i] === quote) break;
-        out[i] = " ";
-        i++;
+  const blankPair = (at: number): void => { out[at] = " "; out[at + 1] = " "; };
+
+  // Scans code from `i`. In a template slot it stops just past the `}` that closes it.
+  const scanCode = (i: number, inSlot: boolean): number => {
+    // `prevSignificant` decides whether a `/` opens a regex (after `(`, `,`, `=`,
+    // `return`, operators) or is division (after an ident / `)` / `]`). For the
+    // scan's purpose a false "regex" only blanks more, so we keep it simple.
+    let prevSignificant = "";
+    let depth = 0;
+    while (i < n) {
+      const ch = code[i];
+      if (ch === "`") {
+        i = scanTemplate(i + 1);
+        prevSignificant = ch;
+        continue;
       }
-      // leave the closing quote (if present) in place
-      prevSignificant = quote;
-      i++;
-      continue;
-    }
-    if (ch === "/" && /[(,=:;{[!&|?+\-*%^~<>]/.test(prevSignificant === "" ? "(" : prevSignificant)) {
-      // Regex literal start (best-effort). Blank until the unescaped closing `/`.
-      i++;
-      while (i < n) {
-        if (code[i] === "\\") { out[i] = " "; out[i + 1] = " "; i += 2; continue; }
-        if (code[i] === "/") break;
-        out[i] = " ";
+      if (ch === '"' || ch === "'") {
         i++;
+        while (i < n) {
+          if (code[i] === "\\") { blankPair(i); i += 2; continue; }
+          if (code[i] === ch) break;
+          out[i] = " ";
+          i++;
+        }
+        // leave the closing quote (if present) in place
+        prevSignificant = ch;
+        i++;
+        continue;
       }
-      prevSignificant = "/";
+      // A brace or quote in a slot's comment must not move the slot's end.
+      if (inSlot && ch === "/" && (code[i + 1] === "*" || code[i + 1] === "/")) {
+        const close = code[i + 1] === "*" ? code.indexOf("*/", i + 2) : code.indexOf("\n", i + 2);
+        const end = close === -1 ? n : code[i + 1] === "*" ? close + 2 : close;
+        for (; i < end; i++) out[i] = " ";
+        continue;
+      }
+      if (ch === "/" && /[(,=:;{[!&|?+\-*%^~<>]/.test(prevSignificant === "" ? "(" : prevSignificant)) {
+        // Regex literal start (best-effort). Blank until the unescaped closing `/`.
+        i++;
+        while (i < n) {
+          if (code[i] === "\\") { blankPair(i); i += 2; continue; }
+          if (code[i] === "/") break;
+          out[i] = " ";
+          i++;
+        }
+        prevSignificant = "/";
+        i++;
+        continue;
+      }
+      if (inSlot && ch === "{") depth++;
+      else if (inSlot && ch === "}" && depth-- === 0) return i + 1;
+      if (!/\s/.test(ch)) prevSignificant = ch;
       i++;
-      continue;
     }
-    if (!/\s/.test(ch)) prevSignificant = ch;
-    i++;
-  }
+    return i;
+  };
+
+  // Scans a template literal's text from just past its opening backtick.
+  const scanTemplate = (i: number): number => {
+    while (i < n) {
+      if (code[i] === "\\") { blankPair(i); i += 2; continue; }
+      if (code[i] === "`") return i + 1;
+      if (code[i] === "$" && code[i + 1] === "{") { i = scanCode(i + 2, true); continue; }
+      out[i] = " ";
+      i++;
+    }
+    return i;
+  };
+
+  scanCode(0, false);
   return out.join("");
 }
 

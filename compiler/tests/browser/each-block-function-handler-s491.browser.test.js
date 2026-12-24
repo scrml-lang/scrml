@@ -1,8 +1,8 @@
 /**
- * g-each-block-arrow-handler-never-runs (S491) — a BLOCK-bodied function used as an
+ * g-each-block-arrow-handler-never-runs (S491) — a BLOCK-bodied arrow used as an
  * event handler in an `<each>` row was emitted as a bare expression statement:
  * created on every event, never called, at exit 0 with no diagnostic. The expression
- * parser keeps a block-bodied function as an escape hatch, not a `lambda`, and the
+ * parser keeps a block-bodied arrow as an escape hatch, not a `lambda`, and the
  * row emitter invoked only `lambda`.
  *
  * SPEC §5.2.1: "`onclick=${expr}` on an event attribute SHALL use the `${...}`
@@ -17,6 +17,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { writeFileSync, readFileSync, rmSync, existsSync, mkdtempSync } from "fs";
 import { compileScrml } from "../../src/api.js";
+import { blankStringAndRegexLiterals } from "../../src/codegen/emit-each.ts";
 import { captureInsideChunkScope } from "../helpers/chunk-scope.js";
 
 const _origFetch = Object.getOwnPropertyDescriptor(globalThis, "fetch");
@@ -55,6 +56,9 @@ const PRE = `
   <s> = ""
   <rows> = [{ id: 7, name: "seven" }]
   <none> = []
+  <grid> = [{ id: 1, name: "old", kids: [{ id: 5, name: "kid" }] }]
+  <m>: [string:string] = ["a": "old"]
+  function up() { @m = @m.insert("a", "new") }
   function hit() { @n = @n + 1 }
   function hitE(e) { @n = @n + 1; @s = e.type }
   server function save() { return 10 }
@@ -153,17 +157,96 @@ for (const [pos, at] of Object.entries(POSITIONS)) {
   });
 }
 
-describe("S491 — `function` expressions in an <each> row", () => {
+// Only an arrow takes the new path. A `function` expression called by the row listener would
+// run a generator to nothing and read `this` as undefined, both silently, so the anonymous
+// forms stay refused, as at top level (g-function-expression-handler-dead-at-top-level-s491).
+describe("S491 — an anonymous `function` expression in an <each> row is still refused", () => {
   for (const h of [
     "function (e) { @n = @n + 1; @s = e.type }",
-    "function go(e) { @n = @n + 1; @s = e.type }",
-    "(function (e) { @n = @n + 1; @s = e.type })",
+    "(function (e) { @n = @n + 1 })",
+    "function (e) { @s = this ? this.id : \"undef\" }",
+    "function* () { @n = 1 }",
   ]) {
-    test(h, async () => {
-      const app = mount(page(each(btn(h))));
+    test(h, () => {
+      expect(mount(page(btn(h))).errs).toEqual(["E-CODEGEN-INVALID-LOGIC"]);
+      expect(mount(page(each(btn(h)))).errs).toEqual(["E-CODEGEN-INVALID-LOGIC"]);
+    });
+  }
+});
+
+// g-row-read-in-template-slot-stale-s491 — the scan that decides whether a handler reads the
+// row blanked a template's `${ … }` slots with its text, so a read only in a slot kept the
+// create-time item after a same-key update.
+describe("S491 — a row read inside a template slot is the LIVE item after a same-key update", () => {
+  const grid = (b) => `<div><each in=@grid key=@.id as g><div><each in=g.kids key=@.id as r><p>${b}</p></each></div></each></div>`;
+  const lift = (b) => `<ul>\${ for (r of @rows) { lift <li>${b}</li>; } }</ul>`;
+  const update = (app) => {
+    app.set("rows", [{ id: 7, name: "new" }]);
+    app.set("grid", [{ id: 1, name: "new", kids: [{ id: 5, name: "kid2" }] }]);
+  };
+  const CASES = [
+    ["plain statement", each, "@s = `x${r.name}`", "xnew"],
+    ["expression arrow", each, "() => @s = `x${r.name}`", "xnew"],
+    ["block arrow", each, "() => { @s = `x${r.name}` }", "xnew"],
+    ["`@.`", each, "() => { @s = `x${@.name}` }", "xnew"],
+    ["nested template", each, "() => { @s = `x${`y${r.name}`}` }", "xynew"],
+    ["string with braces in a slot", each, "() => { @s = `x${\"{}\" + r.name}` }", "x{}new"],
+    ["object literal in a slot", each, "() => { @s = `x${({ a: r.name }).a}` }", "xnew"],
+    ["escaped slot, then a real one", each, "() => { @s = `\\${a}${r.name}` }", "${a}new"],
+    ["after a server call", each, "() => { @x = save(); @s = `x${r.name}` }", "xnew"],
+    ["outer row from a nested row", grid, "() => { @s = `${g.name}` }", "new"],
+    ["both rows from a nested row", grid, "() => { @s = `${g.name}-${r.name}` }", "new-kid2"],
+    ["for … lift, plain statement", lift, "@s = `x${r.name}`", "xnew"],
+    ["for … lift, block arrow", lift, "() => { @s = `x${r.name}` }", "xnew"],
+    ["for … lift, one brace in a slot's string", lift, "() => { @s = `x${\"}\" + r.name}` }", "x}new"],
+  ];
+  for (const [name, at, handler, want] of CASES) {
+    test(name, async () => {
+      const app = mount(page(at(btn(handler))));
       expect(app.errs).toEqual([]);
+      update(app);
       await app.fire(document.getElementById("b"));
-      expect([app.get("n"), app.get("s")]).toEqual([1, "click"]);
+      expect(app.get("s")).toBe(want);
+    });
+  }
+
+  test("`as (k, v)` over a map", async () => {
+    const app = mount(page(`<button id="u" onclick=up()>u</button>` +
+      `<ul><each in=@m.entries() as (k, v)><li>${btn("() => { @s = `${k}=${v}` }")}</li></each></ul>`));
+    expect(app.errs).toEqual([]);
+    await app.fire(document.getElementById("u"));
+    await app.fire(document.getElementById("b"));
+    expect(app.get("s")).toBe("a=new");
+  });
+
+  test("the text of a nested row that reads the outer row", () => {
+    const app = mount(page(grid("<i id=\"w\">${`x${g.name}`}</i>")));
+    expect(app.errs).toEqual([]);
+    app.set("grid", [{ id: 1, name: "new", kids: [{ id: 5, name: "kid" }] }]);
+    expect(document.getElementById("w").textContent).toBe("xnew");
+  });
+});
+
+describe("S491 — blankStringAndRegexLiterals keeps code in template slots", () => {
+  // [input, blanked]; every result has the input's length.
+  const T = [
+    ["f(`a r ${r.b} c`)", "f(`    ${r.b}  `)"],
+    ["`${`r ${q}`}`+r", "`${`  ${q}`}`+r"],
+    ["`${`${\"{\"}`}`+r", "`${`${\" \"}`}`+r"],
+    ["`${\"}\"+r}`+q", "`${\" \"+r}`+q"],
+    ["`${{a:{b:r}}.a}r`+q", "`${{a:{b:r}}.a} `+q"],
+    ["`\\${r}`+q", "`     `+q"],
+    ["`${/* } */r}`+q", "`${       r}`+q"],
+    ["`${x.replace(/}/,r)}`+q", "`${x.replace(/ /,r)}`+q"],
+    // No template: unchanged by S491 (emit-match and emit-variant-guard pass only such text).
+    ["f(\"r\", 'r', /r/) / r", "f(\" \", ' ', / /) / r"],
+    ["/* r */ g", "/     / g"],
+  ];
+  for (const [src, want] of T) {
+    test(src, () => {
+      const got = blankStringAndRegexLiterals(src);
+      expect(got).toBe(want);
+      expect(got.length).toBe(src.length);
     });
   }
 });
