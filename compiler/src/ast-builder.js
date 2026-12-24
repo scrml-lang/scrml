@@ -136,7 +136,9 @@ import { dirname as _pathDirname, join as _pathJoin, isAbsolute as _pathIsAbsolu
  * values, then JSON.stringifies to produce a canonical double-quoted JS literal.
  *
  * Handles: \n \t \r \\ \" \' \0 \b \f \v \xHH \uHHHH \u{HHHHHH}
- * Unknown escape sequences pass through as literal backslash+char (conservative).
+ * A line continuation adds nothing; a backslash before any other character is that
+ * character alone (SPEC §7.2, S490, issue #2335). The sequences strict-mode JavaScript
+ * rejects (malformed \x / \u, \1-\9) keep their backslash.
  */
 /**
  * s457 4a (S458 (d)) — map the range [from, to) of a TOKEN-JOINED rendering
@@ -232,7 +234,18 @@ function reemitJsStringLiteral(rawInner) {
         }
         break;
       }
-      default:   out += "\\" + n; i++; break;
+      // A line continuation: a backslash + a line terminator adds nothing (CRLF is one).
+      case "\r": i += rawInner[i + 2] === "\n" ? 2 : 1; break;
+      case "\n": case "\u2028": case "\u2029": i++; break;
+      // \1-\9 are not identity escapes: strict-mode JavaScript rejects them and SPEC
+      // \u00A77.2 makes them E-PARSE-001. Not reported here yet, so kept as text, like a
+      // malformed \x / \u above (g-impl1-logic-string-malformed-escape-unreported-s490).
+      case "1": case "2": case "3": case "4": case "5":
+      case "6": case "7": case "8": case "9":
+        out += "\\" + n; i++; break;
+      // SPEC \u00A77.2 (S490): a backslash before any other character is that character
+      // alone, as in JavaScript: "<\/script>" is </script>, "a\qb" is aqb.
+      default:   out += n; i++; break;
     }
   }
   return JSON.stringify(out);
