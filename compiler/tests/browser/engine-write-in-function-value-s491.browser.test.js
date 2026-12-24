@@ -265,3 +265,96 @@ function go(){ ${b} } }
     });
   }
 });
+
+describe("r2 — a value holding a server call, a sequence, or no variant at all", () => {
+  // The server answers `save(n)` with n + 6, so `[Phase.Busy][save(1) - 7]` is Phase.Busy.
+  const served = async (src) => {
+    const real = globalThis.fetch;
+    globalThis.fetch = window.fetch = async () => new Response("7", { status: 200, headers: { "content-type": "application/json" } });
+    try {
+      const m = mount(src);
+      expect(m.errors).toEqual([]);
+      const seen = await collecting(async () => { document.querySelector("#i").click(); await flush(25); });
+      return { m, seen };
+    } finally { globalThis.fetch = window.fetch = real; }
+  };
+  const SAVE = "<n> = 0\nserver function save(x) { return x + 6 }\nfunction same(q){ return q }";
+  const machine = (b) => `<program>
+type Phase:enum = { Idle, Busy, Done }
+<xs> = [1]
+${SAVE}
+<engine name=Flow for=Phase>
+.Idle => .Busy
+.Busy => .Done
+</>
+@st: Flow = Phase.Idle
+function go(){ ${b} }
+${btn("i", "go()")}
+</program>`;
+  const VALUE = (v) => `[Phase.${v}][save(1) - 7]`;
+  const loop = (b) => `for (const x of @xs) { ${b} }`;
+  const PLACES = [
+    ["statement in a loop", (w) => loop(w)],
+    ["statement outside a loop", (w) => w],
+    ["if head", (w) => `if (${w}) { @n = 1 }`],
+    ["if head in a loop", (w) => loop(`if (${w}) { @n = 1 }`)],
+    ["while head", (w) => `let k = 0; while (k < 1 && (${w})) { k = k + 1 }`],
+    ["const in a loop", (w) => loop(`const q = (${w})`)],
+    ["argument in a loop", (w) => loop(`same(${w})`)],
+  ];
+  for (const [place, at] of PLACES) {
+    for (const [what, cell, src] of [
+      ["engine write", "phase", (v) => program(btn("i", "go()"), `${SAVE}\nfunction go(){ ${at(`@phase = ${VALUE(v)}`)} }`)],
+      [".advance", "phase", (v) => program(btn("i", "go()"), `${SAVE}\nfunction go(){ ${at(`@phase.advance(${VALUE(v)})`)} }`)],
+      ["machine-bound write", "st", (v) => machine(at(`@st = ${VALUE(v)}`))],
+    ]) {
+      if (what === "machine-bound write" && !/statement/.test(place)) continue; // as a value it is not checked (filed)
+      test(`${what}, ${place}`, async () => {
+        const good = await served(src("Busy"));
+        expect([good.seen, good.m.read(cell)]).toEqual(["", "Busy"]);
+        if (cell === "phase") expect(good.m.read("log")).toBe("B");
+        const bad = await served(src("Done"));
+        expect(bad.seen).toContain(cell === "st" ? "E-ENGINE-001-RT" : "E-ENGINE-INVALID-TRANSITION");
+        expect(bad.m.read(cell)).toBe("Idle");
+      });
+    }
+  }
+
+  test("a parenthesised sequence as the target of .advance", async () => {
+    const m = mount(pair(arrow((v) => `let k = 0; @phase.advance((k = 1, Phase.${v})); @log = @log + k`)));
+    expect(m.errors).toEqual([]);
+    expect(await click("#i")).toContain("E-ENGINE-INVALID-TRANSITION");
+    expect(await click("#l")).toBe("");
+    expect([m.read("phase"), m.read("log")]).toEqual(["Busy", "B1"]);
+  });
+
+  describe("under rule=*, .advance to a literal variant the enum lacks throws", () => {
+    const star = (src) => src.replace(/ rule=\.\w+/g, " rule=*");
+    const comp = (h) => program("<Btn/>", `const Btn = <div>${btn("i", h)}</div>`);
+    const lift = (h) => program(`<ul>\${ for (const x of @xs) { lift <li>${btn("i", h)}</li> } }</ul>`);
+    const top = (h) => program(btn("i", h));
+    for (const [label, src] of [
+      ["lift row, () => .advance(.Nope)", lift("${() => @phase.advance(.Nope)}")],
+      ["lift row, () => .advance(Phase.Nope)", lift("${() => @phase.advance(Phase.Nope)}")],
+      ["component, () => .advance(.Nope)", comp("${() => @phase.advance(.Nope)}")],
+      ["component, () => { .advance(.Nope) }", comp("${() => { @phase.advance(.Nope) }}")],
+      ["handler, a conditional target", top("${() => { @phase.advance(@c ? Phase.Nope : Phase.Busy) }}")],
+      ["lift row, a conditional target", lift("${() => @phase.advance(@c ? Phase.Nope : Phase.Busy)}")],
+    ]) {
+      test(label, async () => {
+        const m = mount(star(src));
+        expect(m.errors).toEqual([]);
+        expect(await click("#i")).toContain("advance is not a function");
+        expect(m.read("phase")).toBe("Idle");
+      });
+    }
+    for (const [label, src] of [["lift row", lift("${() => @phase.advance(.Busy)}")], ["component", comp("${() => { @phase.advance(.Busy) }}")]]) {
+      test(`a variant it has still commits — ${label}`, async () => {
+        const m = mount(star(src));
+        expect(m.errors).toEqual([]);
+        expect(await click("#i")).toBe("");
+        expect(m.read("phase")).toBe("Busy");
+      });
+    }
+  });
+});

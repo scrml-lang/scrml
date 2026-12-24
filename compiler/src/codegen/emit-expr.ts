@@ -137,6 +137,7 @@ import { localCalleeOf, localFnRefOf, localSyncShadowOf, anchorDiagnosticSpan } 
 import type { AsyncRoot } from "./local-async-fns.ts";
 import { serverNavigateCall, navigateFixedOrigin } from "./server-navigate.ts";
 import { checkEngineWritesInText } from "./checked-cell-text.ts";
+import { bindsToHostFunction } from "./utils.ts";
 
 // ---------------------------------------------------------------------------
 // §20.6 (F4=A) — production strip toggle for the log() builtin.
@@ -820,6 +821,22 @@ function extractAdvanceBareVariantName(arg: any): string | null {
     return /^[A-Z][A-Za-z0-9_]*$/.test(name) ? name : null;
   }
   return null;
+}
+
+/** s491 — `.advance(.Nope)` / `.advance(Phase.Nope)`: a literal target, or a branch of a
+ *  conditional one, naming no variant of the engine's enum. */
+function isUnknownVariantTarget(
+  target: any,
+  engine: { forType: string; variants?: string[] } | null | undefined,
+): boolean {
+  if (!engine?.variants?.length) return false;
+  if (target?.kind === "ternary") {
+    return isUnknownVariantTarget(target.consequent, engine) || isUnknownVariantTarget(target.alternate, engine);
+  }
+  const node = target?.kind === "call" ? target.callee : target;
+  if (node?.kind === "member" && !(node.object?.kind === "ident" && node.object.name === engine.forType)) return false;
+  const name = extractAdvanceBareVariantName(node);
+  return name !== null && !engine.variants.includes(name);
 }
 
 /**
@@ -3274,6 +3291,10 @@ function emitAssign(node: AssignExpr, ctx: EmitExprContext): string {
       // (matches `_scrml_reactive_set`'s own `return value;` semantics).
       const guardLines = emitEngineWriteGuard(engineBinding, "__scrml_engine_v", isHistoryRestore);
       const indented = guardLines.map(l => `  ${l}`).join("\n");
+      // An `await` (a server call) or `this` in the value belongs to the enclosing function: pass it in.
+      if (bindsToHostFunction(valueExprForGuard)) {
+        return `(function(__scrml_engine_v){\n${indented}\n  return __scrml_engine_v;\n})(${valueExprForGuard})`;
+      }
       return `(function(){\n  const __scrml_engine_v = ${valueExprForGuard};\n${indented}\n  return __scrml_engine_v;\n})()`;
     }
     if (node.op === "=") {
@@ -4034,6 +4055,11 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
             ctx.enginesWithHistory ? ctx.enginesWithHistory.has(bareName) : false,
           );
         }
+      }
+      // s491 — a literal variant the enum lacks (the typer does not reach every handler position) keeps
+      // the plain member call, which throws: under `rule=*` the checked call would commit it.
+      if (isUnknownVariantTarget(arg0, ctx.engineBindings?.get(bareName))) {
+        return `${emitExpr(node.callee, ctx)}(${emitExpr(node.args[0] as any, ctx)})`;
       }
       // B17.4 — pass hasHooks so the wrap (capture pre-write + fire-hooks-post)
       // is emitted only when this engine has at least one effect=/<onTransition>

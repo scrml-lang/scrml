@@ -50,10 +50,25 @@ export function checkEngineWritesInText(js: string, ctx: EmitExprContext): strin
   const edits: { from: number; to: number; text: string }[] = [];
   const has = (set: Set<string> | null | undefined, name: string) => set?.has(name) === true;
 
+  /** The offset of the first `ch` at or after `from` that is not in a comment. */
+  const punct = (from: number, ch: string): number => {
+    let i = from;
+    while (i < js.length && js[i] !== ch) {
+      if (js.startsWith("/*", i)) i = js.indexOf("*/", i) + 2;
+      else if (js.startsWith("//", i)) i = js.indexOf("\n", i) + 1;
+      else i++;
+    }
+    return i;
+  };
+
   /** `.Variant.history` — the restore form (§51.0.Q.1), read as emit-expr `emitAssign` reads it. */
   const historyInner = (v: N): N | null =>
     v?.type === "MemberExpression" && !v.computed && !v.optional && v.property.name === "history" &&
     v.object.type === "MemberExpression" ? v.object : null;
+  /** Drop the `.history` alone: a `)` between it and the variant (`(App.Play).history`) stays. */
+  const dropHistory = (v: N, inner: N): void => {
+    edits.push({ from: punct(at(inner.end), "."), to: at(v.property.end), text: "" });
+  };
 
   const write = (call: N, leads: boolean): void => {
     const [key, value] = call.arguments;
@@ -76,7 +91,16 @@ export function checkEngineWritesInText(js: string, ctx: EmitExprContext): strin
       to: from + head.length,
       text: `${leads ? ";" : ""}(function(${VALUE}) {\n${guard.map((l) => `  ${quietGuardReads(l)}`).join("\n")}\n  return ${VALUE};\n})(`,
     });
-    if (inner) edits.push({ from: at(inner.end), to: at(value.end), text: "" });
+    if (inner) dropHistory(value, inner);
+  };
+
+  /** A literal target (or a branch of a conditional one) that is no variant. A component's text spells `.Nope` as `"Nope"`. */
+  const namesUnknownVariant = (t: N, engine: EngineBindingInfo): boolean => {
+    if (t.type === "ConditionalExpression") return namesUnknownVariant(t.consequent, engine) || namesUnknownVariant(t.alternate, engine);
+    const name = t.type === "Literal" ? String(t.value)
+      : t.type === "MemberExpression" && !t.computed && t.object.type === "Identifier" && t.object.name === engine.forType
+        ? t.property.name : null;
+    return name !== null && !engine.variants!.includes(name);
   };
 
   /** `_scrml_reactive_get("phase").advance(X)` (§51.0.G). It could only throw: the cell is a string. */
@@ -93,15 +117,15 @@ export function checkEngineWritesInText(js: string, ctx: EmitExprContext): strin
     const engine = engines?.get(name);
     const inner = historyInner(call.arguments[0]);
     const target = inner ?? call.arguments[0];
-    if (engine?.variants && target.type === "MemberExpression" && !target.computed && target.object.type === "Identifier" &&
-      target.object.name === engine.forType && !engine.variants.includes(target.property.name)) return;
+    if (engine?.variants && namesUnknownVariant(target, engine)) return;
     const lowered = emitEngineAdvanceCall(
       name, VALUE, has(ctx.enginesWithHooks, name), has(ctx.enginesWithOnTimeout, name), has(ctx.enginesWithIdleWatchdog, name),
       has(ctx.enginesWithInternalRules, name), has(ctx.enginesWithHistory, name), inner !== null,
     );
     const arg = call.arguments[0];
-    edits.push({ from: at(call.start), to: at(arg.start), text: `${leads ? ";" : ""}(function(${VALUE}) { return ${quietGuardReads(lowered)}; })(` });
-    if (inner) edits.push({ from: at(inner.end), to: at(arg.end), text: "" });
+    // Up to the call's own `(`, not to the argument: a parenthesised argument keeps its `(`.
+    edits.push({ from: at(call.start), to: punct(at(c.end), "(") + 1, text: `${leads ? ";" : ""}(function(${VALUE}) { return ${quietGuardReads(lowered)}; })(` });
+    if (inner) dropHistory(arg, inner);
   };
 
   // `lead` — the position of the first character of a statement in a statement list. A `(` there

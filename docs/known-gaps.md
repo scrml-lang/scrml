@@ -7324,12 +7324,21 @@ sets `Done` at top level and in rows. Sibling of `g-engine-write-in-error-arm-by
 > `compiler/tests/browser/engine-write-in-function-value-s491.browser.test.js`.
 
 **Remaining** (each run on the narrowing branch; the illegal write is still applied at exit 0):
-- `<each>` row handlers, `() => @phase = …` and `() => { @phase = … }` (emit-each.ts passes no engine context);
-- a callback in an interpolated attribute (`title=${@xs.map(x => { @phase = Phase.Done; … })}`) or in `if=(…)`;
+- `<each>` row handlers, `() => @phase = …` and `() => { @phase = … }` (emit-each.ts passes no engine context); there `@phase.advance(…)`
+  throws a TypeError for a legal target too;
+- a callback in an interpolated attribute (`title=${@xs.map(x => { @phase = Phase.Done; … })}`) or in `if=(…)`, `show=(…)`, `class:a=(…)`,
+  `disabled=(…)`;
+- a callback in the iterable of a `for … lift` loop, in a lifted row's text, or in a `const` in the loop's body;
+- a compound write in a NAMED function: `@phase &&= …`, `+=`, `++` (in a block arrow these are checked);
 - a callback in the CONDITION of a C-style `for` header;
 - a write directly in a `when … changes` body, or in a loop there; a write in an `if` or a loop in `on mount`;
 - a write to a DERIVED engine's cell from a function value (a named function gets E-DERIVED-ENGINE-NO-WRITE);
-- a machine-bound cell (`@st: Flow`) written in an event-handler arrow, block or expression.
+- a machine-bound cell (`@st: Flow`) written in an event-handler arrow, block or expression, or used as a VALUE (`if (@st = …)`, an
+  argument) in any function.
+
+Under `rule=*`, `@phase.advance(X)` in a function value commits `undefined` when `X` reaches a variant the enum
+lacks through a variable or `||` (`const t = Phase.Nope; @phase.advance(t)`); before the narrowing every such `.advance` threw. A literal
+`.Nope` / `Phase.Nope`, alone or as a branch of `? :`, still throws.
 
 Separate entries: [[g-engine-write-in-importing-file-bypasses-rule-s491]], [[g-engine-bare-variant-write-in-block-arrow-s491]],
 `g-engine-write-in-error-arm-bypasses-engine-setter`.
@@ -7341,7 +7350,8 @@ Separate entries: [[g-engine-write-in-importing-file-bypasses-rule-s491]], [[g-e
 `eng.scrml`: `export <engine for=Phase initial=.Idle>` with `<Idle rule=.Busy>`, `<Busy rule=.Done>`, `<Done>`. `app.scrml`:
 `import { Phase, phase } from './eng.scrml'`, a `<phase/>` mount, and `function go() { @phase = Phase.Done }` on a button. It compiles
 with no diagnostic, and the click moves the shared cell Idle → Done: `go` emits `_scrml_cs_reactive_set("phase", Phase.Done)`.
-In the declaring file the same write throws E-ENGINE-INVALID-TRANSITION. §51.0.F: "assignment to the engine's auto-declared variable is
+In the declaring file the same write throws E-ENGINE-INVALID-TRANSITION. `@phase.advance(…)` in the importing file throws a TypeError
+("advance is not a function"), for a legal target too. §51.0.F: "assignment to the engine's auto-declared variable is
 intercepted and validated against the FROM-state's `rule=`"; §51.0.D: an imported engine is the same singleton.
 
 ### g-engine-bare-variant-write-in-block-arrow-s491 — `onclick=${() => { @phase = .Busy }}` is refused with a generic E-CODEGEN-INVALID-LOGIC; `() => @phase = .Busy` and a named function accept it — `NEW S491; MED; open`

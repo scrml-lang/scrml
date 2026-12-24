@@ -55,6 +55,7 @@ import { parseAfterDuration } from "./parse-after-duration.ts";
 import { nsName, nsCellKey, stripNsName } from "./chunk-namespace.ts";
 import { judgeDescriptorExpr, describeJudgeType } from "./emit-predicates.ts";
 import { CGError } from "./errors.ts";
+import { bindsToHostFunction } from "./utils.ts";
 import { colorAsyncActionBody, type ActiveClientAsync } from "./js-async-analysis.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { readShorthandBody, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
@@ -3314,6 +3315,17 @@ export function collectEngineVarNames(fileAST: unknown): Set<string> {
 }
 
 /**
+ * The post-commit hook firing around an `.advance()` call. The wrapper is a sync function, so a value
+ * holding an `await` (a server call) is passed in rather than evaluated inside it.
+ */
+function hookFiringWrapper(varName: string, value: string, callWith: (value: string) => string): string {
+  const asArgument = bindsToHostFunction(value);
+  const [param, call, arg] = asArgument ? ["__scrml_engine_v", callWith("__scrml_engine_v"), value] : ["", callWith(value), ""];
+  const varKey = JSON.stringify(varName);
+  return `((${param}) => { const __scrml_engine_from = _scrml_reactive_get(${varKey}); const __scrml_engine_external = ${call}; if (__scrml_engine_external) ${engineHookFiringFunctionName(varName)}(__scrml_engine_from, _scrml_reactive_get(${varKey})); })(${arg})`;
+}
+
+/**
  * Emit the `.advance(.X)` runtime helper call for a known engine variable.
  *
  * Per §51.0.G (Move 13) — `@engineVar.advance(.X)` is intercepted; the C13
@@ -3423,18 +3435,13 @@ export function emitEngineAdvanceCall(
       historyRestoreArg = `, true`;
     }
   }
-  const baseCall = `_scrml_engine_advance(${JSON.stringify(varName)}, ${targetExpr}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg}${historyRestoreArg})`;
+  const callWith = (target: string) => `_scrml_engine_advance(${JSON.stringify(varName)}, ${target}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg}${historyRestoreArg})`;
   // B17.4 + A5-7 Wave 2.2 — when the engine has hooks, wrap with capture-pre +
   // hook-fire-post. The runtime helper returns `true` for external transitions,
   // `false` for internal — gate the post-commit hook fire on that boolean.
   // IIFE keeps the wrap valid in any expression position (statement, sub-expr,
   // arg position, etc.). Tree-shaken when hasHooks is false (or undefined).
-  if (hasHooks === true) {
-    const fnName = engineHookFiringFunctionName(varName);
-    const varKey = JSON.stringify(varName);
-    return `(() => { const __scrml_engine_from = _scrml_reactive_get(${varKey}); const __scrml_engine_external = ${baseCall}; if (__scrml_engine_external) ${fnName}(__scrml_engine_from, _scrml_reactive_get(${varKey})); })()`;
-  }
-  return baseCall;
+  return hasHooks === true ? hookFiringWrapper(varName, targetExpr, callWith) : callWith(targetExpr);
 }
 
 /**
@@ -3503,14 +3510,9 @@ export function emitEngineMessageDispatchCall(
     else historyArg = `, ${historyName}`;
   }
 
-  const baseCall = `_scrml_engine_dispatch_message(${JSON.stringify(varName)}, ${msgExpr}, ${armTableName}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg})`;
+  const callWith = (msg: string) => `_scrml_engine_dispatch_message(${JSON.stringify(varName)}, ${msg}, ${armTableName}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg})`;
 
-  if (hasHooks === true) {
-    const fnName = engineHookFiringFunctionName(varName);
-    const varKey = JSON.stringify(varName);
-    return `(() => { const __scrml_engine_from = _scrml_reactive_get(${varKey}); const __scrml_engine_external = ${baseCall}; if (__scrml_engine_external) ${fnName}(__scrml_engine_from, _scrml_reactive_get(${varKey})); })()`;
-  }
-  return baseCall;
+  return hasHooks === true ? hookFiringWrapper(varName, msgExpr, callWith) : callWith(msgExpr);
 }
 
 // ===========================================================================

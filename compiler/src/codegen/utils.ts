@@ -44,6 +44,15 @@ export function stripPagesPrefix(relDirRaw: string): string {
 }
 
 /**
+ * Whether emitted JS holds a keyword that belongs to the function AROUND it (`await`, `this`), so it
+ * cannot move inside a generated wrapper function. Read from the text: a string that spells one also
+ * answers yes, which only selects the argument form of the wrapper, right for every value.
+ */
+export function bindsToHostFunction(js: string): boolean {
+  return /\b(?:await|yield|this|arguments)\b/.test(js);
+}
+
+/**
  * Escape a string for use in an HTML attribute value.
  */
 export function escapeHtmlAttr(s: string): string {
