@@ -7,3 +7,4 @@
 - Block trees over all 5,633 tracked `.scrml`: 3 differ, all error -> none (the two conformance cases + the bootstrap acceptance case templates/nested).
 - Compile differential, base vs fix, over `examples/` + `samples/compilation-tests/` + `conformance/cases/`: 3058 of 3058 compared (codes, messages, emitted output). 3 differ: the two #2334 cases (error -> clean), and components/missing-required-slot-reject, whose build id changes on every compile on the base too (not from this change). Nothing newly rejected.
 - Not fixed (reported in the PR): unbalanced brace in a regex or `/* */` comment BETWEEN bodies; template text / regex braces inside an explicit `${ }`; `"<!-- x -->"` in a lifted body cut as an HTML comment; `<db>` bodies.
+- Cloud gate caught the P3-FOLLOW `isComponent` ratchet (31 of 30): the arm-opener test is now `/^[A-Z_]/` (it asks "variant or wildcard arm", not "component"; `<_> :` is covered too). Block-tree differential re-run: same 3 of 5,633.

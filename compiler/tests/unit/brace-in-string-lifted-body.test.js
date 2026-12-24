@@ -98,6 +98,7 @@ describe("#2334 — markup inside a lifted body stays prose", () => {
     "brace in an attribute value": `function f() { return <p title="a { b">don't</p> }`,
     "brace string in a markup interpolation": `function f() { return <p>it's \${ "}" }</p> }`,
     "void element, then an apostrophe": "function f() { return <p>a<br>don't</> }\nfunction g() { return \"{\" }",
+    "arms with an after-`>` body": 'function f(x) { return <match for=T on=x><A> : "a" <_> : "b"</match> }\nfunction g() { return "{" }',
     "less-than is not a tag": 'function f(a, b) { if (a <b && b> 1) { return "}" } return a < b }',
   })) test(name, () => expectOneRun(body));
 });

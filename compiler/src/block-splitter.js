@@ -793,9 +793,9 @@ function scanLiftedBodyLiterals(source, open, matchForeign) {
       let p = i;
       while (source[p] === " " || source[p] === "\t") p++;
       const n = source[p + 1];
-      // `<x> = init` / `<x>: T` is a declaration; `<Variant> : expr` an arm.
+      // `<x> = init` / `<x>: T` is a declaration; `<Variant> : expr` / `<_> : expr` an arm.
       if (top.k !== "markup") leaf = source[p] === ":" || (source[p] === "=" && n !== "=" && n !== ">");
-      else leaf = isComponentName(tag.name) && p > i && source[p] === ":" && /\s/.test(n || "");
+      else leaf = /^[A-Z_]/.test(tag.name) && p > i && source[p] === ":" && /\s/.test(n || "");
     }
     if (leaf) { endOperand(); return; }
     if (RAW_CONTENT_ELEMENTS.has(tag.name)) stack.push({ k: "markup", open: 1, raw: tag.name });
