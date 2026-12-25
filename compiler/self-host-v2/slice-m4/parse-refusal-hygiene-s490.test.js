@@ -480,6 +480,11 @@ describe("r2 LOW-1 — a markup `${ lift <el>; … }` keeps its block for analyz
     // a `lift` of a VALUE in the block is analyze's to judge, as anywhere
     expect(errs(P("<ul>${ lift <li>a</li>; lift 5; }</ul>")).length).toBe(2);
   });
+  test("a block of refused lifts alone holds nothing to check: no run is made (a file with no `<program>` gets no stray-statement refusal)", () => {
+    // (a run outside `<program>` is analyze's "logic-block statement outside `<program>`" — strayEffects)
+    const src = "<div>\n<ul>${ lift <li>a</li>; }</ul>\n</div>\n";
+    expect(errs(src).filter((d) => d.message.includes("logic-block statement outside")).length).toBe(0);
+  });
 });
 
 describe("r2 NIT-1 — pins for the r1 review's surviving mutants", () => {
