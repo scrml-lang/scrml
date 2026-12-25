@@ -94,26 +94,6 @@ export function readShorthandBody(
 }
 
 /**
- * S491 — the ONE answer to "which parse of a `<match>` arm's bare body does codegen lower?", asked
- * by codegen (emit-match.ts), by `readBareArmBody` below and by the ast-builder, which reports
- * content lost in that parse and must not report a loss in one nobody lowers:
- *   - "expanded": the ast-builder's own parse, held in the arm's `armBodyChildren` wrapper, where a
- *     `<formFor>` / component was expanded in place (g-formfor-in-match-arm S177);
- *   - "tab": a block splitter + AST builder parse of the raw text (an `<each>` or an `<md>`);
- *   - "native": a native-parser parse of the raw text.
- * It reads the RAW text, comments and strings included, because that is what decides the route.
- */
-export function bareArmBodyRoute(raw: string, wrapperChildren: unknown): "expanded" | "tab" | "native" {
-  const hasEach = /<\s*each\b/.test(raw);
-  if (
-    !hasEach &&
-    (/<\s*(?:formFor|tableFor)\b/i.test(raw) || /<\s*[A-Z][A-Za-z0-9_]*[\s/>]/.test(raw)) &&
-    Array.isArray(wrapperChildren) && wrapperChildren.length > 0
-  ) return "expanded";
-  return hasEach || parsers().sourceHasMdElement(raw) ? "tab" : "native";
-}
-
-/**
  * A `<match>` arm's BARE body (markup). An `<each>`- or `<md>`-bearing body is parsed by the
  * block splitter + AST builder (the each-block transform lives there; `viaTab: true` — codegen
  * re-stamps its each ids); any other by the native parser, with the §5.2.3 handler statement
@@ -123,7 +103,7 @@ export function bareArmBodyRoute(raw: string, wrapperChildren: unknown): "expand
 export function readBareArmBody(
   owner: object | null | undefined, key: string, raw: string, synthLabel: string,
 ): { nodes: any[]; viaTab: boolean } {
-  const viaTab = bareArmBodyRoute(raw, null) === "tab";
+  const viaTab = /<\s*each\b/.test(raw) || parsers().sourceHasMdElement(raw);
   const nodes = cached(owner, key, raw, () => {
     const p = parsers();
     try {

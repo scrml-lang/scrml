@@ -115,7 +115,7 @@ import { isUniversalCorePredicate } from "./validator-catalog.js";
 import { splitBlocks as _splitBlocksForP2Form1 } from "./block-splitter.js";
 import { scanForTopLevelSemicolon, isEventHandlerAttrName, bareHandlerStatementsText, attrShapedTokenInStatements } from "./multi-statement-scan.ts";
 import { unquotedRejectDiagnostic, isUnquotedValueStart, readUnquotedAttrValue } from "./unquoted-attr-value.ts";
-import { getElementShape, isCustomElementName, isStandardHtmlRenderElement, isStandardMarkupElementName } from "./html-elements.js";
+import { getElementShape } from "./html-elements.js";
 import { parseAfterDuration } from "./codegen/parse-after-duration.ts";
 import { autoDeriveEngineVarName } from "./engine-varname.ts";
 import { classifyFileShape, isRecognizedNonEntryShape } from "./library-shape.js";
@@ -21911,14 +21911,11 @@ function isForwardedMdLint(code) {
   return typeof code === "string" && code.startsWith("W-MD-");
 }
 
-const OPEN_BRACE_MESSAGE =
-  "E-CTX-003: Unclosed '{' — opened but never closed before end of file, so the tags and `${…}` after it were read as plain text.";
-
 /**
  * S491 — the BLOCK SPLITTER's own errors for a body that is cut out and split again (an `<each>`
- * body, a `<match>` arm, a component / snippet / fallback template). An element still open at the
- * end of the body is missing from the split result, so the builder never sees it and nothing
- * downstream can report it: dropping the error removed the whole list from the output at exit 0.
+ * body, a component / snippet / fallback template). An element still open at the end of the body is
+ * missing from the split result, so the builder never sees it and nothing downstream can report it:
+ * dropping the error removed the whole list from the output at exit 0.
  * SPEC §3.2: "An unclosed context at end of file SHALL be a compile error (E-CTX-003)."
  *
  * Returns [] unless content was LOST: an unclosed element (E-CTX-003), a `:`-shorthand body dropped
@@ -21927,22 +21924,22 @@ const OPEN_BRACE_MESSAGE =
  * E-SCRIPT-001 / E-STYLE-001 are left out: the refused element keeps a node in the split result and
  * `refuseScriptStyleElements` reports that node.
  *
- * `textIsHtml`: the caller puts the body's text on the page as HTML (a `<match>` arm), so plain HTML
- * read as text still shows as written and is not lost (`_isPlainHtml`).
+ * NOT asked for a `<match>` arm body (g-match-arm-content-silently-lost-s491): codegen lowers an arm
+ * from one of three parses, and this split is not always the one that is emitted.
  *
  * The TABErrors carry body-local spans and are marked `bodyUnread`, so `_forwardSubparseErrors`
  * takes them out of every enclosing sub-build (an each in an each / engine body / arm).
  */
-export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName, textIsHtml = false) {
+export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName) {
   const out = [];
   const splitErrors = (bs && Array.isArray(bs.errors) ? bs.errors : [])
     .filter((e) => e && e.code !== "E-SCRIPT-001" && e.code !== "E-STYLE-001");
   const brace = bs && bs.openBrace;
   const asText = brace ? String(bodyRaw ?? "").slice(brace.start).replace(/<!--[\s\S]*?-->/g, "") : "";
-  if (/<\/?[A-Za-z]|\$\{/.test(asText) && !(textIsHtml && _isPlainHtml(asText))) {
+  if (/<\/?[A-Za-z]|\$\{/.test(asText)) {
     splitErrors.push({
       code: "E-CTX-003",
-      message: OPEN_BRACE_MESSAGE,
+      message: "E-CTX-003: Unclosed '{' — opened but never closed before end of file, so the tags and `${…}` after it were read as plain text.",
       bsSpan: brace,
     });
   }
@@ -21959,89 +21956,6 @@ export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName, textIsHtml = f
     out.push(err);
   }
   return out;
-}
-
-/**
- * Does the text show the same content in a browser as in scrml: only HTML / SVG / custom-element tags with
- * inert static attributes, and no `${…}`? (`</>` is skipped: a browser drops it and shows the text.)
- */
-function _isPlainHtml(text) {
-  if (text.includes("${")) return false;
-  const rest = text.replace(/<\/?([a-z][A-Za-z0-9-]*)((?:\s+(?:xmlns:|xlink:|xml:)?[A-Za-z][A-Za-z0-9-]*(?:=(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/g, (tag, name, attrs, selfClose) => {
-    if (!isStandardMarkupElementName(name) || /^(?:script|style|base|link|meta)$/.test(name)) return tag;
-    // A browser honours `/>` on a void element and in SVG / MathML; elsewhere it leaves the element open.
-    if (selfClose && !HTML_VOID_ELEMENTS.has(name) && (isStandardHtmlRenderElement(name) || isCustomElementName(name))) return tag;
-    const names = attrs.replace(/"[^"]*"|'[^']*'/g, "");
-    return /\s(?:on[a-z]+|if|show|else|else-if|key|ref|slot)(?=[\s=]|$)/i.test(names) ? tag : "";
-  });
-  return !/<\/?[A-Za-z]/.test(rest);
-}
-
-/**
- * S491 — the native-parser twin of `unreadBodyErrors`, for a `<match>` arm codegen lowers from the
- * native parser (arm-body-reader.ts). It counts a brace inside a string of a `${…}`, so
- * `<b>${"a { b"}</b>` never closes and the rest of the arm is dropped; its error was dropped too.
- * Reported only when no node of the tree reaches the arm's tail: an unclosed `{` in prose also
- * leaves the tag open there, but keeps the text. That text is lost only where it holds more than
- * plain HTML (a `${…}`, a component, a handler), as in `unreadBodyErrors`. A component / formFor
- * that WAS read is lost too: only the splitter's parse `bs` is expanded, and it kept no element of
- * this arm (or codegen would lower that one), so `bs`'s own errors say why.
- */
-function _unreadNativeArmErrors(arm, filePath, bs) {
-  const raw = arm.bodyRaw;
-  let read;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    read = require("../native-parser/parse-file.js").nativeParseFile("<match-arm>", raw);
-  } catch {
-    return [];
-  }
-  const unterminated = (read?.errors ?? []).filter((e) => e && e.code === "E-CTX-001" && /^Unterminated tag /.test(String(e.message)) && e.span);
-  const openStarts = new Set(unterminated.map((e) => e.span.start));
-  let reach = 0;
-  let unexpanded = false;
-  let depth = 0;
-  let braceAt = -1; // the outermost `{` still open in the text read so far
-  const visit = (n) => {
-    if (!n || typeof n !== "object") return;
-    if (n.kind === "markup") {
-      if (/^[A-Z]/.test(n.tag) || /^(?:formFor|tableFor)$/i.test(n.tag)) unexpanded = true;
-      (n.children ?? []).forEach(visit);
-      // An unterminated element's own span runs to the end of the input; its children say how far it was read.
-      if (openStarts.has(n.span?.start)) return;
-    }
-    reach = Math.max(reach, n.span?.end ?? 0);
-    if (n.kind === "comment" || !n.span) return;
-    if (n.kind !== "text") { depth = 0; return; }
-    for (let i = n.span.start; i < n.span.end; i++) {
-      if (raw[i] === "{" && depth++ === 0) braceAt = i;
-      else if (raw[i] === "}" && depth > 0) depth--;
-    }
-  };
-  (read.ast?.nodes ?? []).forEach(visit);
-  if (unexpanded) return unreadBodyErrors(bs, raw, filePath, `\`<${arm.variantName}>\` arm body`, true);
-  const end = raw.trimEnd().length;
-  let open = unterminated[0]?.span;
-  let message;
-  if (reach >= end) {
-    if (depth === 0) return [];
-    const asText = raw.slice(braceAt).replace(/<!--[\s\S]*?-->/g, "");
-    if (!/<\/?[A-Za-z]|\$\{/.test(asText) || _isPlainHtml(asText)) return [];
-    open = { start: braceAt, end: braceAt + 1, line: 1, col: 1 };
-    message = OPEN_BRACE_MESSAGE;
-  } else if (!open) {
-    // Outside every element the native parser drops an unclosed context with no error and no node
-    // (a closed one always has a node, except `~{`).
-    const at = end - raw.slice(reach, end).trimStart().length;
-    if (!/^[$#!^]\{/.test(raw.slice(at))) return [];
-    open = { start: at, end: at + 2, line: 1, col: 1 };
-  }
-  message ??= `E-CTX-003: Unclosed '${raw.slice(open.start, open.end).replace(/^<|>$/g, "")}' — opened but never closed before end of file.`;
-  message = message.replace("before end of file", `before the end of the \`<${arm.variantName}>\` arm body`) + (_hasLoneBrace(raw) ? LONE_BRACE_HINT : "");
-  const err = new TABError("E-CTX-003", message, { file: filePath, ...open });
-  err.baseMessage = message;
-  err.bodyUnread = true;
-  return [err];
 }
 
 // Gives both forms and blames neither: from the text alone `"a { b"` can be a string or quoted prose,
@@ -23685,14 +23599,9 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
                 // attached, so no S153 phantom each-block), and only the
                 // SUBPARSE_FORWARDED_CODES errors are forwarded.
                 try {
-                  const _diagBs = _splitBlocksForP2Form1(filePath || "<match-arm>", arm.bodyRaw);
-                  _forwardSubparseErrors(
-                    unreadBodyErrors(_diagBs, arm.bodyRaw, filePath, `\`<${arm.variantName}>\` arm body`, true),
-                    errors, _bodyFileStart, block,
-                  );
                   const _diagTab = withIsSomeBase(
                     typeof _bodyFileStart === "number" && _bodyFileStart >= 0 ? _bodyFileStart : null,
-                    () => buildAST(_diagBs),
+                    () => buildAST(_splitBlocksForP2Form1(filePath || "<match-arm>", arm.bodyRaw)),
                   );
                   if (_diagTab && Array.isArray(_diagTab.errors)) {
                     _forwardSubparseErrors(_diagTab.errors, errors, _bodyFileStart, block);
@@ -23728,24 +23637,11 @@ function buildBlock(block, filePath, parentContextKind, counter, errors, parentS
               // S437 — this re-parse's errors are otherwise dropped; forward
               // the codes no downstream validator re-derives, rebased to file
               // coordinates the same way armNodes are just below.
-              const _armDelta =
-                typeof arm.bodyContentStart === "number" && _armsRawFileStart >= 0
-                  ? _armsRawFileStart + arm.bodyContentStart
-                  : 0;
-              // S491 — report what is missing from the parse codegen LOWERS, asked of codegen's own
-              // rule. The native parser keeps `<p>a { b</p>` that this splitter cannot close, and
-              // this splitter reads `${"a { b"}` that the native parser runs away on.
-              // eslint-disable-next-line @typescript-eslint/no-require-imports
-              const { bareArmBodyRoute } = require("./arm-body-reader.ts");
-              if (bareArmBodyRoute(arm.bodyRaw, armNodes) !== "native") {
-                _forwardSubparseErrors(
-                  unreadBodyErrors(reBs, arm.bodyRaw, filePath, `\`<${arm.variantName}>\` arm body`, true),
-                  errors, _armDelta, block,
-                );
-              } else {
-                _forwardSubparseErrors(_unreadNativeArmErrors(arm, filePath, reBs), errors, _armDelta, block);
-              }
               if (reTab && Array.isArray(reTab.errors)) {
+                const _armDelta =
+                  typeof arm.bodyContentStart === "number" && _armsRawFileStart >= 0
+                    ? _armsRawFileStart + arm.bodyContentStart
+                    : 0;
                 _forwardSubparseErrors(reTab.errors, errors, _armDelta, block);
               }
             } catch (_e) { armNodes = []; }
