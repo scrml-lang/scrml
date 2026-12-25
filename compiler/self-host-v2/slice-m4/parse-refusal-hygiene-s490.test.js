@@ -405,6 +405,9 @@ describe("r2 MED-1 — a slot whose QUOTE reaches its line end is unclosed (§67
     expect(shown(P("<div><md>a ${ \"</md>\" } b ${ \"c\" } d</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md>\" } b ${ \"c\" } d</md>", "E-SCOPE-001@undeclaredQ"]);
     expect(shown(P("<div><md>a ${ \"</md></md>\" } b ${ `</md>` } d</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md></md>\" } b ${ `</md>` } d</md>", "E-SCOPE-001@undeclaredQ"]);
   });
+  test("NIT-2: a slot's tokens are walked once — a close in a template chunk that starts where a `}` ends is the chunk's text", () => {
+    expect(shown(P("<div><md>a ${ `${x}</md>` } b</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ `${x}</md>` } b</md>", "E-SCOPE-001@undeclaredQ"]);
+  });
   test("K14: a slot AFTER the body's close never moves the close (an unclosed one included)", () => {
     const es = errs(P("<div><md>a</md></div>\n<p>${undeclaredQ}</p>\n<p>${ x </p>"));
     expect(es.map((d) => d.code)).toContain("E-SCOPE-001");
@@ -450,6 +453,14 @@ describe("r2 LOW-2 + LOW-3 — a generator's head is read by the parser's own fu
     // K11: the `:` spelling is the reader's own named E-PARSE-FN — it reads on, so a body on the next line is the body
     expect(whole("function* g(): int\n{ yield 1; }")).not.toContain(NOT_FOUND);
     expect(whole("function* g()! : E\n{ yield 1; }")).not.toContain(NOT_FOUND);
+  });
+  test("FAIL CLOSED at the last proven token: a head the reader rejects on its first line is refused to that line's end, not to where the reader stopped", () => {
+    // the reader rejects `<` (E-PARSE-EXPECTED) and reads on over two more lines to the `{`; the refusal stops at
+    // the head's own line — what follows is read (its `yield` is the table's own refusal)
+    const src = L("function* g<T>\n(a: T)\n{ yield a; }\nfunction okE() -> int { return undeclaredQ; }");
+    const es = errs(src);
+    expect(src.slice(es[0].span.start, es[0].span.end)).toBe("function* g<T>");
+    expect(es[0].message).toContain(NOT_FOUND);
   });
   test("LOW-3: a type position where the next declaration / statement begins holds no type — the head is refused alone", () => {
     // red on the r1 head: `function` was read as the error type, and `function ok` lost its name
