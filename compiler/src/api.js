@@ -67,7 +67,7 @@ import { PathKeyedMap, PathKeyedSet } from "./path-canonical.js";
 import { runNRBatch } from "./name-resolver.ts";
 import { runTCBatch } from "./tag-canonicalizer.ts";
 import { runSYMBatch, rejectImportedDerivedEngineWrites } from "./symbol-table.ts";
-import { resolveImportedEngines } from "./imported-engines.ts";
+import { resolveImportedEngines, enginesAfterExpansion } from "./imported-engines.ts";
 import { setRawBodyWalkFloor } from "./engine-body-reader.ts";
 import { setBPPOverrides, getBPPOverrides } from "./codegen/compat/parser-workarounds.js";
 import { clearProjectRootCache, resolveProjectRoot } from "./codegen/chunk-namespace.ts";
@@ -2600,17 +2600,16 @@ function _compileScrmlImpl(options = {}) {
   }
   // §21.8 — the engines each file imports, by local name. The declaring file's records exist from here on.
   const importedEnginesByFile = new PathKeyedMap();
-  {
-    const symFiles = new PathKeyedMap();
-    for (const r of tabResultsForNR) if (r?.filePath) symFiles.set(r.filePath, r);
-    for (const r of tabResultsForNR) {
-      if (!r?.filePath || !r.ast) continue;
-      const engines = resolveImportedEngines(r.filePath, moduleResult.importGraph, (p) => symFiles.get(p));
-      if (engines.size === 0) continue;
-      importedEnginesByFile.set(r.filePath, engines);
-      collectErrors("SYM", rejectImportedDerivedEngineWrites(
-        r.ast, new Map([...engines].map(([local, e]) => [local, e.decl._record])), r.filePath));
-    }
+  const symFiles = new PathKeyedMap();
+  for (const r of tabResultsForNR) if (r?.filePath) symFiles.set(r.filePath, r);
+  const symFileOf = (p) => symFiles.get(p);
+  for (const r of tabResultsForNR) {
+    if (!r?.filePath || !r.ast) continue;
+    const engines = resolveImportedEngines(r.filePath, moduleResult.importGraph, symFileOf);
+    if (engines.size === 0) continue;
+    importedEnginesByFile.set(r.filePath, engines);
+    collectErrors("SYM", rejectImportedDerivedEngineWrites(
+      r.ast, new Map([...engines].map(([local, e]) => [local, e.decl._record])), r.filePath));
   }
   if (verbose) {
     let totalRecords = 0;
@@ -2658,6 +2657,12 @@ function _compileScrmlImpl(options = {}) {
       }
     }
     ceResults.push(...result.files);
+  }
+  // §21.8 — an inlined component's `@phase` is the engine ITS file imports, on a page that imports none.
+  {
+    const engines = ceResults.filter((f) => f?.ast).map((f) => [f, enginesAfterExpansion(
+      f.filePath, f.ast.nodes, f.componentOrigins ?? [], importedEnginesByFile, symFileOf)]);
+    for (const [f, found] of engines) importedEnginesByFile.set(f.filePath, found);
   }
 
   // §67.6 (S462 md phase 2) — static `<md>` heading ids, page-wide, AFTER component expansion:
@@ -3597,6 +3602,7 @@ function _compileScrmlImpl(options = {}) {
     // engine mount sites (`<engineVarName/>` resolving to `category: "engine"`)
     // and emit the §21.8 mount-position marker per SPEC §51.0.D.
     exportRegistry: moduleResult.exportRegistry,
+    importedEngines: importedEnginesByFile,
     // g-impl1-match-miscompiles-hit-by-the-bootstrap (F11/F16) — the SAME
     // cross-file type map TS seeded from, so codegen's variant-payload registry
     // sees imported enums (positional binding, tag compare, constructors).

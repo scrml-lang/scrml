@@ -13182,6 +13182,7 @@ function annotateNodes(
               ?? { file: filePath, start: 0, end: 0, line: 1, col: 1 }
             ) as Span;
             inferReactiveSiteBareVariants(handlerExpr, scopeChain, hSpan, errors, cellMessageEnums, importedEngineTypes);
+            stampImportedEngineWrites(handlerExpr, scopeChain, hSpan, cellMessageEnums, importedEngineTypes);
             // §59.7 — E-MAP-BRACKET-WRITE at the inline-handler locus. A
             // `onclick=${@m[k]=v}` bracket-WRITE is an ExprNode assignment that
             // never becomes a `reactive-nested-assign` logic node (the fn-body
@@ -23177,6 +23178,31 @@ function inferReactiveSiteBareVariants(
 }
 
 /**
+ * §21.8 — a write to an imported engine INSIDE a handler (`${() => @phase = .Busy(4)}`): give codegen the
+ * payload fields of the bare variant. In the declaring file it finds them by the variant's name; for an
+ * enum of another file it will not guess. Reports nothing, as the declaring file reports nothing here.
+ */
+function stampImportedEngineWrites(
+  node: unknown,
+  scopeChain: ScopeChain,
+  span: Span,
+  cellMessageEnums: Map<string, EnumType>,
+  importedEngineTypes: Map<string, ImportedEngineTypes> | undefined,
+): void {
+  if (!importedEngineTypes || !node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const n of node) stampImportedEngineWrites(n, scopeChain, span, cellMessageEnums, importedEngineTypes);
+    return;
+  }
+  const n = node as Record<string, any>;
+  const cell: unknown = n.kind === "assign" ? n.target?.name : n.kind === "call" && n.callee?.property === "advance" ? n.callee.object?.name : null;
+  if (typeof cell === "string" && importedEngineTypes.has(cell.slice(1))) {
+    inferReactiveSiteBareVariants(n, scopeChain, span, [], cellMessageEnums, importedEngineTypes);
+  }
+  for (const k of Object.keys(n)) if (k !== "span") stampImportedEngineWrites(n[k], scopeChain, span, cellMessageEnums, importedEngineTypes);
+}
+
+/**
  * §51.0.G.1 (S154 — #14 event-payload-transition) — `.advance(arg)` argument
  * resolution across the STATE plane (`S`, the engine's `for=` enum) and the
  * MESSAGE plane (`M`, the engine's `accepts=` enum). This is a NEW resolution
@@ -23314,6 +23340,9 @@ function resolveAdvanceArgTwoPlane(
     // §14.10 single-plane walker (which only knows the state enum) does not
     // re-fire E-TYPE-063 for a message-plane variant.
     (head as Record<string, unknown>)._bareVariantInferredAtBinaryExpr = true;
+    // The plane fixes the enum, so its payload fields are known here (the stamp `inferBareVariantsInExpr` leaves).
+    const payload = ((inState ? stateEnum : msgEnum).variants ?? []).find((x) => x.name === variant)?.payload;
+    head.__variantFields ??= payload instanceof Map ? Array.from(payload.keys()) : null;
     return;
   }
 

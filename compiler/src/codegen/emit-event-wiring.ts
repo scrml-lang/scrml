@@ -940,7 +940,11 @@ export function emitEventWiring(ctx: CompileContext, fnNameMap: Map<string, stri
         // compared the error object as a plain value — a wrong password logged in. emitAssign
         // routes engine targets itself (§51.0.F, `engineBindings` in the ctx extras).
         const carriesFailableMatch = !!exprNode && exprNode.kind === "assign" && hasFailableMatchStamp(exprNode);
-        if (exprNode && ((exprNode.kind !== "assign" && exprNode.kind !== "lambda" && exprNode.kind !== "unary") || isMapVarAssign || carriesFailableMatch)) {
+        // §21.8 — `onclick=${@phase = .Busy(4)}` on an IMPORTED engine: only the tree carries the variant's
+        // payload fields (TS's `__variantFields` stamp); the string path will not guess them for an imported enum.
+        const carriesImportedPayload = exprNode?.kind === "assign" && !!engineBindings?.get(String(exprNode.target?.name).slice(1))?.port
+          && JSON.stringify(exprNode.value).includes('"__variantFields":[');
+        if (exprNode && ((exprNode.kind !== "assign" && exprNode.kind !== "lambda" && exprNode.kind !== "unary") || isMapVarAssign || carriesFailableMatch || carriesImportedPayload)) {
           // Single structured expression — use emitExprField so engine
           // `.advance(.X)` (and any other structured-only detection in
           // emit-expr.ts) routes correctly. Map-var assigns also take this path
