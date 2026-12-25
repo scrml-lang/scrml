@@ -7647,6 +7647,12 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     grants("handler reset + append", P(`<xs>: string[] = []\n<button onclick={ reset(@xs); @xs = [...@xs, "a"]; }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, replace]=[]/>");
     grants("two pops in a handler", P(`<xs>: string[] = []\n<button onclick={ @xs.pop(); @xs.pop(); }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
     grants("reverse", P(`<xs>: string[] = []\n\${ function f() { @xs = @xs.reverse(); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[write]=[]/>");
+    // impl#1's write detector reads a call on a non-PURE method of a cell's member path as a write (`.toLocaleString()`
+    // is not in PURE_METHODS); the rule reads `@xs.length` used up. r0's per-file check let the append elsewhere in the
+    // file cover it; matched write by write it is unmatched — in another span, and beside an append in one handler
+    const unmatchedWhy = "write events read a write of `@xs`";
+    refused("an impl#1-only write in another span", P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length.toLocaleString()}</p>`), unmatchedWhy);
+    refused("an impl#1-only write beside a classified one", P(`<xs>: string[] = []\n<button onclick={ @xs = [...@xs, "a"]; const n = @xs.length.toLocaleString(); }>go</button>\n<p>\${@xs.length}</p>`), unmatchedWhy);
     // the matcher itself: each impl#1 write needs its own classified write at a span one holds the other, of a kind it can be
     const m = FIX_S66.unmatchedWriteEvent;
     const sp = (start, end) => ({ start, end });
