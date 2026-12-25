@@ -7356,9 +7356,9 @@ In the declaring file the same write throws E-ENGINE-INVALID-TRANSITION. `@phase
 ("advance is not a function"), for a legal target too. §51.0.F: "assignment to the engine's auto-declared variable is
 intercepted and validated against the FROM-state's `rule=`"; §51.0.D: an imported engine is the same singleton.
 
-### g-engine-hooks-skip-payload-variants-s491 — an `<onTransition>` to or from a PAYLOAD variant never fires: `@phase = .Busy(3)` commits and `<onTransition to=.Busy>` does not run — `NEW S491; MED; open`
+### g-engine-hooks-skip-payload-variants-s491 — an `<onTransition>` to or from a PAYLOAD variant never fires: `@phase = .Busy(3)` commits and `<onTransition to=.Busy>` does not run — `NEW S491; HIGH; RESOLVED S491 (s491-hooks-payload-variants)`
 
-<!-- @gap id=g-engine-hooks-skip-payload-variants-s491 sev=MED status=open locus=compiler/src/codegen/emit-engine.ts(the _fire_hooks emitter compares _scrml_from / _scrml_to, a {variant,data} object for a payload variant, with a string key) prov=empirical:S491-happy-dom-runtime-probe-on-34201ed8d -->
+<!-- @gap id=g-engine-hooks-skip-payload-variants-s491 sev=HIGH status=resolved resolved-by=s491-hooks-payload-variants locus=compiler/src/codegen/emit-engine.ts(the _fire_hooks emitter compares _scrml_from / _scrml_to, a {variant,data} object for a payload variant, with a string key) prov=empirical:S491-happy-dom-runtime-probe-on-34201ed8d -->
 
 `type Phase:enum = { Idle, Busy(id: number), Done }`, `<Idle rule=.Busy>` holding `<onTransition to=.Busy>${ @hit = 1 }</>`. The cell moves and
 the hook is silent for `@phase = .Busy(3)`, `@phase.advance(.Busy(3))` and a message arm `| .Pick(id) :> .Busy(id)`. The leaving side
@@ -7366,6 +7366,49 @@ too: `<onTransition to=.Done>` in `<Busy>` does not run on `.Busy(3)` → `.Done
 `_scrml_to === "Busy"` on the value `{variant: "Busy", data: {id: 3}}`. Unit variants work. Same in named functions; not caused by
 #2430. §51.0.H: `to=.Variant` "fires when leaving this from-state TOWARD `.Variant`"; §51.0.S.1: "A direct write or `.advance` to a
 payload-bearing variant populates that variant's payload from the expression".
+
+**RESOLVED S491 (s491-hooks-payload-variants).** Severity corrected MED → HIGH: silent, no diagnostic, and it covered `effect=` and every
+write form. The firing function compares `_scrml_engine_variant_tag` of both sides. The hook's body and `if=` guard now also see the
+payload bindings of the state-child they sit in (§51.0.B.1), which were never bound: a `from=` hook reads the payload entered, a `to=` hook
+and `effect=` the payload left. An engine-direct hook with `once` threw ReferenceError on an undeclared flag; fixed. Test:
+`compiler/tests/browser/engine-hooks-payload-variants-s491.browser.test.js` (25 cases, 23 fail on b3cf8b787).
+
+### g-engine-timer-transition-skips-hooks-s491 — a transition made by `<onTimeout>` or `<onIdle>` commits but no `<onTransition>` / `effect=` runs, unit variants included — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-engine-timer-transition-skips-hooks-s491 sev=HIGH status=open locus=compiler/src/runtime-template.js(_scrml_engine_make_timer_setter drops the boolean _scrml_engine_direct_set returns; hooks are fired only by the code emitted at a write site) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
+
+`<Idle rule=*><onTimeout after=10ms to=.Done/><onTransition to=.Done>${ @log = @log + "t" }</></>`: after 10 ms the cell is `.Done` and `@log` is
+empty; the same with `<onIdle after=10ms to=.Done/>`. §51.0.M: "transitions caused by `<onTimeout>` ARE legal transition events and trigger
+matching `<onTransition>` handlers"; §51.0.R says the same of the watchdog. The legacy form is alike: the effect block of
+`.Sent after 10ms => .Done { … }` does not run (§51.12.5 item 3).
+
+### g-engine-ontimeout-after-ontransition-dropped-s491 — an `<onTimeout>` written straight after a sibling `<onTransition>` is dropped with no diagnostic: the timer never arms — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-engine-ontimeout-after-ontransition-dropped-s491 sev=HIGH status=open locus=compiler/src/engine-statechild-parser.ts(the onTransitionRegions over-estimate, bodyEnd + 16, covers the next sibling's opener when the closer is `</>`) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
+
+`<Idle rule=*><onTransition to=.Done>${ … }</>`, a line break, `<onTimeout after=10ms to=.Done/></>`: no timers table is emitted and the engine stays
+in `.Idle`. With the `<onTimeout>` first it fires. §51.0.M: "`effect=` + `<onTransition>` siblings + `<onTimeout>` siblings. All three coexist".
+
+### g-derived-engine-hooks-never-fire-s491 — an `<onTransition from=…>` in a `derived=` engine never runs, unit variants included — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-derived-engine-hooks-never-fire-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-engine.ts(wrapDerivedEngineClosureBodyWithHooks reads _scrml_derived_cache by the bare name; the cell is declared through the chunk scope under a namespaced one, so the old value is always undefined) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
+
+`<engine for=P derived=pick(@n)>` with `<Busy><onTransition from=.Idle>${ … }</></>`: `@n = 1` moves the engine Idle → Busy and the hook is silent.
+§51.0.J: "`<onTransition>` and `effect=` on state-children | LEGAL — fire on derived state changes".
+
+### g-nested-engine-hook-outer-payload-binding-s491 — a hook of an engine nested in `<Playing(id)>` that reads `id` compiles clean and throws `ReferenceError: id is not defined` — `NEW S491; MED; open`
+
+<!-- @gap id=g-nested-engine-hook-outer-payload-binding-s491 sev=MED status=open locus=compiler/src/codegen/emit-engine.ts(emitHookArm binds its own state-child's payload only) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
+
+§51.0.B.1: the bindings are in scope in "any nested `<engine>` declaration's body". For an inner engine of unit variants this threw before S491 too; with a
+payload variant on the inner edge the hook was silent and now throws.
+
+### g-imported-enum-renamed-payload-binding-undefined-s491 — over an IMPORTED enum, a positional binding named differently from its field (`<Busy(k)>` on `Busy(id: number)`) is `undefined` — `NEW S491; MED; open`
+
+<!-- @gap id=g-imported-enum-renamed-payload-binding-undefined-s491 sev=MED status=open locus=compiler/src/codegen/emit-engine.ts(parseEnumVariantFieldsForType and the body render's copy of it read this file's typeDecls only, then fall back to the local name) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
+
+Seen in the state body (`_scrml_arm_data["k"]`) and in hooks; message arms use the same resolver. `<Busy(id)>` works. §51.0.B.1: "The local name
+does NOT need to match the field name; the binding is position-determined".
 
 ### g-engine-bare-variant-write-in-block-arrow-s491 — `onclick=${() => { @phase = .Busy }}` is refused with a generic E-CODEGEN-INVALID-LOGIC; `() => @phase = .Busy` and a named function accept it — `NEW S491; MED; open`
 
