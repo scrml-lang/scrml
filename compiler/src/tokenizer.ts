@@ -1072,12 +1072,13 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
    * `\` lost)? Then the corrected token stream differs from the old one only by this regex. That is not a
    * proof that the old output was wrong: the compiler passes some statements through verbatim, right by
    * luck. Rejected because that is known to happen: a quote, a `/` or an unpaired bracket in the body, a
-   * flag, a body that ends in an operator, and an `@name` (as a REGEX token, `/match@h/` gets its `@h`
-   * rewritten: g-impl1-at-name-in-regex-literal-rewritten-as-cell-read-s491). The block splitter, which lexes slices of source to find
+   * flag, a body that ends in an operator, and two texts a later pass reads as code inside a REGEX token:
+   * an `@name` (`/match@h/` gets its `@h` rewritten,
+   * g-impl1-at-name-in-regex-literal-rewritten-as-cell-read-s491) and `_={`, the foreign-code opener. The block splitter, which lexes slices of source to find
    * where a block ends and reads on past the slice, also depends on the old reading of quotes and braces.
    */
   function oldReadingOnlyPads(from: number, to: number): boolean {
-    if (/[\w$\/*=]/.test(content.charAt(to))) return false;
+    if (/[\w$\/*=]/.test(content.charAt(to)) || /_=+\{/.test(content.slice(from, to))) return false;
     // `0` puts the opening `/` in division context
     const toks = tokenizeLogic('0' + content.slice(from, to), 0, 1, 1, [], true).slice(1, -1);
     const last = toks.pop();

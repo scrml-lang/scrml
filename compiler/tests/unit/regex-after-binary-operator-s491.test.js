@@ -204,6 +204,12 @@ describe("§8 a content with any other unproven `/` keeps the old reading", () =
     });
   }
 
+  test("`_={` in the body: the `match` beside it is still lowered", () => {
+    const src = "export function f(n: number) { const m = match n { 1 :> 5, 4 :> 2, else :> 3 };\n const log = [];\n log.push(m, 1 + /a_={d}=b/.lastIndex);\n return log; }";
+    expect(regexes(src)).toEqual([]);
+    expect(run(src, "f(4)")).toEqual([2, 1]);
+  });
+
   const plain = `const v = "x" + /a, b/.source;`;
   test("the control is read as a regex", () => expect(regexes(body(plain))).toEqual(["/a, b/"]));
   for (const other of [
