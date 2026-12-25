@@ -104,8 +104,10 @@ describe("`Promise` as a union member — E-PROMISE-NOT-IN-SCRML once, at `Promi
   test("two `Promise` members are two reports (each a `Promise` named)", () => {
     expect(shown(L("    function f(x: Promise<int> | Promise<string>) -> int { return 1; }"))).toEqual([PROM + "@Promise", PROM + "@Promise"]);
   });
+  // s490: the declaration itself is now refused too — §4.15 S490 bullet (ruling:user-voice-scrml.md-S490-promise-name-
+  // reserved), E-NAME-COLLIDES-RESERVED, a separate construct from the member (analyze-rulings-log-s490.test.js)
   test("a user `type Promise` as a member: still refused, under this code (the bootstrap has no general union)", () => {
-    expect(errs(L("    type Promise:struct = { a: int }\n    function f(x: int | Promise) -> int { return 1; }")).map((d) => d.code)).toEqual([PROM]);
+    expect(errs(L("    type Promise:struct = { a: int }\n    function f(x: int | Promise) -> int { return 1; }")).map((d) => d.code).sort()).toEqual(["E-NAME-COLLIDES-RESERVED", PROM]);
   });
   test("a union with no `Promise` member is read as before (alias: E-BOOTSTRAP-UNSUPPORTED; parameter: its cascade)", () => {
     expect(errs(L("    type U = int | string;")).map((d) => d.code)).toEqual(["E-BOOTSTRAP-UNSUPPORTED"]);
