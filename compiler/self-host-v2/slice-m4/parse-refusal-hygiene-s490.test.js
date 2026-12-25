@@ -252,6 +252,13 @@ describe("r1 MED-1 — a generator's head is read by its structure; a head with 
     // no type written: the `{` after `->` is the body (read as parseFnDecl reads a missing type)
     whole("function* g() -> { yield 1; }");
   });
+  test("FAIL CLOSED: a `)` while a `[` is still open in the parameter list may not be the list's — the head is refused up to it, not found", () => {
+    // (no `yield` in the body: the named-refusal table's `yield` row would re-label the file, refusals.scrml)
+    const src = L("function* g(a: int[) { }");
+    const es = errs(src);
+    expect(src.slice(es[0].span.start, es[0].span.end)).toBe("function* g(a: int[");
+    expect(es[0].message).toContain(NOT_FOUND);
+  });
 });
 
 describe("r1 MED-1 audit — an enum-subset refinement's extent is its call: one argument and its `)`", () => {
@@ -286,6 +293,16 @@ describe("r1 LOW-1 — an `<md>` body honours §67.2's two exits: a `${` slot is
     expect(shown(P("<div><md>a ${ \"</md>\" } b</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md>\" } b</md>", "E-SCOPE-001@undeclaredQ"]);
     expect(shown(P("<div><md>a ${ `</md>` } b</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ `</md>` } b</md>", "E-SCOPE-001@undeclaredQ"]);
   });
+  test("only a slot's string / template text holds a `</md>` back: one in a comment closes, and so does one in a slot whose read stops short of its `}`", () => {
+    // §67.2: a `${` "with no balanced closing `}` before `</md>`" — the closer wins, "a literal `</md>` cannot
+    // appear in an `<md>` body"; the string / template exception is origin/main's reading (#2423 review LOW-1)
+    const mdSpan = (src) => {
+      const d = errs(src).find((x) => x.code === UNS && src.startsWith("<md>", x.span.start));
+      return src.slice(d.span.start, d.span.end);
+    };
+    expect(mdSpan(P("<div><md>${ x // </md>\n } c</md></div>"))).toBe("<md>${ x // </md>");
+    expect(mdSpan(P("<div><md>a ${ \"</md>\" ] } c</md></div>"))).toBe("<md>a ${ \"</md>");
+  });
   test("a `</md>` in a slot's CODE, or after a slot that never closes, is the close (the closer wins)", () => {
     expect(shown(P("<div><md>a ${ x </md> b</div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ x </md>", "E-SCOPE-001@undeclaredQ"]);
     expect(shown(P("<div><md>a ${ \"x </md>\n</div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"x </md>", "E-SCOPE-001@undeclaredQ"]);
@@ -301,6 +318,9 @@ describe("r1 LOW-5 — a close tag takes optional whitespace before its `>` (§4
   test("`</pre >` and `</code\\t>` close a raw-content body", () => {
     expect(shown(P("<div>\n<pre>a ${x} b</pre >\n</div>\n<p>${undeclaredQ}</p>"))).toEqual(["E-SCOPE-001@undeclaredQ"]);
     expect(shown(P("<div>\n<code>a</code\t>\n</div>\n<p>${undeclaredQ}</p>"))).toEqual(["E-SCOPE-001@undeclaredQ"]);
+    // the reader resumes just past the close's `>` — at a `<program>` body top a `>` left behind is display text
+    expect(shown(P("<pre>a</pre>\n<p>${undeclaredQ}</p>"))).toEqual(["E-SCOPE-001@undeclaredQ"]);
+    expect(shown(P("<pre>a</pre >\n<p>${undeclaredQ}</p>"))).toEqual(["E-SCOPE-001@undeclaredQ"]);
   });
 });
 
@@ -345,14 +365,14 @@ describe("r1 NIT-1 — pins for the review's surviving mutants", () => {
   test("O3: the word `transitions` with no `{` after it is not the block (a lowercase variant keeps its case report)", () => {
     expect(shown(P("type Ph:enum = { Idle transitions Done }\n<p>x</p>"))).toEqual(["E-ENUM-VARIANT-CASE@transitions"]);
   });
-  test("O7: a legacy cell read `lift <n>;` keeps the cell-read reading even where a `</n>` follows — it is never a lifted element", () => {
+  test("O7: a legacy cell read `lift <n>;` keeps origin/main's reading even where a `</n>` follows — it is never a lifted element", () => {
     // `<n>` followed by `;` is a legacy cell READ (lex.scrml angleCellReadEnd), so liftValueAhead does not make
-    // it a markup token even though the `</n>` after it would close an element `<n>; // </n>`. The reading
-    // pinned here is origin/main's, exactly (its cascade after the read is the legacy read's own, not this
-    // lane's): read as an element instead, it would be ONE E-BOOTSTRAP-UNSUPPORTED over `<n>; // </n>`.
-    const src = P("let <n:int=1/>\n${\nfunction f() {\n  lift <n>; // </n>\n}\n}\n<p>x</p>");
-    const es = errs(src);
-    expect(es.map((d) => d.code)).toEqual(["E-PARSE-CLOSER", "E-STMT-MISSING-SEMICOLON", "E-PARSE-EXPECTED", "E-PARSE-EXPECTED", "E-PARSE-UNCLOSED", "E-SYNTAX-002"]);
-    expect(src.slice(es[5].span.start, es[5].span.start + 9)).toBe("lift <n>;");
+    // it a markup-value token even though the `"</n>"` after it would close an element `<n>; "</n>"`. The
+    // reading pinned is origin/main's, exactly. (Without the check the element token is formed and read as the
+    // legacy read E-CELL-ANGLE-READ — another reading. The check runs where the region lexer forms the token:
+    // a handler's or a markup `${ … }`'s code; a body-top `${ … }` is the Tier-0 reader's, lexTier0X.)
+    const src = P("let <n:int=1/>\n<div onclick=${ () => { lift <n>; \"</n>\"; } }>x</div>");
+    expect(shown(src)).toEqual([UNS + "@<", UNS + "@lift <n>"]);
+    expect(errs(src)[0].message).toContain("lifting MARKUP is in the bootstrap only in a Tier-0");
   });
 });
