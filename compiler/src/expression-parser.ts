@@ -1441,6 +1441,13 @@ const IS_LHS_STOP_KEYWORDS = new Set<string>([
   "yield",
 ]);
 
+/** S491 — `k`, moved left past a `?.` that ends there (`o?.["k"]`, `f?.(x)`), else `k`. */
+function skipOptionalLinkLeft(s: string, k: number): number {
+  let q = k;
+  while (q >= 0 && /\s/.test(s[q])) q--;
+  return q >= 1 && s[q] === "." && s[q - 1] === "?" ? q - 2 : k;
+}
+
 function scanLhsLeft(s: string, isStart: number): number {
   // 1. Skip whitespace immediately before `is`
   let i = isStart - 1;
@@ -1489,7 +1496,7 @@ function scanLhsLeft(s: string, isStart: number): number {
       const openIdx = findMatchingOpenLeft(s, pos + 1, "(", ")");
       if (openIdx === -1) return -1;
       chainStart = openIdx;
-      pos = openIdx - 1;
+      pos = skipOptionalLinkLeft(s, openIdx - 1);
       // After a call/index tail, we expect another tail or a base.
       expecting = "tail-or-base";
     } else if (c === "]") {
@@ -1497,7 +1504,7 @@ function scanLhsLeft(s: string, isStart: number): number {
       const openIdx = findMatchingOpenLeft(s, pos + 1, "[", "]");
       if (openIdx === -1) return -1;
       chainStart = openIdx;
-      pos = openIdx - 1;
+      pos = skipOptionalLinkLeft(s, openIdx - 1);
       expecting = "tail-or-base";
     } else if (/[A-Za-z0-9_$]/.test(c)) {
       // Ident segment. This may be:
@@ -1527,7 +1534,7 @@ function scanLhsLeft(s: string, isStart: number): number {
       while (scan >= 0 && /\s/.test(s[scan])) scan--;
       if (scan >= 0 && s[scan] === ".") {
         // Member-access chain link. Consume the `.` and continue.
-        pos = scan - 1;
+        pos = s[scan - 1] === "?" ? scan - 2 : scan - 1; // `?.` is a member link too
         chainStart = scan; // include the `.` in the LHS
         // expecting stays "tail-or-base" — there must be another segment left.
         continue;
@@ -1703,7 +1710,22 @@ function scanRegexLiteralEnd(s: string, openIdx: number): number {
   return -1;
 }
 
+/** `s`, same length, with each `()[]` that is literal or comment text replaced by `#`. */
+function hideBracketsInLiterals(s: string): string {
+  if (!/\bis\b/.test(s) || !/["'`/]/.test(s)) return s;
+  const CODE = "\u0001";
+  const marked = rewriteCodeSegments(s, (code) => CODE.repeat(code.length));
+  if (marked.length !== s.length) return s;
+  let out = "";
+  for (let k = 0; k < s.length; k++) out += marked[k] !== CODE && "()[]".includes(s[k]) ? "#" : s[k];
+  return out;
+}
+
 function rewriteIsPredicates(s: string, detector?: { valueRhsOnIs?: boolean }): string {
+  // S491 — the operand scan counts brackets, so it reads `s` with the brackets inside literals
+  // hidden: in `@m["a["] is not` the `[` of the key ended the scan inside the string, and the
+  // placeholder was written INTO the key (a wrong lookup, with no error).
+  const scanText = hideBracketsInLiterals(s);
   let result = "";
   let i = 0;
   let inString: string | null = null;
@@ -1794,7 +1816,7 @@ function rewriteIsPredicates(s: string, detector?: { valueRhsOnIs?: boolean }): 
           const suffix = matchIsPredicateSuffix(s, suffixStart);
           if (suffix !== null) {
             // Find the LHS extent in `s` (the original string).
-            const lhsStart = scanLhsLeft(s, i);
+            const lhsStart = scanLhsLeft(scanText, i);
             if (lhsStart !== -1) {
               // The bytes [lhsStart .. i) of `s` were already appended to
               // `result` (no substitution can have intervened: substitutions
@@ -1819,7 +1841,7 @@ function rewriteIsPredicates(s: string, detector?: { valueRhsOnIs?: boolean }): 
             // target (so a stray `is` with no left operand is not misread). The
             // text is left verbatim; the downstream harvest fires E-EQ-005 and
             // steers to `==`.
-            const lhsStart = scanLhsLeft(s, i);
+            const lhsStart = scanLhsLeft(scanText, i);
             if (lhsStart !== -1) {
               detector.valueRhsOnIs = true;
             }

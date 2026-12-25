@@ -3021,9 +3021,32 @@ function blankComments(expr: string): string {
       i = j;
       continue;
     }
+    if (masked[i] === "#") {
+      // S491 — a literal, copied whole: the `//` in `"https://x"` does not open a comment.
+      const j = literalPieceEnd(expr, masked, i);
+      out += expr.slice(i, j);
+      i = j;
+      continue;
+    }
     out += expr[i++];
   }
   return out;
+}
+
+/**
+ * Index just past the literal piece that starts at the masked `expr[i]`: a quoted string, a
+ * regex, or a run of template text (from its backtick, or from the `}` of an interpolation,
+ * to the closing backtick or the next interpolation).
+ */
+function literalPieceEnd(expr: string, masked: string, i: number): number {
+  const c = expr[i];
+  const quote = c === '"' || c === "'" ? c : c === "/" ? "" : "`";
+  let j = i + 1;
+  while (j < expr.length && masked[j] === "#") {
+    if (expr[j] === "\\") { j += 2; continue; }
+    if (expr[j++] === quote) break;
+  }
+  return Math.min(j, expr.length);
 }
 
 /** `expr` with every non-code character (literal / comment text) replaced by `#`; null if the fence changed the length. */
