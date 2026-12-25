@@ -61,7 +61,7 @@ import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { readShorthandBody, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
 import { readEngineBody, ENGINE_BODY_FILE, messageArmSource, onTransitionBodySource, guardSource, bodyWasWalked, ownerReported } from "../engine-body-reader.ts";
 import { markupNotRenderedMessage, refuseUnrenderedStatementMarkup } from "../markup-statement-refusal.ts";
-import { resolveImportedEngines, type ImportedEngine } from "../imported-engines.ts";
+import { resolveImportedEngines, recordImportedEngines, type ImportedEngine } from "../imported-engines.ts";
 import { toPosix } from "../path-canonical.js";
 
 /** One anchor per engine body text + refusal offset (see parseEngineSynthLogicBody). */
@@ -3138,12 +3138,15 @@ export function installImportedEngines(files: any[], importGraph: any): void {
   for (const file of files) {
     importedEngines.delete(file);
     portedEngines.delete(file);
+    if (file) recordImportedEngines(file, new Map());
   }
   if (!importGraph) return;
   for (const file of files) {
     if (typeof file?.filePath !== "string") continue;
+    const resolved = resolveImportedEngines(file.filePath, importGraph, fileOf);
+    recordImportedEngines(file, resolved);
     // A derived engine takes no write (§51.0.J); SYM refuses one from an importer.
-    const found = new Map([...resolveImportedEngines(file.filePath, importGraph, fileOf)].filter(([, e]) => isC12EngineDecl(e.decl)));
+    const found = new Map([...resolved].filter(([, e]) => isC12EngineDecl(e.decl)));
     if (found.size === 0) continue;
     importedEngines.set(file, found);
     for (const { declFile, decl } of found.values()) {

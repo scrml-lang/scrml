@@ -61,3 +61,15 @@ export function resolveImportedEngines(
   }
   return out;
 }
+
+const readable = new WeakMap<object, Map<string, ImportedEngine>>();
+
+/** Record, for one compile, the engines a file imports. Codegen's install step is the one writer. */
+export function recordImportedEngines(fileAST: object, engines: Map<string, ImportedEngine>): void {
+  readable.set(fileAST, engines);
+}
+
+/** The engine cells a file reads by import, derived engines included: cells it can display and never declares. */
+export function readableImportedEngines(fileAST: unknown): Map<string, ImportedEngine> {
+  return readable.get(fileAST as object) ?? new Map();
+}

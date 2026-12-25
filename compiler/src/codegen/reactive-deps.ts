@@ -17,6 +17,7 @@
 
 import { getNodes } from "./collect.ts";
 import { extractReactiveDepsFromAST, forEachIdentInExprNode, emitStringFromTree } from "../expression-parser.ts";
+import { readableImportedEngines } from "../imported-engines.ts";
 import { findMapEntryColon } from "../type-system.ts";
 // §17.1.1 if-chain child SHAPE — the ONE module that knows where a collapsed
 // `if=`/`else-if=`/`else` chain keeps its branch bodies. Every collector below
@@ -241,6 +242,17 @@ export function collectReactiveVarNames(fileAST: Record<string, unknown>): Set<s
   }
 
   visit(nodes as unknown[]);
+  return names;
+}
+
+/**
+ * Every cell a file can read as `@name`: those it declares and the engines it imports (§21.8).
+ * `collectReactiveVarNames` stays "declared here", which is what its other callers ask
+ * (does this file declare its own `session` / `currentUser`?).
+ */
+export function collectReadableCellNames(fileAST: Record<string, unknown>): Set<string> {
+  const names = collectReactiveVarNames(fileAST);
+  for (const name of readableImportedEngines(fileAST).keys()) names.add(name);
   return names;
 }
 

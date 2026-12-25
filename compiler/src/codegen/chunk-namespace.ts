@@ -86,6 +86,7 @@ import { dirname, resolve, isAbsolute } from "path";
 import { fnv1aHash } from "./fnv1a-hash.ts";
 // @ts-ignore — module-resolver.js ships no types
 import { resolveExportedBinding } from "../module-resolver.js";
+import { readableImportedEngines } from "../imported-engines.ts";
 
 /** Separator between the namespace token and the thing it namespaces. */
 const NS_SEP = "_";
@@ -298,6 +299,12 @@ export function buildCellOwnerMap(
   importGraph?: unknown,
 ): Record<string, string> {
   const owners: Record<string, string> = {};
+  // §21.8 — the engines first: a component inlined from another file brings its file's engine imports along,
+  // and those joined the import list after SYM bound the names read below.
+  for (const [local, { declFile, decl }] of readableImportedEngines(fileAST)) {
+    const token = chunkNamespaceToken(declFile, projectRoot);
+    if (token) owners[local] = `${token}$${decl._record.engineMeta.varName}`;
+  }
   if (!exportRegistry || exportRegistry.size === 0) return owners;
 
   const filePath = (fileAST as { filePath?: string } | null)?.filePath ?? "";
