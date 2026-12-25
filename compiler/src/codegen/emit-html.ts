@@ -7,7 +7,7 @@ import { nsId } from "./chunk-namespace.ts";
 import { isUserComponentMarkup } from "../component-expander.ts";
 import { validateEmittedArtifact } from "./validate-emit.ts";
 import { emitExprField, reparseRequestRefEscapeHatch, rawReferencesRegisteredRequest } from "./emit-expr.ts";
-import { extractReactiveDeps, collectReactiveVarNames, extractReactiveDepsTransitive, buildFunctionBodyRegistry, collectRequestIds, analyzeRequestDepsAttr } from "./reactive-deps.ts";
+import { extractReactiveDeps, collectReadableCellNames, extractReactiveDepsTransitive, buildFunctionBodyRegistry, collectRequestIds, analyzeRequestDepsAttr } from "./reactive-deps.ts";
 import { hasTemplateInterpolation } from "./rewrite.js";
 import { isRcdataElement, isHtmlElement, isStandardHtmlRenderElement } from "../html-elements.js";
 import { isAuthorMainTag } from "../landmark-tag.ts";
@@ -1427,7 +1427,7 @@ export function generateHtml(
     return null;
   }
 
-  const reactiveVarNames: Set<string> | null = fileAST ? collectReactiveVarNames(fileAST) : null;
+  const reactiveVarNames: Set<string> | null = fileAST ? collectReadableCellNames(fileAST) : null;
 
   // §65.3.2 / §65.4 (Task 2 [86]) — the flat-inline `#{}` token-lowering context.
   // Collected from the FULL file AST (`fileAST` is shared across the top-level

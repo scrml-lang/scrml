@@ -91,7 +91,8 @@ import { splitMultiArmString, parseMatchArm } from "./emit-control-flow.ts";
 import { _blockTailIsValueExpr } from "./emit-logic.ts";
 import { unboundHostPromiseGlobalsOf, hostPromiseReachOf, hostShadowedRefsOf, hostPromiseSeedOf } from "./host-promise-globals.ts";
 import { markHostGlobalAliases } from "./host-promise-names.ts";
-import { collectEngineVarNames } from "./emit-engine.ts";
+import { collectOwnEngineVarNames, installImportedEngines } from "./emit-engine.ts";
+import { enginesNamedIn, type ImportedEngine } from "../imported-engines.ts";
 import { isToolProgram, isLibraryShapedFile } from "../tool-program.ts";
 import { forEachProgramWithRole, findTopLevelProgram, findTopLevelPrograms, programRoleOptionsOf, NESTED_SESSION_ATTRS, nestedProgramAttrVerdict } from "../program-role.ts";
 import { getElementAttrSchema } from "../attribute-registry.js";
@@ -300,6 +301,8 @@ export interface CgInput {
    * Threaded into per-file `CompileContext.exportRegistry`.
    */
   exportRegistry?: Map<string, Map<string, { kind: string; category: string; isComponent: boolean }>> | null;
+  /** §21.8 — per file, the engines of other files its cells name (api.js, `imported-engines.ts`). */
+  importedEngines?: { get(filePath: string): Map<string, ImportedEngine> | undefined } | null;
   /**
    * g-impl1-match-miscompiles-hit-by-the-bootstrap (F11/F16) — the cross-file
    * type map the TS stage seeds from (api.js `importedTypesByFile`: importing
@@ -1546,6 +1549,7 @@ export function runCG(input: CgInput): CgOutput {
   // `toPosix(filePath)` lookup on the exporter side. Empty when no importGraph is
   // threaded (harnesses) — both sides then take the pre-#358 path unchanged.
   const crossFileClientReads = new Map<string, Set<string>>();
+  installImportedEngines(files, input.importedEngines ?? null);
   if (importGraphInput) {
     for (const fileAST of files) {
       const fp = (fileAST as any)?.filePath as string | undefined;
@@ -2952,7 +2956,7 @@ export function runCG(input: CgInput): CgOutput {
         // Only a function this file DECLARES has an emitted stub / async client function the lift
         // matches (fnNameMap); an imported async function is emitted as a bare call.
         lifted: (n: string) => _rwLocalFnNames.has(n) && (_rwServerNames.has(n) || _rwClientAsync.has(n)),
-        engineVars: collectEngineVarNames(fileAST),
+        engineVars: collectOwnEngineVarNames(fileAST),
         // fix round 1 (H2) — what an async action host (a `when` body, the engine opener `effect=`)
         // awaits at its own level: the same two sets emit-reactive-wiring / emit-client hand them.
         awaitedInAsyncHost: (n: string) => _rwHostServer.has(n) || _rwClientAsync.has(n),
@@ -3326,7 +3330,7 @@ export function runCG(input: CgInput): CgOutput {
       // `const { _scrml_reactive_get }` — a redeclaration, and 3 hard
       // E-CODEGEN-INVALID-LOGIC errors.
       const cellOwners = clientJs
-        ? buildCellOwnerMap(fileAST, chunkNamespaceRoot, exportRegistryInput ?? null)
+        ? buildCellOwnerMap(fileAST, chunkNamespaceRoot, exportRegistryInput ?? null, enginesNamedIn(fileAST))
         : {};
       const chunkToken = chunkNamespaceToken(filePath, chunkNamespaceRoot);
       if (clientJs) {

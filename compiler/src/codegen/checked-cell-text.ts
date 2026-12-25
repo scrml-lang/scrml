@@ -10,7 +10,7 @@
  */
 import { parse as acornParse } from "acorn";
 import type { EmitExprContext } from "./emit-expr.ts";
-import { emitEngineAdvanceCall, emitEngineWriteGuard, type EngineBindingInfo } from "./emit-engine.ts";
+import { emitEngineAdvanceCall, emitEngineWriteGuard, emitImportedEngineAdvance, type EngineBindingInfo } from "./emit-engine.ts";
 import { emitTransitionGuard } from "./emit-machines.ts";
 
 type N = any;
@@ -118,7 +118,7 @@ export function checkEngineWritesInText(js: string, ctx: EmitExprContext): strin
     const inner = historyInner(call.arguments[0]);
     const target = inner ?? call.arguments[0];
     if (engine?.variants?.length && namesUnknownVariant(target, engine)) return;
-    const lowered = emitEngineAdvanceCall(
+    const lowered = engine?.port ? emitImportedEngineAdvance(engine, VALUE, "state", inner !== null) : emitEngineAdvanceCall(
       name, VALUE, has(ctx.enginesWithHooks, name), has(ctx.enginesWithOnTimeout, name), has(ctx.enginesWithIdleWatchdog, name),
       has(ctx.enginesWithInternalRules, name), has(ctx.enginesWithHistory, name), inner !== null,
     );

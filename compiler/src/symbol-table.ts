@@ -8702,11 +8702,13 @@ export function walkDerivedEngineWriteRejections(
   errors: SYMDiagnostic[],
   filePath: string,
   visited: WeakSet<object>,
+  /** `nodes` are the fields of a compound cell: `<f><dp> = 0</>` declares the cell `f.dp`. */
+  fields = false,
 ): void {
   if (!nodes) return;
   if (Array.isArray(nodes)) {
     for (const n of nodes) {
-      walkDerivedEngineWriteRejections(n, fileScope, errors, filePath, visited);
+      walkDerivedEngineWriteRejections(n, fileScope, errors, filePath, visited, fields);
     }
     return;
   }
@@ -8731,7 +8733,7 @@ export function walkDerivedEngineWriteRejections(
     // engine-decls have `kind === "engine-decl"`, not `"state-decl"`,
     // so reaching here means the state-decl is a user-authored binding
     // attempting to write the engine var.
-    checkStateDeclForDerivedEngineWrite(node, fileScope, errors, filePath);
+    if (!fields) checkStateDeclForDerivedEngineWrite(node, fileScope, errors, filePath);
     // Continue descent — state-decl children may carry nested writes.
   }
 
@@ -8753,7 +8755,7 @@ export function walkDerivedEngineWriteRejections(
 
   // Recurse into common containers.
   if (Array.isArray(node.children)) {
-    walkDerivedEngineWriteRejections(node.children, fileScope, errors, filePath, visited);
+    walkDerivedEngineWriteRejections(node.children, fileScope, errors, filePath, visited, kind === "state-decl");
   }
   if (Array.isArray(node.body)) {
     walkDerivedEngineWriteRejections(node.body, fileScope, errors, filePath, visited);
@@ -13908,6 +13910,23 @@ export function runSYMBatch(
     out.push(runSYM({ filePath: r.filePath, ast: r.ast, exportRegistry }));
   }
   return out;
+}
+
+/**
+ * §51.0.J — a write to an IMPORTED derived engine (§21.8: the same singleton), refused by the walker
+ * that refuses it in the declaring file. `derived` is local name → the declaring file's record. Runs
+ * after every file's SYM pass, because the records are another file's.
+ */
+export function rejectImportedDerivedEngineWrites(
+  ast: FileAST,
+  derived: Map<string, StateCellRecord>,
+  filePath: string,
+): SYMDiagnostic[] {
+  const errors: SYMDiagnostic[] = [];
+  const scope = createScope("file", null, "");
+  for (const [name, record] of derived) scope.stateCells.set(name, record);
+  if (derived.size > 0) walkDerivedEngineWriteRejections(ast.nodes, scope, errors, filePath, new WeakSet());
+  return errors;
 }
 
 /**
