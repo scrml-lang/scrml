@@ -191,6 +191,19 @@ describe("§8 a content with any other unproven `/` keeps the old reading", () =
     });
   }
 
+  // As a REGEX token these are rewritten by a later pass (/match_scrml_reactive_get("example")/).
+  for (const [expr, want] of [
+    [`"x" + /match@example/.source`, "xmatch@example"],
+    [`"x" + /a@b is not/.source`, "xa@b is not"],
+    ["n + /a@s is some/.source.length", 15],
+  ]) {
+    test(`${expr}: an \`@name\` in the body keeps the old reading, which is right`, () => {
+      const src = `export function f(n) { return ${expr}; }`;
+      expect(regexes(src)).toEqual([]);
+      expect(run(src, "f(4)")).toEqual(want);
+    });
+  }
+
   const plain = `const v = "x" + /a, b/.source;`;
   test("the control is read as a regex", () => expect(regexes(body(plain))).toEqual(["/a, b/"]));
   for (const other of [

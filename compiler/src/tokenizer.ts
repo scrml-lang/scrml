@@ -1068,10 +1068,12 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
   }
 
   /**
-   * Is the old reading of the regex literal in [from, to) just that regex, space-padded? Only then is the
-   * old output certain to be wrong. Otherwise (a quote, a `/` or an unpaired bracket in the body, a flag,
-   * a body that ends in an operator) the old text may not parse, and the compiler then passes the whole
-   * statement through verbatim, right by luck. The block splitter, which lexes slices of source to find
+   * Does the old reading of the regex literal in [from, to) lex as that regex's tokens alone (its spaces and
+   * `\` lost)? Then the corrected token stream differs from the old one only by this regex. That is not a
+   * proof that the old output was wrong: the compiler passes some statements through verbatim, right by
+   * luck. Rejected because that is known to happen: a quote, a `/` or an unpaired bracket in the body, a
+   * flag, a body that ends in an operator, and an `@name` (as a REGEX token, `/match@h/` gets its `@h`
+   * rewritten: g-impl1-at-name-in-regex-literal-rewritten-as-cell-read-s491). The block splitter, which lexes slices of source to find
    * where a block ends and reads on past the slice, also depends on the old reading of quotes and braces.
    */
   function oldReadingOnlyPads(from: number, to: number): boolean {
@@ -1082,7 +1084,7 @@ export function tokenizeLogic(content: string, baseOffset: number, baseLine: num
     if (!last || last.kind !== 'PUNCT' || last.text !== '/' || last.span.end !== to - from + 1) return false;
     const open: string[] = [];
     for (const [i, t] of toks.entries()) {
-      if (t.kind === 'STRING' || t.kind === 'COMMENT' || t.kind === 'BLOCK_REF' || (i > 0 && t.text.includes('/'))) return false;
+      if (t.kind === 'STRING' || t.kind === 'COMMENT' || t.kind === 'BLOCK_REF' || t.kind === 'AT_IDENT' || (i > 0 && t.text.includes('/'))) return false;
       if (t.kind !== 'PUNCT') continue;
       const pair = '([{)]}'.indexOf(t.text);
       if (pair >= 3 && open.pop() !== '([{'[pair - 3]) return false;
