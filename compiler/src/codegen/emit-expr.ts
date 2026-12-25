@@ -4017,6 +4017,7 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
         }
       }
       const targetExpr = emitExpr(arg0, ctx);
+      const imported = ctx.engineBindings?.get(bareName)?.port ? ctx.engineBindings.get(bareName)! : null;
       // §51.0.S (S155 batch 3) — PLANE STAMP (§51.0.G.1 / §51.0.S.2.5). When the
       // engine declares message arms AND the `.advance` argument is a literal
       // bare-variant whose name is in the engine's resolved `accepts=` message-
@@ -4044,7 +4045,8 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
           msgVariantSet &&
           msgVariantSet.has(argVariantName)
         ) {
-          const { emitEngineMessageDispatchCall } = require("./emit-engine.ts");
+          const { emitEngineMessageDispatchCall, emitImportedEngineAdvance } = require("./emit-engine.ts");
+          if (imported) return emitImportedEngineAdvance(imported, targetExpr, "message");
           return emitEngineMessageDispatchCall(
             bareName,
             targetExpr,
@@ -4061,6 +4063,7 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
       if (isUnknownVariantTarget(arg0, ctx.engineBindings?.get(bareName))) {
         return `${emitExpr(node.callee, ctx)}(${emitExpr(node.args[0] as any, ctx)})`;
       }
+      if (imported) return require("./emit-engine.ts").emitImportedEngineAdvance(imported, targetExpr, "state", isHistoryRestore);
       // B17.4 — pass hasHooks so the wrap (capture pre-write + fire-hooks-post)
       // is emitted only when this engine has at least one effect=/<onTransition>
       // arm. Tree-shake: hookless engines emit the bare runtime helper call.

@@ -13911,6 +13911,23 @@ export function runSYMBatch(
 }
 
 /**
+ * §51.0.J — a write to an IMPORTED derived engine (§21.8: the same singleton), refused by the walker
+ * that refuses it in the declaring file. `derived` is local name → the declaring file's record. Runs
+ * after every file's SYM pass, because the records are another file's.
+ */
+export function rejectImportedDerivedEngineWrites(
+  ast: FileAST,
+  derived: Map<string, StateCellRecord>,
+  filePath: string,
+): SYMDiagnostic[] {
+  const errors: SYMDiagnostic[] = [];
+  const scope = createScope("file", null, "");
+  for (const [name, record] of derived) scope.stateCells.set(name, record);
+  if (derived.size > 0) walkDerivedEngineWriteRejections(ast.nodes, scope, errors, filePath, new WeakSet());
+  return errors;
+}
+
+/**
  * Look up a state-cell by leaf name, walking the scope's parent chain.
  * Returns the closest enclosing record, or `null` if not found.
  *

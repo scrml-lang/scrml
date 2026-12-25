@@ -61,6 +61,8 @@ import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { readShorthandBody, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
 import { readEngineBody, ENGINE_BODY_FILE, messageArmSource, onTransitionBodySource, guardSource, bodyWasWalked, ownerReported } from "../engine-body-reader.ts";
 import { markupNotRenderedMessage, refuseUnrenderedStatementMarkup } from "../markup-statement-refusal.ts";
+import { resolveImportedEngines, type ImportedEngine } from "../imported-engines.ts";
+import { toPosix } from "../path-canonical.js";
 
 /** One anchor per engine body text + refusal offset (see parseEngineSynthLogicBody). */
 const _engineSynthRefusalAnchors: Map<string, object> = new Map();
@@ -1373,6 +1375,9 @@ export function collectEnginesWithMessageArms(fileAST: unknown): Set<string> {
       out.add(meta.varName);
     }
   }
+  for (const [local, { decl }] of importedEnginesOf(fileAST)) {
+    if (engineHasMessageArms(decl._record.engineMeta)) out.add(local);
+  }
   return out;
 }
 
@@ -1391,6 +1396,10 @@ export function collectEngineMessageVariants(fileAST: unknown): Map<string, Set<
     const mv = Array.isArray(meta.messageVariants) ? meta.messageVariants : [];
     if (mv.length === 0) continue;
     out.set(meta.varName, new Set(mv));
+  }
+  for (const [local, { decl }] of importedEnginesOf(fileAST)) {
+    const mv = decl._record.engineMeta.messageVariants;
+    if (Array.isArray(mv) && mv.length > 0) out.set(local, new Set(mv));
   }
   return out;
 }
@@ -3106,6 +3115,93 @@ export interface EngineBindingInfo {
   variants?: string[];
   /** Set by `lateEngineFacts`: `.advance` to a literal unknown variant keeps the plain, throwing member call. */
   plainUnknownAdvance?: boolean;
+  /** Set when the engine is IMPORTED: the identifier of its port (`emitEnginePorts`). Its tables and hook
+   *  function are private to the declaring file, so a write here calls the port instead of naming them. */
+  port?: string;
+}
+
+// ---------------------------------------------------------------------------
+// §21.8 — engines written from another file
+// ---------------------------------------------------------------------------
+//
+// An imported engine is the same singleton (§51.0.A), so its `rule=`, hooks, timers and history hold for a
+// write in any file. The declaring file emits one PORT per engine another file imports: its own checked
+// write, `.advance` and message dispatch as functions. The importer calls them, so the facts exist once.
+
+const importedEngines = new WeakMap<object, Map<string, ImportedEngine>>();
+const portedEngines = new WeakMap<object, Set<string>>();
+
+/** Resolve every file's engine imports. Run once per compile, before any file is emitted. */
+export function installImportedEngines(files: any[], importGraph: any): void {
+  const byPath = new Map<string, any>(files.map((f) => [toPosix(f?.filePath ?? ""), f]));
+  const fileOf = (p: string) => byPath.get(toPosix(p));
+  for (const file of files) {
+    importedEngines.delete(file);
+    portedEngines.delete(file);
+  }
+  if (!importGraph) return;
+  for (const file of files) {
+    if (typeof file?.filePath !== "string") continue;
+    // A derived engine takes no write (§51.0.J); SYM refuses one from an importer.
+    const found = new Map([...resolveImportedEngines(file.filePath, importGraph, fileOf)].filter(([, e]) => isC12EngineDecl(e.decl)));
+    if (found.size === 0) continue;
+    importedEngines.set(file, found);
+    for (const { declFile, decl } of found.values()) {
+      const dep = fileOf(declFile);
+      portedEngines.set(dep, (portedEngines.get(dep) ?? new Set<string>()).add(decl._record.engineMeta.varName));
+    }
+  }
+}
+
+function importedEnginesOf(fileAST: unknown): Map<string, ImportedEngine> {
+  return (fileAST && importedEngines.get(fileAST as object)) || new Map();
+}
+
+/** The port's identifier: in the declaring file by the engine's name, in an importer by its local name. */
+export function enginePortName(varName: string): string {
+  return `__scrml_engine_${nsName(varName)}_port`;
+}
+
+/** The ports of the engines other files import. Emitted after the tables and hook functions they close over. */
+export function emitEnginePorts(fileAST: unknown): string[] {
+  const names = fileAST ? portedEngines.get(fileAST as object) : undefined;
+  if (!names) return [];
+  const own = buildEngineBindingsMap(fileAST);
+  const withMessages = collectEnginesWithMessageArms(fileAST);
+  const lines: string[] = [];
+  for (const name of names) {
+    const b = own?.get(name);
+    if (!b || b.port) continue;
+    const write = (restore: boolean) => emitEngineWriteGuard(b, "v", restore).slice(1).map((l) => `    ${l}`);
+    const advance = (restore: boolean) =>
+      emitEngineAdvanceCall(name, "v", b.hasHooks, b.hasOnTimeoutElements, b.hasIdleWatchdog, b.hasInternalRules, b.hasHistory, restore);
+    lines.push(
+      `// §51.0.F checked writes of engine ${name} (${b.forType}), for the files that import it (§21.8)`,
+      `const ${enginePortName(name)} = _scrml_g.Object.freeze({`,
+      `  set: function(v) {`, ...write(false), `  },`,
+      `  advance: function(v) { return ${advance(false)}; },`,
+    );
+    if (b.hasHistory) lines.push(`  restore: function(v) {`, ...write(true), `  },`, `  advanceRestore: function(v) { return ${advance(true)}; },`);
+    if (withMessages.has(name)) {
+      lines.push(`  send: function(v) { return ${emitEngineMessageDispatchCall(name, "v", b.hasHooks, b.hasOnTimeoutElements, b.hasIdleWatchdog, b.hasInternalRules, b.hasHistory)}; },`);
+    }
+    lines.push(`});`);
+  }
+  return lines;
+}
+
+/** The importer's aliases for the ports it uses; a source name (`phase`) could be shadowed where a write stands. */
+export function importedEnginePortAliases(fileAST: unknown): Array<{ port: string; line: string }> {
+  return [...importedEnginesOf(fileAST).keys()].map((local) => {
+    const port = enginePortName(local);
+    return { port, line: `const ${port} = ${local};` };
+  });
+}
+
+/** `.advance(X)` on an imported engine: the state plane, or `send` for a message (§51.0.G.1). */
+export function emitImportedEngineAdvance(engine: EngineBindingInfo, value: string, plane: "state" | "message", isHistoryRestore = false): string {
+  const method = plane === "message" ? "send" : isHistoryRestore && engine.hasHistory ? "advanceRestore" : "advance";
+  return `${engine.port}.${method}(${value})`;
 }
 
 /**
@@ -3120,8 +3216,22 @@ export interface EngineBindingInfo {
  */
 export function buildEngineBindingsMap(fileAST: unknown): Map<string, EngineBindingInfo> | null {
   const decls = collectC12EngineDecls(fileAST);
-  if (decls.length === 0) return null;
+  const imported = importedEnginesOf(fileAST);
+  if (decls.length === 0 && imported.size === 0) return null;
   const out = new Map<string, EngineBindingInfo>();
+  for (const [local, { decl }] of imported) {
+    const meta = decl._record.engineMeta;
+    out.set(local, {
+      varName: local,
+      forType: meta.forType,
+      variants: meta.variants,
+      tableName: engineTransitionTableName(local),
+      hasHistory: engineHasDiscoverableHistoryAttrs(meta, decl),
+      // `.advance` here was a plain member call before and always threw.
+      plainUnknownAdvance: true,
+      port: enginePortName(local),
+    });
+  }
   for (const decl of decls) {
     const meta = decl._record?.engineMeta;
     if (!meta || typeof meta.varName !== "string" || meta.varName.length === 0) continue;
@@ -3191,6 +3301,10 @@ export function emitEngineWriteGuard(binding: EngineBindingInfo, newValueExpr: s
   const lines: string[] = [
     `// §51.0.F engine direct-write hook: ${binding.varName} (${binding.forType})`,
   ];
+  if (binding.port) {
+    lines.push(`${binding.port}.${isHistoryRestore && binding.hasHistory ? "restore" : "set"}(${newValueExpr});`);
+    return lines;
+  }
   // A5-4 (§51.0.M): when the engine has at least one <onTimeout>, pass the
   // timers-table identifier as the 4th argument so the runtime clears
   // outgoing timers + arms incoming ones around the cell write. When the
@@ -3306,6 +3420,11 @@ export function emitEngineWriteGuard(binding: EngineBindingInfo, newValueExpr: s
  * detection arm short-circuits).
  */
 export function collectEngineVarNames(fileAST: unknown): Set<string> {
+  return new Set([...collectOwnEngineVarNames(fileAST), ...importedEnginesOf(fileAST).keys()]);
+}
+
+/** The engines this file DECLARES. */
+export function collectOwnEngineVarNames(fileAST: unknown): Set<string> {
   const out = new Set<string>();
   for (const decl of collectC12EngineDecls(fileAST)) {
     const meta = decl._record?.engineMeta;
