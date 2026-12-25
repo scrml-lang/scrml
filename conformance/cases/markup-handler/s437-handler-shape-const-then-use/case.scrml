@@ -4,7 +4,8 @@ type Phase:enum = { Idle, Loading }
 <log> = ""
 <n> = 0
 <s> = "a;b"
-<items> = [{ id: 1, name: "r" }]
+type Item:struct = { id: int, name: string }
+<items>: Item[] = [{ id: 1, name: "r" }]
 
 ${ function t(x) { @log = @log + x + "," } }
 

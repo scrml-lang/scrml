@@ -1,5 +1,6 @@
 <program>
-<rows> = [{ id: 1, name: "**a**" }, { id: 2, name: "b" }]
+type Row:struct = { id: int, name: string }
+<rows>: Row[] = [{ id: 1, name: "**a**" }, { id: 2, name: "b" }]
 <ul id="list">
     <each in=@rows key=@.id>
         <li>

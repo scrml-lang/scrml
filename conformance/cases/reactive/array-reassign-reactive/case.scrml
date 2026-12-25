@@ -1,5 +1,7 @@
+type Item:struct = { id: int, label: string }
+
 ${
-    <items> = [{ id: 1, label: "a" }, { id: 2, label: "b" }]
+    <items>: Item[] = [{ id: 1, label: "a" }, { id: 2, label: "b" }]
     function addItem() {
         @items = [...@items, { id: 3, label: "c" }];
     }

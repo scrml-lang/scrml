@@ -1,5 +1,7 @@
+type Person:struct = { id: int, name: string, role: string }
+
 ${
-    <people> = [{ id: 1, name: "Ada", role: "Pioneer" }, { id: 2, name: "Alan", role: "Founder" }]
+    <people>: Person[] = [{ id: 1, name: "Ada", role: "Pioneer" }, { id: 2, name: "Alan", role: "Founder" }]
 }
 <ul id="people">
     <each in=@people key=@.id as person>
