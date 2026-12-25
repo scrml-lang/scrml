@@ -21792,7 +21792,10 @@ ${
         // element-field write (dpa-052 Q3).
         // r1 F1: only a CELL / field place — a local (or a place rooted in one)
         // takes the ordinary local path below (E-ASSIGN-CONST, value resolution).
-        const shape: int = seqEditShape(target, value);
+        let shape: int = seqEditShape(target, value);
+        // s490: `slice` is a STRING method too — `@s = @s.slice(1)` on a `string` cell is a whole write,
+        // not a front shrink (only a tape shrinks)
+        if (shape == 5 && !placeIsTape(env, target, st0)) shape = 0;
         if (shape > 0 && !rootIsLocal(env, target)) return resolveSeqShape(env, e, target, value, shape, st0);
         const ef: ElemFieldTarget | not = elemFieldTarget(target);
         if (ef is given) {
@@ -23187,7 +23190,9 @@ ${
     // shows is a tape (an array literal, a recognized shape, a tape value):
     // inferred, so it carries no grant (§66.12.6 rule 1) — fail closed.
     fn inferredTapeProblems(name: string, value: AExpr, vt: Type | not) -> TapeDiag[] {
-        let tapeVal: boolean = isArrayLit(value) || seqEditShapeKey(name, value) > 0;
+        // s490: `xs = xs.slice(1)` is no evidence of a tape — `slice` is a string method too
+        const shape: int = seqEditShapeKey(name, value);
+        let tapeVal: boolean = isArrayLit(value) || (shape > 0 && shape != 5);
         if (vt is given) {
             if (tapeGrants(vt) is given) tapeVal = true;
         }
@@ -24299,6 +24304,16 @@ ${
         const lc: LengthCheckOf = cellLengthCheck(env, p.ty, e, "@" + f.sym.hint, "= [" + shapeWord(shape) + "]", elems.length);
         if (lc.violates != "") return addDiag(st, env.file, e.span, "E-WRITE-INVARIANT", lc.violates);
         return addEffect(st, e.nid, EffectFact.EEdits({ cap: cap, inst: p.inst, edit: edit, check: lc.check }, elems, tmps, snap));
+    }
+
+    // s490 — does the cell / field place `target` hold a tape (its declared type, through `| not`, as
+    // resolveSeqShape judges it)? Peeked: the resolution's facts are not kept (resolveSeqShape redoes it).
+    fn placeIsTape(env: Env, target: AExpr, st0: AS) -> boolean {
+        const p: WPlace | not = resolvePlace(env, target, st0).place;
+        if (p is not) return false;
+        const pt: Type | not = p.ty;
+        if (pt is not) return false;
+        return seqElem(unMaybe(pt)) is given;
     }
 
     // r1 F1: is the place `e` names rooted in a local (a `let` / `const`, a

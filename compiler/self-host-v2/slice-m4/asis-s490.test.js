@@ -251,6 +251,14 @@ describe("§66.12.6 rule 4 — `xs = xs.slice(1)` is a shrink at the front (`shi
     const src = P("    function f(n: int) -> int {\n        let a: int[free, shift] = [1, 2];\n        a = a.slice(n);\n        return 0;\n    }");
     expect(real(src).map((d) => d.code)).toEqual([NG]);
   });
+  test("`slice` is a string method too: on a `string` cell or local it is a plain rebinding — clean, as on base", () => {
+    expect(codes(PU("    let <name:string=\"abc\"/>\n    function drop() {\n        @name = @name.slice(1);\n    }", "@name"))).toEqual([]);
+    expect(codes(P("    function f() -> string {\n        let s = \"abc\";\n        s = s.slice(1);\n        let t: string = \"abc\";\n        t = t.slice(1);\n        return s + t;\n    }"))).toEqual([]);
+  });
+  test("a local whose type the typer could not settle is not taken for a tape by `x = x.slice(1)` (no new refusal)", () => {
+    const src = "<program kind=\"tool\" lang=\"ts\">\n    function main() -> int {\n        let rest = _={ return \"abc\" }=;\n        rest = rest.slice(1);\n        return 0;\n    }\n</program>\n";
+    expect(codes(src)).not.toContain(NG);
+  });
   test("of ANOTHER tape (`a = b.slice(1)`) is a `replace` of `a`, not a shrink of it", () => {
     const src = P("    function f() -> int {\n        const b: int[] = [1, 2];\n        let a: int[free, shift] = [1, 2];\n        a = b.slice(1);\n        return 0;\n    }");
     const r = real(src);
