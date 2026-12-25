@@ -7294,17 +7294,6 @@ outer row inside a template.
 > **RESOLVED S491 (s491-each-block-arrow).** Slots are scanned as code; text without a back-tick scans as before. Executed:
 > `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
 
-### g-impl1-client-template-slot-equality-is-js-loose-s491 — impl#1: `==` inside a template slot in client code was emitted as JavaScript's loose `==`: `` `${x == 1}` `` was `true` for `"1"`, and two equal structs compared unequal — `NEW S491; HIGH; RESOLVED S491 (s491-template-slot-equality)`
-
-<!-- @gap id=g-impl1-client-template-slot-equality-is-js-loose-s491 sev=HIGH status=resolved resolved-by=s491-template-slot-equality locus=compiler/src/codegen/emit-expr.ts(emitLit — a client template with no `@` and no `.variant` in it returned `node.raw`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue — the quoted attribute template, no equality pass) prov=spec:§45.4;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a;test:compiler/tests/integration/s491-template-slot-equality.test.js -->
-
-Hit: every client function or library function whose template reads no cell, and every quoted attribute template (`title="t${@s == 1}"`) outside an
-`<each>` row. The same comparison outside a template was right.
-
-> **RESOLVED S491 (s491-template-slot-equality).** Both sites run `lowerEqualityOps` on the kept text. Emitting every slot from the tree instead was tried
-> and dropped: it refused or changed programs that compile today (an immediately called block arrow; `(n & 1) == 1`; `new (f.k())()`). The lowerings the
-> kept text still skips: [[g-impl1-template-slot-other-lowerings-skipped-s491]].
-
 ### g-impl1-template-slot-other-lowerings-skipped-s491 — impl#1: a template slot still skips the map-read, `not`, `log` and bare-variant lowerings: `` `${m.size}` `` on a map parameter and `title="${@m.size}"` render `undefined` — `NEW S491; HIGH; open`
 
 <!-- @gap id=g-impl1-template-slot-other-lowerings-skipped-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-expr.ts(emitLit — the kept-text branch for a client template with no `@` and no `.variant`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue) prov=lane:s491-template-slot-equality;empirical:S491-happy-dom-runtime-probe -->
@@ -36831,10 +36820,14 @@ Measured on impl#1: before S491 the attribute was `^\\d+$` (backslash doubled), 
 
 When both operands are statically primitive, §45.4 lowers `==` to `===`, and the operands were printed raw. Every operand that binds looser than `===` was hit, in client and server code and in markup: a conditional, `??`, `||`, `&&`, and the bitwise operators, so the ordinary mask test `(n & 1) == 1` emitted `(n & 1 === 1)`, which is `n & true`. An operand that is not statically primitive goes through `_scrml_structural_eq(a, b)` and was right. **Fixed:** both forms ask the same `binaryOperandNeedsParens` the other operators use. The raw `===` in `case "is"` uses it too; no accepted program reaches it (`is null` is refused, E-SYNTAX-042 / E-EQ-005). The text lowering (`string-equality-lowering.ts`) copies the source with its parentheses and was never affected.
 
-<!-- @gap id=g-impl1-client-template-slot-equality-is-js-loose-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-expr.ts(emitLit — a client template with no `@` and no `.variant` in it returns `node.raw`)+searched:the mixed-text attribute template (`title="t${@s == 1}"`), site not traced prov=lane:s491-equality-operand-parens;spec:§45.4;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a -->
-### g-impl1-client-template-slot-equality-is-js-loose-s491 — impl#1: `==` inside a template slot in client code is emitted as JavaScript's loose `==`: `` `${x == 1}` `` is `true` for `"1"`, and two equal structs compare unequal — `NEW S491 (lane s491-equality-operand-parens); HIGH; open`
+<!-- @gap id=g-impl1-client-template-slot-equality-is-js-loose-s491 sev=HIGH status=resolved resolved-by=s491-template-slot-equality locus=compiler/src/codegen/emit-expr.ts(emitLit — a client template with no `@` and no `.variant` in it returns `node.raw`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue — the quoted attribute template, no equality pass) prov=lane:s491-equality-operand-parens;spec:§45.4;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a -->
+### g-impl1-client-template-slot-equality-is-js-loose-s491 — impl#1: `==` inside a template slot in client code is emitted as JavaScript's loose `==`: `` `${x == 1}` `` is `true` for `"1"`, and two equal structs compare unequal — `NEW S491 (lane s491-equality-operand-parens); HIGH; RESOLVED S491 (s491-template-slot-equality)`
 
 Measured on impl#1 by running the emitted code, exit 0: in `function f(x, y)`, `` `${x == 1}${x == y ? "E" : "N"}` `` gives `trueE` for `("1", 1)` and `falseN` for `({ a: 1 }, { a: 1 })`; the same comparisons outside a template give `falseN` and `falseE`, which is §45.4. Cause: `emitLit` emits a client template from its tree only if its text holds an `@` or `.variant`; any other template keeps its source text. An attribute template that reads a cell is also affected (`title="t${@s == 1}"` with `@s = "1"` renders `ttrue`), at another site. Fix direction: emit every client template with a slot from its tree (`emitTemplateLitStructured`), and run the equality pass on the attribute template. Workaround: compute the comparison before the template. Sibling on the server's text fallback: `g-eq-server-raw-text-loose-eq-s468`. Who pays: an author who writes a comparison in a template slot.
+
+> **RESOLVED S491 (s491-template-slot-equality).** Both sites run `lowerEqualityOps` on the kept text. Emitting every slot from the tree instead was tried
+> and dropped: it refused or changed programs that compile today (an immediately called block arrow; `(n & 1) == 1`; `new (f.k())()`). The lowerings the
+> kept text still skips: [[g-impl1-template-slot-other-lowerings-skipped-s491]].
 
 <!-- @gap id=g-impl1-new-callee-call-loses-parens-s491 sev=MED status=open locus=compiler/src/codegen/emit-expr.ts(emitNew — emitReceiver treats a call as a primary, and `new` does not) prov=lane:s491-equality-operand-parens;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a -->
 ### g-impl1-new-callee-call-loses-parens-s491 — impl#1: `new (f.k())()` emits `new f.k()()`, which constructs `f.k` and then calls the result — `NEW S491 (lane s491-equality-operand-parens); MED; open`
