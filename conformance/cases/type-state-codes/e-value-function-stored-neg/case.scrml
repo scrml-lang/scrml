@@ -1,6 +1,6 @@
 ${
     function twice(x: int) { return x * 2; }
-    function apply(f, v: int) { return f(v); }
+    function apply(f: (x: int) => int, v: int) { return f(v); }
     const a = apply(twice, 3);
     const ys = [1, 2].map(twice);
     const counts = ["a": twice(1), "b": 2];

@@ -5,7 +5,7 @@ ${
 <verdict> = "unset"
 server function check(pw: string, hash: string) {
   function matches(h: string) { return verifyPassword(pw, h); }
-  function drive(f) { return f(hash); }
+  function drive(f: (h: string) => bool) { return f(hash); }
   return drive(matches) ? "accepted" : "rejected";
 }
 function go() {

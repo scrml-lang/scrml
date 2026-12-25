@@ -5,7 +5,8 @@
   <!-- §8.10 × §14.8.9: a keyed read in a loop over a table with a protected;
        column is NOT hoisted, so every row passes the per-query protect strip. -->
   <db src="app.db" protect="secret" tables="users">
-    function aliased(items) {
+    type Item:struct = { id: int }
+    function aliased(items: Item[]) {
       let out = [];
       for (const it of items) {
         const row = ?{`SELECT id, secret AS s FROM users WHERE id = ${it.id}`}.get();
@@ -13,7 +14,7 @@
       }
       return out;
     }
-    function computed(items) {
+    function computed(items: Item[]) {
       let out = [];
       for (const it of items) {
         const row = ?{`SELECT id, lower(secret) AS x FROM users WHERE id = ${it.id}`}.get();
@@ -21,7 +22,7 @@
       }
       return out;
     }
-    function aliasedAll(items) {
+    function aliasedAll(items: Item[]) {
       let out = [];
       for (const it of items) {
         const rows = ?{`SELECT id, secret AS s FROM users WHERE id = ${it.id}`}.all();
@@ -29,7 +30,7 @@
       }
       return out;
     }
-    function plain(items) {
+    function plain(items: Item[]) {
       let out = [];
       for (const it of items) {
         const row = ?{`SELECT id, name FROM users WHERE id = ${it.id}`}.get();

@@ -2,6 +2,15 @@
 
 A rolling log of what just landed and what's actively underway in the compiler. For the full spec and pipeline docs see `compiler/SPEC.md` and `compiler/PIPELINE.md`.
 
+## S491 — 2026-12-24 → 12-25 (peter · P-Tech1): impl#1 adopter issues and silent bugs — 11 PRs, two issues closed
+
+- **Issues closed:** #2424 (#2333, `scrml dev`) · #2426 (#2335, string escapes in logic).
+- **State machines:** #2430 a write in a named function or expression obeys `rule=` · #2439 `<onTransition>` and `effect=` run for states that carry data, and hooks can read it.
+- **Equality:** #2434 grouping parentheses round `==` operands are kept · #2438 `==` / `!=` in `${…}` template slots and quoted attributes are strict, as everywhere else. **Visible:** `"1"` no longer equals `1`, `0` no longer equals `""` or `false`, and equal structs and lists now compare equal there.
+- **Parsing:** #2428 a regex after a binary operator · #2432 an unclosed element in an `<each>`, component, snippet or fallback body is an error, not a missing list · #2433 string quotes in rebuilt text · #2427 a redeclare fix.
+- **Names:** #2440 a user function named `id` no longer stops click handlers (Bun 1.3.x erased the compiler's `declare(…)` calls; CI's 1.4.3 did not).
+- **In flight, all drafts:** #2436 imported state machine rules · #2441 imported state live on the page · #2437 `is not` with string keys · #2425 brace in a string (#2334). See `handOffs/hand-off-491.md`.
+
 ## S488–S489 — 2026-12-10 → 12-20 (bryan · theRog): owner rulings — `new`, `Promise` as a type and run-time-keyed objects are not scrml (SPEC §7.2.1 / §14.3 / §34, retired-forms ledger, bootstrap E-NEW / E-PROMISE / E-DYNAMIC-KEY-NOT-IN-SCRML); reserved type words `struct int number string bool` (incl. re-exports and export aliases); single-in-single → E-DECL-SINGLE-REDUNDANT; S488 rulings (health GET/HEAD, E-BIGINT-NOT-IN-SCRML, engine scope, O19); `scrml fix --s66 --boot-reads` opt-in bootstrap reading; 116 `<db>`-body conformance cases migrated + stale cases rewritten; ~45 PRs + bot regens; bootstrap conformance PASS 1032 · FAIL 44 · CRASH 0
 
 - In flight at wrap: #2393 (parse-i, FIX-ROUND r1), #2368 (fix-s66 fu3, FIX-ROUND r6 — impl#1 AST as the binder reading). See `hand-off.md` §1.

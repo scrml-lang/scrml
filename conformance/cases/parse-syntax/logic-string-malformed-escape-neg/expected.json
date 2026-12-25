@@ -1,0 +1,31 @@
+{
+  "id": "parse-syntax-logic-string-malformed-escape-neg",
+  "description": "§7.2 (S490): in a logic string, a `\\x` without two hex digits (`\"a\\x4gb\"`), a `\\u` without four hex digits (`'a\\u12zb'`), an empty `\\u{}` and a `\\x` directly before the closing quote (`\"a\\x\"` — the string still ends there) are malformed escapes — E-PARSE-001, once each (4). Control: `\"\\x41\\u0042\\u{43}\\q\"` holds only well-formed escapes and an identity escape, and is not reported.",
+  "language-version": "1.0",
+  "spec": "§7.2",
+  "provenance": "lane:s490-reply-followup;ruling:user-voice-scrml.md-S490-logic-escape-malformed-code",
+  "rationale": "§7.2 (S490, ruling:user-voice-scrml.md-S490-logic-escape-malformed-code — \"malformed / strict-rejected escapes in a logic string are reported with the existing quoted-value escape code if it fits\"): \"In a quoted logic string (`\"…\"` or `'…'` …) each of these SHALL be compile error E-PARSE-001 …: `\\x` not followed by two hex digits; `\\u` not followed by four hex digits or by `{`, one or more hex digits and `}` whose value is at most `10FFFF`\". \"The diagnostic is reported once per sequence\". The control pins that a well-formed `\\xHH` / `\\uHHHH` / `\\u{H}` and an identity escape `\\q` (\"A backslash before any other character is that character alone\") are not reported.",
+  "expect": {
+    "codes": [
+      "E-PARSE-001"
+    ],
+    "codeCounts": {
+      "E-PARSE-001": 4
+    },
+    "severity": {
+      "E-PARSE-001": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-logic-string-malformed-escape-unreported-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-PARSE-001' fired 0 time(s), expected exactly 4",
+          "missing:E-PARSE-001",
+          "severity:code 'E-PARSE-001' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

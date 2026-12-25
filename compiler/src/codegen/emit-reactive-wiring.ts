@@ -8,7 +8,7 @@ import { withBoundaryCatchSite, boundaryChecksEmittedCount } from "./emit-expr.t
 import { wrapBoundaryRenderLogic, exprContainsBoundaryCheck, type BoundaryCatchInfo } from "./emit-boundary-logic.ts";
 import { pushLiftNonKeyed, popLiftNonKeyed, pushLiftLive, popLiftLive, liftArmDeclaredNames, checkLoopBinderWrites, liftOpenGateCount, setLiftGroupWindow, refuseLiftOpenGatesSince, liftOpenGatesBlockFnHazard } from "./emit-lift.js";
 import { liftGroupFnReadsItsBindings } from "./lift-gate-scope.js";
-import { pushIfChainCollector, popIfChainCollector, ifChainArmOpen, ifChainArmClose, type IfChainCollector } from "./emit-control-flow.ts";
+import { pushIfChainCollector, popIfChainCollector, ifChainArmOpen, ifChainArmClose, hostEngineFacts, type IfChainCollector } from "./emit-control-flow.ts";
 import { liftScopeDeclaredNames, seedOwnConsts, seededConstFallbackCount, withSeededConstsOff } from "./declared-name-marks.ts";
 import { CGError } from "./errors.ts";
 import {
@@ -2155,7 +2155,7 @@ export function emitReactiveWiring(ctx: CompileContext): string[] {
         previousKind = kind;
       }
       const emitted = kind === "lifecycle"
-        ? emitLifecycleNode(node, errors, fileAST.filePath ?? "")
+        ? emitLifecycleNode(node, errors, fileAST.filePath ?? "", hostEngineFacts(emitOpts))
         : emitRequestNode(node, errors, fileAST.filePath ?? "", apiEndpoints, collectDerivedVarNames(fileAST));
       for (const l of emitted) lines.push(l);
     }
@@ -2201,7 +2201,7 @@ export function emitReactiveWiring(ctx: CompileContext): string[] {
     lines.push("");
     lines.push("// --- timeout single-shot timer initialization (§6.7.8, compiler-generated) ---");
     for (const toNode of timeoutNodes) {
-      const toLines = emitTimeoutNode(toNode, errors, fileAST.filePath ?? "");
+      const toLines = emitTimeoutNode(toNode, errors, fileAST.filePath ?? "", hostEngineFacts(emitOpts));
       for (const l of toLines) lines.push(l);
     }
   }
@@ -2511,7 +2511,7 @@ function classifyMarkupNodes(nodes: any[]): WiringCollections {
 // Lifecycle node emission
 // ---------------------------------------------------------------------------
 
-function emitLifecycleNode(node: any, errors: CGError[], filePath: string): string[] {
+function emitLifecycleNode(node: any, errors: CGError[], filePath: string, engineFacts: Record<string, unknown> = {}): string[] {
   const lines: string[] = [];
   const tag: string = node.tag ?? "timer";
   const attrs: any[] = node.attrs ?? node.attributes ?? [];
@@ -2570,7 +2570,8 @@ function emitLifecycleNode(node: any, errors: CGError[], filePath: string): stri
   if (logicChild && Array.isArray(logicChild.body) && logicChild.body.length > 0) {
     const bodyLines: string[] = [];
     for (const stmt of logicChild.body) {
-      const code = emitLogicNode(stmt);
+      // s491 (§51.0.F) — a tick that writes an engine cell takes the engine's `rule=` check.
+      const code = emitLogicNode(stmt, { boundary: "client", ...engineFacts });
       if (code) bodyLines.push(code);
     }
     // s470-await-residue (§13.8 (i)) — the tick is an action body: its async calls are awaited
@@ -3018,7 +3019,7 @@ function emitRequestNode(node: any, errors: CGError[], filePath: string, apiEndp
 // Timeout node emission (§6.7.8)
 // ---------------------------------------------------------------------------
 
-function emitTimeoutNode(node: any, errors: CGError[], filePath: string): string[] {
+function emitTimeoutNode(node: any, errors: CGError[], filePath: string, engineFacts: Record<string, unknown> = {}): string[] {
   const lines: string[] = [];
   const attrs: any[] = node.attrs ?? node.attributes ?? [];
   const children: any[] = node.children ?? [];
@@ -3059,7 +3060,7 @@ function emitTimeoutNode(node: any, errors: CGError[], filePath: string): string
     if (child.kind === "logic" && Array.isArray(child.body)) {
       const bodyLines: string[] = [];
       for (const stmt of child.body) {
-        const code = emitLogicNode(stmt);
+        const code = emitLogicNode(stmt, { boundary: "client", ...engineFacts });
         if (code) bodyLines.push(code);
       }
       // s470-await-residue (§13.8 (i)) — awaited in place, in order (see emitLifecycleNode).

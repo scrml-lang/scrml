@@ -227,13 +227,16 @@ describe("`Promise` in a type position — E-PROMISE-NOT-IN-SCRML once, at `Prom
 });
 
 describe("`Promise` that is not the host's type", () => {
-  test("a user-declared `type Promise` keeps resolving (the ruling's ⚑ OPEN question is not decided here)", () => {
-    const src = P("    type Promise:struct = { a: int }\n    function one(p: Promise) -> int {\n        return p.a;\n    }\n    <p>${one({ a: 1 })}</p>");
-    expect(errs(src).map((d) => d.code)).toEqual([]);
+  // s490 — the ⚑ OPEN question is decided (§4.15 S490 bullet, ruling:user-voice-scrml.md-S490-promise-name-reserved):
+  // a user `type Promise` is E-NAME-COLLIDES-RESERVED, and "a type position that names the refused type (`x: Promise`)
+  // is still `E-PROMISE-NOT-IN-SCRML` (Amendment S489-b), a separate construct". Was: "keeps resolving", clean.
+  test("a user-declared `type Promise` is refused, and `p: Promise` is still the host's type (S490)", () => {
+    const src = P("    type Promise:struct = { a: int }\n    function one(p: Promise) -> int {\n        return 1;\n    }\n    <p>x</p>");
+    expect(errs(src).map((d) => d.code).sort()).toEqual(["E-NAME-COLLIDES-RESERVED", PROM]);
   });
-  test("…but no scrml type takes a `<…>` type argument: `Promise<int>` is the host's generic `Promise` either way", () => {
+  test("…and `Promise<int>` is the host's generic `Promise` either way", () => {
     const src = P("    type Promise:struct = { a: int }\n    function one(p: Promise<int>) -> int {\n        return 1;\n    }\n    <p>x</p>");
-    expect(errs(src).map((d) => d.code)).toEqual([PROM]);
+    expect(errs(src).map((d) => d.code).sort()).toEqual(["E-NAME-COLLIDES-RESERVED", PROM]);
   });
   test("a value named like it, and a `<` comparison between names, are no type", () => {
     expect(errs(P("${\n    function one(Promise2: int, int2: int) -> bool {\n        return Promise2 < int2;\n    }\n}\n<p>x</p>")).map((d) => d.code)).toEqual([]);

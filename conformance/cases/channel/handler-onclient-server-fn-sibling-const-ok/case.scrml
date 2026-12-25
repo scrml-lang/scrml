@@ -7,7 +7,7 @@
 
   <channel name="b" onserver:message=onOpen(m)>
     <cb> = 0
-    server function onOpen(m) {
+    server function onOpen(m: asIs) {
       broadcast(m);
     }
   </channel>

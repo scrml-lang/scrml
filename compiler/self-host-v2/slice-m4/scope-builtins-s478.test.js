@@ -55,7 +55,9 @@ describe("§50.8.5 — the keywordless declaration", () => {
 
 describe("unbuilt built-ins are refused by name, never undeclared", () => {
   for (const [what, body] of [
-    ["log", `log("x");`],
+    // s490-analyze-rulings-log: `log(…)` is built (analyze-rulings-log-s490.test.js); only the bare name — a
+    // function value — stays refused by name
+    ["log (as a value)", `const f = log;`],
     // s478-boot-print-builtins: `print(…)` / `println(…)` are built (print-builtins-s478.test.js);
     // only the bare name — a function value — stays refused by name
     ["println (as a value)", `const f = println;`],

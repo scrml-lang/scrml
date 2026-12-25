@@ -9,13 +9,14 @@
             body: text not null
         }
     </schema>
+    type Item:struct = { id: int }
     <found> = "init"
     <failed> = "init"
     // §8.10 Tier 2: a `for` loop whose body holds one keyed `?{}` read is rewritten
     // to one `WHERE IN (…)` pre-fetch + a per-iteration Map lookup. A HANDLED read
     // (§19.8.3) keeps its meaning through the rewrite: the rows on success, the
     // arm's value for each iteration when the pre-fetch fails to run.
-    function bodies(items) {
+    function bodies(items: Item[]) {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT id, body FROM notes WHERE id = ${it.id}`}.get() !{ _ :> not };
@@ -23,7 +24,7 @@
         }
         return out.join(",");
     }
-    function bodiesGone(items) {
+    function bodiesGone(items: Item[]) {
         let out = [];
         for (const it of items) {
             const row = ?{`SELECT id, body FROM gone WHERE id = ${it.id}`}.get() !{ _ :> not };

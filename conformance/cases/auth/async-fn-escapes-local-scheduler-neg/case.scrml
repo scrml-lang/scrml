@@ -5,7 +5,7 @@ ${
 <verdict> = "unset"
 server function check(pw: string, hash: string) {
   function matches(h: string) { return verifyPassword(pw, h); }
-  function setTimeout(f) { return f(hash); }
+  function setTimeout(f: (h: string) => bool) { return f(hash); }
   return setTimeout(matches) ? "accepted" : "rejected";
 }
 function go() {

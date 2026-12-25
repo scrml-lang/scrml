@@ -381,6 +381,7 @@ ${
         return match f {
             .VTemplate(text: tx) :> tx,
             .VPrint(text: tx2, newline: nl2) :> allText(n),
+            .VLog :> allText(n),
             .VParseVariant(en: pv2) :> allText(n),
             .VLit(lit: l) :> allText(n),
             .VVariant(enumSym: x) :> allText(n),
@@ -641,6 +642,7 @@ ${
             .VAt :> atExpr(c, cal, args),
             .VTemplate(text: tx) :> callExpr(c, nameFact(c.t.names, cal.nid), args),
             .VPrint(text: tx2, newline: nl2) :> printExpr(c, args, tx2, nl2),
+            .VLog :> Expr.Lit(Literal.Absent),
             .VParseVariant(en: pv2) :> missing(),      // s478: the §41.13 intrinsic lowers only as an Attempt's call (failableOf / parseFailable)
             .VToEnum(enumSym: es) :> toEnumExpr(c, es, args),
             .VMethod(op: o) :> methodExpr(c, o, cal, args),
@@ -801,6 +803,7 @@ ${
             .VAt :> missing(),
             .VTemplate(text: tx) :> missing(),
             .VPrint(text: tx2, newline: nl2) :> missing(),
+            .VLog :> missing(),
             .VParseVariant(en: pv2) :> missing(),
             .VToEnum(enumSym: x) :> missing(),
             .VMethod(op: x) :> missing(),
@@ -827,6 +830,7 @@ ${
             .VAt :> missing(),
             .VTemplate(text: tx) :> missing(),
             .VPrint(text: tx2, newline: nl2) :> missing(),
+            .VLog :> missing(),
             .VParseVariant(en: pv2) :> missing(),
             .VToEnum(enumSym: x) :> missing(),
             .VMethod(op: x) :> missing(),
@@ -932,6 +936,7 @@ ${
             .VAt :> missing(),
             .VTemplate(text: tx) :> missing(),
             .VPrint(text: tx2, newline: nl2) :> missing(),
+            .VLog :> missing(),
             .VParseVariant(en: pv2) :> missing(),
             .VToEnum(enumSym: x) :> missing(),
             .VMethod(op: x) :> missing(),
@@ -953,6 +958,7 @@ ${
             .VAt :> PrimOp.Not,
             .VTemplate(text: tx) :> PrimOp.Not,
             .VPrint(text: tx2, newline: nl2) :> PrimOp.Not,
+            .VLog :> PrimOp.Not,
             .VParseVariant(en: pv2) :> PrimOp.Not,
             .VToEnum(enumSym: x) :> PrimOp.Not,
             .VMethod(op: x) :> PrimOp.Not,
@@ -976,6 +982,7 @@ ${
             .VAt :> memberExpr(c, nameFact(c.t.names, e.nid), o),
             .VTemplate(text: tx) :> memberExpr(c, nameFact(c.t.names, e.nid), o),
             .VPrint(text: tx2, newline: nl2) :> memberExpr(c, nameFact(c.t.names, e.nid), o),
+            .VLog :> memberExpr(c, nameFact(c.t.names, e.nid), o),
             .VParseVariant(en: pv2) :> memberExpr(c, nameFact(c.t.names, e.nid), o),
             .VToEnum(enumSym: x) :> memberExpr(c, nameFact(c.t.names, e.nid), o),
             .VMethod(op: m) :> Expr.Prim(m, [lowerExpr(c, o)]),        // s469: a string's `.length` (StrLength)
@@ -1355,6 +1362,7 @@ ${
             .VAt :> "",
             .VTemplate(text: tx) :> "",
             .VPrint(text: tx2, newline: nl2) :> "",
+            .VLog :> "",
             .VParseVariant(en: pv2) :> "",
             .VLit(lit: x) :> "",
             .VVariant(enumSym: x) :> "",
@@ -4320,6 +4328,7 @@ ${
             .VAt :> not,
             .VTemplate(text: tx) :> not,
             .VPrint(text: tx2, newline: nl2) :> not,
+            .VLog :> not,
             .VParseVariant(en: pv2) :> not,
             .VToEnum(enumSym: s) :> not,
             .VMethod(op: o) :> not,
@@ -4988,6 +4997,7 @@ ${
     // An expression statement, with the Attempt its whole value — or its
     // assigned value — needs before it.
     fn evalStmt(c: LC, e: AExpr) -> Stmt[] {
+        if (isLogCall(c, e)) return [];                                  // s490: a stripped `log(…)` (isLogCall)
         if (suspendAtOf(c.t.server.plan, e.nid) is given) return [];    // s454: the whole statement was its hoisted Suspend
         const pm: PlainMatch | not = plainFactIn(c.t, e.nid);
         if (pm is given) {
@@ -5271,7 +5281,23 @@ ${
     }
 
     // An expression statement: an assignment hoists its VALUE (its target is written after).
+    // s490 — `e` is a `log(…)` built-in call (analyze's VLog fact). §20.6.5: "In a production build, `log()` is
+    // stripped to 0 bytes … The lowering emits nothing; the production bundle contains no `_scrml_log` reference and
+    // no argument-evaluation residue from the `log()` call" — so a statement that is one lowers to no statement (and
+    // hoists nothing out of its arguments: a server call or a handled form there runs in no build), and the call in
+    // any other position is the `not` it evaluates to (§20.6.1; callOrBuiltin0). INTERIM for a development build,
+    // printed the same (g-boot-log-dev-view-s490).
+    fn isLogCall(c: LC, e: AExpr) -> boolean {
+        const f: ValueFact | not = valueFact(c.t.values, e.nid);
+        return match f {
+            .VLog :> true,
+            // no-default-arm: one question of the fact — is it the `log` built-in's call
+            _ :> false
+        };
+    }
+
     fn hoistStmtExpr(c: LC, e: AExpr) -> Stmt[] {
+        if (isLogCall(c, e)) return [];
         if (c.t.server.plan.at.length == 0) return [];
         const v: AExpr | not = assignedValueOf(e.k);
         if (v is given) return hoistExpr(c, v);

@@ -1,5 +1,5 @@
 ${
-  export server function onErr(err) {
+  export server function onErr(err: asIs) {
     return 1;
   }
 }

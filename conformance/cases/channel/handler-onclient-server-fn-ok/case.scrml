@@ -2,10 +2,10 @@
 
   <channel name="chat" onclient:open=onOpen(e) onserver:message=onMsg(msg)>
     <count> = 0
-    function onOpen(e) {
+    function onOpen(e: asIs) {
       @count = 1;
     }
-    server function onMsg(msg) {
+    server function onMsg(msg: asIs) {
       broadcast(msg);
     }
   </channel>

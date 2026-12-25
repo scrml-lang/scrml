@@ -1,0 +1,18 @@
+// S490 — a legacy octal escape (`\1`–`\7`, `\0` before a digit) and `\8` / `\9` in a logic string are E-PARSE-001 (§7.2), five times; `\0` alone is the NUL escape and is not reported.
+<program>
+
+  function e1() { return "a\1b"; }
+  function e2() { return 'a\7b'; }
+  function e3() { return "a\01b"; }
+  function e4() { return "a\8b"; }
+  function e5() { return 'a\9b'; }
+  function ok() { return "a\0" + "b"; }
+
+<p id="e1">${e1()}</p>
+<p id="e2">${e2()}</p>
+<p id="e3">${e3()}</p>
+<p id="e4">${e4()}</p>
+<p id="e5">${e5()}</p>
+<p id="ok">${ok()}</p>
+
+</program>
