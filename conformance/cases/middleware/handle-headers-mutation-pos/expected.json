@@ -1,0 +1,31 @@
+{
+  "id": "middleware-handle-headers-mutation-pos",
+  "description": "§41.23 / §40.3 (S490) — a `handle()` body calls `set` and `delete` on the `headers` of the response `resolve(request)` returned. Each is E-MW-HEADERS-MUTATION (2): the host `Headers` methods reach the headers the compiler owns — `set(\"Set-Cookie\", …)` drops its session and CSRF cookies — and `addHeaders` (append-only) is the form.",
+  "language-version": "1.0",
+  "spec": "§41.23",
+  "provenance": "ruling:user-voice-scrml.md-S490-reply-add-headers;lane:s490-spec-reply-rulings",
+  "rationale": "§41.23 \"Host header mutation in `handle()`\" (S490, ruling:user-voice-scrml.md-S490-reply-add-headers — \"host header mutation in `handle()` refused once it exists\"): \"In a `handle()` body, a call of `set`, `append` or `delete` on the `headers` of the response `resolve(request)` returned SHALL be a compile error, E-MW-HEADERS-MUTATION, whose message names `addHeaders`\". The code name is lane-chosen (owner veto). The parameters are bare: see §40.3.1's ⚑ OPEN (g-spec-handle-param-types-unspellable-s490).",
+  "expect": {
+    "codes": [
+      "E-MW-HEADERS-MUTATION"
+    ],
+    "codeCounts": {
+      "E-MW-HEADERS-MUTATION": 2
+    },
+    "severity": {
+      "E-MW-HEADERS-MUTATION": "error"
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-handle-post-headers-overwrite-owned-s490",
+      "fails": {
+        "codes": [
+          "codeCounts:code 'E-MW-HEADERS-MUTATION' fired 0 time(s), expected exactly 2",
+          "missing:E-MW-HEADERS-MUTATION",
+          "severity:code 'E-MW-HEADERS-MUTATION' did not fire (expected severity error)"
+        ]
+      }
+    }
+  }
+}

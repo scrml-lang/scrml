@@ -1,0 +1,9 @@
+${ function handle(request, resolve) {
+    const response = resolve(request);
+    response.headers.set("Set-Cookie", "theme=dark");
+    response.headers.delete("X-Powered-By");
+    return response;
+} }
+<program>
+<p id="s">middleware</p>
+</program>
