@@ -7592,4 +7592,114 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     refused("map read held", P(`<xs>: [string:int] = ["a": 1]\n\${ function f() { const v = @xs["a"]; console.log(v); } }\n<button onclick=f()>go</button>\n<p>\${@xs.size}</p>`), "a map read");
     refused("map write", P(`<xs>: [string:int] = ["a": 1]\n\${ function f() { @xs = ["b": 2]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.size}</p>`), "map");
   });
+
+  // s490-fix-s66-grants-r1 (S239 #2447 r0 FIX-ROUND)
+  test("(13) LOW-1: an element written INTO the tape that another holder can reach is a shared value; the in-place scan reads destructuring / `for` heads / computed calls", () => {
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    // repro/A: `t` stays reachable after the append; JS mutates the tape's element through it, §66 does not
+    refused("local appended then mutated", P(`${TD}<xs>: Task[] = []\n\${ function add() { let t: Task = { id: 1, text: "a", done: false }; @xs = [...@xs, t]; t.done = true; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "a written value that may also be held elsewhere — `@x = [...@x, e]`");
+    // the same append with nothing mutated in place, a fresh literal element, or a scalar tape: written
+    grants("local appended, nothing in place", P(`${TD}<xs>: Task[] = []\n\${ function add() { const t = { id: 1, text: "a", done: false }; @xs = [...@xs, t]; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "<xs:Task[free, append]=[]/>");
+    grants("fresh element + an in-place write elsewhere", P(`${TD}<xs>: Task[] = []\n\${ function add() { @xs = [...@xs, { id: @xs.length, text: \`n\${1}\`, done: !true }]; } function g(o) { o.a = 1; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "<xs:Task[free, append]=[]/>");
+    grants("scalar element + an in-place write elsewhere", P(`<xs>: string[] = []\n\${ function add() { const t = "a"; @xs = [...@xs, t]; } function g(o) { o.a = 1; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append]=[]/>");
+    // repro/B, C, D and an object-destructuring write: each element leaves the tape through the `for … of` binder
+    const add = `\${ function add() { @xs = [...@xs, { id: @xs.length, text: "a", done: false }]; } }\n<button onclick=add()>add</button>\n`;
+    const loop = (body) => P(`${TD}<xs>: Task[] = []\n${add}\${ function m() { for (const t of @xs) { ${body} } } }\n<button onclick=m()>m</button>\n<ul><each in=@xs key=@.id as t><li>\${t.text}</li></each></ul>`);
+    refused("array destructuring into a field", loop("[t.done] = [true];"), "mutate a value in place (line 6)");
+    refused("object destructuring into a field", loop(`({ a: t.text } = { a: "q" });`), "mutate a value in place (line 6)");
+    refused("a `for` head binding a field", loop(`for (t.text of ["q"]) {}`), "mutate a value in place (line 6)");
+    refused("a computed method call", loop(`t.text["concat"]("z");`), "mutate a value in place (line 6)");
+    // the scan itself (a superset — an additional refusal only)
+    const at = FIX_S66.inPlaceMutationSite;
+    for (const [s, want] of [["[t.done] = [true]", 7], ["({ a: t.text } = o)", 13], ["for (t.f of xs) {}", 0], ["for (o[k] in z) {}", 0],
+      ["t.tags[\"push\"](1)", 13], ["a [\"push\"](1)", 9], ["a [0] = 1", 4], ["[a[0]] = q", 5], ["a[b[c]] += 1", 6], ["] = 3", 0], ["xs[0]++", 4],
+      ["const [a, b] = c", -1], ["({ a } = o)", -1], ["for (const [a, b] of xs) {}", -1], ["for (const t of a.b) {}", -1], ["x: Task[] = []", -1],
+      ["x: Task [] = []", -1], ["const t: { a: int } = { a: 1 }", -1], ["<xs>: [string:int] = [\"a\": 1]", -1], ["see [link](url)", -1]]) {
+      expect([s, at(s)]).toEqual([s, want]);
+    }
+  });
+
+  test("(14) LOW-2: the in-place scan is linear on nested `[ … ] =` text (one forward pass; r0's backward match was quadratic — 2.2 s at 32k), best of 5", () => {
+    const at = FIX_S66.inPlaceMutationSite;
+    const best = (f) => {
+      let b = Infinity;
+      for (let k = 0; k < 5; k++) { const t0 = performance.now(); f(); b = Math.min(b, performance.now() - t0); }
+      return b;
+    };
+    for (const [label, g] of Object.entries({
+      nested_comment: (n) => "// " + "[ ".repeat(n) + "x" + " ] =".repeat(n) + "\n",
+      nested_call: (n) => "a" + "[ ".repeat(n) + "x" + " ](".repeat(n),
+      destructure_lines: (n) => "x ".repeat(n) + "\n" + "const [a] = b;\n".repeat(n),
+      for_heads: (n) => "for (a.b ".repeat(n) + "of",
+    })) {
+      const t1 = best(() => at(g(100000)));
+      const t2 = best(() => at(g(200000)));
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
+    }
+  });
+
+  test("(15) LOW-3: impl#1's write events met write by write (a re-reading is not a second write); a quoted handler naming the cell refuses", () => {
+    // repro/M06: a quoted `onclick="…"` — impl#1 and writeEvents hold its text as data; it may run as code
+    refused("quoted handler, else unwritten", P(`<xs>: string[] = ["a"]\n<button onclick="@xs.pop()">pop</button>\n<p>\${@xs.length}</p>`), "the quoted handler `onclick=\"…\"`");
+    refused("quoted handler beside an append", P(`<xs>: string[] = ["a"]\n\${ function add() { @xs = [...@xs, "b"]; } }\n<button onclick=add()>add</button>\n<button onclick="@xs.pop()">pop</button>\n<p>\${@xs.length}</p>`), "the quoted handler");
+    // impl#1 holds a braced handler as raw text, an `exprNode` and a `handlerBlock`, and reads `@x = @x.reverse()` as
+    // an assignment plus an in-place call: one write each, not two
+    grants("handler reset + append", P(`<xs>: string[] = []\n<button onclick={ reset(@xs); @xs = [...@xs, "a"]; }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, replace]=[]/>");
+    grants("two pops in a handler", P(`<xs>: string[] = []\n<button onclick={ @xs.pop(); @xs.pop(); }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
+    grants("reverse", P(`<xs>: string[] = []\n\${ function f() { @xs = @xs.reverse(); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[write]=[]/>");
+    // the matcher itself: each impl#1 write needs its own classified write at a span one holds the other, of a kind it can be
+    const m = FIX_S66.unmatchedWriteEvent;
+    const sp = (start, end) => ({ start, end });
+    const W = (w, s, extra = {}) => ({ name: "xs", w, op: w === "assign" ? "=" : undefined, span: s, ...extra });
+    const C = (grant, s, extra = {}) => ({ name: "xs", cls: "write", grant, span: s, ...extra });
+    expect(m([W("assign", sp(10, 20))], [C("append", sp(5, 30))])).toBe(null);
+    // a second write in the file the rule did not classify (per-file matching admitted it)
+    expect(m([W("assign", sp(10, 20)), W("unknown", sp(40, 50))], [C("append", sp(10, 20)), { name: "xs", cls: "safe", span: sp(40, 50) }])?.span).toEqual(sp(40, 50));
+    // one classified write cannot meet two impl#1 writes; a re-reading may share one
+    expect(m([W("unknown", sp(10, 20)), W("assign", sp(10, 20))], [C("pop", sp(0, 30))])).not.toBe(null);
+    expect(m([W("unknown", sp(10, 20)), W("unknown", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).toBe(null);
+    // kinds: an `=` is not a pop; a `reset` is a replace; `++`, a compound operator, a float write, no span meet nothing
+    expect(m([W("assign", sp(10, 20))], [C("pop", sp(10, 20))])).not.toBe(null);
+    expect(m([W("reset", sp(10, 20))], [C("append", sp(10, 20))])).not.toBe(null);
+    expect(m([W("reset", sp(10, 20))], [C("replace", sp(10, 20))])).toBe(null);
+    for (const w of [W("incdec", sp(10, 20)), W("float", sp(10, 20)), { ...W("assign", sp(10, 20)), op: "+=" }, W("unknown", null)]) expect(m([w], [C("replace", sp(10, 20))])).toBe(w);
+    // disjoint spans do not meet; the reverse exception only for the classified `@x = @x.reverse()` its assignment met
+    expect(m([W("assign", sp(10, 20))], [C("replace", sp(30, 40))])).not.toBe(null);
+    expect(m([W("assign", sp(10, 20)), W("unknown", sp(10, 20))], [C("write", sp(10, 20), { selfEdit: true })])).toBe(null);
+    expect(m([W("assign", sp(10, 20)), W("unknown", sp(10, 20))], [C("write", sp(10, 20))])).not.toBe(null);
+  });
+
+  test("(16) NIT-2: the refusals the r0 mutants switched off (O04 O10 O11 O12 O13 O14 O15) each name themselves", () => {
+    const f = (decl, body, extra = "<p>${@xs.length}</p>") => P(`${decl}\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n${extra}`);
+    const base = `<xs>: string[] = []\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>\n`;
+    refused("O04 reduce without an initial value", f("<xs>: int[] = []", "const n = @xs.reduce((a, x) => a + x); @xs = []"), "without an initial value");
+    grants("O04 reduce with one", f("<xs>: int[] = []", "const n = @xs.reduce((a, x) => a + x, 0); @xs = []"), "<xs:int[replace]=[]/>");
+    refused("O10 a §49 loop head", P(`<xs>: string[] = []\n<n>: int = 0\n\${ function f() { @xs = []; for (@n < 3) { @n = @n + 1 } } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}</p>`), "§49 loop head");
+    refused("O11 a second declaration below file scope", P(`${base}<div>\n<xs>: string[] = []\n</div>`), "more than one declaration");
+    refused("O12 a tape of tapes", f("<xs>: string[][] = []", "@xs = []"), "is not one tape of a named / parenthesized element type");
+    refused("O13 `deps=`", P(`${base}<n deps=[@xs]> = 1`), "a `deps=` / `reset-on=` / `when … changes` names it");
+    refused("O13 `when … changes`", P(`${base}\${ when @xs changes { console.log(1) } }`), "a `deps=` / `reset-on=` / `when … changes` names it");
+    // impl#1 builds a `when-effect` without the `changes` keyword too — the lifecycle text scan does not see it; the walk does
+    refused("O14 `when @x { … }`", P(`${base}\${ when @xs { console.log(1) } }`), "a `when … changes` dependency");
+    refused("O14 `when (@x) { … }`", P(`${base}\${ when (@xs) { console.log(1) } }`), "a `when … changes` dependency");
+    refused("O15 prose impl#1 holds as text", P(`${base}<db src="sqlite:./a.db" tables="t">\n  see @xs here, x )\n</db>`), "a mention in text impl#1 holds as prose");
+  });
+
+  test("(17) a `.pop()` / `.shift()` impl#1 reads as a statement inside a continued expression; another file declaring the name and mentioning it", () => {
+    const f = (body) => P(`<xs>: string[] = []\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    // impl#1 reads `c ? @xs.pop() : v` as a `?` propagation of `c`, then `@xs.pop()` on its own (§66: a ternary)
+    refused("pop in a ternary", f(`const v = true ? @xs.pop() : "z"`), "continues an expression");
+    refused("pop and shift in a ternary statement", f(`true ? @xs.pop() : @xs.shift()`), "continues an expression");
+    grants("pop after `else`", f(`if (@xs.length > 1) { @xs.shift() } else @xs.pop()`), "<xs:string[free, pop, shift]=[]/>");
+    // QUESTION aux_own_decl: impl#1 expands an imported component into the IMPORTER's cell scope (measured: the
+    // component's handler is emitted in the importer's client.js against its `xs`), so another file's `<xs>` does not
+    // separate the state — a mention there refuses
+    const main = P(`\${ import { Bump } from "./bump.scrml" }\n<xs>: string[] = []\n\${ function add() { @xs = [...@xs, "a"]; } }\n<button onclick=add()>add</button>\n<Bump/>\n<p>\${@xs.length}</p>`);
+    const withAux = (text) => run(main, { auxSources: { "bump.scrml": text } });
+    const r = withAux(`<xs>: string[] = []\n\${ export const Bump = <button onclick=\${@xs.push("b")}>+</button> }\n`);
+    expect(/<xs:/.test(r.output)).toBe(false);
+    expect(reasons(r)).toContain("declared again in another project file");
+    // that file declaring the name and never mentioning it: no use of this cell there
+    expect(withAux(`<xs>: string[] = []\n\${ export const Bump = <button>+</button> }\n`).output).toContain("<xs:string[free, append]=[]/>");
+  });
 });
