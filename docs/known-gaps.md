@@ -7290,6 +7290,27 @@ outer row inside a template.
 > **RESOLVED S491 (s491-each-block-arrow).** Slots are scanned as code; text without a back-tick scans as before. Executed:
 > `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
 
+### g-impl1-client-template-slot-equality-is-js-loose-s491 — impl#1: `==` inside a template slot in client code was emitted as JavaScript's loose `==`: `` `${x == 1}` `` was `true` for `"1"`, and two equal structs compared unequal — `NEW S491; HIGH; RESOLVED S491 (s491-template-slot-equality)`
+
+<!-- @gap id=g-impl1-client-template-slot-equality-is-js-loose-s491 sev=HIGH status=resolved resolved-by=s491-template-slot-equality locus=compiler/src/codegen/emit-expr.ts(emitLit — a client template with no `@` and no `.variant` in it returned `node.raw`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue — the quoted attribute template, no equality pass) prov=spec:§45.4;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a;test:compiler/tests/integration/s491-template-slot-equality.test.js -->
+
+Hit: every client function or library function whose template reads no cell, and every quoted attribute template (`title="t${@s == 1}"`) outside an
+`<each>` row. The same comparison outside a template was right.
+
+> **RESOLVED S491 (s491-template-slot-equality).** Both sites run `lowerEqualityOps` on the kept text. Emitting every slot from the tree instead was tried
+> and dropped: it refused or changed programs that compile today (an immediately called block arrow; `(n & 1) == 1`; `new (f.k())()`). The lowerings the
+> kept text still skips: [[g-impl1-template-slot-other-lowerings-skipped-s491]].
+
+### g-impl1-template-slot-other-lowerings-skipped-s491 — impl#1: a template slot still skips the map-read, `not`, `log` and bare-variant lowerings: `` `${m.size}` `` on a map parameter and `title="${@m.size}"` render `undefined` — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-impl1-template-slot-other-lowerings-skipped-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-expr.ts(emitLit — the kept-text branch for a client template with no `@` and no `.variant`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue) prov=lane:s491-template-slot-equality;empirical:S491-happy-dom-runtime-probe -->
+
+Same two sites as [[g-impl1-client-template-slot-equality-is-js-loose-s491]], other operators. With `m: [string: number]`: `m.size` and `m[k]` give
+`undefined` at exit 0; `m.get(k)` / `m.has(k)`, `x ?? not` and `log(x)` throw at run time. A bare `.Variant` or a `match` in the slot is refused
+(E-CODEGEN-INVALID-LOGIC, or E-ERROR-002 in an attribute), as are `is not`, `is .V`, `or` and `and` in an attribute. In a function body, `is`, `or`, `and`
+and cell writes are lowered. Fix direction: emit the slot from its tree (`emitTemplateLitStructured`), once the tree printer keeps the parentheses of a looser
+`==` operand, of `new (f.k())()` and of an immediately called block arrow. Workaround: compute the value before the template.
+
 ### g-function-expression-handler-dead-at-top-level-s491 — a function handler the emitter does not recognise compiles at exit 0 and never runs: at top level `(e, k = f1(1)) => { … }`, `(e, k = f1(1)) => @n = k`, `() /* c */ => { … }`, `/* c */ () => { … }`; at top level and in `<each>` rows `function go(e) { … }` — `NEW S491; HIGH; open`
 
 <!-- @gap id=g-function-expression-handler-dead-at-top-level-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-event-wiring.ts(isArrowFunction — text test `\([^)]*\)\s*=>` on the raw handler)+compiler/src/codegen/emit-each.ts(finishEachExprHandler — a FunctionExpression hatch) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
