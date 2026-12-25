@@ -7304,6 +7304,16 @@ outer row inside a template.
 > **RESOLVED S491 (s491-each-block-arrow).** Slots are scanned as code; text without a back-tick scans as before. Executed:
 > `compiler/tests/browser/each-block-function-handler-s491.browser.test.js`.
 
+### g-impl1-template-slot-other-lowerings-skipped-s491 — impl#1: a template slot still skips the map-read, `not`, `log` and bare-variant lowerings: `` `${m.size}` `` on a map parameter and `title="${@m.size}"` render `undefined` — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-impl1-template-slot-other-lowerings-skipped-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-expr.ts(emitLit — the kept-text branch for a client template with no `@` and no `.variant`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue) prov=lane:s491-template-slot-equality;empirical:S491-happy-dom-runtime-probe -->
+
+Same two sites as [[g-impl1-client-template-slot-equality-is-js-loose-s491]], other operators. With `m: [string: number]`: `m.size` and `m[k]` give
+`undefined` at exit 0, so a comparison with them reads every key as missing: `` `${m[k] == v}` `` is true for a key that is present when `v` is `not`. `m.get(k)` / `m.has(k)`, `x ?? not` and `log(x)` throw at run time. A bare `.Variant` or a `match` in the slot is refused
+(E-CODEGEN-INVALID-LOGIC, or E-ERROR-002 in an attribute), as are `is not`, `is .V`, `or` and `and` in an attribute. In a function body, `is`, `or`, `and`
+and cell writes are lowered. Fix direction: emit the slot from its tree (`emitTemplateLitStructured`), once the tree printer keeps the parentheses of a looser
+`==` operand, of `new (f.k())()` and of an immediately called block arrow. Workaround: compute the value before the template.
+
 ### g-function-expression-handler-dead-at-top-level-s491 — a function handler the emitter does not recognise compiles at exit 0 and never runs: at top level `(e, k = f1(1)) => { … }`, `(e, k = f1(1)) => @n = k`, `() /* c */ => { … }`, `/* c */ () => { … }`; at top level and in `<each>` rows `function go(e) { … }` — `NEW S491; HIGH; open`
 
 <!-- @gap id=g-function-expression-handler-dead-at-top-level-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-event-wiring.ts(isArrowFunction — text test `\([^)]*\)\s*=>` on the raw handler)+compiler/src/codegen/emit-each.ts(finishEachExprHandler — a FunctionExpression hatch) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
@@ -32893,6 +32903,8 @@ SPEC §45: single `==`, structural. Structural equality is applied only in the t
 
 §45.3: "`==` between incompatible types is a compile error. `0 == false` is E-EQ-001." Probe `p5.scrml`: `onclick=${@out = (@n == "1") ? "coerced" : "strict"}` and `<each in=@items as it><li class=${it.x == "" ? …}>` compile clean; at runtime they are just `false` (no coercion, so no wrong value — but a program §45.3 rejects is accepted). Locus is a search hypothesis (the checker's `lt` / `rt` type records exist for annotated / initialized bindings); not traced.
 
+S491 (review of #2438): the mirror is silent too: `<id>: string = "1"` with `@id == 1` gives no E-EQ-001 in markup, in an attribute slot or in a template slot.
+
 ### g-each-attr-word-form-and-invalid-logic-s468 — `and` / `or` in an `<each>` per-item attribute expression fails E-CODEGEN-INVALID-LOGIC (`&&` compiles) — `NEW S468; MED; open (pre-existing)`
 
 <!-- @gap id=g-each-attr-word-form-and-invalid-logic-s468 sev=MED status=open locus=searched:compiler/src/codegen/emit-each.ts(rewriteIterValueExpr — per-item text path runs no word-form boolean pass; the string pipeline's Pass 2.5 rewriteBooleanKeywords is not applied) prov=review:s468-structural-eq-everywhere-S239;dispatch:s468-structural-eq-everywhere-fixround1 -->
@@ -36922,10 +36934,16 @@ Measured on impl#1: before S491 the attribute was `^\\d+$` (backslash doubled), 
 
 When both operands are statically primitive, §45.4 lowers `==` to `===`, and the operands were printed raw. Every operand that binds looser than `===` was hit, in client and server code and in markup: a conditional, `??`, `||`, `&&`, and the bitwise operators, so the ordinary mask test `(n & 1) == 1` emitted `(n & 1 === 1)`, which is `n & true`. An operand that is not statically primitive goes through `_scrml_structural_eq(a, b)` and was right. **Fixed:** both forms ask the same `binaryOperandNeedsParens` the other operators use. The raw `===` in `case "is"` uses it too; no accepted program reaches it (`is null` is refused, E-SYNTAX-042 / E-EQ-005). The text lowering (`string-equality-lowering.ts`) copies the source with its parentheses and was never affected.
 
-<!-- @gap id=g-impl1-client-template-slot-equality-is-js-loose-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-expr.ts(emitLit — a client template with no `@` and no `.variant` in it returns `node.raw`)+searched:the mixed-text attribute template (`title="t${@s == 1}"`), site not traced prov=lane:s491-equality-operand-parens;spec:§45.4;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a -->
-### g-impl1-client-template-slot-equality-is-js-loose-s491 — impl#1: `==` inside a template slot in client code is emitted as JavaScript's loose `==`: `` `${x == 1}` `` is `true` for `"1"`, and two equal structs compare unequal — `NEW S491 (lane s491-equality-operand-parens); HIGH; open`
+<!-- @gap id=g-impl1-client-template-slot-equality-is-js-loose-s491 sev=HIGH status=resolved resolved-by=s491-template-slot-equality locus=compiler/src/codegen/emit-expr.ts(emitLit — a client template with no `@` and no `.variant` in it returns `node.raw`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue — the quoted attribute template, no equality pass) prov=lane:s491-equality-operand-parens;spec:§45.4;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a -->
+### g-impl1-client-template-slot-equality-is-js-loose-s491 — impl#1: `==` inside a template slot in client code is emitted as JavaScript's loose `==`: `` `${x == 1}` `` is `true` for `"1"`, and two equal structs compare unequal — `NEW S491 (lane s491-equality-operand-parens); HIGH; RESOLVED S491 (s491-template-slot-equality)`
 
 Measured on impl#1 by running the emitted code, exit 0: in `function f(x, y)`, `` `${x == 1}${x == y ? "E" : "N"}` `` gives `trueE` for `("1", 1)` and `falseN` for `({ a: 1 }, { a: 1 })`; the same comparisons outside a template give `falseN` and `falseE`, which is §45.4. Cause: `emitLit` emits a client template from its tree only if its text holds an `@` or `.variant`; any other template keeps its source text. An attribute template that reads a cell is also affected (`title="t${@s == 1}"` with `@s = "1"` renders `ttrue`), at another site. Fix direction: emit every client template with a slot from its tree (`emitTemplateLitStructured`), and run the equality pass on the attribute template. Workaround: compute the comparison before the template. Sibling on the server's text fallback: `g-eq-server-raw-text-loose-eq-s468`. Who pays: an author who writes a comparison in a template slot.
+
+> **RESOLVED S491 (s491-template-slot-equality).** Both sites run `lowerEqualityOps` on the kept text. Two absent operands, JS `null` or `undefined` in any mix,
+> stay equal in a slot (§42.9; option `absentEqual`). An absence nested inside a struct or array compared whole does not: `{ a: not } == {}` is the helper's answer,
+> false. Outside a slot the direct pair is still unequal: [[g-impl1-not-variable-vs-js-undefined-logs-in-s471]]. Emitting every slot from the tree instead was tried
+> and dropped: it refused or changed programs that compile today (an immediately called block arrow; `(n & 1) == 1`; `new (f.k())()`). The lowerings the
+> kept text still skips: [[g-impl1-template-slot-other-lowerings-skipped-s491]].
 
 <!-- @gap id=g-impl1-new-callee-call-loses-parens-s491 sev=MED status=open locus=compiler/src/codegen/emit-expr.ts(emitNew — emitReceiver treats a call as a primary, and `new` does not) prov=lane:s491-equality-operand-parens;empirical:S491-happy-dom-runtime-probe-on-2c54fa38a -->
 ### g-impl1-new-callee-call-loses-parens-s491 — impl#1: `new (f.k())()` emits `new f.k()()`, which constructs `f.k` and then calls the result — `NEW S491 (lane s491-equality-operand-parens); MED; open`
