@@ -5961,7 +5961,7 @@ export function tapeUseEvents(root, cx) {
         case "reactive-nested-assign": {
           done.add("target");
           const t = String(n.target ?? "").replace(/^@/, "").split(/[.[]/)[0];
-          if (t) ev(t, "unsafe", xm, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.f = v`)" });
+          if (t) ev(t, "unsafe", xm, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.length = n`, `@x[i].f = v`)" });
           E("valueExpr", tcAlias("a value written into a field"));
           break;
         }
