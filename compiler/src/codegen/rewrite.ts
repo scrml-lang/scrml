@@ -3726,6 +3726,16 @@ function rewriteAtRefTokens(text: string, reactiveVars: Set<string>): string {
   return out + text.slice(last);
 }
 
+/**
+ * §45.4 — lower `==` / `!=` in the text of one `${…}` interpolation. The text is an
+ * EXPRESSION, so it is read inside parentheses: bare, an object literal at its start
+ * can read as a block statement. Text that does not parse is left as it was (such an
+ * interpolation is refused, E-ERROR-002).
+ */
+function lowerSlotEquality(text: string): string {
+  return lowerEqualityOps(`(${text}\n)`, { onUnparsed: "keep" }).slice(1, -2);
+}
+
 export function rewriteTemplateAttrValue(value: string): TemplateAttrResult {
   const reactiveVars = new Set<string>();
 
@@ -3740,7 +3750,8 @@ export function rewriteTemplateAttrValue(value: string): TemplateAttrResult {
   for (const seg of sliceTemplateText(value ?? "", { bare: true }).segments) {
     if (seg.kind === "expr") {
       // S470 (review F1 audit) — the interpolation is emitted as code: lower a `.variant` read.
-      result += `\${${rewriteVariantTagReads(rewriteAtRefTokens(seg.text, reactiveVars))}}`;
+      // S491 (§45.1, §45.4) — and its `==` / `!=`, before the tag reads (client Pass 18 → 19 order).
+      result += `\${${rewriteVariantTagReads(lowerSlotEquality(rewriteAtRefTokens(seg.text, reactiveVars)))}}`;
       continue;
     }
     const q = seg.text;

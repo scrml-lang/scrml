@@ -1865,22 +1865,21 @@ function emitLit(node: LitExpr, ctx: EmitExprContext): string {
     if (structured !== null) return structured;
     return emitServerTemplateLit(node.raw, ctx);
   }
-  // S462 — a CLIENT-mode template literal whose interpolation reads a cell
-  // (`` `x ${@n}` ``) used to take the raw path below and ship the bare `@n`
-  // (invalid JS → E-CODEGEN-INVALID-LOGIC) in every client function body and
-  // handler statement list (g-client-template-interpolation-lowering-needs-a-
-  // structural-emitter). It is now emitted from the PARSED template — quasi SOURCE
-  // text + each `${…}` as an ExprNode — never by re-scanning template text.
-  // Gated on an `@` in the source: a template with no cell read keeps its raw bytes.
-  // S470 (s470-unit-variant-tag-read) — or a `.variant` read in it: the raw bytes
-  // would keep the plain member read, which is `undefined` on a unit variant
-  // (emitMember lowers it to the tag read only when the read is emitted from the tree).
+  // S462 — a CLIENT-mode template literal with an interpolation is emitted from the
+  // PARSED template — quasi SOURCE text + each `${…}` as an ExprNode — never by
+  // re-scanning template text (g-client-template-interpolation-lowering-needs-a-
+  // structural-emitter).
+  // S491 (§45.1, §45.4) — for EVERY such template. This used to be taken only when
+  // the source held an `@` or a `.variant` read; any other slot shipped its raw text,
+  // so scrml's `==` ran as JavaScript's coercing `==` (`"1" == 1` true, two equal
+  // structs unequal), a map read `m.get(k)` was a plain method call, and `not` was an
+  // undeclared name. A slot now lowers exactly as the same expression does outside
+  // the template (g-impl1-client-template-slot-equality-is-js-loose-s491).
   if (
     node.litType === "template" &&
     ctx.mode !== "server" &&
     typeof node.raw === "string" &&
-    node.raw.includes("${") &&
-    (node.raw.includes("@") || /\.\s*variant\b/.test(node.raw))
+    node.raw.includes("${")
   ) {
     const structured = emitTemplateLitStructured(node, ctx);
     if (structured !== null) return structured;
