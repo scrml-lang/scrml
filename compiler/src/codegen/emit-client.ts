@@ -35,7 +35,7 @@ import { filterChannelImportSpecifiers } from "./emit-channel.ts";
 import { isEscalationServerOnlyModule } from "../route-inference.ts";
 import { exportIsUserComponent } from "../component-expander.ts";
 import { emitEventWiring } from "./emit-event-wiring.ts";
-import { emitEnginePorts, enginePortName, importedEnginePortAliases, emitEngineSubstrate, emitDerivedEngineSubstrateForFile, emitCrossFileEngineMountsForFile, emitEngineHookFiringFunctionsForFile, emitEngineInitialArmsForFile, emitEngineCellHydrationInitsForFile, emitEngineServerSourceHydrationsForFile, emitEngineOpenerEffectsForFile, emitEngineBodyRenderForFile, emitDerivedEngineBodyRenderForFile } from "./emit-engine.ts";
+import { emitEnginePorts, enginePortFooterPairs, importedEnginePorts, emitEngineSubstrate, emitDerivedEngineSubstrateForFile, emitCrossFileEngineMountsForFile, emitEngineHookFiringFunctionsForFile, emitEngineInitialArmsForFile, emitEngineCellHydrationInitsForFile, emitEngineServerSourceHydrationsForFile, emitEngineOpenerEffectsForFile, emitEngineBodyRenderForFile, emitDerivedEngineBodyRenderForFile } from "./emit-engine.ts";
 import { _clientServerFnNames, _clientSseFnNames } from "./scheduling.ts";
 import { asyncFnValuedBindingsOfFile } from "./file-async-fns.ts";
 import { moduleScopeReferences } from "./module-scope-refs.ts";
@@ -667,12 +667,12 @@ function buildModuleRegistryFooter(
       if (reExported.has(publicName)) continue; // registered from its source (above)
       // Channels are inlined at the consumer site by CHX, never registered.
       if ((info as any)?.category === "channel" || (info as any)?.kind === "channel") continue;
-      const emitted = (info as any)?.category === "engine" ? enginePortName(publicName) : fnNameMap.get(publicName) ?? publicName;
+      const emitted = fnNameMap.get(publicName) ?? publicName;
       if (!declaredBinding(emitted)) continue; // no client-side JS binding → skip
       pairs.push(`${publicName}: ${emitted}`);
     }
   }
-  pairs.push(...reExportPairs);
+  pairs.push(...reExportPairs, ...enginePortFooterPairs(ctx.fileAST));
 
   return [
     "// --- cross-file module registry footer (known-gaps-#6, §21.3) ---",
@@ -2642,7 +2642,10 @@ function generateClientJsImpl(ctx: CompileContext): string {
   const stdlibImportSpans = new Map<string, any>();
 
   // §21.8 — the ports of the imported engines; an alias nothing uses is dropped after emission.
-  const enginePortAliases = importedEnginePortAliases(fileAST);
+  const enginePortAliases = importedEnginePorts(fileAST).map(({ port, key, declFile }) => ({
+    port,
+    line: `const { ${key}: ${port} } = _scrml_modules[${JSON.stringify(moduleRegistryKey(declFile, ctx.outputBaseDir))}];`,
+  }));
   clientStage(ctx, "emit-imports", () => {
   const allImports: any[] = fileAST?.ast?.imports ?? fileAST?.imports ?? [];
   for (const stmt of allImports) {

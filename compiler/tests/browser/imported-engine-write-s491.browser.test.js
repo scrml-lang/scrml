@@ -185,6 +185,11 @@ describe("how the engine is imported", () => {
       "mid.scrml": "${ export { phase as step, Phase } from './eng.scrml' }\n",
       "app.scrml": app("import { step, Phase } from './mid.scrml'", "step"),
     },
+    "exported by list": { "eng.scrml": `\${ export ${PHASE}\n<hits> = 0 }\n${ENGINE}\n\${ export { phase } }\n`, "app.scrml": app("import { phase, Phase } from './eng.scrml'") },
+    "imported, then exported by a middle file": {
+      "mid.scrml": "${ import { phase } from './eng.scrml'\nexport { phase } }\n",
+      "app.scrml": app("import { phase } from './mid.scrml'\nimport { Phase } from './eng.scrml'"),
+    },
     "its enum from another file": {
       "types.scrml": `\${ export ${PHASE} }\n`,
       "eng.scrml": `\${ import { Phase } from './types.scrml'\n<hits> = 0 }\nexport ${ENGINE}\n`,
@@ -244,6 +249,139 @@ describe("what the declaring file refuses at compile time, an importer is refuse
   }, 30000);
 });
 
+// A component's body is inlined into the page, whose own imports need not name the engine. What it writes
+// and what it reads must be one cell; `shown` is what its own `if=` renders.
+describe("a component reads and writes the engine its own file imports", () => {
+  const ENG = `\${ export ${PHASE}\n<hits> = 0 }\nexport ${ENGINE}\n`;
+  const pad = ({ name = "Pad", cell = "phase", from = "./eng.scrml", at = 0 } = {}) =>
+    `\${ import { ${cell === "phase" ? "phase" : `phase as ${cell}`}, Phase } from '${from}'\nexport const ${name} = <div>${handlers((t) => `\${() => { @${cell} = Phase.${t} }}`).replace(/id="b(\d)"/g, (_, i) => `id="b${+i + at}"`)}<i if=(@${cell} == Phase.Busy)>[BUSY]</i><i if=(@${cell} == Phase.Done)>[DONE]</i></div> }\n`;
+  const page = (imports, body) => `<program>\n\${ ${imports} }\n${body}\n</program>\n`;
+  const PAD = "import { Pad } from './pad.scrml'";
+  const shown = () => document.body.textContent.match(/\[\w+\]/g) ?? [];
+
+  const checked = {
+    "on a page that does not import it": { "pad.scrml": pad(), "app.scrml": page(PAD, "<Pad/>") },
+    "under an alias": { "pad.scrml": pad({ cell: "p" }), "app.scrml": page(PAD, "<Pad/>") },
+    "under an alias, beside the page's own import": { "pad.scrml": pad({ cell: "p" }), "app.scrml": page(`${PAD}\nimport { phase, Phase } from './eng.scrml'`, "<Pad/>") },
+    "through a second component": {
+      "pad.scrml": pad(),
+      "box.scrml": "${ import { Pad } from './pad.scrml'\nexport const Box = <section><Pad/></section> }\n",
+      "app.scrml": page("import { Box } from './box.scrml'", "<Box/>"),
+    },
+    "in a lifted row": { "pad.scrml": pad(), "app.scrml": page(PAD, "<xs> = [1]\n<ul>${ for (const x of @xs) { lift <li><Pad/></li> } }</ul>") },
+    "when its own file declares the engine": {
+      "pad.scrml": `${ENG}\${ export const Pad = <div>${handlers((t) => `\${() => { @phase = Phase.${t} }}`)}<i if=(@phase == Phase.Busy)>[BUSY]</i><i if=(@phase == Phase.Done)>[DONE]</i></div> }\n`,
+      "app.scrml": page(PAD, "<Pad/>"),
+    },
+  };
+  for (const [name, files] of Object.entries(checked)) {
+    test(name, async () => {
+      const m = mount({ "eng.scrml": ENG, ...files });
+      expect(m.errors).toEqual([]);
+      expect(m.slots("phase").length).toBe(1);
+      expect(shown()).toEqual([]);
+      expect(await click("#b0")).toContain("E-ENGINE-INVALID-TRANSITION");
+      expect(shown()).toEqual([]);
+      expect(await click("#b1")).toBe("");
+      expect([m.read("phase"), m.read("hits"), ...shown()]).toEqual(["Busy", 1, "[BUSY]"]);
+      expect(await click("#b2")).toBe("");
+      expect(shown()).toEqual(["[DONE]"]);
+    }, 30000);
+  }
+
+  // One page has one cell of a name. Where two bodies mean different cells by it, neither is checked and
+  // both keep sharing that cell (g-component-cell-name-clash-unchecked-s491): what is shown is what was written.
+  const clashing = {
+    "two components import different engines of one name": {
+      "eng2.scrml": ENG,
+      "pad.scrml": pad(),
+      "pud.scrml": pad({ name: "Pud", from: "./eng2.scrml", at: 4 }),
+      "app.scrml": page(`${PAD}\nimport { Pud } from './pud.scrml'`, "<Pad/><Pud/>"),
+    },
+    "the page has a cell of its own of that name": { "pad.scrml": pad(), "app.scrml": page(PAD, "<phase> = 1\n<Pad/>") },
+  };
+  for (const [name, files] of Object.entries(clashing)) {
+    test(name, async () => {
+      expect(mount({ "eng.scrml": ENG, ...files }).errors).toEqual([]);
+      expect(await click("#b0")).toBe("");
+      expect(new Set(shown())).toEqual(new Set(["[DONE]"]));
+      expect(await click("#b1")).toBe("");
+      expect(new Set(shown())).toEqual(new Set(["[BUSY]"]));
+    }, 30000);
+  }
+});
+
+describe("a cell that only shares the engine's name is not the engine", () => {
+  const field = (decl, read) => ({ decls: decl, body: `<b>\${${read}}</b>${button(0, "${@phase = Phase.Busy}")}` });
+  const shapes = {
+    "a field": field("<f><phase> = 7</>", "@f.phase"),
+    "a nested field": field("<g><f><phase> = 7</></>", "@g.f.phase"),
+    "a field among others": field("<f>\n<name> = \"a\"\n<phase> = 7\n</>", "@f.phase"),
+  };
+  for (const [name, shape] of Object.entries(shapes)) {
+    for (const [where, build] of [["declaring file", inOneFile], ["importer", imported]]) {
+      for (const [rule, engine] of [["rule=.Busy", ENGINE], ["rule=*", ENGINE.replace("rule=.Busy", "rule=*")]]) {
+        test(`${name}, ${where}, ${rule}`, async () => {
+          const m = mount(build({ ...shape, engine }));
+          expect(m.errors).toEqual([]);
+          expect(m.read("phase")).toBe("Idle");
+          expect(document.querySelector("b").textContent).toBe("7");
+          expect(await click("#b0")).toBe("");
+          expect(m.read("phase")).toBe("Busy");
+          expect(document.querySelector("b").textContent).toBe("7");
+        }, 30000);
+      }
+    }
+  }
+
+  test("a field named like an imported derived engine", () => {
+    const m = mount(imported({
+      names: "dp, Phase",
+      engine: "<engine for=Phase var=dp derived=match @n { 0 :> .Idle _ :> .Busy }>\n<Idle>i</>\n<Busy>b</>\n<Done>d</>\n</>",
+      decls: "<f><dp> = 7</>",
+      body: "<b>${@f.dp}</b>",
+    }));
+    expect(m.errors).toEqual([]);
+    expect(document.querySelector("b").textContent).toBe("7");
+  }, 30000);
+
+  test("a cell a component declares", async () => {
+    const m = mount({
+      "eng.scrml": `\${ export ${PHASE}\n<hits> = 0 }\nexport ${ENGINE}\n`,
+      "pad.scrml": "${ export const Pad = <div>${ <phase> = 0 }<button id=\"b0\" onclick=${() => { @phase = 5 }}>x</button><b>${@phase}</b></div> }\n",
+      "app.scrml": "<program>\n${ import { phase, Phase } from './eng.scrml'\nimport { Pad } from './pad.scrml' }\n<Pad/>\n</program>\n",
+    });
+    expect(m.errors).toEqual([]);
+    expect(await click("#b0")).toBe("");
+    expect(document.querySelector("b").textContent).toBe("5");
+  }, 30000);
+});
+
+describe("a bare payload variant finds its fields in the engine's enum", () => {
+  const types = "type Phase:enum = { Idle, Busy(id: number), Done }";
+  const engine = "<engine for=Phase initial=.Idle>\n<Idle rule=.Busy>i</>\n<Busy id rule=.Done>b</>\n<Done>d</>\n</>";
+  for (const h of ["@phase = .Busy(4)", "() => @phase = .Busy(4)", "@phase.advance(.Busy(4))", "() => @phase.advance(.Busy(4))"]) {
+    test(h, async () => {
+      const m = mount(imported({ types, engine, body: button(0, `\${${h}}`) }));
+      expect(m.errors).toEqual([]);
+      expect(await click("#b0")).toBe("");
+      expect(m.read("phase")).toEqual({ variant: "Busy", data: { id: 4 } });
+    }, 30000);
+  }
+
+  test("a message with a payload", async () => {
+    const shape = {
+      types: `${PHASE}\ntype Msg:enum = { Go(by: number), Stop }`,
+      names: "phase, Phase, Msg",
+      engine: "<engine for=Phase initial=.Idle accepts=Msg>\n<Idle rule=.Busy>\n| .Go(by) :> { @hits = @hits + by; .Busy }\n| .Stop :> .Idle\n</>\n<Busy rule=.Done>\n| _ :> .Busy\n</>\n<Done>\n| _ :> .Done\n</>\n</>",
+      decls: "function go(){ @phase.advance(.Go(3)) }",
+      body: button(0, "go()"),
+    };
+    expect(await trace(imported(shape), { clicks: 1 })).toEqual(await trace(inOneFile(shape), { clicks: 1 }));
+    expect(await trace(imported({ ...shape, body: button(0, "${() => @phase.advance(.Go(3))}") }), { clicks: 1 })).toEqual(["Idle/0", "Busy/3"]);
+  }, 30000);
+});
+
 describe("nothing is emitted that nobody needs", () => {
   test("no port without an importer; no alias in an importer that only reads", () => {
     const own = mount(inOneFile(inFunction((t) => `@phase = Phase.${t}`)));
@@ -251,5 +389,11 @@ describe("nothing is emitted that nobody needs", () => {
     const reader = mount(imported({ body: "<p>${@phase}</p>" }));
     expect(reader.errors).toEqual([]);
     expect(reader.app).not.toContain("_port");
+  }, 30000);
+
+  test("the engine's name is no value, as before", () => {
+    const m = mount(imported({ body: `<b>\${phase}</b>` }));
+    expect(m.errors).toEqual([]);
+    expect(document.querySelector("b").textContent).not.toContain("object");
   }, 30000);
 });

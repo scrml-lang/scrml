@@ -17,7 +17,7 @@
 
 import { getNodes } from "./collect.ts";
 import { extractReactiveDepsFromAST, forEachIdentInExprNode, emitStringFromTree } from "../expression-parser.ts";
-import { readableImportedEngines } from "../imported-engines.ts";
+import { enginesNamedIn } from "../imported-engines.ts";
 import { findMapEntryColon } from "../type-system.ts";
 // §17.1.1 if-chain child SHAPE — the ONE module that knows where a collapsed
 // `if=`/`else-if=`/`else` chain keeps its branch bodies. Every collector below
@@ -252,7 +252,7 @@ export function collectReactiveVarNames(fileAST: Record<string, unknown>): Set<s
  */
 export function collectReadableCellNames(fileAST: Record<string, unknown>): Set<string> {
   const names = collectReactiveVarNames(fileAST);
-  for (const name of readableImportedEngines(fileAST).keys()) names.add(name);
+  for (const name of enginesNamedIn(fileAST).keys()) names.add(name);
   return names;
 }
 

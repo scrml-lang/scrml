@@ -27,3 +27,9 @@ HELD: `collectReactiveVarNames` holds the file's own cells and `emit-html.ts` fi
 
 ## Filed, not fixed
 g-text-calling-imported-function-not-live-s491, g-derived-engine-when-and-match-never-update-s491, g-imported-engine-read-refused-shapes-s491.
+
+## #2436 moved to 83109a1f9: merged in (no rebase)
+Three files conflicted; its version was taken. It now keys inlined components' cells itself, so the `buildCellOwnerMap` change here is gone.
+The per-file map of named engines moved from `emit-engine.ts` to `imported-engines.ts` (`enginesNamedIn`), where the display wiring reads it.
+Re-run on the merge: both s491 imported-engine test files 98 pass; the new file on 83109a1f9 without this change: 28 of 37 fail;
+the 350-file comparison against 83109a1f9: equal.

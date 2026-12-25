@@ -61,7 +61,7 @@ import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { readShorthandBody, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
 import { readEngineBody, ENGINE_BODY_FILE, messageArmSource, onTransitionBodySource, guardSource, bodyWasWalked, ownerReported } from "../engine-body-reader.ts";
 import { markupNotRenderedMessage, refuseUnrenderedStatementMarkup } from "../markup-statement-refusal.ts";
-import { resolveImportedEngines, recordImportedEngines, type ImportedEngine } from "../imported-engines.ts";
+import { engineDeclNamed, enginesNamedIn, recordEnginesNamedIn, type ImportedEngine } from "../imported-engines.ts";
 import { toPosix } from "../path-canonical.js";
 
 /** One anchor per engine body text + refusal offset (see parseEngineSynthLogicBody). */
@@ -3128,36 +3128,31 @@ export interface EngineBindingInfo {
 // write in any file. The declaring file emits one PORT per engine another file imports: its own checked
 // write, `.advance` and message dispatch as functions. The importer calls them, so the facts exist once.
 
-const importedEngines = new WeakMap<object, Map<string, ImportedEngine>>();
 const portedEngines = new WeakMap<object, Set<string>>();
 
-/** Resolve every file's engine imports. Run once per compile, before any file is emitted. */
-export function installImportedEngines(files: any[], importGraph: any): void {
+/** Take in the engines each file names (api.js). Run once per compile, before any file is emitted. */
+export function installImportedEngines(files: any[], enginesByFile: { get(filePath: string): Map<string, ImportedEngine> | undefined } | null): void {
   const byPath = new Map<string, any>(files.map((f) => [toPosix(f?.filePath ?? ""), f]));
   const fileOf = (p: string) => byPath.get(toPosix(p));
   for (const file of files) {
-    importedEngines.delete(file);
     portedEngines.delete(file);
-    if (file) recordImportedEngines(file, new Map());
   }
-  if (!importGraph) return;
   for (const file of files) {
-    if (typeof file?.filePath !== "string") continue;
-    const resolved = resolveImportedEngines(file.filePath, importGraph, fileOf);
-    recordImportedEngines(file, resolved);
-    // A derived engine takes no write (§51.0.J); SYM refuses one from an importer.
-    const found = new Map([...resolved].filter(([, e]) => isC12EngineDecl(e.decl)));
-    if (found.size === 0) continue;
-    importedEngines.set(file, found);
-    for (const { declFile, decl } of found.values()) {
-      const dep = fileOf(declFile);
-      portedEngines.set(dep, (portedEngines.get(dep) ?? new Set<string>()).add(decl._record.engineMeta.varName));
+    const found = new Map<string, ImportedEngine>();
+    for (const [local, engine] of enginesByFile?.get(file?.filePath) ?? []) {
+      const dep = fileOf(engine.declFile);
+      const decl = engineDeclNamed(dep, engine.varName);
+      if (!decl) continue;
+      found.set(local, { ...engine, decl });
+      if (isC12EngineDecl(decl)) portedEngines.set(dep, (portedEngines.get(dep) ?? new Set<string>()).add(engine.varName));
     }
+    if (file) recordEnginesNamedIn(file, found);
   }
 }
 
+/** The ones it can write. A derived engine takes no write (§51.0.J); SYM refuses one. */
 function importedEnginesOf(fileAST: unknown): Map<string, ImportedEngine> {
-  return importedEngines.get(fileAST as object) ?? new Map();
+  return new Map([...enginesNamedIn(fileAST)].filter(([, e]) => isC12EngineDecl(e.decl)));
 }
 
 /** The port's identifier: in the declaring file by the engine's name, in an importer by its local name. */
@@ -3193,12 +3188,17 @@ export function emitEnginePorts(fileAST: unknown): string[] {
   return lines;
 }
 
-/** The importer's aliases for the ports it uses; a source name (`phase`) could be shadowed where a write stands. */
-export function importedEnginePortAliases(fileAST: unknown): Array<{ port: string; line: string }> {
-  return [...importedEnginesOf(fileAST).keys()].map((local) => {
-    const port = enginePortName(local);
-    return { port, line: `const ${port} = ${local};` };
-  });
+// The registry key is the compiler's own: the engine's exported name stays what it is as a value.
+const enginePortKey = (varName: string) => `__scrml_engine_port_${varName}`;
+
+/** The declaring file's registry entries for its ports. */
+export function enginePortFooterPairs(fileAST: unknown): string[] {
+  return [...(portedEngines.get(fileAST as object) ?? [])].map((name) => `${enginePortKey(name)}: ${enginePortName(name)}`);
+}
+
+/** The ports a file may call: the identifier it calls each by, and where the registry has it. */
+export function importedEnginePorts(fileAST: unknown): Array<{ port: string; key: string; declFile: string }> {
+  return [...importedEnginesOf(fileAST)].map(([local, { declFile, varName }]) => ({ port: enginePortName(local), key: enginePortKey(varName), declFile }));
 }
 
 /** `.advance(X)` on an imported engine: the state plane, or `send` for a message (§51.0.G.1). */

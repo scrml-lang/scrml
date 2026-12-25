@@ -84,9 +84,7 @@
 import { existsSync } from "fs";
 import { dirname, resolve, isAbsolute } from "path";
 import { fnv1aHash } from "./fnv1a-hash.ts";
-// @ts-ignore — module-resolver.js ships no types
-import { resolveExportedBinding } from "../module-resolver.js";
-import { readableImportedEngines } from "../imported-engines.ts";
+import type { ImportedEngine } from "../imported-engines.ts";
 
 /** Separator between the namespace token and the thing it namespaces. */
 const NS_SEP = "_";
@@ -296,16 +294,18 @@ export function buildCellOwnerMap(
   fileAST: unknown,
   projectRoot: string | null | undefined,
   exportRegistry?: Map<string, Map<string, ExportEntryShape>> | null,
-  importGraph?: unknown,
+  importedEngines?: Map<string, ImportedEngine>,
 ): Record<string, string> {
   const owners: Record<string, string> = {};
-  // §21.8 — the engines first: a component inlined from another file brings its file's engine imports along,
-  // and those joined the import list after SYM bound the names read below.
-  for (const [local, { declFile, decl }] of readableImportedEngines(fileAST)) {
-    const token = chunkNamespaceToken(declFile, projectRoot);
-    if (token) owners[local] = `${token}$${decl._record.engineMeta.varName}`;
-  }
-  if (!exportRegistry || exportRegistry.size === 0) return owners;
+  // §21.8 — an engine's cell belongs to the module that DECLARES it, whatever re-exports lie between.
+  const withEngines = () => {
+    for (const [local, { declFile, varName }] of importedEngines ?? []) {
+      const token = chunkNamespaceToken(declFile, projectRoot);
+      if (token) owners[local] = `${token}$${varName}`;
+    }
+    return owners;
+  };
+  if (!exportRegistry || exportRegistry.size === 0) return withEngines();
 
   const filePath = (fileAST as { filePath?: string } | null)?.filePath ?? "";
   const scope =
@@ -315,7 +315,7 @@ export function buildCellOwnerMap(
   const importBindings = (scope as {
     importBindings?: Map<string, { exportedName?: string; sourcePath?: string }>;
   } | null)?.importBindings;
-  if (!importBindings || importBindings.size === 0) return owners;
+  if (!importBindings || importBindings.size === 0) return withEngines();
 
   for (const [localName, binding] of importBindings) {
     const sourcePath = binding?.sourcePath;
@@ -328,13 +328,11 @@ export function buildCellOwnerMap(
     // an ordinary lexical binding and never keys the store — entering one here
     // would let an imported function name shadow a same-named LOCAL cell's key.
     if (!entry || !isCellBackedCategory(entry.category, entry.kind)) continue;
-    // §21.4 — a re-exported name is the DECLARING module's binding, under its name there.
-    const declared = importGraph ? resolveExportedBinding(importGraph as never, resolved, exportedName) : null;
-    const exporterToken = chunkNamespaceToken(declared?.filePath ?? resolved, projectRoot);
+    const exporterToken = chunkNamespaceToken(resolved, projectRoot);
     if (!exporterToken) continue;
-    owners[localName] = `${exporterToken}$${declared ? declared.localName : exportedName}`;
+    owners[localName] = `${exporterToken}$${exportedName}`;
   }
-  return owners;
+  return withEngines();
 }
 
 /** The subset of a MOD export-registry entry this module reads. */

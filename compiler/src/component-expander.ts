@@ -128,6 +128,7 @@ import { isMetaKind } from "./types/ast.ts";
 import { classifyFileShape } from "./library-shape.js";
 import { programRoleOptionsOf } from "./program-role.ts";
 import { ENGINE_IN_ROW_REFUSED } from "./engine-in-each-row.ts";
+import type { ComponentOrigin } from "./imported-engines.ts";
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -508,6 +509,35 @@ interface RegistryEntry {
   propsDecl: PropDecl[] | null;
   defChildren: ASTNode[];
   snippetProps: Map<string, PropDecl>;  // §14.9 — snippet-typed props
+  /** The module the body was written in and the cells it names; set for a cross-file component. */
+  origin?: ComponentOrigin;
+}
+
+/** The cells (`@name`) a component's body names, wherever in it they stand. */
+function cellsNamedIn(value: unknown, out = new Set<string>(), seen = new WeakSet<object>()): Set<string> {
+  if (typeof value === "string") {
+    for (const m of value.matchAll(/@([A-Za-z_$][\w$]*)/g)) out.add(m[1]);
+  } else if (value && typeof value === "object" && !seen.has(value)) {
+    seen.add(value);
+    for (const v of Object.values(value)) cellsNamedIn(v, out, seen);
+  }
+  return out;
+}
+
+/** The cross-file components whose bodies stand in the expanded tree. */
+function componentOriginsIn(nodes: unknown, registry: Map<string, RegistryEntry>): ComponentOrigin[] {
+  if (![...registry.values()].some((e) => e.origin && e.origin.cells.size > 0)) return [];
+  const names = new Set<string>();
+  const seen = new WeakSet<object>();
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    const from = (v as { _expandedFrom?: unknown })._expandedFrom;
+    if (typeof from === "string") names.add(from);
+    for (const c of Object.values(v)) walk(c);
+  };
+  walk(nodes);
+  return [...names].flatMap((n) => registry.get(n)?.origin ?? []);
 }
 
 /**
@@ -634,6 +664,8 @@ export interface CEFileOutput {
   filePath: string;
   ast: FileAST;
   errors: CEError[];
+  /** The cross-file components whose bodies now stand in this file. */
+  componentOrigins?: ComponentOrigin[];
 }
 
 /** Input shape for the multi-file pipeline entry point `runCE`. */
@@ -5873,6 +5905,7 @@ export function runCEFile(
             propsDecl: defNode.propsDecl ?? null,
             defChildren: defNode.defChildren ?? [],
             snippetProps: xSnippetProps,
+            origin: { file: sourceKey, cells: cellsNamedIn([defNode.nodes, defNode.defChildren]) },
           });
         }
       }
@@ -5947,6 +5980,7 @@ export function runCEFile(
 
   // Walk the AST and expand all component references
   const expandedNodes = walkAndExpand(ast.nodes ?? [], registry, filePath, counter, ceErrors);
+  const componentOrigins = componentOriginsIn(expandedNodes, registry);
 
   // -------------------------------------------------------------------------
   // P3.A — CHX (Channel-Expander) Phase 2
@@ -6047,7 +6081,7 @@ export function runCEFile(
     });
   }
 
-  return { filePath, ast: updatedAst, errors: ceErrors };
+  return { filePath, ast: updatedAst, errors: ceErrors, componentOrigins };
 }
 
 // ---------------------------------------------------------------------------
