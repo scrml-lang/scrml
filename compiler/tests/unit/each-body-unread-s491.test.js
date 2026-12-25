@@ -166,6 +166,33 @@ describe("nothing lost ⇒ still accepted", () => {
   });
 });
 
+describe("an interpolation after a lone { in a row is still an interpolation", () => {
+  const rows = {
+    "text on both sides": ["a { ${r.name} b", ["a { ", " b"], "r.name"],
+    "nothing else": ["{ ${r.name}", ["{ "], "r.name"],
+    "a comment that holds a tag": ["T { <!-- <b> --> ${r.id}: x", ["T { ", ": x"], "r.id"],
+  };
+  const frames = {
+    row: (each) => page(each),
+    "row in a <match> arm": (each) => page(`<match for=K on=@k><A>${each}</><B><i>z</i></></match>`),
+    "row in a component": (each) => page(`const Card = ${each}\n<Card/>`),
+  };
+  for (const [name, [row, texts, value]] of Object.entries(rows)) {
+    for (const [where, frame] of Object.entries(frames)) {
+      test(`${name}, ${where}: accepted and complete`, () => {
+        const r = compile(frame(`<div><each in=@rows as r>${row}</each></div>`));
+        expect(r.codes).toEqual([]);
+        for (const t of texts) expect(r.js).toContain(`createTextNode(${JSON.stringify(t)})`);
+        expect(r.js).toContain(`String(${value})`);
+      });
+    }
+  }
+
+  test("inside an element the { keeps it open and the row is lost: refused", () => {
+    expect(compile(page("<div><each in=@rows as r><li>a { ${r.name}</li></each></div>")).codes).toContain("E-CTX-003");
+  });
+});
+
 describe("the brace advice", () => {
   test("gives the string form and the text form, and blames neither", () => {
     for (const row of [btn('"{"'), '<b title=${ "a { b" }>keep</b>', 'a { b ${r.name}<b>keep</b>']) {

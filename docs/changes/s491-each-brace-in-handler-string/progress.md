@@ -26,3 +26,8 @@
 - g-impl1-attr-brace-string-…: the trigger was wrong (any later `}`, not only one before a `/>`); corrected after reproducing
 - two gaps filed (`}` in an interpolated string in an arm; `//` after a lone `{`), one shape added to g-sym-match-walk-skips-rows-and-chain-branches-s469
 - not reproduced as briefed: `<p>${"a } b"}K</p>` is wrong only in a native-read arm. The top level and rows show it correctly; a row has the defect with a backtick template
+
+## r3 (on top of 9bd9076ba)
+- false refusal fixed: in a row a `${…}` after a lone `{` is still interpolated (`Set { ${r.name} end` is complete on main), so `unreadBodyErrors` looks for tags only
+- left as is: `T { ${"<b>"} x` is refused (LOW, in the ledger)
+- ledger: when a row with a never-closing `{` and a `//` comment is refused; the backtick form of the `}` gap in an arm with a component

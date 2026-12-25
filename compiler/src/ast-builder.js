@@ -21919,7 +21919,7 @@ function isForwardedMdLint(code) {
  * SPEC §3.2: "An unclosed context at end of file SHALL be a compile error (E-CTX-003)."
  *
  * Returns [] unless content was LOST: an unclosed element (E-CTX-003), a `:`-shorthand body dropped
- * by a `/>` (E-CLOSER-001), or tags / `${…}` read as text after an unclosed `{` (`bs.openBrace`).
+ * by a `/>` (E-CLOSER-001), or tags read as text after an unclosed `{` (`bs.openBrace`).
  * Any other splitter error (a stray `}`, a mismatched closer) recovers with every element kept.
  * E-SCRIPT-001 / E-STYLE-001 are left out: the refused element keeps a node in the split result and
  * `refuseScriptStyleElements` reports that node.
@@ -21936,10 +21936,10 @@ export function unreadBodyErrors(bs, bodyRaw, filePath, bodyName) {
     .filter((e) => e && e.code !== "E-SCRIPT-001" && e.code !== "E-STYLE-001");
   const brace = bs && bs.openBrace;
   const asText = brace ? String(bodyRaw ?? "").slice(brace.start).replace(/<!--[\s\S]*?-->/g, "") : "";
-  if (/<\/?[A-Za-z]|\$\{/.test(asText)) {
+  if (/<\/?[A-Za-z]/.test(asText)) {
     splitErrors.push({
       code: "E-CTX-003",
-      message: "E-CTX-003: Unclosed '{' — opened but never closed before end of file, so the tags and `${…}` after it were read as plain text.",
+      message: "E-CTX-003: Unclosed '{' — opened but never closed before end of file, so the tags after it were read as plain text.",
       bsSpan: brace,
     });
   }
