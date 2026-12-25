@@ -31,3 +31,4 @@
 - false refusal fixed: in a row a `${…}` after a lone `{` is still interpolated (`Set { ${r.name} end` is complete on main), so `unreadBodyErrors` looks for tags only
 - left as is: `T { ${"<b>"} x` is refused (LOW, in the ledger)
 - ledger: when a row with a never-closing `{` and a `//` comment is refused; the backtick form of the `}` gap in an arm with a component
+- proof: 54 tests pass (25 fail on 34201ed8d, 9 on 9bd9076ba); of the 6,022 reviewer programs only the two `{ ${…}` row shapes change, both back to main; fresh fuzz of 2,800 row / empty / slot / component / snippet / template bodies: no output change, no false refusal
