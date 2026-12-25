@@ -2840,7 +2840,7 @@ const BINARY_PRECEDENCE: Record<BinaryExpr["op"], number> = {
   "<<": 11, ">>": 11, ">>>": 11,
   "<": 10, "<=": 10, ">": 10, ">=": 10, "in": 10, "instanceof": 10,
   // §45 equality lowers to a self-bracketed form / helper call, so it never
-  // reaches the flat branch — but JS `==`/`!=`/`===`/`!==` sit at tier 9.
+  // reaches the flat branch; emitStrictEquality reads this tier for its operands. JS `==`/`!=`/`===`/`!==` sit at tier 9.
   "==": 9, "!=": 9,
   "&": 8,
   "^": 7,
@@ -3035,6 +3035,19 @@ function unaryArgNeedsParens(arg: ExprNode): boolean {
   }
 }
 
+/**
+ * `(l === r)` / `(l !== r)` for an equality or `is` node (§45.4). The outer parens
+ * bracket the RESULT; an OPERAND that binds looser than `===` needs its own, or
+ * `n + 1 == (n > 9 ? 1 : 2)` prints as `(n + 1 === n > 9 ? 1 : 2)`, which JS reads
+ * as `((n + 1) === (n > 9)) ? 1 : 2` (g-impl1-equality-drops-operand-parens-s491).
+ * `is` prints as `===` here, so an operand is judged against `==`'s tier, not `is`'s.
+ */
+function emitStrictEquality(node: BinaryExpr, jsOp: "===" | "!==", left: string, right: string): string {
+  const lhs = binaryOperandNeedsParens(node.left, "==", false) ? `(${left})` : left;
+  const rhs = binaryOperandNeedsParens(node.right, "==", true) ? `(${right})` : right;
+  return `(${lhs} ${jsOp} ${rhs})`;
+}
+
 function emitBinary(node: BinaryExpr, ctx: EmitExprContext): string {
   let left = emitExpr(node.left, ctx);
   let right = emitExpr(node.right, ctx);
@@ -3053,14 +3066,16 @@ function emitBinary(node: BinaryExpr, ctx: EmitExprContext): string {
     // skips a helper-function call at runtime and (b) avoids referencing
     // `_scrml_structural_eq` in contexts where the helper isn't available
     // (notably .server.js — see GITI-012 / fix-server-eq-helper-import).
+    // The helper's operands are call arguments, so only the `===` form needs
+    // operand parens (emitStrictEquality).
     case "==":
       if (isStaticallyPrimitive(node.left) && isStaticallyPrimitive(node.right)) {
-        return `(${left} === ${right})`;
+        return emitStrictEquality(node, "===", left, right);
       }
       return `_scrml_structural_eq(${left}, ${right})`;
     case "!=":
       if (isStaticallyPrimitive(node.left) && isStaticallyPrimitive(node.right)) {
-        return `(${left} !== ${right})`;
+        return emitStrictEquality(node, "!==", left, right);
       }
       return `!_scrml_structural_eq(${left}, ${right})`;
 
@@ -3146,7 +3161,7 @@ function emitBinary(node: BinaryExpr, ctx: EmitExprContext): string {
         // Right side is not an enum variant (e.g. `is null` / `is undefined`)
         // — preserve legacy `===` shape without tag normalization, since
         // `null`/`undefined` are never variant-shaped.
-        return `(${left} === ${rhs})`;
+        return emitStrictEquality(node, "===", left, rhs);
       }
       // Tag-normalize the left side. The inline `(typeof v === "object" ...)`
       // pattern matches `_scrml_engine_variant_tag` from the runtime template
