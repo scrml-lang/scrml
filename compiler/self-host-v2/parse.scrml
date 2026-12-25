@@ -3921,7 +3921,12 @@ ${
     // reader continues just past it. `msg` names the construct; when its close is not found
     // the message says the refusal runs to the end of the enclosing block.
     fn refuseWhole(tp: TP, start: int, want: string, msg: string) -> TP {
-        const r: RefusedEnd = refusedEnd(tp, tp.i, want);
+        return refuseSpan(tp, start, refusedEnd(tp, tp.i, want), msg, " (its close was not found: it is refused to the end of the enclosing block)");
+    }
+
+    // The refusal over an extent already found (`r`, from refusedEnd or a construct's own structural
+    // reader — genFnEnd); `notFound` is the message's note when its close was not found.
+    fn refuseSpan(tp: TP, start: int, r: RefusedEnd, msg: string, notFound: string) -> TP {
         let endOff: int = cur(tp).end;
         if (r.end > tp.i) {
             const last: PTok = tp.toks[r.end - 1];
@@ -3929,7 +3934,7 @@ ${
         }
         if (endOff < start) endOff = start;
         let m: string = msg;
-        if (!r.closed) m = msg + " (its close was not found: it is refused to the end of the enclosing block)";
+        if (!r.closed) m = msg + notFound;
         const d: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", m, tp.file, mkSpan(start, endOff));
         let i: int = r.end;
         if (i < tp.i) i = tp.i;
@@ -4398,6 +4403,7 @@ ${
         if (t.cls == TC.Str) return mkE(interpLiteralLint(adv(tp), t), start, AExprK.Str(t.v));
         if (t.cls == TC.Variant) return mkE(adv(tp), start, AExprK.Variant(t.v));
         if (t.cls == TC.At) return parseAt(tp);
+        if (isWord(tp, "lift") && peekAt(tp, 1).cls == TC.Markup) return liftedMarkupExpr(tp, start);   // s490-parse-hygiene-r1 (LOW-3)
         if (t.cls == TC.Keyword) return parseKeywordPrimary(tp);
         if (t.cls == TC.Ident) {
             if (t.v == "not") return notPrimary(tp, start);
@@ -6387,7 +6393,7 @@ ${
                 lt = adv(lt);
             }
             // s490-parse-hygiene — a nested generator: refused whole, as an item one is (genFnAhead)
-            if (genFnAhead(lt)) return recoveredStmt(refuseWhole(lt, start, "{", genFnMsg()), start);
+            if (genFnAhead(lt)) return recoveredStmt(refuseGenFn(lt, start), start);
             const rf: RFnDecl = parseFnDecl(lt, start, false, isWord(lt, "fn"), srv);
             return mkS(rf.tp, start, AStmtK.LocalFn(rf.f));
         }
@@ -7159,9 +7165,7 @@ ${
         // extent is its own tags): refused once over the whole element and consumed with it, so its text
         // is never read as code and nothing after it is a cascade of it
         if (nx.cls == TC.Markup) {
-            const dk: Diag = newDiag("E-BOOTSTRAP-UNSUPPORTED", liftMarkupMsg(), t.file, mkSpan(nx.start, nx.end));
-            const tk2: TP = { toks: t.toks, i: t.i, nid: t.nid, diags: t.diags.concat([dk]), file: t.file, ns: t.ns, inFn: t.inFn };
-            const rk: RExpr = mkE(adv(adv(tk2)), kw.start, AExprK.Recovered);
+            const rk: RExpr = liftedMarkupExpr(t, kw.start);
             return mkS(rk.tp, kw.start, AStmtK.Lift(ALift.LiftExpr(rk.e)));
         }
         if (tk(nx, "<") && nx.cls == TC.Punct) {
@@ -7175,6 +7179,36 @@ ${
         }
         const v: RExpr = parseAssign(adv(t));
         return mkS(v.tp, kw.start, AStmtK.Lift(ALift.LiftExpr(v.e)));
+    }
+
+    // s490-parse-hygiene-r1 (#2423 review LOW-3) — `lift <element>` where an EXPRESSION is read (a
+    // brace-less match arm `.A :> lift <p>a</p>`, a one-expression `${ lift <p>a</p> }`): the lexer made
+    // the element one markup-value token (lex.scrml liftValueAhead — only where `lift` is the keyword:
+    // a statement-level position, braces alone open), so `lift` is not a name here and the element is
+    // not a comparison's operand. It is the same construct parseLift refuses — refused once, by the
+    // same name, over the element; both tokens are consumed, so nothing after it is a cascade of it
+    // (it was `lift` undeclared, E-SCOPE-001, beside an arm / trailing-token parse error).
+    // Shared with parseLift (a `lift` statement): the element is READ by the markup reader over its
+    // token (parseMarkupValue), so a lifted `<script>` / `<style>` is E-SCRIPT-001 / E-STYLE-001 and
+    // an `<md>` in it E-MD-IN-LOGIC-NOMINAL — each its own named code (§4.17 S462: rejected "with the same codes … at
+    // EVERY position markup is parsed or built — `lift <markup>` …", decided on the parsed element);
+    // the markup-value refusal that reader gives any other element is the lift's own message here.
+    fn liftedMarkupExpr(tp: TP, start: int) -> RExpr {
+        const n0: int = tp.diags.length;
+        const r: RExpr = parseMarkupValue(adv(tp), false);
+        let ds: Diag[] = r.tp.diags.slice(0, n0);
+        let i: int = n0;
+        for (; i < r.tp.diags.length; ) {
+            const d: Diag = r.tp.diags[i];
+            if (d.code == "E-BOOTSTRAP-UNSUPPORTED" && d.message == markupValueRefusal()) {
+                ds = ds.concat([newDiag("E-BOOTSTRAP-UNSUPPORTED", liftMarkupMsg(), tp.file, d.span)]);
+            } else {
+                ds = ds.concat([d]);
+            }
+            i = i + 1;
+        }
+        const t2: TP = { toks: r.tp.toks, i: r.tp.i, nid: r.tp.nid, diags: ds, file: r.tp.file, ns: r.tp.ns, inFn: r.tp.inFn };
+        return mkE(t2, start, AExprK.Recovered);
     }
 
     fn liftMarkupMsg() -> string {
@@ -12148,7 +12182,10 @@ ${
                 // over the whole refined type and consumed through its `( … )` (refuseWhole), and the
                 // parameter keeps its base type — its `oneOf`, `[`, the variants and `]` are no longer
                 // misread as untyped parameters, nor the list's `)` as a missing `{`.
-                if (enumSubsetAhead(t)) t = refuseWhole(t, tyAt, "(", enumSubsetParamMsg(r.t, cur(t).v, p.v));
+                // s490-parse-hygiene-r1 (#2423 review MED-1 audit) — its extent read by its own structure
+                // (enumSubsetEnd), not "to the first `)` that balances": its one argument ends at the
+                // call's `)`, and a `,` there is the PARAMETER LIST's next entry.
+                if (enumSubsetAhead(t)) t = refuseSpan(t, tyAt, enumSubsetEnd(t), enumSubsetParamMsg(r.t, cur(t).v, p.v), " (its close was not found: the refusal ends at the last token of the refinement, and what follows is read)");
             }
             params = params.concat([{ nid: t.nid, span: spanFrom(t, lt.start), name: p.v, ty: ty, lin: isLin }]);
             t = bumpId(t);
@@ -12161,6 +12198,36 @@ ${
     // argument list (`Type oneOf([.V1, …])`).
     fn enumSubsetAhead(tp: TP) -> boolean {
         return (isWord(tp, "oneOf") || isWord(tp, "notIn")) && isP(adv(tp), "(");
+    }
+
+    // s490-parse-hygiene-r1 (#2423 review MED-1 audit) — the refinement's extent by its STRUCTURE: the
+    // word, `(`, ONE argument (§53.15.1 `oneOf([.V1, …])` — the bracketed list; any other argument, a
+    // range `oneOf(.A .. .B)` included, is read to the same close), and the call's `)`. Inside the
+    // argument `(` / `[` / `{` nest and close by kind. Where the structure breaks — at the call's depth
+    // a `,` (the parameter list's next entry: `oneOf([.A], n: int)`), a `;`, a `{` (a body: `oneOf([.A]
+    // { … }`), a `}` or `]`; anywhere a closer of the wrong kind (`oneOf([.A)` — that `)` may be the
+    // parameter list's) or a `;`; or the end of the tokens — the close is not found and the refusal
+    // ends just before that token, which is left to the parameter list's reader (fail closed).
+    fn enumSubsetEnd(tp: TP) -> RefusedEnd {
+        let open: string[] = [];
+        let j: int = tp.i + 2;                                    // past the word and its `(`
+        for (; j < tp.toks.length; ) {
+            const x: PTok = tp.toks[j];
+            if (x.cls == TC.End) return { end: j, closed: false };
+            if (x.cls == TC.Punct) {
+                if (tk(x, ";")) return { end: j, closed: false };
+                if (open.length == 0 && (tk(x, ",") || tk(x, "{") || tk(x, "}") || tk(x, "]"))) return { end: j, closed: false };
+                if (open.length == 0 && tk(x, ")")) return { end: j + 1, closed: true };
+                if (tk(x, "(") || tk(x, "[") || tk(x, "{")) {
+                    open = open.concat([x.text]);
+                } else if (tk(x, ")") || tk(x, "]") || tk(x, "}")) {
+                    if (open[open.length - 1] != openerOf(x.text)) return { end: j, closed: false };
+                    open = open.slice(0, open.length - 1);
+                }
+            }
+            j = j + 1;
+        }
+        return { end: tp.toks.length - 1, closed: false };
     }
 
     fn enumSubsetParamMsg(base: AType, word: string, param: string) -> string {
@@ -12177,7 +12244,7 @@ ${
     // s451 (U1a): `server` = written with the deprecated modifier; (Ue) a `!`
     // after the parameter list is a failable function, its error type `err`.
     fn parseFn(tp: TP, start: int, exported: boolean, pure: boolean, server: boolean) -> RItems {
-        if (genFnAhead(tp)) return { items: [], tp: refuseWhole(tp, start, "{", genFnMsg()) };
+        if (genFnAhead(tp)) return { items: [], tp: refuseGenFn(tp, start) };
         const r: RFnDecl = parseFnDecl(tp, start, exported, pure, server);
         return mkItem(r.tp, start, AItemK.FnItem(r.f));
     }
@@ -12195,6 +12262,88 @@ ${
 
     fn genFnMsg() -> string {
         return "`function* (a generator function)` (§37) is not in the bootstrap yet; it is refused here by name rather than misread — generators (`function*`, `yield`) are not in the bootstrap, so the whole declaration is refused and its body is not read";
+    }
+
+    // s490-parse-hygiene-r1 (#2423 review MED-1) — THE GENERATOR'S EXTENT, READ BY ITS STRUCTURE. A
+    // generator is a function declaration (§37, §7.3): `function* name ( params ) [! E | ! -> E]
+    // [-> T] { body }`. Its head is read token by token as parseFnDecl reads one — the name, the
+    // balanced parameter list `( … )`, an optional `!` error type and `->` return type (a `:` type
+    // too: parseFnDecl's named E-PARSE-FN spelling, inside the refused span) — and then the body's
+    // `{` is REQUIRED right there. "The first depth-0 `{` after the head" is not the body: with no
+    // body written (`function* g()⏎function ok() { … }`, `function* g()⏎if (…) { … }`) that `{` is
+    // the NEXT construct's, and taking it swallowed that construct whole (its errors with it). So a
+    // head that no `{` follows is refused up to the end of its head — the last token proven to be
+    // the generator's — its message saying the close was not found, and what follows is read as
+    // ever (fail closed: the refusal is an Error). A parameter list that never closes is
+    // refusedEnd's not-found case (refused to the end of the enclosing block, the closer not taken).
+    fn refuseGenFn(tp: TP, start: int) -> TP {
+        return refuseSpan(tp, start, genFnEnd(tp), genFnMsg(), " (its close was not found: no body `{` follows its head, so the refusal ends at the head and what follows is read)");
+    }
+
+    fn genFnEnd(tp: TP) -> RefusedEnd {
+        let t: TP = advN(tp, 2);                                  // past `function` / `fn` and the `*`
+        if (bindNameTok(cur(t))) t = adv(t);                      // a nameless head is refused as one
+        if (!isP(t, "(")) return { end: t.i, closed: false };
+        const pl: RefusedEnd = refusedEnd(t, t.i, "(");
+        if (!pl.closed) return pl;
+        t = tpAtTok(t, pl.end);
+        if (isP(t, "!")) {
+            t = adv(t);
+            let et: RefusedEnd = { end: t.i, closed: true };
+            if (arrowAt(t)) {
+                et = genTypeEnd(advN(t, 2));
+            } else if (isP(t, ":")) {
+                et = genTypeEnd(adv(t));
+            } else {
+                et = genTypeEnd(t);
+            }
+            if (!et.closed) return et;
+            t = tpAtTok(t, et.end);
+        }
+        let rt: RefusedEnd = { end: t.i, closed: true };
+        if (arrowAt(t)) {
+            rt = genTypeEnd(advN(t, 2));
+        } else if (isP(t, ":")) {
+            rt = genTypeEnd(adv(t));
+        }
+        if (!rt.closed) return rt;
+        t = tpAtTok(t, rt.end);
+        if (!isP(t, "{")) return { end: t.i, closed: false };
+        return refusedEnd(t, t.i, "{");
+    }
+
+    // A type in a generator's head, read as parseFnDecl reads it (parseType) — but at a `{`: one that
+    // opens a type RECORD (`{ name: T, … }`, its first entry `name :` / `name ?:`) is read by its
+    // braces (the bootstrap's type reader takes no record there: it stops at the `{` and the record's
+    // text would be misread), and any other `{` is the BODY, no type written before it — the type
+    // ends before it.
+    fn genTypeEnd(tp: TP) -> RefusedEnd {
+        if (isP(tp, "{")) {
+            if (!typeRecordAt(tp)) return { end: tp.i, closed: true };
+            return refusedEnd(tp, tp.i, "{");
+        }
+        return { end: parseType(tp).tp.i, closed: true };
+    }
+
+    // At `{`: a type record's first entry follows (`{ name :` / `{ name ?:`).
+    fn typeRecordAt(tp: TP) -> boolean {
+        const n: PTok = peekAt(tp, 1);
+        if (n.cls != TC.Ident && n.cls != TC.Keyword) return false;
+        const c: PTok = peekAt(tp, 2);
+        if (c.cls == TC.Punct && tk(c, ":")) return true;
+        return c.cls == TC.Punct && tk(c, "?") && tk(peekAt(tp, 3), ":");
+    }
+
+    // `->` written as one arrow (the `-` and `>` touching), as parseFnDecl reads it.
+    fn arrowAt(tp: TP) -> boolean {
+        const a: PTok = cur(tp);
+        const b: PTok = peekAt(tp, 1);
+        return tk(a, "-") && tk(b, ">") && touching(a, b);
+    }
+
+    // `tp` positioned at token index `k` (a speculative reader's position; diagnostics untouched).
+    fn tpAtTok(tp: TP, k: int) -> TP {
+        return { toks: tp.toks, i: k, nid: tp.nid, diags: tp.diags, file: tp.file, ns: tp.ns, inFn: tp.inFn };
     }
 
     // s477 — the declaration itself, shared by a function ITEM (parseFn) and a
@@ -15736,7 +15885,7 @@ ${
                 m = withSlash(m, { cand: m.slash.cand, hit: hit, dry: dry });
             }
         } else {
-            m = mAt(m, close + 3 + lower.length);
+            m = mAt(m, rawCloseEnd(m.src, close, lower));
         }
         return elemFrom(o, rk.nodes, m);
     }
@@ -15753,9 +15902,9 @@ ${
     // name (structuralOwner "§67 markdown"). Its body used to be read as markup and logic, so a
     // backtick, a `${`, a `:` or a `}` in markdown prose cascaded (E-PARSE-TEMPLATE, E-PARSE-EXPECTED,
     // E-PARSE-TRAILING, the `<md>`, `<div>` and `<program>` "never closed") beside that refusal. Now
-    // the body is read as ONE raw text run up to its `</md>` and nothing in it is parsed (no slot is
-    // taken either: that is the phase-2 reader's, which the refused element never reaches), so the
-    // refusal is the element's one report. Only the lowercase-first name is the element (`<Md>` is a
+    // the body is read as ONE raw text run up to its `</md>` (mdCloseAt: a `${` slot's extent is
+    // stepped over, not parsed — parsing a slot is the phase-2 reader's, which the refused element
+    // never reaches), so the refusal is the element's one report. Only the lowercase-first name is the element (`<Md>` is a
     // component name, §15.6 — the rule isRawContentOpener applies to `<Pre>`).
     fn isMdOpener(o: Opener) -> boolean {
         if (o.star || o.name.length == 0) return false;
@@ -15764,9 +15913,52 @@ ${
         return o.name.toLowerCase() == "md";
     }
 
+    // s490-parse-hygiene-r1 (#2423 review LOW-1) — the body's close honours BOTH of §67.2's exits: a
+    // `${` slot is taken whole (its balanced extent, the code lexer's — lexFrom Balanced, "the §4.18.1b
+    // token-depth extent"; not parsed), so a `</md>` inside a slot's string or template text does not
+    // close the body (`<md>a ${ "</md>" } b</md>`, as base read it); every other `</md>` does — one
+    // in a slot's code outside any string, or after a slot that never closes, is the close (§67.2: a
+    // `${` "with no balanced closing `}` before `</md>`" is E-MD-INTERP-UNCLOSED, phase 2 — the closer
+    // wins; "a literal `</md>` cannot appear in an `<md>` body"). One pass: each slot is lexed once and
+    // the scan resumes after it; at an unclosed slot it stops at the next close.
+    fn mdCloseAt(src: string, from: int) -> int {
+        let i: int = from;
+        for (;;) {
+            const c: int = rawCloseAt(src, i, "md");
+            const s: int = src.indexOf(interpOpen(), i);
+            if (c < 0 || s < 0 || c < s) return c;
+            const run: LexRun = lexFrom(src, s + 1, LexStop.Balanced);
+            const ts: PTok[] = toPToks(run.tokens);
+            if (run.end >= src.length || !slotClosedBy(ts, run.end)) return rawCloseAt(src, s, "md");
+            let k: int = c;
+            for (; k >= 0 && k < run.end; ) {
+                if (!inStringTok(ts, k)) return k;
+                k = rawCloseAt(src, k + 1, "md");
+            }
+            i = run.end;
+        }
+        return -1;
+    }
+
+    // The slot's balanced read ended on its own `}` (not at the end of the text).
+    fn slotClosedBy(ts: PTok[], end: int) -> boolean {
+        for (const x of ts) {
+            if (x.cls == TC.Punct && x.end == end) return tk(x, "}");
+        }
+        return false;
+    }
+
+    // Offset `at` lies inside a string's or a template chunk's text.
+    fn inStringTok(ts: PTok[], at: int) -> boolean {
+        for (const x of ts) {
+            if ((x.cls == TC.Str || x.cls == TC.TChunk) && x.start <= at && at < x.end) return true;
+        }
+        return false;
+    }
+
     fn finishMd(o: Opener, mp: MP) -> RElem {
         const start: int = mp.pos;
-        const close: int = rawCloseAt(mp.src, start, "md");
+        const close: int = mdCloseAt(mp.src, start);
         let end: int = close;
         if (close < 0) end = mp.src.length;
         let m: MP = mAt(mp, end);
@@ -15778,7 +15970,7 @@ ${
         if (close < 0) {
             m = mDiag(m, "E-CTX-001", "`<" + o.name + ">` is never closed — an `<md>` body is a text run to its `</md>` (§67.2: \"End of file before `</md>` is `E-CTX-001` against the opener\")", o.start, o.start + 1 + o.name.length);
         } else {
-            m = mAt(m, close + 5);
+            m = mAt(m, rawCloseEnd(m.src, close, "md"));
         }
         return elemFrom(o, kids, m);
     }
@@ -17492,6 +17684,7 @@ ${
         // s475 (#1762 review item 2): a bare condition may itself START with `(` —
         // `${ if (@ok) && @n > 0 { "y" } }` — so a `(` head is the parenthesized
         // head only when a `{` follows its `)` (bareHeadAt).
+        if (isWord(t, "lift") && peekAt(t, 1).cls == TC.Markup) return liftInterp(mp, tp, start);
         let r: RExpr = { e: { nid: t.nid, span: mkSpan(start, start), k: AExprK.Recovered }, tp: t };
         if (isWord(t, "if") && bareHeadAt(adv(t))) {
             r = parseValueIfExpr(t, true);
@@ -17503,6 +17696,22 @@ ${
         const m: MP = backToMarkup(mp, t);
         const n: ANode = { nid: m.nid, span: mkSpan(start, m.pos), k: ANodeK.Interp(r.e) };
         return { n: n, mp: mBump(m) };
+    }
+
+    // s490-parse-hygiene-r1 (#2423 review LOW-3) — a markup `${ … }` that OPENS with `lift <element>`
+    // (`<ul>${ lift <li>one</li>; lift <li>two</li>; }</ul>`, `${ lift <script src=@u></script>; }`):
+    // lifting markup outside a Tier-0 `for` (§17.4) is not in the bootstrap, and the block is a run of
+    // `lift` STATEMENTS, not the one expression an interpolation is read as here — read as one, each
+    // `;` and the next `lift` were a trailing-token cascade beside `lift` undeclared. Its statements
+    // are read as a statement block (parseBlock — terminators judged as in any block: each lifted element is parseLift's one named refusal, over
+    // the element; any other statement is read and reported as ever), and the node holds nothing.
+    fn liftInterp(mp: MP, tp: TP, start: int) -> RNodeOne {
+        const rb: RBlock = parseBlock(tp);                        // `tp` at the region's `{`
+        const t: TP = expectRegionEnd(rb.tp);
+        const m: MP = backToMarkup(mp, t);
+        const e: AExpr = { nid: m.nid, span: mkSpan(start, m.pos), k: AExprK.Recovered };
+        const n: ANode = { nid: m.nid + 1, span: mkSpan(start, m.pos), k: ANodeK.Interp(e) };
+        return { n: n, mp: mBump(mBump(m)) };
     }
 
     // s478 — at the first token inside a markup `${ … }`: the §42.2.3 guard
@@ -17766,28 +17975,42 @@ ${
     }
 
     // Report the element and skip past its `</script>` / `</style>` (the name
-    // matched case-insensitively, `>` immediately after it — impl#1's match),
+    // matched case-insensitively, optional whitespace before its `>`, rawCloseAt),
     // or to the end of the file.
     fn refuseScriptStyle(mp: MP) -> MP {
         const which: string = scriptStyleAt(mp);
         const start: int = mp.pos;
         const headEnd: int = start + 1 + which.length;
         const close: int = rawCloseAt(mp.src, headEnd, which);
-        const end: int = close < 0 ? mp.src.length : close + which.length + 3;
+        const end: int = close < 0 ? mp.src.length : rawCloseEnd(mp.src, close, which);
         if (which == "style") {
             return mDiag(mAt(mp, end), "E-STYLE-001", "<style> blocks are not supported in scrml. Use #{} for CSS (§4.17, §9.1).", start, headEnd);
         }
         return mDiag(mAt(mp, end), "E-SCRIPT-001", "<script> elements are not supported in scrml. Use " + interpOpen() + "...} for scrml logic; for genuine foreign JS, use the `_{...}` foreign-code block (§4.17, §23).", start, headEnd);
     }
 
+    // The first close tag `</name>` from `from` — the name ASCII case-insensitive and, s490-parse-hygiene-r1
+    // (#2423 review LOW-5), optional whitespace before its `>` (`</md >`, `</pre⏎>`: §4.17 "ASCII
+    // case-insensitive, optional whitespace before `>`"; §67.2 "`</md>` (ASCII case-insensitive, as
+    // §4.17)"). Shared by the raw-content bodies (`<pre>` / `<code>`, finishRaw), the `<md>` body
+    // (finishMd) and the refused `<script>` / `<style>` (refuseScriptStyle); rawCloseEnd is the offset
+    // just past its `>`.
     fn rawCloseAt(src: string, from: int, name: string) -> int {
         let i: int = src.indexOf("</", from);
         for (; i >= 0; ) {
-            const after: int = i + 2 + name.length;
-            if (src.substring(i + 2, after).toLowerCase() == name && src.substring(after, after + 1) == ">") return i;
+            if (src.substring(i + 2, i + 2 + name.length).toLowerCase() == name && rawCloseEnd(src, i, name) > 0) return i;
             i = src.indexOf("</", i + 1);
         }
         return -1;
+    }
+
+    // At `</name` (offset `at`): the offset just past the close tag's `>`, the whitespace before it
+    // skipped; 0 when no `>` follows the name and its whitespace (`</mdx>`, `</md x>`: not the close).
+    fn rawCloseEnd(src: string, at: int, name: string) -> int {
+        let k: int = at + 2 + name.length;
+        for (; k < src.length && isSpaceCh(src.substring(k, k + 1)); ) { k = k + 1; }
+        if (src.substring(k, k + 1) == ">") return k + 1;
+        return 0;
     }
 
     fn refusedNode(mp: MP, start: int) -> RNodeOne {
