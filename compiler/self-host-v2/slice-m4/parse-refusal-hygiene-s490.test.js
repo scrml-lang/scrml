@@ -269,6 +269,9 @@ describe("r1 MED-1 audit — an enum-subset refinement's extent is its call: one
     expect(es.map((d) => d.code)).not.toContain("E-PARAM-TYPE-REQUIRED");
     expect(es.map((d) => d.code)).not.toContain("E-BOOTSTRAP-REDECLARE");
   });
+  test("a `,` before anything but a name is the call's own text: `oneOf(.A, .B)` is refused whole, once", () => {
+    expect(shown(P(`${ROLE}\${\nfunction promote(r: Role oneOf(.Admin, .Editor)) -> int { return undeclaredQ; }\n}\n<p>x</p>`))).toEqual([UNS + "@Role oneOf(.Admin, .Editor)", "E-SCOPE-001@undeclaredQ"]);
+  });
   test("a body `{` at the call's depth is not the refinement's", () => {
     // red on the PR head: the refusal ran through the body's `}` and on to the end of the block
     const src = raw("r: Role oneOf([.Admin]");

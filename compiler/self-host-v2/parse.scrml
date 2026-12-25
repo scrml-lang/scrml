@@ -12204,7 +12204,7 @@ ${
     // word, `(`, ONE argument (§53.15.1 `oneOf([.V1, …])` — the bracketed list; any other argument, a
     // range `oneOf(.A .. .B)` included, is read to the same close), and the call's `)`. Inside the
     // argument `(` / `[` / `{` nest and close by kind. Where the structure breaks — at the call's depth
-    // a `,` (the parameter list's next entry: `oneOf([.A], n: int)`), a `;`, a `{` (a body: `oneOf([.A]
+    // a `,` before a name (the parameter list's next entry: `oneOf([.A], n: int)`), a `;`, a `{` (a body: `oneOf([.A]
     // { … }`), a `}` or `]`; anywhere a closer of the wrong kind (`oneOf([.A)` — that `)` may be the
     // parameter list's) or a `;`; or the end of the tokens — the close is not found and the refusal
     // ends just before that token, which is left to the parameter list's reader (fail closed).
@@ -12216,7 +12216,10 @@ ${
             if (x.cls == TC.End) return { end: j, closed: false };
             if (x.cls == TC.Punct) {
                 if (tk(x, ";")) return { end: j, closed: false };
-                if (open.length == 0 && (tk(x, ",") || tk(x, "{") || tk(x, "}") || tk(x, "]"))) return { end: j, closed: false };
+                // (a `,` before a NAME starts the parameter list's next entry — a parameter is a name, §7.5;
+                // one before anything else — `oneOf(.A, .B)` — is still the call's own text)
+                if (open.length == 0 && tk(x, ",") && isNameTok(peekAt(tpAtTok(tp, j), 1))) return { end: j, closed: false };
+                if (open.length == 0 && (tk(x, "{") || tk(x, "}") || tk(x, "]"))) return { end: j, closed: false };
                 if (open.length == 0 && tk(x, ")")) return { end: j + 1, closed: true };
                 if (tk(x, "(") || tk(x, "[") || tk(x, "{")) {
                     open = open.concat([x.text]);
