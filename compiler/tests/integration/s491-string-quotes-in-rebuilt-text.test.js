@@ -158,6 +158,11 @@ describe("a literal a C-style `for` header cannot carry is refused, client and s
     expect(errorsOf(clientSource(body))).toContain("E-CODEGEN-INVALID-LOGIC");
     expect(errorsOf(serverSource(body))).toContain("E-CODEGEN-INVALID-LOGIC");
   });
+  test("what that refusal advises is right, client and server", async () => {
+    const body = "const { a = `${\"$\" + \"{k}\"}` } = {}\nreturn a";
+    expect(await client(body)).toBe("${k}");
+    expect(await server(body)).toBe("${k}");
+  });
 });
 
 describe("a server call in a template of a C-style `for` head, in a `when` body, is awaited", () => {

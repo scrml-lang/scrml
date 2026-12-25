@@ -335,11 +335,11 @@ function joinedTokenText(t, prev, prev2) {
 }
 
 /** Refuse a literal that has no faithful spelling in rebuilt text (exit 0 with another value is worse). */
-function refuseRebuiltLiteral(t, what, errors, filePath) {
+function refuseRebuiltLiteral(t, what, errors, filePath, advice = "Give the value a name in a " +
+  "statement of its own before this one, and use that name here.") {
   errors.push(new TABError(
     "E-CODEGEN-INVALID-LOGIC",
-    `E-CODEGEN-INVALID-LOGIC: ${what}, which this compiler cannot carry through. Give the value a name in a ` +
-    "statement of its own before this one, and use that name here.",
+    `E-CODEGEN-INVALID-LOGIC: ${what}, which this compiler cannot carry through. ${advice}`,
     tokenSpan(t, filePath),
   ));
 }
@@ -365,7 +365,8 @@ function joinLogicTokens(toks, errors, filePath, textOf = joinedTokenText) {
   for (const t of toks) {
     if (t.kind === "COMMENT") continue;
     if (t.isTemplate && NESTED_ESCAPED_INTERPOLATION.test(t.text)) {
-      refuseRebuiltLiteral(t, "a template literal inside another one's `${…}` holds an escaped `\\${`", errors, filePath);
+      refuseRebuiltLiteral(t, "a template literal inside another one's `${…}` holds an escaped `$` or `{`", errors, filePath,
+        'Write that text as an ordinary string instead: `"$" + "{k}"` for the text `${k}`.');
     }
     const at = t.span?.line ?? line ?? 0;
     if (line !== null) out += at > line ? "\n" : " ";

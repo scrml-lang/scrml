@@ -59,13 +59,20 @@ Every finding was reproduced, and each held.
 - **Evidence:** the reviewer's `c1`-`c14`, `fz2`, `std`, `sec` on the base (2c54fa38a) and on this tree, and a new fuzz
   (backslashes, `\${`, escaped back-ticks, signs and `;` beside and inside `${…}`, tagged templates, regexes) at three
   seeds, 300 cases each. `fz2` + the new fuzz: 1,300 cases, 0 wrong. `sec`: 83 inputs, 0 bad. `std`: 27 shapes, no wrong password in.
-- **Compiles now and is still not right, each a defect the base has for the same program without a string or template**
-  (all the same at f711b1c14): a helper called only in a default or a head is not placed on the server
-  (`g-impl1-helper-called-in-destructuring-default-not-server-placed-s491`, blank value); a cell read only there does not
-  re-run the display (`g-impl1-cell-read-in-pattern-default-not-tracked-s491`); `is not` on an absent key in a `when` body
-  is false (reviewer case `when key tmpl neq`: the right password stays out).
+- **Compiles now and is still not right** (all the same at f711b1c14):
+  - A helper called only in a default or a head is not placed on the server: a blank value
+    (`g-impl1-helper-called-in-destructuring-default-not-server-placed-s491`). The base has it without a string or template too.
+  - A cell read only in a destructuring default does not re-run the display. The base has it for a bare `{ a = @n }` too.
+  - **Known limit of this PR, client display only:** a cell read only in a TEMPLATE in a C-style `for` head does not re-run
+    the display. `` for (let i = 0; `v${@role}` == "vadmin" && i < 1; i++) `` threw on the base; it now shows a value that is
+    stale after `@role` changes. This is not a defect the base showed: a head reading the cell without a template is tracked there.
+    Both: `g-impl1-cell-read-in-pattern-default-not-tracked-s491`.
+  - Reviewer case c4 [87] (`when key tmpl neq`): this PR writes the right key (`"true"`). The answer is wrong because of the
+    next statement, `if (@m["false"] is not)`: with a string-literal key, in an `if` in a `when` body, a missing key counts as
+    present, on the base too (`g-impl1-when-body-is-not-literal-key-null-only-s491`, HIGH). Here it kept the right password
+    out; the negated form fails open.
 - **Right on the base by accident, refused now:** `` @m[`${isOk(@pw)}`] = 1 `` and `` const { a = `${isOk(@pw)}` } `` in a client
   function (the server call was not seen; it is, and is refused), and `(0, isOk)(@pw)` in a head template.
 - Also filed: `g-impl1-for-head-unary-plus-closed-up-s491`, `g-impl1-component-function-destructuring-default-dropped-s491`.
   Resolved here, missed at first: `g-impl1-c-for-head-template-and-string-literals-mangled-s470`.
-- Tests: 99 pass; 16 of them fail on f711b1c14's `ast-builder.js`.
+- Tests: 100 pass; 16 of them fail on f711b1c14's `ast-builder.js`.
