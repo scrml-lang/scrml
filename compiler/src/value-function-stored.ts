@@ -351,7 +351,8 @@ function analyze(
     }
     return null;
   };
-  const declare = (b: Binding): void => { frames[frames.length - 1].set(b.name, b); };
+  // Not named `declare`: Bun 1.3.x erases a `declare(...)` statement from a .ts file (s491-no-declare-statement.test.js).
+  const declareName = (b: Binding): void => { frames[frames.length - 1].set(b.name, b); };
   const pushFrame = (): void => { frames.push(new Map()); };
   const popFrame = (): void => { if (frames.length > 1) frames.pop(); };
 
@@ -696,7 +697,7 @@ function analyze(
   }
   function inArm<T>(owner: object, names: string[], fn: () => T): T {
     pushFrame();
-    for (const n of names) declare(bindingFor(owner, n, "param"));
+    for (const n of names) declareName(bindingFor(owner, n, "param"));
     try { return fn(); } finally { popFrame(); }
   }
 
@@ -968,7 +969,7 @@ function analyze(
         b.name = n;
         if (isFunctionTypeAnnotation(pr.typeAnnotation)) setMayFn(b);
         if (dv && mayFn(dv)) setMayFn(b);
-        declare(b);
+        declareName(b);
         list.push(b);
         paramIndex.set(b, i);
       }
@@ -1259,7 +1260,7 @@ function analyze(
       if (r.kind === "function-decl" && typeof r.name === "string") {
         const b = bindingFor(r, r.name, "fn");
         b.fn = fnInfoFor(r);
-        declare(b);
+        declareName(b);
       }
       if (r.kind === "export-decl" && r.declaration && typeof r.declaration === "object") hoist([r.declaration]);
     }
@@ -1293,7 +1294,7 @@ function analyze(
         if (isFnExpr(ix)) b.fn = fnInfoFor(ix);
         else if (ix.kind === "ident" && typeof ix.name === "string") { const t = lookup(ix.name); if (t?.fn) b.fn = t.fn; }
       }
-      declare(b);
+      declareName(b);
       return;
     }
     // A destructuring pattern: each name may take a default.
@@ -1307,12 +1308,12 @@ function analyze(
         for (const n of boundNamesOf(it.bindName ?? it.name ?? it)) {
           const b = bindingFor(it, n, "value");
           if (dv && mayFn(dv)) setMayFn(b);
-          declare(b);
+          declareName(b);
         }
       }
       return;
     }
-    for (const n of boundNamesOf(nm)) declare(bindingFor(node, n, initKind(init)));
+    for (const n of boundNamesOf(nm)) declareName(bindingFor(node, n, initKind(init)));
   }
 
   function walkAny(v: unknown, at: ValueFnSpan): void {
@@ -1340,7 +1341,7 @@ function analyze(
           if (mayFn(ex.init)) setMayFn(b);
           if (isFnExpr(ex.init as Rec)) b.fn = fnInfoFor(ex.init as object);
           else if ((ex.init as Rec).kind === "ident") { const t = lookup(String((ex.init as Rec).name)); if (t?.fn) b.fn = t.fn; }
-          declare(b);
+          declareName(b);
           return;
         }
         break;
@@ -1349,7 +1350,7 @@ function analyze(
         if (typeof node.name === "string") {
           const b = bindingFor(node, node.name, "fn");
           b.fn = fnInfoFor(node);
-          declare(b);
+          declareName(b);
         }
         walkFunction(node, (node.params as unknown[] | undefined) ?? [], { stmts: Array.isArray(node.body) ? (node.body as unknown[]) : [] }, here);
         return;
@@ -1363,7 +1364,7 @@ function analyze(
           // `const xs = for (i of items) { lift () => pick(i) }` builds an array of what it lifts.
           const fe = node.forExpr as Rec;
           pushFrame();
-          for (const n of boundNamesOf(fe.variable)) declare(bindingFor(fe, n, "param"));
+          for (const n of boundNamesOf(fe.variable)) declareName(bindingFor(fe, n, "param"));
           for (const v of liftedValues(fe)) {
             if (mayFn(v)) report("The array this `for` lift builds", v, describe(v), here, null, CLOSURE_ARRAY_FIX);
           }
@@ -1411,7 +1412,7 @@ function analyze(
       }
       case "for-stmt": {
         pushFrame();
-        for (const n of boundNamesOf(node.variable)) declare(bindingFor(node, n, "param"));
+        for (const n of boundNamesOf(node.variable)) declareName(bindingFor(node, n, "param"));
         for (const k in node) {
           if (k === "span" || k === "variable") continue;
           const c = node[k];
@@ -1425,7 +1426,7 @@ function analyze(
         const names = new Set<string>();
         for (const n of (node.payloadBindings as unknown[] | undefined) ?? []) if (typeof n === "string") names.add(n);
         if (typeof node.binding === "string") names.add(node.binding);
-        for (const n of names) for (const bn of boundNamesOf(n)) declare(bindingFor(node, bn, "param"));
+        for (const n of names) for (const bn of boundNamesOf(n)) declareName(bindingFor(node, bn, "param"));
         walkAny(node.body, here);
         popFrame();
         return;
@@ -1436,7 +1437,7 @@ function analyze(
         if (cn) {
           pushFrame();
           const header = typeof cn.header === "string" ? cn.header.trim().replace(/^\(/, "").replace(/\)$/, "").trim() : "";
-          if (header) for (const n of boundNamesOf(header)) declare(bindingFor(cn, n, "param"));
+          if (header) for (const n of boundNamesOf(header)) declareName(bindingFor(cn, n, "param"));
           if (Array.isArray(cn.body)) walkStmts(cn.body as unknown[], here);
           popFrame();
         }
@@ -1448,7 +1449,7 @@ function analyze(
         const names: string[] = [];
         if (typeof node.asName === "string") names.push(node.asName);
         if (Array.isArray(node.asNames)) for (const n of node.asNames as unknown[]) if (typeof n === "string") names.push(n);
-        for (const n of names) for (const bn of boundNamesOf(n)) declare(bindingFor(node, bn, "param"));
+        for (const n of names) for (const bn of boundNamesOf(n)) declareName(bindingFor(node, bn, "param"));
         for (const k in node) {
           if (k === "span") continue;
           const c = node[k];
