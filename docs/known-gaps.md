@@ -7450,14 +7450,14 @@ throws on `.advance(.Go)`; an opener `effect=` reading `id` throws at page load;
 Seen in the state body (`_scrml_arm_data["k"]`) and in hooks, which since S491 run on a payload edge and work with `undefined`; message arms use the same resolver. `<Busy(id)>` works. §51.0.B.1: "The local name
 does NOT need to match the field name; the binding is position-determined".
 
-### g-user-fn-rename-ignores-shadowing-on-bun-1-3-s491 — on Bun 1.3.14 a local, parameter or payload binding named like a file-level function is replaced by the function: `<Busy(total)>` beside `function total` renders the function's source — `NEW S491; HIGH; open`
+### g-user-fn-rename-ignores-shadowing-on-bun-1-3-s491 — on Bun 1.3.14 a local, parameter or payload binding named like a file-level function is replaced by the function: `<Busy(total)>` beside `function total` renders the function's source — `NEW S491; HIGH; RESOLVED S491 (PR #2440)`
 
-<!-- @gap id=g-user-fn-rename-ignores-shadowing-on-bun-1-3-s491 sev=HIGH status=open locus=compiler/src/codegen/fn-name-rename.ts(the scope helper is a function named `declare`; Bun 1.3.14 drops every `declare(…);` call statement) prov=empirical:S491-happy-dom-runtime-probe-on-4c9a442ba(Bun-1.3.14-vs-1.4.3) -->
+<!-- @gap id=g-user-fn-rename-ignores-shadowing-on-bun-1-3-s491 sev=HIGH status=resolved resolved-by=PR#2440 locus=compiler/src/codegen/fn-name-rename.ts(the scope helper is a function named `declare`; Bun 1.3.14 drops every `declare(…);` call statement) prov=empirical:S491-happy-dom-runtime-probe-on-4c9a442ba(Bun-1.3.14-vs-1.4.3) -->
 
 `const declare = (a) => out.push(a); declare("x");` in a `.ts` file pushes nothing on Bun 1.3.14 and pushes "x" on 1.4.3. So on 1.3.14 no scope in the
 rename pass holds a name, and `renameUserFnRefsScoped("function h(total){ g(total); }")` returns `g(<encoded>)`. Silent, and not limited to engines; seen in
-state markup, message arms and engine hooks. All three are right on 1.4.3, which CI pins; `package.json` admits `>=1.3.13` (1.3.13 not tried). Fix
-direction: rename the helper. Other `declare(…)` helpers were seen by text search in `narrowing-write-set.ts`, `type-system.ts` and `value-function-stored.ts`, effect not measured.
+state markup, message arms and engine hooks. All three are right on 1.4.3, which CI pins; `package.json` admits `>=1.3.13` (1.3.13 not tried). PR #2440
+renamed the helpers in `fn-name-rename.ts`, `type-system.ts` and `value-function-stored.ts` and guards the name (`s491-no-declare-statement.test.js`).
 
 ### g-engine-hooks-write-cycle-overflows-s491 — two hooks that send each other's state back overflow the stack and freeze the engine's display; nothing is reported at compile time — `NEW S491; LOW; open`
 
@@ -37044,3 +37044,54 @@ Seen in the emitted text (`(n?.a)()` likewise emits `n?.a()`). The two differ on
 ### g-impl1-exponent-left-operand-unary-form-refused-s491 — impl#1: `s(n) ** 2` with `s` a server function, and `(a != b) ** 2`, are refused with E-CODEGEN-INVALID-LOGIC — `NEW S491 (lane s491-equality-operand-parens); LOW; open`
 
 Loud, not silent: the left operand is printed `await _scrml_fetch_s(n) ** 2` or `!_scrml_structural_eq(a, b) ** 2`, and JavaScript allows no unary form there without parentheses. Workaround: name the value first.
+
+<!-- @gap id=g-impl1-function-named-like-enum-handler-throws-s491 sev=HIGH status=open locus=compiler/src/codegen/fn-name-rename.ts(a free call `Phase(…)` in a handler is not renamed when a top-level `const Phase` / `Phase_toEnum` / `Phase_variants` is emitted)+compiler/src/symbol-table.ts(no duplicate report for a type beside a function of its name) prov=review:#2440;empirical:S491-compile-on-735f69268 -->
+### g-impl1-function-named-like-enum-handler-throws-s491 — impl#1: a function named like the program's own enum, or like its generated tables, compiles clean and its handler throws `… is not a function` — `NEW S491 (review of PR #2440); HIGH; open`
+
+`type Phase:enum = { Idle, Busy }` beside `function Phase(a) { return a + 1 }` and `onclick=${ @n = Phase(1) }`: exit 0, no diagnostic. The function is emitted as `_scrml_Phase_3`, the handler calls `Phase(1)`, which is the enum table. The same for `function Phase_toEnum` and `function Phase_variants`. Two cases: a function with the type's own name should be refused (the E-SCOPE-010 row lists "a type beside a function of its name"); the two table names are legal, so that is an output name collision. Workaround: rename the function.
+
+<!-- @gap id=g-impl1-unsigned-shift-lexed-as-two-operators-s491 sev=LOW status=open locus=compiler/src/tokenizer.ts(`>>>` read as `>>` `>`; not traced further) prov=lane:s491;empirical:S491-compile-on-e485de7b3 -->
+### g-impl1-unsigned-shift-lexed-as-two-operators-s491 — impl#1: `a >>> 2` in a function is emitted `a >> > 2` and refused with E-CODEGEN-INVALID-LOGIC — `NEW S491; LOW; open`
+
+Loud. `function f(a) { return a >>> 2 }` is enough.
+
+<!-- @gap id=g-impl1-arrow-object-literal-member-loses-parens-s491 sev=LOW status=open locus=compiler/src/codegen/emit-expr.ts(an arrow whose expression body starts with a parenthesised object literal and goes on, `({ … }).a`; not traced) prov=lane:s491;empirical:S491-compile-on-e485de7b3 -->
+### g-impl1-arrow-object-literal-member-loses-parens-s491 — impl#1: `(a) => ({ a: a }).a` is emitted `(a) => {a: a}.a` and refused with E-CODEGEN-INVALID-LOGIC — `NEW S491; LOW; open`
+
+Loud in the shape measured. Workaround: name the object first, or use a block body.
+
+<!-- @gap id=g-impl1-cell-write-in-sequence-swallows-next-operand-s491 sev=LOW status=open locus=searched:compiler/src/codegen(the text path that lowers `@n = …` inside a parenthesised sequence reads on past the `,`) prov=lane:s491;empirical:S491-compile-on-e485de7b3 -->
+### g-impl1-cell-write-in-sequence-swallows-next-operand-s491 — impl#1: `(@n = 1, @m = 5)` in a block arrow is emitted `set("n", 1, get("m") = 5)` and refused with E-CODEGEN-INVALID-LOGIC — `NEW S491; LOW; open`
+
+Loud when the second operand is a write. When it is a plain value the emitted text is `set("n", 1, X)`, which is valid JavaScript, so `X` is evaluated and the value of the sequence is lost; that form was seen in emitted text only. Workaround: two statements.
+
+<!-- @gap id=g-impl1-map-bracket-read-raw-outside-functions-s491 sev=HIGH status=open locus=searched:compiler/src/codegen(the text path of `if=` / `show=` / `class:` / rows / handlers / `when` bodies emits `get("bans")["u1"]`; a named function uses `_scrml_map_get`) prov=review:#2437;empirical:S491-compile-on-e485de7b3;spec:§59.6 -->
+### g-impl1-map-bracket-read-raw-outside-functions-s491 — impl#1: outside a named function a typed map's `@m[k]` is a raw property read, always undefined, so a present key counts as missing — `NEW S491 (review of PR #2437); HIGH; open; fail-open`
+
+`<bans>: [string: string] = ["u1": "spam"]` with `if=(@bans["u1"] is not)`: the element shows although `u1` is banned. Exit 0, no diagnostic. The same in `show=` and `class:` (compiled by the PA), and per the review in `<each>` rows and their handlers, arrow handlers, `<onTransition>`, timers, and for `!@bans["u1"]` in a `when` body. SPEC §59.6: a present key yields its value. Workaround: do the check in a named function and call that. PR #2437 (draft) carries a fuller host list under this id.
+
+<!-- @gap id=g-impl1-template-method-chain-drops-rest-of-initializer-s491 sev=HIGH status=open locus=searched:compiler/src(a `const` initializer that starts with a template holding `${…}` followed by `.method(…)`; not traced) prov=review:#2437;empirical:S491-compile-on-e485de7b3 -->
+### g-impl1-template-method-chain-drops-rest-of-initializer-s491 — impl#1: an initializer that starts with a `${…}` template and goes on with a method call keeps only the template; the rest of the condition is dropped silently — `NEW S491 (review of PR #2437); HIGH; open; fail-open`
+
+In a function, ``const y = `a${@u}:b`.split(":")[5] is not && @bans["u1"] != "spam"`` is emitted as ``const y = `a${…}:b`;``, always truthy, so the check after it is gone. Exit 0, no diagnostic. A comparison without a method call (`` `a${@u}` == "zz" && … ``) is right. Workaround: put the template in its own `const` first.
+
+<!-- @gap id=g-impl1-regex-quote-in-template-interp-drops-following-code-s491 sev=HIGH status=open locus=searched:compiler/src/ast-builder.js+compiler/src/tokenizer.ts(the reading of a template literal's `${…}` that holds a regex with a quote; not traced) prov=review:#2425;lane:s491-brace-in-string;spec:§7.2 -->
+### g-impl1-regex-quote-in-template-interp-drops-following-code-s491 — impl#1: a regex holding a quote inside a template interpolation silently drops the statements after it — `NEW S491 (review of PR #2425); HIGH; open`
+
+```scrml
+<program>
+function f(a) {
+  let v = `x ${a.replace(/"/g, "")} y`
+  let w = 2
+  return a
+}
+<div>${f("q")}</div>
+</program>
+```
+
+Exit 0, no error; the emitted body of `f` is only `let v = …`: `let w` and `return a` are gone, so `f` returns undefined. Reproduced on bcb63dc95 and e485de7b3. `/[{}]/g` in the same place is fine; a regex with one unpaired brace is refused by the block splitter (E-CTX-003 / E-CTX-001) and would drop code the same way if it were not. SPEC §7.2: the content is JavaScript. Workaround: do the `replace` in its own statement. PR #2425 keeps its second reading away from this shape, so it does not newly reach it. Related, loud: a regex holding a quote right after a control head's `)` (`if (a) /["x]/.test(a)`) followed by an array of calls and strings can fail with E-CODEGEN-INVALID-LOGIC.
+
+<!-- @gap id=g-impl1-template-escaped-backslash-dropped-s491 sev=HIGH status=open locus=searched:compiler/src(template literal re-emission; not traced) prov=lane:s491-brace-in-string;spec:§7.2 -->
+### g-impl1-template-escaped-backslash-dropped-s491 — impl#1: an escaped backslash in a template literal loses one backslash, so the value changes silently — `NEW S491 (found by the PR #2425 compile-and-run fuzz); HIGH; open`
+
+`function f(a) { return `a\\zb` }` in a `<program>` body is emitted as `` return `a\zb`; ``: the value is `azb`, not `a\zb` (and `\\n` becomes a newline). Exit 0, no diagnostic. Reproduced on bcb63dc95; the same text in a `"…"` string is right. Distinct from `g-impl1-logic-string-identity-escape-keeps-backslash-s490` (quoted strings, a backslash kept). SPEC §7.2. Workaround: a `"…"` string.

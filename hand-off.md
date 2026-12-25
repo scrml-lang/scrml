@@ -7,6 +7,11 @@
 > - Briefs: `~/.cache/scrml/review/s489-briefs/` (lane `*-full.md`, review `rev-*.md`, `common-rules.md`). Lane/review artifacts: `~/.cache/scrml/review/s489-*/`.
 > - Delta-log through [4380]-ish: `handOffs/delta-log.md` (`bun scripts/delta-lint.ts`).
 
+## ⏭ NEXT-SESSION PICKUP
+
+- **peter:** S491 wrapped 2026-12-25 beside a live S490. Start from `handOffs/hand-off-491.md` (its own PICKUP block): finish #2436, then the raw typed-map reads, then #2437; #2441 follows #2436.
+- **bryan:** S490 was live at this edit and writes its own hand-off. Until then this file is the S489 text below; the S490 board entry in scrml-support is newer.
+
 ## 0. Where things stand
 - **Policy holds.** Bootstrap only (`compiler/self-host-v2/`). impl#1 frozen except ruled carve-outs; `scrml fix` (`compiler/src/commands/fix-s66.js`) under S480 Track M. No `--no-verify` (S485 grant expired 12-10). S239 adversarial review on every compiler-source round.
 - **Bootstrap conformance:** PASS 1032 · FAIL 44 · NOT-TWINNED 557 · UNSUPPORTED 469 · CRASH 0 (post-#2391). Exact number: bot-regenerated `docs/bootstrap-conformance.md`.
