@@ -18443,6 +18443,14 @@ ${
     //     tape method JavaScript's `undefined`, which scrml has no value for).
     //   - What the body may hold is lamBodyCheck's: the statements whose meaning inside a
     //     closure the bootstrap builds; everything else refused by name.
+    // s490 (lane s490-analyze-fn-param-set; #2422 r1 review LOW-A) — where a lambda's parameter is reported: the
+    // parameter, where the parser gave it a span; the lambda where it gave none (a bare block arrow's
+    // `(a) => { … }` parameter carries a zero-width span at `(`) — as eachNameSpan falls back to its element.
+    fn lamParamSpan(p: AParam, lam: AExpr) -> ASpan {
+        if (p.span.end > p.span.start) return p.span;
+        return lam.span;
+    }
+
     fn resolveBlockLambda(env: Env, lam: AExpr, body: ABlock, ty: Type | not, want: Type | not, st0: AS) -> RX {
         let st: AS = st0;
         let env2: Env = withLam(sealEvent(env));     // s478 (s478-boot-fn-values); s489 lane s489-analyze-i: a lambda body
@@ -18450,11 +18458,11 @@ ${
         const fte: TypeEnv = teAt(env.g.te, env.file);
         const via: boolean = lambdaViaFunction(lam);
         for (const p of lambdaAParams(lam)) {
-            const rs: RSym = mint(bindingName(st, env.file, p.span, p.name), p.name);   // s490 r1 (NIT-1): at the parameter
+            const rs: RSym = mint(bindingName(st, env.file, lamParamSpan(p, lam), p.name), p.name);   // s490 r1 (NIT-1): at the parameter (LOW-A: the lambda where it has no span)
             st = rs.st;
             syms = syms.concat([rs.s]);
             let pty: Type | not = ty;
-            if (p.lin) st = addDiag(st, env.file, p.span, "E-BOOTSTRAP-UNSUPPORTED", "a `lin` parameter on a function expression is not in the bootstrap (INTERIM) — §35.2.1 allows it; the bootstrap does not count a closure's own `lin` parameters. Drop `lin`");
+            if (p.lin) st = addDiag(st, env.file, lamParamSpan(p, lam), "E-BOOTSTRAP-UNSUPPORTED", "a `lin` parameter on a function expression is not in the bootstrap (INTERIM) — §35.2.1 allows it; the bootstrap does not count a closure's own `lin` parameters. Drop `lin`");
             const at: AType | not = p.ty;
             if (via && at is not) {
                 st = addDiag(st, env.file, p.span, "E-PARAM-TYPE-REQUIRED", "the parameter `" + p.name + "` of this function expression has no type — every parameter of a `function` declaration or expression carries `: T` (§7.5, S469): write `" + p.name + ": Type`, or write the callback as an arrow `(" + p.name + ") => { … }`, whose parameters a tape method types (§7.5)");
@@ -18564,7 +18572,7 @@ ${
             let pspan: ASpan = lam.span;
             if (i < ps.length) {
                 at = ps[i].ty;
-                pspan = ps[i].span;
+                pspan = lamParamSpan(ps[i], lam);     // s490 LOW-A: never a zero-width span
                 if (ps[i].lin) st = addDiag(st, env.file, pspan, "E-BOOTSTRAP-UNSUPPORTED", "a `lin` parameter on a function value is not in the bootstrap (INTERIM) — §35.2.1 allows it; the bootstrap does not count a closure's own `lin` parameters, and a function type carries no `lin`. Drop `lin`");
             }
             let pty: Type | not = not;
