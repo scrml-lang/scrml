@@ -18,3 +18,11 @@
 - finding 4: neutral advice. `${"{"}` for text is refused in `fallback=`, `renders`, `:let` and snippet bodies, so the message names `${"\x7b"}`, which compiles in all nine body kinds
 - finding 5: ledger corrected and two gaps filed. finding 6: PR body
 - still silent in an arm, all pre-existing and filed: a lone brace in a string in an attribute value; a `{` in text with a later partner; `a < b`; control-flow text in `<pre>`
+
+## r2 (stop rule, on top of 89c11157f)
+- the `<match>` arm reporting is out: `_isPlainHtml` refused arms that main emits complete (`<p>a { x</p><b class = "x">T</b>`). `arm-body-reader.ts`, `emit-match.ts` and the arm limb of `ast-builder.js` equal 34201ed8d again. An `<each>` inside an arm still reports
+- proof, new head against 34201ed8d and 89c11157f, diagnostics and output compared exactly: arm fuzz 5,600 all equal to main; the reviewer's 6,022 programs: each equals main (arm bodies) or 89c11157f (everything else), none differs from both; 106 match files equal to main apart from differences caused by the tree path
+- the arm loss is filed as g-match-arm-content-silently-lost-s491 with the false-refusal shapes
+- g-impl1-attr-brace-string-…: the trigger was wrong (any later `}`, not only one before a `/>`); corrected after reproducing
+- two gaps filed (`}` in an interpolated string in an arm; `//` after a lone `{`), one shape added to g-sym-match-walk-skips-rows-and-chain-branches-s469
+- not reproduced as briefed: `<p>${"a } b"}K</p>` is wrong only in a native-read arm. The top level and rows show it correctly; a row has the defect with a backtick template

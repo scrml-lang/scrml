@@ -19126,6 +19126,10 @@ brief (the opener IS a chain member — its `else` is consumed — so the chain-
 `.Active`). Found while landing the round-2 arm-gate refusal, which therefore runs in codegen `buildMatchArms`
 instead. Widening the walk will surface newly-firing diagnostics in rows (corpus differential owed).
 
+**S491 — the same skip hides a match that could not be read at all.** `<A><b>${"<b>"}KEEP</b></>` (a tag in a string, which the
+arm scanner counts as an element) is E-MATCH-PARSE-001 + E-MATCH-NOT-EXHAUSTIVE at the top level. In an `<each>` row or an `if=`
+chain branch the same `<match>` compiles at exit 0 and the whole match, every arm, is missing from the output. Executed at 34201ed8d.
+
 <!-- @gap id=g-form-if-remount-runaway-s469 sev=LOW status=open locus=searched:compiler/src/runtime-template.js(_scrml_if_rewire / _scrml_nav_rewire / _scrml_mount_template)—not-traced prov=empirical:S469-s469-structural-else-guard-round-2(executed-under-happy-dom) -->
 ### g-form-if-remount-runaway-s469 — `<form if=@n>` (or a `<form>` chain branch) re-mounts itself thousands of times when the gate opens: ~7,400 copies within 5 ms in happy-dom, then a stack overflow — `NEW S469; LOW; open`
 
@@ -29762,19 +29766,81 @@ The click throws a `TypeError` from the `.insert` call. This happens with a sing
 
 <!-- @gap id=g-button-vanishes-when-row-handler-contains-json-parse-brace sev=MED status=narrowed narrowed-by=s491-each-brace-in-handler-string locus=compiler/src/block-splitter.js(scanAttributes — a `${…}` / `{…}` attribute value counts every brace)+compiler/src/tokenizer.ts(tokenizeAttributes counts them again)+compiler/native-parser(markup `${…}` in a match arm) prov=review:S446-multistmt;empirical:s491-each-brace-in-handler-string -->
 
-**S491 — an element left open this way is no longer dropped silently.** Cause: an `<each>` body is cut out as raw text and split again (`ast-builder.js`, the each-block limb), and the errors of that second split were dropped, so the unclosed element and everything around it was missing at exit 0. `unreadBodyErrors` now reports an element the splitter could not close, a `:`-shorthand body dropped by a `/>`, and tags or `${…}` read as text after an unclosed `{`, in: an `<each>` body (also nested, in `<empty>`, a component, an engine state, slot content), a `<match>` arm, a component body on the live path, a snippet lambda, a `<column :let>` slot, an error-boundary `fallback=` / `renders` template. A body that recovers with every element kept (a stray `}`, a mismatched closer) is accepted as before. A `<match>` arm is judged by the parse codegen lowers (`bareArmBodyRoute` in `arm-body-reader.ts`: the builder's own, a splitter re-parse, or the native parser), and plain HTML read as text there still shows, so it is accepted. **Not reported, because the splitter itself reports nothing:** the loss in [[g-impl1-attr-brace-string-swallows-text-to-inferred-closer-s491]], `a < b` text ([[g-lt-space-text-silently-lost-in-split-bodies-s491]]), control-flow text in a `<pre>` ([[g-raw-body-control-flow-text-silently-lost-in-split-bodies-s491]]), and a `{` in text with a later partner ([[g-bare-brace-in-markup-text-swallows-child-elements-and-interpolations-as-literal-text]]). Test: `compiler/tests/unit/each-body-unread-s491.test.js` (38 of its 70 tests fail on 34201ed8d, all pass after).
+**S491 — an element left open this way is no longer dropped silently.** Cause: an `<each>` body is cut out as raw text and split again (`ast-builder.js`, the each-block limb), and the errors of that second split were dropped, so the unclosed element and everything around it was missing at exit 0. `unreadBodyErrors` now reports an element the splitter could not close, a `:`-shorthand body dropped by a `/>`, and tags or `${…}` read as text after an unclosed `{`, in: an `<each>` body (also nested, in `<empty>`, a component, an engine state, slot content, a `<match>` arm), a component body on the live path, a snippet lambda, a `<column :let>` slot, an error-boundary `fallback=` / `renders` template. A body that recovers with every element kept (a stray `}`, a mismatched closer) is accepted as before. The body of a `<match>` arm itself is not covered: [[g-match-arm-content-silently-lost-s491]]. **Not reported, because the splitter itself reports nothing:** the loss in [[g-impl1-attr-brace-string-swallows-text-to-inferred-closer-s491]], `a < b` text ([[g-lt-space-text-silently-lost-in-split-bodies-s491]]), control-flow text in a `<pre>` ([[g-raw-body-control-flow-text-silently-lost-in-split-bodies-s491]]), and a `{` in text with a later partner ([[g-bare-brace-in-markup-text-swallows-child-elements-and-interpolations-as-literal-text]]). Test: `compiler/tests/unit/each-body-unread-s491.test.js` (24 of its 44 tests fail on 34201ed8d, all pass after).
 
 **Left:** the program is correct and is still refused, as it already was at the top level. In a `<match>` arm the refusal of the handler form is `E-CODEGEN-INVALID-LOGIC` with no position. Workaround, named in the message: `\x7b` for `{`, `\x7d` for `}`. Making it compile needs the splitter, the attribute tokenizer and the native parser to agree on where a string ends; PR #2425 records what happens when only one of them changes.
 
-### g-impl1-attr-brace-string-swallows-text-to-inferred-closer-s491 — a lone `{` in a string in a braced attribute value runs on to a later `}`; if the next `>` after that belongs to a `/>`, everything between is dropped at exit 0, following sibling elements included — `NEW S491; HIGH; open (silent)`
+### g-impl1-attr-brace-string-swallows-text-to-inferred-closer-s491 — a lone `{` in a string in a braced attribute value runs on to any later `}`, and everything between is dropped; silent at exit 0 whenever a later closer happens to close the element — `NEW S491; HIGH; open (silent)`
 
-<!-- @gap id=g-impl1-attr-brace-string-swallows-text-to-inferred-closer-s491 sev=HIGH status=open locus=searched:compiler/src/block-splitter.js(scanAttributes — the value runs on to a later `}`, then the next `/>` ends the opener as self-closing)—not-traced prov=empirical:s491-each-brace-in-handler-string;review:PR-2432-r1 -->
+<!-- @gap id=g-impl1-attr-brace-string-swallows-text-to-inferred-closer-s491 sev=HIGH status=open locus=searched:compiler/src/block-splitter.js(scanAttributes — the value runs on to a later `}`, then the next `>` ends the opener)—not-traced prov=empirical:s491-each-brace-in-handler-string;review:PR-2432-r1 -->
 
-`<div><button onclick=${() => f("{")}>A</button><i>B</i><input onclick=${() => f("}")}/></div>` compiles at exit 0 and emits `<div><button …></button></div>`: the texts `A` and `B`, the `<i>` and the `<input>` are gone. No `</>` is needed. (The id says "inferred closer" because the first case found was `<b onclick=${() => @s = "a {"}>QQ } </>`, where the `/>` is the end of `</>`.)
+Two ordinary buttons are enough:
 
-**Trigger:** a lone `{` in a string in a `${…}` / `{…}` attribute value, then any later `}` (in text, or in another element's attribute), where the first `>` after that `}` belongs to a `/>` or `</>`. If an ordinary `>` comes first, an element stays open and the program is refused. **A void element needs no `}`:** `<b>x</b><input onclick=${() => f("{")}/><i>y</i>` directly in an `<each>` body loses everything after the `<input>`, silently; at the top level that shape is refused. The call form `onclick=f("{")` is not affected.
+```scrml
+<div><each in=@rows as r><button onclick=${ @s = "{" }>A</button><button onclick=${ @s = "}" }>B</button></each></div>
+```
 
-**Reach (executed at 34201ed8d, unchanged by PR #2432):** the top level, an `<each>` row, and a `<match>` arm with a component are silent. A `<match>` arm without one is refused as `E-CODEGEN-INVALID-LOGIC`. The splitter reports nothing here, so there is no error to forward. Fix direction: as the entry above (a string's braces must not count), or refuse an opener whose `${…}` value ran past a `<`.
+This compiles at exit 0 and emits ONE button per row, labelled `B`, whose handler sets `"{"`. The text `A` and the second handler are gone. The arrow form (`onclick=${() => f("{")}`) does the same at the top level.
+
+**Trigger:** a lone `{` in a string in a `${…}` / `{…}` attribute value, then any later `}`: in text, or in another element's attribute. The opener then ends at the next `>`. **It is silent whenever a later closer happens to close the swallowed element**: `</button>` of the next button, a `</>`, or a `/>` (`<button onclick=${() => f("{")}>A</button><i>B</i><input onclick=${() => f("}")}/>` emits one empty button). If nothing closes it, the program is refused. In an `<each>` row a mismatched closer is enough (`…</button><a onclick=${() => f("}")}>B</a>` is silent there and E-CTX-001 at the top level). **A void element needs no `}`:** `<b>x</b><input onclick=${() => f("{")}/><i>y</i>` directly in an `<each>` body loses everything after the `<input>`, silently; at the top level that shape is refused. The call form `onclick=f("{")` is not affected. (The id says "inferred closer" because the first case found ended at a `</>`.)
+
+**Reach (executed at 34201ed8d, unchanged by PR #2432), for the two buttons:**
+
+| | `${ @s = "{" }` | `${() => f("{")}` |
+|---|---|---|
+| top level | E-CODEGEN-INVALID-LOGIC | silent |
+| `<each>` row | silent | silent |
+| `<match>` arm with a component | E-CODEGEN-INVALID-LOGIC | silent |
+| `<match>` arm without one | E-CODEGEN-INVALID-LOGIC | E-CODEGEN-INVALID-LOGIC |
+
+The splitter reports nothing here, so there is no error to forward. Fix direction: as the entry above (a string's braces must not count), or refuse an opener whose `${…}` value ran past a `<`.
+
+### g-match-arm-content-silently-lost-s491 — an unclosed or unread piece of a `<match>` arm body disappears, or is shown as source, at exit 0 — `NEW S491; HIGH; open (silent)`
+
+<!-- @gap id=g-match-arm-content-silently-lost-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-match.ts(renderArmBodyHtml — lowers an arm from one of three parses)+compiler/src/ast-builder.js(the `<match>` limb drops the splitter errors of the arm re-splits)+compiler/native-parser(an unclosed `${` / `#{` ends the arm with no error) prov=empirical:s491-each-brace-in-handler-string;review:PR-2432-r1 -->
+
+An arm body is lowered from one of three parses: the builder's own (an arm with a component or `formFor`), a second split (an arm with `<each>` or `<md>`), or the native parser. None of them reports what it could not read. Executed at 34201ed8d as `<match for=K on=@k><A>BODY</><B><i>z</i></></match>`, all exit 0:
+
+| BODY | emitted for the arm |
+|---|---|
+| `${"a { b"}KEEP` | nothing |
+| `<p>${"a { b"}KEEP</p><button onclick=f("}")>x</button>` | `<p></p>` |
+| `<p>KEEP #{ x</p>` | `<p>KEEP </p>` |
+| `<i>one</i><!-- was <Card/> --><p>two { b</p>` | `<i>one</i>` |
+| `<!-- <md> --><p>two { b</p>`, the same with `<!-- <each> -->` | nothing |
+| `<Card/><p>a { b</p>` | the component only |
+| `<p><Card/> a { b</p>` | the component as a raw `<Card></Card>` tag |
+| `<p>a { b ${@s}</p>` | the source text `${@s}` |
+| `<p>a</p>/* <form> <each> */` | `<p>a</p>/* ` |
+| `${"!{"}` before an `<each>` | nothing, the `<each>` included |
+
+An `<each>` body inside an arm does report (PR #2432). `match-arm-comment-angle-bracket-opacity.test.js` and `whole-error-binder-escapes-s470.test.js` each hold one program of this kind and expect no diagnostic; a fix changes both.
+
+**Trap for the next attempt.** The splitter's "unclosed" error is not proof of loss in an arm: the native parser recovers, and plain HTML read as text after a lone `{` still shows, because an arm's text goes into `innerHTML`. All of these are complete at 34201ed8d and must stay accepted:
+
+- `<!-- <X/> --><p>${"a { b"}KEEP</p>`
+- `<md-icon>x</md-icon><p>a { b</p>`
+- `<p title="<Name >">a { b</p>`
+- `<p>keep { b</p> } <b></b>`
+- `/* <form> */<p>keep</p>`
+- `<Card/> a { <b class="x">keep</b>`
+- `<p>a { b</p><svg viewBox="0 0 1 1"><path d=""/></svg>`
+- `<p>a { x</p><b class = "x">T</b>`
+- `<p>a { x</p><my-el some_attr="x">T</my-el>`
+
+A reporting attempt is at 89c11157f, in the history of PR #2432. It judged the parse that codegen lowers and guessed from the text whether the rest was plain HTML. The guess refused the last two shapes above, so it was removed. Fix direction: make the arm parses read these bodies, rather than classify the text they left.
+
+### g-match-arm-close-brace-in-interpolated-string-ends-it-s491 — `<p>${"a } b"}K</p>` in a `<match>` arm shows `a  b"}K` at exit 0 — `NEW S491; MED; open (silent)`
+
+<!-- @gap id=g-match-arm-close-brace-in-interpolated-string-ends-it-s491 sev=MED status=open locus=searched:compiler/native-parser(markup `${…}` in an arm ends at the first `}`, also inside a string)—not-traced prov=review:PR-2432-r1;empirical:s491-each-brace-in-handler-string -->
+
+The `}` inside the string ends the interpolation, and the rest of the string is shown as text. Executed at 34201ed8d, unchanged by PR #2432. Only an arm without a component is affected with a quoted string. At the top level, in an `<each>` row and in an arm with a component the same line shows `a } bK` (F14, fixed S438). **A backtick template has the same defect in an `<each>` row:** ``<p>${`a } b`}K</p>`` emits the text `` b`}K`` there, silently, and is refused (E-CTX-001) at the top level. The `{` form in an arm is [[g-match-arm-content-silently-lost-s491]]. Workaround: `\x7d`.
+
+### g-line-comment-after-lone-brace-shown-on-page-s491 — a `//` comment in markup text after a lone `{` is shown on the page — `NEW S491; LOW; open (silent)`
+
+<!-- @gap id=g-line-comment-after-lone-brace-shown-on-page-s491 sev=LOW status=open locus=compiler/src/block-splitter.js(the `//` branch is skipped while orphanBraceDepth > 0) prov=review:PR-2432-r1;empirical:s491-each-brace-in-handler-string -->
+
+`<p>a { b`, then a line `// NOTE here`, then `K }</p>` emits the line `// NOTE here` as page text at the top level, in an `<each>` row and in a `<match>` arm, at exit 0. Without the `{` the comment is removed. If the `{` never closes, the top level and (since PR #2432) an `<each>` row refuse the program; an arm without a component still shows the comment. Executed at 34201ed8d. Same counter as [[g-bare-brace-in-markup-text-swallows-child-elements-and-interpolations-as-literal-text]]; a fix there should close this.
 
 ### g-lt-space-text-silently-lost-in-split-bodies-s491 — `<p>a < b KEEP</p>` in a `<match>` arm or an `<each>` row loses the text from `< b` on, at exit 0 — `NEW S491; MED; open (silent)`
 
