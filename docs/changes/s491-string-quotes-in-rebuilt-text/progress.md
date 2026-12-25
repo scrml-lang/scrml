@@ -38,3 +38,34 @@
 - 337 test files run locally; the files with a failure fail the same tests on the base source.
 - Not fixed, by choice: `@set(…)`, a type field's text, a computed duration (see the table).
 - CI (PR #2433, first run): `security-failable-pack` pinned "22 H1 default literal key" (`{ a = x["variant"] }`) as PASS-DENY / PASS-500 because of this defect. It is PASS on all four sides now: wrong password rejected, right one logs in. Re-pinned.
+
+## Fix round r1 (reviewed head f711b1c14; brief: BRIEF-r1.md)
+
+Every finding was reproduced, and each held.
+
+- **Taken out:** the template change in validator arguments and in `default=`. Both read as on the base again (this
+  replaces "fixed" in the two table rows above). Filed: `g-impl1-validator-template-argument-not-evaluated-s491`,
+  `g-impl1-default-attr-template-stored-as-text-s491`.
+- **Lone template index key:** a live `${` is decided by `rawTemplateHasInterpolation` (existing, escape-aware).
+- **C-style `for` heads:** `cForHeaderText`. A regex, a tagged template or a template with a live `${…}` that the header
+  readers would cut (`;` in clause 1 or 2) or change (`+ +` / `- -` in clause 1 or 3; the readers' own two regexes
+  decide) is refused, `E-CODEGEN-INVALID-LOGIC`. In a clause where the reader does not touch it, it is carried and right.
+  A `;` in a regex was rewritten as `\x3b` before; that changed `.source`, so it is refused now, as on the base.
+- **Found while probing, same class:** a template with no live `${…}` was put back with back-ticks, and the emitter
+  then made its escaped `\${` live (`g-template-literal-escaped-delimiter-mislowered`): `` const { a = `\${k}` } = {} ``
+  was refused on the base and gave `7` at f711b1c14. It is a string literal, so it is written as one now; `` \` `` and
+  `\\` in it, refused before, are right too. The same escape in a template NESTED in a `${…}` goes live in a server
+  function and has no safe spelling here, so it is refused in every rebuilt expression.
+- **Evidence:** the reviewer's `c1`-`c14`, `fz2`, `std`, `sec` on the base (2c54fa38a) and on this tree, and a new fuzz
+  (backslashes, `\${`, escaped back-ticks, signs and `;` beside and inside `${…}`, tagged templates, regexes) at three
+  seeds, 300 cases each. `fz2` + the new fuzz: 1,300 cases, 0 wrong. `sec`: 83 inputs, 0 bad. `std`: 27 shapes, no wrong password in.
+- **Compiles now and is still not right, each a defect the base has for the same program without a string or template**
+  (all the same at f711b1c14): a helper called only in a default or a head is not placed on the server
+  (`g-impl1-helper-called-in-destructuring-default-not-server-placed-s491`, blank value); a cell read only there does not
+  re-run the display (`g-impl1-cell-read-in-pattern-default-not-tracked-s491`); `is not` on an absent key in a `when` body
+  is false (reviewer case `when key tmpl neq`: the right password stays out).
+- **Right on the base by accident, refused now:** `` @m[`${isOk(@pw)}`] = 1 `` and `` const { a = `${isOk(@pw)}` } `` in a client
+  function (the server call was not seen; it is, and is refused), and `(0, isOk)(@pw)` in a head template.
+- Also filed: `g-impl1-for-head-unary-plus-closed-up-s491`, `g-impl1-component-function-destructuring-default-dropped-s491`.
+  Resolved here, missed at first: `g-impl1-c-for-head-template-and-string-literals-mangled-s470`.
+- Tests: 99 pass; 16 of them fail on f711b1c14's `ast-builder.js`.

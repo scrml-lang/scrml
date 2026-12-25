@@ -75,9 +75,9 @@ const DEFAULTS = [
   ["a nested pattern's own default", `const { a: { b } = { b: "user" } } = {}\nreturn b`, "user"],
   ["nested array", `const [[a = "user"] = []] = []\nreturn a`, "user"],
   ["template", "const { a = `p${k}` } = {}\nreturn a", "p7"],
-  ["a template's escapes", String.raw`const { a = \`\${k}C:\\x\`q\` } = {}` + "\nreturn a", "${k}C:\\x`q"],
-  ["a template's escapes beside a live slot", String.raw`const { a = \`\${k}\\${k}\` } = {}` + "\nreturn a", "${k}\\7"],
-  ["a tagged template keeps its raw text", String.raw`const { a = String.raw\`\d\` } = {}` + "\nreturn a", "\\d"],
+  ["a template's escapes", "const { a = `\\${k}C:\\\\x\\`q` } = {}\nreturn a", "${k}C:\\x`q"],
+  ["a template's escapes beside a live slot", "const { a = `\\${k}\\\\${k}` } = {}\nreturn a", "${k}\\7"],
+  ["a tagged template keeps its raw text", "const { a = String.raw`\\d` } = {}\nreturn a", "\\d"],
   ["ternary", `const { a = k > 1 ? "yes" : "no" } = {}\nreturn a`, "yes"],
   ["call", `const { a = String("x y") } = {}\nreturn a`, "x y"],
   ["object and array values", `const { a = { z: "user", y: ["q"] } } = {}\nreturn a.z + a.y[0]`, "userq"],
@@ -101,7 +101,7 @@ const C_FOR = [
   ["`- -` in a regex, second clause", `let o = ""\nfor (let j = 0; j < 1 && /a- -b/.test("a- -b"); j++) { o = "in" }\nreturn o`, "in"],
   ["`+ +` in a string", `let o = ""\nfor (let j = 0; j < 1; j = j + 1, o = o + "+ + - -") { }\nreturn o`, "+ + - -"],
   ["a template", "let o = \"\"\nfor (let j = `p${k}`; o.length < 3; o = o + j) { }\nreturn o", "p7p7"],
-  ["`;` and signs in a template with no slot", String.raw`let o = ""` + "\n" + String.raw`for (let j = \`\${k};+ +\`; o == ""; o = j) { }` + "\nreturn o", "${k};+ +"],
+  ["`;` and signs in a template with no slot", "let o = \"\"\nfor (let j = `\\${k};+ +`; o == \"\"; o = j) { }\nreturn o", "${k};+ +"],
 ];
 
 describe("a destructuring default keeps its string (client)", () => {
