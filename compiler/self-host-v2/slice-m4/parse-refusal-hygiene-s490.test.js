@@ -405,4 +405,92 @@ describe("r2 MED-1 — a slot whose QUOTE reaches its line end is unclosed (§67
     expect(shown(P("<div><md>a ${ \"</md>\" } b ${ \"c\" } d</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md>\" } b ${ \"c\" } d</md>", "E-SCOPE-001@undeclaredQ"]);
     expect(shown(P("<div><md>a ${ \"</md></md>\" } b ${ `</md>` } d</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md></md>\" } b ${ `</md>` } d</md>", "E-SCOPE-001@undeclaredQ"]);
   });
+  test("K14: a slot AFTER the body's close never moves the close (an unclosed one included)", () => {
+    const es = errs(P("<div><md>a</md></div>\n<p>${undeclaredQ}</p>\n<p>${ x </p>"));
+    expect(es.map((d) => d.code)).toContain("E-SCOPE-001");
+    expect(es.map((d) => d.code)).not.toContain("E-CTX-001");
+  });
+});
+
+describe("r2 LOW-2 + LOW-3 — a generator's head is read by the parser's own function-head reader (parseFnHead)", () => {
+  // Red on the r1 head: its hand type grammar took a narrower head than parseFnDecl reads — a union, a
+  // parenthesized type, generic parameters, a spaced `- >`, a non-string `route=`, a type after the return type —
+  // and the rest of the line was read as code; the named-refusal table answered that cascade by dropping the
+  // file's real errors (the sentinel). And a wider one: `!`⏎`function ok() …` took `function` as the error type.
+  const GEN = "`function* (a generator function)` (§37) is not in the bootstrap yet";
+  const whole = (decl) => {
+    const src = L(decl + "\nfunction okE() -> int { return undeclaredQ; }");
+    expect(shown(src)).toEqual([UNS + "@" + decl, "E-SCOPE-001@undeclaredQ"]);
+    expect(errs(src)[0].message).toContain(GEN);
+    return errs(src)[0].message;
+  };
+  test("a head the reader does not take: refused ONCE over the declaration's own line (not found), the next item read", () => {
+    for (const decl of [
+      "server function* g() route=r { yield 1; }",          // G03
+      "function* g() -> int | string { yield 1; }",          // G11, low-genhead-union
+      "function* g<T>(a: T) { yield a; }",                   // G24
+      "function* g() -> (int) { yield 1; }",                 // G25
+      "function* g() - > int { yield 1; }",                  // G33 (K12: a spaced `- >` is no arrow)
+      "function* g() -> int ! E { yield 1; }",               // G36
+      "function* () { yield 1; }",                           // nameless
+      "function* g(a: int = {x: 1}.x) { yield a; }",         // a default the reader does not take
+      "function* g() -> fn(int) -> int { yield 1; }",        // the retired `fn(…)` type (E-PARSE-TYPE): a `fn`, not a declaration
+    ]) {
+      expect(whole(decl)).toContain(NOT_FOUND);
+    }
+  });
+  test("a head the reader takes: refused whole through the body's `}` (found) — incl. a `:` type (E-PARSE-FN, named) and a route after it", () => {
+    for (const decl of [
+      "server function* g() -> int route=\"/a\" { yield 1; }",   // G05 (K1: the route after the return type is read)
+      "server function* g() route=\"/a\" { yield 1; }",          // G01
+      "function* g() -> fn (x: int) => int { yield 1; }",       // a `fn` TYPE is a type, not the next declaration
+    ]) {
+      expect(whole(decl)).not.toContain(NOT_FOUND);
+    }
+    // K11: the `:` spelling is the reader's own named E-PARSE-FN — it reads on, so a body on the next line is the body
+    expect(whole("function* g(): int\n{ yield 1; }")).not.toContain(NOT_FOUND);
+    expect(whole("function* g()! : E\n{ yield 1; }")).not.toContain(NOT_FOUND);
+  });
+  test("LOW-3: a type position where the next declaration / statement begins holds no type — the head is refused alone", () => {
+    // red on the r1 head: `function` was read as the error type, and `function ok` lost its name
+    const a = L("function* g() !\nfunction ok() -> int { return undeclaredQ; }");
+    expect(shown(a)).toEqual([UNS + "@function* g() !", "E-SCOPE-001@undeclaredQ"]);
+    expect(errs(a)[0].message).toContain(NOT_FOUND);
+    expect(shown(L("function* g() ! function ok() -> int { return undeclaredQ; }"))).toEqual([UNS + "@function* g() !", "E-SCOPE-001@undeclaredQ"]);
+    expect(shown(L("function* g() ->\nconst bad: int = \"s\";"))).toEqual([UNS + "@function* g() ->", "E-TYPE-031@\"s\""]);
+    expect(shown(L("function* g() ! ->\nif (true) { const bad: int = \"s\"; }"))).toEqual([UNS + "@function* g() ! ->", "E-TYPE-031@\"s\""]);
+    expect(shown(L("function* g() !\nfn ok() -> int { return undeclaredQ; }"))).toEqual([UNS + "@function* g() !", "E-SCOPE-001@undeclaredQ"]);
+  });
+  test("a record after `!` is read as parseFnDecl reads it — the BODY (§19.4.1: `'!' error-type? block`); never newly accepted", () => {
+    expect(shown(L("function* g() ! { code: int } { const y = 1; }\nfunction okE() -> int { return undeclaredQ; }"))).toEqual([UNS + "@function* g() ! { code: int }", "E-SCOPE-001@undeclaredQ"]);
+    // a record RETURN type is no type to the reader (E-PARSE-TYPE): the head is not taken, refused over its line (K2's site is gone)
+    expect(whole("function* g() -> { a?: int } { yield 1; }")).toContain(NOT_FOUND);
+  });
+});
+
+describe("r2 LOW-1 — a markup `${ lift <el>; … }` keeps its block for analyze: the other statements are checked", () => {
+  test("a type error, an undeclared cell and an undeclared name after the lifted element are each reported", () => {
+    // red on the r1 head: the node held a recovery node and the statements were dropped (only the lift's refusal)
+    expect(shown(P("<ul>${ lift <li>a</li>; const bad: int = \"s\"; @nope = undeclaredQ; }</ul>"))).toEqual([
+      UNS + "@<li>a</li>", "E-STATE-UNDECLARED@@nope", "E-SCOPE-001@undeclaredQ", "E-TYPE-031@\"s\""]);
+    expect(shown(P("<ul>${ lift <li>a</li>; return 1; }</ul>"))).toEqual([UNS + "@<li>a</li>", "E-STMT-RETURN-OUTSIDE-FUNCTION@return 1"]);
+  });
+  test("the refused lift itself is reported once (no second \"`lift` stands in no loop\" from analyze)", () => {
+    expect(shown(P("<ul>${ lift <li>a</li>; lift <li>b</li>; }</ul>"))).toEqual([UNS + "@<li>a</li>", UNS + "@<li>b</li>"]);
+    // a `lift` of a VALUE in the block is analyze's to judge, as anywhere
+    expect(errs(P("<ul>${ lift <li>a</li>; lift 5; }</ul>")).length).toBe(2);
+  });
+});
+
+describe("r2 NIT-1 — pins for the r1 review's surviving mutants", () => {
+  test("K3: a `;` at the refinement call's depth ends it (not found) — the parameter list's reader takes it", () => {
+    const src = P(`${ROLE}\${\nfunction f(r: Role oneOf([.Admin]; n: int) -> int { return 1; }\nfunction g() -> int { return undeclaredQ; }\n}\n<p>x</p>`);
+    const es = errs(src);
+    expect(src.slice(es[0].span.start, es[0].span.end)).toBe("Role oneOf([.Admin]");
+    expect(es[0].message).toContain(NOT_FOUND);
+  });
+  test("K10: `bind` is the modifier only before a name — `props={ bind: int }` names a prop `bind` (a record, refused once)", () => {
+    expect(shown(P("<div props={ bind: int }>s</div>"))).toEqual([UNS + "@props={ bind: int }"]);
+    expect(shown(P("<Card props={ bind: int }/>"))).toEqual([UNS + "@props={ bind: int }"]);
+  });
 });

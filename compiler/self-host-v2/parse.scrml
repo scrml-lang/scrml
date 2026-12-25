@@ -12269,10 +12269,8 @@ ${
 
     // s490-parse-hygiene-r1 (#2423 review MED-1) — THE GENERATOR'S EXTENT, READ BY ITS STRUCTURE. A
     // generator is a function declaration (§37, §7.3): `function* name ( params ) [! E | ! -> E]
-    // [-> T] [route="/path"] { body }`. Its head is read token by token as parseFnDecl reads one — the
-    // name, the balanced parameter list `( … )`, an optional `!` error type and `->` return type (a `:`
-    // type too: parseFnDecl's named E-PARSE-FN spelling, inside the refused span), a `server
-    // function*`'s author route `route="/path"` (§37.3; genRouteAttr) — and then the body's
+    // [-> T] [route="/path"] { body }` — its head (r2: read by parseFnHead, below), a `server
+    // function*`'s author route `route="/path"` (§37.3; genRouteAttr), and then the body's
     // `{` is REQUIRED right there. "The first depth-0 `{` after the head" is not the body: with no
     // body written (`function* g()⏎function ok() { … }`, `function* g()⏎if (…) { … }`) that `{` is
     // the NEXT construct's, and taking it swallowed that construct whole (its errors with it). So a
@@ -12280,77 +12278,92 @@ ${
     // the generator's — its message saying the close was not found, and what follows is read as
     // ever (fail closed: the refusal is an Error). A parameter list that never closes is
     // refusedEnd's not-found case (refused to the end of the enclosing block, the closer not taken).
+    // s490-parse-hygiene-r2 (#2423 r1 review LOW-2, LOW-3) — THE HEAD IS READ BY THE PARSER'S OWN
+    // FUNCTION-HEAD READER, not a hand copy of the type grammar: r1's token-by-token reader took a
+    // narrower head than parseFnDecl in some places (a union, a parenthesized type, generic parameters,
+    // a spaced `- >`, a non-string `route=` each fell out of it, and the rest of the line was then read as
+    // code — a cascade the named-refusal table answered by dropping the file's real errors) and a wider
+    // one in others (`!`⏎`function ok() …` took `function` as the error type). Now parseFnHead — the
+    // reader parseFnDecl reads every function's head with — reads it speculatively; where it reads the
+    // whole head and the body's `{` follows (after a §37.3 `route="/path"`), the declaration is refused
+    // whole through the body's `}`, as before. Where it does not — a parse error in the head, or no `{`
+    // after it — the head is not one the bootstrap reads, and the refusal FAILS CLOSED over the
+    // declaration's own statement: through its line end (refusedEnd's statement form), and at least
+    // the tokens the reader took, never into the next line's declaration or statement; a type position
+    // the next declaration or statement keyword stands in is no type (declStartAt — parseFnHead `gen`).
     fn refuseGenFn(tp: TP, start: int) -> TP {
-        return refuseSpan(tp, start, genFnEnd(tp), genFnMsg(), " (its close was not found: no body `{` follows its head, so the refusal ends at the head and what follows is read)");
+        return refuseSpan(tp, start, genFnEnd(tp), genFnMsg(), " (its close was not found: its head is not a function head the bootstrap reads followed by its body `{` (§7.3), so the refusal ends with the head's own line and what follows is read)");
     }
 
     fn genFnEnd(tp: TP) -> RefusedEnd {
-        let t: TP = advN(tp, 2);                                  // past `function` / `fn` and the `*`
-        if (bindNameTok(cur(t))) t = adv(t);                      // a nameless head is refused as one
-        if (!isP(t, "(")) return { end: t.i, closed: false };
-        const pl: RefusedEnd = refusedEnd(t, t.i, "(");
-        if (!pl.closed) return pl;
-        t = genRouteAttr(tpAtTok(t, pl.end));
-        if (isP(t, "!")) {
-            t = adv(t);
-            let et: RefusedEnd = { end: t.i, closed: true };
-            if (arrowAt(t)) {
-                et = genTypeEnd(advN(t, 2));
-            } else if (isP(t, ":")) {
-                et = genTypeEnd(adv(t));
-            } else {
-                et = genTypeEnd(t);
-            }
-            if (!et.closed) return et;
-            t = tpAtTok(t, et.end);
+        // a parameter list that never closes is refusedEnd's not-found case (to the end of the enclosing
+        // block, its closer not taken) — and the head reader is not run over the rest of the file
+        const lp: TP = advN(tp, bindNameTok(peekAt(tp, 2)) ? 3 : 2);
+        if (isP(lp, "(")) {
+            const pl: RefusedEnd = refusedEnd(lp, lp.i, "(");
+            if (!pl.closed) return pl;
         }
-        let rt: RefusedEnd = { end: t.i, closed: true };
-        if (arrowAt(t)) {
-            rt = genTypeEnd(advN(t, 2));
-        } else if (isP(t, ":")) {
-            rt = genTypeEnd(adv(t));
+        // THE HEAD, read by the function-declaration reader itself (parseFnHead — the one parseFnDecl
+        // reads every function's head with), speculatively: its diagnostics and node ids are dropped
+        const n0: int = tp.diags.length;
+        const h: RFnHead = parseFnHead(tpAtTok(tp, tp.i + 1), true);   // at the `*`: the reader steps to the name
+        let x: int = h.tp.i;
+        const bad: int = firstParseErrTok(h.tp, n0, tp.i);
+        if (bad >= 0 && bad < x) x = bad;
+        // a server generator's author route (§37.3), after the head
+        let t: TP = tpAtTok(h.tp, x);
+        if (bad < 0) t = genRouteAttr(t);
+        if (bad < 0 && isP(t, "{")) return refusedEnd(t, t.i, "{");
+        // NOT a head the reader takes, or no body `{` after it: fail closed. The refusal covers the
+        // declaration's own STATEMENT — its text through its line end (refusedEnd's statement form: groups
+        // balanced across lines, a depth-0 `;` not taken, the enclosing block's closer not taken) — and at
+        // least the head's proven tokens; what follows is read. A head the reader stopped at a following
+        // declaration or statement (`!`⏎`function ok() …`: no type written) ends before it.
+        let e: int = t.i;
+        if (!declStartAt(t)) {
+            const st: RefusedEnd = refusedEnd(tp, tp.i, "");
+            let se: int = st.end;
+            if (se > tp.i && tp.toks[se - 1].cls == TC.Punct && tk(tp.toks[se - 1], ";")) se = se - 1;
+            if (se > e) e = se;
         }
-        if (!rt.closed) return rt;
-        t = genRouteAttr(tpAtTok(t, rt.end));
-        if (!isP(t, "{")) return { end: t.i, closed: false };
-        return refusedEnd(t, t.i, "{");
+        return { end: e, closed: false };
+    }
+
+    // The token index of the first PARSE error (an E-PARSE-* — the reader's "expected …") the speculative
+    // head read added after the first `n0` diagnostics, at or after token `from`; -1 when there is none.
+    // (A named diagnostic reads its construct whole, and the head goes on: a refinement or enum-subset
+    // refusal in a parameter, a `Promise` type, and E-PARSE-FN — the head reader's own named spellings, a
+    // `:`-introduced type or a failable's success type, each named and then read "so the body parses".
+    // A head with no name is E-PARSE-FN too, and its next token is then the reader's E-PARSE-EXPECTED.)
+    fn firstParseErrTok(tp: TP, n0: int, from: int) -> int {
+        let off: int = -1;
+        let i: int = n0;
+        for (; i < tp.diags.length; ) {
+            const d: Diag = tp.diags[i];
+            if (d.code.startsWith("E-PARSE-") && d.code != "E-PARSE-FN" && (off < 0 || d.span.start < off)) off = d.span.start;
+            i = i + 1;
+        }
+        if (off < 0) return -1;
+        let j: int = from;
+        for (; j < tp.toks.length - 1 && tp.toks[j].end <= off; ) { j = j + 1; }
+        return j;
+    }
+
+    // At a token that starts the NEXT declaration or statement (an item head — `function`, `const`,
+    // `type`, `server function`, … — or a statement keyword): never read as a type in a generator's head.
+    // `fn` declares only before a name (localFnAhead's rule); `fn (x: T) => R` / `fn(…)` is a TYPE.
+    fn declStartAt(tp: TP) -> boolean {
+        if (isWord(tp, "fn")) return localFnAhead(tp);
+        return logicItemAhead(tp) || stmtKeywordAt(tp);
     }
 
     // A `server function*`'s author-declared endpoint, `route="/path"` (§37.3, §12.3's foreign-facing
-    // carve-out: `server function* fspDeltas() route="/fsp/deltas" { … }`), written in the head before
-    // the body — the word `route`, `=` and a string, part of the head's structure.
+    // carve-out: `server function* fspDeltas() route="/fsp/deltas" { … }`), written after the head before
+    // the body — the word `route`, `=` and a string, the form §37.3 gives. (parseFnDecl reads no `route=`:
+    // any other form is a head the reader does not take — the fail-closed statement extent above.)
     fn genRouteAttr(tp: TP) -> TP {
         if (isWord(tp, "route") && isP(adv(tp), "=") && peekAt(tp, 2).cls == TC.Str) return advN(tp, 3);
         return tp;
-    }
-
-    // A type in a generator's head, read as parseFnDecl reads it (parseType) — but at a `{`: one that
-    // opens a type RECORD (`{ name: T, … }`, its first entry `name :` / `name ?:`) is read by its
-    // braces (the bootstrap's type reader takes no record there: it stops at the `{` and the record's
-    // text would be misread), and any other `{` is the BODY, no type written before it — the type
-    // ends before it.
-    fn genTypeEnd(tp: TP) -> RefusedEnd {
-        if (isP(tp, "{")) {
-            if (!typeRecordAt(tp)) return { end: tp.i, closed: true };
-            return refusedEnd(tp, tp.i, "{");
-        }
-        return { end: parseType(tp).tp.i, closed: true };
-    }
-
-    // At `{`: a type record's first entry follows (`{ name :` / `{ name ?:`).
-    fn typeRecordAt(tp: TP) -> boolean {
-        const n: PTok = peekAt(tp, 1);
-        if (n.cls != TC.Ident && n.cls != TC.Keyword) return false;
-        const c: PTok = peekAt(tp, 2);
-        if (c.cls == TC.Punct && tk(c, ":")) return true;
-        return c.cls == TC.Punct && tk(c, "?") && tk(peekAt(tp, 3), ":");
-    }
-
-    // `->` written as one arrow (the `-` and `>` touching), as parseFnDecl reads it.
-    fn arrowAt(tp: TP) -> boolean {
-        const a: PTok = cur(tp);
-        const b: PTok = peekAt(tp, 1);
-        return tk(a, "-") && tk(b, ">") && touching(a, b);
     }
 
     // `tp` positioned at token index `k` (a speculative reader's position; diagnostics untouched).
@@ -12364,6 +12377,41 @@ ${
     type RFnDecl:struct = { f: AFn, tp: TP }
 
     fn parseFnDecl(tp: TP, start: int, exported: boolean, pure: boolean, server: boolean) -> RFnDecl {
+        const h: RFnHead = parseFnHead(tp, false);
+        const nameTok: PTok = h.name;
+        const params: AParam[] = h.params;
+        const failable: boolean = h.failable;
+        const err: AType | not = h.err;
+        const ret: AType | not = h.ret;
+        let t: TP = h.tp;
+        const n0: int = t.diags.length;
+        // §19.16.3 rule 4: "`defer` SHALL appear only inside the body of a function DECLARATION
+        // … including any block nested in one" — the body is a defer site (TP.inFn, bareBlock)
+        const body: RBlock = parseBlock(withInFn(t, fnBodyInFn(tp.inFn)));
+        t = withInFn(body.tp, tp.inFn);
+        // s469 — a declared-return (non-`void`, non-`!`) function whose body ENDS in a
+        // pure expression: that is analyze's E-TYPE-043 ("ends in an expression it does
+        // not `return`", §17.6) — the primary report, so the tail is not also NO-EFFECT
+        if (ret is given && !voidType(ret)) t = dropTailNoEffect(t, body.b, n0);
+        const f: AFn = { nid: t.nid, span: spanFrom(t, start), exported: exported, pure: pure,
+                         name: nameTok.v, params: params, ret: ret, body: body.b, server: server, failable: failable, err: err };
+        t = shadowLint(t, f.name, f.span);
+        return { f: f, tp: bumpId(t) };
+    }
+
+    // s490-parse-hygiene-r2 — a function declaration's HEAD (`tp` at `function` / `fn`): the name, the
+    // parameter list, a `!` error type, a `->` return type — up to (not including) the body. The one
+    // reader of a function head: parseFnDecl reads every declaration's with it, and a generator's
+    // extent is decided by it (genFnEnd, speculatively). `gen` (the generator's read only): a type
+    // position where the next declaration or statement begins (declStartAt — `!`⏎`function ok() …`)
+    // holds no type: the head ends there, before it (a declaration's read, `gen` false, is unchanged).
+    type RFnHead:struct = { name: PTok, params: AParam[], failable: boolean, err: AType | not, ret: AType | not, tp: TP }
+
+    fn fnHead(nameTok: PTok, params: AParam[], failable: boolean, err: AType | not, ret: AType | not, t: TP) -> RFnHead {
+        return { name: nameTok, params: params, failable: failable, err: err, ret: ret, tp: t };
+    }
+
+    fn parseFnHead(tp: TP, gen: boolean) -> RFnHead {
         let t: TP = adv(tp);
         const nameTok: PTok = cur(t);
         // s482-boot-contextual-names (g-boot-contextual-word-fn-name-s482): `fn from(…)` — a
@@ -12383,6 +12431,7 @@ ${
             const ea: PTok = cur(t);
             const eb: PTok = peekAt(t, 1);
             if (tk(ea, "-") && tk(eb, ">") && touching(ea, eb)) {
+                if (gen && declStartAt(adv(adv(t)))) return fnHead(nameTok, params, failable, err, not, adv(adv(t)));
                 const re: RType = parseType(adv(adv(t)));
                 err = re.t;
                 t = re.tp;
@@ -12395,6 +12444,7 @@ ${
                 err = rc.t;
                 t = rc.tp;
             } else if (!isP(t, "{")) {
+                if (gen && declStartAt(t)) return fnHead(nameTok, params, failable, err, not, t);
                 const re2: RType = parseType(t);
                 err = re2.t;
                 t = re2.tp;
@@ -12405,6 +12455,7 @@ ${
         const b: PTok = peekAt(t, 1);
         if (tk(a, "-") && tk(b, ">") && touching(a, b)) {
             if (failable) t = diagAt(t, "E-PARSE-FN", "a failable function has no success-type annotation (§19.4.1: `function " + nameTok.v + "(…)! ErrorType { … }` — its success type is inferred from its returns, §19.4.2)", a);
+            if (gen && declStartAt(adv(adv(t)))) return fnHead(nameTok, params, failable, err, ret, adv(adv(t)));
             const r2: RType = parseType(adv(adv(t)));
             if (!failable) ret = r2.t;
             t = r2.tp;
@@ -12420,19 +12471,7 @@ ${
             if (!failable) ret = rc2.t;
             t = rc2.tp;
         }
-        const n0: int = t.diags.length;
-        // §19.16.3 rule 4: "`defer` SHALL appear only inside the body of a function DECLARATION
-        // … including any block nested in one" — the body is a defer site (TP.inFn, bareBlock)
-        const body: RBlock = parseBlock(withInFn(t, fnBodyInFn(tp.inFn)));
-        t = withInFn(body.tp, tp.inFn);
-        // s469 — a declared-return (non-`void`, non-`!`) function whose body ENDS in a
-        // pure expression: that is analyze's E-TYPE-043 ("ends in an expression it does
-        // not `return`", §17.6) — the primary report, so the tail is not also NO-EFFECT
-        if (ret is given && !voidType(ret)) t = dropTailNoEffect(t, body.b, n0);
-        const f: AFn = { nid: t.nid, span: spanFrom(t, start), exported: exported, pure: pure,
-                         name: nameTok.v, params: params, ret: ret, body: body.b, server: server, failable: failable, err: err };
-        t = shadowLint(t, f.name, f.span);
-        return { f: f, tp: bumpId(t) };
+        return fnHead(nameTok, params, failable, err, ret, t);
     }
 
     // s482-as-adjacency (#2058 review INFO-1) — a function DECLARATION named `render` / `log` shadows a
