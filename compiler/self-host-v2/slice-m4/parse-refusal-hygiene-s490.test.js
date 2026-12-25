@@ -222,3 +222,132 @@ describe("item 3 — an `<md>` body is one raw text run to its `</md>`; the elem
     expect(errs(P("<md><p>x</md>")).some((d) => d.code.startsWith("E-PARSE-"))).toBe(false);
   });
 });
+
+// ---- r1 (#2423 review FIX-ROUND) ----------------------------------------------------------------------
+// The S489 lesson, closed as a class: a skip never claims a token it cannot prove belongs to the
+// construct. Where the structure is known it is read by structure; where it is not, the refusal fails
+// closed ("its close was not found") at the last token proven to belong, and what follows is read.
+describe("r1 MED-1 — a generator's head is read by its structure; a head with no body takes nothing after it", () => {
+  const GEN = "`function* (a generator function)` (§37) is not in the bootstrap yet";
+  test("a bodiless head followed by the next item / statement: refused over the head (not found), the next one is read", () => {
+    // red on the PR head: the refusal ran to the next construct's `}` and its error was swallowed
+    const a1 = L("function* g()\nfunction ok() -> int { return undeclaredQ; }");
+    expect(shown(a1)).toEqual([UNS + "@function* g()", "E-SCOPE-001@undeclaredQ"]);
+    const es = errs(a1);
+    expect(es[0].message).toContain(GEN);
+    expect(es[0].message).toContain(NOT_FOUND);
+    expect(shown(L("function outer() {\n  function* g()\n  if (true) { const bad: int = \"s\"; }\n}"))).toEqual([UNS + "@function* g()", "E-TYPE-031@\"s\""]);
+    expect(shown(L("function* g() -> int\nfunction ok() -> int { return undeclaredQ; }"))).toEqual([UNS + "@function* g() -> int", "E-SCOPE-001@undeclaredQ"]);
+    expect(shown(L("function* g()\nconst bad: int = \"s\";"))).toEqual([UNS + "@function* g()", "E-TYPE-031@\"s\""]);
+  });
+  test("the head's own parts are the generator's: `!` error type, `->` return type, a `{ name: T }` record type, a default", () => {
+    const whole = (decl) => expect(shown(L(decl + "\nfunction ok() -> int { return undeclaredQ; }"))).toEqual([UNS + "@" + decl, "E-SCOPE-001@undeclaredQ"]);
+    whole("function* g() -> {a: int} { yield 1; }");
+    whole("function* g()! E { yield 1; }");
+    whole("function* g()! -> E { yield 1; }");
+    whole("function* g(a: int = {x: 1}.x) { yield a; }");
+    whole("function* g() -> int { yield 1; }");
+    // no type written: the `{` after `->` is the body (read as parseFnDecl reads a missing type)
+    whole("function* g() -> { yield 1; }");
+  });
+});
+
+describe("r1 MED-1 audit — an enum-subset refinement's extent is its call: one argument and its `)`", () => {
+  // (the sources below lack the call's `)`, so the lexer's region for the `${ … }` is unbalanced too: its
+  // trailing reports are the file's own, as on origin/main — the pins are on the refusal and the parameters)
+  const raw = (head) => P(`${ROLE}\${\nfunction promote(${head} { }\n}\n<p>x</p>`);
+  test("a `,` at the call's depth is the PARAMETER LIST's: the refinement stops before it (not found), the next parameter is read", () => {
+    // red on the PR head: `oneOf([.Admin], n: int)` took `, n: int)` — the list's own `)` — into the refusal,
+    // and `{ }` was then read as parameters (E-BOOTSTRAP-UNSUPPORTED at `{`, E-PARAM-TYPE-REQUIRED, …)
+    const src = raw("r: Role oneOf([.Admin], n: int)");
+    const es = errs(src);
+    expect(src.slice(es[0].span.start, es[0].span.end)).toBe("Role oneOf([.Admin]");
+    expect(es[0].message).toContain(NOT_FOUND);
+    expect(es.filter((d) => d.code === UNS).length).toBe(1);
+    expect(es.map((d) => d.code)).not.toContain("E-PARAM-TYPE-REQUIRED");
+    expect(es.map((d) => d.code)).not.toContain("E-BOOTSTRAP-REDECLARE");
+  });
+  test("a body `{` at the call's depth is not the refinement's", () => {
+    // red on the PR head: the refusal ran through the body's `}` and on to the end of the block
+    const src = raw("r: Role oneOf([.Admin]");
+    const es = errs(src);
+    expect(src.slice(es[0].span.start, es[0].span.end)).toBe("Role oneOf([.Admin]");
+    expect(es[0].message).toContain(NOT_FOUND);
+  });
+});
+
+describe("r1 LOW-1 — an `<md>` body honours §67.2's two exits: a `${` slot is taken whole, then `</md>`", () => {
+  test("a `</md>` inside a slot's string or template does not close the body", () => {
+    expect(shown(P("<div><md>a ${ \"</md>\" } b</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md>\" } b</md>", "E-SCOPE-001@undeclaredQ"]);
+    expect(shown(P("<div><md>a ${ `</md>` } b</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ `</md>` } b</md>", "E-SCOPE-001@undeclaredQ"]);
+  });
+  test("a `</md>` in a slot's CODE, or after a slot that never closes, is the close (the closer wins)", () => {
+    expect(shown(P("<div><md>a ${ x </md> b</div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ x </md>", "E-SCOPE-001@undeclaredQ"]);
+    expect(shown(P("<div><md>a ${ \"x </md>\n</div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"x </md>", "E-SCOPE-001@undeclaredQ"]);
+  });
+});
+
+describe("r1 LOW-5 — a close tag takes optional whitespace before its `>` (§4.17), shared by `<md>`, `<pre>` / `<code>`", () => {
+  test("`</md >`, `</MD⏎>` close the body; `</md x>` does not", () => {
+    expect(shown(P("<div>\n<md>\nhi\n</md >\n</div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>\nhi\n</md >", "E-SCOPE-001@undeclaredQ"]);
+    expect(shown(P("<div>\n<md>\nhi\n</MD\n>\n</div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>\nhi\n</MD\n>", "E-SCOPE-001@undeclaredQ"]);
+    expect(errs(P("<div>\n<md>\nhi\n</md x>\n</div>")).map((d) => d.code)).toContain("E-CTX-001");
+  });
+  test("`</pre >` and `</code\\t>` close a raw-content body", () => {
+    expect(shown(P("<div>\n<pre>a ${x} b</pre >\n</div>\n<p>${undeclaredQ}</p>"))).toEqual(["E-SCOPE-001@undeclaredQ"]);
+    expect(shown(P("<div>\n<code>a</code\t>\n</div>\n<p>${undeclaredQ}</p>"))).toEqual(["E-SCOPE-001@undeclaredQ"]);
+  });
+});
+
+describe("r1 LOW-3 — `lift <element>` where an expression is read gets the one named refusal", () => {
+  const LIFT = "lifting MARKUP is in the bootstrap only in a Tier-0";
+  test("a markup `${ lift … }` (one lift, two lifts): one refusal per lifted element, no `lift` undeclared, no trailing-token cascade", () => {
+    const one = P("<ul>${ lift <li>one</li>; }</ul>");
+    expect(shown(one)).toEqual([UNS + "@<li>one</li>"]);
+    expect(errs(one)[0].message).toContain(LIFT);
+    expect(shown(P("let <n:int=1/>\n<ul>${ lift <li>one</li>; lift <li>two</li>; }</ul>"))).toEqual([UNS + "@<li>one</li>", UNS + "@<li>two</li>"]);
+  });
+  test("a brace-less value-match arm `.A :> lift <p>a</p>`", () => {
+    const VIEW = "type V:enum = { A, B }\nlet <v:V=.A/>\n";
+    expect(shown(P(`${VIEW}<div>\${ match @v { .A :> lift <p>a</p>, .B :> lift <p>b</p> } }</div>`))).toEqual([UNS + "@<p>a</p>", UNS + "@<p>b</p>"]);
+  });
+  test("a lifted `<script>` / `<style>` keeps its own code ONLY (§4.17 S462: the same codes at every position)", () => {
+    expect(errs(P("<div>${ lift <script>x</script>; }</div>")).map((d) => d.code)).toEqual(["E-SCRIPT-001"]);
+    expect(errs(P("<div>${ lift <style>p { }</style>; }</div>")).map((d) => d.code)).toEqual(["E-STYLE-001"]);
+    expect(errs(P("<div>${ if (true) { lift <script>x</script>; } }</div>")).map((d) => d.code)).toEqual(["E-SCRIPT-001"]);
+  });
+  test("GUARD: an error after the block is still reported", () => {
+    expect(shown(P("<ul>${ lift <li>one</li>; }</ul>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<li>one</li>", "E-SCOPE-001@undeclaredQ"]);
+  });
+});
+
+describe("r1 LOW-4 — only §15.10's RECORD shape (`name :` …) is the refused props block; a malformed expression keeps its parse error", () => {
+  test("`props={@x +}` and a template expression keep E-PARSE-EXPR", () => {
+    expect(errs(P("let <x:int=1/>\n<div props={@x +}>s</div>")).map((d) => d.code)).toContain("E-PARSE-EXPR");
+    expect(errs(P("<div props={ `a${\"}\"}` + }>s</div>")).map((d) => d.code)).toContain("E-PARSE-EXPR");
+  });
+  test("the record shapes stay refused once: `name: T`, `name?: T`, `bind name: T`, a function-typed prop", () => {
+    expect(shown(P("<div props={ a?: string }>s</div>"))).toEqual([UNS + "@props={ a?: string }"]);
+    expect(shown(P("<div props={ bind v: int }>s</div>"))).toEqual([UNS + "@props={ bind v: int }"]);
+    expect(shown(P("<div props={ onPick: (x: int) => void }>s</div>"))).toEqual([UNS + "@props={ onPick: (x: int) => void }"]);
+  });
+});
+
+describe("r1 NIT-1 — pins for the review's surviving mutants", () => {
+  test("O1: a statement form's line is its LAST token's END line (a multi-line markup value continues on its closing line)", () => {
+    expect(shown(L("const C = <div>\n</div> + 1;\nconst bad: int = \"s\";"))).toEqual([UNS + "@const C = <div>\n</div> + 1;", "E-TYPE-031@\"s\""]);
+  });
+  test("O3: the word `transitions` with no `{` after it is not the block (a lowercase variant keeps its case report)", () => {
+    expect(shown(P("type Ph:enum = { Idle transitions Done }\n<p>x</p>"))).toEqual(["E-ENUM-VARIANT-CASE@transitions"]);
+  });
+  test("O7: a legacy cell read `lift <n>;` keeps the cell-read reading even where a `</n>` follows — it is never a lifted element", () => {
+    // `<n>` followed by `;` is a legacy cell READ (lex.scrml angleCellReadEnd), so liftValueAhead does not make
+    // it a markup token even though the `</n>` after it would close an element `<n>; // </n>`. The reading
+    // pinned here is origin/main's, exactly (its cascade after the read is the legacy read's own, not this
+    // lane's): read as an element instead, it would be ONE E-BOOTSTRAP-UNSUPPORTED over `<n>; // </n>`.
+    const src = P("let <n:int=1/>\n${\nfunction f() {\n  lift <n>; // </n>\n}\n}\n<p>x</p>");
+    const es = errs(src);
+    expect(es.map((d) => d.code)).toEqual(["E-PARSE-CLOSER", "E-STMT-MISSING-SEMICOLON", "E-PARSE-EXPECTED", "E-PARSE-EXPECTED", "E-PARSE-UNCLOSED", "E-SYNTAX-002"]);
+    expect(src.slice(es[5].span.start, es[5].span.start + 9)).toBe("lift <n>;");
+  });
+});

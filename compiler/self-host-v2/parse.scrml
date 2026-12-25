@@ -12831,10 +12831,29 @@ ${
         const n0: int = hardErrors(tp.diags);
         const one: ROneExpr | not = oneExprOf(tp);
         if (one is given && hardErrors(one.tp.diags) == n0) return not;
+        // s490-parse-hygiene-r1 (#2423 review LOW-4) — only the RECORD shape is the props block: a value
+        // that is neither one expression nor a record (`props={@x +}`, a template with a dangling
+        // operator) is a malformed EXPRESSION, and keeps its own parse error — refusing it would launder
+        // that error into "not in the bootstrap yet", which building §15.10 would never fix
+        if (!propsRecordAt(tp)) return not;
         const m: MP = withDiagsOf(backToMarkup(mp, endOfRegion(tp)), mp.diags);
         const md: MP = mDiag(m, "E-BOOTSTRAP-UNSUPPORTED", "`props={…}` (§15.10) is not in the bootstrap yet; it is refused here by name rather than misread — a component's typed props block is superseded by a declaration's typed attributes (§66.15); its record is not read", attrNameStart(mp.src, mp.pos, "props"), m.pos);
         return { v: AAttrValue.Bare(recoveredAt(md, mp.pos)), mp: md };
     }
+
+    // At a `props={` region's `{`: its first entry is a §15.10 / §15.11 prop-decl — `name :` (`prop-decl
+    // ::= identifier ':' type-expr`, a default after it, a function type `fn-prop-decl`), `name ? :`
+    // (optional), or `bind name :` (`bindable-prop-decl`).
+    fn propsRecordAt(tp: TP) -> boolean {
+        let k: int = 1;
+        if (isWordTok(peekAt(tp, 1), "bind") && isNameTok(peekAt(tp, 2))) k = 2;
+        if (!isNameTok(peekAt(tp, k))) return false;
+        const c: PTok = peekAt(tp, k + 1);
+        if (c.cls == TC.Punct && tk(c, ":")) return true;
+        return c.cls == TC.Punct && tk(c, "?") && tk(peekAt(tp, k + 2), ":");
+    }
+
+    fn isWordTok(x: PTok, s: string) -> boolean { return isNameTok(x) && x.v == s; }
 
     // The offset of the attribute `name` whose value starts at `at` (`name=` / `name = `), else `at`.
     fn attrNameStart(src: string, at: int, name: string) -> int {
