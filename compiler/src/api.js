@@ -66,7 +66,8 @@ import { resolveModules, resolveModulePath, resolveModulePathNative, validateStd
 import { PathKeyedMap, PathKeyedSet } from "./path-canonical.js";
 import { runNRBatch } from "./name-resolver.ts";
 import { runTCBatch } from "./tag-canonicalizer.ts";
-import { runSYMBatch } from "./symbol-table.ts";
+import { runSYMBatch, rejectImportedDerivedEngineWrites } from "./symbol-table.ts";
+import { resolveImportedEngines, enginesAfterExpansion } from "./imported-engines.ts";
 import { setRawBodyWalkFloor } from "./engine-body-reader.ts";
 import { setBPPOverrides, getBPPOverrides } from "./codegen/compat/parser-workarounds.js";
 import { clearProjectRootCache, resolveProjectRoot } from "./codegen/chunk-namespace.ts";
@@ -2597,6 +2598,19 @@ function _compileScrmlImpl(options = {}) {
   for (const sym of symResults) {
     collectErrors("SYM", sym.errors);
   }
+  // §21.8 — the engines each file imports, by local name. The declaring file's records exist from here on.
+  const importedEnginesByFile = new PathKeyedMap();
+  const symFiles = new PathKeyedMap();
+  for (const r of tabResultsForNR) if (r?.filePath) symFiles.set(r.filePath, r);
+  const symFileOf = (p) => symFiles.get(p);
+  for (const r of tabResultsForNR) {
+    if (!r?.filePath || !r.ast) continue;
+    const engines = resolveImportedEngines(r.filePath, moduleResult.importGraph, symFileOf);
+    if (engines.size === 0) continue;
+    importedEnginesByFile.set(r.filePath, engines);
+    collectErrors("SYM", rejectImportedDerivedEngineWrites(
+      r.ast, new Map([...engines].map(([local, e]) => [local, e.decl._record])), r.filePath));
+  }
   if (verbose) {
     let totalRecords = 0;
     let totalScopes = 0;
@@ -2643,6 +2657,12 @@ function _compileScrmlImpl(options = {}) {
       }
     }
     ceResults.push(...result.files);
+  }
+  // §21.8 — an inlined component's `@phase` is the engine ITS file imports, on a page that imports none.
+  {
+    const engines = ceResults.filter((f) => f?.ast).map((f) => [f, enginesAfterExpansion(
+      f.filePath, f.ast.nodes, f.componentOrigins ?? [], importedEnginesByFile, symFileOf)]);
+    for (const [f, found] of engines) importedEnginesByFile.set(f.filePath, found);
   }
 
   // §67.6 (S462 md phase 2) — static `<md>` heading ids, page-wide, AFTER component expansion:
@@ -3184,12 +3204,29 @@ function _compileScrmlImpl(options = {}) {
     if (decls.size > 0) importedFnDeclsByFile.set(filePath, decls);
   }
 
+  // §14.10 — what a bare variant written to an imported engine cell means: the engine's `for=` enum, and its
+  // `accepts=` enum in `.advance`. Both names are read in the DECLARING file's scope (its own or imported types).
+  const importedEngineTypesByFile = new PathKeyedMap();
+  for (const [filePath, engines] of importedEnginesByFile) {
+    const types = new Map();
+    for (const [local, { declFile, decl }] of engines) {
+      const enumNamed = (n) => {
+        const t = n ? getDepRegistry(declFile)?.get(n) ?? importedTypesByFile.get(declFile)?.get(n) : null;
+        return t?.kind === "enum" ? t : null;
+      };
+      const state = enumNamed(decl._record.engineMeta.forType);
+      if (state) types.set(local, { state, message: enumNamed(decl.acceptsType) });
+    }
+    if (types.size > 0) importedEngineTypesByFile.set(filePath, types);
+  }
+
   const tsResult = stage("TS", () => _runTS({
     files: ceResults,
     protectAnalysis: paResult.protectAnalysis,
     routeMap: riResult.routeMap,
     importedTypesByFile,
     importedFnDeclsByFile,
+    importedEngineTypesByFile,
   }));
   // §23.5.5 / §28 — `lint.foreign-undeclared-capability = off` suppression. The
   // W-FOREIGN-UNDECLARED-CAPABILITY presence-nudge always computes in TS; drop it
@@ -3565,6 +3602,7 @@ function _compileScrmlImpl(options = {}) {
     // engine mount sites (`<engineVarName/>` resolving to `category: "engine"`)
     // and emit the §21.8 mount-position marker per SPEC §51.0.D.
     exportRegistry: moduleResult.exportRegistry,
+    importedEngines: importedEnginesByFile,
     // g-impl1-match-miscompiles-hit-by-the-bootstrap (F11/F16) — the SAME
     // cross-file type map TS seeded from, so codegen's variant-payload registry
     // sees imported enums (positional binding, tag compare, constructors).

@@ -4119,7 +4119,8 @@ function _emitLogicNode(node: any, opts: EmitLogicOpts): string {
       // by C12 substrate emission and never have a user-source state-decl
       // declaration site, so any state-decl whose name matches an engine
       // binding IS a reassignment.
-      const isInit = hasTypeAnnotation || hasMachineBinding ||
+      // A field of a compound cell (`<f><phase> = 0</>`) is the cell `f.phase`: only its last segment is an engine's name.
+      const isInit = hasTypeAnnotation || hasMachineBinding || !!opts.compoundPathPrefix ||
         !(opts.machineBindings?.has(node.name) || opts.engineBindings?.has(node.name));
       // A5-7 Wave 2.4 (§51.0.N + §51.0.Q.1, Bug #2): for engine-bound
       // reassignments, detect the `.Variant.history` structured target form

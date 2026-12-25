@@ -35,7 +35,7 @@ import { filterChannelImportSpecifiers } from "./emit-channel.ts";
 import { isEscalationServerOnlyModule } from "../route-inference.ts";
 import { exportIsUserComponent } from "../component-expander.ts";
 import { emitEventWiring } from "./emit-event-wiring.ts";
-import { emitEngineSubstrate, emitDerivedEngineSubstrateForFile, emitCrossFileEngineMountsForFile, emitEngineHookFiringFunctionsForFile, emitEngineInitialArmsForFile, emitEngineCellHydrationInitsForFile, emitEngineServerSourceHydrationsForFile, emitEngineOpenerEffectsForFile, emitEngineBodyRenderForFile, emitDerivedEngineBodyRenderForFile } from "./emit-engine.ts";
+import { emitEnginePorts, enginePortFooterPairs, importedEnginePorts, emitEngineSubstrate, emitDerivedEngineSubstrateForFile, emitCrossFileEngineMountsForFile, emitEngineHookFiringFunctionsForFile, emitEngineInitialArmsForFile, emitEngineCellHydrationInitsForFile, emitEngineServerSourceHydrationsForFile, emitEngineOpenerEffectsForFile, emitEngineBodyRenderForFile, emitDerivedEngineBodyRenderForFile } from "./emit-engine.ts";
 import { _clientServerFnNames, _clientSseFnNames } from "./scheduling.ts";
 import { asyncFnValuedBindingsOfFile } from "./file-async-fns.ts";
 import { moduleScopeReferences } from "./module-scope-refs.ts";
@@ -672,7 +672,7 @@ function buildModuleRegistryFooter(
       pairs.push(`${publicName}: ${emitted}`);
     }
   }
-  pairs.push(...reExportPairs);
+  pairs.push(...reExportPairs, ...enginePortFooterPairs(ctx.fileAST));
 
   return [
     "// --- cross-file module registry footer (known-gaps-#6, §21.3) ---",
@@ -2641,6 +2641,11 @@ function generateClientJsImpl(ctx: CompileContext): string {
   // W-STDLIB-* warning printed beside it had one.
   const stdlibImportSpans = new Map<string, any>();
 
+  // §21.8 — the ports of the imported engines; an alias nothing uses is dropped after emission.
+  const enginePortAliases = importedEnginePorts(fileAST).map(({ port, key, declFile }) => ({
+    port,
+    line: `const { ${key}: ${port} } = _scrml_modules[${JSON.stringify(moduleRegistryKey(declFile, ctx.outputBaseDir))}];`,
+  }));
   clientStage(ctx, "emit-imports", () => {
   const allImports: any[] = fileAST?.ast?.imports ?? fileAST?.imports ?? [];
   for (const stmt of allImports) {
@@ -2758,6 +2763,7 @@ function generateClientJsImpl(ctx: CompileContext): string {
       lines.push(`import { ${names} } from ${JSON.stringify(jsSource)};`);
     }
   }
+  for (const { line } of enginePortAliases) lines.push(line);
   lines.push("");
   });
 
@@ -2827,6 +2833,12 @@ function generateClientJsImpl(ctx: CompileContext): string {
   if (engineHookLines.length > 0) {
     lines.push("// --- engine hook-firing functions (compiler-generated, §51.0.H) ---");
     for (const line of engineHookLines) lines.push(line);
+    lines.push("");
+  }
+  const enginePortLines = clientStage(ctx, "emit-engine-ports", () => emitEnginePorts(fileAST));
+  if (enginePortLines.length > 0) {
+    lines.push("// --- engine ports (compiler-generated, §21.8) ---");
+    for (const line of enginePortLines) lines.push(line);
     lines.push("");
   }
 
@@ -3448,6 +3460,10 @@ function generateClientJsImpl(ctx: CompileContext): string {
   // shadowed or stripped build emits no `_scrml_log(` and so omits the chunk
   // (the prod bundle then carries zero _scrml_log bytes — F4=A). The runtime
   // placeholder slot is still empty here, so this scans only emitted code.
+  for (const { port, line } of enginePortAliases) {
+    if (!lines.some((l) => typeof l === "string" && l !== line && l.includes(port))) lines.splice(lines.indexOf(line), 1);
+  }
+
   for (const _ln of lines) {
     if (typeof _ln === "string" && _ln.includes("_scrml_log(")) {
       ctx.usedRuntimeChunks.add("log");

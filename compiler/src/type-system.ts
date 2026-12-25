@@ -11083,6 +11083,12 @@ function sameEnumShape(a: EnumType, b: EnumType): boolean {
   return true;
 }
 
+/** An imported engine's `for=` enum and, when it declares one, its `accepts=` enum. */
+interface ImportedEngineTypes {
+  state: EnumType;
+  message: EnumType | null;
+}
+
 function annotateNodes(
   fileAST: FileAST,
   scopeChain: ScopeChain,
@@ -11109,6 +11115,9 @@ function annotateNodes(
    * `runTS`) → an imported handler is not resolvable here and is not judged.
    */
   importedFnDecls?: Map<string, ImportedFnDecl>,
+  /** §14.10 / §21.8 — the enums of the engines this file imports, by local cell name. For a bare
+   *  variant WRITTEN to the cell or passed to its `.advance`; a read is not typed from here. */
+  importedEngineTypes?: Map<string, ImportedEngineTypes>,
 ): Map<string, ResolvedType> {
   const nodeTypes = new Map<string, ResolvedType>();
   const filePath = fileAST.filePath;
@@ -11436,6 +11445,7 @@ function annotateNodes(
       cellMessageEnums.set(machine.name, resolved as EnumType);
     }
   }
+  for (const [name, { message }] of importedEngineTypes ?? []) if (message) cellMessageEnums.set(name, message);
 
   // S84 v0.2.4 #5-followon (Gap B.3/B.4) — pre-collect function signatures
   // (param types + return type) so the call-arg and return-stmt bare-variant
@@ -13171,7 +13181,8 @@ function annotateNodes(
               ?? (n.span as Span | undefined)
               ?? { file: filePath, start: 0, end: 0, line: 1, col: 1 }
             ) as Span;
-            inferReactiveSiteBareVariants(handlerExpr, scopeChain, hSpan, errors, cellMessageEnums);
+            inferReactiveSiteBareVariants(handlerExpr, scopeChain, hSpan, errors, cellMessageEnums, importedEngineTypes);
+            stampImportedEngineWrites(handlerExpr, scopeChain, hSpan, cellMessageEnums, importedEngineTypes);
             // §59.7 — E-MAP-BRACKET-WRITE at the inline-handler locus. A
             // `onclick=${@m[k]=v}` bracket-WRITE is an ExprNode assignment that
             // never becomes a `reactive-nested-assign` logic node (the fn-body
@@ -15128,6 +15139,8 @@ function annotateNodes(
                     (prior.resolvedType as PredicatedType).baseType === "enum"))
               ) {
                 bvCtxType = prior.resolvedType;
+              } else {
+                bvCtxType = importedEngineTypes?.get(n.name)?.state ?? null;
               }
             }
             // §65.6 (css-wave1-theme-tokens) — theme-bound cell variant inference.
@@ -15581,7 +15594,7 @@ function annotateNodes(
             // §51.0.G.1 (S154 — #14): `cellMessageEnums` enables `.advance`
             // two-plane resolution for accepts-bearing engines; accepts-less
             // engines stay on the §14.10 single-plane path (no-op here).
-            inferReactiveSiteBareVariants(beExprNode, scopeChain, beSpan, errors, cellMessageEnums);
+            inferReactiveSiteBareVariants(beExprNode, scopeChain, beSpan, errors, cellMessageEnums, importedEngineTypes);
             // S84 v0.2.4 #5 — bare-variant inference at binary-comparison
             // positions inside a bare-expr (e.g. an `if` condition that the
             // parser surfaces as bare-expr, or a free-standing comparison
@@ -23068,6 +23081,7 @@ function inferReactiveSiteBareVariants(
   span: Span,
   errors: TSError[],
   cellMessageEnums?: Map<string, EnumType>,
+  importedEngineTypes?: Map<string, ImportedEngineTypes>,
 ): void {
   if (!exprNode || typeof exprNode !== "object") return;
   const root = exprNode as { kind?: string } & Record<string, unknown>;
@@ -23077,10 +23091,9 @@ function inferReactiveSiteBareVariants(
     const entry = scopeChain.lookup(cellRef) as
       | { kind?: string; resolvedType?: ResolvedType }
       | undefined;
-    if (!entry || entry.kind !== "reactive" || !entry.resolvedType) return null;
-    const rt = entry.resolvedType;
-    if (rt.kind === "enum" || rt.kind === "union") return rt;
-    return null;
+    const rt = entry?.kind === "reactive" ? entry.resolvedType : null;
+    if (rt && (rt.kind === "enum" || rt.kind === "union")) return rt;
+    return importedEngineTypes?.get(cellRef.slice(1))?.state ?? null;
   };
 
   // Shape 1: AssignExpr at the bare-expr root.
@@ -23162,6 +23175,31 @@ function inferReactiveSiteBareVariants(
   }
 
   // No matching shape — silent fall-through.
+}
+
+/**
+ * §21.8 — a write to an imported engine INSIDE a handler (`${() => @phase = .Busy(4)}`): give codegen the
+ * payload fields of the bare variant. In the declaring file it finds them by the variant's name; for an
+ * enum of another file it will not guess. Reports nothing, as the declaring file reports nothing here.
+ */
+function stampImportedEngineWrites(
+  node: unknown,
+  scopeChain: ScopeChain,
+  span: Span,
+  cellMessageEnums: Map<string, EnumType>,
+  importedEngineTypes: Map<string, ImportedEngineTypes> | undefined,
+): void {
+  if (!importedEngineTypes || !node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const n of node) stampImportedEngineWrites(n, scopeChain, span, cellMessageEnums, importedEngineTypes);
+    return;
+  }
+  const n = node as Record<string, any>;
+  const cell: unknown = n.kind === "assign" ? n.target?.name : n.kind === "call" && n.callee?.property === "advance" ? n.callee.object?.name : null;
+  if (typeof cell === "string" && importedEngineTypes.has(cell.slice(1))) {
+    inferReactiveSiteBareVariants(n, scopeChain, span, [], cellMessageEnums, importedEngineTypes);
+  }
+  for (const k of Object.keys(n)) if (k !== "span") stampImportedEngineWrites(n[k], scopeChain, span, cellMessageEnums, importedEngineTypes);
 }
 
 /**
@@ -23302,6 +23340,9 @@ function resolveAdvanceArgTwoPlane(
     // §14.10 single-plane walker (which only knows the state enum) does not
     // re-fire E-TYPE-063 for a message-plane variant.
     (head as Record<string, unknown>)._bareVariantInferredAtBinaryExpr = true;
+    // The plane fixes the enum, so its payload fields are known here (the stamp `inferBareVariantsInExpr` leaves).
+    const payload = ((inState ? stateEnum : msgEnum).variants ?? []).find((x) => x.name === variant)?.payload;
+    head.__variantFields ??= payload instanceof Map ? Array.from(payload.keys()) : null;
     return;
   }
 
@@ -32789,6 +32830,7 @@ function processFile(
   importedFnSignatures?: Map<string, FnSignature>,
   /** §38.10.3 — imported functions' declarations, local name → decl (E-CHANNEL-006). */
   importedFnDecls?: Map<string, ImportedFnDecl>,
+  importedEngineTypes?: Map<string, ImportedEngineTypes>,
 ): { typedAst: TypedFileAST; errors: TSError[]; stateTypeRegistry: Map<string, ResolvedType> } {
   const errors: TSError[] = [];
   const hasServerContext = appHasServerContext ?? fileEstablishesServerContext(fileAST);
@@ -32986,6 +33028,7 @@ function processFile(
     hasServerContext,
     importedFnSignatures,
     importedFnDecls,
+    importedEngineTypes,
   );
 
   // S467 r2 (F6) — one E-ERROR-002 per site: a call can be reached by both the
@@ -33699,6 +33742,8 @@ export function runTS(input: {
   /** Imported function declarations per importing file (local name → decl),
    * built in api.js from the import graph. See resolveImportedFnSignatures. */
   importedFnDeclsByFile?: { get(filePath: string): Map<string, ImportedFnDecl> | undefined };
+  /** The enums of each file's imported engines, by local cell name (api.js). */
+  importedEngineTypesByFile?: { get(filePath: string): Map<string, ImportedEngineTypes> | undefined };
 }): { files: TypedFileAST[]; errors: TSError[]; stateTypeRegistry?: Map<string, ResolvedType> } {
   const {
     files = [],
@@ -33706,6 +33751,7 @@ export function runTS(input: {
     routeMap = { functions: new Map() },
     importedTypesByFile,
     importedFnDeclsByFile,
+    importedEngineTypesByFile,
   } = input;
   const importedFnRegistryCache = new Map<string, Map<string, ResolvedType>>();
 
@@ -33764,7 +33810,7 @@ export function runTS(input: {
       importedTypesByFile,
       importedFnRegistryCache,
     );
-    const { typedAst, errors, stateTypeRegistry } = processFile(fileAST, protectAnalysis, routeMap, importedTypes, appHasServerContext, importedFnSignatures, importedFnDecls);
+    const { typedAst, errors, stateTypeRegistry } = processFile(fileAST, protectAnalysis, routeMap, importedTypes, appHasServerContext, importedFnSignatures, importedFnDecls, importedEngineTypesByFile?.get(fileAST.filePath as string));
     typedFiles.push(typedAst);
     allErrors.push(...errors);
     lastStateTypeRegistry = stateTypeRegistry;
