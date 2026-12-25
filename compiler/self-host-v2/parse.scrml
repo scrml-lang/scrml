@@ -17734,14 +17734,50 @@ ${
     // `lift` STATEMENTS, not the one expression an interpolation is read as here — read as one, each
     // `;` and the next `lift` were a trailing-token cascade beside `lift` undeclared. Its statements
     // are read as a statement block (parseBlock — terminators judged as in any block: each lifted element is parseLift's one named refusal, over
-    // the element; any other statement is read and reported as ever), and the node holds nothing.
+    // the element; any other statement is read and reported as ever).
+    // s490-parse-hygiene-r2 (#2423 r1 review LOW-1) — and the node HOLDS that block, as a run of
+    // statements (ANodeK.Run, the node a body-top `${ … }` is), so analyze checks the block's other
+    // statements as it checks any — `const bad: int = "s"`, an undeclared name, a `return` with no
+    // function: each its own report (the node used to hold a recovery node, and they were dropped
+    // silently). The refused `lift` statements themselves stand as their recovery node evaluated
+    // (refusedLiftQuiet): the parser's refusal is their one report. The file fails either way (every
+    // lifted element is refused), so nothing is lowered from the run. NOT kept: the lifted element's
+    // OWN interpolations (`lift <li>${undeclaredQ}</li>`) — a markup value in logic is read and its
+    // named refusals reported, but its expressions are not kept for analyze anywhere (parseMarkupValue,
+    // AExprK.Recovered: g-boot-markup-as-value-unbuilt-s473); keeping them needs analyze to judge a
+    // lifted element's node outside a Tier-0 loop, an analyze change (recorded in docs/known-gaps.md).
     fn liftInterp(mp: MP, tp: TP, start: int) -> RNodeOne {
         const rb: RBlock = parseBlock(tp);                        // `tp` at the region's `{`
         const t: TP = expectRegionEnd(rb.tp);
         const m: MP = backToMarkup(mp, t);
-        const e: AExpr = { nid: m.nid, span: mkSpan(start, m.pos), k: AExprK.Recovered };
-        const n: ANode = { nid: m.nid + 1, span: mkSpan(start, m.pos), k: ANodeK.Interp(e) };
-        return { n: n, mp: mBump(mBump(m)) };
+        let kept: AStmt[] = [];
+        for (const s of rb.b.stmts) { kept = kept.concat([refusedLiftQuiet(s)]); }
+        const b: ABlock = { nid: rb.b.nid, span: rb.b.span, stmts: kept };
+        const n: ANode = { nid: m.nid, span: mkSpan(start, m.pos), k: ANodeK.Run(b, "") };
+        return { n: n, mp: mBump(m) };
+    }
+
+    // A `lift` statement of the block whose operand the parser already refused (parseLift's one named
+    // refusal over a lifted element, its operand the recovery node) stands in the run as that recovery
+    // node evaluated — nothing for analyze to judge again (its "a `lift` stands in no loop" refusal
+    // would be a second report of the one construct). Every other statement is kept as read.
+    fn refusedLiftQuiet(s: AStmt) -> AStmt {
+        const k: AStmtK = s.k;
+        return match k {
+            .Lift(what: w) :> refusedLiftOf(s, w),
+            // no-default-arm: one question of a statement — is it a `lift` (the rest are kept as read)
+            _ :> s
+        };
+    }
+
+    fn refusedLiftOf(s: AStmt, w: ALift) -> AStmt {
+        const e: AExpr | not = match w {
+            .LiftExpr(e: x) :> x,
+            .LiftNode(n: x) :> not
+        };
+        if (e is not) return s;
+        if (!recoveredExpr(e)) return s;
+        return { nid: s.nid, span: s.span, k: AStmtK.Eval(e) };
     }
 
     // s478 — at the first token inside a markup `${ … }`: the §42.2.3 guard
