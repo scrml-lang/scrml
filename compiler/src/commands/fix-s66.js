@@ -5498,7 +5498,7 @@ export function tapeUseEvents(root, cx) {
 
   /** A lambda value: an expression body flows where `bodyTc` says; a block body is statements. */
   const lambda = (l, bodyTc, x) => {
-    const y = { ...x, inFn: true };
+    const y = { ...x, inFn: true, ret: bodyTc };
     if (l.kind === "lambda") {
       const b = l.body;
       if (b && b.kind === "expr" && b.value) return expr(b.value, bodyTc, y);
@@ -5519,7 +5519,8 @@ export function tapeUseEvents(root, cx) {
         if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
         for (const a of args.slice(1)) expr(a, TC_CONSUMED, x);
       } else for (const a of args) expr(a, TC_CONSUMED, x);
-      return ev(n, TAPE_COMPARE_METHODS.has(m) ? "compare" : "safe", x, { method: m, why: `\`.${m}(…)\`` });
+      // a callback receives each element (it leaves the tape — `elem`); a compare holds none, but compares them
+      return ev(n, TAPE_CALLBACK_PARAMS.has(m) ? "elem" : TAPE_COMPARE_METHODS.has(m) ? "compare" : "safe", x, { method: m, why: `\`.${m}(…)\`` });
     }
     if (TAPE_ELEM_METHODS.has(m)) {
       if (TAPE_CALLBACK_PARAMS.has(m)) {
@@ -5568,7 +5569,7 @@ export function tapeUseEvents(root, cx) {
         const cb = callback(args[0], m, m === "filter" ? TC_CONSUMED : tcAlias("the result of `.map(…)`"), x);
         if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
         ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", why: `\`@x = @x.${m}(…)\`` });
-        return ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+        return ev(n, "elem", x, { why: `the callback of \`@x = @x.${m}(…)\`` });
       }
       if (m === "reverse" && args.length === 0) {
         ev(n, "write", x, { grant: "write", why: "`@x = @x.reverse()`" });
@@ -5864,6 +5865,7 @@ export function tapeUseEvents(root, cx) {
         case "markup":
           done.add("attrs");
           attrs(n, xm);
+          inner = { ...xm, inFn: false }; // a `${…}` in markup is displayed, even inside a function's `lift`
           break;
         case "if-stmt":
         case "while-stmt":
@@ -5918,7 +5920,7 @@ export function tapeUseEvents(root, cx) {
         case "reactive-nested-assign": {
           done.add("target");
           const t = String(n.target ?? "").replace(/^@/, "").split(/[.[]/)[0];
-          if (t) ev(t, "unsafe", xm, { why: "a write into a field / position of the tape" });
+          if (t) ev(t, "unsafe", xm, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.f = v`)" });
           E("valueExpr", tcAlias("a value written into a field"));
           break;
         }
@@ -5945,21 +5947,39 @@ export function tapeUseEvents(root, cx) {
  * Coverage unit: each lexical mention (lexicalMentions — `//` comments excluded) is assigned to the
  * SMALLEST event span holding it; each span needs at least as many events as mentions it was assigned.
  */
-function tapeCoverageMiss(source, name, events) {
+function tapeCoverageMiss(source, name, events, mentions = lexicalMentions(source, name)) {
   const spans = new Map(); // "start:end" → { start, end, n }
   for (const e of events) {
     if (e.name !== name || !e.span || e.phantom) continue;
     const k = `${e.span.start}:${e.span.end}`;
-    const s = spans.get(k) ?? { start: e.span.start, end: e.span.end, n: 0, used: 0 };
+    const s = spans.get(k) ?? { start: e.span.start, end: e.span.end, n: 0, at: [] };
     s.n++;
     spans.set(k, s);
   }
+  // smallest span first; each takes the mentions inside it no smaller span took (a skip list over the sorted
+  // mentions: every mention is assigned once — linear but for the sorts and one binary search per span)
   const list = [...spans.values()].sort((a, b) => (a.end - a.start) - (b.end - b.start) || a.start - b.start);
-  for (const at of lexicalMentions(source, name)) {
-    const s = list.find((z) => at >= z.start && at < z.end);
-    if (!s || ++s.used > s.n) return at;
+  const ms = [...mentions].sort((a, b) => a - b);
+  const next = ms.map((_, i) => i);
+  const find = (i) => {
+    let r = i;
+    while (r < ms.length && next[r] !== r) r = next[r];
+    while (i < ms.length && next[i] !== i) { const k = next[i]; next[i] = r; i = k; }
+    return r;
+  };
+  let miss = Infinity;
+  for (const z of list) {
+    let lo = 0;
+    let hi = ms.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (ms[mid] < z.start) lo = mid + 1; else hi = mid; }
+    for (let i = find(lo); i < ms.length && ms[i] < z.end; i = find(i + 1)) {
+      z.at.push(ms[i]);
+      next[i] = i + 1;
+    }
+    if (z.at.length > z.n) miss = Math.min(miss, z.at[z.n]);
   }
-  return -1;
+  for (let i = find(0); i < ms.length; i = find(i + 1)) { miss = Math.min(miss, ms[i]); break; }
+  return miss === Infinity ? -1 : miss;
 }
 
 /**
@@ -8094,10 +8114,17 @@ function fixS66Unguarded(source, opts = {}) {
   const deferred = new Map(); // node → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
 
   // ---- written-sequence grants (§66.12; s490-fix-s66-grants — see tapeUseEvents' section header) ----
-  const tapeWalks = new Map(); // file index → its classified mentions (one walk per file, shared by every cell)
-  const tapeEventsOf = (fi) => {
-    if (!tapeWalks.has(fi)) tapeWalks.set(fi, tapeUseEvents(cellFiles[fi].ast, { filePath: cellFiles[fi].path, source: cellFiles[fi].source ?? "" }));
-    return tapeWalks.get(fi);
+  const tapeWalks = new Map(); // file index → Map name → its classified mentions (one walk per file, shared by every cell)
+  const tapeEventsOf = (fi, name) => {
+    if (!tapeWalks.has(fi)) {
+      const byName = new Map();
+      for (const e of tapeUseEvents(cellFiles[fi].ast, { filePath: cellFiles[fi].path, source: cellFiles[fi].source ?? "" })) {
+        if (!byName.has(e.name)) byName.set(e.name, []);
+        byName.get(e.name).push(e);
+      }
+      tapeWalks.set(fi, byName);
+    }
+    return tapeWalks.get(fi).get(name) ?? [];
   };
   let inPlaceMemo; // { fi, at } | null — the project's first possible in-place mutation (text superset)
   const inPlaceSite = () => {
@@ -8134,7 +8161,7 @@ function fixS66Unguarded(source, opts = {}) {
     const isMap = /^\[[\s\S]*:[\s\S]*\]$/.test(t);
     const tm = isMap ? null : t.match(/^([\s\S]*?)\[\s*\]$/);
     const elem = tm ? tm[1].trim() : "";
-    if (!isMap && !(/^[A-Za-z_$][\w$]*$/.test(elem) || /^\([^()[\]]*\)$/.test(elem))) {
+    if (!isMap && !(/^[A-Za-z_$][\w$]*(?:\([^()[\]]*\))?$/.test(elem) || /^\([^()[\]]*\)$/.test(elem))) {
       return no(`its type \`${t}\` is not one tape of a named / parenthesized element type (a tape of tapes takes grants at every level, §66.12.6 rule 1)`);
     }
     const grants = new Set();
@@ -8143,9 +8170,7 @@ function fixS66Unguarded(source, opts = {}) {
     for (let fi = 0; fi < cellFiles.length; fi++) {
       const r = resolver.resolveCell(fi, name);
       if (r && !(r.file === 0 && r.decls.length === 1 && r.decls[0] === node)) continue; // another declaration's name there
-      const evs = tapeEventsOf(fi).filter((e) => e.name === name);
-      const miss = tapeCoverageMiss(cellFiles[fi].source ?? "", name, evs);
-      if (miss >= 0) return no(`a mention of \`@${name}\` impl#1's tree does not account for (${tapeWhere(fi, miss)})`);
+      const evs = tapeEventsOf(fi, name);
       for (const e of evs) {
         const at = e.span ? ` (${tapeWhere(fi, e.span.start)})` : "";
         if (e.cls === "safe") continue;
@@ -8155,7 +8180,7 @@ function fixS66Unguarded(source, opts = {}) {
           return no(isMap ? `a map read \`@${name}[k]\` whose value is held${at}` : `an index read \`@${name}[i]\`${at} (out of range JS reads \`undefined\`; §66.12.8 traps)`);
         }
         if (e.cls === "compare") {
-          if (!isMap && TAPE_SCALAR_ELEMS.has(elem)) continue;
+          if (!isMap && TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""))) continue;
           return no(`\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`);
         }
         if (isMap) return no(`${e.cls === "write" ? `a write of the map (${e.why})` : `${e.why} of the map`}${at} — a map's §59 write contract is not this rule's`);
@@ -8167,8 +8192,19 @@ function fixS66Unguarded(source, opts = {}) {
         }
         return no(`an unclassified use${at}`);
       }
+      // every mention accounted for (after the uses, so a refused use names itself rather than the mention
+      // its refusal left unread)
+      const miss = tapeCoverageMiss(cellFiles[fi].source ?? "", name, evs);
+      if (miss >= 0) return no(`a mention of \`@${name}\` impl#1's tree does not account for (${tapeWhere(fi, miss)})`);
+      // belt and braces — impl#1's write events (writeEvents: the reading the lock decision rests on) see a write
+      // of the cell in this file: this rule's reading must classify one too (a write or a refusal)
+      const wev = writeEvents(cellFiles[fi].ast, cellFiles[fi].path).find((w) => w.name === name && w.w !== "div");
+      if (wev && !evs.some((e) => e.cls === "write" || e.cls === "unsafe")) {
+        return no(`impl#1's write events read a write of \`@${name}\` (${tapeWhere(fi, wev.span?.start ?? 0)}) that this rule's reading of the tree does not classify`);
+      }
     }
-    if (shareable || (escape && !TAPE_SCALAR_ELEMS.has(elem))) {
+    const scalar = TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""));
+    if (shareable || (escape && !scalar)) {
       const ip = inPlaceSite();
       if (ip) {
         const what = shareable ? `a written value that may also be held elsewhere — ${shareable}` : `an element of the \`${elem}\` tape leaves it — ${escape}`;

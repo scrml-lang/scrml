@@ -7422,3 +7422,114 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
     }, pick("NTY"));
   }, 300000);
 });
+
+// §38x s490-fix-s66-grants — a WRITTEN legacy sequence cell gets the least §66.12 grants its writes use (§66.21
+// row 1; §66.12.4 "the smallest grant they actually use"), on a LOCKED opener (`let` on a tape is
+// E-GRANT-LET-ON-SEQUENCE). Every mention of the cell is read from impl#1's tree (tapeUseEvents) and classified;
+// a mention the tree does not account for, or one whose use the rule cannot classify, refuses the cell.
+describe("§38x s490-fix-s66-grants — written sequences get their least §66.12 grants", () => {
+  const run = (src, opts = {}) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: true, auxSources: {}, ...opts });
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const T = "type Task:struct = { id: int, text: string }\n";
+  /** The cell `xs` is rewritten to exactly `opener`, with no blocker naming it. */
+  const grants = (label, src, opener) => {
+    const r = run(src);
+    expect([label, reasons(r)]).toEqual([label, expect.not.stringContaining("@xs")]);
+    expect([label, reasons(r)]).toEqual([label, expect.not.stringContaining("written sequence")]);
+    expect([label, r.output.includes(opener)]).toEqual([label, true]);
+    // idempotent: the output holds no legacy cell, so a second run changes nothing of it
+    const r2 = run(r.output);
+    expect([label, r2.output.includes(opener)]).toEqual([label, true]);
+  };
+  /** The cell `xs` is refused, untouched, with `why` in its reason. */
+  const refused = (label, src, why) => {
+    const r = run(src);
+    expect([label, /<xs:/.test(r.output)]).toEqual([label, false]);
+    expect([label, reasons(r)]).toEqual([label, expect.stringContaining("written sequence")]);
+    if (why) expect([label, reasons(r)]).toEqual([label, expect.stringContaining(why)]);
+  };
+
+  test("(1) each write form → its grant (the bootstrap's classifier: seqEditShapeKey / shapeGrant / ELocalEdit)", () => {
+    const cases = {
+      append: [`@xs = [...@xs, "a"]`, `<xs:string[free, append]=([])`],
+      prepend: [`@xs = ["a", ...@xs]`, `<xs:string[free, prepend]`],
+      remove: [`@xs = @xs.filter((x) => x != "a")`, `<xs:string[free, remove]`],
+      write_map: [`@xs = @xs.map((x) => x + "!")`, `<xs:string[write]`],
+      write_reverse: [`@xs = @xs.reverse()`, `<xs:string[write]`],
+      pop: [`@xs.pop()`, `<xs:string[free, pop]`],
+      shift: [`@xs.shift()`, `<xs:string[free, shift]`],
+      replace_literal: [`@xs = ["b"]`, `<xs:string[replace]`],
+      replace_reset: [`reset(@xs)`, `<xs:string[replace]`],
+      append_pop: [`@xs = [...@xs, "a"]; @xs.pop()`, `<xs:string[free, append, pop]`],
+      append_replace: [`@xs = [...@xs, "a"]; @xs = []`, `<xs:string[free, replace]`],
+      map_replace: [`@xs = @xs.map((x) => x); @xs = []`, `<xs:string[replace]`],
+    };
+    for (const [label, [body, opener]] of Object.entries(cases)) {
+      grants(label, P(`<xs>: string[] = []\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), opener.replace("=([])", ""));
+    }
+  });
+
+  test("(2) the opener: a literal initializer kept, parenthesized; attributes carried; no `let`", () => {
+    grants("init", P(`<xs> = ["a", "b"]\n\${ function f() { @xs = [...@xs, "c"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), `<xs:string[free, append]=(["a", "b"])/>`);
+    grants("struct init", P(`${T}<xs>: Task[] = [{ id: 1, text: "a" }]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), `<xs:Task[replace]=([{ id: 1, text: "a" }])/>`);
+    const r = run(P(`<xs> = ["a"]\n\${ function f() { @xs.pop(); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`));
+    expect(r.output).not.toContain("let <xs");
+  });
+
+  test("(3) a server load (`@xs = load() !{ … }`) → `replace`; an `<each>` over struct elements when nothing mutates in place", () => {
+    const src = P(`${T}<xs>: Task[] = []\n\${ function load() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>`);
+    grants("load", src, "<xs:Task[replace]=[]/>");
+  });
+
+  test("(4) a cell only READ (the lexical alias scan's false positives) → locked, no grants", () => {
+    grants("length", P(`<xs> = ["a"]\n<p>\${@xs.length}</p>\n<p if=@xs>x</p>`), `<xs:string[]=(["a"])/>`);
+  });
+
+  test("(5) refused: a write form with no mechanical §66.12 class, or a JS name §66 refuses", () => {
+    const f = (body) => P(`<xs>: string[] = []\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    refused("push", f(`@xs.push("a")`), "E-TAPE-JS-METHOD");
+    refused("unshift", f(`@xs.unshift("a")`), "E-TAPE-JS-METHOD");
+    refused("splice", f(`@xs.splice(0, 1)`), "E-TAPE-JS-METHOD");
+    refused("sort in place", f(`@xs.sort()`), ".sort(");
+    refused("sort write", f(`@xs = @xs.sort()`), "not mechanical");
+    refused("slice write", f(`@xs = @xs.slice(1)`), "not mechanical");
+    refused("index write", f(`@xs[0] = "a"`), "position / field");
+    refused("length write", f(`@xs.length = 0`), "position / field");
+    refused("computed member call", f(`const m = "pop"; @xs[m]()`), "");
+    refused("compound", f(`@xs += ["a"]`), "");
+    refused("pop result used", f(`const v = @xs.pop()`), "is used");
+  });
+
+  test("(6) refused: the tape itself may be held elsewhere (alias), or leaves to code the rule does not read", () => {
+    const f = (body) => P(`<xs>: string[] = []\n<ys>: string[] = []\n\${ function g(a) { return a; } function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`);
+    refused("local alias", f(`const ys = @xs; @xs = []`), "flows into a local");
+    refused("argument", f(`g(@xs); @xs = []`), "argument of `g(");
+    refused("another cell", f(`@ys = @xs; @xs = []`), "");
+    refused("return", P(`<xs>: string[] = []\n\${ function f() { @xs = []; return @xs; } }\n<button onclick=f()>go</button>`), "");
+    refused("bind", P(`<xs>: string[] = []\n<input bind:value=@xs>\n\${ function f() { @xs = []; } }`), "bind:");
+    refused("meta", P(`<xs>: string[] = []\n\${ function f() { @xs = []; } }\n^{ console.log(1) }`), "meta");
+    refused("debounced", P(`<xs debounced=1s> = ["a"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "write-implying opener attribute");
+    refused("server", P(`<xs server> = ["a"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "write-implying opener attribute");
+    refused("callback with the tape param", P(`<xs>: string[] = []\n\${ function f() { @xs = @xs.map((x, i, a) => x); } }\n<button onclick=f()>go</button>`), "parameters");
+    refused("function-valued callback", P(`<xs>: string[] = []\n\${ function h(x) { return x; } function f() { @xs = @xs.map(h); } }\n<button onclick=f()>go</button>`), "not a literal lambda");
+    refused("index read on a tape", P(`<xs> = ["a"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs[3]}</p>`), "index read");
+  });
+
+  test("(7) element sharing: struct elements leaving the tape, or a shared written value, need a project that mutates nothing in place", () => {
+    const each = `<ul><each in=@xs as t><li>\${t.text}</li></each></ul>`;
+    grants("each, nothing in place", P(`${T}<xs>: Task[] = []\n\${ function f() { @xs = [{ id: 1, text: "a" }]; } }\n<button onclick=f()>go</button>\n${each}`), "<xs:Task[replace]");
+    refused("each + an in-place field write", P(`${T}<xs>: Task[] = []\n\${ function f() { @xs = [{ id: 1, text: "a" }]; } function g(t) { t.text = "b"; } }\n<button onclick=f()>go</button>\n${each}`), "in place");
+    refused("shared value + a push elsewhere", P(`<xs>: string[] = []\n\${ function f() { const a = ["x"]; @xs = a; a.push("y"); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "");
+    grants("scalar each", P(`<xs>: string[] = []\n\${ function f() { @xs = ["a"]; } function g(t) { t.n = 1; } }\n<button onclick=f()>go</button>\n<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "<xs:string[replace]");
+  });
+
+  test("(8) coverage: a mention impl#1's tree does not hold (raw text) refuses; a `<channel>` cell with writes refuses", () => {
+    refused("engine audit", P(`type L:enum = { A, B }\ntype E:struct = { from: L, to: L, at: number, rule: string, label: string | not }\n<engine for=L initial=.A>\n  <A rule=.B/>\n  <B rule=.A/>\n  audit @xs\n</>\n<xs>: E[] = []\n<p>\${@xs.length}</p>`), "");
+    refused("channel", P(`<channel name="c">\n  <xs>: string[] = []\n  \${ function f() { @xs = [...@xs, "a"]; } }\n</>\n<button onclick=f()>go</button>`), "channel");
+  });
+
+  test("(9) the initializer: one that may read a cell stays refused (a locked tape reading a cell is derived, §66.9)", () => {
+    refused("reads a cell", P(`<n>: int = 1\n<xs>: int[] = [@n]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}</p>`), "initializer may read a cell");
+  });
+});
