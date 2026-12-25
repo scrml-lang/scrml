@@ -44,7 +44,7 @@ import { rewriteExpr, rewriteServerExpr, rewriteExprArrowBody, rewriteServerExpr
 import { emitParseVariantCall, isParseVariantCall } from "./emit-parse-variant.ts";
 import { isRefineCall } from "../refinement-obligations.ts";
 import { emitRefineExpr, emitRefineUpdate, emitRefineMerge } from "./emit-predicates.ts";
-import { emitMatchExpr as emitStructuredMatchExpr, splitMultiArmString, parseMatchArm } from "./emit-control-flow.ts";
+import { emitMatchExpr as emitStructuredMatchExpr, splitMultiArmString, parseMatchArm, hostEngineFacts } from "./emit-control-flow.ts";
 import { SYNTH_PROPERTY_NAMES } from "../symbol-table.ts";
 import { ARRAY_MUTATING_METHODS } from "../derived-mutation-ops.ts";
 import { CGError } from "./errors.ts";
@@ -137,6 +137,8 @@ import type { AsyncNameFacts } from "./async-combinators.ts";
 import { localCalleeOf, localFnRefOf, localSyncShadowOf, anchorDiagnosticSpan } from "./local-async-fns.ts";
 import type { AsyncRoot } from "./local-async-fns.ts";
 import { serverNavigateCall, navigateFixedOrigin } from "./server-navigate.ts";
+import { checkEngineWritesInText } from "./checked-cell-text.ts";
+import { bindsToHostFunction } from "./utils.ts";
 
 // ---------------------------------------------------------------------------
 // §20.6 (F4=A) — production strip toggle for the log() builtin.
@@ -822,6 +824,22 @@ function extractAdvanceBareVariantName(arg: any): string | null {
   return null;
 }
 
+/** s491 — `.advance(.Nope)` / `.advance(Phase.Nope)`: a literal target, or a branch of a
+ *  conditional one, naming no variant of the engine's enum. */
+function isUnknownVariantTarget(
+  target: any,
+  engine: { forType: string; variants?: string[]; plainUnknownAdvance?: boolean } | null | undefined,
+): boolean {
+  if (!engine?.plainUnknownAdvance || !engine.variants?.length) return false;
+  if (target?.kind === "ternary") {
+    return isUnknownVariantTarget(target.consequent, engine) || isUnknownVariantTarget(target.alternate, engine);
+  }
+  const node = target?.kind === "call" ? target.callee : target;
+  if (node?.kind === "member" && !(node.object?.kind === "ident" && node.object.name === engine.forType)) return false;
+  const name = extractAdvanceBareVariantName(node);
+  return name !== null && !engine.variants.includes(name);
+}
+
 /**
  * §20.2 — extract an EXPLICIT `navigate(path, .Hard)` / `navigate(path, .Soft)`
  * variant from the call's SECOND argument node. Accepts the bare-dot ident form
@@ -1301,7 +1319,7 @@ export function emitExprField(exprNode: ExprNode | null | undefined, fallbackStr
     ctx.synthCellKeys && ctx.synthCellKeys.size > 0
       ? collapseSynthSurfaceRefsInRaw(fallbackStr, ctx.synthCellKeys)
       : fallbackStr;
-  return rewriteExprWithDerived(collapsed, ctx.derivedNames ?? null);
+  return checkEngineWritesInText(rewriteExprWithDerived(collapsed, ctx.derivedNames ?? null), ctx);
 }
 
 /**
@@ -3287,6 +3305,10 @@ function emitAssign(node: AssignExpr, ctx: EmitExprContext): string {
       // (matches `_scrml_reactive_set`'s own `return value;` semantics).
       const guardLines = emitEngineWriteGuard(engineBinding, "__scrml_engine_v", isHistoryRestore);
       const indented = guardLines.map(l => `  ${l}`).join("\n");
+      // An `await` (a server call) or `this` in the value belongs to the enclosing function: pass it in.
+      if (bindsToHostFunction(valueExprForGuard)) {
+        return `(function(__scrml_engine_v){\n${indented}\n  return __scrml_engine_v;\n})(${valueExprForGuard})`;
+      }
       return `(function(){\n  const __scrml_engine_v = ${valueExprForGuard};\n${indented}\n  return __scrml_engine_v;\n})()`;
     }
     if (node.op === "=") {
@@ -4047,6 +4069,11 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
             ctx.enginesWithHistory ? ctx.enginesWithHistory.has(bareName) : false,
           );
         }
+      }
+      // s491 — where `.advance` used to be a plain member call (`lateEngineFacts`), a literal variant the
+      // enum lacks keeps that call, which throws: under `rule=*` the checked call would commit it.
+      if (isUnknownVariantTarget(arg0, ctx.engineBindings?.get(bareName))) {
+        return `${emitExpr(node.callee, ctx)}(${emitExpr(node.args[0] as any, ctx)})`;
       }
       // B17.4 — pass hasHooks so the wrap (capture pre-write + fire-hooks-post)
       // is emitted only when this engine has at least one effect=/<onTransition>
@@ -5363,7 +5390,7 @@ function emitMatchExpr(node: MatchExpr, ctx: EmitExprContext): string {
       scrutinees: [] as string[],
       body: node.rawArms.map((arm) => bridgeProductArm(arm)),
     };
-    return emitStructuredMatchExpr(bridgedMulti, { errors: ctx.errors, enclosingExprCtx: ctx });
+    return emitStructuredMatchExpr(bridgedMulti, { errors: ctx.errors, enclosingExprCtx: ctx, ...hostEngineFacts(ctx) });
   }
 
   // S462 review M1 — a match whose FIRST arm is a `given` arm was re-read by the statement
@@ -5394,7 +5421,7 @@ function emitMatchExpr(node: MatchExpr, ctx: EmitExprContext): string {
   // `v = match check(p) { … }` / `String(match check(p) { … })` / `@c = match check(p) { … }` in a
   // client function emitted `_scrml_fetch_check(p)` unawaited — a Promise, read as `.Ok` — and a
   // DENIED login ran the success arm.
-  return emitStructuredMatchExpr(bridgedNode, { errors: ctx.errors, enclosingExprCtx: ctx });
+  return emitStructuredMatchExpr(bridgedNode, { errors: ctx.errors, enclosingExprCtx: ctx, ...hostEngineFacts(ctx) });
 }
 
 /**
@@ -5651,7 +5678,10 @@ function emitEscapeHatch(node: EscapeHatchExpr, ctx: EmitExprContext): string {
     ctx.synthCellKeys && ctx.synthCellKeys.size > 0
       ? collapseSynthSurfaceRefsInRaw(node.raw, ctx.synthCellKeys)
       : node.raw;
-  return isArrowOrFn
-    ? rewriteExprArrowBody(raw, ctx.errors)
-    : rewriteExpr(raw, ctx.errors);
+  // s491 (§51.0.F) — the text lowering knows no engines; its engine-cell writes are found in its
+  // output and made the checked write. Every other character stays as it was.
+  return checkEngineWritesInText(
+    isArrowOrFn ? rewriteExprArrowBody(raw, ctx.errors) : rewriteExpr(raw, ctx.errors),
+    ctx,
+  );
 }
