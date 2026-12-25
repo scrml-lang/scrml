@@ -9,7 +9,9 @@
  *
  * Every program is compiled to disk and the emitted files are RUN (happy-dom, with the
  * tree-shaken runtime the compiler emitted, so a missing helper is a ReferenceError).
- * The property: a slot gives the value the same expression gives outside a template.
+ * The property: a slot gives the value the same expression gives outside a template, except
+ * for two absent values, one JS `null` and one JS `undefined`: both are `not` (§42.9), a slot
+ * finds them equal, and outside a slot they are not (g-impl1-not-variable-vs-js-undefined-logs-in-s471).
  */
 import { describe, test, expect, afterAll } from "bun:test";
 import { writeFileSync, mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, existsSync } from "fs";
@@ -83,7 +85,6 @@ describe("S491 — `==` in a client template slot (§45.4)", () => {
     ["booleans", "true", "true", true],
     ["absent / absent", "not", "not", true],
     ["absent / 0", "not", "0", false],
-    ["absent / missing field", "not", "{ a: 1 }.b", null],
     ["equal structs", "{ a: 1, b: \"x\" }", "{ a: 1, b: \"x\" }", true],
     ["unequal structs", "{ a: 1 }", "{ a: 2 }", false],
     ["equal arrays", "[1, 2]", "[1, 2]", true],
@@ -114,7 +115,7 @@ ${calls}
       for (let i = 0; i < PAIRS.length; i++) {
         const [label, , , eq] = PAIRS[i];
         expect([label, text(`#s${i}`)]).toEqual([label, text(`#o${i}`)]);
-        if (eq !== null) expect([label, text(`#s${i}`)]).toEqual([label, eq ? "true/false/E" : "false/true/N"]);
+        expect([label, text(`#s${i}`)]).toEqual([label, eq ? "true/false/E" : "false/true/N"]);
       }
     });
   });
@@ -204,6 +205,72 @@ type P:struct = { a: number }
   test("an attribute template that is the page's only `==` ships the helper", async () => {
     await run(`<program>\n<s> = "1"\n<p id="t" title="t${S}@s == 1}">x</p>\n</program>`,
       async ({ attr }) => { expect(attr("#t", "title")).toBe("tfalse"); });
+  });
+});
+
+describe("S491 — two absent values in a slot are equal, whichever JS value holds them (§42.9)", () => {
+  const PRE = `type U:struct = { name: string, nick: string | not }
+type R:struct = { id: number }
+<m>: [string: number] = ["a": 1]
+<sel>: number | not = not
+<u>: { a: number } | not = not
+<xs>: R[] = [{ id: 1 }]
+<p>: U = { name: "a" }
+<q>: U = { name: "b", nick: not }`;
+
+  test("attribute slots", async () => {
+    const SIDES = [
+      "@m['zz'] == @sel", "@sel == @m['zz']", "@u?.a == @sel", "@p.nick == @q.nick", "@xs[5] == @sel",
+      "@xs.find(x => x.id == 9) == @sel", "(@m['zz'] || @sel) == @sel", "(@u && @u.a) == @m['zz']",
+      "(@sel ? 1 : @m['zz']) == @sel", "(@m['zz'] ?? @sel) == @u?.a", "@p.name.none == @sel",
+    ];
+    await run(`<program>
+${PRE}
+${SIDES.map((x, i) => `<p id="a${i}" title="${S}${x}}/${S}${x.replace(/ == (?=[^=]*$)/, " != ")}}">x</p>`).join("\n")}
+</program>`, async ({ attr }) => {
+      for (let i = 0; i < SIDES.length; i++) expect([SIDES[i], attr(`#a${i}`, "title")]).toEqual([SIDES[i], "true/false"]);
+    });
+  });
+
+  test("function slots", async () => {
+    await run(`<program>
+${PRE}
+function same(a, b) { return \`${S}a == b}/${S}a != b}\` }
+function key(m: [string: number], k: string, v) { return \`${S}m[k] == v}/${S}m[k] != v}\` }
+function field(a: U, b: U) { return \`${S}a.nick == b.nick}/${S}a.nick != b.nick}\` }
+function find(xs, v) { return \`${S}xs.find(x => x.id == 9) == v}/${S}xs.find(x => x.id == 9) != v}\` }
+function chain(u, v) { return \`${S}u?.a == v}/${S}u?.a != v}\` }
+function prim(a, b) { return \`${S}a.name == b.name}/${S}a.length != b.length}\` }
+<p id="r">${S}[same(not), same(@sel, @xs[5]), key(@m, "zz", @sel), field(@p, @q), find(@xs, @sel), chain(@u, @sel), prim({}, { name: not, length: not })].join("|")}</p>
+</program>`, async ({ text }) => {
+      expect(text("#r")).toBe(Array(7).fill("true/false").join("|"));
+    });
+  });
+
+  test("an absent value against 0, \"\", false, NaN is unequal; operands run once, in order", async () => {
+    await run(`<program>
+${PRE}
+<zero> = 0
+<empty> = ""
+<no> = false
+function f(a, xs) { return xs.map(x => \`${S}a == x}${S}x == a}${S}a != x}\`).join("|") }
+function miss(xs) { return xs[9] }
+function once() {
+  let log = []
+  const at = (n) => { log.push(n); return not }
+  const t = \`${S}at(1) == at(2)}\`
+  return t + log.join("")
+}
+<p id="n">${S}f(@sel, [0, "", false, 0 / 0])}</p>
+<p id="u">${S}f(miss(@xs), [0, "", false, 0 / 0])}</p>
+<p id="o">${S}once()}</p>
+<p id="a" title="${S}@m['zz'] == @zero}${S}@m['zz'] == @empty}${S}@m['zz'] == @no}${S}@sel == @zero}${S}@m['zz'] == 0 / 0}">x</p>
+</program>`, async ({ text, attr }) => {
+      const each = Array(4).fill("falsefalsetrue").join("|");
+      expect([text("#n"), text("#u")]).toEqual([each, each]);
+      expect(text("#o")).toBe("true12");
+      expect(attr("#a", "title")).toBe("falsefalsefalsefalsefalse");
+    });
   });
 });
 

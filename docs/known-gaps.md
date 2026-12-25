@@ -7307,7 +7307,7 @@ outer row inside a template.
 <!-- @gap id=g-impl1-template-slot-other-lowerings-skipped-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-expr.ts(emitLit — the kept-text branch for a client template with no `@` and no `.variant`)+compiler/src/codegen/rewrite.ts(rewriteTemplateAttrValue) prov=lane:s491-template-slot-equality;empirical:S491-happy-dom-runtime-probe -->
 
 Same two sites as [[g-impl1-client-template-slot-equality-is-js-loose-s491]], other operators. With `m: [string: number]`: `m.size` and `m[k]` give
-`undefined` at exit 0; `m.get(k)` / `m.has(k)`, `x ?? not` and `log(x)` throw at run time. A bare `.Variant` or a `match` in the slot is refused
+`undefined` at exit 0, so a comparison with them reads every key as missing: `` `${m[k] == v}` `` is true for a key that is present when `v` is `not`. `m.get(k)` / `m.has(k)`, `x ?? not` and `log(x)` throw at run time. A bare `.Variant` or a `match` in the slot is refused
 (E-CODEGEN-INVALID-LOGIC, or E-ERROR-002 in an attribute), as are `is not`, `is .V`, `or` and `and` in an attribute. In a function body, `is`, `or`, `and`
 and cell writes are lowered. Fix direction: emit the slot from its tree (`emitTemplateLitStructured`), once the tree printer keeps the parentheses of a looser
 `==` operand, of `new (f.k())()` and of an immediately called block arrow. Workaround: compute the value before the template.
@@ -32811,6 +32811,8 @@ SPEC §45: single `==`, structural. Structural equality is applied only in the t
 
 §45.3: "`==` between incompatible types is a compile error. `0 == false` is E-EQ-001." Probe `p5.scrml`: `onclick=${@out = (@n == "1") ? "coerced" : "strict"}` and `<each in=@items as it><li class=${it.x == "" ? …}>` compile clean; at runtime they are just `false` (no coercion, so no wrong value — but a program §45.3 rejects is accepted). Locus is a search hypothesis (the checker's `lt` / `rt` type records exist for annotated / initialized bindings); not traced.
 
+S491 (review of #2438): the mirror is silent too: `<id>: string = "1"` with `@id == 1` gives no E-EQ-001 in markup, in an attribute slot or in a template slot.
+
 ### g-each-attr-word-form-and-invalid-logic-s468 — `and` / `or` in an `<each>` per-item attribute expression fails E-CODEGEN-INVALID-LOGIC (`&&` compiles) — `NEW S468; MED; open (pre-existing)`
 
 <!-- @gap id=g-each-attr-word-form-and-invalid-logic-s468 sev=MED status=open locus=searched:compiler/src/codegen/emit-each.ts(rewriteIterValueExpr — per-item text path runs no word-form boolean pass; the string pipeline's Pass 2.5 rewriteBooleanKeywords is not applied) prov=review:s468-structural-eq-everywhere-S239;dispatch:s468-structural-eq-everywhere-fixround1 -->
@@ -36845,7 +36847,9 @@ When both operands are statically primitive, §45.4 lowers `==` to `===`, and th
 
 Measured on impl#1 by running the emitted code, exit 0: in `function f(x, y)`, `` `${x == 1}${x == y ? "E" : "N"}` `` gives `trueE` for `("1", 1)` and `falseN` for `({ a: 1 }, { a: 1 })`; the same comparisons outside a template give `falseN` and `falseE`, which is §45.4. Cause: `emitLit` emits a client template from its tree only if its text holds an `@` or `.variant`; any other template keeps its source text. An attribute template that reads a cell is also affected (`title="t${@s == 1}"` with `@s = "1"` renders `ttrue`), at another site. Fix direction: emit every client template with a slot from its tree (`emitTemplateLitStructured`), and run the equality pass on the attribute template. Workaround: compute the comparison before the template. Sibling on the server's text fallback: `g-eq-server-raw-text-loose-eq-s468`. Who pays: an author who writes a comparison in a template slot.
 
-> **RESOLVED S491 (s491-template-slot-equality).** Both sites run `lowerEqualityOps` on the kept text. Emitting every slot from the tree instead was tried
+> **RESOLVED S491 (s491-template-slot-equality).** Both sites run `lowerEqualityOps` on the kept text. Two absent operands, JS `null` or `undefined` in any mix,
+> stay equal in a slot (§42.9; option `absentEqual`). An absence nested inside a struct or array compared whole does not: `{ a: not } == {}` is the helper's answer,
+> false. Outside a slot the direct pair is still unequal: [[g-impl1-not-variable-vs-js-undefined-logs-in-s471]]. Emitting every slot from the tree instead was tried
 > and dropped: it refused or changed programs that compile today (an immediately called block arrow; `(n & 1) == 1`; `new (f.k())()`). The lowerings the
 > kept text still skips: [[g-impl1-template-slot-other-lowerings-skipped-s491]].
 

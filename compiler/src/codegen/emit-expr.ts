@@ -1909,13 +1909,14 @@ function emitLit(node: LitExpr, ctx: EmitExprContext): string {
   // equal structs unequal): g-impl1-client-template-slot-equality-is-js-loose-s491. Lower
   // each `==` / `!=` node of the text; everything else in it, grouping parentheses
   // included, stays byte for byte. `raw` is text acorn has parsed (esTreeToExprNode).
+  // `absentEqual`: `null` and `undefined` are both `not` (§42.9) and stay equal in a slot.
   if (
     node.litType === "template" &&
     ctx.mode !== "server" &&
     typeof node.raw === "string" &&
     node.raw.includes("${")
   ) {
-    return lowerEqualityOps(node.raw, { onUnparsed: "keep" });
+    return lowerEqualityOps(node.raw, { onUnparsed: "keep", absentEqual: true });
   }
   // Inside a structurally-emitted template, a nested no-interpolation template
   // keeps its SOURCE text (`raw` is rebuilt from the cooked value and loses `\${`).
