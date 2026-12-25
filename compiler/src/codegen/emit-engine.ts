@@ -3154,7 +3154,7 @@ export function installImportedEngines(files: any[], importGraph: any): void {
 }
 
 function importedEnginesOf(fileAST: unknown): Map<string, ImportedEngine> {
-  return (fileAST && importedEngines.get(fileAST as object)) || new Map<string, ImportedEngine>();
+  return importedEngines.get(fileAST as object) ?? new Map();
 }
 
 /** The port's identifier: in the declaring file by the engine's name, in an importer by its local name. */
