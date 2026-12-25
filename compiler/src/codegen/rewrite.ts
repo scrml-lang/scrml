@@ -1446,7 +1446,109 @@ export function rewriteNotKeyword(expr: string, errors?: any[]): string {
   // would also corrupt under the prior text-only pass — harmless at runtime
   // but cosmetically wrong in emitted output. The splitter is now the shared
   // rewriteCodeSegments helper (S125) — see its comment for the residual fix.
-  return rewriteCodeSegments(lowerParenthesizedStringIsOps(expr), (seg) => _rewriteNotSegment(seg, errors));
+  const lowered = lowerIsOpsSegmentReaderMisses(expr);
+  if (lowered !== expr && errors) {
+    // The lowering writes `null` / `undefined` of its own; the author's text is what the
+    // E-TYPE-042 / E-SYNTAX-010 scans judge, so they read it before the splice.
+    rewriteCodeSegments(expr, (seg) => { _rewriteNotSegment(seg, errors); return seg; });
+    errors = undefined;
+  }
+  return rewriteCodeSegments(lowerParenthesizedStringIsOps(lowered), (seg) => _rewriteNotSegment(seg, errors));
+}
+
+/** The operand shape `_rewriteNotSegment` reads whole: a name with `.member` / `[index]` tails. */
+const IS_OP_INDEX_TAIL = "\\s*\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]";
+const IS_OP_DOTTED_LHS = "@?[A-Za-z_$][A-Za-z0-9_$]*(?:\\s*\\.\\s*[A-Za-z_$][A-Za-z0-9_$]*|" + IS_OP_INDEX_TAIL + ")*";
+const IS_OP_DOTTED_LHS_WHOLE = new RegExp(`^${IS_OP_DOTTED_LHS}$`);
+
+/**
+ * S491 (g-impl1-when-body-is-not-string-key-s491) — lower every `<operand> is not` /
+ * `is not not` / `is some` / `is given` whose operand `_rewriteNotSegment` cannot read whole.
+ *
+ * That pass sees ONE code segment at a time, and a string, template, regex or comment ends a
+ * segment. So the operand of `@m["k"] is not` was split (`@m[` · `"k"` · `] is not`), no
+ * pattern matched, and the leftover `is not` became `is null` and then `=== null`: a missing
+ * key (`undefined`) read as PRESENT, against §42.8. `f("x") is not`, a deeper index
+ * (`a[b[c[d]]]`), a comment or a line break before `is`, and a `?.` chain missed the same way.
+ *
+ * The operand's extent is `scanVariantOperandStart`'s — the reader `is .V` already uses on
+ * this path — over the literal-masked text, so a bracket or quote inside a key is not
+ * structure. The operand is bound once (§42.2.4). Splices are insertions round the operand,
+ * so a predicate nested inside another's operand keeps its own reading. An operand the
+ * segment pass does read is left to it, and one this scan cannot read is left as it was.
+ */
+function lowerIsOpsSegmentReaderMisses(expr: string): string {
+  if (!/\bis\b/.test(expr)) return expr;
+  const raw = maskNonCode(expr);
+  if (raw === null) return expr;
+  const blanked = blankComments(expr); // a comment is whitespace to the operand scan
+  const masked = blanked.length === expr.length ? maskNonCode(blanked) : null;
+  if (masked === null) return expr;
+
+  const splices: Array<{ at: number; end: number; text: string }> = [];
+  const re = /(?<![A-Za-z0-9_$.@])is\s+(not\s+not|not|some|given)(?![A-Za-z0-9_$])/g;
+  for (const m of masked.matchAll(re)) {
+    const isAt = m.index!;
+    const isEnd = isAt + m[0].length;
+    let last = isAt - 1;
+    while (last >= 0 && /\s/.test(masked[last])) last--;
+    if (last < 0 || !/[A-Za-z0-9_$)\]]/.test(masked[last])) continue;
+    let start = scanVariantOperandStart(masked, last);
+    if (start < 0 || start > last) continue;
+    if (/[.[]/.test(masked[start])) {
+      // The chain hangs off a base the scan stops at: a literal (`/re/.exec(s)`, `"ab"[i]`)
+      // or a `<#id>` reference.
+      const left = masked.slice(0, start).trimEnd();
+      const literal = /#+$/.exec(left);
+      const ref = /<\s*#\s*[A-Za-z_$][A-Za-z0-9_$]*\s*>$/.exec(left);
+      if (literal) {
+        // A template with an interpolation is not one masked run; its tail opens with `}`.
+        if (!/^["'`/]/.test(expr.slice(literal.index))) continue;
+        start = literal.index;
+      } else if (ref) {
+        start = ref.index;
+      } else if (masked[start] === ".") {
+        continue;
+      }
+    }
+    const operand = masked.slice(start, last + 1);
+    if (PAREN_PRECEDING_KEYWORDS.has(operand)) continue;
+
+    // A grouped string (`("L") is some`) is `lowerParenthesizedStringIsOps`'s, which runs next.
+    if (/^\(\s*(["'])[^"'\n]*\1\s*\)$/.test(expr.slice(start, last + 1)) && /^\(\s*#+\s*\)$/.test(operand)) continue;
+
+    // Read whole by `_rewriteNotSegment` already: leave it to that pass.
+    if (
+      !raw.slice(start, isEnd).includes("#") &&
+      /^ is (?:not not|not|some|given)$/.test(expr.slice(last + 1, isEnd)) &&
+      (IS_OP_DOTTED_LHS_WHOLE.test(operand) || (operand.endsWith(")") && !operand.includes("?.")))
+    ) continue;
+
+    // A unary word binds tighter than `is`, so it is part of the operand.
+    for (;;) {
+      const word = /(?<![A-Za-z0-9_$.@])(?:new|await|typeof|void|delete)\s*$/.exec(masked.slice(0, start));
+      if (!word) break;
+      start = word.index;
+    }
+    // An arithmetic operand (`n + o["k"] is not`, `-o["k"] is not`) has no ruled extent here.
+    if (/[-+*/%~]\s*$/.test(masked.slice(0, start))) continue;
+
+    const slot = "\u0000";
+    const [open, close] = (m[1] === "not" ? lowerAbsenceCheck(slot, false) : lowerPresenceCheck(slot, false)).split(slot);
+    // Predicates are met left to right, so of two operands that start together the later
+    // one is the outer: it goes first.
+    splices.unshift({ at: start, end: start, text: open });
+    splices.push({ at: last + 1, end: isEnd, text: close });
+  }
+  if (splices.length === 0) return expr;
+  splices.sort((a, b) => a.at - b.at);
+  let out = "";
+  let pos = 0;
+  for (const s of splices) {
+    out += expr.slice(pos, s.at) + s.text;
+    pos = s.end;
+  }
+  return out + expr.slice(pos);
 }
 
 /**
@@ -1729,8 +1831,7 @@ function _rewriteNotSegment(segment: string, errors?: any[]): string {
   // bracket-index LHS is DOUBLE-evaluated (same as the dotted-path form below);
   // parenthesize (`(arr[i]) is some`) for single-eval if the index has side
   // effects.
-  const INDEX_TAIL = "\\s*\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]";
-  const DOTTED_LHS = "@?[A-Za-z_$][A-Za-z0-9_$]*(?:\\s*\\.\\s*[A-Za-z_$][A-Za-z0-9_$]*|" + INDEX_TAIL + ")*";
+  const DOTTED_LHS = IS_OP_DOTTED_LHS;
   // Match `@varName is not not` or `identifier is not not` (presence check, §42).
   // MUST run before the `is not` replacement — otherwise the first `is not` consumes
   // the token and the trailing `not` becomes a stray `null`.
