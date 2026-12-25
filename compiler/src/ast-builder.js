@@ -55,7 +55,7 @@ import {
 // `compiler/tests/unit/state-block-bare-write-comment-state.test.js` asserts
 // this file does not import it.
 
-import { parseExprToNode, emitStringFromTree as _emitStringFromTreeForMatch, forEachResetExprInExprNode, forEachMapLitExprInExprNode, captureTrailingContentWarnings, hasLostTrailingContent } from "./expression-parser.ts";
+import { parseExprToNode, emitStringFromTree as _emitStringFromTreeForMatch, forEachResetExprInExprNode, forEachMapLitExprInExprNode, captureTrailingContentWarnings, hasLostTrailingContent, rawTemplateHasInterpolation } from "./expression-parser.ts";
 import { segmentBodyTopItems } from "../native-parser/body-top-prose.js";
 import { declExtent, liveStmtNothingReason, liveLabelIsTargeted } from "../native-parser/body-top-coverage.js";
 import * as acornForEffects from "acorn";
@@ -315,6 +315,98 @@ function logicTokenText(t) {
     return t.isTemplate ? "`" + t.text + "`" : reemitJsStringLiteral(t.text);
   }
   return t ? t.text : "";
+}
+
+/** A template whose tag reads its RAW text: the token before it ends a value (`p === "."`: a member name). */
+function isTaggedTemplate(t, prev, prev2) {
+  return !!t.isTemplate && !!prev && (prev.kind === "IDENT" || prev.kind === "STRING" ||
+    (prev.kind === "KEYWORD" && prev2?.text === ".") || (prev.kind === "PUNCT" && (prev.text === ")" || prev.text === "]")));
+}
+
+/**
+ * S491 — one token's text in an expression rebuilt from its tokens. A template with no live
+ * `${…}` and no tag IS a string literal, so it is written as one: written with back-ticks its
+ * `\${` became live downstream (g-template-literal-escaped-delimiter-mislowered).
+ */
+function joinedTokenText(t, prev, prev2) {
+  return t.isTemplate && !rawTemplateHasInterpolation(t.text) && !isTaggedTemplate(t, prev, prev2)
+    ? reemitJsStringLiteral(t.text.replace(/\r\n?/g, "\n"))
+    : logicTokenText(t);
+}
+
+/** Refuse a literal that has no faithful spelling in rebuilt text (exit 0 with another value is worse). */
+function refuseRebuiltLiteral(t, what, errors, filePath, advice = "Give the value a name in a " +
+  "statement of its own before this one, and use that name here.") {
+  errors.push(new TABError(
+    "E-CODEGEN-INVALID-LOGIC",
+    `E-CODEGEN-INVALID-LOGIC: ${what}, which this compiler cannot carry through. ${advice}`,
+    tokenSpan(t, filePath),
+  ));
+}
+
+/**
+ * A template inside a template's `${…}` that writes the TEXT `${` by an escape: a server function
+ * lowers it to a live `${…}` (g-template-literal-escaped-delimiter-mislowered). Read wide on purpose.
+ */
+const NESTED_ESCAPED_INTERPOLATION = /(?<!\\)`[^]*(?:\\\$|\$\\|\\x24|\\u0024|\\u\{0*24\})/;
+
+/**
+ * S491 — the text of an EXPRESSION rebuilt from its tokens (one space between two, a
+ * newline where the source had one). Joining bare `.text` is wrong for two token kinds:
+ * a STRING's text has no delimiters, so the literal "user" became the NAME `user` and
+ * a template's `${k}` became text (SPEC §7.2); and a `//` COMMENT would comment out
+ * the rest of a joined line.
+ */
+function joinLogicTokens(toks, errors, filePath, textOf = joinedTokenText) {
+  let out = "";
+  let line = null;
+  let prev = null;
+  let prev2 = null;
+  for (const t of toks) {
+    if (t.kind === "COMMENT") continue;
+    if (t.isTemplate && NESTED_ESCAPED_INTERPOLATION.test(t.text)) {
+      refuseRebuiltLiteral(t, "a template literal inside another one's `${…}` holds an escaped `$` or `{`", errors, filePath,
+        'Write that text as an ordinary string instead: `"$" + "{k}"` for the text `${k}`.');
+    }
+    const at = t.span?.line ?? line ?? 0;
+    if (line !== null) out += at > line ? "\n" : " ";
+    out += textOf(t, prev, prev2);
+    line = at;
+    prev2 = prev;
+    prev = t;
+  }
+  return out.trim();
+}
+
+/** The rewriting every reader of a C-style `for` header applies to its first and third clause. */
+const closeUpIncrements = (text) => text.replace(/\s*\+\s*\+/g, "++").replace(/\s*-\s*-/g, "--");
+
+/**
+ * S491 — the text of a C-style `for` header, from the tokens after its `(` to its `)`.
+ * Every reader splits that ONE text at its first two `;` and closes up `+ +` / `- -` in the
+ * first and third clause. So those characters are written as escapes in a string (the same
+ * value): `x != "a;b"` is one clause. A regex, a tagged template and a template with a live
+ * `${…}` have no such spelling: one the readers would cut or change is refused, never emitted
+ * as something else.
+ */
+function cForHeaderText(toks, errors, filePath) {
+  let clause = 0;
+  return "( " + joinLogicTokens(toks, errors, filePath, (t, prev, prev2) => {
+    const text = joinedTokenText(t, prev, prev2);
+    if (t.kind === "PUNCT" && text === ";") clause++;
+    if (t.kind === "REGEX" || (t.kind === "STRING" && text[0] === "`")) {
+      const cut = clause < 2 && text.includes(";");
+      if (cut || (clause !== 1 && closeUpIncrements(text) !== text)) {
+        const what = t.kind === "REGEX" ? "regular expression" : "template literal";
+        refuseRebuiltLiteral(t, `a ${what} in the head of a C-style \`for\` holds ${cut ? "a `;`" : "`+ +` or `- -`"}`, errors, filePath);
+      }
+    } else if (t.kind === "STRING") {
+      const signs = /\+\s*\+|-\s*-/.test(text);
+      return text.replace(/\\?([\s\S])/g, (whole, c) =>
+        c === ";" || (signs && (c === "+" || c === "-")) ? "\\x" + c.charCodeAt(0).toString(16) : whole);
+    }
+    return text;
+  });
 }
 
 /**
@@ -7292,10 +7384,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           innerParts.push(consume());
         }
         const innerToks = innerParts;
-        const innerText = innerToks.map((t) => t.text).join(" ").trim();
+        const innerText = joinLogicTokens(innerToks, errors, filePath);
         // Literal-index optimization: a SINGLE bare NUMBER or STRING token rides
         // the existing string-segment representation (no computed segment).
-        if (innerToks.length === 1 && (innerToks[0].kind === "NUMBER" || innerToks[0].kind === "STRING")) {
+        // S491 — but only when the token's text IS the key: a template with a `${…}` is
+        // computed (`\${` is text), and `0x10` / `1_000` / `1.0` are the keys 16 / 1000 / 1, not their spelling.
+        const isLiteralKey = innerToks.length === 1 && (innerToks[0].kind === "NUMBER"
+          ? String(Number(innerToks[0].text)) === innerToks[0].text
+          : innerToks[0].kind === "STRING" && !(innerToks[0].isTemplate && rawTemplateHasInterpolation(innerToks[0].text)));
+        if (isLiteralKey) {
           const litTok = innerToks[0];
           // A STRING token's `.text` is the raw inner text: the segment is the literal's
           // VALUE, or `@m["a\/b"] = 1` writes a key `@m["a\/b"]` never reads (#2335 r1).
@@ -13410,15 +13507,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (isCStyleFor) {
           // C-style for: collect raw tokens from `(` to `)` (inclusive)
           // emitForStmt expects iterable in the form "( init; cond; update )"
-          const rawParts = ["("];
+          const rawParts = [];
           let d = 1;
           while (d > 0 && peek().kind !== "EOF") {
             const t = consume();
-            rawParts.push(t.text);
+            rawParts.push(t);
             if (t.kind === "PUNCT" && (t.text === "(" || t.text === "[" || t.text === "{")) d++;
             if (t.kind === "PUNCT" && (t.text === ")" || t.text === "]" || t.text === "}")) d--;
           }
-          iterable = rawParts.join(" ");
+          iterable = cForHeaderText(rawParts, errors, filePath);
           variable = null;
         } else {
           // for-of / for-in: for (const|let|var x of|in iterable)
@@ -15832,9 +15929,9 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
         if (t.kind === 'PUNCT' && (t.text === '(' || t.text === '[' || t.text === '{')) d++;
         else if (t.kind === 'PUNCT' && (t.text === ')' || t.text === ']' || t.text === '}')) d--;
-        buf.push(consume().text);
+        buf.push(consume());
       }
-      return buf.join(' ').trim();
+      return joinLogicTokens(buf, errors, filePath);
     }
 
     /** S469 — a cell read (`@x`) where the pattern needs a NAME: refuse it (it used
@@ -16035,15 +16132,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
       }
       if (isCStyleFor) {
-        const rawParts = ['('];
+        const rawParts = [];
         let d = 1;
         while (d > 0 && peek().kind !== 'EOF') {
           const t = consume();
-          rawParts.push(t.text);
+          rawParts.push(t);
           if (t.kind === 'PUNCT' && (t.text === '(' || t.text === '[' || t.text === '{')) d++;
           if (t.kind === 'PUNCT' && (t.text === ')' || t.text === ']' || t.text === '}')) d--;
         }
-        iterable = rawParts.join(' ');
+        iterable = cForHeaderText(rawParts, errors, filePath);
         variable = null;
       } else {
         // for-of / for-in: for (const|let|var x of|in iterable)
@@ -18903,15 +19000,15 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         if (isCStyleFor) {
           // C-style for: collect raw tokens from `(` to `)` (inclusive)
           // emitForStmt expects iterable in the form "( init; cond; update )"
-          const rawParts = ["("];
+          const rawParts = [];
           let d = 1;
           while (d > 0 && peek().kind !== "EOF") {
             const t = consume();
-            rawParts.push(t.text);
+            rawParts.push(t);
             if (t.kind === "PUNCT" && (t.text === "(" || t.text === "[" || t.text === "{")) d++;
             if (t.kind === "PUNCT" && (t.text === ")" || t.text === "]" || t.text === "}")) d--;
           }
-          iterable = rawParts.join(" ");
+          iterable = cForHeaderText(rawParts, errors, filePath);
           variable = null;
         } else {
           // for-of / for-in: for (const|let|var x of|in iterable)
@@ -19556,7 +19653,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
           }
           if (t.text === "," && depth === 1) { consume(); break; }
           lastTok = consume();
-          fileParts.push(lastTok.text);
+          fileParts.push(lastTok);
         }
         // Collect second arg (url)
         const urlParts = [];
@@ -19590,7 +19687,7 @@ export function parseLogicBody(tokens, filePath, childBlocks, parentBlock, count
         }
         // Consume optional trailing semicolon
         if (peek().kind === "PUNCT" && peek().text === ";") consume();
-        const _uploadFile = fileParts.join(" ").trim();
+        const _uploadFile = joinLogicTokens(fileParts, errors, filePath);
         const _uploadUrl = urlParts.join(" ").trim();
         nodes.push({
           id: ++counter.next,
