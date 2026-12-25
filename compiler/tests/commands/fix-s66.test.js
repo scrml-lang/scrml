@@ -25,6 +25,7 @@ import { join, dirname } from "node:path";
 import { fixS66, S66_RULES, hasS66Opener, astWrites, commentSpans, lexicalWritten, lifecycleNamedCells, moduleEdges, writeEvents, isInside, decideIntCells, optionalAsUnion, structFieldTypes, useEvents, useBindings } from "../../src/commands/fix-s66.js";
 import * as FIX_S66 from "../../src/commands/fix-s66.js";
 import { parseExprToNode } from "../../src/expression-parser.ts";
+import { tokenizeLogic } from "../../src/tokenizer.ts";
 import { runFixCommand, classifyEntry, lineDiff, resolveProject, applyFixRules, parseFixArgs } from "../../src/commands/fix.js";
 import { compileScrml } from "../../src/api.js";
 import { splitBlocks } from "../../src/block-splitter.js";
@@ -6370,11 +6371,12 @@ describe("§38q s489-fix-s66-fu3-r1 — misread targets after a non-`\\n` break,
       bit_or: "const m = s | 1; const f = (x) => x; return f(m)",
       pipe_in_str: "const q = \"a | b\"; return q",
       guard_other: "return match s { .Some(x) if x == \";\" :> 1 else :> 0 }",
-      // an arrow function's parameter list (S488 Q3: legal) — in a call, and impl#1's lowered product arm
-      // (`__scrml_match_…((s, s), "(a, v) => 1 …")`: the closer IS in a literal)
+      // an arrow function's parameter list (S488 Q3: legal) — in a call
       arrow_param_in_call: "g((v) => 1); return 1",
-      product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
     })) for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) written(`${c}: ${label}`, CTX[c](s));
+    // s490-fix-s66-fu4 (#2368 r6 Candidate D / B): a product arm `(a, v) =>` is NOT a lambda's parameter list — a
+    // §18.19 `product-pattern` admits `:>` / `=>` / `->` alike, so it binds `v` (this was a written control here)
+    for (const c of ["clean body", "handler", "markup block-comment opener", "markup glob handler"]) refused(`${c}: product_fat`, CTX[c]("match (s, s) { (a, v) => 1 else => 0 }"), "`v`");
     // a node-held body (the tree is the reader): `||` is no or-pattern bar; a guard-like text in a string is not
     // reached — s489-fix-s66-fu3-r2: unless the whole-file blanked reading MISREAD the file (`blankerMisread`), where
     // every guard reaches its arrow (fail closed for the whole file — the r1 line-local mask is gone)
@@ -6488,9 +6490,10 @@ describe("§38r s489-fix-s66-fu3-r2 — a misread whole-file reading reads every
     for (const [label, s] of Object.entries({
       other_binder: "return match s { .Pair(x, \"((\") :> 1 else :> 0 }",
       arrow_param_in_call: "g((v) => 1); return 1",
-      product_fat: "match (s, s) { (a, v) => 1 else => 0 }",
       or_or: "return match s { .A :> g(v) || s else :> 0 }",
     })) for (const [c, wrap] of Object.entries({ N, M, R })) written(`${c}: ${label}`, wrap(s));
+    // s490-fix-s66-fu4 (#2368 r6 Candidate D / B): a §18.19 product arm `(a, v) =>` binds `v` (was a written control)
+    for (const [c, wrap] of Object.entries({ N, M, R })) refused(`${c}: product_fat`, wrap("match (s, s) { (a, v) => 1 else => 0 }"), "`v`");
   }, 300000);
 
   test("LOW: a comment between an arm's variant and its group / run (`.Some/* c */(v) =>`) — every context", () => {
@@ -7060,5 +7063,362 @@ describe("§38v s489-fix-s66-fu3-r6 — impl#1's own reading of every arm binder
       br_sq: (b) => `if (s) { s.trim() } /'/.test(s); return match s { .Pair(${b}, ')(', w) :> 1 else :> 0 }`,
       br_cls: (b) => `if (s) { g() } /[/]"/.test(s); return match s { .Pair(${b}, ")(", w) :> 1 else :> 0 }`,
     }, CTX);
+  }, 300000);
+});
+
+// §38w s490-fix-s66-fu4 — the #2368 r6 review's two MED class gaps. The backstop (B) is API-only: the twin generator
+// `scripts/bootstrap-conformance.ts` and a direct `fixS66` call (the CLI refuses a file that does not compile). The
+// Z / Y contexts are NOT all API-only: a `lift` swallowing the rest of a top-level `${ for … }` compiles on impl#1
+// (#2411 r1 LOW-3; the shapes no reading sees there are g-fix-s66-lift-trailing-code-unread-s490, deferred).
+// THE CLASS RULE: an arm binder named like a cell is refused wherever impl#1 accepts an arm arrow — `:>`, `=>`,
+// `->` AND the token-split `- >` / `-\n>` / `- /* c */ >` its `matchArrowGlyphAt` reads as `->` — and in every arm
+// head of a raw arm list whatever its arrow (a §18.19 `product-pattern` `(.Some(v), _) => v` binds `v`); and where
+// impl#1's front end reports an error (an arm it dropped or misread), every name in its matches reads. (A) the text
+// readings run again over the source with each token-split arrow joined — r2 (#2411 r1 review, the PA's "close the
+// class"): the split arrows are impl#1's OWN — the `-` token / `>` token pairs of the streams its AST builder made
+// (`impl1SplitArrows`, joined by `joinSplitArrowsAt`) — and, for text impl#1 holds unread, every `-` whose gap of
+// characters impl#1's tokenizer reads as no token (the class derived from `tokenizeLogic`, per code unit) and
+// comments reaches a `>` (`joinSplitArrows`; non-consuming: a pair never hides another pair's `-`); (D)
+// `rawArmPatternTexts` no longer skips a `(…) =>` head; (B) the fail-closed backstop (`errorMatchNames`). Pins
+// also kill the r6 review's survivors O7 (template `${}`), O8 (component body), O10 (an arm's own `binding`) and
+// O11 (`raw` in SOURCE_TEXT_KEYS).
+describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-error matches (#2368 r6 class gaps)", () => {
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const run = (src, twin) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: twin, auxSources: {} });
+  const P = (b) => `<program>\n<v> = 1\n<p>\${@v}</p>\n${b}\n</program>\n`;
+  // the r6 review's contexts (its repro files are these, byte for byte); Z / Y: impl#1 drops the code after the
+  // `lift` (trailing content) — only the text readings see it
+  const CTX = {
+    N: (s) => P(`\${ function h(s) { ${s} } }`),
+    B: (s) => P(`<button onclick=\${ () => { ${s} } }>b</button>`),
+    T: (s) => P(`\${ ${s} }`),
+    L: (s) => P(`\${ const f = (s) => { ${s} } }`),
+    S: (s) => P(`\${ function h(s) { switch (s) { case 1: ${s} } } }`),
+    Z: (s) => P(`\${ function h(s) { lift <p>see src/*.js</p>\n ${s}\n }\n /* c */ }`),
+    Y: (s) => P(`\${ function h(s) { lift <p>a \` b</p>\n ${s}\n lift <p>c \` d</p> } }`),
+  };
+  const pick = (keys) => Object.fromEntries([...keys].map((k) => [k, CTX[k]]));
+  const refused = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, /<v[:=]/.test(r.output)]).toEqual([label, twin, false]);
+      expect([label, twin, r.output.includes("<v> = 1")]).toEqual([label, twin, true]);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.stringContaining("cell `v`")]);
+    }
+  };
+  const written = (label, src) => {
+    for (const twin of [false, true]) {
+      const r = run(src, twin);
+      expect([label, twin, reasons(r)]).toEqual([label, twin, expect.not.stringContaining("`v`")]);
+      expect([label, twin, /<v:number=1\/>/.test(r.output)]).toEqual([label, twin, true]);
+    }
+  };
+  /** Each shape built with binder `v` (refused) and with `x` (the control: written), in every context given. */
+  const both = (shapes, ctxs) => {
+    for (const [label, mk] of Object.entries(shapes)) for (const [c, wrap] of Object.entries(ctxs)) {
+      refused(`${c}: ${label}`, wrap(mk("v")));
+      written(`${c}: ${label} (control x)`, wrap(mk("x")));
+    }
+  };
+
+  test("(1) the r6 review's repro/class files, byte for byte — refused, every mode (main wrote all nine); controls written", () => {
+    const cls = {
+      "h_pfree_sd-N": [CTX.N, (b) => `const r = f(s) !{ .E ${b} - > 0 }; return r`],
+      known: [CTX.N, (b) => `return match (s, s) { (${b}, _) - > 1 else - > 0 }`],
+      "mixlit2_sd2-S": [CTX.S, (b) => `return match s { "x" | .A(${b}) -  > 1 else -  > 0 }`],
+      "mixlit_sd-N": [CTX.N, (b) => `return match s { 1 | .A(${b}) - > 1 else - > 0 }`],
+      "notalt_nl-N": [CTX.N, (b) => `return match s { not | .A(${b}) -\n> 1 else -\n> 0 }`],
+      "prod_fat-B": [CTX.B, (b) => `return match (s, t) { (.Some(${b}), _) => 1 else => 0 }`],
+      prodL_fat: [(s) => P(`\${ const f = (s, t) => { ${s} } }`), (b) => `return match (s, t) { (.Some(${b}), _) => ${b} + 1 else => 0 }`],
+      "prodS_fat-L": [CTX.L, (b) => `match (s, t) { (.Some(${b}), _) => { f(s) } else => { g() } }`],
+      "tupS_sd-N": [CTX.N, (b) => `match (s, s) { (${b}, _) - > { f(s) } else - > { g() } }`],
+    };
+    for (const [label, [wrap, mk]] of Object.entries(cls)) {
+      refused(label, wrap(mk("v")));
+      written(`${label} (control x)`, wrap(mk("x")));
+    }
+  }, 300000);
+
+  test("(2) A: a token-split arrow where impl#1 drops the code (Z / Y) — only the joined text reading reads the binder", () => {
+    both({
+      mixlit_sd: (b) => `return match s { 1 | .A(${b}) - > 1 else - > 0 }`,
+      h_pfree_sd: (b) => `const r = f(s) !{ .E ${b} - > 0 }; return r`,
+      notalt_nl: (b) => `return match s { not | .A(${b}) -\n> 1 else -\n> 0 }`,
+      paren2_sd: (b) => `return match s { (${b}, _) - > 1 else - > 0 }`,
+      tupS_sd2: (b) => `match (s, s) { (${b}, _) -  > { f(s) } else -  > { g() } }`,
+      // a comment in the gap: impl#1's tokenizer drops it, so `- /* c */ >` is `->` too
+      mixlit_cb: (b) => `return match s { 1 | .A(${b}) - /* c */ > 1 else - /* c */ > 0 }`,
+      h_pfree_cl: (b) => `const r = f(s) !{ .E ${b} - // c\n> 0 }; return r`,
+    }, pick("ZY"));
+  }, 300000);
+
+  test("(3) A: joinSplitArrows keeps every offset and line; joins only a `-` … `>` gap of whitespace / comments", () => {
+    const J = FIX_S66.joinSplitArrows;
+    for (const [text, want] of [
+      [".A - > 1", ".A ->  1"],
+      [".A -\n> 1", ".A ->\n 1"],
+      [".A - /* c */ > 1", ".A -> /* c */  1"],
+      [".A - // c\n> 1", ".A -> // c\n 1"],
+      ["x-- > 0", "x-->  0"],
+      ["a - b > c", "a - b > c"],
+      ["- /* unclosed >", "- /* unclosed >"],
+      ["- // no line end >", "- // no line end >"],
+      ["no arrow here", "no arrow here"],
+    ]) {
+      const got = J(text);
+      expect([text, got]).toEqual([text, want]);
+      expect([text, got.length, got.split("\n").length]).toEqual([text, text.length, text.split("\n").length]);
+    }
+  });
+
+  test("(4) D: a `(…) =>` arm head in a raw arm list (B / L / T) — a §18.19 product arm binds; a malformed head reads (fail closed)", () => {
+    both({
+      prod_fat: (b) => `return match (s, t) { (.Some(${b}), _) => 1 else => 0 }`,
+      prod_fat_use: (b) => `return match (s, t) { (.Some(${b}), _) => ${b} + 1 else => 0 }`,
+      prod_fat_comma: (b) => `return match (s, t) { (.A, _) => 1, (.Some(${b}), _) => 2, else => 0 }`,
+      tup_fat: (b) => `return match (s, s) { (${b}, _) => 1 else => 0 }`,
+      paren2_fat: (b) => `return match s { (${b}, _) => 1 else => 0 }`,
+      parenvar_fat: (b) => `return match s { (.Some(${b})) => 1 else => 0 }`,
+    }, pick("BLT"));
+    both({
+      prodS_fat: (b) => `match (s, t) { (.Some(${b}), _) => { f(s) } else => { g() } }`,
+      tupS_fat: (b) => `match (s, s) { (${b}, _) => { f(s) } else => { g() } }`,
+    }, pick("BL"));
+  }, 300000);
+
+  test("(5) S488 Q3 kept: a lambda's parameter named like the cell stays writable — outside a match and in an arm body", () => {
+    const shapes = {
+      lam_map: [(b) => `return [1].map((${b}) => ${b} + 1)`, "NBLT"],
+      lam_body2: [(b) => `return match s { .A => (${b}, w) => ${b} + w else => 0 }`, "NBLT"],
+      lam_plain: [(b) => `const k = (${b}) => ${b} + 1; return k(s)`, "NT"],
+      lam_prod_body2: [(b) => `return match (s, t) { (.A, _) => (${b}, w) => ${b} + w else => 0 }`, "N"],
+    };
+    for (const [label, [mk, ctxs]] of Object.entries(shapes)) for (const c of ctxs) written(`${c}: ${label}`, CTX[c](mk("v")));
+  }, 300000);
+
+  test("(6) B: an arm impl#1 drops with a front-end error (E-SYNTAX-043 / E-PARSE-001) — every name in its match reads", () => {
+    both({
+      tup_fat: (b) => `return match (s, s) { (${b}, _) => 1 else => 0 }`,
+      paren2_fat: (b) => `return match s { (${b}, _) => 1 else => 0 }`,
+      paren1_fat: (b) => `return match s { (${b}) => 1 else => 0 }`,
+      parenvar_fat: (b) => `return match s { (.Some(${b})) => 1 else => 0 }`,
+    }, pick("NS"));
+    both({
+      tupS_fat: (b) => `match (s, s) { (${b}, _) => { f(s) } else => { g() } }`,
+      S_paren2_fat: (b) => `match s { (${b}, _) => { f(s) } else => { g() } }`,
+    }, pick("NTS"));
+    // the backstop reads only a file with a front-end error: a body USE of `v` is written in N / T (no error) and
+    // refused in S (`switch` — E-SWITCH-FORBIDDEN)
+    const use = (b) => `return match s { .A :> g(${b}) else :> 0 }`;
+    written("N: body use", CTX.N(use("v")));
+    written("T: body use", CTX.T(use("v")));
+    refused("S: body use (a front-end error in the file)", CTX.S(use("v")));
+    written("S: body use (control x)", CTX.S(use("x")));
+  }, 300000);
+
+  test("(7) O7 / O8: a `=>` / `->` arm in a template `${}` / a component body impl#1 holds as text", () => {
+    for (const [pk, p, head] of [["bare", "v", "s"], ["paren", "(v)", "s"], ["pair", "(v, _)", "s"], ["prod", "(.Some(v), _)", "(s, t)"]]) {
+      for (const a of ["=>", "->"]) {
+        const mk = (pat) => ({
+          tmpl: P(`\${ function h(s, t) { return \`a\${ match ${head} { ${pat} ${a} 1 else ${a} 0 } }b\` } }`),
+          comp: P(`\${ const C = <div>\${ match ${head} { ${pat} ${a} 1 else ${a} 0 } }</div> }\n<C/>`),
+        });
+        const x = p.replace(/\bv\b/g, "x");
+        for (const k of ["tmpl", "comp"]) {
+          refused(`${k} ${pk} ${a}`, mk(p)[k]);
+          written(`${k} ${pk} ${a} (control x)`, mk(x)[k]);
+        }
+      }
+    }
+  }, 300000);
+
+  test("(8) O10 / O11: an error arm's own `binding` is impl#1's reading of its binder; a match-body element's `raw` reads", () => {
+    const names = (src) => FIX_S66.astArmBinders(buildAST(splitBlocks("/x/app.scrml", src)).ast).map(([n]) => n);
+    expect(names(CTX.N("const r = f(s) !{ .E(v) :> 0 }; return r"))).toContain("v");
+    expect(names(CTX.N("const r = f(s) !{ ::E(v) :> 0 }; return r"))).toContain("v");
+    // an arm's SYNTHESIZED `e` (`implicitBinding`) names nothing written (r6 review repro impl_e)
+    expect(names(CTX.N("const r = f(s) !{ NotFound :> e.message }\n return r"))).not.toContain("e");
+    // a `for` in a match body impl#1 did not read as an arm: its iterable is held as an escape hatch (`raw`) only
+    both({ for_iter_seq: (b) => `match s { .A :> { f() } for (const q of (${b}, s)) { g() } }` }, pick("NT"));
+  }, 300000);
+
+  test("(9) linear: the joined reading and the backstop — doubling the input less than triples the time, best of 3", () => {
+    const J = FIX_S66.joinSplitArrows;
+    const best = (f) => {
+      let b = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        f();
+        b = Math.min(b, performance.now() - t0);
+      }
+      return b;
+    };
+    // the join alone, on its worst gaps (an unclosed comment after every `-`, a comment in every gap)
+    for (const [label, g] of Object.entries({
+      unclosed_block: (n) => "- /*".repeat(n) + ">",
+      unclosed_line: (n) => "- //".repeat(n) + ">",
+      comment_gaps: (n) => "- /* c */ > ".repeat(n),
+    })) {
+      expect([label, J(g(3)).length]).toEqual([label, g(3).length]);
+      const t1 = best(() => J(g(400000)));
+      const t2 = best(() => J(g(800000)));
+      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+    }
+    // #2411 r1 MED-1: many `-` inside ONE comment, each followed by `/*` / `//` (every gap walk jumps to the shared
+    // `*\/` / line end), then a long run of whitespace / comments after it. The walk past a shared close is
+    // memoized, so it is walked once, not once per `-` (unmemoized: 4x per doubling — 200 / 815 / 3260 ms at
+    // 5k / 10k / 20k on theRog; memoized: about 1 ms). A sample is 20 joins (one is too fast to time); ratios only
+    for (const [label, g] of Object.entries({
+      dash_block_then_ws: (n) => ">" + "-/*".repeat(n) + "*/" + " ".repeat(n) + "x",
+      dash_line_then_ws: (n) => ">" + "-//".repeat(n) + "\n" + " ".repeat(n) + "x",
+      dash_block_then_ws_nl: (n) => ">" + "- /*".repeat(n) + " */" + "\n ".repeat(n) + "x",
+    })) {
+      expect([label, J(g(4)).length]).toEqual([label, g(4).length]);
+      const reps = (n) => { const t = g(n); return () => { for (let k = 0; k < 20; k++) J(t); }; };
+      const t1 = best(reps(10000));
+      const t2 = best(reps(20000));
+      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+    }
+    // whole fixS66 (2000 → 4000): split-arrow arms (the joined reading), matches in an error file (the backstop).
+    // Not timed: `- /* c */ >` arms and deeply nested matches are super-linear in the base too, the same with and
+    // without this lane's readings (measured, theRog, best of 3 — comment arms 500 / 1000 / 2000: base 105 / 186 /
+    // 439 ms, head 105 / 183 / 433; matches nested 50 / 100 / 200 deep in an error file: backstop off 756 / 4244 /
+    // 28172 ms, on 756 / 4199 / 28385)
+    for (const [label, g, n] of [
+      ["split_arms", (k) => CTX.N("return match s { " + ".A(w) - > 1 ".repeat(k) + ".Some(v) - > 1 else - > 0 }"), 2000],
+      ["error_matches", (k) => CTX.S("g(match s { .A :> 1 else :> 0 }); ".repeat(k) + "return match s { (v, _) => 1 else => 0 }"), 1000],
+      // #2411 r1 MED-1, the whole file: `-/*` many times inside one block comment, then a long whitespace run
+      ["dashes_in_comment", (k) => CTX.N(`/* ${"-/*".repeat(k)} */${" ".repeat(k)}return match s { (v, _) - > 1 else - > 0 }`), 20000],
+    ]) {
+      const small = run(g(3), true);
+      expect([label, /<v[:=]/.test(small.output)]).toEqual([label, false]);
+      const t1 = best(() => run(g(n), true));
+      const t2 = best(() => run(g(2 * n), true));
+      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+    }
+  }, 300000);
+
+  test("(10) #2411 r1 LOW-2: a CRLF split arrow, the joined reading in a file with an escape, a handler / long match in an error file", () => {
+    // `\r` is whitespace to impl#1's tokenizer: `-\r\n>` is `->` (an LF file with that gap, and a whole CRLF file)
+    const crlf = (s) => CTX.Z(s).replace(/\r?\n/g, "\r\n");
+    both({ crlf_gap: (b) => `return match s { .A(${b}) -\r\n> 1 else -\r\n> 0 }` }, { Z: CTX.Z, Zcrlf: crlf });
+    // an escape anywhere in the file (here in a string literal) does not switch the joined reading off
+    both({ esc_elsewhere: (b) => `const q = "\\u0041"; return match s { .A(${b}) - > 1 else - > 0 }` }, pick("Z"));
+    // the backstop reads an error handler (`!{ … }`: `guarded-expr` / `error-effect`) and the WHOLE text of a long
+    // match (the `v` sits far past the match's start)
+    both({
+      handler_use: (b) => `const r = f(s) !{ .E :> g(${b}) }; return r`,
+      long_match: (b) => `return match s { .A :> g(${Array.from({ length: 40 }, (_, k) => k).join(", ")}, ${b}) else :> 0 }`,
+    }, pick("S"));
+  }, 300000);
+
+  // s490-fix-s66-fu4-r2 — the PA's direction for #2411 r1: close the class "a text reading disagrees with impl#1's
+  // tokenizer". The split arrows are read from impl#1's OWN token streams (`impl1SplitArrows`: a `-` token then a `>`
+  // token in a stream its AST builder made) and, for text impl#1 holds unread (Z / Y), by a text reading whose gap
+  // class IS the tokenizer's (every character it reads as no token, derived per code unit) and which is
+  // non-consuming (no pair hides another pair's `-`).
+  test("(11) r2 MED-1: a `-/*` / `-//` in a comment or a string no longer consumes a real split arrow (Z / Y / N)", () => {
+    both({
+      base_cb: (b) => `return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      linecmt_cb: (b) => `// note a-/* b\n return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      str_cb: (b) => `const q = "a-/*"; return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      blk_cb: (b) => `/* a -/* b */ return match s { 1 | .A(${b}) - /* c */ > 1 else :> 0 }`,
+      base_cl: (b) => `const r = f(s) !{ .E ${b} - // c\n> 0 }; return r`,
+      str_cl: (b) => `const q = "a-//"; const r = f(s) !{ .E ${b} - // c\n> 0 }; return r`,
+    }, pick("ZYN"));
+  }, 300000);
+
+  test("(12) r2 MED-2 / LOW-3: a gap of characters impl#1's tokenizer drops (`#` `€` `\\` `\\v` U+0085 U+00A0 U+2028 …)", () => {
+    both({
+      hash: (b) => `return match s { 1 | .A(${b}) - # > 1 else :> 0 }`,
+      hash_tight: (b) => `return match s { 1 | .A(${b}) -#> 1 else :> 0 }`,
+      euro: (b) => `return match s { 1 | .A(${b}) -€> 1 else :> 0 }`,
+      bslash: (b) => `return match s { 1 | .A(${b}) - \\ > 1 else :> 0 }`,
+      pfree_hash: (b) => `const r = f(s) !{ .E ${b} - # > 0 }; return r`,
+      q4_vt: (b) => `return match s { 1 | .A(${b}) - \u000b > 1 else :> 0 }`,
+      q4_ff: (b) => `return match s { 1 | .A(${b}) -\u000c> 1 else :> 0 }`,
+      q4_nel: (b) => `return match s { 1 | .A(${b}) -\u0085> 1 else :> 0 }`,
+      q4_nbsp: (b) => `return match s { 1 | .A(${b}) -\u00a0> 1 else :> 0 }`,
+      q4_ls: (b) => `return match s { 1 | .A(${b}) -\u2028> 1 else :> 0 }`,
+      q4_bom: (b) => `return match s { 1 | .A(${b}) - \ufeff > 1 else :> 0 }`,
+    }, pick("ZYN"));
+  }, 300000);
+
+  test("(13) r2: the text reading's gap class is impl#1's tokenizer's, code unit by code unit; pairs never consume", () => {
+    const pairs = FIX_S66.splitArrowPairs;
+    // every code unit: `-c>` is a split arrow to the text reading exactly when impl#1 tokenizes it as `-` `>`
+    const disagree = [];
+    for (let c = 0; c < 0x10000; c++) {
+      const t = `-${String.fromCharCode(c)}>`;
+      const toks = tokenizeLogic(t, 0, 1, 1, []).map((k) => `${k.kind}:${k.text}`).join(" ");
+      const impl1 = toks === "PUNCT:- PUNCT:> EOF:";
+      if (impl1 !== pairs(t).length > 0) disagree.push(c.toString(16));
+    }
+    expect(disagree).toEqual([]);
+    // non-consuming: a pair whose gap holds another pair's `-` (through a comment) is joined in place, so every
+    // pair reads `->` at its own offset; offsets and line count kept
+    for (const [text, at] of [
+      ["// note a-/* b\n .A(v) - /* c */ > 1", [9, 22]],
+      ['const q = "a-/*"; .A(v) - /* c */ > 1', [12, 24]],
+      ['const q = "a-//"; .E v - // c\n> 0', [12, 23]],
+      ["-/*-/*-/* */ >", [0, 3, 6]],
+      ["/* -/* */ >\n.A(v) -\n> 1", [3, 18]],
+      // an overlapping pair whose gap opens with a line break: the break moves one place, it is never overwritten
+      ["// a -\n/* -/* */ >", [5, 10]],
+    ]) {
+      const got = FIX_S66.joinSplitArrows(text);
+      const breaks = (t) => t.match(/[\n\r\u2028\u2029]/gu)?.length ?? 0;
+      expect([text, got.length, breaks(got)]).toEqual([text, text.length, breaks(text)]);
+      expect([text, pairs(text).filter((_, k) => k % 2 === 0)]).toEqual([text, at]);
+      for (const i of at) expect([text, i, got.slice(i, i + 2)]).toEqual([text, i, "->"]);
+    }
+    // a pair that meets no other keeps the r0 / r1 form: `->` then the same gap
+    expect(FIX_S66.joinSplitArrows(".A -#€ > 1")).toBe(".A ->#€  1");
+    expect(FIX_S66.joinSplitArrows("/* -/* */ >\n.A(v) -\n> 1")).toBe("/* ->/* */ \n.A(v) ->\n 1");
+  });
+
+  test("(14) r2: impl#1's own reading — the split arrows its tokenizer produced, at their source offsets", () => {
+    const src = CTX.N("return match s { 1 | .A(v) - # > 1 else - /* c */ > 0 }; const q = \"- >\"");
+    const want = [];
+    for (const m of src.matchAll(/- # >|- \/\* c \*\/ >/g)) want.push(m.index, m.index + m[0].length - 1);
+    expect(want.length).toBe(4);
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", src)).toEqual(want);
+    // the code a `lift` swallowed (Z) is in no token stream of impl#1's: only the text reading reads it there
+    const z = CTX.Z("return match s { .A(v) - # > 1 else :> 0 }");
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", z)).toEqual([]);
+    expect(FIX_S66.splitArrowPairs(z)).toEqual([z.indexOf("- # >"), z.indexOf("- # >") + 4]);
+    // an error handler's arms are an error-effect stream (`tokenizeError`) — read too
+    const h = P("${ const r = f(s) !{ .E v - # > 0 } }");
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", h)).toEqual([h.indexOf("- # >"), h.indexOf("- # >") + 4]);
+    // a stream impl#1 re-tokenized from LENGTH-CHANGING rewritten text (`<#feed>` → `_scrml_input_feed_`) carries
+    // offsets of its own: its pair is not placed in the source (never joined at a wrong offset) — the text reading
+    // reads that arrow, and the binder is refused
+    const w = CTX.N("const q = <#feed>; return match s { .A(v) - # > 1 else :> 0 }");
+    expect(FIX_S66.impl1SplitArrows("/x/app.scrml", w)).toEqual([]);
+    expect(FIX_S66.splitArrowPairs(w)).toEqual([w.indexOf("- # >"), w.indexOf("- # >") + 4]);
+    refused("N: <#feed> then a `- # >` arm", w);
+  }, 300000);
+
+  test("(15) r2: the r0 / r1 text reading is kept — not strictly subsumed where the in-place join rewrites a comment", () => {
+    // found by the r2 binder-level fuzz: `a-//…\n## >` and `)- >` overlap (the second `-` is in the first's line
+    // comment), so r2's text reading joins both in place (`a->/…`) and its readings pair `.A(v)`'s parens over the
+    // broken comment; r1's reading keeps `//` a comment, the `)` has no opener there and the run before reads (fail
+    // closed). Only that reading reads `v`
+    const t = "a-//.A(v).A(w)- >1\n## > 2";
+    const at = (text) => FIX_S66.armBinderRuns(text).filter(([n]) => n === "v").map(([, i]) => i);
+    expect(at(FIX_S66.joinSplitArrows(t))).toEqual([]);
+    expect(at(FIX_S66.joinSplitArrowsGreedy(t))).toEqual([t.indexOf("v")]);
+    both({ greedy_only: (b) => `return match s { a-//.A(${b}).A(w)- >1\n## > 2 }` }, pick("NZY"));
+  }, 300000);
+
+  test("(16) r2: a split arrow joined INSIDE a comment leaves it ending in whitespace — the run before a binder is found past it", () => {
+    // `w // - >` joins to `w // ->  `: the comment walks of `armBinderRuns`' run-before test skipped the trailing space
+    // and landed on the `>` (no run), so the paren-free `w … v - > 2` binder after it read in no joined text
+    const at = (text) => FIX_S66.armBinderRuns(text).filter(([n]) => n === "v").map(([, i]) => i);
+    for (const t of [".A :> 1 w // -> \n v -> 2", ".A :> 1 w // ->  \n v -> 2", ".A :> 1 w /* -> */ \n v -> 2"]) expect([t, at(t)]).toEqual([t, [t.lastIndexOf("v")]]);
+    both({
+      cmt_split_ws: (b) => `return match s { .A :> w // - >\n ${b} - > 2 else :> 0 }`,
+      cmt_split_hash: (b) => `return match s { .A :> 1 w // - # >\n ${b} - # > 2 else :> 0 }`,
+    }, pick("NTY"));
   }, 300000);
 });
