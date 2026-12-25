@@ -1462,7 +1462,7 @@ const IS_OP_DOTTED_LHS = "@?[A-Za-z_$][A-Za-z0-9_$]*(?:\\s*\\.\\s*[A-Za-z_$][A-Z
 const IS_OP_DOTTED_LHS_WHOLE = new RegExp(`^${IS_OP_DOTTED_LHS}$`);
 
 /**
- * S491 (g-impl1-when-body-is-not-string-key-s491) — lower every `<operand> is not` /
+ * S491 (g-impl1-when-body-is-not-literal-key-null-only-s491) — lower every `<operand> is not` /
  * `is not not` / `is some` / `is given` whose operand `_rewriteNotSegment` cannot read whole.
  *
  * That pass sees ONE code segment at a time, and a string, template, regex or comment ends a

@@ -1,5 +1,5 @@
 /**
- * is-not-literal-key-in-text-s491.test.js — g-impl1-when-body-is-not-string-key-s491.
+ * is-not-literal-key-in-text-s491.test.js — g-impl1-when-body-is-not-literal-key-null-only-s491.
  *
  * SPEC §42.8: "The `is not` operator SHALL compile to `(x === null || x === undefined)`"; §42.2.4:
  * "`expr is not` and `expr is given` … SHALL be valid for any expression `expr`, including … array
