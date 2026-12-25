@@ -7581,4 +7581,15 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(reasons(r)).toContain("written sequence");
     expect(reasons(r)).not.toContain("write events read a write");
   });
+  test("(12) every mention is accounted for; a property / attribute / held map read the rule does not read refuses", () => {
+    const f = (decl, extra) => P(`${decl}\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n${extra}`);
+    // `key=` impl#1 holds as raw text: the mention there is in no tree node (coverage)
+    refused("each key raw", f(`<xs>: string[] = []`, `<ul><each in=@xs key=@xs.length as t><li>\${t}</li></each></ul>`), "does not account for");
+    refused("a property other than length", P(`<xs>: string[] = []\n\${ function f() { const n = @xs.foo; @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "the property `.foo`");
+    refused("an attribute", f(`<xs>: string[] = []`, `<div title=@xs>x</div>`), "the attribute `title=`");
+    // a map (§59): only read in a used-up position, and never written, is locked; a held map read is refused
+    grants("map read", P(`<xs>: [string:int] = ["a": 1]\n<p>\${@xs["a"]} \${@xs.size}</p>`), `<xs:[string:int]=(["a": 1])/>`);
+    refused("map read held", P(`<xs>: [string:int] = ["a": 1]\n\${ function f() { const v = @xs["a"]; console.log(v); } }\n<button onclick=f()>go</button>\n<p>\${@xs.size}</p>`), "a map read");
+    refused("map write", P(`<xs>: [string:int] = ["a": 1]\n\${ function f() { @xs = ["b": 2]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.size}</p>`), "map");
+  });
 });
