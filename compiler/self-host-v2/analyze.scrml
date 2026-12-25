@@ -334,6 +334,7 @@ ${
         VAt,                                              // s469: `xs.at(i)` (§49.13) — a call node: `T | not`, never a trap
         VTemplate(text: boolean[]),                       // s469: a logic template (§14.13.3) — per slot, true when it is not a `string` and lower renders its text (Core Text)
         VPrint(text: boolean[], newline: boolean),        // s478: a `print(…)` / `println(…)` built-in call (§20.7) — per argument, true when it is not a `string` (Core Text); `newline` for println
+        VLog,                                             // s490: a `log(…)` built-in call (§20.6) — lower emits nothing for it (§20.6.5, a production build; the development view is owed, g-boot-log-dev-view-s490)
         // s478 (s478-ruled-stdlib-data): a call of the §41.13 `parseVariant(json, EnumType)` intrinsic — the
         // enum it decodes into (`not`: the type argument was refused, and the call is typed no further)
         VParseVariant(en: Sym | not),
@@ -1011,6 +1012,22 @@ ${
         return addDiag(st, file, span, "E-NAME-COLLIDES-RESERVED-PREFIX", "`" + name + "` begins with a reserved prefix — `_scrml_` and `__scrml_` name the compiler's and runtime's own identifiers, and a program SHALL NOT declare or reference one (§47.1.1; S439 #7, S440 #9, S457); rename it");
     }
 
+    // s490 — a VALUE BINDING's name: reservedName (§47.1.1), and §7.2.1 Amendment S490 (1)
+    // (ruling:user-voice-scrml.md-S490-arguments-binding-banned, owner verbatim "all per your rec" on the rec "ban it";
+    // pa-ruled:S490-arguments-binding-sites): "A binding whose name is `arguments` SHALL be `E-ARGUMENTS-NOT-IN-SCRML`,
+    // reported once, at the bound name, wherever scrml binds a name" — a `let` / `const` / `lin` (a destructured name
+    // included), a parameter of a function, `fn`, arrow, block lambda or callback, a `function` / `fn` name, a loop
+    // binder, an import or `<host>` binding, a declaration, cell or component. Compared as written (`Arguments` is
+    // another identifier). Every site that mints a value binding calls this one; a `type` name does not (it binds no
+    // value — "a `type` named `arguments`" is not covered). The binding is still bound, so its scope resolves as before;
+    // a USE of the word is judged as if it were not (notInWord / resolveName: `arguments` in a function body or handler
+    // block is the host's object; elsewhere it is not declared).
+    fn bindingName(st: AS, file: string, span: ASpan, name: string) -> AS {
+        const st1: AS = reservedName(st, file, span, name);
+        if (name != "arguments") return st1;
+        return addDiag(st1, file, span, "E-ARGUMENTS-NOT-IN-SCRML", "`arguments` is not a binding name in scrml (§7.2.1 Amendment S490) — it names the host's implicit arguments object, and binding it is a SyntaxError in the strict-mode module the compiler emits; rename the binding");
+    }
+
     fn mint(st: AS, hint: string) -> RSym {
         return { s: mkSym(st.nextSym, hint), st: { facts: st.facts, diags: st.diags, nextSym: st.nextSym + 1, annots: st.annots, bad: st.bad, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: st.reqs, rets: st.rets, locs: st.locs } };
     }
@@ -1144,6 +1161,15 @@ ${
     // row binder written `as name` (§17.7.3) — arm 4. Recorded at the `as` attribute (nid / its
     // value's span). The implicit binder of an `<each>` with no `as` is not the author's and is
     // never recorded; a read through `@.` reads the same Sym (resolveAtItem), so it counts.
+    // s490 r1 (#2422 review NIT-1) — where an `<each>`'s binding is reported: the `as=` value (the bound name, as
+    // addEachLoc's span), else the attribute, else (the minted `item`, no `as=`) the element
+    fn eachNameSpan(a: AAttr | not, at: ASpan) -> ASpan {
+        if (a is not) return at;
+        const ve: AExpr | not = valueExpr(a.value);
+        if (ve is given) return ve.span;
+        return a.span;
+    }
+
     fn addEachLoc(st: AS, file: string, a: AAttr, s: Sym, name: string) -> AS {
         let sp: ASpan = a.span;
         const ve: AExpr | not = valueExpr(a.value);
@@ -2093,7 +2119,7 @@ ${
                 if (imp.ns != "") {
                     const nsn: string = imp.ns;
                     nss = nss.concat([{ file: f.path, ns: nsn, from: imp.from, target: target }]);
-                    st = reservedName(st, f.path, imp.span, nsn);
+                    st = bindingName(st, f.path, imp.span, nsn);
                     const at0: int = imported.indexOf(nsn);
                     if (mine.indexOf(nsn) >= 0) {
                         st = addDiag(st, f.path, imp.span, "E-SCOPE-010", "`" + nsn + "` is bound by `import * as " + nsn + " from \"" + imp.from + "\"` and also declared in this file — a name is bound once in file scope (duplicate binding in file scope, §7.6); rename one, or write another namespace name (`import * as " + nsn + "2 from \"" + imp.from + "\"`)");
@@ -2122,7 +2148,7 @@ ${
                     // s474 r1 (#1715 review F5): an import's LOCAL name is a binding of this file —
                     // a reserved `_scrml_` / `__scrml_` one is refused at the import (§47.1.1),
                     // as a declaration's is, not only at a use
-                    if (n.name != n.orig) st = reservedName(st, f.path, n.span, n.name);
+                    if (n.name != n.orig || n.name == "arguments") st = bindingName(st, f.path, n.span, n.name);   // s490: and `import { arguments }` (§7.2.1 Amendment S490 (1))
                     // s489 (§4.15; ruling:user-voice-scrml.md-S489-reserve-struct / -reserve-int /
                     // -reserve-number-string-bool) — an import that binds a TYPE under the local name `struct`,
                     // `int`, `number`, `string` or `bool` (as written, reservedTypeName) or a user DECLARATION under
@@ -2132,7 +2158,7 @@ ${
                     if (target != "") {
                         for (const e of tableEntries(exps, target, n.orig, n.name)) {
                             if ((e.kind == NameKind.KType && reservedTypeName(n.name)) || (e.kind == NameKind.KDecl && reservedTypeWord(n.name))) {
-                                st = addDiag(st, f.path, n.span, "E-NAME-COLLIDES-RESERVED", "`import { " + n.orig + importAsShown(n) + " }` binds `" + n.name + "` in this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): an imported type or declaration is a type in scope, so it would change what `:" + n.name.toLowerCase() + "` means here. Import it under another name (`import { " + n.orig + " as " + n.orig + "T }`)");
+                                st = addDiag(st, f.path, n.span, "E-NAME-COLLIDES-RESERVED", "`import { " + n.orig + importAsShown(n) + " }` binds `" + n.name + "` in this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): an imported type or declaration is a type in scope, so " + reservedTypeEffect(n.name) + " here. Import it under another name (`import { " + n.orig + " as " + n.orig + "T }`)");
                                 break;
                             }
                         }
@@ -2679,6 +2705,14 @@ ${
         if (n == "number") return { t: Type.Num, st: st, unresolved: false };
         if (n == "string") return { t: Type.Str, st: st, unresolved: false };
         if (n == "bool" || n == "boolean") return { t: Type.Bool, st: st, unresolved: false };
+        // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out): the bare
+        // `Promise` in a type position names the host's `Promise`: E-PROMISE-NOT-IN-SCRML naming `waiting T`, "and not
+        // also an unknown-type error". s490 — before the user types, as the built-in words above are: the S490 bullet
+        // of §4.15 (ruling:user-voice-scrml.md-S490-promise-name-reserved) reserves the name, so a user `type Promise`
+        // is refused where it is declared (E-NAME-COLLIDES-RESERVED, reservedTypeNames) and "a type position that names
+        // the refused type (`x: Promise`) is still `E-PROMISE-NOT-IN-SCRML` (Amendment S489-b), a separate construct"
+        // — the Amendment's ⚑ OPEN question (under which a user `type Promise` resolved here) is decided.
+        if (n == "Promise") return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-PROMISE-NOT-IN-SCRML", "`Promise` is not scrml, as a type either (§7.2.1, §13.1) — a value that is not there yet is a waiting value, `waiting T` (§13.8), which the compiler manages (§13.2): write the type of the value itself (`-> T`, `x: T`); a `<host>` binding whose host result is a Promise is declared `-> waiting T` (§21.3.3 rule 17)"), unresolved: true };
         const s: TypeStub | not = stubNamed(te, n);
         if (s is given) {
             // s478 — a type alias is its right-hand side wherever it is written
@@ -2729,11 +2763,6 @@ ${
         const nm: NsMiss = nsMiss(te.link, te.file, n, "a type");
         if (nm.code == "-") return { t: Type.Str, st: st, unresolved: true };
         if (nm.code != "") return { t: Type.Str, st: addDiag(st, te.file, at.span, nm.code, nm.why), unresolved: true };
-        // s489-parse-h — §7.2.1 Amendment S489-b (ruling:user-voice-scrml.md-S489-promise-type-out): the bare
-        // `Promise` in a type position names the host's `Promise` when no user type of that name is in scope
-        // (a user `type Promise` resolved above, as before — the Amendment's ⚑ OPEN question): E-PROMISE-NOT-
-        // IN-SCRML naming `waiting T`, "and not also an unknown-type error"
-        if (n == "Promise") return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-PROMISE-NOT-IN-SCRML", "`Promise` is not scrml, as a type either (§7.2.1, §13.1) — a value that is not there yet is a waiting value, `waiting T` (§13.8), which the compiler manages (§13.2): write the type of the value itself (`-> T`, `x: T`); a `<host>` binding whose host result is a Promise is declared `-> waiting T` (§21.3.3 rule 17)"), unresolved: true };
         return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-TYPE-UNKNOWN", "unknown type `" + n + "`" + elsewhereNote(te.link, te.file, NameKind.KType, true, n)), unresolved: true };
     }
 
@@ -3239,11 +3268,11 @@ ${
             st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "`<endpoint>` with a typed attribute (`name:type=…`) — a typed attribute makes this a declaration (§66.2.2), and `endpoint` is a reserved scrml structural-element name (§4.15); an `<endpoint>` opener carries path/method/accepts/cors only (§61.2 `endpoint-attrs ::= path-attr method-attr accepts-attr cors-attr?`). Remove the `:type` from the attribute, or remove the attribute");
         } else if (reservedTypeWord(d.name)) {
             // s489 (ruling:user-voice-scrml.md-S489-reserve-struct / -reserve-int / -reserve-number-string-bool)
-            st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "a declaration named `" + d.name + "` takes a reserved name — " + reservedTypeWhy(d.name) + " (§4.15, compared lowercase per §24.4: a user declaration, a cell or a component may not be named `struct`, `int`, `number`, `string` or `bool`): a declaration is a type in scope, so it could change what `:" + d.name.toLowerCase() + "` means in a type position. Rename the declaration");
+            st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "a declaration named `" + d.name + "` takes a reserved name — " + reservedTypeWhy(d.name) + " (§4.15, compared lowercase per §24.4: a user declaration, a cell or a component may not be named `struct`, `int`, `number`, `string`, `bool` or `Promise`): a declaration is a type in scope, so " + reservedTypeEffect(d.name) + " in a type position. Rename the declaration");
         } else if (reservedElementName(d.name)) {
             st = addDiag(st, file, d.span, "E-NAME-COLLIDES-RESERVED", "`<" + d.name + ">` is a reserved scrml structural-element name (§4.15, §24.4: a user declaration named `engine`, `match`, `each`, `errors`, `render`, `page`, `onMount`, `md`, `schema`, `db`, … is E-NAME-COLLIDES-RESERVED) — a use `<" + d.name + ">` names the structural element, not this declaration. Rename the declaration");
         }
-        const r: RSym = mint(reservedName(st, file, d.span, d.name), d.name);
+        const r: RSym = mint(bindingName(st, file, d.span, d.name), d.name);
         return { ds: [{ sym: r.s, file: file, isProgram: false, d: d, p: not, nid: d.nid }], st: r.st };
     }
 
@@ -3297,22 +3326,37 @@ ${
     // rec"); `int` (ruling:user-voice-scrml.md-S489-reserve-int, "int too, same rule"); `number`, `string`, `bool`
     // (ruling:user-voice-scrml.md-S489-reserve-number-string-bool, "number, string and bool too, same rule").
     // Reserved because a declaration of that name is a type in scope (declTypeNamed), so one declaration, possibly in
-    // another file, could quietly change what `<x:struct>` / `<x:int>` means. No other built-in type name is ruled.
+    // another file, could quietly change what `<x:struct>` / `<x:int>` means. s490 (§4.15 S490 bullet;
+    // ruling:user-voice-scrml.md-S490-promise-name-reserved, owner verbatim "all per your rec" on the rec "refuse it
+    // (same rule as the S489 reserved type names)"): `promise` — the host's `Promise`, which §7.2.1 Amendment S489-b
+    // refuses in every type position (E-PROMISE-NOT-IN-SCRML), so a user type of that name could be declared but never
+    // named; "the same four sites, the same comparisons and the same code". No other built-in type name is ruled.
     fn reservedTypeWord(name: string) -> boolean {
         const t: string = name.toLowerCase();
-        return t == "struct" || t == "int" || t == "number" || t == "string" || t == "bool";
+        return t == "struct" || t == "int" || t == "number" || t == "string" || t == "bool" || t == "promise";
     }
 
     // s489 — the same words as a `type` NAME (`type struct:enum = { … }`, `type int = number`) or as the local name
     // of an imported type (`import { Foo as struct }`): refused as written, case-sensitively — type names resolve
-    // case-sensitively, so `type Struct` / `type Int` rebind nothing (§4.15, the S489 rulings above).
+    // case-sensitively, so `type Struct` / `type Int` rebind nothing (§4.15, the S489 rulings above). s490: `Promise`,
+    // as written — `type promise` rebinds nothing and is not refused (§4.15 S490 bullet, site 2;
+    // pa-ruled:S489-reserve-type-case-as-written).
     fn reservedTypeName(name: string) -> boolean {
-        return name == "struct" || name == "int" || name == "number" || name == "string" || name == "bool";
+        return name == "struct" || name == "int" || name == "number" || name == "string" || name == "bool" || name == "Promise";
     }
 
     fn reservedTypeWhy(name: string) -> string {
         if (name.toLowerCase() == "struct") return "`struct` is the declaration marker (`<x:struct>…</>`, §66.2.2)";
+        if (name.toLowerCase() == "promise") return "`Promise` is the host's promise type, which is not scrml (§7.2.1 Amendment S489-b: `Promise` in a type position is E-PROMISE-NOT-IN-SCRML whatever the file declares)";
         return "`" + name.toLowerCase() + "` is a built-in type (§14)";
+    }
+
+    // s490 — what a user type so named would do, for the E-NAME-COLLIDES-RESERVED messages: a built-in word would
+    // have its type position rebound; `Promise` never resolves to a user type (§7.2.1 Amendment S489-b), so a user
+    // type of that name could be declared but never named (§4.15 S490 bullet, "Why a reserved name").
+    fn reservedTypeEffect(name: string) -> string {
+        if (name.toLowerCase() == "promise") return "a user type of that name could be declared but never named (`x: Promise` is always the host's type, refused)";
+        return "it would change what `:" + name.toLowerCase() + "` means";
     }
 
     // s442: a declaration with typed attributes or a `renders` written inside
@@ -5908,7 +5952,7 @@ ${
                aty: AType | not, init: AAttrValue, body: ADeclChild[], role: FieldRole, vals: AValidator[], where: int,
                ix: InferCx, tab: OwnT[], bnd: string, pend: boolean, one: boolean, bare: string[], st0: AS) -> RField {
         let st: AS = st0;
-        const rs: RSym = mint(reservedName(st, te.file, span, name), name);
+        const rs: RSym = mint(bindingName(st, te.file, span, name), name);
         st = rs.st;
         let ty: Type = Type.Str;
         let seqRep = false;
@@ -8123,7 +8167,7 @@ ${
                     // a user declaration (stubbed by withNestedStubs), not a field
                 } else {
                     if (reservedTypeWord(d.name)) {
-                        st = addDiag(st, te.file, d.span, "E-NAME-COLLIDES-RESERVED", "a cell named `" + d.name + "` takes a reserved name — " + reservedTypeWhy(d.name) + " (§4.15, compared lowercase per §24.4: a cell, like a user declaration, may not be named `struct`, `int`, `number`, `string` or `bool`). Rename the cell");
+                        st = addDiag(st, te.file, d.span, "E-NAME-COLLIDES-RESERVED", "a cell named `" + d.name + "` takes a reserved name — " + reservedTypeWhy(d.name) + " (§4.15, compared lowercase per §24.4: a cell, like a user declaration, may not be named `struct`, `int`, `number`, `string`, `bool` or `Promise`). Rename the cell");
                     } else if (reservedElementName(d.name)) {
                         st = addDiag(st, te.file, d.span, "E-NAME-COLLIDES-RESERVED", "a cell named `" + d.name + "` takes a reserved scrml structural-element name (§4.15: a cell, like a user declaration, may not be named `engine`, `match`, `each`, `errors`, `render`, `page`, `theme`, `defaults`, `md`, `schema`, `db`, … — compared lowercase, §24.4). Rename the cell");
                     }
@@ -8361,7 +8405,7 @@ ${
                 if (name == "") {
                     st = addDiag(st, w.file, as.span, "E-DECL-AS", "`as=` takes a name");
                 } else {
-                    const rs: RSym = mint(reservedName(st, w.file, as.span, name), name);
+                    const rs: RSym = mint(bindingName(st, w.file, as.span, name), name);
                     st = rs.st;
                     out = out.concat([{ sym: rs.s, name: name, target: target.sym, owner: w.owner, conditional: cond,
                                         span: as.span, file: w.file }]);
@@ -8422,7 +8466,7 @@ ${
                 let hint: string = af.name;
                 if (isLoadName(af.name)) hint = "load$" + af.name.substring(1);
                 if (isBatchName(af.name)) hint = af.name.substring(1) + "#batch";   // r1 (review L3): `#` — no identifier spells it
-                const r: RSym = mint(reservedName(st, f.path, af.span, af.name), hint);
+                const r: RSym = mint(bindingName(st, f.path, af.span, af.name), hint);
                 st = r.st;
                 // each signature component is judged by its own type
                 // expression: the return type alone, the parameter list as a
@@ -11755,7 +11799,16 @@ ${
     fn resolveName(env: Env, e: AExpr, name: string, st: AS) -> RX {
         const ni: string = notInWord(env, e);
         if (ni != "") return notInRefusal(env, e, ni, st);
+        // s490 — §7.2.1 Amendment S490 (1): "A use of the name is judged by the rule below exactly as it would be
+        // without the binding" (pa-ruled:S490-arguments-binding-sites: "a later use of the name is judged as if the
+        // binding did not exist"). Outside a function body or handler block there is no host object, and every
+        // binding of the word is refused (bindingName), so the read binds nothing: not declared.
+        if (name == "arguments") return diagX(env, e, "E-SCOPE-001", argumentsUnboundWhy(), st);
         return resolveNameOf(env, e, name, reservedName(st, env.file, e.span, name));
+    }
+
+    fn argumentsUnboundWhy() -> string {
+        return "`arguments` is not declared — outside a function body or handler block there is no host arguments object, and a binding named `arguments` is refused and binds nothing (§7.2.1 Amendment S490)";
     }
 
     // s489 lane s489-analyze-h (item 6) — §7.2.1 Amendment S489 (S440 JS-WAT ruling #4, verbatim: "reject with
@@ -11763,13 +11816,14 @@ ${
     // NAME-RESOLUTION half of g-boot-notin-codes-s489. The word `e` is, as a bare name read in scrml logic:
     //   "this"      — a `this` expression, anywhere (the table: "in any function … or at a body top"); no binding can
     //                 shadow it (a reserved word);
-    //   "arguments" — inside a function body (the table: "`arguments` (the host's implicit arguments object) in any
-    //                 function body"), when no user binding of the name is visible (builtinFree, as `Promise`).
-    //                 s489 r1 (#2374 review MED, PA decision — SPEC-literal): the row names the HOST's implicit
-    //                 object, so a local, parameter, destructured name, `for … of` binding, lambda parameter or
-    //                 file-scope const named `arguments` is a user binding and its read is not refused (no
-    //                 binding-site refusal either: that would need a ruling). Outside a function body the name is no
-    //                 host object (a module has none) and stays E-SCOPE-001 "not declared";
+    //   "arguments" — inside a function body or a handler block (the table, Amendment S490: "`arguments` (the host's
+    //                 implicit arguments object) in any function body or handler block"; fx.lam marks a lambda body
+    //                 and a handler block — withLam, bracedHandler), WHATEVER binding of the name is visible: s490
+    //                 (ruling:user-voice-scrml.md-S490-arguments-binding-banned) refuses every such binding
+    //                 (bindingName) and judges a use "exactly as it would be without the binding" — supersedes the
+    //                 s489 r1 reading (#2374 review MED) under which a user binding's read was not refused. Outside a
+    //                 function body the name is no host object (a module has none) and is E-SCOPE-001 "not declared"
+    //                 (resolveName);
     //   "Promise"   — the HOST global (no user binding of the name — builtinFree; a user binding wins, §7.6).
     // "" otherwise. Each is reported ONCE, at the name, replacing E-SCOPE-001 (or the unsupported-call refusal of
     // `Promise.all(…)`); a member, index or method call on it is not judged further (resolveMember,
@@ -11780,7 +11834,7 @@ ${
     fn notInWord(env: Env, e: AExpr) -> string {
         const n: string = exprName(e);
         if (n == "this") return n;
-        if (n == "arguments" && (env.fx.inFn || env.fx.lam) && builtinFree(env, n)) return n;
+        if (n == "arguments" && (env.fx.inFn || env.fx.lam)) return n;
         if (n == "Promise" && builtinFree(env, n)) return n;
         return "";
     }
@@ -12179,7 +12233,7 @@ ${
             pts = [pty];
             const aps: AParam[] = lambdaAParams(lam).concat(lambdaTypedParams(lam));
             for (const pn of lambdaParams(lam)) {
-                const rs: RSym = mint(reservedName(st, env.file, lam.span, pn), pn);
+                const rs: RSym = mint(bindingName(st, env.file, lam.span, pn), pn);
                 st = rs.st;
                 psyms = psyms.concat([rs.s]);
                 for (const p of aps) {
@@ -12276,7 +12330,8 @@ ${
     // program is not wrong, the bootstrap is incomplete. "" — not such a name.
     fn builtinUnbuilt(name: string) -> string {
         return match name {
-            "log" :> "`log(…)` is a language built-in (§20.6: \"`log(...args)` SHALL be a compiler-managed built-in\") that the bootstrap does not build yet — the location-transparent dev logger arrives with the §20 built-ins slice",
+            // s490: a CALL of `log` is built (resolveLog); only the bare name, a function VALUE, reaches here
+            "log" :> "`log` named without a call — the §20.6 built-in is called as a statement (`log(…)`); the bootstrap has no function values of a built-in, so the name itself is not a value here",
             // s478-boot-print-builtins: a CALL of `print` / `println` is built (resolvePrint); only the bare name, a
             // function VALUE, reaches here — the bootstrap has no function values (§14.3 S469 R2′ note)
             "print" :> "`print` named without a call — the §20.7 built-in is called as a statement (`print(…)`); the bootstrap has no function values, so the name itself is not a value here",
@@ -12433,6 +12488,24 @@ ${
     // **`W-PRINT-SHADOWED`** at the shadowing use".
     fn printShadowed(env: Env, e: AExpr, n: string, st: AS) -> AS {
         return addDiag(st, env.file, e.span, "W-PRINT-SHADOWED", "`" + n + "(…)` here calls the binding `" + n + "` declared in scope, not the §20.7 clean-stdout built-in — a user-declared `" + n + "` wins (§20.7.5). Rename the binding to use the built-in");
+    }
+
+    // s490 — `log(…)` (§20.6), the location-transparent development logger. §20.6.1: it "accepts zero or more argument
+    // expressions of any type", "is valid inside any function body, event-handler, lifecycle arm, or logic context
+    // (`${...}`), on either side", and "has no return value usable in an expression (it is a statement-position
+    // diagnostic; its emitted call evaluates to `not`)". So: each argument is resolved as any expression is (any type —
+    // not a text sink: §20.6.4 renders a value faithfully, not as its text); the call places nothing (unlike `print`,
+    // §20.7.3 — §20.6.2 tags the side the call site already has); used as a value it is refused as a `void` call is
+    // (E-TYPE-001, §18.3); as an arm's value it falls through (armValueExpr — §19.4.3 names "a call whose result is not a
+    // value of the position's type … (`log(m)`)"). The fact (VLog) makes lower emit nothing for the call: §20.6.5 "In a
+    // production build, `log()` is stripped to 0 bytes … no `_scrml_log` reference and no argument-evaluation residue".
+    // INTERIM: a development build (`scrml-boot dev`, `compile --dev`) is printed the same — the §20.6.2 origin tag and
+    // the §20.6.3 unified view are not built (g-boot-log-dev-view-s490; the capable form: lower keeps the call as a Core
+    // node the printer drops in production and prints, tagged, in development).
+    fn resolveLog(env: Env, e: AExpr, args: AExpr[], st0: AS) -> RX {
+        const st: AS = addValue(resolveExprs(env, args, not, st0), e.nid, ValueFact.VLog);
+        if (env.fx.stmtCall != e.nid && env.fx.subject != e.nid) return plain(not, addDiag(st, env.file, e.span, "E-TYPE-001", "`log(…)` has no value (§20.6.1: \"It has no return value usable in an expression\") — it cannot be used as a value (§18.3); call it as a statement"));
+        return plain(not, st);
     }
 
     fn runLocalFnReadWhy(name: string) -> string {
@@ -13209,6 +13282,10 @@ ${
         // the name wins (§20.7.5, builtinFree) — then the call is the user's, and W-PRINT-SHADOWED
         if ((n == "print" || n == "println") && builtinFree(env, n)) return resolvePrint(env, e, n == "println", args, st0);
         if ((n == "print" || n == "println") && env.g.printCalls.indexOf(e.nid) >= 0) return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", printScanWhy(n, "a user binding of the name (§20.7.5)", "the built-in"), resolveExprs(env, args, not, st0));
+        // s490 (§20.6) — the location-transparent `log(…)` built-in, unless a user binding of the name wins (§20.6.7,
+        // builtinFree) — then the call is the user's. Its W-LOG-SHADOWED is parse.scrml `shadowLint`'s, once at the
+        // shadowing `function` / `fn` declaration (impl#1's checkLogShadowing), not repeated at each call.
+        if (n == "log" && builtinFree(env, n)) return resolveLog(env, e, args, st0);
         const st1: AS = (n == "print" || n == "println") ? printShadowed(env, e, n, st0) : st0;
         if (n == "") {
             const m: MethodCall | not = memberCall(callee);
@@ -18329,7 +18406,7 @@ ${
         let env2: Env = withLam(sealEvent(env));     // s478 (s478-boot-fn-values); s489 lane s489-analyze-i: a lambda body
         let syms: Sym[] = [];
         for (const pn of ps) {
-            const rs: RSym = mint(reservedName(st, env.file, lam.span, pn), pn);
+            const rs: RSym = mint(bindingName(st, env.file, lam.span, pn), pn);
             st = rs.st;
             syms = syms.concat([rs.s]);
             if (ty is given) st = addAnnot(st, rs.s, ty);
@@ -18369,7 +18446,7 @@ ${
         const fte: TypeEnv = teAt(env.g.te, env.file);
         const via: boolean = lambdaViaFunction(lam);
         for (const p of lambdaAParams(lam)) {
-            const rs: RSym = mint(reservedName(st, env.file, lam.span, p.name), p.name);
+            const rs: RSym = mint(bindingName(st, env.file, p.span, p.name), p.name);   // s490 r1 (NIT-1): at the parameter
             st = rs.st;
             syms = syms.concat([rs.s]);
             let pty: Type | not = ty;
@@ -18501,7 +18578,7 @@ ${
             } else if (pty is not) {
                 st = addDiag(st, env.file, pspan, "E-PARAM-TYPE-REQUIRED", "the parameter `" + pn + "` of " + what + " has no type — a lambda's parameters are inferred only where its position fixes their types (a tape method's callback, an event handler, an argument to a parameter whose type spells the function signature); everywhere else every parameter carries `: T` (§7.5, S469): write `(" + pn + ": Type) => …`");
             }
-            const rs: RSym = mint(reservedName(st, env.file, lam.span, pn), pn);
+            const rs: RSym = mint(bindingName(st, env.file, pspan, pn), pn);   // s490 r1 (NIT-1): at the parameter where it has a span
             st = rs.st;
             syms = syms.concat([rs.s]);
             if (pty is given) {
@@ -19622,6 +19699,7 @@ ${
         // E-SCOPE-001 "not a writable local"
         const ni: string = notInWord(env, t);
         if (ni != "") return noPlace(notInRefusal(env, t, ni, st).st);
+        if (name == "arguments") return noPlace(addDiag(st, env.file, t.span, "E-SCOPE-001", argumentsUnboundWhy()));   // s490 (resolveName)
         const l: LocalB | not = lookupLocal(env, name);
         if (l is given) return { place: not, local: l, st: st };
         const d: DeclSrc | not = ctxDecl(env);
@@ -25876,7 +25954,7 @@ ${
     }
 
     fn eventHandler(env: Env, b: ABlock, ev: string, ifv: string, st0: AS) -> AS {
-        const rs: RSym = mint(reservedName(st0, env.file, b.span, ev), ev);
+        const rs: RSym = mint(bindingName(st0, env.file, b.span, ev), ev);
         const st: AS = addValue(rs.st, b.nid, ValueFact.VLambda([rs.s], not));
         const env2: Env = withLocal(withLift(env, LiftCtx.NoLift), { name: ev, s: rs.s, ty: not, mutable: false, narrowed: not, nDecl: not, fresh: false, via: eventVia() + ifv, foreign: false, obj: not, objCut: [] });
         return loopChecks(env.file, b, resolveBlock(env2, b, st));
@@ -27729,7 +27807,7 @@ ${
             let inner: Sym[] = [];
             if (stmt || run) {
                 for (const b of patBindsOf(a.pat)) {
-                    const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
+                    const rb: RSym = mint(bindingName(st, env.file, b.span, b.name), b.name);
                     st = rb.st;
                     inner = inner.concat([rb.s]);
                 }
@@ -28306,6 +28384,11 @@ ${
             if (f.serverOwn) return addDiag(st, env.file, e.span, "E-ERROR-013", "'!{}' handler on '" + f.name + "(…)', which cannot fail here: '" + f.name + "' is a server function, but this call is made on the SERVER (server→server, §19.9.10 \"Not affected\") — the callee runs in place, nothing crosses the wire, and '" + f.name + "' is not declared '!', so none of the handler's arms can run. Remove the handler");
             return addDiag(st, env.file, e.span, "E-ERROR-013", deadHandlerMsg(f.name));
         }
+        // s490 r1 (#2422 review HIGH-1) — a call of the §20.6 `log` built-in binds no name fact (resolveLog), so it
+        // would pass the unresolved-name exit below unreported and lower to `not`: it cannot fail (§20.6.1, a
+        // statement with no value), so a handler on it is E-ERROR-013 exactly as on a user `void` function's call
+        // (its value position is exempt from E-TYPE-001 as a subject, resolveLog, as a user call's is)
+        if (isLogBuiltinCall(env, subj)) return addDiag(st, env.file, e.span, "E-ERROR-013", "'!{}' handler on 'log(…)', which cannot fail: `log(…)` is the §20.6 built-in, a statement with no value that never fails (§20.6.1), so none of the handler's arms can run (§19.4.3 ruling 3). Remove the '!{ … }' handler");
         const n: string = exprName(c);
         if (n != "" && nf is not) return st;               // the name did not resolve: reported where it stands
         let label: string = n;
@@ -28575,7 +28658,7 @@ ${
     // The whole-error binder's local: typed as the failure's error enum
     // (§18.6.1 "The binder's type is the type of the failure being handled").
     fn bindWhole(env: Env, b: ABind, err: Sym, st0: AS) -> RBinds {
-        const rb: RSym = mint(reservedName(fnArmBinderCellClash(env, b, st0), env.file, b.span, b.name), b.name);   // s487-q11q12 (Q11): an arm binder named like a cell
+        const rb: RSym = mint(bindingName(fnArmBinderCellClash(env, b, st0), env.file, b.span, b.name), b.name);   // s487-q11q12 (Q11): an arm binder named like a cell
         const st: AS = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 2);   // s480: W-UNUSED-BINDING (§7.3.5)
         if (b.name == "_") return { env: env, st: st };
         return { env: withLocal(env, { name: b.name, s: rb.s, ty: Type.Named(err), mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not, objCut: [] }), st: st };
@@ -28652,7 +28735,7 @@ ${
         let i = 0;
         for (const b of bs) {
             st = fnArmBinderCellClash(env, b, st);                 // s487-q11q12 (Q11): an arm binder named like a cell
-            const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
+            const rb: RSym = mint(bindingName(st, env.file, b.span, b.name), b.name);
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let ty: Type | not = not;
             if (i < fs.length) ty = fs[i].ty;
@@ -28681,7 +28764,7 @@ ${
         let i = 0;
         for (const b of bs) {
             st = fnArmBinderCellClash(env, b, st);                 // s487-q11q12 (Q11): an arm binder named like a cell
-            const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
+            const rb: RSym = mint(bindingName(st, env.file, b.span, b.name), b.name);
             st = addArmLoc(addBind(rb.st, b.nid, BindFact.BBind(rb.s)), env.file, b, rb.s, 1);   // s480: W-UNUSED-BINDING (§7.3.5)
             let t: Type | not = not;
             if (i == 0) t = ty;
@@ -28768,7 +28851,17 @@ ${
     fn armValueExpr(env: Env, a: AArm, x: AExpr, cx: ArmCx, st0: AS) -> AS {
         if (isWriteExpr(x)) return fallsThrough(env, a, cx, resolveStmtExpr(env, x, st0));
         const st: AS = resolveExpr(withStmtCall(withWholeAt(env, x.nid, "the value of an enclosing arm"), x.nid), x, cx.want, st0).st;
+        // s490 — a `log(…)` built-in call yields no value (§20.6.1); §19.4.3 names it: an arm ending in "a call whose
+        // result is not a value of the position's type … (`log(m)`) … falls through" — E-ERROR-012 here
+        if (isLogBuiltinCall(env, x)) return fallsThrough(env, a, cx, st);
         return pendNoValue(env, a, cx, x, st);
+    }
+
+    // s490 — `x` is a call of the §20.6 `log` built-in (no user binding of the name wins here, §20.6.7)
+    fn isLogBuiltinCall(env: Env, x: AExpr) -> boolean {
+        const c: AExpr | not = calleeOf(x.k);
+        if (c is not) return false;
+        return exprName(c) == "log" && builtinFree(env, "log");
     }
 
     // A call of a declared scrml function as the arm's value: whether it yields
@@ -31082,7 +31175,7 @@ ${
         } else {
             ri = resolveExpr(withFnVal(withPre(withWholeAt(env, init.nid, "the initializer of `" + name + "`"), init.nid), init.nid), init, annot, st);
         }
-        const rs: RSym = mint(reservedName(ri.st, env.file, s.span, name), name);
+        const rs: RSym = mint(bindingName(ri.st, env.file, s.span, name), name);
         st = addBind(rs.st, s.nid, BindFact.BBind(rs.s));
         if (!localIsLin(s)) st = addLoc(st, env.file, s.nid, rs.s, name, s.span);   // s480 (W-UNUSED-BINDING): `lin` is §35's
         let lty: Type | not = ri.x.ty;
@@ -31171,7 +31264,7 @@ ${
             return addDiag(st, env.file, s.span, "E-BOOTSTRAP-UNSUPPORTED", "`given` over a value that is not an instance handle is not in bootstrap slice M2 (O56: writes through it would be errors)");
         }
         st = fnGivenBinderCellClash(env, s.span, name, st);   // s487-q11q12 (Q11): a `given` binder named like a cell
-        const rs: RSym = mint(reservedName(st, env.file, s.span, name), name);
+        const rs: RSym = mint(bindingName(st, env.file, s.span, name), name);
         st = addBind(rs.st, s.nid, BindFact.BGiven(rs.s, inst));
         const narrowed: InstRef = InstRef.Narrowed(rs.s);
         const l: LocalB = { name: name, s: rs.s, ty: rs0.x.ty, mutable: false, narrowed: narrowed, nDecl: iDecl, fresh: false, via: "", foreign: false, obj: not, objCut: [] };
@@ -31253,7 +31346,7 @@ ${
             if (!rt.unresolved) annot = rt.t;
             st = rt.st;
         }
-        const rs: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
+        const rs: RSym = mint(bindingName(st, env.file, b.span, b.name), b.name);
         st = addBind(rs.st, b.nid, BindFact.BBind(rs.s));
         st = addLoc(st, env.file, b.nid, rs.s, b.name, b.span);   // s480: a loop bound as a value (§7.3.5)
         if (annot is given) st = addAnnot(st, rs.s, annot);
@@ -31855,7 +31948,7 @@ ${
             st = rt.st;
         }
         const ri: RX = resolveExpr(env, init, annot, st);
-        const rs: RSym = mint(reservedName(ri.st, env.file, s.span, name), name);
+        const rs: RSym = mint(bindingName(ri.st, env.file, s.span, name), name);
         st = addBind(rs.st, s.nid, BindFact.BBind(rs.s));
         st = addLoc(st, env.file, s.nid, rs.s, name, s.span);   // s480: a counted head's `let` (§7.3.5)
         let lty: Type | not = ri.x.ty;
@@ -31952,7 +32045,7 @@ ${
             }
         }
         st = localCellClash(env, b.span, b.name, st);     // #1690 review F12: a for-of binder is a function-body const/let (§7.6, D14)
-        const rb: RSym = mint(reservedName(st, env.file, b.span, b.name), b.name);
+        const rb: RSym = mint(bindingName(st, env.file, b.span, b.name), b.name);
         st = addBind(rb.st, b.nid, BindFact.BBind(rb.s));
         st = addLoc(st, env.file, b.nid, rb.s, b.name, b.span);   // s480: an iterate-head binder (§7.3.5, §49.3.5)
         let via: string = "";
@@ -33078,6 +33171,7 @@ ${
             .VAt :> "",
             .VTemplate(text: tx) :> "",
             .VPrint(text: tx2, newline: nl2) :> "",
+            .VLog :> "",
             .VParseVariant(en: pv2) :> "",
             .VToEnum(enumSym: s) :> "",
             .VMethod(op: zm) :> "",
@@ -33098,6 +33192,7 @@ ${
             .VAt :> true,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VIndex(loc: x) :> false,
             .VToEnum(enumSym: s) :> false,
@@ -40095,7 +40190,14 @@ ${
     // s478 (open-Qs ruling item 9): `evName` / `tag` — the event the attribute names and the
     // element it sits on, which give the listener's event its Appendix H interface (H.6) and
     // its `target` (eventHandler)
-    fn resolveHandler(env: Env, v: AAttrValue, evName: string, tag: string, st: AS) -> AS {
+    // s490 — §7.2.1 Amendment S490 (5) (ruling:user-voice-scrml.md-S490-arguments-handler-code): "A handler block is a
+    // function body for this code … The handler block is lowered to a function, and an arrow or lambda inside the same
+    // handler already got this code; the two now agree" — the value is resolved with fx.lam (withLam), so `arguments`
+    // read directly in it is E-ARGUMENTS-NOT-IN-SCRML (notInWord), not E-SCOPE-001. Every handler form (`onclick={ … }`,
+    // `onclick=${ … }`, `onclick=f(…)`) is a listener function at run time — lane reading: the §34 row's scope "any
+    // function body or handler block" covers each. fx.lam is read by notInWord alone.
+    fn resolveHandler(env0: Env, v: AAttrValue, evName: string, tag: string, st: AS) -> AS {
+        const env: Env = withLam(env0);
         return match v {
             .Bare(e: e) :> handlerReference(env, e, resolveStmtExpr(withFnRef(env, e.nid), e, handlerExprCellClashes(env, e, st))),
             .Paren(e: e) :> handlerReference(env, e, resolveStmtExpr(withFnRef(env, e.nid), e, handlerExprCellClashes(env, e, st))),
@@ -41143,7 +41245,7 @@ ${
         if (asName == "") asName = "item";
         let elemTy: Type | not = not;
         if (srcTy is given) elemTy = seqElem(unMaybe(srcTy));    // `S | not` iterates `S` (§17.7.2)
-        const rs: RSym = mint(reservedName(st, env.file, e.span, asName), asName);
+        const rs: RSym = mint(bindingName(st, env.file, eachNameSpan(asA, e.span), asName), asName);   // s490 r1 (NIT-1): at the `as=` name
         st = rs.st;
         const aa: AAttr | not = asA;
         if (aa is given && bareName(aa.value) != "") st = addEachLoc(st, env.file, aa, rs.s, asName);   // s480-unused-sweep: W-UNUSED-BINDING (§7.3.5)
@@ -41639,7 +41741,7 @@ ${
             const te: TypeEnv = teAt(te0, f.path);
             const errs: ASpan[] = fileErrs(files, f.path);
             for (const c of constItems(f.items)) {
-                const rs: RSym = mint(reservedName(st, f.path, c.span, c.name), c.name);
+                const rs: RSym = mint(bindingName(st, f.path, c.span, c.name), c.name);
                 st = rs.st;
                 let annot: Type | not = not;
                 const at: AType | not = c.ty;
@@ -44503,7 +44605,7 @@ ${
                 let env: Env = renv;
                 for (const gb of gs.binds) {
                     const b: ARuleBind = gb.b;
-                    const rb: RSym = mint(reservedName(st, renv.file, b.span, b.name), b.name);
+                    const rb: RSym = mint(bindingName(st, renv.file, b.span, b.name), b.name);
                     st = addBind(rb.st, b.nid, BindFact.BBind(rb.s));
                     env = withLocal(env, { name: b.name, s: rb.s, ty: gb.ty, mutable: false, narrowed: not, nDecl: not, fresh: false, via: "", foreign: false, obj: not, objCut: [] });
                 }
@@ -44572,7 +44674,7 @@ ${
         let env: Env = withNest(env0, { fns: env0.nest.fns, top: topLocalFns(fs.f.body), caps: env0.nest.caps, pureCaps: env0.nest.pureCaps, pureFn: env0.nest.pureFn, lam: -1, lamWant: not });
         const fte: TypeEnv = teAt(g.te, fs.info.file);
         for (const p of fs.f.params) {
-            const rs: RSym = mint(reservedName(st, fs.info.file, p.span, p.name), p.name);
+            const rs: RSym = mint(bindingName(st, fs.info.file, p.span, p.name), p.name);
             st = rs.st;
             let pty: Type = Type.Str;
             let proven: boolean = false;
@@ -46132,7 +46234,7 @@ ${
         for (const f of files) {
             for (const td of typeItems(f.items)) {
                 if (reservedTypeName(td.name)) {
-                    out = out.concat([mkDiag(f.path, td.span, "E-NAME-COLLIDES-RESERVED", "`type " + td.name + "` — " + reservedTypeWhy(td.name) + ", a reserved name a `type` may not take (§4.15): a user type in scope wins in a type position, so it would change what `:" + td.name + "` means wherever it is in scope. Rename the type")]);
+                    out = out.concat([mkDiag(f.path, td.span, "E-NAME-COLLIDES-RESERVED", "`type " + td.name + "` — " + reservedTypeWhy(td.name) + ", a reserved name a `type` may not take (§4.15): a user type in scope wins in a type position, so " + reservedTypeEffect(td.name) + " wherever it is in scope. Rename the type")]);
                 }
             }
         }
@@ -49044,6 +49146,7 @@ ${
             .VAt :> not,
             .VTemplate(text: tx) :> not,
             .VPrint(text: tx2, newline: nl2) :> not,
+            .VLog :> not,
             .VParseVariant(en: pv2) :> not,
             .VToEnum(enumSym: s) :> not,
             .VMethod(op: o) :> not,
@@ -49067,6 +49170,7 @@ ${
             .VAt :> VType.Unknown,
             .VTemplate(text: tx) :> known(Type.Str),
             .VPrint(text: tx2, newline: nl2) :> VType.Unknown,
+            .VLog :> VType.Unknown,
             .VParseVariant(en: pv2) :> parseVariantVT(pv2),
             .VToEnum(enumSym: s) :> VType.Unknown,
             .VMethod(op: o) :> VType.Unknown,
@@ -49088,6 +49192,7 @@ ${
             .VAt :> not,
             .VTemplate(text: tx) :> not,
             .VPrint(text: tx2, newline: nl2) :> not,
+            .VLog :> not,
             .VParseVariant(en: pv2) :> not,
             .VToEnum(enumSym: s) :> not,
             .VMethod(op: o) :> not,
@@ -49714,6 +49819,7 @@ ${
             .VAt :> [],
             .VTemplate(text: tx) :> [],
             .VPrint(text: tx2, newline: nl2) :> [],
+            .VLog :> [],
             .VParseVariant(en: pv2) :> [],
             .VToEnum(enumSym: s) :> [],
             .VMethod(op: o) :> [],
@@ -49745,6 +49851,7 @@ ${
             .VAt :> atCallType(ts, callee),
             .VTemplate(text: tx) :> VType.Unknown,
             .VPrint(text: tx2, newline: nl2) :> VType.Unknown,
+            .VLog :> VType.Unknown,
             .VParseVariant(en: pv2) :> VType.Unknown,
             .VToEnum(enumSym: s) :> known(Type.Maybe(Type.Named(s))),
             .VMethod(op: o) :> methodType(ts, o, callee),
@@ -49936,6 +50043,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VLit(lit: l) :> false,
             .VVariant(enumSym: s) :> false,
@@ -49957,6 +50065,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VLit(lit: l) :> false,
             .VVariant(enumSym: s) :> false,
@@ -49978,6 +50087,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VLit(lit: l) :> false,
             .VVariant(enumSym: s) :> false,
@@ -49998,6 +50108,7 @@ ${
             .VAt :> not,
             .VTemplate(text: tx) :> not,
             .VPrint(text: tx2, newline: nl2) :> not,
+            .VLog :> not,
             .VParseVariant(en: pv2) :> not,
             .VLit(lit: l) :> not,
             .VVariant(enumSym: s) :> not,
@@ -50034,6 +50145,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             not :> false
         };
@@ -50055,6 +50167,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             not :> false
         };
@@ -51608,9 +51721,19 @@ ${
     // cannot resolve" (fail closed, INTERIM S474), and "A `print` / `println` argument keeps its own code,
     // `E-PRINT-NON-PRIMITIVE`" — so an unresolved argument (a foreign block's `asIs` value) is that code
     // too. A `T | not` is refused as `not` is (it may be `not`). The judgment is textSlot's, one rule.
+    // s490 — the `log(…)` built-in's call (resolveLog)
+    fn isLogFact(f: ValueFact | not) -> boolean {
+        return match f {
+            .VLog :> true,
+            // no-default-arm: one question of the fact — is it the `log` built-in's call
+            _ :> false
+        };
+    }
+
     fn isPrintFact(f: ValueFact | not) -> boolean {
         return match f {
             .VPrint(text: tx, newline: nl) :> true,
+            .VLog :> false,
             // no-default-arm: one question of the fact — is it a print built-in call
             _ :> false
         };
@@ -52749,6 +52872,7 @@ ${
             .VAt :> [],
             .VTemplate(text: tx) :> [],
             .VPrint(text: tx2, newline: nl2) :> [],
+            .VLog :> [],
             .VParseVariant(en: pv2) :> [],
             .VToEnum(enumSym: s) :> [],
             .VMethod(op: o) :> [],
@@ -52770,6 +52894,7 @@ ${
             .VAt :> false,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VToEnum(enumSym: s) :> false,
             .VMethod(op: o) :> false,
@@ -55322,6 +55447,12 @@ ${
     fn scanExpr(cx: WCx, e: AExpr, acc0: BodyScan) -> BodyScan {
         const acc1: BodyScan = stmtWrite(cx, e, acc0);
         const c: AExpr | not = calleeOf(e.k);
+        // s490 r1 (#2422 review MED-1) — a `log(…)` built-in call's arguments ARE scanned (scanCall adds nothing for
+        // the built-in itself: it has no name fact). Validity does not depend on the build mode: a development build
+        // evaluates the arguments (§20.6.2–§20.6.4), so a write, a call or a function value in one is in the
+        // summary in every build, and a render position reaching `log(bump())` is E-VALUE-WRITES-STATE though a
+        // production build strips the call (§20.6.5). Only suspension planning skips them (planExpr: a wait in a
+        // `log` argument is refused, INTERIM).
         if (c is given) return scanExprs(cx, exprKids(e).slice(1), scanCall(cx, e, c, acc1));
         let acc: BodyScan = formulaRef(cx, e, constructionRef(cx, e, fnValueRef(cx, e, acc1)));
         for (const x of exprKids(e)) { acc = scanExpr(cx, x, acc); }
@@ -55523,6 +55654,7 @@ ${
             .VAt :> true,
             .VTemplate(text: tx) :> false,
             .VPrint(text: tx2, newline: nl2) :> false,
+            .VLog :> false,
             .VParseVariant(en: pv2) :> false,
             .VToEnum(enumSym: s) :> true,
             .VMethod(op: o) :> true,
@@ -64719,6 +64851,7 @@ ${
             .VAt :> [],
             .VTemplate(text: tx) :> [],
             .VPrint(text: tx2) :> [],
+            .VLog :> [],
             .VParseVariant(en: pv2) :> [],
             .VToEnum(enumSym: x) :> [],
             .VMethod(op: x) :> [],
@@ -65057,6 +65190,17 @@ ${
     // every EARLIER sibling a temporary (unless it is a literal), so it is
     // evaluated before the suspension (left-to-right order kept).
     fn planExpr(cx: PCx, e: AExpr, pos: Pos, ps0: PS) -> PX {
+        // s490 — a `log(…)` built-in call and its arguments run in no build the bootstrap prints (lower strips them,
+        // §20.6.5): no suspension point in them is planned, so its function does not wait for them. s490 r1 (#2422
+        // review MED-1; pa-ruled:S490-log-arg-server-call-refused) — INTERIM, fail closed: a development build
+        // evaluates the arguments (§20.6.2), where a server call or a wait would suspend, and the bootstrap prints
+        // none (g-boot-log-dev-view-s490), so a suspension point in an argument is refused E-BOOTSTRAP-UNSUPPORTED
+        // (the refused position's report, planExpr) and the plan keeps nothing of the walk. Loosened when the
+        // development view lands.
+        if (isLogFact(valueFact(cx.t.values, e.nid))) {
+            const lr: PX = planKids(cx, suspendArgs(e), { refused: logArgRefusedWhy() }, ps0);
+            return { found: false, ps: { st: lr.ps.st, plan: ps0.plan } };
+        }
         let ps: PS = ps0;
         const sp: SuspendK | not = suspendKindAt(cx, e);
         if (sp is given) {
@@ -65445,6 +65589,11 @@ ${
             .HashRef(id: hr0) :> [],
             .Foreign(f: fb0) :> fb0.crossings          // s477: its crossings, read before it waits
         };
+    }
+
+    // s490 r1 — the refused position of a `log(…)` argument (planExpr; pa-ruled:S490-log-arg-server-call-refused)
+    fn logArgRefusedWhy() -> string {
+        return "an argument of `log(…)` — a server call inside log() arguments is not in the bootstrap (INTERIM, g-boot-log-dev-view-s490): a development build evaluates the arguments (§20.6.2), where the call would wait for the server, and the bootstrap prints no development `log`. Make the call in a statement before the `log(…)` and log its result";
     }
 
     fn suspendWhat(k: SuspendK) -> string {
@@ -70318,6 +70467,7 @@ ${
                 for (const n of r.names) {
                     const miss: NsMiss = exportMiss(g.te.link.exps, r.from, target, n.orig);
                     if (miss.code != "") st = addDiag(st, f.path, n.span, miss.code, miss.why + " — a named re-export binds a name its source exports (§21.4)");
+                    else if (n.name == "arguments") st = addDiag(st, f.path, n.span, "E-ARGUMENTS-NOT-IN-SCRML", argumentsReexportWhy(n, r.from));
                     else st = reservedReexport(st, f.path, g.te.link.exps, target, r.from, n);
                 }
             }
@@ -70333,10 +70483,18 @@ ${
     // type of that name for every importer. A function or constant so re-exported is no type: not covered. An
     // `export *` adds no rule: it surfaces only names its source exports, and a reserved one is already refused
     // where the source declares it (or names it in a re-export); an `import { int }` of it is refused at the importer.
+    // s490 r1 (pa-ruled:S490-arguments-reexport, under ruling:user-voice-scrml.md-S490-arguments-binding-banned):
+    // "`export { f as arguments } from …` is refused E-ARGUMENTS-NOT-IN-SCRML, matching S490-promise-reserved-imports
+    // for re-exports" — a named re-export publishes the name as a binding of every importer (§7.2.1 Amendment S490
+    // (1)); whatever the source exports under it, at the re-exported name, once
+    fn argumentsReexportWhy(n: AImportName, from: string) -> string {
+        return "`export { " + n.orig + importAsShown(n) + " } from \"" + from + "\"` exports the name `arguments` — `arguments` is not a binding name in scrml (§7.2.1 Amendment S490): it names the host's implicit arguments object, and every file that imports it would bind it. Re-export it under another name";
+    }
+
     fn reservedReexport(st0: AS, file: string, exps: ExpTable[], target: string, from: string, n: AImportName) -> AS {
         for (const e of tableEntries(exps, target, n.orig, n.name)) {
             if ((e.kind == NameKind.KType && reservedTypeName(n.name)) || (e.kind == NameKind.KDecl && reservedTypeWord(n.name))) {
-                return addDiag(st0, file, n.span, "E-NAME-COLLIDES-RESERVED", "`export { " + n.orig + importAsShown(n) + " } from \"" + from + "\"` exports `" + n.name + "` from this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): a re-exported type or declaration is a type in scope in every file that imports it, so it would change what `:" + n.name.toLowerCase() + "` means there. Re-export it under another name (`export { " + n.orig + " as " + n.orig + "T } from \"" + from + "\"`)");
+                return addDiag(st0, file, n.span, "E-NAME-COLLIDES-RESERVED", "`export { " + n.orig + importAsShown(n) + " } from \"" + from + "\"` exports `" + n.name + "` from this file — " + reservedTypeWhy(n.name) + ", a reserved name (§4.15): a re-exported type or declaration is a type in scope in every file that imports it, so " + reservedTypeEffect(n.name) + " there. Re-export it under another name (`export { " + n.orig + " as " + n.orig + "T } from \"" + from + "\"`)");
             }
         }
         return st0;

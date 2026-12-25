@@ -1611,6 +1611,23 @@ ${
         return { f: { emits: f.emits, reflects: f.reflects, runtime: f.runtime, nested: f.nested, sqls: f.sqls, compiler: f.compiler, lifts: f.lifts, bad: f.bad, ambig: f.ambig, coded: f.coded.concat([{ code: code, msg: msg, span: span }]), news: f.news }, scopes: x.scopes, reads: x.reads, nodes: x.nodes, work: x.work, names: x.names, tys: x.tys, ret: x.ret };
     }
 
+    // s490 r1 (#2422 review LOW-1) — §7.2.1 Amendment S490 (1): "A binding whose name is `arguments` SHALL be
+    // `E-ARGUMENTS-NOT-IN-SCRML`, reported once, at the bound name, wherever scrml binds a name" — a `^{}` body's
+    // bindings too. Reported HERE, where the body is judged: a coded report refuses the block (metaBlock step 2), so
+    // analyze never sees the body and the binding is reported once (before, analyze reported it on a block meta
+    // kept, and lost it on one meta refused — `^{ const arguments = 1; const y = arguments; }`). The use is judged
+    // as if the binding did not exist (fName). Mirror of analyze.scrml `bindingName`'s message.
+    fn fxBindName(x: FX, n: string, span: ASpan) -> FX {
+        if (n != "arguments") return x;
+        return fxCoded(x, "E-ARGUMENTS-NOT-IN-SCRML", "`arguments` is not a binding name in scrml (§7.2.1 Amendment S490) — it names the host's implicit arguments object, and binding it is a SyntaxError in the strict-mode module the compiler emits; rename the binding", span);
+    }
+
+    fn fxBindParams(x0: FX, ps: AParam[]) -> FX {
+        let x: FX = x0;
+        for (const p of ps) { x = fxBindName(x, p.name, p.span); }
+        return x;
+    }
+
     fn fxPush(x: FX, names: string[]) -> FX { return fxPushT(x, names, blanks(names.length, "V")); }
 
     fn fxPushT(x: FX, names: string[], tys: string[]) -> FX { return { f: x.f, scopes: x.scopes.concat([names]), reads: x.reads, nodes: x.nodes, work: x.work + x.scopes.length, names: x.names + names.length, tys: x.tys.concat([tys]), ret: x.ret }; }
@@ -1703,17 +1720,19 @@ ${
         // a function declared in a block is bound for the whole block (hoisted)
         let names: string[] = params;
         let tys: string[] = ptys;
+        let x1: FX = x0;
         for (const s of b.stmts) {
             match s.k {
                 .LocalFn(f: f) :> {
                     names = names.concat([f.name]);
                     tys = tys.concat([fnSig(env, f)]);
+                    x1 = fxBindName(x1, f.name, f.span);     // s490 r1: a nested function's name (fxBindName)
                 },
                 // no-default-arm: only a nested function declaration hoists
                 _ :> {}
             }
         }
-        let x: FX = fxPushT(fxWork(redeclares(x0, b, fnParams), b.stmts.length + names.length * names.length), names, tys);
+        let x: FX = fxPushT(fxWork(redeclares(x1, b, fnParams), b.stmts.length + names.length * names.length), names, tys);
         for (const s of b.stmts) { x = fStmt(env, x, s); }
         return fxPop(x);
     }
@@ -1809,10 +1828,10 @@ ${
         const k: AStmtK = s.k;
         return match k {
             .Eval(e: e) :> fExpr(env, x, e),
-            .Local(name: n, mutable: mu, ty: ty, init: init) :> fxDeclareT(fLocalInit(env, x, ty, init), n, localTy(env, mu, ty, init)),
+            .Local(name: n, mutable: mu, ty: ty, init: init) :> fxBindName(fxDeclareT(fLocalInit(env, x, ty, init), n, localTy(env, mu, ty, init)), n, s.span),
             .Return(e: e) :> fReturn(env, x, e),
             .If(cond: cond, thenB: tb, elseB: eb) :> fIf(env, x, cond, tb, eb),
-            .Given(name: n, subject: subj, body: b) :> fBlock(env, fExpr(env, x, subj), b, [n]),
+            .Given(name: n, subject: subj, body: b) :> fBlock(env, fxBindName(fExpr(env, x, subj), n, s.span), b, [n]),
             .EffectStmt(w: w) :> fBlock(env, fExprs(env, x, w.deps), w.body, []),
             .Defer(body: b) :> fBlock(env, x, b, []),
             .Fail(f: f) :> fOpt(env, fExprs(env, x, f.args), f.target),
@@ -1936,7 +1955,7 @@ ${
     // A local `fn`'s body: its parameters typed, its return enum the body's `ret`.
     fn fFnBody(env: MEnv, x0: FX, f: AFn) -> FX {
         const ps: string[] = paramNames(f.params);
-        const y: FX = fBlockPT(env, withRet(x0, enumOfType(env, f.ret)), f.body, ps, vTys(paramEnums(env, f.params)), ps);
+        const y: FX = fBlockPT(env, withRet(fxBindParams(x0, f.params), enumOfType(env, f.ret)), f.body, ps, vTys(paramEnums(env, f.params)), ps);
         return withRet(y, x0.ret);
     }
 
@@ -1994,6 +2013,13 @@ ${
         };
     }
 
+    // s490 r1 — an expression lambda's parameters are bare names: reported at the lambda (fxBindName)
+    fn lamBindNames(x0: FX, ps: string[], span: ASpan) -> FX {
+        let x: FX = x0;
+        for (const p of ps) { x = fxBindName(x, p, span); }
+        return x;
+    }
+
     fn paramNames(ps: AParam[]) -> string[] {
         let out: string[] = [];
         let i: int = 0;
@@ -2028,7 +2054,7 @@ ${
             .HForever :> fBlock(env, x0, f.body, []),
             .HCond(cond: e) :> fBlock(env, fExpr(env, x0, e), f.body, []),
             .HCounted(init: ss, cond: e, step: es) :> fCounted(env, x0, ss, e, es, f.body),
-            .HIter(bind: b, src: src, key: key) :> fIter(env, x0, b.name, src, key, f.body)
+            .HIter(bind: b, src: src, key: key) :> fIter(env, fxBindName(x0, b.name, b.span), b.name, src, key, f.body)
         };
     }
 
@@ -2093,8 +2119,8 @@ ${
             .ObjectLit(props: ps) :> fProps(env, x, ps),
             .Spread(e: y) :> fExpr(env, x, y),
             .Index(obj: o, idx: i) :> fIndex(env, x, e, o, i),
-            .Lambda(params: ps, body: b) :> fxPop(fExpr(env, fxPush(x, ps), b)),
-            .BlockLambda(params: ps, body: b) :> withRet(fBlockPT(env, withRet(x, ""), b, paramNames(blockParams(e)), vTys(paramEnums(env, blockParams(e))), paramNames(blockParams(e))), x.ret),
+            .Lambda(params: ps, body: b) :> fxPop(fExpr(env, fxPush(lamBindNames(x, ps, e.span), ps), b)),
+            .BlockLambda(params: ps, body: b) :> withRet(fBlockPT(env, withRet(fxBindParams(x, blockParams(e)), ""), b, paramNames(blockParams(e)), vTys(paramEnums(env, blockParams(e))), paramNames(blockParams(e))), x.ret),
             .Sql(q: q) :> fExprs(env, fxSet(x, "sql", e.span, ""), q.params),
             .Handled(h: h) :> fHandled(env, x, h),
             .Template(quasis: qs, slots: xs) :> fExprs(env, x, xs),
@@ -2140,8 +2166,13 @@ ${
     fn fName(env: MEnv, x0: FX, n: string, span: ASpan) -> FX {
         // the scopes, the reads and the file's declarations / types / cells are searched for `n`
         const xw: FX = fxWork(x0, (x0.names + x0.reads.length + 2 * env.decls.length + env.types.length + env.cells.length) * (1 + n.length));
-        if (inScope(xw, n)) return xw;
+        // s490 r1 (#2422 review LOW-1) — §7.2.1 Amendment S490 (1): a binding named `arguments` is refused
+        // (E-ARGUMENTS-NOT-IN-SCRML, analyze `bindingName`) and "a use of the name is judged … exactly as it would be
+        // without the binding" — so a meta-local `arguments` does not put the word in scope: the read is E-META-001,
+        // as it is with no binding (a captured file-scope binding of the name, findDecl, is passed over the same way)
+        if (inScope(xw, n) && n != "arguments") return xw;
         const x: FX = fxRead(xw, n);
+        if (n == "arguments") return fxBad(x, "`arguments` is not available inside `^{}` meta blocks — it is not a scrml construct, a local or captured binding, or a meta primitive (a binding named `arguments` is refused and binds nothing, §7.2.1 Amendment S490). " + allowedSet() + hostHint(n), span);
         // s489 lane s489-analyze-i — §7.2.1 Amendment S489 ("`^{ }` bodies … `this`, `var`, `void`, `delete`, `with` and
         // the object-literal members are not free names; in a `^{ }` body they get the codes above"): `this` is
         // E-THIS-NOT-IN-SCRML, once, not E-META-001 (a reserved word — no binding of it is ever in scope)
@@ -2416,9 +2447,9 @@ ${
                 .PLit(e: e) :> { x = fExpr(env, x, e); },
                 // s482 — an alternation binds nothing; its literal alternates are read
                 .PAlt(alts: xs) :> { x = fAltLits(env, x, xs); },
-                .PName(binds: bs) :> { for (const b of bs) { binds = binds.concat([b.name]); } },
-                .PWhole(bind: b) :> { binds = [b.name]; },
-                .PBare(bind: b) :> { binds = [b.name]; },
+                .PName(binds: bs) :> { for (const b of bs) { binds = binds.concat([b.name]); x = fxBindName(x, b.name, b.span); } },
+                .PWhole(bind: b) :> { binds = [b.name]; x = fxBindName(x, b.name, b.span); },
+                .PBare(bind: b) :> { binds = [b.name]; x = fxBindName(x, b.name, b.span); },
                 .PWild :> {},
                 .PNot :> {}
             }
