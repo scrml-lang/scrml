@@ -1380,6 +1380,8 @@ class RenderWalk {
     // logged a wrong password in). Outside a `when` body, a head that names a waiting function is
     // refused (the f55eb8d4a behaviour). A `when` body lowers the head from its own `bodyRaw`
     // correctly (reviewer-confirmed: `${await …}`): there the head is judged by the invariant below.
+    // (S491: the head now keeps its string / template delimiters, so its parsed parts are the head;
+    // the refusal outside a `when` body stands until that emission is measured.)
     if (kind === "for-stmt" && n.cStyleParts && typeof n.cStyleParts === "object") {
       const textW = typeof n.iterable === "string" ? this.textNames(n.iterable) : null;
       // In a `when` body the head is judged by the accounting invariant (`asyncHost`): its text's

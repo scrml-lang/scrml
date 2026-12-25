@@ -48,7 +48,7 @@ import { readUnquotedAttrValue, unquotedRejectDiagnostic } from "./unquoted-attr
 import { nativeParseFile } from "../native-parser/parse-file.js";
 import { splitBlocks } from "./block-splitter.js";
 import { sourceHasMdElement } from "./md-lower.ts";
-import { buildAST, attachHandlerStatementListsInTree, parseHandlerStatementsForCheck, handlerMarkupRefusals } from "./ast-builder.js";
+import { buildAST, unreadBodyErrors, attachHandlerStatementListsInTree, parseHandlerStatementsForCheck, handlerMarkupRefusals } from "./ast-builder.js";
 import { escapeHatchBodyStatements } from "./escape-hatch-body.ts";
 import { isEventHandlerAttrName } from "./multi-statement-scan.ts";
 import { desugarImpliedLiftMarkupArms } from "./implied-lift-desugar.ts";
@@ -1413,9 +1413,14 @@ function reparseSynthesizedFile(
     const tabOut = buildAST(bsOut) as { ast: FileAST; errors: TABErrorInfo[] };
     return {
       ast: tabOut.ast,
-      errors: (tabOut.errors ?? []).map((e: TABErrorInfo) => ({
+      // S491 — the splitter's errors too: an element it could not close is not in the tree.
+      errors: [
+        ...(unreadBodyErrors(bsOut, source, filePath, "component body") as unknown as TABErrorInfo[]),
+        ...(tabOut.errors ?? []),
+      ].map((e: TABErrorInfo) => ({
         code: e.code,
-        message: e.message,
+        // An unread body's ` (line L, col C)` counts from the body, not the file.
+        message: (e as any).bodyUnread === true ? (e as any).baseMessage : e.message,
         span: e.tabSpan,
         severity: e.severity,
         ...((e as any).structuralChainRefusal === true ? { structuralChainRefusal: true } : {}),
@@ -3974,7 +3979,7 @@ function expandComponentNode(
   // group) guarantees the call is consumed. (Whether a genuine arity mismatch
   // should additionally be a compile diagnostic is a §16.6 semantics question,
   // deferred; the codegen contract here is render-sensibly-and-never-crash.)
-  const parametricSnippets = new Map<string, { paramName: string; body: string }>();
+  const parametricSnippets = new Map<string, { paramName: string; body: string; span?: Span }>();
   const lambdaRe = /^\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)?\s*\)\s*=>\s*([\s\S]+)$/;
   if (def.snippetProps.size > 0) {
     for (const attr of callerAttrs) {
@@ -3997,7 +4002,7 @@ function expandComponentNode(
         // Both `(v) =>` (substitute v→arg) and zero-arg `() =>` (body as-is,
         // ignoring the arg — the "" paramName makes the substitution a no-op)
         // are arity-compatible.
-        parametricSnippets.set(attr.name, { paramName, body });
+        parametricSnippets.set(attr.name, { paramName, body, span: attr.span ?? node.span });
       } else {
         // Non-parametric snippet — rendered `render head()` via renderMatch (no
         // arg). A ZERO-ARG lambda's body renders. A `(param) =>` lambda is an
@@ -4560,6 +4565,9 @@ function parseSnippetBodyNodes(
   // §4.17 (S462) — false for a snippet LAMBDA body: its `<script>` / `<style>`
   // was already refused at the call-site attribute (refuseSnippetLambdaBody).
   reportRefusedElements: boolean = true,
+  // S491 — where the author wrote the body (the call-site attribute): `span` may be the
+  // `${render …}` inside the component body, whose position is relative to that body.
+  bodySpan: Span | undefined = span,
 ): ASTNode[] {
   const trimmed = body.trim();
   if (!trimmed) return [];
@@ -4585,6 +4593,11 @@ function parseSnippetBodyNodes(
   const bsOut = splitBlocks(filePath, wrapped);
   const tabOut = buildAST(bsOut) as { ast: FileAST; errors: TABErrorInfo[] };
   if (ceErrors) {
+    // S491 — a body the splitter cannot close renders nothing (`<span><b>x</span>`): report it
+    // where the body was written (one report: the cause).
+    for (const e of unreadBodyErrors(bsOut, wrapped, filePath, "snippet body").slice(0, 1)) {
+      ceErrors.push(makeCEError(e.code, (e as { baseMessage?: string }).baseMessage ?? e.message, bodySpan ?? { file: filePath, start: 0, end: 0, line: 1, col: 1 }));
+    }
     for (const e of tabOut.errors ?? []) {
       if (!reportRefusedElements && (e.code === "E-SCRIPT-001" || e.code === "E-STYLE-001")) continue;
       if ((e.severity ?? "error") === "error") {
@@ -4608,7 +4621,7 @@ function injectChildren(
   componentName?: string,
   filePath?: string,
   nodeSpan?: Span,
-  parametricSnippets?: Map<string, { paramName: string; body: string }>,
+  parametricSnippets?: Map<string, { paramName: string; body: string; span?: Span }>,
   counter?: NodeCounter,
 ): ASTNode[] {
   // Shared state across recursive calls — slots found in nested markup still count
@@ -4625,7 +4638,7 @@ function _injectChildrenWalk(
   componentName?: string,
   filePath?: string,
   nodeSpan?: Span,
-  parametricSnippets?: Map<string, { paramName: string; body: string }>,
+  parametricSnippets?: Map<string, { paramName: string; body: string; span?: Span }>,
   state: { slotFound: boolean; spreadFound: boolean } = { slotFound: false, spreadFound: false },
   counter?: NodeCounter,
 ): ASTNode[] {
@@ -4781,7 +4794,7 @@ function _injectChildrenWalk(
             // substitution component-prop expansion uses; markup / text literals are
             // left untouched. A zero-arg lambda on a parametric prop has an empty
             // paramName — no substitution (the body renders as-is, ignoring the arg).
-            let nodes = parseSnippetBodyNodes(snippet.body, filePath ?? "", idCounter, ceErrors, child.span, false);
+            let nodes = parseSnippetBodyNodes(snippet.body, filePath ?? "", idCounter, ceErrors, child.span, false, snippet.span);
             if (snippet.paramName) {
               let argNode: ExprNode | null = null;
               try { argNode = parseExprToNode(renderParamMatch.argExpr, filePath ?? "", child.span?.start ?? 0); } catch { argNode = null; }

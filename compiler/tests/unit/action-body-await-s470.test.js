@@ -103,10 +103,9 @@ const REFUSED_FR1 = {
   // fix round 3 (R1) — outside a `when` body a C-style `for` head is not lowered faithfully
   "opener effect=: a C-style for head over a template": [ENG("<engine for=Phase effect=${ for (let i = 0; `${isOk(@pw)}` == \"true\" && i < 1; i++) { @msg = \"IN\" } }>\n  <Idle rule=.Active/>\n  <Active/>\n</>"), "C-style `for` head"],
   "opener effect=: a C-style for head": [ENG("<engine for=Phase effect=${ for (let i = 0; isOk(@pw) && i < 1; i++) { @msg = \"IN\" } }>\n  <Idle rule=.Active/>\n  <Active/>\n</>"), "C-style `for` head"],
-  "when body: a C-style for head over a template (unreadable parts)": ["${ when @pw changes { for (let i = 0; `${isOk(@pw)}` == \"true\" && i < 1; i++) { @msg = \"IN\" } } }", "its text names one"],
   // fix round 4 — the accounting invariant: an occurrence the walk did not accept (R3, R2)
   "when body: a callback inside a template interpolation (R3)": ["${ when @pw changes { if (`${[@pw].filter((x) => isOk(x)).length}` == \"1\") { @msg = \"IN\" } } }", "inside a nested function"],
-  "when body: a decoy call in a C-style head beside a template callback (R2)": ["${ when @pw changes { for (let i = 0; (isOk(\"x\") || true) && `${[@pw].filter((x) => isOk(x)).length}` == \"1\" && i < 1; i++) { @msg = \"IN\" } } }", "its text names one"],
+  "when body: a decoy call in a C-style head beside a template callback (R2)": ["${ when @pw changes { for (let i = 0; (isOk(\"x\") || true) && `${[@pw].filter((x) => isOk(x)).length}` == \"1\" && i < 1; i++) { @msg = \"IN\" } } }", "inside a nested function"],
   "when body: a `!{ }`-handled call": ["${ when @pw changes { @msg = isOk(@pw) !{ _ :> \"err\" } } }", "handled with"],
 };
 for (const [hn, h] of Object.entries(H2_HOSTS)) for (const [bn, b] of Object.entries(H2)) REFUSED_FR1[`H2 ${hn}: ${bn}`] = [h(b), "`"];
@@ -176,6 +175,9 @@ const ACCEPTED = {
   "when … changes": "${ when @pw changes { @msg = isOk(@pw) ? \"IN\" : \"no\" } }",
   "when … changes, helper": "${ when @pw changes { if (allowed(@pw)) { @msg = \"IN\" } } }",
   // fix round 2 — a C-style `for` head is read from its parsed parts (the emitter awaits it there)
+  // S491 — the head keeps its template, so the call in it is read (and awaited: executed in
+  // integration/s491-string-quotes-in-rebuilt-text.test.js). Refused before: its parts were unreadable.
+  "when … changes, C-style for head over a template": "${ when @pw changes { for (let i = 0; `${isOk(@pw)}` == \"true\" && i < 1; i++) { @msg = \"IN\" } } }",
   "when … changes, C-style for head": "${ when @pw changes { for (let i = 0; isOk(@pw) && i < 1; i++) { @msg = \"IN\" } } }",
   "when … changes, a parenthesised callee": "${ when @pw changes { if ((isOk)(@pw)) { @msg = \"IN\" } } }",
   "engine opener effect=": ENG("<engine for=Phase effect=${ @msg = isOk(@pw) ? \"a\" : \"b\" }>\n  <Idle rule=.Active/>\n  <Active/>\n</>"),
