@@ -376,3 +376,33 @@ describe("r1 NIT-1 — pins for the review's surviving mutants", () => {
     expect(errs(src)[0].message).toContain("lifting MARKUP is in the bootstrap only in a Tier-0");
   });
 });
+
+// ---- s490-parse-hygiene-r2 (#2423 r1 review FIX-ROUND) ---------------------------------------------------
+describe("r2 MED-1 — a slot whose QUOTE reaches its line end is unclosed (§67.2): the scan stops at that line's `</md>`", () => {
+  // §67.2: "A `\"` or `'` inside the extent that reaches its line end without its closing quote is not a string
+  // token, so the lexing fails and that `${` has no balanced `}` … the scan SHALL NOT continue past that line
+  // end to a `}` further on". Red on the r1 head: the code lexer read the quote on across lines, the slot's `}`
+  // was the NEXT `<md>`'s, and the markup between (with its real error) was swallowed into the first body.
+  test("`${it's}` in a code span: the body closes at its own `</md>`; the markup after it and the next `<md>` are read", () => {
+    expect(shown(P("<md>Write `${it's}` carefully.</md>\n<p>${undeclaredQ}</p>\n<md>Don't {x} }</md>"))).toEqual([
+      UNS + "@<md>Write `${it's}` carefully.</md>", "E-SCOPE-001@undeclaredQ", UNS + "@<md>Don't {x} }</md>"]);
+    // a valid program between the two bodies keeps its reading (its real error is reported)
+    expect(shown(P("${ let count = 0; }\n<md>Write `${it's}` carefully.</md>\n<button onclick=${ count = count + undeclaredQ }>go</button>\n<md>Don't }</md>"))).toEqual([
+      UNS + "@<md>Write `${it's}` carefully.</md>", "E-SCOPE-001@undeclaredQ", UNS + "@<md>Don't }</md>"]);
+  });
+  test("the `\"` quote alike (`${\"}` in prose)", () => {
+    expect(shown(P("<md>Never `${\"}` in prose.</md>\n<p>${undeclaredQ}</p>\n<md>Say \" }</md>"))).toEqual([
+      UNS + "@<md>Never `${\"}` in prose.</md>", "E-SCOPE-001@undeclaredQ", UNS + "@<md>Say \" }</md>"]);
+    // (the review's `\"` control — the quote after `Say \"hi` then stays open to the end of the text, so the slot
+    // was unclosed on the r1 head too — keeps that reading)
+    expect(shown(P("<md>Never `${\"}` in prose.</md>\n<p>${undeclaredQ}</p>\n<md>Say \"hi\" } now</md>"))).toEqual([
+      UNS + "@<md>Never `${\"}` in prose.</md>", "E-SCOPE-001@undeclaredQ", UNS + "@<md>Say \"hi\" } now</md>"]);
+  });
+  test("CONTROL: a template's text may span lines (§67.2 restricts only the quotes) — its `</md>` does not close the body", () => {
+    expect(shown(P("<div><md>a ${ `x\n</md>` } b</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ `x\n</md>` } b</md>", "E-SCOPE-001@undeclaredQ"]);
+  });
+  test("NIT-2: the close found ahead is carried past each slot — a later slot after one holding a `</md>` in its string", () => {
+    expect(shown(P("<div><md>a ${ \"</md>\" } b ${ \"c\" } d</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md>\" } b ${ \"c\" } d</md>", "E-SCOPE-001@undeclaredQ"]);
+    expect(shown(P("<div><md>a ${ \"</md></md>\" } b ${ `</md>` } d</md></div>\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@<md>a ${ \"</md></md>\" } b ${ `</md>` } d</md>", "E-SCOPE-001@undeclaredQ"]);
+  });
+});

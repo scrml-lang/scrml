@@ -15948,23 +15948,39 @@ ${
     // token-depth extent"; not parsed), so a `</md>` inside a slot's string or template text does not
     // close the body (`<md>a ${ "</md>" } b</md>`, as base read it); every other `</md>` does — one
     // in a slot's code outside any string, or after a slot that never closes, is the close (§67.2: a
-    // `${` "with no balanced closing `}` before `</md>`" is E-MD-INTERP-UNCLOSED, phase 2 — the closer
-    // wins; "a literal `</md>` cannot appear in an `<md>` body"). One pass: each slot is lexed once and
-    // the scan resumes after it; at an unclosed slot it stops at the next close.
+    // `${` "with no balanced closing `}` before `</md>`" is E-MD-INTERP-UNCLOSED, phase 2 — the scan
+    // does not run on past that `</md>`).
+    // s490-parse-hygiene-r2 (#2423 r1 review MED-1) — a slot whose QUOTE string reaches its line end is
+    // unclosed too. §67.2: "A `"` or `'` inside the extent that reaches its line end without its closing
+    // quote is not a string token, so the lexing fails and that `${` has no balanced `}`: it is
+    // `E-MD-INTERP-UNCLOSED` — the scan SHALL NOT continue past that line end to a `}` further on". The
+    // code lexer reads such a quote on across lines (one TC.Str holding a line feed — quoteCrossesLine),
+    // so the slot's "balanced" `}` lay lines later, in later markup or the next `<md>`'s prose, and
+    // everything between was swallowed as the slot (`<md>Write \`${it's}\` …</md>⏎<p>…</p>⏎<md>Don't }`).
+    // Such a slot is unclosed: the first `</md>` after its `${` closes the body. Only a QUOTE: a template's
+    // text may span lines (§67.2 restricts the quotes alone).
+    // (NIT-2) One pass, linear: each slot is lexed once and the scan resumes after it; the close found
+    // ahead of the scan (`c`) is kept until the scan passes it — it was searched again from every slot,
+    // re-reading each `</…>` before it (quadratic in the slots before a far close) — and a slot's
+    // tokens are walked once for the closes inside it (`p`; the closes ascend).
     fn mdCloseAt(src: string, from: int) -> int {
         let i: int = from;
+        let c: int = rawCloseAt(src, i, "md");                    // the first close at or after `i`
         for (;;) {
-            const c: int = rawCloseAt(src, i, "md");
             const s: int = src.indexOf(interpOpen(), i);
             if (c < 0 || s < 0 || c < s) return c;
             const run: LexRun = lexFrom(src, s + 1, LexStop.Balanced);
             const ts: PTok[] = toPToks(run.tokens);
-            if (run.end >= src.length || !slotClosedBy(ts, run.end)) return rawCloseAt(src, s, "md");
+            // an unclosed slot: the first close after its `${` — that is `c` (no close lies between `i` and `s`)
+            if (run.end >= src.length || !slotClosedBy(ts, run.end) || quoteCrossesLine(ts)) return c;
             let k: int = c;
+            let p: int = 0;
             for (; k >= 0 && k < run.end; ) {
-                if (!inStringTok(ts, k)) return k;
+                for (; p < ts.length && ts[p].end <= k; ) { p = p + 1; }
+                if (!(p < ts.length && strTokAt(ts[p], k))) return k;
                 k = rawCloseAt(src, k + 1, "md");
             }
+            c = k;
             i = run.end;
         }
         return -1;
@@ -15978,12 +15994,21 @@ ${
         return false;
     }
 
-    // Offset `at` lies inside a string's or a template chunk's text.
-    fn inStringTok(ts: PTok[], at: int) -> boolean {
+    // A QUOTE string of the slot (`'…'` / `"…"`, TC.Str) holding a line feed: the quote reached its line
+    // end unclosed (§67.2) and the lexer read on past it.
+    fn quoteCrossesLine(ts: PTok[]) -> boolean {
         for (const x of ts) {
-            if ((x.cls == TC.Str || x.cls == TC.TChunk) && x.start <= at && at < x.end) return true;
+            if (x.cls == TC.Str && x.text.indexOf("\n") >= 0) {
+                const q: string = x.text.substring(0, 1);
+                if (q == "'" || q == "\"") return true;
+            }
         }
         return false;
+    }
+
+    // Offset `at` lies inside the token `x`'s string or template-chunk text.
+    fn strTokAt(x: PTok, at: int) -> boolean {
+        return (x.cls == TC.Str || x.cls == TC.TChunk) && x.start <= at && at < x.end;
     }
 
     fn finishMd(o: Opener, mp: MP) -> RElem {
