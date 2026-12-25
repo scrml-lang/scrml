@@ -36693,3 +36693,16 @@ A key that is ONE string or number literal is right, and so is every index READ 
 ### g-impl1-nested-markup-quoted-text-read-as-logic-string-s491 — impl#1: a quoted attribute or quoted text in markup nested in an expression goes through the logic-string reader — `${ @c ? <u><input pattern="^\d+$"/></u> : … }` renders `pattern="^d+$"` — `NEW S491 (review of #2426); LOW; open`
 
 Measured on impl#1: before S491 the attribute was `^\\d+$` (backslash doubled), since S491 it is `^d+$`; the source says `^\d+$`. A quoted `"a\d"` in a nested `<pre>` is the same (`a\\d`, now `ad`). Markup is not logic, so its quoted text has no escapes. Wrong both ways, silently. The same input written directly in markup is right. Workaround: write the element outside the expression (`<u if=@c>`). Who pays: an author with a regex attribute inside a conditional markup value.
+
+<!-- @gap id=g-impl1-when-body-is-not-string-key-s491 sev=HIGH status=resolved resolved-by=s491-when-body-is-not locus=compiler/src/codegen/rewrite.ts(_rewriteNotSegment — reads one code segment at a time)+compiler/src/expression-parser.ts(scanLhsLeft — counted brackets inside literals) prov=review:#2433(r1);spec:§42.8;spec:§42.2.4;test:compiler/tests/unit/is-not-literal-key-in-text-s491.test.js -->
+### g-impl1-when-body-is-not-string-key-s491 — impl#1: `if (@m["k"] is not)` in a `when … changes` body read a missing key as present: `if (!(@bans["u"] is not))` was true for a user with no entry — `NEW S491 (review of #2433); HIGH; RESOLVED S491`
+
+PR #2433 files the same defect as `g-impl1-when-body-is-not-literal-key-null-only-s491`; one of the two entries should go when both are on main.
+
+Measured on 2c54fa38a, compiling with no error: the body emitted `_scrml_reactive_get("m") [ "k" ] === null`; a missing key is `undefined`. `is given` / `is some` there was refused. It was not only `when` bodies: the same text lowering emitted `=== null` for a string key in `onclick={ … }` blocks, arrow handlers, `<each>` row handlers, `on mount` (a key holding a bracket was the shape probed for these), and in library functions and `export const`; `f("k") is not` became `f("k" === null || …)`.
+
+*Cause.* `rewriteNotKeyword` hands `_rewriteNotSegment` one code segment at a time and a string, template, regex or comment ends a segment, so the operand was split and the leftover `is not` became `is null`, then `=== null`. In functions, a key holding a bracket (`@m["a["] is not`) broke the expression reader too: `scanLhsLeft` counted the bracket and wrote the placeholder INTO the key.
+
+*Fix.* `lowerIsOpsSegmentReaderMisses` (rewrite.ts) lowers the operands the segment pass cannot read, with the extent reader `is .V` already used on that path (`scanVariantOperandStart`) over literal-masked text. `scanLhsLeft` now scans with literal brackets hidden, and reads `?.` as a member link.
+
+*Left as it was.* An operand under an arithmetic operator in text (`n + o["k"] is not`) still tests `=== null`: its extent is not ruled. `<#r>.data["k"] is given` in text is still refused. `x["s"]?.y is not` in an `if` is still refused (g-optional-chain-is-predicate-refused-s457, whose plain-expression shapes now work). `is not` in the `when message` handler of a nested worker `<program>` is refused in every shape, before and after.

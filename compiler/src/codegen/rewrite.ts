@@ -1505,7 +1505,9 @@ function lowerIsOpsSegmentReaderMisses(expr: string): string {
         // A template with an interpolation is not one masked run; its tail opens with `}`.
         if (!/^["'`/]/.test(expr.slice(literal.index))) continue;
         start = literal.index;
-      } else if (ref) {
+      } else if (ref && m[1] === "not" && masked.slice(start, last + 1).includes("#")) {
+        // `<#r>.data["k"] is not` was emitted as `=== null`. The other `<#id>` shapes stay
+        // unread: an id that names no request must not become a read that throws.
         start = ref.index;
       } else if (masked[start] === ".") {
         continue;
