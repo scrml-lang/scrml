@@ -7349,9 +7349,9 @@ throws, and commits only when it arrives through a variable, `||` or a quoted st
 Separate entries: [[g-engine-write-in-importing-file-bypasses-rule-s491]], [[g-engine-bare-variant-write-in-block-arrow-s491]],
 `g-engine-write-in-error-arm-bypasses-engine-setter`.
 
-### g-engine-write-in-importing-file-bypasses-rule-s491 — a file that imports an `<engine>` writes its cell with no `rule=` check, a named function included: an illegal transition is applied at exit 0 — `NEW S491; HIGH; RESOLVED S491 (s491-imported-engine-write)`
+### g-engine-write-in-importing-file-bypasses-rule-s491 — a file that imports an `<engine>` writes its cell with no `rule=` check, a named function included: an illegal transition is applied at exit 0 — `NEW S491; HIGH; NARROWED S491 (s491-imported-engine-write)`
 
-<!-- @gap id=g-engine-write-in-importing-file-bypasses-rule-s491 sev=HIGH status=resolved resolved-by=s491-imported-engine-write locus=compiler/src/codegen/emit-engine.ts(buildEngineBindingsMap collects this file's engine declarations only) prov=empirical:S491-happy-dom-runtime-probe-on-5805fcd5a -->
+<!-- @gap id=g-engine-write-in-importing-file-bypasses-rule-s491 sev=HIGH status=narrowed narrowed-by=s491-imported-engine-write locus=compiler/src/codegen/emit-engine.ts(buildEngineBindingsMap collects this file's engine declarations only) prov=empirical:S491-happy-dom-runtime-probe-on-5805fcd5a -->
 
 `eng.scrml`: `export <engine for=Phase initial=.Idle>` with `<Idle rule=.Busy>`, `<Busy rule=.Done>`, `<Done>`. `app.scrml`:
 `import { Phase, phase } from './eng.scrml'`, a `<phase/>` mount, and `function go() { @phase = Phase.Done }` on a button. It compiles
@@ -7360,27 +7360,59 @@ In the declaring file the same write throws E-ENGINE-INVALID-TRANSITION. `@phase
 ("advance is not a function"), for a legal target too. §51.0.F: "assignment to the engine's auto-declared variable is
 intercepted and validated against the FROM-state's `rule=`"; §51.0.D: an imported engine is the same singleton.
 
-> **RESOLVED S491.** The declaring file emits one PORT per engine another file imports (its own checked write, `.advance`, history restore and
-> message dispatch as functions) and registers it under the engine's exported name; an importer's write calls it. An imported cell is keyed to the
-> module that declares it, so a re-export reaches the same slot. A bare variant written to an imported engine is typed by its enum (was
-> E-VARIANT-AMBIGUOUS), and a write to an imported `derived=` engine is E-DERIVED-ENGINE-NO-WRITE. Evidence:
-> `compiler/tests/browser/imported-engine-write-s491.browser.test.js` (30 of its 31 tests fail without the change).
+> **NARROWED S491 (`s491-imported-engine-write`, PR #2436).** The declaring file emits one PORT per engine another file imports (its own
+> checked write, `.advance`, history restore and message dispatch as functions); an importer's write calls it. This holds where the import names
+> the engine: directly, under an alias, through `export … from`, `export *`, `export { phase }` beside the engine, or a middle file that imports
+> and then exports it. It holds too for a component whose own file imports or declares the engine, on a page that does not: the body's reads
+> and writes both reach the engine. A field (`<f><phase> = 0</>`) or a component's own `<phase>` is not the engine. A bare variant written to
+> an imported engine is typed by its enum, and a write to an imported `derived=` engine is E-DERIVED-ENGINE-NO-WRITE. Evidence:
+> `compiler/tests/browser/imported-engine-write-s491.browser.test.js`.
 
-An importer is checked where a write in the declaring file is, and no further: the shapes listed as unchecked under
-`g-engine-write-in-function-handler-bypasses-rule-s491` are unchecked in an importer too. `@phase.advance(Phase.Nope)` on an imported engine
-always throws the TypeError, under `rule=*` too. Not covered, separate entries: [[g-engine-auto-import-with-type-unimplemented-s491]],
-[[g-own-cell-shadows-imported-engine-slot-s491]]. A module compiled in LIBRARY mode refuses every engine write (E-CODEGEN-INVALID-LOGIC),
-its own engine's included, and a `<engine name=Flow for=Phase>` cannot be imported as `Flow` for `@st: Flow` (E-IMPORT-004); neither is silent.
+**Remaining**, each a silent unchecked write:
+- the shapes listed under `g-engine-write-in-function-handler-bypasses-rule-s491` (an `<each>` row's handlers, …), as in the declaring file;
+- a name that two bodies on one page mean differently: [[g-component-cell-name-clash-unchecked-s491]];
+- a file that imports the engine and declares a cell of its name: [[g-own-cell-shadows-imported-engine-slot-s491]];
+- a file that names only the type in its import: [[g-undeclared-cell-write-accepted-s491]].
 
-### g-engine-auto-import-with-type-unimplemented-s491 — `import { Phase }` without `phase`: `@phase = …` writes a new cell of the importing file, the engine never moves, exit 0 — `NEW S491; HIGH; open`
+`@phase.advance(Phase.Nope)` on an imported engine always throws the TypeError, under `rule=*` too. A module compiled in LIBRARY mode refuses
+every engine write (E-CODEGEN-INVALID-LOGIC), its own engine's included; a `<engine name=Flow for=Phase>` cannot be imported as `Flow` for
+`@st: Flow` (E-IMPORT-004); and `<phase/>` for an engine exported by list is E-ENGINE-MOUNT-NOT-ENGINE. None of these is silent.
 
-<!-- @gap id=g-engine-auto-import-with-type-unimplemented-s491 sev=HIGH status=open locus=compiler/src/codegen/chunk-namespace.ts(buildCellOwnerMap keys an imported cell only by a name in the import list) prov=empirical:S491-happy-dom-runtime-probe-on-708b3c4ae -->
+### g-component-cell-name-clash-unchecked-s491 — two components import different engines both named `phase`, or the page has its own `<phase>`: their writes are unchecked and share one cell, exit 0 — `NEW S491; HIGH; open`
 
-§21.8's example says "The engine is auto-imported alongside its type when the consumer references the engine's variable. Explicit form (also
-legal): `import { Phase, appPhase }`". With only `Phase` imported, `function go(){ @phase = Phase.Done }` compiles with no diagnostic and the
-click creates a second `phase` slot under the importer's token: no `rule=`, and the engine stays Idle. `<phase/>` there is refused, E-MARKUP-001.
-The sentence stands in the example's comment, not among the normative statements, so whether to build it or to refuse the name needs a ruling.
-Naming `phase` in the import is checked.
+<!-- @gap id=g-component-cell-name-clash-unchecked-s491 sev=HIGH status=open locus=compiler/src/imported-engines.ts(enginesAfterExpansion leaves out a name whose bodies differ)+compiler/src/component-expander.ts(a body's cell names are inlined unrenamed) prov=empirical:S491-happy-dom-runtime-probe-on-912908f74 -->
+
+A cross-file component's body is inlined into the page with its cell names unchanged, and the page keys a cell by its name. So `<Pad/>`
+(whose file imports `phase` from `a.scrml`) beside `<Pud/>` (`phase` from `b.scrml`) have one `phase` between them: a click in either moves
+both, neither engine moves, and no `rule=` applies. A page's own `<phase> = 1` is overwritten the same way. Also so for a component that
+writes an imported DERIVED engine from a function value, on a page that does not import it: a page-local cell takes the write. Older than
+S491 and unchanged by it. Separating the two needs a renamed or re-keyed cell per body. `import { phase as p }` in one component avoids it.
+
+### g-undeclared-cell-write-accepted-s491 — a write to a cell nobody declares (`@zork = 3`, or `@phase = …` where only `Phase` is imported) makes a cell at exit 0 in most positions — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-undeclared-cell-write-accepted-s491 sev=HIGH status=open locus=compiler/src/type-system.ts(the undeclared-write check behind E-STATE-UNDECLARED does not reach these positions) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
+
+§6.1.2: "`@varname = expr` is a WRITE to a pre-declared cell. A structural `<varname>` declaration (§6.1.1) SHALL exist in scope; otherwise the
+write is `E-STATE-UNDECLARED` … The compiler does NOT silently synthesise a cell from a bare write". Measured with `@zork = 3` and nothing else in
+the program that names `zork`:
+- refused: a function declared inside `${ … }`, `onclick=${@zork = 3}`, `on mount { … }`, and a program-body function if the program also READS `@zork`;
+- accepted, exit 0: a function declared in the program body, an `if` or a callback in a function, `onclick=${() => @zork = 3}` and its block form,
+  a top-level `${ @zork = 3 }`, and `@zork = 3` in the program body.
+
+With `import { Phase } from './eng.scrml'` alone, `@phase = Phase.Done` is refused and accepted in the same positions; where it is accepted a second
+`phase` cell is made, no `rule=` applies and the engine stays Idle. The refusal is owed whichever way
+[[g-engine-auto-import-with-type-unimplemented-s491]] is ruled: without auto-import the cell is undeclared, and with it the name would be the
+engine. No ruling is needed.
+
+### g-engine-auto-import-with-type-unimplemented-s491 — whether `import { Phase }` alone also brings in the engine's variable: §21.8's example says it does, impl#1 does not — `NEW S491; MED; open; needs a ruling`
+
+<!-- @gap id=g-engine-auto-import-with-type-unimplemented-s491 sev=MED status=open locus=compiler/src/imported-engines.ts(resolveImportedEngines reads the names in the import list only) prov=empirical:S491-happy-dom-runtime-probe-on-708b3c4ae -->
+
+The comment in §21.8's example: "The engine is auto-imported alongside its type when the consumer references the engine's variable. Explicit
+form (also legal): `import { Phase, appPhase }`". The normative statement below it: "An importing file references the engine via
+`<engineVarName/>` at the desired mount position. This is the ONLY use-site form for cross-file engines." No normative statement mentions the
+auto-import. Today `<phase/>` with only `Phase` imported is E-MARKUP-001. The ruling: build the auto-import, or strike the comment. The silent
+write is a separate defect and does not wait for it: [[g-undeclared-cell-write-accepted-s491]].
 
 ### g-own-cell-shadows-imported-engine-slot-s491 — a file imports `phase` and declares its own `<phase>`: no E-SCOPE-010, and its writes land unchecked in the imported engine's slot — `NEW S491; MED; open`
 

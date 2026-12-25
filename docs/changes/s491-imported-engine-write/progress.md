@@ -47,3 +47,20 @@ Auto-import of the engine with its type (§21.8 example); an own cell under the 
 
 ## #2430 merged into main
 Merged origin/main in (no rebase); main is the base from here.
+
+## Fix round r1 (review of 32a8ae80f)
+origin/main merged in again (#2433, #2434); base for this round is main 912908f74.
+1. A field of a compound cell (`<f><phase> = 0</>`) is the cell `f.phase`, never an engine write: closed in the state-decl emitter (the declaring
+   file had the same load crash) and in the derived-engine write walker. A cell a component declares under the engine's name keeps its own cell.
+2. The engines a file imports are now resolved once in api.js, from the imports as written, and extended after component expansion with those
+   an inlined body means (its own file's import, alias or declaration). The one map feeds the typer, the cell keys and the port bindings, so a
+   body's reads and writes agree. Where two bodies, or a body and the page, mean different cells by one name, the name is left out: reads and
+   writes stay as on the base (filed, g-component-cell-name-clash-unchecked-s491). So too for a component that writes an imported derived engine.
+3. `export { phase }` beside the engine, and import-then-export in a middle file, resolve to the engine.
+4. Bare payload variants reach a handler's assignment and `.advance` through TS's `__variantFields` stamp.
+5. The port is registered as `__scrml_engine_port_<name>`; `${phase}` in an importer is a value of nothing again.
+6. Ledger: main entry NARROWED; the undeclared write and the auto-import question are two entries.
+
+Checked: the reviewer's c1-c13 against their base and old-head results; 26 component/field shapes clicked on base and here; the parity probes;
+ESM output executed, a component page included; 352 corpus files equal to main (one stdlib file differs in its path-derived build id).
+`@zork = 3` is refused in some positions and accepted in others (table in the ledger), so "any undeclared write" was too wide a claim.
