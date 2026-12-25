@@ -119,7 +119,7 @@ import { splitBlocks } from "../block-splitter.js";
 import { tokenizeLogic, tokenizeError } from "../tokenizer.ts";
 import { buildAST } from "../ast-builder.js";
 import { parseExprToNode, deepEqualExprNode, captureTrailingContentWarnings, hasLostTrailingContent, parseStatements, esTreeToExprNode, guardCallArmsRaw } from "../expression-parser.ts";
-import { exprGuardArmBodies } from "../guard-arm-bodies.ts";
+import { exprGuardArmBodies, guardArmBodiesOf } from "../guard-arm-bodies.ts";
 import { buildImportGraph, resolveModulePathNative, isStdlibImport } from "../module-resolver.js";
 import { parseComponentBody } from "../component-expander.ts";
 import { sliceTemplateText } from "../interpolation-extent.ts";
@@ -5399,6 +5399,616 @@ export function decideIntCells(cells) {
 }
 
 // ---------------------------------------------------------------------------
+// Written-sequence grants (§66.12; §66.21 row 1 — "a written sequence → the least set of §66.12 axes
+// its writes use") — s490-fix-s66-grants.
+//
+// impl#1 runs a legacy tape cell as an all-permissions JS array (§6.5); under §66 it is refused
+// outright (S469, §66.12.4: E-DECL-LEGACY-RHS), and "`scrml fix` infers each legacy cell's MINIMAL
+// grant from its actual writes". The rewrite is a LOCKED opener whose TYPE carries the grants
+// (`<xs:T[free, append]=[]/>` — `let` on a tape is E-GRANT-LET-ON-SEQUENCE, O3; §66.12.3). It is
+// meaning-preserving only where EVERY use of the cell is seen and the §66 tape behaves there as the JS
+// array did, so the decision reads every mention of the cell, in every project file, from impl#1's own
+// tree (tapeUseEvents), and a mention the tree does not account for refuses (tapeCoverageMiss). A
+// mention is classified by where the tape's VALUE goes:
+//   write   a write whose §66.11.2 class the bootstrap's classifier names (analyze.scrml seqEditShapeKey /
+//           shapeGrant / ELocalEdit) — `@x = [...@x, e…]` append, `@x = [e…, ...@x]` prepend,
+//           `@x = @x.filter(λ)` remove, `@x = @x.map(λ)` / `@x = @x.reverse()` write, `@x.pop()` /
+//           `@x.shift()` as a STATEMENT (its result unused: JS `undefined` vs §66 `not`) pop / shift,
+//           `reset(@x)` and every other whole-value `=` replace;
+//   safe    the value is used up where it stands (displayed, compared, tested, a `.length`, a
+//           non-mutating method whose result holds no element of it);
+//   elem    an element leaves the tape (an `<each>` / `for … of` binder, `...@x`, a callback's
+//           parameter, `map` / `filter` / `slice` results) — harmless when the element type is a scalar
+//           (a JS primitive cannot be shared), and otherwise only when the project mutates nothing in
+//           place (inPlaceMutationSite — a text superset, an ADDITIONAL refusal only);
+//   index   `@x[i]` — a map read in a used-up position; on a tape it is refused (out of range JS reads
+//           `undefined`, §66.12.8 traps);
+//   unsafe  everything else (the tape itself flows into a local, an argument, a return, another cell, an
+//           attribute; a JS mutating method, an index / `.length` / field write, `bind:`, a callback that
+//           receives the tape, …) — refused, with the reason.
+// The grants: every write's grant; `free` beside any edit that grows or shrinks the tape (a FIXED length
+// binds the edits, S480 / §66.11.2 item 1 — the bootstrap refuses `[append]` alone with E-WRITE-INVARIANT);
+// with a `replace`, the edits are not written again (`replace` admits them, §66.11.3) — only `free`.
+// ---------------------------------------------------------------------------
+
+/** Element types whose values are JS primitives in impl#1 (an element cannot be shared). */
+const TAPE_SCALAR_ELEMS = new Set(["string", "int", "integer", "number", "bool", "boolean"]);
+/** Non-mutating tape methods whose result is a primitive (never the tape or an element of it). */
+const TAPE_PRIM_METHODS = new Set(["some", "every", "join", "includes", "indexOf", "lastIndexOf"]);
+/** Of those, the ones that compare elements: JS by reference, §45 by value — scalar elements only. */
+const TAPE_COMPARE_METHODS = new Set(["includes", "indexOf", "lastIndexOf"]);
+/** Non-mutating tape methods whose result (or callback parameter) holds the tape's elements. */
+const TAPE_ELEM_METHODS = new Set(["map", "filter", "forEach", "concat", "slice", "reduce", "reduceRight"]);
+/** Callback methods → the most parameters the callback may take before one of them is the tape itself. */
+const TAPE_CALLBACK_PARAMS = new Map([["map", 2], ["filter", 2], ["forEach", 2], ["some", 2], ["every", 2], ["reduce", 3], ["reduceRight", 3]]);
+/** Operators whose operands are used up (the result is a new value: a bool, a number, a string). */
+const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
+  "&", "|", "^", "<<", ">>", ">>>", "is", "is not", "instanceof", "in"]);
+const TAPE_CONSUMING_UNARY = new Set(["!", "-", "+", "~", "typeof", "void"]);
+
+const TC_CONSUMED = Object.freeze({ k: "consumed" });
+const TC_STMT = Object.freeze({ k: "stmt" });
+const TC_ITER = Object.freeze({ k: "iter" });
+const tcAlias = (where) => ({ k: "alias", where });
+const tcUsed = (tc) => tc.k === "consumed" || tc.k === "stmt";
+
+/** Is an ExprNode a fresh value — a literal holding only literals (no tape, no element, is shared)? */
+function freshLiteral(e) {
+  if (!e || typeof e !== "object") return false;
+  if (e.kind === "lit") return !(e.litType === "template" && e.hasInterpolation);
+  if (e.kind === "unary" && (e.op === "-" || e.op === "+")) return freshLiteral(e.argument);
+  if (e.kind === "array") return Array.isArray(e.elements) && e.elements.every(freshLiteral);
+  return false;
+}
+
+/** A callback argument: a literal lambda (ExprNode or arrow escape hatch) and its parameter count, or null. */
+function tapeLambda(a) {
+  if (!a || typeof a !== "object") return null;
+  if (a.kind === "lambda" && Array.isArray(a.params)) return { params: a.params.length, node: a };
+  if (a.kind === "escape-hatch" && a.nativeKind === "ArrowFunctionExpression" && Array.isArray(a.params)) return { params: a.params.length, node: a };
+  return null;
+}
+
+/**
+ * Every mention of every cell in impl#1's tree of one file, classified for the written-sequence grants
+ * (see the section header): `{ name, cls, grant?, fresh?, method?, why, span }`. `span` is the innermost
+ * non-expression node holding the mention whose span is a real extent of the file (as useEvents) — the
+ * coverage unit. Anything this walk does not name is `unsafe` BY CONSTRUCTION.
+ * cx: { filePath, source }
+ */
+export function tapeUseEvents(root, cx) {
+  const out = [];
+  const seen = new WeakSet();
+  const source = cx.source ?? "";
+  const ev = (name, cls, x, extra = {}) => out.push({ name, cls, span: x.own, why: extra.why ?? "", ...extra });
+  const unsafeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "unsafe", x, { why }); };
+  const safeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "safe", x, { why }); };
+  const cellOf = (e) => (e && e.kind === "ident" && typeof e.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(e.name) ? e.name.slice(1) : null);
+  const rootCell = (e) => { let c = e; while (c && (c.kind === "member" || c.kind === "index")) c = c.object; return cellOf(c); };
+
+  /** A callback argument of `.m(…)` on a tape: its body is read with `bodyTc`; anything else holds the tape. */
+  const callback = (a, m, bodyTc, x) => {
+    const lam = tapeLambda(a);
+    const max = TAPE_CALLBACK_PARAMS.get(m) ?? 2;
+    if (!lam) return { ok: false, why: `the callback of \`.${m}(…)\` is not a literal lambda (a function value receives the tape itself as its last argument)` };
+    if (lam.params > max) return { ok: false, why: `the callback of \`.${m}(…)\` takes ${lam.params} parameters (the last receives the tape itself)` };
+    lambda(lam.node, bodyTc, x);
+    return { ok: true };
+  };
+
+  /** A lambda value: an expression body flows where `bodyTc` says; a block body is statements. */
+  const lambda = (l, bodyTc, x) => {
+    const y = { ...x, inFn: true };
+    if (l.kind === "lambda") {
+      const b = l.body;
+      if (b && b.kind === "expr" && b.value) return expr(b.value, bodyTc, y);
+      if (b && Array.isArray(b.stmts)) return visit(b.stmts, y, x.own, true);
+      return unsafeAll(l, "a lambda body impl#1 does not hold as an expression", x);
+    }
+    // an arrow escape hatch: its block body read with impl#1's statement parser
+    const r = parseRawStatements(l.bodyRaw ?? "");
+    if (r) return esStmts(r, y);
+    return unsafeAll(l.raw ?? l, "a lambda body impl#1's statement parser does not read", x);
+  };
+
+  /** `@n.m(args)` — a method call on the tape itself. */
+  const tapeMethod = (n, m, args, tc, x) => {
+    if (TAPE_PRIM_METHODS.has(m)) {
+      if (TAPE_CALLBACK_PARAMS.has(m)) {
+        const cb = callback(args[0], m, TC_CONSUMED, x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        for (const a of args.slice(1)) expr(a, TC_CONSUMED, x);
+      } else for (const a of args) expr(a, TC_CONSUMED, x);
+      return ev(n, TAPE_COMPARE_METHODS.has(m) ? "compare" : "safe", x, { method: m, why: `\`.${m}(…)\`` });
+    }
+    if (TAPE_ELEM_METHODS.has(m)) {
+      if (TAPE_CALLBACK_PARAMS.has(m)) {
+        if ((m === "reduce" || m === "reduceRight") && args.length !== 2) return ev(n, "unsafe", x, { why: `\`.${m}(…)\` without an initial value (JS throws on an empty tape)` });
+        const cb = callback(args[0], m, m === "filter" || m === "forEach" ? TC_CONSUMED : tcAlias(`the result of \`.${m}(…)\``), x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        for (const a of args.slice(1)) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+      } else if (m === "slice") {
+        // §66.12.8 rule 7: a negative position is refused / traps; JS counts from the end
+        if (!args.every((a) => a && a.kind === "lit" && a.litType === "number" && /^\d+$/.test(String(a.raw ?? a.value)))) {
+          return ev(n, "unsafe", x, { why: "`.slice(…)` with a position that is not a non-negative integer literal (§66.12.8 rule 7: no negative positions; JS counts from the end)" });
+        }
+      } else for (const a of args) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+      return ev(n, "elem", x, { method: m, why: `the result / callback of \`.${m}(…)\`` });
+    }
+    if ((m === "pop" || m === "shift") && args.length === 0) {
+      if (tc.k === "stmt") return ev(n, "write", x, { grant: m, why: `\`.${m}()\`` });
+      return ev(n, "unsafe", x, { why: `the result of \`.${m}()\` is used (JS \`undefined\` on an empty tape, §66 \`not\`)` });
+    }
+    for (const a of args) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+    const js = { push: "`.append(x)`", unshift: "`.prepend(x)`", splice: "`.remove(i)` / `.insert(i, x)`" }[m];
+    if (js) return ev(n, "unsafe", x, { why: `\`.${m}(…)\` (E-TAPE-JS-METHOD under §66 — its spelling is ${js}, a rename this rule does not write)` });
+    return ev(n, "unsafe", x, { why: `\`.${m}(…)\` (a method whose §66.12 class is not mechanical)` });
+  };
+
+  /** `@n = value` (op `=`), mirroring the bootstrap's classifier (analyze.scrml seqEditShapeKey). */
+  const tapeWrite = (n, op, value, x) => {
+    if (op !== "=") { ev(n, "unsafe", x, { why: `a \`${op}\` write` }); return expr(value, TC_CONSUMED, x); }
+    if (!value || typeof value !== "object") return ev(n, "unsafe", x, { why: "a write whose value impl#1's tree does not hold" });
+    const els = value.kind === "array" && Array.isArray(value.elements) ? value.elements : null;
+    if (els && els.length >= 2 && els.filter((z) => z && z.kind === "spread").length === 1) {
+      const first = els[0]?.kind === "spread" && cellOf(els[0].argument) === n;
+      const last = els[els.length - 1]?.kind === "spread" && cellOf(els[els.length - 1].argument) === n;
+      if (first || last) {
+        ev(n, "write", x, { grant: first ? "append" : "prepend", why: first ? "`@x = [...@x, e]`" : "`@x = [e, ...@x]`" });
+        ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+        for (const z of first ? els.slice(1) : els.slice(0, -1)) expr(z, tcAlias("an element written into a tape"), x);
+        return;
+      }
+    }
+    const c = value.kind === "call" && value.callee && value.callee.kind === "member" && !value.callee.optional && !value.optional ? value.callee : null;
+    if (c && cellOf(c.object) === n && guardCallArmsRaw(value) === null) {
+      const m = c.property;
+      const args = Array.isArray(value.args) ? value.args : [];
+      if ((m === "filter" || m === "map") && args.length === 1) {
+        const cb = callback(args[0], m, m === "filter" ? TC_CONSUMED : tcAlias("the result of `.map(…)`"), x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", why: `\`@x = @x.${m}(…)\`` });
+        return ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+      }
+      if (m === "reverse" && args.length === 0) {
+        ev(n, "write", x, { grant: "write", why: "`@x = @x.reverse()`" });
+        return ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+      }
+      // `slice` (SPEC §66.12.6 rule 4: a front shrink; the bootstrap: a `replace`), `sort` (§66.12.6 natural
+      // order vs JS string order), … — the class is not mechanical
+      ev(n, "unsafe", x, { why: `\`@x = @x.${m}(…)\` (its §66.11.2 class is not mechanical: SPEC §66.12.6 rule 4 and the bootstrap's classifier differ, or §66 and JS disagree on its result)` });
+      return expr(value, TC_CONSUMED, x);
+    }
+    ev(n, "write", x, { grant: "replace", fresh: freshLiteral(value), why: "a whole-value write (§66.11.2: unclassified → `replace`)" });
+    return expr(value, tcAlias("a value written into a tape cell"), x);
+  };
+
+  const expr = (e, tc, x) => {
+    if (!e || typeof e !== "object") return;
+    if (Array.isArray(e)) { for (const z of e) expr(z, tc, x); return; }
+    const where = tc.where ?? "a position this rule does not read";
+    switch (e.kind) {
+      case "ident": {
+        const n = cellOf(e);
+        if (!n) return;
+        if (tcUsed(tc)) return ev(n, "safe", x, { why: "a used-up read" });
+        if (tc.k === "iter") return ev(n, "elem", x, { why: "an iteration's binder" });
+        return ev(n, "unsafe", x, { why: `the tape itself flows into ${where}` });
+      }
+      case "lit":
+        if (e.litType === "template" && e.hasInterpolation) return template(e.raw, x, false);
+        return safeAll(e.raw ?? "", "text in a string literal", x);
+      case "member": {
+        const n = cellOf(e.object);
+        if (n) {
+          if (e.property === "length" || e.property === "size") return ev(n, "safe", x, { why: `\`.${e.property}\`` });
+          return ev(n, "unsafe", x, { why: `the property \`.${e.property}\` of the tape` });
+        }
+        return expr(e.object, tcUsed(tc) ? TC_CONSUMED : tcAlias(where), x);
+      }
+      case "index": {
+        expr(e.index, TC_CONSUMED, x);
+        const n = cellOf(e.object);
+        if (n) return ev(n, "index", x, { used: tcUsed(tc), why: "`@x[i]`" });
+        return expr(e.object, tcUsed(tc) ? TC_CONSUMED : tcAlias(where), x);
+      }
+      case "call": {
+        const args = Array.isArray(e.args) ? e.args : [];
+        if (guardCallArmsRaw(e) !== null && e.callee && e.callee.kind === "member") {
+          // `operand !{ … }`: the operand's value, or an arm's, goes where the guarded value goes
+          expr(e.callee.object, tc, x);
+          for (const b of exprGuardArmBodies(e)) {
+            if (Array.isArray(b)) visit(b, { ...x, ret: tcAlias("a `!{}` arm's `return`") }, x.own, true);
+            else expr(b, tc, x);
+          }
+          return;
+        }
+        const c = e.callee;
+        if (c && c.kind === "member" && typeof c.property === "string") {
+          const n = cellOf(c.object);
+          if (n) return tapeMethod(n, c.property, args, tc, x);
+          if (c.object && c.object.kind === "ident" && HOST_OBJECTS.has(c.object.name)) return expr(args, TC_CONSUMED, x);
+          // a non-mutating method: its receiver is used by it (its elements leave only through the
+          // receiver's own classified mention); any other method may keep or mutate its receiver
+          expr(c.object, PURE_METHODS.has(c.property) ? TC_CONSUMED : tcAlias(`the receiver of \`.${c.property}(…)\``), x);
+          return expr(args, tcAlias(`an argument of \`.${c.property}(…)\``), x);
+        }
+        if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
+          if (c.name === "reset" && args.length === 1 && cellOf(args[0])) return ev(cellOf(args[0]), "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
+          if (HOST_FNS.has(c.name)) return expr(args, TC_CONSUMED, x);
+          return expr(args, tcAlias(`an argument of \`${c.name}(…)\``), x);
+        }
+        expr(c, tcAlias("a callee"), x);
+        return expr(args, tcAlias("an argument of a call"), x);
+      }
+      case "binary":
+        if (TAPE_CONSUMING_BINARY.has(e.op)) { expr(e.left, TC_CONSUMED, x); return expr(e.right, TC_CONSUMED, x); }
+        if (e.op === "&&" || e.op === "||" || e.op === "??") { const s = tcUsed(tc) ? TC_CONSUMED : tcAlias(where); expr(e.left, s, x); return expr(e.right, s, x); }
+        return unsafeAll(e, `an operand of \`${e.op}\``, x);
+      case "unary":
+        if (TAPE_CONSUMING_UNARY.has(e.op)) return expr(e.argument, TC_CONSUMED, x);
+        return unsafeAll(e, `the operand of \`${e.op}\``, x);
+      case "ternary":
+        expr(e.condition, TC_CONSUMED, x);
+        expr(e.consequent, tc, x);
+        return expr(e.alternate, tc, x);
+      case "array": {
+        const s = tcUsed(tc) ? TC_CONSUMED : tcAlias(`an element of an array literal (${where})`);
+        for (const z of Array.isArray(e.elements) ? e.elements : []) {
+          if (z && z.kind === "spread") { const n = cellOf(z.argument); if (n) ev(n, "elem", x, { why: "`...@x`" }); else expr(z.argument, s, x); }
+          else expr(z, s, x);
+        }
+        return;
+      }
+      case "object":
+        for (const p of Array.isArray(e.props) ? e.props : []) {
+          if (p && p.kind === "prop" && !p.computed) expr(p.value, tcUsed(tc) ? TC_CONSUMED : tcAlias(`the field \`${p.key}\` of an object literal`), x);
+          else unsafeAll(p, "a computed / spread member of an object literal", x);
+        }
+        return;
+      case "spread": {
+        const n = cellOf(e.argument);
+        if (n) return ev(n, "elem", x, { why: "`...@x`" });
+        return expr(e.argument, tcAlias(where), x);
+      }
+      case "assign": {
+        const t = e.target ?? e.left;
+        const v = e.value ?? e.right;
+        const n = cellOf(t);
+        if (n) return tapeWrite(n, e.op, v, x);
+        const r = rootCell(t);
+        if (r) { ev(r, "unsafe", x, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.length = n`, `@x[i].f = v`)" }); return expr(v, tcAlias("a value written into a field / position"), x); }
+        expr(t, tcAlias("an assignment target"), x);
+        return expr(v, tcAlias("a value written into a name / field / position"), x);
+      }
+      case "lambda":
+        return lambda(e, tcAlias("a lambda's result"), x);
+      case "escape-hatch":
+        return escape(e, tc, x);
+      case "reset-expr": {
+        const n = cellOf(e.target);
+        if (n) return ev(n, "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
+        return unsafeAll(e, "a `reset(…)` target that is not one cell", x);
+      }
+      case "sql-ref":
+      case "input-state-ref":
+        return safeAll(e, "a bound parameter / input state read", x);
+      default:
+        return unsafeAll(e, `an expression of kind '${e.kind}'`, x);
+    }
+  };
+
+  /** `${…}` segments of a template literal (or a quoted attribute value): each interpolation is used up. */
+  const template = (raw, x, bare) => {
+    for (const seg of sliceTemplateText(String(raw ?? ""), { bare }).segments) {
+      if (seg.kind !== "expr") { safeAll(seg.text, "text in a template", x); continue; }
+      let e = null;
+      try { e = captureTrailingContentWarnings(() => parseExprToNode(seg.text, cx.filePath, 0)).result; } catch { e = null; }
+      if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, TC_CONSUMED, x);
+      else unsafeAll(seg.text, "an interpolation impl#1's parser does not read", x);
+    }
+  };
+
+  const parseRawStatements = (s) => {
+    try {
+      const r = parseStatements(s);
+      return r && r.ast && !r.error ? r.ast : null;
+    } catch { return null; }
+  };
+
+  /** An escape hatch: an arrow's block body as statements, other text as one expression. */
+  const escape = (e, tc, x) => {
+    if (e.nativeKind === "ArrowFunctionExpression" && typeof e.bodyRaw === "string") return lambda(e, tcAlias("a lambda's result"), x);
+    const raw = typeof e.raw === "string" ? e.raw : "";
+    const r = raw ? parseRawStatements(raw) : null;
+    const body = r?.body ?? [];
+    if (r && body.length === 1 && body[0].type === "ExpressionStatement") return esExpr(body[0].expression, tc, x, raw);
+    return unsafeAll(raw || e, "an expression impl#1 keeps as raw text (an escape hatch)", x);
+  };
+
+  const esExpr = (n, tc, x, raw) => {
+    let e = null;
+    try { e = esTreeToExprNode(n, cx.filePath, 0, raw); } catch { e = null; }
+    if (e && typeof e === "object" && e.kind !== "escape-hatch") return expr(e, tc, x);
+    for (const nm of esMentions(n)) ev(nm, "unsafe", x, { why: "an expression impl#1's converter does not read" });
+  };
+
+  /** ESTree statements (impl#1's ScrmlParser output) of a lambda / handler body. */
+  const esStmts = (root, x) => {
+    const S = (s) => {
+      if (!s || typeof s !== "object") return;
+      switch (s.type) {
+        case "Program":
+        case "BlockStatement":
+          for (const z of s.body ?? []) S(z);
+          return;
+        case "ExpressionStatement":
+          return esExpr(s.expression, TC_STMT, x);
+        case "IfStatement":
+          esExpr(s.test, TC_CONSUMED, x); S(s.consequent); S(s.alternate);
+          return;
+        case "VariableDeclaration":
+          for (const d of s.declarations ?? []) if (d.init) esExpr(d.init, tcAlias("a local"), x);
+          return;
+        case "ReturnStatement":
+          if (s.argument) esExpr(s.argument, x.ret ?? tcAlias("a `return`"), x);
+          return;
+        case "EmptyStatement":
+        case "BreakStatement":
+        case "ContinueStatement":
+          return;
+        default:
+          for (const nm of esMentions(s)) ev(nm, "unsafe", x, { why: `a \`${s.type}\` this rule does not read` });
+      }
+    };
+    S(root);
+  };
+
+  /** A markup element's attributes: `if=` tests; `on*=` runs its value as statements; anything else holds it. */
+  const attrs = (n, x) => {
+    const component = typeof n.tag === "string" && /^[A-Z]/.test(n.tag);
+    for (const a of Array.isArray(n.attrs) ? n.attrs : []) {
+      if (!a || typeof a.name !== "string") { unsafeAll(a, "an attribute this rule does not read", x); continue; }
+      const v = a.value;
+      if (!v || typeof v !== "object") continue;
+      if (v.kind === "string-literal") {
+        if (typeof v.value === "string" && v.value.includes("${")) template(v.value, x, true);
+        else safeAll(v.value ?? "", "an attribute's literal text", x);
+        continue;
+      }
+      if (component || a.name.startsWith("bind:") || a.name === "ref") { unsafeAll(v, component ? `the attribute \`${a.name}\` of a component` : `\`${a.name}=\``, x); continue; }
+      const test = a.name === "if" || a.name === "else-if" || a.name === "show";
+      const handler = /^on[a-z]/.test(a.name) || a.name.startsWith("on:");
+      if (!test && !handler) { unsafeAll(v, `the attribute \`${a.name}=\``, x); continue; }
+      if (v.kind === "call-ref") {
+        for (const z of Array.isArray(v.argExprNodes) ? v.argExprNodes : []) expr(z, tcAlias(`an argument of \`${v.name}(…)\``), x);
+        if (typeof v.args === "string" && mentionsIn(v.args).length > 0 && !Array.isArray(v.argExprNodes)) unsafeAll(v.args, "an argument impl#1 keeps unparsed", x);
+        continue;
+      }
+      // the reading impl#1 compiles: a handler's statement list when it has one, else the expression
+      if (handler && v.handlerBlock && Array.isArray(v.handlerBlock.stmts)) { visit(v.handlerBlock.stmts, { ...x, inFn: true, ret: tcAlias("a handler's `return`") }, x.own, true); continue; }
+      if (v.exprNode && typeof v.exprNode === "object") { expr(v.exprNode, test ? TC_CONSUMED : TC_STMT, x); continue; }
+      unsafeAll(v, `the attribute \`${a.name}=\` (no reading impl#1 holds)`, x);
+    }
+  };
+
+  /**
+   * Statement / markup nodes. `fixed`: a re-parsed subtree whose spans are relative — the owner's span
+   * is kept for every mention in it.
+   */
+  const visit = (n, x, own, fixed = false) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const z of n) visit(z, x, own, fixed); return; }
+    const isNode = typeof n.kind === "string";
+    if (isNode && EXPR_KINDS.has(n.kind)) return expr(n, tcAlias(`an expression held by ${x.where ?? "a node"}`), { ...x, own });
+    let me = own;
+    if (!fixed) {
+      const sp = n.span;
+      const real = sp && typeof sp.start === "number" && typeof sp.end === "number" && sp.start <= sp.end && sp.end <= source.length;
+      const inside = real && (!own || (sp.start >= own.start && sp.end <= own.end));
+      const ownText = real && (n.kind === "markup" ? source.startsWith(`<${n.tag}`, sp.start)
+        : typeof n.raw === "string" && n.raw.trim() !== "" && source.slice(sp.start, sp.end).includes(n.raw.trim()));
+      if (inside || ownText) me = { start: sp.start, end: sp.end };
+    }
+    const xm = { ...x, own: me, where: isNode ? `a \`${n.kind}\`` : x.where };
+    const done = new Set(["span"]);
+    const E = (key, tc) => { done.add(key); if (n[key] && typeof n[key] === "object") expr(n[key], tc, xm); };
+    let inner = xm;
+    if (isNode) {
+      switch (n.kind) {
+        case "comment":
+          return safeAll(n.value ?? "", "a comment", xm); // impl#1 reads no comment as code
+        case "text": {
+          // text impl#1's tree holds as prose may still be code a later stage reads (a `<db>` body's
+          // function, held as a text node): read as writeEvents reads it — impl#1's statement parser;
+          // text it cannot parse fails closed (writeEvents: a write of unknown kind)
+          const v = typeof n.value === "string" ? n.value : "";
+          if (mentionsIn(v).length === 0) return;
+          const r = parseRawStatements(v);
+          if (r) return esStmts(r, { ...xm, inFn: true, ret: tcAlias("a `return` in text impl#1 holds as prose") });
+          return unsafeAll(v, "a mention in text impl#1 holds as prose (writeEvents reads such text as code where it parses; here it does not)", xm);
+        }
+        case "string-literal":
+          if (typeof n.value === "string" && n.value.includes("${")) return template(n.value, xm, true);
+          return safeAll(n.value ?? "", "literal text", xm);
+        case "sql":
+          if (typeof n.query === "string") template(n.query, { ...xm }, true);
+          done.add("query");
+          break;
+        case "state-decl":
+          done.add("initExpr");
+          if (isCellDecl(n)) { if (n.initExpr) expr(n.initExpr, tcAlias(`the initializer of \`<${n.name}>\``), xm); }
+          else if (typeof n.name === "string") tapeWrite(n.name, "=", n.initExpr, xm); // `@x = v` (impl#1 builds a write as a state-decl)
+          break;
+        case "guarded-expr": {
+          done.add("arms");
+          done.add("guardedNode");
+          visit(n.guardedNode, xm, me, fixed);
+          const armTc = n.guardedNode?.kind === "bare-expr" ? TC_STMT : n.guardedNode?.kind === "state-decl" ? tcAlias("a value written into a tape cell") : tcAlias("a `!{}` arm's value");
+          for (const a of Array.isArray(n.arms) ? n.arms : []) if (a && a.handlerExpr) expr(a.handlerExpr, armTc, xm);
+          for (const b of guardArmBodiesOf(n)) visit(b, { ...xm, inFn: true, ret: tcAlias("a `!{}` arm's `return`") }, me, true);
+          // an arm's value written into a cell (`@x = f() !{ _ :> [] }`): the guarded write is a `replace`
+          if (n.guardedNode?.kind === "state-decl" && !isCellDecl(n.guardedNode) && typeof n.guardedNode.name === "string") {
+            for (const a of Array.isArray(n.arms) ? n.arms : []) if (a && a.handlerExpr && a.handlerExpr.kind !== "escape-hatch") ev(n.guardedNode.name, "write", xm, { grant: "replace", fresh: freshLiteral(a.handlerExpr), why: "a `!{}` arm's value", phantom: true });
+          }
+          break;
+        }
+        case "bare-expr":
+        case "expr":
+          E("exprNode", x.inFn ? TC_STMT : TC_CONSUMED);
+          break;
+        case "variable-ref":
+          E("exprNode", tcAlias("a variable reference"));
+          break;
+        case "markup":
+          done.add("attrs");
+          attrs(n, xm);
+          break;
+        case "if-stmt":
+        case "while-stmt":
+        case "if-expr":
+          E("condExpr", TC_CONSUMED);
+          break;
+        case "for-stmt":
+          if (n.cStyleParts && typeof n.cStyleParts === "object") {
+            done.add("iterExpr");
+            done.add("cStyleParts");
+            expr(n.cStyleParts.initExpr, tcAlias("a `for` head's initializer"), xm);
+            expr(n.cStyleParts.condExpr, TC_CONSUMED, xm);
+            expr(n.cStyleParts.updateExpr, TC_STMT, xm);
+          } else E("iterExpr", TC_ITER);
+          break;
+        case "each-block": {
+          done.add("inExprRaw");
+          const raw = typeof n.inExprRaw === "string" ? n.inExprRaw : "";
+          if (mentionsIn(raw).length > 0) {
+            let e = null;
+            try { e = captureTrailingContentWarnings(() => parseExprToNode(raw, cx.filePath, 0)).result; } catch { e = null; }
+            if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, TC_ITER, xm);
+            else unsafeAll(raw, "an `<each in=…>` impl#1's parser does not read", xm);
+          }
+          break;
+        }
+        case "function-decl":
+          inner = { ...xm, inFn: true, ret: tcAlias("a function's `return`") };
+          break;
+        case "return-stmt":
+          E("exprNode", x.ret ?? tcAlias("a `return`"));
+          break;
+        case "let-decl":
+        case "const-decl":
+        case "tilde-decl":
+          E("initExpr", tcAlias("a local"));
+          break;
+        case "match-stmt":
+        case "match-expr":
+        case "switch-stmt":
+          E("headerExpr", TC_CONSUMED);
+          break;
+        case "reactive-array-mutation": {
+          done.add("target");
+          done.add("argExprs");
+          const t = String(n.target ?? "").replace(/^@/, "");
+          const args = Array.isArray(n.argExprs) ? n.argExprs : [];
+          if (/^[A-Za-z_$][\w$]*$/.test(t)) tapeMethod(t, String(n.method ?? ""), args, TC_STMT, xm);
+          else unsafeAll(n, "a mutation of a target that is not one cell", xm);
+          break;
+        }
+        case "reactive-nested-assign": {
+          done.add("target");
+          const t = String(n.target ?? "").replace(/^@/, "").split(/[.[]/)[0];
+          if (t) ev(t, "unsafe", xm, { why: "a write into a field / position of the tape" });
+          E("valueExpr", tcAlias("a value written into a field"));
+          break;
+        }
+        case "when-effect":
+          done.add("dependencies");
+          for (const d of Array.isArray(n.dependencies) ? n.dependencies : []) if (typeof d === "string") ev(d.replace(/^@/, ""), "unsafe", xm, { why: "a `when … changes` dependency" });
+          break;
+        default:
+          break;
+      }
+    }
+    for (const [k, v] of Object.entries(n)) {
+      if (done.has(k) || !v || typeof v !== "object") continue;
+      if (typeof v.kind === "string" && EXPR_KINDS.has(v.kind)) expr(v, tcAlias(`\`${isNode ? n.kind : "…"}.${k}\``), inner);
+      else visit(v, inner, me, fixed);
+    }
+  };
+  visit(root, { inFn: false, ret: null, own: null, where: "the file" }, null);
+  return out;
+}
+
+/**
+ * The first mention of `@name` in a file that the classified events do not account for, or -1.
+ * Coverage unit: each lexical mention (lexicalMentions — `//` comments excluded) is assigned to the
+ * SMALLEST event span holding it; each span needs at least as many events as mentions it was assigned.
+ */
+function tapeCoverageMiss(source, name, events) {
+  const spans = new Map(); // "start:end" → { start, end, n }
+  for (const e of events) {
+    if (e.name !== name || !e.span || e.phantom) continue;
+    const k = `${e.span.start}:${e.span.end}`;
+    const s = spans.get(k) ?? { start: e.span.start, end: e.span.end, n: 0, used: 0 };
+    s.n++;
+    spans.set(k, s);
+  }
+  const list = [...spans.values()].sort((a, b) => (a.end - a.start) - (b.end - b.start) || a.start - b.start);
+  for (const at of lexicalMentions(source, name)) {
+    const s = list.find((z) => at >= z.start && at < z.end);
+    if (!s || ++s.used > s.n) return at;
+  }
+  return -1;
+}
+
+/**
+ * Text that could be an in-place mutation of a value (an object, an array) anywhere in a source — a
+ * coarse SUPERSET (comments and strings included): a write into a field / position (`a.b = v`, `a[i] += v`,
+ * `a.b++`), `delete`, a method call on a receiver whose name is not a non-mutating one (PURE_METHODS, a
+ * host object's, a query's terminal), `bind:` / `ref=`, a `^{}` / `_{}` block. Used ONLY as an additional
+ * reason to refuse (an element shared with another holder could be mutated through it). Returns the
+ * offset of the first such site, or -1.
+ */
+const INPLACE_WRITE = /[\w$)\]]\s*\??\.\s*[A-Za-z_$][\w$]*\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)|(?:\+\+|--)\s*@?[A-Za-z_$][\w$]*\s*(?:\??\.|\[)|\bdelete\b|\bbind:|\bref\s*=|[\^_]=?\{/g;
+/** `]` followed by an assignment operator or `++` / `--` (an index write — or a type / a destructuring, told apart below). */
+const INPLACE_INDEX = /\]\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)/g;
+const INPLACE_CALL = /([\w$)\]}@])\s*\??\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
+const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
+export function inPlaceMutationSite(src) {
+  const s = String(src ?? "");
+  let first = -1;
+  const take = (at) => { if (first < 0 || at < first) first = at; };
+  for (const m of s.matchAll(INPLACE_WRITE)) { take(m.index); break; }
+  // an index write `a[i] = v` / `a[b[c]] += v`: the `]`'s matching `[` follows a value (a name, `)`, `]`)
+  // and holds something — an empty `[]` is a type (`T[] = …`), and a `[` after a space / `:` / `<` /
+  // `(` / `,` opens a type or a destructuring (`[string:int] = …`, `[a, b] = …`), not a position
+  for (const m of s.matchAll(INPLACE_INDEX)) {
+    let depth = 0;
+    let i = m.index;
+    for (; i >= 0; i--) {
+      if (s[i] === "]") depth++;
+      else if (s[i] === "[" && --depth === 0) break;
+    }
+    if (i < 0) { take(m.index); break; }
+    if (s.slice(i + 1, m.index).trim() === "") continue;
+    if (!/[\w$)\]]/.test(s[i - 1] ?? "")) continue;
+    take(m.index);
+    break;
+  }
+  for (const m of s.matchAll(INPLACE_CALL)) {
+    const prop = m[2];
+    if (PURE_METHODS.has(prop)) continue;
+    if (m[1] === "}" && QUERY_TERMINALS.has(prop)) continue;
+    const before = s.slice(Math.max(0, m.index - 12), m.index + 1);
+    if (/(?:^|[^\w$.])(?:Math|console|JSON|Number|String)$/.test(before)) continue;
+    take(m.index);
+    break;
+  }
+  return first;
+}
+
+// ---------------------------------------------------------------------------
 // Initializer classification
 // ---------------------------------------------------------------------------
 
@@ -7482,6 +8092,112 @@ function fixS66Unguarded(source, opts = {}) {
     cellEdits.set(node, { ed, node, rule, off });
   };
   const deferred = new Map(); // node → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
+
+  // ---- written-sequence grants (§66.12; s490-fix-s66-grants — see tapeUseEvents' section header) ----
+  const tapeWalks = new Map(); // file index → its classified mentions (one walk per file, shared by every cell)
+  const tapeEventsOf = (fi) => {
+    if (!tapeWalks.has(fi)) tapeWalks.set(fi, tapeUseEvents(cellFiles[fi].ast, { filePath: cellFiles[fi].path, source: cellFiles[fi].source ?? "" }));
+    return tapeWalks.get(fi);
+  };
+  let inPlaceMemo; // { fi, at } | null — the project's first possible in-place mutation (text superset)
+  const inPlaceSite = () => {
+    if (inPlaceMemo === undefined) {
+      inPlaceMemo = null;
+      for (let fi = 0; fi < cellFiles.length && !inPlaceMemo; fi++) {
+        const at = inPlaceMutationSite(cellFiles[fi].source ?? "");
+        if (at >= 0) inPlaceMemo = { fi, at };
+      }
+    }
+    return inPlaceMemo;
+  };
+  const tapeWhere = (fi, off) => (fi === 0 ? `line ${lineOf(src, off)}` : `${relative(dirname(resolve(filePath)), cellFiles[fi].path) || basename(cellFiles[fi].path)}:${lineOf(cellFiles[fi].source ?? "", off)}`);
+  const tapeLoopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
+  const TAPE_EDIT_ORDER = ["append", "pop", "prepend", "shift", "insert", "remove", "write"];
+  const TAPE_RESIZING = new Set(["append", "pop", "prepend", "shift", "insert", "remove"]);
+  /**
+   * The §66 type of a WRITTEN legacy sequence cell — its type with the least §66.12 grants its writes use
+   * (§66.21 row 1; §66.12.4: "the smallest grant they actually use") — or `{ refused }`. `typeText` is
+   * the type the opener carries without grants (`T[]`, or a map type `[K:V]`).
+   */
+  const tapeGrantsFor = (node, typeText, writeAttr, inChannel) => {
+    const name = node.name;
+    const no = (why) => ({ refused: why });
+    if (hasMeta) return no("a `^{}` meta block can write any cell at runtime");
+    if (writeAttr) return no("a write-implying opener attribute (`server`, `persist=`, `reset-on=`, `debounced=`, `throttled=`, `pinned`) writes it outside this program's text");
+    if (lifecycleCells.has(name)) return no("a `deps=` / `reset-on=` / `when … changes` names it");
+    if (usesUnknown) return no(`a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}`);
+    if (halfMigrated && !halfMigratedClear) return no(HALF_MIGRATED);
+    if (tapeLoopHeads) return no("the project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop");
+    const r0 = resolver.resolveCell(0, name);
+    if (!r0 || r0.file !== 0 || r0.decls.length !== 1 || r0.decls[0] !== node) return no("the name has more than one declaration");
+    const t = String(typeText ?? "").trim();
+    const isMap = /^\[[\s\S]*:[\s\S]*\]$/.test(t);
+    const tm = isMap ? null : t.match(/^([\s\S]*?)\[\s*\]$/);
+    const elem = tm ? tm[1].trim() : "";
+    if (!isMap && !(/^[A-Za-z_$][\w$]*$/.test(elem) || /^\([^()[\]]*\)$/.test(elem))) {
+      return no(`its type \`${t}\` is not one tape of a named / parenthesized element type (a tape of tapes takes grants at every level, §66.12.6 rule 1)`);
+    }
+    const grants = new Set();
+    let shareable = null; // a `replace` whose value may be held elsewhere (the first one, for the message)
+    let escape = null; // an element leaves the tape (the first one)
+    for (let fi = 0; fi < cellFiles.length; fi++) {
+      const r = resolver.resolveCell(fi, name);
+      if (r && !(r.file === 0 && r.decls.length === 1 && r.decls[0] === node)) continue; // another declaration's name there
+      const evs = tapeEventsOf(fi).filter((e) => e.name === name);
+      const miss = tapeCoverageMiss(cellFiles[fi].source ?? "", name, evs);
+      if (miss >= 0) return no(`a mention of \`@${name}\` impl#1's tree does not account for (${tapeWhere(fi, miss)})`);
+      for (const e of evs) {
+        const at = e.span ? ` (${tapeWhere(fi, e.span.start)})` : "";
+        if (e.cls === "safe") continue;
+        if (e.cls === "unsafe") return no(`${e.why}${at}`);
+        if (e.cls === "index") {
+          if (isMap && e.used) continue;
+          return no(isMap ? `a map read \`@${name}[k]\` whose value is held${at}` : `an index read \`@${name}[i]\`${at} (out of range JS reads \`undefined\`; §66.12.8 traps)`);
+        }
+        if (e.cls === "compare") {
+          if (!isMap && TAPE_SCALAR_ELEMS.has(elem)) continue;
+          return no(`\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`);
+        }
+        if (isMap) return no(`${e.cls === "write" ? `a write of the map (${e.why})` : `${e.why} of the map`}${at} — a map's §59 write contract is not this rule's`);
+        if (e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
+        if (e.cls === "write") {
+          grants.add(e.grant);
+          if (e.grant === "replace" && !e.fresh) shareable ??= `${e.why}${at}`;
+          continue;
+        }
+        return no(`an unclassified use${at}`);
+      }
+    }
+    if (shareable || (escape && !TAPE_SCALAR_ELEMS.has(elem))) {
+      const ip = inPlaceSite();
+      if (ip) {
+        const what = shareable ? `a written value that may also be held elsewhere — ${shareable}` : `an element of the \`${elem}\` tape leaves it — ${escape}`;
+        return no(`${what}; and the project may mutate a value in place (${tapeWhere(ip.fi, ip.at)}), which under §66 value semantics would no longer reach the cell`);
+      }
+    }
+    if (grants.size === 0) return { type: t };
+    // a `<channel>` cell is synced: each local write is sent as the EDIT it makes and checked against the
+    // grants at the receiving end (§38.4.2, S478) — a protocol impl#1 does not have (it sends the value)
+    if (inChannel) return no("a `<channel>` cell is synced by the edit each write makes (§38.4.2) — impl#1 syncs the whole value");
+    const resize = [...grants].some((g) => TAPE_RESIZING.has(g));
+    const list = grants.has("replace")
+      ? [...(resize ? ["free"] : []), "replace"]
+      : [...(resize ? ["free"] : []), ...TAPE_EDIT_ORDER.filter((g) => grants.has(g))];
+    return { type: `${elem}[${list.join(", ")}]` };
+  };
+  /** Does a legacy initializer provably read no cell and call nothing (a literal tree)? */
+  const initReadsNoCell = (e) => {
+    if (!e || typeof e !== "object") return false;
+    switch (e.kind) {
+      case "lit": return !(e.litType === "template" && e.hasInterpolation);
+      case "unary": return (e.op === "-" || e.op === "+") && initReadsNoCell(e.argument);
+      case "array": return Array.isArray(e.elements) && e.elements.every(initReadsNoCell);
+      case "object": return Array.isArray(e.props) && e.props.every((p) => p && p.kind === "prop" && !p.computed && initReadsNoCell(p.value));
+      case "map-lit": return Array.isArray(e.entries) && e.entries.every((x) => x && initReadsNoCell(x.key) && initReadsNoCell(x.value));
+      case "ident": return typeof e.name === "string" && /^\.[A-Za-z_$][\w$]*$/.test(e.name);
+      default: return false;
+    }
+  };
   /** Cells written with NO `:T` (a derived cycle, §66.3 rule 8): an inferred node of the int decision. */
   const untypedWritten = new Set(); // node
   for (const { node, stack } of decls) {
@@ -7537,15 +8253,28 @@ function fixS66Unguarded(source, opts = {}) {
     if (cls.kind === "blocked") { block(rule, off, cls.reason); continue; }
     const sequence = !!cls.sequence || isSequenceType(cls.type ?? site.annotation);
     let isLet = false;
+    let tapeType = null; // a written sequence's type with its grants (tapeGrantsFor)
     if (!node.isConst) {
       const written = hasMeta || writeAttr || projectUnknown || writes.has(node.name)
         || lifecycleCells.has(node.name) || allSources.some((s) => lexicalWritten(s, node.name, sequence));
       const readsNoCell = cls.kind === "literal";
       isLet = written || !readsNoCell; // S449 dialect ruling 2 (amended §66.21 row 1)
-      if (isLet && sequence) {
-        block(rule, off, written
-          ? "written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)"
-          : "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)");
+      if (isLet && sequence && written) {
+        // §66.21 row 1: "a written sequence → the least set of §66.12 axes its writes use" — a LOCKED
+        // opener whose type carries the grants (`let` on a tape is E-GRANT-LET-ON-SEQUENCE). Its
+        // initializer must read no cell: a locked declaration whose initializer reads one is DERIVED
+        // (§66.9 rule 3), which a seeded legacy cell is not (S449 dialect ruling 2).
+        const WS = "written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)";
+        if (!site.noInit && !(readsNoCell || initReadsNoCell(node.initExpr))) {
+          block(rule, off, `${WS}, and its initializer may read a cell (a locked tape whose initializer reads a cell is derived, §66.9; \`let\` on a tape is E-GRANT-LET-ON-SEQUENCE)`);
+          continue;
+        }
+        const g = tapeGrantsFor(node, cls.type ?? site.annotation, writeAttr, stack.some((a) => a.kind === "markup" && a.tag === "channel"));
+        if (g.refused) { block(rule, off, `${WS} — not mechanical here: ${g.refused}`); continue; }
+        tapeType = g.type;
+        isLet = false;
+      } else if (isLet && sequence) {
+        block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)");
         continue;
       }
     } else if (cls.kind === "literal" && !cls.type && !site.annotation) {
@@ -7572,9 +8301,9 @@ function fixS66Unguarded(source, opts = {}) {
       undecided.set(node, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf });
       continue;
     }
-    pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
+    pushCellEdit(node, rule, off, site.start, site.end, openerOf(tapeType ?? type));
     const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
-    if (type || litType) twinTypes.set(node, type ?? litType);
+    if (tapeType || type || litType) twinTypes.set(node, tapeType ?? type ?? litType);
   }
 
   // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
