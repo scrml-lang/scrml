@@ -4621,7 +4621,14 @@ function emitHookArm(
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const logic = require("./emit-logic.ts") as { emitLogicBody: (nodes: any[], opts: any) => string[] };
-  const rawBodyLines = logic.emitLogicBody(stmts, { ...emitOpts, boundary: "client", insideFunctionBody: true });
+  const bindings = payload && arm.kind !== "direct" ? arm.bindings ?? [] : [];
+  const rawBodyLines = logic.emitLogicBody(stmts, {
+    ...emitOpts,
+    boundary: "client",
+    insideFunctionBody: true,
+    // a bound name is declared by the prelude below: `id = id + 1` assigns it
+    ...(bindings.length > 0 ? { declaredNames: new Set([...(emitOpts.declaredNames ?? []), ...bindings.map((b) => b.name)]) } : {}),
+  });
   // s470-await-residue (§13.8 (i)) — the hook body is an action body: its async calls are awaited
   // in place, in statement order, inside its own async scope (`colorAsyncActionBody`). The firing
   // function stays synchronous (the transition does not wait for the body).
@@ -4638,11 +4645,9 @@ function emitHookArm(
   // sits in the state being ENTERED, the others in the state being LEFT. Only the names used are bound.
   const [ownerTag, ownerValue] = arm.kind === "from" ? [arm.to, "_scrml_to"] : [arm.from, "_scrml_from"];
   const bindingPrelude = (used: string): string[] =>
-    payload && arm.kind !== "direct"
-      ? emitPayloadBindingPrelude(arm.bindings, payload.fields?.get(ownerTag) ?? null, `${ownerValue}.data`)
-          .filter((_, i) => mentionsName(used, arm.bindings![i]!.name))
-          .map((l) => l.replace(/^var /, "let "))
-      : [];
+    emitPayloadBindingPrelude(bindings, payload?.fields?.get(ownerTag) ?? null, `${ownerValue}.data`)
+      .filter((_, i) => bindings[i]!.name !== "_" && mentionsName(used, bindings[i]!.name))
+      .map((l) => l.replace(/^var /, "let "));
   const bodyText = bodyLines.join("\n");
   // In a block of its own when names are bound, so the body may declare the same name again.
   const body = (indent: string, bound = false): void => {
@@ -4774,7 +4779,7 @@ export function emitEngineHookFiringFunction(
 
   // Module-scope once-flag declarations (one per once-arm).
   for (const arm of arms) {
-    if ((arm.kind === "to" || arm.kind === "from") && arm.once && arm.onceIdx !== null) {
+    if (arm.kind !== "effect" && arm.once && arm.onceIdx !== null) {
       const flag = engineOnceFlagName(varName, arm.onceIdx);
       lines.push(`// §51.0.H once-flag for engine ${varName} (engine-wide ordinal ${arm.onceIdx})`);
       lines.push(`let ${flag} = false;`);
