@@ -7242,11 +7242,12 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
     both({ for_iter_seq: (b) => `match s { .A :> { f() } for (const q of (${b}, s)) { g() } }` }, pick("NT"));
   }, 300000);
 
-  test("(9) linear: the joined reading and the backstop — doubling the input less than triples the time, best of 3", () => {
+  test("(9) linear: the joined reading and the backstop — doubling the input less than 3.5x the time (linear 2x, quadratic 4x), best of 5", () => {
     const J = FIX_S66.joinSplitArrows;
     const best = (f) => {
       let b = Infinity;
-      for (let k = 0; k < 3; k++) {
+      // #2411 r2 NIT-2: best of 5 and a 3.5x bound — the pin flaked at 3x under a loaded host (three agents)
+      for (let k = 0; k < 5; k++) {
         const t0 = performance.now();
         f();
         b = Math.min(b, performance.now() - t0);
@@ -7262,7 +7263,7 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       expect([label, J(g(3)).length]).toEqual([label, g(3).length]);
       const t1 = best(() => J(g(400000)));
       const t2 = best(() => J(g(800000)));
-      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
     }
     // #2411 r1 MED-1: many `-` inside ONE comment, each followed by `/*` / `//` (every gap walk jumps to the shared
     // `*\/` / line end), then a long run of whitespace / comments after it. The walk past a shared close is
@@ -7277,7 +7278,7 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       const reps = (n) => { const t = g(n); return () => { for (let k = 0; k < 20; k++) J(t); }; };
       const t1 = best(reps(10000));
       const t2 = best(reps(20000));
-      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
     }
     // whole fixS66 (2000 → 4000): split-arrow arms (the joined reading), matches in an error file (the backstop).
     // Not timed: `- /* c */ >` arms and deeply nested matches are super-linear in the base too, the same with and
@@ -7294,7 +7295,7 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       expect([label, /<v[:=]/.test(small.output)]).toEqual([label, false]);
       const t1 = best(() => run(g(n), true));
       const t2 = best(() => run(g(2 * n), true));
-      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
     }
   }, 300000);
 
@@ -7421,6 +7422,31 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       cmt_split_hash: (b) => `return match s { .A :> 1 w // - # >\n ${b} - # > 2 else :> 0 }`,
     }, pick("NTY"));
   }, 300000);
+  test("(17) #2411 r2 LOW-2: direct pins on F (`splitArrowPairs`) and the blanked walk (`armBinderRuns`) — mutants O3 / O1", () => {
+    // O3: a `/*` whose close is searched from its own `*` (`/*/` closes at once) — F loses every pair below
+    const F = FIX_S66.splitArrowPairs;
+    expect(F("- /*/ */ >")).toEqual([0, 9]);
+    expect(F(".A(v) - /*/ c */ > 1")).toEqual([6, 17]);
+    expect(F("-/*/*/>")).toEqual([0, 6]);
+    // O1: wsRunEnd over RAW comment starts only (the blanked reading's walk dropped) — a `"/*"` string earlier in
+    // the text misleads the raw walk; the blanked one still finds the binder after the comment
+    const at = (text) => FIX_S66.armBinderRuns(text).filter(([n]) => n === "v").map(([, i]) => i);
+    const t = 'const q = "/*"; w // -> \n v => 1';
+    expect([t, at(t)]).toEqual([t, [t.lastIndexOf("v")]]);
+    const u = 'const q = "//"; w /* c -> */ \n v => 1';
+    expect([u, at(u)]).toEqual([u, [u.lastIndexOf("v")]]);
+  });
+  test("(18) #2411 r2 NIT-1: a throwing build's tokenizer overrides are put back (restoreBuildAstTokenizers)", () => {
+    // impl#1's buildAST restores its default tokenizers only when the build returns: a throwing override stays
+    // installed for every later build in the process — the state frontEndMemo's throw path now repairs
+    const src = "<program>\n${ const a = 1 }\n</program>\n";
+    const ok = () => { try { return !!buildAST(splitBlocks("/x/n.scrml", src)).ast; } catch { return false; } };
+    expect(ok()).toBe(true);
+    expect(() => buildAST(splitBlocks("/x/t.scrml", src), { tokenizeLogic: () => { throw new Error("boom"); } })).toThrow();
+    expect(ok()).toBe(false); // the throwing override is still installed
+    FIX_S66.restoreBuildAstTokenizers();
+    expect(ok()).toBe(true);
+  });
 });
 
 // §38x s490-fix-s66-grants — a WRITTEN legacy sequence cell gets the least §66.12 grants its writes use (§66.21
@@ -7531,5 +7557,28 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
 
   test("(9) the initializer: one that may read a cell stays refused (a locked tape reading a cell is derived, §66.9)", () => {
     refused("reads a cell", P(`<n>: int = 1\n<xs>: int[] = [@n]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}</p>`), "initializer may read a cell");
+  });
+  test("(10) coverage across impl#1's overrunning statement spans; handler text; loops in an arrow; a computed `@x[\"pop\"]()`", () => {
+    // two writes in one body: impl#1's first state-decl span runs into the second statement's `@xs` (the innermost
+    // span is the latest-starting one)
+    grants("two writes", P(`<xs>: string[] = []\n\${ function f() { @xs = @xs.map((x) => x); @xs = @xs.filter((x) => x != ""); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, remove, write]=[]/>");
+    // a one-statement handler impl#1 keeps as text (an escape hatch): its statements read one by one
+    grants("handler if", P(`<xs>: string[] = []\n<button onclick={ if (@xs.length == 0) { @xs = ["a"]; }; }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[replace]=[]/>");
+    grants("arrow for", P(`<xs>: string[] = []\n<button onclick=\${() => { for (const t of @xs) { console.log(t); } @xs = []; }}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[replace]=[]/>");
+    // impl#1 builds `@xs["pop"]()` as the same `.pop()` mutation node — its spelling is refused
+    refused("computed pop", P(`<xs>: string[] = []\n\${ function f() { @xs["pop"](); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "spelling");
+    refused("computed pop in a handler", P(`<xs>: string[] = []\n<button onclick={ @xs["pop"](); @xs = []; }>go</button>\n<p>\${@xs.length}</p>`), "");
+    grants("pop in a handler", P(`<xs>: string[] = []\n<button onclick={ @xs.pop(); @xs.pop(); }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
+    refused("pop displayed in a function's lift", P(`<xs>: string[] = []\n\${ function f() { lift <p>\${@xs.pop()}</p>; } }\n<button onclick=f()>go</button>`), "");
+  });
+
+  test("(11) text impl#1's tree holds as prose is read as code where it parses (a `<db>` body's function)", () => {
+    // conformance sql/prepare-cps-return-e-sql-006-neg's shape: impl#1 holds the `<db>` body's function as a text node
+    const src = `<program db="sqlite:./app.db">\n<xs>: string[] = []\n<db src="sqlite:./app.db" tables="users">\n  function load() {\n      @xs = ["a"];\n  }\n</db>\n<p>\${@xs.length}</p>\n</program>\n`;
+    const r = run(src);
+    expect(/<xs:/.test(r.output)).toBe(false);
+    // refused by this rule's own reading of the text (not by the writeEvents backstop)
+    expect(reasons(r)).toContain("written sequence");
+    expect(reasons(r)).not.toContain("write events read a write");
   });
 });

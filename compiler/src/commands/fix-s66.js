@@ -2859,6 +2859,16 @@ function placedSplitArrows(raw, source) {
   return out;
 }
 
+/**
+ * Put impl#1's default tokenizers back in `buildAST`'s module (a `{}` override set installs each default and the
+ * build's end restores them). Exported for the §38w(18) pin.
+ */
+export function restoreBuildAstTokenizers() {
+  try {
+    captureTrailingContentWarnings(() => buildAST(splitBlocks("restore.scrml", ""), {}));
+  } catch { /* an empty build does not throw; if it did, there is nothing more to restore with */ }
+}
+
 function frontEndMemo(filePath, source) {
   const key = `${filePath}\u0000${source}`;
   if (FRONT_END_MEMO.has(key)) return FRONT_END_MEMO.get(key);
@@ -2882,6 +2892,10 @@ function frontEndMemo(filePath, source) {
     }).result;
   } catch {
     r = null;
+    // #2411 r2 NIT-1: impl#1's `buildAST` restores its default tokenizers only when the build RETURNS, so a
+    // throwing build left the recording wrapper installed (inert once `sink` is null, but installed for every
+    // later build in the process). An empty build given `{}` installs the defaults and restores them.
+    restoreBuildAstTokenizers();
   } finally {
     sink = null;
   }
@@ -5724,6 +5738,8 @@ export function tapeUseEvents(root, cx) {
     const r = raw ? parseRawStatements(raw) : null;
     const body = r?.body ?? [];
     if (r && body.length === 1 && body[0].type === "ExpressionStatement") return esExpr(body[0].expression, tc, x, raw);
+    // statements whose value is unused (a handler's text): each read on its own (useEvents' escapeUses)
+    if (r && tc.k === "stmt") return esStmts(r, { ...x, inFn: true, ret: tcAlias("a `return` in a handler") });
     return unsafeAll(raw || e, "an expression impl#1 keeps as raw text (an escape hatch)", x);
   };
 
@@ -5750,6 +5766,22 @@ export function tapeUseEvents(root, cx) {
           return;
         case "VariableDeclaration":
           for (const d of s.declarations ?? []) if (d.init) esExpr(d.init, tcAlias("a local"), x);
+          for (const d of s.declarations ?? []) for (const nm of esMentions(d.id)) ev(nm, "unsafe", x, { why: "a declaration pattern" });
+          return;
+        case "ForOfStatement":
+        case "ForInStatement":
+          for (const nm of esMentions(s.left)) ev(nm, "unsafe", x, { why: "a `for` binder that names a cell" });
+          esExpr(s.right, TC_ITER, x); S(s.body);
+          return;
+        case "WhileStatement":
+        case "DoWhileStatement":
+          esExpr(s.test, TC_CONSUMED, x); S(s.body);
+          return;
+        case "ForStatement":
+          if (s.init) { if (s.init.type === "VariableDeclaration") S(s.init); else esExpr(s.init, TC_STMT, x); }
+          if (s.test) esExpr(s.test, TC_CONSUMED, x);
+          if (s.update) esExpr(s.update, TC_STMT, x);
+          S(s.body);
           return;
         case "ReturnStatement":
           if (s.argument) esExpr(s.argument, x.ret ?? tcAlias("a `return`"), x);
@@ -5913,8 +5945,17 @@ export function tapeUseEvents(root, cx) {
           done.add("argExprs");
           const t = String(n.target ?? "").replace(/^@/, "");
           const args = Array.isArray(n.argExprs) ? n.argExprs : [];
-          if (/^[A-Za-z_$][\w$]*$/.test(t)) tapeMethod(t, String(n.method ?? ""), args, TC_STMT, xm);
-          else unsafeAll(n, "a mutation of a target that is not one cell", xm);
+          const m = String(n.method ?? "");
+          // impl#1 builds the same node from `@x["pop"]()` — a computed call, refused here: the text the node owns
+          // (its own span when real, else its owner's) must spell `@x.m(` and hold no `@x[` / `@x?.[`
+          const sp = !fixed && n.span && typeof n.span.start === "number" && n.span.start < n.span.end && n.span.end <= source.length ? n.span : me;
+          const text = sp ? source.slice(sp.start, sp.end) : "";
+          const esc = (z) => z.replace(/\$/g, "\\$");
+          const spelled = !!sp && new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(`).test(text) && !new RegExp(`@${esc(t)}\\s*(?:\\?\\.)?\\s*\\[`).test(text);
+          if (!/^[A-Za-z_$][\w$]*$/.test(t)) unsafeAll(n, "a mutation of a target that is not one cell", xm);
+          else if (!spelled) ev(t, "unsafe", xm, { why: `a \`.${m}(…)\` impl#1 builds from a spelling this rule does not read as one (\`@${t}["${m}"]()\`, or text it cannot place)` });
+          // a statement of a function / handler body; a `${@x.pop()}` in markup is the same node, displayed
+          else tapeMethod(t, m, args, x.inFn ? TC_STMT : TC_CONSUMED, xm);
           break;
         }
         case "reactive-nested-assign": {
@@ -5945,7 +5986,8 @@ export function tapeUseEvents(root, cx) {
 /**
  * The first mention of `@name` in a file that the classified events do not account for, or -1.
  * Coverage unit: each lexical mention (lexicalMentions — `//` comments excluded) is assigned to the
- * SMALLEST event span holding it; each span needs at least as many events as mentions it was assigned.
+ * innermost event span holding it (the latest start, then the earliest end); each span needs at least as many
+ * events as mentions it was assigned.
  */
 function tapeCoverageMiss(source, name, events, mentions = lexicalMentions(source, name)) {
   const spans = new Map(); // "start:end" → { start, end, n }
@@ -5956,9 +5998,11 @@ function tapeCoverageMiss(source, name, events, mentions = lexicalMentions(sourc
     s.n++;
     spans.set(k, s);
   }
-  // smallest span first; each takes the mentions inside it no smaller span took (a skip list over the sorted
-  // mentions: every mention is assigned once — linear but for the sorts and one binary search per span)
-  const list = [...spans.values()].sort((a, b) => (a.end - a.start) - (b.end - b.start) || a.start - b.start);
+  // the innermost span first — the LATEST start, then the earliest end (impl#1's statement spans can overrun into the
+  // next statement's first token, so "smallest" misplaces a mention at a sibling's start); each takes the mentions
+  // inside it no earlier-processed span took (a skip list over the sorted mentions: every mention is assigned once
+  // — linear but for the sorts and one binary search per span)
+  const list = [...spans.values()].sort((a, b) => b.start - a.start || a.end - b.end);
   const ms = [...mentions].sort((a, b) => a - b);
   const next = ms.map((_, i) => i);
   const find = (i) => {
