@@ -1,0 +1,22 @@
+# progress
+- startup gate ok; base bcb63dc95; branch fix/s491-regex-after-operator
+- reproduced on base; locus held (isRegexContext), refined: `++`/`--` were regex context (wrong), `->`, `<`, `>`, `/` also missed
+- fix 1: whitelist + markup guards. Probe found a bare regex at an unterminated line end would delete the next statement (open ast-builder gap) -> narrowed there
+- probe found arms ending in a bare regex went from refused to padded -> arm bodies always read as regex
+- corpus (block split + AST, 5633 files): 1 hit, `< / >` re-joined closers in examples/12 -> guarded; 0 hits after
+- fuzz: 800 expressions (seed 31) 800/800 correct vs 404 on base; no-`;` variant 200: 0 worse
+- CI integration (1/3) on da472fb1d: 17 fix-s66 tests failed (regex after a block `}` is misread as division; its `\/` was then taken as an operator + regex) -> an escaped `\/` never opens a regex; tests unchanged
+- r1 (brief BRIEF-r1.md, on 4477e739f): both HIGHs reproduced. Rule replaced: one forward `doubt` flag; a `/` after an operator is a regex only while nothing is in doubt; `\/` guard, `>` backward walk and `literalEndsUnterminatedLine` removed
+- r1 probe found the block splitter lexes single lines that may be prose (`docs + /"/ - }b"` in a lift became E-CTX-001) -> one-line contents with a brace keep the old reading when a string/comment edge would move
+- r1: `->` arm ending in a bare regex at a line break is refused again (E-PARSE-001 naming `(/a,b/)`), as on base
+- r1 fuzz found the `i++ / 2` fix re-spells a regex after a block that the old misreading passed through -> `++`/`--` part reverted (fails the required property), pinned by a test
+- r1 fuzz: with `i++ / 2` later in the content a corrected regex could change how much that misreading deletes -> such contents keep the old reading throughout
+- r1 fuzz (fixed generator): two old misreadings can cancel out, so a doubtful `/` LATER in the content matters too -> final rule: the corrections apply only when every `/` in the content is proven, else the content is lexed again with the old reading. This also makes the `i++ / 2` part safe; restored
+- r2 (brief BRIEF-r2.md, on e888743c7): all findings reproduced. The `++`/`--` correction is removed; a `/` after `++`/`--`, after a keyword-named member (or a call of one), at the start of the content, or an unclosed regex now counts as doubt
+- r2: regexes holding a quote, comment opener or unpaired brace are never corrected, in any content. This closes the `<md>` slot finding, and a fuzz find: `n - /"/.flags.length + (n >>> 1) - /"/.flags.length` was right by a cancelled pair of misreadings and broke
+- r2: two gaps filed (division after a postfix update, after a keyword-named member)
+- r2 fuzz: BASE passes a statement through verbatim when its re-spelled regex does not parse, right by luck (`n / /a\/b/` next to `n >>> 1`); correcting the regex exposed the other defect. Replaced the quote/brace check: a regex is corrected only when the old lexer reads it as exactly that regex, space-padded (`oldReadingOnlyPads`)
+- r2 proof on b044fa0bd: 33,611 fuzz programs (own + the reviewer's generators, half against main's compiler), none right on BASE and wrong here; corpus streams 0 differences; bootstrap output byte-identical; 902 targeted tests + 72 fix-terminators pass
+- r3 (PA message, on c5f78c9d0): merged origin/main 2c54fa38a. `return "x" + /match@example/.source` was right on BASE and broke: a regex body with an `@name` now keeps the old reading. A sweep of 60+ keyword / `~` / `#` / `is not` bodies over 20 statement shapes found no other body token with the same effect. Comment, ledger and PR body corrected; the older `/match@h/` rewrite is filed
+- r3 fuzz: `_={` in a regex body had the same effect (the foreign-code opener is read out of the REGEX token and the function is passed through verbatim, `match` included); rejected too. `~`, `#`, `is not`, `match`, `lift` bodies: no such case found
+- r3 proof on f470e918d: 26,424 fuzz programs, 6 right on BASE and not here (listed by cause in the PR body); corpus streams 0 differences; 973 targeted tests pass. The r2 line "none right on BASE and wrong here" above was too strong

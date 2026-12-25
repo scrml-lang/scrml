@@ -4,7 +4,7 @@ ${
         if (n < 1) fail LoadError.Empty;
         return n;
     }
-    function applyOr(f, n: int) {
+    function applyOr(f: (n: int)! LoadError => int, n: int) {
         return f(n) !{ .Empty :> 0 };
     }
     function total() {

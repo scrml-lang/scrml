@@ -1,6 +1,7 @@
 <program>
   ${
-    export function pick(r) {
+    type UserRow:struct = { id: int, name: string, passwordHash: string }
+    export function pick(r: UserRow) {
       return r.passwordHash;
     }
   }

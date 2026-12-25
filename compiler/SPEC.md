@@ -8790,7 +8790,9 @@ opener value (`title=("a\nb")`, §5.2) — and in the text of a template literal
 JavaScript's string-literal escapes: `\n`, `\t`, `\r`, `\b`, `\f`, `\v`, `\0`, `\'`, `\"`, `\\`, `` \` ``, `\xHH`,
 `\uHHHH`, `\u{…}`, and a `\` before a line terminator (a line continuation, which adds nothing). **A backslash
 before any other character is that character alone:** `"<\/script>"` is `</script>`, `'a\/b'` is `a/b`, `"a\qb"` is
-`aqb`. There is no malformed-escape error for such a sequence in a logic string.
+`aqb`. There is no malformed-escape error for such a sequence in a logic string. (A sequence strict-mode JavaScript
+rejects — a malformed `\x` / `\u`, a legacy octal escape, `\8`, `\9` — is not "any other character": it is
+`E-PARSE-001`, below.)
 
 - **Not the same as the display-text and quoted-value rule.** A standalone display-text literal (§4.18.3) and a
   quoted attribute value or declaration own value (`title="…"`, `let <s:string="…"/>`, §5.2) read only the §4.18.3
@@ -8798,9 +8800,51 @@ before any other character is that character alone:** `"<\/script>"` is `</scrip
   a logic value is `aqb`, while the same characters as a standalone body statement or as `title="a\qb"` are
   `E-PARSE-001`. The difference is the position, not the delimiter: a `"…"` that is an operand, an argument or a
   parenthesized value is logic.
-- ⚑ **OPEN — a sequence JavaScript's strict mode rejects** (a malformed `\x` / `\u`, a legacy octal escape such as
+- ~~⚑ **OPEN — a sequence JavaScript's strict mode rejects** (a malformed `\x` / `\u`, a legacy octal escape such as
   `\1`, `\8`, `\9`): the ruling names JavaScript's escapes and the identity rule; which scrml code reports a
-  sequence that is no string literal in a strict-mode module is not decided here.
+  sequence that is no string literal in a strict-mode module is not decided here.~~ *(closed S490 — next bullet.)*
+- **A sequence JavaScript's strict mode rejects is a malformed escape, `E-PARSE-001` (S490).** `x`, `u` and the
+  decimal digits are escape introducers, not "any other character", so the identity rule above does not reach
+  them. In a quoted logic string (`"…"` or `'…'`, wherever it stands in logic — a template slot's string
+  included) each of these SHALL be compile error **`E-PARSE-001`**, the code a malformed escape already carries in
+  a display-text literal (§4.18.3) and a quoted attribute or declaration value (§5.2):
+  - `\x` not followed by two hex digits (`"\x4g"`, `"\x"`);
+  - `\u` not followed by four hex digits or by `{`, one or more hex digits and `}` whose value is at most `10FFFF`
+    (`"\u12z"`, `"\u{}"`, `"\u{110000}"`);
+  - a legacy octal escape: `\1` through `\7`, and `\0` followed by a decimal digit (`"\1"`, `"\01"`, `"\08"`);
+  - `\8` and `\9`.
+
+  `\0` not followed by a decimal digit is the NUL escape and is not reported. The diagnostic is reported once per
+  sequence, against the backslash and the characters read with it; the string's extent does not move (the
+  sequence never contains its closing quote). The message names the sequence and the reason (malformed, or a
+  legacy octal escape no module reads) and, for a digit, the spelling that means what the author likely wanted —
+  `\x01` / `\u0001` for a code point, `1` for the digit. No logic string is decoded from such a sequence: a
+  JavaScript module would refuse the program, and a value guessed for it (the digit, or the octal code point a
+  sloppy script reads) would be a silent choice the author did not make.
+  - **The text of a backtick template is unchanged by this bullet.** An escape a JavaScript template rejects in a
+    template's text is already **`E-PARSE-TEMPLATE`** (§14.13.3, §34 — *"an escape that is not a JavaScript template
+    escape"*), and stays so *(lane reading, owner veto: the ruling names "a logic string"; the template's text has
+    its own code already, so nothing in it is re-coded)*.
+  > **Provenance:** ruling:user-voice-scrml.md-S490-logic-escape-malformed-code — the PA's item 2, *"C1 residue —
+  > which code reports escapes strict-mode JS rejects in a logic string (malformed `\x` / `\u`, legacy octal `\1`,
+  > `\8`, `\9`). Rec: reuse the code impl#1's quoted-value escape check reports, if it fits."*; the owner, verbatim:
+  > *"your recs. go"*; the ruling: *"malformed / strict-rejected escapes in a logic string are reported with the
+  > existing quoted-value escape code if it fits (lane confirms; a new code only if none fits)"*. **Lane confirms
+  > (s490-reply-followup):** the quoted-value escape code is `E-PARSE-001` (§5.2, S482), and its §34 row already
+  > carries the malformed-escape limb for the two other string positions, so the code fits and no code is minted;
+  > the row's scope is amended to name logic strings. ⚠ The rec's premise that *impl#1* reports it for a quoted value
+  > does not hold: impl#1 keeps the backslash in a quoted value and reports nothing (gap
+  > `g-impl1-quoted-value-escapes-content-s482`; the bootstrap's `parseQuoted` is the emitter). **supersedes:** the
+  > struck ⚑ OPEN bullet above. **Direction of change:** newly-rejecting — measured exposure **0**: no logic string
+  > in the tracked `.scrml` corpus (examples, samples, stdlib, conformance, benchmarks, the bootstrap's own sources)
+  > holds such a sequence; the two hits of the scan are a CSS escape in a `#{}` block and a comment. Before this
+  > bullet both implementations accepted the sequences silently, with different values: impl#1 keeps the backslash
+  > (`"a\1b"` is `a\1b`), the bootstrap decodes a guess (`"a\1b"` is `a1b`, `"a\x4gb"` is `a` U+0004 `gb`, `"a\u{}b"`
+  > is `ab`) — probes in the lane's PR. **Lane readings (owner veto):** the four-class list (from strict-mode
+  > JavaScript's string grammar); a template slot's string is a logic string; the template text keeps
+  > `E-PARSE-TEMPLATE`. Gaps `g-impl1-logic-string-malformed-escape-unreported-s490`,
+  > `g-boot-logic-string-malformed-escape-unreported-s490`; conformance
+  > `parse-syntax/logic-string-malformed-escape-neg`, `parse-syntax/logic-string-legacy-octal-escape-neg`.
 
 > **Provenance:** ruling:user-voice-scrml.md-S490-logic-string-escapes-js — the PA's C1, *"Logic-string escapes are
 > JavaScript's: §7.2 says so; `\/` → `/`, unknown `\q` → `q` (matches the bootstrap)."*; the owner, verbatim: *"all
@@ -27155,11 +27199,74 @@ by two `<program>` attributes:
   idle or capped — the client program SHALL be able to observe that its session ended: a page SHALL NOT go on
   presenting the signed-in state as current once a request of it has been answered as unauthenticated for that
   reason. (Measured before S490, issue #2336: a page kept rendering "signed in" while every save came back
-  unauthenticated.) ⚑ **OPEN — the mechanism.** The ruling states the property, not the channel: whether the
+  unauthenticated.) ~~⚑ **OPEN — the mechanism.** The ruling states the property, not the channel: whether the
   client `@session` projection (§6.6.9) flips, whether a stub call fails with a typed variant the program handles,
   whether expiry and logout are distinguishable to the program, and whether the client learns before its next
   request (the session cookie is `HttpOnly`, so the page cannot read its `Max-Age`) are not decided. Gap
-  `g-session-client-expiry-mechanism-s490`.
+  `g-session-client-expiry-mechanism-s490`.~~ *(the channel is ruled S490 — next bullet; what the ruling leaves
+  stays ⚑ OPEN there.)*
+- **How the client learns — BOTH signals (S490).** A client call of a server function (§19.9.10) **meets an ended
+  session** when the page's `@session` projection reads signed in at the call and the server answers the call
+  with the compiler-generated authentication refusal — not the callee's own `fail` envelope (§19.9.1). An
+  idle-expired session, a capped one, and one the browser no longer sends because its cookie's `Max-Age` ran out all
+  reach the server as no live session, and all are refused so. **That refusal of a server-function call is a `401`,
+  not §52.13's redirect to `loginRedirect=`:** a stub's `fetch` follows a redirect, decodes the login page as data and
+  fails `Malformed` (§19.9.10; §41.23 rule 3 states the same of a reply), which the client cannot tell from any other
+  bad answer — so a server-function route under `auth="required"` answers a request with no live session as the
+  §52.15.2 data-route gate does, `401` with no application data, and §52.13's redirect stays the answer to a
+  document request *(lane reading, owner veto — the ruled signal is not observable through a followed redirect;
+  §52.15.2 is the precedent, "NOT a 302 redirect — it is a data route, not a navigation")*. When a call meets an
+  ended session the client runtime SHALL do both:
+  1. **The call fails with a typed failure: `ServerCallError.Refused(401)`** (§19.9.10) — through the callee's
+     `Transport(t: ServerCallError)` wrapper when it is declared `!`, as `Transport` alone when it is not, and so
+     on to the call's `!{}` handler, `match` or `?`, as every client call's failure does. No new variant and no new
+     §34 code: §19.9.10 already classifies *"an authentication or CSRF rejection by the generated middleware"* as
+     kind 2, `Refused(status)` for a 4xx, and keeps its variant set closed so that an exhaustive `match t` does not
+     break — which a session-only variant would do to every program that matches one. *(Why reuse: the ruling asks
+     for "a typed failure"; `Refused(401)` is one, it is the failure §19.9.10 already gives this response, and a
+     variant minted for expiry would be a second spelling of one wire answer.)*
+  2. **`@session` flips to signed-out:** the projection reads as it reads for a page with no session — `isAuth`
+     false, `userId` and `role` `not` — and every reader of `@session` updates as after any cell write (§6). The
+     flip happens **before** the failed call's handler runs, so a handler that reads `@session` sees the signed-out
+     state *(lane reading, owner veto — the ruling says "both", not the order)*.
+
+  A 401 that is the callee's own `fail` envelope (a declared variant with `httpStatus(401)`) is the program's
+  answer, not the auth gate's, and does neither. A 403 is not a session end (the session is live and refused) and
+  does neither. **PERMANENT** (the ruling states no interim).
+
+  **⚑ OPEN — not decided by the ruling** (gap `g-session-expiry-client-open-questions-s490`, ruling-gated):
+  - **Expiry vs logout.** Under the text above the program **cannot** tell an expired session from one ended
+    elsewhere — a logout in another tab (`session.destroy()`, the `/_scrml/session/destroy` route) or a session
+    revoked on the server: each answers the next call with the same `Refused(401)` and the same flip. The ruling
+    does not say whether the program SHALL be able to tell them apart, and this section does not decide it. (If it
+    SHALL, §19.9.10 admits a compiler-added variant — *"the compiler MAY add additional variants in future
+    versions"* — or the projection could carry a reason; both are owner choices.)
+  - **A call that needs no session.** A server function with no auth requirement is served for a request with no
+    live session as for any anonymous caller, so it does not meet the ended session in the sense above: it
+    succeeds and nothing flips. Whether such a call SHALL also flip `@session` (its response would have to say the
+    request was anonymous) is not decided.
+  - **Learning before the next request.** The session cookie is `HttpOnly`, so the page cannot read its
+    `Max-Age`; whether the projection carries an expiry time the client acts on (flipping at the deadline) is not
+    decided.
+  - **A document request.** The §52.13 document gate redirects an anonymous navigation under
+    `<program auth="required">` (§40.2); whether that redirect carries an expired-session signal is not decided.
+
+  > **Provenance:** ruling:user-voice-scrml.md-S490-session-expiry-client-both — the PA's item 1, *"B3 mechanism —
+  > how the client learns its session ended: the `@session` value flips, a typed failure on the call, or both. Rec:
+  > both."*; the owner, verbatim: *"your recs. go"*; the ruling: *"on session expiry the client sees BOTH — the
+  > `@session` value flips to signed-out AND the call that met the expired session returns a typed failure"*.
+  > **supersedes:** the struck ⚑ OPEN sentence above (its channel half). **Direction of change:** semantics-changed
+  > at run time on the client (a page whose call meets an ended session now reads signed-out, where it kept reading
+  > signed in), and on the server for a server-function route under `auth="required"` (its refusal is a `401`
+  > where impl#1 answers a `302`); no source is newly rejected or accepted. **Lane readings (owner veto):** the failure is the existing
+  > `Refused(401)` (the ruling asks for "a typed failure", not a new one); "met the expired session" read as "answered
+  > by the auth gate's 401 while `@session` read signed in" (the server cannot tell an expired session from no
+  > session once the browser drops the cookie); a server-function route's auth refusal is a `401`, not §52.13's
+  > redirect (the §52.15.2 data-route rule; §52.13 carries a matching note); the flip precedes the handler.
+  > **Implementation:** neither implementation builds it — impl#1 builds no §19.9.10 `ServerCallError` (it emits
+  > `CpsError`), and its per-route auth check (`emit-server.ts` `_scrml_auth_check`) answers a server-function call
+  > with no live session with a `302` to `loginRedirect=`; the bootstrap has no session surface
+  > (`E-BOOTSTRAP-UNSUPPORTED`). Gap `g-session-client-expiry-mechanism-s490` (open, impl owed).
 - *(lane reading, owner veto)* `sessionMaxLifetime=` is a **session attribute** in the senses §4.12.2
   (`E-PROGRAM-NESTED-SESSION`) and `E-MW-008` use the term; their §34 rows name `sessionExpiry=` and
   `session-secure=` and are not amended until that reading is confirmed.
@@ -33022,7 +33129,7 @@ refusal SHALL land before or with `stdlib/reply/index.scrml` (gap `g-impl1-reply
 | ~~E-MARKUP-003~~ | §24.1 | **Retired 2026-07-16 (S263).** Unknown-attribute-on-known-HTML-element is owned by **E-HTML-001** (§24.2, aspirational — VP-1 deliberately passes plain-HTML attributes through). The dead impl squatter (`validateMarkupAttributes`, `type-system.ts`) that carried this code would false-fire on scrml's own `if`/`else`/`each` directives (176 corpus files). Audit: `scrml-support/docs/audits/emarkup-ctx-reconciliation-2026-07-16.md`. | — |
 | E-MU-001 | §35 | Must-use: return value of `!` function not captured | Error |
 | E-PA-002 | §11.3 | Protect analyzer: invalid `protect=` syntax | Error |
-| E-PARSE-001 | §4, §7.2.2, §7.3.2 | Parse error: unexpected token in block structure. Includes a function parameter default that is not one expression (`k = "a" foo`, `k = 1 2` — the message names the parameter and the left-over text; s466, emitted by `compiler/src/codegen/emit-logic.ts` `emitParamDefault`). Includes a line at the arm level of a `match { … }` body that forms no arm (§7.2.2 "Arm heads") — e.g. the line after `.A :> return` (dpa-068 D8; impl#1, S462; that limb emitted at `compiler/src/ast-builder.js` `reportOrphanArmLines` and `markLeaveArms`.) Includes (impl#1, S469 — the §18.2 comma list) a `,` in an arm list that separates nothing — a leading `,`, a doubled `,,`, or a comma sequence left in an arm body (`.A :> f(x), 2`, never a JS comma operator) — in a `match` (`compiler/src/ast-builder.js` `_parseRecursiveBodyInner`; expression position: `compiler/src/codegen/emit-expr.ts` `emitMatchExpr`), a `!{}` handler (`parseErrorTokens`) or an engine message-arm list (`compiler/src/symbol-table.ts`, from `parseMessageArms`' `strayArmCommas`). Includes a malformed escape in a display-text literal (§4.18.3, RULED S444) and in a quoted attribute or declaration value — a `\` followed by any character but `"`, `\` or `${` (§5.2, §66.2.4; ruling:user-voice-scrml.md-S482-quoted-value-escapes-catalog; bootstrap `compiler/self-host-v2/parse.scrml` `parseQuoted`). | Error |
+| E-PARSE-001 | §4, §7.2, §7.2.2, §7.3.2 | Parse error: unexpected token in block structure. Includes a function parameter default that is not one expression (`k = "a" foo`, `k = 1 2` — the message names the parameter and the left-over text; s466, emitted by `compiler/src/codegen/emit-logic.ts` `emitParamDefault`). Includes a line at the arm level of a `match { … }` body that forms no arm (§7.2.2 "Arm heads") — e.g. the line after `.A :> return` (dpa-068 D8; impl#1, S462; that limb emitted at `compiler/src/ast-builder.js` `reportOrphanArmLines` and `markLeaveArms`.) Includes (impl#1, S469 — the §18.2 comma list) a `,` in an arm list that separates nothing — a leading `,`, a doubled `,,`, or a comma sequence left in an arm body (`.A :> f(x), 2`, never a JS comma operator) — in a `match` (`compiler/src/ast-builder.js` `_parseRecursiveBodyInner`; expression position: `compiler/src/codegen/emit-expr.ts` `emitMatchExpr`), a `!{}` handler (`parseErrorTokens`) or an engine message-arm list (`compiler/src/symbol-table.ts`, from `parseMessageArms`' `strayArmCommas`). Includes a malformed escape in a display-text literal (§4.18.3, RULED S444) and in a quoted attribute or declaration value — a `\` followed by any character but `"`, `\` or `${` (§5.2, §66.2.4; ruling:user-voice-scrml.md-S482-quoted-value-escapes-catalog; bootstrap `compiler/self-host-v2/parse.scrml` `parseQuoted`). Includes (S490) a malformed escape in a quoted LOGIC string (`"…"` / `'…'`, a template slot's string included) — a sequence strict-mode JavaScript rejects: `\x` without two hex digits, a `\u` that is not `\uHHHH` or `\u{H…}` up to `10FFFF`, a legacy octal escape (`\1`–`\7`, `\0` before a decimal digit), `\8`, `\9` (§7.2; ruling:user-voice-scrml.md-S490-logic-escape-malformed-code — the existing quoted-value escape code reused, none minted). Every other `\` + character in a logic string is that character and is not reported (§7.2, ruling:user-voice-scrml.md-S490-logic-string-escapes-js); a backtick template's text keeps `E-PARSE-TEMPLATE`. That limb is **not yet emitted by either implementation** (gaps `g-impl1-logic-string-malformed-escape-unreported-s490`, `g-boot-logic-string-malformed-escape-unreported-s490`; conformance `parse-syntax/logic-string-malformed-escape-neg`, `parse-syntax/logic-string-legacy-octal-escape-neg`). | Error |
 | E-PARSE-002 | §4 | Parse error: unterminated block | Error |
 | E-SCRIPT-001 | §4.17 | `<script>` element in scrml source. scrml does not admit `<script>` at all (§4.17 companion considerations) — scrml logic lives in logic-context `${...}` (§7) and genuine foreign JS has the `_{...}` foreign-code block (§23). The symmetric twin of `<style>` → `E-STYLE-001` (§9): both are element-level rejections at the block-splitter level, both recover by scanning past the matching close tag (case-insensitive) or to EOF so the rejected body does not cascade. Tag-name match is EXACT, not a prefix — `<noscript>` is unaffected. **Source-side only:** the emitter's own `<script src="scrml-runtime.<hash>.js">` / `<script src="<page>.client.js">` tags are produced downstream of the block splitter and are never subject to this check. (Added S277 — closes the gap where a `<script>` element compiled clean and its body reached the emitted document verbatim; the pre-S277 §4.17 claim that `<script>` was a `W-LINT-018` Ghost-Pattern surface was false. Emitted at `compiler/src/block-splitter.js`.) S462: rejected at EVERY position markup is parsed or built, raw content included (§4.17 S462 amendment) — emitted also by the AST builder's structural check, component expansion and the codegen backstop. | Error |
 | ~~E-STATE-004~~ | §6 | **Retired 2026-07-16 (S263).** Unknown-attr-on-user-state-type never fired (dead `validateMarkupAttributes` — the caller-guard reads `n.name`, always `undefined`) and un-gating would false-fire on valid scrml-special attributes (`capabilities=`, `log=`, `cors=`) by consulting the html-elements registry instead of the authoritative VP-1 surface — reddening a valid-clean conformance case. Not viable 1.0 surface as written (bryan-ruled retire, S261). Whether V1 validates state-type attribute names at all — and if so under which code (folding into the VP-1 / E-ATTR family) — is deferred to v1.next. Audit: `scrml-support/docs/audits/emarkup-ctx-reconciliation-2026-07-16.md`. | — |
@@ -48707,7 +48814,11 @@ exactly three literal values:
 
 - `auth="required"` — every request to this scope SHALL be authenticated;
   unauthenticated requests are redirected to `loginRedirect=` (default
-  `/login`).
+  `/login`). *(S490: a request to a server-function route is a data request, not a
+  navigation — it is answered `401`, as §52.15.2's `/__serverLoad` gate answers, so the
+  client's call fails `ServerCallError.Refused(401)` and its `@session` flips (§20.5.1
+  "How the client learns", ruling:user-voice-scrml.md-S490-session-expiry-client-both;
+  lane reading, owner veto). The redirect is the answer to a document request.)*
 - `auth="optional"` — authentication is checked but not required; the
   request proceeds either way and `getCurrentUser()` returns `not` (§42) when
   no session is present.

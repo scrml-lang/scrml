@@ -5169,19 +5169,20 @@ function checkOpaqueFnWrites(raw: string, scopeChain: ScopeChain, shadow: Readon
     const declared = new Set<string>();
     const writes: string[] = [];
     const rootOf = (n: any): string => { while (n && n.type === "MemberExpression") n = n.object; return n && n.type === "Identifier" ? n.name : ""; };
-    const declare = (p: any): void => {
+    // Not named `declare`: Bun 1.3.x erases a `declare(...)` statement from a .ts file (s491-no-declare-statement.test.js).
+    const declareName = (p: any): void => {
       if (!p) return;
       if (p.type === "Identifier") declared.add(p.name);
-      else if (p.type === "ObjectPattern") for (const q of p.properties) declare(q.type === "RestElement" ? q.argument : q.value);
-      else if (p.type === "ArrayPattern") for (const q of p.elements) declare(q);
-      else if (p.type === "AssignmentPattern") declare(p.left);
-      else if (p.type === "RestElement") declare(p.argument);
+      else if (p.type === "ObjectPattern") for (const q of p.properties) declareName(q.type === "RestElement" ? q.argument : q.value);
+      else if (p.type === "ArrayPattern") for (const q of p.elements) declareName(q);
+      else if (p.type === "AssignmentPattern") declareName(p.left);
+      else if (p.type === "RestElement") declareName(p.argument);
     };
     const walk = (n: any): void => {
       if (!n || typeof n.type !== "string") return;
-      if (n.type === "VariableDeclarator") declare(n.id);
+      if (n.type === "VariableDeclarator") declareName(n.id);
       if (n.type === "FunctionDeclaration" && n.id) declared.add(n.id.name);
-      if (Array.isArray(n.params)) for (const p of n.params) declare(p);
+      if (Array.isArray(n.params)) for (const p of n.params) declareName(p);
       if (n.type === "AssignmentExpression") writes.push(rootOf(n.left));
       if (n.type === "UpdateExpression") writes.push(rootOf(n.argument));
       if (n.type === "CallExpression" && n.callee && n.callee.type === "MemberExpression" && !n.callee.computed) {
@@ -21543,7 +21544,8 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
       `or bind the payload first (\`.Variant(x) :> x == …\`, §18.7).`,
       span));
   };
-  const declare = (ov: EnumReadOverlay, name: unknown, t: ResolvedType | null): void => {
+  // Not named `declare`: Bun 1.3.x erases a `declare(...)` statement from a .ts file (s491-no-declare-statement.test.js).
+  const declareName = (ov: EnumReadOverlay, name: unknown, t: ResolvedType | null): void => {
     if (typeof name === "string" && name !== "") { ov.vars.set(name, { t, quiet: false }); return; }
     if (isDestructurePattern(name)) {
       // A destructuring binds each name with the type of the part it takes (a tape's element, a
@@ -21619,7 +21621,7 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
       ((Array.isArray(f.params) ? f.params : []) as Array<Record<string, unknown>>).forEach((p, i) => {
         if (!p || typeof p !== "object") return;
         if (p.defaultValue && typeof p.defaultValue === "object") walk(p.defaultValue, ov);
-        declare(c, p.name, annotType(p.typeAnnotation) ?? types[i] ?? null);
+        declareName(c, p.name, annotType(p.typeAnnotation) ?? types[i] ?? null);
       });
       const body = f.body as { kind?: string; value?: unknown; stmts?: unknown } | undefined;
       if (body && typeof body === "object") inFn(() => walk(body.kind === "expr" ? body.value : body.stmts ?? body, c));
@@ -21784,7 +21786,7 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
         for (const p of (Array.isArray(n.params) ? n.params : []) as Array<Record<string, unknown>>) {
           if (!p || typeof p !== "object") continue;
           if (p.defaultValue && typeof p.defaultValue === "object") walk(p.defaultValue, ov);
-          declare(c, p.name, annotType(p.typeAnnotation));
+          declareName(c, p.name, annotType(p.typeAnnotation));
         }
         const body = n.body as { kind?: string; value?: unknown; stmts?: unknown } | undefined;
         if (body && typeof body === "object") inFn(() => walk(body.kind === "expr" ? body.value : body.stmts ?? body, c));
@@ -21800,7 +21802,7 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
         for (const p of (Array.isArray(n.params) ? n.params : []) as unknown[]) {
           const nm = typeof p === "string" ? p : (p as { name?: unknown } | null)?.name;
           if (typeof nm === "string") for (const b of boundNamesOf(nm)) c.vars.set(b, { t: null, quiet: false });
-          else declare(c, nm, null);
+          else declareName(c, nm, null);
         }
         inFn(() => walk(result, c));
         return;
@@ -21812,7 +21814,7 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
         guardArms(n.arms, guardEnumOf(recv), ov);
         env.handledGuards.add(n);
         // A guarded declaration binds its name after the handler.
-        if (g && (g.kind === "const-decl" || g.kind === "let-decl") && ov) declare(ov as EnumReadOverlay, g.name, null);
+        if (g && (g.kind === "const-decl" || g.kind === "let-decl") && ov) declareName(ov as EnumReadOverlay, g.name, null);
         return;
       }
       case "const-decl":
@@ -21823,12 +21825,12 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
           if (key === "span" || key === "parent" || key.startsWith("__")) continue;
           walk(n[key], ov);
         }
-        if (ov) declare(ov, n.name, annotType(n.typeAnnotation) ?? enumReadTypeOf(n.initExpr ?? n.matchExpr, ov, lookup, env));
+        if (ov) declareName(ov, n.name, annotType(n.typeAnnotation) ?? enumReadTypeOf(n.initExpr ?? n.matchExpr, ov, lookup, env));
         return;
       }
       case "function-decl":
       case "fn-decl": {
-        if (ov) declare(ov, n.name, null);
+        if (ov) declareName(ov, n.name, null);
         const c = enumReadChild(ov);
         for (const p of (Array.isArray(n.params) ? n.params : []) as unknown[]) {
           if (typeof p === "string") { for (const b of boundNamesOf(p)) c.vars.set(b, { t: null, quiet: false }); continue; }
@@ -21837,7 +21839,7 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
           const nm = typeof po.name === "string" ? boundNamesOf(po.name) : null;
           if (nm && nm.length === 1) c.vars.set(nm[0], { t: annotType(po.typeAnnotation), quiet: false });
           else if (nm) for (const b of nm) c.vars.set(b, { t: null, quiet: false });
-          else declare(c, po.name, null);
+          else declareName(c, po.name, null);
         }
         inFn(() => walk(n.body, c));
         return;
@@ -21848,7 +21850,7 @@ function checkEnumReadsIn(root: unknown, span: Span, lookup: EnumReadLookup, err
         walk(iter, ov);
         walk(n.cStyleParts, ov);
         const c = enumReadChild(ov);
-        declare(c, n.variable, typeof n.variable === "string" ? enumReadElementOf(iter, ov, lookup, env) : null);
+        declareName(c, n.variable, typeof n.variable === "string" ? enumReadElementOf(iter, ov, lookup, env) : null);
         walk(n.body, c);
         return;
       }
@@ -29248,6 +29250,7 @@ function _ffGetAttrRawValue(
 
 /** Lazy-loaded BS + TAB handles (avoid a static codegen <-> type-system cycle). */
 let _letReparseHandles: {
+  unreadBodyErrors: (bs: unknown, bodyRaw: string, filePath: string, bodyName: string) => Array<{ code: string; baseMessage: string }>;
   splitBlocks: (filePath: string, source: string) => unknown;
   buildAST: (bs: unknown) => { ast?: { nodes?: unknown[] }; errors?: unknown[] };
 } | null = null;
@@ -29381,8 +29384,11 @@ function _loadLetReparseHandles(): NonNullable<typeof _letReparseHandles> {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const bsMod = require("./block-splitter.js") as { splitBlocks: (f: string, src: string) => unknown };
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const tabMod = require("./ast-builder.js") as { buildAST: (bs: unknown) => { ast?: { nodes?: unknown[] }; errors?: unknown[] } };
-  _letReparseHandles = { splitBlocks: bsMod.splitBlocks, buildAST: tabMod.buildAST };
+  const tabMod = require("./ast-builder.js") as {
+    buildAST: (bs: unknown) => { ast?: { nodes?: unknown[] }; errors?: unknown[] };
+    unreadBodyErrors: (bs: unknown, bodyRaw: string, filePath: string, bodyName: string) => Array<{ code: string; baseMessage: string }>;
+  };
+  _letReparseHandles = { splitBlocks: bsMod.splitBlocks, buildAST: tabMod.buildAST, unreadBodyErrors: tabMod.unreadBodyErrors };
   return _letReparseHandles;
 }
 
@@ -29402,6 +29408,9 @@ function _parseColumnLetArrow(
   // §4.17 (S462) — called once per `<script>` / `<style>` element the arrow body
   // holds (markup in an ATTRIBUTE value; decided on the re-parsed nodes).
   onRefusedElement?: (code: string) => void,
+  // S491 — called with the splitter's report when the body holds an element it cannot close
+  // (the author's cell markup would otherwise be replaced by the default render at exit 0).
+  onUnreadBody?: (code: string, message: string) => void,
 ): { rowBindingName: string; slotBody: unknown[] } | null {
   if (!rawLet || typeof rawLet !== "string") return null;
   // Match (<param>) => <body> OR bare <param> => <body>. The body is the
@@ -29421,8 +29430,10 @@ function _parseColumnLetArrow(
   // (caller default-renders) rather than re-parse a non-markup fragment.
   if (!body.startsWith("<")) return null;
   try {
-    const { splitBlocks, buildAST } = _loadLetReparseHandles();
+    const { splitBlocks, buildAST, unreadBodyErrors } = _loadLetReparseHandles();
     const bs = splitBlocks(filePath + "#col-let", body);
+    const unread = unreadBodyErrors(bs, body, filePath, "`:let` slot body")[0];
+    if (unread) onUnreadBody?.(unread.code, unread.baseMessage);
     const tab = buildAST(bs);
     if (onRefusedElement) {
       // The block splitter refuses at its own opener (its marker is not reported
@@ -31038,6 +31049,8 @@ function _processTableForNode(
           `${code}: ` + refusedElementMessage(code, code === "E-STYLE-001" ? "style" : "script", "in a `<column :let={…}>` slot body"),
           (colNode.span as Span | undefined) ?? span,
         ));
+      }, (code, message) => {
+        errors.push(new TSError(code, message, (colNode.span as Span | undefined) ?? span));
       });
       if (parsedLet) {
         rowBindingName = parsedLet.rowBindingName;

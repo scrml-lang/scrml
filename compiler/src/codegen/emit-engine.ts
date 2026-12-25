@@ -55,6 +55,7 @@ import { parseAfterDuration } from "./parse-after-duration.ts";
 import { nsName, nsCellKey, stripNsName } from "./chunk-namespace.ts";
 import { judgeDescriptorExpr, describeJudgeType } from "./emit-predicates.ts";
 import { CGError } from "./errors.ts";
+import { bindsToHostFunction } from "./utils.ts";
 import { colorAsyncActionBody, type ActiveClientAsync } from "./js-async-analysis.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { readShorthandBody, walkedArmBodyOrRefuse } from "../arm-body-reader.ts";
@@ -893,6 +894,19 @@ function parseEnumVariantFieldsForType(
     return out;
   }
   return null;
+}
+
+/**
+ * May a value of this enum be a payload variant (`{ variant, data }`) at run time? False only when the
+ * enum is declared in this file and no variant has a parameter list; an enum this file does not
+ * declare (imported) is assumed to have one.
+ */
+function enumMayCarryPayload(fileAST: any, typeName: string | null | undefined): boolean {
+  const typeDecls = fileAST?.typeDecls ?? fileAST?.ast?.typeDecls;
+  const decl = Array.isArray(typeDecls)
+    ? typeDecls.find((td: any) => td?.kind === "type-decl" && td.name === typeName && td.typeKind === "enum")
+    : null;
+  return typeof decl?.raw !== "string" || decl.raw.includes("(");
 }
 
 /**
@@ -3101,6 +3115,10 @@ export interface EngineBindingInfo {
   /** A5-7 Wave 2.3 — Compile-time-baked per-engine history-map const
    *  identifier (per §51.0.N). Always populated when `hasHistory === true`. */
   historyMapName?: string;
+  /** The variants of the `for=` enum; EMPTY when the enum is imported (its variants are not known here). */
+  variants?: string[];
+  /** Set by `lateEngineFacts`: `.advance` to a literal unknown variant keeps the plain, throwing member call. */
+  plainUnknownAdvance?: boolean;
 }
 
 /**
@@ -3126,6 +3144,7 @@ export function buildEngineBindingsMap(fileAST: unknown): Map<string, EngineBind
     out.set(meta.varName, {
       varName: meta.varName,
       forType: meta.forType,
+      variants: meta.variants,
       tableName: engineTransitionTableName(meta.varName),
       // B17.4: bind whether this engine has hooks for the write-guard emitter.
       // Lazy-evaluated via engineHasHooks (defined later in this file; the
@@ -3311,6 +3330,17 @@ export function collectEngineVarNames(fileAST: unknown): Set<string> {
 }
 
 /**
+ * The post-commit hook firing around an `.advance()` call. The wrapper is a sync function, so a value
+ * holding an `await` (a server call) is passed in rather than evaluated inside it.
+ */
+function hookFiringWrapper(varName: string, value: string, callWith: (value: string) => string): string {
+  const asArgument = bindsToHostFunction(value);
+  const [param, call, arg] = asArgument ? ["__scrml_engine_v", callWith("__scrml_engine_v"), value] : ["", callWith(value), ""];
+  const varKey = JSON.stringify(varName);
+  return `((${param}) => { const __scrml_engine_from = _scrml_reactive_get(${varKey}); const __scrml_engine_external = ${call}; if (__scrml_engine_external) ${engineHookFiringFunctionName(varName)}(__scrml_engine_from, _scrml_reactive_get(${varKey})); })(${arg})`;
+}
+
+/**
  * Emit the `.advance(.X)` runtime helper call for a known engine variable.
  *
  * Per §51.0.G (Move 13) — `@engineVar.advance(.X)` is intercepted; the C13
@@ -3420,18 +3450,13 @@ export function emitEngineAdvanceCall(
       historyRestoreArg = `, true`;
     }
   }
-  const baseCall = `_scrml_engine_advance(${JSON.stringify(varName)}, ${targetExpr}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg}${historyRestoreArg})`;
+  const callWith = (target: string) => `_scrml_engine_advance(${JSON.stringify(varName)}, ${target}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg}${historyRestoreArg})`;
   // B17.4 + A5-7 Wave 2.2 — when the engine has hooks, wrap with capture-pre +
   // hook-fire-post. The runtime helper returns `true` for external transitions,
   // `false` for internal — gate the post-commit hook fire on that boolean.
   // IIFE keeps the wrap valid in any expression position (statement, sub-expr,
   // arg position, etc.). Tree-shaken when hasHooks is false (or undefined).
-  if (hasHooks === true) {
-    const fnName = engineHookFiringFunctionName(varName);
-    const varKey = JSON.stringify(varName);
-    return `(() => { const __scrml_engine_from = _scrml_reactive_get(${varKey}); const __scrml_engine_external = ${baseCall}; if (__scrml_engine_external) ${fnName}(__scrml_engine_from, _scrml_reactive_get(${varKey})); })()`;
-  }
-  return baseCall;
+  return hasHooks === true ? hookFiringWrapper(varName, targetExpr, callWith) : callWith(targetExpr);
 }
 
 /**
@@ -3500,14 +3525,9 @@ export function emitEngineMessageDispatchCall(
     else historyArg = `, ${historyName}`;
   }
 
-  const baseCall = `_scrml_engine_dispatch_message(${JSON.stringify(varName)}, ${msgExpr}, ${armTableName}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg})`;
+  const callWith = (msg: string) => `_scrml_engine_dispatch_message(${JSON.stringify(varName)}, ${msg}, ${armTableName}, ${tableName}${timersArg}${idleArg}${internalArg}${historyArg})`;
 
-  if (hasHooks === true) {
-    const fnName = engineHookFiringFunctionName(varName);
-    const varKey = JSON.stringify(varName);
-    return `(() => { const __scrml_engine_from = _scrml_reactive_get(${varKey}); const __scrml_engine_external = ${baseCall}; if (__scrml_engine_external) ${fnName}(__scrml_engine_from, _scrml_reactive_get(${varKey})); })()`;
-  }
-  return baseCall;
+  return hasHooks === true ? hookFiringWrapper(varName, msgExpr, callWith) : callWith(msgExpr);
 }
 
 // ===========================================================================
@@ -4329,10 +4349,11 @@ export function emitCrossFileEngineMountsForFile(
  */
 // S469 — `owner` is the state-child (effect arm) or `<onTransition>` entry the body text
 // lives on: the key its one parse (engine-body-reader) is cached under.
+// `bindings` — the payload bindings of the state-child the hook is written in (§51.0.B.1).
 type EngineHookArm =
-  | { kind: "effect"; from: string; to: string; bodyRaw: string; owner?: any }
-  | { kind: "to"; from: string; to: string; bodyRaw: string; ifExprRaw: string | null; once: boolean; onceIdx: number | null; owner?: any }
-  | { kind: "from"; from: string; to: string; bodyRaw: string; ifExprRaw: string | null; once: boolean; onceIdx: number | null; owner?: any }
+  | { kind: "effect"; from: string; to: string; bodyRaw: string; owner?: any; bindings?: EngineStateChildEntry["payloadBindings"] }
+  | { kind: "to"; from: string; to: string; bodyRaw: string; ifExprRaw: string | null; once: boolean; onceIdx: number | null; owner?: any; bindings?: EngineStateChildEntry["payloadBindings"] }
+  | { kind: "from"; from: string; to: string; bodyRaw: string; ifExprRaw: string | null; once: boolean; onceIdx: number | null; owner?: any; bindings?: EngineStateChildEntry["payloadBindings"] }
   // §51.0.H (Bug-AB) — engine-DIRECT <onTransition from=.X to=.Y>: BOTH endpoints
   // explicit (no enclosing-state-child inference). Same predicate + body shape
   // as "to"/"from"; distinct kind only for the placement comment.
@@ -4378,6 +4399,7 @@ function collectEngineHooks(meta: EngineMetadata): EngineHookArm[] {
           to: child.rule.target,
           bodyRaw: child.effectRaw,
           owner: child,
+          bindings: child.payloadBindings,
         });
       }
       // else: B17.3 already fired E-ENGINE-EFFECT-AMBIGUOUS; defensive skip.
@@ -4404,6 +4426,7 @@ function collectEngineHooks(meta: EngineMetadata): EngineHookArm[] {
             once: entry.once === true,
             onceIdx,
             owner: entry,
+            bindings: child.payloadBindings,
           });
         } else if (typeof entry.from === "string" && entry.from.length > 0) {
           // TARGET-side handler: this state-child is the target. Inverts
@@ -4417,6 +4440,7 @@ function collectEngineHooks(meta: EngineMetadata): EngineHookArm[] {
             once: entry.once === true,
             onceIdx,
             owner: entry,
+            bindings: child.payloadBindings,
           });
         }
         // else: B17.3 fired E-ONTRANSITION-NO-TARGET; defensive skip.
@@ -4507,6 +4531,26 @@ function rewriteHookExprText(raw: string): string {
   return rewriteExpr(raw);
 }
 
+/** What a hook needs to know of an engine whose enum may have payload variants. */
+interface HookPayloadInfo {
+  /** Variant name → declared field names; null when this file does not declare the enum. */
+  fields: Map<string, string[]> | null;
+}
+
+/** A composite state an engine is nested in (§51.0.Q.1), whose payload bindings its hooks see too. */
+interface EnclosingState {
+  /** The outer engine's cell, and the state-child of it that holds the inner engine. */
+  varName: string;
+  tag: string;
+  bindings: NonNullable<EngineStateChildEntry["payloadBindings"]>;
+  fields: string[] | null;
+}
+
+/** Does emitted text mention the identifier? (A mention in a string only binds a name nothing reads.) */
+function mentionsName(text: string, name: string): boolean {
+  return new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(text);
+}
+
 /**
  * Emit one hook arm. Returns an array of lines (no trailing newline).
  *
@@ -4554,10 +4598,14 @@ function emitHookArm(
   emitOpts: import("./emit-logic.ts").EmitLogicOpts = { boundary: "client" } as import("./emit-logic.ts").EmitLogicOpts,
   active?: ActiveClientAsync | null,
   seqVar: string | null = null,
+  payload: HookPayloadInfo | null = null,
+  enclosing: EnclosingState[] = [],
 ): string[] {
   const lines: string[] = [];
-  const fromKey = JSON.stringify(arm.from);
-  const toKey = JSON.stringify(arm.to);
+  // A payload variant's cell value is `{ variant, data }`: compare the tags the firing function took.
+  const edgeTest = payload
+    ? `_scrml_from_tag === ${JSON.stringify(arm.from)} && _scrml_to_tag === ${JSON.stringify(arm.to)}`
+    : `_scrml_from === ${JSON.stringify(arm.from)} && _scrml_to === ${JSON.stringify(arm.to)}`;
 
   // S469 (SECURITY, §19.4.3) — the body is a STATEMENT list, lowered from the one parse of
   // its text (engine-body-reader `readEngineBody`, cached on `arm.owner`) — the parse the
@@ -4583,7 +4631,15 @@ function emitHookArm(
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const logic = require("./emit-logic.ts") as { emitLogicBody: (nodes: any[], opts: any) => string[] };
-  const rawBodyLines = logic.emitLogicBody(stmts, { ...emitOpts, boundary: "client", insideFunctionBody: true });
+  const bindings = payload && arm.kind !== "direct" ? arm.bindings ?? [] : [];
+  const boundNames = [...bindings, ...enclosing.flatMap((e) => e.bindings)].map((b) => b.name);
+  const rawBodyLines = logic.emitLogicBody(stmts, {
+    ...emitOpts,
+    boundary: "client",
+    insideFunctionBody: true,
+    // a bound name is declared by the prelude below: `id = id + 1` assigns it
+    ...(boundNames.length > 0 ? { declaredNames: new Set([...(emitOpts.declaredNames ?? []), ...boundNames]) } : {}),
+  });
   // s470-await-residue (§13.8 (i)) — the hook body is an action body: its async calls are awaited
   // in place, in statement order, inside its own async scope (`colorAsyncActionBody`). The firing
   // function stays synchronous (the transition does not wait for the body).
@@ -4596,13 +4652,44 @@ function emitHookArm(
     // does not resume (the counter is declared at module scope by the firing function's emitter).
     seqVar,
   ).split("\n");
-  const body = (indent: string): void => { for (const l of bodyLines) lines.push(`${indent}${l}`); };
+  // §51.0.B.1 — the enclosing state-child's payload bindings are in scope in its hooks. A `from=` hook
+  // sits in the state being ENTERED, the others in the state being LEFT. Only the names used are bound.
+  const [ownerTag, ownerValue] = arm.kind === "from" ? [arm.to, "_scrml_to"] : [arm.from, "_scrml_from"];
+  // The payload of a composite state the engine is nested in comes from the outer engine's cell as it is
+  // when the hook fires, null when that engine has left the state. The nearest binding of a name wins.
+  const bindingPrelude = (used: string): string[] => {
+    const seen = new Set(["_"]);
+    const bind = (from: typeof bindings, fields: string[] | null, source: string): string[] =>
+      emitPayloadBindingPrelude(from, fields, source)
+        .filter((_, i) => {
+          const { name } = from[i]!;
+          return !seen.has(name) && !!seen.add(name) && mentionsName(used, name);
+        })
+        .map((l) => l.replace(/^var /, "let "));
+    const out = bind(bindings, payload?.fields?.get(ownerTag) ?? null, `${ownerValue}.data`);
+    enclosing.forEach((e, i) => {
+      const lets = bind(e.bindings, e.fields, `_scrml_outer_${i}`);
+      if (lets.length === 0) return;
+      const cell = `_scrml_reactive_get(${JSON.stringify(e.varName)})`;
+      out.push(`const _scrml_outer_${i} = _scrml_engine_variant_tag(${cell}) === ${JSON.stringify(e.tag)} ? ${cell}.data : null;`, ...lets);
+    });
+    return out;
+  };
+  const bodyText = bodyLines.join("\n");
+  // In a block of its own when names are bound, so the body may declare the same name again.
+  const body = (indent: string, bound = false): void => {
+    if (bound) lines.push(`${indent}{`);
+    for (const l of bodyLines) lines.push(`${indent}${bound ? "  " : ""}${l}`);
+    if (bound) lines.push(`${indent}}`);
+  };
 
   // For effect arms there is no once / if=expr (Form 1 has no such attrs).
   if (arm.kind === "effect") {
-    lines.push(`  if (_scrml_from === ${fromKey} && _scrml_to === ${toKey}) {`);
+    const prelude = bindingPrelude(bodyText);
+    lines.push(`  if (${edgeTest}) {`);
     lines.push(`    // §51.0.H effect= body for state-child .${arm.from} → .${arm.to}`);
-    body("    ");
+    for (const l of prelude) lines.push(`    ${l}`);
+    body("    ", prelude.length > 0);
     lines.push(`  }`);
     return lines;
   }
@@ -4650,8 +4737,10 @@ function emitHookArm(
       ? `<onTransition from=.${arm.from}> in .${arm.to}`
       : `<onTransition from=.${arm.from} to=.${arm.to}> (engine-direct)`;
 
-  lines.push(`  if (_scrml_from === ${fromKey} && _scrml_to === ${toKey}) {`);
+  const prelude = bindingPrelude(`${bodyText}\n${ifExprText}`);
+  lines.push(`  if (${edgeTest}) {`);
   lines.push(`    // §51.0.H ${placement}`);
+  for (const l of prelude) lines.push(`    ${l}`);
 
   if (hasOnce && hasIfExpr) {
     const flag = engineOnceFlagName(varName, arm.onceIdx!);
@@ -4670,7 +4759,7 @@ function emitHookArm(
     body("      ");
     lines.push(`    }`);
   } else {
-    body("    ");
+    body("    ", prelude.length > 0);
   }
 
   lines.push(`  }`);
@@ -4706,6 +4795,8 @@ export function emitEngineHookFiringFunction(
   meta: EngineMetadata,
   emitOpts?: import("./emit-logic.ts").EmitLogicOpts,
   active?: ActiveClientAsync | null,
+  payload: HookPayloadInfo | null = null,
+  enclosing: EnclosingState[] = [],
 ): string[] {
   const arms = collectEngineHooks(meta);
   if (arms.length === 0) return [];
@@ -4716,7 +4807,7 @@ export function emitEngineHookFiringFunction(
 
   // Module-scope once-flag declarations (one per once-arm).
   for (const arm of arms) {
-    if ((arm.kind === "to" || arm.kind === "from") && arm.once && arm.onceIdx !== null) {
+    if (arm.kind !== "effect" && arm.once && arm.onceIdx !== null) {
       const flag = engineOnceFlagName(varName, arm.onceIdx);
       lines.push(`// §51.0.H once-flag for engine ${varName} (engine-wide ordinal ${arm.onceIdx})`);
       lines.push(`let ${flag} = false;`);
@@ -4730,7 +4821,7 @@ export function emitEngineHookFiringFunction(
   const seqDecls: string[] = [];
   arms.forEach((arm, i) => {
     const seqVar = `${fnName}_run_${i}`;
-    const armLines = emitHookArm(arm, varName, emitOpts, active, seqVar);
+    const armLines = emitHookArm(arm, varName, emitOpts, active, seqVar, payload, enclosing);
     if (armLines.some((l) => l.includes(`++${seqVar}`))) seqDecls.push(`let ${seqVar} = 0;`);
     armBlocks.push(armLines);
   });
@@ -4741,6 +4832,11 @@ export function emitEngineHookFiringFunction(
 
   lines.push(`// §51.0.H hook-firing function for engine ${varName} (${meta.forType})`);
   lines.push(`function ${fnName}(_scrml_from, _scrml_to) {`);
+  if (payload) {
+    lines.push(`  const _scrml_from_tag = _scrml_engine_variant_tag(_scrml_from), _scrml_to_tag = _scrml_engine_variant_tag(_scrml_to);`);
+    // A derived engine recomputes to a new object for the same variant: not a transition (§51.0.F.1).
+    lines.push(`  if (_scrml_from_tag === _scrml_to_tag) return;`);
+  }
 
   for (const armLines of armBlocks) {
     for (const l of armLines) lines.push(l);
@@ -5006,12 +5102,13 @@ export function emitEngineHookFiringFunctionsForFile(fileAST: any, active?: Acti
   // opts, so an engine write inside one routes through the transition machinery like the
   // opener effect's and a message arm's.
   const emitOpts = fileEngineEmitOpts(fileAST);
+  const enclosing = collectEnclosingStates(fileAST);
 
   // Non-derived engines (C12-scope).
   for (const decl of collectC12EngineDecls(fileAST)) {
     const meta = decl._record?.engineMeta;
     if (!meta) continue;
-    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active);
+    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active, hookPayloadInfo(fileAST, meta), enclosing.get(meta.varName));
     if (fnLines.length === 0) continue;
     if (lines.length > 0) lines.push("");
     for (const l of fnLines) lines.push(l);
@@ -5021,13 +5118,55 @@ export function emitEngineHookFiringFunctionsForFile(fileAST: any, active?: Acti
   for (const decl of collectC14DerivedEngineDecls(fileAST)) {
     const meta = decl._record?.engineMeta;
     if (!meta) continue;
-    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active);
+    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active, hookPayloadInfo(fileAST, meta), enclosing.get(meta.varName));
     if (fnLines.length === 0) continue;
     if (lines.length > 0) lines.push("");
     for (const l of fnLines) lines.push(l);
   }
 
   return lines;
+}
+
+/** Engine cell → the composite states it is nested in, innermost first. Engines nested in none are absent. */
+function collectEnclosingStates(fileAST: any): Map<string, EnclosingState[]> {
+  const parent = new Map<string, EnclosingState>();
+  for (const decl of [...collectC12EngineDecls(fileAST), ...collectC14DerivedEngineDecls(fileAST)]) {
+    const meta = decl._record?.engineMeta;
+    if (!meta) continue;
+    const fields = parseEnumVariantFieldsForType(fileAST, meta.forType);
+    for (const body of (decl as { bodyChildren?: any[] }).bodyChildren ?? []) {
+      const child = meta.stateChildren?.find((c) => c.tag === body?.tag);
+      if (!child) continue;
+      const state = { varName: meta.varName, tag: child.tag, bindings: child.payloadBindings ?? [], fields: fields?.get(child.tag) ?? null };
+      const seen = new Set<object>();
+      // Every engine directly in this state, at any markup depth; one nested deeper has a nearer parent.
+      const visit = (node: any): void => {
+        if (!node || typeof node !== "object" || seen.has(node)) return;
+        seen.add(node);
+        if (node.kind === "engine-decl") {
+          const inner = node._record?.engineMeta?.varName;
+          if (typeof inner === "string" && inner !== meta.varName) parent.set(inner, state);
+          return;
+        }
+        for (const key of Object.keys(node)) if (key !== "span" && key !== "_record") visit(node[key]);
+      };
+      visit(body);
+    }
+  }
+  const out = new Map<string, EnclosingState[]>();
+  for (const inner of parent.keys()) {
+    const chain: EnclosingState[] = [];
+    for (let e = parent.get(inner); e && !chain.includes(e); e = parent.get(e.varName)) chain.push(e);
+    out.set(inner, chain);
+  }
+  return out;
+}
+
+/** Null for an engine whose values are always bare tags: its hooks compare the values directly. */
+function hookPayloadInfo(fileAST: any, meta: EngineMetadata): HookPayloadInfo | null {
+  return enumMayCarryPayload(fileAST, meta.forType)
+    ? { fields: parseEnumVariantFieldsForType(fileAST, meta.forType) }
+    : null;
 }
 
 /**
