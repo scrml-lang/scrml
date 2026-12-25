@@ -247,6 +247,8 @@ describe("r1 MED-1 — a generator's head is read by its structure; a head with 
     whole("function* g()! -> E { yield 1; }");
     whole("function* g(a: int = {x: 1}.x) { yield a; }");
     whole("function* g() -> int { yield 1; }");
+    // a `server function*`'s author route (§37.3) is part of its head
+    whole("server function* g() route=\"/events/stream\" { yield 1; }");
     // no type written: the `{` after `->` is the body (read as parseFnDecl reads a missing type)
     whole("function* g() -> { yield 1; }");
   });

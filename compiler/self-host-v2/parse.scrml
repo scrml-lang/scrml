@@ -12266,9 +12266,10 @@ ${
 
     // s490-parse-hygiene-r1 (#2423 review MED-1) — THE GENERATOR'S EXTENT, READ BY ITS STRUCTURE. A
     // generator is a function declaration (§37, §7.3): `function* name ( params ) [! E | ! -> E]
-    // [-> T] { body }`. Its head is read token by token as parseFnDecl reads one — the name, the
-    // balanced parameter list `( … )`, an optional `!` error type and `->` return type (a `:` type
-    // too: parseFnDecl's named E-PARSE-FN spelling, inside the refused span) — and then the body's
+    // [-> T] [route="/path"] { body }`. Its head is read token by token as parseFnDecl reads one — the
+    // name, the balanced parameter list `( … )`, an optional `!` error type and `->` return type (a `:`
+    // type too: parseFnDecl's named E-PARSE-FN spelling, inside the refused span), a `server
+    // function*`'s author route `route="/path"` (§37.3; genRouteAttr) — and then the body's
     // `{` is REQUIRED right there. "The first depth-0 `{` after the head" is not the body: with no
     // body written (`function* g()⏎function ok() { … }`, `function* g()⏎if (…) { … }`) that `{` is
     // the NEXT construct's, and taking it swallowed that construct whole (its errors with it). So a
@@ -12286,7 +12287,7 @@ ${
         if (!isP(t, "(")) return { end: t.i, closed: false };
         const pl: RefusedEnd = refusedEnd(t, t.i, "(");
         if (!pl.closed) return pl;
-        t = tpAtTok(t, pl.end);
+        t = genRouteAttr(tpAtTok(t, pl.end));
         if (isP(t, "!")) {
             t = adv(t);
             let et: RefusedEnd = { end: t.i, closed: true };
@@ -12307,9 +12308,17 @@ ${
             rt = genTypeEnd(adv(t));
         }
         if (!rt.closed) return rt;
-        t = tpAtTok(t, rt.end);
+        t = genRouteAttr(tpAtTok(t, rt.end));
         if (!isP(t, "{")) return { end: t.i, closed: false };
         return refusedEnd(t, t.i, "{");
+    }
+
+    // A `server function*`'s author-declared endpoint, `route="/path"` (§37.3, §12.3's foreign-facing
+    // carve-out: `server function* fspDeltas() route="/fsp/deltas" { … }`), written in the head before
+    // the body — the word `route`, `=` and a string, part of the head's structure.
+    fn genRouteAttr(tp: TP) -> TP {
+        if (isWord(tp, "route") && isP(adv(tp), "=") && peekAt(tp, 2).cls == TC.Str) return advN(tp, 3);
+        return tp;
     }
 
     // A type in a generator's head, read as parseFnDecl reads it (parseType) — but at a `{`: one that
