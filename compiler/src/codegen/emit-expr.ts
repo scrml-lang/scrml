@@ -827,9 +827,9 @@ function extractAdvanceBareVariantName(arg: any): string | null {
  *  conditional one, naming no variant of the engine's enum. */
 function isUnknownVariantTarget(
   target: any,
-  engine: { forType: string; variants?: string[] } | null | undefined,
+  engine: { forType: string; variants?: string[]; plainUnknownAdvance?: boolean } | null | undefined,
 ): boolean {
-  if (!engine?.variants?.length) return false;
+  if (!engine?.plainUnknownAdvance || !engine.variants?.length) return false;
   if (target?.kind === "ternary") {
     return isUnknownVariantTarget(target.consequent, engine) || isUnknownVariantTarget(target.alternate, engine);
   }
@@ -4056,8 +4056,8 @@ function emitCall(node: CallExpr, ctx: EmitExprContext): string {
           );
         }
       }
-      // s491 — a literal variant the enum lacks (the typer does not reach every handler position) keeps
-      // the plain member call, which throws: under `rule=*` the checked call would commit it.
+      // s491 — where `.advance` used to be a plain member call (`lateEngineFacts`), a literal variant the
+      // enum lacks keeps that call, which throws: under `rule=*` the checked call would commit it.
       if (isUnknownVariantTarget(arg0, ctx.engineBindings?.get(bareName))) {
         return `${emitExpr(node.callee, ctx)}(${emitExpr(node.args[0] as any, ctx)})`;
       }

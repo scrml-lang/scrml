@@ -117,7 +117,7 @@ export function checkEngineWritesInText(js: string, ctx: EmitExprContext): strin
     const engine = engines?.get(name);
     const inner = historyInner(call.arguments[0]);
     const target = inner ?? call.arguments[0];
-    if (engine?.variants && namesUnknownVariant(target, engine)) return;
+    if (engine?.variants?.length && namesUnknownVariant(target, engine)) return;
     const lowered = emitEngineAdvanceCall(
       name, VALUE, has(ctx.enginesWithHooks, name), has(ctx.enginesWithOnTimeout, name), has(ctx.enginesWithIdleWatchdog, name),
       has(ctx.enginesWithInternalRules, name), has(ctx.enginesWithHistory, name), inner !== null,

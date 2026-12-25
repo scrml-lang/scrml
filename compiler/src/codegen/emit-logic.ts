@@ -1,7 +1,7 @@
 import { commentText } from "./comment-text.ts";
 import { genVar, markTransportGuard } from "./var-counter.ts";
 import { fallbackSqlHandle } from "./sql-handle-name.ts";
-import { paramName, paramSignature, type ParamLike } from "./utils.ts";
+import { lateEngineFacts, paramName, paramSignature, type ParamLike } from "./utils.ts";
 import { nsId } from "./chunk-namespace.ts";
 import { extractSqlParams, rewriteTildeRef, buildTaggedTemplate, protectTagSqlResult, boolCoerceSqlResult, _lowerTenantForQuery } from "./rewrite.js";
 import { emitExpr, emitFnValueParams, emitExprField, emitExprFromText, emitConditionField, arrowBodyNeedsParens, arrowBodyStringNeedsParens, isStdlibAsyncCallee, recordExprGuardError, asyncNameFactsOf, type EmitExprContext } from "./emit-expr.ts";
@@ -4610,7 +4610,7 @@ function _emitLogicNode(node: any, opts: EmitLogicOpts): string {
       }
       // s427-lift-body-lowering — a logic block inside the lifted markup resolves
       // keywordless assignments against THIS scope's declared names.
-      return emitLiftExpr(node, { engineCtx: buildLiftEngineCtxFromExtras(opts), ...(opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {}) });
+      return emitLiftExpr(node, { engineCtx: buildLiftEngineCtxFromExtras(lateEngineFacts(opts)), ...(opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {}) });
     }
 
     case "foreign": {

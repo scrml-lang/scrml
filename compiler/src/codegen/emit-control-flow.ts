@@ -12,6 +12,7 @@ import { serverArmBlockStatements, serverArmExprNode } from "./arm-structure.ts"
 import { iterableHasReactiveRefs, forBodyLiftsMarkup, type FunctionBodyRegistry } from "./reactive-deps.ts";
 import { isDestructurePattern, emitDestructurePatternText } from "./emit-destructure-pattern.ts";
 import { CGError } from "./errors.ts";
+import { lateEngineFacts } from "./utils.ts";
 import { recordRefusedLowering } from "./refused-lowering-errors.ts";
 import { fnTextHasOwnAwait } from "./js-async-analysis.ts";
 import { tenantFloorTouchesSql } from "./rewrite.js";
@@ -636,7 +637,7 @@ export function hostEngineFacts(opts: any): Record<string, unknown> {
     "enginesWithInternalRules", "enginesWithHistory", "enginesWithMessageArms", "engineMessageVariants",
     "machineBindings",
   ]) if (opts[k]) out[k] = opts[k];
-  return out;
+  return lateEngineFacts(out);
 }
 
 /**
@@ -848,7 +849,7 @@ function _emitIfStmtInner(node: any, opts: IfOpts = {}): string {
   // declared for the else-limb, where no such binding exists, and the else-limb's
   // `row = "b"` emitted as a bare assignment to nothing.
   if (hasFragmentedLiftBody(consequent)) {
-    const liftCode = emitConsolidatedLift(consequent, { engineCtx: buildLiftEngineCtxFromExtras(opts), scopeVar: opts.scopeVar ?? null, ...(opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {}) });
+    const liftCode = emitConsolidatedLift(consequent, { engineCtx: buildLiftEngineCtxFromExtras(lateEngineFacts(opts)), scopeVar: opts.scopeVar ?? null, ...(opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {}) });
     if (liftCode) lines.push(`  ${liftCode}`);
   } else {
     for (const code of emitLogicBody(consequent, { ...bodyOpts, declaredNames: blockScopedDeclaredNames(opts.declaredNames) })) {
@@ -862,7 +863,7 @@ function _emitIfStmtInner(node: any, opts: IfOpts = {}): string {
 
     if (hasFragmentedLiftBody(alternate)) {
       lines.push(`else {`);
-      const liftCode = emitConsolidatedLift(alternate, { engineCtx: buildLiftEngineCtxFromExtras(opts), scopeVar: opts.scopeVar ?? null, ...(opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {}) });
+      const liftCode = emitConsolidatedLift(alternate, { engineCtx: buildLiftEngineCtxFromExtras(lateEngineFacts(opts)), scopeVar: opts.scopeVar ?? null, ...(opts.declaredNames != null ? { declaredNames: opts.declaredNames } : {}) });
       if (liftCode) lines.push(`  ${liftCode}`);
       lines.push(`}`);
     } else {

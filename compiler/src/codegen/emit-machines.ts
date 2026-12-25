@@ -507,7 +507,7 @@ function emitElidedTransition(
   }
 
   // Otherwise we need the IIFE so the side-effect helpers can read __prev/__next.
-  const asArgument = bindsToHostFunction(newValueExpr); // a payload variant's argument
+  const asArgument = newValueExpr.includes("(") || bindsToHostFunction(newValueExpr); // a payload variant; as in emitTransitionGuard
   lines.push(asArgument ? `(function(__next) {` : `(function() {`);
   lines.push(`  var __prev = _scrml_reactive_get("${encodedVarName}");`);
   if (!asArgument) lines.push(`  var __next = ${newValueExpr};`);

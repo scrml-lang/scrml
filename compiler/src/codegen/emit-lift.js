@@ -8,7 +8,7 @@ import { rewriteExprArrowBody } from "./rewrite.js";
 import { emitStringFromTree } from "../expression-parser.ts";
 import { emitLogicNode, _iterDestructureBindNames, emitHandlerStatementList } from "./emit-logic.js";
 import { genVar } from "./var-counter.ts";
-import { VOID_ELEMENTS } from "./utils.ts";
+import { VOID_ELEMENTS, lateEngineFacts } from "./utils.ts";
 import { iterableHasReactiveRefs, forBodyLiftsMarkup } from "./reactive-deps.ts";
 import { isDestructurePattern, emitDestructurePatternText } from "./emit-destructure-pattern.ts";
 import { liftScopeDeclaredNames, markDeclaredMutable } from "./declared-name-marks.ts";
@@ -550,7 +550,12 @@ function liftExprCtx(extra) {
  * let a function value in it write an engine cell through the engine's `rule=` check.
  */
 function liftHandlerCtx(engineCtx) {
-  return liftExprCtx(engineCtx?.engineExprCtxExtras ?? undefined);
+  return liftExprCtx(lateEngineFacts(engineCtx?.engineExprCtxExtras) ?? undefined);
+}
+
+/** s491 — the carrier for a nested lift, which was given none before (`lateEngineFacts`). */
+function lateLiftEngineCtx(engineCtx) {
+  return buildLiftEngineCtxFromExtras(lateEngineFacts(engineCtx?.engineExprCtxExtras));
 }
 
 /** One expression of an event handler in lifted markup. */
@@ -2523,17 +2528,17 @@ export function emitCreateElementFromMarkup(node, lines, engineCtx = null, scope
               }
             } else if (logicChild.kind === "lift-expr") {
               // Nested ${ lift <inner/> } inside markup — route to current element
-              const code = emitLiftExpr(logicChild, { containerVar: elVar, engineCtx, declaredNames: _blockNames });
+              const code = emitLiftExpr(logicChild, { containerVar: elVar, engineCtx: lateLiftEngineCtx(engineCtx), declaredNames: _blockNames });
               if (code) lines.push(code);
             } else if (logicChild.kind === "for-stmt") {
               // ${ for (r of @rows) { lift <li>...</li> } } — route inner lifts to elVar
-              const code = emitForStmtWithContainer(logicChild, elVar, { engineCtx, declaredNames: _blockNames });
+              const code = emitForStmtWithContainer(logicChild, elVar, { engineCtx: lateLiftEngineCtx(engineCtx), declaredNames: _blockNames });
               if (code) lines.push(code);
             } else if (logicChild.kind === "if-stmt") {
               // ${ if (cond) { lift <inner/> } } — recurse with elVar as container.
               // Walk consequent/alternate, routing lift-expr/for-stmt to elVar;
               // emit a JS if/else around the result.
-              const code = emitIfStmtWithContainer(logicChild, elVar, { engineCtx, declaredNames: _blockNames });
+              const code = emitIfStmtWithContainer(logicChild, elVar, { engineCtx: lateLiftEngineCtx(engineCtx), declaredNames: _blockNames });
               if (code) lines.push(code);
             } else {
               // Bare statement (e.g. `const x = f()` inside ${...}) — pass through
@@ -3946,13 +3951,13 @@ function _emitConsolidatedLift(body, opts = {}) {
         for (const logicChild of child.body) {
           if (!logicChild) continue;
           if (logicChild.kind === "lift-expr") {
-            const code = emitLiftExpr(logicChild, { containerVar: parent, engineCtx, scopeVar });
+            const code = emitLiftExpr(logicChild, { containerVar: parent, engineCtx: lateLiftEngineCtx(engineCtx), scopeVar });
             if (code) lines.push(code);
           } else if (logicChild.kind === "for-stmt" && parent) {
             // FIX (b2-nested-lift): route inner for-loop's lift-exprs to the current
             // parent element instead of emitting _scrml_lift() globally. Without this,
             // lift <span> inside for (item of group.items) targets document.body, not <li>.
-            const code = emitForStmtWithContainer(logicChild, parent, { engineCtx, declaredNames: preOpts.declaredNames });
+            const code = emitForStmtWithContainer(logicChild, parent, { engineCtx: lateLiftEngineCtx(engineCtx), declaredNames: preOpts.declaredNames });
             if (code) lines.push(code);
           } else {
             // Other nodes (if-stmt, while-stmt, function-decl) — emit via emitLogicNode

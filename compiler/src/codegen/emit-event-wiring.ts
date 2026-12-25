@@ -32,6 +32,7 @@ import { lowerDisplayToggleCondition, lowerMountToggleCondition, type IfGateCond
 import { CGError } from "./errors.ts";
 import { buildOwnsExpr } from "./build-identity.ts";
 import { checkEngineWritesInText } from "./checked-cell-text.ts";
+import { lateEngineFacts } from "./utils.ts";
 
 /** An event binding recorded by HTML gen and consumed by client JS gen. */
 interface EventBinding {
@@ -1105,7 +1106,7 @@ export function emitEventWiring(ctx: CompileContext, fnNameMap: Map<string, stri
       // Args from the parser are raw expression strings (e.g. '"apple"', 'userId', '9.99').
       // Object args with .kind need special handling.
       const argsStr = (handlerArgs ?? []).map((a: unknown, idx: number) => {
-        if (typeof a === "string") return emitExprField(_argNodes?.[idx], a, { mode: "client", ...engineExprCtxExtras });
+        if (typeof a === "string") return emitExprField(_argNodes?.[idx], a, { mode: "client", ...lateEngineFacts(engineExprCtxExtras) });
         const node = a as Record<string, unknown>;
         if (node && node.kind === "string-literal") return JSON.stringify(node.value);
         if (node && node.kind === "number-literal") return String(node.value);

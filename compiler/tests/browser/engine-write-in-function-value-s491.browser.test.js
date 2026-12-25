@@ -30,22 +30,29 @@ afterAll(async () => {
 const flush = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 let n = 0;
 
-function mount(source) {
+/** `files` — { name: source } of the files `source` imports. */
+function mount(source, files = {}) {
   const dir = resolve(root, `c${n++}`);
   const input = `${dir}.scrml`;
   writeFileSync(input, source);
-  const r = compileScrml({ inputFiles: [input], write: true, outputDir: dir });
+  const imported = Object.entries(files).map(([name, src]) => {
+    writeFileSync(resolve(root, name), src);
+    return resolve(root, name);
+  });
+  const r = compileScrml({ inputFiles: [input, ...imported], write: true, outputDir: dir });
   const errors = (r.errors ?? []).filter((e) => (e.severity ?? "error") === "error").map((e) => e.code);
   if (errors.length) return { errors };
   const base = `c${n - 1}`;
   const html = readFileSync(resolve(dir, `${base}.html`), "utf8");
-  const client = readFileSync(resolve(dir, `${base}.client.js`), "utf8");
+  const js = (name) => readFileSync(resolve(dir, `${name}.client.js`), "utf8");
+  const client = js(base);
+  const importedJs = Object.keys(files).map((name) => js(name.replace(/\.scrml$/, ""))).join("\n");
   const runtime = readFileSync(resolve(dir, r.runtimeFilename ?? "scrml-runtime.js"), "utf8");
   iso.teardown();
   document.body.innerHTML = (html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html).replace(/<script[^>]*>[\s\S]*?<\/script>/g, "");
   let state;
   iso.track(() => {
-    state = new Function("window", "document", `${runtime}\n${client}\nreturn _scrml_state;`)(window, document);
+    state = new Function("window", "document", `${runtime}\n${importedJs}\n${client}\nreturn _scrml_state;`)(window, document);
     document.dispatchEvent(new Event("DOMContentLoaded", { bubbles: true }));
   });
   const read = (k) => state[Object.keys(state).find((x) => x === k || x.endsWith(`$${k}`))];
@@ -338,6 +345,8 @@ ${btn("i", "go()")}
       ["lift row, () => .advance(Phase.Nope)", lift("${() => @phase.advance(Phase.Nope)}")],
       ["component, () => .advance(.Nope)", comp("${() => @phase.advance(.Nope)}")],
       ["component, () => { .advance(.Nope) }", comp("${() => { @phase.advance(.Nope) }}")],
+      ["lift in an if, bare .advance(Phase.Nope)", program(`<div>\${ if (@c) { lift ${btn("i", "@phase.advance(Phase.Nope)")} } }</div>`)],
+      ["lift row in a lift row, bare .advance(Phase.Nope)", program(`<div>\${ for (const x of @xs) { lift <p>\${ for (const y of @xs) { lift ${btn("i", "@phase.advance(Phase.Nope)")} } }</p> } }</div>`)],
       ["handler, a conditional target", top("${() => { @phase.advance(@c ? Phase.Nope : Phase.Busy) }}")],
       ["lift row, a conditional target", lift("${() => @phase.advance(@c ? Phase.Nope : Phase.Busy)}")],
     ]) {
@@ -357,4 +366,66 @@ ${btn("i", "go()")}
       });
     }
   });
+});
+
+describe("r3 — .advance keeps the lowering it had where it was already checked", () => {
+  const DEAD = "@phase.advance(@c ? Phase.Busy : Phase.Nope)";
+  const LIVE = "@phase.advance(@c ? Phase.Nope : Phase.Busy)";
+  const PLACES = [
+    ["named function", (b) => program(btn("i", "go()"), `function go(){ ${b} }`)],
+    ["named function, in an if", (b) => program(btn("i", "go()"), `function go(){ if (@c) { ${b} } }`)],
+    ["named function, expression callback", (b) => program(btn("i", "go()"), `function go(){ @xs.forEach(x => ${b}) }`)],
+    ["expression arrow", (b) => program(btn("i", `\${() => ${b}}`))],
+  ];
+  for (const [place, at] of PLACES) {
+    test(`an untaken unknown branch does not stop the write — ${place}`, async () => {
+      for (const src of [at(DEAD), at(DEAD).replace(/ rule=\.\w+/g, " rule=*")]) {
+        const m = mount(src);
+        expect(m.errors).toEqual([]);
+        expect(await click("#i")).toBe("");
+        expect([m.read("phase"), m.read("log")]).toEqual(["Busy", "B"]);
+      }
+    });
+    test(`a taken one is E-ENGINE-INVALID-TRANSITION — ${place}`, async () => {
+      const m = mount(at(LIVE));
+      expect(m.errors).toEqual([]);
+      expect(await click("#i")).toContain("E-ENGINE-INVALID-TRANSITION");
+      expect(m.read("phase")).toBe("Idle");
+    });
+  }
+
+  test("in a loop, where it always threw, an unknown literal target still throws under rule=*", async () => {
+    const m = mount(program(btn("i", "go()"), "function go(){ for (const x of @xs) { @phase.advance(Phase.Nope) } }").replace(/ rule=\.\w+/g, " rule=*"));
+    expect(m.errors).toEqual([]);
+    expect(await click("#i")).toContain("advance is not a function");
+    expect(m.read("phase")).toBe("Idle");
+  });
+});
+
+describe("r3 — an engine over an imported enum", () => {
+  const TY = { "ty.scrml": "${ export type Phase:enum = { Idle, Busy, Done } }\n" };
+  const importing = (src, clause = "Phase", name = "Phase") =>
+    `\${ import { ${clause} } from './ty.scrml' }\n` + src.replace(/type Phase:enum = .*\n/, "").replace(/\bPhase\b/g, name).replace(/@phase\b/g, `@${name.toLowerCase()}`);
+  const A = (v) => `@phase.advance(Phase.${v})`;
+  for (const [label, src] of [
+    ["block arrow", pair(arrow(A))],
+    ["forEach callback in a named function", inFn((v) => `[1].forEach(x => { ${A(v)} })`)],
+    ["component, block arrow", program("<Btn/>", `const Btn = <div>${btn("i", arrow(A)("Done"))}${btn("l", arrow(A)("Busy"))}</div>`)],
+    ["component, expression arrow", program("<Btn/>", `const Btn = <div>${btn("i", `\${() => ${A("Done")}}`)}${btn("l", `\${() => ${A("Busy")}}`)}</div>`)],
+    ["lift row, block arrow", row(arrow(A))],
+    ["loop in a named function", inFn((v) => `for (const x of @xs) { ${A(v)} }`)],
+    ["block arrow, assignment", pair(arrow(W))],
+  ]) {
+    for (const [how, cell, text] of [["import { Phase }", "phase", importing(src)], ["import { Phase as Stage }", "stage", importing(src, "Phase as Stage", "Stage")]]) {
+      test(`${label} — ${how}`, async () => {
+        const m = mount(text, TY);
+        expect(m.errors).toEqual([]);
+        expect(await click("#i")).toContain("E-ENGINE-INVALID-TRANSITION");
+        expect(m.read(cell)).toBe("Idle");
+        expect(await click("#l")).toBe("");
+        expect(m.read(cell)).toBe("Busy");
+        expect(m.read("log")).toBe("B");
+      });
+    }
+  }
 });

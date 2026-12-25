@@ -3102,8 +3102,10 @@ export interface EngineBindingInfo {
   /** A5-7 Wave 2.3 — Compile-time-baked per-engine history-map const
    *  identifier (per §51.0.N). Always populated when `hasHistory === true`. */
   historyMapName?: string;
-  /** The variants of the `for=` enum. */
+  /** The variants of the `for=` enum; EMPTY when the enum is imported (its variants are not known here). */
   variants?: string[];
+  /** Set by `lateEngineFacts`: `.advance` to a literal unknown variant keeps the plain, throwing member call. */
+  plainUnknownAdvance?: boolean;
 }
 
 /**
