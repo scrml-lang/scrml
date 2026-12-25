@@ -84,6 +84,7 @@
 import { existsSync } from "fs";
 import { dirname, resolve, isAbsolute } from "path";
 import { fnv1aHash } from "./fnv1a-hash.ts";
+// @ts-ignore — module-resolver.js ships no types
 import { resolveExportedBinding } from "../module-resolver.js";
 
 /** Separator between the namespace token and the thing it namespaces. */

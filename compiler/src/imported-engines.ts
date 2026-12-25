@@ -5,6 +5,7 @@
  * file obeys the declaration's facts. Those facts live on the declaring file's `engine-decl`; this is
  * the one place that finds it. Read by SYM's derived-engine check, the typer's variant context and codegen.
  */
+// @ts-ignore — module-resolver.js ships no types
 import { resolveExportedBinding } from "./module-resolver.js";
 
 type N = any;

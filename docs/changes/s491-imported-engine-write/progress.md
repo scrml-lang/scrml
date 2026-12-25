@@ -26,3 +26,24 @@ beside it, the cell owner map and the typer have the same limit.
 6. A write to an imported `derived=` engine is E-DERIVED-ENGINE-NO-WRITE, by the walker the declaring file uses.
 Not a runtime or module-loading change: a program that imports no engine is emitted as before.
 A file that declares its own cell or engine under the imported name keeps its present behaviour.
+
+## Built
+All six design points, as written. New file `compiler/src/imported-engines.ts` is the one resolver; SYM, the typer and codegen read it.
+The re-export key defect is confirmed by running: on the base the re-export tests fail, after the change they pass.
+
+## Checked (base 708b3c4ae)
+- Same body in the declaring file and in an importer, trace by trace: about 45 statement and handler shapes, plus payload, message arms,
+  history, `internal`, timers, audit, `pinned`, a component's file, two importers. Equal, except
+  `.advance` of an unknown variant under `rule=*`, where the importer keeps its TypeError.
+- ESM output executed: the illegal write throws, the legal one commits.
+- Recompile after an edit to the engine file only, in one process: the table follows, the importer's chunk changes in its build id alone.
+- All 352 tracked files with an engine or a `.scrml` import, compiled by the base and by this change: equal output, errors and warnings.
+  (Four `stdlib/` files were compared with each compiler's own copy; one then differs in the path-derived build id.)
+- Circular import stays E-IMPORT-002.
+
+## Not done, in the ledger
+Auto-import of the engine with its type (§21.8 example); an own cell under the imported name. Library mode and the legacy
+`@st: Flow` over an imported machine are refused at compile time, before and after.
+
+## #2430 merged into main
+Merged origin/main in (no rebase); main is the base from here.
