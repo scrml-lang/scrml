@@ -4537,6 +4537,15 @@ interface HookPayloadInfo {
   fields: Map<string, string[]> | null;
 }
 
+/** A composite state an engine is nested in (§51.0.Q.1), whose payload bindings its hooks see too. */
+interface EnclosingState {
+  /** The outer engine's cell, and the state-child of it that holds the inner engine. */
+  varName: string;
+  tag: string;
+  bindings: NonNullable<EngineStateChildEntry["payloadBindings"]>;
+  fields: string[] | null;
+}
+
 /** Does emitted text mention the identifier? (A mention in a string only binds a name nothing reads.) */
 function mentionsName(text: string, name: string): boolean {
   return new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(text);
@@ -4590,6 +4599,7 @@ function emitHookArm(
   active?: ActiveClientAsync | null,
   seqVar: string | null = null,
   payload: HookPayloadInfo | null = null,
+  enclosing: EnclosingState[] = [],
 ): string[] {
   const lines: string[] = [];
   // A payload variant's cell value is `{ variant, data }`: compare the tags the firing function took.
@@ -4622,12 +4632,13 @@ function emitHookArm(
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const logic = require("./emit-logic.ts") as { emitLogicBody: (nodes: any[], opts: any) => string[] };
   const bindings = payload && arm.kind !== "direct" ? arm.bindings ?? [] : [];
+  const boundNames = [...bindings, ...enclosing.flatMap((e) => e.bindings)].map((b) => b.name);
   const rawBodyLines = logic.emitLogicBody(stmts, {
     ...emitOpts,
     boundary: "client",
     insideFunctionBody: true,
     // a bound name is declared by the prelude below: `id = id + 1` assigns it
-    ...(bindings.length > 0 ? { declaredNames: new Set([...(emitOpts.declaredNames ?? []), ...bindings.map((b) => b.name)]) } : {}),
+    ...(boundNames.length > 0 ? { declaredNames: new Set([...(emitOpts.declaredNames ?? []), ...boundNames]) } : {}),
   });
   // s470-await-residue (§13.8 (i)) — the hook body is an action body: its async calls are awaited
   // in place, in statement order, inside its own async scope (`colorAsyncActionBody`). The firing
@@ -4644,10 +4655,26 @@ function emitHookArm(
   // §51.0.B.1 — the enclosing state-child's payload bindings are in scope in its hooks. A `from=` hook
   // sits in the state being ENTERED, the others in the state being LEFT. Only the names used are bound.
   const [ownerTag, ownerValue] = arm.kind === "from" ? [arm.to, "_scrml_to"] : [arm.from, "_scrml_from"];
-  const bindingPrelude = (used: string): string[] =>
-    emitPayloadBindingPrelude(bindings, payload?.fields?.get(ownerTag) ?? null, `${ownerValue}.data`)
-      .filter((_, i) => bindings[i]!.name !== "_" && mentionsName(used, bindings[i]!.name))
-      .map((l) => l.replace(/^var /, "let "));
+  // The payload of a composite state the engine is nested in comes from the outer engine's cell as it is
+  // when the hook fires, null when that engine has left the state. The nearest binding of a name wins.
+  const bindingPrelude = (used: string): string[] => {
+    const seen = new Set(["_"]);
+    const bind = (from: typeof bindings, fields: string[] | null, source: string): string[] =>
+      emitPayloadBindingPrelude(from, fields, source)
+        .filter((_, i) => {
+          const { name } = from[i]!;
+          return !seen.has(name) && !!seen.add(name) && mentionsName(used, name);
+        })
+        .map((l) => l.replace(/^var /, "let "));
+    const out = bind(bindings, payload?.fields?.get(ownerTag) ?? null, `${ownerValue}.data`);
+    enclosing.forEach((e, i) => {
+      const lets = bind(e.bindings, e.fields, `_scrml_outer_${i}`);
+      if (lets.length === 0) return;
+      const cell = `_scrml_reactive_get(${JSON.stringify(e.varName)})`;
+      out.push(`const _scrml_outer_${i} = _scrml_engine_variant_tag(${cell}) === ${JSON.stringify(e.tag)} ? ${cell}.data : null;`, ...lets);
+    });
+    return out;
+  };
   const bodyText = bodyLines.join("\n");
   // In a block of its own when names are bound, so the body may declare the same name again.
   const body = (indent: string, bound = false): void => {
@@ -4769,6 +4796,7 @@ export function emitEngineHookFiringFunction(
   emitOpts?: import("./emit-logic.ts").EmitLogicOpts,
   active?: ActiveClientAsync | null,
   payload: HookPayloadInfo | null = null,
+  enclosing: EnclosingState[] = [],
 ): string[] {
   const arms = collectEngineHooks(meta);
   if (arms.length === 0) return [];
@@ -4793,7 +4821,7 @@ export function emitEngineHookFiringFunction(
   const seqDecls: string[] = [];
   arms.forEach((arm, i) => {
     const seqVar = `${fnName}_run_${i}`;
-    const armLines = emitHookArm(arm, varName, emitOpts, active, seqVar, payload);
+    const armLines = emitHookArm(arm, varName, emitOpts, active, seqVar, payload, enclosing);
     if (armLines.some((l) => l.includes(`++${seqVar}`))) seqDecls.push(`let ${seqVar} = 0;`);
     armBlocks.push(armLines);
   });
@@ -5074,12 +5102,13 @@ export function emitEngineHookFiringFunctionsForFile(fileAST: any, active?: Acti
   // opts, so an engine write inside one routes through the transition machinery like the
   // opener effect's and a message arm's.
   const emitOpts = fileEngineEmitOpts(fileAST);
+  const enclosing = collectEnclosingStates(fileAST);
 
   // Non-derived engines (C12-scope).
   for (const decl of collectC12EngineDecls(fileAST)) {
     const meta = decl._record?.engineMeta;
     if (!meta) continue;
-    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active, hookPayloadInfo(fileAST, meta));
+    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active, hookPayloadInfo(fileAST, meta), enclosing.get(meta.varName));
     if (fnLines.length === 0) continue;
     if (lines.length > 0) lines.push("");
     for (const l of fnLines) lines.push(l);
@@ -5089,13 +5118,48 @@ export function emitEngineHookFiringFunctionsForFile(fileAST: any, active?: Acti
   for (const decl of collectC14DerivedEngineDecls(fileAST)) {
     const meta = decl._record?.engineMeta;
     if (!meta) continue;
-    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active, hookPayloadInfo(fileAST, meta));
+    const fnLines = emitEngineHookFiringFunction(meta, emitOpts, active, hookPayloadInfo(fileAST, meta), enclosing.get(meta.varName));
     if (fnLines.length === 0) continue;
     if (lines.length > 0) lines.push("");
     for (const l of fnLines) lines.push(l);
   }
 
   return lines;
+}
+
+/** Engine cell → the composite states it is nested in, innermost first. Engines nested in none are absent. */
+function collectEnclosingStates(fileAST: any): Map<string, EnclosingState[]> {
+  const parent = new Map<string, EnclosingState>();
+  for (const decl of [...collectC12EngineDecls(fileAST), ...collectC14DerivedEngineDecls(fileAST)]) {
+    const meta = decl._record?.engineMeta;
+    if (!meta) continue;
+    const fields = parseEnumVariantFieldsForType(fileAST, meta.forType);
+    for (const body of (decl as { bodyChildren?: any[] }).bodyChildren ?? []) {
+      const child = meta.stateChildren?.find((c) => c.tag === body?.tag);
+      if (!child) continue;
+      const state = { varName: meta.varName, tag: child.tag, bindings: child.payloadBindings ?? [], fields: fields?.get(child.tag) ?? null };
+      const seen = new Set<object>();
+      // Every engine directly in this state, at any markup depth; one nested deeper has a nearer parent.
+      const visit = (node: any): void => {
+        if (!node || typeof node !== "object" || seen.has(node)) return;
+        seen.add(node);
+        if (node.kind === "engine-decl") {
+          const inner = node._record?.engineMeta?.varName;
+          if (typeof inner === "string" && inner !== meta.varName) parent.set(inner, state);
+          return;
+        }
+        for (const key of Object.keys(node)) if (key !== "span" && key !== "_record") visit(node[key]);
+      };
+      visit(body);
+    }
+  }
+  const out = new Map<string, EnclosingState[]>();
+  for (const inner of parent.keys()) {
+    const chain: EnclosingState[] = [];
+    for (let e = parent.get(inner); e && !chain.includes(e); e = parent.get(e.varName)) chain.push(e);
+    out.set(inner, chain);
+  }
+  return out;
 }
 
 /** Null for an engine whose values are always bare tags: its hooks compare the values directly. */

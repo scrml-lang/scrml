@@ -207,6 +207,73 @@ describe("§51.0.B.1 — the state-child's payload bindings are in scope in its 
   }
 });
 
+describe("§51.0.B.1 — the bindings of a composite state reach the hooks of an engine nested in it", () => {
+  // `exp` / `bat` are extra children of the inner states; the handler goes on after the write ("|").
+  const nest = ({ exp = "", bat = "", play = "Exp, Bat(k: number)", open = "Playing(id)", batOpen = "Bat(k)", attrs = "rule=*", direct = "" }, ...ws) => `<program>
+type Mode:enum = { Title, Playing(id: number) }
+type Play:enum = { ${play} }
+<log> = ""
+<engine for=Mode initial=.Title>
+<Title rule=*>t</>
+<${open} rule=*>
+<div><engine for=Play initial=.Exp>
+<Exp ${attrs}>e${exp}</>
+<${batOpen} rule=*>b${bat}</>
+${direct}</></div>
+</>
+</>
+${steps(...["@mode = .Playing(1)", ...ws].map((w) => `${w}; @log = @log + "|"`))}
+</program>
+`;
+  const B2 = "@play = .Bat(2)";
+  const UNIT = { play: "Exp, Bat", batOpen: "Bat" };
+  const CASES = [
+    ["to=", nest({ exp: on("to=.Bat", log("id")) }, B2), ["|", "|1|"]],
+    ["from=, both payloads", nest({ bat: on("from=.Exp", log('id + "/" + k')) }, B2), ["|", "|1/2|"]],
+    ["leaving a payload state", nest({ bat: on("to=.Exp", log('id + "/" + k')) }, B2, "@play = .Exp"), ["|", "||", "||1/2|"]],
+    ["effect=", nest({ attrs: `rule=.Bat effect=${log("id")}` }, B2), ["|", "|1|"]],
+    ["an engine-direct hook", nest({ direct: on("from=.Exp to=.Bat", log("id")) }, B2), ["|", "|1|"]],
+    ["if= that passes, and a later hook", nest({ exp: on("to=.Bat if=(id == 1)", log('"g"')) + on("to=.Bat", log('"h"')) }, B2), ["|", "|gh|"]],
+    ["if= that fails, and a later hook", nest({ exp: on("to=.Bat if=(id == 9)", log('"g"')) + on("to=.Bat", log('"h"')) }, B2), ["|", "|h|"]],
+    ["the outer field renamed", nest({ open: "Playing(z)", exp: on("to=.Bat", log("z")) }, B2), ["|", "|1|"]],
+    ["the outer field renamed, named form", nest({ open: "Playing(id: z)", exp: on("to=.Bat", log("z")) }, B2), ["|", "|1|"]],
+    ["the inner name wins", nest({ batOpen: "Bat(id)", bat: on("to=.Exp", log("id")) }, B2, "@play = .Exp"), ["|", "||", "||2|"]],
+    ["unit inner states", nest({ ...UNIT, exp: on("to=.Bat", log("id")) }, "@play = .Bat"), ["|", "|1|"]],
+    ["the same handler moved the outer engine: null, no throw", nest({ exp: on("to=.Bat", log("id")) }, `@mode = .Title; ${B2}`), ["|", "|null|"]],
+    ["an earlier hook moved the outer engine", nest({ exp: on("to=.Bat", "${ @mode = .Title }") + on("to=.Bat", log("id")) }, B2), ["|", "|null|"]],
+    ["the outer payload is the one at firing time", nest({ exp: on("to=.Bat", log("id")) }, "@mode = .Title", `@mode = .Playing(7); ${B2}`), ["|", "||", "||7|"]],
+  ];
+  for (const [label, src, want] of CASES) {
+    test(label, async () => { expect(await run(src, want.length)).toEqual(want); });
+  }
+
+  test("two levels, a name bound at each: the nearest wins", async () => {
+    const src = `<program>
+type A:enum = { Aoff, Aon(id: number, far: number) }
+type C:enum = { Coff, Con(id: number) }
+type D:enum = { Doff, Don(k: number) }
+<log> = ""
+<engine for=A var=aa initial=.Aoff>
+<Aoff rule=*>a</>
+<Aon(id, far) rule=*>
+<engine for=C var=cc initial=.Coff>
+<Coff rule=*>c${on("to=.Con", log('id + ";"'))}</>
+<Con(id) rule=*>
+<engine for=D var=dd initial=.Doff>
+<Doff rule=*>d${on("to=.Don", log('id + "," + far + ";"'))}</>
+<Don(k) rule=*>x</>
+</>
+</>
+</>
+</>
+</>
+${steps("@aa = .Aon(1, 5)", "@cc = .Con(2)", "@dd = .Don(3)")}
+</program>
+`;
+    expect(await run(src, 3)).toEqual(["", "1;", "1;2,5;"]);
+  });
+});
+
 describe("the generated firing function", () => {
   test("an enum with no payload variant keeps comparing the values", () => {
     const { client } = mount(`<program>

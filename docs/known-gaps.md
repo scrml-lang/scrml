@@ -4560,11 +4560,15 @@ The #1528 final review found that `structTapeWrites` (analyzer) and `structTapeK
 
 The S469 round-3 scope check covers the `derived=<expr>` form only (`derivedExprNode`, including `derived=${ … }`). The inline-match form is checked for exhaustiveness (`checkDerivedEngineMatchExhaustiveness`) and for failable calls (the text-slot rule), but its arm bodies never reach `checkLogicExprIdents`.
 
-### g-engine-raw-body-names-unscoped-s469 — names in an engine raw body (a state-child / opener `effect=`, an `<onTransition>` body, a message arm) are not scope-checked: an undeclared `zzz()` in `effect=` compiles and throws at run time — `NEW S469 (final review of c2f7f9944); LOW; open`
+### g-engine-raw-body-names-unscoped-s469 — names in an engine raw body (a state-child / opener `effect=`, an `<onTransition>` body, a message arm) are not scope-checked: an undeclared `zzz()` in `effect=` compiles and throws at run time — `NEW S469 (final review of c2f7f9944); MED; open`
 
-<!-- @gap id=g-engine-raw-body-names-unscoped-s469 sev=LOW status=open locus=compiler/src/type-system.ts(checkEngineRawBodies walk keeps only the §19.4.3 codes and E-SCOPE-001 for a late failable alias) prov=review:S469-c2f7f9944-final -->
+<!-- @gap id=g-engine-raw-body-names-unscoped-s469 sev=MED status=open locus=compiler/src/type-system.ts(checkEngineRawBodies walk keeps only the §19.4.3 codes and E-SCOPE-001 for a late failable alias) prov=review:S469-c2f7f9944-final -->
 
 `checkEngineRawBodies` walks each body with the handler-context walk and keeps only E-ERROR-002 / E-IMPL1-FAILABLE-FN-VALUE (plus its own E-SCOPE-001 for a failable alias declared later). It discards the walk's scope diagnostics, because a body sees bindings the walk does not model: payload bindings, the engine variable, and names declared after the engine that run fine at transition time. Owed: model the body scope (payload bindings, engine vars, hoisted top-level declarations), then keep E-SCOPE-001.
+
+*Raised LOW → MED, S491 (#2439 review).* The throw is not contained: a misspelt name (`zzz`) or an out-of-scope one (the target state's `id` in a `to=` hook) in an
+`<onTransition>` body compiles clean, the transition commits, and the rest of the handler that made the write is skipped, as are the later hooks.
+Since S491 this also happens on edges to or from a payload variant, whose hooks did not run before.
 
 ### g-engine-match-raw-body-failable-unwalked-s469 — (security) an engine or `<match>` body the compiler kept as RAW TEXT was never walked for failable calls: `<A rule=.B effect=${ @msg = check("wrong") ? "LOGGED IN" : "rejected" }>` compiled and a WRONG PASSWORD LOGGED IN — also the opener `effect=`, `<onTransition>` bodies and `if=` guards, `(state × message)` arms, `<onTimeout after=${…}>`, `:`-shorthand state / arm bodies, and a `match` on a failable call in a `<match>` arm (render or handler) — `NEW S469 (review); HIGH; RESOLVED S469`
 
@@ -7383,7 +7387,7 @@ payload-bearing variant populates that variant's payload from the expression".
 write form. The firing function compares `_scrml_engine_variant_tag` of both sides. The hook's body and `if=` guard now also see the
 payload bindings of the state-child they sit in (§51.0.B.1), which were never bound: a `from=` hook reads the payload entered, a `to=` hook
 and `effect=` the payload left. An engine-direct hook with `once` threw ReferenceError on an undeclared flag; fixed. Test:
-`compiler/tests/browser/engine-hooks-payload-variants-s491.browser.test.js` (25 cases, 23 fail on b3cf8b787).
+`compiler/tests/browser/engine-hooks-payload-variants-s491.browser.test.js` (40 cases, 38 fail on b3cf8b787's emitter).
 
 ### g-engine-timer-transition-skips-hooks-s491 — a transition made by `<onTimeout>` or `<onIdle>` commits but no `<onTransition>` / `effect=` runs, unit variants included — `NEW S491; HIGH; open`
 
@@ -7399,7 +7403,8 @@ matching `<onTransition>` handlers"; §51.0.R says the same of the watchdog. The
 <!-- @gap id=g-engine-ontimeout-after-ontransition-dropped-s491 sev=HIGH status=open locus=compiler/src/engine-statechild-parser.ts(the onTransitionRegions over-estimate, bodyEnd + 16, covers the next sibling's opener when the closer is `</>`) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
 
 `<Idle rule=*><onTransition to=.Done>${ … }</>`, a line break, `<onTimeout after=10ms to=.Done/></>`: no timers table is emitted and the engine stays
-in `.Idle`. With the `<onTimeout>` first it fires. §51.0.M: "`effect=` + `<onTransition>` siblings + `<onTimeout>` siblings. All three coexist".
+in `.Idle`. With the `<onTimeout>` first it fires, and so does the same order when the hook is closed with `</onTransition>`
+instead of `</>` (the workaround). §51.0.M: "`effect=` + `<onTransition>` siblings + `<onTimeout>` siblings. All three coexist".
 
 ### g-derived-engine-hooks-never-fire-s491 — an `<onTransition from=…>` in a `derived=` engine never runs, unit variants included — `NEW S491; HIGH; open`
 
@@ -7408,19 +7413,56 @@ in `.Idle`. With the `<onTimeout>` first it fires. §51.0.M: "`effect=` + `<onTr
 `<engine for=P derived=pick(@n)>` with `<Busy><onTransition from=.Idle>${ … }</></>`: `@n = 1` moves the engine Idle → Busy and the hook is silent.
 §51.0.J: "`<onTransition>` and `effect=` on state-children | LEGAL — fire on derived state changes".
 
-### g-nested-engine-hook-outer-payload-binding-s491 — a hook of an engine nested in `<Playing(id)>` that reads `id` compiles clean and throws `ReferenceError: id is not defined` — `NEW S491; MED; open`
+### g-nested-engine-hook-outer-payload-binding-s491 — a hook of an engine nested in `<Playing(id)>` that reads `id` compiles clean and throws `ReferenceError: id is not defined` — `NEW S491; MED; RESOLVED S491 (s491-hooks-payload-variants)`
 
-<!-- @gap id=g-nested-engine-hook-outer-payload-binding-s491 sev=MED status=open locus=compiler/src/codegen/emit-engine.ts(emitHookArm binds its own state-child's payload only) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
+<!-- @gap id=g-nested-engine-hook-outer-payload-binding-s491 sev=MED status=resolved resolved-by=s491-hooks-payload-variants locus=compiler/src/codegen/emit-engine.ts(emitHookArm bound its own state-child's payload only) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
 
-§51.0.B.1: the bindings are in scope in "any nested `<engine>` declaration's body". For an inner engine of unit variants this threw before S491 too; with a
-payload variant on the inner edge the hook was silent and now throws.
+§51.0.B.1: the bindings are in scope in "any nested `<engine>` declaration's body". The throw also dropped every statement after the write.
+
+**RESOLVED S491 (s491-hooks-payload-variants).** Every hook of a nested engine (body, `if=`, `effect=`, engine-direct) sees the payload bindings of each
+state it is nested in, the nearest name winning. They are read from the outer engine's cell when the hook fires, and are null once that engine has
+left the state. The other bodies of a nested engine stay open: `g-nested-engine-outer-payload-binding-outside-hooks-s491`.
+
+### g-nested-engine-outer-payload-binding-outside-hooks-s491 — in an engine nested in `<Playing(id)>`, `id` is unbound in state markup, a message arm, the opener `effect=` and an `<onTimeout after=${…}>`; all compile clean — `NEW S491; MED; open`
+
+<!-- @gap id=g-nested-engine-outer-payload-binding-outside-hooks-s491 sev=MED status=open locus=compiler/src/codegen/emit-engine.ts(the inner engine's body render, message-arm, opener-effect and timer emitters bind only the inner state-child's payload) prov=empirical:S491-happy-dom-runtime-probe-on-4c9a442ba -->
+
+Measured, inner `type Play:enum = { Exp, Bat }`: `<Exp rule=*>${id}</>` throws `id is not defined` when the outer state is entered; `| .Go :> { @log = @log + id; .Bat }`
+throws on `.advance(.Go)`; an opener `effect=` reading `id` throws at page load; with `<onTimeout after=${id * 10}ms to=.Bat/>` the engine was still in `.Exp` after
+40 ms, no error seen. §51.0.B.1 puts the names in scope in "any nested `<engine>` declaration's body".
 
 ### g-imported-enum-renamed-payload-binding-undefined-s491 — over an IMPORTED enum, a positional binding named differently from its field (`<Busy(k)>` on `Busy(id: number)`) is `undefined` — `NEW S491; MED; open`
 
 <!-- @gap id=g-imported-enum-renamed-payload-binding-undefined-s491 sev=MED status=open locus=compiler/src/codegen/emit-engine.ts(parseEnumVariantFieldsForType and the body render's copy of it read this file's typeDecls only, then fall back to the local name) prov=empirical:S491-happy-dom-runtime-probe-on-b3cf8b787 -->
 
-Seen in the state body (`_scrml_arm_data["k"]`) and in hooks; message arms use the same resolver. `<Busy(id)>` works. §51.0.B.1: "The local name
+Seen in the state body (`_scrml_arm_data["k"]`) and in hooks, which since S491 run on a payload edge and work with `undefined`; message arms use the same resolver. `<Busy(id)>` works. §51.0.B.1: "The local name
 does NOT need to match the field name; the binding is position-determined".
+
+### g-user-fn-rename-ignores-shadowing-on-bun-1-3-s491 — on Bun 1.3.14 a local, parameter or payload binding named like a file-level function is replaced by the function: `<Busy(total)>` beside `function total` renders the function's source — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-user-fn-rename-ignores-shadowing-on-bun-1-3-s491 sev=HIGH status=open locus=compiler/src/codegen/fn-name-rename.ts(the scope helper is a function named `declare`; Bun 1.3.14 drops every `declare(…);` call statement) prov=empirical:S491-happy-dom-runtime-probe-on-4c9a442ba(Bun-1.3.14-vs-1.4.3) -->
+
+`const declare = (a) => out.push(a); declare("x");` in a `.ts` file pushes nothing on Bun 1.3.14 and pushes "x" on 1.4.3. So on 1.3.14 no scope in the
+rename pass holds a name, and `renameUserFnRefsScoped("function h(total){ g(total); }")` returns `g(<encoded>)`. Silent, and not limited to engines; seen in
+state markup, message arms and engine hooks. All three are right on 1.4.3, which CI pins; `package.json` admits `>=1.3.13` (1.3.13 not tried). Fix
+direction: rename the helper. Other `declare(…)` helpers were seen by text search in `narrowing-write-set.ts`, `type-system.ts` and `value-function-stored.ts`, effect not measured.
+
+### g-engine-hooks-write-cycle-overflows-s491 — two hooks that send each other's state back overflow the stack and freeze the engine's display; nothing is reported at compile time — `NEW S491; LOW; open`
+
+<!-- @gap id=g-engine-hooks-write-cycle-overflows-s491 sev=LOW status=open locus=compiler/src/codegen/emit-engine.ts(no transition-write graph; E-TRANSITION-WRITE-CYCLE is not emitted anywhere in compiler/src) prov=review:#2439-r1;empirical:S491-happy-dom-runtime-probe-on-4c9a442ba -->
+
+`<Idle>` with `<onTransition to=.Busy>` writing `.Idle`, and `<Busy>` with one writing `.Busy` back: "Maximum call stack size exceeded", and later moves change the
+cell but not the page. Unit variants did this before S491; payload edges do since their hooks run. §34 has `E-TRANSITION-WRITE-CYCLE` for it, "Nominal / not yet
+emitted" (the bootstrap's half: `g-boot-engine-hooks-residue-s487` item 5).
+
+### g-spec-self-write-with-new-payload-s491 — SPEC question: is `@phase = .Busy(4)` in `.Busy(3)` a no-op or a transition? — `NEW S491; MED; open`
+
+<!-- @gap id=g-spec-self-write-with-new-payload-s491 sev=MED status=open locus=compiler/SPEC.md(§51.0.F.1 vs the §51.0.B.1 examples) prov=review:#2439-r1 -->
+
+§51.0.F.1: "A self-write to the current variant is a runtime NO-OP, NOT a `rule=` violation." Its words cover a new payload but never mention payloads.
+§51.0.B.1's examples list a payload state as its own target: `<OpenAt depth opener span rule=(.Balanced | .OpenAt)>` and
+`<AccumulatingSkipped tokens rule=(.AccumulatingSkipped | .ReSynchronized)>`, which would be pointless if the write did nothing. impl#1 today keeps payload 3
+and runs no hook, silently. Not decided here; the behaviour is unchanged.
 
 ### g-engine-bare-variant-write-in-block-arrow-s491 — `onclick=${() => { @phase = .Busy }}` is refused with a generic E-CODEGEN-INVALID-LOGIC; `() => @phase = .Busy` and a named function accept it — `NEW S491; MED; open`
 
