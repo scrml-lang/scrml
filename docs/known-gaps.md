@@ -2782,8 +2782,8 @@ PA-verified on 91c1c9ca4: `~/.cache/scrml/review/s470-l1e/F4/nested-match-in-arm
 
 **Resolved (S470, `s470-typed-payload-binders`).** In the re-read arm copy (`walkCodegenCopy`), `expr.sourceText` is the `${ … }`-wrapped copy of the value's `raw` (read through the handler-value reader or its tree twin) and is covered when it is exactly that; the native `ATTR_EXPR.text` is read with the one handler-value reader (`parseHandlerStatementsForCheck`) and audited — unreadable text is still refused. Both F4 files compile; the c18 OK controls Q1 / Q2 / Q7 / Q8 / Q9 compile; their BAD twins are refused with E-TYPE-004 alone. (The compiled F4 page's inner `<match>` is never mounted — no dispatcher is emitted for a `<match>` nested in a `<match>` arm, so its content does not render; pre-existing on 91c1c9ca4 for the interpolation variant that compiled there, a separate codegen defect not filed here.)
 
-<!-- @gap id=g-impl1-c-for-head-template-and-string-literals-mangled-s470 sev=MED status=open locus=compiler/src(the C-style `for` head is re-tokenised from text; `cStyleParts` / `iterExpr` lose string quotes and template delimiters — located-not-traced) prov=review:S470-s470-action-body-await-round-2-delta-review(R1,R1b,L5);empirical:S470(~/.cache/scrml/review/s470-aw3/d/tpl2.scrml, tpl3.scrml) -->
-### g-impl1-c-for-head-template-and-string-literals-mangled-s470 — a C-style `for` head loses its literals: a template literal in the test is emitted as a bare `$` (`for (let i = 0; $; i++)`: the template, any call in it, and the rest of the test are gone), and a string literal loses its quotes (`isOk("wrong")` → `isOk(wrong)`). It occurs in function bodies, `<timer>` bodies, module init and the engine opener, with or without a server call; only `when` bodies emit it correctly — `NEW S470; MED; open (HIGH on a page with a global `$`)`
+<!-- @gap id=g-impl1-c-for-head-template-and-string-literals-mangled-s470 sev=MED status=resolved locus=compiler/src(the C-style `for` head is re-tokenised from text; `cStyleParts` / `iterExpr` lose string quotes and template delimiters — located-not-traced) prov=review:S470-s470-action-body-await-round-2-delta-review(R1,R1b,L5);empirical:S470(~/.cache/scrml/review/s470-aw3/d/tpl2.scrml, tpl3.scrml) -->
+### g-impl1-c-for-head-template-and-string-literals-mangled-s470 — a C-style `for` head loses its literals: a template literal in the test is emitted as a bare `$` (`for (let i = 0; $; i++)`: the template, any call in it, and the rest of the test are gone), and a string literal loses its quotes (`isOk("wrong")` → `isOk(wrong)`). It occurs in function bodies, `<timer>` bodies, module init and the engine opener, with or without a server call; only `when` bodies emit it correctly — `NEW S470; MED; resolved S491`
 
 PA-verified on 07ebed34b (`~/.cache/scrml/review/s470-aw3/d/tpl2.scrml`): exit 0, emitted `for (let i = 0; $; i++) {`. Without a global `$` this throws a ReferenceError (fails closed). With jQuery, or any page-level `$`, the test is truthy, so `` `${@pw}` == "secret" ``-style gates pass for every input. A lost quote turns a string into an identifier read, so it throws. The `s470-action-body-await` lane refuses a C-style head naming a waiting function outside `when`, so the server-call instance is closed. The emitter defect itself is open everywhere. Fix direction: read the head with the expression reader (the parsed tree), not re-tokenised text.
 
@@ -2793,6 +2793,8 @@ PA-verified on 07ebed34b (`~/.cache/scrml/review/s470-aw3/d/tpl2.scrml`): exit 0
 > - `"x"` becomes the identifier `x`.
 >
 > The `scrml fix` loop rules therefore never write a counted head that holds a literal. They write the top-check form `for (;;) { if (!(cond)) { break; } … }` instead (fix-loops.js; `g-selfhost-while-migration-blocked-s481`).
+
+**RESOLVED S491 (#2433).** The three header readers in `ast-builder.js` rebuild the head with `cForHeaderText`: strings and templates keep their delimiters, on client and server. The header is still ONE text that every reader splits at `;` and whose `+ +` / `- -` they close up in the first and third clause, so a literal they would cut or change is refused with `E-CODEGEN-INVALID-LOGIC`, never emitted as something else: a `;` (first or second clause) or `+ +` / `- -` (first or third) in a template with a `${…}`, a tagged template or a regular expression. In a string or a template with no `${…}` those characters are escaped, so it is right everywhere. Workaround for a refused one: name the value before the loop. Pinned by `compiler/tests/integration/s491-string-quotes-in-rebuilt-text.test.js`.
 
 <!-- @gap id=g-when-changes-stale-response-s470 sev=MED status=narrowed narrowed-by=s470-when-changes-latest-wins locus=compiler/runtime/runtime-template.js(_scrml_when_changes ~5417 — no sequence / stale-response guard on an async body) prov=review:S470-#1554-round-1(M1, bin/race.mjs);empirical:S470(~/.cache/scrml/review/s470-aw2/race/whenhelper.scrml) -->
 ### g-when-changes-stale-response-s470 — (security, race) an async `when … changes` body has no stale-response guard: `@pw` set right then wrong in quick succession, with the right password's round trip slower, ends on "LOGGED IN" while `@pw` is "wrong" — `NEW S470; MED; NARROWED S470 (#1560: the body's own awaits; a helper that writes the cell itself remains)`
@@ -6136,11 +6138,13 @@ Found by the S465 S239 review of the P0 CPS branch and reproduced on main `1c1e9
 
 **s466-await-r7 (root round, pushed to `s465-await-r5`):** ONE async name set per file (`codegen/file-async-fns.ts`, read by ss1 / D-5 / the server callee map / importers; five second readers deleted) closes the non-exported-helper hole (HIGH-A); ONE scheduler predicate (`isGlobalSchedulerCallee`, SPEC §13.2 file-level rule) closes the program-bound `setTimeout` hole (HIGH-B); async function-valued bindings are coloured on the client (MED-C); function values are lowered from the parser's node (MED-D). Reviewer probe set (331 shapes): wrong passwords accepted 12 → 0. Residue filed: g-per-emitter-async-fixpoints-remaining-s466, g-lambda-to-user-hof-reports-sync-callback-code-s466, g-fn-reached-only-through-lambda-not-on-server-s466.
 
-### g-destructure-string-default-loses-quotes-s465 — a string-literal default in a destructuring pattern loses its quotes: `const { r = "user" } = {}` emits `{ r = user }` and binds whatever `user` is in scope (client and server) — `NEW S465; HIGH; open`
-<!-- @gap id=g-destructure-string-default-loses-quotes-s465 sev=HIGH status=open locus=compiler/src/codegen/emit-destructure-pattern.ts(default emission) prov=review:s465-await-r5 -->
+### g-destructure-string-default-loses-quotes-s465 — a string-literal default in a destructuring pattern loses its quotes: `const { r = "user" } = {}` emits `{ r = user }` and binds whatever `user` is in scope (client and server) — `NEW S465; HIGH; resolved S491`
+<!-- @gap id=g-destructure-string-default-loses-quotes-s465 sev=HIGH status=resolved locus=compiler/src/ast-builder.js(parseDestructurePattern collectDefaultText — joinLogicTokens) prov=review:s465-await-r5;test:compiler/tests/integration/s491-string-quotes-in-rebuilt-text.test.js -->
 Found by the S465 round-5 review of the await branch (probe `scratchpad/rv7/k.mjs` sGuardStr/sObjStr); identical on main. With an in-scope `user = "admin"`, `const { role = "user" } = {}; if (role == "admin") …` takes the admin branch; without one it throws ReferenceError. Silent wrong value — security-relevant wherever a default seeds a role or permission. Fix: emit the default from its parsed node (the await branch does this for the server; the client path needs the same).
 
 **s465-await-r5 correction (executed on `s465-await-r5` and origin/main 5d0565dc0):** the await branch does NOT fix this on the server — `const user = "admin"⏎const { v = "user" } = {}` in a server function returns `"admin"` on both, and `const [v = "user"] = []` likewise. The quotes are lost before codegen: `ast-builder.js` `parseDestructurePattern` → `collectDefaultText` joins the tokens' `.text` (a STRING token's text has no quotes), and both the `default` text and the `defaultExpr` parsed from it carry the bare identifier. A destructured LAMBDA parameter's string default is correct on the branch (r5 reads it from the ESTree node: `({ a = "user" }) => a` → "user"). Not fixed in r5 (outside the round's three findings).
+
+**RESOLVED S491.** `collectDefaultText` rebuilds the default with `joinLogicTokens`: a string keeps its quotes, a template with a `${…}` (or a tag) its back-ticks, any other template is written as the string it is, a `//` comment is left out, a newline stays a newline (a block-bodied lambda default compiles). Refused (`E-CODEGEN-INVALID-LOGIC`): a template inside a template's `${…}` that holds an escaped `\${`, which a server function would make live (`g-template-literal-escaped-delimiter-mislowered`). Executed on client and server: `const` / `let` / parameter / `for … of` / `for … lift` heads, renames, nested patterns, defaults holding a call, an object, a template, a ternary, a regex, and a comma or bracket in a string. The same loss stood in a C-style `for` header (`for (let j = "a"; j != "aaa"; …)` read the names `a` and `aaa`) and in the first argument of a statement `upload(…)`: fixed with it. Pinned by `compiler/tests/integration/s491-string-quotes-in-rebuilt-text.test.js`.
 
 ### g-tree-path-destructured-arrow-param-s465 — an arrow with a destructured parameter emitted through the tree path becomes `(__destructured__) => k + v` → ReferenceError at run time — `NEW S465; MED; resolved (s465-await-r5, lands with the await branch)`
 <!-- @gap id=g-tree-path-destructured-arrow-param-s465 sev=MED status=resolved locus=searched:compiler/src/codegen/emit-expr.ts(arrow param emission on the tree path) prov=review:s465-await-r5 -->
@@ -7308,13 +7312,73 @@ default that calls something or is parenthesised) or a comment before or inside 
 S491 (the arrow was dead). `try` and `throw` in a block arrow are accepted in every position:
 [[g-js-exclusions-unchecked-in-block-arrow-value-bodies-s465]].
 
-### g-engine-write-in-function-handler-bypasses-rule-s491 — an engine write inside a handler function skips the `rule=` check: an illegal transition is applied at exit 0 — `NEW S491; HIGH; open`
+### g-engine-write-in-function-handler-bypasses-rule-s491 — an engine write inside a handler function skips the `rule=` check: an illegal transition is applied at exit 0 — `NEW S491; HIGH; NARROWED S491`
 
-<!-- @gap id=g-engine-write-in-function-handler-bypasses-rule-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler passes no engine context)+compiler/src/codegen/emit-expr.ts(emitEscapeHatch lowers a block body as text) prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
+<!-- @gap id=g-engine-write-in-function-handler-bypasses-rule-s491 sev=HIGH status=narrowed narrowed-by=s491-engine-write-in-function locus=compiler/src/codegen/emit-each.ts(finishEachExprHandler passes no engine context)+compiler/src/codegen/emit-event-wiring.ts(no machineBindings in handler contexts)+the emitters listed under Remaining prov=empirical:S491-happy-dom-runtime-probe-on-bcb63dc95 -->
 
 With `<Idle rule=.Active>`, writing `Phase.Done` from `.Idle`: (1) `onclick=${() => @phase = .Done}` in an `<each>` or `for … lift`
 row sets `Done`, where the same handler at top level throws E-ENGINE-INVALID-TRANSITION; (2) `onclick=${() => { @phase = Phase.Done }}`
 sets `Done` at top level and in rows. Sibling of `g-engine-write-in-error-arm-bypasses-engine-setter`.
+
+> **NARROWED S491 (`s491-engine-write-in-function`, PR #2430).** The checked write (`rule=`, `<onTransition>`, timers, idle
+> watchdog, history) now applies to `@phase = …` and `@phase.advance(Phase.X)` in a block-bodied function value in a handler, a
+> callback in a named function, a `for … lift` row, a component handler or callback prop, and a `<timer>` / `<poll>` /
+> `<timeout>` body; and to a write in a `for` / `while` / `do` body or a match-expression arm in a function. A function value
+> keeps its own lowering: `codegen/checked-cell-text.ts` parses the emitted text and swaps only the write. Executed:
+> `compiler/tests/browser/engine-write-in-function-value-s491.browser.test.js`.
+
+**Remaining** (each run on the narrowing branch; the illegal write is still applied at exit 0):
+- `<each>` row handlers, `() => @phase = …` and `() => { @phase = … }` (emit-each.ts passes no engine context); there `@phase.advance(…)`
+  throws a TypeError for a legal target too;
+- a callback in an interpolated attribute (`title=${@xs.map(x => { @phase = Phase.Done; … })}`) or in `if=(…)`, `show=(…)`, `class:a=(…)`,
+  `disabled=(…)`;
+- a callback in the iterable of a `for … lift` loop, in a lifted row's text, or in a `const` in the loop's body;
+- a compound write in a NAMED function: `@phase &&= …`, `+=`, `++` (in a block arrow these are checked);
+- a callback in the CONDITION of a C-style `for` header;
+- a write directly in a `when … changes` body, or in a loop there; a write in an `if` or a loop in `on mount`;
+- a write to a DERIVED engine's cell from a function value (a named function gets E-DERIVED-ENGINE-NO-WRITE);
+- a machine-bound cell (`@st: Flow`) written in an event-handler arrow, block or expression, or used as a VALUE (`if (@st = …)`, an
+  argument) in any function.
+
+Under `rule=*`, `@phase.advance(Phase.Nope)` (a variant the enum lacks) in a named function or a plain `() => …` handler commits
+`undefined`, before and after the narrowing. Where `.advance` was not checked before (a block-bodied function value, a loop body, a
+lifted row, a component) every `.advance` threw a TypeError; there a literal `.Nope` / `Phase.Nope`, alone or as a branch of `? :`, still
+throws, and commits only when it arrives through a variable, `||` or a quoted string outside a block body, or when the enum is IMPORTED
+(its variants are not known where this is decided). Under a specific `rule=` all of these throw E-ENGINE-INVALID-TRANSITION or the TypeError.
+
+Separate entries: [[g-engine-write-in-importing-file-bypasses-rule-s491]], [[g-engine-bare-variant-write-in-block-arrow-s491]],
+`g-engine-write-in-error-arm-bypasses-engine-setter`.
+
+### g-engine-write-in-importing-file-bypasses-rule-s491 — a file that imports an `<engine>` writes its cell with no `rule=` check, a named function included: an illegal transition is applied at exit 0 — `NEW S491; HIGH; open`
+
+<!-- @gap id=g-engine-write-in-importing-file-bypasses-rule-s491 sev=HIGH status=open locus=compiler/src/codegen/emit-engine.ts(buildEngineBindingsMap collects this file's engine declarations only) prov=empirical:S491-happy-dom-runtime-probe-on-5805fcd5a -->
+
+`eng.scrml`: `export <engine for=Phase initial=.Idle>` with `<Idle rule=.Busy>`, `<Busy rule=.Done>`, `<Done>`. `app.scrml`:
+`import { Phase, phase } from './eng.scrml'`, a `<phase/>` mount, and `function go() { @phase = Phase.Done }` on a button. It compiles
+with no diagnostic, and the click moves the shared cell Idle → Done: `go` emits `_scrml_cs_reactive_set("phase", Phase.Done)`.
+In the declaring file the same write throws E-ENGINE-INVALID-TRANSITION. `@phase.advance(…)` in the importing file throws a TypeError
+("advance is not a function"), for a legal target too. §51.0.F: "assignment to the engine's auto-declared variable is
+intercepted and validated against the FROM-state's `rule=`"; §51.0.D: an imported engine is the same singleton.
+
+### g-engine-hooks-skip-payload-variants-s491 — an `<onTransition>` to or from a PAYLOAD variant never fires: `@phase = .Busy(3)` commits and `<onTransition to=.Busy>` does not run — `NEW S491; MED; open`
+
+<!-- @gap id=g-engine-hooks-skip-payload-variants-s491 sev=MED status=open locus=compiler/src/codegen/emit-engine.ts(the _fire_hooks emitter compares _scrml_from / _scrml_to, a {variant,data} object for a payload variant, with a string key) prov=empirical:S491-happy-dom-runtime-probe-on-34201ed8d -->
+
+`type Phase:enum = { Idle, Busy(id: number), Done }`, `<Idle rule=.Busy>` holding `<onTransition to=.Busy>${ @hit = 1 }</>`. The cell moves and
+the hook is silent for `@phase = .Busy(3)`, `@phase.advance(.Busy(3))` and a message arm `| .Pick(id) :> .Busy(id)`. The leaving side
+too: `<onTransition to=.Done>` in `<Busy>` does not run on `.Busy(3)` → `.Done`. The generated `_fire_hooks` tests
+`_scrml_to === "Busy"` on the value `{variant: "Busy", data: {id: 3}}`. Unit variants work. Same in named functions; not caused by
+#2430. §51.0.H: `to=.Variant` "fires when leaving this from-state TOWARD `.Variant`"; §51.0.S.1: "A direct write or `.advance` to a
+payload-bearing variant populates that variant's payload from the expression".
+
+### g-engine-bare-variant-write-in-block-arrow-s491 — `onclick=${() => { @phase = .Busy }}` is refused with a generic E-CODEGEN-INVALID-LOGIC; `() => @phase = .Busy` and a named function accept it — `NEW S491; MED; open`
+
+<!-- @gap id=g-engine-bare-variant-write-in-block-arrow-s491 sev=MED status=open locus=compiler/src/codegen/emit-expr.ts(emitEscapeHatch — a block body is text, so §14.10 never types the variant)+compiler/src/codegen/emit-lift.js(handler text is not typed either) prov=empirical:S491-happy-dom-runtime-probe-on-5805fcd5a -->
+
+Also `@phase.advance(.Busy)`. Write `Phase.Busy` meanwhile. Accepting the form needs the variant typed first: with `rule=*` nothing at
+run time catches `.Nope`. That half already bites where the text does compile: `onclick=${() => @phase = .Nope}` in a
+`for … lift` row, and `onclick=${() => { @phase = .Nope }}` in a component, compile and commit `"Nope"` under `rule=*`, where a named
+function gets E-TYPE-063.
 
 ### g-event-control-after-await-missed-in-each-row-expression-arrow-s491 — in an `<each>` row, `onclick=${(e) => add(save(), e.preventDefault())}` compiles clean; the same handler at top level is E-EVENT-CONTROL-AFTER-AWAIT — `NEW S491; LOW; open`
 
@@ -36674,8 +36738,8 @@ Measured on impl#1 (origin/main 60a4af32c, probe `b1`): a `handle(request, resol
 
 §55.1 gives `pattern(regex)` a regex literal; impl#1 also takes a string. It works two ways, both only because the text is raw: the rendered input gets `pattern="^\d+$"`, and `pattern("/^\d+$/")` validates at run time. (`pattern("^\d+$")` without the slashes never validates at run time: `firePattern` reads only the `/re/flags` form, so the field is always invalid — true before S491 too.) By §7.2 `"\d"` is `d`, so decoding would silently change a working validator; #2426 keeps the argument exactly as it was — in a cell's validator list and, since its r2, in a type (`type Si:struct = { a: string pattern("/^\d+$/") }`, whose `formFor` input validates the same way; r1 decoded it there and accepted `ddd`). In the validator list every backslash stays; in a type a defined escape (`\\`, `\n`, `\x41`) is interpreted and only the others stay, as before S491. A refinement (`string(pattern("…"))`) refuses a string. A user's own function named `pattern`, called in logic, takes an ordinary string. **The two forms exclude each other:** `pattern("/^\d+$/")` puts the slashes into the rendered attribute (`pattern="/^\d+$/"`), so the browser's own check rejects every valid value, while the slash-less form never validates at run time. Corpus: 0 `.scrml` files pass a string; 3 compiler tests do, none with a backslash. Direction: refuse a string argument (§55.1, as the bootstrap's `E-PARSE-ATTR` row reads), which removes the exception. Who pays: an author who copies the string between `pattern(…)` and logic and gets two values.
 
-<!-- @gap id=g-impl1-index-write-computed-key-loses-quotes-s491 sev=HIGH status=open locus=compiler/src/ast-builder.js(collectAtPathSegments — `innerText` joins `t.text`, and a STRING token's text has no quotes) prov=review:#2426(r2);spec:§7.2 -->
-### g-impl1-index-write-computed-key-loses-quotes-s491 — impl#1: a string inside a COMPUTED index-write key loses its quotes, so the write goes to another key, silently: `@m["i" + i] = 5` writes key `2` — `NEW S491 (review of #2426); HIGH; open`
+<!-- @gap id=g-impl1-index-write-computed-key-loses-quotes-s491 sev=HIGH status=resolved locus=compiler/src/ast-builder.js(collectAtPathSegments — joinLogicTokens) prov=review:#2426(r2);spec:§7.2;test:compiler/tests/integration/s491-string-quotes-in-rebuilt-text.test.js -->
+### g-impl1-index-write-computed-key-loses-quotes-s491 — impl#1: a string inside a COMPUTED index-write key loses its quotes, so the write goes to another key, silently: `@m["i" + i] = 5` writes key `2` — `NEW S491 (review of #2426); HIGH; resolved S491`
 
 Measured on impl#1 by running the emitted code, the same on bcb63dc95 (before #2426) and after it, each compiling with no error (`i` is 1, `k` is 7, `<on>` is true):
 
@@ -36688,6 +36752,53 @@ Measured on impl#1 by running the emitted code, the same on bcb63dc95 (before #2
 | `@m[@on ? "on" : "off"] = 5` | throws `on is not defined`; with a name `on` in scope it writes that name's value |
 
 A key that is ONE string or number literal is right, and so is every index READ (`@m["i" + i]` reads key `i1`), so a program writes one key and reads another. Cause: in `collectAtPathSegments` the computed branch builds `innerText` from the tokens' `.text`; the literal branch above it re-quotes. Fix direction: re-quote as `collectExpr` does (a template keeps its back-ticks), in the segment's source text and in `reconstruct`. Workaround: compute the key first (`let key = "i" + i`, then `@m[key] = 5`). Who pays: an author keying a map by a composed string — a wrong key at exit 0.
+
+**RESOLVED S491.** The computed key is rebuilt with `joinLogicTokens`; a single template token with a `${…}` is a computed key, not its own text; and a number literal is the key JavaScript gives it (`@m[0x10] = 1` wrote key `0x10` and the read `@m[0x10]` reads key `16`). Executed for `=`, `+=`, `++`, `.push` and nested paths: the write is read back with the same expression, evaluated once. An escaped `\${` in a lone template key is text, as before. Not fixed here, and filed: a template in `default=` (`g-impl1-default-attr-template-stored-as-text-s491`) or in a validator argument (`g-impl1-validator-template-argument-not-evaluated-s491`). Pinned by `compiler/tests/integration/s491-string-quotes-in-rebuilt-text.test.js`.
+
+<!-- @gap id=g-impl1-validator-template-argument-not-evaluated-s491 sev=MED status=open locus=compiler/src/ast-builder.js(collectValidatorCallArgs — a template token goes through reemitJsStringLiteral)+the validator emission that subscribes an argument's cells (not traced) prov=review:#2433(r1);spec:§31.4 -->
+### g-impl1-validator-template-argument-not-evaluated-s491 — impl#1: a template with a `${…}` in a validator argument is compared as its literal text: ``<a eq(`z${@n}`)>`` holding `z7` with `@n` 7 is invalid — `NEW S491 (review of #2433); MED; open`
+
+Measured on impl#1, compiling with no error. It fails closed: the field never validates. **The template must be evaluated AND its cells tracked, in one change.** Evaluating it alone was tried in #2433 and taken out: ``<confirm req eq(`${@pw}`)>`` then stayed VALID after `@pw` changed, because the argument's cells were not subscribed (SPEC §31.4). Workaround: `eq("z" + @n)`, which is evaluated and tracked. Who pays: an author composing a match text — a form that cannot be submitted.
+
+<!-- @gap id=g-impl1-default-attr-template-stored-as-text-s491 sev=MED status=open locus=compiler/src/ast-builder.js(the `default=` value collector — a template token goes through reemitJsStringLiteral) prov=review:#2433(r1);spec:§6.8 -->
+### g-impl1-default-attr-template-stored-as-text-s491 — impl#1: a template with a `${…}` in `default=` is stored as its literal text: ``<q default=`z${@n}`>``, then `reset(@q)`, gives `z${@n}` — `NEW S491 (review of #2433); MED; open`
+
+Measured on impl#1, compiling with no error. SPEC §6.8 evaluates the `default=` expression at reset time (`z7`). A template with no `${…}` is right, its escapes included (``default=`C:\\temp` `` is `C:\temp`), and must stay right: re-wrapping every template in back-ticks was tried in #2433 and taken out, because it changed or refused ``default=`\\d+` `` and ``default=`a\`b` ``. Fix direction: only a template with a live `${…}` (`rawTemplateHasInterpolation`) becomes an expression. Workaround: `default=("z" + @n)`. Who pays: an author resetting to a composed text.
+
+<!-- @gap id=g-impl1-for-head-unary-plus-closed-up-s491 sev=MED status=open locus=compiler/src/ast-builder.js(the two `_cStyleMatch` readers)+compiler/src/codegen/emit-control-flow.ts(the C-style branch) — `.replace(/\s*\+\s*\+/g, "++")` on the header's first and third clause prov=review:#2433(r1);spec:§49 -->
+### g-impl1-for-head-unary-plus-closed-up-s491 — impl#1: in a C-style `for` head, `j = j + +1` is closed up to `j++1` and emitted as `j = j++`: on the client the loop never advances — `NEW S491 (review of #2433); MED; open`
+
+Measured on impl#1, the same before and after #2433: `let z = 0; for (let j = 0; j < 3 && z < 6; j = j + +1) { z = z + 1 }` in a client function ends with `z` 6, not 3, with no error (the text `j++1` is emitted as `j = j++`, so `j` never moves and the loop without the guard never ends). `j = j - -1` likewise. The same head in a server function is refused (`E-STMT-UNEXPECTED-TOKEN`), and so is `let j = 1 + +k` in the first clause (`E-CODEGEN-INVALID-LOGIC`); the second clause is right, since it is not closed up. Fix direction: close up only two ADJACENT sign tokens, when the header is built. Workaround: `j = j + 1`. Who pays: an author stepping by a signed value.
+
+<!-- @gap id=g-impl1-component-function-destructuring-default-dropped-s491 sev=MED status=open locus=searched:compiler/src/component-expander.ts(a function in a component body — not traced) prov=review:#2433(r1) -->
+### g-impl1-component-function-destructuring-default-dropped-s491 — impl#1: a destructuring default in a function declared in a component is lost: `const { a = 7 } = {}` gives `undefined` — `NEW S491 (review of #2433); MED; open`
+
+Measured on impl#1, the same before and after #2433, compiling with no error: in ``const Card = <div props={ who: string }>${ function g() { const { a = 7 } = {}⏎ return a } }…</div>`` the emitted function holds `const { a } = {};`, so `g()` is `undefined`; a string default and `const [a = 7] = []` lose it too. A value that is present is right, and the same function outside a component is right. Workaround: declare the function outside the component, or test the value. Who pays: an author with a default in a component's helper — a blank value at exit 0.
+
+<!-- @gap id=g-impl1-helper-called-in-destructuring-default-not-server-placed-s491 sev=HIGH status=open locus=compiler/src/route-inference.ts(caller edges — a destructuring pattern's `defaultExpr` is not read; not traced) prov=review:#2433(r1) -->
+### g-impl1-helper-called-in-destructuring-default-not-server-placed-s491 — impl#1: a plain function called ONLY in a destructuring default of a server function is not placed on the server, so the call gives an empty result: `const { a = dbl(4) } = {}` — `NEW S491 (review of #2433); HIGH; open`
+
+Measured on impl#1, compiling with no error: with `function dbl(x) { return x * 2 }` called from nowhere else, the server bundle calls `dbl` and does not define it, so the server function fails at run time and the page shows nothing. The same for `const [a = dbl(4)] = []` and for a call in a C-style `for` head (`for (let j = dbl(4); …)`), before and after #2433. A second, ordinary call (`const b = dbl(1)`) places it and all are right. This is the template case `g-template-interp-helper-not-server-placed-s465` at two more places. #2433 widens the reach of both: a default or head holding a string or template was mostly refused or threw before, and now compiles into this. Fix direction: give route inference the calls in pattern defaults, in `cStyleParts` and in template slots. Workaround: call the helper in a statement of its own first.
+
+<!-- @gap id=g-impl1-cell-read-in-pattern-default-not-tracked-s491 sev=MED status=open locus=compiler/src/codegen/reactive-deps.ts(extractReactiveDepsFromBody — likely: it does not read `cStyleParts`, only the header text, which does not parse as an expression, so the fallback scan skips a template in it; nor does it read a destructuring pattern's defaults) prov=probe:#2433(r1) -->
+### g-impl1-cell-read-in-pattern-default-not-tracked-s491 — impl#1: a cell a function reads ONLY in a destructuring default, or only in a template in a C-style `for` head, does not re-run the `${f()}` that shows it — `NEW S491 (probe, #2433 r1); MED; open`
+
+Measured on impl#1, compiling with no error: `function ff() { const { a = @n } = {}⏎ return a }` shown as `${ff()}` stays at the first value after `@n` changes, before and after #2433. ``for (let i = 0; `${i}` != `${@n}`; i++)`` likewise, and that one is a known limit of #2433, client display only: before it such a head threw (`$ is not defined`), now ``for (let i = 0; `v${@role}` == "vadmin" && i < 1; i++)`` shows a value that is stale after `@role` changes. A head that reads the cell without a template (`i < @n`), and a template elsewhere in the body, are tracked. Fix direction: read `cStyleParts` and the patterns' defaults in `extractReactiveDepsFromBody`. Workaround: read the cell in a statement of its own (`const c = @n`). Who pays: an author whose display goes stale.
+
+<!-- @gap id=g-impl1-when-body-is-not-literal-key-null-only-s491 sev=HIGH status=open locus=searched:compiler/src/codegen(the text lowering of an `if` condition in a `when … changes` body — not traced) prov=review:#2433(r1);spec:§42 -->
+### g-impl1-when-body-is-not-literal-key-null-only-s491 — impl#1: (fail-open when negated) in an `if` in a `when … changes` body, `is not` on a STRING-LITERAL key tests only `=== null`, so a missing key counts as present: `if (@m["k"] is not)` is false on an empty `@m` — `NEW S491 (review of #2433); HIGH; open`
+
+Measured on impl#1 by running it, the same on 2c54fa38a and with #2433, compiling with no error: `when @t changes { if (@m["k"] is not) { … } }` emits `if ( _scrml_cs_reactive_get("m") [ "k" ] === null )`; a missing key reads `undefined`. **The negated form fails open:** `if (!(@bans["u"] is not))` is true for a user with no entry, so it can pass an access check. Right in the same body: `@m[k]`, `@m.k`, a number key, and the ternary `(@m["k"] is not) ? … : …`. Right with the literal key: a function. `if (@m["k"] is some)` there is refused (`E-CODEGEN-INVALID-LOGIC`). Workaround: `@m.k`, or call a function that does the test. Who pays: an author checking a map entry in a `when` body — a wrong branch at exit 0.
+
+<!-- @gap id=g-impl1-sql-chain-argument-loses-quotes-s491 sev=LOW status=open locus=compiler/src/ast-builder.js(consumeSqlChainedCalls — `args` joins `.text`) prov=probe:s491-string-quotes;spec:§7.2 -->
+### g-impl1-sql-chain-argument-loses-quotes-s491 — impl#1: a string argument of a `?{…}` terminator loses its quotes: `` ?{`SELECT * FROM n`}.all("zz mark") `` emits `[zz mark]` — `NEW S491 (probe); LOW; open`
+
+Measured on impl#1: the two-word argument is refused (`E-CODEGEN-INVALID-LOGIC`); a one-word one would be read as a name. Nothing correct can use it: a terminator argument only binds a bare `?` placeholder, and a program body refuses the character `?` (`E-SQL-PROGRAM-STATEMENT-NOT-ADMITTED`), so parameters go in `${…}`. Left alone on purpose: re-quoting would make the refused program compile and pass an unused parameter. Direction: refuse an argument on a terminator. Who pays: nobody known.
+
+<!-- @gap id=g-impl1-component-prop-in-loop-pattern-default-s491 sev=MED status=open locus=searched:compiler/src/component-expander.ts(substitutePropsInDestructurePattern — a `for` head's pattern in a component body) prov=probe:s491-string-quotes -->
+### g-impl1-component-prop-in-loop-pattern-default-s491 — impl#1: a component prop read in the default of a `for` head's pattern is not substituted: `for (const { a = who } of [{}])` in a `<Card who="W"/>` body throws `who is not defined` — `NEW S491 (probe); MED; open`
+
+Measured on impl#1, the same before and after the S491 quote fix, compiling with no error: `const Card = <div props={ who: string }>${ for (const { a = who } of [{}]) { lift <li>${a}</li> } }</div>` emits `for (const { a = who } of [{}])` with no `who` in scope. `for (const a of [who])` in the same body is right. Workaround: read the prop in the loop body (`${who}` there is right). Who pays: an author defaulting a row's field to a prop — a blank component at run time.
 
 <!-- @gap id=g-impl1-nested-markup-quoted-text-read-as-logic-string-s491 sev=LOW status=open locus=compiler/src/ast-builder.js(collectExpr re-quotes a STRING token of nested markup with reemitJsStringLiteral; exprSource / sourceFormOfPart already hold the source form) prov=review:#2426(r1);spec:§7.2;spec:§4.18.3 -->
 ### g-impl1-nested-markup-quoted-text-read-as-logic-string-s491 — impl#1: a quoted attribute or quoted text in markup nested in an expression goes through the logic-string reader — `${ @c ? <u><input pattern="^\d+$"/></u> : … }` renders `pattern="^d+$"` — `NEW S491 (review of #2426); LOW; open`
