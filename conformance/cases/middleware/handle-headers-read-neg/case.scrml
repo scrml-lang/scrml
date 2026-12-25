@@ -1,0 +1,9 @@
+${ function handle(request, resolve) {
+    const response = resolve(request);
+    const kind = response.headers.get("Content-Type");
+    if (kind is not) { return response; }
+    return response;
+} }
+<program>
+<p id="s">middleware</p>
+</program>
