@@ -1,0 +1,11 @@
+// §18.17: `x is .V` over an `asIs`-typed value is E-TYPE-062 — the operand is not known to be an enum.
+<program>
+    type E:enum = { A, B }
+    function t() -> bool {
+        const v: asIs = E.A;
+        return v is .A;
+    }
+    <main>
+        <p>${t() ? "y" : "n"}</p>
+    </main>
+</program>

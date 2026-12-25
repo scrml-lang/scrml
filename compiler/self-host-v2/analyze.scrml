@@ -572,7 +572,13 @@ ${
     // parameter nids whose type did not resolve; `fields`: the struct FieldDef
     // Sym ids whose type did not resolve. (A declaration field records it on
     // FieldInfo.trusted; a local's annotation and a return type are left unset.)
-    export type Unresolved:struct = { params: int[], fields: int[] }
+    // s490 (s490-analyze-asis) `signed`: the locals (Sym ids) whose written type is the built-in `asIs`
+    // (§14.7) — a type the author signed for and left unnamed (§7.5.2: "a human wrote it | silent;
+    // passes"). Like an unresolved type it is never checked against and never inferred: the typer reads
+    // such a local as VType.Unknown whatever it holds. Unlike one it is NOT blamed — no error was
+    // reported for it, so a rule that turns on "is this value resolved?" reports it (§42.4 statement 5,
+    // §18.8.2 E-TYPE-025; §14.7: "Both kinds are UNRESOLVED").
+    export type Unresolved:struct = { params: int[], fields: int[], signed: int[] }
     // A local's WRITTEN type (`let a: T = …`), by its Sym (the binder's).
     export type LocalAnnot:struct = { sym: Sym, ty: Type }
 
@@ -1104,12 +1110,37 @@ ${
 
     fn badParam(st: AS, nid: int) -> AS {
         return { facts: st.facts, diags: st.diags, nextSym: st.nextSym, annots: st.annots,
-                 bad: { params: st.bad.params.concat([nid]), fields: st.bad.fields }, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: st.reqs, rets: st.rets, locs: st.locs };
+                 bad: { params: st.bad.params.concat([nid]), fields: st.bad.fields, signed: st.bad.signed }, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: st.reqs, rets: st.rets, locs: st.locs };
+    }
+
+    fn signAsIs(st: AS, s: Sym) -> AS {
+        return { facts: st.facts, diags: st.diags, nextSym: st.nextSym, annots: st.annots,
+                 bad: { params: st.bad.params, fields: st.bad.fields, signed: st.bad.signed.concat([s.id]) }, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: st.reqs, rets: st.rets, locs: st.locs };
+    }
+
+    // s490 — is `s` a local whose written type is `asIs` (resolveLocal), as the binder knows so far?
+    fn signedSym(st: AS, s: Sym) -> boolean {
+        return st.bad.signed.indexOf(s.id) >= 0;
+    }
+
+    // s490 — §66.12.6 rule 2 (S469): "An `asIs` value does not become mutable by having no type. The
+    // compiler cannot show that an un-narrowed `asIs` value is not a tape, so the host's in-place sequence
+    // mutations on one (`push`, `pop`, `shift`, `unshift`, `splice`, `sort`, `reverse`, `fill`,
+    // `copyWithin`, an index write, `length =` …) are refused" — E-WRITE-NOT-GRANTED. `what`: the write.
+    fn asIsMutationMsg(name: string, what: string) -> string {
+        return what + " mutates the value of `" + name + "`, whose type is `asIs` — an `asIs` value has no grants: the compiler cannot show it is not a tape, so the host's in-place sequence mutations on it are refused (§66.12.6 rule 2). Give it a tape type that names its grants (`let " + name + ": T[free, …] = …`)";
+    }
+
+    // s490 — the host's in-place sequence mutating methods §66.12.6 rule 2 names: "`push`, `pop`, `shift`,
+    // `unshift`, `splice`, `sort`, `reverse`, `fill`, `copyWithin`". (A statement `v.pop()` / `v.shift()`
+    // reaches the typer as a local edit — typeLocalEdit judges it the same way.)
+    fn hostMutatingMethod(n: string) -> boolean {
+        return n == "push" || n == "pop" || n == "shift" || n == "unshift" || n == "splice" || n == "sort" || n == "reverse" || n == "fill" || n == "copyWithin";
     }
 
     fn badField(st: AS, id: int) -> AS {
         return { facts: st.facts, diags: st.diags, nextSym: st.nextSym, annots: st.annots,
-                 bad: { params: st.bad.params, fields: st.bad.fields.concat([id]) }, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: st.reqs, rets: st.rets, locs: st.locs };
+                 bad: { params: st.bad.params, fields: st.bad.fields.concat([id]), signed: st.bad.signed }, effects: st.effects, pend: st.pend, lifts: st.lifts, nsAt: st.nsAt, tport: st.tport, reqs: st.reqs, rets: st.rets, locs: st.locs };
     }
 
     // s449: record an effect the binder accepted (the no-write pass's input).
@@ -2695,6 +2726,22 @@ ${
         return n == "email" || n == "url" || n == "uuid" || n == "phone" || n == "date" || n == "time" || n == "color";
     }
 
+    // s490 (s490-analyze-asis) — is the written type `at` the built-in `asIs` (§14.7), bare? As
+    // resolveTypeName reads a name: a user type or declaration of the name in scope wins over the
+    // built-in (both are refused where they are declared — the name is reserved — but the order is
+    // resolveTypeName's, so a reader here never disagrees with it).
+    fn isAsIsAnnot(te: TypeEnv, at: AType) -> boolean {
+        const k: ATypeK = at.k;
+        const n: string = match k {
+            .TName(name: x) :> x,
+            // no-default-arm: one question of a type — is it the bare name `asIs`
+            _ :> ""
+        };
+        if (n != "asIs") return false;
+        if (stubNamed(te, n) is given) return false;
+        return declTypeNamed(te, n) is not;
+    }
+
     fn resolveTypeName(te: TypeEnv, at: AType, n: string, st: AS) -> RType {
         // s489-parse-h — `Promise<…>` was refused where it was read (parse.scrml promiseType,
         // E-PROMISE-NOT-IN-SCRML): unresolved, no second report
@@ -2741,8 +2788,13 @@ ${
             }
             return { t: Type.Named(ds), st: st, unresolved: false };
         }
-        // s469 (review L3): `asIs` is a built-in type (§14.1.2) the bootstrap does not have — refused by name, not "unknown"
-        if (n == "asIs") return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-BOOTSTRAP-UNSUPPORTED", "the built-in type `asIs` (§14.1.2) is not in the bootstrap — its type system has no unresolved-value type; give the value a declared type"), unresolved: true };
+        // s469 (review L3): `asIs` is a built-in type (§14.1.2) — refused by name, not "unknown".
+        // s490 (s490-analyze-asis): built as a LOCAL's written type (resolveLocal reads it before
+        // it reaches here — isAsIsAnnot). Everywhere else Core carries the value's type (a parameter's
+        // Param.ty, a return, a field's FieldDef.ty, a cell, a tape element, a union member) and Core has
+        // no unresolved-value type: refused by name, INTERIM (g-boot-asis-type-unbuilt-s490 — the
+        // capable form is a Core type for it, read by lower / check / print / codec)
+        if (n == "asIs") return { t: Type.Str, st: addDiag(st, te.file, at.span, "E-BOOTSTRAP-UNSUPPORTED", "the built-in type `asIs` (§14.7) here — the bootstrap builds `asIs` only as the written type of a local (`const v: asIs = …;`); as a parameter, return, field, cell, tape-element or union-member type, or on a file-scope `const`, it is not built yet: Core carries the value's type there and has no unresolved-value type (INTERIM, g-boot-asis-type-unbuilt-s490). Give the value a declared type"), unresolved: true };
         // s473 (B9) — `timestamp` is a "registered string-shaped primitive"
         // (§66.3's canonical-empty list; §53's union-member rule: "tested as
         // strings"), and the bootstrap types it as `string`. That is NOT all of
@@ -13318,6 +13370,11 @@ ${
                     if (isDomElementIface(hostSlotText(env.g.types, unMaybe(hot)))) return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", "the method call `." + m.method + "(…)` on the DOM element type `" + typeName(unMaybe(hot)) + "` — DOM members stay open in logic (§21.3.3 rule 16, S473 round 2 item 7), but open, untyped DOM member access is not in the bootstrap; declare a `<host>` binding for it", hro.st);
                     if (isHostType(env.g.types, unMaybe(hot))) return diagX(env, e, "E-HOST-HANDLE-MEMBER", "the method call " + hostMemberText(typeName(unMaybe(hot)), m.method), hro.st);
                 }
+                // s490 (s490-analyze-asis) — a method of a local written `: asIs` (§66.12.6 rule 2)
+                const asl: LocalB | not = lookupLocal(env, exprName(m.obj));
+                if (asl is given) {
+                    if (signedSym(st0, asl.s)) return asIsMethodCall(env, e, m, asl, args, hro.st);
+                }
                 // s444: the host-call surface (one call — the clock read) and the
                 // sequence functions a lambda is admitted to (filter / map)
                 if (m.method == "now" && exprName(m.obj) == "Date" && lookupLocal(env, "Date") is not) return resolveHost(env, e, args, st0);
@@ -17989,6 +18046,17 @@ ${
         return not;
     }
 
+    // s490 (s490-analyze-asis) — `v.m(…)` on a local `v` written `: asIs` (§14.7). §66.12.6 rule 2: a host
+    // in-place sequence mutation of it is E-WRITE-NOT-GRANTED ("An `asIs` value does not become mutable by
+    // having no type"); any other method is a host call — "The rule-3 tape method names are not tape
+    // methods on an un-narrowed `asIs` value: there they are host calls" — which the bootstrap does not
+    // build (refused by name). The arguments are resolved either way.
+    fn asIsMethodCall(env: Env, e: AExpr, m: MethodCall, l: LocalB, args: AExpr[], st0: AS) -> RX {
+        const call: string = "`" + l.name + "." + m.method + "(…)`";
+        if (hostMutatingMethod(m.method)) return diagX(env, e, "E-WRITE-NOT-GRANTED", asIsMutationMsg(l.name, call), resolveExprs(env, args, not, st0));
+        return diagX(env, e, "E-BOOTSTRAP-UNSUPPORTED", call + " on `" + l.name + "`, whose type is `asIs` — a method of an `asIs` value is a host call (§66.12.6 rule 2), which the bootstrap does not build; narrow it first (bind it to a local of a declared type, `const t: string = " + l.name + ";`)", resolveExprs(env, args, not, st0));
+    }
+
     fn resolveMethod(env: Env, e: AExpr, m: MethodCall, args: AExpr[], st0: AS) -> RX {
         const ro: RX = resolveExpr(env, m.obj, not, st0);
         const st: AS = ro.st;
@@ -18004,6 +18072,11 @@ ${
             // s478 r1 (review LOW-2): a receiver holding a parse error (a refused `given` arm's
             // match, …) is blamed on that report — "a refused head is the site's one diagnostic"
             if (hasErrIn(envParseErrs(env), m.obj.span)) return plain(not, st);
+            // s490 — an `asIs` local (§14.7): §66.12.6 rule 2 (asIsMethodCall)
+            const sl: LocalB | not = lookupLocal(env, exprName(m.obj));
+            if (sl is given) {
+                if (signedSym(st, sl.s)) return asIsMethodCall(env, e, m, sl, args, st);
+            }
             return refuseMethod(env, e, "E-BOOTSTRAP-UNSUPPORTED", call + " on a value whose type the compiler cannot resolve — a built-in method needs a receiver of a known type (a `string` or a tape); give it one (`: string`, `: T[…]`)", args, st);
         }
         const fix: string = tapeJsFix(m.method);
@@ -19167,9 +19240,16 @@ ${
         const lt: Type | not = rl.x.ty;
         let et: Type | not = lt;
         if (et is not) et = rr.x.ty;
+        // s490 (s490-analyze-asis) — §45.2: "`asIs` values: `==` generates `===` in JS output with compiler
+        // warning W-EQ-001" — a side that reads a local written `: asIs` (§14.7)
+        let structural: boolean = isStructural(env, et);
+        if ((op == BinOp.Eq || op == BinOp.Ne) && (signedRead(env, l, st) || signedRead(env, r, st))) {
+            structural = false;
+            st = addDiag(st, env.file, e.span, "W-EQ-001", "`" + binOpText(op) + "` on an `asIs` value compares with JavaScript's `===` (§45.2): the compiler cannot check that the two sides are of one type, nor compare them structurally. Narrow the value to a declared type first for a checked comparison");
+        }
         return match op {
-            .Eq :> plain(Type.Bool, addValue(st, e.nid, ValueFact.VOp(eqOp(isStructural(env, et), true)))),
-            .Ne :> plain(Type.Bool, addValue(st, e.nid, ValueFact.VOp(eqOp(isStructural(env, et), false)))),
+            .Eq :> plain(Type.Bool, addValue(st, e.nid, ValueFact.VOp(eqOp(structural, true)))),
+            .Ne :> plain(Type.Bool, addValue(st, e.nid, ValueFact.VOp(eqOp(structural, false)))),
             .Add :> plain(lt, addValue(st, e.nid, ValueFact.VOp(addOp(lt, rr.x.ty)))),
             .Sub :> plain(lt, addValue(st, e.nid, ValueFact.VOp(PrimOp.Sub))),
             .Mul :> plain(lt, addValue(st, e.nid, ValueFact.VOp(PrimOp.Mul))),
@@ -19195,6 +19275,20 @@ ${
         const i: Type | not = maybeInner(l);
         if (i is given) return i;
         return l;
+    }
+
+    // s490 — is `x` a read of a local written `: asIs` (§14.7, resolveLocal)?
+    fn signedRead(env: Env, x: AExpr, st: AS) -> boolean {
+        const n: string = exprName(x);
+        if (n == "") return false;
+        const l: LocalB | not = lookupLocal(env, n);
+        if (l is not) return false;
+        return signedSym(st, l.s);
+    }
+
+    fn binOpText(op: BinOp) -> string {
+        if (op == BinOp.Ne) return "!=";
+        return "==";
     }
 
     fn eqOp(structural: boolean, eq: boolean) -> PrimOp {
@@ -22788,7 +22882,7 @@ ${
         if (key != "" && placeKey(value) == key) return [];
         const shape: int = seqEditShapeKey(key, value);
         if (shape == 4 && seqPermutation(value)) return [];
-        if (!whole && shape > 0 && shape < 4) return [];
+        if (!whole && shapeResizes(shape)) return [];
         let what: string = "`" + label + " = …` replaces `" + label + "` whole";
         if (shape == 4) what = "`" + label + " = …` is a map written back (§66.11.2: a position write of every position), so it replaces each element of `" + label + "` — the callback is not walked";
         return innerTapeProblems(types, tape, label, what);
@@ -23211,7 +23305,7 @@ ${
             return [{ code: "E-WRITE-NOT-GRANTED", msg: "`" + name + " = …` rebinds the local tape `" + name + "` (`" + tyText + "`): it is " + what + ", which its type does not grant — on a local, `let` makes only the NAME rebindable and grants the tape nothing, not even `replace`, and an inferred type carries no grant (§66.12.6 rules 1 and 4, O63 ruled S469); write the grant in the type (`let " + name + ": T[…] = …`)" }];
         }
         // the invariants are checked on every write (§66.11.2): a fixed length never grows or shrinks
-        if (fixed && shape > 0 && shape < 4) {
+        if (fixed && shapeResizes(shape)) {
             return [{ code: "E-WRITE-INVARIANT", msg: "`" + name + "`: " + what + " changes the length of the local tape, and its type fixes the length (no `free` grant, §66.12.1–§66.12.2) — the write provably breaks the length invariant (§66.11.2)" }];
         }
         return [];
@@ -23276,7 +23370,7 @@ ${
             if (!grantsAdmit(fd.grants, edit)) {
                 return [{ code: "E-WRITE-NOT-GRANTED", msg: "`" + label + " = …` writes the tape field `" + fd.sym.hint + "` (`" + tapeTypeName(fd.ty) + "`): it is " + what + ", which the field's type does not grant — a tape field is judged by its OWN grants, whatever holds it (§66.12.6 rules 1 and 4)" }];
             }
-            if (growsFixed(fd.ty) && shape > 0 && shape < 4) {
+            if (growsFixed(fd.ty) && shapeResizes(shape)) {
                 return [{ code: "E-WRITE-INVARIANT", msg: "`" + label + "`: " + what + " changes the length of the tape, and its type fixes the length (no `free` grant, §66.12.1–§66.12.2) — the write provably breaks the length invariant (§66.11.2)" }];
             }
             // s472-boot-map-grants: a whole write replaces the tapes its elements hold (RULED S472)
@@ -23837,12 +23931,14 @@ ${
 
     // The grant a whole rebinding needs, by its recognized shape (seqEditShapeKey; shapeEdit's edits):
     // 0 an unclassified whole-value write `replace`, 1 `append`, 2 `prepend`, 3 `remove` (RULED S442:
-    // `filter` shrinks anywhere), 4 `write` (map / sort / reverse keep the length).
+    // `filter` shrinks anywhere), 4 `write` (map / sort / reverse keep the length), 5 `shift` (s490:
+    // `slice(1)` shrinks at the front).
     fn shapeGrant(shape: int) -> string {
         if (shape == 1) return "append";
         if (shape == 2) return "prepend";
         if (shape == 3) return "remove";
         if (shape == 4) return "write";
+        if (shape == 5) return "shift";
         return "replace";
     }
 
@@ -23892,7 +23988,12 @@ ${
     //   2  `@x = [e1, …, ...@x]`   a front-prepend per element
     //   3  `@x = @x.filter(λ)`     a shrink-anywhere
     //   4  `@x = @x.map(λ)`        a position-write
+    //   5  `@x = @x.slice(1)`      a shrink at the front (s490, §66.12.6 rule 4: "`xs = xs.slice(1)` a
+    //                              shrink at the front"; §66.12.2: "`@a = @a.slice(1)` performs a shift")
     // 0 = not a recognized shape (an unclassifiable reassignment is a replace).
+    // Only the spelling the SPEC names is classified: another `slice` (`slice(2)`, a computed or a
+    // two-position one) stays a `replace` — the strict reading, which can only ask for MORE grant
+    // than the transition needs (g-spec-tape-slice-shapes-s490 asks which others SHALL classify).
     // =========================================================================
     fn seqEditShape(target: AExpr, value: AExpr) -> int {
         return seqEditShapeKey(placeKey(target), value);
@@ -23922,9 +24023,34 @@ ${
             if (placeKey(m.obj) == key) {
                 if (m.method == "filter") return 3;
                 if (m.method == "map" || m.method == "sort" || m.method == "reverse") return 4;      // s469: sort / reverse keep the length and move positions (§66.12.6 rule 3)
+                if (m.method == "slice" && sliceOneArgs(value)) return 5;
             }
         }
         return 0;
+    }
+
+    // s490 — the argument list of the call `value` is exactly the literal `1` (`xs.slice(1)`).
+    fn sliceOneArgs(value: AExpr) -> boolean {
+        const k: AExprK = value.k;
+        const args: AExpr[] = match k {
+            .Call(callee: c, args: a) :> a,
+            // no-default-arm: one question of an expression — is it a call, and with what arguments
+            _ :> []
+        };
+        if (args.length != 1) return false;
+        const ak: AExprK = args[0].k;
+        return match ak {
+            .Num(raw: r) :> r == "1",
+            // no-default-arm: one question of an argument — is it the number literal `1`
+            _ :> false
+        };
+    }
+
+    // s490 — does recognized shape `shape` change the tape's length (a grow or a shrink: 1, 2, 3, 5),
+    // so a fixed-length tape provably breaks (§66.11.2 item 1), and keep each element it does not add
+    // or drop (§66.12.6 rule 1, RULED S472)? A position write (4) keeps the length.
+    fn shapeResizes(shape: int) -> boolean {
+        return shape == 1 || shape == 2 || shape == 3 || shape == 5;
     }
 
     fn countSpreads(es: AExpr[]) -> int {
@@ -24079,6 +24205,7 @@ ${
         if (shape == 1) return EditKind.Append;
         if (shape == 2) return EditKind.Prepend;
         if (shape == 3) return EditKind.RemoveAnywhere;      // RULED S442: `filter` SHRINKS anywhere — the `remove` grant
+        if (shape == 5) return EditKind.RemoveFront;         // s490: `slice(1)` shrinks at the front — `shift` (or `remove`)
         return EditKind.PositionWrite;
     }
 
@@ -24086,6 +24213,7 @@ ${
         if (shape == 1) return "an end-append (§66.11.2: `@x = [...@x, e]` is the same edit as `@x.append(e)`)";
         if (shape == 2) return "a front-prepend (`@x = [e, ...@x]`)";
         if (shape == 3) return "a shrink-anywhere (§66.11.2: `@x = @x.filter(…)`; the `remove` grant)";
+        if (shape == 5) return "a shrink at the front (§66.12.6 rule 4: `xs = xs.slice(1)`; the `shift` grant, or `remove`)";
         return "a position-write (§66.11.2: `@x = @x.map(…)`, `.sort(…)`, `.reverse()`)";
     }
 
@@ -24118,7 +24246,7 @@ ${
             return addDiag(st, env.file, e.span, "E-WRITE-NOT-GRANTED", "`@" + f.sym.hint + " = …` is " + shapeWhat(shape) + ", which `" + f.sym.hint + "`'s type does not grant (§66.12.2)");
         }
         // r2 N2: `filter` shrinks — impossible on a fixed-length sequence
-        if (shape == 3 && growsFixed(p.ty)) return addDiag(st, env.file, e.span, "E-WRITE-INVARIANT", fixedShrinkMessage(f.sym.hint, shapeWhat(shape)));
+        if ((shape == 3 || shape == 5) && growsFixed(p.ty)) return addDiag(st, env.file, e.span, "E-WRITE-INVARIANT", fixedShrinkMessage(f.sym.hint, shapeWhat(shape)));
         if (shape > 2) {
             // s444: `@x = @x.filter(λ)` — a RemoveAnywhere whose value is the
             // filtered sequence (C9: a filter of the field itself); `@x =
@@ -24133,6 +24261,10 @@ ${
             const ed: TapeDiag[] = tapeWriteInnerProblems(env.g.types, placeKey(target), value, f.ty, writtenLabel(placeKey(target), f.sym.hint), false);
             if (ed.length > 0) return addDiag(st, env.file, e.span, ed[0].code, ed[0].msg);
             if (cap is not) return noCapability(env, e, st);
+            // s490: `@x = @x.slice(1)` is classified (a front shrink, judged above by the grants), but a
+            // tape's `slice` is not built, so its value was refused as it resolved (above) — no Core write
+            // of it exists to lower: refused here too, fail closed, should the value ever resolve
+            if (shape == 5) return addDiag(st, env.file, e.span, "E-BOOTSTRAP-UNSUPPORTED", "`@" + f.sym.hint + " = @" + f.sym.hint + ".slice(1)` is " + shapeWhat(shape) + ", which the type grants, but it is not in the bootstrap yet — write `@" + f.sym.hint + ".shift();` (INTERIM)");
             if (shape == 3) return addEffect(st, e.nid, EffectFact.EWrite({ cap: cap, inst: p.inst, edit: EditKind.RemoveAnywhere, check: Check.Static }));
             return addEffect(st, e.nid, EffectFact.EWrite({ cap: cap, inst: p.inst, edit: EditKind.PositionWrite, check: Check.Static }));
         }
@@ -25099,6 +25231,12 @@ ${
         // s478 (s478-boot-fn-values): a member write on the listener's event (`e.returnValue = …`)
         if (isEventLocal(l)) return partRefused(env, value, target.span, "E-BOOTSTRAP-UNSUPPORTED", eventUseWhy(l, "`" + label + " = …`"), st);
         const lt: Type | not = l.ty;
+        // s490 — an `asIs` local (§14.7): an index write or `length =` is §66.12.6 rule 2's refusal; a
+        // field write is a write to a part whose type is not known (below)
+        if (signedSym(st, l.s) && ps.length > 0) {
+            if (ps[0].index is given || (ps.length == 1 && ps[0].field == "length")) return partRefused(env, value, e.span, "E-WRITE-NOT-GRANTED", asIsMutationMsg(l.name, "`" + label + " = …`"), st);
+            return partRefused(env, value, target.span, "E-BOOTSTRAP-UNSUPPORTED", "`" + label + " = …` writes a part of `" + l.name + "`, whose type is `asIs` — a part write needs the part's type, which an `asIs` value does not carry; narrow it first (bind it to a local of a declared type)", st);
+        }
         // a position of the local's OWN tape, its type inferred: whatever that type
         // is, inference gives it no grant (§66.12.6 rule 1) — refused as ungranted
         if (lt is not && ps.length > 0 && writtenLocalType(st, l.s) is not) {
@@ -28227,7 +28365,7 @@ ${
     }
 
     fn emptyAS() -> AS {
-        return { facts: noFacts(), diags: [], nextSym: 0, annots: [], bad: { params: [], fields: [] }, effects: [], pend: [], lifts: [], nsAt: [], tport: [], reqs: [], rets: [], locs: [] };
+        return { facts: noFacts(), diags: [], nextSym: 0, annots: [], bad: { params: [], fields: [], signed: [] }, effects: [], pend: [], lifts: [], nsAt: [], tport: [], reqs: [], rets: [], locs: [] };
     }
 
     // `f(…)?` / `f(…) !{ … }` / `match f(…) { … }` where `f` is server-
@@ -31158,13 +31296,24 @@ ${
     fn resolveLocal(env: Env, s: AStmt, name: string, mutable: boolean, aty: AType | not, init: AExpr, st0: AS) -> RB {
         let st: AS = localCellClash(env, s.span, name, st0);
         let annot: Type | not = not;
+        // s490 (s490-analyze-asis) — `const v: asIs = …` (§14.7): the author signed for an untyped
+        // value. The local has NO type here (as an unannotated local whose type is not known: every
+        // reader that needs one refuses or stays silent, fail closed), nothing is inferred from its
+        // initializer, and the typer reads it as VType.Unknown (Unresolved.signed — typeLocal)
+        let signed: boolean = false;
         if (aty is given && !hasErrIn(fileErrs(env.g.files, env.file), aty.span)) {
             const te: TypeEnv = teAt(env.g.te, env.file);
-            const rt: RType = resolveTypeFn(te, aty, st);
-            // r8: an annotation that did not resolve is not the local's type
-            if (!rt.unresolved) annot = rt.t;
-            st = rt.st;
+            if (isAsIsAnnot(te, aty)) {
+                signed = true;
+            } else {
+                const rt: RType = resolveTypeFn(te, aty, st);
+                // r8: an annotation that did not resolve is not the local's type
+                if (!rt.unresolved) annot = rt.t;
+                st = rt.st;
+            }
         }
+        // a written type, `asIs` included: what the binder infers from the initializer is not the local's
+        const written: boolean = annot is given || signed;
         // s473 N1 (#1663 re-review): an attribute node bound to a local leaves the
         // chain the sink judgment reads (fail closed)
         if (!env.fx.serverOwn && sinkYieldsAttr(init)) st = addDiag(st, env.file, s.span, "E-LOGIC-EXECUTABLE-SINK", sinkMessage(sinkAttrBindWhy("the local `" + name + "`")));
@@ -31178,10 +31327,20 @@ ${
         const rs: RSym = mint(bindingName(ri.st, env.file, s.span, name), name);
         st = addBind(rs.st, s.nid, BindFact.BBind(rs.s));
         if (!localIsLin(s)) st = addLoc(st, env.file, s.nid, rs.s, name, s.span);   // s480 (W-UNUSED-BINDING): `lin` is §35's
+        // s490 (s490-analyze-asis) — a FUNCTION value held by an `asIs` local: the passes that track a
+        // function value (its purity, its colour, its write summary) read the local's type, and an `asIs`
+        // local has none — so the value would reach a function-typed parameter unchecked (an impure body
+        // behind a `fn` type). Refused by name, INTERIM (g-boot-asis-type-unbuilt-s490); declare the
+        // function type instead (`const f: (n: int) => int = …`)
+        if (signed && isFnType(ri.x.ty)) st = addDiag(st, env.file, init.span, "E-BOOTSTRAP-UNSUPPORTED", "a function value held by the `asIs` local `" + name + "` — the compiler tracks what a function value does (its purity, whether it waits, what it writes) through the type of what holds it, and `asIs` carries none, so the bootstrap does not build it (INTERIM, g-boot-asis-type-unbuilt-s490). Write its function type instead (`const " + name + ": (x: T) => R = …`)");
         let lty: Type | not = ri.x.ty;
         if (annot is given) {
             lty = annot;
             st = addAnnot(st, rs.s, annot);
+        }
+        if (signed) {
+            lty = not;
+            st = signAsIs(st, rs.s);
         }
         // s478-boot-sql-row-types fix r1 (#1915 review H3) — an unannotated `let` initialized from
         // a row-typed `?{}` takes that row type as its DECLARED type: every rebinding is checked
@@ -31191,12 +31350,12 @@ ${
         // **nominal**"). Scoped to `?{}` initializers: an unannotated `let` is otherwise still
         // the join of what it is given (§42.3.1).
         const srt: Type | not = sqlInitRow(env, init);
-        if (annot is not && mutable && srt is given && ri.x.ty is given) st = addAnnot(st, rs.s, srt);
+        if (!written && mutable && srt is given && ri.x.ty is given) st = addAnnot(st, rs.s, srt);
         // s478 (s478-boot-fn-type): a local initialized with a function value takes that value's
         // type as its DECLARED type — every rebinding is checked against it (typeAssign), so a
         // `let` never joins two signatures (§13.2 R3′: "a join of functions with different
         // effects … is refused"; the bootstrap refuses any join of function values)
-        if (annot is not && isFnType(ri.x.ty)) {
+        if (!written && isFnType(ri.x.ty)) {
             const fty: Type | not = ri.x.ty;
             if (fty is given) st = addAnnot(st, rs.s, fty);
         }
@@ -31213,8 +31372,8 @@ ${
         let obj: AExpr | not = not;
         let cut: string[] = [];
         const iv: int = sinkView(init).kind;
-        if (annot is not && iv == 6) obj = init;
-        if (annot is not && (iv == 1 || iv == 2)) {
+        if (!written && iv == 6) obj = init;
+        if (!written && (iv == 1 || iv == 2)) {
             const ho: HeldObj | not = heldObj(env, init);
             if (ho is given) {
                 obj = ho.lit;
@@ -52734,9 +52893,21 @@ ${
     // the subject's (E-TYPE-VARIANT), a literal arm's type must be the
     // subject's (E-TYPE-001), and a `T | not` subject owes a `not` arm or a
     // wildcard (E-MATCH-012).
+    // s490 (s490-analyze-asis) — a subject whose type is UNRESOLVED (`asIs`, or a value whose type the
+    // compiler could not determine) is E-TYPE-025 (§18.8.2: "A `match` SHALL NOT be valid over
+    // `asIs`-typed values"; §7.5.2: "a `match` over an `unknown` subject SHALL fire `E-TYPE-025` exactly
+    // as over an `asIs` subject"). Not where the Unknown is already accounted for by an error (the
+    // condition rule's blame, §42.4 statement 6's reading — an undeclared name, a refused written type).
+    // `x is .V` over such a value is §18.17's own subject rule: "If the operand is not an enum type,
+    // this SHALL be a compile error (E-TYPE-062)" — an unresolved type is not known to be one (§14.7:
+    // "every rule … that turns on 'is this value resolved?' reads them identically").
     fn plainSubjectCheck(env: TEnv, e: AExpr, subj: AExpr, h: AHandled, m: PlainMatch, v: VType, ts: TypeState) -> TypeState {
         const t: Type | not = knownOf(v);
-        if (t is not) return ts;
+        if (t is not) {
+            if (!isUnknownVT(v) || condBlamed(env, subj, ts)) return ts;
+            if (handledIsTest(h)) return report(ts, env, subj.span, "E-TYPE-062", "`is " + testVariantName(h) + "` requires an enum-typed left-hand operand, and this one's type is unresolved — `asIs`, or a type the compiler could not determine (§18.17, §14.7). Resolve its type first: bind it to a local of the enum type");
+            return report(ts, env, subj.span, "E-TYPE-025", "a `match` over a value whose type is unresolved — `asIs`, or a type the compiler could not determine (§18.8.2: a `match` is valid over an enum, a `T | not` or a string, number or bool, and an unresolved subject carries none of them; §7.5.2). Resolve its type first: bind it to a local of a declared type, or declare the type where the value comes from");
+        }
         const inner: Type = unMaybe(t);
         const k: int = kindOf(inner);
         let out: TypeState = ts;
@@ -53123,7 +53294,17 @@ ${
             ts2 = boundValue(env, init, annot, "`" + name + "`", checkNotElems(env, init, annot, checkLitFields(env, init, ts2)));
             return keepTEnv(tWithLocal(env, sym, known(annot)), ts2);
         }
+        // s490 (s490-analyze-asis) — a local written `: asIs` (§14.7): its initializer is typed (its own
+        // rules hold) but gives the local no type — it is Unknown whatever it holds, never joined from
+        // its writes (signedLocal), so every rule that judges an unresolved value judges it (§14.7: "Both
+        // kinds are UNRESOLVED"; §42.4 statement 5: "a value typed `asIs`")
+        if (signedLocal(env.t, sym)) return keepTEnv(tWithLocal(env, sym, VType.Unknown), r.ts);
         return keepTEnv(tWithLocal(env, sym, r.vt), contribute(sqlArmsCheck(env, init, r.ts), sym, r.vt));
+    }
+
+    // s490 (s490-analyze-asis) — is `s` a local whose written type is `asIs` (resolveLocal, Unresolved.signed)?
+    fn signedLocal(t: Tables, s: Sym) -> boolean {
+        return t.unresolved.signed.indexOf(s.id) >= 0;
     }
 
     // s478-boot-sql-row-types fix r1 (#1915 review H2) — a `!{}` on a row-typed `?{}` whose value
@@ -53417,13 +53598,16 @@ ${
                     // a write to an annotated local: checked like a cell write (s483 r1: and an unproven
                     // value judged by the annotation's invariants, recordTake)
                     ts1 = recordTake(env, value, la, checkLitFields(env, value, checkValue(env, r.vt, la, value.span, placeLabel(target), ts1)));
-                } else if (la is not && bareLocal) {
+                } else if (la is not && bareLocal && !signedLocal(env.t, ls)) {
+                    // s490: an `asIs` local is never joined from what it is given (typeLocal)
                     ts1 = contribute(ts1, ls, r.vt);
                 }
                 // s469-boot-tape-grants (g-bootstrap-local-tape-rebinding-not-grant-checked-s469):
                 // the tape write a local rebinding performs, judged by the local's TYPE grants —
                 // its annotation, else its inferred type (which carries none, §66.12.6 rule 1)
-                if (bareLocal) {
+                // s490 (s490-analyze-asis): an `asIs` local is not tape-typed, so rebinding it is no tape
+                // write (rule 4: "rebinding a tape-typed name IS such a write") — any value fits `asIs`
+                if (bareLocal && !signedLocal(env.t, ls)) {
                     let lt: Type | not = la;
                     if (lt is not) lt = paramTypeOfSym(env.t, ls);      // a parameter's type is written, not inferred
                     if (lt is not) {
@@ -53789,6 +53973,14 @@ ${
             av = ra.vt;
         }
         const name: string = le.sym.hint;
+        // s490 — an `asIs` local (§14.7): `pop()` / `shift()` are host in-place mutations of it, §66.12.6
+        // rule 2's refusal; `append` / `prepend` / `insert` / `remove` are not tape methods there but host
+        // calls (rule 2), which the bootstrap does not build
+        if (signedLocal(env.t, le.sym)) {
+            const call: string = "`" + name + "." + localEditCall(le.op) + "`";
+            if (le.op == LocalEdit.LPop || le.op == LocalEdit.LShift) return record(report(ts, env, e.span, "E-WRITE-NOT-GRANTED", asIsMutationMsg(name, call)), e.nid, VType.Unknown);
+            return record(report(ts, env, e.span, "E-BOOTSTRAP-UNSUPPORTED", call + " on `" + name + "`, whose type is `asIs` — the tape method names are not tape methods on an `asIs` value but host calls (§66.12.6 rule 2), which the bootstrap does not build; give it a tape type that names its grants (`let " + name + ": T[free, " + localEditMethodName(le.op) + "] = …`)"), e.nid, VType.Unknown);
+        }
         let lt: Type | not = annotOf(env.t, le.sym);
         if (lt is not) lt = paramTypeOfSym(env.t, le.sym);
         let tyText: string = "";
@@ -69425,7 +69617,7 @@ ${
     }
 
     fn analyzeRun(files: FileAst[], entry: string, keyBase: string, routeBase: string, allow: boolean, carriers: int[]) -> ARun {
-        const st0: AS = { facts: noFacts(), diags: [], nextSym: 0, annots: [], bad: { params: [], fields: [] }, effects: [], pend: [], lifts: [], nsAt: [], tport: [], reqs: [], rets: [], locs: [] };
+        const st0: AS = { facts: noFacts(), diags: [], nextSym: 0, annots: [], bad: { params: [], fields: [], signed: [] }, effects: [], pend: [], lifts: [], nsAt: [], tport: [], reqs: [], rets: [], locs: [] };
         const ra0: RGlobals = phaseA(files, entry, routeBase, carriers, st0);
         // s472: the file-scope constants' initializers, in order (before any body reads one)
         const ra: RGlobals = constPass(ra0.g, ra0.st);
