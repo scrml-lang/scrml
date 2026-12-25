@@ -93,6 +93,7 @@
  */
 
 import { guardDetachedListener } from "./detached-listener.ts";
+import { lateEngineFacts } from "./utils.ts";
 import type { CompileContext } from "./context.ts";
 import { ENGINE_STATE_CHILD_RESERVED_ATTRS, STATE_CHILD_STRUCTURAL_TAGS } from "../engine-statechild-grammar.ts";
 import { emitValueAttrApply, armHandlerFactoryName, armWalkerPropName, armLogicFactoryName } from "./emit-event-wiring.ts";
@@ -1179,6 +1180,8 @@ function emitArmWireFunction(
             enginesWithHistory: _eHistory.size > 0 ? _eHistory : null,
             enginesWithMessageArms: _eMsgArms.size > 0 ? _eMsgArms : null,
             engineMessageVariants: _eMsgVariants.size > 0 ? _eMsgVariants : null,
+            // s491 (§51.0.F) — an engine write inside a handler's function value.
+            engineBindings: _eBindings,
           },
         }
       : null;
@@ -1273,7 +1276,7 @@ function emitArmWireFunction(
     const handlerName = String(binding.handlerName);
     const argNodes = binding.handlerArgExprNodes;
     const args = (binding.handlerArgs || []).map((a: unknown, idx: number) => {
-      if (typeof a === "string") return emitExprField(argNodes?.[idx], a, { mode: "client" });
+      if (typeof a === "string") return emitExprField(argNodes?.[idx], a, { mode: "client", ...lateEngineFacts(_engineExprCtxExtras) });
       const node = a as Record<string, unknown> | null;
       if (node && (node as any).kind === "string-literal") return JSON.stringify((node as any).value);
       if (node && (node as any).kind === "number-literal") return String((node as any).value);

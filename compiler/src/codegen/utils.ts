@@ -44,6 +44,34 @@ export function stripPagesPrefix(relDirRaw: string): string {
 }
 
 /**
+ * Whether emitted JS holds a keyword that belongs to the function AROUND it (`await`, `this`), so it
+ * cannot move inside a generated wrapper function. Read from the text: a string that spells one also
+ * answers yes, which only selects the argument form of the wrapper, right for every value.
+ */
+export function bindsToHostFunction(js: string): boolean {
+  return /\b(?:await|yield|this|arguments)\b/.test(js);
+}
+
+const lateBindings = new WeakMap<object, Map<string, any>>();
+
+/**
+ * s491 — engine facts for an emitter that had none before. There `@phase.advance(X)` was a plain member
+ * call on the cell's string and always threw, so a literal variant the enum lacks must keep throwing (the
+ * checked call would commit it under `rule=*`). The mark rides on the bindings, which every nested emitter
+ * already receives; an emitter that always had the facts gets no mark and lowers `.advance` as it did.
+ */
+export function lateEngineFacts<T extends Record<string, any> | null | undefined>(facts: T): T {
+  const bindings: Map<string, any> | null | undefined = facts?.engineBindings;
+  if (!bindings) return facts;
+  let late = lateBindings.get(bindings);
+  if (!late) {
+    late = new Map([...bindings].map(([name, b]) => [name, { ...b, plainUnknownAdvance: true }]));
+    lateBindings.set(bindings, late);
+  }
+  return { ...facts, engineBindings: late };
+}
+
+/**
  * Escape a string for use in an HTML attribute value.
  */
 export function escapeHtmlAttr(s: string): string {

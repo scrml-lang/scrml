@@ -18,6 +18,7 @@
 import { emitExprField } from "./emit-expr.ts";
 import { CGError } from "./errors.ts";
 import { autoDeriveEngineVarName } from "../engine-varname.ts";
+import { bindsToHostFunction } from "./utils.ts";
 
 // ---------------------------------------------------------------------------
 // §51.5.1 — Compile-time illegal-transition collector (S28 slice 3)
@@ -506,9 +507,10 @@ function emitElidedTransition(
   }
 
   // Otherwise we need the IIFE so the side-effect helpers can read __prev/__next.
-  lines.push(`(function() {`);
+  const asArgument = newValueExpr.includes("(") || bindsToHostFunction(newValueExpr); // a payload variant; as in emitTransitionGuard
+  lines.push(asArgument ? `(function(__next) {` : `(function() {`);
   lines.push(`  var __prev = _scrml_reactive_get("${encodedVarName}");`);
-  lines.push(`  var __next = ${newValueExpr};`);
+  if (!asArgument) lines.push(`  var __next = ${newValueExpr};`);
   lines.push(`  _scrml_reactive_set("${encodedVarName}", __next);`);
 
   if (hasEffect) {
@@ -556,7 +558,7 @@ function emitElidedTransition(
     }
   }
 
-  lines.push(`})();`);
+  lines.push(asArgument ? `})(${newValueExpr});` : `})();`);
   return lines;
 }
 
@@ -605,9 +607,12 @@ export function emitTransitionGuard(
   const lines: string[] = [];
 
   lines.push(`// §51 transition guard: ${encodedVarName} (${engineName})`);
-  lines.push(`(function() {`);
+  // A value that calls anything is an ARGUMENT, not a line of the wrapper: an `await` in it (a server
+  // call) belongs to the enclosing function, and `__prev` is the state the write lands on (§51.5).
+  const asArgument = newValueExpr.includes("(") || bindsToHostFunction(newValueExpr);
+  lines.push(asArgument ? `(function(__next) {` : `(function() {`);
   lines.push(`  var __prev = _scrml_reactive_get("${encodedVarName}");`);
-  lines.push(`  var __next = ${newValueExpr};`);
+  if (!asArgument) lines.push(`  var __next = ${newValueExpr};`);
   // Variant extraction: payload variants emit as `{variant, data}` objects;
   // unit variants emit as bare strings (see emitEnumVariantObjects in
   // emit-client.ts). Both shapes reach this guard at runtime, and both must
@@ -786,7 +791,7 @@ export function emitTransitionGuard(
     }
   }
 
-  lines.push(`})();`);
+  lines.push(asArgument ? `})(${newValueExpr});` : `})();`);
 
   return lines;
 }
