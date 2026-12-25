@@ -6208,13 +6208,6 @@ export function inPlaceMutationSite(src) {
     while (q > 0 && /[\w$]/.test(s[q - 1])) q--;
     return !INPLACE_NOT_VALUE_WORD.test(s.slice(q, p + 1));
   };
-  // does the bracket text open..close hold a quoted key (its first and last non-blank characters one quote)?
-  const quoteAt = /\s*(["'`])/y;
-  const quotedKey = (open, close) => {
-    quoteAt.lastIndex = open + 1;
-    const q = quoteAt.exec(s);
-    return !!q && last[close] >= quoteAt.lastIndex && s[last[close]] === q[1];
-  };
   const holdsPath = (from, to) => to > from && steps[to] - steps[from] > 0; // a step STARTING in [from, to)
   const at = (re, i) => { re.lastIndex = i; return re.test(s); };
   // one forward pass, a stack per bracket kind. At a closing bracket followed by an assignment / `++` / `--`:
@@ -6241,9 +6234,8 @@ export function inPlaceMutationSite(src) {
     if (open === undefined) { if (assign) take(i); continue; }
     const filled = solid[i] - solid[open + 1] > 0;
     if (assign && filled && (valueBefore(open) || holdsPath(open + 1, i))) take(i);
-    // a computed call: on a value right before the `[` (`a[k](…)`), or a quoted key after blanks (`a ["push"](…)` —
-    // a looser test would read every `[text](url)` in prose as a call)
-    else if (filled && at(INPLACE_CALL_AFTER, i + 1) && (/[\w$)\]]/.test(s[open - 1] ?? "") || (valueBefore(open) && quotedKey(open, i)))) take(i);
+    // a computed call on a value (`a[k](…)`, `a ["push"](…)`) — a superset: prose such as `see [docs](url)` reads as one
+    else if (filled && at(INPLACE_CALL_AFTER, i + 1) && valueBefore(open)) take(i);
   }
   // a `for` head whose binder is a member path: `for (t.f of …)` writes the field each iteration
   for (const m of s.matchAll(INPLACE_FOR_HEAD)) {
@@ -8272,7 +8264,7 @@ function fixS66Unguarded(source, opts = {}) {
   const cellFiles = [
     { path: resolve(filePath), ast, source: rd },
     ...project.map(([p, s], k) => ({ path: absKey(filePath, p), ast: projectAsts[k], source: s })),
-    ...scanOnly.map(([p, s], k) => ({ path: absKey(filePath, p), ast: scanOnlyAsts[k], source: s })),
+    ...scanOnly.map(([p, s], k) => ({ path: absKey(filePath, p), ast: scanOnlyAsts[k], source: s, scanOnly: true })),
   ].filter((f) => f.ast);
   // The write set: every write event impl#1's trees yield, in every project file (writeEvents).
   const writes = new Set();
@@ -8408,8 +8400,13 @@ function fixS66Unguarded(source, opts = {}) {
         // its `@name` runs against the importer's cell (measured: impl#1 emits the expanded handler in the
         // importer's chunk scope, `_scrml_cs_reactive_get("xs")`), so a mention there may be a use of this cell
         // (s490-fix-s66-grants-r1 QUESTION aux_own_decl) — fail closed on any mention (a component body impl#1
-        // holds as raw text is in no tree node this rule walks: the lexical mention, not an event, is the test)
-        const other = lexicalMentions(cellFiles[fi].source ?? "", name)[0];
+        // holds as raw text is in no tree node this rule walks: the lexical mention, not an event, is the test).
+        // Only a file of this file's import closure (`auxSources`) can be expanded into it; a file the CLI scans
+        // beside it (`scanSources` — another route, its own chunk scope) declaring the name keeps its own cell.
+        // ⚠ INTERIM: any mention refuses — PERMANENT reads which mentions impl#1 expands into the importer
+        // (a component body) and which run in the declaring module's own scope (a function body), and refuses
+        // only the first (g-fix-s66-grants-same-name-in-import-closure-s490).
+        const other = cellFiles[fi].scanOnly ? undefined : lexicalMentions(cellFiles[fi].source ?? "", name)[0];
         if (other !== undefined) return no(`\`@${name}\` is declared again in another project file, and its mention there (${tapeWhere(fi, other)}) may run against this cell (a component that file exports is expanded into the importer, in the importer's cell scope)`);
         continue;
       }

@@ -7614,7 +7614,7 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     for (const [s, want] of [["[t.done] = [true]", 7], ["({ a: t.text } = o)", 13], ["for (t.f of xs) {}", 0], ["for (o[k] in z) {}", 0],
       ["t.tags[\"push\"](1)", 13], ["a [\"push\"](1)", 9], ["a [0] = 1", 4], ["[a[0]] = q", 5], ["a[b[c]] += 1", 6], ["] = 3", 0], ["xs[0]++", 4],
       ["const [a, b] = c", -1], ["({ a } = o)", -1], ["for (const [a, b] of xs) {}", -1], ["for (const t of a.b) {}", -1], ["x: Task[] = []", -1],
-      ["x: Task [] = []", -1], ["const t: { a: int } = { a: 1 }", -1], ["<xs>: [string:int] = [\"a\": 1]", -1], ["see [link](url)", -1]]) {
+      ["x: Task [] = []", -1], ["const t: { a: int } = { a: 1 }", -1], ["<xs>: [string:int] = [\"a\": 1]", -1], ["[link](url)", -1], ["a [k](1)", 4], ["see [docs](url)", 9]]) {
       expect([s, at(s)]).toEqual([s, want]);
     }
   });
@@ -7701,5 +7701,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(reasons(r)).toContain("declared again in another project file");
     // that file declaring the name and never mentioning it: no use of this cell there
     expect(withAux(`<xs>: string[] = []\n\${ export const Bump = <button>+</button> }\n`).output).toContain("<xs:string[free, append]=[]/>");
+    // a file outside the import closure (another route the CLI scans beside it) runs in its own cell scope
+    const solo = P(`<xs>: string[] = []\n\${ function add() { @xs = [...@xs, "a"]; } }\n<button onclick=add()>add</button>\n<p>\${@xs.length}</p>`);
+    expect(run(solo, { scanSources: { "other.scrml": `<program>\n<xs>: string[] = []\n<button onclick={ @xs.pop(); }>p</button>\n<p>\${@xs.length}</p>\n</program>\n` } }).output).toContain("<xs:string[free, append]=[]/>");
   });
 });
