@@ -118,3 +118,32 @@ no sequence and few value positions.
 
 Seen, unchanged from BASE, not fixed: the text lowering reads `(@n = 1, X)` in a block arrow as `set("n", 1, X)`; a user function
 named `id` breaks delegated click handlers (already in the ledger).
+
+---
+## Fix round r3 (reviewed head a2d4a5d2c; BASE = 34201ed8d)
+
+Corrections to r2 above:
+- Item 4: the unknown-variant check also ran where BASE already checked `.advance` (named functions, plain expression arrows). There
+  `.advance(@c ? Phase.Busy : Phase.Nope)` threw a TypeError although the taken branch is valid, and an illegal move lost its
+  E-ENGINE-INVALID-TRANSITION. In those places the output is BASE's again, so `.advance(Phase.Nope)` under `rule=*` in a named function
+  commits `undefined`, as on BASE.
+- Item 1 named one direction of the machine-guard change. It has two; see below.
+
+| item | verdict | before (a2d4a5d2c) | after |
+|---|---|---|---|
+| 1 dead unknown branch in a named function / expression arrow | real | TypeError | commits `Busy`, code identical to BASE |
+| 2 imported enum, `.advance(Phase.Busy)` in a block body | real | TypeError | commits; illegal target E-ENGINE-INVALID-TRANSITION |
+| 3 machine guard, both directions | real | one stated | both stated, both tested |
+| 4 elided path read the old state first | real | effect block sees the stale `from` | same argument rule as the full guard |
+| 5 hooks skip payload variants | real on BASE, wider than reported | — | filed: g-engine-hooks-skip-payload-variants-s491 |
+
+- Item 1, telling the two apart: no existing fact does. `lateEngineFacts` (utils.ts) marks the engine bindings at the emitters this PR
+  gave them to: loop bodies and heads, `if` heads, match-expression arms, handlers in lifted rows, nested lifts, call-argument callbacks,
+  timer bodies. Nested emitters receive the mark with the bindings. An emitter that always had the facts gets no mark.
+- Item 2: the variant list of an imported enum is empty. `Phase.Nope` of an imported enum under `rule=*` therefore commits in a block body.
+- Item 3 (SPEC §51.5.2: the guard "Reads the current value of the reactive variable before applying the assignment"). A machine-bound value that
+  itself moves the cell is judged from the state the write lands on. With `moved` going Idle → Busy and then returning a state:
+  - threw on BASE, commits now: rules `Idle => Busy, Busy => Done`, `@st = moved(Done)`;
+  - committed on BASE, throws now: `Busy => Busy` with only `Idle => Busy`; `Busy => Done` with `Idle => Busy, Idle => Done`.
+  Audit rows and effect blocks now record that state: for the move out of Busy, BASE wrote a second row with `from: Idle`.
+- Item 5: a direct write and the leaving side are affected as well.

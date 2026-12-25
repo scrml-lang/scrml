@@ -429,3 +429,39 @@ describe("r3 — an engine over an imported enum", () => {
     }
   }
 });
+
+describe("r3 — §51.5.2: a machine-bound write is judged from the state the write lands on", () => {
+  const M = (rules, body) => `<program>
+type S:enum = { A, B, C, P(n: number) }
+<log> = ""
+<engine name=Flow for=S>
+${rules}
+</engine>
+@st: Flow = S.A
+function moved(to){ @st = S.B; return to }
+function num(){ @st = S.B; return 5 }
+function go(){ ${body} }
+${btn("i", "go()")}
+</program>`;
+  test("a value that moves the cell, then a move the new state allows: commits", async () => {
+    const m = mount(M(".A => .B\n.B => .C", "@st = moved(S.C)"));
+    expect(m.errors).toEqual([]);
+    expect(await click("#i")).toBe("");
+    expect(m.read("st")).toBe("C");
+  });
+  test("a value that moves the cell, then a move only the OLD state allows: throws", async () => {
+    for (const [rules, to] of [[".A => .B", "S.B"], [".A => .B\n.A => .C", "S.C"]]) {
+      const m = mount(M(rules, `@st = moved(${to})`));
+      expect(m.errors).toEqual([]);
+      expect(await click("#i")).toContain("E-ENGINE-001-RT");
+      expect(m.read("st")).toBe("B");
+    }
+  });
+  test("a write proven legal at compile time gives its effect block the same `from`", async () => {
+    const m = mount(M("* => .P { @log = @log + event.from }\n* => .B", "@st = S.P(num())"));
+    expect(m.errors).toEqual([]);
+    expect(m.client).toContain("elided transition: st (Flow) — matched *:P");
+    expect(await click("#i")).toBe("");
+    expect([m.read("st"), m.read("log")]).toEqual([{ variant: "P", data: { n: 5 } }, "B"]);
+  });
+});
