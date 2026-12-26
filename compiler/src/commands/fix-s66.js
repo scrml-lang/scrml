@@ -6670,7 +6670,12 @@ export function hostRebindSiteJs(code) {
     }
     for (const [, c] of children(n)) stack1.push([c, sc]);
   }
-  const resolves = (name, sc) => { for (let s = sc; s; s = s.parent) if (s.names.has(name)) return true; return false; };
+  // the names in scope at the walk's position: each scope's names counted in on entry and out on exit (pass 2 below), so a
+  // lookup is O(1) however deep the scopes nest (linear in the program, not in program × depth)
+  const inScope = new Map();
+  const enter = (sc) => { for (const nm of sc.names) inScope.set(nm, (inScope.get(nm) ?? 0) + 1); };
+  const leave = (sc) => { for (const nm of sc.names) inScope.set(nm, inScope.get(nm) - 1); };
+  const resolves = (name) => (inScope.get(name) ?? 0) > 0;
   const plainKey = (p) => p && p.type === "Literal" && (typeof p.value === "string" || typeof p.value === "number") && typeof p.raw === "string" && !p.raw.includes("\\");
   const unwrapChain = (e) => (e && e.type === "ChainExpression" ? e.expression : e);
   // the root of a member path (`a.b[c].d` → `a`), or the non-member node that ends it
@@ -6707,8 +6712,12 @@ export function hostRebindSiteJs(code) {
   // [node, scope, parent, key, grandparent-chain] — the chain is the list of [node, key] above, kept as a linked list
   const stack2 = [[ast, null, null]];
   while (stack2.length) {
-    const [n, outer, up] = stack2.pop(); // up: { node, key, up } — the parent link
-    const sc = scopeOf.get(n) ?? outer;
+    const top = stack2.pop();
+    if (top.length === 1) { leave(top[0]); continue; } // a scope's exit marker
+    const [n, outer, up] = top; // up: { node, key, up } — the parent link
+    const own = scopeOf.get(n);
+    const sc = own ?? outer;
+    if (own) { enter(own); stack2.push([own]); } // exited once every child is walked
     switch (n.type) {
       case "WithStatement": fail(n, "a `with` statement (its names resolve at run time)"); break;
       // a dynamic `import(…)` of a specifier built at run time; a plain string literal names a module, as a static import

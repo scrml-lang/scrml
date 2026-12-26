@@ -8150,10 +8150,16 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
       why("Array.isArray = f"), why("const A = Array"), why("o[k + 1] = 1"), why("let o = {}; o[k] = 1"), why("eval(\"1\")"),
       why("new Function(\"x\")"), why("setTimeout(\"x\", 1)"), why("import(\"./\" + m)"), why("with (o) { x = 1 }"), why("this.x = 1"),
       why("const w = this"), why("function g(Array) {} Array.isArray = 1"), why("a b"),
+      // r5 mutant pins: an escaped literal key is no plain key; `this` forwarded only as a receiver; only `_scrml_` is the
+      // runtime's; only the RUNTIME's call result is a cell's value
+      why("let o = {}; o[\"\\x69sArray\"]; Array[\"\\x69sArray\"]"), why("function g() {} function h() { g.call(1, this) }"), why("_x.y = 1"),
+      why("function f() { return {} } f().isArray = 1"), why("var _x = globalThis"),
     ].map((w) => (w === null ? null : w.slice(0, 24)))).toEqual([
       "a write into `Array`, a ", "the value of `Array`, a ", "a write into `o`, a name", "the value of `k`, a name", "a call of `eval` (code f",
       "a call of `Function` (co", "`setTimeout` with no fun", "a dynamic `import(…)` of", "a `with` statement (its ", "a write into `this`",
       "the value of `this` (the", "a write into `Array`, a ", "JS the tool cannot parse",
+      "a computed member access", "the value of `this` (the", "a write into `_x`, a nam",
+      "a write into a value no ", "the value of `globalThis",
     ]);
     for (const ok of ["let o = {}; o.a = 1; o[\"b\"] = 2; o[0] = 3", "function f(t) { t.done = true; arguments[0]; }", "typeof window === \"undefined\"", "setTimeout(() => 1, 0)",
       "const k = Math.max(1, 2); console.log(k)", "const { a, b: [c] } = { a: 1, b: [2] }", "import(\"pg\")", "_scrml_g.document.x = 1; var _scrml_g2 = globalThis",
@@ -8190,6 +8196,8 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // a write that keeps the tape's own elements (`filter`, `reverse`, `pop`) or puts a primitive in: still scalar
     grants("filter + escape", S(`@xs = @xs.filter((x) => x != v)`, `<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "<xs:string[free, remove]=[]/>");
     grants("map to a template + compare", S(`@xs = @xs.map((x) => \`\${x}!\`)`, `<p>\${@xs.includes("a")}</p>`), "<xs:string[write]=[]/>");
+    grants("map to its own element + compare", S(`@xs = @xs.map((x) => x)`, `<p>\${@xs.includes("a")}</p>`), "<xs:string[write]=[]/>");
+    refused("map to a value that may be an object + compare", S(`@xs = @xs.map((x) => v)`, `<p>\${@xs.includes("a")}</p>`), "impl#1 does not check a tape's element type");
   });
 
   test("(35) r5 F3: the prototype word scan reads the text with its escapes decoded; `constructor` joins the words", () => {
