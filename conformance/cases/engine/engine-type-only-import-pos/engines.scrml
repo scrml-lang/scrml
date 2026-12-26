@@ -1,0 +1,11 @@
+${
+  export type Phase:enum = { Idle, Loading }
+  /* retired-ok: engine-element — §21.8 is the cross-file engine import surface; the case pins the S491 type-only-import ruling on it */ }
+export <engine for=Phase initial=.Idle var=appPhase>
+    <Idle rule=.Loading>
+        <button id="load" onclick=${@appPhase = .Loading}>Load</>
+    </>
+    <Loading rule=.Idle>
+        <p id="busy">Loading</p>
+    </>
+</>

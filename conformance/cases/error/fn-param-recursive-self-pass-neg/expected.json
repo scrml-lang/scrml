@@ -1,0 +1,18 @@
+{
+  "id": "error-fn-param-recursive-self-pass-neg",
+  "description": "§6.7.4 rule 4 (S490) — a function-typed parameter passed back into its OWN position by a recursive call (`applyN(f, f(n), k - 1)` inside `applyN`) adds nothing to the parameter's known set: the set is {double}, from the one other call site, so the call `f(n)` reached from the interpolation `${total()}` resolves and the program is clean (renders 8).",
+  "language-version": "1.0",
+  "spec": "§6.7.4",
+  "provenance": "ruling:user-voice-scrml.md-S490-fn-param-recursive-self-pass;lane:s490-spec-rulings2",
+  "rationale": "§6.7.4 rule 4 (S490, ruling:user-voice-scrml.md-S490-fn-param-recursive-self-pass — \"passing the parameter itself back into the same function's own parameter position adds nothing to the set; the set stays the union of the declared functions passed at the other (visible) call sites\"). `applyN` is not exported and does not escape; its call sites pass `double` (a declared function) and `f` itself in `f`'s own position, so `f`'s set is {double}, whose write summary is empty: no E-VALUE-WRITE-UNPROVEN. The twin `error/fn-param-recursive-swap-pos` passes a DIFFERENT parameter into `f`'s position and stays unresolvable. Bootstrap: g-boot-fn-param-recursive-self-pass-s490 (it still counts the self-pass as unknown).",
+  "expect": {
+    "codes": [],
+    "notCodes": [
+      "E-VALUE-WRITE-UNPROVEN",
+      "E-EFFECT-WRITE-UNPROVEN"
+    ],
+    "domAnchored": [
+      { "selector": "#out", "text": "8" }
+    ]
+  }
+}
