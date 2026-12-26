@@ -716,14 +716,15 @@ describe("s490 r3 — one report per fault (asIsBlamed / errAtSpan, r2 review LO
     expect(r.map((d) => d.code)).toEqual(["E-SCOPE-001", UNS, UNS]);
     expect(r.slice(1).map((d) => at(src, d))).toEqual(["v", "v"]);
   });
-  test("LOW-1: an Error in ANOTHER file whose offsets cover the operand does not suppress it (`d.file == env.file`)", () => {
-    const pad = "x".repeat(400);
-    const lib = `export function bad() -> int { return "${pad}"; }\n`;
-    const src = "<program>\n    import { bad } from \"./lib.scrml\";\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        const z = w + bad();\n        return z;\n    }\n    <main><p>${f()}</p></main>\n</program>\n";
+  test("LOW-1: an Error in ANOTHER file lying inside this file's operand offsets does not blame it (`d.file == env.file`) — without the check the program compiled", () => {
+    // lib's E-TYPE-031 (at `"s"`, offset ~342) lies inside the app's `asIs` operand `g("xxx…")` (offsets ~150–955)
+    const lib = "// " + "y".repeat(300) + "\nexport function bad() -> int { return \"s\"; }\n";
+    const src = "<program>\n    import { bad } from \"./lib.scrml\";\n    function g(s: string) { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const z = g(\"" + "x".repeat(800) + "\") + bad();\n        return z;\n    }\n    <main><p>${f()}</p></main>\n</program>\n";
     const ds = frontEnd(mods, [{ path: "lib.scrml", src: lib }, { path: ENTRY, src }], ENTRY).diags.filter((d) => d.severity === "Error");
-    const mine = ds.filter((d) => d.file === ENTRY && d.code === UNS);
-    expect(mine.map((d) => at(src, d))).toEqual(["w"]);
     expect(ds.filter((d) => d.file === "lib.scrml").map((d) => d.code)).toEqual(["E-TYPE-031"]);
+    const mine = ds.filter((d) => d.file === ENTRY);
+    expect(mine.map((d) => d.code)).toEqual([UNS]);
+    expect(at(src, mine[0]).startsWith("g(\"xxx")).toBe(true);
   });
   test("a refused `asIs` use is not carried on: `[v]` / `c ? v : 1` / `g() !{…}` is the one report, not again where it goes", () => {
     for (const [body, text] of [
@@ -735,6 +736,25 @@ describe("s490 r3 — one report per fault (asIsBlamed / errAtSpan, r2 review LO
       expect(r.map((d) => d.code)).toEqual([UNS]);
       expect(at(src, r[0])).toBe(text);
     }
+  });
+});
+
+describe("s490 r3 — mutant pins (one report per fault; a refused use is not carried on)", () => {
+  const GF = "    type E:enum = { Bad }\n    function g(c: bool)! E {\n        const v: asIs = 1;\n        if (c) { fail E.Bad; }\n        return v;\n    }\n";
+  test("`!{}` over a failable call whose success value is `asIs` is refused at the subject (no later use needed)", () => {
+    refusedAt(prog(GF + "    function f() -> int {\n        const w = g(true) !{ _ :> 3 };\n        return 0;\n    }\n"), "g(true)");
+  });
+  test("its `.Ok(x)` binder is not carried on as `asIs` — `match g(true) { .Ok(x) :> take(x), … }` is one report, at the subject", () => {
+    refusedAt(prog(GF + "    function take(n: int) -> int { return n; }\n    function f() -> int {\n        return match g(true) {\n            .Ok(x) :> take(x),\n            .Bad :> 0\n        };\n    }\n"), "g(true)");
+  });
+  test("rebinding a local written `: asIs` to an `asIs` value is an annotated binding — refused at the value", () => {
+    refusedAt(prog(GT + "    function f() -> int {\n        let v: asIs = 1;\n        const w = g();\n        v = w;\n        return 0;\n    }\n"), "w");
+  });
+  test("a nested part write of a local written `: asIs` (`v.a.b = 1`) is the binder's one report — not again at `v`", () => {
+    refusedAt(P("    function f() -> int {\n        let v: asIs = [1];\n        v.a.b = 1;\n        return 0;\n    }"), "v.a.b");
+  });
+  test("a bare `w;` discards its value: the statement rule's E-STMT-NO-EFFECT, not an `asIs` refusal", () => {
+    expect(codes(prog(GT + "    function f() -> int {\n        const w = g();\n        w;\n        return 0;\n    }\n"))).toEqual(["E-STMT-NO-EFFECT"]);
   });
 });
 
