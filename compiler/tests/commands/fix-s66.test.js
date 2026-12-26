@@ -7981,4 +7981,26 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(["@xs of [1]", "const @xs in o", "@xs[0] of a", "@xs.f of a", "@login", "q of @xs", "@xs . filter ( x => x in m )"].map((t) => t.match(B)?.[1] ?? null))
       .toEqual(["xs", "xs", "xs", "xs", null, null, null]);
   });
+
+  test("(27) r3 mutant pins: an inferred derived tape, a write of a derived tape, a derived map, a reader of a refused one, a tape of tapes", () => {
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    const mk = `\${ function mk() -> Task[] { return [{ id: 1, text: "a", done: false }] } }`;
+    // S08: a derived tape whose type is inferred (the deferred pass) has its uses read too
+    refusedLocked("an inferred derived tape, iterated and mutated", P(`${TD}${mk}\nconst <ys> = mk()\n\${ function f() { for (const t of @ys) { t.done = true } } }\n<button onclick=f()>go</button>\n<p>\${@ys.length}</p>`), "an iteration's binder", "ys");
+    expect(run(P(`${TD}${mk}\nconst <ys> = mk()\n<ul><each in=@ys as t><li>\${t.text}</li></each></ul>`)).output).toContain("<ys:Task[]=(mk())/>");
+    // S16: a declaration reading a refused inferred tape is not written against it (its type was read before the refusal)
+    const rd = run(P(`${TD}${mk}\nconst <ys> = mk()\nconst <zs> = @ys\n\${ function f() { for (const t of @ys) { t.done = true } } }\n<button onclick=f()>go</button>\n<p>\${@ys.length}\${@zs.length}</p>`));
+    expect([/<ys:/.test(rd.output), /<zs:/.test(rd.output)]).toEqual([false, false]);
+    expect(reasons(rd)).toContain("`@ys` (its declaration is not rewritten)");
+    // S09: a write of a derived tape — no write the lock decision reads — refuses it
+    const S = (b) => P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n${b}\n<p>\${@ys.length}</p>`);
+    refusedLocked("a whole-value write of a derived tape", S(`\${ function f() { @ys = [] } }\n<button onclick=f()>clr</button>`), "a write this rule reads where the lock decision reads none", "ys");
+    refusedLocked("a pop of a derived tape", S(`<button onclick={ @ys.pop(); }>pop</button>`), "a write this rule reads where the lock decision reads none", "ys");
+    // S11: a derived map of struct values — a held read, mutated in place
+    refusedLocked("a derived map's held value mutated", P(`${TD}<m>: [string:Task] = ["a": { id: 1, text: "a", done: false }]\nconst <mm>: [string:Task] = @m\n\${ function f() { const t = @mm["a"]; t.done = true } }\n<button onclick=f()>go</button>\n<p>\${@mm.size}</p>`), "a map read `@mm[k]` whose value is held", "mm");
+    // S18: a never-written tape of tapes takes no grants — its type is carried as it stands
+    grants("a locked tape of tapes", P(`<xs>: string[][] = []\n<p>\${@xs.length}</p>`), "<xs:string[][]=[]/>");
+    // S19: impl#1's `/`-operand read events are no writes — the write backstop meets writes only
+    grants("a `/` operand beside a write", P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs / 2}</p>`), "<xs:string[free, append]=[]/>");
+  });
 });
