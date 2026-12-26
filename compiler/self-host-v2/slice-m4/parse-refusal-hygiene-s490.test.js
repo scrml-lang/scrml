@@ -510,3 +510,125 @@ describe("r2 NIT-1 — pins for the r1 review's surviving mutants", () => {
     expect(shown(P("<Card props={ bind: int }/>"))).toEqual([UNS + "@props={ bind: int }"]);
   });
 });
+
+describe("r3 LOW-1 — a generator refused fail-closed never ends past its head's own line (the message's own bound)", () => {
+  // Red on the r2 head: a rejected head's refusal took refusedEnd's STATEMENT extent, which balances groups across
+  // lines — an unclosed `(` / `[` / `{` in a type position ran on to the enclosing block's `}` and swallowed the next
+  // declaration (its E-TYPE-031 gone), and an unclosed parameter list (refusedEnd's group not-found case) the same;
+  // `-> int[`⏎…⏎`]` (the reader's grant list across lines) took it as head text. The message says "the refusal
+  // ends with the head's own line and what follows is read" — now it does.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const HEAD_LINE = "the refusal ends with the head's own line and what follows is read";
+  const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
+  const headOnly = (lines, head) => {
+    const src = L(lines);
+    expect(first(src)).toBe(head);
+    expect(errs(src)[0].message).toContain(HEAD_LINE);
+    expect(shown(src)).toContain(T031);
+    return src;
+  };
+  test("F1: an unclosed `(` in the return type — the head's line is refused, the next declaration read (its error reported)", () => {
+    const src = headOnly("function* g() -> (int\n" + OKE, "function* g() -> (int");
+    // F1b CONTROL: a plain `function` with the same head — the E-PARSE-UNCLOSED both leave is the lexer's `${` region
+    // (an unclosed `(` inside it), not the refusal's
+    const ctl = L("function h() -> (int\n" + OKE);
+    expect(shown(ctl)).toContain(T031);
+    expect(errs(ctl).map((d) => d.code)).toContain("E-PARSE-UNCLOSED");
+    expect(errs(src).map((d) => d.code)).toContain("E-PARSE-UNCLOSED");
+  });
+  test("an unclosed `[` / `{` in a type position, a `(` in a parameter's type, and a `;` after it on the line", () => {
+    headOnly("function* g() -> [int\n" + OKE, "function* g() -> [int");
+    headOnly("function* g() -> {a: int\n" + OKE, "function* g() -> {a: int");
+    headOnly("function* g(a: (int\n" + OKE, "function* g(a: (int");
+    // the statement does not close on the line: refused to the line's first `;` — the rest of the line is read
+    const src = headOnly("function* g() -> (int; undeclaredQ;\n" + OKE, "function* g() -> (int");
+    expect(shown(src)).toContain("E-SCOPE-001@undeclaredQ");
+  });
+  test("inside a function body: the body's own statements after the head are read", () => {
+    const src = L("function o() -> int {\n  function* g() -> (int\n  const bad: int = \"s\";\n  return 1;\n}");
+    expect(first(src)).toBe("function* g() -> (int");
+    expect(shown(src)).toContain(T031);
+  });
+  test("an unclosed PARAMETER LIST: refused through its `(`'s line (r2: to the enclosing block's `}`)", () => {
+    headOnly("function* g(a: int\n" + OKE, "function* g(a: int");
+    // over several lines: its first line only — the rest is read (fail closed: a cascade, nothing hidden)
+    headOnly("function* g(\n  a: int,\n  b: int\n" + OKE, "function* g(");
+    // a group opened and closed on the line stays inside it
+    headOnly("function* g(a: int { yield 1; }\n" + OKE, "function* g(a: int { yield 1; }");
+  });
+  test("a parameter list that closes is read as ever: a keyword-named parameter, a default lambda, a multi-line list", () => {
+    const one = (decl) => expect(shown(L(decl + "\n" + OKE))).toEqual([UNS + "@" + decl, T031]);
+    one("function* g(type: string, import: int) -> int { yield 1; }");
+    one("function* g(f = () => { return 1; }) -> int { yield 1; }");
+    one("function* g(a: int; b) -> int { yield 1; }");
+    one("function* g(\n  a: int,\n  b: int\n) -> int");
+  });
+  test("B03 / B04 / B05: a group crossing lines from the head's line is cut at that line — even one the reader took", () => {
+    const b03 = headOnly("function* g() -> Foo(\nx) bar\n" + OKE, "function* g() -> Foo(");
+    expect(shown(b03)).toContain("E-SCOPE-001@x");
+    headOnly("function* g() -> int x = {\n" + OKE + "\n}", "function* g() -> int x = {");
+    headOnly("function* g() -> int[\n" + OKE + "\n]", "function* g() -> int[");
+    // a `{` on the head's line after text the reader does not take is not taken as the body (no reader can
+    // tell it from B04's): cut at the line, what follows read — its `yield` is the table's own refusal
+    expect(first(L("function* g() -> int x {\n  yield 1;\n}\n" + OKE))).toBe("function* g() -> int x {");
+  });
+  test("the enclosing block's `}` on the head's line is not taken", () => {
+    const src = L("function o() -> int {\n  function* g() -> (int }\n" + OKE);
+    expect(first(src)).toBe("function* g() -> (int");
+  });
+  test("a body `{` whose `}` is never found is refused to the end of the enclosing block, and the message says so", () => {
+    // (a body `{` left open INSIDE a block takes that block's `}` as its own by brace count — the inherent
+    // residue g18; its close is "not found" only where the text ends first)
+    const src = P("${\nfunction* g() -> int {\n  yield 1;\n");
+    const m = errs(src).find((d) => d.code === UNS).message;
+    expect(m).toContain("its body's `}` is not written, so it is refused to the end of the enclosing block");
+    expect(m).not.toContain(HEAD_LINE);
+  });
+});
+
+describe("r3 NIT-1 — O4: the head reader's own extent is kept when it is longer than the head's first line", () => {
+  test("a bodiless head written over six lines: ONE refusal over it, then the real errors (not a 6-error cascade)", () => {
+    const src = L("function*\ng\n(\n)\n->\nint\nfoo();\nfunction okE() -> int { const bad: int = \"s\"; return 1; }");
+    expect(shown(src)).toEqual([UNS + "@function*\ng\n(\n)\n->\nint", "E-SCOPE-001@foo", "E-TYPE-031@\"s\""]);
+  });
+});
+
+describe("r3 LOW-2 — a refused lift NESTED in a kept statement is reported once", () => {
+  // Red on the r2 head: the run kept the `if` / `for` whole, and analyze reported the nested refused lift a second
+  // time ("`lift` appends to a loop BOUND AS A VALUE …").
+  test("F2 (`if`), F2b (`for`), nested `if` / `else`, a bare block, a `for (true)`", () => {
+    expect(shown(P("${ const xs: int[] = [1, 2]; }\n<ul>${ lift <li>h</li>; if (true) { lift <li>a</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>"]);
+    expect(shown(P("${ const xs: int[] = [1, 2]; }\n<ul>${ lift <li>h</li>; for (const x of xs) { lift <li>${x}</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>${x}</li>"]);
+    expect(shown(P("<ul>${ lift <li>h</li>; if (true) { if (false) { lift <li>a</li>; } } else { lift <li>b</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>", UNS + "@<li>b</li>"]);
+    expect(shown(P("<ul>${ lift <li>h</li>; { lift <li>a</li>; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>"]);
+    expect(shown(P("<ul>${ lift <li>h</li>; for (true) { lift <li>a</li>; break; } }</ul>"))).toEqual([UNS + "@<li>h</li>", UNS + "@<li>a</li>"]);
+  });
+  test("the kept statement's other statements are still checked", () => {
+    expect(shown(P("<ul>${ lift <li>h</li>; if (true) { lift <li>a</li>; const bad: int = \"s\"; } undeclaredQ; }</ul>"))).toEqual([
+      UNS + "@<li>h</li>", UNS + "@<li>a</li>", "E-SCOPE-001@undeclaredQ", "E-TYPE-031@\"s\""]);
+    // a lift of a VALUE nested in it is analyze's to judge, as anywhere
+    expect(errs(P("<ul>${ lift <li>h</li>; if (true) { lift 1; } }</ul>")).length).toBe(2);
+  });
+});
+
+describe("r3 NIT-2 — a line feed after an odd run of backslashes is a line continuation (§7 S490), not an unclosed md slot quote", () => {
+  // Red on the r2 head: quoteCrossesLine read `"x\`⏎`</md> y"` as a quote left unclosed and closed the body at the
+  // `</md>` inside the string.
+  const BODY = (q) => `<md>a \${ ${q} } b</md>`;
+  test("`\\`⏎ (and `\\`␍⏎, and `'…'`) continues the string: the `</md>` in it does not close the body", () => {
+    for (const q of ["\"x\\\n</md> y\"", "'x\\\n</md> y'", "\"x\\\\\\\n</md> y\""]) {
+      expect(shown(P(BODY(q) + "\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@" + BODY(q), "E-SCOPE-001@undeclaredQ"]);
+    }
+    const crlf = "\"x\\\r\n</md> y\"";
+    expect(shown(P(BODY(crlf) + "\r\n<p>${undeclaredQ}</p>"))).toEqual([UNS + "@" + BODY(crlf), "E-SCOPE-001@undeclaredQ"]);
+  });
+  test("an EVEN run (`\\\\`⏎ — an escaped backslash) and a bare line end after a continuation leave the quote unclosed", () => {
+    for (const q of ["\"x\\\\\n</md> y\"", "\"x\\\ny\nz</md> w\""]) {
+      const src = P(BODY(q) + "\n<p>${undeclaredQ}</p>");
+      const close = src.indexOf("</md>") + "</md>".length;
+      expect(shown(src)).toContain(UNS + "@" + src.slice(src.indexOf("<md>"), close));
+      expect(shown(src)).toContain("E-SCOPE-001@undeclaredQ");
+    }
+  });
+});
