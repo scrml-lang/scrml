@@ -793,8 +793,9 @@ describe("r4 NIT-1 / NIT-2 — pins for the r3 review's surviving mutants, and a
   test("X9 / X14: the head's line runs to a multi-line token's END line — a token after it on that line is the head's", () => {
     const a = "function* g() -> (int x = `a${\n1}b` + c";
     expect(shown(L(a + "\n" + OKE))).toContain(UNS + "@" + a);
+    // (r5: a later generator's head on that line ends the extent before it — its own scan refuses it)
     const b = "function* g() -> int x = `a${\n1}b` function* h() { yield 1; }";
-    expect(shown(L(b + "\n" + OKE))).toEqual([UNS + "@" + b, "E-TYPE-031@\"s\""]);
+    expect(shown(L(b + "\n" + OKE))).toEqual([UNS + "@function* g() -> int x = `a${\n1}b`", UNS + "@function* h() { yield 1; }", "E-TYPE-031@\"s\""]);
   });
   test("X15: a declaration that does not BEGIN a line inside the balanced extent is the body's own", () => {
     const decl = "function* g() -> Iterator<int> {\n  const t: int = 1; function h() -> int { return t; }\n  yield 1;\n}";
@@ -806,5 +807,78 @@ describe("r4 NIT-1 / NIT-2 — pins for the r3 review's surviving mutants, and a
   test("a9 (NIT-2): a line-start `fn(` inside a parameter's type is no declaration — the generator is refused whole", () => {
     const decl = "function* g(cb:\n  fn(int) -> int) {\n  yield 1;\n}";
     expect(shown(P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`)).sort()).toEqual([UNS + "@" + decl, "E-SCOPE-001@undeclaredQ", "E-TYPE-031@\"s\""].sort());
+  });
+});
+
+describe("r5 — the cut is the HEAD's, never the body's: once an author `{` is open, everything to its `}` is the body's own", () => {
+  // pa-ruled S490-gen-refusal-extent-own-braces, PA direction (r5): the declaration-line cut applies ONLY while the scan is
+  // still in the generator's head — no author (non-record-type) `{` open at or below the position. Red on the r4 head
+  // (the #2423 r4 review's p1/ + p2/ repros, s490-2423rev-r4): r4 classified the INNERMOST group only — a legacy match
+  // / `!{}` arm `-> {` (§18.2) inside the body read as a record type, a `(` / `[` in the body as head text — and cut at a
+  // nested declaration there; the body's `}` then closed the enclosing block and the next declaration's error and the
+  // markup's were hidden.
+  const OKE = "function okE() -> int { const bad: int = \"s\"; return 1; }";
+  const T031 = "E-TYPE-031@\"s\"";
+  const Q = "E-SCOPE-001@undeclaredQ";
+  const R = (decl) => P(`\${\n${decl}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+  const whole = (decl, extra = []) => expect(shown(R(decl)).sort()).toEqual([UNS + "@" + decl, Q, T031, ...extra].sort());
+  const first = (src) => { const e = errs(src)[0]; return src.slice(e.span.start, e.span.end); };
+  test("MED 1: a legacy match / `!{}` arm `-> {` in the body is the body's — a nested declaration in it is refused with the generator", () => {
+    const arm = (open, decl) => `function* g() -> Iterator<int> {\n  const r: int = ${open} {\n    ${open.startsWith("f()") ? "_ e" : "_"} -> {\n      ${decl}\n      lift 1;\n    }\n  };\n  yield r;\n}`;
+    whole(arm("match 1", "function helper() -> int { return 1; }"));     // p01
+    whole(arm("f() !", "function helper() -> int { return 1; }"));       // p04 (stdlib/auth/jwt.scrml's shape)
+    whole(arm("match 1", "type T = int"));                                // p18
+    whole(arm("f() !", "type T = int"));
+    whole(arm("match 1", "function* h() { yield 1; }"));                  // a nested generator's head in the arm
+    // p05: a statement `match` with an arm block, a nested declaration in it
+    whole("function* g() -> Iterator<int> {\n  match 1 {\n    .A -> {\n      function helper() -> int { return 1; }\n      yield helper();\n    },\n    _ -> {}\n  }\n}");
+    // p13: a labeled block (`outer: {` — a `:` brace in the body, no record type)
+    whole("function* g() -> Iterator<int> {\n  outer: {\n    function helper() -> int { return 1; }\n  }\n  yield 1;\n}");
+    // c05: the generator nested in a function body — the enclosing function's own statements after it are read
+    const gen = arm("match 1", "function helper() -> int { return 1; }");
+    const c05 = P(`\${\nfunction outer() -> int {\n${gen}\n  const bad2: int = "t";\n  return 1;\n}\n${OKE}\n}\n<p>\${undeclaredQ}</p>`);
+    expect(shown(c05).sort()).toEqual([UNS + "@" + gen, "E-TYPE-031@\"t\"", T031, Q].sort());
+  });
+  test("MED 2: a line-start function expression inside a `(` / `[` NESTED in the body is the body's", () => {
+    whole("function* g() -> Iterator<int> {\n  const xs = [1, 2].map(\n    function (x) { return x; }\n  );\n  yield 1;\n}");   // q01
+    whole("function* g() -> Iterator<int> {\n  const fs = [\n    function (x) { return x; }\n  ];\n  yield 1;\n}");                  // q02
+    whole("function* g() -> Iterator<int> {\n  run(\n    function helper() { return 1; }\n  );\n  yield 1;\n}");                     // q05
+    whole("function* g() -> Iterator<int> {\n  const xs = [1, 2].map(function (x) {\n    return x;\n  });\n  yield 1;\n}");       // q03 (as r4)
+    // a `(` holding a closed object then a line-start function: still the body's (the author's `{` is open BELOW it)
+    whole("function* g() -> Iterator<int> {\n  run(1, {\n    a: 1\n  },\n  function helper() { return 1; }\n  );\n  yield 1;\n}");
+  });
+  test("an inner author `{ … }` closing does not end the body: a later line-start declaration is still the body's", () => {
+    whole("function* g() -> Iterator<int> {\n  if (true) { const a: int = 1; }\n  function helper() -> int { return 1; }\n  yield helper();\n}");
+    whole("function* g() -> Iterator<int> {\n  const r: int = match 1 {\n    _ -> { lift 1; }\n  };\n  function helper() -> int { return 1; }\n  yield r;\n}");
+    // a record type closed in the head, then the body
+    whole("function* g() -> {a: int} {\n  function helper() -> int { return 1; }\n  yield 1;\n}");
+  });
+  test("in the HEAD the cut stands: a `(` / `[` opened there (B05), a record type's `{` after `->` (X22) or `:`, nested", () => {
+    expect(first(R("function* g() -> int[\n" + OKE + "\n]"))).toBe("function* g() -> int[");                // B05
+    expect(first(R("function* g() -> Foo(\n" + OKE + "\n)"))).toBe("function* g() -> Foo(");
+    expect(first(R("function* g() -> {a: int\n" + OKE + "\n}"))).toBe("function* g() -> {a: int");          // X22
+    expect(first(R("function* g(): {a: int\n" + OKE + "\n}"))).toBe("function* g(): {a: int");              // `:` (Y1)
+    expect(first(R("function* g() -> {a: {b: int\n" + OKE + "\n}}"))).toBe("function* g() -> {a: {b: int"); // nested `:` (Y1)
+    for (const d of ["function* g() -> int[\n" + OKE + "\n]", "function* g(): {a: int\n" + OKE + "\n}", "function* g() -> {a: {b: int\n" + OKE + "\n}}"]) {
+      expect(shown(R(d))).toContain(T031);                                    // the cut-off okE is read: its error reported
+    }
+    // an author `{` closed inside a head `(` returns the scan to the head: a later line-start declaration there cuts
+    expect(first(R("function* g() -> Foo({ a: 1 },\n" + OKE + "\n)"))).toBe("function* g() -> Foo({ a: 1 },");
+  });
+  test("an arrow is `->` TOUCHING: a spaced `- >` before `{` is no return type — the `{` is the author's (Y2)", () => {
+    whole("function* g() - > {a: int\n" + OKE + "\n}");
+  });
+  test("a later generator's head on the head's line ends the extent BEFORE it — its own scan refuses it (Y6)", () => {
+    // r4 rejected the extent there and the line cut took h's head and its `{`: h's body was read as code and its `}`
+    // closed the enclosing block — okE's error and the markup's were hidden
+    const g = "function* g() -> int x", h = "function* h() -> Iterator<int> {\n  yield 1;\n}";
+    expect(shown(R(g + " " + h)).sort()).toEqual([UNS + "@" + g, UNS + "@" + h, Q, T031].sort());
+    // inside a group left open: the line cut (headLineEnd) stops there too, and says it ended with the head's line
+    const g2 = "function* g() -> (int";
+    const src = R(g2 + " " + h);
+    expect(shown(src)).toContain(UNS + "@" + g2);
+    expect(shown(src)).toContain(UNS + "@" + h);
+    expect(shown(src)).toContain(T031);
+    expect(errs(src)[0].message).toContain("the refusal ends with the head's own line");
   });
 });

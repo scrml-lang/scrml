@@ -12326,6 +12326,11 @@ ${
     // it would split (pastTmpl). (LOW-1) every scan a generator's head starts stops at the next generator's head,
     // and paramListClose inside a default's `{ … }` at a line-start item declaration: no text is scanned twice by
     // a block of generators.
+    // s490-parse-hygiene-r5 (#2423 r4 review MED-1 / MED-2, PA direction) — the ruling's exemption is the BODY's, not the
+    // innermost group's: the scan is in the head until the author opens a `{` (a record type's `{` is head text), and
+    // from there to that `{`'s `}` nothing cuts — an arm's `-> {`, a labeled block's `: {`, a `(` / `[` holding a
+    // line-start function expression are all the body's (genStmtExtent `body`). A later generator's head in the head
+    // ends the extent (or the line cut, headLineEnd) BEFORE it: that generator's own scan refuses it.
     type GenEnd:struct = { r: RefusedEnd, note: string }
 
     fn refuseGenFn(tp: TP, start: int) -> TP {
@@ -12379,6 +12384,7 @@ ${
         for (; j < tp.toks.length && j < to; ) {
             const x: PTok = tp.toks[j];
             if (x.cls == TC.End || x.line > ln) return j;
+            if (j > from && genFnAhead(tpAtTok(tp, j))) return j;   // r5: a later generator's head is its own scan's
             const k: int = unitEnd(tp, j);
             const el: int = tokEndLine(tp.toks[k]);
             if (el > ln) ln = el;
@@ -12440,11 +12446,19 @@ ${
     // block's `}` (not taken), the end of the tokens — taken only when it is PROVEN the author's own construct:
     // every group closed by its own kind, and no line inside it beginning an item declaration (itemStartAt). -1
     // otherwise: a group left open at the enclosing `}` or the end, a stray `)` / `]`, a `)` / `]` closing across
-    // a group of another kind, an item line inside, or a later generator's head (that generator's own scan: a
-    // block of them stays linear). A template is one unit (unitEnd).
+    // a group of another kind, an item line inside the HEAD, or a later generator's head in the head (that
+    // generator's own scan: a block of them stays linear). A template is one unit (unitEnd).
+    // s490-parse-hygiene-r5 (#2423 r4 review MED-1 / MED-2) — THE CUT IS THE HEAD'S, NEVER THE BODY'S. The scan is in the
+    // generator's HEAD until the first `{` the author opens (`body`: the depth that `{` stands at; -1 while in the head);
+    // only in the head is a `{` classified (typeBraceAt: a record TYPE's `{` is head text, a `(` / `[` is head text), and
+    // only in the head does a line-start item declaration or a later generator's head end the scan. Once an author `{`
+    // is open — at any depth below the position, not only the innermost group — every nested `{`, `(`, `[`, `-> {` /
+    // `: {` brace (a legacy match or `!{}` arm, §18.2; a labeled block) and line-start declaration is the body's own
+    // content, and the extent runs to that `{`'s matching `}` (r4 looked at the innermost group only: a `-> {` arm read as
+    // a record type, or a `(` / `[` in the body, cut at a nested declaration and the body's `}` closed the enclosing block).
     fn genStmtExtent(tp: TP, from: int) -> int {
         let open: string[] = [];
-        let typed: boolean[] = [];                                // per open group: a `{` in a TYPE position
+        let body: int = -1;                                       // depth of the author's outermost open `{`; -1: the head
         let lastLine: int = -1;
         let j: int = from;
         for (; j < tp.toks.length; ) {
@@ -12454,22 +12468,24 @@ ${
                 return -1;
             }
             if (open.length == 0 && lastLine >= 0 && x.line > lastLine) return j;
-            if (j > from) {
-                // pa-ruled S490-gen-refusal-extent-own-braces: a declaration (or a nested generator's head) beginning
-                // a line INSIDE a `{ … }` the author opened is the author's construct — a body's own nested
-                // declaration, or B04's `x = {`⏎`function okE …`⏎`}`, whose errors stay inside the author's braces.
-                // Inside a `(` / `[` group (F1, B05) or a record TYPE's `{` (`-> {a: int`⏎`function okE …`: a record
-                // holds fields, never a declaration) it is the next declaration; a `{` left unclosed rejects the
-                // extent at its end. Outside the author's braces a later generator's head ends the scan (its own
-                // scan reads it: a block of them stays linear).
-                const inBrace: boolean = open.length > 0 && open[open.length - 1] == "{" && !typed[typed.length - 1];
-                if (!inBrace && genFnAhead(tpAtTok(tp, j))) return -1;
-                if (!inBrace && x.line > tokEndLine(tp.toks[j - 1]) && itemStartAt(tpAtTok(tp, j))) return -1;
+            if (j > from && body < 0) {
+                // pa-ruled S490-gen-refusal-extent-own-braces: in the HEAD (no author `{` open) a declaration beginning a
+                // line, inside a `(` / `[` group (F1, B05) or a record TYPE's `{` (`-> {a: int`⏎`function okE …`: a
+                // record holds fields, never a declaration) or none, is the next declaration; a group left unclosed
+                // rejects the extent at its end. A later generator's head ends the scan (its own scan reads it): with
+                // no group open the extent ends BEFORE it (r5: r4 rejected the extent there, and the line cut took the
+                // later head's own `{` — `-> int x function* h() … {`⏎…⏎`}`: its body read as code, its `}` closing the
+                // enclosing block); inside a group left open the extent is rejected.
+                if (genFnAhead(tpAtTok(tp, j))) {
+                    if (open.length == 0) return j;
+                    return -1;
+                }
+                if (x.line > tokEndLine(tp.toks[j - 1]) && itemStartAt(tpAtTok(tp, j))) return -1;
             }
             const k: int = unitEnd(tp, j);
             if (x.cls == TC.Punct && (tk(x, "{") || tk(x, "(") || tk(x, "["))) {
+                if (body < 0 && tk(x, "{") && !typeBraceAt(tp, j)) body = open.length;
                 open = open.concat([x.text]);
-                typed = typed.concat([tk(x, "{") && j > from && typeBraceAt(tp, j)]);
             } else if (x.cls == TC.Punct && (tk(x, "}") || tk(x, ")") || tk(x, "]"))) {
                 const at: int = open.lastIndexOf(openerOf(x.text));
                 if (at < 0) {
@@ -12479,7 +12495,7 @@ ${
                 }
                 if (at != open.length - 1) return -1;
                 open = open.slice(0, at);
-                typed = typed.slice(0, at);
+                if (at == body) body = -1;                        // the author's `{` closed: back in the head
             } else if (open.length == 0 && x.cls == TC.Punct && tk(x, ";")) {
                 return j;
             }
@@ -12490,7 +12506,8 @@ ${
     }
 
     // The `{` at toks[j] opens a record TYPE: it stands where a type is read — after a `:` (a parameter's or a
-    // field's type) or a `->` (a return type).
+    // field's type) or a `->` (a return type; the two tokens touching — a spaced `- >` is no arrow). Asked only in a
+    // generator's HEAD (genStmtExtent, r5): in the body the same spellings are an arm's `-> {` or a labeled block.
     fn typeBraceAt(tp: TP, j: int) -> boolean {
         const p: PTok = tp.toks[j - 1];
         if (p.cls == TC.Punct && tk(p, ":")) return true;
