@@ -1,0 +1,15 @@
+{
+  "id": "acceptance-match-neg-is-asis",
+  "description": "E-TYPE-062: an `asIs` left operand of `is`.",
+  "language-version": "1.0",
+  "spec": "§18.17",
+  "rationale": "§18.17: \"The `is` operator SHALL be valid only when the left-hand operand is of an enum type. If the operand is not an enum type, this SHALL be a compile error (E-TYPE-062)\"; §14.7: an `asIs` value is unresolved, read as `unknown` is.",
+  "expect": {
+    "codes": [
+      "E-TYPE-062"
+    ],
+    "codeCounts": {
+      "E-TYPE-062": 1
+    }
+  }
+}

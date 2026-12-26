@@ -1,0 +1,15 @@
+{
+  "id": "acceptance-match-neg-asis-subject",
+  "description": "E-TYPE-025: an `asIs` subject.",
+  "language-version": "1.0",
+  "spec": "§18.8.2",
+  "rationale": "§18.8.2: \"A `match` SHALL NOT be valid over `asIs`-typed values. E-TYPE-025 fires.\" §7.5.2: \"a `match` over an `unknown` subject SHALL fire `E-TYPE-025` exactly as over an `asIs` subject\".",
+  "expect": {
+    "codes": [
+      "E-TYPE-025"
+    ],
+    "codeCounts": {
+      "E-TYPE-025": 1
+    }
+  }
+}
