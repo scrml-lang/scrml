@@ -5636,6 +5636,40 @@ const TAPE_COMPARE_METHODS = new Set(["includes", "indexOf", "lastIndexOf"]);
 const TAPE_ELEM_METHODS = new Set(["map", "filter", "forEach", "concat", "slice", "reduce", "reduceRight"]);
 /** Callback methods → the most parameters the callback may take before one of them is the tape itself. */
 const TAPE_CALLBACK_PARAMS = new Map([["map", 2], ["filter", 2], ["forEach", 2], ["some", 2], ["every", 2], ["reduce", 3], ["reduceRight", 3]]);
+/**
+ * Host calls a tape is USED UP in as an argument (s490-fix-s66-grants-r3 1): a named (object, method) whose signature takes
+ * no callback and neither retains nor hands out an argument — it reads the value (a number, a string, a display) and
+ * keeps nothing of it. Every other host method is absent ON PURPOSE: `JSON.stringify` (a replacer receives the value
+ * and every nested one — `JSON.stringify(@xs, (k, v) => v.pop())` pops the tape; r2 read every `JSON.*` argument as used
+ * up), `JSON.parse` (a reviver), `console.table` / `console.dir` / `Object.*` / `Array.*` / `Reflect.*` / `Promise.*` …
+ * An argument of an unlisted method holds the tape (fail closed).
+ */
+const HOST_METHODS_USING_UP = new Map([
+  ["Math", new Set(["abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "clz32", "cos", "cosh",
+    "exp", "expm1", "floor", "fround", "hypot", "imul", "log", "log10", "log1p", "log2", "max", "min", "pow", "random",
+    "round", "sign", "sin", "sinh", "sqrt", "tan", "tanh", "trunc"])],
+  ["console", new Set(["log", "info", "warn", "error", "debug"])],
+  ["Number", new Set(["isFinite", "isInteger", "isNaN", "isSafeInteger", "parseFloat", "parseInt"])],
+  ["String", new Set(["fromCharCode", "fromCodePoint"])],
+]);
+/** Is an ExprNode a function value (a lambda, an arrow / function escape hatch)? A host call never runs one it is handed here, but it is held, not used up. */
+const isFunctionValue = (a) => !!a && typeof a === "object" && (a.kind === "lambda" || (a.kind === "escape-hatch" && /Function/.test(String(a.nativeKind ?? ""))));
+/**
+ * Could a host name be shadowed in a source (s490-fix-s66-grants-r3 1 — `function alert(v) { v.pop() }` makes `alert(@xs)`
+ * a call of the file's own function, which receives the tape)? A coarse text SUPERSET: the name as a declaration
+ * (`function N` / `fn N`), or any bare occurrence of it that is not `N(` (a function) / `N.` (an object) — a binder, a
+ * parameter, a destructured / imported name, an object key, a word in prose. A false hit only refuses more.
+ */
+function hostNameShadowed(src, name, asObject) {
+  const s = String(src ?? "");
+  const re = new RegExp(`(?<![\\w$@.])${name}(?![\\w$])`, "g");
+  for (const m of s.matchAll(re)) {
+    if (/(?:\bfunction|\bfn)\s*\*?\s*$/.test(s.slice(Math.max(0, m.index - 12), m.index))) return true;
+    const after = s.slice(m.index + name.length, m.index + name.length + 40);
+    if (!(asObject ? /^\s*\./ : /^\s*\(/).test(after)) return true;
+  }
+  return false;
+}
 /** Operators whose operands are used up (the result is a new value: a bool, a number, a string). */
 const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
   "&", "|", "^", "<<", ">>", ">>>", "is", "is not", "instanceof", "in"]);
@@ -5713,6 +5747,14 @@ export function tapeUseEvents(root, cx) {
   const safeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "safe", x, { why }); };
   const cellOf = (e) => (e && e.kind === "ident" && typeof e.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(e.name) ? e.name.slice(1) : null);
   const rootCell = (e) => { let c = e; while (c && (c.kind === "member" || c.kind === "index")) c = c.object; return cellOf(c); };
+  const shadowMemo = new Map(); // a host name → may this file shadow it (hostNameShadowed, one scan per name)
+  const hostName = (name, asObject) => {
+    const k = `${asObject ? "o" : "f"}:${name}`;
+    if (!shadowMemo.has(k)) shadowMemo.set(k, hostNameShadowed(source, name, asObject));
+    return !shadowMemo.get(k);
+  };
+  /** A host call's argument (s490-fix-s66-grants-r3 1): used up when the call is one that uses it up, else held. */
+  const hostArg = (a, used, label, x) => expr(a, used && !isFunctionValue(a) ? TC_CONSUMED : tcAlias(`an argument of \`${label}(…)\``), x);
 
   /** A callback argument of `.m(…)` on a tape: its body is read with `bodyTc`; anything else holds the tape. */
   const callback = (a, m, bodyTc, x) => {
@@ -5745,8 +5787,10 @@ export function tapeUseEvents(root, cx) {
       if (TAPE_CALLBACK_PARAMS.has(m)) {
         const cb = callback(args[0], m, TC_CONSUMED, x);
         if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
-        for (const a of args.slice(1)) expr(a, TC_CONSUMED, x);
-      } else for (const a of args) expr(a, TC_CONSUMED, x);
+        // `.some(λ, thisArg)` / `.every(λ, thisArg)`: the callback's `this` — a method that takes a callback holds its other
+        // arguments (s490-fix-s66-grants-r3 1)
+        for (const a of args.slice(1)) expr(a, tcAlias(`an argument of \`.${m}(…)\` beside its callback`), x);
+      } else for (const a of args) expr(a, TC_CONSUMED, x); // `.join(sep)` / `.includes(v)` / `.indexOf(v, i)`: read, never kept
       // a callback receives each element (it leaves the tape — `elem`); a compare holds none, but compares them
       return ev(n, TAPE_CALLBACK_PARAMS.has(m) ? "elem" : TAPE_COMPARE_METHODS.has(m) ? "compare" : "safe", x, { method: m, why: `\`.${m}(…)\`` });
     }
@@ -5863,7 +5907,13 @@ export function tapeUseEvents(root, cx) {
         if (c && c.kind === "member" && typeof c.property === "string") {
           const n = cellOf(c.object);
           if (n) return tapeMethod(n, c.property, args, tc, x);
-          if (c.object && c.object.kind === "ident" && HOST_OBJECTS.has(c.object.name)) return expr(args, TC_CONSUMED, x);
+          // a host object's method (s490-fix-s66-grants-r3 1): an argument is used up only by a listed (object, method) —
+          // no callback, nothing retained or handed out — whose object this file cannot shadow; anything else holds it
+          if (c.object && c.object.kind === "ident" && HOST_OBJECTS.has(c.object.name) && !c.optional && !e.optional) {
+            const used = !!HOST_METHODS_USING_UP.get(c.object.name)?.has(c.property) && hostName(c.object.name, true);
+            for (const a of args) hostArg(a, used, `${c.object.name}.${c.property}`, x);
+            return;
+          }
           // a value that may HOLD the tape as an element (`[@xs].map(q => q.pop())`, `(c ? @xs : []).filter(…)`, `[[@xs]].flat()`):
           // a method that hands out an element, takes a callback, or is not known holds it (s490-fix-s66-grants-r2 2 — r1
           // read every PURE_METHODS receiver as used up, and the element the callback received was the tape itself); only a
@@ -5873,8 +5923,11 @@ export function tapeUseEvents(root, cx) {
         }
         if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
           if (c.name === "reset" && args.length === 1 && cellOf(args[0])) return ev(cellOf(args[0]), "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
-          if (HOST_FNS.has(c.name)) return expr(args, TC_CONSUMED, x);
-          return expr(args, tcAlias(`an argument of \`${c.name}(…)\``), x);
+          // a host function (none takes a callback, retains or hands out an argument) — unless this file may shadow it
+          // (`function alert(v) { v.pop() }`: s490-fix-s66-grants-r3 1)
+          const used = HOST_FNS.has(c.name) && !e.optional && hostName(c.name, false);
+          for (const a of args) hostArg(a, used, c.name, x);
+          return;
         }
         expr(c, tcAlias("a callee"), x);
         return expr(args, tcAlias("an argument of a call"), x);
