@@ -7892,4 +7892,93 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     // P07: a quoted `on:` handler
     refused("P07 quoted on: handler", P(`<xs>: string[] = ["a"]\n<button on:click="@xs.pop()">pop</button>\n<p>\${@xs.length}</p>`), "the quoted handler `on:click=\"…\"`");
   });
+
+  // s490-fix-s66-grants-r3 (S239 r2 on #2447). F1: a host call read every argument as used up; F2: the lock path read no use.
+  /** The cell `name` is refused, untouched, with `why` in a blocker naming the locked-sequence rule. */
+  const refusedLocked = (label, src, why, name = "xs") => {
+    const r = run(src);
+    expect([label, new RegExp(`<${name}:`).test(r.output)]).toEqual([label, false]);
+    const rs = r.blockers.map((b) => b.reason).filter((x) => x.startsWith("locked sequence")).join("\n");
+    expect([label, rs]).toEqual([label, expect.stringContaining("not mechanical here")]);
+    if (why) expect([label, rs]).toEqual([label, expect.stringContaining(why)]);
+  };
+
+  test("(23) r3 1: a host call's argument is used up only for a named (object, method) with no callback — repro F1 k1–k4", () => {
+    const k = (fns, f) => P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ ${fns} }\n\${ function f() { ${f} } }\n<button id="b" onclick=f()>go</button>\n<button id="c" onclick={ @n = @n + 1; }>tick</button>\n<p id="o">\${@xs.join(",") + @n}</p>`);
+    const rep = `function rep(k, v) { if (k == "") { v.pop() } return v }`;
+    refused("k1 a named replacer", k(rep, `JSON.stringify(@xs, rep)`), "an argument of `JSON.stringify(…)`");
+    refused("k2 the tape in an object a replacer walks", k(`function rep(k, v) { if (k == "a") { v.pop() } return v }`, `JSON.stringify({ a: @xs }, rep)`));
+    refused("k3 an arrow replacer", k(`function g() { return 0 }`, `const s = JSON.stringify(@xs, (k, v) => { if (k == "") { v.pop() } return v })`), "an argument of `JSON.stringify(…)`");
+    refused("k4 typed", P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function rep(k: string, v: string[]) { if (k == "") { v.pop(); } return v; } }\n\${ function f() { const s: string = JSON.stringify(@xs, rep); @n = @n + 1; } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>\n<p id="m">\${@n}</p>`), "an argument of `JSON.stringify(…)`");
+    const H = (call, fns = "") => P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ ${fns} function f() { ${call} } }\n<button onclick=f()>go</button>\n<p>\${@xs.join(",") + @n}</p>`);
+    // the class: an unlisted method of a host object (JSON takes a replacer / reviver — no JSON method is listed), a host
+    // name the file may shadow, a callback method's other arguments (`.some(λ, thisArg)`)
+    refused("JSON.stringify with no replacer", H(`const s = JSON.stringify(@xs); @xs = [];`), "an argument of `JSON.stringify(…)`");
+    refused("console.table", H(`console.table(@xs); @xs = [];`), "an argument of `console.table(…)`");
+    refused("a shadowed host function", H(`alert(@xs); @xs = [];`, `function alert(v) { v.pop() }`), "an argument of `alert(…)`");
+    refused("a shadowed host object", H(`const Math = { max: (v) => v.pop() }; const k = Math.max(@xs); @xs = [];`), "an argument of `Math.max(…)`");
+    refused("a callback method's thisArg", P(`<xs>: string[] = ["i", "j"]\n<ys>: string[] = ["k"]\n\${ function f() { const b = @ys.some((q) => true, @xs); @xs = []; @ys = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`), "beside its callback");
+    // controls: a listed (object, method) / host function, unshadowed — the tape is read and kept by nothing
+    grants("String(@xs)", H(`const s = String(@xs); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
+    grants("console.log(@xs)", H(`console.log(@xs); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
+    grants("Math.max(@xs, 0)", H(`const k = Math.max(@xs, 0); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
+    grants("Math.max(...@xs)", H(`const k = Math.max(...@xs); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
+    // the shadow scan, unit: a declaration or any bare non-call / non-member occurrence of the name
+    const sh = FIX_S66.hostNameShadowed;
+    expect([sh("alert(1)", "alert", false), sh("function alert(v) {}", "alert", false), sh("fn alert(v) {}", "alert", false), sh("const alert = 1", "alert", false), sh("f(alert)", "alert", false)]).toEqual([false, true, true, true, true]);
+    expect([sh("Math.max(1)", "Math", true), sh("const Math = {}", "Math", true), sh("x.Math(1)", "Math", true), sh("Math?.max(1)", "Math", true)]).toEqual([false, true, false, true]);
+  });
+
+  test("(24) r3 2: every sequence cell's uses are read — locked or derived; repro F2 tag1 / tag2", () => {
+    const tag = (fns, f) => P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ ${fns} }\n\${ function f() { ${f} @n = @n + 1; } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>\n<p id="m">\${@n}</p>`);
+    refusedLocked("tag1 a named tag pops", tag(`function t(s, v) { v.pop(); return ""; }`, "const r = t`${@xs}`;"), "converter does not read");
+    refusedLocked("tag2 a local arrow tag pops", tag(`function g() { return 0 }`, "const t = (s, v) => v.pop(); const r = t`${@xs}`;"), "converter does not read");
+    grants("a locked tape, only read", P(`<xs>: string[] = ["i", "j"]\n<ul><each in=@xs as t><li>\${t}</li></each></ul>\n<p>\${@xs.join(",")}</p>`), `<xs:string[]=(["i", "j"])/>`);
+    // a derived tape of struct elements: an element leaves it (`of` / `in=` / `...`) and is mutated through an alias — in
+    // impl#1 that mutates the source cell's element; under §66 value semantics it does not
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    const D = (use, fns = "") => P(`${TD}<xs>: Task[] = []\n<n>: int = 0\nconst <ys>: Task[] = @xs.filter((t) => !t.done)\n\${ function add() { @xs = [...@xs, { id: 1, text: "a", done: false }] } }\n\${ ${fns} }\n<button onclick=add()>add</button>\n${use}\n<p>\${@ys.length}</p>`);
+    refusedLocked("of @ys, an alias mutated", D(`<button onclick=f()>go</button>`, `function f() { for (const t of @ys) { t.done = true } }`), "an iteration's binder", "ys");
+    refusedLocked("in=@ys, an alias mutated", D(`<ul><each in=@ys as t><li onclick=mark(t)>\${t.text}</li></each></ul>`, `function mark(t: Task) { t.done = true }`), "an iteration's binder", "ys");
+    refusedLocked("...@ys, an alias mutated", D(`<button onclick=f()>go</button>`, `function f() { const w = [...@ys]; w[0].done = true }`), "`...@x`", "ys");
+    const ctl = run(D(`<ul><each in=@ys as t><li>\${t.text}</li></each></ul>`));
+    expect(ctl.output).toContain("<ys:Task[]=(@xs.filter((t) => !t.done))/>");
+    expect(ctl.output).toContain("<xs:Task[free, append]=[]/>");
+    // an index read of a derived tape (out of range JS reads `undefined`, §66.12.8 traps); a `when … changes` subscription is no use
+    const S = (b) => P(`<xs>: string[] = []\n<n>: int = 0\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n${b}`);
+    refusedLocked("an index read of a derived tape", S(`<p>\${@ys[0]}</p>`), "an index read", "ys");
+    expect(run(S(`\${ when @ys changes { @n = @n + 1 } }\n<p>\${@ys.length}\${@n}</p>`)).output).toContain(`<ys:string[]=(@xs.filter((t) => t != "a"))/>`);
+    // the one-scan mention map is lexicalMentions, name by name
+    const src = `@a @ab x@a .@a ...@a @a$b // @a\n"//" @a '// @b' @b\nhttps://x @a // @c\n@c`;
+    const all = FIX_S66.lexicalMentionsByName(src);
+    for (const nm of ["a", "ab", "a$b", "b", "c"]) expect([nm, all.get(nm) ?? []]).toEqual([nm, FIX_S66.lexicalMentions(src, nm)]);
+  });
+
+  test("(25) r3 3: input nested past the use walk's recursion refuses the file, untouched, with the reason", () => {
+    const q = (f) => { const a = console.log, b = console.error, c = console.warn; console.log = console.error = console.warn = () => {}; try { return f(); } finally { console.log = a; console.error = b; console.warn = c; } };
+    const gen = (n) => P(`<xs>: string[] = []\n<n>: int = 0\n\${ function f() { ${"if (@n > 0) { @xs = [...@xs, \"a\"]; ".repeat(n)}${"}".repeat(n)} } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    let deep = null;
+    for (const n of [2000, 4000, 6000, 8000, 12000]) {
+      const src = gen(n);
+      let ast;
+      try { ast = q(() => buildAST(splitBlocks("/x/app.scrml", src)).ast); } catch { break; }
+      let threw = null;
+      try { FIX_S66.tapeUseEvents(ast, { filePath: "/x/app.scrml", source: src }); } catch (e) { threw = e; }
+      if (threw) { expect(threw).toBeInstanceOf(RangeError); deep = src; break; }
+    }
+    expect(deep).not.toBe(null);
+    const r = q(() => run(deep));
+    expect(r.output).toBe(deep);
+    expect(reasons(r)).toContain("nested too deep for the tool to read");
+  }, 120000);
+
+  test("(26) r3 4: a `for` head whose binder is the cell is a write", () => {
+    refused("for (@xs of …) in a function", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { for (@xs of [["z"]]) {} } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>`), "a `for` head whose binder is the cell");
+    refused("for (@xs in …)", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { for (@xs in { a: 1 }) {} } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "a `for` head whose binder is the cell");
+    grants("for (const q of @xs) — an iteration", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { for (const q of @xs) { console.log(q) } @xs = [] } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), `<xs:string[replace]=(["i", "j"])/>`);
+    // the binder text, unit: a cell (or a position / field of one) before `of` / `in`; a cell named `login` is no `log in`
+    const B = FIX_S66.FOR_CELL_BINDER;
+    expect(["@xs of [1]", "const @xs in o", "@xs[0] of a", "@xs.f of a", "@login", "q of @xs", "@xs . filter ( x => x in m )"].map((t) => t.match(B)?.[1] ?? null))
+      .toEqual(["xs", "xs", "xs", "xs", null, null, null]);
+  });
 });

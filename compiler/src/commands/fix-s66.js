@@ -5694,7 +5694,7 @@ const isFunctionValue = (a) => !!a && typeof a === "object" && (a.kind === "lamb
  * (`function N` / `fn N`), or any bare occurrence of it that is not `N(` (a function) / `N.` (an object) — a binder, a
  * parameter, a destructured / imported name, an object key, a word in prose. A false hit only refuses more.
  */
-function hostNameShadowed(src, name, asObject) {
+export function hostNameShadowed(src, name, asObject) {
   const s = String(src ?? "");
   const re = new RegExp(`(?<![\\w$@.])${name}(?![\\w$])`, "g");
   for (const m of s.matchAll(re)) {
@@ -5708,7 +5708,7 @@ function hostNameShadowed(src, name, asObject) {
 const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
   "&", "|", "^", "<<", ">>", ">>>", "is", "is not", "instanceof", "in"]);
 /** A `for` head whose binder is a cell or a position / field of one (`@xs of …`, `const @xs in …`, `@xs[0] of …`): group 1 the cell. */
-const FOR_CELL_BINDER = /^\s*(?:(?:const|let|var)\s+)?@([A-Za-z_$][\w$]*)(?![\w$])(?:\s*(?:\??\.\s*[A-Za-z_$][\w$]*|\[[^\]]*\]))*\s*(?:of|in)(?![\w$])/;
+export const FOR_CELL_BINDER = /^\s*(?:(?:const|let|var)\s+)?@([A-Za-z_$][\w$]*)(?![\w$])(?:\s*(?:\??\.\s*[A-Za-z_$][\w$]*|\[[^\]]*\]))*\s*(?:of|in)(?![\w$])/;
 const TAPE_CONSUMING_UNARY = new Set(["!", "-", "+", "~", "typeof", "void"]);
 /**
  * Methods whose receiver — a value that is not one cell but may hold the tape (`[@xs]`, `c ? @xs : []`) — is used up:
