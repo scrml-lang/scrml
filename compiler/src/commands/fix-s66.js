@@ -5707,6 +5707,7 @@ export function tapeUseEvents(root, cx) {
   const seen = new WeakSet();
   const source = cx.source ?? "";
   const fnAt = functionDeclsAt(root); // an `export-decl`'s raw text → the function-decl impl#1 synthesizes from it (textReadingsOf)
+  const spellMemo = new Map(); // a mutation node's owned text → { spelled, inExpr } (reactive-array-mutation)
   const ev = (name, cls, x, extra = {}) => out.push({ name, cls, span: x.own, why: extra.why ?? "", ...extra });
   const unsafeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "unsafe", x, { why }); };
   const safeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "safe", x, { why }); };
@@ -6176,7 +6177,10 @@ export function tapeUseEvents(root, cx) {
           const sp = !fixed && n.span && typeof n.span.start === "number" && n.span.start < n.span.end && n.span.end <= source.length ? n.span : me;
           const text = sp ? source.slice(sp.start, sp.end) : "";
           const esc = (z) => z.replace(/\$/g, "\\$");
-          const spelled = !!sp && new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(`).test(text) && !new RegExp(`@${esc(t)}\\s*(?:\\?\\.)?\\s*\\[`).test(text);
+          // (one reading per owned text, cell and method — every mutation node a braced handler holds owns the same text: s490-fix-s66-grants-r2, linear)
+          const mk = sp ? `${sp.start}:${sp.end}|${t}|${m}` : null;
+          const memo = mk !== null ? spellMemo.get(mk) : undefined;
+          const spelled = memo ? memo.spelled : !!sp && new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(`).test(text) && !new RegExp(`@${esc(t)}\\s*(?:\\?\\.)?\\s*\\[`).test(text);
           // impl#1 builds the node as a STATEMENT where the text continues an expression around it — `const v = c ?
           // @xs.pop() : "z"` is read as a `?` propagation, then `@xs.pop()` on its own (measured): the §66 reading
           // (a ternary — the result used) differs. Every `@x.m(…)` the owned text spells must stand as a statement:
@@ -6184,12 +6188,15 @@ export function tapeUseEvents(root, cx) {
           // an expression across it (s490-fix-s66-grants-r2 4: `const v = "a" +⏎@xs.pop()` and `@xs.pop()⏎.length` are
           // one expression; a line break is a boundary only when the token before it cannot be continued and the token
           // after it cannot continue — in doubt, not a statement)
-          const inExpr = !!sp && [...text.matchAll(new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(\\s*\\)`, "g"))].some((q) => {
+          const inExpr = memo ? memo.inExpr : !!sp && [...text.matchAll(new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(\\s*\\)`, "g"))].some((q) => {
             const before = sp.start + q.index > 0 ? source.slice(Math.max(0, sp.start + q.index - 200), sp.start + q.index) : "";
-            const tail = text.slice(q.index + q[0].length);
-            const after = tail.trim() === "" ? tail + source.slice(sp.end, sp.end + 200) : tail;
+            const i = q.index + q[0].length;
+            const rest = text.slice(i, i + 400);
+            if (rest.trim() === "" && i + 400 < text.length) return true; // a run of white space this window cannot see past — in doubt
+            const after = rest.trim() === "" ? rest + source.slice(sp.end, sp.end + 200) : rest;
             return !stmtBoundaryBefore(before) || !stmtBoundaryAfter(after);
           });
+          if (mk !== null && !memo) spellMemo.set(mk, { spelled, inExpr });
           if (!/^[A-Za-z_$][\w$]*$/.test(t)) unsafeAll(n, "a mutation of a target that is not one cell", xm);
           else if (!spelled) ev(t, "unsafe", xm, { why: `a \`.${m}(…)\` impl#1 builds from a spelling this rule does not read as one (\`@${t}["${m}"]()\`, or text it cannot place)` });
           else if (inExpr && (m === "pop" || m === "shift")) ev(t, "unsafe", xm, { why: `a \`.${m}()\` impl#1 reads as a statement where the text continues an expression around it (\`c ? @${t}.${m}() : v\` — impl#1 reads a \`?\` propagation; §66 a ternary)` });
@@ -6268,50 +6275,71 @@ export function unmatchedWriteEvent(writes, events) {
   const size = (sp) => sp.end - sp.start;
   const meets = (a, b) => (a.start <= b.start && b.end <= a.end) || (b.start <= a.start && a.end <= b.end);
   const kindOk = (w, g) => (w.w === "unknown" ? true : w.w === "reset" ? g === "replace" : w.w === "assign" && w.op === "=" ? g !== "pop" && g !== "shift" : false);
-  // candidates by exact span, and all of them by start (a bounded look around a binary search: a candidate farther than
-  // MATCH_REACH from the write's start is not looked for, which only refuses more)
+  // the classified writes grouped by span (a BUCKET: every classified write of one span), the buckets sorted by start; an
+  // impl#1 event looks at its own span's bucket and at the buckets within MATCH_REACH of its start (a bounded look around
+  // a binary search over distinct spans — a bucket farther than that is not looked for, which only refuses more)
   const MATCH_REACH = 64;
   const MATCH_DEPTH = 256;
-  const cands = events.filter((e) => e.cls === "write" && !e.phantom && e.span).sort((a, b) => a.span.start - b.span.start || size(a.span) - size(b.span));
-  const exact = new Map();
-  for (const e of cands) {
+  const bySpan = new Map();
+  for (const e of events) {
+    if (e.cls !== "write" || e.phantom || !e.span) continue;
     const k = `${e.span.start}:${e.span.end}`;
-    if (!exact.has(k)) exact.set(k, []);
-    exact.get(k).push(e);
+    if (!bySpan.has(k)) bySpan.set(k, { key: k, span: e.span, all: [] });
+    bySpan.get(k).all.push(e);
   }
-  const candMemo = new Map();
-  /** The classified writes an impl#1 event may pair with: exact span first, then innermost (smallest span) first. */
+  const buckets = [...bySpan.values()].sort((a, b) => a.span.start - b.span.start || size(a.span) - size(b.span));
+  const ncands = buckets.reduce((n, b) => n + b.all.length, 0);
+  // a kind's class: the classified writes it may pair with depend on it alone (kindOk)
+  const klass = (w) => (w.w === "unknown" ? "U" : w.w === "reset" ? "R" : w.w === "assign" && w.op === "=" ? "A" : "X");
+  const classMemo = new Map(); // "start:end|class" → { list, free }: one bucket's writes of that kind class (shared, never copied per event)
+  const ofClass = (b, w) => {
+    const k = `${b.key}|${klass(w)}`;
+    if (!classMemo.has(k)) classMemo.set(k, { list: b.all.filter((e) => kindOk(w, e.grant)), free: 0 });
+    return classMemo.get(k);
+  };
+  const nearMemo = new Map(); // "start:end|class" → the candidate lists of an event of that span and class
+  /**
+   * The classified writes an impl#1 event may pair with, as shared lists: its exact span's first, then every bucket within
+   * MATCH_REACH whose span meets its own, innermost (smallest span) first. Each list keeps a cursor past its paired prefix.
+   */
   const candsOf = (w) => {
-    if (candMemo.has(w)) return candMemo.get(w);
-    const out = new Set((exact.get(`${w.span.start}:${w.span.end}`) ?? []).filter((e) => kindOk(w, e.grant)));
+    const mk = `${w.span.start}:${w.span.end}|${klass(w)}`;
+    if (nearMemo.has(mk)) return nearMemo.get(mk);
     let lo = 0;
-    let hi = cands.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (cands[mid].span.start <= w.span.start) lo = mid + 1; else hi = mid; }
+    let hi = buckets.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (buckets[mid].span.start <= w.span.start) lo = mid + 1; else hi = mid; }
+    const own = bySpan.get(`${w.span.start}:${w.span.end}`);
     const near = [];
-    for (let i = Math.max(0, lo - MATCH_REACH); i < Math.min(cands.length, lo + MATCH_REACH); i++) {
-      const e = cands[i];
-      if (!out.has(e) && kindOk(w, e.grant) && meets(w.span, e.span)) near.push(e);
+    for (let i = Math.max(0, lo - MATCH_REACH); i < Math.min(buckets.length, lo + MATCH_REACH); i++) {
+      const b = buckets[i];
+      if (b !== own && meets(w.span, b.span)) near.push(b);
     }
     near.sort((a, b) => size(a.span) - size(b.span));
-    const list = [...out, ...near];
-    candMemo.set(w, list);
-    return list;
+    const lists = [...(own ? [own] : []), ...near].map((b) => ofClass(b, w)).filter((l) => l.list.length > 0);
+    nearMemo.set(mk, lists);
+    return lists;
   };
   for (const w of writes) if (!w.span) return w;
   const primary = writes.filter((w) => !w.reread);
-  let budget = 64 * (writes.length + cands.length) + 4096;
+  let budget = 64 * (writes.length + ncands) + 4096; // every candidate an augmenting path examines costs one step
   const owner = new Map(); // classified write → the impl#1 event paired with it
   const locked = new Set(); // classified writes whose pairing may not move (a `selfEdit` its call event leans on)
   const augment = (w, visited, depth) => {
-    const list = candsOf(w);
-    // a free candidate first (the common case: no path to walk)
-    for (const c of list) if (!owner.has(c)) { owner.set(c, w); return true; }
+    const lists = candsOf(w);
+    // a free candidate first (the common case: no path to walk). A paired candidate never becomes free again, so each
+    // shared list keeps a cursor past its paired prefix (amortized linear)
+    for (const l of lists) {
+      while (l.free < l.list.length && owner.has(l.list[l.free])) l.free++;
+      if (l.free < l.list.length) { owner.set(l.list[l.free], w); return true; }
+    }
     if (depth >= MATCH_DEPTH) return false;
-    for (const c of list) {
-      if (visited.has(c) || locked.has(c)) continue;
-      visited.add(c);
-      if (--budget < 0) return false;
-      if (augment(owner.get(c), visited, depth + 1)) { owner.set(c, w); return true; }
+    for (const l of lists) {
+      for (const c of l.list) {
+        if (--budget < 0) return false;
+        if (visited.has(c) || locked.has(c)) continue;
+        visited.add(c);
+        if (augment(owner.get(c), visited, depth + 1)) { owner.set(c, w); return true; }
+      }
     }
     return false;
   };

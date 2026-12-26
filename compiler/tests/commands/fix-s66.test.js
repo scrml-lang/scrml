@@ -7828,6 +7828,17 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     expect(m([W("reset", sp(20, 30)), W("reset", sp(10, 50))], [C("replace", sp(20, 30)), C("replace", sp(0, 60))])).toBe(null);
     // and a real shortage still refuses
     expect(m([W("reset", sp(20, 30)), W("reset", sp(20, 30))], [C("replace", sp(20, 30)), C("append", sp(0, 60))])).not.toBe(null);
+    // many equal writes in one handler: the look-around spans distinct SPANS (not single writes), each shared list keeps a
+    // cursor — 100 appends in one arrow handler are 100 events at the attribute's span against 100 at the element's
+    grants("100 appends in one arrow handler", P(`<xs>: string[] = []\n<button onclick=\${() => { ${'@xs = [...@xs, "a"]; '.repeat(100)}}}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append]=[]/>");
+    grants("100 pops in one braced handler", P(`<xs>: string[] = []\n<button onclick={ ${"@xs.pop(); ".repeat(100)}}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
+    const best = (f) => { let b = Infinity; for (let k = 0; k < 3; k++) { const t0 = performance.now(); f(); b = Math.min(b, performance.now() - t0); } return b; };
+    const same = (n) => [Array.from({ length: n }, () => W("assign", sp(10, 20))), Array.from({ length: n }, () => C("append", sp(0, 30)))];
+    const [w1, c1] = same(20000);
+    const [w2, c2] = same(40000);
+    const t1 = best(() => expect(m(w1, c1)).toBe(null));
+    const t2 = best(() => expect(m(w2, c2)).toBe(null));
+    expect([t1, t2, t2 / t1 < 3.5]).toEqual([t1, t2, true]);
   });
 
   test("(22) r2 4/5: a line break is not a statement boundary inside a continued expression; the pins of the r1 survivors", () => {
