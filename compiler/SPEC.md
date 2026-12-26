@@ -57606,8 +57606,8 @@ write, wherever the tape is held, wherever it came from, and however the write i
    accepts `slice(2)` / `slice(0, xs.length - 1)`). *(lane reading, owner veto — "the receiver" is the same tape
    the write assigns, as in `xs = xs.slice(1)`; the literal `k` is a decimal integer literal, not a constant name.)*
    **INTERIM:** owed in the bootstrap's edit classifier (`analyze.scrml` `seqEditShapeKey`, which classifies the
-   literal `slice(1)` only once PR #2450 lands, and no `slice` before it; a tape's `slice` itself is refused by
-   name there meanwhile); impl#1 does not implement §66.)*
+   literal `slice(1)` only, PR #2450; a tape's `slice` itself is refused by name there meanwhile — gap
+   `g-spec-tape-slice-shapes-s490`, ruled, impl-owed); impl#1 does not implement §66.)*
    Spread-rebuild, a non-mutating chain written back, a helper's result and a round trip through the host all land
    on the same check. For a local, rebinding a tape-typed name IS such a write. §66.11.5 still decides whether the
    name may be rebound (§50, `E-ASSIGN-*`); this rule decides whether the tape write it performs is granted.
