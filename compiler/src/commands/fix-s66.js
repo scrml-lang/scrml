@@ -5489,6 +5489,40 @@ export function lexicalMentions(src, name) {
 }
 
 /**
+ * lexicalMentions of EVERY name in one scan: Map name → its offsets (the same offsets, in order, as
+ * `lexicalMentions(src, name)` — an `@` followed by the longest identifier is exactly where `@name(?![\w$])` matches).
+ */
+export function lexicalMentionsByName(src) {
+  const s = String(src ?? "");
+  const member = (at) => s[at - 1] === "." && s.slice(Math.max(0, at - 3), at) !== "...";
+  const out = new Map();
+  // inLineComment, once per LINE: the offset of the line's first `//` outside a quote (inLineComment's own scan, run to
+  // the line's end) — a mention is in a comment exactly when it stands after it. The matches come in order: linear.
+  let lineEnd = -1;
+  let commentAt = Infinity;
+  for (const m of s.matchAll(/@([A-Za-z_$][\w$]*)/g)) {
+    const at = m.index;
+    if (at > lineEnd) {
+      const start = s.lastIndexOf("\n", at - 1) + 1;
+      lineEnd = s.indexOf("\n", at);
+      if (lineEnd < 0) lineEnd = s.length;
+      commentAt = Infinity;
+      let q = null;
+      for (let i = start; i < lineEnd; i++) {
+        const ch = s[i];
+        if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'" || ch === "`") q = ch;
+        else if (ch === "/" && s[i + 1] === "/" && s[i - 1] !== ":") { commentAt = i; break; }
+      }
+    }
+    if ((at > 0 && (isIdChar(s[at - 1]) || member(at))) || commentAt < at) continue;
+    if (!out.has(m[1])) out.set(m[1], []);
+    out.get(m[1]).push(at);
+  }
+  return out;
+}
+
+/**
  * Text that could be a §49 loop head impl#1 does not read — `for (cond)` (no `;`, no `of` / `in`) or a
  * body-first `for { … }` (S469 loops; what the loop rules write). impl#1 builds SOMETHING for it, but not
  * the loop, so the uses of a cell in such a file are not mechanical (a coarse superset: a false hit only
@@ -5673,6 +5707,8 @@ function hostNameShadowed(src, name, asObject) {
 /** Operators whose operands are used up (the result is a new value: a bool, a number, a string). */
 const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
   "&", "|", "^", "<<", ">>", ">>>", "is", "is not", "instanceof", "in"]);
+/** A `for` head whose binder is a cell or a position / field of one (`@xs of …`, `const @xs in …`, `@xs[0] of …`): group 1 the cell. */
+const FOR_CELL_BINDER = /^\s*(?:(?:const|let|var)\s+)?@([A-Za-z_$][\w$]*)(?![\w$])(?:\s*(?:\??\.\s*[A-Za-z_$][\w$]*|\[[^\]]*\]))*\s*(?:of|in)(?![\w$])/;
 const TAPE_CONSUMING_UNARY = new Set(["!", "-", "+", "~", "typeof", "void"]);
 /**
  * Methods whose receiver — a value that is not one cell but may hold the tape (`[@xs]`, `c ? @xs : []`) — is used up:
@@ -6184,6 +6220,13 @@ export function tapeUseEvents(root, cx) {
           E("condExpr", TC_CONSUMED);
           break;
         case "for-stmt":
+          // a head whose BINDER is a cell, or a position / field of one (`for (@xs of [["z"]])`), writes it on every
+          // iteration — impl#1 misreads the head (a §49 condition over `@xs`) and no write event names it: refused
+          // (s490-fix-s66-grants-r3 4)
+          for (const h of [n.iterable, n.variable]) {
+            const b = typeof h === "string" ? h.match(FOR_CELL_BINDER) : null;
+            if (b) ev(b[1], "unsafe", xm, { why: "a `for` head whose binder is the cell (a write on every iteration)" });
+          }
           if (n.cStyleParts && typeof n.cStyleParts === "object") {
             done.add("iterExpr");
             done.add("cStyleParts");
@@ -6266,7 +6309,7 @@ export function tapeUseEvents(root, cx) {
         }
         case "when-effect":
           done.add("dependencies");
-          for (const d of Array.isArray(n.dependencies) ? n.dependencies : []) if (typeof d === "string") ev(d.replace(/^@/, ""), "unsafe", xm, { why: "a `when … changes` dependency" });
+          for (const d of Array.isArray(n.dependencies) ? n.dependencies : []) if (typeof d === "string") ev(d.replace(/^@/, ""), "unsafe", xm, { why: "a `when … changes` dependency", dep: true });
           break;
         default:
           break;
@@ -8659,6 +8702,26 @@ function fixS66Unguarded(source, opts = {}) {
     }
     return tapeWalks.get(fi).get(name) ?? [];
   };
+  // every sequence cell — written or not — is read against its file's mentions and impl#1's write sites
+  // (s490-fix-s66-grants-r3 2): each is grouped by name ONCE per file, so the per-cell reads stay linear in the project
+  const mentionMaps = new Map(); // file index → Map name → lexicalMentions offsets
+  const mentionsOf = (fi, name) => {
+    if (!mentionMaps.has(fi)) mentionMaps.set(fi, lexicalMentionsByName(cellFiles[fi].source ?? ""));
+    return mentionMaps.get(fi).get(name) ?? [];
+  };
+  const writeSiteMaps = new Map(); // file index → Map name → impl#1's write events of it (writeEventSites, `div` excluded)
+  const writeSitesOf = (fi, name) => {
+    if (!writeSiteMaps.has(fi)) {
+      const byName = new Map();
+      for (const w of writeEventSites(cellFiles[fi].ast, cellFiles[fi].path, cellFiles[fi].source ?? "")) {
+        if (w.w === "div") continue;
+        if (!byName.has(w.name)) byName.set(w.name, []);
+        byName.get(w.name).push(w);
+      }
+      writeSiteMaps.set(fi, byName);
+    }
+    return writeSiteMaps.get(fi).get(name) ?? [];
+  };
   let inPlaceMemo; // { fi, at } | null — the project's first possible in-place mutation (text superset)
   const inPlaceSite = () => {
     if (inPlaceMemo === undefined) {
@@ -8672,19 +8735,28 @@ function fixS66Unguarded(source, opts = {}) {
   };
   const tapeWhere = (fi, off) => (fi === 0 ? `line ${lineOf(src, off)}` : `${relative(dirname(resolve(filePath)), cellFiles[fi].path) || basename(cellFiles[fi].path)}:${lineOf(cellFiles[fi].source ?? "", off)}`);
   const tapeLoopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
+  const LOCKED_SEQ = "locked sequence (no write the lock decision reads, or derived) — its uses must read the §66 tape as impl#1 reads its JS array";
   const TAPE_EDIT_ORDER = ["append", "pop", "prepend", "shift", "insert", "remove", "write"];
   const TAPE_RESIZING = new Set(["append", "pop", "prepend", "shift", "insert", "remove"]);
   /**
    * The §66 type of a WRITTEN legacy sequence cell — its type with the least §66.12 grants its writes use
    * (§66.21 row 1; §66.12.4: "the smallest grant they actually use") — or `{ refused }`. `typeText` is
    * the type the opener carries without grants (`T[]`, or a map type `[K:V]`).
+   *
+   * `unwritten` (s490-fix-s66-grants-r3 2): a sequence cell the LOCK decision reads as never written (a locked opener
+   * with no grants), or a derived one. Its uses are read exactly as a written one's — impl#1's tree (tapeUseEvents),
+   * every mention accounted for (tapeCoverageMiss), an element leaving a non-scalar tape only where nothing mutates in
+   * place — because a use is where the tape can be written WITHOUT a write the lock decision reads (`` t`${@xs}` `` whose
+   * tag pops; `JSON.stringify(@xs, rep)`; an `<each>` / `for … of` / `...@xs` element mutated through an alias). Any
+   * write this walk classifies refuses (the lock decision did not read it); a `when … changes` subscription is no use
+   * of the value. `{ type }` (no grants) or `{ refused }`.
    */
-  const tapeGrantsFor = (node, typeText, writeAttr, inChannel) => {
+  const tapeGrantsFor = (node, typeText, writeAttr, inChannel, unwritten = false) => {
     const name = node.name;
     const no = (why) => ({ refused: why });
     if (hasMeta) return no("a `^{}` meta block can write any cell at runtime");
     if (writeAttr) return no("a write-implying opener attribute (`server`, `persist=`, `reset-on=`, `debounced=`, `throttled=`, `pinned`) writes it outside this program's text");
-    if (lifecycleCells.has(name)) return no("a `deps=` / `reset-on=` / `when … changes` names it");
+    if (!unwritten && lifecycleCells.has(name)) return no("a `deps=` / `reset-on=` / `when … changes` names it");
     if (usesUnknown) return no(`a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}`);
     if (halfMigrated && !halfMigratedClear) return no(HALF_MIGRATED);
     if (tapeLoopHeads) return no("the project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop");
@@ -8694,11 +8766,14 @@ function fixS66Unguarded(source, opts = {}) {
     const isMap = /^\[[\s\S]*:[\s\S]*\]$/.test(t);
     const tm = isMap ? null : t.match(/^([\s\S]*?)\[\s*\]$/);
     const elem = tm ? tm[1].trim() : "";
-    if (!isMap && !(/^[A-Za-z_$][\w$]*(?:\([^()[\]]*\))?$/.test(elem) || /^\([^()[\]]*\)$/.test(elem))) {
+    // (a cell with no grants to write carries its type as it is: an element type not read here is not scalar)
+    if (!unwritten && !isMap && !(/^[A-Za-z_$][\w$]*(?:\([^()[\]]*\))?$/.test(elem) || /^\([^()[\]]*\)$/.test(elem))) {
       return no(`its type \`${t}\` is not one tape of a named / parenthesized element type (a tape of tapes takes grants at every level, §66.12.6 rule 1)`);
     }
     const grants = new Set();
-    const scalar = TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""));
+    // a map's values (`[K:V]`, unwritten only): scalar when V is one scalar name
+    const mapValue = isMap ? (t.match(/^\[[^:[\]()]*:\s*([A-Za-z_$][\w$]*)\s*\]$/)?.[1] ?? "") : "";
+    const scalar = TAPE_SCALAR_ELEMS.has(isMap ? mapValue : elem.replace(/\(.*\)$/s, ""));
     let shareable = null; // a written value that may be held elsewhere (the first one, for the message)
     let escape = null; // an element leaves the tape (the first one)
     for (let fi = 0; fi < cellFiles.length; fi++) {
@@ -8714,7 +8789,7 @@ function fixS66Unguarded(source, opts = {}) {
         // ⚠ INTERIM: any mention refuses — PERMANENT reads which mentions impl#1 expands into the importer
         // (a component body) and which run in the declaring module's own scope (a function body), and refuses
         // only the first (g-fix-s66-grants-same-name-in-import-closure-s490).
-        const other = cellFiles[fi].scanOnly ? undefined : lexicalMentions(cellFiles[fi].source ?? "", name)[0];
+        const other = cellFiles[fi].scanOnly ? undefined : mentionsOf(fi, name)[0];
         if (other !== undefined) return no(`\`@${name}\` is declared again in another project file, and its mention there (${tapeWhere(fi, other)}) may run against this cell (a component that file exports is expanded into the importer, in the importer's cell scope)`);
         continue;
       }
@@ -8722,15 +8797,21 @@ function fixS66Unguarded(source, opts = {}) {
       for (const e of evs) {
         const at = e.span ? ` (${tapeWhere(fi, e.span.start)})` : "";
         if (e.cls === "safe") continue;
-        if (e.cls === "unsafe") return no(`${e.why}${at}`);
+        if (e.cls === "unsafe") {
+          if (unwritten && e.dep) continue; // a `when … changes` subscription (a derived cell's): no use of the value
+          return no(`${e.why}${at}`);
+        }
+        if (unwritten && e.cls === "write") return no(`${e.why}${at} — a write this rule reads where the lock decision reads none`);
         if (e.cls === "index") {
           if (isMap && e.used) continue;
+          if (unwritten && isMap) { escape ??= `a map read \`@${name}[k]\` whose value is held${at}`; continue; } // an element leaves it
           return no(isMap ? `a map read \`@${name}[k]\` whose value is held${at}` : `an index read \`@${name}[i]\`${at} (out of range JS reads \`undefined\`; §66.12.8 traps)`);
         }
         if (e.cls === "compare") {
           if (!isMap && TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""))) continue;
           return no(`\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`);
         }
+        if (unwritten && isMap && e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
         if (isMap) return no(`${e.cls === "write" ? `a write of the map (${e.why})` : `${e.why} of the map`}${at} — a map's §59 write contract is not this rule's`);
         if (e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
         if (e.cls === "write") {
@@ -8744,12 +8825,12 @@ function fixS66Unguarded(source, opts = {}) {
       }
       // every mention accounted for (after the uses, so a refused use names itself rather than the mention
       // its refusal left unread)
-      const miss = tapeCoverageMiss(cellFiles[fi].source ?? "", name, evs);
+      const miss = tapeCoverageMiss(cellFiles[fi].source ?? "", name, evs, mentionsOf(fi, name));
       if (miss >= 0) return no(`a mention of \`@${name}\` impl#1's tree does not account for (${tapeWhere(fi, miss)})`);
       // belt and braces — impl#1's write events (writeEvents: the reading the lock decision rests on), matched
       // WRITE BY WRITE to this rule's classified writes (s490-fix-s66-grants-r1 LOW-3; a per-file "some write"
       // check let a second write in the file hide behind the first): each must meet its own classified write
-      const unmatched = unmatchedWriteEvent(writeEventSites(cellFiles[fi].ast, cellFiles[fi].path, cellFiles[fi].source ?? "").filter((w) => w.name === name && w.w !== "div"), evs);
+      const unmatched = unmatchedWriteEvent(writeSitesOf(fi, name), evs);
       if (unmatched) {
         return no(`impl#1's write events read a write of \`@${name}\` (${tapeWhere(fi, unmatched.span?.start ?? 0)}) that this rule's reading of the tree does not classify`);
       }
@@ -8757,7 +8838,7 @@ function fixS66Unguarded(source, opts = {}) {
     if (shareable || (escape && !scalar)) {
       const ip = inPlaceSite();
       if (ip) {
-        const what = shareable ? `a written value that may also be held elsewhere — ${shareable}` : `an element of the \`${elem}\` tape leaves it — ${escape}`;
+        const what = shareable ? `a written value that may also be held elsewhere — ${shareable}` : `an element of the \`${isMap ? t : elem}\` ${isMap ? "map" : "tape"} leaves it — ${escape}`;
         return no(`${what}; and the project may mutate a value in place (${tapeWhere(ip.fi, ip.at)}), which under §66 value semantics would no longer reach the cell`);
       }
     }
@@ -8866,6 +8947,13 @@ function fixS66Unguarded(source, opts = {}) {
     } else if (cls.kind === "literal" && !cls.type && !site.annotation) {
       // a literal derived value: the inferred type is fine (string / bool)
     }
+    // every OTHER sequence cell — locked with no write the lock decision reads, or derived — has its uses read as a
+    // written one's (s490-fix-s66-grants-r3 2: the lock path ran no use walk, so `` t`${@xs}` `` whose tag pops reached a
+    // locked tape); an inferred type is read once it is known (the deferred pass)
+    if (sequence && !tapeType && !cls.infer) {
+      const g = tapeGrantsFor(node, cls.type ?? site.annotation, writeAttr, false, true);
+      if (g.refused) { block(rule, off, `${LOCKED_SEQ} — not mechanical here: ${g.refused}`); continue; }
+    }
     if (cls.infer) {
       // rule 5 types a declaration from ITS OWN initializer — a second declaration of the name changes
       // nothing here; a READ of the name is what two declarations make ambiguous (ctx.cellType)
@@ -8950,6 +9038,26 @@ function fixS66Unguarded(source, opts = {}) {
       if (fin.outside) return fin;
       return fin.undecided ? { type: "int", vars: [name] } : { type: fin.type };
     };
+    // A locked sequence cell whose type is inferred here has its uses read as every other locked one's
+    // (s490-fix-s66-grants-r3 2) — BEFORE any reader's type is taken from it: a refused one leaves `deferred`, so a
+    // declaration reading it is outside the inferable set (`its declaration is not rewritten`), as for a cell the main
+    // pass refused; the types read so far are recomputed without it.
+    {
+      const refusedLocked = [];
+      for (const [node, d] of deferred) {
+        if (d.isLet) continue;
+        const res = finOf(node);
+        const type = res.outside ? null : res.type;
+        if (!(d.cls.sequence || isSequenceType(type))) continue;
+        const g = tapeGrantsFor(node, type, d.writeAttr, false, true);
+        if (g.refused) refusedLocked.push([node, d, g.refused]);
+      }
+      for (const [node, d, why] of refusedLocked) {
+        deferred.delete(node);
+        block(d.rule, d.off, `${LOCKED_SEQ} — not mechanical here: ${why}`);
+      }
+      if (refusedLocked.length > 0) inferred.clear();
+    }
     for (const [node, d] of deferred) {
       const { site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
       const name = node.name;
