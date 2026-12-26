@@ -556,6 +556,9 @@ describe("r3 LOW-1 — a generator refused fail-closed never ends past its head'
     headOnly("function* g(\n  a: int,\n  b: int\n" + OKE, "function* g(");
     // a group opened and closed on the line stays inside it
     headOnly("function* g(a: int { yield 1; }\n" + OKE, "function* g(a: int { yield 1; }");
+    // R8: the list's scan stops at the next declaration (no parameter list goes on past one) — on the SAME line
+    // too, so the declaration after the unclosed list is read (and the scan stays linear in a block of them)
+    headOnly("function* g(a: int " + OKE, "function* g(a: int");
   });
   test("a parameter list that closes is read as ever: a keyword-named parameter, a default lambda, a multi-line list", () => {
     const one = (decl) => expect(shown(L(decl + "\n" + OKE))).toEqual([UNS + "@" + decl, T031]);
