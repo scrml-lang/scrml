@@ -12368,11 +12368,13 @@ ${
     // end of the tokens, or — outside any `{ … }` opened on the line — a `;` (left to its reader) or the
     // enclosing block's `}` (not taken). A `(` / `[` left open does not carry it past the line. A token that
     // ENDS on a later line (a template, a multi-line string or markup value) carries the line to its end (r4).
-    fn headLineEnd(tp: TP, from: int, line: int) -> int {
+    // Never past `to` (a bound the caller already has: the scan stops there, so a line holding a block of
+    // unclosed generator heads is not rescanned by each — r4, r3 review LOW-1).
+    fn headLineEnd(tp: TP, from: int, line: int, to: int) -> int {
         let depth: int = 0;
         let ln: int = line;
         let j: int = from;
-        for (; j < tp.toks.length; ) {
+        for (; j < tp.toks.length && j < to; ) {
             const x: PTok = tp.toks[j];
             if (x.cls == TC.End || x.line > ln) return j;
             const k: int = unitEnd(tp, j);
@@ -12388,6 +12390,7 @@ ${
             }
             j = k + 1;
         }
+        if (j >= to && to < tp.toks.length) return to;
         return tp.toks.length - 1;
     }
 
@@ -12559,8 +12562,7 @@ ${
         if (isP(lp, "(")) {
             const pl: RefusedEnd = paramListClose(tp, lp.i);
             if (!pl.closed) {
-                let pe: int = headLineEnd(tp, tp.i, cur(lp).line);
-                if (pl.end < pe) pe = pl.end;                     // a closer it may not take (`(a: int[) { }`)
+                const pe: int = headLineEnd(tp, tp.i, cur(lp).line, pl.end);   // never past a closer it may not take (`(a: int[) { }`)
                 return genHeadEnd(pastTmpl(tp, tp.i, pe));
             }
             floor = pl.end;
@@ -12593,7 +12595,7 @@ ${
             const ge: int = genStmtExtent(tp, tp.i);
             if (ge >= e) return genStmtEnd(pastTmpl(tp, tp.i, ge));
             let se: int = stmtOnLine(tp, tp.i, l0);
-            if (se < 0) se = headLineEnd(tp, tp.i, l0);
+            if (se < 0) se = headLineEnd(tp, tp.i, l0, tp.toks.length);
             if (se > e) e = se;
         }
         return genHeadEnd(pastTmpl(tp, tp.i, e));

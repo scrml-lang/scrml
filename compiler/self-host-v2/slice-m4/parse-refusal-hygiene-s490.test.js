@@ -720,6 +720,10 @@ describe("r4 LOW-1 — a block of unread generator heads is read linearly", () =
     const src = L(Array(n).fill("function* g(f = {").join("\n") + "\n" + OKE);
     expect(errs(src).filter((d) => d.code === UNS).map((d) => src.slice(d.span.start, d.span.end))).toEqual(Array(n).fill("function* g(f = {"));
     expect(shown(src)).toContain("E-TYPE-031@\"s\"");
+    // all on ONE line: each list's scan stops at the next generator's head, and its line cut there too (not at
+    // the line's end — the next head's own scan reads on from it)
+    const one = L(Array(n).fill("function* g(f = {").join(" ") + "\n" + OKE);
+    expect(errs(one).filter((d) => d.code === UNS).map((d) => one.slice(d.span.start, d.span.end))).toEqual(Array(n).fill("function* g(f = {"));
   });
   test("an item declaration at a line start inside a default's `{ … }` ends the parameter list's scan (not found)", () => {
     const src = L("function* g(f = {\n  a: 1,\n" + OKE + "\n}) { yield 1; }");
