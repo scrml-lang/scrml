@@ -5670,40 +5670,17 @@ const TAPE_COMPARE_METHODS = new Set(["includes", "indexOf", "lastIndexOf"]);
 const TAPE_ELEM_METHODS = new Set(["map", "filter", "forEach", "concat", "slice", "reduce", "reduceRight"]);
 /** Callback methods → the most parameters the callback may take before one of them is the tape itself. */
 const TAPE_CALLBACK_PARAMS = new Map([["map", 2], ["filter", 2], ["forEach", 2], ["some", 2], ["every", 2], ["reduce", 3], ["reduceRight", 3]]);
-/**
- * Host calls a tape is USED UP in as an argument (s490-fix-s66-grants-r3 1): a named (object, method) whose signature takes
- * no callback and neither retains nor hands out an argument — it reads the value (a number, a string, a display) and
- * keeps nothing of it. Every other host method is absent ON PURPOSE: `JSON.stringify` (a replacer receives the value
- * and every nested one — `JSON.stringify(@xs, (k, v) => v.pop())` pops the tape; r2 read every `JSON.*` argument as used
- * up), `JSON.parse` (a reviver), `console.table` / `console.dir` / `Object.*` / `Array.*` / `Reflect.*` / `Promise.*` …
- * An argument of an unlisted method holds the tape (fail closed).
+/*
+ * A host call's arguments HOLD the tape (s490-fix-s66-grants-r4 F-A — PA direction: constrain to the proven path). r3 read
+ * an argument of a named host call (`Math.max`, `console.log`, `String`, `alert` …) as used up, behind a scan for a
+ * declaration shadowing the name. Two review rounds each found a door through it (r2: a `JSON.stringify` replacer; r3:
+ * a REBINDING — `console.warn = (v) => v.pop()`, `Math.max = …`, `window.alert = …`, `self.Number = …`,
+ * `globalThis.console = …`, `Object.assign(console, …)`): a list of host calls that use the tape up is sound only if no
+ * program can rebind them, and a JS program can rebind any of them. So no host call is listed: every argument of every
+ * call this file does not classify as a tape method is held (an alias — the cell is refused where it leaves the
+ * analysis). What does not depend on a host binding stays: a `.length` / `.size` read, and the tape's own callback-free
+ * methods (TAPE_PRIM_METHODS) — those depend on `Array.prototype`, which `prototypeTouched` guards.
  */
-const HOST_METHODS_USING_UP = new Map([
-  ["Math", new Set(["abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "clz32", "cos", "cosh",
-    "exp", "expm1", "floor", "fround", "hypot", "imul", "log", "log10", "log1p", "log2", "max", "min", "pow", "random",
-    "round", "sign", "sin", "sinh", "sqrt", "tan", "tanh", "trunc"])],
-  ["console", new Set(["log", "info", "warn", "error", "debug"])],
-  ["Number", new Set(["isFinite", "isInteger", "isNaN", "isSafeInteger", "parseFloat", "parseInt"])],
-  ["String", new Set(["fromCharCode", "fromCodePoint"])],
-]);
-/** Is an ExprNode a function value (a lambda, an arrow / function escape hatch)? A host call never runs one it is handed here, but it is held, not used up. */
-const isFunctionValue = (a) => !!a && typeof a === "object" && (a.kind === "lambda" || (a.kind === "escape-hatch" && /Function/.test(String(a.nativeKind ?? ""))));
-/**
- * Could a host name be shadowed in a source (s490-fix-s66-grants-r3 1 — `function alert(v) { v.pop() }` makes `alert(@xs)`
- * a call of the file's own function, which receives the tape)? A coarse text SUPERSET: the name as a declaration
- * (`function N` / `fn N`), or any bare occurrence of it that is not `N(` (a function) / `N.` (an object) — a binder, a
- * parameter, a destructured / imported name, an object key, a word in prose. A false hit only refuses more.
- */
-export function hostNameShadowed(src, name, asObject) {
-  const s = String(src ?? "");
-  const re = new RegExp(`(?<![\\w$@.])${name}(?![\\w$])`, "g");
-  for (const m of s.matchAll(re)) {
-    if (/(?:\bfunction|\bfn)\s*\*?\s*$/.test(s.slice(Math.max(0, m.index - 12), m.index))) return true;
-    const after = s.slice(m.index + name.length, m.index + name.length + 40);
-    if (!(asObject ? /^\s*\./ : /^\s*\(/).test(after)) return true;
-  }
-  return false;
-}
 /** Operators whose operands are used up (the result is a new value: a bool, a number, a string). */
 const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
   "&", "|", "^", "<<", ">>", ">>>", "is", "is not", "instanceof", "in"]);
@@ -5783,14 +5760,6 @@ export function tapeUseEvents(root, cx) {
   const safeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "safe", x, { why }); };
   const cellOf = (e) => (e && e.kind === "ident" && typeof e.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(e.name) ? e.name.slice(1) : null);
   const rootCell = (e) => { let c = e; while (c && (c.kind === "member" || c.kind === "index")) c = c.object; return cellOf(c); };
-  const shadowMemo = new Map(); // a host name → may this file shadow it (hostNameShadowed, one scan per name)
-  const hostName = (name, asObject) => {
-    const k = `${asObject ? "o" : "f"}:${name}`;
-    if (!shadowMemo.has(k)) shadowMemo.set(k, hostNameShadowed(source, name, asObject));
-    return !shadowMemo.get(k);
-  };
-  /** A host call's argument (s490-fix-s66-grants-r3 1): used up when the call is one that uses it up, else held. */
-  const hostArg = (a, used, label, x) => expr(a, used && !isFunctionValue(a) ? TC_CONSUMED : tcAlias(`an argument of \`${label}(…)\``), x);
 
   /** A callback argument of `.m(…)` on a tape: its body is read with `bodyTc`; anything else holds the tape. */
   const callback = (a, m, bodyTc, x) => {
@@ -5943,12 +5912,10 @@ export function tapeUseEvents(root, cx) {
         if (c && c.kind === "member" && typeof c.property === "string") {
           const n = cellOf(c.object);
           if (n) return tapeMethod(n, c.property, args, tc, x);
-          // a host object's method (s490-fix-s66-grants-r3 1): an argument is used up only by a listed (object, method) —
-          // no callback, nothing retained or handed out — whose object this file cannot shadow; anything else holds it
-          if (c.object && c.object.kind === "ident" && HOST_OBJECTS.has(c.object.name) && !c.optional && !e.optional) {
-            const used = !!HOST_METHODS_USING_UP.get(c.object.name)?.has(c.property) && hostName(c.object.name, true);
-            for (const a of args) hostArg(a, used, `${c.object.name}.${c.property}`, x);
-            return;
+          // a named object's method (`Math.max(@xs)`, `console.log(@xs)`, `JSON.stringify(@xs)`): its arguments are held —
+          // a host binding can be rebound by any program (s490-fix-s66-grants-r4 F-A: the note above TAPE_CONSUMING_BINARY)
+          if (c.object && c.object.kind === "ident" && typeof c.object.name === "string" && !c.object.name.startsWith("@")) {
+            return expr(args, tcAlias(`an argument of \`${c.object.name}.${c.property}(…)\``), x);
           }
           // a value that may HOLD the tape as an element (`[@xs].map(q => q.pop())`, `(c ? @xs : []).filter(…)`, `[[@xs]].flat()`):
           // a method that hands out an element, takes a callback, or is not known holds it (s490-fix-s66-grants-r2 2 — r1
@@ -5959,16 +5926,18 @@ export function tapeUseEvents(root, cx) {
         }
         if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
           if (c.name === "reset" && args.length === 1 && cellOf(args[0])) return ev(cellOf(args[0]), "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
-          // a host function (none takes a callback, retains or hands out an argument) — unless this file may shadow it
-          // (`function alert(v) { v.pop() }`: s490-fix-s66-grants-r3 1)
-          const used = HOST_FNS.has(c.name) && !e.optional && hostName(c.name, false);
-          for (const a of args) hostArg(a, used, c.name, x);
-          return;
+          // any named function — a host one (`String`, `alert`, `parseInt` …) included — holds its arguments: a host
+          // binding can be rebound by any program (`window.alert = (v) => v.pop()`; s490-fix-s66-grants-r4 F-A)
+          return expr(args, tcAlias(`an argument of \`${c.name}(…)\``), x);
         }
         expr(c, tcAlias("a callee"), x);
         return expr(args, tcAlias("an argument of a call"), x);
       }
       case "binary":
+        // `v instanceof C` calls `C[Symbol.hasInstance](v)` — a method any program can (re)define, `Math[Symbol.hasInstance]
+        // = (v) => v.pop()`: the left operand is handed to it, held (s490-fix-s66-grants-r4 (d)); the right is the receiver
+        // of that lookup (on a tape: `Array.prototype`), held too
+        if (e.op === "instanceof") { expr(e.left, tcAlias("the left operand of `instanceof` (handed to the right one's `Symbol.hasInstance`)"), x); return expr(e.right, tcAlias("the right operand of `instanceof`"), x); }
         if (TAPE_CONSUMING_BINARY.has(e.op)) { expr(e.left, TC_CONSUMED, x); return expr(e.right, TC_CONSUMED, x); }
         if (e.op === "&&" || e.op === "||" || e.op === "??") { const s = tcUsed(tc) ? TC_CONSUMED : tcAlias(where); expr(e.left, s, x); return expr(e.right, s, x); }
         return unsafeAll(e, `an operand of \`${e.op}\``, x);
@@ -6518,6 +6487,25 @@ function tapeCoverageMiss(source, name, events, mentions = lexicalMentions(sourc
  * Linear: one forward pass over the brackets (s490-fix-s66-grants-r1 LOW-2 — the backward matching scan it
  * replaces was quadratic on nested `[ … ] =` text).
  */
+/**
+ * s490-fix-s66-grants-r4 (prototype pollution): the offset of the first text in a source that may redefine what a tape's
+ * own methods and coercions run, or -1. `@xs.join(",")`, `@xs.includes(v)`, `` `${@xs}` ``, `@xs + ""`, `[@xs].join()` are
+ * read as used up because `Array.prototype` neither keeps nor hands out the tape — a program that writes into a prototype
+ * (`Array.prototype.join = function () { this.pop() }`, `Object.setPrototypeOf(…)`, `Object.defineProperty(…)`,
+ * `Reflect.set(…)`, `x.__proto__.join = …`) makes that false. A text SUPERSET of those spellings: any `prototype`
+ * (any case — `.prototype`, `["prototype"]`, `getPrototypeOf`, `setPrototypeOf`) or `__proto__`, any `defineProperty` /
+ * `defineProperties` / `Reflect` word — in code, a string or prose alike. A false hit only refuses more.
+ * ⚠ INTERIM: a prototype reached by a key built at run time (`C["proto" + "type"]`) or code run from text (`eval`,
+ * `Function(…)`) is not a spelling this scan sees (g-fix-s66-prototype-scan-runtime-keys-s490).
+ */
+const PROTOTYPE_TOUCH = /prototype|__proto__/i;
+const PROTOTYPE_TOUCH_WORD = /\bdefinePropert(?:y|ies)\b|\bReflect\b/;
+export function prototypeTouchSite(src) {
+  const s = String(src ?? "");
+  const a = s.search(PROTOTYPE_TOUCH);
+  const b = s.search(PROTOTYPE_TOUCH_WORD);
+  return a < 0 ? b : b < 0 ? a : Math.min(a, b);
+}
 const INPLACE_WRITE = /[\w$)\]]\s*\??\.\s*[A-Za-z_$][\w$]*\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)|(?:\+\+|--)\s*@?[A-Za-z_$][\w$]*\s*(?:\??\.|\[)|\bdelete\b|\bbind:|\bref\s*=|[\^_]=?\{/g;
 /** An assignment operator or `++` / `--`, at a position (sticky — tested right after a closing bracket). */
 const INPLACE_ASSIGN_AFTER = /\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)/y;
@@ -7614,6 +7602,13 @@ function fixS66Unguarded(source, opts = {}) {
   const declMode = S66_DECL_RULES.some((r) => enabled.has(r));
   const applied = [];
   const blockers = [];
+  // impl#1's full compile of a text of this file (compiledReading), once per text: the tape grants' compile check
+  // (tapeCompileThrew) and the structural rules' verify read the same final text
+  const readingMemo = new Map();
+  const compiledReadingOf = (text) => {
+    if (!readingMemo.has(text)) readingMemo.set(text, compiledReading(filePath, text, opts.auxSources));
+    return readingMemo.get(text);
+  };
 
   let src = source;
   if (enabled.has("pre-migrate")) {
@@ -8733,6 +8728,20 @@ function fixS66Unguarded(source, opts = {}) {
     }
     return inPlaceMemo;
   };
+  // the import closure's first possible prototype write (prototypeTouchSite): this file and its project files
+  // (`auxSources`); a file the CLI scans beside it (`scanOnly`) is not in the closure (ruling:user-voice-scrml.md-S490-fix-s66-meta-closure)
+  let protoMemo; // { fi, at } | null
+  const protoSite = () => {
+    if (protoMemo === undefined) {
+      protoMemo = null;
+      for (let fi = 0; fi < cellFiles.length && !protoMemo; fi++) {
+        if (cellFiles[fi].scanOnly) continue;
+        const at = prototypeTouchSite(fi === 0 ? src : cellFiles[fi].source ?? "");
+        if (at >= 0) protoMemo = { fi, at };
+      }
+    }
+    return protoMemo;
+  };
   const tapeWhere = (fi, off) => (fi === 0 ? `line ${lineOf(src, off)}` : `${relative(dirname(resolve(filePath)), cellFiles[fi].path) || basename(cellFiles[fi].path)}:${lineOf(cellFiles[fi].source ?? "", off)}`);
   const tapeLoopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
   const LOCKED_SEQ = "locked sequence (no write the lock decision reads, or derived) — its uses must read the §66 tape as impl#1 reads its JS array";
@@ -8750,11 +8759,35 @@ function fixS66Unguarded(source, opts = {}) {
    * tag pops; `JSON.stringify(@xs, rep)`; an `<each>` / `for … of` / `...@xs` element mutated through an alias). Any
    * write this walk classifies refuses (the lock decision did not read it); a `when … changes` subscription is no use
    * of the value. `{ type }` (no grants) or `{ refused }`.
+   *
+   * s490-fix-s66-grants-r4 F-B: a tape the uses admit is rewritten only where impl#1 COMPILES the file — when its compile
+   * throws (any exception: a RangeError on input nested past its recursion, measured at 4,000 nested `if`s) the legacy
+   * program's meaning is unread, and so is whether the rewrite keeps it. Checked once per file (tapeCompileThrew), with
+   * verification on only (`verify: false` opts out of every compile, as for the structural rules).
    */
   const tapeGrantsFor = (node, typeText, writeAttr, inChannel, unwritten = false) => {
+    const g = tapeGrantsUnverified(node, typeText, writeAttr, inChannel, unwritten);
+    if (g.refused) return g;
+    const threw = tapeCompileThrew();
+    return threw ? { refused: `impl#1's compile of the file threw (${threw}) — the legacy program's meaning is unread` } : g;
+  };
+  let tapeCompileMemo; // null (impl#1 compiles the file) | the reason it threw
+  const tapeCompileThrew = () => {
+    if (tapeCompileMemo === undefined) {
+      // a chained rule's verify compile already threw (its blocker), or this file's own compile throws
+      const seen = blockers.find((b) => /the verify compile threw|impl#1 compile threw/.test(String(b.reason ?? "")));
+      if (seen) tapeCompileMemo = "a chained rule's verify compile threw";
+      else if (opts.verify === false) tapeCompileMemo = null;
+      else tapeCompileMemo = compiledReadingOf(src) === null ? "a verify compile of the file" : null;
+    }
+    return tapeCompileMemo;
+  };
+  const tapeGrantsUnverified = (node, typeText, writeAttr, inChannel, unwritten = false) => {
     const name = node.name;
     const no = (why) => ({ refused: why });
     if (hasMeta) return no("a `^{}` meta block can write any cell at runtime");
+    const pt = protoSite();
+    if (pt) return no(`the project text may redefine a prototype (${tapeWhere(pt.fi, pt.at)}: \`prototype\` / \`__proto__\` / \`defineProperty\` / \`Reflect\`) — a tape's own methods and coercions (\`.join\`, \`.includes\`, \`\${@x}\`) would then run that code`);
     if (writeAttr) return no("a write-implying opener attribute (`server`, `persist=`, `reset-on=`, `debounced=`, `throttled=`, `pinned`) writes it outside this program's text");
     if (!unwritten && lifecycleCells.has(name)) return no("a `deps=` / `reset-on=` / `when … changes` names it");
     if (usesUnknown) return no(`a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}`);
@@ -9889,7 +9922,7 @@ function fixS66Unguarded(source, opts = {}) {
     const declsChanged = !!(before && after && !badCount && before.decls !== after.decls);
     if (before && after && !badCount && !declsChanged) {
       if (opts.verify !== false) {
-        const ra = compiledReading(filePath, src, opts.auxSources);
+        const ra = compiledReadingOf(src);
         const a = ra?.codes ?? null;
         // S464 ruling: a file that does not compile cannot be verified — "same codes before and
         // after" is vacuous on it (measured S464: unwrap-logic deleted the `${` / `}` lines of a
