@@ -119,7 +119,7 @@ import { splitBlocks } from "../block-splitter.js";
 import { tokenizeLogic, tokenizeError } from "../tokenizer.ts";
 import { buildAST } from "../ast-builder.js";
 import { parseExprToNode, deepEqualExprNode, captureTrailingContentWarnings, hasLostTrailingContent, parseStatements, esTreeToExprNode, guardCallArmsRaw } from "../expression-parser.ts";
-import { exprGuardArmBodies } from "../guard-arm-bodies.ts";
+import { exprGuardArmBodies, guardArmBodiesOf } from "../guard-arm-bodies.ts";
 import { buildImportGraph, resolveModulePathNative, isStdlibImport } from "../module-resolver.js";
 import { parseComponentBody } from "../component-expander.ts";
 import { sliceTemplateText } from "../interpolation-extent.ts";
@@ -2859,6 +2859,16 @@ function placedSplitArrows(raw, source) {
   return out;
 }
 
+/**
+ * Put impl#1's default tokenizers back in `buildAST`'s module (a `{}` override set installs each default and the
+ * build's end restores them). Exported for the §38w(18) pin.
+ */
+export function restoreBuildAstTokenizers() {
+  try {
+    captureTrailingContentWarnings(() => buildAST(splitBlocks("restore.scrml", ""), {}));
+  } catch { /* an empty build does not throw; if it did, there is nothing more to restore with */ }
+}
+
 function frontEndMemo(filePath, source) {
   const key = `${filePath}\u0000${source}`;
   if (FRONT_END_MEMO.has(key)) return FRONT_END_MEMO.get(key);
@@ -2882,6 +2892,10 @@ function frontEndMemo(filePath, source) {
     }).result;
   } catch {
     r = null;
+    // #2411 r2 NIT-1: impl#1's `buildAST` restores its default tokenizers only when the build RETURNS, so a
+    // throwing build left the recording wrapper installed (inert once `sink` is null, but installed for every
+    // later build in the process). An empty build given `{}` installs the defaults and restores them.
+    restoreBuildAstTokenizers();
   } finally {
     sink = null;
   }
@@ -3420,18 +3434,67 @@ function componentEvents(body, name, filePath, stack, merged = false) {
  * Walk every object under `root`; push every event with its owner span. `fixed`: keep `ownerSpan`
  * for the whole subtree (a re-parsed body's own spans are relative to the body, not the file).
  */
-function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
+function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false, real = null) {
   const seen = new WeakSet();
-  const visit = (n, owner) => {
+  const fnAt = real !== null ? functionDeclsAt(root) : null;
+  const complete = new Map(); // raw text → does impl#1's statement parser read every `@name` occurrence of it?
+  const rawComplete = (s) => {
+    if (!complete.has(s)) {
+      let ok = false;
+      try { const r = parseStatements(s); ok = !!(r && r.ast && !r.error) && unheldNames(s, [r.ast]).length === 0; } catch { ok = false; }
+      complete.set(s, ok);
+    }
+    return complete.get(s);
+  };
+  /**
+   * `real` (writeEventSites) — which of a node's readings of one text report its writes (s490-fix-s66-grants-r2
+   * 1(b)). impl#1 holds a text both raw and parsed (readingsOf / textReadingsOf); the write backstop
+   * (unmatchedWriteEvent) needs each write ONCE with its own classified write, and the rest of its readings only as
+   * re-readings (`reread`: a classified write each meets, not one of its own). One reading is PRIMARY only where it is
+   * proven complete — it holds every `@name` occurrence of the text (readingCounts): the first parsed reading that
+   * does (an attribute's `handlerBlock` before its `exprNode` — the reading impl#1 compiles), else the raw text
+   * itself when impl#1's statement parser reads all of it (a `when` body's `bodyRaw` beside its one-statement
+   * `bodyExpr`); every other reading of that text is then a re-reading. Where NO reading is proven complete, every
+   * reading's events stand on their own (summed — a write one reading drops and another reads is not hidden behind
+   * an equal event of the first). An escape hatch's `bodyRaw` is a piece of its `raw` (a re-reading when the raw
+   * parses in full). Returns { str: string keys re-read, obj: object keys re-read }.
+   */
+  const families = (n) => {
+    const str = new Set();
+    const obj = new Set();
+    for (const [k, v] of Object.entries(n)) {
+      if (typeof v !== "string" || !v.includes("@") || k === "span") continue;
+      if (n.kind === "escape-hatch" && k === "bodyRaw") { if (typeof n.raw === "string" && rawComplete(n.raw)) str.add(k); continue; }
+      const readers = textReadingsOf(n, k, fnAt);
+      const keys = (r) => Object.keys(n).filter((rk) => n[rk] === r);
+      const order = [...readers].sort((a, b) => (keys(b).includes("handlerBlock") ? 1 : 0) - (keys(a).includes("handlerBlock") ? 1 : 0));
+      const primary = order.find((r) => unheldNames(v, [r]).length === 0);
+      if (primary) {
+        str.add(k);
+        for (const r of readers) if (r !== primary) for (const rk of keys(r)) obj.add(rk);
+      } else if (readers.length > 0 && rawComplete(v)) {
+        for (const r of readers) for (const rk of keys(r)) obj.add(rk);
+      }
+    }
+    return { str, obj };
+  };
+  // `rr` (with `real`): the subtree is a second parsed reading of a text another reading reports too — an
+  // attribute's `exprNode` beside its `handlerBlock` (tapeUseEvents reads the handler block, as impl#1 compiles it)
+  const visit = (n, owner, rr = false) => {
     if (!n || typeof n !== "object" || seen.has(n)) return;
     seen.add(n);
-    if (Array.isArray(n)) { for (const x of n) visit(x, owner); return; }
+    if (Array.isArray(n)) { for (const x of n) visit(x, owner, rr); return; }
+    const put = rr ? (ev) => push({ ...ev, reread: true }) : push;
     const isNode = typeof n.kind === "string";
     // A `comment` node is text impl#1's block splitter classified as a comment: no stage reads it
     // as code and emit-html drops it. Its `@name`s are prose (the tree says so — not a text masker).
     if (isNode && n.kind === "comment") return;
     let own = owner;
-    if (!fixed && isNode && !EXPR_KINDS.has(n.kind) && n.span && typeof n.span.start === "number" && typeof n.span.end === "number") own = { start: n.span.start, end: n.span.end };
+    if (!fixed && isNode && !EXPR_KINDS.has(n.kind) && n.span && typeof n.span.start === "number" && typeof n.span.end === "number") {
+      // `real` (the file's text): a node owns its events only where its span is a real extent of the file inside its
+      // owner's (a re-parsed handler's statements carry spans relative to their text) — writeEventSites
+      if (real === null || (n.span.start <= n.span.end && n.span.end <= real.length && (!owner || (n.span.start >= owner.start && n.span.end <= owner.end)))) own = { start: n.span.start, end: n.span.end };
+    }
     // A QUOTED attribute value is data (§5 — "a string literal emitted as data … not scrml source";
     // a quoted event handler is E-ATTR-QUOTED-HANDLER): it writes nothing. Holding `${…}` it is a live
     // template (§5.5.3) whose interpolations ARE code — each read with impl#1's parsers (S239 #2233
@@ -3439,27 +3502,30 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
     if (isNode && n.kind === "string-literal" && typeof n.value === "string") {
       if (!n.value.includes("${")) return;
       for (const seg of sliceTemplateText(n.value, { bare: true }).segments) {
-        if (seg.kind === "expr" && seg.text.includes("@")) for (const ev of rawTextEvents(seg.text, filePath, stack)) push({ ...ev, span: own });
+        if (seg.kind === "expr" && seg.text.includes("@")) for (const ev of rawTextEvents(seg.text, filePath, stack)) put({ ...ev, span: own });
       }
       return;
     }
-    if (isNode) nodeEvents(n, (ev) => push({ ...ev, span: own }));
-    // A component definition's markup body is read with impl#1's component-body parser.
+    if (isNode) nodeEvents(n, (ev) => put({ ...ev, span: own }));
+    const fam = real !== null ? families(n) : null;
+    // A component definition's markup body is read with impl#1's component-body parser (with `real`: a re-reading
+    // where the definition's parsed `defChildren` hold the whole body — families).
     const body = isNode ? componentBodyOf(n) : null;
-    if (body !== null) for (const ev of componentEvents(body, n.name ?? n.exportedName, filePath, stack, true)) push({ ...ev, span: own });
+    const bodyPut = fam && fam.str.has("raw") ? (ev) => push({ ...ev, reread: true }) : put;
+    if (body !== null) for (const ev of componentEvents(body, n.name ?? n.exportedName, filePath, stack, true)) bodyPut({ ...ev, span: own });
     // A `?{…}` query's text is SQL; each `${…}` in it is a bound parameter — an expression, read with
     // impl#1's parsers (impl#1 binds it; the SQL text around it is not scrml code) — S239 #2233 LOW-2.
     const sqlQuery = isNode && n.kind === "sql" && typeof n.query === "string";
     if (sqlQuery) {
       for (const seg of sliceTemplateText(n.query, { bare: true }).segments) {
-        if (seg.kind === "expr" && seg.text.includes("@")) for (const ev of rawTextEvents(seg.text, filePath, stack)) push({ ...ev, span: own });
+        if (seg.kind === "expr" && seg.text.includes("@")) for (const ev of rawTextEvents(seg.text, filePath, stack)) put({ ...ev, span: own });
       }
     }
     // An expression-position `!{ … }` (`<operand>.__scrml_guard__("!{ … }")`): its arms are held as a
     // string literal; read them with impl#1's ONE reader of such arms (guard-arm-bodies.ts) — an arm
     // it cannot parse comes back as an escape hatch over its text (→ unknown, fail closed).
     const guarded = isNode && n.kind === "call" && guardCallArmsRaw(n) !== null;
-    if (guarded) walkEvents(exprGuardArmBodies(n), filePath, push, own, stack, true);
+    if (guarded) walkEvents(exprGuardArmBodies(n), filePath, put, own, stack, true);
     // A raw string impl#1's parsers cannot read at all yields `unknown` for each `@name` in it — except
     // a name ONE READING of that same text holds as code at every occurrence (an `@x` identifier, a
     // write node's target; heldAsCode): impl#1 parsed that reading from the raw text (an attribute's
@@ -3471,13 +3537,16 @@ function walkEvents(root, filePath, push, ownerSpan, stack, fixed = false) {
       if (k === "span" || (body !== null && k === "raw") || (sqlQuery && k === "query") || (guarded && k === "args")) continue;
       if (typeof v === "string") {
         if (!v.includes("@")) continue;
+        // `real`: an event of a raw text one of whose readings is proven complete (families) is a re-reading of a
+        // write that reading reports too — marked, so the backstop does not count one write twice (unmatchedWriteEvent)
+        const reread = rr || (fam !== null && fam.str.has(k));
         for (const ev of rawTextEvents(v, filePath, stack)) {
           if (ev.unread && isNode && heldAsCode(readingsOf(n, k), v, ev.name)) continue;
           const { unread, ...e } = ev;
-          push({ ...e, span: own });
+          push(reread ? { ...e, span: own, reread: true } : { ...e, span: own });
         }
       }
-      else if (v && typeof v === "object") visit(v, own);
+      else if (v && typeof v === "object") visit(v, own, rr || (fam !== null && fam.obj.has(k)));
     }
   };
   visit(root, ownerSpan);
@@ -3508,6 +3577,42 @@ function codeMentions(obj) {
 }
 
 /**
+ * The `@name` occurrences a parsed reading HOLDS, per name (s490-fix-s66-grants-r2): as code (codeMentions — an
+ * identifier, a write node's target, a guard arm's), and in a text the walks read themselves (a literal's `raw` —
+ * its text, a template's interpolations; an escape hatch's `raw`, which they parse; an ESTree literal / template
+ * piece; a markup text / string-literal / comment / `?{}` query). Another node's raw string inside the reading is
+ * NOT counted — it is a text of its own (a copy of a reading counted here, or a text no reading holds). A raw text
+ * whose every occurrence of a name one reading holds is read in full, for that name, by that reading.
+ */
+function readingCounts(obj) {
+  const out = codeMentions(obj);
+  const add = (s) => { for (const nm of mentionsIn(String(s ?? ""))) out.set(nm, (out.get(nm) ?? 0) + 1); };
+  const seen = new WeakSet();
+  const visit = (n) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const x of n) visit(x); return; }
+    if (n.kind === "lit" || n.kind === "escape-hatch") add(n.raw);
+    else if (n.kind === "text" || n.kind === "string-literal" || n.kind === "comment") add(n.value);
+    else if (n.kind === "sql") add(n.query);
+    else if (n.type === "Literal" && typeof n.value === "string") add(n.raw ?? n.value);
+    else if (n.type === "TemplateElement") add(n.value?.raw);
+    for (const [k, v] of Object.entries(n)) if (k !== "span" && v && typeof v === "object") visit(v);
+  };
+  visit(obj);
+  return out;
+}
+
+/** The names of a raw text some occurrence of which no reading in `readings` holds (readingCounts; the max over readings). */
+function unheldNames(text, readings) {
+  const want = new Map();
+  for (const nm of mentionsIn(String(text ?? ""))) want.set(nm, (want.get(nm) ?? 0) + 1);
+  if (want.size === 0) return [];
+  const counts = readings.map(readingCounts);
+  return [...want].filter(([nm, k]) => !counts.some((c) => (c.get(nm) ?? 0) >= k)).map(([nm]) => nm);
+}
+
+/**
  * impl#1's raw-string → parsed-reading pairs: the node keys holding a parse of THAT raw string (and
  * nothing else). From ast-builder.js — its own pairing `BODY_TOP_TRAIL_STRING_FIELD` (`expr` →
  * `exprNode`, `condition` → `condExpr`, `iterable` → `iterExpr`, `init` → `initExpr`, `value` →
@@ -3529,6 +3634,57 @@ function readingsOf(n, key) {
   return keys.map((rk) => n[rk]).filter((c) => c && typeof c === "object");
 }
 
+/** impl#1's `when` body nodes: `when … changes { }` (when-effect), `when message …` (when-message, when-worker-<event>). */
+const WHEN_BODY_KINDS = /^when-(?:effect|message|worker-[\w-]+)$/;
+
+/**
+ * Every raw text impl#1 holds on a node, paired with the parsed readings of it (s490-fix-s66-grants-r2 1(a) — the
+ * enumeration, measured over every `.scrml` in the repo: each node kind / key whose string holds an `@name`).
+ * READINGS_OF / KIND_READINGS_OF (a parse of the same text), and: a `when` body (`bodyRaw` → `bodyExpr`, its FIRST
+ * statement only — the use walk reads `bodyRaw` itself); a guard arm's `handler` → `handlerExpr`; a mutation's
+ * `args` → `argExprs`; a `variable-ref`'s `name` → `exprNode`; a component definition's `raw` → `defChildren`; an
+ * `<each>` / `<match>` / engine body (`bodyRaw` / `armsRaw` / `rulesRaw`) → its parsed children; an engine's
+ * derived text → `derivedExprNode`; an `if=` on each / match / engine (`ifRaw`) → `ifCond`; a markup shorthand /
+ * re-parsed arm body → `children`; an exported function's `export-decl` `raw` → the `function-decl` impl#1
+ * synthesizes beside it from the same text (`fnAt`: start:end|raw → that node). A text with no pair here — an
+ * engine's `openerEffect`, a channel watch arm's `bodyRaw`, a match block's `onExprRaw`, an `html-fragment`'s
+ * `content`, a refinement type's text, any kind impl#1 adds later — has no reading: a mention there is one no walk
+ * reads (the use walk refuses it; the write backstop counts its events on their own).
+ */
+const TEXT_READINGS_EXTRA = {
+  "*": { handler: ["handlerExpr"], args: ["argExprs", "argsExpr"], name: ["exprNode"] },
+  "component-def": { raw: ["defChildren"] },
+  "each-block": { bodyRaw: ["bodyChildren", "templateChildren"], ifRaw: ["ifCond"] },
+  "match-block": { armsRaw: ["armBodyChildren"], ifRaw: ["ifCond"] },
+  "engine-decl": { rulesRaw: ["bodyChildren"], derivedExprText: ["derivedExprNode"], ifRaw: ["ifCond"] },
+  markup: { shorthandBodyRaw: ["children"], _reparseEachArmBodyRaw: ["children"] },
+};
+function textReadingsOf(n, key, fnAt) {
+  const out = readingsOf(n, key);
+  const extra = WHEN_BODY_KINDS.test(n.kind ?? "") && key === "bodyRaw" ? ["bodyExpr"] : (TEXT_READINGS_EXTRA[n.kind]?.[key] ?? TEXT_READINGS_EXTRA["*"][key] ?? []);
+  for (const rk of extra) if (n[rk] && typeof n[rk] === "object" && !out.includes(n[rk])) out.push(n[rk]);
+  if (n.kind === "export-decl" && key === "raw" && n.span && fnAt) {
+    const f = fnAt.get(`${n.span.start}:${n.span.end}|${n.raw}`);
+    if (f) out.push(f);
+  }
+  return out;
+}
+
+/** function-decl nodes of a tree by `start:end|raw` (an exported function's synthesized twin of its `export-decl`). */
+function functionDeclsAt(root) {
+  const out = new Map();
+  const seen = new WeakSet();
+  const visit = (n) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const x of n) visit(x); return; }
+    if (n.kind === "function-decl" && n.span && typeof n.raw === "string") out.set(`${n.span.start}:${n.span.end}|${n.raw}`, n);
+    for (const [k, v] of Object.entries(n)) if (k !== "span" && v && typeof v === "object") visit(v);
+  };
+  visit(root);
+  return out;
+}
+
 /**
  * Does ONE reading of an unreadable raw text (readingsOf) hold every occurrence of `@name` the text
  * has? (Each reading is a whole parse of the same text, so the counts are not summed across readings:
@@ -3548,6 +3704,22 @@ export function writeEvents(ast, filePath = "input.scrml") {
   const out = [];
   walkEvents(ast, filePath, (ev) => out.push(ev), null, new Set());
   EVENTS_MEMO.set(ast, out);
+  return out;
+}
+
+const EVENT_SITES_MEMO = new WeakMap();
+/**
+ * writeEvents with each event owned by the innermost node whose span is a REAL extent of the file inside its
+ * owner's (as tapeUseEvents owns its mentions) — the same events, placed where the written-sequence backstop
+ * (unmatchedWriteEvent) can meet them with the rule's own classified writes.
+ */
+export function writeEventSites(ast, filePath, source) {
+  if (!ast || typeof ast !== "object") return [];
+  const memo = EVENT_SITES_MEMO.get(ast);
+  if (memo && memo.source === source) return memo.out;
+  const out = [];
+  walkEvents(ast, filePath, (ev) => out.push(ev), null, new Set(), false, String(source ?? ""));
+  EVENT_SITES_MEMO.set(ast, { source, out });
   return out;
 }
 
@@ -5304,11 +5476,50 @@ function inLineComment(src, at) {
   return false;
 }
 
-/** Offsets of every `@name` occurrence in a source (not `x@name` / `.@name`, not in a `//` comment). */
-function lexicalMentions(src, name) {
+/**
+ * Offsets of every `@name` occurrence in a source (not `x@name` / `.@name`, not in a `//` comment). A spread
+ * `...@name` IS one (s490-fix-s66-grants-r2 1(c): skipping every `.`-preceded mention dropped it, so a span's
+ * mention count fell short by one per spread and a statement impl#1's reading never saw could hide behind it).
+ */
+export function lexicalMentions(src, name) {
   const s = String(src ?? "");
   const re = new RegExp(`@${name.replace(/\$/g, "\\$")}(?![\\w$])`, "g");
-  return [...s.matchAll(re)].map((m) => m.index).filter((at) => !(at > 0 && (isIdChar(s[at - 1]) || s[at - 1] === ".")) && !inLineComment(s, at));
+  const member = (at) => s[at - 1] === "." && s.slice(Math.max(0, at - 3), at) !== "...";
+  return [...s.matchAll(re)].map((m) => m.index).filter((at) => !(at > 0 && (isIdChar(s[at - 1]) || member(at))) && !inLineComment(s, at));
+}
+
+/**
+ * lexicalMentions of EVERY name in one scan: Map name → its offsets (the same offsets, in order, as
+ * `lexicalMentions(src, name)` — an `@` followed by the longest identifier is exactly where `@name(?![\w$])` matches).
+ */
+export function lexicalMentionsByName(src) {
+  const s = String(src ?? "");
+  const member = (at) => s[at - 1] === "." && s.slice(Math.max(0, at - 3), at) !== "...";
+  const out = new Map();
+  // inLineComment, once per LINE: the offset of the line's first `//` outside a quote (inLineComment's own scan, run to
+  // the line's end) — a mention is in a comment exactly when it stands after it. The matches come in order: linear.
+  let lineEnd = -1;
+  let commentAt = Infinity;
+  for (const m of s.matchAll(/@([A-Za-z_$][\w$]*)/g)) {
+    const at = m.index;
+    if (at > lineEnd) {
+      const start = s.lastIndexOf("\n", at - 1) + 1;
+      lineEnd = s.indexOf("\n", at);
+      if (lineEnd < 0) lineEnd = s.length;
+      commentAt = Infinity;
+      let q = null;
+      for (let i = start; i < lineEnd; i++) {
+        const ch = s[i];
+        if (q) { if (ch === "\\") i++; else if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'" || ch === "`") q = ch;
+        else if (ch === "/" && s[i + 1] === "/" && s[i - 1] !== ":") { commentAt = i; break; }
+      }
+    }
+    if ((at > 0 && (isIdChar(s[at - 1]) || member(at))) || commentAt < at) continue;
+    if (!out.has(m[1])) out.set(m[1], []);
+    out.get(m[1]).push(at);
+  }
+  return out;
 }
 
 /**
@@ -5396,6 +5607,989 @@ export function decideIntCells(cells) {
     for (const m of g) out.set(m, { type: isInt.has(m) ? "int" : "number" });
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Written-sequence grants (§66.12; §66.21 row 1 — "a written sequence → the least set of §66.12 axes
+// its writes use") — s490-fix-s66-grants.
+//
+// impl#1 runs a legacy tape cell as an all-permissions JS array (§6.5); under §66 it is refused
+// outright (S469, §66.12.4: E-DECL-LEGACY-RHS), and "`scrml fix` infers each legacy cell's MINIMAL
+// grant from its actual writes". The rewrite is a LOCKED opener whose TYPE carries the grants
+// (`<xs:T[free, append]=[]/>` — `let` on a tape is E-GRANT-LET-ON-SEQUENCE, O3; §66.12.3). It is
+// meaning-preserving only where EVERY use of the cell is seen and the §66 tape behaves there as the JS
+// array did, so the decision reads every mention of the cell, in every project file, from impl#1's own
+// tree (tapeUseEvents), and a mention the tree does not account for refuses (tapeCoverageMiss). A
+// mention is classified by where the tape's VALUE goes:
+//   write   a write whose §66.11.2 class the bootstrap's classifier names (analyze.scrml seqEditShapeKey /
+//           shapeGrant / ELocalEdit) — `@x = [...@x, e…]` append, `@x = [e…, ...@x]` prepend,
+//           `@x = @x.filter(λ)` remove, `@x = @x.map(λ)` / `@x = @x.reverse()` write, `@x.pop()` /
+//           `@x.shift()` as a STATEMENT (its result unused: JS `undefined` vs §66 `not`) pop / shift,
+//           `reset(@x)` and every other whole-value `=` replace;
+//   safe    the value is used up where it stands (displayed, compared, tested, a `.length`, a
+//           non-mutating method whose result holds no element of it);
+//   elem    an element leaves the tape (an `<each>` / `for … of` binder, `...@x`, a callback's
+//           parameter, `map` / `filter` / `slice` results) — harmless when the element type is a scalar
+//           (a JS primitive cannot be shared), and otherwise only when the project mutates nothing in
+//           place (inPlaceMutationSite — a text superset, an ADDITIONAL refusal only);
+//   index   `@x[i]` — a map read in a used-up position; on a tape it is refused (out of range JS reads
+//           `undefined`, §66.12.8 traps);
+//   unsafe  everything else (the tape itself flows into a local, an argument, a return, another cell, an
+//           attribute; a JS mutating method, an index / `.length` / field write, `bind:`, a callback that
+//           receives the tape, …) — refused, with the reason.
+// The grants: every write's grant; `free` beside any edit that grows or shrinks the tape (a FIXED length
+// binds the edits, S480 / §66.11.2 item 1 — the bootstrap refuses `[append]` alone with E-WRITE-INVARIANT);
+// with a `replace`, the edits are not written again (`replace` admits them, §66.11.3) — only `free`.
+// ---------------------------------------------------------------------------
+
+/**
+ * Does the text before a `@x.pop()` end a statement (s490-fix-s66-grants-r2 4)? Nothing, or `;` `{` `}` `)` `else`
+ * `do` before it; or a line break after a token that cannot be continued — not an operator, `,` `.` `(` `[` `?` `:`,
+ * nor a keyword that takes an operand (`return`, `typeof`, `new`, `in`, `of` …: `return⏎@x.pop()` is one statement
+ * or two by ASI — in doubt, not a boundary).
+ */
+function stmtBoundaryBefore(before) {
+  const t = before.replace(/\s+$/, "");
+  if (t === "" || /(?:[;{})]|(?<![\w$])(?:else|do))$/.test(t)) return true;
+  return /\n[ \t\r]*$/.test(before) && !/(?:[-+*/%=<>&|^!~?:,.([]|(?<![\w$])(?:return|typeof|new|in|of|instanceof|await|yield|void|delete|case|throw|is|not))$/.test(t);
+}
+/** Does the text after a `@x.pop()` start a new statement? `;` `}` `)`, the end, or a line break before a token that cannot continue the expression. */
+function stmtBoundaryAfter(after) {
+  const t = after.replace(/^\s+/, "");
+  if (t === "" || /^[;})]/.test(t)) return true;
+  return /^[ \t\r]*\n/.test(after) && !/^(?:[-+*/%=<>&|^?:,.([`!~]|(?:in|of|instanceof|is|not)(?![\w$]))/.test(t);
+}
+
+/** Element types whose values are JS primitives in impl#1 (an element cannot be shared). */
+const TAPE_SCALAR_ELEMS = new Set(["string", "int", "integer", "number", "bool", "boolean"]);
+/** Non-mutating tape methods whose result is a primitive (never the tape or an element of it). */
+const TAPE_PRIM_METHODS = new Set(["some", "every", "join", "includes", "indexOf", "lastIndexOf"]);
+/** Of those, the ones that compare elements: JS by reference, §45 by value — scalar elements only. */
+const TAPE_COMPARE_METHODS = new Set(["includes", "indexOf", "lastIndexOf"]);
+/** Non-mutating tape methods whose result (or callback parameter) holds the tape's elements. */
+const TAPE_ELEM_METHODS = new Set(["map", "filter", "forEach", "concat", "slice", "reduce", "reduceRight"]);
+/** Callback methods → the most parameters the callback may take before one of them is the tape itself. */
+const TAPE_CALLBACK_PARAMS = new Map([["map", 2], ["filter", 2], ["forEach", 2], ["some", 2], ["every", 2], ["reduce", 3], ["reduceRight", 3]]);
+/*
+ * A host call's arguments HOLD the tape (s490-fix-s66-grants-r4 F-A — PA direction: constrain to the proven path). r3 read
+ * an argument of a named host call (`Math.max`, `console.log`, `String`, `alert` …) as used up, behind a scan for a
+ * declaration shadowing the name. Two review rounds each found a door through it (r2: a `JSON.stringify` replacer; r3:
+ * a REBINDING — `console.warn = (v) => v.pop()`, `Math.max = …`, `window.alert = …`, `self.Number = …`,
+ * `globalThis.console = …`, `Object.assign(console, …)`): a list of host calls that use the tape up is sound only if no
+ * program can rebind them, and a JS program can rebind any of them. So no host call is listed: every argument of every
+ * call this file does not classify as a tape method is held (an alias — the cell is refused where it leaves the
+ * analysis). What does not depend on a host binding stays: a `.length` / `.size` read, and the tape's own callback-free
+ * methods (TAPE_PRIM_METHODS) — those depend on `Array.prototype`, which `prototypeTouchSite` guards.
+ */
+/** Operators whose operands are used up (the result is a new value: a bool, a number, a string). */
+const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
+  "&", "|", "^", "<<", ">>", ">>>", "is", "is not", "instanceof", "in"]);
+/** A `for` head whose binder is a cell or a position / field of one (`@xs of …`, `const @xs in …`, `@xs[0] of …`): group 1 the cell. */
+export const FOR_CELL_BINDER = /^\s*(?:(?:const|let|var)\s+)?@([A-Za-z_$][\w$]*)(?![\w$])(?:\s*(?:\??\.\s*[A-Za-z_$][\w$]*|\[[^\]]*\]))*\s*(?:of|in)(?![\w$])/;
+const TAPE_CONSUMING_UNARY = new Set(["!", "-", "+", "~", "typeof", "void"]);
+/**
+ * Methods whose receiver — a value that is not one cell but may hold the tape (`[@xs]`, `c ? @xs : []`) — is used up:
+ * no callback, a primitive result holding no element of it (s490-fix-s66-grants-r2 2). Every other method (one that
+ * hands out an element — `at`, `find`, `slice`, `concat`, `flat`, `values` …; one that takes a callback — `map`,
+ * `forEach`, `reduce` …; one that compares the elements by reference — `includes`, `indexOf`, `lastIndexOf`: an
+ * element that IS the tape compares by reference in JS, by value under §45; any method not named here) holds it.
+ */
+const TAPE_RECEIVER_USED_UP = new Set(["join", "toString", "toUpperCase", "toLowerCase", "trim", "trimStart", "trimEnd",
+  "startsWith", "endsWith", "charAt", "charCodeAt", "padStart", "padEnd", "repeat", "substring", "toFixed", "toPrecision",
+  "localeCompare", "normalize", "search"]);
+
+const TC_CONSUMED = Object.freeze({ k: "consumed" });
+const TC_STMT = Object.freeze({ k: "stmt" });
+const TC_ITER = Object.freeze({ k: "iter" });
+const tcAlias = (where) => ({ k: "alias", where });
+const tcUsed = (tc) => tc.k === "consumed" || tc.k === "stmt";
+
+/** Is an ExprNode a fresh value — a literal holding only literals (no tape, no element, is shared)? */
+function freshLiteral(e) {
+  if (!e || typeof e !== "object") return false;
+  if (e.kind === "lit") return !(e.litType === "template" && e.hasInterpolation);
+  if (e.kind === "unary" && (e.op === "-" || e.op === "+")) return freshLiteral(e.argument);
+  if (e.kind === "array") return Array.isArray(e.elements) && e.elements.every(freshLiteral);
+  return false;
+}
+
+/**
+ * Is an ExprNode written INTO a tape a fresh element — one no other holder can reach (s490-fix-s66-grants-r1
+ * LOW-1: `let t: Task = …; @xs = [...@xs, t]; t.done = true` mutates the tape's element through `t` in impl#1's
+ * JS, and no longer reaches the cell under §66 value semantics)? A fresh literal; a value that is a JS
+ * primitive by its operator (a comparison, arithmetic, a template string, `!` / `typeof` …); the tape's own
+ * `.length`; an object / array literal of such values.
+ */
+function freshElement(e, n) {
+  if (!e || typeof e !== "object") return false;
+  if (freshLiteral(e)) return true;
+  switch (e.kind) {
+    case "lit": return e.litType === "template"; // with interpolations: a string
+    case "binary": return TAPE_CONSUMING_BINARY.has(e.op);
+    case "unary": return TAPE_CONSUMING_UNARY.has(e.op);
+    case "member": return e.property === "length" && !!e.object && e.object.kind === "ident" && e.object.name === `@${n}`;
+    case "array": return Array.isArray(e.elements) && e.elements.every((z) => freshElement(z, n));
+    case "object": return Array.isArray(e.props) && e.props.every((p) => p && p.kind === "prop" && !p.computed && freshElement(p.value, n));
+    default: return false;
+  }
+}
+
+/** A callback argument: a literal lambda (ExprNode or arrow escape hatch) and its parameter count, or null. */
+function tapeLambda(a) {
+  if (!a || typeof a !== "object") return null;
+  if (a.kind === "lambda" && Array.isArray(a.params)) return { params: a.params.length, node: a };
+  if (a.kind === "escape-hatch" && a.nativeKind === "ArrowFunctionExpression" && Array.isArray(a.params)) return { params: a.params.length, node: a };
+  return null;
+}
+
+/**
+ * Every mention of every cell in impl#1's tree of one file, classified for the written-sequence grants
+ * (see the section header): `{ name, cls, grant?, fresh?, method?, why, span }`. `span` is the innermost
+ * non-expression node holding the mention whose span is a real extent of the file (as useEvents) — the
+ * coverage unit. Anything this walk does not name is `unsafe` BY CONSTRUCTION.
+ * cx: { filePath, source }
+ */
+export function tapeUseEvents(root, cx) {
+  const out = [];
+  const seen = new WeakSet();
+  const source = cx.source ?? "";
+  const fnAt = functionDeclsAt(root); // an `export-decl`'s raw text → the function-decl impl#1 synthesizes from it (textReadingsOf)
+  const spellMemo = new Map(); // a mutation node's owned text → { spelled, inExpr } (reactive-array-mutation)
+  const ev = (name, cls, x, extra = {}) => out.push({ name, cls, span: x.own, why: extra.why ?? "", ...extra });
+  const unsafeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "unsafe", x, { why }); };
+  const safeAll = (obj, why, x) => { for (const nm of deepMentions(obj)) ev(nm, "safe", x, { why }); };
+  const cellOf = (e) => (e && e.kind === "ident" && typeof e.name === "string" && /^@[A-Za-z_$][\w$]*$/.test(e.name) ? e.name.slice(1) : null);
+  const rootCell = (e) => { let c = e; while (c && (c.kind === "member" || c.kind === "index")) c = c.object; return cellOf(c); };
+
+  /** A callback argument of `.m(…)` on a tape: its body is read with `bodyTc`; anything else holds the tape. */
+  const callback = (a, m, bodyTc, x) => {
+    const lam = tapeLambda(a);
+    const max = TAPE_CALLBACK_PARAMS.get(m) ?? 2;
+    if (!lam) return { ok: false, why: `the callback of \`.${m}(…)\` is not a literal lambda (a function value receives the tape itself as its last argument)` };
+    if (lam.params > max) return { ok: false, why: `the callback of \`.${m}(…)\` takes ${lam.params} parameters (the last receives the tape itself)` };
+    lambda(lam.node, bodyTc, x);
+    return { ok: true };
+  };
+
+  /** A lambda value: an expression body flows where `bodyTc` says; a block body is statements. */
+  const lambda = (l, bodyTc, x) => {
+    const y = { ...x, inFn: true, ret: bodyTc };
+    if (l.kind === "lambda") {
+      const b = l.body;
+      if (b && b.kind === "expr" && b.value) return expr(b.value, bodyTc, y);
+      if (b && Array.isArray(b.stmts)) return visit(b.stmts, y, x.own, true);
+      return unsafeAll(l, "a lambda body impl#1 does not hold as an expression", x);
+    }
+    // an arrow escape hatch: its block body read with impl#1's statement parser
+    const r = parseRawStatements(l.bodyRaw ?? "");
+    if (r) return esStmts(r, y);
+    return unsafeAll(l.raw ?? l, "a lambda body impl#1's statement parser does not read", x);
+  };
+
+  /** `@n.m(args)` — a method call on the tape itself. */
+  const tapeMethod = (n, m, args, tc, x) => {
+    if (TAPE_PRIM_METHODS.has(m)) {
+      if (TAPE_CALLBACK_PARAMS.has(m)) {
+        const cb = callback(args[0], m, TC_CONSUMED, x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        // `.some(λ, thisArg)` / `.every(λ, thisArg)`: the callback's `this` — a method that takes a callback holds its other
+        // arguments (s490-fix-s66-grants-r3 1)
+        for (const a of args.slice(1)) expr(a, tcAlias(`an argument of \`.${m}(…)\` beside its callback`), x);
+      } else for (const a of args) expr(a, TC_CONSUMED, x); // `.join(sep)` / `.includes(v)` / `.indexOf(v, i)`: read, never kept
+      // a callback receives each element (it leaves the tape — `elem`); a compare holds none, but compares them
+      return ev(n, TAPE_CALLBACK_PARAMS.has(m) ? "elem" : TAPE_COMPARE_METHODS.has(m) ? "compare" : "safe", x, { method: m, why: `\`.${m}(…)\`` });
+    }
+    if (TAPE_ELEM_METHODS.has(m)) {
+      if (TAPE_CALLBACK_PARAMS.has(m)) {
+        if ((m === "reduce" || m === "reduceRight") && args.length !== 2) return ev(n, "unsafe", x, { why: `\`.${m}(…)\` without an initial value (JS throws on an empty tape)` });
+        const cb = callback(args[0], m, m === "filter" || m === "forEach" ? TC_CONSUMED : tcAlias(`the result of \`.${m}(…)\``), x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        for (const a of args.slice(1)) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+      } else if (m === "slice") {
+        // §66.12.8 rule 7: a negative position is refused / traps; JS counts from the end
+        if (!args.every((a) => a && a.kind === "lit" && a.litType === "number" && /^\d+$/.test(String(a.raw ?? a.value)))) {
+          return ev(n, "unsafe", x, { why: "`.slice(…)` with a position that is not a non-negative integer literal (§66.12.8 rule 7: no negative positions; JS counts from the end)" });
+        }
+      } else for (const a of args) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+      return ev(n, "elem", x, { method: m, why: `the result / callback of \`.${m}(…)\`` });
+    }
+    if ((m === "pop" || m === "shift") && args.length === 0) {
+      if (tc.k === "stmt") return ev(n, "write", x, { grant: m, why: `\`.${m}()\`` });
+      return ev(n, "unsafe", x, { why: `the result of \`.${m}()\` is used (JS \`undefined\` on an empty tape, §66 \`not\`)` });
+    }
+    for (const a of args) expr(a, tcAlias(`an argument of \`.${m}(…)\``), x);
+    const js = { push: "`.append(x)`", unshift: "`.prepend(x)`", splice: "`.remove(i)` / `.insert(i, x)`" }[m];
+    if (js) return ev(n, "unsafe", x, { why: `\`.${m}(…)\` (E-TAPE-JS-METHOD under §66 — its spelling is ${js}, a rename this rule does not write)` });
+    return ev(n, "unsafe", x, { why: `\`.${m}(…)\` (a method whose §66.12 class is not mechanical)` });
+  };
+
+  /** `@n = value` (op `=`), mirroring the bootstrap's classifier (analyze.scrml seqEditShapeKey). */
+  const tapeWrite = (n, op, value, x) => {
+    if (op !== "=") { ev(n, "unsafe", x, { why: `a \`${op}\` write` }); return expr(value, TC_CONSUMED, x); }
+    if (!value || typeof value !== "object") return ev(n, "unsafe", x, { why: "a write whose value impl#1's tree does not hold" });
+    const els = value.kind === "array" && Array.isArray(value.elements) ? value.elements : null;
+    if (els && els.length >= 2 && els.filter((z) => z && z.kind === "spread").length === 1) {
+      const first = els[0]?.kind === "spread" && cellOf(els[0].argument) === n;
+      const last = els[els.length - 1]?.kind === "spread" && cellOf(els[els.length - 1].argument) === n;
+      if (first || last) {
+        const added = first ? els.slice(1) : els.slice(0, -1);
+        // `fresh`: every element written in is one no other holder can reach (freshElement) — else, on a tape of
+        // non-scalar elements, the write is admitted only where the project mutates nothing in place
+        ev(n, "write", x, { grant: first ? "append" : "prepend", fresh: added.every((z) => freshElement(z, n)), why: first ? "`@x = [...@x, e]`" : "`@x = [e, ...@x]`" });
+        ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+        for (const z of added) expr(z, tcAlias("an element written into a tape"), x);
+        return;
+      }
+    }
+    const c = value.kind === "call" && value.callee && value.callee.kind === "member" && !value.callee.optional && !value.optional ? value.callee : null;
+    if (c && cellOf(c.object) === n && guardCallArmsRaw(value) === null) {
+      const m = c.property;
+      const args = Array.isArray(value.args) ? value.args : [];
+      if ((m === "filter" || m === "map") && args.length === 1) {
+        const cb = callback(args[0], m, m === "filter" ? TC_CONSUMED : tcAlias("the result of `.map(…)`"), x);
+        if (!cb.ok) return ev(n, "unsafe", x, { why: cb.why });
+        ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", why: `\`@x = @x.${m}(…)\`` });
+        return ev(n, "elem", x, { why: `the callback of \`@x = @x.${m}(…)\`` });
+      }
+      if (m === "reverse" && args.length === 0) {
+        ev(n, "write", x, { grant: "write", selfEdit: true, why: "`@x = @x.reverse()`" });
+        return ev(n, "safe", x, { why: "the tape read by its own edit shape" });
+      }
+      // `slice` (SPEC §66.12.6 rule 4: a front shrink; the bootstrap: a `replace`), `sort` (§66.12.6 natural
+      // order vs JS string order), … — the class is not mechanical
+      ev(n, "unsafe", x, { why: `\`@x = @x.${m}(…)\` (its §66.11.2 class is not mechanical: SPEC §66.12.6 rule 4 and the bootstrap's classifier differ, or §66 and JS disagree on its result)` });
+      return expr(value, TC_CONSUMED, x);
+    }
+    ev(n, "write", x, { grant: "replace", fresh: freshLiteral(value), why: "a whole-value write (§66.11.2: unclassified → `replace`)" });
+    return expr(value, tcAlias("a value written into a tape cell"), x);
+  };
+
+  const expr = (e, tc, x) => {
+    if (!e || typeof e !== "object") return;
+    if (Array.isArray(e)) { for (const z of e) expr(z, tc, x); return; }
+    const where = tc.where ?? "a position this rule does not read";
+    switch (e.kind) {
+      case "ident": {
+        const n = cellOf(e);
+        if (!n) return;
+        if (tcUsed(tc)) return ev(n, "safe", x, { why: "a used-up read" });
+        if (tc.k === "iter") return ev(n, "elem", x, { why: "an iteration's binder" });
+        return ev(n, "unsafe", x, { why: `the tape itself flows into ${where}` });
+      }
+      case "lit":
+        if (e.litType === "template" && e.hasInterpolation) return template(e.raw, x, false);
+        return safeAll(e.raw ?? "", "text in a string literal", x);
+      case "member": {
+        const n = cellOf(e.object);
+        if (n) {
+          if (e.property === "length" || e.property === "size") return ev(n, "safe", x, { why: `\`.${e.property}\`` });
+          return ev(n, "unsafe", x, { why: `the property \`.${e.property}\` of the tape` });
+        }
+        // a property of a value that may HOLD the tape (`[@xs][0].foo`, `(c ? @xs : @ys).foo`): its `.length` / `.size`
+        // is a number; any other property may be the tape's own or hand out an element — held (s490-fix-s66-grants-r2 2)
+        return expr(e.object, tcUsed(tc) && (e.property === "length" || e.property === "size") ? TC_CONSUMED : tcAlias(`the receiver of \`.${e.property}\` (${where})`), x);
+      }
+      case "index": {
+        expr(e.index, TC_CONSUMED, x);
+        const n = cellOf(e.object);
+        if (n) return ev(n, "index", x, { used: tcUsed(tc), why: "`@x[i]`" });
+        // a position of a value that may HOLD the tape hands out an element — the tape itself (`[@xs][0]`), or one of
+        // its elements as an index read (`(c ? @xs : @ys)[i]`: out of range JS reads `undefined`; §66.12.8 traps)
+        return expr(e.object, tcAlias(`a value read by position (${where})`), x);
+      }
+      case "call": {
+        const args = Array.isArray(e.args) ? e.args : [];
+        if (guardCallArmsRaw(e) !== null && e.callee && e.callee.kind === "member") {
+          // `operand !{ … }`: the operand's value, or an arm's, goes where the guarded value goes
+          expr(e.callee.object, tc, x);
+          for (const b of exprGuardArmBodies(e)) {
+            if (Array.isArray(b)) visit(b, { ...x, ret: tcAlias("a `!{}` arm's `return`") }, x.own, true);
+            else expr(b, tc, x);
+          }
+          return;
+        }
+        const c = e.callee;
+        if (c && c.kind === "member" && typeof c.property === "string") {
+          const n = cellOf(c.object);
+          if (n) return tapeMethod(n, c.property, args, tc, x);
+          // a named object's method (`Math.max(@xs)`, `console.log(@xs)`, `JSON.stringify(@xs)`): its arguments are held —
+          // a host binding can be rebound by any program (s490-fix-s66-grants-r4 F-A: the note above TAPE_CONSUMING_BINARY)
+          if (c.object && c.object.kind === "ident" && typeof c.object.name === "string" && !c.object.name.startsWith("@")) {
+            return expr(args, tcAlias(`an argument of \`${c.object.name}.${c.property}(…)\``), x);
+          }
+          // a value that may HOLD the tape as an element (`[@xs].map(q => q.pop())`, `(c ? @xs : []).filter(…)`, `[[@xs]].flat()`):
+          // a method that hands out an element, takes a callback, or is not known holds it (s490-fix-s66-grants-r2 2 — r1
+          // read every PURE_METHODS receiver as used up, and the element the callback received was the tape itself); only a
+          // method with no callback whose result is a primitive uses it up (TAPE_RECEIVER_USED_UP)
+          expr(c.object, TAPE_RECEIVER_USED_UP.has(c.property) ? TC_CONSUMED : tcAlias(`the receiver of \`.${c.property}(…)\``), x);
+          return expr(args, tcAlias(`an argument of \`.${c.property}(…)\``), x);
+        }
+        if (c && c.kind === "ident" && typeof c.name === "string" && !c.name.startsWith("@")) {
+          if (c.name === "reset" && args.length === 1 && cellOf(args[0])) return ev(cellOf(args[0]), "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
+          // any named function — a host one (`String`, `alert`, `parseInt` …) included — holds its arguments: a host
+          // binding can be rebound by any program (`window.alert = (v) => v.pop()`; s490-fix-s66-grants-r4 F-A)
+          return expr(args, tcAlias(`an argument of \`${c.name}(…)\``), x);
+        }
+        expr(c, tcAlias("a callee"), x);
+        return expr(args, tcAlias("an argument of a call"), x);
+      }
+      case "binary":
+        // `v instanceof C` calls `C[Symbol.hasInstance](v)` — a method any program can (re)define, `Math[Symbol.hasInstance]
+        // = (v) => v.pop()`: the left operand is handed to it, held (s490-fix-s66-grants-r4 (d)); the right is the receiver
+        // of that lookup (on a tape: `Array.prototype`), held too
+        if (e.op === "instanceof") { expr(e.left, tcAlias("the left operand of `instanceof` (handed to the right one's `Symbol.hasInstance`)"), x); return expr(e.right, tcAlias("the right operand of `instanceof`"), x); }
+        if (TAPE_CONSUMING_BINARY.has(e.op)) { expr(e.left, TC_CONSUMED, x); return expr(e.right, TC_CONSUMED, x); }
+        if (e.op === "&&" || e.op === "||" || e.op === "??") { const s = tcUsed(tc) ? TC_CONSUMED : tcAlias(where); expr(e.left, s, x); return expr(e.right, s, x); }
+        return unsafeAll(e, `an operand of \`${e.op}\``, x);
+      case "unary":
+        if (TAPE_CONSUMING_UNARY.has(e.op)) return expr(e.argument, TC_CONSUMED, x);
+        return unsafeAll(e, `the operand of \`${e.op}\``, x);
+      case "ternary":
+        expr(e.condition, TC_CONSUMED, x);
+        expr(e.consequent, tc, x);
+        return expr(e.alternate, tc, x);
+      case "array": {
+        const s = tcUsed(tc) ? TC_CONSUMED : tcAlias(`an element of an array literal (${where})`);
+        for (const z of Array.isArray(e.elements) ? e.elements : []) {
+          if (z && z.kind === "spread") { const n = cellOf(z.argument); if (n) ev(n, "elem", x, { why: "`...@x`" }); else expr(z.argument, s, x); }
+          else expr(z, s, x);
+        }
+        return;
+      }
+      case "object":
+        for (const p of Array.isArray(e.props) ? e.props : []) {
+          if (p && p.kind === "prop" && !p.computed) expr(p.value, tcUsed(tc) ? TC_CONSUMED : tcAlias(`the field \`${p.key}\` of an object literal`), x);
+          else unsafeAll(p, "a computed / spread member of an object literal", x);
+        }
+        return;
+      case "spread": {
+        const n = cellOf(e.argument);
+        if (n) return ev(n, "elem", x, { why: "`...@x`" });
+        return expr(e.argument, tcAlias(where), x);
+      }
+      case "assign": {
+        const t = e.target ?? e.left;
+        const v = e.value ?? e.right;
+        const n = cellOf(t);
+        if (n) return tapeWrite(n, e.op, v, x);
+        const r = rootCell(t);
+        if (r) { ev(r, "unsafe", x, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.length = n`, `@x[i].f = v`)" }); return expr(v, tcAlias("a value written into a field / position"), x); }
+        expr(t, tcAlias("an assignment target"), x);
+        return expr(v, tcAlias("a value written into a name / field / position"), x);
+      }
+      case "lambda":
+        return lambda(e, tcAlias("a lambda's result"), x);
+      case "escape-hatch":
+        return escape(e, tc, x);
+      case "reset-expr": {
+        const n = cellOf(e.target);
+        if (n) return ev(n, "write", x, { grant: "replace", fresh: true, why: "`reset(@x)`" });
+        return unsafeAll(e, "a `reset(…)` target that is not one cell", x);
+      }
+      case "sql-ref":
+      case "input-state-ref":
+        return safeAll(e, "a bound parameter / input state read", x);
+      default:
+        return unsafeAll(e, `an expression of kind '${e.kind}'`, x);
+    }
+  };
+
+  /** `${…}` segments of a template literal (or a quoted attribute value): each interpolation is used up. */
+  const template = (raw, x, bare) => {
+    for (const seg of sliceTemplateText(String(raw ?? ""), { bare }).segments) {
+      if (seg.kind !== "expr") { safeAll(seg.text, "text in a template", x); continue; }
+      let e = null;
+      try { e = captureTrailingContentWarnings(() => parseExprToNode(seg.text, cx.filePath, 0)).result; } catch { e = null; }
+      if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, TC_CONSUMED, x);
+      else unsafeAll(seg.text, "an interpolation impl#1's parser does not read", x);
+    }
+  };
+
+  const parseRawStatements = (s) => {
+    try {
+      const r = parseStatements(s);
+      return r && r.ast && !r.error ? r.ast : null;
+    } catch { return null; }
+  };
+
+  /** An escape hatch: an arrow's block body as statements, other text as one expression. */
+  const escape = (e, tc, x) => {
+    if (e.nativeKind === "ArrowFunctionExpression" && typeof e.bodyRaw === "string") return lambda(e, tcAlias("a lambda's result"), x);
+    const raw = typeof e.raw === "string" ? e.raw : "";
+    const r = raw ? parseRawStatements(raw) : null;
+    const body = r?.body ?? [];
+    if (r && body.length === 1 && body[0].type === "ExpressionStatement") return esExpr(body[0].expression, tc, x, raw);
+    // statements whose value is unused (a handler's text): each read on its own (useEvents' escapeUses)
+    if (r && tc.k === "stmt") return esStmts(r, { ...x, inFn: true, ret: tcAlias("a `return` in a handler") });
+    return unsafeAll(raw || e, "an expression impl#1 keeps as raw text (an escape hatch)", x);
+  };
+
+  const esExpr = (n, tc, x, raw) => {
+    let e = null;
+    try { e = esTreeToExprNode(n, cx.filePath, 0, raw); } catch { e = null; }
+    if (e && typeof e === "object" && e.kind !== "escape-hatch") return expr(e, tc, x);
+    for (const nm of esMentions(n)) ev(nm, "unsafe", x, { why: "an expression impl#1's converter does not read" });
+  };
+
+  /** ESTree statements (impl#1's ScrmlParser output) of a lambda / handler body. */
+  const esStmts = (root, x) => {
+    const S = (s) => {
+      if (!s || typeof s !== "object") return;
+      switch (s.type) {
+        case "Program":
+        case "BlockStatement":
+          for (const z of s.body ?? []) S(z);
+          return;
+        case "ExpressionStatement":
+          return esExpr(s.expression, TC_STMT, x);
+        case "IfStatement":
+          esExpr(s.test, TC_CONSUMED, x); S(s.consequent); S(s.alternate);
+          return;
+        case "VariableDeclaration":
+          for (const d of s.declarations ?? []) if (d.init) esExpr(d.init, tcAlias("a local"), x);
+          for (const d of s.declarations ?? []) for (const nm of esMentions(d.id)) ev(nm, "unsafe", x, { why: "a declaration pattern" });
+          return;
+        case "ForOfStatement":
+        case "ForInStatement":
+          for (const nm of esMentions(s.left)) ev(nm, "unsafe", x, { why: "a `for` binder that names a cell" });
+          esExpr(s.right, TC_ITER, x); S(s.body);
+          return;
+        case "WhileStatement":
+        case "DoWhileStatement":
+          esExpr(s.test, TC_CONSUMED, x); S(s.body);
+          return;
+        case "ForStatement":
+          if (s.init) { if (s.init.type === "VariableDeclaration") S(s.init); else esExpr(s.init, TC_STMT, x); }
+          if (s.test) esExpr(s.test, TC_CONSUMED, x);
+          if (s.update) esExpr(s.update, TC_STMT, x);
+          S(s.body);
+          return;
+        case "ReturnStatement":
+          if (s.argument) esExpr(s.argument, x.ret ?? tcAlias("a `return`"), x);
+          return;
+        case "EmptyStatement":
+        case "BreakStatement":
+        case "ContinueStatement":
+          return;
+        default:
+          for (const nm of esMentions(s)) ev(nm, "unsafe", x, { why: `a \`${s.type}\` this rule does not read` });
+      }
+    };
+    S(root);
+  };
+
+  /** A markup element's attributes: `if=` tests; `on*=` runs its value as statements; anything else holds it. */
+  const attrs = (n, x) => {
+    const component = typeof n.tag === "string" && /^[A-Z]/.test(n.tag);
+    for (const a of Array.isArray(n.attrs) ? n.attrs : []) {
+      if (!a || typeof a.name !== "string") { unsafeAll(a, "an attribute this rule does not read", x); continue; }
+      const v = a.value;
+      if (!v || typeof v !== "object") continue;
+      if (v.kind === "string-literal") {
+        // a QUOTED handler (`onclick="@xs.pop()"`): its text may run as code (impl#1: E-ATTR-QUOTED-HANDLER; a
+        // browser runs an inline handler's text) — a mention there is one this rule does not read (s490-fix-s66-grants-r1 LOW-3)
+        if ((/^on[a-z]/.test(a.name) || a.name.startsWith("on:")) && mentionsIn(String(v.value ?? "")).length > 0) unsafeAll(v.value, `the quoted handler \`${a.name}="…"\` (its text may run as code; this rule does not read it)`, x);
+        else if (typeof v.value === "string" && v.value.includes("${")) template(v.value, x, true);
+        else safeAll(v.value ?? "", "an attribute's literal text", x);
+        continue;
+      }
+      if (component || a.name.startsWith("bind:") || a.name === "ref") { unsafeAll(v, component ? `the attribute \`${a.name}\` of a component` : `\`${a.name}=\``, x); continue; }
+      const test = a.name === "if" || a.name === "else-if" || a.name === "show";
+      const handler = /^on[a-z]/.test(a.name) || a.name.startsWith("on:");
+      if (!test && !handler) { unsafeAll(v, `the attribute \`${a.name}=\``, x); continue; }
+      if (v.kind === "call-ref") {
+        for (const z of Array.isArray(v.argExprNodes) ? v.argExprNodes : []) expr(z, tcAlias(`an argument of \`${v.name}(…)\``), x);
+        if (typeof v.args === "string" && mentionsIn(v.args).length > 0 && !Array.isArray(v.argExprNodes)) unsafeAll(v.args, "an argument impl#1 keeps unparsed", x);
+        continue;
+      }
+      // the reading impl#1 compiles: a handler's statement list when it has one, else the expression
+      if (handler && v.handlerBlock && Array.isArray(v.handlerBlock.stmts)) { visit(v.handlerBlock.stmts, { ...x, inFn: true, ret: tcAlias("a handler's `return`") }, x.own, true); continue; }
+      if (v.exprNode && typeof v.exprNode === "object") { expr(v.exprNode, test ? TC_CONSUMED : TC_STMT, x); continue; }
+      unsafeAll(v, `the attribute \`${a.name}=\` (no reading impl#1 holds)`, x);
+    }
+  };
+
+  /**
+   * Statement / markup nodes. `fixed`: a re-parsed subtree whose spans are relative — the owner's span
+   * is kept for every mention in it.
+   */
+  const visit = (n, x, own, fixed = false) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) { for (const z of n) visit(z, x, own, fixed); return; }
+    const isNode = typeof n.kind === "string";
+    if (isNode && EXPR_KINDS.has(n.kind)) return expr(n, tcAlias(`an expression held by ${x.where ?? "a node"}`), { ...x, own });
+    let me = own;
+    if (!fixed) {
+      const sp = n.span;
+      const real = sp && typeof sp.start === "number" && typeof sp.end === "number" && sp.start <= sp.end && sp.end <= source.length;
+      const inside = real && (!own || (sp.start >= own.start && sp.end <= own.end));
+      const ownText = real && (n.kind === "markup" ? source.startsWith(`<${n.tag}`, sp.start)
+        : typeof n.raw === "string" && n.raw.trim() !== "" && source.slice(sp.start, sp.end).includes(n.raw.trim()));
+      if (inside || ownText) me = { start: sp.start, end: sp.end };
+    }
+    const xm = { ...x, own: me, where: isNode ? `a \`${n.kind}\`` : x.where };
+    const done = new Set(["span"]);
+    const E = (key, tc) => { done.add(key); if (n[key] && typeof n[key] === "object") expr(n[key], tc, xm); };
+    let inner = xm;
+    if (isNode) {
+      switch (n.kind) {
+        case "comment":
+          return safeAll(n.value ?? "", "a comment", xm); // impl#1 reads no comment as code
+        case "text": {
+          // text impl#1's tree holds as prose may still be code a later stage reads (a `<db>` body's
+          // function, held as a text node): read as writeEvents reads it — impl#1's statement parser;
+          // text it cannot parse fails closed (writeEvents: a write of unknown kind)
+          const v = typeof n.value === "string" ? n.value : "";
+          if (mentionsIn(v).length === 0) return;
+          const r = parseRawStatements(v);
+          if (r) return esStmts(r, { ...xm, inFn: true, ret: tcAlias("a `return` in text impl#1 holds as prose") });
+          return unsafeAll(v, "a mention in text impl#1 holds as prose (writeEvents reads such text as code where it parses; here it does not)", xm);
+        }
+        case "string-literal":
+          if (typeof n.value === "string" && n.value.includes("${")) return template(n.value, xm, true);
+          return safeAll(n.value ?? "", "literal text", xm);
+        case "sql":
+          if (typeof n.query === "string") template(n.query, { ...xm }, true);
+          done.add("query");
+          break;
+        case "state-decl":
+          done.add("initExpr");
+          if (isCellDecl(n)) { if (n.initExpr) expr(n.initExpr, tcAlias(`the initializer of \`<${n.name}>\``), xm); }
+          else if (typeof n.name === "string") tapeWrite(n.name, "=", n.initExpr, xm); // `@x = v` (impl#1 builds a write as a state-decl)
+          break;
+        case "guarded-expr": {
+          done.add("arms");
+          done.add("guardedNode");
+          visit(n.guardedNode, xm, me, fixed);
+          const armTc = n.guardedNode?.kind === "bare-expr" ? TC_STMT : n.guardedNode?.kind === "state-decl" ? tcAlias("a value written into a tape cell") : tcAlias("a `!{}` arm's value");
+          for (const a of Array.isArray(n.arms) ? n.arms : []) if (a && a.handlerExpr) expr(a.handlerExpr, armTc, xm);
+          for (const b of guardArmBodiesOf(n)) visit(b, { ...xm, inFn: true, ret: tcAlias("a `!{}` arm's `return`") }, me, true);
+          // an arm's value written into a cell (`@x = f() !{ _ :> [] }`): the guarded write is a `replace`
+          if (n.guardedNode?.kind === "state-decl" && !isCellDecl(n.guardedNode) && typeof n.guardedNode.name === "string") {
+            for (const a of Array.isArray(n.arms) ? n.arms : []) if (a && a.handlerExpr && a.handlerExpr.kind !== "escape-hatch") ev(n.guardedNode.name, "write", xm, { grant: "replace", fresh: freshLiteral(a.handlerExpr), why: "a `!{}` arm's value", phantom: true });
+          }
+          break;
+        }
+        case "bare-expr":
+        case "expr":
+          E("exprNode", x.inFn ? TC_STMT : TC_CONSUMED);
+          break;
+        case "variable-ref":
+          E("exprNode", tcAlias("a variable reference"));
+          break;
+        case "markup":
+          done.add("attrs");
+          attrs(n, xm);
+          inner = { ...xm, inFn: false }; // a `${…}` in markup is displayed, even inside a function's `lift`
+          break;
+        case "if-stmt":
+        case "while-stmt":
+        case "if-expr":
+          E("condExpr", TC_CONSUMED);
+          break;
+        case "for-stmt":
+          // a head whose BINDER is a cell, or a position / field of one (`for (@xs of [["z"]])`), writes it on every
+          // iteration — impl#1 misreads the head (a §49 condition over `@xs`) and no write event names it: refused
+          // (s490-fix-s66-grants-r3 4)
+          for (const h of [n.iterable, n.variable]) {
+            const b = typeof h === "string" ? h.match(FOR_CELL_BINDER) : null;
+            if (b) ev(b[1], "unsafe", xm, { why: "a `for` head whose binder is the cell (a write on every iteration)" });
+          }
+          if (n.cStyleParts && typeof n.cStyleParts === "object") {
+            done.add("iterExpr");
+            done.add("cStyleParts");
+            expr(n.cStyleParts.initExpr, tcAlias("a `for` head's initializer"), xm);
+            expr(n.cStyleParts.condExpr, TC_CONSUMED, xm);
+            expr(n.cStyleParts.updateExpr, TC_STMT, xm);
+          } else E("iterExpr", TC_ITER);
+          break;
+        case "each-block": {
+          done.add("inExprRaw");
+          const raw = typeof n.inExprRaw === "string" ? n.inExprRaw : "";
+          if (mentionsIn(raw).length > 0) {
+            let e = null;
+            try { e = captureTrailingContentWarnings(() => parseExprToNode(raw, cx.filePath, 0)).result; } catch { e = null; }
+            if (e && typeof e === "object" && e.kind !== "escape-hatch" && !hasLostTrailingContent(e)) expr(e, TC_ITER, xm);
+            else unsafeAll(raw, "an `<each in=…>` impl#1's parser does not read", xm);
+          }
+          break;
+        }
+        case "function-decl":
+          inner = { ...xm, inFn: true, ret: tcAlias("a function's `return`") };
+          break;
+        case "return-stmt":
+          E("exprNode", x.ret ?? tcAlias("a `return`"));
+          break;
+        case "let-decl":
+        case "const-decl":
+        case "tilde-decl":
+          E("initExpr", tcAlias("a local"));
+          break;
+        case "match-stmt":
+        case "match-expr":
+        case "switch-stmt":
+          E("headerExpr", TC_CONSUMED);
+          break;
+        case "reactive-array-mutation": {
+          done.add("target");
+          done.add("argExprs");
+          const t = String(n.target ?? "").replace(/^@/, "");
+          const args = Array.isArray(n.argExprs) ? n.argExprs : [];
+          const m = String(n.method ?? "");
+          // impl#1 builds the same node from `@x["pop"]()` — a computed call, refused here: the text the node owns
+          // (its own span when real, else its owner's) must spell `@x.m(` and hold no `@x[` / `@x?.[`
+          const sp = !fixed && n.span && typeof n.span.start === "number" && n.span.start < n.span.end && n.span.end <= source.length ? n.span : me;
+          const text = sp ? source.slice(sp.start, sp.end) : "";
+          const esc = (z) => z.replace(/\$/g, "\\$");
+          // (one reading per owned text, cell and method — every mutation node a braced handler holds owns the same text: s490-fix-s66-grants-r2, linear)
+          const mk = sp ? `${sp.start}:${sp.end}|${t}|${m}` : null;
+          const memo = mk !== null ? spellMemo.get(mk) : undefined;
+          const spelled = memo ? memo.spelled : !!sp && new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(`).test(text) && !new RegExp(`@${esc(t)}\\s*(?:\\?\\.)?\\s*\\[`).test(text);
+          // impl#1 builds the node as a STATEMENT where the text continues an expression around it — `const v = c ?
+          // @xs.pop() : "z"` is read as a `?` propagation, then `@xs.pop()` on its own (measured): the §66 reading
+          // (a ternary — the result used) differs. Every `@x.m(…)` the owned text spells must stand as a statement:
+          // preceded by `;` `{` `}` `)` `else` `do`, followed by `;` `}` `)` — or a line break where neither side continues
+          // an expression across it (s490-fix-s66-grants-r2 4: `const v = "a" +⏎@xs.pop()` and `@xs.pop()⏎.length` are
+          // one expression; a line break is a boundary only when the token before it cannot be continued and the token
+          // after it cannot continue — in doubt, not a statement)
+          const inExpr = memo ? memo.inExpr : !!sp && [...text.matchAll(new RegExp(`@${esc(t)}\\s*\\.\\s*${esc(m)}\\s*\\(\\s*\\)`, "g"))].some((q) => {
+            const before = sp.start + q.index > 0 ? source.slice(Math.max(0, sp.start + q.index - 200), sp.start + q.index) : "";
+            const i = q.index + q[0].length;
+            const rest = text.slice(i, i + 400);
+            if (rest.trim() === "" && i + 400 < text.length) return true; // a run of white space this window cannot see past — in doubt
+            const after = rest.trim() === "" ? rest + source.slice(sp.end, sp.end + 200) : rest;
+            return !stmtBoundaryBefore(before) || !stmtBoundaryAfter(after);
+          });
+          if (mk !== null && !memo) spellMemo.set(mk, { spelled, inExpr });
+          if (!/^[A-Za-z_$][\w$]*$/.test(t)) unsafeAll(n, "a mutation of a target that is not one cell", xm);
+          else if (!spelled) ev(t, "unsafe", xm, { why: `a \`.${m}(…)\` impl#1 builds from a spelling this rule does not read as one (\`@${t}["${m}"]()\`, or text it cannot place)` });
+          else if (inExpr && (m === "pop" || m === "shift")) ev(t, "unsafe", xm, { why: `a \`.${m}()\` impl#1 reads as a statement where the text continues an expression around it (\`c ? @${t}.${m}() : v\` — impl#1 reads a \`?\` propagation; §66 a ternary)` });
+          // a statement of a function / handler body; a `${@x.pop()}` in markup is the same node, displayed
+          else tapeMethod(t, m, args, x.inFn ? TC_STMT : TC_CONSUMED, xm);
+          break;
+        }
+        case "reactive-nested-assign": {
+          done.add("target");
+          const t = String(n.target ?? "").replace(/^@/, "").split(/[.[]/)[0];
+          if (t) ev(t, "unsafe", xm, { why: "a write into a position / field of the tape (`@x[i] = v`, `@x.length = n`, `@x[i].f = v`)" });
+          E("valueExpr", tcAlias("a value written into a field"));
+          break;
+        }
+        case "when-effect":
+          done.add("dependencies");
+          for (const d of Array.isArray(n.dependencies) ? n.dependencies : []) if (typeof d === "string") ev(d.replace(/^@/, ""), "unsafe", xm, { why: "a `when … changes` dependency", dep: true });
+          break;
+        default:
+          break;
+      }
+      // a `when … changes { … }` / `when message … { … }` / worker-event body (s490-fix-s66-grants-r2 1(a)): impl#1
+      // RUNS its whole `bodyRaw` (emit-logic `rewriteBlockBody(node.bodyRaw)`, emit-worker), while `bodyExpr` holds
+      // only the first statement — the body is read in full with impl#1's statement parser (the proven reader of a
+      // handler's text); a body it does not read, or reads without every mention, refuses every cell it names
+      if (WHEN_BODY_KINDS.test(n.kind) && typeof n.bodyRaw === "string") {
+        done.add("bodyRaw");
+        done.add("bodyExpr");
+        if (mentionsIn(n.bodyRaw).length > 0) {
+          const r = parseRawStatements(n.bodyRaw);
+          const unheld = r ? unheldNames(n.bodyRaw, [r]) : [...new Set(mentionsIn(n.bodyRaw))];
+          if (r) esStmts(r, { ...xm, inFn: true, ret: tcAlias("a `return` in a `when` body") });
+          for (const nm of unheld) ev(nm, "unsafe", xm, { why: `a \`${n.kind}\` body impl#1's statement parser does not read in full` });
+        }
+      }
+    }
+    // A raw text impl#1 holds on the node (s490-fix-s66-grants-r2 1(a) — see TAPE_TEXT_READINGS): read where a parsed
+    // reading the walk reads holds every occurrence of the name; any other mention there refuses the cell (a text
+    // impl#1 may run that this walk does not read — an engine's opener effect, a channel watch arm, a match subject …)
+    for (const [k, v] of Object.entries(n)) {
+      if (done.has(k) || typeof v !== "string" || !v.includes("@")) continue;
+      for (const nm of unheldNames(v, textReadingsOf(n, k, fnAt))) {
+        ev(nm, "unsafe", xm, { why: `the text \`${isNode ? n.kind : "…"}.${k}\` impl#1 holds raw, which no reading this rule walks holds in full` });
+      }
+    }
+    for (const [k, v] of Object.entries(n)) {
+      if (done.has(k) || !v || typeof v !== "object") continue;
+      if (typeof v.kind === "string" && EXPR_KINDS.has(v.kind)) expr(v, tcAlias(`\`${isNode ? n.kind : "…"}.${k}\``), inner);
+      else visit(v, inner, me, fixed);
+    }
+  };
+  visit(root, { inFn: false, ret: null, own: null, where: "the file" }, null);
+  return out;
+}
+
+/**
+ * impl#1's write events of one cell in one file (writeEventSites) matched ONE BY ONE to the written-sequence rule's
+ * classified writes of it (tapeUseEvents, `cls: "write"`) — the first write event no classified write meets, or
+ * null (s490-fix-s66-grants-r1 LOW-3). Each PRIMARY event (writeEventSites: one per write of the reading proven
+ * complete, or of every reading where none is — families) needs its OWN classified write: equal events are NOT one
+ * write (s490-fix-s66-grants-r2 1(b) — `when … changes { @x = [...@x, a]; @x = [z] }` gives two equal `=` events of
+ * one complete reading, two writes; r1 collapsed them, so the second hid behind the first). The pairing: of a
+ * compatible kind (an `=` assignment: not a `pop` / `shift`; a `reset`: a `replace`; a write of unknown kind —
+ * impl#1's mutation node — any) at a compatible span (one holds the other: writeEvents owns a write by the innermost
+ * node with a span, tapeUseEvents by the innermost whose span is a real extent of the file). It is a maximum
+ * bipartite matching (augmenting paths over the candidates of each event, innermost first; the most constrained
+ * kinds tried first — r2 3: an order tie let an unknown-kind event take the one write an `=` could meet), bounded
+ * (a step budget linear in the events, MATCH_DEPTH deep: past either, the event refuses — linear in practice). An
+ * event with no span, or of any other kind (`++`, a float write, a compound operator), meets nothing — fail closed.
+ * One exception, measured: impl#1 reads `@x = @x.reverse()` as TWO writes at one site (the assignment, and the
+ * in-place `.reverse()` call), which the rule classifies as one — ONE unknown-kind event at the span of an assignment
+ * paired with a classified `@x = @x.reverse()` (`selfEdit`) is its call, and needs nothing more. A re-reading
+ * (`reread`) needs a classified write it meets (of a compatible kind), not one of its own.
+ */
+export function unmatchedWriteEvent(writes, events) {
+  const size = (sp) => sp.end - sp.start;
+  const meets = (a, b) => (a.start <= b.start && b.end <= a.end) || (b.start <= a.start && a.end <= b.end);
+  const kindOk = (w, g) => (w.w === "unknown" ? true : w.w === "reset" ? g === "replace" : w.w === "assign" && w.op === "=" ? g !== "pop" && g !== "shift" : false);
+  // the classified writes grouped by span (a BUCKET: every classified write of one span), the buckets sorted by start; an
+  // impl#1 event looks at its own span's bucket and at the buckets within MATCH_REACH of its start (a bounded look around
+  // a binary search over distinct spans — a bucket farther than that is not looked for, which only refuses more)
+  const MATCH_REACH = 64;
+  const MATCH_DEPTH = 256;
+  const bySpan = new Map();
+  for (const e of events) {
+    if (e.cls !== "write" || e.phantom || !e.span) continue;
+    const k = `${e.span.start}:${e.span.end}`;
+    if (!bySpan.has(k)) bySpan.set(k, { key: k, span: e.span, all: [] });
+    bySpan.get(k).all.push(e);
+  }
+  const buckets = [...bySpan.values()].sort((a, b) => a.span.start - b.span.start || size(a.span) - size(b.span));
+  const ncands = buckets.reduce((n, b) => n + b.all.length, 0);
+  // a kind's class: the classified writes it may pair with depend on it alone (kindOk)
+  const klass = (w) => (w.w === "unknown" ? "U" : w.w === "reset" ? "R" : w.w === "assign" && w.op === "=" ? "A" : "X");
+  const classMemo = new Map(); // "start:end|class" → { list, free }: one bucket's writes of that kind class (shared, never copied per event)
+  const ofClass = (b, w) => {
+    const k = `${b.key}|${klass(w)}`;
+    if (!classMemo.has(k)) classMemo.set(k, { list: b.all.filter((e) => kindOk(w, e.grant)), free: 0 });
+    return classMemo.get(k);
+  };
+  const nearMemo = new Map(); // "start:end|class" → the candidate lists of an event of that span and class
+  /**
+   * The classified writes an impl#1 event may pair with, as shared lists: its exact span's first, then every bucket within
+   * MATCH_REACH whose span meets its own, innermost (smallest span) first. Each list keeps a cursor past its paired prefix.
+   */
+  const candsOf = (w) => {
+    const mk = `${w.span.start}:${w.span.end}|${klass(w)}`;
+    if (nearMemo.has(mk)) return nearMemo.get(mk);
+    let lo = 0;
+    let hi = buckets.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (buckets[mid].span.start <= w.span.start) lo = mid + 1; else hi = mid; }
+    const own = bySpan.get(`${w.span.start}:${w.span.end}`);
+    const near = [];
+    for (let i = Math.max(0, lo - MATCH_REACH); i < Math.min(buckets.length, lo + MATCH_REACH); i++) {
+      const b = buckets[i];
+      if (b !== own && meets(w.span, b.span)) near.push(b);
+    }
+    near.sort((a, b) => size(a.span) - size(b.span));
+    const lists = [...(own ? [own] : []), ...near].map((b) => ofClass(b, w)).filter((l) => l.list.length > 0);
+    nearMemo.set(mk, lists);
+    return lists;
+  };
+  for (const w of writes) if (!w.span) return w;
+  const primary = writes.filter((w) => !w.reread);
+  let budget = 64 * (writes.length + ncands) + 4096; // every candidate an augmenting path examines costs one step
+  const owner = new Map(); // classified write → the impl#1 event paired with it
+  const locked = new Set(); // classified writes whose pairing may not move (a `selfEdit` its call event leans on)
+  const augment = (w, visited, depth) => {
+    const lists = candsOf(w);
+    // a free candidate first (the common case: no path to walk). A paired candidate never becomes free again, so each
+    // shared list keeps a cursor past its paired prefix (amortized linear)
+    for (const l of lists) {
+      while (l.free < l.list.length && owner.has(l.list[l.free])) l.free++;
+      if (l.free < l.list.length) { owner.set(l.list[l.free], w); return true; }
+    }
+    if (depth >= MATCH_DEPTH) return false;
+    for (const l of lists) {
+      for (const c of l.list) {
+        if (--budget < 0) return false;
+        if (visited.has(c) || locked.has(c)) continue;
+        visited.add(c);
+        if (augment(owner.get(c), visited, depth + 1)) { owner.set(c, w); return true; }
+      }
+    }
+    return false;
+  };
+  const rankK = (w) => (w.w === "reset" ? 0 : w.w === "assign" ? 1 : 2);
+  const byOrder = (a, b) => rankK(a) - rankK(b) || size(a.span) - size(b.span);
+  // 1. the events of a known kind (`reset`, `=`), the most constrained first
+  for (const w of primary.filter((x) => x.w !== "unknown").sort(byOrder)) {
+    if (budget < 0 || !augment(w, new Set(), 0)) return w;
+  }
+  // a `@x = @x.reverse()` pairing: its call's ONE unknown-kind event at the same span needs nothing more
+  const selfEditAt = new Map(); // impl#1 span → how many call events it excuses
+  for (const [c, w] of owner) {
+    if (!c.selfEdit || w.w !== "assign") continue;
+    locked.add(c);
+    const at = `${w.span.start}:${w.span.end}`;
+    selfEditAt.set(at, (selfEditAt.get(at) ?? 0) + 1);
+  }
+  // 2. the events of unknown kind (augmenting paths may move a phase-1 pairing, never a locked one)
+  for (const w of primary.filter((x) => x.w === "unknown").sort(byOrder)) {
+    const at = `${w.span.start}:${w.span.end}`;
+    if ((selfEditAt.get(at) ?? 0) > 0) { selfEditAt.set(at, selfEditAt.get(at) - 1); continue; }
+    if (budget < 0 || !augment(w, new Set(), 0)) return w;
+  }
+  // 3. a re-reading: some classified write it meets
+  for (const w of writes) if (w.reread && candsOf(w).length === 0) return w;
+  return null;
+}
+
+/**
+ * The first mention of `@name` in a file that the classified events do not account for, or -1.
+ * Coverage unit: each lexical mention (lexicalMentions — `//` comments excluded) is assigned to the
+ * innermost event span holding it (the latest start, then the earliest end); each span needs at least as many
+ * events as mentions it was assigned.
+ */
+function tapeCoverageMiss(source, name, events, mentions = lexicalMentions(source, name)) {
+  const spans = new Map(); // "start:end" → { start, end, n }
+  for (const e of events) {
+    if (e.name !== name || !e.span || e.phantom) continue;
+    const k = `${e.span.start}:${e.span.end}`;
+    const s = spans.get(k) ?? { start: e.span.start, end: e.span.end, n: 0, at: [] };
+    s.n++;
+    spans.set(k, s);
+  }
+  // the innermost span first — the LATEST start, then the earliest end (impl#1's statement spans can overrun into the
+  // next statement's first token, so "smallest" misplaces a mention at a sibling's start); each takes the mentions
+  // inside it no earlier-processed span took (a skip list over the sorted mentions: every mention is assigned once
+  // — linear but for the sorts and one binary search per span)
+  const list = [...spans.values()].sort((a, b) => b.start - a.start || a.end - b.end);
+  const ms = [...mentions].sort((a, b) => a - b);
+  const next = ms.map((_, i) => i);
+  const find = (i) => {
+    let r = i;
+    while (r < ms.length && next[r] !== r) r = next[r];
+    while (i < ms.length && next[i] !== i) { const k = next[i]; next[i] = r; i = k; }
+    return r;
+  };
+  let miss = Infinity;
+  for (const z of list) {
+    let lo = 0;
+    let hi = ms.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (ms[mid] < z.start) lo = mid + 1; else hi = mid; }
+    for (let i = find(lo); i < ms.length && ms[i] < z.end; i = find(i + 1)) {
+      z.at.push(ms[i]);
+      next[i] = i + 1;
+    }
+    if (z.at.length > z.n) miss = Math.min(miss, z.at[z.n]);
+  }
+  for (let i = find(0); i < ms.length; i = find(i + 1)) { miss = Math.min(miss, ms[i]); break; }
+  return miss === Infinity ? -1 : miss;
+}
+
+/**
+ * Text that could be an in-place mutation of a value (an object, an array) anywhere in a source — a
+ * coarse SUPERSET (comments and strings included): a write into a field / position (`a.b = v`, `a[i] += v`,
+ * `a.b++`), a destructuring write into one (`[t.done] = …`, `({ a: t.text } = …)`), a `for` head whose
+ * binder is one (`for (t.f of …)`), `delete`, a method call on a receiver whose name is not a non-mutating
+ * one (PURE_METHODS, a host object's, a query's terminal), a computed call (`t.tags["push"](…)`),
+ * `bind:` / `ref=`, a `^{}` / `_{}` block. Used ONLY as an additional reason to refuse (an element shared
+ * with another holder could be mutated through it). Returns the offset of the first such site, or -1.
+ * Linear: one forward pass over the brackets (s490-fix-s66-grants-r1 LOW-2 — the backward matching scan it
+ * replaces was quadratic on nested `[ … ] =` text).
+ */
+/**
+ * s490-fix-s66-grants-r4 (prototype pollution): the offset of the first text in a source that may redefine what a tape's
+ * own methods and coercions run, or -1. `@xs.join(",")`, `@xs.includes(v)`, `` `${@xs}` ``, `@xs + ""`, `[@xs].join()` are
+ * read as used up because `Array.prototype` neither keeps nor hands out the tape — a program that writes into a prototype
+ * (`Array.prototype.join = function () { this.pop() }`, `Object.setPrototypeOf(…)`, `Object.defineProperty(…)`,
+ * `Reflect.set(…)`, `x.__proto__.join = …`) makes that false. A text SUPERSET of those spellings: any `prototype`
+ * (any case — `.prototype`, `["prototype"]`, `getPrototypeOf`, `setPrototypeOf`) or `__proto__`, any `defineProperty` /
+ * `defineProperties` / `Reflect` word — in code, a string or prose alike. A false hit only refuses more.
+ * ⚠ INTERIM: a prototype reached by a key built at run time (`C["proto" + "type"]`) or code run from text (`eval`,
+ * `Function(…)`) is not a spelling this scan sees (g-fix-s66-prototype-scan-runtime-keys-s490).
+ */
+const PROTOTYPE_TOUCH = /prototype|__proto__/i;
+const PROTOTYPE_TOUCH_WORD = /\bdefinePropert(?:y|ies)\b|\bReflect\b/;
+export function prototypeTouchSite(src) {
+  const s = String(src ?? "");
+  const a = s.search(PROTOTYPE_TOUCH);
+  const b = s.search(PROTOTYPE_TOUCH_WORD);
+  return a < 0 ? b : b < 0 ? a : Math.min(a, b);
+}
+const INPLACE_WRITE = /[\w$)\]]\s*\??\.\s*[A-Za-z_$][\w$]*\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)|(?:\+\+|--)\s*@?[A-Za-z_$][\w$]*\s*(?:\??\.|\[)|\bdelete\b|\bbind:|\bref\s*=|[\^_]=?\{/g;
+/** An assignment operator or `++` / `--`, at a position (sticky — tested right after a closing bracket). */
+const INPLACE_ASSIGN_AFTER = /\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--)/y;
+/** A call's `(` (or `?.(`), at a position (sticky — tested right after a closing `]`: a computed call `a[k](…)`). */
+const INPLACE_CALL_AFTER = /\s*(?:\?\.\s*)?\(/y;
+/** Words that end before a `[` without making it a position (`const [a] = …`, `for (let [k, v] of …)`, `return [x]`). */
+const INPLACE_NOT_VALUE = "const|let|var|of|in|return|typeof|instanceof|case|do|else|new|void|yield|await|throw|delete";
+/** A member path's step: a value (not one of those words) followed by `.name` / `?.name` / `[` — the target of an in-place write. */
+const INPLACE_MEMBER_STEP = new RegExp(`(?:[)\\]]|(?<![\\w$])(?!(?:${INPLACE_NOT_VALUE})\\b)[\\w$]+)\\s*(?:\\??\\.\\s*[A-Za-z_$]|\\?\\.\\s*\\[|\\[)`, "g");
+const INPLACE_NOT_VALUE_WORD = new RegExp(`^(?:${INPLACE_NOT_VALUE})$`);
+/** A `for (… of / in …)` head: group 1 is its binder text (`;` / `(` / `)` bound the head — linear). */
+const INPLACE_FOR_HEAD = /\bfor\s*(?:await\s*)?\(([^;()]*?)\b(?:of|in)\b/g;
+const INPLACE_CALL = /([\w$)\]}@])\s*\??\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
+const QUERY_TERMINALS = new Set(["all", "get", "run", "first", "prepare"]);
+export function inPlaceMutationSite(src) {
+  const s = String(src ?? "");
+  let first = -1;
+  const take = (at) => { if (first < 0 || at < first) first = at; };
+  for (const m of s.matchAll(INPLACE_WRITE)) { take(m.index); break; }
+  // member-path steps, as a prefix count: does the text between two offsets hold one? (O(1) per question)
+  const steps = new Int32Array(s.length + 1);
+  for (const m of s.matchAll(INPLACE_MEMBER_STEP)) steps[m.index + 1]++;
+  const solid = new Int32Array(s.length + 1); // non-blank characters, as a prefix count
+  const last = new Int32Array(s.length + 1); // last[i]: the offset of the last non-blank character before i, or -1
+  last[0] = -1;
+  for (let i = 0; i < s.length; i++) {
+    steps[i + 1] += steps[i];
+    const blank = /\s/.test(s[i]);
+    solid[i + 1] = solid[i] + (blank ? 0 : 1);
+    last[i + 1] = blank ? last[i] : i;
+  }
+  // does a value end right before offset i (blanks allowed: `a [0] = v` is an index write) — a name that is not
+  // one of INPLACE_NOT_VALUE, a `)`, a `]`?
+  const valueBefore = (i) => {
+    const p = last[i];
+    if (p < 0 || !/[\w$)\]]/.test(s[p])) return false;
+    if (!/[\w$]/.test(s[p])) return true;
+    let q = p;
+    while (q > 0 && /[\w$]/.test(s[q - 1])) q--;
+    return !INPLACE_NOT_VALUE_WORD.test(s.slice(q, p + 1));
+  };
+  const holdsPath = (from, to) => to > from && steps[to] - steps[from] > 0; // a step STARTING in [from, to)
+  const at = (re, i) => { re.lastIndex = i; return re.test(s); };
+  // one forward pass, a stack per bracket kind. At a closing bracket followed by an assignment / `++` / `--`:
+  //   `]` whose `[` follows a value (a name, `)`, `]`) and holds something — an index write `a[i] = v`,
+  //       `a[b[c]] += v` (an empty `[]` is a type, `T[] = …`);
+  //   `]` / `}` whose bracket opens a type or a destructuring (`[string:int] = …`, `[a, b] = …`,
+  //       `({ a } = o)`) — a write into a field / position only when its text holds a member path
+  //       (`[t.done] = …`, `({ a: t.text } = …)`, `[a[0]] = …`);
+  //   an unmatched `]` (the text does not say what it closes).
+  // At a `]` followed by `(`: a computed call on a value (`t.tags["push"](…)`, `a[k]?.(…)`).
+  const sq = [];
+  const cu = [];
+  for (let i = 0; i < s.length && (first < 0 || i < first); i++) {
+    const c = s[i];
+    if (c === "[") { sq.push(i); continue; }
+    if (c === "{") { cu.push(i); continue; }
+    if (c !== "]" && c !== "}") continue;
+    const open = (c === "]" ? sq : cu).pop();
+    const assign = at(INPLACE_ASSIGN_AFTER, i + 1);
+    if (c === "}") {
+      if (assign && open !== undefined && holdsPath(open + 1, i)) take(i);
+      continue;
+    }
+    if (open === undefined) { if (assign) take(i); continue; }
+    const filled = solid[i] - solid[open + 1] > 0;
+    if (assign && filled && (valueBefore(open) || holdsPath(open + 1, i))) take(i);
+    // a computed call on a value (`a[k](…)`, `a ["push"](…)`) — a superset: prose such as `see [docs](url)` reads as one
+    else if (filled && at(INPLACE_CALL_AFTER, i + 1) && valueBefore(open)) take(i);
+  }
+  // a `for` head whose binder is a member path: `for (t.f of …)` writes the field each iteration
+  for (const m of s.matchAll(INPLACE_FOR_HEAD)) {
+    if (holdsPath(m.index + m[0].indexOf("(") + 1, m.index + m[0].length - 2)) { take(m.index); break; }
+  }
+  for (const m of s.matchAll(INPLACE_CALL)) {
+    const prop = m[2];
+    if (PURE_METHODS.has(prop)) continue;
+    if (m[1] === "}" && QUERY_TERMINALS.has(prop)) continue;
+    const before = s.slice(Math.max(0, m.index - 12), m.index + 1);
+    if (/(?:^|[^\w$.])(?:Math|console|JSON|Number|String)$/.test(before)) continue;
+    take(m.index);
+    break;
+  }
+  return first;
 }
 
 // ---------------------------------------------------------------------------
@@ -6408,6 +7602,13 @@ function fixS66Unguarded(source, opts = {}) {
   const declMode = S66_DECL_RULES.some((r) => enabled.has(r));
   const applied = [];
   const blockers = [];
+  // impl#1's full compile of a text of this file (compiledReading), once per text: the tape grants' compile check
+  // (tapeCompileThrew) and the structural rules' verify read the same final text
+  const readingMemo = new Map();
+  const compiledReadingOf = (text) => {
+    if (!readingMemo.has(text)) readingMemo.set(text, compiledReading(filePath, text, opts.auxSources));
+    return readingMemo.get(text);
+  };
 
   let src = source;
   if (enabled.has("pre-migrate")) {
@@ -7409,7 +8610,7 @@ function fixS66Unguarded(source, opts = {}) {
   const cellFiles = [
     { path: resolve(filePath), ast, source: rd },
     ...project.map(([p, s], k) => ({ path: absKey(filePath, p), ast: projectAsts[k], source: s })),
-    ...scanOnly.map(([p, s], k) => ({ path: absKey(filePath, p), ast: scanOnlyAsts[k], source: s })),
+    ...scanOnly.map(([p, s], k) => ({ path: absKey(filePath, p), ast: scanOnlyAsts[k], source: s, scanOnly: true })),
   ].filter((f) => f.ast);
   // The write set: every write event impl#1's trees yield, in every project file (writeEvents).
   const writes = new Set();
@@ -7482,6 +8683,219 @@ function fixS66Unguarded(source, opts = {}) {
     cellEdits.set(node, { ed, node, rule, off });
   };
   const deferred = new Map(); // node → { node, site, attrToks, isLet, rule, off, cls, writeAttr }
+
+  // ---- written-sequence grants (§66.12; s490-fix-s66-grants — see tapeUseEvents' section header) ----
+  const tapeWalks = new Map(); // file index → Map name → its classified mentions (one walk per file, shared by every cell)
+  const tapeEventsOf = (fi, name) => {
+    if (!tapeWalks.has(fi)) {
+      const byName = new Map();
+      for (const e of tapeUseEvents(cellFiles[fi].ast, { filePath: cellFiles[fi].path, source: cellFiles[fi].source ?? "" })) {
+        if (!byName.has(e.name)) byName.set(e.name, []);
+        byName.get(e.name).push(e);
+      }
+      tapeWalks.set(fi, byName);
+    }
+    return tapeWalks.get(fi).get(name) ?? [];
+  };
+  // every sequence cell — written or not — is read against its file's mentions and impl#1's write sites
+  // (s490-fix-s66-grants-r3 2): each is grouped by name ONCE per file, so the per-cell reads stay linear in the project
+  const mentionMaps = new Map(); // file index → Map name → lexicalMentions offsets
+  const mentionsOf = (fi, name) => {
+    if (!mentionMaps.has(fi)) mentionMaps.set(fi, lexicalMentionsByName(cellFiles[fi].source ?? ""));
+    return mentionMaps.get(fi).get(name) ?? [];
+  };
+  const writeSiteMaps = new Map(); // file index → Map name → impl#1's write events of it (writeEventSites, `div` excluded)
+  const writeSitesOf = (fi, name) => {
+    if (!writeSiteMaps.has(fi)) {
+      const byName = new Map();
+      for (const w of writeEventSites(cellFiles[fi].ast, cellFiles[fi].path, cellFiles[fi].source ?? "")) {
+        if (w.w === "div") continue;
+        if (!byName.has(w.name)) byName.set(w.name, []);
+        byName.get(w.name).push(w);
+      }
+      writeSiteMaps.set(fi, byName);
+    }
+    return writeSiteMaps.get(fi).get(name) ?? [];
+  };
+  let inPlaceMemo; // { fi, at } | null — the project's first possible in-place mutation (text superset)
+  const inPlaceSite = () => {
+    if (inPlaceMemo === undefined) {
+      inPlaceMemo = null;
+      for (let fi = 0; fi < cellFiles.length && !inPlaceMemo; fi++) {
+        const at = inPlaceMutationSite(cellFiles[fi].source ?? "");
+        if (at >= 0) inPlaceMemo = { fi, at };
+      }
+    }
+    return inPlaceMemo;
+  };
+  // the import closure's first possible prototype write (prototypeTouchSite): this file and its project files
+  // (`auxSources`); a file the CLI scans beside it (`scanOnly`) is not in the closure (ruling:user-voice-scrml.md-S490-fix-s66-meta-closure)
+  let protoMemo; // { fi, at } | null
+  const protoSite = () => {
+    if (protoMemo === undefined) {
+      protoMemo = null;
+      for (let fi = 0; fi < cellFiles.length && !protoMemo; fi++) {
+        if (cellFiles[fi].scanOnly) continue;
+        const at = prototypeTouchSite(fi === 0 ? src : cellFiles[fi].source ?? "");
+        if (at >= 0) protoMemo = { fi, at };
+      }
+    }
+    return protoMemo;
+  };
+  const tapeWhere = (fi, off) => (fi === 0 ? `line ${lineOf(src, off)}` : `${relative(dirname(resolve(filePath)), cellFiles[fi].path) || basename(cellFiles[fi].path)}:${lineOf(cellFiles[fi].source ?? "", off)}`);
+  const tapeLoopHeads = allSources.some((t) => typeof t === "string" && S49_LOOP_TEXT.test(t));
+  const LOCKED_SEQ = "locked sequence (no write the lock decision reads, or derived) — its uses must read the §66 tape as impl#1 reads its JS array";
+  const TAPE_EDIT_ORDER = ["append", "pop", "prepend", "shift", "insert", "remove", "write"];
+  const TAPE_RESIZING = new Set(["append", "pop", "prepend", "shift", "insert", "remove"]);
+  /**
+   * The §66 type of a WRITTEN legacy sequence cell — its type with the least §66.12 grants its writes use
+   * (§66.21 row 1; §66.12.4: "the smallest grant they actually use") — or `{ refused }`. `typeText` is
+   * the type the opener carries without grants (`T[]`, or a map type `[K:V]`).
+   *
+   * `unwritten` (s490-fix-s66-grants-r3 2): a sequence cell the LOCK decision reads as never written (a locked opener
+   * with no grants), or a derived one. Its uses are read exactly as a written one's — impl#1's tree (tapeUseEvents),
+   * every mention accounted for (tapeCoverageMiss), an element leaving a non-scalar tape only where nothing mutates in
+   * place — because a use is where the tape can be written WITHOUT a write the lock decision reads (`` t`${@xs}` `` whose
+   * tag pops; `JSON.stringify(@xs, rep)`; an `<each>` / `for … of` / `...@xs` element mutated through an alias). Any
+   * write this walk classifies refuses (the lock decision did not read it); a `when … changes` subscription is no use
+   * of the value. `{ type }` (no grants) or `{ refused }`.
+   *
+   * s490-fix-s66-grants-r4 F-B: a tape the uses admit is rewritten only where impl#1 COMPILES the file — when its compile
+   * throws (any exception: a RangeError on input nested past its recursion, measured at 4,000 nested `if`s) the legacy
+   * program's meaning is unread, and so is whether the rewrite keeps it. Checked once per file (tapeCompileThrew), with
+   * verification on only (`verify: false` opts out of every compile, as for the structural rules).
+   */
+  const tapeGrantsFor = (node, typeText, writeAttr, inChannel, unwritten = false) => {
+    const g = tapeGrantsUnverified(node, typeText, writeAttr, inChannel, unwritten);
+    if (g.refused) return g;
+    const threw = tapeCompileThrew();
+    return threw ? { refused: `impl#1's compile of the file threw (${threw}) — the legacy program's meaning is unread` } : g;
+  };
+  let tapeCompileMemo; // null (impl#1 compiles the file) | the reason it threw
+  const tapeCompileThrew = () => {
+    if (tapeCompileMemo === undefined) {
+      // the text the rewrite is made in (after the chained rules) — whether a chained rule's own verify compile threw on
+      // some other text decides nothing here
+      tapeCompileMemo = opts.verify !== false && compiledReadingOf(src) === null ? "a verify compile of the file" : null;
+    }
+    return tapeCompileMemo;
+  };
+  const tapeGrantsUnverified = (node, typeText, writeAttr, inChannel, unwritten = false) => {
+    const name = node.name;
+    const no = (why) => ({ refused: why });
+    if (hasMeta) return no("a `^{}` meta block can write any cell at runtime");
+    const pt = protoSite();
+    if (pt) return no(`the project text may redefine a prototype (${tapeWhere(pt.fi, pt.at)}: \`prototype\` / \`__proto__\` / \`defineProperty\` / \`Reflect\`) — a tape's own methods and coercions (\`.join\`, \`.includes\`, \`\${@x}\`) would then run that code`);
+    if (writeAttr) return no("a write-implying opener attribute (`server`, `persist=`, `reset-on=`, `debounced=`, `throttled=`, `pinned`) writes it outside this program's text");
+    if (!unwritten && lifecycleCells.has(name)) return no("a `deps=` / `reset-on=` / `when … changes` names it");
+    if (usesUnknown) return no(`a file impl#1 cannot read or resolve may use it${unextracted.length ? ` (${unextracted.join("; ")})` : ""}`);
+    if (halfMigrated && !halfMigratedClear) return no(HALF_MIGRATED);
+    if (tapeLoopHeads) return no("the project holds a §49 loop head (`for (cond)` / `for { … }`) impl#1 does not read as a loop");
+    const r0 = resolver.resolveCell(0, name);
+    if (!r0 || r0.file !== 0 || r0.decls.length !== 1 || r0.decls[0] !== node) return no("the name has more than one declaration");
+    const t = String(typeText ?? "").trim();
+    const isMap = /^\[[\s\S]*:[\s\S]*\]$/.test(t);
+    const tm = isMap ? null : t.match(/^([\s\S]*?)\[\s*\]$/);
+    const elem = tm ? tm[1].trim() : "";
+    // (a cell with no grants to write carries its type as it is: an element type not read here is not scalar)
+    if (!unwritten && !isMap && !(/^[A-Za-z_$][\w$]*(?:\([^()[\]]*\))?$/.test(elem) || /^\([^()[\]]*\)$/.test(elem))) {
+      return no(`its type \`${t}\` is not one tape of a named / parenthesized element type (a tape of tapes takes grants at every level, §66.12.6 rule 1)`);
+    }
+    const grants = new Set();
+    // a map's values (`[K:V]`, unwritten only): scalar when V is one scalar name
+    const mapValue = isMap ? (t.match(/^\[[^:[\]()]*:\s*([A-Za-z_$][\w$]*)\s*\]$/)?.[1] ?? "") : "";
+    const scalar = TAPE_SCALAR_ELEMS.has(isMap ? mapValue : elem.replace(/\(.*\)$/s, ""));
+    let shareable = null; // a written value that may be held elsewhere (the first one, for the message)
+    let escape = null; // an element leaves the tape (the first one)
+    for (let fi = 0; fi < cellFiles.length; fi++) {
+      const r = resolver.resolveCell(fi, name);
+      if (r && !(r.file === 0 && r.decls.length === 1 && r.decls[0] === node)) {
+        // another declaration's name there — but a component that file exports is EXPANDED into the importer and
+        // its `@name` runs against the importer's cell (measured: impl#1 emits the expanded handler in the
+        // importer's chunk scope, `_scrml_cs_reactive_get("xs")`), so a mention there may be a use of this cell
+        // (s490-fix-s66-grants-r1 QUESTION aux_own_decl) — fail closed on any mention (a component body impl#1
+        // holds as raw text is in no tree node this rule walks: the lexical mention, not an event, is the test).
+        // Only a file of this file's import closure (`auxSources`) can be expanded into it; a file the CLI scans
+        // beside it (`scanSources` — another route, its own chunk scope) declaring the name keeps its own cell.
+        // ⚠ INTERIM: any mention refuses — PERMANENT reads which mentions impl#1 expands into the importer
+        // (a component body) and which run in the declaring module's own scope (a function body), and refuses
+        // only the first (g-fix-s66-grants-same-name-in-import-closure-s490).
+        const other = cellFiles[fi].scanOnly ? undefined : mentionsOf(fi, name)[0];
+        if (other !== undefined) return no(`\`@${name}\` is declared again in another project file, and its mention there (${tapeWhere(fi, other)}) may run against this cell (a component that file exports is expanded into the importer, in the importer's cell scope)`);
+        continue;
+      }
+      const evs = tapeEventsOf(fi, name);
+      for (const e of evs) {
+        const at = e.span ? ` (${tapeWhere(fi, e.span.start)})` : "";
+        if (e.cls === "safe") continue;
+        if (e.cls === "unsafe") {
+          if (unwritten && e.dep) continue; // a `when … changes` subscription (a derived cell's): no use of the value
+          return no(`${e.why}${at}`);
+        }
+        if (unwritten && e.cls === "write") return no(`${e.why}${at} — a write this rule reads where the lock decision reads none`);
+        if (e.cls === "index") {
+          if (isMap && e.used) continue;
+          if (unwritten && isMap) { escape ??= `a map read \`@${name}[k]\` whose value is held${at}`; continue; } // an element leaves it
+          return no(isMap ? `a map read \`@${name}[k]\` whose value is held${at}` : `an index read \`@${name}[i]\`${at} (out of range JS reads \`undefined\`; §66.12.8 traps)`);
+        }
+        if (e.cls === "compare") {
+          if (!isMap && TAPE_SCALAR_ELEMS.has(elem.replace(/\(.*\)$/s, ""))) continue;
+          return no(`\`.${e.method}(…)\` compares elements${at} (JS by reference, §45 by value)`);
+        }
+        if (unwritten && isMap && e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
+        if (isMap) return no(`${e.cls === "write" ? `a write of the map (${e.why})` : `${e.why} of the map`}${at} — a map's §59 write contract is not this rule's`);
+        if (e.cls === "elem") { escape ??= `${e.why}${at}`; continue; }
+        if (e.cls === "write") {
+          grants.add(e.grant);
+          // a whole value that may be held elsewhere (`@x = v`), or an element written in that may be (`[...@x, t]`
+          // on a tape of non-scalar elements — a JS primitive cannot be shared)
+          if (!e.fresh && (e.grant === "replace" || ((e.grant === "append" || e.grant === "prepend") && !scalar))) shareable ??= `${e.why}${at}`;
+          continue;
+        }
+        return no(`an unclassified use${at}`);
+      }
+      // every mention accounted for (after the uses, so a refused use names itself rather than the mention
+      // its refusal left unread)
+      const miss = tapeCoverageMiss(cellFiles[fi].source ?? "", name, evs, mentionsOf(fi, name));
+      if (miss >= 0) return no(`a mention of \`@${name}\` impl#1's tree does not account for (${tapeWhere(fi, miss)})`);
+      // belt and braces — impl#1's write events (writeEvents: the reading the lock decision rests on), matched
+      // WRITE BY WRITE to this rule's classified writes (s490-fix-s66-grants-r1 LOW-3; a per-file "some write"
+      // check let a second write in the file hide behind the first): each must meet its own classified write
+      const unmatched = unmatchedWriteEvent(writeSitesOf(fi, name), evs);
+      if (unmatched) {
+        return no(`impl#1's write events read a write of \`@${name}\` (${tapeWhere(fi, unmatched.span?.start ?? 0)}) that this rule's reading of the tree does not classify`);
+      }
+    }
+    if (shareable || (escape && !scalar)) {
+      const ip = inPlaceSite();
+      if (ip) {
+        const what = shareable ? `a written value that may also be held elsewhere — ${shareable}` : `an element of the \`${isMap ? t : elem}\` ${isMap ? "map" : "tape"} leaves it — ${escape}`;
+        return no(`${what}; and the project may mutate a value in place (${tapeWhere(ip.fi, ip.at)}), which under §66 value semantics would no longer reach the cell`);
+      }
+    }
+    if (grants.size === 0) return { type: t };
+    // a `<channel>` cell is synced: each local write is sent as the EDIT it makes and checked against the
+    // grants at the receiving end (§38.4.2, S478) — a protocol impl#1 does not have (it sends the value)
+    if (inChannel) return no("a `<channel>` cell is synced by the edit each write makes (§38.4.2) — impl#1 syncs the whole value");
+    const resize = [...grants].some((g) => TAPE_RESIZING.has(g));
+    const list = grants.has("replace")
+      ? [...(resize ? ["free"] : []), "replace"]
+      : [...(resize ? ["free"] : []), ...TAPE_EDIT_ORDER.filter((g) => grants.has(g))];
+    return { type: `${elem}[${list.join(", ")}]` };
+  };
+  /** Does a legacy initializer provably read no cell and call nothing (a literal tree)? */
+  const initReadsNoCell = (e) => {
+    if (!e || typeof e !== "object") return false;
+    switch (e.kind) {
+      case "lit": return !(e.litType === "template" && e.hasInterpolation);
+      case "unary": return (e.op === "-" || e.op === "+") && initReadsNoCell(e.argument);
+      case "array": return Array.isArray(e.elements) && e.elements.every(initReadsNoCell);
+      case "object": return Array.isArray(e.props) && e.props.every((p) => p && p.kind === "prop" && !p.computed && initReadsNoCell(p.value));
+      case "map-lit": return Array.isArray(e.entries) && e.entries.every((x) => x && initReadsNoCell(x.key) && initReadsNoCell(x.value));
+      case "ident": return typeof e.name === "string" && /^\.[A-Za-z_$][\w$]*$/.test(e.name);
+      default: return false;
+    }
+  };
   /** Cells written with NO `:T` (a derived cycle, §66.3 rule 8): an inferred node of the int decision. */
   const untypedWritten = new Set(); // node
   for (const { node, stack } of decls) {
@@ -7537,19 +8951,39 @@ function fixS66Unguarded(source, opts = {}) {
     if (cls.kind === "blocked") { block(rule, off, cls.reason); continue; }
     const sequence = !!cls.sequence || isSequenceType(cls.type ?? site.annotation);
     let isLet = false;
+    let tapeType = null; // a written sequence's type with its grants (tapeGrantsFor)
     if (!node.isConst) {
       const written = hasMeta || writeAttr || projectUnknown || writes.has(node.name)
         || lifecycleCells.has(node.name) || allSources.some((s) => lexicalWritten(s, node.name, sequence));
       const readsNoCell = cls.kind === "literal";
       isLet = written || !readsNoCell; // S449 dialect ruling 2 (amended §66.21 row 1)
-      if (isLet && sequence) {
-        block(rule, off, written
-          ? "written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)"
-          : "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)");
+      if (isLet && sequence && written) {
+        // §66.21 row 1: "a written sequence → the least set of §66.12 axes its writes use" — a LOCKED
+        // opener whose type carries the grants (`let` on a tape is E-GRANT-LET-ON-SEQUENCE). Its
+        // initializer must read no cell: a locked declaration whose initializer reads one is DERIVED
+        // (§66.9 rule 3), which a seeded legacy cell is not (S449 dialect ruling 2).
+        const WS = "written sequence — its grants are the least §66.12 axes its writes use (CTX — grants)";
+        if (!site.noInit && !(readsNoCell || initReadsNoCell(node.initExpr))) {
+          block(rule, off, `${WS}, and its initializer may read a cell (a locked tape whose initializer reads a cell is derived, §66.9; \`let\` on a tape is E-GRANT-LET-ON-SEQUENCE)`);
+          continue;
+        }
+        const g = tapeGrantsFor(node, cls.type ?? site.annotation, writeAttr, stack.some((a) => a.kind === "markup" && a.tag === "channel"));
+        if (g.refused) { block(rule, off, `${WS} — not mechanical here: ${g.refused}`); continue; }
+        tapeType = g.type;
+        isLet = false;
+      } else if (isLet && sequence) {
+        block(rule, off, "sequence with a reactive / non-literal initializer (`let` on a sequence is E-GRANT-LET-ON-SEQUENCE)");
         continue;
       }
     } else if (cls.kind === "literal" && !cls.type && !site.annotation) {
       // a literal derived value: the inferred type is fine (string / bool)
+    }
+    // every OTHER sequence cell — locked with no write the lock decision reads, or derived — has its uses read as a
+    // written one's (s490-fix-s66-grants-r3 2: the lock path ran no use walk, so `` t`${@xs}` `` whose tag pops reached a
+    // locked tape); an inferred type is read once it is known (the deferred pass)
+    if (sequence && !tapeType && !cls.infer) {
+      const g = tapeGrantsFor(node, cls.type ?? site.annotation, writeAttr, false, true);
+      if (g.refused) { block(rule, off, `${LOCKED_SEQ} — not mechanical here: ${g.refused}`); continue; }
     }
     if (cls.infer) {
       // rule 5 types a declaration from ITS OWN initializer — a second declaration of the name changes
@@ -7572,9 +9006,9 @@ function fixS66Unguarded(source, opts = {}) {
       undecided.set(node, { node, rule, off, site, writeAttr, outsideAttr, opener: openerOf });
       continue;
     }
-    pushCellEdit(node, rule, off, site.start, site.end, openerOf(type));
+    pushCellEdit(node, rule, off, site.start, site.end, openerOf(tapeType ?? type));
     const litType = node.initExpr?.kind === "lit" ? inferOwnValueType(node.initExpr, null).type : undefined;
-    if (type || litType) twinTypes.set(node, type ?? litType);
+    if (tapeType || type || litType) twinTypes.set(node, tapeType ?? type ?? litType);
   }
 
   // ---- untyped non-literal own values: §66.3 rules 5–10 (O35(d), RULED S462) ----------------------
@@ -7635,6 +9069,26 @@ function fixS66Unguarded(source, opts = {}) {
       if (fin.outside) return fin;
       return fin.undecided ? { type: "int", vars: [name] } : { type: fin.type };
     };
+    // A locked sequence cell whose type is inferred here has its uses read as every other locked one's
+    // (s490-fix-s66-grants-r3 2) — BEFORE any reader's type is taken from it: a refused one leaves `deferred`, so a
+    // declaration reading it is outside the inferable set (`its declaration is not rewritten`), as for a cell the main
+    // pass refused; the types read so far are recomputed without it.
+    {
+      const refusedLocked = [];
+      for (const [node, d] of deferred) {
+        if (d.isLet) continue;
+        const res = finOf(node);
+        const type = res.outside ? null : res.type;
+        if (!(d.cls.sequence || isSequenceType(type))) continue;
+        const g = tapeGrantsFor(node, type, d.writeAttr, false, true);
+        if (g.refused) refusedLocked.push([node, d, g.refused]);
+      }
+      for (const [node, d, why] of refusedLocked) {
+        deferred.delete(node);
+        block(d.rule, d.off, `${LOCKED_SEQ} — not mechanical here: ${why}`);
+      }
+      if (refusedLocked.length > 0) inferred.clear();
+    }
     for (const [node, d] of deferred) {
       const { site, attrToks, isLet, rule, off, cls, writeAttr, outsideAttr } = d;
       const name = node.name;
@@ -8466,7 +9920,7 @@ function fixS66Unguarded(source, opts = {}) {
     const declsChanged = !!(before && after && !badCount && before.decls !== after.decls);
     if (before && after && !badCount && !declsChanged) {
       if (opts.verify !== false) {
-        const ra = compiledReading(filePath, src, opts.auxSources);
+        const ra = compiledReadingOf(src);
         const a = ra?.codes ?? null;
         // S464 ruling: a file that does not compile cannot be verified — "same codes before and
         // after" is vacuous on it (measured S464: unwrap-logic deleted the `${` / `}` lines of a

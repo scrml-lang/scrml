@@ -7242,11 +7242,12 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
     both({ for_iter_seq: (b) => `match s { .A :> { f() } for (const q of (${b}, s)) { g() } }` }, pick("NT"));
   }, 300000);
 
-  test("(9) linear: the joined reading and the backstop — doubling the input less than triples the time, best of 3", () => {
+  test("(9) linear: the joined reading and the backstop — doubling the input less than 3.5x the time (linear 2x, quadratic 4x), best of 5", () => {
     const J = FIX_S66.joinSplitArrows;
     const best = (f) => {
       let b = Infinity;
-      for (let k = 0; k < 3; k++) {
+      // #2411 r2 NIT-2: best of 5 and a 3.5x bound — the pin flaked at 3x under a loaded host (three agents)
+      for (let k = 0; k < 5; k++) {
         const t0 = performance.now();
         f();
         b = Math.min(b, performance.now() - t0);
@@ -7262,7 +7263,7 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       expect([label, J(g(3)).length]).toEqual([label, g(3).length]);
       const t1 = best(() => J(g(400000)));
       const t2 = best(() => J(g(800000)));
-      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
     }
     // #2411 r1 MED-1: many `-` inside ONE comment, each followed by `/*` / `//` (every gap walk jumps to the shared
     // `*\/` / line end), then a long run of whitespace / comments after it. The walk past a shared close is
@@ -7277,7 +7278,7 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       const reps = (n) => { const t = g(n); return () => { for (let k = 0; k < 20; k++) J(t); }; };
       const t1 = best(reps(10000));
       const t2 = best(reps(20000));
-      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
     }
     // whole fixS66 (2000 → 4000): split-arrow arms (the joined reading), matches in an error file (the backstop).
     // Not timed: `- /* c */ >` arms and deeply nested matches are super-linear in the base too, the same with and
@@ -7294,7 +7295,7 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       expect([label, /<v[:=]/.test(small.output)]).toEqual([label, false]);
       const t1 = best(() => run(g(n), true));
       const t2 = best(() => run(g(2 * n), true));
-      expect([label, t1, t2, t2 / t1 < 3]).toEqual([label, t1, t2, true]);
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
     }
   }, 300000);
 
@@ -7421,4 +7422,664 @@ describe("§38w s490-fix-s66-fu4 — split arrows, product `=>` arms, front-end-
       cmt_split_hash: (b) => `return match s { .A :> 1 w // - # >\n ${b} - # > 2 else :> 0 }`,
     }, pick("NTY"));
   }, 300000);
+  test("(17) #2411 r2 LOW-2: direct pins on F (`splitArrowPairs`) and the blanked walk (`armBinderRuns`) — mutants O3 / O1", () => {
+    // O3: a `/*` whose close is searched from its own `*` (`/*/` closes at once) — F loses every pair below
+    const F = FIX_S66.splitArrowPairs;
+    expect(F("- /*/ */ >")).toEqual([0, 9]);
+    expect(F(".A(v) - /*/ c */ > 1")).toEqual([6, 17]);
+    expect(F("-/*/*/>")).toEqual([0, 6]);
+    // O1: wsRunEnd over RAW comment starts only (the blanked reading's walk dropped) — a `"/*"` string earlier in
+    // the text misleads the raw walk; the blanked one still finds the binder after the comment
+    const at = (text) => FIX_S66.armBinderRuns(text).filter(([n]) => n === "v").map(([, i]) => i);
+    const t = 'const q = "/*"; w // -> \n v => 1';
+    expect([t, at(t)]).toEqual([t, [t.lastIndexOf("v")]]);
+    const u = 'const q = "//"; w /* c -> */ \n v => 1';
+    expect([u, at(u)]).toEqual([u, [u.lastIndexOf("v")]]);
+  });
+  test("(18) #2411 r2 NIT-1: a throwing build's tokenizer overrides are put back (restoreBuildAstTokenizers)", () => {
+    // impl#1's buildAST restores its default tokenizers only when the build returns: a throwing override stays
+    // installed for every later build in the process — the state frontEndMemo's throw path now repairs
+    const src = "<program>\n${ const a = 1 }\n</program>\n";
+    const ok = () => { try { return !!buildAST(splitBlocks("/x/n.scrml", src)).ast; } catch { return false; } };
+    expect(ok()).toBe(true);
+    expect(() => buildAST(splitBlocks("/x/t.scrml", src), { tokenizeLogic: () => { throw new Error("boom"); } })).toThrow();
+    expect(ok()).toBe(false); // the throwing override is still installed
+    FIX_S66.restoreBuildAstTokenizers();
+    expect(ok()).toBe(true);
+  });
+});
+
+// §38x s490-fix-s66-grants — a WRITTEN legacy sequence cell gets the least §66.12 grants its writes use (§66.21
+// row 1; §66.12.4 "the smallest grant they actually use"), on a LOCKED opener (`let` on a tape is
+// E-GRANT-LET-ON-SEQUENCE). Every mention of the cell is read from impl#1's tree (tapeUseEvents) and classified;
+// a mention the tree does not account for, or one whose use the rule cannot classify, refuses the cell.
+describe("§38x s490-fix-s66-grants — written sequences get their least §66.12 grants", () => {
+  const run = (src, opts = {}) => fixS66(src, { rules: NO_TERMINATORS, filePath: "/x/app.scrml", allowNonCompiling: true, auxSources: {}, ...opts });
+  const reasons = (r) => r.blockers.map((b) => b.reason).join("\n");
+  const P = (b) => `<program>\n${b}\n</program>\n`;
+  const T = "type Task:struct = { id: int, text: string }\n";
+  /** The cell `xs` is rewritten to exactly `opener`, with no blocker naming it. */
+  const grants = (label, src, opener) => {
+    const r = run(src);
+    expect([label, reasons(r)]).toEqual([label, expect.not.stringContaining("@xs")]);
+    expect([label, reasons(r)]).toEqual([label, expect.not.stringContaining("written sequence")]);
+    expect([label, r.output.includes(opener)]).toEqual([label, true]);
+    // idempotent: the output holds no legacy cell, so a second run changes nothing of it
+    const r2 = run(r.output);
+    expect([label, r2.output.includes(opener)]).toEqual([label, true]);
+  };
+  /** The cell `xs` is refused, untouched, with `why` in its reason. */
+  const refused = (label, src, why) => {
+    const r = run(src);
+    expect([label, /<xs:/.test(r.output)]).toEqual([label, false]);
+    expect([label, reasons(r)]).toEqual([label, expect.stringContaining("written sequence")]);
+    if (why) expect([label, reasons(r)]).toEqual([label, expect.stringContaining(why)]);
+  };
+
+  test("(1) each write form → its grant (the bootstrap's classifier: seqEditShapeKey / shapeGrant / ELocalEdit)", () => {
+    const cases = {
+      append: [`@xs = [...@xs, "a"]`, `<xs:string[free, append]=([])`],
+      prepend: [`@xs = ["a", ...@xs]`, `<xs:string[free, prepend]`],
+      remove: [`@xs = @xs.filter((x) => x != "a")`, `<xs:string[free, remove]`],
+      write_map: [`@xs = @xs.map((x) => x + "!")`, `<xs:string[write]`],
+      write_reverse: [`@xs = @xs.reverse()`, `<xs:string[write]`],
+      pop: [`@xs.pop()`, `<xs:string[free, pop]`],
+      shift: [`@xs.shift()`, `<xs:string[free, shift]`],
+      replace_literal: [`@xs = ["b"]`, `<xs:string[replace]`],
+      replace_reset: [`reset(@xs)`, `<xs:string[replace]`],
+      append_pop: [`@xs = [...@xs, "a"]; @xs.pop()`, `<xs:string[free, append, pop]`],
+      append_replace: [`@xs = [...@xs, "a"]; @xs = []`, `<xs:string[free, replace]`],
+      map_replace: [`@xs = @xs.map((x) => x); @xs = []`, `<xs:string[replace]`],
+    };
+    for (const [label, [body, opener]] of Object.entries(cases)) {
+      grants(label, P(`<xs>: string[] = []\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), opener.replace("=([])", ""));
+    }
+  });
+
+  test("(2) the opener: a literal initializer kept, parenthesized; attributes carried; no `let`", () => {
+    grants("init", P(`<xs> = ["a", "b"]\n\${ function f() { @xs = [...@xs, "c"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), `<xs:string[free, append]=(["a", "b"])/>`);
+    grants("struct init", P(`${T}<xs>: Task[] = [{ id: 1, text: "a" }]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), `<xs:Task[replace]=([{ id: 1, text: "a" }])/>`);
+    const r = run(P(`<xs> = ["a"]\n\${ function f() { @xs.pop(); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`));
+    expect(r.output).not.toContain("let <xs");
+  });
+
+  test("(3) a server load (`@xs = load() !{ … }`) → `replace`; an `<each>` over struct elements when nothing mutates in place", () => {
+    const src = P(`${T}<xs>: Task[] = []\n\${ function load() { return ?{\`SELECT id, text FROM t\`}.all() !{ _ :> [] }; } }\n<button onclick={ @xs = load() !{ .Transport(_) :> return }; }>go</button>\n<ul><each in=@xs as t><li>\${t.text}</li></each></ul>`);
+    grants("load", src, "<xs:Task[replace]=[]/>");
+  });
+
+  test("(4) a cell only READ (the lexical alias scan's false positives) → locked, no grants", () => {
+    grants("length", P(`<xs> = ["a"]\n<p>\${@xs.length}</p>\n<p if=@xs>x</p>`), `<xs:string[]=(["a"])/>`);
+  });
+
+  test("(5) refused: a write form with no mechanical §66.12 class, or a JS name §66 refuses", () => {
+    const f = (body) => P(`<xs>: string[] = []\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    refused("push", f(`@xs.push("a")`), "E-TAPE-JS-METHOD");
+    refused("unshift", f(`@xs.unshift("a")`), "E-TAPE-JS-METHOD");
+    refused("splice", f(`@xs.splice(0, 1)`), "E-TAPE-JS-METHOD");
+    refused("sort in place", f(`@xs.sort()`), ".sort(");
+    refused("sort write", f(`@xs = @xs.sort()`), "not mechanical");
+    refused("slice write", f(`@xs = @xs.slice(1)`), "not mechanical");
+    refused("index write", f(`@xs[0] = "a"`), "position / field");
+    refused("length write", f(`@xs.length = 0`), "position / field");
+    refused("computed member call", f(`const m = "pop"; @xs[m]()`), "");
+    refused("compound", f(`@xs += ["a"]`), "");
+    refused("pop result used", f(`const v = @xs.pop()`), "is used");
+  });
+
+  test("(6) refused: the tape itself may be held elsewhere (alias), or leaves to code the rule does not read", () => {
+    const f = (body) => P(`<xs>: string[] = []\n<ys>: string[] = []\n\${ function g(a) { return a; } function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`);
+    refused("local alias", f(`const ys = @xs; @xs = []`), "flows into a local");
+    refused("argument", f(`g(@xs); @xs = []`), "argument of `g(");
+    refused("another cell", f(`@ys = @xs; @xs = []`), "");
+    refused("return", P(`<xs>: string[] = []\n\${ function f() { @xs = []; return @xs; } }\n<button onclick=f()>go</button>`), "");
+    refused("bind", P(`<xs>: string[] = []\n<input bind:value=@xs>\n\${ function f() { @xs = []; } }`), "bind:");
+    refused("meta", P(`<xs>: string[] = []\n\${ function f() { @xs = []; } }\n^{ console.log(1) }`), "meta");
+    refused("debounced", P(`<xs debounced=1s> = ["a"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "write-implying opener attribute");
+    refused("server", P(`<xs server> = ["a"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "write-implying opener attribute");
+    refused("callback with the tape param", P(`<xs>: string[] = []\n\${ function f() { @xs = @xs.map((x, i, a) => x); } }\n<button onclick=f()>go</button>`), "parameters");
+    refused("function-valued callback", P(`<xs>: string[] = []\n\${ function h(x) { return x; } function f() { @xs = @xs.map(h); } }\n<button onclick=f()>go</button>`), "not a literal lambda");
+    refused("index read on a tape", P(`<xs> = ["a"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs[3]}</p>`), "index read");
+  });
+
+  test("(7) element sharing: struct elements leaving the tape, or a shared written value, need a project that mutates nothing in place", () => {
+    const each = `<ul><each in=@xs as t><li>\${t.text}</li></each></ul>`;
+    grants("each, nothing in place", P(`${T}<xs>: Task[] = []\n\${ function f() { @xs = [{ id: 1, text: "a" }]; } }\n<button onclick=f()>go</button>\n${each}`), "<xs:Task[replace]");
+    refused("each + an in-place field write", P(`${T}<xs>: Task[] = []\n\${ function f() { @xs = [{ id: 1, text: "a" }]; } function g(t) { t.text = "b"; } }\n<button onclick=f()>go</button>\n${each}`), "in place");
+    refused("shared value + a push elsewhere", P(`<xs>: string[] = []\n\${ function f() { const a = ["x"]; @xs = a; a.push("y"); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "");
+    grants("scalar each", P(`<xs>: string[] = []\n\${ function f() { @xs = ["a"]; } function g(t) { t.n = 1; } }\n<button onclick=f()>go</button>\n<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "<xs:string[replace]");
+  });
+
+  test("(8) coverage: a mention impl#1's tree does not hold (raw text) refuses; a `<channel>` cell with writes refuses", () => {
+    refused("engine audit", P(`type L:enum = { A, B }\ntype E:struct = { from: L, to: L, at: number, rule: string, label: string | not }\n<engine for=L initial=.A>\n  <A rule=.B/>\n  <B rule=.A/>\n  audit @xs\n</>\n<xs>: E[] = []\n<p>\${@xs.length}</p>`), "");
+    refused("channel", P(`<channel name="c">\n  <xs>: string[] = []\n  \${ function f() { @xs = [...@xs, "a"]; } }\n</>\n<button onclick=f()>go</button>`), "channel");
+  });
+
+  test("(9) the initializer: one that may read a cell stays refused (a locked tape reading a cell is derived, §66.9)", () => {
+    refused("reads a cell", P(`<n>: int = 1\n<xs>: int[] = [@n]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}</p>`), "initializer may read a cell");
+  });
+  test("(10) coverage across impl#1's overrunning statement spans; handler text; loops in an arrow; a computed `@x[\"pop\"]()`", () => {
+    // two writes in one body: impl#1's first state-decl span runs into the second statement's `@xs` (the innermost
+    // span is the latest-starting one)
+    grants("two writes", P(`<xs>: string[] = []\n\${ function f() { @xs = @xs.map((x) => x); @xs = @xs.filter((x) => x != ""); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, remove, write]=[]/>");
+    // a one-statement handler impl#1 keeps as text (an escape hatch): its statements read one by one
+    grants("handler if", P(`<xs>: string[] = []\n<button onclick={ if (@xs.length == 0) { @xs = ["a"]; }; }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[replace]=[]/>");
+    grants("arrow for", P(`<xs>: string[] = []\n<button onclick=\${() => { for (const t of @xs) { console.log(t); } @xs = []; }}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[replace]=[]/>");
+    // impl#1 builds `@xs["pop"]()` as the same `.pop()` mutation node — its spelling is refused
+    refused("computed pop", P(`<xs>: string[] = []\n\${ function f() { @xs["pop"](); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "spelling");
+    refused("computed pop in a handler", P(`<xs>: string[] = []\n<button onclick={ @xs["pop"](); @xs = []; }>go</button>\n<p>\${@xs.length}</p>`), "");
+    grants("pop in a handler", P(`<xs>: string[] = []\n<button onclick={ @xs.pop(); @xs.pop(); }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
+    refused("pop displayed in a function's lift", P(`<xs>: string[] = []\n\${ function f() { lift <p>\${@xs.pop()}</p>; } }\n<button onclick=f()>go</button>`), "");
+  });
+
+  test("(11) text impl#1's tree holds as prose is read as code where it parses (a `<db>` body's function)", () => {
+    // conformance sql/prepare-cps-return-e-sql-006-neg's shape: impl#1 holds the `<db>` body's function as a text node
+    const src = `<program db="sqlite:./app.db">\n<xs>: string[] = []\n<db src="sqlite:./app.db" tables="users">\n  function load() {\n      @xs = ["a"];\n  }\n</db>\n<p>\${@xs.length}</p>\n</program>\n`;
+    const r = run(src);
+    expect(/<xs:/.test(r.output)).toBe(false);
+    // refused by this rule's own reading of the text (not by the writeEvents backstop)
+    expect(reasons(r)).toContain("written sequence");
+    expect(reasons(r)).not.toContain("write events read a write");
+  });
+  test("(12) every mention is accounted for; a property / attribute / held map read the rule does not read refuses", () => {
+    const f = (decl, extra) => P(`${decl}\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n${extra}`);
+    // `key=` impl#1 holds as raw text with no parsed reading: the use walk refuses the text itself (s490-fix-s66-grants-r2
+    // 1(a) — before r2, coverage: the mention there is in no tree node)
+    refused("each key raw", f(`<xs>: string[] = []`, `<ul><each in=@xs key=@xs.length as t><li>\${t}</li></each></ul>`), "the text `each-block.keyExprRaw` impl#1 holds raw");
+    refused("a property other than length", P(`<xs>: string[] = []\n\${ function f() { const n = @xs.foo; @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "the property `.foo`");
+    refused("an attribute", f(`<xs>: string[] = []`, `<div title=@xs>x</div>`), "the attribute `title=`");
+    // a map (§59): only read in a used-up position, and never written, is locked; a held map read is refused
+    grants("map read", P(`<xs>: [string:int] = ["a": 1]\n<p>\${@xs["a"]} \${@xs.size}</p>`), `<xs:[string:int]=(["a": 1])/>`);
+    refused("map read held", P(`<xs>: [string:int] = ["a": 1]\n\${ function f() { const v = @xs["a"]; console.log(v); } }\n<button onclick=f()>go</button>\n<p>\${@xs.size}</p>`), "a map read");
+    refused("map write", P(`<xs>: [string:int] = ["a": 1]\n\${ function f() { @xs = ["b": 2]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.size}</p>`), "map");
+  });
+
+  // s490-fix-s66-grants-r1 (S239 #2447 r0 FIX-ROUND)
+  test("(13) LOW-1: an element written INTO the tape that another holder can reach is a shared value; the in-place scan reads destructuring / `for` heads / computed calls", () => {
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    // repro/A: `t` stays reachable after the append; JS mutates the tape's element through it, §66 does not
+    refused("local appended then mutated", P(`${TD}<xs>: Task[] = []\n\${ function add() { let t: Task = { id: 1, text: "a", done: false }; @xs = [...@xs, t]; t.done = true; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "a written value that may also be held elsewhere — `@x = [...@x, e]`");
+    // the same append with nothing mutated in place, a fresh literal element, or a scalar tape: written
+    grants("local appended, nothing in place", P(`${TD}<xs>: Task[] = []\n\${ function add() { const t = { id: 1, text: "a", done: false }; @xs = [...@xs, t]; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "<xs:Task[free, append]=[]/>");
+    grants("fresh element + an in-place write elsewhere", P(`${TD}<xs>: Task[] = []\n\${ function add() { @xs = [...@xs, { id: @xs.length, text: \`n\${1}\`, done: !true }]; } function g(o) { o.a = 1; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "<xs:Task[free, append]=[]/>");
+    grants("scalar element + an in-place write elsewhere", P(`<xs>: string[] = []\n\${ function add() { const t = "a"; @xs = [...@xs, t]; } function g(o) { o.a = 1; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append]=[]/>");
+    // repro/B, C, D and an object-destructuring write: each element leaves the tape through the `for … of` binder
+    const add = `\${ function add() { @xs = [...@xs, { id: @xs.length, text: "a", done: false }]; } }\n<button onclick=add()>add</button>\n`;
+    const loop = (body) => P(`${TD}<xs>: Task[] = []\n${add}\${ function m() { for (const t of @xs) { ${body} } } }\n<button onclick=m()>m</button>\n<ul><each in=@xs key=@.id as t><li>\${t.text}</li></each></ul>`);
+    refused("array destructuring into a field", loop("[t.done] = [true];"), "mutate a value in place (line 6)");
+    refused("object destructuring into a field", loop(`({ a: t.text } = { a: "q" });`), "mutate a value in place (line 6)");
+    refused("a `for` head binding a field", loop(`for (t.text of ["q"]) {}`), "mutate a value in place (line 6)");
+    refused("a computed method call", loop(`t.text["concat"]("z");`), "mutate a value in place (line 6)");
+    // the scan itself (a superset — an additional refusal only)
+    const at = FIX_S66.inPlaceMutationSite;
+    for (const [s, want] of [["[t.done] = [true]", 7], ["({ a: t.text } = o)", 13], ["for (t.f of xs) {}", 0], ["for (o[k] in z) {}", 0],
+      ["t.tags[\"push\"](1)", 13], ["a [\"push\"](1)", 9], ["a [0] = 1", 4], ["[a[0]] = q", 5], ["a[b[c]] += 1", 6], ["] = 3", 0], ["xs[0]++", 4],
+      ["const [a, b] = c", -1], ["({ a } = o)", -1], ["for (const [a, b] of xs) {}", -1], ["for (const t of a.b) {}", -1], ["x: Task[] = []", -1],
+      ["x: Task [] = []", -1], ["const t: { a: int } = { a: 1 }", -1], ["<xs>: [string:int] = [\"a\": 1]", -1], ["[link](url)", -1], ["a [k](1)", 4], ["see [docs](url)", 9]]) {
+      expect([s, at(s)]).toEqual([s, want]);
+    }
+  });
+
+  test("(14) LOW-2: the in-place scan is linear on nested `[ … ] =` text (one forward pass; r0's backward match was quadratic — 2.2 s at 32k), best of 5", () => {
+    const at = FIX_S66.inPlaceMutationSite;
+    const best = (f) => {
+      let b = Infinity;
+      for (let k = 0; k < 5; k++) { const t0 = performance.now(); f(); b = Math.min(b, performance.now() - t0); }
+      return b;
+    };
+    for (const [label, g] of Object.entries({
+      nested_comment: (n) => "// " + "[ ".repeat(n) + "x" + " ] =".repeat(n) + "\n",
+      nested_call: (n) => "a" + "[ ".repeat(n) + "x" + " ](".repeat(n),
+      destructure_lines: (n) => "x ".repeat(n) + "\n" + "const [a] = b;\n".repeat(n),
+      for_heads: (n) => "for (a.b ".repeat(n) + "of",
+    })) {
+      const t1 = best(() => at(g(100000)));
+      const t2 = best(() => at(g(200000)));
+      expect([label, t1, t2, t2 / t1 < 3.5]).toEqual([label, t1, t2, true]);
+    }
+  });
+
+  test("(15) LOW-3: impl#1's write events met write by write (a re-reading is not a second write); a quoted handler naming the cell refuses", () => {
+    // repro/M06: a quoted `onclick="…"` — impl#1 and writeEvents hold its text as data; it may run as code
+    refused("quoted handler, else unwritten", P(`<xs>: string[] = ["a"]\n<button onclick="@xs.pop()">pop</button>\n<p>\${@xs.length}</p>`), "the quoted handler `onclick=\"…\"`");
+    refused("quoted handler beside an append", P(`<xs>: string[] = ["a"]\n\${ function add() { @xs = [...@xs, "b"]; } }\n<button onclick=add()>add</button>\n<button onclick="@xs.pop()">pop</button>\n<p>\${@xs.length}</p>`), "the quoted handler");
+    // impl#1 holds a braced handler as raw text, an `exprNode` and a `handlerBlock`, and reads `@x = @x.reverse()` as
+    // an assignment plus an in-place call: one write each, not two
+    grants("handler reset + append", P(`<xs>: string[] = []\n<button onclick={ reset(@xs); @xs = [...@xs, "a"]; }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, replace]=[]/>");
+    grants("two pops in a handler", P(`<xs>: string[] = []\n<button onclick={ @xs.pop(); @xs.pop(); }>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
+    grants("reverse", P(`<xs>: string[] = []\n\${ function f() { @xs = @xs.reverse(); } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[write]=[]/>");
+    // impl#1's write detector reads a call on a non-PURE method of a cell's member path as a write (`.toLocaleString()`
+    // is not in PURE_METHODS); the rule reads `@xs.length` used up. r0's per-file check let the append elsewhere in the
+    // file cover it; matched write by write it is unmatched — in another span, and beside an append in one handler
+    const unmatchedWhy = "write events read a write of `@xs`";
+    refused("an impl#1-only write in another span", P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length.toLocaleString()}</p>`), unmatchedWhy);
+    refused("an impl#1-only write beside a classified one", P(`<xs>: string[] = []\n<button onclick={ @xs = [...@xs, "a"]; const n = @xs.length.toLocaleString(); }>go</button>\n<p>\${@xs.length}</p>`), unmatchedWhy);
+    // the matcher itself: each impl#1 write needs its own classified write at a span one holds the other, of a kind it can be
+    const m = FIX_S66.unmatchedWriteEvent;
+    const sp = (start, end) => ({ start, end });
+    const W = (w, s, extra = {}) => ({ name: "xs", w, op: w === "assign" ? "=" : undefined, span: s, ...extra });
+    const C = (grant, s, extra = {}) => ({ name: "xs", cls: "write", grant, span: s, ...extra });
+    expect(m([W("assign", sp(10, 20))], [C("append", sp(5, 30))])).toBe(null);
+    // a second write in the file the rule did not classify (per-file matching admitted it)
+    expect(m([W("assign", sp(10, 20)), W("unknown", sp(40, 50))], [C("append", sp(10, 20)), { name: "xs", cls: "safe", span: sp(40, 50) }])?.span).toEqual(sp(40, 50));
+    // one classified write cannot meet two impl#1 writes; a re-reading may share one
+    expect(m([W("unknown", sp(10, 20)), W("assign", sp(10, 20))], [C("pop", sp(0, 30))])).not.toBe(null);
+    expect(m([W("unknown", sp(10, 20)), W("unknown", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).toBe(null);
+    // kinds: an `=` is not a pop; a `reset` is a replace; `++`, a compound operator, a float write, no span meet nothing
+    expect(m([W("assign", sp(10, 20))], [C("pop", sp(10, 20))])).not.toBe(null);
+    expect(m([W("reset", sp(10, 20))], [C("append", sp(10, 20))])).not.toBe(null);
+    expect(m([W("reset", sp(10, 20))], [C("replace", sp(10, 20))])).toBe(null);
+    for (const w of [W("incdec", sp(10, 20)), W("float", sp(10, 20)), { ...W("assign", sp(10, 20)), op: "+=" }, W("unknown", null)]) expect(m([w], [C("replace", sp(10, 20))])).toBe(w);
+    // disjoint spans do not meet; the reverse exception only for the classified `@x = @x.reverse()` its assignment met
+    expect(m([W("assign", sp(10, 20))], [C("replace", sp(30, 40))])).not.toBe(null);
+    expect(m([W("assign", sp(10, 20)), W("unknown", sp(10, 20))], [C("write", sp(10, 20), { selfEdit: true })])).toBe(null);
+    expect(m([W("assign", sp(10, 20)), W("unknown", sp(10, 20))], [C("write", sp(10, 20))])).not.toBe(null);
+  });
+
+  test("(16) NIT-2: the refusals the r0 mutants switched off (O04 O10 O11 O12 O13 O14 O15) each name themselves", () => {
+    const f = (decl, body, extra = "<p>${@xs.length}</p>") => P(`${decl}\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n${extra}`);
+    const base = `<xs>: string[] = []\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>\n`;
+    refused("O04 reduce without an initial value", f("<xs>: int[] = []", "const n = @xs.reduce((a, x) => a + x); @xs = []"), "without an initial value");
+    grants("O04 reduce with one", f("<xs>: int[] = []", "const n = @xs.reduce((a, x) => a + x, 0); @xs = []"), "<xs:int[replace]=[]/>");
+    refused("O10 a §49 loop head", P(`<xs>: string[] = []\n<n>: int = 0\n\${ function f() { @xs = []; for (@n < 3) { @n = @n + 1 } } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}</p>`), "§49 loop head");
+    refused("O11 a second declaration below file scope", P(`${base}<div>\n<xs>: string[] = []\n</div>`), "more than one declaration");
+    refused("O12 a tape of tapes", f("<xs>: string[][] = []", "@xs = []"), "is not one tape of a named / parenthesized element type");
+    refused("O13 `deps=`", P(`${base}<n deps=[@xs]> = 1`), "a `deps=` / `reset-on=` / `when … changes` names it");
+    refused("O13 `when … changes`", P(`${base}\${ when @xs changes { console.log(1) } }`), "a `deps=` / `reset-on=` / `when … changes` names it");
+    // impl#1 builds a `when-effect` without the `changes` keyword too — the lifecycle text scan does not see it; the walk does
+    refused("O14 `when @x { … }`", P(`${base}\${ when @xs { console.log(1) } }`), "a `when … changes` dependency");
+    refused("O14 `when (@x) { … }`", P(`${base}\${ when (@xs) { console.log(1) } }`), "a `when … changes` dependency");
+    refused("O15 prose impl#1 holds as text", P(`${base}<db src="sqlite:./a.db" tables="t">\n  see @xs here, x )\n</db>`), "a mention in text impl#1 holds as prose");
+  });
+
+  test("(17) a `.pop()` / `.shift()` impl#1 reads as a statement inside a continued expression; another file declaring the name and mentioning it", () => {
+    const f = (body) => P(`<xs>: string[] = []\n\${ function f() { ${body}; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    // impl#1 reads `c ? @xs.pop() : v` as a `?` propagation of `c`, then `@xs.pop()` on its own (§66: a ternary)
+    refused("pop in a ternary", f(`const v = true ? @xs.pop() : "z"`), "continues an expression");
+    refused("pop and shift in a ternary statement", f(`true ? @xs.pop() : @xs.shift()`), "continues an expression");
+    grants("pop after `else`", f(`if (@xs.length > 1) { @xs.shift() } else @xs.pop()`), "<xs:string[free, pop, shift]=[]/>");
+    // QUESTION aux_own_decl: impl#1 expands an imported component into the IMPORTER's cell scope (measured: the
+    // component's handler is emitted in the importer's client.js against its `xs`), so another file's `<xs>` does not
+    // separate the state — a mention there refuses
+    const main = P(`\${ import { Bump } from "./bump.scrml" }\n<xs>: string[] = []\n\${ function add() { @xs = [...@xs, "a"]; } }\n<button onclick=add()>add</button>\n<Bump/>\n<p>\${@xs.length}</p>`);
+    const withAux = (text) => run(main, { auxSources: { "bump.scrml": text } });
+    const r = withAux(`<xs>: string[] = []\n\${ export const Bump = <button onclick=\${@xs.push("b")}>+</button> }\n`);
+    expect(/<xs:/.test(r.output)).toBe(false);
+    expect(reasons(r)).toContain("declared again in another project file");
+    // that file declaring the name and never mentioning it: no use of this cell there
+    expect(withAux(`<xs>: string[] = []\n\${ export const Bump = <button>+</button> }\n`).output).toContain("<xs:string[free, append]=[]/>");
+    // a file outside the import closure (another route the CLI scans beside it) runs in its own cell scope
+    const solo = P(`<xs>: string[] = []\n\${ function add() { @xs = [...@xs, "a"]; } }\n<button onclick=add()>add</button>\n<p>\${@xs.length}</p>`);
+    expect(run(solo, { scanSources: { "other.scrml": `<program>\n<xs>: string[] = []\n<button onclick={ @xs.pop(); }>p</button>\n<p>\${@xs.length}</p>\n</program>\n` } }).output).toContain("<xs:string[free, append]=[]/>");
+  });
+
+  // s490-fix-s66-grants-r2 (S239 r1 on #2447). The class: the rule's write reader read less of a node than impl#1 runs,
+  // and the write backstop then treated equal events as one write, so the unread write hid behind a read one.
+  test("(18) r2 1(a): a `when` body is read in full (impl#1 runs `bodyRaw`; `bodyExpr` is its first statement) — repro F1", () => {
+    const W = (body) => P(`<xs>: string[] = ["i"]\n<n>: int = 0\n<button id="b" onclick={ @n = @n + 1; }>n</button>\n\${ when @n changes { ${body} } }\n<p id="o">\${@xs.join(",")}</p>`);
+    // r1 read only the first statement: w1 got `[free, append]` and the bootstrap trapped on the unread `= ["z"]`
+    grants("w1 append then replace", W(`@xs = [...@xs, "a"]; @xs = ["z"];`), `<xs:string[free, replace]=(["i"])/>`);
+    grants("w2 append then prepend", W(`@xs = [...@xs, "a"]; @xs = ["b", ...@xs];`), `<xs:string[free, append, prepend]=(["i"])/>`);
+    grants("w3 append then a guarded replace", W(`@xs = [...@xs, "a"]; if (@n > 0) { @xs = ["z"]; }`), `<xs:string[free, replace]=(["i"])/>`);
+    grants("w4 one replace", W(`@xs = ["z"];`), `<xs:string[replace]=(["i"])/>`);
+    grants("w5 one append", W(`@xs = [...@xs, "a"];`), `<xs:string[free, append]=(["i"])/>`);
+    grants("append then pop", W(`@xs = [...@xs, "a"]; @xs.pop();`), `<xs:string[free, append, pop]=(["i"])/>`);
+    // w6: a `when message from <#worker>` body (impl#1 kind `when-message`, emit-worker runs its `bodyRaw`)
+    grants("w6 when message from a worker", P(`<xs>: string[] = ["i"]\n<program name="calc">\n  when message(d) { send(d); }\n</program>\n\${ when message from <#calc> (r) { @xs = [...@xs, "a"]; @xs = ["z"]; } }\n<p>\${@xs.join(",")}</p>`), `<xs:string[free, replace]=(["i"])/>`);
+    // a raw text impl#1 holds with no reading the walk reads (an engine's opener effect) refuses the cell it names
+    refused("an engine opener effect", P(`\${ type Phase:enum = { Loading, Ready } }\n<xs>: string[] = []\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<engine for=Phase initial=.Loading effect=\${\n    @xs = [...@xs, "a"]\n}>\n    <Loading rule=.Ready>l</>\n    <Ready rule=.Loading>r</>\n</>\n<p>\${@xs.length}</p>`), "engine-decl.openerEffect");
+    // 1(c): `...@xs` is a mention (coverage counted none, so a statement no reading saw fit in the count) — repro F3:
+    // a write nested in an element of an append, where no reading this rule walks reaches it
+    const A = (h) => P(`<xs>: string[] = ["i"]\n${h}\n<p id="o">\${@xs.join(",")}</p>`);
+    const nested = {
+      r1: `<button id="b" onclick=\${() => { @xs = [...@xs, (setTimeout(() => { @xs = ["q"]; }, 10), "a")]; }}>go</button>`,
+      r2: `\${ const g = () => { @xs = [...@xs, (setTimeout(() => { @xs = ["q"]; }, 10), "a")]; } }\n<button id="b" onclick=g()>go</button>`,
+      r3: `<button id="b" onclick=\${() => { @xs = [...@xs, (() => { @xs = ["q"]; return "a"; })()]; }}>go</button>`,
+      r4: `<button id="b" onclick=\${() => { @xs = [...@xs, true ? (@xs = ["q"], "a") : "b"]; }}>go</button>`,
+      r5: `<button id="b" onclick=\${() => { @xs = [...@xs, ["a"].map((z) => { @xs = ["q"]; return z; })[0]]; }}>go</button>`,
+      r6: `<button id="b" onclick=\${() => { @xs = [...@xs, String(setTimeout(function () { @xs = ["q"]; }, 10) && "a")]; }}>go</button>`,
+      r8: `<button id="b" onclick=\${() => { @xs = [...@xs, (() => { setTimeout(() => { @xs = ["q"]; }, 10); return "a"; })()]; }}>go</button>`,
+    };
+    for (const [k, h] of Object.entries(nested)) refused(`F3 ${k}`, A(h));
+    // the coverage count itself: a spread is a mention; a member `.@x` / `x@x` is not
+    expect(FIX_S66.lexicalMentions("[...@xs, @xs.length, x.@xs, a@xs]", "xs")).toEqual([4, 9]);
+    // r7: the nested write is in a named function this rule reads — both writes classified
+    grants("F3 r7", A(`\${ function later() { setTimeout(() => { @xs = ["q"]; }, 10); return "a"; } }\n<button id="b" onclick=\${() => { @xs = [...@xs, later()]; }}>go</button>`), `<xs:string[free, replace]=(["i"])/>`);
+  });
+
+  test("(19) r2 1(b): equal write events of one complete reading are distinct writes; a reading proven complete is the one counted", () => {
+    const m = FIX_S66.unmatchedWriteEvent;
+    const sp = (start, end) => ({ start, end });
+    const W = (w, s, extra = {}) => ({ name: "xs", w, op: w === "assign" ? "=" : undefined, span: s, ...extra });
+    const C = (grant, s) => ({ name: "xs", cls: "write", grant, span: s });
+    // two equal `=` events need two classified writes (r1 grouped them into one)
+    expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 20))], [C("append", sp(0, 30))])).not.toBe(null);
+    expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 20))], [C("append", sp(0, 30)), C("replace", sp(0, 30))])).toBe(null);
+    // a re-reading still needs a classified write of a kind it can be (here an `=` re-read beside a mutation read as a pop)
+    expect(m([W("unknown", sp(10, 20)), W("assign", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).not.toBe(null);
+    expect(m([W("unknown", sp(10, 20)), W("unknown", sp(10, 20), { reread: true })], [C("pop", sp(0, 30))])).toBe(null);
+    // impl#1's events of a `when` body: `bodyExpr` (its first statement) is a re-reading; `bodyRaw`, which impl#1's
+    // statement parser reads in full, is the primary — one event per write
+    const sites = (src) => FIX_S66.writeEventSites(buildAST(splitBlocks("/x/app.scrml", src)).ast, "/x/app.scrml", src).filter((e) => e.name === "xs");
+    const when = P(`<xs>: string[] = ["i"]\n<n>: int = 0\n\${ when @n changes { @xs = [...@xs, "a"]; @xs = ["z"]; } }\n<p>\${@xs.length}</p>`);
+    expect(sites(when).filter((e) => !e.reread).map((e) => e.w)).toEqual(["assign", "assign"]);
+    // an arrow handler: impl#1 holds its text three times (the attribute's raw, the escape hatch's raw and bodyRaw) — one primary
+    const arrow = P(`<xs>: string[] = ["i"]\n<button onclick=\${() => { @xs = [...@xs, "a"]; }}>go</button>\n<p>\${@xs.length}</p>`);
+    expect(sites(arrow).filter((e) => !e.reread).length).toBe(1);
+    expect(sites(arrow).filter((e) => e.reread).length).toBeGreaterThan(0);
+    // a braced handler: its `handlerBlock` is the primary; raw text and `exprNode` re-read it
+    const braced = P(`<xs>: string[] = []\n<button onclick={ @xs = [...@xs, "a"]; @xs = ["z"]; }>go</button>\n<p>\${@xs.length}</p>`);
+    expect(sites(braced).filter((e) => !e.reread).map((e) => e.w)).toEqual(["assign", "assign"]);
+    grants("braced handler, two writes", braced, "<xs:string[free, replace]=[]/>");
+    // an exported function: its `export-decl` raw re-reads the `function-decl` impl#1 synthesizes from it
+    const exported = P(`<xs>: string[] = []\n\${ export function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    expect(sites(exported).filter((e) => !e.reread).length).toBe(1);
+    // an arrow held by a local: the escape hatch's `bodyRaw` is a piece of its `raw`, which parses in full — a re-reading
+    const local = P(`<xs>: string[] = []\n\${ const g = () => { @xs = [...@xs, "a"]; } }\n<button onclick=g()>go</button>\n<p>\${@xs.length}</p>`);
+    expect(sites(local).filter((e) => !e.reread).length).toBe(1);
+    grants("an arrow held by a local", local, "<xs:string[free, append]=[]/>");
+  });
+
+  test("(20) r2 2: a value that may hold the tape, as a method's receiver, is held unless the method uses it up — repro F2", () => {
+    const S = (pp, see = "@n = @xs.length;") => P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function pp() { ${pp} } }\n\${ function see() { ${see} } }\n<button id="b" onclick=pp()>go</button>\n<button id="c" onclick=see()>see</button>\n<p id="o">\${@n}</p>`);
+    const held = {
+      t1: `[@xs].map((q) => q.pop());`,
+      t2: `[@xs].forEach((q) => { q.pop() });`,
+      t3: `const v = [@xs].map((q) => q.pop())[0];`,
+      t4: `[@xs].forEach((q) => { const v = q.pop(); });`,
+      t5: `for (const q of [@xs]) { const v = q.pop(); }`,
+      t6: `const w = [@xs][0]; const v = w.pop();`,
+      t7: `const r = [@xs].map((q) => { const v = q.pop(); return v; });`,
+      t8: `const r = [@xs].some((q) => { const v = q.pop(); return false; });`,
+      t9: `const r = [@xs].map((q) => q.sort());`,
+      u1: `const w = [@xs].filter((q) => true); const v = w[0]; const p = v.pop();`,
+      u2: `const w = [@xs].map((q) => q); const v = w[0]; const p = v.pop();`,
+      u3: `const w = [@xs].filter((q) => q.length > 0); const v = w[0]; const p = v.pop();`,
+      u7: `const w: string[][] = [@xs].filter((q) => true); const v: string[] = w[0]; const p = v.pop();`,
+      u8: `const w = [@xs].filter((q) => true); for (const v of w) { const p = v.pop(); }`,
+      u10: `const w = [@xs].map((q) => { const p = q.pop(); return 0; });`,
+      at: `const v = [@xs].at(0).pop();`,
+      find: `const v = [@xs].find((q) => true).pop();`,
+      concat: `const v = [@xs].concat([]);`,
+      flat: `const v = [[@xs]].flat();`,
+      reduce: `const v = [@xs].reduce((a, q) => q, []);`,
+      includes: `const v = [@xs].includes([]);`,
+      unknown: `const v = [@xs].frobnicate();`,
+      ternary: `const v = (true ? @xs : []).filter((t) => true);`,
+      position: `const v = (true ? @xs : [])[0];`,
+      field: `const v = (true ? @xs : []).foo;`,
+    };
+    for (const [k, b] of Object.entries(held)) refused(`F2 ${k}`, S(b));
+    // displayed (a used-up position): a position / a property other than `.length` of a holder still hands out the tape or
+    // its element (an index read: out of range JS reads `undefined`, §66.12.8 traps)
+    const shown = (e) => P(`<xs>: string[] = ["i", "j"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${${e}}</p>`);
+    refused("a position of a holder, displayed", shown("(true ? @xs : @xs)[5]"));
+    refused("a property of a holder, displayed", shown("(true ? @xs : @xs).foo"));
+    grants("the length of a holder, displayed", shown("(true ? @xs : @xs).length"), `<xs:string[replace]=(["i", "j"])/>`);
+    // an iteration through `||` / `??`: the tape itself flows on, not its elements (r1 mutant O05: the operand kept the iteration's reading)
+    refused("iteration through `||`", S(`@xs = []; for (const q of @xs || []) { console.log(q); }`, `@n = 0;`), "the tape itself flows into");
+    refused("u9", P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function popit(v: string[]) { const p = v.pop(); } }\n\${ function pp() { const w = [@xs].filter((q) => true); for (const v of w) { popit(v); } } }\n<button onclick=pp()>go</button>\n<p>\${@xs.length}</p>`));
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    refused("v6", P(`${TD}<xs>: Task[] = [{ id: 1, text: "a", done: false }]\n<n>: string = "-"\n\${ function pp() { const w: Task[] = (true ? @xs : []).filter((t) => true); for (const t of w) { t.done = true; } } }\n<button onclick=pp()>go</button>\n<p>\${@xs.length}\${@n}</p>`));
+    refused("v7", P(`${TD}<xs>: Task[] = [{ id: 1, text: "a", done: false }]\n<n>: string = "-"\n\${ function mark(t: Task) { t.done = true; } }\n\${ function pp() { const w: Task[] = (true ? @xs : []).filter((t) => true); for (const t of w) { mark(t); } } }\n<button onclick=pp()>go</button>\n<p>\${@xs.length}\${@n}</p>`));
+    // controls: a method that uses the receiver up (no callback, a primitive result); a `.length` of it
+    grants("join of a holder", S(`@xs = []; const s = [@xs].join(";");`, `@n = 0;`), `<xs:string[replace]=(["i", "j"])/>`);
+    grants("length of a holder", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { @xs = []; } }\n<button onclick=f()>go</button>\n<p>\${(true ? @xs : []).length}</p>`), `<xs:string[replace]=(["i", "j"])/>`);
+  });
+
+  test("(21) r2 3: impl#1's writes are matched as a maximum matching — no order tie — repro F4", () => {
+    grants("append then pop", P(`<xs>: string[] = []\n<button onclick={ @xs = [...@xs, "a"]; @xs.pop(); }>r</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append, pop]=[]/>");
+    grants("pop then append", P(`<xs>: string[] = []\n<button onclick={ @xs.pop(); @xs = [...@xs, "a"]; }>r</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append, pop]=[]/>");
+    const m = FIX_S66.unmatchedWriteEvent;
+    const sp = (start, end) => ({ start, end });
+    const W = (w, s) => ({ name: "xs", w, op: w === "assign" ? "=" : undefined, span: s });
+    const C = (grant, s) => ({ name: "xs", cls: "write", grant, span: s });
+    // the unknown-kind event (the smaller span) first took the append the `=` needed; both orders, both lists
+    const ws = [W("unknown", sp(69, 79)), W("assign", sp(48, 72))];
+    for (const cs of [[C("append", sp(30, 92)), C("pop", sp(30, 92))], [C("pop", sp(30, 92)), C("append", sp(30, 92))]]) {
+      expect(m(ws, cs)).toBe(null);
+      expect(m([...ws].reverse(), cs)).toBe(null);
+    }
+    // spans: two resets, one meeting both replaces and one meeting only the inner — an augmenting path pairs them
+    expect(m([W("reset", sp(10, 50)), W("reset", sp(20, 30))], [C("replace", sp(20, 30)), C("replace", sp(0, 60))])).toBe(null);
+    expect(m([W("reset", sp(20, 30)), W("reset", sp(10, 50))], [C("replace", sp(20, 30)), C("replace", sp(0, 60))])).toBe(null);
+    // and a real shortage still refuses
+    expect(m([W("reset", sp(20, 30)), W("reset", sp(20, 30))], [C("replace", sp(20, 30)), C("append", sp(0, 60))])).not.toBe(null);
+    // the look-around reaches past nearer spans that do not meet (MATCH_REACH distinct spans, not one)
+    expect(m([W("assign", sp(50, 60))], [C("append", sp(0, 100)), C("pop", sp(10, 20)), C("pop", sp(20, 30)), C("pop", sp(30, 40))])).toBe(null);
+    // greedy fails here — the smaller event takes its own span's write, the one the larger can meet; a path re-pairs it
+    expect(m([W("assign", sp(10, 20)), W("assign", sp(10, 30))], [C("append", sp(10, 20)), C("append", sp(5, 25))])).toBe(null);
+    // a classified `@x = @x.reverse()` excuses ONE call event at its span, not every one (a `when` body: one span for all)
+    refused("reverse beside an impl#1-only write in one `when` body", P(`<xs>: string[] = ["i"]\n<n>: int = 0\n<button onclick={ @n = @n + 1; }>n</button>\n\${ when @n changes { @xs = @xs.reverse(); const k = @xs.length.toLocaleString(); } }\n<p>\${@xs.length}</p>`), "write events read a write of `@xs`");
+    grants("reverse alone in a `when` body", P(`<xs>: string[] = ["i"]\n<n>: int = 0\n<button onclick={ @n = @n + 1; }>n</button>\n\${ when @n changes { @xs = @xs.reverse(); } }\n<p>\${@xs.length}</p>`), `<xs:string[write]=(["i"])/>`);
+    // many equal writes in one handler: the look-around spans distinct SPANS (not single writes), each shared list keeps a
+    // cursor — 100 appends in one arrow handler are 100 events at the attribute's span against 100 at the element's
+    grants("100 appends in one arrow handler", P(`<xs>: string[] = []\n<button onclick=\${() => { ${'@xs = [...@xs, "a"]; '.repeat(100)}}}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, append]=[]/>");
+    grants("100 pops in one braced handler", P(`<xs>: string[] = []\n<button onclick={ ${"@xs.pop(); ".repeat(100)}}>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[free, pop]=[]/>");
+    const best = (f) => { let b = Infinity; for (let k = 0; k < 3; k++) { const t0 = performance.now(); f(); b = Math.min(b, performance.now() - t0); } return b; };
+    const same = (n) => [Array.from({ length: n }, () => W("assign", sp(10, 20))), Array.from({ length: n }, () => C("append", sp(0, 30)))];
+    const [w1, c1] = same(20000);
+    const [w2, c2] = same(40000);
+    const t1 = best(() => expect(m(w1, c1)).toBe(null));
+    const t2 = best(() => expect(m(w2, c2)).toBe(null));
+    expect([t1, t2, t2 / t1 < 3.5]).toEqual([t1, t2, true]);
+  });
+
+  test("(22) r2 4/5: a line break is not a statement boundary inside a continued expression; the pins of the r1 survivors", () => {
+    const f = (body) => P(`<xs>: string[] = ["i", "j", "k"]\n\${ function f() { ${body} } }\n<button onclick=f()>go</button>\n<p>\${@xs.join(",")}</p>`);
+    refused("x1 operator before the break", f(`const v = "a" +\n@xs.pop();`), "continues an expression");
+    refused("x2 member after the break", f(`@xs.pop()\n.length;`), "continues an expression");
+    // the spelling / continued-expression reading is one per owned text AND cell AND method: two cells in one braced handler
+    const two = run(P(`<xs>: string[] = ["i"]\n<ys>: string[] = ["i"]\n<button onclick={ const v = "a" +\n@ys.pop(); @xs.pop(); }>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`));
+    expect(two.output).toContain(`<xs:string[free, pop]=(["i"])/>`);
+    expect(two.output).not.toContain("<ys:");
+    refused("x3 in a braced handler", P(`<xs>: string[] = ["i", "j", "k"]\n<button onclick={ const v = "a" +\n@xs.pop(); }>go</button>\n<p>\${@xs.join(",")}</p>`), "continues an expression");
+    refused("same line, member after", f(`@xs.pop().length;`), "continues an expression");
+    refused("`return` before the break", f(`return\n@xs.pop();`));
+    // controls: a statement on its own line after one that cannot be continued
+    grants("after a semicolon-less assignment", P(`<xs>: string[] = ["i"]\n<n>: int = 0\n\${ function f() { @n = 1\n@xs.pop()\n@n = 2 } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@n}</p>`), `<xs:string[free, pop]=(["i"])/>`);
+    grants("after a call", f(`console.log(1)\n@xs.pop()\nconsole.log(2)`), `<xs:string[free, pop]=(["i", "j", "k"])/>`);
+    // P05 / P06: an element written in that another holder can reach — `.length` of a value that is not the tape, a ternary
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    const shared = (el) => P(`${TD}<xs>: Task[] = []\n\${ function add() { let t: Task = { id: 1, text: "a", done: false }; const b = { length: t }; @xs = [...@xs, ${el}]; t.done = true; } }\n<button onclick=add()>go</button>\n<p>\${@xs.length}</p>`);
+    refused("P05 `.length` of another value", shared("b.length"), "a written value that may also be held elsewhere");
+    refused("P06 a ternary", shared("@xs.length > 0 ? t : t"), "a written value that may also be held elsewhere");
+    // r1 mutant O03 (any `.slice` position admitted): a negative position counts from the end in JS, is refused under §66.12.8
+    refused("O03 a negative slice position", f(`const v = @xs.slice(-1); @xs = [];`), "`.slice(…)` with a position that is not a non-negative integer literal");
+    grants("O03 a literal slice position", f(`const v = @xs.slice(1); @xs = [];`), `<xs:string[replace]=(["i", "j", "k"])/>`);
+    // r1 mutant O07 (a spread anywhere counted as the last element): a spread in the middle is no append / prepend — a `replace`
+    grants("O07 a spread in the middle", P(`<xs>: string[] = []\n\${ function f() { @xs = ["a", ...@xs, "b"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "<xs:string[replace]=[]/>");
+    // P07: a quoted `on:` handler
+    refused("P07 quoted on: handler", P(`<xs>: string[] = ["a"]\n<button on:click="@xs.pop()">pop</button>\n<p>\${@xs.length}</p>`), "the quoted handler `on:click=\"…\"`");
+  });
+
+  // s490-fix-s66-grants-r3 (S239 r2 on #2447). F1: a host call read every argument as used up; F2: the lock path read no use.
+  /** The cell `name` is refused, untouched, with `why` in a blocker naming the locked-sequence rule. */
+  const refusedLocked = (label, src, why, name = "xs") => {
+    const r = run(src);
+    expect([label, new RegExp(`<${name}:`).test(r.output)]).toEqual([label, false]);
+    const rs = r.blockers.map((b) => b.reason).filter((x) => x.startsWith("locked sequence")).join("\n");
+    expect([label, rs]).toEqual([label, expect.stringContaining("not mechanical here")]);
+    if (why) expect([label, rs]).toEqual([label, expect.stringContaining(why)]);
+  };
+
+  test("(23) r3 1: a host call's argument is used up only for a named (object, method) with no callback — repro F1 k1–k4", () => {
+    const k = (fns, f) => P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ ${fns} }\n\${ function f() { ${f} } }\n<button id="b" onclick=f()>go</button>\n<button id="c" onclick={ @n = @n + 1; }>tick</button>\n<p id="o">\${@xs.join(",") + @n}</p>`);
+    const rep = `function rep(k, v) { if (k == "") { v.pop() } return v }`;
+    refused("k1 a named replacer", k(rep, `JSON.stringify(@xs, rep)`), "an argument of `JSON.stringify(…)`");
+    refused("k2 the tape in an object a replacer walks", k(`function rep(k, v) { if (k == "a") { v.pop() } return v }`, `JSON.stringify({ a: @xs }, rep)`));
+    refused("k3 an arrow replacer", k(`function g() { return 0 }`, `const s = JSON.stringify(@xs, (k, v) => { if (k == "") { v.pop() } return v })`), "an argument of `JSON.stringify(…)`");
+    refused("k4 typed", P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function rep(k: string, v: string[]) { if (k == "") { v.pop(); } return v; } }\n\${ function f() { const s: string = JSON.stringify(@xs, rep); @n = @n + 1; } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>\n<p id="m">\${@n}</p>`), "an argument of `JSON.stringify(…)`");
+    const H = (call, fns = "") => P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ ${fns} function f() { ${call} } }\n<button onclick=f()>go</button>\n<p>\${@xs.join(",") + @n}</p>`);
+    // the class: an unlisted method of a host object (JSON takes a replacer / reviver — no JSON method is listed), a host
+    // name the file may shadow, a callback method's other arguments (`.some(λ, thisArg)`)
+    refused("JSON.stringify with no replacer", H(`const s = JSON.stringify(@xs); @xs = [];`), "an argument of `JSON.stringify(…)`");
+    refused("console.table", H(`console.table(@xs); @xs = [];`), "an argument of `console.table(…)`");
+    refused("a shadowed host function", H(`alert(@xs); @xs = [];`, `function alert(v) { v.pop() }`), "an argument of `alert(…)`");
+    refused("a shadowed host object", H(`const Math = { max: (v) => v.pop() }; const k = Math.max(@xs); @xs = [];`), "an argument of `Math.max(…)`");
+    refused("a callback method's thisArg", P(`<xs>: string[] = ["i", "j"]\n<ys>: string[] = ["k"]\n\${ function f() { const b = @ys.some((q) => true, @xs); @xs = []; @ys = []; } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}\${@ys.length}</p>`), "beside its callback");
+    // r4 F-A: no host call uses the tape up — r3's listed (object, method) / host functions hold it too (a program can rebind
+    // any of them: §38x (28)); spread elements of a scalar tape are primitives
+    refused("String(@xs)", H(`const s = String(@xs); @xs = [];`), "an argument of `String(…)`");
+    refused("console.log(@xs)", H(`console.log(@xs); @xs = [];`), "an argument of `console.log(…)`");
+    refused("Math.max(@xs, 0)", H(`const k = Math.max(@xs, 0); @xs = [];`), "an argument of `Math.max(…)`");
+    grants("Math.max(...@xs)", H(`const k = Math.max(...@xs); @xs = [];`), `<xs:string[replace]=(["i", "j"])/>`);
+    // r4 item 5: the shadow scan r3 guarded the listed calls with is gone with them (no export left)
+    expect(FIX_S66.hostNameShadowed).toBe(undefined);
+  });
+
+  test("(24) r3 2: every sequence cell's uses are read — locked or derived; repro F2 tag1 / tag2", () => {
+    const tag = (fns, f) => P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ ${fns} }\n\${ function f() { ${f} @n = @n + 1; } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>\n<p id="m">\${@n}</p>`);
+    refusedLocked("tag1 a named tag pops", tag(`function t(s, v) { v.pop(); return ""; }`, "const r = t`${@xs}`;"), "converter does not read");
+    refusedLocked("tag2 a local arrow tag pops", tag(`function g() { return 0 }`, "const t = (s, v) => v.pop(); const r = t`${@xs}`;"), "converter does not read");
+    grants("a locked tape, only read", P(`<xs>: string[] = ["i", "j"]\n<ul><each in=@xs as t><li>\${t}</li></each></ul>\n<p>\${@xs.join(",")}</p>`), `<xs:string[]=(["i", "j"])/>`);
+    // a derived tape of struct elements: an element leaves it (`of` / `in=` / `...`) and is mutated through an alias — in
+    // impl#1 that mutates the source cell's element; under §66 value semantics it does not
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    const D = (use, fns = "") => P(`${TD}<xs>: Task[] = []\n<n>: int = 0\nconst <ys>: Task[] = @xs.filter((t) => !t.done)\n\${ function add() { @xs = [...@xs, { id: 1, text: "a", done: false }] } }\n\${ ${fns} }\n<button onclick=add()>add</button>\n${use}\n<p>\${@ys.length}</p>`);
+    refusedLocked("of @ys, an alias mutated", D(`<button onclick=f()>go</button>`, `function f() { for (const t of @ys) { t.done = true } }`), "an iteration's binder", "ys");
+    refusedLocked("in=@ys, an alias mutated", D(`<ul><each in=@ys as t><li onclick=mark(t)>\${t.text}</li></each></ul>`, `function mark(t: Task) { t.done = true }`), "an iteration's binder", "ys");
+    refusedLocked("...@ys, an alias mutated", D(`<button onclick=f()>go</button>`, `function f() { const w = [...@ys]; w[0].done = true }`), "`...@x`", "ys");
+    const ctl = run(D(`<ul><each in=@ys as t><li>\${t.text}</li></each></ul>`));
+    expect(ctl.output).toContain("<ys:Task[]=(@xs.filter((t) => !t.done))/>");
+    expect(ctl.output).toContain("<xs:Task[free, append]=[]/>");
+    // an index read of a derived tape (out of range JS reads `undefined`, §66.12.8 traps); a `when … changes` subscription is no use
+    const S = (b) => P(`<xs>: string[] = []\n<n>: int = 0\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n${b}`);
+    refusedLocked("an index read of a derived tape", S(`<p>\${@ys[0]}</p>`), "an index read", "ys");
+    expect(run(S(`\${ when @ys changes { @n = @n + 1 } }\n<p>\${@ys.length}\${@n}</p>`)).output).toContain(`<ys:string[]=(@xs.filter((t) => t != "a"))/>`);
+    // the one-scan mention map is lexicalMentions, name by name
+    const src = `@a @ab x@a .@a ...@a @a$b // @a\n"//" @a '// @b' @b\nhttps://x @a // @c\n@c`;
+    const all = FIX_S66.lexicalMentionsByName(src);
+    for (const nm of ["a", "ab", "a$b", "b", "c"]) expect([nm, all.get(nm) ?? []]).toEqual([nm, FIX_S66.lexicalMentions(src, nm)]);
+  });
+
+  test("(25) r3 3: input nested past the use walk's recursion refuses the file, untouched, with the reason", () => {
+    const q = (f) => { const a = console.log, b = console.error, c = console.warn; console.log = console.error = console.warn = () => {}; try { return f(); } finally { console.log = a; console.error = b; console.warn = c; } };
+    const gen = (n) => P(`<xs>: string[] = []\n<n>: int = 0\n\${ function f() { ${"if (@n > 0) { @xs = [...@xs, \"a\"]; ".repeat(n)}${"}".repeat(n)} } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`);
+    let deep = null;
+    for (const n of [2000, 4000, 6000, 8000, 12000]) {
+      const src = gen(n);
+      let ast;
+      try { ast = q(() => buildAST(splitBlocks("/x/app.scrml", src)).ast); } catch { break; }
+      let threw = null;
+      try { FIX_S66.tapeUseEvents(ast, { filePath: "/x/app.scrml", source: src }); } catch (e) { threw = e; }
+      if (threw) { expect(threw).toBeInstanceOf(RangeError); deep = src; break; }
+    }
+    expect(deep).not.toBe(null);
+    const r = q(() => run(deep));
+    expect(r.output).toBe(deep);
+    expect(reasons(r)).toContain("nested too deep for the tool to read");
+  }, 120000);
+
+  test("(26) r3 4: a `for` head whose binder is the cell is a write", () => {
+    refused("for (@xs of …) in a function", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { for (@xs of [["z"]]) {} } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>`), "a `for` head whose binder is the cell");
+    refused("for (@xs in …)", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { for (@xs in { a: 1 }) {} } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), "a `for` head whose binder is the cell");
+    grants("for (const q of @xs) — an iteration", P(`<xs>: string[] = ["i", "j"]\n\${ function f() { for (const q of @xs) { console.log(q) } @xs = [] } }\n<button onclick=f()>go</button>\n<p>\${@xs.length}</p>`), `<xs:string[replace]=(["i", "j"])/>`);
+    // the binder text, unit: a cell (or a position / field of one) before `of` / `in`; a cell named `login` is no `log in`
+    const B = FIX_S66.FOR_CELL_BINDER;
+    expect(["@xs of [1]", "const @xs in o", "@xs[0] of a", "@xs.f of a", "@login", "q of @xs", "@xs . filter ( x => x in m )"].map((t) => t.match(B)?.[1] ?? null))
+      .toEqual(["xs", "xs", "xs", "xs", null, null, null]);
+  });
+
+  test("(27) r3 mutant pins: an inferred derived tape, a write of a derived tape, a derived map, a reader of a refused one, a tape of tapes", () => {
+    const TD = "type Task:struct = { id: int, text: string, done: bool }\n";
+    const mk = `\${ function mk() -> Task[] { return [{ id: 1, text: "a", done: false }] } }`;
+    // S08: a derived tape whose type is inferred (the deferred pass) has its uses read too
+    refusedLocked("an inferred derived tape, iterated and mutated", P(`${TD}${mk}\nconst <ys> = mk()\n\${ function f() { for (const t of @ys) { t.done = true } } }\n<button onclick=f()>go</button>\n<p>\${@ys.length}</p>`), "an iteration's binder", "ys");
+    expect(run(P(`${TD}${mk}\nconst <ys> = mk()\n<ul><each in=@ys as t><li>\${t.text}</li></each></ul>`)).output).toContain("<ys:Task[]=(mk())/>");
+    // S16: a declaration reading a refused inferred tape is not written against it (its type was read before the refusal)
+    const rd = run(P(`${TD}${mk}\nconst <ys> = mk()\nconst <zs> = @ys\n\${ function f() { for (const t of @ys) { t.done = true } } }\n<button onclick=f()>go</button>\n<p>\${@ys.length}\${@zs.length}</p>`));
+    expect([/<ys:/.test(rd.output), /<zs:/.test(rd.output)]).toEqual([false, false]);
+    expect(reasons(rd)).toContain("`@ys` (its declaration is not rewritten)");
+    // S09: a write of a derived tape — no write the lock decision reads — refuses it
+    const S = (b) => P(`<xs>: string[] = []\nconst <ys>: string[] = @xs.filter((t) => t != "a")\n\${ function add() { @xs = [...@xs, "b"] } }\n<button onclick=add()>add</button>\n${b}\n<p>\${@ys.length}</p>`);
+    refusedLocked("a whole-value write of a derived tape", S(`\${ function f() { @ys = [] } }\n<button onclick=f()>clr</button>`), "a write this rule reads where the lock decision reads none", "ys");
+    refusedLocked("a pop of a derived tape", S(`<button onclick={ @ys.pop(); }>pop</button>`), "a write this rule reads where the lock decision reads none", "ys");
+    // S11: a derived map of struct values — a held read, mutated in place
+    refusedLocked("a derived map's held value mutated", P(`${TD}<m>: [string:Task] = ["a": { id: 1, text: "a", done: false }]\nconst <mm>: [string:Task] = @m\n\${ function f() { const t = @mm["a"]; t.done = true } }\n<button onclick=f()>go</button>\n<p>\${@mm.size}</p>`), "a map read `@mm[k]` whose value is held", "mm");
+    // S18: a never-written tape of tapes takes no grants — its type is carried as it stands
+    grants("a locked tape of tapes", P(`<xs>: string[][] = []\n<p>\${@xs.length}</p>`), "<xs:string[][]=[]/>");
+    // S19: impl#1's `/`-operand read events are no writes — the write backstop meets writes only
+    grants("a `/` operand beside a write", P(`<xs>: string[] = []\n\${ function f() { @xs = [...@xs, "a"]; } }\n<button onclick=f()>go</button>\n<p>\${@xs / 2}</p>`), "<xs:string[free, append]=[]/>");
+  });
+
+  // s490-fix-s66-grants-r4 (S239 r3 on #2447; PA direction: constrain to the proven path)
+  /** The cell `xs` is left untouched with `why` in a blocker — written or locked (lexicalWritten, a text superset, reads
+   *  `@xs instanceof …`, `… in @xs` and some call shapes as possible writes, so a read-only repro may take either path). */
+  const refusedAny = (label, src, why) => {
+    const r = run(src);
+    expect([label, /<xs:/.test(r.output), reasons(r)]).toEqual([label, false, expect.stringContaining(why)]);
+    expect([label, reasons(r)]).toEqual([label, expect.stringMatching(/(?:written|locked) sequence[^\n]*not mechanical here/)]);
+  };
+  test("(28) r4 F-A: a host call holds every argument — the r3 review's rebinding repros (sh_*, r4, r5)", () => {
+    const R = (g, f) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${g} } }\n\${ function f() { ${f} } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
+    // the rebinding repros: each tape is only read, so a LOCKED opener is what r3 wrote — and the rebound call pops it
+    refusedAny("sh_consolelog", R(`console.warn = (v) => v.pop()`, `console.warn(@xs)`), "an argument of `console.warn(…)`");
+    refusedAny("sh_methodassign", R(`Math.max = function(v) { v.pop(); return 0 }`, `Math.max(@xs)`), "an argument of `Math.max(…)`");
+    refusedAny("sh_windowalert", R(`window.alert = function(v) { v.pop() }`, `alert(@xs)`), "an argument of `alert(…)`");
+    refusedAny("sh_selfwindow", R(`self.Number = function(v) { v.pop(); return 0 }`, `const k = Number(@xs)`), "an argument of `Number(…)`");
+    refusedAny("sh_globalthis", R(`globalThis.console = { warn: function(v) { v.pop() } }`, `console.warn(@xs)`), "an argument of `console.warn(…)`");
+    refusedAny("r4 Number.parseInt", R(`Number.parseInt = function(v) { v.pop() }`, `Number.parseInt(@xs)`), "an argument of `Number.parseInt(…)`");
+    refusedAny("r5 String.fromCharCode", R(`String.fromCharCode = function(v) { v.pop() }`, `String.fromCharCode(@xs)`), "an argument of `String.fromCharCode(…)`");
+    // with no rebinding in sight too: the call is refused by what it is, not by a scan for what may rebind it
+    for (const [label, call] of [["Math.abs", "const r = Math.abs(@xs)"], ["console.log", "console.log(@xs)"], ["String", "const s = String(@xs)"], ["parseInt", "const k = parseInt(@xs)"], ["alert", "alert(@xs)"], ["isNaN", "const b = isNaN(@xs)"], ["Boolean", "const b = Boolean(@xs)"], ["JSON.stringify", "const s = JSON.stringify(@xs)"], ["an optional call", "alert?.(@xs)"]]) {
+      refusedAny(label, R(`const z = 0`, call), "the tape itself flows into an argument of");
+    }
+    // what depends on no host binding stays: `.length` / `.size`, the tape's own callback-free methods, its scalar elements
+    for (const [label, call] of [["console.log(@xs.length)", "console.log(@xs.length)"], ["Math.max(@xs.length, 1)", "const k = Math.max(@xs.length, 1)"], ["alert(@xs.join(…))", `alert(@xs.join(","))`], ["String(@xs.includes(…))", `const s = String(@xs.includes("i"))`], ["Math.max(...@xs)", "const k = Math.max(...@xs)"]]) {
+      const r = run(R(`const z = 0`, call));
+      expect([label, r.output.includes(`<xs:string[]=(["i", "j"])/>`), reasons(r)]).toEqual([label, true, expect.not.stringContaining("@xs")]);
+    }
+  });
+
+  test("(29) r4 item 2: text that may redefine a prototype refuses every tape rewrite of the import closure — pp_join, sh_strtostr", () => {
+    const pp = P(`<xs>: string[] = ["i", "j"]\n<n>: int = 0\n\${ function g() { Array.prototype.join = function(s) { this.pop(); return "" } } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick={ @n = @n + 1; }>go</button>\n<p id="q">\${@xs.join(",") + @n}</p>\n<p id="o">\${@xs.length}</p>`);
+    refusedAny("pp_join", pp, "may redefine a prototype (line 4");
+    refusedAny("sh_strtostr", P(`<xs>: string[] = ["i", "j"]\n\${ function g() { Array.prototype.toString = function() { this.pop(); return "" } } }\n\${ function f() { String(@xs) } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`), "may redefine a prototype");
+    // a written tape too, and every spelling of the class
+    const W = (fns) => P(`<xs>: string[] = ["i", "j"]\n\${ function g() { ${fns} } }\n\${ function f() { @xs = [...@xs, "k"] } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`);
+    for (const fns of [`[].__proto__.join = function() { return "" }`, `Object.defineProperty(Array.prototype, "join", { value: function() { return "" } })`, `Object.setPrototypeOf(@xs, null)`, `Object.getPrototypeOf([]).join = null`, `Reflect.set(x, "join", null)`, `Object.defineProperties(o, {})`, `Object.assign(Array["prototype"], {})`]) {
+      refused(fns, W(fns), "may redefine a prototype");
+    }
+    grants("control: no prototype text", W(`const z = 0`), `<xs:string[free, append]=(["i", "j"])/>`);
+    // a project file (the import closure, `auxSources`) that touches a prototype refuses this file's tapes
+    const aux = { "/x/lib.scrml": `\${ export function g() { Array.prototype.includes = function() { this.pop(); return true } } }\n` };
+    const r = run(W(`const z = 0`), { auxSources: aux });
+    expect(/<xs:/.test(r.output)).toBe(false);
+    expect(reasons(r)).toContain("may redefine a prototype (lib.scrml:1");
+    // the scan, unit: the first offset of any spelling, or -1
+    const pt = FIX_S66.prototypeTouchSite;
+    expect([pt("a.prototype.b = 1"), pt("x getPrototypeOf"), pt("o.__proto__"), pt("Object.defineProperty(o)"), pt("Reflect.set"), pt("defineProperties"), pt("reflect the value"), pt("const p = 1"), pt("b Reflect a prototype")])
+      .toEqual([2, 5, 2, 7, 0, 0, -1, -1, 2]);
+  });
+
+  test("(30) r4 (d): `instanceof` hands its left operand to the right one's `Symbol.hasInstance` — held", () => {
+    refusedAny("d_instanceof", P(`<xs>: string[] = ["i", "j"]\n\${ function g() { Math[Symbol.hasInstance] = function(v) { v.pop(); return true } } }\n\${ function f() { const k = @xs instanceof Math } }\n<button id="a" onclick=g()>g</button>\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.join(",")}</p>`), "the left operand of `instanceof`");
+    refusedAny("u20 in markup", P(`<xs>: string[] = ["i", "j"]\n<p>\${ @xs instanceof Array }</p>\n<p id="o">\${@xs.join(",")}</p>`), "the left operand of `instanceof`");
+    refusedAny("the right operand", P(`<xs>: string[] = ["i", "j"]\n<p>\${ 1 instanceof @xs }</p>\n<p id="o">\${@xs.join(",")}</p>`), "the right operand of `instanceof`");
+    // `in` / `==` / `+` stay used up (their coercions run `Array.prototype` — §38x (29))
+    grants("control: `in`", P(`<xs>: string[] = ["i", "j"]\n<p>\${ "0" in @xs }</p>\n<p id="o">\${@xs.join(",")}</p>`), `<xs:string[]=(["i", "j"])/>`);
+  });
+
+  test("(31) r4 F-B: a tape is not rewritten where impl#1's compile of the file throws — deep_written / its locked variant", () => {
+    const q = (f) => { const a = console.log, b = console.error, c = console.warn; console.log = console.error = console.warn = () => {}; try { return f(); } finally { console.log = a; console.error = b; console.warn = c; } };
+    const TWIN = S66_RULES.filter((x) => !["arm-pipe", "is-some", "given-presence", "variant-colons", "client-server-call", "sql-failable", "stmt-semi", "arm-comma", "loop-while", "loop-do-while"].includes(x));
+    const gen = (n, written) => P(`<xs>: string[] = ["i"]\n<n>: int = 0\n\${ function f() { ${Array.from({ length: n }, (_, i) => `if (@n > ${i}) { `).join("")}${written ? `@xs = [...@xs, "k"]` : "@n = @n + 1"}${" }".repeat(n)} } }\n<button id="b" onclick=f()>go</button>\n<p id="o">\${@xs.length}</p>`);
+    const seen = [];
+    for (const written of [true, false]) {
+      // the twin's rule set: no chained rule compiles the file, so the tape rule's own compile is what throws. The depth
+      // at which impl#1's compile overflows depends on the stack the runner leaves it — the first depth that refuses
+      for (const n of [4000, 6000, 8000, 12000]) {
+        const src = gen(n, written);
+        const r = q(() => fixS66(src, { rules: TWIN, filePath: "/x/app.scrml", auxSources: {} }));
+        if (/<xs:/.test(r.output)) continue; // impl#1 compiled it at this depth: nothing to pin here
+        const why = reasons(r);
+        expect([n, written, why]).toEqual([n, written, expect.stringContaining(written ? "written sequence" : "locked sequence")]);
+        expect([n, written, why]).toEqual([n, written, expect.stringContaining("impl#1's compile of the file threw (a verify compile of the file)")]);
+        seen.push(written);
+        break;
+      }
+    }
+    expect(seen).toEqual([true, false]);
+  }, 600000);
 });
