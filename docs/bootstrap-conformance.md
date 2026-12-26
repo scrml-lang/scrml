@@ -11,19 +11,19 @@ Scope: **2138 of 2138 cases attempted** — every attempted case reached the pur
 
 | bucket | cases | share of attempted |
 |---|---:|---:|
-| PASS | 1046 | 48.9% |
+| PASS | 1050 | 49.1% |
 | CODES-ONLY | 0 | 0.0% |
-| FAIL | 46 | 2.2% |
+| FAIL | 42 | 2.0% |
 | LEGACY | 0 | 0.0% |
 | NOT-TWINNED | 559 | 26.1% |
 | UNSUPPORTED | 487 | 22.8% |
 | CRASH | 0 | 0.0% |
 | INVALID | 0 | 0.0% |
 
-**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1092; of those, 1046 hold (95.8%). Runtime half executed on the bootstrap for 357 case(s).
+**Graded** (the bootstrap handled the case: PASS + CODES-ONLY + FAIL) = 1092; of those, 1050 hold (96.2%). Runtime half executed on the bootstrap for 357 case(s).
 
-- **Vacuous** passes: 20 of 1046 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1026**.
-- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 17 of 46; the other 29 are implemented checks that answered wrong.
+- **Vacuous** passes: 20 of 1050 — every assertion is the absence of a code the bootstrap's sources never mention, so it would hold for any program. Non-vacuous holds: **1030**.
+- FAILs whose required code appears nowhere in the bootstrap's sources (check not implemented): 17 of 42; the other 25 are implemented checks that answered wrong.
 
 LEGACY by marker (a case may carry several): none.
 UNSUPPORTED by reason: bootstrap-unsupported 487.
@@ -166,11 +166,11 @@ UNSUPPORTED by feature (487 cases; a case counts once per distinct feature it is
 - 1 · sole 0 · clean 0 — type:union
 - 1 · sole 0 · clean 0 — write:part-through-optional
 
-UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-TYPE-STRUCT-CONTEXT 51 · E-PARAM-TYPE-REQUIRED 31 · E-SCOPE-001 17 · E-ERROR-002 16 · E-ROUTE-001 12 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-TYPE-UNKNOWN 2 · E-VALUE-WRITE-UNPROVEN 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-CHANNEL-HANDLER-SHADOW 1 · E-ERROR-013 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-RI-002 1 · E-SCHEMA-001 1 · E-TAPE-JS-METHOD 1 · E-TYPE-043 1.
+UNSUPPORTED cases that ALSO emit an unexpected Error code (a blocker the refusal does not name), by code: E-TYPE-STRUCT-CONTEXT 51 · E-PARAM-TYPE-REQUIRED 31 · E-SCOPE-001 17 · E-ERROR-002 16 · E-ROUTE-001 10 · E-SQL-004 8 · E-STRUCTURAL-ELEMENT-MISPLACED 7 · E-ERROR-009 6 · E-ERROR-010 6 · E-STATE-UNDECLARED 6 · E-COND-NOT-BOOLEAN 5 · E-TYPE-031 4 · E-OPERATOR-OPERAND-TYPE 3 · E-SCOPE-010 3 · E-TEXT-NON-PRIMITIVE 3 · E-TYPE-VARIANT 3 · E-VALUE-SERVER-CALL 3 · E-WRITE-NOT-GRANTED 3 · E-DEFER-UNHANDLED-FAILABLE 2 · E-LIN-001 2 · E-RETURN-INCOMPLETE 2 · E-TYPE-046 2 · E-TYPE-062 2 · E-TYPE-080 2 · E-TYPE-UNKNOWN 2 · E-VALUE-WRITE-UNPROVEN 2 · E-VALUE-WRITES-STATE 2 · E-ARM-TAIL-VALUE 1 · E-ASSIGN-POSITION 1 · E-ASSIGN-TARGET 1 · E-BOOTSTRAP-REDECLARE 1 · E-CHANNEL-HANDLER-SHADOW 1 · E-ERROR-013 1 · E-GRANT-LET-ON-SEQUENCE 1 · E-RI-002 1 · E-SCHEMA-001 1 · E-TAPE-JS-METHOD 1 · E-TYPE-043 1.
 
 ### §66 twins (S449 dialect ruling 1 — generated at test time by the `scrml fix` §66 rules)
 
-Legacy-dialect cases graded on their generated §66 twin: **1027** — PASS 617 · FAIL 28 · UNSUPPORTED 382. Twin holds 617 (non-vacuous 602). Every twin verdict above is included in the bucket table.
+Legacy-dialect cases graded on their generated §66 twin: **1027** — PASS 621 · FAIL 24 · UNSUPPORTED 382. Twin holds 621 (non-vacuous 606). Every twin verdict above is included in the bucket table.
 - `dialect.s66` overrides: 8 replace a twin's expectations · 23 exclude a case.
 - Superseded-code mappings applied: 8 case(s) (E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT, E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD, E-ENGINE-VAR-DUPLICATE→E-SCOPE-010). Rows: E-ENGINE-VAR-DUPLICATE→E-SCOPE-010 [applied] · E-ENGINE-STATE-CHILD-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-RULE-INVALID-VARIANT→E-DECL-STATE-CHILD [applied] · E-ENGINE-INITIAL-INVALID-VARIANT→E-TYPE-VARIANT [applied] · E-CELL-NO-RENDER-SPEC→∅ [owed] · E-CELL-RENDER-SPEC-NOT-BINDABLE→∅ [owed] · E-DECL-RHS-INTERP-WRAPPED→∅ [owed] · E-COMPONENT-010→∅ [owed].
 
@@ -303,7 +303,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | engine | 113 | 52 | · | 5 | · | 51 | 5 | · | · |
 | enum | 2 | 2 | · | · | · | · | · | · | · |
 | equality | 12 | 9 | · | · | · | 3 | · | · | · |
-| error | 81 | 56 | · | 4 | · | 6 | 15 | · | · |
+| error | 81 | 60 | · | · | · | 6 | 15 | · | · |
 | error-boundary | 11 | 1 | · | · | · | · | 10 | · | · |
 | files | 1 | 1 | · | · | · | · | · | · | · |
 | fn | 31 | 23 | · | · | · | 1 | 7 | · | · |
@@ -354,7 +354,7 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
 | tool | 12 | 12 | · | · | · | · | · | · | · |
 | type-state-codes | 32 | 13 | · | · | · | 6 | 13 | · | · |
 
-### FAIL (46)
+### FAIL (42)
 
 - `auth/program-two-top-level-one-wrapped-pos` (parse-reject)
   - missing E-PROGRAM-002
@@ -400,14 +400,6 @@ NOT-TWINNED by reason (559 cases; a case counts once per distinct reason; **sole
   - missing E-ENGINE-010
   - severity: E-ENGINE-010 did not fire (expected error)
   - E-UNQUOTED-DISPLAY-TEXT: display text in a `<program>` body is declared — a markup element (`<p>}</p>`) or a quoted display-text literal (`"}"`): a bare run there is code, and this one is not valid code (§40.8, §4.18.7)
-- `error/failable-fn-value-passed-handled-neg` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-VALUE-WRITE-UNPROVEN
-- `error/handler-exhaustive-neg` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-ERROR-012
-- `error/handler-non-exhaustive` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-ERROR-012
-- `error/handler-wildcard-escape` (twin · twin-extra-error)
-  - twin emitted unasserted error(s): E-ERROR-012
 - `linear/lin-004-recurring-ctx-timer-neg` (twin · parse-reject)
   - E-PARSE-EXPECTED: expected `}`, found `token`
   - E-PARSE-TRAILING: unexpected `token` after the expression
@@ -521,7 +513,7 @@ none
 
 none
 
-### PASS / CODES-ONLY (1046)
+### PASS / CODES-ONLY (1050)
 
 - `apply/apply-arbitrary-value-pos` — PASS
 - `apply/apply-bare-clean-pos` — PASS
@@ -918,6 +910,7 @@ none
 - `error/fail-variant-sqlerror-undeclared-neg` — PASS · TWIN
 - `error/fail-variant-undeclared-neg` — PASS · TWIN
 - `error/failable-fn-value-escapes-pos` — PASS · TWIN
+- `error/failable-fn-value-passed-handled-neg` — PASS · TWIN
 - `error/failable-handler-lift` — PASS · TWIN
 - `error/failable-handler-lift-success` — PASS · TWIN
 - `error/failable-handler-lift-timeout` — PASS · TWIN
@@ -929,13 +922,16 @@ none
 - `error/failable-match-wildcard-absorbs-error-neg` — PASS · TWIN
 - `error/for-await-not-in-scrml` — PASS · TWIN
 - `error/handler-else-covers-errors-rt` — PASS · TWIN
+- `error/handler-exhaustive-neg` — PASS · TWIN
 - `error/handler-failable-guard-and-plain-reference-neg` — PASS · TWIN
 - `error/handler-guard-in-match-arm-rt` — PASS · TWIN
+- `error/handler-non-exhaustive` — PASS · TWIN
 - `error/handler-pipeless-arms-rt` — PASS · TWIN
 - `error/handler-recovery-into-cell` — PASS · TWIN
 - `error/handler-unhandled-failable-bare-and-expr-pos` — PASS · TWIN
 - `error/handler-unhandled-failable-multi-stmt-pos` — PASS · TWIN
 - `error/handler-unhandled-failable-one-stmt-pos` — PASS · TWIN
+- `error/handler-wildcard-escape` — PASS · TWIN
 - `error/implicit-tx-explicit-transaction-block` — PASS (also emitted, unasserted: W-DEPRECATED-SERVER-MODIFIER, W-UNUSED-BINDING)
 - `error/match-failable-ok-arm-rt` — PASS · TWIN
 - `error/propagate-in-non-failable-fn-neg` — PASS · TWIN
