@@ -591,3 +591,161 @@ describe("§66.12.6 rule 4 — `xs = xs.slice(1)` is a shrink at the front (`shi
     expect(r[0].message).toContain("`replace`");
   });
 });
+
+// ---- s490 r3 (PR #2450 r2 review; pa-ruled:S490-asis-allowed-uses-only): the ALLOW-LIST -----------------------------
+// Three review rounds each found an `asIs`-derived value reaching a sink through a carrier nobody listed (r2: a callback
+// parameter over an `asIs` receiver). Inverted: an `asIs` value is accepted ONLY as (1) an untyped local's initializer,
+// (2) an untyped `return`'s operand, (3) a condition, (4) an `==` / `!=` operand, (5) a presence test, (6) markup text /
+// an attribute value / an SQL bound parameter. Every other use is refused by name at the use (asIsUses / AsIsPos).
+// Each probe below is from ~/.cache/scrml/review/s490-2450rev-r2/p/ and compiled CLEAN at d2c264b42.
+const ALLOW = "accepts an `asIs` value only as";
+describe("s490 r3 — every r2-review probe is refused at the use (a method / host call on it is no allowed use)", () => {
+  for (const [name, src, text] of [
+    ["f03-cb-param-filter", "<program>\n    function take(n: int) -> boolean { return n > 0; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() -> int {\n        const w = g();\n        const ys = w.filter((k) => take(k));\n        return 0;\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["f07-cb-param-g-direct", "<program>\n    function take(n: int) -> boolean { return n > 0; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() -> int {\n        const ys = g().filter((k) => take(k));\n        return 0;\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "g()"],
+    ["f08-cb-param-map-used-untyped", "<program>\n    function take(n: int) -> int { return n * 2; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        const ys = w.map((k) => take(k));\n        return ys;\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["f09-cb-param-each-handler", "<program>\n    function take(n: int) -> int { return n * 2; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() -> boolean {\n        const w = g();\n        return w.some((k) => take(k) > 1) == true;\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["g-cb-map", "<program>\n    function take(n: int) -> int { return n * 2; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        const ys = w.map((k) => take(k));\n        return ys;\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["g-direct-g-map", "<program>\n    function take(n: int) -> int { return n * 2; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        return g().map((k) => take(k));\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "g()"],
+    ["g-block", "<program>\n    function take(n: int) -> int { return n * 2; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        return w.map((k) => { return take(k); });\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["g-cb-typed-param", "<program>\n    function take(n: int) -> int { return n * 2; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        return w.map((k: int) => take(k));\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["i08-cb-param-to-typed-local", "<program>\n    function g() { const v: asIs = [1]; return v; }\n    function f() {\n        const w = g();\n        return w.map((k) => { const n: int = k; return n; });\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["g-arith", "<program>\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        return w.map((k) => k + 1);\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["j04-each-row-map-attr", "<program>\n    function take(n: int) -> int { return n; }\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        return g().map((k) => k * 2);\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "g()"],
+    ["g-rel", "<program>\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        return w.filter((k) => k > 1);\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "w"],
+    ["i04-cb-param-each-inner", "<program>\n    function take(n: int) -> int { return n; }\n    function g() { const v: asIs = [[1], [2]]; return v; }\n    <main><ul><each in=g() as row><li>${row.map((k) => take(k))}</li></each></ul></main>\n</program>\n", "g()"],
+    ["i05-cb-param-tern-recv", "<program>\n    function take(n: int) -> int { return n; }\n    function g() { const v: asIs = [1]; return v; }\n    function f(c: boolean) {\n        const xs: int[] = [1];\n        return (c ? xs : g()).map((k) => take(k));\n    }\n    <main><p>${f(true)}</p></main>\n</program>\n", "g()"],
+    ["j05-cb-param-compare-eq-and-take", "<program>\n    function take(n: string) -> string { return n; }\n    function g() { const v: asIs = [\"a\"]; return v; }\n    function f() {\n        return g().map((k) => take(k));\n    }\n    <main><p>${f()}</p></main>\n</program>\n", "g()"],
+  ]) {
+    test(name, () => {
+      const r = errs(src).filter((d) => d.code === UNS);
+      expect(r.length).toBeGreaterThan(0);
+      expect(at(src, r[0])).toBe(text);
+      expect(r[0].message).toContain("g-boot-asis-type-unbuilt-s490");
+    });
+  }
+  test("p13 (r0): a callback whose value is `asIs`, as an argument (`xs.map((k) => v)`), is refused — no longer a no-sink pass", () => {
+    const src = P("    function f() -> int {\n        const v: asIs = [1, 2];\n        const xs: int[] = [1, 2];\n        const ys = xs.map((k) => v);\n        return 0;\n    }");
+    refusedAt(src, "(k) => v");
+  });
+});
+
+describe("s490 r3 — the uses no allowed position names are refused by name (each, one report)", () => {
+  const H = "    function g() { const v: asIs = [1, 2]; return v; }\n";
+  const fnp = (body) => prog(H + `    function f() {\n${body}\n    }\n`);
+  for (const [name, src, text, gap, code] of [
+    // (a method, member or element of a local the binder cannot type is the binder's one refusal, at the whole
+    // expression — rooted at `w`, so not reported again; errAtSpan)
+    ["a method call on it", fnp("        const w = g();\n        const n = w.indexOf(1);\n        return n;"), "w.indexOf(1)", false],
+    ["a member read", fnp("        const w = g();\n        const n = w.length;\n        return n;"), "w.length", false],
+    ["an element read", fnp("        const w = g();\n        const n = w[0];\n        return n;"), "w[0]", false],
+    ["an argument of an untyped-parameter-free host call", fnp("        const w = g();\n        log(w);\n        return 0;"), "w"],
+    ["a spread", fnp("        const w = g();\n        const xs = [...w];\n        return xs;"), "...w"],
+    ["a tape literal element", fnp("        const w = g();\n        const xs = [w];\n        return xs;"), "w"],
+    ["a struct field value", prog(H + "    type T:struct = { a: int }\n    function f() -> int {\n        const w = g();\n        const t: T = { a: w };\n        return t.a;\n    }\n"), "w"],
+    ["`for … of` iteration", fnp("        for (const x of g()) { }\n        return 0;"), "g()"],
+    ["`<each in=…>` iteration", `<program>\n${H}    <main><ul><each in=g()><li>x</li></each></ul></main>\n</program>\n`, "g()"],
+    ["an arithmetic operand", fnp("        const w = g();\n        const z = w + 1;\n        return z;"), "w"],
+    ["a relational operand", fnp("        const w = g();\n        const z = w < 1;\n        return z;"), "w"],
+    ["unary `-`", fnp("        const w = g();\n        const z = -w;\n        return z;"), "w"],
+    ["`!` outside a condition", fnp("        const w = g();\n        const z = !w;\n        return z;"), "w"],
+    ["`&&` outside a condition", fnp("        const w = g();\n        const z = w && true;\n        return z;"), "w"],
+    ["a `??` operand", fnp("        const w = g();\n        const z = w ?? 1;\n        return z;"), "w"],
+    ["a ternary arm outside a condition", prog(H + "    function f(c: bool) {\n        const z = c ? g() : 1;\n        return z;\n    }\n", "f(true)"), "g()"],
+    ["a `match` arm's value", prog(H + "    function f(c: int) {\n        const z = match c {\n            1 :> g(),\n            _ :> 2\n        };\n        return z;\n    }\n", "f(1)"), "g()"],
+    ["an annotated binding (`: asIs` included)", fnp("        const w: asIs = g();\n        return w;"), "g()"],
+    ["a logic template slot (the text sink's own refusal of an unresolved value, E-TEXT-NON-PRIMITIVE)", fnp("        const w = g();\n        return `a${w}`;"), "w", false, "E-TEXT-NON-PRIMITIVE"],
+    ["a bound loop's lifted element", fnp("        const ys = for (const i of [1, 2]) { lift g(); };\n        return ys;"), "g()"],
+    ["a field write into it", prog(H + "    function f() -> int {\n        const w = g();\n        w.a = 1;\n        return 0;\n    }\n"), "w.a", false],
+    ["a `key=`", `<program>\n${H}    <main><ul><each in=[1, 2] key=g()><li>x</li></each></ul></main>\n</program>\n`, "g()"],
+  ].map(([n, s2, t, g = true, c = UNS]) => [n, s2, t, g, c])) {
+    test(name, () => {
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual([code]);
+      expect(at(src, r[0])).toBe(text);
+      if (gap) expect(r[0].message).toContain("g-boot-asis-type-unbuilt-s490");
+    });
+  }
+  test("the refusal names the six allowed uses and does not teach binding to a typed local", () => {
+    const r = errs(prog(H + "    function f(c: bool) {\n        const z = c ? g() : 1;\n        return z;\n    }\n", "f(true)"));
+    expect(r[0].message).toContain(ALLOW);
+    expect(r[0].message).toContain("E-TYPE-030");
+    expect(r[0].message).not.toMatch(/bind it to a local|narrow it first|Narrow the value/);
+  });
+});
+
+describe("s490 r3 — the six allowed uses stay accepted", () => {
+  const H = "    function g() { const v: asIs = [1, 2]; return v; }\n";
+  for (const [name, src] of [
+    ["(1) an untyped local's initializer, and rebinding an untyped `let` to it", prog(H + "    function f() {\n        const w = g();\n        let a = 1;\n        a = g();\n        return w;\n    }\n")],
+    ["(2) an untyped `return`'s operand (also a block callback's untyped `return`)", prog(H + "    function f() { return g(); }\n")],
+    ["(4) an `==` / `!=` operand (W-EQ-001, a warning)", prog(H + "    function f() -> bool {\n        const w = g();\n        return w == 1 || w != 2;\n    }\n")],
+    ["(5) a presence test (`is given`, `is not`, `given`)", prog(H + "    function f() -> int {\n        const w = g();\n        given w :> { return 1; }\n        if (w is not) { return 2; }\n        if (g() is given) { return 3; }\n        return 0;\n    }\n")],
+    ["(6) a markup text slot, an attribute value, a gather's `lift`, a handler call (its value discarded)", `<program>\n${H}    <main><p title=\${g()}>\${g()}</p>\${ for (const i of [1]) { lift g(); } }<button onclick=\${g()}>b</button></main>\n</program>\n`],
+    ["(6) an SQL bound parameter (r0 probe w02)", "<program db=\"./app.db\">\n    let <r:int=0/>\n    function both() -> int {\n        const v: asIs = \"x'); DROP TABLE log; --\";\n        ?{`INSERT INTO log (a) VALUES (${v})`}.run() !{ _ :> { return 0; } };\n        return 1;\n    }\n    <main>\n        <button id=\"b\" onclick={ @r = both() !{ _ :> 9, }; }>b</button>\n        <p id=\"r\">${@r}</p>\n    </main>\n</program>\n"],
+    ["a call statement whose value is discarded", prog(H + "    function f() -> int {\n        g();\n        return 0;\n    }\n")],
+  ]) {
+    test(name, () => {
+      expect(codes(src)).toEqual([]);
+    });
+  }
+  test("(3) a condition — `if`, a `for` condition, a ternary test, `!` / `&&` / `||` / a ternary's arms inside one, `if=` / `show=` / `class:` — is the condition rule's (E-COND-NOT-BOOLEAN), never an allow-list refusal", () => {
+    const src = `<program>\n${H}    function f(r: bool) -> int {\n        if (g()) { return 1; }\n        if (!g() || (r && g())) { return 2; }\n        if (r ? g() : r) { return 3; }\n        for (; g(); ) { return 4; }\n        return g() ? 5 : 0;\n    }\n    <main><p if=g() show=g() class:on=g()>\${f(true)}</p></main>\n</program>\n`;
+    const r = errs(src);
+    expect(r.length).toBe(9);
+    expect([...new Set(r.map((d) => d.code))]).toEqual(["E-COND-NOT-BOOLEAN"]);
+  });
+  test("the five condition/unresolved-* conformance cases give exactly their expected codes", () => {
+    const { readFileSync } = require("node:fs");
+    const { join } = require("node:path");
+    const root = join(import.meta.dir, "..", "..", "..", "conformance", "cases", "condition");
+    for (const c of ["unresolved-call-markup-neg", "unresolved-call-neg", "unresolved-operand-markup-neg", "unresolved-operand-not-neg", "unresolved-ternary-arm-neg"]) {
+      const src = readFileSync(join(root, c, "case.scrml"), "utf8");
+      const exp = JSON.parse(readFileSync(join(root, c, "expected.json"), "utf8")).expect;
+      const got = codes(src);
+      expect([...new Set(got)]).toEqual(exp.codes);
+      expect(got.length).toBe(exp.codeCounts["E-COND-NOT-BOOLEAN"]);
+    }
+  });
+});
+
+describe("s490 r3 — one report per fault (asIsBlamed / errAtSpan, r2 review LOW-1 and O6)", () => {
+  test("O6: an Error in a SIBLING operand does not suppress the refusal (only one inside the `asIs` operand's own span does)", () => {
+    const src = P("    function take(n: int[]) -> int { return n.length; }\n    function f() -> int {\n        const v: asIs = 1;\n        const xs: int[] = [1, 2];\n        return take(xs.map((k) => k == zz ? v : v));\n    }");
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual(["E-SCOPE-001", UNS, UNS]);
+    expect(r.slice(1).map((d) => at(src, d))).toEqual(["v", "v"]);
+  });
+  test("LOW-1: an Error in ANOTHER file whose offsets cover the operand does not suppress it (`d.file == env.file`)", () => {
+    const pad = "x".repeat(400);
+    const lib = `export function bad() -> int { return "${pad}"; }\n`;
+    const src = "<program>\n    import { bad } from \"./lib.scrml\";\n    function g() { const v: asIs = [1, 2]; return v; }\n    function f() {\n        const w = g();\n        const z = w + bad();\n        return z;\n    }\n    <main><p>${f()}</p></main>\n</program>\n";
+    const ds = frontEnd(mods, [{ path: "lib.scrml", src: lib }, { path: ENTRY, src }], ENTRY).diags.filter((d) => d.severity === "Error");
+    const mine = ds.filter((d) => d.file === ENTRY && d.code === UNS);
+    expect(mine.map((d) => at(src, d))).toEqual(["w"]);
+    expect(ds.filter((d) => d.file === "lib.scrml").map((d) => d.code)).toEqual(["E-TYPE-031"]);
+  });
+  test("a refused `asIs` use is not carried on: `[v]` / `c ? v : 1` / `g() !{…}` is the one report, not again where it goes", () => {
+    for (const [body, text] of [
+      ["        const v: asIs = 1;\n        const xs = [v];\n        const n: int[] = xs;\n        return 0;", "v"],
+      ["        const v: asIs = 1;\n        const z = true ? v : 1;\n        const n: int = z;\n        return n;", "v"],
+    ]) {
+      const src = P(`    function f() -> int {\n${body}\n    }`);
+      const r = errs(src);
+      expect(r.map((d) => d.code)).toEqual([UNS]);
+      expect(at(src, r[0])).toBe(text);
+    }
+  });
+});
+
+describe("s490 r3 LOW-2 — O9: a DECLARATION re-exported as `asIs` is refused at the re-export", () => {
+  test("`export { card as asIs } from …` — E-BOOTSTRAP-UNSUPPORTED in the re-exporting file", () => {
+    const mid = "export { card as asIs } from \"./lib.scrml\";\n";
+    const src = "<program>\n    import { asIs } from \"./mid.scrml\";\n    function f() -> int { return 1; }\n    <main><p>${f()}</p></main>\n</program>\n";
+    const r = frontEnd(mods, [{ path: "lib.scrml", src: "export <card a:int=1/>\n" }, { path: "mid.scrml", src: mid }, { path: ENTRY, src }], ENTRY).diags.filter((d) => d.severity === "Error");
+    const m = r.filter((d) => d.file === "mid.scrml");
+    expect(m.map((d) => d.code)).toEqual([UNS]);
+    expect(mid.slice(m[0].span.start, m[0].span.end)).toBe("card as asIs");
+    expect(m[0].message).toContain("§14.7");
+  });
+});
