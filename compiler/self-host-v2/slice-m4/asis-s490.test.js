@@ -142,7 +142,7 @@ describe("§14.7 — a local written `: asIs` accepts any value; §45.2 `==` on 
     const one = (body) => errs(P(`    function take(n: int) -> int { return n; }\n    function f() -> int {\n${body}\n        return 0;\n    }`));
     const r1 = one("        const v: asIs = [1, 2];\n        for (const x of v) { }");
     expect(r1.map((d) => d.code)).toEqual([UNS]);
-    expect(r1[0].message).toContain("iterable is not known");
+    expect(r1[0].message).toContain("accepts an `asIs` value only as");      // s490 r3: iteration is no allowed use
     const r2 = one("        const g: asIs = take;\n        const k = g(1);");
     expect(r2.map((d) => d.code)).toEqual([UNS, UNS]);
     expect(r2.some((d) => d.message.includes("calling a function VALUE"))).toBe(true);
@@ -196,7 +196,7 @@ describe("pa-ruled:S490-asis-typed-sink-refused — an `asIs` value flowing into
     ["p01 a typed parameter", P("    function take(n: int) -> int { return n + 1; }\n    function f() -> int {\n        const v: asIs = \"s\";\n        return take(v);\n    }"), "v"],
     ["p02 a typed return", fn("-> int ", "        const v: asIs = \"s\";\n        return v;"), "v"],
     ["p04 a struct field", P("    type T:struct = { a: int, b: string }\n    function f() -> int {\n        const v: asIs = \"s\";\n        const t: T = { a: v, b: \"x\" };\n        return t.a;\n    }"), "v"],
-    ["p05 a tape element (the literal holding it, whole)", fn("-> int ", "        const v: asIs = \"s\";\n        const xs: int[] = [v, 2];\n        return xs[0];"), "[v, 2]"],
+    ["p05 a tape element (the literal holding it, whole)", fn("-> int ", "        const v: asIs = \"s\";\n        const xs: int[] = [v, 2];\n        return xs[0];"), "v"],
     ["p06 an untyped alias (`const b = a`) carries it — its arithmetic operand", fn("-> int ", "        const a: asIs = \"s\";\n        const b = a;\n        const n: int = b + 1;\n        return n;"), "b"],
     ["p06b an untyped alias into an annotated local", fn("-> int ", "        const a: asIs = \"s\";\n        const b = a;\n        const n: int = b;\n        return n;"), "b"],
     ["p07 an arithmetic operand", fn("-> int ", "        const v: asIs = \"s\";\n        const n: int = v * 2;\n        return n;"), "v"],
@@ -209,11 +209,11 @@ describe("pa-ruled:S490-asis-typed-sink-refused — an `asIs` value flowing into
     ["q24 a presence test, then a typed return (the test narrows nothing it can resolve)", fn("-> int ", "        const v: asIs = \"s\";\n        if (v is given) { return v; }\n        return 0;"), "v"],
     ["m06 a cell write", "<program>\n    let <c:int=0/>\n    function f() {\n        const v: asIs = \"s\";\n        @c = v;\n    }\n    <main><button onclick={ f(); }>b</button><p>${@c}</p></main>\n</program>\n", "v"],
     ["m08 an annotated local of an enum type (`const e: E = v`)", P("    type E:enum = { A, B }\n    function f() -> bool {\n        const v: asIs = E.A;\n        const e: E = v;\n        return e is .A;\n    }"), "v"],
-    ["m12 a `??` over it, into an annotated local", fn("-> int ", "        const v: asIs = 3;\n        const n: int = v ?? 4;\n        return n;"), "v ?? 4"],
-    ["a ternary arm, into an annotated local (a join with it is it)", P("    function f(c: bool) -> int {\n        const v: asIs = 3;\n        const n: int = c ? v : 1;\n        return n;\n    }"), "c ? v : 1"],
+    ["m12 a `??` over it, into an annotated local", fn("-> int ", "        const v: asIs = 3;\n        const n: int = v ?? 4;\n        return n;"), "v"],
+    ["a ternary arm, into an annotated local (a join with it is it)", P("    function f(c: bool) -> int {\n        const v: asIs = 3;\n        const n: int = c ? v : 1;\n        return n;\n    }"), "v"],
     ["a `let` joined from it, returned typed", fn("-> int ", "        const v: asIs = 3;\n        let w = 1;\n        w = v;\n        return w;"), "w"],
-    ["a tape literal holding it, bound untyped, then into a typed local", fn("-> int ", "        const v: asIs = 3;\n        const xs = [v, 2];\n        const ys: int[] = xs;\n        return ys.length;"), "xs"],
-    ["a tape literal holding it, as a typed argument", P("    function take(xs: int[]) -> int { return xs.length; }\n    function f() -> int {\n        const v: asIs = 3;\n        return take([v, 1]);\n    }"), "[v, 1]"],
+    ["a tape literal holding it, bound untyped, then into a typed local", fn("-> int ", "        const v: asIs = 3;\n        const xs = [v, 2];\n        const ys: int[] = xs;\n        return ys.length;"), "v"],
+    ["a tape literal holding it, as a typed argument", P("    function take(xs: int[]) -> int { return xs.length; }\n    function f() -> int {\n        const v: asIs = 3;\n        return take([v, 1]);\n    }"), "v"],
     ["p14 a spread", fn("-> int ", "        const v: asIs = [1, 2];\n        const xs: int[] = [...v];\n        return xs.length;"), "...v"],
     ["s04 (LOW-1) a spread of an `asIs` string — refused, never lowered to an alias", fn("-> int ", "        const v: asIs = \"abc\";\n        const xs: int[] = [...v];\n        return xs.length;"), "...v"],
     ["s03 a spread beside a plain element", fn("-> int ", "        const v: asIs = [1, 2];\n        const xs: int[] = [0, ...v];\n        return xs.length;"), "...v"],
@@ -247,7 +247,7 @@ describe("pa-ruled:S490-asis-typed-sink-refused — an `asIs` value flowing into
     const src = "<program kind=\"tool\" lang=\"ts\">\n    function f(c: bool) -> int {\n        const x = _={ return 1 }=;\n        const v: asIs = 2;\n        return c ? x : v;\n    }\n    function main() -> int { return f(true); }\n</program>\n";
     const r = errs(src);
     expect(r.map((d) => d.code)).toEqual([UNS]);
-    expect(at(src, r[0])).toBe("c ? x : v");
+    expect(at(src, r[0])).toBe("v");     // s490 r3: an arm outside a condition is no allowed use
   });
   test("a `!` inside a condition but in a VALUE position (a call's argument) is a sink — refused, not the condition rule's", () => {
     const src = P("    function keep(x: bool) -> bool { return x; }\n    function f() -> int {\n        const v: asIs = true;\n        if (keep(!v)) { return 1; }\n        return 0;\n    }");
@@ -374,17 +374,17 @@ describe("s490 r2 HIGH-1 — `asIs` is never the same type as Unknown: the fixed
 
 describe("s490 r2 HIGH-2 — a part, an element, a callback's value or a call's result derived from `asIs` is `asIs`", () => {
   for (const [name, body, text, use = "f()"] of [
-    ["x27 a `.map` whose callback gives it, into an annotated local", "    function f() -> int {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys: int[] = xs.map((k) => v);\n        return ys[0];\n    }\n", "xs.map((k) => v)"],
-    ["h01 the same, returned typed", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        return xs.map((k) => v);\n    }\n", "xs.map((k) => v)", "f().length"],
-    ["h02 a block callback returning it", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys: int[] = xs.map((k) => { return v; });\n        return ys;\n    }\n", "xs.map((k) => { return v; })", "f().length"],
-    ["x28 the mapped tape bound untyped, as a typed argument", "    function take(n: int[]) -> int { return n.length; }\n    function f() -> int {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys = xs.map((k) => v);\n        return take(ys);\n    }\n", "ys"],
-    ["a17 a `.map` of the mapped tape", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys = xs.map((k) => v).map((j) => j);\n        return ys;\n    }\n", "ys", "f().length"],
-    ["a18 a `.filter` of the mapped tape", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys = xs.map((k) => v);\n        const zs = ys.filter((j) => true);\n        return zs;\n    }\n", "zs", "f().length"],
-    ["a04 a `.filter` over an `asIs` receiver (an untyped call)", GT + "    function f() -> int[] {\n        const ys: int[] = g().filter((k) => true);\n        return ys;\n    }\n", "g().filter((k) => true)", "f().length"],
-    ["a45 a `.filter` over an `asIs` alias, as a typed argument", GT + "    function take(n: int[]) -> int { return n.length; }\n    function f() -> int {\n        const w = g();\n        return take(w.filter((k) => true));\n    }\n", "w.filter((k) => true)"],
-    ["a56 an element of a `let` (a `string` by its initializer) rebound to an `asIs` value", G1 + "    function f() -> string {\n        let s = \"ab\";\n        s = g();\n        const t: string = s[0];\n        return t;\n    }\n", "s[0]"],
-    ["a58 a method of the same", G1 + "    function f() -> string {\n        let s = \"ab\";\n        s = g();\n        const t: string = s.trim();\n        return t;\n    }\n", "s.trim()"],
-    ["a59 a `.map` of a `let` tape rebound to an `asIs` value", GT + "    function f() -> int[] {\n        let xs = [1, 2];\n        xs = g();\n        const ys: int[] = xs.map((k) => k);\n        return ys;\n    }\n", "xs.map((k) => k)", "f().length"],
+    ["x27 a `.map` whose callback gives it, into an annotated local", "    function f() -> int {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys: int[] = xs.map((k) => v);\n        return ys[0];\n    }\n", "(k) => v"],
+    ["h01 the same, returned typed", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        return xs.map((k) => v);\n    }\n", "(k) => v", "f().length"],
+    ["h02 a block callback returning it", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys: int[] = xs.map((k) => { return v; });\n        return ys;\n    }\n", "(k) => { return v; }", "f().length"],
+    ["x28 the mapped tape bound untyped, as a typed argument", "    function take(n: int[]) -> int { return n.length; }\n    function f() -> int {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys = xs.map((k) => v);\n        return take(ys);\n    }\n", "(k) => v"],
+    ["a17 a `.map` of the mapped tape", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys = xs.map((k) => v).map((j) => j);\n        return ys;\n    }\n", "(k) => v", "f().length"],
+    ["a18 a `.filter` of the mapped tape", "    function f() -> int[] {\n        const v: asIs = \"s\";\n        const xs: int[] = [1, 2];\n        const ys = xs.map((k) => v);\n        const zs = ys.filter((j) => true);\n        return zs;\n    }\n", "(k) => v", "f().length"],
+    ["a04 a `.filter` over an `asIs` receiver (an untyped call)", GT + "    function f() -> int[] {\n        const ys: int[] = g().filter((k) => true);\n        return ys;\n    }\n", "g()", "f().length"],
+    ["a45 a `.filter` over an `asIs` alias, as a typed argument", GT + "    function take(n: int[]) -> int { return n.length; }\n    function f() -> int {\n        const w = g();\n        return take(w.filter((k) => true));\n    }\n", "w"],
+    ["a56 an element of a `let` (a `string` by its initializer) rebound to an `asIs` value", G1 + "    function f() -> string {\n        let s = \"ab\";\n        s = g();\n        const t: string = s[0];\n        return t;\n    }\n", "s"],
+    ["a58 a method of the same", G1 + "    function f() -> string {\n        let s = \"ab\";\n        s = g();\n        const t: string = s.trim();\n        return t;\n    }\n", "s"],
+    ["a59 a `.map` of a `let` tape rebound to an `asIs` value", GT + "    function f() -> int[] {\n        let xs = [1, 2];\n        xs = g();\n        const ys: int[] = xs.map((k) => k);\n        return ys;\n    }\n", "xs", "f().length"],
   ]) {
     test(name, () => { refusedAt(prog(body, use), text); });
   }
@@ -413,32 +413,32 @@ describe("s490 r2 HIGH-2 — a part, an element, a callback's value or a call's 
   });
 });
 
-describe("s490 r2 HIGH-2 — the row of `<each in=…>` over an `asIs` value is `asIs` (typeEach)", () => {
+describe("s490 r3 — `<each in=…>` over an `asIs` value is refused at the source (iteration is no allowed use); its row is not carried on", () => {
   const T = "    function take(n: int) -> int { return n + 1; }\n";
   for (const [name, src, text] of [
-    ["e01 the item `as it`, as a typed argument", `<program>\n${GT}${T}    <main><ul><each in=g() as it><li>\${take(it)}</li></each></ul></main>\n</program>\n`, "it"],
-    ["e02 `@.`, as a typed argument", `<program>\n${GT}${T}    <main><ul><each in=g()><li>\${take(@.)}</li></each></ul></main>\n</program>\n`, "@."],
-    ["a06 the item, an arithmetic operand", `<program>\n${GT}    <main><ul><each in=g() as it><li>\${it + 1}</li></each></ul></main>\n</program>\n`, "it"],
-    ["a19 over an untyped function returning an alias of it", `<program>\n${GT}${T}    function rows() { const r = g(); return r; }\n    <main><ul><each in=rows() as it><li>\${take(it)}</li></each></ul></main>\n</program>\n`, "it"],
-    ["a20 the item as the row `key` (a string or a number)", `<program>\n${GT}    <main><ul><each in=g() as it key=it><li>x</li></each></ul></main>\n</program>\n`, "it"],
+    ["e01 the item `as it`, as a typed argument", `<program>\n${GT}${T}    <main><ul><each in=g() as it><li>\${take(it)}</li></each></ul></main>\n</program>\n`, "g()"],
+    ["e02 `@.`, as a typed argument", `<program>\n${GT}${T}    <main><ul><each in=g()><li>\${take(@.)}</li></each></ul></main>\n</program>\n`, "g()"],
+    ["a06 the item, an arithmetic operand", `<program>\n${GT}    <main><ul><each in=g() as it><li>\${it + 1}</li></each></ul></main>\n</program>\n`, "g()"],
+    ["a19 over an untyped function returning an alias of it", `<program>\n${GT}${T}    function rows() { const r = g(); return r; }\n    <main><ul><each in=rows() as it><li>\${take(it)}</li></each></ul></main>\n</program>\n`, "rows()"],
+    ["a20 the item as the row `key` (a string or a number)", `<program>\n${GT}    <main><ul><each in=g() as it key=it><li>x</li></each></ul></main>\n</program>\n`, "g()"],
   ]) {
     test(name, () => { refusedAt(src, text); });
   }
-  test("m04 iterating it with no sink stays accepted (provable-or-silent, as any unresolved source)", () => {
-    expect(codes(`<program>\n${GT}    <main><ul><each in=g()><li>x</li></each></ul></main>\n</program>\n`)).toEqual([]);
+  test("m04 iterating it with no sink is refused too (s490 r3: iteration is no allowed use — pa-ruled:S490-asis-allowed-uses-only)", () => {
+    refusedAt(`<program>\n${GT}    <main><ul><each in=g()><li>x</li></each></ul></main>\n</program>\n`, "g()");
   });
 });
 
 describe("s490 r2 LOW-1 — the joins and the condition flag, pinned (review N1, N2, N3, N6, N7–N10)", () => {
   test("N1 `c ? not : v` (joinAbsent) into an annotated `int | not` local — refused", () => {
-    refusedAt(P("    function f(c: bool) -> int | not {\n        const v: asIs = \"s\";\n        const n: int | not = c ? not : v;\n        return n;\n    }"), "c ? not : v");
+    refusedAt(P("    function f(c: bool) -> int | not {\n        const v: asIs = \"s\";\n        const n: int | not = c ? not : v;\n        return n;\n    }"), "v");
   });
   test("N2 a choice joined with it (joinOneOf) — refused by name, not E-TYPE-031 on the choice", () => {
-    refusedAt(P("    function f(c: bool, d: bool) -> int {\n        const v: asIs = \"s\";\n        const n: int = c ? (d ? 1 : \"s\") : v;\n        return 0;\n    }"), "c ? (d ? 1 : \"s\") : v");
+    refusedAt(P("    function f(c: bool, d: bool) -> int {\n        const v: asIs = \"s\";\n        const n: int = c ? (d ? 1 : \"s\") : v;\n        return 0;\n    }"), "v");
   });
   test("N3 a partial join (a branch the typer could not type) joined with it (joinPartial) — refused", () => {
     const src = "<program kind=\"tool\" lang=\"ts\">\n    function f(c: bool, d: bool) -> int {\n        const x = _={ return 1 }=;\n        const v: asIs = 2;\n        const n: int = c ? (d ? 1 : x) : v;\n        return n;\n    }\n    function main() -> int { return f(true, true); }\n</program>\n";
-    refusedAt(src, "c ? (d ? 1 : x) : v");
+    refusedAt(src, "v");
   });
   test("N6 the index of a tape WRITE (`xs[v] = 5`) is a sink — refused at `v`", () => {
     const src = P("    function f() -> int {\n        const v: asIs = 0;\n        let xs: int[free, replace] = [1, 2];\n        xs[v] = 5;\n        return xs.length;\n    }");
