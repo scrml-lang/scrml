@@ -240,6 +240,15 @@ describe("pa-ruled:S490-asis-typed-sink-refused — an `asIs` value flowing into
     expect(codes(P("    function f(ready: bool) -> int {\n        const v: asIs = true;\n        if (!v) { return 1; }\n        if (ready && v) { return 2; }\n        if (v) { return 3; }\n        return 0;\n    }"))).toEqual(["E-COND-NOT-BOOLEAN", "E-COND-NOT-BOOLEAN", "E-COND-NOT-BOOLEAN"]);
     expect(codes(P("    function f(b: bool, ready: bool) -> int {\n        const v: asIs = true;\n        if (b ? !v : ready) { return 1; }\n        if ((b ? v : ready) && ready) { return 3; }\n        return 0;\n    }"))).toEqual(["E-COND-NOT-BOOLEAN", "E-COND-NOT-BOOLEAN"]);
   });
+  test("a ternary's TEST is a condition of its own (TEnv.cond): `!v ? 1 : 0` is E-COND-NOT-BOOLEAN, not a sink refusal", () => {
+    expect(codes(fn("-> int ", "        const v: asIs = true;\n        return !v ? 1 : 0;"))).toEqual(["E-COND-NOT-BOOLEAN"]);
+  });
+  test("a join of a value the typer could not type with an `asIs` one carries `asIs` (joinUnknown) — refused at the typed return", () => {
+    const src = "<program kind=\"tool\" lang=\"ts\">\n    function f(c: bool) -> int {\n        const x = _={ return 1 }=;\n        const v: asIs = 2;\n        return c ? x : v;\n    }\n    function main() -> int { return f(true); }\n</program>\n";
+    const r = errs(src);
+    expect(r.map((d) => d.code)).toEqual([UNS]);
+    expect(at(src, r[0])).toBe("c ? x : v");
+  });
   test("a `!` inside a condition but in a VALUE position (a call's argument) is a sink — refused, not the condition rule's", () => {
     const src = P("    function keep(x: bool) -> bool { return x; }\n    function f() -> int {\n        const v: asIs = true;\n        if (keep(!v)) { return 1; }\n        return 0;\n    }");
     one(src, "v");
