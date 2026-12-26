@@ -1,0 +1,17 @@
+<program db="sqlite:./app.db">
+type Card:struct = { id: int, name: string, email: string }
+<schema>
+  users { id: INTEGER primary key, name: text, email: text }
+</>
+<row item:Card/>
+renders <li>${item.name}</li>
+${
+    const rows = ?{`select id, name from users`};
+}
+<ul>
+  <each in=rows as u>
+    <row item=u/>
+  </each>
+</ul>
+<p id="s">rows</p>
+</program>

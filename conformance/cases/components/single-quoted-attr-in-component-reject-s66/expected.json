@@ -1,0 +1,33 @@
+{
+  "id": "components-single-quoted-attr-in-component-reject-s66",
+  "description": "§66.15 sibling of `components/single-quoted-attr-in-component-reject` (S490): the same contract, with the component written in the §66.15 form — a declaration with typed attributes and `renders` (`<x:struct/>` + `renders` for a zero-prop one) — and the rest of the program in the §66 dialect. Added to the legacy contract: `notCodes` E-MARKUP-001 — the declaration is read as a declaration, not an unknown element. Legacy description: §5 (S459 L2) — a single-quoted attribute value in a component body (`title='${label}x'`) is E-ATTR-001, exactly as outside a component. Before S459 the component re-parse shredded it into valueless attributes (`<i class=\"a\" title x>`) at exit 0, silently.",
+  "language-version": "1.0",
+  "spec": "§5",
+  "provenance": "ruling:user-voice-scrml.md-S490-component-migration-siblings;lane:s490-spec-rulings2",
+  "rationale": "SPEC §5 (S111 quoted-text model): \"The attribute quoted-string form is `\"`-only (double-quote; single-quote is not an attribute-string delimiter).\" Outside a component the same attribute is E-ATTR-001. (§66.15 sibling — ruling:user-voice-scrml.md-S490-component-migration-siblings: the component is setup here, not the subject; §66.15.1: \"A declaration with typed attributes and a `renders` clause IS the component.\")",
+  "expect": {
+    "codes": [
+      "E-ATTR-001"
+    ],
+    "notCodes": [
+      "E-COMPONENT-021",
+      "E-MARKUP-001"
+    ],
+    "codeCounts": {
+      "E-ATTR-001": 1
+    }
+  },
+  "xfail": {
+    "impl1-ts": {
+      "gap": "g-impl1-s66-component-decl-unimplemented-s490",
+      "fails": {
+        "codes": [
+          "emitted:E-ATTR-001=1",
+          "emitted:E-MARKUP-001=2",
+          "emitted:E-STMT-NO-EFFECT=1",
+          "forbidden:E-MARKUP-001"
+        ]
+      }
+    }
+  }
+}

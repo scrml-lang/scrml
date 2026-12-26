@@ -1,0 +1,15 @@
+<program>
+
+  let <count:int=0/>
+  <doubled:int=(@count * 2)/>
+
+  <card:struct/>
+  renders <div>
+      #{ width: @doubled; }
+      hi
+  </div>
+
+  <card/>
+  <button onclick=(@count = @count + 1)>inc</button>
+
+</program>
