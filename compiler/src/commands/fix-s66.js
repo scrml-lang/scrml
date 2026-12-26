@@ -5746,6 +5746,30 @@ function freshElement(e, n) {
   }
 }
 
+/**
+ * s490-fix-s66-grants-r5: a `map` callback's result that is a primitive WHEN its parameter `p` is one (an element of a
+ * tape whose every other write puts a primitive in — the induction `scalarLie` in tapeGrantsFor rests on): `p` itself, a
+ * primitive by construction (freshElement), or a method of the primitive's own prototype that returns a primitive, on
+ * such a value (`p.trim().toUpperCase()`). The method NAME is read as its host binding here only because the program
+ * cannot rebind a primitive's prototype and keep a tape rewrite: hostRebindSiteJs refuses a write rooted at `String` /
+ * `Number`, a computed key on them, their value entering the program; prototypeTouchSite refuses `prototype`,
+ * `__proto__`, `constructor`. `split` / `match` / `matchAll` (an array) are not listed.
+ */
+const PRIMITIVE_RETURNING_METHODS = new Set([
+  "at", "charAt", "charCodeAt", "codePointAt", "concat", "endsWith", "includes", "indexOf", "lastIndexOf", "localeCompare",
+  "normalize", "padEnd", "padStart", "repeat", "replace", "replaceAll", "search", "slice", "startsWith", "substring", "substr",
+  "toLocaleLowerCase", "toLocaleUpperCase", "toLowerCase", "toUpperCase", "toString", "trim", "trimEnd", "trimStart",
+  "valueOf", "isWellFormed", "toWellFormed", "toFixed", "toPrecision", "toExponential", "toLocaleString",
+]);
+function mapPrimitive(e, p, n) {
+  if (!e || typeof e !== "object") return false;
+  if (e.kind === "ident" && e.name === p) return true;
+  if (freshElement(e, n)) return true;
+  if (e.kind === "call" && !e.optional && e.callee && e.callee.kind === "member" && !e.callee.computed && !e.callee.optional
+    && PRIMITIVE_RETURNING_METHODS.has(e.callee.property)) return mapPrimitive(e.callee.object, p, n);
+  return false;
+}
+
 /** A callback argument: a literal lambda (ExprNode or arrow escape hatch) and its parameter count, or null. */
 function tapeLambda(a) {
   if (!a || typeof a !== "object") return null;
@@ -5864,8 +5888,10 @@ export function tapeUseEvents(root, cx) {
         // `map` only where its callback is an arrow whose body is one (freshElement) — r5, `scalarLie` in tapeGrantsFor
         const lam = tapeLambda(args[0])?.node;
         const lb = lam && lam.kind === "lambda" && lam.body && lam.body.kind === "expr" ? lam.body.value : null;
-        // the callback's own element back (`(x) => x`) keeps it; a primitive by construction is one
-        const mapFresh = m === "map" && lb && (freshElement(lb, n) || (lb.kind === "ident" && Array.isArray(lam.params) && lam.params.length >= 1 && lam.params[0]?.name === lb.name));
+        // the callback's own element back (`(x) => x`), a primitive by construction, or a primitive's own method on it
+        // (`(x) => x.toUpperCase()` — mapPrimitive) keeps a scalar tape scalar
+        const p0 = lam && Array.isArray(lam.params) && lam.params.length >= 1 ? lam.params[0]?.name : null;
+        const mapFresh = m === "map" && lb && (freshElement(lb, n) || (typeof p0 === "string" && mapPrimitive(lb, p0, n)));
         ev(n, "write", x, { grant: m === "filter" ? "remove" : "write", keeps: m === "filter", fresh: !!mapFresh, why: `\`@x = @x.${m}(…)\`` });
         return ev(n, "elem", x, { why: `the callback of \`@x = @x.${m}(…)\`` });
       }

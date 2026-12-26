@@ -8198,6 +8198,9 @@ describe("§38x s490-fix-s66-grants — written sequences get their least §66.1
     grants("map to a template + compare", S(`@xs = @xs.map((x) => \`\${x}!\`)`, `<p>\${@xs.includes("a")}</p>`), "<xs:string[write]=[]/>");
     grants("map to its own element + compare", S(`@xs = @xs.map((x) => x)`, `<p>\${@xs.includes("a")}</p>`), "<xs:string[write]=[]/>");
     refused("map to a value that may be an object + compare", S(`@xs = @xs.map((x) => v)`, `<p>\${@xs.includes("a")}</p>`), "impl#1 does not check a tape's element type");
+    // a primitive's own method that returns a primitive (the r0 review's c1: `x.toUpperCase()`); `split` returns an array
+    grants("map to x.trim().toUpperCase() + escape", S(`@xs = @xs.map((x) => x.trim().toUpperCase())`, `<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "<xs:string[write]=[]/>");
+    refused("map to x.split(…) + escape", S(`@xs = @xs.map((x) => x.split(","))`, `<ul><each in=@xs as t><li>\${t}</li></each></ul>`), "impl#1 does not check a tape's element type");
   });
 
   test("(35) r5 F3: the prototype word scan reads the text with its escapes decoded; `constructor` joins the words", () => {
