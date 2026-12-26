@@ -5679,7 +5679,7 @@ const TAPE_CALLBACK_PARAMS = new Map([["map", 2], ["filter", 2], ["forEach", 2],
  * program can rebind them, and a JS program can rebind any of them. So no host call is listed: every argument of every
  * call this file does not classify as a tape method is held (an alias — the cell is refused where it leaves the
  * analysis). What does not depend on a host binding stays: a `.length` / `.size` read, and the tape's own callback-free
- * methods (TAPE_PRIM_METHODS) — those depend on `Array.prototype`, which `prototypeTouched` guards.
+ * methods (TAPE_PRIM_METHODS) — those depend on `Array.prototype`, which `prototypeTouchSite` guards.
  */
 /** Operators whose operands are used up (the result is a new value: a bool, a number, a string). */
 const TAPE_CONSUMING_BINARY = new Set(["==", "!=", "===", "!==", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**",
@@ -8774,11 +8774,9 @@ function fixS66Unguarded(source, opts = {}) {
   let tapeCompileMemo; // null (impl#1 compiles the file) | the reason it threw
   const tapeCompileThrew = () => {
     if (tapeCompileMemo === undefined) {
-      // a chained rule's verify compile already threw (its blocker), or this file's own compile throws
-      const seen = blockers.find((b) => /the verify compile threw|impl#1 compile threw/.test(String(b.reason ?? "")));
-      if (seen) tapeCompileMemo = "a chained rule's verify compile threw";
-      else if (opts.verify === false) tapeCompileMemo = null;
-      else tapeCompileMemo = compiledReadingOf(src) === null ? "a verify compile of the file" : null;
+      // the text the rewrite is made in (after the chained rules) — whether a chained rule's own verify compile threw on
+      // some other text decides nothing here
+      tapeCompileMemo = opts.verify !== false && compiledReadingOf(src) === null ? "a verify compile of the file" : null;
     }
     return tapeCompileMemo;
   };
